@@ -15,6 +15,23 @@ import { bucketOrderAges } from '../prototypes/inventory-orderfulfillment/operat
 import { operationPackets } from './helpers/operations-packets.mjs';
 
 const config = addOperationsQueries({ agentId: 'inventory-orderfulfillment', queries: {} });
+test('both shipment-average datasets use thirty calendar days including today across month boundaries', () => {
+  for (const id of [
+    'operations.orders.shipment.packets',
+    'operations.orders.shipment.default.packets',
+  ]) {
+    for (const [today, start, end] of [
+      ['2026-11-30', '2026-11-01', '2026-12-01'],
+      ['2026-12-01', '2026-11-02', '2026-12-02'],
+      ['2027-01-01', '2026-12-03', '2027-01-02'],
+    ]) {
+      const values = operationsValues(config, id, { ...filters, today });
+      assert.equal(values.recent_start, start);
+      assert.equal(values.recent_end, end);
+      assert.equal((Date.parse(end) - Date.parse(start)) / 86400000, 30);
+    }
+  }
+});
 const filters = {
   month: '2026-11-01',
   today: '2026-11-25',
@@ -156,8 +173,17 @@ test('operations SQL separates plan basis, current snapshots and production unit
     assert.ok(query.resultColumns.length > 0);
     assert.doesNotMatch(request.sql, /2026-|hr@|password|73\.3|76\.7/);
     const names = Object.values(query.parameterSpec).map((spec) => spec.name);
-    if (id.includes('plan.')) assert.ok(names.includes('month') && names.includes('basis'));
-    if (id.includes('orders.') || id.includes('warehouse.')) assert.ok(!names.includes('month'));
+    if (id.includes('plan.') && !id.includes('plan.nodes'))
+      assert.ok(names.includes('month') && names.includes('basis'));
+    if (
+      (id.includes('orders.') &&
+        !id.includes('orders.received') &&
+        !id.includes('orders.opened') &&
+        !id.includes('orders.shipment')) ||
+      id.includes('warehouse.')
+    )
+      assert.ok(!names.includes('month'));
+    if (id.includes('plan.nodes') || id.includes('supply.pickup')) continue;
     for (const name of ['base', 'region', 'province', 'sales_group'])
       assert.ok(names.includes(name), `${id}: ${name}`);
   }

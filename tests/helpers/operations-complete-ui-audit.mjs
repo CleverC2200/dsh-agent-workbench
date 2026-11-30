@@ -146,6 +146,38 @@ export async function auditCompleteOperationsUi(page, frame, output) {
     await checkChart('c_base_rate', '基地');
     await selectTab('区域下钻');
     for (const id of ['c_reg_prog', 'c_reg_unopen', 'c_reg_rate']) await checkChart(id, '区域');
+    if (process.env.OPERATIONS_AUDIT_REGIONAL_SUBSET) {
+      const region = await frame.locator('body').evaluate(
+        () =>
+          Object.values(Object.groupBy(D.areaProgress, (row) => row.region)).find((rows) => {
+            const fields = ['unopened', 'lackFactor', 'salesFactor', 'ctrlOpen', 'normalOrder'];
+            if (
+              !rows.every((row) =>
+                fields.every((field) => Number.isFinite(row[field]) && row[field] >= 0),
+              )
+            )
+              return false;
+            const total = rows.reduce((sum, row) => sum + row.unopened, 0),
+              causes = rows.reduce(
+                (sum, row) =>
+                  sum + row.lackFactor + row.salesFactor + row.ctrlOpen + row.normalOrder,
+                0,
+              );
+            return total > 0 && Math.abs(total - causes) < 1e-6;
+          })?.[0].region,
+      );
+      assert.ok(region, 'at least one source-backed regional cause partition must be complete');
+      await frame.locator('#t_region tbody tr').filter({ hasText: region }).first().click();
+      await checkChart('c_reg_prog', '区域-完整子集');
+      assert.ok(checks.at(-1).drawn, 'complete selected regional causes must draw');
+      await frame.locator('#reg_crumb').getByText('全国', { exact: true }).click();
+      await checkChart('c_reg_prog', '区域-返回全国');
+      assert.equal(
+        checks.at(-1).drawn,
+        false,
+        'returning to an incomplete nationwide scope must clear the subset pie',
+      );
+    }
     await selectTab('品项视角');
     for (const id of ['c_item_ship', 'c_item_unopen']) await checkChart(id, '品项');
     await selectTab('缺货排产');
@@ -153,6 +185,17 @@ export async function auditCompleteOperationsUi(page, frame, output) {
     await selectTab('仓点待发');
     await checkChart('c_wh_stack', '仓点');
     await checkChart('c_wh_pie', '仓点');
+    if (process.env.OPERATIONS_AUDIT_WAREHOUSE_HISTORY) {
+      await frame.locator('#t_warehouse .tbl-foot select').selectOption('200');
+      const index = await frame
+        .locator('body')
+        .evaluate(() =>
+          D.warehouse.findIndex((row) => row.documentedOpeningHistory?.knownDates > 0),
+        );
+      assert.ok(index >= 0, 'actual warehouse events must bind before drawing history');
+      await frame.locator('#t_warehouse tbody tr').nth(index).click();
+      await checkChart('wd_trend', '仓点11日趋势');
+    }
     await selectTab('未开订单诊断');
     for (const [key, primary] of [
       ['pickup', 'c_un_pk'],
@@ -166,7 +209,14 @@ export async function auditCompleteOperationsUi(page, frame, output) {
       await checkChart(primary, key);
       if (key === 'reason') await checkChart('c_un_rsn', key);
       await checkChart('c_rate_dist', key);
+      if (key === 'item')
+        assert.ok(
+          checks.at(-1).drawn,
+          'item rate samples must not fall back to an incomplete global distribution',
+        );
     }
+    for (const id of ['c_ov_age', 'c_base_unopen', 'c_reg_unopen'])
+      assert.ok(checks.find((check) => check.id === id).drawn, id + ' must draw verified data');
     assert.ok(checks.find((check) => check.id === 'c_base_rate').drawn);
     assert.ok(checks.find((check) => check.id === 'c_wh_stack').drawn);
     assert.ok(checks.some((check) => check.id === 'c_rate_dist' && check.drawn));

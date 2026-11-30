@@ -54,6 +54,11 @@ export function operationDisposition({ kind, key, title, host, context }) {
       'orders.facts.timeout_code / timeout_name',
       '原始中文原因已接；无名称但有编码显示编码，多原因逐一列出，不自行映射四类因素',
     );
+  if (context === 'drillWh' && kind === 'chart')
+    return partial(
+      'orders.opened.warehouse',
+      '备单完成日期及发货仓唯一、数量可核对的出库单小计；缺日期不补0，不作为完整发货或完整11日统计',
+    );
   if (context === 'drillWh')
     return pending(
       'agents_scm_order_trace_final_di 的出库创建/备单完成时间',
@@ -72,21 +77,21 @@ export function operationDisposition({ kind, key, title, host, context }) {
     const blocked = {
       c_reg_prog:
         '区域未开原因构成饼图依赖缺货/销售/管控/正常四类正式映射，不能用发货或下单数据触发并把未知填0',
-      c_ov_reason: '缺货/销售/管控/正常四类映射未确认',
-      c_ov_gap: '评估计划与正式应达曲线未确认',
-      c_base_unopen: '日期分类和承诺时间定义未确认',
-      c_reg_unopen: '四类原因映射未确认',
+      c_ov_reason: '四类映射已明确，但缺数量、多原因和未归类订单使全量原因不能闭合',
+      c_ov_gap: '月评估计划和应达公式已接；完整自然月分子尚缺，部分小计不代替完整达成率',
+
       c_reg_rate: '未到期/超期/承诺超期数量口径未确认',
-      c_un_rsn: '按候选分类不能复现全部原汇总，缺正式分类映射',
-      c_un_rsn2: '候选客户因素分类尚不能逐组对平',
-      c_un_cust: '客户因素分类未确认，其余直接原因已在表中接入',
-      wd_trend: '开单业务事件未确认，不能用当前订单状态反推历史开单序列',
+      c_un_rsn: '当前全部未开订单不能完整归入客户/未到交期/未备注/其他，不能用部分数据画全量饼图',
     };
     if (blocked[host]) return pending('现有执行、追踪、计划表及原HTML', blocked[host]);
     const sources = {
       c_ov_funnel: 'plan.base',
-      c_ov_age: 'orders.age / orders.facts',
+      c_ov_age: 'orders.facts / 按已确认创建日期的订单张数，未知日期另记',
       c_base_prog: 'plan.base',
+      c_base_unopen: 'orders.facts / deadlineCoverage / pendingShipKnown',
+      c_reg_unopen: 'orders.facts / 完整区域原因分组',
+      c_un_rsn2: 'orders.facts / 已知独立原因序列',
+      c_un_cust: 'orders.facts / 已知客户原因序列',
       c_base_rate: 'orders.facts',
       c_un_pk: 'orders.facts',
       c_un_org: 'orders.facts',
@@ -100,6 +105,7 @@ export function operationDisposition({ kind, key, title, host, context }) {
       sd_kpi: 'stock.sku / shortage.sku / orders.facts / supply.* / production.future',
       c_wh_stack: 'orders.facts',
       c_wh_pie: 'orders.facts',
+      wd_trend: 'orders.opened.warehouse / 真实备单完成日期与发货仓',
     };
     if (sources[host])
       return partial(
@@ -216,7 +222,7 @@ export function operationDisposition({ kind, key, title, host, context }) {
   if (key === 'planDms')
     return connected(
       'plan.base / plan.region.initial_plan',
-      'DMS初始计划已核对，按当前筛选与月标签读取',
+      '按订单履约字段表的最终计划定义读取纠偏后计划，已与DMS客户计划执行表allnum按基地核对；不替代月评估计划',
     );
   if (['orderTotal', 'order', 'orderRate'].includes(key))
     return partial(

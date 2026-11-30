@@ -89,8 +89,7 @@ function rateGroup(rows, quantity = false) {
         !finite(row['合计'].qty) ||
         row['合计'].qty <= 0 ||
         !finite(row['合计'].occupied) ||
-        row['合计'].occupied < 0 ||
-        row['合计'].occupied > row['合计'].qty,
+        row['合计'].occupied < 0,
     )
   )
     return Object.fromEntries(rateKeys.map((key) => [key, NaN]));
@@ -233,12 +232,13 @@ export function bindPendingBreakdowns(data, template, today) {
   const known = rows.filter(
     (row) =>
       finite(row['合计'].qty) &&
-      row['合计'].qty > 0 &&
+      row['合计'].qty >= 0 &&
       finite(row['合计'].occupied) &&
-      row['合计'].occupied >= 0 &&
-      row['合计'].occupied <= row['合计'].qty,
+      row['合计'].occupied >= 0,
   );
-  const high = known.filter((row) => row['合计'].occupied / row['合计'].qty >= 0.9);
+  const high = known.filter(
+    (row) => row['合计'].qty > 0 && row['合计'].occupied / row['合计'].qty > 0.9,
+  );
   data.rateCoverage = {
     knownOrders: known.length,
     totalOrders: rows.length,
@@ -361,23 +361,24 @@ export function bindKnownShortages(data, cache, template) {
     data.liveCharts.push('sd_prod');
 }
 export function knownShortageSummary(rows) {
-  const known = rows.filter((row) => Number.isFinite(row.lackToday));
-  const lacking = known.filter((row) => row.lackToday < 0);
+  const field = rows.some((row) => Object.hasOwn(row, 'lackNow')) ? 'lackNow' : 'lackToday';
+  const known = rows.filter((row) => Number.isFinite(row[field]));
+  const lacking = known.filter((row) => row[field] < 0);
   const turn = rows.filter(
     (row) =>
       Number.isFinite(row.shipDays) && row.shipDays >= 17 && (row.prodToday > 0 || row.prod1 > 0),
   );
-  const qty = lacking.reduce((sum, row) => sum - row.lackToday, 0);
+  const qty = lacking.reduce((sum, row) => sum - row[field], 0);
   return {
     knownSkus: known.length,
     totalSkus: rows.length,
     qty: known.length ? qty : NaN,
     skus: known.length ? lacking.length : NaN,
     turnSkus: turn.length,
-    turnLackQty: turn.some((row) => Number.isFinite(row.lackToday))
+    turnLackQty: turn.some((row) => Number.isFinite(row[field]))
       ? turn
-          .filter((row) => Number.isFinite(row.lackToday))
-          .reduce((sum, row) => sum + Math.max(-row.lackToday, 0), 0)
+          .filter((row) => Number.isFinite(row[field]))
+          .reduce((sum, row) => sum + Math.max(-row[field], 0), 0)
       : NaN,
     turnKnown: rows.some(
       (row) =>

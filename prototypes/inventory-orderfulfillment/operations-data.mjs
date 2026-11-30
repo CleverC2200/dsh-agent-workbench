@@ -5,10 +5,41 @@ import {
   operationsPacketColumns,
 } from '../../business/inventory-orderfulfillment/operations-queries.mjs';
 import { unpackRowPackets } from '../../business/shared/row-packets.mjs';
+import {
+  documentedOrderMonthWindow,
+  documentedActiveOrderMonth,
+} from './operations-document-metrics.mjs';
 
 export function operationsValues(config, id, filters) {
+  const window = documentedOrderMonthWindow(
+    documentedActiveOrderMonth(filters.today, filters.month),
+  );
+  const naturalWindow = documentedOrderMonthWindow(filters.month);
+  const monthEnd = naturalWindow
+    ? new Date(Date.parse(naturalWindow.endExclusive + 'T00:00:00Z') + 3 * 86400000)
+        .toISOString()
+        .slice(0, 10)
+    : undefined;
+  const day = Date.parse(filters.today + 'T00:00:00Z');
+  const derived = {
+    history_start: Number.isFinite(day)
+      ? new Date(day - 10 * 86400000).toISOString().slice(0, 10)
+      : undefined,
+    month_end: monthEnd,
+    order_start: window?.start,
+    order_end: window?.endExclusive,
+    recent_start: Number.isFinite(day)
+      ? new Date(day - 29 * 86400000).toISOString().slice(0, 10)
+      : undefined,
+    recent_end: Number.isFinite(day)
+      ? new Date(day + 86400000).toISOString().slice(0, 10)
+      : undefined,
+  };
   return Object.fromEntries(
-    Object.values(config.queries[id].parameterSpec).map(({ name }) => [name, filters[name]]),
+    Object.values(config.queries[id].parameterSpec).map(({ name }) => [
+      name,
+      Object.hasOwn(filters, name) ? filters[name] : derived[name],
+    ]),
   );
 }
 
