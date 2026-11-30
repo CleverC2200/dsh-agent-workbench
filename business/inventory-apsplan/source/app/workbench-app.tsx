@@ -1657,7 +1657,7 @@ const matrixListMeta: Record<
 > = {
   rate: { label: '订单满足率', target: '> 95%', unit: '%' },
   stock: { label: '可发货天数', target: '8–12天（不含边界）', unit: '天' },
-  plan: { label: '日排产计划达成率', target: '> 99%', unit: '%' },
+  plan: { label: '生产计划达成率', target: '> 99%', unit: '%' },
   inventory: { label: '库存量', target: '无目标', unit: '万箱' },
   delivery: { label: '准交率', target: '> 98.5%', unit: '%' },
   change: { label: '改单率', target: '< 2%', unit: '%' },
@@ -9049,7 +9049,7 @@ export default function Home({
                           className={activeCrossMode === mode ? 'selected' : ''}
                           onClick={() => setMatrixMode(mode)}
                         >
-                          {matrixListMeta[mode].label}
+                          {metricLabel(matrixListMeta[mode].label)}
                         </button>
                       ))}
                     </div>
@@ -9088,7 +9088,7 @@ export default function Home({
                                 <button
                                   data-context-id={`cross-metric-${activeCrossMode}-${row.base}-${matrixCategoryNames[i]}`}
                                   data-context-scope="交叉分析单值"
-                                  data-context-label={`${row.base} × ${matrixCategoryNames[i]} · ${activeMatrixListMeta.label}`}
+                                  data-context-label={`${row.base} × ${matrixCategoryNames[i]} · ${metricLabel(activeMatrixListMeta.label)}`}
                                   data-context-summary={`${activeAnalysisPeriod}，当前值${displayValue}，目标${activeMatrixListMeta.target}。`}
                                   title={`${row.base} × ${matrixCategoryNames[i]} · ${activeAnalysisPeriod}`}
                                   key={matrixCategoryNames[i]}
@@ -9171,7 +9171,7 @@ export default function Home({
                       <div>
                         <span>{'指标清单'}</span>
                         <h3 id="matrix-risk-list-title">
-                          {activeMatrixListMeta.label}
+                          {metricLabel(activeMatrixListMeta.label)}
                           {activeCrossMode === 'inventory'
                             ? '分布明细'
                             : matrix
@@ -9190,7 +9190,7 @@ export default function Home({
                     <div
                       className={`matrix-risk-table ${activeCrossMode === 'inventory' ? 'matrix-inventory-list' : ''}`}
                       role="table"
-                      aria-label={`${activeMatrixListMeta.label}${activeCrossMode === 'inventory' ? '分布明细' : '风险排序清单'}`}
+                      aria-label={`${metricLabel(activeMatrixListMeta.label)}${activeCrossMode === 'inventory' ? '分布明细' : '风险排序清单'}`}
                     >
                       <div className="matrix-risk-row matrix-risk-head" role="row">
                         <span role="columnheader">{'排序'}</span>
