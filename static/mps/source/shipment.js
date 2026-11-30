@@ -1682,7 +1682,7 @@ export function createShipment(
         h('th', { scope: 'row' }, label),
         ...visibleFields.map((field) => numberCell(row, field, who)),
       );
-    const toggleLabel = (id, who, label, count, descendants = []) =>
+    const toggleLabel = (id, who, label, count) =>
       h(
         react.Fragment,
         {},
@@ -1695,9 +1695,7 @@ export function createShipment(
             disabled: Boolean(searchTerm),
             onClick: () =>
               setExpanded((current) =>
-                current.includes(id)
-                  ? current.filter((key) => key !== id)
-                  : [...new Set([...current, id, ...descendants])],
+                current.includes(id) ? current.filter((key) => key !== id) : [...current, id],
               ),
           },
           h(
@@ -1751,9 +1749,10 @@ export function createShipment(
           }`
         : value;
     };
-    const renderHierarchy = (parent, scope, path, levels, showAll = false) => {
+    const renderHierarchy = (parent, scope, path, rows, exportLevels) => {
       const id = JSON.stringify([scope, ...path]);
-      if (!showAll && !searchTerm && !expanded.includes(id)) return;
+      if (!exportLevels && !searchTerm && !expanded.includes(id)) return;
+      const levelRows = exportLevels?.[path.length] ?? rows;
       const dimension = ['category', 'group'][path.length];
       if (dimension) {
         const partition = new Map();
@@ -1774,8 +1773,8 @@ export function createShipment(
             group: nextPath[1],
             readOnly: true,
           };
-          levels[path.length].push(
-            showAll
+          levelRows.push(
+            exportLevels
               ? { ...group, base: scope, level: dimension === 'category' ? '大类' : '物料组' }
               : renderRow(
                   group,
@@ -1787,17 +1786,11 @@ export function createShipment(
                     scope === '全国合计'
                       ? new Set(children.map((row) => row.code)).size
                       : children.length,
-                    dimension === 'category'
-                      ? [...Map.groupBy(children, (row) => row.group || '物料组未提供')].map(
-                          ([value, rows]) =>
-                            JSON.stringify([scope, ...nextPath, groupLabel(value, rows)]),
-                        )
-                      : [],
                   ),
                   `sp-level-${nextPath.length}`,
                 ),
           );
-          renderHierarchy(group, scope, nextPath, levels, showAll);
+          renderHierarchy(group, scope, nextPath, rows, exportLevels);
         }
         return;
       }
@@ -1821,18 +1814,19 @@ export function createShipment(
             }))
           : parent.children;
       const children = skus.filter(matchesSku).sort(compareBusinessRows);
-      if (showAll) {
-        levels[2].push(...children.map((row) => ({ ...row, base: scope, level: 'SKU' })));
+      if (exportLevels) {
+        levelRows.push(...children.map((row) => ({ ...row, base: scope, level: 'SKU' })));
         return;
       }
-      levels[2].push(
+      levelRows.push(
         ...children.map((row) => renderRow(row, `${scope} ${row.code}`, skuLabel(row), 'sp-sku')),
       );
     };
     const shipmentHierarchy = (parent, scope, showAll = false) => {
-      const levels = [[], [], []];
-      renderHierarchy(parent, scope, [], levels, showAll);
-      return levels.flat();
+      const rows = [];
+      const exportLevels = showAll ? [[], [], []] : null;
+      renderHierarchy(parent, scope, [], rows, exportLevels);
+      return exportLevels?.flat() ?? rows;
     };
     const shipmentSummarySheet = () => ({
       name: '发货汇总',

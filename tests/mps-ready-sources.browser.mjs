@@ -306,7 +306,14 @@ test('source checks read allnum planned pieces for the same explicit window in b
   await expect(heading).toContainText('2026-07 至 2026-09');
   await expect(heading.getByRole('button', { name: '下载源值核对', exact: true })).toBeVisible();
   await expect(section.locator('.mps-download')).toHaveCount(1);
-  await expect(section).toContainText('2026-07 至 2026-09');
+  const headers = section.getByRole('columnheader');
+  for (const [index, name] of [
+    '202609\n发货',
+    '202607–202609\n发货合计',
+    '202607–202609\n计划量',
+    '202607–202609\n历史发货占比合计',
+  ].entries())
+    await expect.poll(() => headers.nth(index + 1).innerText()).toBe(name);
   const row = section
     .locator('tbody tr')
     .filter({ has: frame.getByRole('cell', { name: '汤圆', exact: true }) });
@@ -322,6 +329,13 @@ test('source checks read allnum planned pieces for the same explicit window in b
     );
   await frame.getByLabel('提报口径', { exact: true }).selectOption('adjust');
   await expect(section.locator('.dc-card-head')).toContainText('至 2026-10');
+  for (const [index, name] of [
+    '202610\n发货',
+    '202608–202610\n发货合计',
+    '202608–202610\n计划量',
+    '202608–202610\n历史发货占比合计',
+  ].entries())
+    await expect.poll(() => headers.nth(index + 1).innerText()).toBe(name);
   await expect(row.locator('td').nth(3)).toHaveText('120');
   await expect(row).toContainText('100.00%');
   await expect(section).toContainText('2026-08 至 2026-10');
@@ -1102,6 +1116,7 @@ test(
     }
     await processed.getByRole('button', { name: '基地 · 郑州', exact: true }).press('Enter');
     await processed.getByRole('button', { name: '郑州 大类 · 汤圆', exact: true }).press('Enter');
+    await processed.getByRole('button', { name: /^郑州 物料组 · / }).press('Enter');
     await processed
       .getByRole('button', { name: '运算过程 郑州 A 2026-10', exact: true })
       .press('Enter');

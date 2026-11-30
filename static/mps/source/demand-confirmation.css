@@ -1,6 +1,3 @@
-.ap-app:is([data-step='check'], [data-step='ship']) .ap-board-head {
-  padding: 0 24px;
-}
 .ap-app:is([data-step='check'], [data-step='ship'], [data-step='masterdata']) .ap-board-body {
   padding: 0;
   background: var(--workbench-page);
@@ -1048,10 +1045,6 @@
   white-space: nowrap;
 }
 @media (max-width: 720px) {
-  .ap-app:is([data-step='check'], [data-step='ship']) .ap-board-head {
-    padding-left: 16px;
-    padding-right: 16px;
-  }
   .dc-page {
     padding-left: 16px;
     padding-right: 16px;
