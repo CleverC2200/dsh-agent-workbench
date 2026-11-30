@@ -236,6 +236,12 @@ html.aps-plugin-host .lantern-date-picker .lantern-date-weeks > button {
   font-size: 11px;
 }
 
+.lantern-mes-cutoff {
+  display: block;
+  color: var(--workbench-muted);
+  font-size: 10px;
+}
+
 .lantern-table-scroll {
   overflow: auto;
   border: 1px solid var(--workbench-border);

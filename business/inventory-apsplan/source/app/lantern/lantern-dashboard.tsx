@@ -20,6 +20,7 @@ import {
 } from '../../../../shared/query-cache';
 import { useDashboardInsight } from '../../../../shared/use-dashboard-insight';
 import { useQueryIdentity } from '../../../../shared/use-query-identity';
+import { MesProductionCutoff } from '../mes-production-cutoff';
 import {
   salesOrgHierarchy,
   type SalesOrgNode,
@@ -61,6 +62,7 @@ type Metric = {
   valueDetails?: readonly Note[];
   notes?: readonly Note[];
   snapshot?: { date: string; source: string };
+  mesDate?: string;
   period?: 'monthly' | 'order';
   detailUnit?: string;
   periodUnavailable?: boolean;
@@ -213,9 +215,8 @@ function metricValue(definition: MetricDefinition, observation: Observation): Me
         : note
           ? [[failed ? '取数状态' : '口径', note]]
           : undefined,
-    snapshot: date
-      ? { date, source: definition.key === 'production' ? 'MES 实绩' : '受控数据' }
-      : undefined,
+    snapshot: date && definition.key !== 'production' ? { date, source: '受控数据' } : undefined,
+    mesDate: definition.key === 'production' ? date : undefined,
     periodUnavailable: value === null,
   };
 }
@@ -442,7 +443,11 @@ function MetricCard({
                 ? '统计指标'
                 : '库存观察'}
         </span>
-        {snapshot ? (
+        {metric.key === 'production' ? (
+          <small>
+            <MesProductionCutoff day={metric.mesDate} />
+          </small>
+        ) : snapshot ? (
           <time dateTime={snapshot.date}>截至 {snapshot.date}</time>
         ) : (
           period && !metric.periodUnavailable && <small>{'所选统计期间'}</small>
@@ -493,7 +498,9 @@ function MetricCard({
             <span>-</span>
           </p>
         )}
-        {snapshot && <p className="lantern-source">{snapshot.source}</p>}
+        {(snapshot || metric.mesDate) && (
+          <p className="lantern-source">{snapshot?.source ?? 'MES 实绩'}</p>
+        )}
         {metric.notes && (
           <dl className="lantern-details lantern-notes">
             {metric.notes.map(([label, value]) => (
@@ -744,7 +751,12 @@ function MetricTrend({
         <div>
           <h3 id={`${id}-title`}>{metric.name}趋势</h3>
           <p>
-            {periodLabel} · 数据截至 {metric.snapshot?.date ?? period.range.to}
+            {periodLabel} ·{' '}
+            {metric.key === 'production' ? (
+              <MesProductionCutoff day={metric.mesDate} />
+            ) : (
+              `数据截至 ${metric.snapshot?.date ?? period.range.to}`
+            )}
           </p>
         </div>
         <button type="button" onClick={onClose}>
@@ -1385,7 +1397,7 @@ function rowCells(
   inventoryScope?: InventoryScope,
   history?: History,
 ) {
-  const values = new Map<string, { value: string; risk?: SalesRisk }>();
+  const values = new Map<string, { value: string; risk?: SalesRisk; mesDate?: string }>();
   for (const definition of definitions) {
     const data = observe(definition.key, facts, period, scope, inventoryScope);
     const metric = metricValue(definition, data);
@@ -1406,7 +1418,11 @@ function rowCells(
           : metric.status?.[0] === '严重'
             ? '严重'
             : undefined;
-    values.set(definition.name, { value: displayValue(data.value, definition.unit), risk });
+    values.set(definition.name, {
+      value: displayValue(data.value, definition.unit),
+      risk,
+      mesDate: metric.mesDate,
+    });
     values.set('达成状态', { value: data.value === null ? '-' : (metric.status?.[0] ?? '无目标') });
     values.set('风险状态', { value: risk ?? '-', risk });
     if (definition.detailUnit && data.details) {
@@ -1520,11 +1536,19 @@ function ProductDetailTable({
                       {rowLevel}
                     </span>
                   </td>
-                  {columns.map(({ label, targetFor }) => (
-                    <td key={targetFor ? `目标 ${targetFor}` : label}>
-                      {targetFor ? targets.get(targetFor) : (values?.get(label)?.value ?? '-')}
-                    </td>
-                  ))}
+                  {columns.map(({ label, targetFor }) => {
+                    const cell = values?.get(label);
+                    return (
+                      <td key={targetFor ? `目标 ${targetFor}` : label}>
+                        {targetFor ? targets.get(targetFor) : (cell?.value ?? '-')}
+                        {!targetFor && cell?.mesDate && (
+                          <small className="lantern-mes-cutoff">
+                            <MesProductionCutoff day={cell.mesDate} />
+                          </small>
+                        )}
+                      </td>
+                    );
+                  })}
                 </tr>
               );
             })
@@ -1996,7 +2020,17 @@ function ProductMetricList({
     ]),
   );
   const summary = new Map<string, React.ReactNode>(
-    summaryMetrics.map(({ name, value, unit }) => [name, unit ? `${value} ${unit}` : value]),
+    summaryMetrics.map(({ name, value, unit, mesDate }) => [
+      name,
+      <>
+        {unit && value !== '-' ? `${value} ${unit}` : value}
+        {mesDate && (
+          <small className="lantern-mes-cutoff">
+            <MesProductionCutoff day={mesDate} />
+          </small>
+        )}
+      </>,
+    ]),
   );
   targets.set('生产规划达成率', '距 100% 不超过 3pp');
   const ageThresholds =
