@@ -2523,7 +2523,7 @@ test('基地库存品类结构沿用产销存报表顺序和原品类下钻', as
   assert.deepEqual(errors, []);
 });
 
-test('base and category warnings lead with shortage; SKU risk menu closes outside without losing selections', async (t) => {
+test('inventory status and order shortages coexist; SKU risk menu retains selections', async (t) => {
   const { frame, calls, errors } = await mount(t, 'aqkc', 1280, (query, result) => {
     if (query.queryId === 'calendar.target_versions')
       result.rows = [{ month: '2026-10-01', inventory_version: '月初' }];
@@ -2577,7 +2577,7 @@ test('base and category warnings lead with shortage; SKU risk menu closes outsid
         daily_demand: 5,
         target_source_rows: 1,
         stock_source_rows: 1,
-        risk: '缺货',
+        risk: '库存偏高',
         current_demand: 300,
         current_allocated: 17,
         current_shortage: 183,
@@ -2591,7 +2591,7 @@ test('base and category warnings lead with shortage; SKU risk menu closes outsid
     await expect(
       base.locator('xpath=ancestor::tr[1]').getByRole('cell', { name: value, exact: true }),
     ).toHaveCount(1);
-  await expect(base.locator('xpath=ancestor::tr[1]')).toContainText('缺货');
+  await expect(base.locator('xpath=ancestor::tr[1]')).toContainText('偏高 100%');
   await expect(base.locator('xpath=ancestor::tr[1]')).toContainText('65.0天');
   await base.click();
   const category = frame.getByRole('button', { name: '水饺，查看 SKU 详情', exact: true });
@@ -2599,14 +2599,14 @@ test('base and category warnings lead with shortage; SKU risk menu closes outsid
     await expect(
       category.locator('xpath=ancestor::tr[1]').getByRole('cell', { name: value, exact: true }),
     ).toHaveCount(1);
-  await expect(category.locator('xpath=ancestor::tr[1]')).toContainText('缺货');
+  await expect(category.locator('xpath=ancestor::tr[1]')).toContainText('偏高 100%');
   await expect(category.locator('xpath=ancestor::tr[1]')).toContainText('65.0天');
   await category.click();
   const sku = frame.getByRole('region', { name: '郑州水饺 SKU 明细', exact: true });
   const row = sku.getByRole('row').filter({ hasText: '100001 测试商品' });
   for (const value of ['300', '183', '17'])
     await expect(row.getByRole('cell', { name: value, exact: true })).toHaveCount(1);
-  await expect(row).toContainText('缺货');
+  await expect(row).toContainText('库存偏高');
   await expect(row).toContainText('65.0天');
   const trigger = sku.getByRole('button', { name: '库存风险', exact: true });
   await trigger.click();
