@@ -40366,8 +40366,22 @@
         "includeTotal": false
       },
       "parameterSpec": {
-        "gea_p9110": {"name": "branch_target_current_month", "type": "boolean", "required": true, "nullable": false, "example": false},
-        "gea_p9111": {"name": "branch_target_month_days", "type": "integer", "required": true, "nullable": false, "minimum": 28, "maximum": 31, "example": 31},
+        "gea_p9110": {
+          "name": "branch_target_current_month",
+          "type": "boolean",
+          "required": true,
+          "nullable": false,
+          "example": false
+        },
+        "gea_p9111": {
+          "name": "branch_target_month_days",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 28,
+          "maximum": 31,
+          "example": 31
+        },
         "gea_p1": {
           "name": "stat_date",
           "type": "string",
@@ -45840,13 +45854,8 @@
     },
     "summary.base-plan": {
       "title": "同批基地库存计划月份与版本",
-      "plugins": [
-        "qll"
-      ],
-      "grain": [
-        "month",
-        "inventory_version"
-      ],
+      "plugins": ["qll"],
+      "grain": ["month", "inventory_version"],
       "parameterSpec": {
         "gea_p90001": {
           "name": "summary_batch_id",
@@ -45856,10 +45865,7 @@
           "example": "inventory_20261130140806000000"
         }
       },
-      "resultColumns": [
-        "month",
-        "inventory_version"
-      ],
+      "resultColumns": ["month", "inventory_version"],
       "request": {
         "sql": "SELECT m.month AS month, m.effective_version AS inventory_version\nFROM agents_inv_base_sku_day AS m\nWHERE m.inv_batch_id = :gea_p90001 AND m.inv_variant_id = '__AQKC_PLAN_READY__'\n  AND m.inv_rule_version = 'inventory-daily-v5-20261103' AND m.belong_base IS NOT NULL\nGROUP BY m.month, m.effective_version\nORDER BY month, inventory_version\nLIMIT 2",
         "parameters": {
@@ -46991,8 +46997,22 @@
         "includeTotal": false
       },
       "parameterSpec": {
-        "gea_p9110": {"name": "branch_target_current_month", "type": "boolean", "required": true, "nullable": false, "example": false},
-        "gea_p9111": {"name": "branch_target_month_days", "type": "integer", "required": true, "nullable": false, "minimum": 28, "maximum": 31, "example": 31},
+        "gea_p9110": {
+          "name": "branch_target_current_month",
+          "type": "boolean",
+          "required": true,
+          "nullable": false,
+          "example": false
+        },
+        "gea_p9111": {
+          "name": "branch_target_month_days",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 28,
+          "maximum": 31,
+          "example": 31
+        },
         "gea_p1": {
           "name": "stat_date",
           "type": "string",
@@ -47381,8 +47401,22 @@
         "includeTotal": false
       },
       "parameterSpec": {
-        "gea_p9110": {"name": "branch_target_current_month", "type": "boolean", "required": true, "nullable": false, "example": false},
-        "gea_p9111": {"name": "branch_target_month_days", "type": "integer", "required": true, "nullable": false, "minimum": 28, "maximum": 31, "example": 31},
+        "gea_p9110": {
+          "name": "branch_target_current_month",
+          "type": "boolean",
+          "required": true,
+          "nullable": false,
+          "example": false
+        },
+        "gea_p9111": {
+          "name": "branch_target_month_days",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 28,
+          "maximum": 31,
+          "example": 31
+        },
         "gea_p1": {
           "name": "stat_date",
           "type": "string",
@@ -49082,7 +49116,32 @@
             "format": "decimal2"
           }
         ],
-        "filters": [{"name": "base", "label": "基地名称", "selectOptions": ["华东", "华南", "濮阳", "西南", "遂平", "郑州"]}, {"name": "category", "label": "品类", "selectOptions": ["汤圆", "饺子", "面点", "休闲", "馄饨", "预制食材", "火锅料", "粽子", "调理肉制品", "饼类", "饺鲜说", "未分类"]}, {"name": "search", "label": "SKU", "placeholder": "搜索 SKU 编码或名称"}],
+        "filters": [
+          {
+            "name": "base",
+            "label": "基地名称",
+            "selectOptions": ["华东", "华南", "濮阳", "西南", "遂平", "郑州"]
+          },
+          {
+            "name": "category",
+            "label": "品类",
+            "selectOptions": [
+              "汤圆",
+              "饺子",
+              "面点",
+              "休闲",
+              "馄饨",
+              "预制食材",
+              "火锅料",
+              "粽子",
+              "调理肉制品",
+              "饼类",
+              "饺鲜说",
+              "未分类"
+            ]
+          },
+          { "name": "search", "label": "SKU", "placeholder": "搜索 SKU 编码或名称" }
+        ],
         "timeMode": "stock",
         "metrics": [],
         "overrides": {
@@ -51521,10 +51580,35 @@
             "label": "最大货龄（天）",
             "format": "decimal2"
           },
-          {"field": "branch_target_gap", "label": "分仓目标差额", "format": "decimal"},
-          {"field": "branch_target_turnover", "label": "分仓目标周转", "format": "decimal"}
+          { "field": "branch_target_gap", "label": "分仓目标差额", "format": "decimal" },
+          { "field": "branch_target_turnover", "label": "分仓目标周转", "format": "decimal" }
         ],
-        "filters": [{"name": "base", "label": "基地名称", "selectOptions": ["华东", "华南", "濮阳", "西南", "遂平", "郑州"]}, {"name": "category", "label": "品类", "selectOptions": ["汤圆", "饺子", "面点", "休闲", "馄饨", "预制食材", "火锅料", "粽子", "调理肉制品", "饼类", "饺鲜说", "未分类"]}, {"name": "search", "label": "SKU", "placeholder": "搜索 SKU 编码或名称"}],
+        "filters": [
+          {
+            "name": "base",
+            "label": "基地名称",
+            "selectOptions": ["华东", "华南", "濮阳", "西南", "遂平", "郑州"]
+          },
+          {
+            "name": "category",
+            "label": "品类",
+            "selectOptions": [
+              "汤圆",
+              "饺子",
+              "面点",
+              "休闲",
+              "馄饨",
+              "预制食材",
+              "火锅料",
+              "粽子",
+              "调理肉制品",
+              "饼类",
+              "饺鲜说",
+              "未分类"
+            ]
+          },
+          { "name": "search", "label": "SKU", "placeholder": "搜索 SKU 编码或名称" }
+        ],
         "gapIds": [],
         "timeMode": "health",
         "overrides": {
