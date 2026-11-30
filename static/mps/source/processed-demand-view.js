@@ -79,7 +79,7 @@ export function createProcessedDemand(
       react,
       view,
       'ProcessedDemand.hierarchy',
-      'all',
+      'base',
     );
     const hierarchyId = react.useId();
     const [fixedQuantitiesOpen, setFixedQuantitiesOpen] = useStepViewField(
@@ -110,7 +110,7 @@ export function createProcessedDemand(
         const next = new Set(previous);
         if (!next.has(key)) {
           next.add(key);
-          if (entry.kind.endsWith('category'))
+          if (entry.kind === 'national-category')
             for (const childKey of indexed.children.get(key)?.keys() ?? []) next.add(childKey);
         } else next.delete(key);
         return next;
@@ -1079,9 +1079,9 @@ export function createProcessedDemand(
               value: hierarchy,
               onChange: (event) => setHierarchy(event.target.value),
             },
-            h('option', { value: 'all' }, '全国和基地'),
             h('option', { value: 'base' }, '按基地查看'),
             h('option', { value: 'national' }, '全国汇总查看'),
+            h('option', { value: 'all' }, '全国和基地'),
           ),
           h(DemandAdjustmentUpload, { draft, result, batch, table, apply: applyBatch }),
           h('button', { className: 'mps-download', onClick: exportScope }, '下载当前范围需求'),

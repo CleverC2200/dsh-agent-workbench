@@ -17,6 +17,44 @@ const products = Array.from({ length: 62 }, (_, index) => ({
   group: index < 30 ? longGroup : index < 60 ? 'G2' : 'G3',
 }));
 
+test('七步导航与全宽会话工具栏共用抬头时互不遮挡', async (t) => {
+  const { page, frame } = await mpsPage(t, config, () => ({}));
+  await page.getByRole('button', { name: '中间区域最大，隐藏会话区' }).click();
+  const toolbar = page.locator('.agent-workbench-document-chrome-shared');
+  const nav = frame.getByRole('navigation', { name: '月主计划评估步骤' });
+  const jump = nav.getByRole('combobox', { name: '跳到评估步骤' });
+
+  for (const width of [1500, 1200]) {
+    await page.locator('#root').evaluate((root, width) => {
+      root.style.width = width + 'px';
+    }, width);
+    await expect(toolbar).toBeVisible();
+    await expect(frame.locator('html')).toHaveAttribute('data-shared-workbench-toolbar', '');
+
+    for (const step of ['需求确认', '本月预估发货', '产能评估与缺口']) {
+      await nav.getByRole('button', { name: new RegExp(step) }).click();
+      await expect(nav.locator('[aria-current="step"]')).toContainText(step);
+      const { x } = await toolbar.boundingBox();
+      const tabs = await nav.locator('.ap-page-tabs').boundingBox();
+      assert.ok(tabs.x + tabs.width <= x, `${width}px ${step}的导航侵入会话工具栏`);
+      if (await jump.isVisible()) {
+        const box = await jump.boundingBox();
+        assert.ok(box.x + box.width <= x, `${width}px ${step}的步骤下拉侵入会话工具栏`);
+      }
+    }
+  }
+  await jump.selectOption('check');
+  await expect(nav.locator('[aria-current="step"]')).toContainText('需求确认');
+  await page.getByRole('button', { name: '同时显示中间区域和会话区' }).click();
+  await page.locator('#root').evaluate((root) => {
+    root.style.width = '1000px';
+  });
+  await expect(frame.locator('html')).not.toHaveAttribute('data-shared-workbench-toolbar', '');
+  await expect(jump).toBeVisible();
+  await jump.selectOption('report');
+  await expect(nav.locator('[aria-current="step"]')).toContainText('产销存报告');
+});
+
 async function navigationPage(t) {
   const { page, frame } = await mpsPage(
     t,

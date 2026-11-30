@@ -94,6 +94,7 @@ async function skuPage(t, history = false) {
 
 test('搜索单品直接展开各基地SKU，下载仅含当前范围，清空恢复原浏览', async (t) => {
   const { page, frame, table } = await skuPage(t);
+  await frame.getByLabel('需求层级视角', { exact: true }).selectOption('all');
   const base = table.getByRole('button', { name: '基地 · 郑州', exact: true });
   await expect(base).toHaveAttribute('aria-expanded', 'false');
   await expect(table.getByText('SKU · A 产品甲', { exact: true })).toHaveCount(0);
@@ -167,10 +168,24 @@ test('全国视角逐层汇总大类、物料组和SKU，不重复累计多月�
 
 test('基地SKU修正后父级读取有效数量，全国汇总与明细下载一致且不挤占其他基地', async (t) => {
   const { frame, table, month } = await skuPage(t, true);
-  await frame.getByLabel('需求层级视角', { exact: true }).selectOption('base');
+  await expect(frame.getByLabel('需求层级视角', { exact: true })).toHaveValue('base');
+  await expect(
+    table.getByRole('columnheader', { name: '基地 / 大类 / 物料组 / SKU', exact: true }),
+  ).toBeVisible();
   const base = table.getByRole('button', { name: '基地 · 郑州', exact: true });
+  const category = table.getByRole('button', { name: '郑州 大类 · 汤圆', exact: true });
+  const group = table.getByRole('button', { name: '郑州 物料组 · G1 物料组甲', exact: true });
+  const sku = table.getByRole('rowheader', { name: /SKU · A 产品甲/ });
+  await expect(base).toHaveAttribute('aria-expanded', 'false');
+  await expect(category).toHaveCount(0);
   await base.press('Enter');
-  await table.getByRole('button', { name: '郑州 大类 · 汤圆', exact: true }).press('Enter');
+  await expect(category).toHaveAttribute('aria-expanded', 'false');
+  await expect(group).toHaveCount(0);
+  await category.press('Enter');
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  await expect(sku).toHaveCount(0);
+  await group.press('Enter');
+  await expect(sku).toBeVisible();
   const view = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
   await beginAdjustment(frame);
   await view.getByLabel(`汤圆 G1 A 郑州 ${month} 需求数量`, { exact: true }).fill('50');

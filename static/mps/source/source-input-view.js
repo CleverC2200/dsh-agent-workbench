@@ -89,6 +89,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       [draft, categorySources],
     );
     const endMonth = calculated.endMonth;
+    const endMonthLabel = endMonth.replace('-', '');
+    const recentPeriodLabel = `${calculated.recent[0].replace('-', '')}–${endMonthLabel}`;
     const [preview, setPreview] = react.useState(null);
     const [page, setPage] = react.useState(0);
     const [showExcluded, setShowExcluded] = react.useState(false);
@@ -835,6 +837,12 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
             ...(showCheckIssues ? ['核对说明'] : []),
           ],
           basicRows,
+          {
+            基期实绩: `${endMonthLabel} 发货`,
+            三月实绩: `${recentPeriodLabel} 发货合计`,
+            三月计划量: `${recentPeriodLabel} 计划量`,
+            三月占比合计: `${recentPeriodLabel} 历史发货占比合计`,
+          },
         ),
         preview &&
           h(
