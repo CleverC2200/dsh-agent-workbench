@@ -69,6 +69,7 @@ const percent = (value) =>
 
 export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPart }) {
   const h = react.createElement;
+  const periodHeader = (period, label) => h(react.Fragment, null, period, h('br'), label);
   const PlanRates = createPlanRates(react, { Dialog, table, downloadCsv });
   const GrowthAnomalyReport = createGrowthAnomalyReport(react, { table, downloadCsv });
   return function SourceInputs({
@@ -838,10 +839,10 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           ],
           basicRows,
           {
-            基期实绩: `${endMonthLabel} 发货`,
-            三月实绩: `${recentPeriodLabel} 发货合计`,
-            三月计划量: `${recentPeriodLabel} 计划量`,
-            三月占比合计: `${recentPeriodLabel} 历史发货占比合计`,
+            基期实绩: periodHeader(endMonthLabel, '发货'),
+            三月实绩: periodHeader(recentPeriodLabel, '发货合计'),
+            三月计划量: periodHeader(recentPeriodLabel, '计划量'),
+            三月占比合计: periodHeader(recentPeriodLabel, '历史发货占比合计'),
           },
         ),
         preview &&

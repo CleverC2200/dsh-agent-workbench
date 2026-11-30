@@ -308,12 +308,12 @@ test('source checks read allnum planned pieces for the same explicit window in b
   await expect(section.locator('.mps-download')).toHaveCount(1);
   const headers = section.getByRole('columnheader');
   for (const [index, name] of [
-    '202609 发货',
-    '202607–202609 发货合计',
-    '202607–202609 计划量',
-    '202607–202609 历史发货占比合计',
+    '202609\n发货',
+    '202607–202609\n发货合计',
+    '202607–202609\n计划量',
+    '202607–202609\n历史发货占比合计',
   ].entries())
-    await expect(headers.nth(index + 1)).toHaveText(name);
+    await expect.poll(() => headers.nth(index + 1).innerText()).toBe(name);
   const row = section
     .locator('tbody tr')
     .filter({ has: frame.getByRole('cell', { name: '汤圆', exact: true }) });
@@ -330,12 +330,12 @@ test('source checks read allnum planned pieces for the same explicit window in b
   await frame.getByLabel('提报口径', { exact: true }).selectOption('adjust');
   await expect(section.locator('.dc-card-head')).toContainText('至 2026-10');
   for (const [index, name] of [
-    '202610 发货',
-    '202608–202610 发货合计',
-    '202608–202610 计划量',
-    '202608–202610 历史发货占比合计',
+    '202610\n发货',
+    '202608–202610\n发货合计',
+    '202608–202610\n计划量',
+    '202608–202610\n历史发货占比合计',
   ].entries())
-    await expect(headers.nth(index + 1)).toHaveText(name);
+    await expect.poll(() => headers.nth(index + 1).innerText()).toBe(name);
   await expect(row.locator('td').nth(3)).toHaveText('120');
   await expect(row).toContainText('100.00%');
   await expect(section).toContainText('2026-08 至 2026-10');
