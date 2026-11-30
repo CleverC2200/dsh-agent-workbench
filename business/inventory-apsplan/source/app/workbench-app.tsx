@@ -21,6 +21,7 @@ import {
   stockCoverageObservation,
 } from 'dsh-agent-manage/aps-compute/classified-stock';
 import { productHierarchy, sourceDateLabel as readSourceDateLabel } from './data/product-hierarchy';
+import { MesProductionCutoff } from './mes-production-cutoff';
 import { scopedData } from 'dsh-agent-manage/aps-compute/adapter';
 void 'use client';
 
@@ -2980,7 +2981,7 @@ function IntelligentWorkbenchPage({
         gap: `${productionObservation.count}/${productionObservation.total} 条有效记录，排除 ${productionObservation.excluded} 条异常`,
         status: '有效范围',
         tone: 'neutral',
-        period: `本期累计 · 截至${live?.data?.end ?? '-'}`,
+        period: <MesProductionCutoff day={sourceDateLabel('production')} />,
         deltaDirection: 'none',
         yoyDirection: 'none',
       };
@@ -3043,9 +3044,13 @@ function IntelligentWorkbenchPage({
           : '暂不可用',
       tone: hasTarget && present ? (met ? 'good' : progress ? 'warning' : 'critical') : 'neutral',
       period:
-        item.statistic === '快照指标'
-          ? `${previousStockSnapshot ? '上一快照' : '最新快照'} · 截至${stockSnapshotLabel}`
-          : `本期累计 · 截至${live?.data?.end ?? '-'}`,
+        item.statistic === '快照指标' ? (
+          `${previousStockSnapshot ? '上一快照' : '最新快照'} · 截至${stockSnapshotLabel}`
+        ) : item.name === '生产计划达成率' ? (
+          <MesProductionCutoff day={sourceDateLabel('production')} />
+        ) : (
+          `本期累计 · 截至${live?.data?.end ?? '-'}`
+        ),
       deltaDirection: Number.isFinite(datum.change) ? (datum.change < 0 ? 'down' : 'up') : 'none',
       yoyDirection: datum.yoy === null ? 'none' : datum.yoy < 0 ? 'down' : 'up',
     };
@@ -5574,6 +5579,11 @@ export default function Home({
       ? `上一快照 · 截至${day}`
       : `最新快照 · 截至${day}`;
   };
+  const metricPeriod = (name: string) => {
+    if (liveData && name === '生产计划达成率')
+      return <MesProductionCutoff day={readSourceDateLabel(live.data, 'production')} />;
+    return drillStatisticType(name) === '快照指标' ? stockSnapshotPeriod(name) : periodMeta.current;
+  };
   const budgetMissingNote = liveMetricNotes['销售预算达成率']?.detail;
   const salesOrgMetrics = (path: string) => {
     if (!liveData) return demoSalesOrgMetrics(path);
@@ -6126,9 +6136,7 @@ export default function Home({
           className={`kpi-period-label ${drillStatisticType(kpi.name) === '快照指标' ? 'snapshot' : 'cumulative'}`}
         >
           <span>{drillStatisticType(kpi.name)}</span>
-          {drillStatisticType(kpi.name) === '快照指标'
-            ? stockSnapshotPeriod(kpi.name)
-            : periodMeta.current}
+          {metricPeriod(kpi.name)}
         </div>
         <div className="kpi-value">
           <strong>{Number.isFinite(displayValue) ? formatNumber(displayValue, 2) : '-'}</strong>
@@ -8328,11 +8336,7 @@ export default function Home({
                             className={`statistic-type-cell ${drillStatisticType(meta.name) === '快照指标' ? 'snapshot' : 'cumulative'}`}
                           >
                             {drillStatisticType(meta.name)}
-                            <small>
-                              {drillStatisticType(meta.name) === '快照指标'
-                                ? stockSnapshotPeriod(meta.name)
-                                : periodMeta.current}
-                            </small>
+                            <small>{metricPeriod(meta.name)}</small>
                           </span>
                         )}
                         {analysisScope === 'production' && (
@@ -8359,6 +8363,11 @@ export default function Home({
                           {Number.isFinite(datum.current)
                             ? `${formatNumber(datum.current, 2)}${meta.unit}`
                             : '—'}
+                          {liveData &&
+                            analysisScope === 'production' &&
+                            meta.name === '生产计划达成率' && (
+                              <small className="kpi-source-note">{metricPeriod(meta.name)}</small>
+                            )}
                           {analysisScope === 'production' &&
                             ['库存量', '可发货天数'].includes(meta.name) &&
                             stockSnapshotIsPrevious(
