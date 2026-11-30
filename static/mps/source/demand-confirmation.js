@@ -668,7 +668,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           { className: 'dc-calculation-heading' },
           h('h3', {}, definition.title),
           showSourceData &&
-            rows.length > 0 &&
+            (rows.length > 0 || (business && amountRows.length > 0)) &&
             h(
               CalculationHelp,
               { title: definition.title + ' · 口径说明' },

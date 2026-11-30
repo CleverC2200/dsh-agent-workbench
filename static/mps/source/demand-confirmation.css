@@ -1777,7 +1777,7 @@
     max-inline-size: 100%;
     border-block-end: 0;
   }
-  .mps-report-details[open]:has(> .mps-disclosure-toolbar) > summary {
+  .mps-report-details[open]:not(.dc-results):has(> .mps-disclosure-toolbar) > summary {
     align-self: flex-start;
   }
   .mps-report-details[open]:has(> .mps-disclosure-toolbar > .dc-help:first-child) > summary {

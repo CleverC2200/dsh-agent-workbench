@@ -389,7 +389,10 @@ test('版本切换后的迟到金额响应不覆盖新版本，切回旧版本�
   await expect(frame.getByRole('region', { name: '产品明细', exact: true })).toContainText(
     '1 个产品',
   );
-  await expect(source).toContainText('最终计划总金额：120.00元');
+  await source.getByRole('button', { name: '口径说明', exact: true }).click();
+  const help = source.getByRole('region', { name: '计划提报数据 · 口径说明', exact: true });
+  await expect(help).toBeVisible();
+  await expect(help).toContainText('最终计划总金额：120.00元');
   releaseOld();
   await expect(source).not.toContainText('990.00元');
   await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2026-11');

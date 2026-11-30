@@ -1695,7 +1695,7 @@ export function createWorkflow(
             batch,
             hint: '',
           })
-        : filtersTarget && createPortal(filterBar, filtersTarget),
+        : active && (filtersTarget ? createPortal(filterBar, filtersTarget) : filterBar),
       step !== 'process' &&
         h(ShipmentScopeNotice, {
           scope: result.categoryComputation.shipmentScope,
