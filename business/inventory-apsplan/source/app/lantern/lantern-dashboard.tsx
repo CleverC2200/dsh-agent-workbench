@@ -27,6 +27,7 @@ import {
 } from 'dsh-agent-manage/aps-compute/sales-org-hierarchy';
 import {
   comparisonPeriods,
+  customerPageSize,
   lanternCategory,
   latestBusinessDate,
   observe,
@@ -232,6 +233,11 @@ function useLanternFacts(
     product,
     categoryView = false,
     organization = false,
+    warehouseView = false,
+    warehouseCode,
+    customerCode,
+    customerPage,
+    customerKeyword,
     enabled = true,
   }: {
     inventoryScope?: InventoryScope;
@@ -239,6 +245,11 @@ function useLanternFacts(
     product?: ProductFilters;
     categoryView?: boolean;
     organization?: boolean;
+    warehouseView?: boolean;
+    warehouseCode?: string;
+    customerCode?: string;
+    customerPage?: number;
+    customerKeyword?: string;
     enabled?: boolean;
   } = {},
 ) {
@@ -270,6 +281,11 @@ function useLanternFacts(
     level,
     categoryView,
     organization,
+    warehouseView,
+    warehouseCode,
+    customerCode,
+    customerPage,
+    customerKeyword,
     revision,
     queryIdentity,
     freshness,
@@ -288,6 +304,11 @@ function useLanternFacts(
         only,
         categoryView,
         organization,
+        warehouseView,
+        warehouseCode,
+        customerCode,
+        customerPage,
+        customerKeyword,
         product:
           category === undefined
             ? undefined
@@ -318,7 +339,7 @@ function useLanternFacts(
             setState((current) => (current?.key === key ? { ...current, busy: false } : current));
         },
       );
-    const timer = sku || group ? window.setTimeout(load, 220) : undefined;
+    const timer = sku || group || customerKeyword ? window.setTimeout(load, 220) : undefined;
     if (timer === undefined) load();
     return () => {
       clearTimeout(timer);
@@ -340,6 +361,11 @@ function useLanternFacts(
     level,
     categoryView,
     organization,
+    warehouseView,
+    warehouseCode,
+    customerCode,
+    customerPage,
+    customerKeyword,
     enabled,
   ]);
   return {
@@ -556,7 +582,9 @@ function useHistoricalFacts(
   product?: ProductFilters,
   organization = false,
   categoryView = false,
+  inventoryDetails: { warehouseView?: boolean; warehouseCode?: string; customerCode?: string } = {},
 ): History {
+  const { warehouseView, warehouseCode, customerCode } = inventoryDetails;
   const queryIdentity = useQueryIdentity();
   const freshness = configuredQueryFreshAfter();
   const {
@@ -575,6 +603,9 @@ function useHistoricalFacts(
     key,
     organization,
     categoryView,
+    warehouseView,
+    warehouseCode,
+    customerCode,
     view,
     from,
     to,
@@ -612,6 +643,9 @@ function useHistoricalFacts(
           inventoryScope,
           categoryView,
           organization,
+          warehouseView,
+          warehouseCode,
+          customerCode,
           product:
             category === undefined
               ? undefined
@@ -642,6 +676,9 @@ function useHistoricalFacts(
     queryKey,
     categoryView,
     organization,
+    warehouseView,
+    warehouseCode,
+    customerCode,
     category,
     classification,
     series,
@@ -1357,7 +1394,7 @@ function SalesTableHeader({ name, columns }: { name: string; columns: readonly S
 
 type ProductNode = { name: string; code?: string; children?: readonly ProductNode[] };
 type ProductRow = { node: ProductNode; path: readonly string[] };
-type VisibleProductRow = ProductRow & { level: number; expanded?: boolean };
+type VisibleProductRow = ProductRow & { level: number; expanded?: boolean; levelLabel?: string };
 const lanternCategoryRoot: ProductNode = { name: lanternCategory };
 
 function buildProductTree(rows: ReturnType<typeof productFacts>): ProductNode[] {
@@ -1463,6 +1500,8 @@ function ProductDetailTable({
   targets = salesTargets,
   summary,
   baseRows = false,
+  organizationLabel,
+  emptyText,
   cells,
 }: {
   metric: string;
@@ -1475,6 +1514,8 @@ function ProductDetailTable({
   targets?: ReadonlyMap<string, string>;
   summary?: ReadonlyMap<string, React.ReactNode>;
   baseRows?: boolean;
+  organizationLabel?: '基地' | '分仓' | '客户';
+  emptyText?: string;
   cells?: (path: readonly string[]) => ReturnType<typeof rowCells>;
 }) {
   return (
@@ -1485,7 +1526,7 @@ function ProductDetailTable({
       aria-label="商品明细表格"
     >
       <table aria-label={`${metric}商品明细`}>
-        <SalesTableHeader name={baseRows ? '基地' : '商品层级'} columns={columns} />
+        <SalesTableHeader name={organizationLabel ?? '商品层级'} columns={columns} />
         <tbody>
           {summary && (
             <tr>
@@ -1499,9 +1540,9 @@ function ProductDetailTable({
             </tr>
           )}
           {rows.length ? (
-            rows.map(({ node, path, level, expanded }) => {
+            rows.map(({ node, path, level, expanded, levelLabel }) => {
               const values = cells?.(path);
-              const rowLevel = baseRows ? '基地' : productLevels[level];
+              const rowLevel = levelLabel ?? productLevels[level];
               const label = baseRows
                 ? `查看${node.name}品类`
                 : `${expanded ? '折叠' : '展开'}${node.name}`;
@@ -1556,7 +1597,8 @@ function ProductDetailTable({
             <tr>
               <td colSpan={columns.length + 2}>
                 <span role="status">
-                  {hasKeyword ? '未找到匹配的商品。' : `当前快照暂无「${category}」商品明细。`}
+                  {emptyText ||
+                    (hasKeyword ? '未找到匹配的商品。' : `当前快照暂无「${category}」商品明细。`)}
                 </span>
               </td>
             </tr>
@@ -1584,7 +1626,7 @@ function SalesFilterSelect({
 }: {
   label: string;
   value: string;
-  options: readonly { name: string }[];
+  options: readonly { id?: string; name: string }[];
   onChange: (value: string) => void;
   disabled?: boolean;
   emptyLabel?: string;
@@ -1643,8 +1685,8 @@ function SalesFilterSelect({
   }, [position]);
 
   const entries = [
-    { id: '', name: `全部${label}` },
-    ...Array.from(new Set(options.map(({ name }) => name)), (name) => ({ id: name, name })),
+    { id: '', name: emptyLabel || `全部${label}` },
+    ...new Map(options.map(({ id = '', name }) => [id || name, { id: id || name, name }])).values(),
   ];
   const expanded = Boolean(position) && !disabled;
   return (
@@ -1667,7 +1709,9 @@ function SalesFilterSelect({
           }
         }}
       >
-        <span id={`${id}-value`}>{value || emptyLabel || `全部${label}`}</span>
+        <span id={`${id}-value`}>
+          {entries.find(({ id }) => id === value)?.name ?? entries[0].name}
+        </span>
         <ChevronDown aria-hidden="true" />
       </button>
       {expanded &&
@@ -1752,6 +1796,9 @@ function SalesSearch({
           id={id}
           ref={input}
           type="search"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
           placeholder={placeholder}
           value={value}
           onChange={(event) => onChange(event.currentTarget.value)}
@@ -1919,9 +1966,15 @@ function ProductMetricList({
   const [selected, setSelected] = useState(0);
   const [dimension, setDimension] = useState(0);
   const [base, setBase] = useState('');
+  const [customerKeyword, setCustomerKeyword] = useState('');
+  const [customerPage, setCustomerPage] = useState(0);
+  const [expandedCustomer, setExpandedCustomer] = useState('');
   const [product, setProduct] = useState(emptyProductFilters);
-  const canBrowseBases = inventoryScope !== 'customer';
+  const customerView = inventoryScope === 'customer';
+  const canBrowseBases = !customerView;
   const byBase = canBrowseBases && dimension === 1;
+  const warehouseView = inventoryScope === 'branch' && byBase;
+  const organizationLabel = inventoryScope === 'branch' ? '分仓' : '基地';
   const categoryView = !byBase;
   const active = metrics[selected - 1];
   const keys: Parameters<typeof productFacts>[1] =
@@ -1931,35 +1984,71 @@ function ProductMetricList({
         ? ['base', 'branch']
         : [inventoryScope];
   const needsDetail = product.level > 0 || Boolean(product.group.trim() || product.sku.trim());
-  const baseNames = new Set(
-    productFacts(facts, keys).flatMap(({ base }) =>
-      typeof base === 'string' && base.trim() ? [base] : [],
-    ),
-  );
-  const bases = [...baseNames]
-    .sort((a, b) => a.localeCompare(b, 'zh-CN'))
-    .map((name) => ({ name }));
   const categoryData = useLanternFacts(module, period, {
     inventoryScope,
     categoryView,
+    warehouseView,
+    customerPage: customerView ? customerPage : undefined,
+    customerKeyword: customerView ? customerKeyword.trim() : undefined,
     only: active?.key,
-    enabled: categoryView,
+    enabled: categoryView || warehouseView,
   });
   const detail = useLanternFacts(module, period, {
     inventoryScope,
     categoryView,
+    warehouseView,
+    warehouseCode: warehouseView ? base : undefined,
+    customerCode: customerView ? expandedCustomer : undefined,
     only: active?.key,
     product,
-    enabled: needsDetail,
+    enabled: needsDetail && (!customerView || Boolean(expandedCustomer)),
   });
-  const aggregateFacts = categoryView ? categoryData.facts : facts;
+  const aggregateFacts = categoryView || warehouseView ? categoryData.facts : facts;
   const tableFacts = needsDetail ? detail.facts : aggregateFacts;
-  const listBusy = needsDetail ? detail.busy : categoryData.busy;
+  const listBusy = categoryData.busy || (needsDetail && detail.busy);
+  const organizationOptions = new Map<string, string>();
+  const customers = new Map<string, string>();
+  for (const row of productFacts(warehouseView ? aggregateFacts : facts, keys)) {
+    if (typeof row.base !== 'string' || !row.base.trim()) continue;
+    const name =
+      warehouseView && typeof row.warehouse_name === 'string' ? row.warehouse_name.trim() : '';
+    if (name || !organizationOptions.has(row.base))
+      organizationOptions.set(row.base, name || row.base);
+  }
+  const customerFacts = customerView ? productFacts(aggregateFacts, ['customer']) : [];
+  if (customerView) {
+    for (const row of customerFacts.slice(0, customerPageSize)) {
+      if (typeof row.customer_code !== 'string' || !row.customer_code.trim()) continue;
+      const name = typeof row.customer_name === 'string' ? row.customer_name.trim() : '';
+      if (name || !customers.has(row.customer_code))
+        customers.set(row.customer_code, name || row.customer_code);
+    }
+  }
+  const optionRows = (options: ReadonlyMap<string, string>) =>
+    [...options]
+      .sort(([, a], [, b]) => a.localeCompare(b, 'zh-CN'))
+      .map(([id, name]) => ({ id, name }));
+  const bases = optionRows(organizationOptions);
+  const customerOptions = [...customers];
   const categories = useMemo(() => {
-    if (byBase && !base) return emptyProductCategories;
-    const rows = buildProductTree(productFacts(tableFacts, keys, { base: base || undefined }));
+    if ((byBase && !base) || (customerView && !expandedCustomer)) return emptyProductCategories;
+    const rows = buildProductTree(
+      productFacts(tableFacts, keys, {
+        base: base || undefined,
+        customer: expandedCustomer || undefined,
+      }),
+    );
     return rows.length ? rows : [lanternCategoryRoot];
-  }, [tableFacts, module, inventoryScope, base, byBase]);
+  }, [
+    tableFacts,
+    module,
+    inventoryScope,
+    base,
+    byBase,
+    customerView,
+    expandedCustomer,
+    needsDetail,
+  ]);
   const products = useProductFilters(
     categories,
     setProduct,
@@ -1969,23 +2058,37 @@ function ProductMetricList({
   const history = useHistoricalFacts(
     period,
     module,
-    !listBusy && keys.some((key) => tableFacts[key]?.status === 'ready') ? active?.key : undefined,
+    !customerView && !listBusy && keys.some((key) => tableFacts[key]?.status === 'ready')
+      ? active?.key
+      : undefined,
     inventoryScope,
     needsDetail ? product : undefined,
     false,
     categoryView,
+    { warehouseView, warehouseCode: warehouseView ? base || undefined : undefined },
+  );
+  const customerHistory = useHistoricalFacts(
+    period,
+    module,
+    customerView && expandedCustomer && !listBusy ? active?.key : undefined,
+    inventoryScope,
+    needsDetail ? product : undefined,
+    false,
+    categoryView,
+    { customerCode: expandedCustomer },
   );
   const definitions = module === 'production' ? production : inventoryMetrics(inventoryScope);
   const labels = ['指标总览', ...metrics.map(({ name }) => name)];
   const comparisons = salesComparisonColumns[view];
-  const summaryMetrics = categoryView
-    ? definitions.map((definition) =>
-        metricValue(
-          definition,
-          observe(definition.key, aggregateFacts, period, {}, inventoryScope),
-        ),
-      )
-    : metrics;
+  const summaryMetrics =
+    categoryView && !customerView
+      ? definitions.map((definition) =>
+          metricValue(
+            definition,
+            observe(definition.key, aggregateFacts, period, {}, inventoryScope),
+          ),
+        )
+      : metrics;
   const summaryActive = summaryMetrics.find((metric) => metric.key === active?.key);
   function showsAssessment(name: string) {
     return (
@@ -2091,12 +2194,49 @@ function ProductMetricList({
     setDimension(index);
   }
 
+  function expandCustomer(code: string) {
+    setExpandedCustomer(code);
+    products.reset();
+  }
+
+  function changeCustomerPage(page: number) {
+    setCustomerPage(page);
+    expandCustomer('');
+  }
+
+  const customerRows: VisibleProductRow[] = customerOptions.flatMap(([id, name]) => {
+    const open = expandedCustomer === id;
+    const row = {
+      node: { name, code: name === id ? undefined : id },
+      path: [id],
+      level: 0,
+      expanded: open,
+      levelLabel: '客户',
+    };
+    return open
+      ? [
+          row,
+          ...products.tableProps.rows.map((item) => ({
+            ...item,
+            path: [id, ...item.path],
+            level: item.level + 1,
+            levelLabel: productLevels[item.level],
+          })),
+        ]
+      : [row];
+  });
+
   return (
     <section className="lantern-list lantern-sales-list" aria-labelledby={`${id}-heading`}>
       <div className="lantern-list-toolbar">
         <h2 id={`${id}-heading`}>指标清单</h2>
         <span className="lantern-drilldown-path">
-          {(byBase ? ['基地', ...productLevels] : productLevels).join(' › ')}
+          {(customerView
+            ? ['客户', ...productLevels]
+            : byBase
+              ? [organizationLabel, ...productLevels]
+              : productLevels
+          ).join(' › ')}
         </span>
       </div>
       <div className="lantern-sales-panel">
@@ -2141,7 +2281,7 @@ function ProductMetricList({
                   selectTabWithKeyboard(event, dimension, 2, switchDimension, false)
                 }
               >
-                {['品类维度', '基地维度'].map((label, index) => (
+                {['品类维度', `${organizationLabel}维度`].map((label, index) => (
                   <button
                     key={label}
                     type="button"
@@ -2158,50 +2298,118 @@ function ProductMetricList({
               </div>
             )}
             {byBase && (
-              <SalesFilterSelect label="基地" value={base} options={bases} onChange={selectBase} />
+              <SalesFilterSelect
+                label={organizationLabel}
+                value={base}
+                options={bases}
+                onChange={selectBase}
+              />
             )}
-            {products.controls}
+            {customerView && (
+              <SalesSearch
+                label="客户"
+                value={customerKeyword}
+                placeholder="搜索客户名称或编码"
+                onChange={(value) => {
+                  setCustomerKeyword(value);
+                  changeCustomerPage(0);
+                }}
+              />
+            )}
+            {customerView && !expandedCustomer ? (
+              <span className="lantern-fixed-category">
+                品类 <strong>{lanternCategory}</strong>
+              </span>
+            ) : (
+              products.controls
+            )}
           </div>
           <div
             id={`${id}-dimension-panel`}
             role={canBrowseBases ? 'tabpanel' : undefined}
             aria-labelledby={canBrowseBases ? `${id}-dimension-${dimension}` : undefined}
           >
-            {history.busy && <p role="status">正在读取清单同期数据…</p>}
-            {(categoryView || needsDetail) &&
-              Object.values(tableFacts).some((source) => source.status === 'failed') && (
-                <p role="status">部分商品指标查询失败</p>
-              )}
+            {(history.busy || customerHistory.busy) && <p role="status">正在读取清单同期数据…</p>}
+            {(categoryView || warehouseView || needsDetail) &&
+              [...Object.values(aggregateFacts), ...Object.values(tableFacts)].some(
+                (source) => source.status === 'failed',
+              ) && <p role="status">部分商品指标查询失败</p>}
             <ProductDetailTable
               {...products.tableProps}
               metric={active?.name ?? labels[0]}
               columns={columns}
               targets={targets}
-              summary={!byBase && !products.filtering ? summary : undefined}
+              summary={
+                !byBase && !products.filtering && !customerKeyword.trim() ? summary : undefined
+              }
               category={[byBase ? base : '', products.tableProps.category]
                 .filter(Boolean)
                 .join(' / ')}
               loading={listBusy}
               baseRows={showBaseRows}
+              organizationLabel={customerView ? '客户' : byBase ? organizationLabel : undefined}
+              emptyText={customerView ? '当前范围内没有匹配的客户。' : undefined}
               cells={(path) =>
                 rowCells(
                   active
                     ? definitions.filter((definition) => definition.key === active.key)
                     : definitions,
-                  !showBaseRows && path.length > 1 ? tableFacts : aggregateFacts,
+                  path.length > (customerView ? 2 : 1) ? tableFacts : aggregateFacts,
                   period,
-                  showBaseRows ? { base: path[0] } : { base: base || undefined, product: path },
+                  customerView
+                    ? { customer: path[0], product: path.length > 1 ? path.slice(1) : undefined }
+                    : showBaseRows
+                      ? { base: path[0] }
+                      : { base: base || undefined, product: path },
                   inventoryScope,
-                  history,
+                  customerView
+                    ? path[0] === expandedCustomer
+                      ? customerHistory
+                      : undefined
+                    : history,
                 )
               }
               {...(showBaseRows
                 ? {
-                    rows: bases.map((node) => ({ node, path: [node.name], level: 0 })),
+                    rows: bases.map(({ id, name }) => ({
+                      node: { name, code: id === name ? undefined : id },
+                      path: [id],
+                      level: 0,
+                      levelLabel: organizationLabel,
+                    })),
                     onDrill: ([name]) => selectBase(name),
                   }
                 : {})}
+              {...(customerView
+                ? {
+                    rows: customerRows,
+                    onDrill: ([customer, ...path]) => {
+                      if (path.length) products.tableProps.onDrill(path);
+                      else expandCustomer(expandedCustomer === customer ? '' : customer);
+                    },
+                  }
+                : {})}
             />
+            {customerView &&
+              (listBusy || customerFacts.length > customerPageSize || customerPage > 0) && (
+                <nav aria-label="客户列表分页" className="lantern-customer-pagination">
+                  <button
+                    type="button"
+                    disabled={customerPage === 0 || listBusy}
+                    onClick={() => changeCustomerPage(customerPage - 1)}
+                  >
+                    上一页
+                  </button>
+                  <span aria-live="polite">第 {customerPage + 1} 页</span>
+                  <button
+                    type="button"
+                    disabled={customerFacts.length <= customerPageSize || listBusy}
+                    onClick={() => changeCustomerPage(customerPage + 1)}
+                  >
+                    下一页
+                  </button>
+                </nav>
+              )}
           </div>
         </div>
       </div>

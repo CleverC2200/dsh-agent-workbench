@@ -2711,6 +2711,143 @@ test('APS workspace tabs switch and align with the toolbar edge without a return
   assert.deepEqual(errors, []);
 });
 
+test('汤圆看板沿用经营简报底色，按实际分仓和客户逐级下钻', async (t) => {
+  const { page, frame, calls, errors } = await mount(
+    t,
+    'apsplan',
+    1280,
+    ({ queryId, parameters }, result) => {
+      if (queryId === 'lantern.stock-dates')
+        result.rows = ['base', 'branch', 'all'].map((scope) => ({
+          scope,
+          day: parameters.end_day,
+        }));
+      if (queryId === 'lantern.customer-date') result.rows = [{ day: parameters.end_day }];
+      if (queryId === 'lantern.warehouse-inventory')
+        Object.assign(result.rows[0], { base: 'W01', warehouse_name: '北方分仓', sku: null });
+      if (queryId === 'lantern.customer-inventory') {
+        if (parameters.offset === 50) {
+          result.rows = [
+            {
+              ...Object.fromEntries(result.returnedColumns.map((column) => [column, null])),
+              customer_code: 'C51',
+              customer_name: '第二页客户',
+              category: '汤圆',
+              inventory: 100,
+            },
+          ];
+          return result;
+        }
+        Object.assign(result.rows[0], {
+          customer_code: 'C01',
+          customer_name: '测试客户甲',
+          sku: parameters.sku_detail ? 'sku-A-000' : null,
+          item: parameters.sku_detail ? '系列甲' : null,
+          material: parameters.sku_detail ? '物料组甲' : null,
+        });
+        if (!parameters.customer_pattern && !parameters.customer_code) {
+          result.rows.push({
+            ...result.rows[0],
+            customer_code: 'C02',
+            customer_name: '测试客户乙',
+          });
+          for (let index = 3; index <= 51; index += 1) {
+            result.rows.push({
+              ...result.rows[0],
+              customer_code: `C${index}`,
+              customer_name: `测试客户 ${index}`,
+            });
+          }
+        }
+      }
+      if (queryId === 'lantern.product-directory')
+        Object.assign(result.rows[0], {
+          sku: 'sku-A-000',
+          category: '汤圆',
+          product_class: '基础汤圆',
+          item: '系列甲',
+          material: '物料组甲',
+        });
+      return result;
+    },
+  );
+  const briefing = frame.locator('.intelligent-workspace-page > .intelligent-hero');
+  const background = await briefing.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  const hostBody = frame.locator('body');
+  const useDarkTheme = (dark) =>
+    hostBody.evaluate((element, enabled) => {
+      element.toggleAttribute('data-ds-dark-theme', enabled);
+    }, dark);
+  await useDarkTheme(true);
+  const darkBackground = await briefing.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  assert.notEqual(darkBackground, background);
+  await useDarkTheme(false);
+
+  await frame.getByRole('button', { name: '汤圆订制看板' }).click();
+  const dashboard = frame.locator('.lantern-dashboard');
+  await dashboard.getByRole('tab', { name: '生产供应链', exact: true }).click();
+  const insight = dashboard.getByRole('region', { name: '汤圆指标分析' });
+  await expect(insight).toHaveCSS('background-color', background);
+  await useDarkTheme(true);
+  await expect(insight).toHaveCSS('background-color', darkBackground);
+  await useDarkTheme(false);
+  await page.setViewportSize({ width: 560, height: 900 });
+  await dashboard.getByRole('tab', { name: '库存', exact: true }).click();
+  await dashboard.getByRole('tab', { name: '分仓库存', exact: true }).click();
+  await dashboard.getByRole('tab', { name: '分仓维度', exact: true }).click();
+  await expect(dashboard.getByRole('columnheader', { name: '分仓', exact: true })).toBeVisible();
+  await expect(dashboard.getByRole('row', { name: /北方分仓/ })).toContainText('W01');
+  await expect(dashboard.getByRole('tab', { name: '基地维度', exact: true })).toHaveCount(0);
+
+  await dashboard.getByRole('tab', { name: '客户库存', exact: true }).click();
+  const customer = dashboard.getByRole('searchbox', { name: '客户', exact: true });
+  assert.equal(
+    calls.some(
+      ({ queryId, parameters }) =>
+        queryId === 'lantern.customer-inventory' && parameters.sku_detail,
+    ),
+    false,
+  );
+  await expect(dashboard.getByRole('columnheader', { name: '客户', exact: true })).toBeVisible();
+  await expect(dashboard.getByRole('row', { name: /测试客户乙/ })).toBeVisible();
+  const pagination = dashboard.getByRole('navigation', { name: '客户列表分页' });
+  await pagination.getByRole('button', { name: '下一页', exact: true }).click();
+  await expect(dashboard.getByRole('row', { name: /第二页客户/ })).toBeVisible();
+  await expect(pagination.getByRole('button', { name: '下一页', exact: true })).toBeDisabled();
+  await pagination.getByRole('button', { name: '上一页', exact: true }).click();
+  await expect(dashboard.getByRole('row', { name: /测试客户乙/ })).toBeVisible();
+  await customer.fill('C01');
+  await expect(dashboard.getByRole('row', { name: /测试客户乙/ })).toHaveCount(0);
+  const customerRow = dashboard.getByRole('button', { name: '展开测试客户甲', exact: true });
+  await customerRow.focus();
+  await customerRow.press('Enter');
+  await expect(
+    dashboard.getByRole('button', { name: '折叠测试客户甲', exact: true }),
+  ).toHaveAttribute('aria-expanded', 'true');
+  await dashboard.getByRole('button', { name: '展开汤圆', exact: true }).click();
+  await expect(dashboard.getByRole('row', { name: /基础汤圆/ })).toBeVisible();
+  await expect(dashboard.getByRole('row', { name: /测试客户甲/ })).toBeVisible();
+  assert.ok(
+    calls.some(
+      ({ queryId, parameters }) =>
+        queryId === 'lantern.customer-inventory' && parameters.customer_pattern === '%c01%',
+    ),
+  );
+  assert.ok(
+    calls.some(
+      ({ queryId, parameters }) =>
+        queryId === 'lantern.customer-inventory' &&
+        parameters.customer_code === 'C01' &&
+        parameters.sku_detail,
+    ),
+  );
+  assert.deepEqual(errors, []);
+});
+
 test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块', async (t) => {
   const { frame, calls, errors } = await mount(
     t,

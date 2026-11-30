@@ -20521,9 +20521,19 @@ body {
 .intelligent-operating-metrics .intelligent-hero-stats > button:hover strong {
   color: var(--v02-primary) !important;
 }
+body[data-ds-dark-theme] {
+  --aps-briefing-surface: var(--workbench-brand-soft);
+}
+.intelligent-workspace-page > .intelligent-hero,
+.lantern-dashboard .lantern-insight {
+  background: var(--aps-briefing-surface, #fff7f7);
+}
+body[data-ds-dark-theme] .intelligent-hero .intelligent-briefing h2,
+body[data-ds-dark-theme] .intelligent-hero .intelligent-briefing p {
+  color: var(--workbench-text);
+}
 .intelligent-workspace-page > .intelligent-hero {
   border-radius: var(--v02-radius-panel);
-  background: #fff7f7;
   border: 1px solid #f2dadd;
   display: block;
   overflow: hidden;
