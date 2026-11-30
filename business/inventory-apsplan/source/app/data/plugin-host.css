@@ -727,22 +727,79 @@ html.aps-plugin-host dialog.frozen-metric-help {
   border-radius: 12px;
   box-shadow: 0 16px 56px rgb(25 31 43 / 18%);
 }
-.frozen-metric-help[open] { display: flex; flex-direction: column; }
-.frozen-metric-help::backdrop { background: rgb(24 30 42 / 28%); }
+.frozen-metric-help[open] {
+  display: flex;
+  flex-direction: column;
+}
+.frozen-metric-help::backdrop {
+  background: rgb(24 30 42 / 28%);
+}
 .frozen-metric-help .metric-help-heading {
-  display: flex; flex: none; align-items: center; justify-content: space-between;
-  gap: 12px; padding: 16px 20px; border-bottom: 1px solid #e4e7eb;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e4e7eb;
 }
-.metric-help-heading h2 { margin: 0; font-size: 18px; line-height: 1.4; font-weight: 700; }
-.metric-help-heading small { color: #697382; font-size: 12px; }
+.metric-help-heading h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.4;
+  font-weight: 700;
+}
+.metric-help-heading small {
+  color: #697382;
+  font-size: 12px;
+}
 .metric-help-heading button {
-  align-self: flex-start; width: 30px; height: 30px; padding: 0; cursor: pointer;
-  font-size: 21px; line-height: 1; border-radius: 6px; color: #586271; background: #f4f5f7;
+  align-self: flex-start;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  cursor: pointer;
+  font-size: 21px;
+  line-height: 1;
+  border-radius: 6px;
+  color: #586271;
+  background: #f4f5f7;
 }
-.metric-help-heading button:hover { background: #e9ecf0; }
-.metric-help-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 18px 20px 20px; }
-.metric-help-body section + section { margin-top: 16px; }
-.metric-help-body h3 { margin: 0 0 6px; font-size: 13px; font-weight: 700; }
-.metric-help-body p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.65; }
-.metric-help-formula { padding: 12px 14px; background: #f6f7f9; border-radius: 8px; }
-.metric-help-body img { display: block; width: 100%; height: auto; margin-top: 8px; border: 1px solid #e2e5e9; border-radius: 6px; box-sizing: border-box; }
+.metric-help-heading button:hover {
+  background: #e9ecf0;
+}
+.metric-help-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px 20px 20px;
+}
+.metric-help-body section + section {
+  margin-top: 16px;
+}
+.metric-help-body h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.metric-help-body p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.metric-help-formula {
+  padding: 12px 14px;
+  background: #f6f7f9;
+  border-radius: 8px;
+}
+.metric-help-body img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 8px;
+  border: 1px solid #e2e5e9;
+  border-radius: 6px;
+  box-sizing: border-box;
+}

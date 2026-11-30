@@ -586,7 +586,9 @@ function productionMetricClass(metric: OverviewMetricName): '经营指标' | '�
   return overviewBusinessMetricNames.includes(metric) ? '经营指标' : '运营指标';
 }
 
-function metricLabel(name: string) { return name === '生产计划达成率' ? '日排产计划达成率' : name; }
+function metricLabel(name: string) {
+  return name === '生产计划达成率' ? '日排产计划达成率' : name;
+}
 
 function metricStandardName(name: OverviewMetricName): keyof typeof frozenMetrics {
   if (name === '生产计划达成率') return '日排产计划达成率';
@@ -600,23 +602,53 @@ function FrozenMetricHelp({ name }: { name: OverviewMetricName }) {
   const standard = metricStandardName(name);
   const record = frozenMetrics[standard];
   return (
-    <div className="editable-help compact" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
-      <button type="button" className="module-help" aria-label={`查看${standard}指标说明`} aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}><CircleHelp /></button>
-      {createPortal(<dialog ref={dialog} className="frozen-metric-help" aria-label={`${standard}指标说明`}>
-        <header className="metric-help-heading">
-          <div><h2>{standard}</h2><small>核心指标问数 V0.3 · 冻结版</small></div>
-          <button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}>×</button>
-        </header>
-        <div className="metric-help-body">
-          <section><h3>指标定义</h3><p>{record.definition || '冻结版未填写'}</p></section>
-          <section className="metric-help-formula"><h3>指标公式</h3><p>{record.formula || '冻结版未填写'}</p></section>
-          <section><h3>系统截图</h3>{record.images.map((src, index) => <img key={src} src={src} loading="lazy" alt={`${standard}系统截图 ${index + 1}`} />)}</section>
-        </div>
-      </dialog>, document.body)}
+    <div
+      className="editable-help compact"
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <button
+        type="button"
+        className="module-help"
+        aria-label={`查看${standard}指标说明`}
+        aria-haspopup="dialog"
+        onClick={() => dialog.current?.showModal()}
+      >
+        <CircleHelp />
+      </button>
+      {createPortal(
+        <dialog ref={dialog} className="frozen-metric-help" aria-label={`${standard}指标说明`}>
+          <header className="metric-help-heading">
+            <div>
+              <h2>{standard}</h2>
+              <small>核心指标问数 V0.3 · 冻结版</small>
+            </div>
+            <button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}>
+              ×
+            </button>
+          </header>
+          <div className="metric-help-body">
+            <section>
+              <h3>指标定义</h3>
+              <p>{record.definition || '冻结版未填写'}</p>
+            </section>
+            <section className="metric-help-formula">
+              <h3>指标公式</h3>
+              <p>{record.formula || '冻结版未填写'}</p>
+            </section>
+            <section>
+              <h3>系统截图</h3>
+              {record.images.map((src, index) => (
+                <img key={src} src={src} loading="lazy" alt={`${standard}系统截图 ${index + 1}`} />
+              ))}
+            </section>
+          </div>
+        </dialog>,
+        document.body,
+      )}
     </div>
   );
 }
-
 
 const annotationHelp = {
   period: {
@@ -638,7 +670,6 @@ const annotationHelp = {
       '展示可发货天数偏高或接近上限的基地与品类组合，默认按风险状态排序，用于标注库存积压原因和去化重点。',
   },
 };
-
 
 const _month830: MetricSnapshot = {
   作废率: 4.71,
