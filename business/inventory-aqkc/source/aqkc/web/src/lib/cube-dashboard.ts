@@ -290,12 +290,13 @@ function displayNumber(value: number) {
 
 const FIXED_WORKBENCH_COLUMNS = [
   { key: 'level', label: '层级' },
-  { key: 'warning', label: '预警标志' },
+  { key: 'warning', label: '库存状态分布' },
+  { key: 'turnoverGap', label: '周转天数差额' },
+  { key: 'currentTurnover', label: '周转天数' },
+  { key: 'targetTurnover', label: '目标天数' },
   { key: 'current', label: '当前库存' },
   { key: 'target', label: '目标库存' },
   { key: 'gap', label: '库存差额' },
-  { key: 'currentTurnover', label: '周转天数' },
-  { key: 'targetTurnover', label: '目标天数' },
   { key: 'dailyDemand', label: '日均计划量' },
   { key: 'last30d', label: '日均动销' },
   { key: 'age', label: '平均货龄' },
@@ -384,6 +385,35 @@ export function stockGroupRisk(rows: Record<string, any>[], shortage: number | n
   return n > 0 && sum('inventory_count') === n && sum('target_count') === n && shortage === 0
     ? '正常'
     : '-';
+}
+
+function stockStatusCounts(rows: Record<string, unknown>[]) {
+  const sum = (key: string) => rows.reduce((total, row) => total + (numeric(row[key]) ?? 0), 0);
+  if (
+    !rows.length ||
+    rows.some((row) =>
+      ['row_count', 'low_stock_count', 'high_stock_count', 'missing_target_count'].some(
+        (key) => numeric(row[key]) === null,
+      ),
+    )
+  )
+    return {};
+  const stockLow = sum('low_stock_count');
+  const stockHigh = sum('high_stock_count');
+  const stockNoTarget = sum('missing_target_count');
+  const total = sum('row_count');
+  return {
+    stockLow,
+    stockHigh,
+    stockNoTarget,
+    stockNormal: total - stockLow - stockHigh - stockNoTarget,
+  };
+}
+
+function displayedInventoryGap(inventory: unknown, target: unknown) {
+  const current = numeric(inventory);
+  const expected = numeric(target);
+  return current === null || expected === null ? '-' : displayNumber(current - expected);
 }
 
 function weightedStockAge(rows: Record<string, any>[]): number | null {
@@ -1271,15 +1301,20 @@ export async function loadInventoryDashboardTabs(
         const shortage =
           orders?.reduce((v, o) => v + numberOf(o['workbench.shortage_quantity']), 0) ?? 0;
         const show = (f: string) => (r[f + '_count'] > 0 ? displayNumber(r[f]) : '-');
-        const risk = stockGroupRisk([r], currentShortageSum(pending, 'shortage'));
         const plan = plannedTurnover([r], scope.targetMonth, groupBy === 'base');
         return {
           level: r.level,
-          risk,
-          warning: risk,
+          ...stockStatusCounts([r]),
           current: show('inventory'),
           target: show('target'),
-          gap: r.gap_count ? displayNumber(r.gap) : '-',
+          gap: displayedInventoryGap(
+            r.inventory_count ? r.inventory : null,
+            r.target_count ? r.target : null,
+          ),
+          turnoverGap: coveredDays(
+            plan.turn !== null && plan.target !== null ? plan.turn - plan.target : null,
+            false,
+          ),
           currentTurnover: coveredDays(plan.turn, false),
           targetTurnover: coveredDays(plan.target, false),
           dailyDemand: plan.demand === null ? '-' : displayDailyMovement(plan.demand),
@@ -2410,6 +2445,11 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
     row.shortageQuantity = quantity('current_shortage');
     row.allocatedQuantity = quantity('current_allocated');
     row.risk = row.warning = fact.risk ?? '-';
+    const turn = numeric(fact.current_days);
+    const target = numeric(fact.target_days);
+    row.currentTurnover = coveredDays(turn, false);
+    row.targetTurnover = coveredDays(target, false);
+    row.turnoverGap = coveredDays(turn !== null && target !== null ? turn - target : null, false);
     const average = weightedStockAge([fact]);
     row.age = average == null ? '-' : `${average.toFixed(1)}天`;
   }
@@ -2421,7 +2461,9 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
   return {
     table: {
       columns: sourceColumns(
-        (age ? AGE_COLUMNS : CATEGORY_COLUMNS).filter((c) => c.key !== 'skuCount'),
+        (age ? AGE_COLUMNS : CATEGORY_COLUMNS)
+          .filter((c) => c.key !== 'skuCount')
+          .map((c) => (c.key === 'warning' ? { ...c, label: '库存状态' } : c)),
       ),
       rows: computed,
       notice: '暂无数据。',
@@ -2611,21 +2653,17 @@ function configuredSummaryWorkspace(
       true,
     );
     const baseGroups = groups.filter((r: any) => r.base === base);
-    const warning = stockGroupRisk(
-      baseGroups,
-      currentShortageSum(
-        currentRows?.filter((r: any) => r.base === base),
-        'shortage',
-      ),
-    );
     return {
       id: base,
       level: base,
-      warning,
-      warningTone: warning === '缺货' ? 'red' : warning === '正常' ? 'green' : 'gray',
+      ...stockStatusCounts(baseGroups),
       current: show(s, 'inventory'),
       target: show(s, 'target'),
-      gap: s.gap === null ? '-' : displayNumber(s.gap),
+      gap: displayedInventoryGap(
+        s.sum('inventory_count') ? s.sum('inventory') : null,
+        s.sum('target_count') ? s.sum('target') : null,
+      ),
+      turnoverGap: days(s.turn !== null && s.targetTurn !== null ? s.turn - s.targetTurn : null),
       currentTurnover: days(s.turn),
       targetTurnover: days(s.targetTurn),
       dailyDemand: s.plan.demand === null ? '-' : displayDailyMovement(s.plan.demand),

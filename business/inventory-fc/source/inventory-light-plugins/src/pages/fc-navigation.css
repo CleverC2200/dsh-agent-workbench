@@ -40,16 +40,16 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 44px;
-  padding: 4px 8px;
-  border-radius: 8px;
-  background: var(--ui-soft, #eef0f3);
+  flex: none;
+  min-height: 36px;
+  padding-inline-end: 8px;
+  border-inline-end: 1px solid var(--ui-border, #e3e6ea);
 }
 .agent-root.fc-redesign .fc-management-switch button {
   position: relative;
   height: 34px;
   min-height: 34px;
-  padding: 0 20px;
+  padding: 0 10px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -62,7 +62,7 @@
 .agent-root.fc-redesign .fc-management-switch button[aria-current='page']::after {
   content: '';
   position: absolute;
-  inset: auto 20px 3px;
+  inset: auto 10px 3px;
   border-block-end: 2px solid var(--ui-secondary, #596273);
 }
 .agent-root.fc-redesign .fc-warehouse-row {
@@ -70,10 +70,10 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: 44px;
-  padding: 4px 8px;
-  border-radius: 8px;
-  background: var(--ui-soft, #eef0f3);
+  flex: none;
+  min-height: 36px;
+  padding-inline-end: 8px;
+  border-inline-end: 1px solid var(--ui-border, #e3e6ea);
 }
 .agent-root.fc-redesign .fc-warehouse-caption {
   flex: none;
@@ -136,7 +136,7 @@
   opacity: 0.25;
   cursor: default;
 }
-.agent-root.fc-redesign .fc-navigation-stack button:focus-visible {
+.agent-root.fc-redesign :is(.fc-navigation-stack, .fc-management-switch) button:focus-visible {
   outline: 2px solid var(--ui-accent, #df1732);
   outline-offset: 1px;
 }
@@ -168,7 +168,7 @@
   .agent-root.fc-redesign .fc-management-switch button[aria-current='page']::after {
     border-color: Highlight;
   }
-  .agent-root.fc-redesign .fc-navigation-stack button:focus-visible {
+  .agent-root.fc-redesign :is(.fc-navigation-stack, .fc-management-switch) button:focus-visible {
     outline-color: Highlight;
   }
 }

@@ -47,7 +47,7 @@ test('FC replenishment prioritizes requested stock and order columns while retai
   const labels = views.originalFcView(c, 'replenishment').columns.map((column) => column.label);
   assert.deepEqual(labels.slice(-2), ['上月实际出库量', '本月日均出库量']);
 });
-test('QLL organization uses the original structure columns, with pieces for company stock and boxes for dealer stock', async () => {
+test('QLL organization labels base age and turnover, with pieces for company stock and boxes for dealer stock', async () => {
   const c = await config('qll');
   assert.equal(views.originalQllView(c, 'category').columns[0].valueField, 'category');
   assert.equal(views.originalQllView(c, 'structure').columns[0].valueField, 'base');
@@ -57,7 +57,13 @@ test('QLL organization uses the original structure columns, with pieces for comp
   );
   const labels = [...original.matchAll(/title: '([^']+)'/g)]
     .map((m) => m[1])
-    .filter((v) => !v.startsWith('渠道日快照库存'));
+    .filter((v) => !v.startsWith('渠道日快照库存'))
+    .map(
+      (label) =>
+        ({ '大日期库存（件）': '基地大日期库存（件）', '目标周转（天）': '基地目标周转（天）' })[
+          label
+        ] ?? label,
+    );
   assert.deepEqual(
     views.originalQllView(c, 'structure').columns.map((c) => c.label),
     ['组织 / 品类 / SKU', ...labels],

@@ -44,7 +44,6 @@ import { readConfiguredFacts } from '../../../../../shared/configured-facts';
 import { fcCurrentMetric } from '../../../../../shared/fc-current-metrics';
 import { currentShortageSum } from '../../../../../shared/current-shortage';
 import { fcPlannedReader } from './fc-planned-page';
-import { MonthlyBudgetPanel } from './fc/components/latest-data-panels';
 import { FcCurrentOrders } from './fc-current-orders';
 import { originalFcView } from '../../../../../shared/original-business-views';
 import {
@@ -471,6 +470,24 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
         <BusinessToolbar
           filters={
             <>
+              <nav className="fc-management-switch" aria-label="管理视图">
+                {(
+                  [
+                    ['overview', '运营管理'],
+                    ['actions', '操作管理'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={management === id ? 'active' : ''}
+                    aria-current={management === id ? 'page' : undefined}
+                    onClick={() => setManagement(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
               <WarehouseGroupTabs
                 value={warehouseGroup}
                 onChange={changeWarehouseGroup}
@@ -539,26 +556,8 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
             </LocalQueryForm>
           }
           navigation={
-            <div className="fc-navigation-stack">
-              <nav className="fc-management-switch" aria-label="管理视图">
-                {(
-                  [
-                    ['overview', '运营管理'],
-                    ['actions', '操作管理'],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={management === id ? 'active' : ''}
-                    aria-current={management === id ? 'page' : undefined}
-                    onClick={() => setManagement(id)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </nav>
-              {management === 'actions' && warehouseGroup === 'branch' && (
+            management === 'actions' && warehouseGroup === 'branch' ? (
+              <div className="fc-navigation-stack">
                 <FcWarehouseTabs
                   rows={selectedDirectory}
                   value={warehouse}
@@ -566,8 +565,8 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
                   loading={warehouseLoading}
                   all={selectedWarehouses.length === 0}
                 />
-              )}
-            </div>
+              </div>
+            ) : undefined
           }
         />
         <div
@@ -1083,7 +1082,6 @@ function OriginalOperations({
       {warehouse && (
         <p>按实际出库仓库和WMS关单日期统计，发货量以件计，含赠品；费用与考核按所选分仓编码统计。</p>
       )}
-      <MonthlyBudgetPanel rows={[]} month={date.slice(0, 7)} />
       <div className="resource-grid">
         {[
           ['本月入库', knownNumber(parts['warehouse-outbound']?.summary?.incoming_qty), '件'],
@@ -1091,7 +1089,6 @@ function OriginalOperations({
           ['本月仓储费', knownNumber(cost?.ccfje), '元'],
           ['本月运输费', knownNumber(cost?.ysfje), '元'],
           ['分仓过仓量', knownNumber(cost?.fc_act_dl_qty), '件'],
-          ['分仓自身出货', null, '件'],
         ].map(([label, value, unit]) => (
           <article className="resource-card" key={String(label)}>
             <div>
@@ -1111,30 +1108,35 @@ function OriginalOperations({
           </article>
         ))}
       </div>
-      {!warehouse && <p>运营考核合计需按同范围分子、分母汇总。当前来源仅有单仓比例。</p>}
-      <div className="resource-grid" aria-label="分仓运营考核">
-        {(
-          [
-            ['jfjsl', '交付及时率'],
-            ['llfhl', '冷链符合率'],
-            ['zqjfl', '准确交付率'],
-            ['kwfhl', '库温符合率'],
-            ['hdqrjsl', '回单确认及时率'],
-            ['xxdzb', '新鲜度占比'],
-          ] as const
-        ).map(([field, label]) => (
-          <article className="resource-card" key={field}>
-            <div>
-              <strong>{label}</strong>
-            </div>
-            <p>
-              {knownNumber(cost?.[field]) === null
-                ? '-'
-                : `${((knownNumber(cost[field]) ?? 0) * 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}%`}
-            </p>
-          </article>
-        ))}
-      </div>
+      {(warehouseCodes?.length ?? Number(Boolean(warehouse))) !== 1 ? (
+        <p className="inventory-empty-state" role="status">
+          请选择一个分仓查看运营考核。
+        </p>
+      ) : (
+        <div className="resource-grid" aria-label="分仓运营考核">
+          {(
+            [
+              ['jfjsl', '交付及时率'],
+              ['llfhl', '冷链符合率'],
+              ['zqjfl', '准确交付率'],
+              ['kwfhl', '库温符合率'],
+              ['hdqrjsl', '回单确认及时率'],
+              ['xxdzb', '新鲜度占比'],
+            ] as const
+          ).map(([field, label]) => (
+            <article className="resource-card" key={field}>
+              <div>
+                <strong>{label}</strong>
+              </div>
+              <p>
+                {knownNumber(cost?.[field]) === null
+                  ? '-'
+                  : `${((knownNumber(cost[field]) ?? 0) * 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}%`}
+              </p>
+            </article>
+          ))}
+        </div>
+      )}
       <div className="observation-list">
         {filtered.map((item) => (
           <article key={item.title}>

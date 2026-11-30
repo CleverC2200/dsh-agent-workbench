@@ -53,7 +53,7 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
     const requestedDate = input.date;
     if (layer !== 'customer')
       input = { ...input, date: await qllPublishedDate(config, input.date, { execute, signal }) };
-    const id = `category-tree.${layer}`;
+    let id = `category-tree.${layer}`;
     const query = client.config.queries[id];
     if (!query) throw Error('品类下钻查询未装载，请更新全链库存插件');
     let snapshot = input.snapshot;
@@ -104,16 +104,49 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
       (client.config.queries[targetPlanVersionsQuery] ||
         (await client.snapshot({ signal })).kind === 'ready')
     ) {
-      const targetScope = await readConfiguredTargetScope(client, requestedDate, signal);
-      values.month = targetScope.targetMonth;
-      values.inventory_version = targetScope.inventoryVersion;
+      const planQuery = client.config.queries['summary.base-plan'];
+      const batch = await client.snapshot({ signal });
+      let plan: { month: string; inventory_version: string } | null = null;
+      if (
+        planQuery &&
+        batch.kind === 'ready' &&
+        batch.businessDate === requestedDate &&
+        batch.stockDate === snapshot
+      ) {
+        const result = await client.read(
+          'summary.base-plan',
+          { summary_batch_id: batch.batchId },
+          { signal, requiredColumns: planQuery.resultColumns },
+        );
+        const row = result.rows[0];
+        if (
+          result.rows.length === 1 &&
+          /^20\d{2}-(0[1-9]|1[0-2])-01$/.test(row.month) &&
+          ['月初', '纠偏', '滚动'].includes(row.inventory_version)
+        ) {
+          plan = row;
+          if (row.month !== batch.targetMonth) {
+            id = 'snapshot.category-tree.base';
+            values.summary_batch_id = batch.batchId;
+          }
+        }
+      }
+      if (plan) {
+        values.month = plan.month;
+        values.inventory_version = plan.inventory_version;
+      } else {
+        const targetScope = await readConfiguredTargetScope(client, requestedDate, signal);
+        values.month = targetScope.targetMonth;
+        values.inventory_version = targetScope.inventoryVersion;
+      }
     }
     Object.assign(values, {
       level: input.level,
       parent_category: input.category ?? null,
       parent_organization: input.organization ?? null,
       tree_search:
-        input.level === 'sku' && input.search?.trim()
+        (input.level === 'sku' || (layer === 'base' && input.level === 'organization')) &&
+        input.search?.trim()
           ? `%${input.search.trim().replace(/[\\%_]/g, '\\$&')}%`
           : null,
       tree_risk: input.level === 'sku' && input.risk ? input.risk : null,
@@ -140,6 +173,9 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
       hasNext: result.rows.length > 10,
       snapshot,
       readDate: input.date,
+      targetMonth: typeof values.month === 'string' ? values.month : undefined,
+      targetVersion:
+        typeof values.inventory_version === 'string' ? values.inventory_version : undefined,
     };
   };
 }
@@ -157,6 +193,7 @@ export function categorySummary(category: string, layers: Partial<Record<ChainLa
     return !sameDay || base === null || branch === null ? null : base + branch;
   };
   const base = row('base');
+  const branch = row('branch');
   const ranks = Object.values(layers)
     .flatMap(
       (rows) =>
@@ -174,8 +211,10 @@ export function categorySummary(category: string, layers: Partial<Record<ChainLa
     age_sum: sum('age_sum'),
     base_overaged: value('base', 'overaged'),
     branch_overaged: value('branch', 'overaged'),
-    structure_fit: base?.structure_fit ?? null,
-    gap: base?.gap ?? null,
+    gap: sum('gap'),
+    branch_gap: branch?.gap ?? null,
+    branch_target_turnover_qty: branch?.target_turnover_qty,
+    branch_target_daily: branch?.target_daily,
     turnover_qty: sum('turnover_qty'),
     daily: sum('daily'),
     target_turnover_qty: base?.target_turnover_qty,

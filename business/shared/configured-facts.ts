@@ -1,3 +1,4 @@
+import { categoryTreeReader, treeRatio } from './qll-category-tree';
 export { readBaseInventoryMetrics } from './base-inventory-metrics';
 import { fcCycleParameters, type FcCycleRule } from './fc-cycle-rules';
 import { unpackAtomicPage } from './atomic-page';
@@ -215,6 +216,54 @@ export async function readConfiguredFacts(
     (q.summaryRoute || ['stock', 'health', 'shipment'].includes(view.timeMode))
   )
     input = { ...input, asOf: await qllPublishedDate(config, input.asOf, options) };
+
+  if (config.agentId === 'inventory-qll' && viewId === 'organization' && config.dailySummary) {
+    const read = categoryTreeReader(config, options.execute);
+    const signal = options.signal ?? new AbortController().signal;
+    const filters = input.filters;
+    const groups = [];
+    let targetMonth: string | undefined;
+    let targetVersion: string | undefined;
+    let nextPage = true;
+    let snapshot: string | undefined;
+    for (let page = 1; nextPage; page++) {
+      const result = await read(
+        'base',
+        {
+          date: requestedAsOf,
+          level: 'organization',
+          category: filters?.category,
+          organization: filters?.base,
+          search: filters?.search,
+          page,
+          snapshot,
+        },
+        signal,
+      );
+      snapshot = result.snapshot;
+      if ('targetMonth' in result) targetMonth = result.targetMonth;
+      if ('targetVersion' in result) targetVersion = result.targetVersion;
+      groups.push(...result.rows);
+      nextPage = result.hasNext;
+    }
+    return {
+      status: groups.length ? 'available' : 'empty',
+      viewId,
+      total: groups.length,
+      snapshotDate: snapshot ?? null,
+      rows: groups.slice((page - 1) * pageSize, page * pageSize).map((row) => ({
+        base: row.node_name,
+        known_inventory: row.inventory,
+        matched_target_gap: row.gap,
+        matched_stock_days: treeRatio(row.turnover_qty, row.daily),
+        matched_target_days: treeRatio(row.target_turnover_qty, row.target_daily),
+        average_age: treeRatio(row.age_sum, row.age_qty),
+        known_over60: row.overaged,
+        stock_date: row.source_date ?? snapshot,
+        target_scope: [targetMonth?.slice(0, 7), targetVersion].filter(Boolean).join(' · '),
+      })),
+    };
+  }
 
   const readSize = pageSize;
   const displayOffset = (page - 1) * pageSize;

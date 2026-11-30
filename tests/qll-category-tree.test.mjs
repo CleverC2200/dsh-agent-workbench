@@ -208,8 +208,8 @@ test('base SKU drilldown stays on its authorized materialized rows instead of en
         rows: [
           {
             batch_id: 'batch',
-            business_date: '2026-11-05',
-            stock_date: '2026-11-04',
+            business_date: '2026-11-30',
+            stock_date: '2026-11-26',
             target_month: '2026-11-01',
           },
         ],
@@ -217,9 +217,9 @@ test('base SKU drilldown stays on its authorized materialized rows instead of en
         rejectedColumns: [],
         configVersion: 'fixed',
       };
-    if (options.queryId === 'calendar.target_plan_versions')
+    if (options.queryId === 'summary.base-plan')
       return {
-        rows: [{ month: '2026-11-01', inventory_version: '月初', usable_plan_rows: 1 }],
+        rows: [{ month: '2026-12-01', inventory_version: '滚动' }],
         returnedColumns: columns,
         rejectedColumns: [],
         configVersion: 'fixed',
@@ -239,8 +239,8 @@ test('base SKU drilldown stays on its authorized materialized rows instead of en
   const result = await read(
     'base',
     {
-      date: '2026-11-05',
-      snapshot: '2026-11-04',
+      date: '2026-11-30',
+      snapshot: '2026-11-26',
       level: 'sku',
       category: '馄饨',
       organization: '华南',
@@ -252,6 +252,9 @@ test('base SKU drilldown stays on its authorized materialized rows instead of en
   assert.equal(values.bases_enabled, true);
   assert.deepEqual(values.bases, ['华南']);
   assert.equal(values.order_bases_enabled, false);
+  assert.equal(values.month, '2026-12-01');
+  assert.equal(values.inventory_version, '滚动');
+  assert.equal(values.summary_batch_id, 'batch');
 });
 
 test('latest published company snapshot keeps a later as-of read out of raw permission scopes', async () => {

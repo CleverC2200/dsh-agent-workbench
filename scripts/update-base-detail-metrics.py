@@ -90,11 +90,10 @@ def update(config):
           FROM detail_shortage_source AS d WHERE d.location_type='基地'
           GROUP BY d.belong_base,d.material_code)
         SELECT 1 AS marker""").args[WITH_KEY].expressions
-    risk = """CASE WHEN p.source_order_count > 0 AND o.invalid=0 AND o.shortage > 0 THEN '缺货'
-        WHEN s.inventory < s.target THEN '库存偏低'
-        WHEN s.inventory > s.target THEN '库存偏高'
-        WHEN s.target IS NULL THEN '无目标'
-        WHEN s.inventory IS NULL THEN '-' ELSE '正常' END"""
+    risk = """CASE WHEN s.inventory >= 0 AND s.target > 0 AND s.daily_demand > 0 THEN
+        CASE WHEN s.inventory - s.target < -3 * s.daily_demand THEN '库存偏低'
+             WHEN s.inventory - s.target > 3 * s.daily_demand THEN '库存偏高'
+             ELSE '正常' END ELSE '无目标' END"""
 
     for name in ['page.sku-detail', 'page.sku-detail.count', 'page.sku-detail.atomic']:
         query = config['queries'][name]
@@ -167,10 +166,13 @@ def update(config):
         age_statistics(tree)
         add(tree, 'SUM(g.age_weighted_sum) AS age_weighted_sum')
         add(tree, 'SUM(g.age_qty) AS age_qty')
-        for field, condition in [('low_stock_count', 'g.inventory < g.target'),
-                                 ('high_stock_count', 'g.inventory > g.target'),
-                                 ('missing_target_count', 'g.target IS NULL')]:
-            add(tree, f'SUM(CASE WHEN {condition} THEN 1 ELSE 0 END) AS {field}')
+        available = 'g.inventory >= 0 AND g.target > 0 AND g.daily_demand > 0'
+        for field, test in [
+            ('low_stock_count', f'{available} AND g.inventory - g.target < -3 * g.daily_demand'),
+            ('high_stock_count', f'{available} AND g.inventory - g.target > 3 * g.daily_demand'),
+            ('missing_target_count', f'CASE WHEN {available} THEN 0 ELSE 1 END = 1'),
+        ]:
+            add(tree, f'SUM(CASE WHEN {test} THEN 1 ELSE 0 END) AS {field}')
         query['request']['sql'] = render(tree)
         query['resultColumns'] = tree.named_selects
     return config

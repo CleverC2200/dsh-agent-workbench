@@ -541,7 +541,11 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
 
   await page.getByRole('button', { name: '运营管理', exact: true }).click();
 
-  await expect(page.locator('[aria-label="分仓运营考核"] .resource-card')).toHaveCount(6);
+  await expect(
+    page.getByRole('status').filter({ hasText: '请选择一个分仓查看运营考核。' }),
+  ).toBeVisible();
+  await expect(page.locator('[aria-label="分仓运营考核"] .resource-card')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: '分仓月度预算' })).toHaveCount(0);
   const operationsDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSV', exact: true }).click();
   const csv = await readFile(await (await operationsDownload).path(), 'utf8');

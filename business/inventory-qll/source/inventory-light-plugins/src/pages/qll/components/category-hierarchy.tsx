@@ -15,12 +15,22 @@ import { ownContextPart } from '../../../native/context';
 import config from '../../../../../../sql.config.json';
 import css from './category-hierarchy.module.css';
 import { DashboardTableSkeleton } from '../../../dsh-ui/workbench-loading';
+import { Select } from '../../../dsh-ui/controls';
 
 type Page = { rows: TreeRow[]; hasNext: boolean; snapshot?: string };
 type Read = ReturnType<typeof categoryTreeReader>;
 const show = (value: unknown) =>
   treeNumber(value)?.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) ?? '-';
-function Quantity({ value, unit = '件' }: { value: unknown; unit?: '件' | '箱' }) {
+function Quantity({
+  value,
+  unit = '件',
+  hidden,
+}: {
+  value: unknown;
+  unit?: '件' | '箱';
+  hidden?: boolean;
+}) {
+  if (hidden) return <td />;
   const n = treeNumber(value);
   return (
     <td title={n === null ? undefined : formatFactValue(value, 'decimal') + unit}>
@@ -48,17 +58,36 @@ function Values({ row, layer, channel }: { row: TreeRow; layer?: ChainLayer; cha
           value={layer ? (layer === 'customer' ? row.inventory : null) : row.customer_inventory}
         />
       )}
-      <Quantity value={layer === 'customer' ? null : row.gap} />
+      <Quantity hidden={layer === 'customer'} value={row.gap} />
+      <Quantity
+        hidden={Boolean(layer && layer !== 'branch')}
+        value={layer ? row.gap : row.branch_gap}
+      />
       <td>{show(treeRatio(row.turnover_qty, row.daily))}</td>
       <td>{show(treeRatio(row.age_sum, row.age_qty))}</td>
-      <Quantity value={layer ? (layer === 'base' ? row.overaged : null) : row.base_overaged} />
-      <Quantity value={layer ? (layer === 'branch' ? row.overaged : null) : row.branch_overaged} />
+      <Quantity
+        hidden={Boolean(layer && layer !== 'base')}
+        value={layer ? row.overaged : row.base_overaged}
+      />
+      <Quantity
+        hidden={Boolean(layer && layer !== 'branch')}
+        value={layer ? row.overaged : row.branch_overaged}
+      />
       <td>
-        {(layer && layer !== 'base') || treeNumber(row.structure_fit) === null
-          ? '-'
-          : show(Number(row.structure_fit) * 100) + '%'}
+        {!layer || layer === 'base'
+          ? show(treeRatio(row.target_turnover_qty, row.target_daily))
+          : null}
       </td>
-      <td>{show(treeRatio(row.target_turnover_qty, row.target_daily))}</td>
+      <td>
+        {!layer || layer === 'branch'
+          ? show(
+              treeRatio(
+                layer ? row.target_turnover_qty : row.branch_target_turnover_qty,
+                layer ? row.target_daily : row.branch_target_daily,
+              ),
+            )
+          : null}
+      </td>
       <td>{date}</td>
     </>
   );
@@ -89,7 +118,7 @@ function Pager({
 }
 function Table({ channel, children }: { channel: boolean; children: React.ReactNode }) {
   return (
-    <div className={css.scroll}>
+    <div className={css.scroll} role="region" aria-label="库存结构表格，可横向滚动" tabIndex={0}>
       <table>
         <thead>
           <tr>
@@ -101,12 +130,13 @@ function Table({ channel, children }: { channel: boolean; children: React.ReactN
               '分仓库存（件）',
               ...(channel ? ['渠道库存（箱）'] : []),
               '公司目标差额（件）',
+              '分仓目标差额（件）',
               '周转（天）',
               '平均货龄（天）',
               '基地大日期库存（>60天）',
               '分仓大日期库存（>90天）',
-              '基地库存结构符合率',
-              '目标周转（天）',
+              '基地目标周转（天）',
+              '分仓目标周转（天）',
               '数据日期',
             ].map((label) => (
               <th key={label} scope="col">
@@ -147,7 +177,7 @@ function ExpandRow({
       </tr>
       {open && (
         <tr>
-          <td className={css.child} colSpan={channel ? 14 : 13}>
+          <td className={css.child} colSpan={channel ? 15 : 14}>
             {children}
           </td>
         </tr>
@@ -243,20 +273,15 @@ function Children({
         >
           <label>
             状态
-            <select
+            <Select
               aria-label="状态快捷筛选"
               value={risk}
-              onChange={(e) => {
-                setRisk(e.target.value);
+              options={treeRisks.map((label, i) => ({ label, value: i ? String(i) : '' }))}
+              onChange={(value: string) => {
+                setRisk(value);
                 setPage(1);
               }}
-            >
-              {treeRisks.map((label, i) => (
-                <option key={label} value={i ? String(i) : ''}>
-                  {label}
-                </option>
-              ))}
-            </select>
+            />
           </label>
           <label>
             SKU
@@ -294,7 +319,9 @@ function Children({
               leaf ? (
                 <tr key={row.node_key}>
                   <td>
-                    {row.node_key} {row.node_name !== row.node_key ? row.node_name : ''}
+                    <span className={css.product} title={row.node_name}>
+                      {row.node_key} {row.node_name !== row.node_key ? row.node_name : ''}
+                    </span>
                   </td>
                   <Values row={row} layer={layer} channel={channel} />
                 </tr>
@@ -455,7 +482,7 @@ export function CategoryHierarchy({ date, channel }: { date: string; channel: bo
                     ) : (
                       <tr key={layer}>
                         <td>{layerLabels[layer]}</td>
-                        <td colSpan={channel ? 13 : 12}>
+                        <td colSpan={channel ? 14 : 13}>
                           {catalog[layer] ? '该品类无数据' : '该层数据尚未取得'}
                         </td>
                       </tr>

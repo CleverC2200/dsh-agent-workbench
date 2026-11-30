@@ -4760,7 +4760,9 @@ body,
 }
 .fc-quantity-input,
 .fc-reason-input {
+  box-sizing: border-box;
   width: 90px;
+  max-width: 100%;
   height: 30px;
   padding: 0 6px;
   border: 1px solid var(--ui-border-strong);
