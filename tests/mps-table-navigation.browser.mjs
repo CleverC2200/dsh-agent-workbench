@@ -157,20 +157,43 @@ async function shipmentTable(frame) {
   return frame.getByRole('table', { name: '本月预估发货明细', exact: true });
 }
 
-test('第2步点击大类显示两个物料组的全部SKU且保留旁支', async (t) => {
+test('第2步逐级展开，SKU紧跟所属物料组且旁支可以分别收起', async (t) => {
   const { frame } = await navigationPage(t);
   const table = await shipmentTable(frame);
   await table.getByRole('button', { name: '展开 郑州', exact: true }).press('Enter');
+  await expect(table.locator('.sp-level-2')).toHaveCount(0);
   await table.getByRole('button', { name: '展开 郑州 汤圆', exact: true }).press('Enter');
+  await expect(table.locator('.sp-level-2 .sp-hierarchy-name')).toHaveText([longGroup, 'G2']);
+  await expect(table.locator('.sp-sku')).toHaveCount(0);
+  await table
+    .getByRole('button', { name: `展开 郑州 汤圆 ${longGroup}`, exact: true })
+    .press('Enter');
+  await expect(table.locator('.sp-sku')).toHaveCount(30);
+  await expect(table.getByText('产品60', { exact: true })).toHaveCount(0);
+  await table.getByRole('button', { name: '展开 郑州 汤圆 G2', exact: true }).press('Enter');
   await expect(table.locator('.sp-sku')).toHaveCount(60);
-  await expect(table.getByText('产品60', { exact: true })).toHaveCount(1);
-  await expect(table.getByText('产品61', { exact: true })).toHaveCount(0);
+  const groupAndSkuOrder = await table
+    .locator('tbody > tr:is(.sp-level-2, .sp-sku)')
+    .evaluateAll((rows) =>
+      rows.map(
+        (row) => row.dataset.shipmentSku ?? row.querySelector('.sp-hierarchy-name').textContent,
+      ),
+    );
+  assert.deepEqual(groupAndSkuOrder, [
+    longGroup,
+    ...products.slice(0, 30).map((row) => row.code),
+    'G2',
+    ...products.slice(30, 60).map((row) => row.code),
+  ]);
   await table
     .getByRole('button', { name: `收起 郑州 汤圆 ${longGroup}`, exact: true })
     .press('Enter');
   await expect(table.locator('.sp-sku')).toHaveCount(30);
-  await table.getByRole('button', { name: '收起 郑州 汤圆', exact: true }).press('Enter');
+  await expect(table.getByText('产品60', { exact: true })).toBeVisible();
   await table.getByRole('button', { name: '展开 郑州 水饺', exact: true }).press('Enter');
+  await expect(table.locator('.sp-sku')).toHaveCount(30);
+  await table.getByRole('button', { name: '展开 郑州 水饺 G3', exact: true }).press('Enter');
+  await table.getByRole('button', { name: '收起 郑州 汤圆', exact: true }).press('Enter');
   await expect(table.locator('.sp-sku')).toHaveCount(2);
 });
 
@@ -247,6 +270,9 @@ test('第2步宽窗表格铺满，长物料组不盖数量且正常与窄窗滚�
   const table = await shipmentTable(frame);
   await table.getByRole('button', { name: '展开 郑州', exact: true }).press('Enter');
   await table.getByRole('button', { name: '展开 郑州 汤圆', exact: true }).press('Enter');
+  await table
+    .getByRole('button', { name: `展开 郑州 汤圆 ${longGroup}`, exact: true })
+    .press('Enter');
   for (const width of [1830, 1200, 715, 600, 390, 1200]) {
     await page.evaluate((width) => {
       document.getElementById('root').style.width = `${width + 300}px`;
@@ -558,6 +584,8 @@ test('七步按业务层级排序，SKU编码顺序独立于同版标签优先�
   await shipment.getByRole('button', { name: '展开 全国合计', exact: true }).click();
   await expect(shipment.locator('.sp-level-1 .sp-hierarchy-name')).toHaveText(['水饺', '汤圆']);
   await shipment.getByRole('button', { name: '展开 全国合计 水饺', exact: true }).click();
+  await shipment.getByRole('button', { name: '展开 全国合计 水饺 G1', exact: true }).click();
+  await shipment.getByRole('button', { name: '展开 全国合计 水饺 G2', exact: true }).click();
   await expect(shipment.locator('.sp-sku .mps-sku-tag')).toHaveText(['定制', '新品', '常规']);
   await stickyHead(shipment);
   await frame.locator('.ap-page-tab').filter({ hasText: '主数据对应关系' }).click();
