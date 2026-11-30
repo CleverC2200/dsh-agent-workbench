@@ -9116,7 +9116,9 @@ export default function Home({
                           </div>
                         ))
                       ) : liveData ? (
-                        <p className="matrix-empty-state">{matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}</p>
+                        <p className="matrix-empty-state">
+                          {matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}
+                        </p>
                       ) : (
                         base830.map((row) => (
                           <div
@@ -9264,7 +9266,9 @@ export default function Home({
                             </div>
                           ))
                         ) : (
-                          <div className="matrix-risk-empty">{matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}</div>
+                          <div className="matrix-risk-empty">
+                            {matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}
+                          </div>
                         )}
                       </div>
                     </div>
