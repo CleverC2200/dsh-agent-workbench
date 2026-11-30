@@ -170,7 +170,7 @@ function completeSystemSource(query) {
 }
 
 test('页头版本跟随月份并显示短名，可新建月份跨年顺延', async (t) => {
-  const page = await authorPage(t, { time: '2026-11-30T12:00:00+08:00' });
+  const page = await authorPage(t, { time: '2026-11-15T15:59:59Z' });
   await page.evaluate(() => window.openAuthor('mps', 1200));
   const frame = page.frameLocator('iframe');
   const month = frame.getByRole('combobox', { name: '评估月份选择', exact: true });
@@ -181,6 +181,14 @@ test('页头版本跟随月份并显示短名，可新建月份跨年顺延', as
     '2027-01',
   ]);
   await expect(month).toHaveValue('2026-11');
+  const createVersion = frame.getByRole('button', { name: '新建评估版本', exact: true });
+  const newVersion = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
+  const newMonth = newVersion.getByLabel('评估月份', { exact: true });
+  await createVersion.click();
+  await expect(newMonth).toHaveValue('2026-11');
+  await newVersion.getByRole('button', { name: '取消', exact: true }).click();
+  await page.clock.setFixedTime(new Date('2026-11-15T16:00:00Z'));
+  await expect(month).toHaveValue('2026-11');
   await month.selectOption('2027-01');
   await expect(month).toHaveValue('2027-01');
   await expect(month.locator(':scope > option:enabled')).toHaveText([
@@ -190,9 +198,9 @@ test('页头版本跟随月份并显示短名，可新建月份跨年顺延', as
   ]);
   const versions = frame.getByRole('combobox', { name: '评估版本选择', exact: true });
   await expect(versions.locator('option')).toHaveText(['第2版']);
-  await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
-  const newVersion = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
-  await newVersion.getByLabel('评估月份', { exact: true }).fill('2027-01');
+  await createVersion.click();
+  await expect(newMonth).toHaveValue('2026-12');
+  await newMonth.fill('2027-01');
   const fullName = '1月滚动评估 · DEV 下市品验收';
   await newVersion.getByLabel('版本名称', { exact: true }).fill(fullName);
   await newVersion.getByRole('button', { name: '创建本地版本', exact: true }).click();
@@ -237,11 +245,42 @@ test('页头版本跟随月份并显示短名，可新建月份跨年顺延', as
   await expect(versions.locator('option')).toHaveText(['第1版']);
 });
 
+test('重开 MPS 按业务日切换默认月并保留历史版本', async (t) => {
+  const page = await authorPage(t, { time: '2026-12-15T15:59:59Z' });
+  const frame = page.frameLocator('iframe');
+  const month = frame.getByLabel('评估月份选择', { exact: true });
+  const versions = frame.getByLabel('评估版本选择', { exact: true });
+  await page.evaluate(() => window.openAuthor('mps', 1200));
+  await expect(month).toHaveValue('2026-12');
+  await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
+  const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
+  await dialog.getByLabel('版本名称', { exact: true }).fill('十二月包材评估');
+  await dialog.getByRole('button', { name: '创建本地版本', exact: true }).click();
+  await expect(versions).toHaveValue('local-2');
+  await expect
+    .poll(() => page.evaluate(() => window.readView()?.localDrafts?.selected))
+    .toBe('local-2');
+
+  for (const time of ['2026-12-15T16:00:00Z', '2026-12-31T15:59:59Z', '2026-12-31T16:00:00Z']) {
+    await page.clock.setFixedTime(new Date(time));
+    await page.evaluate(() => window.openAuthor('mps', 1200, window.readView()));
+    await expect(month).toHaveValue('2027-01');
+    await expect(versions).toHaveValue('local-3');
+    await expect
+      .poll(() => page.evaluate(() => window.readView()?.localDrafts?.selected))
+      .toBe('local-3');
+    await month.selectOption('2026-12');
+    await expect(versions.locator('option')).toHaveText(['第1版', '十二月包材评估']);
+    await expect
+      .poll(() => page.evaluate(() => window.readView()?.localDrafts?.selected))
+      .toBe('local-1');
+  }
+});
+
 test('月份切换贯通取数、需求计算和下载，保留历史版本、修正历史与Core草稿', async (t) => {
   const { page, frame, calls } = await mpsPage(t, config, source, {
-    time: '2026-11-17T12:00:00+08:00',
+    time: '2026-11-15T12:00:00+08:00',
   });
-  await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2026-11');
   const report = frame.getByRole('region', { name: '计划提报数据', exact: true });
   await expect(report).toContainText('数量合计11件');
   await frame.getByLabel('选择计划提报CSV', { exact: true }).setInputFiles({
@@ -312,6 +351,7 @@ test('月份切换贯通取数、需求计算和下载，保留历史版本、�
       systemValue: null,
     },
   ]);
+  await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2027-01');
   await expect(frame.getByRole('button', { name: '基地 · 郑州', exact: true })).toBeVisible();
   const validJanuary = await workflowExportRows(frame);
   assert.equal(
@@ -380,7 +420,7 @@ test('月份切换贯通取数、需求计算和下载，保留历史版本、�
 
 test('两个评估月的完整来源驱动系统有效需求，期间切换与回切不复用结果', async (t) => {
   const { page, frame, calls } = await mpsPage(t, config, completeSystemSource, {
-    time: '2026-11-17T12:00:00+08:00',
+    time: '2026-11-15T12:00:00+08:00',
   });
   const results = [];
   for (const [month, previous, cutoff, expected] of [
@@ -390,7 +430,7 @@ test('两个评估月的完整来源驱动系统有效需求，期间切换与�
   ]) {
     const before = results.length ? calls.length : 0;
     await page.clock.setFixedTime(
-      new Date(month === '2027-01' ? '2026-12-31T14:00:00+08:00' : '2026-11-17T12:00:00+08:00'),
+      new Date(month === '2027-01' ? '2026-12-31T14:00:00+08:00' : '2026-11-15T12:00:00+08:00'),
     );
     await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
     await frame.getByLabel('评估月份选择', { exact: true }).selectOption(month);

@@ -362,7 +362,7 @@ test('产品下载遵循大类多选且不受独立文本搜索影响，清空�
       configVersion: 'product-category-download',
       hasMorePages: false,
     }),
-    { time: '2026-11-18T12:00:00+08:00' },
+    { time: '2026-11-15T12:00:00+08:00' },
   );
   const details = await openMpsProductDetails(frame);
   await details.getByRole('button', { name: '同步产品', exact: true }).click();

@@ -2369,7 +2369,7 @@ test(
   },
 );
 
-test('historical evaluations stay selected while new evaluations use the current month on December 20 and 21', async (t) => {
+test('historical evaluations stay selected while new evaluations default to next January on December 20 and 21', async (t) => {
   const { page, frame } = await mpsPage(t, config, emptySource, {
     time: '2026-04-15T12:00:00+08:00',
   });
@@ -2379,7 +2379,7 @@ test('historical evaluations stay selected while new evaluations use the current
     await page.clock.setFixedTime(new Date(`2026-12-${day}T12:00:00+08:00`));
     await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
     const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
-    await expect(dialog.getByLabel('评估月份', { exact: true })).toHaveValue('2026-12');
+    await expect(dialog.getByLabel('评估月份', { exact: true })).toHaveValue('2027-01');
     await dialog.getByRole('button', { name: '取消', exact: true }).click();
     await expect(frame.getByLabel('评估版本选择')).toHaveValue(selected);
   }

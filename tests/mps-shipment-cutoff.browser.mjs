@@ -83,6 +83,14 @@ const selected = (page) =>
     return state.drafts.find((row) => row.id === state.selected);
   });
 
+async function reopenNovemberShipment(page, frame, snapshot) {
+  await page.evaluate((seed) => window.openAuthor('mps', 1200, seed), snapshot);
+  await expect.poll(() => selected(page)).toMatchObject({ month: '2026-12' });
+  await frame.getByLabel('评估月份选择').selectOption('2026-11');
+  await frame.getByLabel('评估版本选择').selectOption(snapshot.localDrafts.selected);
+  await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
+}
+
 test('new MPS versions discover the latest source date for their statistical month and export that synchronized cutoff', async (t) => {
   const { page, frame, calls } = await mpsPage(t, config, fixture, october);
   await create(frame);
@@ -330,8 +338,7 @@ test('重读失败清除旧快照，恢复页面后按保存的统计基月截�
       (entry) => entry.queryId === 'facts.shipment' && entry.parameters.cutoff === '2026-10-31',
     ).length;
   const beforeRestore = octoberReads();
-  await page.evaluate((seed) => window.openAuthor('mps', 1200, seed), saved);
-  await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
+  await reopenNovemberShipment(page, frame, saved);
   await expect(info).toContainText('2026-10-31 快照已进入评估');
   assert.equal(octoberReads(), beforeRestore + 1);
   await expect(view.getByLabel('数据截止日')).toHaveValue('2026-11-16');
@@ -377,15 +384,13 @@ test('旧草稿跨月切换后可恢复原截止日的人工调整', async (t) =
   const draft = oldDraft.localDrafts.drafts.find((row) => row.id === oldDraft.localDrafts.selected);
   const values = { '["郑州","A"]': { value: 77, source: '本地调整', previous: 50 } };
   draft.shipment = { cutoff: '2026-10-22', activeSource: 'business', values };
-  await page.evaluate((seed) => window.openAuthor('mps', 1200, seed), oldDraft);
-  await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
+  await reopenNovemberShipment(page, frame, oldDraft);
   const cutoff = frame.getByLabel('数据截止日');
   await expect(cutoff).toHaveValue('2026-10-22');
   await cutoff.fill('2026-11-16');
   await expect.poll(async () => (await selected(page)).shipment.values).toEqual({});
   const saved = await page.evaluate(() => window.readView());
-  await page.evaluate((seed) => window.openAuthor('mps', 1200, seed), saved);
-  await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
+  await reopenNovemberShipment(page, frame, saved);
   await expect(cutoff).toHaveValue('2026-11-16');
   await cutoff.fill('2026-10-22');
   await expect.poll(async () => (await selected(page)).shipment.values).toEqual(values);

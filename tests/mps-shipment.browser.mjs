@@ -518,11 +518,7 @@ async function businessShipment(t, execute = shipmentFacts, pool = ['A']) {
     { time: '2026-09-30T12:00:00+08:00' },
   );
   const { frame } = result;
-  await result.page.clock.setFixedTime(new Date('2026-09-30T12:00:00+08:00'));
-  await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
-  const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
-  await dialog.getByLabel('评估月份', { exact: true }).fill('2026-10');
-  await dialog.getByRole('button', { name: '创建本地版本', exact: true }).click();
+  await expect(frame.getByLabel('评估月份选择', { exact: true })).toHaveValue('2026-10');
   await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
   await expect(frame.getByLabel('数据截止日')).toHaveValue('2026-09-22');
   return { ...result, table: frame.getByRole('table', { name: '本月预估发货明细' }) };

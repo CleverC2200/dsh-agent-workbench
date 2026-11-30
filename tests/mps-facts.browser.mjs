@@ -8,8 +8,9 @@ import { mpsDownloadText } from './helpers/mps-download.mjs';
 import { checkMpsReportHeading } from './helpers/mps-report-heading.mjs';
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
 const plan = '';
-const currentMonth = new Date().toISOString().slice(0, 7) + '-01';
-const previousYearMonth = String(Number(currentMonth.slice(0, 4)) - 1) + currentMonth.slice(4);
+const november = { time: '2026-11-15T12:00:00+08:00' };
+const currentMonth = '2026-11-01';
+const previousYearMonth = '2025-11-01';
 const shipment = 'agents_scm_cust_deliv_daily_di.';
 
 const rate = (month, code, amount, extra = {}) => ({
@@ -275,14 +276,15 @@ test('full fact paging keeps zero and missing base distinct, without a failed sh
     [plan + 'plannum_total']: index === 200 ? null : 0,
     [plan + 'allnum_total']: index === 200 ? null : 2,
   }));
-  const { page, frame, calls } = await mpsPage(t, config, (query) => {
+  const execute = (query) => {
     if (query.queryId === 'facts.history') throw Error('AGENT_ACCESS_DENIED');
     return fixture(
       query,
       query.queryId.startsWith('facts.report') ? records : undefined,
       records.map((row) => row[plan + 'material_code']),
     );
-  });
+  };
+  const { page, frame, calls } = await mpsPage(t, config, execute, november);
   const report = frame.getByRole('region', { name: '计划提报数据', exact: true });
   await expect(report.getByText('业务来源', { exact: true })).toBeVisible();
   await report.getByRole('button', { name: '口径说明', exact: true }).click();
@@ -342,7 +344,7 @@ test('历史实绩大页碰到返回上限时缩小该页，从原偏移继续�
 });
 
 test('refreshing facts keeps an uploaded annual plan marked as a local file', async (t) => {
-  const { frame, calls } = await mpsPage(t, config, fixture);
+  const { frame, calls } = await mpsPage(t, config, fixture, november);
   const report = frame.getByRole('region', { name: '计划提报数据', exact: true });
   await expect(report.getByText('业务来源', { exact: true })).toBeVisible();
   const annual = frame.getByRole('region', { name: '年度销售计划', exact: true });
@@ -370,7 +372,7 @@ test('truncated facts are rejected and a late historical period cannot overwrite
     release = resolve;
   });
   let historyCalls = 0;
-  const { frame } = await mpsPage(t, config, async (query) => {
+  const execute = async (query) => {
     if (query.queryId === 'facts.report.count') return { ...fixture(query), rows: [{ total: 2 }] };
     if (
       query.queryId === 'facts.history' &&
@@ -379,7 +381,8 @@ test('truncated facts are rejected and a late historical period cannot overwrite
     )
       await pending;
     return fixture(query);
-  });
+  };
+  const { frame } = await mpsPage(t, config, execute, november);
   await expect(
     frame.getByRole('region', { name: '计划提报数据' }).getByRole('alert'),
   ).toContainText('分页与计数不一致');
@@ -391,7 +394,7 @@ test('truncated facts are rejected and a late historical period cannot overwrite
   await expect(history.getByLabel('历史同期', { exact: true })).toHaveValue('2');
   await expect(history).toContainText('发货数量：7件');
   await history.getByRole('button', { name: '预览当前明细' }).click();
-  await expect(frame.getByRole('dialog')).toContainText(String(new Date().getFullYear() - 2));
+  await expect(frame.getByRole('dialog')).toContainText('2024');
 });
 
 test('monthly shipment denial does not replace the independently read previous fiscal year', async (t) => {

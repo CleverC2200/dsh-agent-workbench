@@ -24,7 +24,7 @@ async function fixture(t, includedAssets) {
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
   if (includedAssets?.includes('mps'))
-    await page.clock.setFixedTime(new Date('2026-10-20T04:00:00Z'));
+    await page.clock.setFixedTime(new Date('2026-10-15T04:00:00Z'));
   await page.exposeFunction('customerRestoreFixture', ({ parameters }) => {
     const columns = parameters.sql.match(/SELECT ([a-z0-9_,]+), ROW_NUMBER\(\)/)?.[1].split(',');
     assert.ok(columns, 'customer fixture follows the registered row packet columns');
@@ -777,7 +777,6 @@ test('received MPS context covers the seven current steps and preserves unassess
 
 test('received MPS restores Session navigation with locally saved inputs for the same account', async (t) => {
   const page = await fixture(t, ['mps']);
-  await page.clock.setFixedTime(new Date('2026-10-20T04:00:00Z'));
   await page.evaluate(() => window.openPage('plan-category-production', 'mps'));
   const frame = page.frameLocator('iframe');
   await addMpsProduct(frame);
@@ -1416,7 +1415,7 @@ test('MPS restores evaluation tables by version across Sessions without starting
 for (const boundary of ['Session', 'identity']) {
   test(`MPS S2 rejects delayed file input when ${boundary} resets the same initial draft id and month`, async (t) => {
     const page = await fixture(t, ['mps']);
-    await page.clock.install({ time: new Date('2026-10-20T04:00:00Z') });
+    await page.clock.install({ time: new Date('2026-10-15T04:00:00Z') });
     await page.evaluate(() => window.openPage('plan-category-production', 'mps'));
     const frame = page.frameLocator('iframe');
     await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
@@ -1461,7 +1460,7 @@ for (const boundary of ['Session', 'identity']) {
 
 test('MPS S2 publishes actual local inputs and carry output within the Host context budget and withdraws the old step on navigation', async (t) => {
   const page = await fixture(t, ['mps']);
-  await page.clock.install({ time: new Date('2026-10-20T04:00:00Z') });
+  await page.clock.install({ time: new Date('2026-10-15T04:00:00Z') });
   const readHost = await publicMpsContext(t, page);
   await page.evaluate(() => window.openPage('plan-category-production', 'mps'));
   const frame = page.frameLocator('iframe');

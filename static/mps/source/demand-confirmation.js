@@ -225,6 +225,8 @@ const amount = new Intl.NumberFormat('zh-CN', {
 const quantity = (rows, column) =>
   rows.reduce((sum, row) => (row[column] === '' ? sum : sum + Number(row[column])), 0);
 const currentMonth = () => mpsBusinessDate().slice(0, 7);
+const defaultEvaluationMonth = (businessDate = mpsBusinessDate()) =>
+  monthOffset(businessDate.slice(0, 7), Number(businessDate.slice(8, 10)) > 15 ? 1 : 0);
 const versionLabel = (name) => name.replace(/^\d{1,2}月滚动评估\s*·\s*/u, '') || name;
 const blankProduct = () => Object.fromEntries(productColumns.map((column) => [column, '']));
 const makeDraft = (id, month) => ({
@@ -244,6 +246,14 @@ const makeDraft = (id, month) => ({
   forecastOffset: 1,
   historyYears: 1,
 });
+function selectEvaluationMonth(state, month) {
+  if (state.drafts.find((draft) => draft.id === state.selected)?.month === month) return state;
+  const existing = state.drafts.find((draft) => draft.month === month);
+  if (existing) return { ...state, selected: existing.id };
+  const id = nextMpsDraftId(new Set(state.drafts.map((draft) => draft.id)));
+  const draft = { ...makeDraft(id, month), productPeriod: null };
+  return { drafts: [...state.drafts, draft], selected: id };
+}
 function annualSelection(draft) {
   const scoped =
     draft.annualSource === 'business'
@@ -1203,9 +1213,10 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
   }) {
     const canPersistLocal = react.useRef(true);
     const restoredView = react.useRef(false);
+    const selectDefaultOnRestore = react.useRef(true);
     const active = requestedActive && canPersistLocal.current;
     const initialDrafts = () => ({
-      drafts: [{ ...makeDraft('local-1', currentMonth()), productPeriod: null }],
+      drafts: [{ ...makeDraft('local-1', defaultEvaluationMonth()), productPeriod: null }],
       selected: 'local-1',
     });
     const [localState, setLocalState] = react.useState(() =>
@@ -1249,7 +1260,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       .filter((month) => !evaluationMonths.includes(month))
       .sort()
       .reverse();
-    const [month, setMonth] = react.useState(currentMonth);
+    const [month, setMonth] = react.useState(defaultEvaluationMonth);
     const [product, setProduct] = react.useState(blankProduct);
     const [editing, setEditing] = react.useState(null);
     const [editorOpen, setEditorOpen] = react.useState(false);
@@ -1859,8 +1870,15 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         clearFiles();
         const restored = decodeLocalDrafts(snapshot.localDrafts, makeDraft, initialDrafts);
         canPersistLocal.current = true;
-        localRef.current = restored;
-        setLocalState(restored);
+        const next = selectDefaultOnRestore.current
+          ? selectEvaluationMonth(restored, defaultEvaluationMonth())
+          : restored;
+        selectDefaultOnRestore.current = false;
+        if (next !== restored) saveLocal(next);
+        else {
+          localRef.current = next;
+          setLocalState(next);
+        }
         renewScope();
       };
       const stop = view.subscribe((snapshot, event) => {
@@ -2711,25 +2729,16 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                   onChange: (event) => {
                     const month = event.target.value;
                     const current = localRef.current;
+                    const start = currentMonth();
                     if (
-                      current.drafts.find((entry) => entry.id === current.selected)?.month === month
+                      (month < start || month > monthOffset(start, 2)) &&
+                      !current.drafts.some((draft) => draft.month === month)
                     )
                       return;
-                    const existing = current.drafts.find((entry) => entry.month === month);
-                    const start = currentMonth();
-                    if (!existing && (month < start || month > monthOffset(start, 2))) return;
-                    const next = existing ?? {
-                      ...makeDraft(
-                        nextMpsDraftId(new Set(current.drafts.map((row) => row.id))),
-                        month,
-                      ),
-                      productPeriod: null,
-                    };
+                    const next = selectEvaluationMonth(current, month);
+                    if (next === current) return;
                     clearFiles();
-                    saveLocal({
-                      drafts: existing ? current.drafts : [...current.drafts, next],
-                      selected: next.id,
-                    });
+                    saveLocal(next);
                     resetEditor();
                   },
                 },
@@ -2772,9 +2781,10 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                   className: 'dc-version-new',
                   disabled: adjusting,
                   onClick: () => {
+                    const businessDate = mpsBusinessDate();
                     setVersionName('');
-                    setActualMonth(currentMonth());
-                    setMonth(currentMonth());
+                    setActualMonth(businessDate.slice(0, 7));
+                    setMonth(defaultEvaluationMonth(businessDate));
                     setReference('');
                     setVersionOpen(true);
                   },

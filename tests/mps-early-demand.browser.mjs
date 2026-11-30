@@ -10,6 +10,7 @@ import { mpsDownloadText } from './helpers/mps-download.mjs';
 import { beginAdjustment, saveAdjustment } from './helpers/mps-edit.mjs';
 
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
+const november = { time: '2026-11-15T12:00:00+08:00' };
 const products = ['郑州', 'ODM'].map((base) => ({
   ...Object.fromEntries(config.queries['products.detail'].columns.map((key) => [key, null])),
   stat_period: '2026-11',
@@ -34,7 +35,7 @@ const source = ({ queryId }) => ({
 });
 
 test('前三步产品详情与业务下载仅保留实际需求基地，不展示供给标签', async (t) => {
-  const { page, frame } = await mpsPage(t, config, source);
+  const { page, frame } = await mpsPage(t, config, source, november);
   const section = await openMpsProductDetails(frame);
   await section.getByRole('button', { name: '查看产品 001 的源字段', exact: true }).click();
   const details = frame.getByRole('dialog', { name: '产品源字段与物料组SKU', exact: true });
@@ -54,7 +55,7 @@ test('前三步产品详情与业务下载仅保留实际需求基地，不展�
 });
 
 test('第三步基地筛选不混入供给配置基地，真实基地需求仍可下载', async (t) => {
-  const { page, frame } = await mpsPage(t, config, source);
+  const { page, frame } = await mpsPage(t, config, source, november);
   await frame.getByLabel('选择产品关系CSV或Excel', { exact: true }).setInputFiles({
     name: '真实需求.csv',
     mimeType: 'text/csv',
@@ -83,7 +84,7 @@ test('第三步基地筛选不混入供给配置基地，真实基地需求仍�
 });
 
 test('原始产品字段仅在产品明细查看，供给源表保留在主数据对应关系', async (t) => {
-  const { page, frame } = await mpsPage(t, config, source);
+  const { page, frame } = await mpsPage(t, config, source, november);
   const details = frame.getByRole('region', { name: '产品明细', exact: true });
   await details.locator('summary').click();
   await details.getByRole('button', { name: '查看源表', exact: true }).click();
