@@ -5929,7 +5929,7 @@ export default function Home({
       id: 'cross',
       scope: '交叉分析',
       label: '基地 × 品类指标矩阵',
-      summary: `${matrixAnalysis.title}。${matrixAnalysis.copy}建议追问：${matrixAnalysis.question}`,
+      summary: `${matrixAnalysis.title}。${matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}建议追问：${matrixAnalysis.question}`,
     },
     {
       id: 'detail',
@@ -9116,7 +9116,7 @@ export default function Home({
                           </div>
                         ))
                       ) : liveData ? (
-                        <p className="matrix-empty-state">{matrixAnalysis.copy}</p>
+                        <p className="matrix-empty-state">{matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}</p>
                       ) : (
                         base830.map((row) => (
                           <div
@@ -9138,7 +9138,7 @@ export default function Home({
                         <span>{'AI 矩阵研判'}</span>
                       </div>
                       <h3>{matrixAnalysis.title}</h3>
-                      <p>{matrixAnalysis.copy}</p>
+                      <p>{matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}</p>
                       <div className="matrix-thresholds">
                         {matrixThresholdText[activeCrossMode]}
                       </div>
@@ -9264,7 +9264,7 @@ export default function Home({
                             </div>
                           ))
                         ) : (
-                          <div className="matrix-risk-empty">{matrixAnalysis.copy}</div>
+                          <div className="matrix-risk-empty">{matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}</div>
                         )}
                       </div>
                     </div>
