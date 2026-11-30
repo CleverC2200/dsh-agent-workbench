@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { chromium, expect } from '@playwright/test';
 import { readFile, mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 const config = JSON.parse(await readFile('business/inventory-qll/sql.config.json', 'utf8'));
 const entry = `import React from 'react'; import { createRoot } from 'react-dom/client'; import { CategoryHierarchy } from './business/inventory-qll/source/inventory-light-plugins/src/pages/qll/components/category-hierarchy.tsx'; function App(){ const [channel,setChannel]=React.useState(false); return <><label><input type="checkbox" onChange={e=>setChannel(e.target.checked)} />含渠道</label><CategoryHierarchy date={new URL(location.href).searchParams.get("date") || "2026-10-28"} channel={channel}/></> } createRoot(document.getElementById('root')).render(<App/>);`;
 const built = await build({
@@ -13,6 +13,7 @@ const built = await build({
   outdir: 'out',
   format: 'iife',
   platform: 'browser',
+  alias: { react: resolve('node_modules/react'), 'react-dom': resolve('node_modules/react-dom') },
 });
 const js = built.outputFiles.find((f) => f.path.endsWith('.js')).text;
 const css = built.outputFiles.find((f) => f.path.endsWith('.css')).text;
@@ -112,6 +113,10 @@ test(
     await page.goto('http://tree.test/');
     await expect(page.getByRole('button', { name: '汤圆', exact: true })).toBeVisible();
     await expect(page.getByRole('alert')).toContainText('分仓查询暂时失败');
+    const rows = page.getByRole('region', { name: '库存结构表格，可横向滚动' });
+    assert.equal(await rows.evaluate((element) => element.scrollWidth > element.clientWidth), true);
+    await expect(rows.getByRole('columnheader', { name: '基地库存结构符合率' })).toHaveCount(0);
+    await expect(rows.getByRole('columnheader', { name: '分仓目标周转（天）' })).toBeVisible();
     assert.equal(
       calls.some((c) => c.level === 'sku'),
       false,

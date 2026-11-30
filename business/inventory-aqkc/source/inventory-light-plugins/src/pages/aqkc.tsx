@@ -291,6 +291,7 @@ export function InventoryOperationsWorkbench() {
           id: String(row.level ?? row.base ?? row.name ?? JSON.stringify(row)),
           cells: dashboardWorkspace.table.columns.map((column) => String(row[column.key] ?? '-')),
           tone: String(row.warningTone ?? 'neutral'),
+          metrics: row,
         })),
       }
     : null;
@@ -311,6 +312,7 @@ export function InventoryOperationsWorkbench() {
               id: String(row.level ?? index),
               cells: activeTabTable.columns.map((column) => String(row[column.key] ?? '-')),
               tone: 'neutral',
+              metrics: row,
             })),
           }
         : null;
@@ -1257,6 +1259,7 @@ export function InventoryOperationsWorkbench() {
                                   : row.cells
                               }
                               tone={row.tone}
+                              metrics={row.metrics}
                               onSelect={
                                 activeBoardTab === '基地结构'
                                   ? () => void toggleBaseDetail(row.cells[0], '品类结构')
@@ -1468,13 +1471,54 @@ function boardWarningTone(label: string | undefined, rowTone: string) {
   }
 }
 
+const inventoryStatuses = [
+  { key: 'stockNormal', label: '正常', color: '#81c784' },
+  { key: 'stockLow', label: '偏低', color: '#ffe571' },
+  { key: 'stockHigh', label: '偏高', color: '#ffab91' },
+  { key: 'stockNoTarget', label: '无目标', color: '#d9dee6' },
+];
+
+function InventoryStatusCell({
+  row,
+  fallback,
+}: {
+  row: Record<string, string | number>;
+  fallback?: ReactNode;
+}) {
+  const counts = inventoryStatuses.map((status) => ({ ...status, count: Number(row[status.key]) }));
+  const total = counts.reduce((sum, status) => sum + status.count, 0);
+  if (!Number.isFinite(total) || total <= 0 || counts.some((status) => status.count < 0))
+    return <>{fallback ?? '-'}</>;
+  const visible = counts.filter((status) => status.count > 0);
+  return (
+    <div className={styles.stockStatus}>
+      <div className={styles.stockStatusBar} aria-hidden="true">
+        {visible.map(({ key, count, color }) => (
+          <span key={key} style={{ flexGrow: count, backgroundColor: color }} />
+        ))}
+      </div>
+      <div className={styles.stockStatusLabels}>
+        {visible.map(({ key, label, count, color }) => (
+          <span key={key} title={`${label} ${count} / ${total} 个 SKU`}>
+            <i style={{ backgroundColor: color }} aria-hidden="true" />
+            {label}{' '}
+            {`${((count / total) * 100).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}%`}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function BoardRow({
   row,
   tone: rowTone,
+  metrics,
   onSelect,
 }: {
   row: string[];
   tone: string;
+  metrics: Record<string, string | number>;
   onSelect?: () => void;
 }) {
   const tone = boardWarningTone(row[1], rowTone);
@@ -1510,12 +1554,17 @@ function BoardRow({
               <strong>{value}</strong>
             )
           ) : index === 1 ? (
-            <>
-              {value && value !== '-' && (
-                <span className={`${styles.dot} ${styles[tone]}`} aria-hidden="true" />
-              )}
-              {value}
-            </>
+            <InventoryStatusCell
+              row={metrics}
+              fallback={
+                <>
+                  {value && value !== '-' && (
+                    <span className={`${styles.dot} ${styles[tone]}`} aria-hidden="true" />
+                  )}
+                  {value}
+                </>
+              }
+            />
           ) : (
             value
           )}
@@ -1539,7 +1588,9 @@ function SkuRiskFilter({
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
-  const options = age ? ['预警', '正常'] : ['缺货', '库存偏低', '库存偏高', '无目标', '正常'];
+  const options = age
+    ? ['预警', '正常']
+    : [...(usesConfiguredSql() ? [] : ['缺货']), '库存偏低', '库存偏高', '无目标', '正常'];
   useEffect(() => {
     if (!open) return;
     const place = () => {
@@ -1662,9 +1713,9 @@ function SkuRiskFilter({
 
 function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSpan: number }) {
   const age = detail.tab === '货龄结构';
-  const [risks, setRisks] = useState<string[]>(() =>
-    detail.focusMaterial || (usesConfiguredSql() && age) ? [] : defaultSkuRisks(age),
-  );
+  const remote = usesConfiguredSql();
+  const initialRisks = remote ? (age ? [] : ['库存偏低', '库存偏高']) : defaultSkuRisks(age);
+  const [risks, setRisks] = useState<string[]>(() => (detail.focusMaterial ? [] : initialRisks));
   const [query, setQuery] = useState(detail.focusMaterial ?? '');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -1673,8 +1724,16 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
     setRisks(values);
     setPage(1);
   };
-  const remote = usesConfiguredSql();
   const [remotePage, setRemotePage] = useState<any>(null);
+  const paginationScope = JSON.stringify([
+    detail.base,
+    detail.category,
+    detail.tab,
+    query,
+    risks,
+    pageSize,
+  ]);
+  const [remoteTotal, setRemoteTotal] = useState<{ scope: string; count: number } | null>(null);
   const remoteContext = useRef<any>(undefined);
   const [remoteLoading, setRemoteLoading] = useState(remote);
   const [remoteError, setRemoteError] = useState<string | null>(null);
@@ -1713,6 +1772,7 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
             if (!controller.signal.aborted) {
               remoteContext.current = value.readContext;
               setRemotePage(value);
+              setRemoteTotal({ scope: paginationScope, count: value.total });
             }
           })
           .catch((error) => {
@@ -1731,28 +1791,18 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
       clearTimeout(timer);
       controller.abort();
     };
-  }, [
-    remote,
-    detail.base,
-    detail.category,
-    detail.tab,
-    query,
-    JSON.stringify(risks),
-    page,
-    pageSize,
-    sort?.key,
-    sort?.direction,
-  ]);
+  }, [remote, paginationScope, page, sort?.key, sort?.direction]);
+  const total = remoteTotal?.scope === paginationScope ? remoteTotal.count : null;
   const table = remote ? remotePage?.table : detail.table;
   const loading = remote ? remoteLoading : detail.loading;
   const error = remote ? remoteError : detail.error;
   const result = remote
     ? {
         rows: table?.rows ?? [],
-        total: remotePage?.total ?? 0,
+        total: total ?? 0,
         page,
         pageSize,
-        pages: Math.max(1, Math.ceil((remotePage?.total ?? 0) / pageSize)),
+        pages: Math.max(1, Math.ceil((total ?? 0) / pageSize)),
       }
     : skuDetailPage(detail.table?.rows ?? [], risks, query, page, pageSize, sort);
   useEffect(() => {
@@ -1853,7 +1903,7 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
             <button
               type="button"
               onClick={() => {
-                changeRisks(remote && age ? [] : defaultSkuRisks(age));
+                changeRisks(initialRisks);
                 setQuery('');
                 setSort(undefined);
               }}
@@ -1939,8 +1989,9 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
                   : table?.notice || '没有符合当前筛选条件的 SKU。'}
             </div>
           )}
-          {!loading && !error && (
+          {(remote ? total !== null : !loading && !error) && (
             <DataPagination
+              disabled={loading}
               ariaLabel="SKU 明细分页"
               itemLabel="SKU"
               itemUnit="个"
@@ -2027,6 +2078,8 @@ function BaseCategoryDetail({
                             >
                               {String(row[column.key] ?? '-')}
                             </button>
+                          ) : column.key === 'warning' ? (
+                            <InventoryStatusCell row={row} fallback={row.warning} />
                           ) : (
                             String(row[column.key] ?? '-')
                           )}
@@ -2116,6 +2169,8 @@ function CategoryBaseDetail({
                             >
                               {String(row[column.key] ?? '-')}
                             </button>
+                          ) : column.key === 'warning' ? (
+                            <InventoryStatusCell row={row} fallback={row.warning} />
                           ) : (
                             String(row[column.key] ?? '-')
                           )}

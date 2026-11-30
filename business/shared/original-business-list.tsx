@@ -9,6 +9,7 @@ import {
   Table,
   DataPagination,
   Input,
+  Select,
   Button,
 } from '../inventory-dealer/source/inventory-light-plugins/src/dsh-ui/controls';
 import { Table as ChainTable } from '../inventory-qll/source/inventory-light-plugins/src/pages/qll/components/viewport-table';
@@ -78,7 +79,14 @@ export function OriginalBusinessList({
   const [localFrozen, setLocalFrozen] = useState<string[]>(
     fc && view.id === 'replenishment' ? ['sku', 'material_name', 'missing_actualQty'] : [],
   );
-  const frozen: string[] = frozenColumns ?? localFrozen;
+  const configuredFrozen: string[] = frozenColumns ?? localFrozen;
+  const frozen = React.useMemo(
+    () =>
+      fc && view.id === 'replenishment'
+        ? [...new Set(['sku', 'material_name', ...configuredFrozen])]
+        : configuredFrozen,
+    [fc, view.id, configuredFrozen],
+  );
   const setFrozen = (change: React.SetStateAction<string[]>) => {
     const next = typeof change === 'function' ? change(frozen) : change;
     setLocalFrozen(next);
@@ -134,10 +142,10 @@ export function OriginalBusinessList({
     return () => observer.disconnect();
   }, [fc, columnKey, frozen]);
   const fixedStyle = (field: string): React.CSSProperties | undefined =>
-    fc && frozen.includes(field)
+    fc && frozen.includes(field) && field !== 'missing_actualQty'
       ? {
           position: 'sticky',
-          ...(field === 'missing_actualQty' ? { right: 0 } : { left: offsets[field] ?? 0 }),
+          left: offsets[field] ?? 0,
           zIndex: 2,
           background: 'var(--ui-surface)',
         }
@@ -218,6 +226,9 @@ export function OriginalBusinessList({
               key={c.field}
               data-field={c.field}
               data-column={c.field}
+              data-sticky-end={
+                fc && c.field === 'missing_actualQty' && frozen.includes(c.field) ? '' : undefined
+              }
               draggable={fc}
               onDragStart={fc ? () => setDraggedColumn(c.field) : undefined}
               onDragOver={fc ? (event) => event.preventDefault() : undefined}
@@ -279,9 +290,14 @@ export function OriginalBusinessList({
                 <td
                   key={c.field}
                   data-column={c.field}
+                  data-sticky-end={
+                    fc && c.field === 'missing_actualQty' && frozen.includes(c.field)
+                      ? ''
+                      : undefined
+                  }
                   style={fixedStyle(c.field)}
                   title={
-                    compactAging && typeof row[c.valueField ?? c.field] === 'string'
+                    fc && typeof row[c.valueField ?? c.field] === 'string'
                       ? row[c.valueField ?? c.field]
                       : undefined
                   }
@@ -304,7 +320,16 @@ export function OriginalBusinessList({
             {columns.map((column: any, index: number) => {
               const field = column.valueField ?? column.field;
               return (
-                <td key={column.field} data-column={column.field} style={fixedStyle(column.field)}>
+                <td
+                  key={column.field}
+                  data-column={column.field}
+                  style={fixedStyle(column.field)}
+                  data-sticky-end={
+                    fc && column.field === 'missing_actualQty' && frozen.includes(column.field)
+                      ? ''
+                      : undefined
+                  }
+                >
                   {index === 0 && (
                     <span>合计{Object.hasOwn(result.tableSummary, field) ? ' · ' : ''}</span>
                   )}
@@ -454,6 +479,7 @@ export function OriginalBusinessList({
         <LocalQueryForm
           className={`${fc ? 'panel-actions' : qll ? chain.referenceFilters : dealer.toolbar} ${css.toolbar} ${fc ? css.fcToolbar : qll ? css.qllToolbar : ''}`}
           data-business-filters={fc ? 'fc' : qll ? 'qll' : undefined}
+          data-view={view.id}
           onSubmit={submit}
         >
           {view.filters
@@ -474,16 +500,13 @@ export function OriginalBusinessList({
                     onChange={(value) => onFilter(f.name, value)}
                   />
                 ) : f.selectOptions ? (
-                  <select
+                  <Select
                     aria-label={f.label}
+                    placeholder="全部"
                     value={filters[f.name] ?? ''}
-                    onChange={(event) => onFilter(f.name, event.target.value)}
-                  >
-                    <option value="">全部</option>
-                    {f.selectOptions.map((value: string) => (
-                      <option key={value}>{value}</option>
-                    ))}
-                  </select>
+                    options={f.selectOptions.map((value: string) => ({ value, label: value }))}
+                    onChange={(value: string) => onFilter(f.name, value)}
+                  />
                 ) : fc ? (
                   <WorkbenchSearch
                     label={f.label}
@@ -545,7 +568,11 @@ export function OriginalBusinessList({
                         type="checkbox"
                         aria-label={`冻结${c.label}`}
                         checked={frozen.includes(c.field)}
-                        disabled={!chosenColumns.includes(c.field)}
+                        disabled={
+                          !chosenColumns.includes(c.field) ||
+                          (view.id === 'replenishment' &&
+                            ['sku', 'material_name'].includes(c.field))
+                        }
                         onChange={(event) =>
                           setFrozen((old) =>
                             event.target.checked
@@ -581,7 +608,11 @@ export function OriginalBusinessList({
                   size="small"
                   onClick={() => {
                     onColumns(view.defaultColumns ?? view.columns.map((c: any) => c.field));
-                    setFrozen(['sku', 'material_name', 'missing_actualQty']);
+                    setFrozen(
+                      view.id === 'replenishment'
+                        ? ['sku', 'material_name', 'missing_actualQty']
+                        : [],
+                    );
                   }}
                 >
                   恢复默认顺序
@@ -619,7 +650,9 @@ export function OriginalBusinessList({
       {result?.status === 'select_customer' ? (
         <p className={css.empty}>请选择客户。</p>
       ) : result?.status === 'select_sku' ? (
-        <p className={css.empty}>请输入SKU后查询基地资源。</p>
+        <p className={css.empty} role="status">
+          请输入 SKU 后查询基地资源。
+        </p>
       ) : fc && ['SUMMARY_NOT_AVAILABLE', 'SUMMARY_SCOPE_NOT_COVERED'].includes(error?.code) ? (
         <p className={css.empty}>-</p>
       ) : fc && error ? (

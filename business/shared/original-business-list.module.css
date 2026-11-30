@@ -88,6 +88,11 @@
   flex-shrink: 0;
   white-space: nowrap;
 }
+.qllToolbar.toolbar > label > span:has(> select) {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.qllToolbar.toolbar select,
 .qllToolbar.toolbar input:not([type='checkbox']) {
   flex: 1 1 0;
   width: 100%;
@@ -330,6 +335,9 @@
   background: var(--ui-surface);
   box-shadow: none;
 }
+.fcToolbar.toolbar[data-view='base-resources'] .filterField {
+  flex: 0 1 240px;
+}
 .fcToolbar .filterField {
   flex: 1 1 180px;
   min-width: 130px;
@@ -462,6 +470,14 @@
 }
 .fcToolbar:has(.quickFilters) {
   flex-wrap: wrap;
+}
+@container fc-list (min-width: 720px) {
+  table:global(.replenishment-table)[data-resizable] :is(th, td)[data-sticky-end] {
+    position: sticky;
+    right: 0;
+    z-index: 2;
+    background: var(--ui-surface);
+  }
 }
 @container fc-list (max-width: 960px) {
   .fcToolbar.toolbar {

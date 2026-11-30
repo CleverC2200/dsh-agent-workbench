@@ -1586,3 +1586,37 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.stockStatus {
+  min-width: 180px;
+  text-align: left;
+  white-space: normal;
+}
+
+.stockStatusBar {
+  display: flex;
+  height: 7px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+
+.stockStatusLabels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  margin-top: 4px;
+  font-size: 11px;
+}
+
+.stockStatusLabels > span {
+  white-space: nowrap;
+}
+
+.stockStatusLabels i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 4px;
+  border: 1px solid var(--ui-border-strong, #a8afb8);
+  border-radius: 50%;
+}

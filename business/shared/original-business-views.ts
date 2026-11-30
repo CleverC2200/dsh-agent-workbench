@@ -378,21 +378,17 @@ export function originalQllLayerView(
   const inventory = base ? 'known_inventory' : dealer ? 'inventory' : 'total_qty';
   return {
     title: base ? '基地' : dealer ? '渠道' : '分仓',
-    filters: base
-      ? ['base', 'category', 'sku']
-      : dealer
-        ? ['category', 'search']
-        : ['base', 'material_code'],
+    filters: dealer ? ['category', 'search'] : ['base', 'category', 'search'],
     columns: [
       col(
         base ? 'base' : dealer ? 'customer_name' : 'warehouse_name',
         base ? 'base' : dealer ? 'customer_name' : 'warehouse_name',
-        '组织 / 品类 / SKU',
+        base || dealer ? '组织 / 品类 / SKU' : '分仓名称',
         base
           ? ['category', 'sku']
           : dealer
             ? ['material_name', 'sku']
-            : ['material_name', 'material_code'],
+            : ['product_categ_name', 'material_name', 'material_code'],
       ),
       base
         ? col('missing_business_status', 'missing_judgment', '经营状态')
@@ -415,9 +411,15 @@ export function originalQllLayerView(
               : zero('customer_inventory', '渠道日快照库存（箱）'),
           ]
         : []),
-      base
-        ? col('company_gap', 'matched_target_gap', '公司目标差额（件）')
-        : missing('company_gap', '公司目标差额（件）'),
+      ...(dealer
+        ? []
+        : [
+            col(
+              'company_gap',
+              base ? 'matched_target_gap' : 'branch_target_gap',
+              '公司目标差额（件）',
+            ),
+          ]),
       base
         ? col('turnover', 'matched_stock_days', '周转（天）')
         : dealer
@@ -426,15 +428,26 @@ export function originalQllLayerView(
       dealer
         ? col('average_age', 'analysis_avg_stock_age', '平均货龄（天）')
         : col('average_age', 'average_age', '平均货龄（天）'),
-      base
-        ? col('big_date', 'known_over60', '大日期库存（件）')
-        : !dealer
-          ? col('big_date', 'overaged_qty', '大日期库存（件）')
-          : missing('big_date', dealer ? '大日期库存（箱）' : '大日期库存（件）'),
-      base
-        ? col('target_turnover', 'matched_target_days', '目标周转（天）')
-        : missing('target_turnover', '目标周转（天）'),
-      col('source_date', base ? 'stock_date' : 'stat_date', '数据日期'),
+      ...(dealer
+        ? []
+        : [
+            col(
+              'big_date',
+              base ? 'known_over60' : 'overaged_qty',
+              base ? '基地大日期库存（件）' : '分仓大日期库存（件）',
+            ),
+            col(
+              'target_turnover',
+              base ? 'matched_target_days' : 'branch_target_turnover',
+              base ? '基地目标周转（天）' : '分仓目标周转（天）',
+            ),
+          ]),
+      col(
+        'source_date',
+        base ? 'stock_date' : 'stat_date',
+        '数据日期',
+        base ? ['target_scope'] : undefined,
+      ),
     ],
   };
 }

@@ -1215,6 +1215,12 @@ export function FcConfiguredList(
     dialogPage * 10,
   );
 
+  const manualPlans =
+    scope.viewId === 'plan'
+      ? plans.filter((plan) =>
+          props.result?.rows?.some((row: FcRow) => planKey(plan) === rowKey(row)),
+        )
+      : [];
   const hideMaterialGroup =
     scope.viewId === 'replenishment' &&
     props.result?.rows?.[0]?.page_scope_has_material_group != null &&
@@ -1337,15 +1343,10 @@ export function FcConfiguredList(
             : props.result
         }
       />
-      {scope.viewId === 'plan' && (
+      {manualPlans.length > 0 && (
         <details className="fc-manual-plan-records">
           <summary>当前页 SKU 的人工计划记录</summary>
-          <PlanningTable
-            rows={plans.filter((plan) =>
-              props.result?.rows?.some((row: FcRow) => planKey(plan) === rowKey(row)),
-            )}
-            search=""
-          />
+          <PlanningTable rows={manualPlans} search="" />
         </details>
       )}
       {notice && !dialog && (
