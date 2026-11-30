@@ -1,5 +1,14 @@
 import { plannedShippingDays, batchAges } from './live-model.mjs';
 import { computeOrderMetrics } from './order-metrics.mjs';
+import {
+  documentedMonthlyOrderShould,
+  documentedNaturalShould,
+  documentedAssessmentSelection,
+  documentedAssessmentQuantity,
+  reconcileDocumentedDemand,
+  documentedCauseQuantity,
+  documentedCauseNames,
+} from './operations-document-metrics.mjs';
 import { bindKnownShortages, bindPendingBreakdowns } from './operations-original-aggregation.mjs';
 const n = (value) => (value === null || value === undefined || value === '' ? NaN : Number(value));
 const sum = (rows, key) =>
@@ -15,15 +24,43 @@ const escape = (value) =>
   );
 const key = (base, sku) => JSON.stringify([base, sku]);
 export function enrichOriginalData(data, cache, template, today) {
+  delete data.documentedPendingGroups;
+  delete data.documentedOpenedGroups;
+  delete data.documentedWaitingTransfers;
+  delete data.documentedShortage;
   data.itemUnopenCoverage = {};
   const stocks = cache.get('stock.sku')?.rows;
   const plans = cache.get('plan.base')?.rows ?? [];
+  const assessment = documentedAssessmentSelection(cache.get('plan.nodes')?.rows ?? [], today);
+  data.assessmentSelection = assessment;
   for (const row of data.baseProgress) {
+    row.orderShould = documentedMonthlyOrderShould(today, today.slice(0, 7) + '-01');
+    const should = documentedNaturalShould(today);
+    row.natOrderShould = should.order;
+    row.natOpenShould = should.open;
+    row.natShipShould = should.ship;
     const source =
       row.base === '合计'
         ? plans
         : plans.filter((plan) => escape(plan.base || '归属未知') === row.base);
-    row.planDms = sum(source, 'initial_plan');
+    row.planDms = sum(source, 'adjusted_plan');
+    const assessmentRows = (stocks ?? []).filter(
+      (stock) => row.base === '合计' || escape(stock.base || '归属未知') === row.base,
+    );
+    const quantities = assessmentRows.map((stock) =>
+      documentedAssessmentQuantity(stock, assessment),
+    );
+    row.planEval =
+      quantities.length && quantities.every(Number.isFinite)
+        ? quantities.reduce((total, value) => total + value, 0)
+        : NaN;
+    row.planEvalCoverage = {
+      covered: quantities.filter(Number.isFinite).length,
+      total: quantities.length,
+    };
+    row.planEvalKnown = row.planEvalCoverage.covered
+      ? quantities.filter(Number.isFinite).reduce((total, value) => total + value, 0)
+      : NaN;
     row.orderedKnown = sum(source, 'ordered_known');
     row.orderCovered = sum(source, 'ordered_coverage');
     row.orderSourceRows = sum(source, 'source_rows');
@@ -47,7 +84,9 @@ export function enrichOriginalData(data, cache, template, today) {
       const valid = Number(stock.source_rows) === 1;
       const value = (field) => (valid ? n(stock[field]) : NaN);
       const effective = (name) =>
-        value(name + '_adjusted') > 0 ? value(name + '_adjusted') : value(name + '_initial');
+        Number.isFinite(value(name + '_adjusted'))
+          ? value(name + '_adjusted')
+          : value(name + '_initial');
       Object.assign(sku, {
         item: escape(stock.item),
         series: escape(stock.series),
@@ -94,7 +133,8 @@ export function enrichOriginalData(data, cache, template, today) {
       planSalesStart: initial,
       planSalesFix: adjusted,
       shipSales: n(source.shipped),
-      planSalesMonth: Number(source.source_rows) === 1 ? (adjusted > 0 ? adjusted : initial) : NaN,
+      planSalesMonth:
+        Number(source.source_rows) === 1 ? (Number.isFinite(adjusted) ? adjusted : initial) : NaN,
     };
     for (const [field, quantity] of Object.entries(values)) {
       if (Number.isFinite(n(sku[field])) || !Number.isFinite(quantity) || quantity < 0) continue;
@@ -351,6 +391,7 @@ export function enrichOriginalData(data, cache, template, today) {
   }
   const metrics = computeOrderMetrics(facts);
   if (metrics.duplicateExecutionKeys) return;
+  reconcileDocumentedDemand(metrics.quantities, facts);
   const factKey = (row) =>
     JSON.stringify([row.cust_order_no, row.cust_code, row.material_code, row.belong_base]);
   const quantityKey = (row) => JSON.stringify([row.order_no, row.customer_code, row.sku, row.base]);
@@ -366,7 +407,14 @@ export function enrichOriginalData(data, cache, template, today) {
     }
   }
   const quantityMap = new Map(metrics.quantities.map((row) => [quantityKey(row), row]));
-  const openStages = ['已开未派', '已派未到', '装车中'];
+  const openStages = ['已开未派', '已派未到', '装车中', '备单完毕', '提货中'];
+  data.documentedOpenedGroups = metrics.quantities
+    .filter((quantity) =>
+      (sourceByQuantity.get(quantityKey(quantity)) ?? []).some((row) =>
+        openStages.includes(row.prapare_order_status),
+      ),
+    )
+    .map((quantity) => ({ quantity, source: sourceByQuantity.get(quantityKey(quantity)) ?? [] }));
   const openBySku = new Map();
   for (const q of metrics.quantities) {
     if (
@@ -436,7 +484,7 @@ export function enrichOriginalData(data, cache, template, today) {
       JSON.stringify([region.region, region.province, region.salesGroup]),
     ) ?? { rows: [], consistent: true };
     for (const [field, stage, measure] of [
-      ['unopened', '备单中', 'original_qty'],
+      ['unopened', '备单中', 'adjusted_qty'],
       ['openedUnassigned', '已开未派', 'allocated_qty'],
       ['assignedNotArrive', '已派未到', 'allocated_qty'],
       ['loading', '装车中', 'allocated_qty'],
@@ -453,7 +501,26 @@ export function enrichOriginalData(data, cache, template, today) {
             : 0
           : NaN;
     }
-    region.pendingShip = add(region.openedUnassigned, region.assignedNotArrive, region.loading);
+    const opened = rows.filter((quantity) =>
+      (sourceByQuantity.get(quantityKey(quantity)) ?? []).some((row) =>
+        openStages.includes(row.prapare_order_status),
+      ),
+    );
+    region.pendingShip =
+      consistent && opened.every((quantity) => openStages.includes(quantity.business_stage))
+        ? opened.length
+          ? sum(opened, 'allocated_qty')
+          : 0
+        : NaN;
+    const pendingRows = rows.filter((quantity) => quantity.business_stage === '备单中');
+    for (const field of Object.keys(documentedCauseNames))
+      region[field] = consistent
+        ? documentedCauseQuantity(
+            pendingRows,
+            (quantity) => sourceByQuantity.get(quantityKey(quantity)) ?? [],
+            field,
+          )
+        : NaN;
     Object.assign(region, {
       plan: region.planEval,
       order: region.orderTotal,
@@ -464,6 +531,43 @@ export function enrichOriginalData(data, cache, template, today) {
     });
   }
   const preparing = metrics.quantities.filter((row) => row.business_stage === '备单中');
+  data.documentedPendingGroups = preparing.map((quantity) => ({
+    quantity,
+    source: (sourceByQuantity.get(quantityKey(quantity)) ?? []).filter(
+      (row) => row.prapare_order_status === '备单中',
+    ),
+  }));
+  for (const base of data.baseProgress) {
+    const rows = preparing.filter(
+      (quantity) => base.base === '合计' || escape(quantity.base || '归属未知') === base.base,
+    );
+    const known = rows.filter(
+      (quantity) =>
+        quantity.adjusted_qty !== null && Number.isFinite(Number(quantity.adjusted_qty)),
+    );
+    base.unopenedKnown = known.length
+      ? known.reduce((sum, row) => sum + Number(row.adjusted_qty), 0)
+      : NaN;
+    base.unopenedCoverage = { covered: known.length, total: rows.length };
+    base.documentedCauseKnown = {};
+    for (const field of Object.keys(documentedCauseNames))
+      base[field] = documentedCauseQuantity(
+        rows,
+        (quantity) => sourceByQuantity.get(quantityKey(quantity)) ?? [],
+        field,
+      );
+    for (const [field, names] of Object.entries(documentedCauseNames)) {
+      const selected = known.filter((quantity) => {
+        const source = (sourceByQuantity.get(quantityKey(quantity)) ?? []).filter(
+          (row) => row.prapare_order_status === '备单中',
+        );
+        return source.length && source.every((row) => names.includes(row.timeout_name));
+      });
+      base.documentedCauseKnown[field] = selected.length
+        ? selected.reduce((sum, row) => sum + Number(row.adjusted_qty), 0)
+        : NaN;
+    }
+  }
   const itemByQuantity = new Map(
     preparing.map((quantity) => {
       const values = new Set(
@@ -485,7 +589,7 @@ export function enrichOriginalData(data, cache, template, today) {
         escape(item),
         Object.fromEntries(
           [
-            ['qty', 'original_qty'],
+            ['qty', 'adjusted_qty'],
             ['unprepared', 'raw_short_qty'],
           ].map(([field, source]) => {
             const known = rows.filter((row) => Number.isFinite(n(row[source])));
@@ -576,7 +680,7 @@ export function enrichOriginalData(data, cache, template, today) {
         flags.length && !flags.includes(null) && new Set(flags).size === 1 ? flags[0] : null;
     }
     detail['合计'] = {
-      qty: sum(quantities, 'original_qty'),
+      qty: sum(quantities, 'adjusted_qty'),
       occupied: sum(quantities, 'allocated_qty'),
       unprepared: sum(quantities, 'raw_short_qty'),
     };
@@ -589,11 +693,12 @@ export function enrichOriginalData(data, cache, template, today) {
         : null;
     };
     const classified = quantities.every((q) => category(q) !== null);
+    detail.itemClassificationComplete = classified;
     for (const item of ['水饺', '汤圆', '馄饨', '面点', '预制食材', '火锅料', '休闲', '粽子']) {
       const qs = quantities.filter((q) => category(q) === item);
       const value = (field) => (qs.length ? sum(qs, field) : classified ? 0 : NaN);
       detail[item] = {
-        qty: value('original_qty'),
+        qty: value('adjusted_qty'),
         occupied: value('allocated_qty'),
         unprepared: value('raw_short_qty'),
       };
@@ -644,7 +749,7 @@ export function enrichOriginalData(data, cache, template, today) {
       );
       result.total[field] = valid
         ? matches.length
-          ? sum(matches, field === 'unopen' ? 'original_qty' : 'allocated_qty')
+          ? sum(matches, field === 'unopen' ? 'adjusted_qty' : 'allocated_qty')
           : 0
         : NaN;
     }
@@ -665,14 +770,33 @@ export function enrichOriginalData(data, cache, template, today) {
           [...byWarehouse.values()].filter((group) => group[0].warehouseid === rows[0].warehouseid)
             .length > 1);
     }
-    result.total.openPending = add(
-      result.total.openedUnassigned,
-      result.total.assignedNotArrive,
-      result.total.loading,
+    const openedKeys = new Set(
+      rows.filter((row) => openStages.includes(row.prapare_order_status)).map(factKey),
     );
+    const opened = [...openedKeys].map((id) => quantityMap.get(id));
+    result.total.openPending = opened.every(
+      (quantity) =>
+        quantity &&
+        openStages.includes(quantity.business_stage) &&
+        new Set((sourceByQuantity.get(quantityKey(quantity)) ?? []).map((row) => row.warehouseid))
+          .size === 1,
+    )
+      ? opened.length
+        ? sum(opened, 'allocated_qty')
+        : 0
+      : NaN;
     return result;
   });
   for (const row of data.baseProgress) {
+    const orders = (data.orderDetail ?? []).filter(
+      (order) => row.base === '合计' || (order.base || '归属未知') === row.base,
+    );
+    row.unopened = orders.length
+      ? sum(
+          orders.map((order) => order['合计']),
+          'qty',
+        )
+      : 0;
     const warehouses =
       row.base === '合计' ? data.warehouse : data.warehouse.filter((wh) => wh.base === row.base);
     for (const field of ['openedUnassigned', 'assignedNotArrive', 'loading'])
@@ -680,7 +804,10 @@ export function enrichOriginalData(data, cache, template, today) {
         warehouses.map((wh) => wh.total),
         field,
       );
-    row.pendingShip = add(row.openedUnassigned, row.assignedNotArrive, row.loading);
+    row.pendingShip = sum(
+      warehouses.map((warehouse) => warehouse.total),
+      'openPending',
+    );
     const knownWarehouses = warehouses.filter((wh) => Number.isFinite(wh.total.openPending));
     row.pendingShipKnown = sum(
       knownWarehouses.map((wh) => wh.total),
@@ -699,15 +826,21 @@ export function enrichOriginalData(data, cache, template, today) {
     data.liveCharts.push('c_wh_stack');
   if (
     data.warehouse.length &&
-    data.warehouse.every((row) => Number.isFinite(row.total.openPending))
+    data.warehouse.every(
+      (row) =>
+        Number.isFinite(row.total.openPending) &&
+        add(row.total.openedUnassigned, row.total.assignedNotArrive, row.total.loading) ===
+          row.total.openPending,
+    )
   )
     data.liveCharts.push('c_wh_pie');
   if (
     (data.areaProgress ?? []).length &&
-    data.areaProgress.every((row) =>
-      ['lackFactor', 'salesFactor', 'ctrlOpen', 'normalOrder'].every((field) =>
-        Number.isFinite(row[field]),
-      ),
+    data.areaProgress.every(
+      (row) =>
+        ['lackFactor', 'salesFactor', 'ctrlOpen', 'normalOrder'].every((field) =>
+          Number.isFinite(row[field]),
+        ) && add(row.lackFactor, row.salesFactor, row.ctrlOpen, row.normalOrder) === row.unopened,
     )
   )
     data.liveCharts.push('c_reg_prog');

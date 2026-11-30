@@ -1,4 +1,6 @@
 import { rowPacketSql } from '../shared/row-packets.mjs';
+import { documentedReceivedQuery } from './operations-received-query.mjs';
+import { documentedShipmentQuery } from './operations-shipment-query.mjs';
 export const operationsPacketSize = 1024;
 export const operationsPacketColumns = [
   'packet_index',
@@ -9,6 +11,13 @@ export const operationsPacketColumns = [
 export const operationsPacketDatasets = new Set([
   'stock.age',
   'orders.facts',
+  'orders.received',
+  'orders.opened.warehouse',
+  'orders.received.region',
+  'orders.shipment',
+  'orders.shipment.default',
+  'stock.controls',
+  'supply.pickup',
   'orders.age',
   'product.unit.factors',
   'sku.attributes',
@@ -25,6 +34,12 @@ export const operationsPacketDatasets = new Set([
 ]);
 const specs = {
   month: { type: 'string', format: 'YYYY-MM-01' },
+  month_end: { type: 'string', format: 'YYYY-MM-DD' },
+  recent_start: { type: 'string', format: 'YYYY-MM-DD' },
+  recent_end: { type: 'string', format: 'YYYY-MM-DD' },
+  history_start: { type: 'string', format: 'YYYY-MM-DD' },
+  order_start: { type: 'string', format: 'YYYY-MM-DD' },
+  order_end: { type: 'string', format: 'YYYY-MM-DD' },
   today: { type: 'string', format: 'YYYY-MM-DD' },
   plan_end: { type: 'string', format: 'YYYY-MM-DD' },
   basis: { type: 'string', enum: ['基地口径', '销售口径'] },
@@ -38,7 +53,7 @@ const specs = {
 const scope = (a, base = 'belong_base') =>
   `(:base IS NULL OR ${a}.${base}=:base) AND (:region IS NULL OR ${a}.region_name=:region) AND (:province IS NULL OR ${a}.province_region_name=:province) AND (:sales_group IS NULL OR ${a}.sales_group_name=:sales_group)`;
 const knownSum = (field) => `CASE WHEN COUNT(${field})=COUNT(*) THEN SUM(${field}) ELSE NULL END`;
-const ordersScope = `e.detailstatus=10 AND e.is_stat='1' AND ${scope('e')}`;
+const ordersScope = `e.detailstatus=10 AND e.is_stat='1' AND ${scope('e')} AND COALESCE(e.timeout_name,'') NOT IN ('安全库存','调账订单') AND COALESCE(e.prapare_order_status,'')<>'作废' AND COALESCE(e.is_virtual,0) NOT IN (1,2) AND COALESCE(e.is_short_transfer,'')<>'短拨' AND COALESCE(e.order_type_name,'') NOT LIKE '%短拨%' AND COALESCE(e.plant_flag,'')<>'外协'`;
 const pending = `e.prapare_order_status='备单中'`;
 const planMeasures = `COUNT(*) AS source_rows,${knownSum('p.plan_qty_initial')} AS initial_plan,${knownSum('p.plan_qty_adjusted')} AS adjusted_plan,${knownSum('p.order_qty_origin')} AS ordered,SUM(p.order_qty_origin) AS ordered_known,${knownSum('p.act_dl_qty')} AS shipped,COUNT(p.order_qty_origin) AS ordered_coverage`;
 const planColumns = [
@@ -91,6 +106,65 @@ const oemProducts = `SELECT b.material_code FROM agents_scm_inventory_sku_data_d
 const visibleProducts = `SELECT DISTINCT e.material_code FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope} UNION SELECT s.material_code FROM agents_scm_stock_detail_d s LEFT JOIN (SELECT DISTINCT e.belong_base,e.material_code FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.belong_base=s.belong_base AND scoped.material_code=s.material_code WHERE ${stockWhere} UNION SELECT p.material_code FROM agents_scm_demand_sales_f p WHERE ${planWhere} UNION ${oemProducts}`;
 
 export const operationsDatasets = {
+  'orders.opened.warehouse': {
+    keys: ['base', 'warehouse', 'day'],
+    columns: [
+      'base',
+      'warehouse',
+      'day',
+      'quantity',
+      'known_quantity',
+      'source_groups',
+      'known_groups',
+    ],
+    sql: `SELECT s.base,o.warehouse,CAST(o.finished_at AS DATE) AS day,CASE WHEN COUNT(o.quantity)=COUNT(*) AND COUNT(o.finished_at)=COUNT(*) AND MIN(s.eligible_all)=1 THEN SUM(o.quantity) END AS quantity,SUM(CASE WHEN o.finished_at IS NOT NULL AND s.eligible_all=1 THEN o.quantity END) AS known_quantity,COUNT(*) AS source_groups,SUM(CASE WHEN o.quantity IS NOT NULL AND o.finished_at IS NOT NULL AND s.eligible_all=1 THEN 1 ELSE 0 END) AS known_groups
+      FROM (SELECT e.executeorderno,CASE WHEN COUNT(e.belong_base)=COUNT(*) AND COUNT(DISTINCT e.belong_base)=1 THEN MAX(e.belong_base) END AS base,CASE WHEN SUM(CASE WHEN ${ordersScope} THEN 1 ELSE 0 END)=COUNT(*) THEN 1 ELSE 0 END AS eligible_all FROM agents_scm_execute_detail_hourly_d e GROUP BY e.executeorderno HAVING SUM(CASE WHEN ${ordersScope} THEN 1 ELSE 0 END)>0) s
+      LEFT JOIN (SELECT t.executeorderno,t.odo_order_no,CASE WHEN COUNT(t.deliver_wh)=COUNT(*) AND COUNT(DISTINCT t.deliver_wh)=1 THEN MAX(t.deliver_wh) END AS warehouse,CASE WHEN COUNT(t.odo_pack_unitqty_convert)=COUNT(*) AND COUNT(DISTINCT t.odo_pack_unitqty_convert)=1 AND MIN(t.odo_pack_unitqty_convert)>=0 THEN MAX(t.odo_pack_unitqty_convert) END AS quantity,CASE WHEN COUNT(t.ready_finish_time)=COUNT(*) AND COUNT(DISTINCT t.ready_finish_time)=1 THEN MAX(t.ready_finish_time) END AS finished_at FROM agents_scm_order_trace_final_di t GROUP BY t.executeorderno,t.odo_order_no) o ON o.executeorderno=s.executeorderno
+      WHERE o.finished_at IS NULL OR (o.finished_at>=:history_start AND o.finished_at<:recent_end) GROUP BY s.base,o.warehouse,CAST(o.finished_at AS DATE)`,
+  },
+  'orders.shipment': documentedShipmentQuery(ordersScope),
+  'orders.shipment.default': documentedShipmentQuery(ordersScope, true),
+  'supply.pickup': {
+    keys: ['warehouse'],
+    columns: ['warehouse', 'pickup', 'source_rows'],
+    sql: `SELECT warehouseid AS warehouse,CASE WHEN COUNT(pickup_point)=COUNT(*) AND COUNT(DISTINCT pickup_point)=1 THEN MAX(pickup_point) END AS pickup,COUNT(*) AS source_rows FROM agents_dim_bas_warehouse_d GROUP BY warehouseid`,
+  },
+  'stock.controls': {
+    keys: ['base', 'warehouse', 'sku', 'warehouse_class'],
+    columns: [
+      'base',
+      'warehouse',
+      'sku',
+      'warehouse_class',
+      'stock_date',
+      'quantity',
+      'unrestricted',
+      'frozen_known',
+      'quality_known',
+      'source_rows',
+    ],
+    sql: `SELECT b.belong_base AS base,b.warehouseid AS warehouse,b.material_code AS sku,b.warehouse_classify AS warehouse_class,MAX(b.month_date) AS stock_date,${knownSum('b.live_qty')} AS quantity,${knownSum('b.unrestricted_qty')} AS unrestricted,${knownSum('b.freeze_qty')} AS frozen_known,COUNT(NULLIF(TRIM(b.is_good_prod),'')) AS quality_known,COUNT(*) AS source_rows
+      FROM agents_scm_inventory_sku_data_d b LEFT JOIN (SELECT DISTINCT e.belong_base,e.material_code FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.belong_base=b.belong_base AND scoped.material_code=b.material_code
+      WHERE b.month_date=(SELECT REPLACE(MAX(s.the_date),'-','') FROM agents_scm_stock_detail_d s WHERE s.the_date<=:today) AND (:base IS NULL OR b.belong_base=:base) AND ((:region IS NULL AND :province IS NULL AND :sales_group IS NULL) OR scoped.material_code IS NOT NULL)
+      GROUP BY b.belong_base,b.warehouseid,b.material_code,b.warehouse_classify`,
+  },
+  'orders.opened': {
+    keys: ['base'],
+    columns: ['base', 'quantity', 'known_quantity', 'source_groups', 'known_groups'],
+    sql: `SELECT s.base,CASE WHEN COUNT(o.quantity)=COUNT(*) AND COUNT(o.finished_at)=COUNT(*) AND MIN(s.eligible_all)=1 THEN SUM(o.quantity) END AS quantity,SUM(CASE WHEN o.finished_at IS NOT NULL AND s.eligible_all=1 THEN o.quantity END) AS known_quantity,COUNT(*) AS source_groups,SUM(CASE WHEN o.quantity IS NOT NULL AND o.finished_at IS NOT NULL AND s.eligible_all=1 THEN 1 ELSE 0 END) AS known_groups
+      FROM (SELECT e.executeorderno,CASE WHEN COUNT(e.belong_base)=COUNT(*) AND COUNT(DISTINCT e.belong_base)=1 THEN MAX(e.belong_base) END AS base,CASE WHEN SUM(CASE WHEN ${ordersScope} THEN 1 ELSE 0 END)=COUNT(*) THEN 1 ELSE 0 END AS eligible_all
+        FROM agents_scm_execute_detail_hourly_d e GROUP BY e.executeorderno HAVING SUM(CASE WHEN ${ordersScope} THEN 1 ELSE 0 END)>0) s
+      LEFT JOIN (SELECT t.executeorderno,t.odo_order_no,CASE WHEN COUNT(t.odo_pack_unitqty_convert)=COUNT(*) AND COUNT(DISTINCT t.odo_pack_unitqty_convert)=1 AND MIN(t.odo_pack_unitqty_convert)>=0 THEN MAX(t.odo_pack_unitqty_convert) END AS quantity,CASE WHEN COUNT(t.ready_finish_time)=COUNT(*) AND COUNT(DISTINCT t.ready_finish_time)=1 THEN MAX(t.ready_finish_time) END AS finished_at
+        FROM agents_scm_order_trace_final_di t GROUP BY t.executeorderno,t.odo_order_no) o ON s.executeorderno=o.executeorderno
+      WHERE o.finished_at IS NULL OR (o.finished_at>=:month AND o.finished_at<:month_end) GROUP BY s.base`,
+  },
+  'orders.received': documentedReceivedQuery(ordersScope),
+  'orders.received.region': documentedReceivedQuery(ordersScope, true),
+  'plan.nodes': {
+    keys: ['series'],
+    columns: ['product_item', 'series', 'series_sort'],
+    sql: "SELECT product_item,series,series_sort FROM agents_dim_mark_xilie_d WHERE product_item='节点' AND series IN ('<=初版','<=纠偏','<=滚动')",
+  },
   'product.master.attributes': {
     keys: ['sku'],
     columns: ['sku', 'item', 'series'],
@@ -188,8 +262,12 @@ export const operationsDatasets = {
       'sales_shipped',
       'transfer_shipped',
       'month_days',
+      'rolling_sales_plan',
+      'rolling_transfer_plan',
+      'next_sales_plan',
+      'next_transfer_plan',
     ],
-    sql: `SELECT s.belong_base AS base,s.material_code AS sku,MAX(s.material_name) AS material_name,CASE WHEN COUNT(*)=1 THEN MAX(s.product_item) END AS item,CASE WHEN COUNT(*)=1 THEN MAX(s.series) END AS series,MAX(s.the_date) AS stock_date,COUNT(*) AS source_rows,CASE WHEN COUNT(*)=1 THEN MAX(s.current_stock) END AS stock_qty,CASE WHEN COUNT(*)=1 THEN MAX(s.available_stock) END AS available_qty,CASE WHEN COUNT(*)=1 THEN MAX(s.current_stock_60) END AS over60_source_qty,CASE WHEN COUNT(*)=1 THEN MAX(s.ordered_qty) END AS unopened_qty,CASE WHEN COUNT(*)=1 THEN MAX(s.allocated_qty) END AS allocated_qty,CASE WHEN COUNT(*)=1 THEN MAX(s.main_sales_plan_v1) END AS main_plan_initial,CASE WHEN COUNT(*)=1 THEN MAX(s.bp_sales_plan_v1) END AS bp_plan_initial,CASE WHEN COUNT(*)=1 THEN MAX(s.main_sales_plan_adj) END AS main_plan_adjusted,CASE WHEN COUNT(*)=1 THEN MAX(s.bp_sales_plan_adj) END AS bp_plan_adjusted,CASE WHEN COUNT(*)=1 THEN MAX(s.transfer_out_plan_v1) END AS transfer_plan_initial,CASE WHEN COUNT(*)=1 THEN MAX(s.transfer_out_plan_adj) END AS transfer_plan_adjusted,CASE WHEN COUNT(*)=1 THEN MAX(s.total_sales_qty) END AS sales_shipped,CASE WHEN COUNT(*)=1 THEN MAX(s.transfer_out_qty) END AS transfer_shipped,CASE WHEN COUNT(*)=1 THEN MAX(s.day_count_of_month) END AS month_days FROM agents_scm_stock_detail_d s LEFT JOIN (SELECT DISTINCT e.belong_base,e.material_code FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.belong_base=s.belong_base AND scoped.material_code=s.material_code WHERE ${stockWhere} GROUP BY s.belong_base,s.material_code`,
+    sql: `SELECT s.belong_base AS base,s.material_code AS sku,MAX(s.material_name) AS material_name,CASE WHEN COUNT(*)=1 THEN MAX(s.product_item) END AS item,CASE WHEN COUNT(*)=1 THEN MAX(s.series) END AS series,MAX(s.the_date) AS stock_date,COUNT(*) AS source_rows,CASE WHEN COUNT(*)=1 THEN MAX(s.current_stock) END AS stock_qty,CASE WHEN COUNT(*)=1 THEN MAX(s.available_stock) END AS available_qty,CASE WHEN COUNT(*)=1 THEN MAX(s.current_stock_60) END AS over60_source_qty,CASE WHEN COUNT(*)=1 THEN MAX(s.ordered_qty) END AS unopened_qty,CASE WHEN COUNT(*)=1 THEN MAX(s.allocated_qty) END AS allocated_qty,CASE WHEN COUNT(*)=1 THEN MAX(s.main_sales_plan_v1) END AS main_plan_initial,CASE WHEN COUNT(*)=1 THEN MAX(s.bp_sales_plan_v1) END AS bp_plan_initial,CASE WHEN COUNT(*)=1 THEN MAX(s.main_sales_plan_adj) END AS main_plan_adjusted,CASE WHEN COUNT(*)=1 THEN MAX(s.bp_sales_plan_adj) END AS bp_plan_adjusted,CASE WHEN COUNT(*)=1 THEN MAX(s.transfer_out_plan_v1) END AS transfer_plan_initial,CASE WHEN COUNT(*)=1 THEN MAX(s.transfer_out_plan_adj) END AS transfer_plan_adjusted,CASE WHEN COUNT(*)=1 THEN MAX(s.total_sales_qty) END AS sales_shipped,CASE WHEN COUNT(*)=1 THEN MAX(s.transfer_out_qty) END AS transfer_shipped,CASE WHEN COUNT(*)=1 THEN MAX(s.day_count_of_month) END AS month_days,CASE WHEN COUNT(*)=1 THEN MAX(s.roll_sales_plan) END AS rolling_sales_plan,CASE WHEN COUNT(*)=1 THEN MAX(s.transfer_out_plan_roll) END AS rolling_transfer_plan,CASE WHEN COUNT(*)=1 THEN MAX(s.next_month_sales_plan) END AS next_sales_plan,CASE WHEN COUNT(*)=1 THEN MAX(s.next_month_out_plan) END AS next_transfer_plan FROM agents_scm_stock_detail_d s LEFT JOIN (SELECT DISTINCT e.belong_base,e.material_code FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.belong_base=s.belong_base AND scoped.material_code=s.material_code WHERE ${stockWhere} GROUP BY s.belong_base,s.material_code`,
   },
   'orders.facts': {
     keys: ['executeorderno', 'executeorderlineno'],
@@ -200,6 +278,7 @@ export const operationsDatasets = {
       'cust_code',
       'material_code',
       'source_material_code',
+      'receive_wh',
       'fromorderno',
       'fromorderlineno',
       'belong_base',
@@ -239,7 +318,7 @@ export const operationsDatasets = {
       'timeout_code',
       'timeout_name',
     ],
-    sql: `SELECT e.executeorderno,e.executeorderlineno,e.cust_order_no,e.cust_code,e.material_code,e.source_material_code,e.fromorderno,e.fromorderlineno,e.belong_base,e.header_addtime,e.cust_name,e.cust_type,e.plant_flag,e.product_item,e.material_name,e.region_name,e.province_region_name,e.sales_group_name,e.pickup_point_name,e.warehouseid,e.warehouse_name,e.prapare_order_status,e.detailstatus,e.is_stat,e.needbillingdate,e.lastbillingdate,e.order_qty,e.adjust_order_qty,e.qtyallocated,e.qtyshipped,e.pack_unitqty,e.packingunitmain,e.packingunitconvertrate,e.delivery_qty,e.order_qty_origin,e.sales_person,e.order_person,e.logistics_provider,e.latestarrivaldate,e.latestsendcardate,e.requireddeliverytime,e.director,e.timeout_code,e.timeout_name FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope} AND e.prapare_order_status IN ('备单中','已开未派','已派未到','装车中')`,
+    sql: `SELECT e.receive_wh,e.executeorderno,e.executeorderlineno,e.cust_order_no,e.cust_code,e.material_code,e.source_material_code,e.fromorderno,e.fromorderlineno,e.belong_base,e.header_addtime,e.cust_name,e.cust_type,e.plant_flag,e.product_item,e.material_name,e.region_name,e.province_region_name,e.sales_group_name,e.pickup_point_name,e.warehouseid,e.warehouse_name,e.prapare_order_status,e.detailstatus,e.is_stat,e.needbillingdate,e.lastbillingdate,e.order_qty,e.adjust_order_qty,e.qtyallocated,e.qtyshipped,e.pack_unitqty,e.packingunitmain,e.packingunitconvertrate,e.delivery_qty,e.order_qty_origin,e.sales_person,e.order_person,e.logistics_provider,e.latestarrivaldate,e.latestsendcardate,e.requireddeliverytime,e.director,e.timeout_code,e.timeout_name FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope} AND e.prapare_order_status IN ('备单中','已开未派','已派未到','装车中','备单完毕','提货中')`,
   },
 
   'plan.base': {

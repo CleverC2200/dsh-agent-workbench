@@ -98,6 +98,21 @@ test('delivery operations retains original layout while binding authorized data 
   await expect(frame.locator('body')).not.toContainText('830.7万');
   await expect(frame.locator('body')).not.toContainText('7/7 项合计对平');
   const records = {
+    'orders.shipment': [
+      {
+        base: '郑州',
+        sku: 'S1',
+        pool_kind: 'base',
+        pool_code: '郑州',
+        monthly: 40,
+        monthly_known: 40,
+        monthly_coverage: 1,
+        recent: 9,
+        recent_known: 9,
+        recent_coverage: 1,
+        source_groups: 1,
+      },
+    ],
     'warehouse.stock': [
       {
         base: '华南',
@@ -390,7 +405,9 @@ test('delivery operations retains original layout while binding authorized data 
     },
   );
 
-  await expect(frame.locator('#mCheck')).toContainText('已读取');
+  await expect(frame.locator('#mCheck')).toContainText('已读取', {
+    timeout: fullAudit ? 60000 : 5000,
+  });
   if (fullAudit) {
     page.on('pageerror', (error) =>
       process.stdout.write(JSON.stringify({ auditPageError: error.message }) + '\n'),
@@ -425,9 +442,21 @@ test('delivery operations retains original layout while binding authorized data 
       .evaluate(() =>
         CH.c_ov_funnel
           .getOption()
-          .series.some((series) => series.markLine?.data?.some((point) => point.yAxis === 73.3)),
+          .series.some(
+            (series) =>
+              series.name === '发货进度' &&
+              series.markLine?.data?.some(
+                (point) =>
+                  point.yAxis ===
+                  Number(
+                    (D.baseProgress.find((row) => row.base === '合计').natShipShould * 100).toFixed(
+                      1,
+                    ),
+                  ),
+              ),
+          ),
       ),
-    false,
+    true,
   );
   assert.equal(
     await frame
@@ -542,7 +571,7 @@ test('delivery operations retains original layout while binding authorized data 
       .evaluate(() => D.sku.find((row) => row.code === 'DICTIONARY-SKU').series),
     '字典系列',
   );
-  await expect(frame.locator('#skpis .val').first()).toHaveText('7');
+  await expect(frame.locator('#skpis .val').first()).toHaveText('—');
   for (const width of [1600, 1000, 700, 500]) {
     await page.setViewportSize({ width, height: 1050 });
     const layout = await frame.locator('#skpis').evaluate((node) => ({

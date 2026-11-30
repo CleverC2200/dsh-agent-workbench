@@ -247,18 +247,21 @@ const fresh = () => ({
   liveCharts: [],
 });
 const cache = (entries) => new Map(Object.entries(entries).map(([key, rows]) => [key, { rows }]));
-test('original slots bind DMS initial plan and dated SKU snapshots without relabelling them as assessment plans', () => {
+test('documented DMS final plan uses adjusted quantities and does not substitute the monthly assessment plan', () => {
   const data = fresh();
   enrichOriginalData(
     data,
-    cache({ 'plan.base': [{ base: '郑州', initial_plan: 100 }], 'stock.sku': [stock] }),
+    cache({
+      'plan.base': [{ base: '郑州', initial_plan: 100, adjusted_plan: 120 }],
+      'stock.sku': [stock],
+    }),
     template,
     '2026-11-25',
   );
-  assert.equal(data.baseProgress[1].planDms, 100);
-  assert.equal(data.baseProgress[1].planEval, undefined);
+  assert.equal(data.baseProgress[1].planDms, 120);
+  assert.ok(Number.isNaN(data.baseProgress[1].planEval));
   assert.equal(data.baseProgress[1].unopened, 20);
-  assert.equal(data.sku[0].planSalesMonth, 70);
+  assert.equal(data.sku[0].planSalesMonth, 60);
   assert.equal(data.sku[0].shipSales, 30);
   assert.equal(data.sku[0].shipDays, 30);
   assert.equal(data.sku[0].stockDate, '2026-11-24');
@@ -372,7 +375,8 @@ test('monthly plan data fills missing SKU sales fields only at matching base and
     return data.sku.find((row) => row.pickup === '郑州' && row.code === 'S1');
   };
   assert.equal(run([plan]).planSalesMonth, 80);
-  assert.equal(run([{ ...plan, adjusted_plan: 0 }]).planSalesMonth, 100);
+  assert.equal(run([{ ...plan, adjusted_plan: 0 }]).planSalesMonth, 0);
+  assert.equal(run([{ ...plan, adjusted_plan: null }]).planSalesMonth, 100);
   assert.equal(run([{ ...plan, shipped: 0 }]).shipSales, 0);
   assert.equal(run([{ ...plan, source_rows: 2 }]).planSalesMonth, undefined);
   assert.equal(run([{ ...plan, source_rows: 2 }]).shipSales, 30);

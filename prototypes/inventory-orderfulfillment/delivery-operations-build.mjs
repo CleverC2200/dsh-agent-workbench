@@ -134,7 +134,11 @@ export function deliveryOperationsPlugin() {
           "opt.tooltip={...opt.tooltip,renderMode:'richText'};",
           "if(['c_un_pk','c_un_org','c_un_rsn2','c_un_cust'].includes(id))el.title='仅显示可判定分组或独立序列；缺失值留空，不补零；TOP排名仅在完整可判定分组内比较';if(id==='c_un_item')el.title='品项数量有效明细小计，与品项汇总相同；数量缺失、品项不明的明细未计入，不代表全量占比';opt.tooltip={...opt.tooltip,renderMode:'richText'};",
         );
-        render = render.replace('const orderShould=0.7667;', 'const orderShould=NaN;');
+        render = render.replace('const orderShould=0.7667;', 'const orderShould=T.natOrderShould;');
+        render = render.replaceAll('满足率≥90%', '满足率>90%');
+        render = render.replace(/function renderShortTop\(\)\{[\s\S]*?\n\}/, (source) =>
+          source.replaceAll('.lackToday', '.lackNow'),
+        );
         render = render.replace(
           'const o=Object.assign({key,planDms:',
           'const o=Object.assign({key,orderSources:rows.flatMap(row=>row.orderSources||[]),planDms:',

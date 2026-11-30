@@ -3,6 +3,15 @@ import { templateOperationsTableCell } from './operations-table-cell.mjs';
 import { createOperationsLoader } from './operations-loader.mjs';
 import { bucketOrderAges } from './operations-model.mjs';
 import { enrichOriginalData } from './operations-original-data.mjs';
+import { bindDocumentedPendingShortages } from './operations-document-shortage.mjs';
+import {
+  documentedProgressSeries,
+  documentedAchievementSeries,
+  documentedPendingAgeChart,
+  documentedRegionalCauseUnits,
+  documentedItemRateGroups,
+  documentedRegionalCausePie,
+} from './operations-document-charts.mjs';
 import { knownShortageSummary, knownOrderPlanSummary } from './operations-original-aggregation.mjs';
 
 const snapshotDay = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
@@ -33,9 +42,16 @@ let port,
 const pending = new Map(),
   cache = new Map();
 const needs = {
-  overview: ['plan.base', 'orders.age', 'stock.sku', 'shortage.sku', 'orders.facts'],
+  overview: [
+    'plan.base',
+    'orders.age',
+    'stock.sku',
+    'shortage.sku',
+    'orders.facts',
+    'supply.branch',
+  ],
   base: ['plan.base', 'stock.sku', 'orders.facts'],
-  region: ['plan.region', 'orders.facts'],
+  region: ['plan.region', 'orders.facts', 'orders.received.region'],
   unopen: ['orders.pending', 'orders.facts'],
   item: [
     'plan.item',
@@ -50,6 +66,8 @@ const needs = {
     'shortage.sku',
     'stock.sku',
     'supply.oem.stock',
+    'orders.shipment.default',
+    'supply.pickup',
     'supply.branch',
     'sku.attributes',
     'stock.age',
@@ -59,9 +77,204 @@ const needs = {
     'product.attributes',
     'product.master.attributes',
   ],
-  warehouse: ['warehouse.stage', 'orders.facts', 'warehouse.stock'],
+  warehouse: ['warehouse.stage', 'orders.facts', 'warehouse.stock', 'orders.opened.warehouse'],
 };
+for (const key of Object.keys(needs)) {
+  needs[key].unshift('plan.nodes');
+  needs[key].push('orders.received', 'orders.opened', 'stock.controls', 'orders.shipment');
+}
 const originalSwitch = switchTab;
+const originalChart = chart;
+const chartMissingReasons = {
+  c_ov_reason:
+    '存在缺数量、多原因或未归类订单，三类原因尚不能覆盖全部未开量；不能把已知部分画成全量占比',
+  c_ov_gap:
+    '应达公式与计划已接；完整自然月下单、开单、发货分子仍不可判定，不用已知小计冒充完整达成率',
+  c_reg_prog: '当前所选范围原因数量未完整对平；有组织明细数据，但尚不能计算整个范围的原因占比',
+  c_reg_rate: '承诺超期缺少从到货时间倒推开单时间的提前量规则，不能凑成完整账龄占比',
+  c_item_unopen: '品项数量缺失或存在未识别品项，已知小计可显示，但不能计算全部品项订单占比',
+  c_wh_pie:
+    '模板仅有已开未派、已派未到、装车中三类；源中另有备单完毕、提货中，且部分数量不完整，不能当作全部待发占比',
+  c_un_rsn: '部分订单原因或数量不能完整归入互斥分类，不能把可确认部分画成全部原因占比',
+  wd_trend: '当前基地与仓点没有可确认关联的备单完成事件；不从当前状态反推历史，不将缺日期补0',
+};
+chart = (id, opt) => {
+  if (id === 'c_rate_dist' && unopenTab === 'item') {
+    const groups = documentedItemRateGroups(D.orderDetail).reverse(),
+      keys = ['rate95', 'rate90_95', 'rate80_90', 'rate70_80', 'rateBelow70', 'unallocated'];
+    opt = {
+      ...opt,
+      yAxis: { ...opt.yAxis, data: groups.map((row) => row.item) },
+      series: opt.series.map((series, index) => ({
+        ...series,
+        data: groups.map((row) => row.counts[keys[index]]),
+      })),
+      tooltip: {
+        trigger: 'axis',
+        formatter: (params) => {
+          const group = groups.find((row) => row.item === params[0]?.axisValueLabel);
+          if (!group) return '—';
+          return (
+            escaped(group.item) +
+            '；可判定 ' +
+            group.known +
+            ' 单，另有 ' +
+            group.unknown +
+            ' 单品项或数量未确认，未计入<br/>' +
+            params
+              .map((point) => escaped(point.seriesName) + '：' + num(point.value) + '张')
+              .join('<br/>') +
+            '<br/>按整单占用率在包含该品项的可判定订单中分档；同单可含多品项，各品项张数不能相加作为全量张数'
+          );
+        },
+      },
+    };
+    if (groups.length && !D.liveCharts.includes(id)) D.liveCharts.push(id);
+  }
+  if (id === 'c_reg_prog') {
+    const values = documentedRegionalCausePie(D.areaProgress, regLevel, regRegion, regProv);
+    const organizationKnown =
+      regLevel > 0 ||
+      (D.documentedPendingGroups ?? []).every((entry) =>
+        entry.source.every((row) =>
+          [row.region_name, row.province_region_name, row.sales_group_name].every(
+            (value) => value != null && value !== '',
+          ),
+        ),
+      );
+    if (values && organizationKnown) {
+      opt = {
+        ...opt,
+        series: opt.series.map((series) => ({
+          ...series,
+          data: series.data.map((point, index) => ({ ...point, value: values[index] })),
+        })),
+      };
+      if (!D.liveCharts.includes(id)) D.liveCharts.push(id);
+    } else D.liveCharts = D.liveCharts.filter((name) => name !== id);
+    const node = $(id);
+    if (node)
+      node.title =
+        '仅在当前所选组织归属已确认、原因分类完整且与未开总量对平时绘制；全局缺口不会被归零';
+  }
+  if (id === 'wd_trend') {
+    opt = {
+      ...opt,
+      tooltip: {
+        trigger: 'axis',
+        formatter: (params) =>
+          escaped(params[0]?.axisValueLabel ?? '') +
+          '<br/>' +
+          params
+            .map(
+              (point) =>
+                escaped(point.seriesName) +
+                '：' +
+                (Number.isFinite(point.value) ? num(point.value) : '—') +
+                '件',
+            )
+            .join('<br/>') +
+          '<br/>按备单完成时间和发货仓汇总已关联出库单；缺日期、仓点或数量冲突的未计入；空日期不补0',
+      },
+    };
+    const node = $(id);
+    if (node)
+      node.title =
+        '近11日备单完成事件可确认小计；不等同实际发货，不从当前状态反推历史，不将缺日期补0';
+  }
+  if (id === 'c_ov_age' && Array.isArray(D.documentedPendingGroups)) {
+    const ages = documentedPendingAgeChart(D.orderDetail, snapshotDay());
+    opt = {
+      ...opt,
+      series: opt.series.map((series) => ({
+        ...series,
+        data: series.data.map((point, index) => ({ ...point, value: ages.values[index] })),
+      })),
+      tooltip: {
+        trigger: 'item',
+        formatter: (point) =>
+          escaped(point.name) +
+          '：' +
+          num(point.value) +
+          '张；已确认创建日期 ' +
+          ages.known +
+          '/' +
+          ages.total +
+          ' 单，未知日期 ' +
+          ages.unknown +
+          ' 单未计入',
+      },
+    };
+    if (ages.known > 0 && !D.liveCharts.includes(id)) D.liveCharts.push(id);
+  }
+  if (id === 'c_reg_unopen') {
+    const units = documentedRegionalCauseUnits(
+      D.areaProgress,
+      regLevel,
+      regRegion,
+      regProv,
+    ).reverse();
+    opt = {
+      ...opt,
+      yAxis: { ...opt.yAxis, data: units.map((row) => row.key) },
+      series: opt.series.map((series) => ({
+        ...series,
+        data: units.map((row) => Number(((100 * row.causes[series.name]) / row.total).toFixed(1))),
+      })),
+    };
+    if (units.length && !D.liveCharts.includes(id)) D.liveCharts.push(id);
+    const node = $(id);
+    if (node)
+      node.title =
+        '仅显示原因分类完整、四类数量与未开总量对平的区域；其他区域不补0；不代表全国完整原因占比';
+  }
+  const result = originalChart(id, opt),
+    node = $(id);
+  if (node?.textContent === '—' && chartMissingReasons[id]) node.title = chartMissingReasons[id];
+  return result;
+};
+const originalCatBar = catBar;
+catBar = (id, labels, series, extra = {}) => {
+  if (!['c_ov_funnel', 'c_base_prog', 'c_base_unopen', 'c_ov_gap'].includes(id))
+    return originalCatBar(id, labels, series, extra);
+  const values =
+    id === 'c_ov_gap'
+      ? documentedAchievementSeries(labels, series, D)
+      : documentedProgressSeries(labels, series, D);
+  if (
+    ['c_base_unopen', 'c_ov_gap'].includes(id) &&
+    values.some((item) =>
+      item.data.some((point) =>
+        Number.isFinite(point && typeof point === 'object' ? point.value : point),
+      ),
+    ) &&
+    !D.liveCharts.includes(id)
+  )
+    D.liveCharts.push(id);
+  return originalCatBar(id, labels, values, {
+    ...extra,
+    tooltip: {
+      trigger: 'axis',
+      confine: true,
+      formatter: (params) =>
+        escaped(params[0]?.axisValueLabel ?? '') +
+        '<br/>' +
+        params
+          .map(
+            (item) =>
+              item.marker +
+              escaped(item.seriesName) +
+              '：' +
+              (item.value != null && item.value !== '' && Number.isFinite(Number(item.value))
+                ? num(item.value)
+                : '—') +
+              (/进度|达成率/.test(item.seriesName) ? '%' : '件') +
+              (item.data?.sourceScope ? '（' + escaped(item.data.sourceScope) + '）' : ''),
+          )
+          .join('<br/>'),
+    },
+  });
+};
 const originalKpis = renderKPI;
 renderKPI = () => {
   originalKpis();
@@ -134,7 +347,7 @@ renderKPI = () => {
       num(D.rateCoverage.knownOrders) +
       '/' +
       num(D.rateCoverage.totalOrders) +
-      '单，其中≥90%为' +
+      '单，其中>90%为' +
       num(D.rateCoverage.highOrders) +
       '单；未完整覆盖时不计算全量占比';
   }
@@ -148,6 +361,83 @@ renderKPI = () => {
       .textContent.replace(/^已知 /, '');
   }
   const order = D.baseProgress.find((row) => row.base === '合计');
+  if (cards[3] && order?.documentedShipmentCoverage)
+    cards[3].title =
+      '按SAP交货单实际发货日期关联执行单；EA按执行明细转换率折件；仅出库单去重后数量核对一致且日期窗口可判定的部分可计算；覆盖 ' +
+      order.documentedShipmentCoverage.known +
+      '/' +
+      order.documentedShipmentCoverage.total +
+      ' 组，已知小计 ' +
+      num(order.natShipKnown) +
+      '件；未完整覆盖时保留横线，不把计划表累计发货作为该指标';
+  if (cards[2] && !Number.isFinite(order?.natOpen) && Number.isFinite(order?.natOpenKnown)) {
+    cards[2].querySelector('.val').textContent = f(order.natOpenKnown);
+    cards[2].title =
+      '按订单跟踪表备单完成时间汇总出库占用量折合件；执行单及出库单去重；可判定 ' +
+      order.documentedOpeningCoverage.known +
+      '/' +
+      order.documentedOpeningCoverage.groups +
+      ' 组；其余部分未知，不用于完整进度计算';
+  }
+  if (
+    cards[1] &&
+    !Number.isFinite(order?.natOrder) &&
+    Number.isFinite(order?.naturalOrderedKnown)
+  ) {
+    cards[1].querySelector('.val').textContent = f(order.naturalOrderedKnown);
+    cards[1].title =
+      '按OMS接收时间汇总自然月调整需求量备份，原始来源行去重；已知小计，不用于完整进度计算';
+  }
+  if (cards[4] && order?.unopenedCoverage) {
+    if (!Number.isFinite(order.unopened) && Number.isFinite(order.unopenedKnown))
+      cards[4].querySelector('.val').textContent = f(order.unopenedKnown);
+    cards[4].title =
+      '按文档汇总备单中调整需求量；已剔除安全库存、调账、虚拟1/2、短拨和外协；数量覆盖 ' +
+      order.unopenedCoverage.covered +
+      '/' +
+      order.unopenedCoverage.total +
+      ' 个逻辑需求；不完整时只显示已知小计';
+    for (const [label, field] of [
+      ['缺货', 'lackFactor'],
+      ['销售', 'salesFactor'],
+    ])
+      if (!Number.isFinite(order[field]) && Number.isFinite(order.documentedCauseKnown?.[field]))
+        cards[4].querySelector('.foot').innerHTML = cards[4]
+          .querySelector('.foot')
+          .innerHTML.replace(label + ' —', label + ' ' + f(order.documentedCauseKnown[field]));
+  }
+  if (cards[7] && D.documentedShortage)
+    cards[7].title =
+      '按文档截至当前时点的备单中未占用需求减现可用量；每个库存池只抵扣一次；可判定 ' +
+      D.documentedShortage.valuedPools +
+      '/' +
+      D.documentedShortage.pools +
+      ' 个池，另有 ' +
+      D.documentedShortage.unresolvedGroups +
+      ' 个需求归属不明；只显示可判定小计';
+  if (cards[5] && order?.deadlineCoverage) {
+    if (!Number.isFinite(order.overdue) && Number.isFinite(order.overdueKnown))
+      cards[5].querySelector('.val').textContent = f(order.overdueKnown);
+    cards[5].title =
+      '按最晚开单时间与当前时刻比较，汇总备单中调整需求量；截止时间及数量可判定 ' +
+      order.deadlineCoverage.known +
+      '/' +
+      order.deadlineCoverage.total +
+      ' 个逻辑需求；缺时间、缺量或拆单跨时段保留未知';
+  }
+  if (cards[0] && !Number.isFinite(order?.planEval) && Number.isFinite(order?.planEvalKnown)) {
+    cards[0].querySelector('.val').textContent = f(order.planEvalKnown);
+    cards[0].title =
+      '月评估计划已知小计；覆盖 ' +
+      order.planEvalCoverage.covered +
+      '/' +
+      order.planEvalCoverage.total +
+      ' 个基地SKU；版本 ' +
+      (D.assessmentSelection?.version ?? '未知') +
+      '；计划月份 ' +
+      (D.assessmentSelection?.month ?? '未知') +
+      '；缺失部分未知，不作完整比率分母';
+  }
   if (cards[1] && !Number.isFinite(order?.orderTotal) && Number.isFinite(order?.orderedKnown))
     cards[1].querySelector('.foot').innerHTML = templateFootnotes[1].replace(
       '下单合计 —',
@@ -161,6 +451,145 @@ Table = (host, cfg) => {
     cols: cfg.cols.map((column) => ({
       ...column,
       fmt: (value, row) => {
+        if (
+          ['maxShip', 'avgShip', 'maxOpen', 'avgOpen'].includes(column.k) &&
+          row.documentedOpeningHistory &&
+          !row.documentedOpeningHistory.complete
+        )
+          return '—';
+        if (column.k === 'orderTotal' && row.documentedOrderCoverage?.reportingPeriod) {
+          const quantity = Number.isFinite(value) ? value : row.orderedKnown;
+          const period = row.documentedOrderCoverage.reportingPeriod;
+          return (
+            '<span title="订单月接单窗口 ' +
+            period.start +
+            ' 至 ' +
+            period.endExclusive +
+            '（不含结束日）；每月最后3天归次月；缺量或归属冲突时仅显示已知小计，不代替自然月下单量">' +
+            (Number.isFinite(quantity) ? fv(quantity) : '—') +
+            '</span>'
+          );
+        }
+        if (column.k === 'avgShip30')
+          return (
+            '<span title="按用户确认取今天及前29天，剔除短拨，单品发货折件量÷30；日期及折件核对一致的执行单才能计入；执行提货点已知小计 ' +
+            num(row.avgShipRecentKnown) +
+            '件/天；客户默认提货点已知小计 ' +
+            (Number.isFinite(row.avgShipDefaultKnown) ? num(row.avgShipDefaultKnown) : '—') +
+            '件/天；未完整覆盖时横线">' +
+            (Number.isFinite(value) ? num(value) : '—') +
+            '</span>'
+          );
+        if (column.k === 'avgDemand')
+          return (
+            '<span title="按当前行销售计划加调拨计划合计；上旬25%÷10，中旬35%÷10，下旬40%÷当月剩余旬天数；缺计划则未知">' +
+            (Number.isFinite(value) ? num(value) : '—') +
+            '</span>'
+          );
+        if (column.k === 'waitDc' && D.documentedWaitingTransfers)
+          return (
+            '<span title="备单中基地间调拨调整需求量，按收货仓和SKU唯一关联当前物理仓库存归属；' +
+            D.documentedWaitingTransfers.unresolvedGroups +
+            '组收货仓、客户类型或归属未确认，受影响SKU保留未知">' +
+            (Number.isFinite(value) ? num(value) : '—') +
+            '</span>'
+          );
+        if (column.k === 'lackAll' && row.documentedReceived)
+          return (
+            '<span title="全部备单中缺货；系统内全部接收订单另算缺货量 ' +
+            (Number.isFinite(row.allOrderLack) ? num(row.allOrderLack) : '—') +
+            '件、未备执行单 ' +
+            (Number.isFinite(row.allOrderUnprepared) ? num(row.allOrderUnprepared) : '—') +
+            '张；缺少库存或执行单跨分组时未知">' +
+            (Number.isFinite(value) ? num(value) : '—') +
+            '</span>'
+          );
+        if (['natOpen', 'natOrder'].includes(column.k) && !Number.isFinite(value)) {
+          const known = row[column.k === 'natOpen' ? 'natOpenKnown' : 'naturalOrderedKnown'];
+          if (Number.isFinite(known))
+            return (
+              '<span title="按文档日期与剔除规则计算的已知小计；缺失或冲突部分未知，进度不采用部分分子">' +
+              fv(known) +
+              '</span>'
+            );
+        }
+        if (column.k === 'stock' && row.inventoryControlCoverage)
+          return (
+            '<span title="非限制库存 ' +
+            (Number.isFinite(row.nonRestrictedStock) ? num(row.nonRestrictedStock) : '—') +
+            '件；冻结量字段已知小计 ' +
+            (Number.isFinite(row.frozenOnlyKnown) ? num(row.frozenOnlyKnown) : '—') +
+            '件；不良品标志覆盖 ' +
+            row.inventoryControlCoverage.qualityKnown +
+            '/' +
+            row.inventoryControlCoverage.rows +
+            ' 条，冻结加不良品总量暂不能确认">' +
+            num(value) +
+            '</span>'
+          );
+        if (column.k === 'overdue' && !Number.isFinite(value) && Number.isFinite(row.overdueKnown))
+          return (
+            '<span title="超期未开调整需求量已知小计；截止时间及数量可判定 ' +
+            row.deadlineCoverage.known +
+            '/' +
+            row.deadlineCoverage.total +
+            ' 个逻辑需求">' +
+            fv(row.overdueKnown) +
+            '</span>'
+          );
+        if (
+          column.k === 'unopened' &&
+          !Number.isFinite(value) &&
+          Number.isFinite(row.unopenedKnown)
+        )
+          return (
+            '<span title="备单中调整需求量已知小计；数量覆盖 ' +
+            row.unopenedCoverage.covered +
+            '/' +
+            row.unopenedCoverage.total +
+            ' 个逻辑需求">' +
+            fv(row.unopenedKnown) +
+            '</span>'
+          );
+        if (
+          row.documentedShortage &&
+          ['lackToday', 'lack5d', 'lackAll', 'lackOrdersToday', 'lackOrders5d'].includes(column.k)
+        )
+          return Number.isFinite(value)
+            ? '<span title="按文档截止当日/未来5日/全部备单中需求计算；同一库存池只抵扣一次；库存快照 ' +
+                escaped(row.documentedShortage.stockDate ?? '来源未提供') +
+                '；缺日期、缺数量或拆单归属不明保留未知；系统内全部接收订单缺货量 ' +
+                (Number.isFinite(row.allOrderLack) ? num(row.allOrderLack) : '—') +
+                '件，未备执行单 ' +
+                (Number.isFinite(row.allOrderUnprepared) ? num(row.allOrderUnprepared) : '—') +
+                '张">' +
+                num(value) +
+                '</span>'
+            : '—';
+        if (column.k === 'openUnship' && Number.isFinite(value))
+          return (
+            '<span title="销售加分拨 ' +
+            (Number.isFinite(row.openUnshipSales) ? num(row.openUnshipSales) : '—') +
+            '件；基地间调拨 ' +
+            (Number.isFinite(row.openUnshipDc) ? num(row.openUnshipDc) : '—') +
+            '件；来源客户类型缺失或混合时保留未知">' +
+            num(value) +
+            '</span>'
+          );
+        if (
+          column.k === 'planEval' &&
+          !Number.isFinite(value) &&
+          Number.isFinite(row.planEvalKnown)
+        )
+          return (
+            '<span title="月评估计划已知小计；覆盖 ' +
+            row.planEvalCoverage.covered +
+            '/' +
+            row.planEvalCoverage.total +
+            ' 个基地SKU；其余未知">' +
+            fv(row.planEvalKnown) +
+            '</span>'
+          );
         if (
           host === 't_warehouse' &&
           ['maxShip', 'avgShip', 'maxOpen', 'avgOpen'].includes(column.k) &&
@@ -224,8 +653,7 @@ Table = (host, cfg) => {
           return Number.isFinite(row.totalQty) &&
             row.totalQty > 0 &&
             Number.isFinite(row.occupied) &&
-            row.occupied >= 0 &&
-            row.occupied <= row.totalQty
+            row.occupied >= 0
             ? ((row.occupied / row.totalQty) * 100).toFixed(1)
             : '—';
         if (
@@ -412,6 +840,21 @@ csv = (cfg, rows) =>
         raw: (value, row) => {
           const resolve = () => {
             if (
+              ['maxShip', 'avgShip', 'maxOpen', 'avgOpen'].includes(column.k) &&
+              row.documentedOpeningHistory &&
+              !row.documentedOpeningHistory.complete
+            )
+              return NaN;
+            const knownField = {
+              planEval: 'planEvalKnown',
+              unopened: 'unopenedKnown',
+              overdue: 'overdueKnown',
+              natOpen: 'natOpenKnown',
+              natOrder: 'naturalOrderedKnown',
+            }[column.k];
+            if (knownField && !Number.isFinite(value) && Number.isFinite(row[knownField]))
+              return '已知 ' + row[knownField];
+            if (
               cfg.title === '未开订单品项汇总' &&
               ['qty', 'unprepared'].includes(column.k) &&
               !Number.isFinite(value)
@@ -595,7 +1038,7 @@ function update() {
       province: escaped(row.province),
       salesGroup: escaped(row.sales_group),
       orderSources: [row],
-      planDms: finite(row.initial_plan),
+      planDms: finite(row.adjusted_plan),
       orderTotal: finite(row.ordered),
       natShip: finite(row.shipped),
     }),
@@ -689,6 +1132,20 @@ function update() {
     );
   D.liveCharts = ['c_ov_funnel', 'c_base_prog', 'c_item_ship', ...(ageRows ? ['c_ov_age'] : [])];
   enrichOriginalData(D, cache, rowTemplate, snapshotDay());
+  bindDocumentedPendingShortages(D, cache, snapshotDay(), Date.now(), rowTemplate);
+  const overall = D.baseProgress.find((row) => row.base === '合计');
+  for (const description of document.querySelectorAll('#p-overview .desc'))
+    if (description.textContent.startsWith('柱高为累计量；折线为发货进度，虚线为应达进度'))
+      description.textContent =
+        '柱高为累计量；折线为发货进度，虚线为应达进度 ' + pct(overall?.natShipShould);
+  const overviewNote = document.querySelector('#p-overview > .note');
+  if (overviewNote)
+    overviewNote.textContent =
+      '口径说明：进度=自然月累计量÷月评估计划；应达进度为月度时间进度基准（开单 ' +
+      pct(overall?.natOpenShould) +
+      '、发货 ' +
+      pct(overall?.natShipShould) +
+      '）。缺口为负表示落后应达基准。点击表格列头可排序。';
   skuFiltered = D.sku;
   D.meta = {
     period: values().month.slice(0, 7),
@@ -717,7 +1174,9 @@ const loader = createOperationsLoader({
 });
 async function load() {
   if (!connected || !port) return;
+  cache.delete('plan.nodes');
   await loader.load(needs[active]);
+  if (!cache.has('plan.nodes')) update();
 }
 switchTab = (key) => {
   active = key;
