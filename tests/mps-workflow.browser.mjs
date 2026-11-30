@@ -349,6 +349,9 @@ test('MPS split export labels the participating shipment scope and restores full
   const summary = view.getByRole('table', { name: '大类需求总表', exact: true });
   await expect(summary.locator('tbody tr td').nth(1)).toHaveText('300');
   await expect(view.getByRole('region', { name: '待定单品异常', exact: true })).toHaveCount(0);
+  const categoryRow = summary.locator('tbody tr').first();
+  await expect(await columnCell(summary, categoryRow, 'M+1 2026-10 模型预测')).toHaveText('10');
+  await expect(await columnCell(summary, categoryRow, 'M+2 2026-11 模型预测')).toHaveText('20');
   const readExport = async () => {
     const csv = await download(page, view, '下载需求拆分');
     const book = XLSX.read(csv, { type: 'string', raw: true });
