@@ -50,6 +50,7 @@ type SourceResult =
 export type LanternFacts = Partial<Record<Source, SourceResult>>;
 export type Scope = {
   base?: string;
+  customer?: string;
   province?: string;
   provinces?: readonly string[];
   organization?: readonly string[];
@@ -93,6 +94,7 @@ export const sourceLabels: Record<Source, string> = {
   customer: '客户库存',
 };
 export const lanternCategory = '汤圆';
+export const customerPageSize = 50;
 const durationDay = 86_400_000;
 const compact = (day: string) => day.replaceAll('-', '');
 const monthStart = (day: string) => day.slice(0, 7) + '-01';
@@ -158,7 +160,7 @@ async function read(
   background: boolean,
   categoryView: boolean,
 ): Promise<Row[]> {
-  const { parameterSpec, request, resultColumns } = client.config.queries[id];
+  const { parameterSpec, request, resultColumns, pagination } = client.config.queries[id];
   const parameters: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(parameterSpec)) {
     if (!field || typeof field !== 'object' || !('name' in field) || typeof field.name !== 'string')
@@ -168,7 +170,9 @@ async function read(
   for (const [key, value] of Object.entries(overrides)) {
     if (Object.hasOwn(parameters, key)) parameters[key] = value;
   }
-  const requiredColumns = resultColumns.filter((column: string) => column !== 'material_name');
+  const requiredColumns = resultColumns.filter(
+    (column: string) => !['material_name', 'customer_name', 'warehouse_name'].includes(column),
+  );
   const priority = background ? -1 : categoryView ? 1 : undefined;
   const loadOnce = async (requestSignal: AbortSignal) => {
     if (!keyFields)
@@ -185,6 +189,7 @@ async function read(
           requiredColumns,
           maxRows: 12_000,
           singlePageFirst: true,
+          atomicPages: Boolean(pagination?.atomicQuery),
           priority,
         },
       )
@@ -252,6 +257,11 @@ export async function readLanternFacts({
   product,
   categoryView = false,
   organization = false,
+  warehouseView = false,
+  warehouseCode,
+  customerCode,
+  customerPage,
+  customerKeyword,
   background = false,
   execute,
 }: {
@@ -264,6 +274,11 @@ export async function readLanternFacts({
   product?: ProductFilters;
   categoryView?: boolean;
   organization?: boolean;
+  warehouseView?: boolean;
+  warehouseCode?: string;
+  customerCode?: string;
+  customerPage?: number;
+  customerKeyword?: string;
   background?: boolean;
   execute?: Parameters<typeof createAgentQueries>[1];
 }): Promise<LanternFacts> {
@@ -484,7 +499,30 @@ export async function readLanternFacts({
         const date = await dateFor(source);
         if (!date) return ready([]);
         if (date < from || date > to) throw Error('库存快照日期超出所选范围');
-        const id = source === 'customer' ? 'lantern.customer-stock' : 'lantern.stock-' + source;
+        const customerDirectory = source === 'customer' && customerPage !== undefined;
+        const byCustomer =
+          source === 'customer' && (customerDirectory || customerCode !== undefined);
+        const id = byCustomer
+          ? 'lantern.customer-inventory'
+          : source === 'branch' && warehouseView
+            ? 'lantern.warehouse-inventory'
+            : source === 'customer'
+              ? 'lantern.customer-stock'
+              : 'lantern.stock-' + source;
+        const productKeys = ['category', 'item', 'material', 'sku'];
+        if (customerDirectory) {
+          const rows = await query(id, {
+            stat_date: date,
+            ...productDimensions,
+            customer_pattern: pattern(customerKeyword),
+            page_size: customerPageSize + 1,
+            offset: customerPage * customerPageSize,
+          });
+          return ready(
+            rows.filter((row) => Number(row.page_row_present ?? 1) === 1),
+            date,
+          );
+        }
         return ready(
           await enrich(
             query(
@@ -493,10 +531,14 @@ export async function readLanternFacts({
                 stat_date: date,
                 ...productDimensions,
                 group_detail: Boolean(product),
+                customer_code: customerCode || null,
+                warehouse_code: warehouseCode || null,
               },
-              source === 'customer'
-                ? ['category', 'item', 'material', 'sku']
-                : ['base', 'category', 'item', 'material', 'sku'],
+              byCustomer
+                ? ['customer_code', ...productKeys]
+                : source === 'customer'
+                  ? productKeys
+                  : ['base', ...productKeys],
             ),
           ),
           date,
@@ -577,6 +619,7 @@ export function productPath(row: Row) {
 function scoped(rows: Row[], scope: Scope) {
   return rows.filter((row) => {
     if (scope.base && row.base !== scope.base) return false;
+    if (scope.customer && text(row.customer_code) !== scope.customer) return false;
     if (scope.province && text(row.province) !== scope.province) return false;
     if (scope.provinces && !scope.provinces.includes(text(row.province))) return false;
     if (

@@ -1478,3 +1478,27 @@ html.aps-plugin-host .lantern-date-picker .lantern-date-weeks > button {
 .lantern-insight li + li {
   margin-top: 4px;
 }
+
+.lantern-customer-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--workbench-border);
+  color: var(--workbench-body);
+}
+
+.lantern-customer-pagination button {
+  padding: 6px 10px;
+  border: 1px solid var(--workbench-border);
+  border-radius: 6px;
+  background: var(--workbench-surface);
+  color: var(--workbench-text);
+}
+
+.lantern-customer-pagination button:disabled {
+  color: var(--workbench-muted);
+  cursor: default;
+}

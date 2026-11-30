@@ -49836,6 +49836,343 @@
       },
       "resultColumns": ["total"]
     },
+    "lantern.customer-inventory": {
+      "title": "汤圆客户库存分客户明细",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "stat_date",
+          "type": "string",
+          "format": "YYYY-MM-DD",
+          "example": "2026-11-23",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p40": {
+          "name": "sku_detail",
+          "type": "boolean",
+          "example": false,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p41": {
+          "name": "product_pattern",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p42": {
+          "name": "group_detail",
+          "type": "boolean",
+          "example": false,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p43": {
+          "name": "product_category",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p1001": {
+          "name": "page_size",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "example": 10,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p1002": {
+          "name": "offset",
+          "type": "integer",
+          "minimum": 0,
+          "example": 0,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p44": {
+          "name": "customer_code",
+          "type": "string",
+          "maxLength": 100,
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p45": {
+          "name": "customer_pattern",
+          "type": "string",
+          "maxLength": 200,
+          "example": null,
+          "required": true,
+          "nullable": true
+        }
+      },
+      "request": {
+        "sql": "WITH sku_customer AS (\n    SELECT t.material_code AS sku, t.cust_code AS customer, MAX(NULLIF(TRIM(t.cust_name), '')) AS customer_name, MAX(t.material_name) AS material_name,\n      CASE WHEN COUNT(1) = 1 AND MAX(t.stock_qty) >= 0 THEN MAX(t.stock_qty) ELSE NULL END AS inventory,\n      CASE WHEN COUNT(1) = 1 AND MAX(t.stock_qty) >= 0 AND MAX(t.cif_price) >= 0 THEN MAX(t.stock_qty) * MAX(t.cif_price) ELSE NULL END AS value,\n      CASE WHEN COUNT(1) = 1 AND MAX(t.big_final_qty) >= 0 THEN MAX(t.big_final_qty) ELSE NULL END AS older_qty,\n      CASE WHEN COUNT(1) = 1 AND MAX(t.stock_qty) > 0 AND MAX(t.avg_stock_age) >= 0 THEN MAX(t.stock_qty) ELSE NULL END AS age_qty,\n      CASE WHEN COUNT(1) = 1 AND MAX(t.stock_qty) > 0 AND MAX(t.avg_stock_age) >= 0 THEN MAX(t.stock_qty) * MAX(t.avg_stock_age) ELSE NULL END AS age_sum\n    FROM agents_scm_cust_plan_order_analysis_d AS t\n    WHERE t.create_date = :gea_p1 AND NULLIF(TRIM(t.cust_code), '') IS NOT NULL\n      AND (:gea_p44 IS NULL OR t.cust_code = :gea_p44)\n      AND (:gea_p45 IS NULL OR LOWER(t.cust_code) LIKE :gea_p45 OR LOWER(t.cust_name) LIKE :gea_p45) AND t.month = REPLACE(SUBSTRING(:gea_p1, 1, 7), '-', '')\n    GROUP BY t.material_code, t.cust_code\n  ), order_material_dictionary AS (SELECT t.new_material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT t.pinxiang) = 1 AND COUNT(NULLIF(t.pinxiang, '')) = COUNT(*) THEN MAX(t.pinxiang) ELSE NULL END AS item, CASE WHEN COUNT(DISTINCT t.material_group_name) = 1 AND COUNT(NULLIF(t.material_group_name, '')) = COUNT(*) THEN MAX(t.material_group_name) ELSE NULL END AS material_group FROM agents_order_execute_isontime_mi AS t WHERE NOT t.new_material_code IS NULL GROUP BY t.new_material_code), movement_material_dictionary AS (SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT t.material_group_name) = 1 AND COUNT(NULLIF(t.material_group_name, '')) = COUNT(*) THEN MAX(t.material_group_name) ELSE NULL END AS material_group FROM agents_scm_material_in_out_summary_d AS t WHERE NOT t.material_code IS NULL GROUP BY t.material_code), material_dictionary AS (SELECT u.sku AS sku, COALESCE(MAX(u.order_category), MAX(u.movement_category)) AS category, MAX(u.item) AS item, COALESCE(MAX(u.order_group), MAX(u.movement_group)) AS material_group FROM (SELECT o.sku AS sku, o.category AS order_category, CAST(NULL AS TEXT) AS movement_category, o.item AS item, o.material_group AS order_group, CAST(NULL AS TEXT) AS movement_group FROM order_material_dictionary AS o UNION ALL SELECT m.sku AS sku, CAST(NULL AS TEXT) AS order_category, m.category AS movement_category, CAST(NULL AS TEXT) AS item, CAST(NULL AS TEXT) AS order_group, m.material_group AS movement_group FROM movement_material_dictionary AS m) AS u GROUP BY u.sku)\n  SELECT r.customer AS customer_code, CASE WHEN COUNT(DISTINCT r.customer_name) = 1 THEN MAX(r.customer_name) ELSE NULL END AS customer_name,\n    CASE WHEN :gea_p40 THEN r.sku ELSE NULL END AS sku,\n    CASE WHEN :gea_p40 THEN MAX(r.material_name) ELSE NULL END AS material_name, d.category AS category, CASE WHEN :gea_p42 THEN d.item ELSE NULL END AS item, CASE WHEN :gea_p42 THEN d.material_group ELSE NULL END AS material,\n    SUM(r.inventory) AS inventory, SUM(r.value) AS stock_value, SUM(r.older_qty) AS older_qty,\n    SUM(r.age_qty) AS age_qty, SUM(r.age_sum) AS age_sum,\n    COUNT(1) - COUNT(r.inventory) AS unknown_inventory_rows,\n    COUNT(1) - COUNT(r.value) AS unknown_value_rows,\n    COUNT(1) - COUNT(r.older_qty) AS unknown_older_rows\n  FROM sku_customer AS r LEFT JOIN material_dictionary AS d ON d.sku = r.sku\n  WHERE (:gea_p43 IS NULL OR COALESCE(d.category, '未分类') = :gea_p43) AND (:gea_p41 IS NULL OR LOWER(r.sku) LIKE :gea_p41 OR LOWER(r.material_name) LIKE :gea_p41 OR LOWER(d.material_group) LIKE :gea_p41)\n  GROUP BY r.customer, CASE WHEN :gea_p40 THEN r.sku ELSE NULL END, d.category, CASE WHEN :gea_p42 THEN d.item ELSE NULL END, CASE WHEN :gea_p42 THEN d.material_group ELSE NULL END ORDER BY customer_code, category, item, material, sku LIMIT :gea_p1001 OFFSET :gea_p1002",
+        "parameters": {
+          "gea_p1": "2026-11-23",
+          "gea_p40": false,
+          "gea_p41": null,
+          "gea_p42": false,
+          "gea_p43": null,
+          "gea_p1001": 10,
+          "gea_p1002": 0,
+          "gea_p44": null,
+          "gea_p45": null
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "customer_code",
+        "customer_name",
+        "sku",
+        "material_name",
+        "category",
+        "item",
+        "material",
+        "inventory",
+        "stock_value",
+        "older_qty",
+        "age_qty",
+        "age_sum",
+        "unknown_inventory_rows",
+        "unknown_value_rows",
+        "unknown_older_rows"
+      ],
+      "pagination": {
+        "countQuery": "lantern.customer-inventory.count"
+      }
+    },
+    "lantern.customer-inventory.count": {
+      "title": "汤圆客户库存分客户明细总数",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "stat_date",
+          "type": "string",
+          "format": "YYYY-MM-DD",
+          "example": "2026-11-23",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p40": {
+          "name": "sku_detail",
+          "type": "boolean",
+          "example": false,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p41": {
+          "name": "product_pattern",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p42": {
+          "name": "group_detail",
+          "type": "boolean",
+          "example": false,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p43": {
+          "name": "product_category",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p44": {
+          "name": "customer_code",
+          "type": "string",
+          "maxLength": 100,
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p45": {
+          "name": "customer_pattern",
+          "type": "string",
+          "maxLength": 200,
+          "example": null,
+          "required": true,
+          "nullable": true
+        }
+      },
+      "request": {
+        "sql": "SELECT COUNT(1) AS total FROM (WITH sku_customer AS (\n    SELECT t.material_code AS sku, t.cust_code AS customer, MAX(NULLIF(TRIM(t.cust_name), '')) AS customer_name, MAX(t.material_name) AS material_name,\n      CASE WHEN COUNT(1) = 1 AND MAX(t.stock_qty) >= 0 THEN MAX(t.stock_qty) ELSE NULL END AS inventory,\n      CASE WHEN COUNT(1) = 1 AND MAX(t.stock_qty) >= 0 AND MAX(t.cif_price) >= 0 THEN MAX(t.stock_qty) * MAX(t.cif_price) ELSE NULL END AS value,\n      CASE WHEN COUNT(1) = 1 AND MAX(t.big_final_qty) >= 0 THEN MAX(t.big_final_qty) ELSE NULL END AS older_qty,\n      CASE WHEN COUNT(1) = 1 AND MAX(t.stock_qty) > 0 AND MAX(t.avg_stock_age) >= 0 THEN MAX(t.stock_qty) ELSE NULL END AS age_qty,\n      CASE WHEN COUNT(1) = 1 AND MAX(t.stock_qty) > 0 AND MAX(t.avg_stock_age) >= 0 THEN MAX(t.stock_qty) * MAX(t.avg_stock_age) ELSE NULL END AS age_sum\n    FROM agents_scm_cust_plan_order_analysis_d AS t\n    WHERE t.create_date = :gea_p1 AND NULLIF(TRIM(t.cust_code), '') IS NOT NULL\n      AND (:gea_p44 IS NULL OR t.cust_code = :gea_p44)\n      AND (:gea_p45 IS NULL OR LOWER(t.cust_code) LIKE :gea_p45 OR LOWER(t.cust_name) LIKE :gea_p45) AND t.month = REPLACE(SUBSTRING(:gea_p1, 1, 7), '-', '')\n    GROUP BY t.material_code, t.cust_code\n  ), order_material_dictionary AS (SELECT t.new_material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT t.pinxiang) = 1 AND COUNT(NULLIF(t.pinxiang, '')) = COUNT(*) THEN MAX(t.pinxiang) ELSE NULL END AS item, CASE WHEN COUNT(DISTINCT t.material_group_name) = 1 AND COUNT(NULLIF(t.material_group_name, '')) = COUNT(*) THEN MAX(t.material_group_name) ELSE NULL END AS material_group FROM agents_order_execute_isontime_mi AS t WHERE NOT t.new_material_code IS NULL GROUP BY t.new_material_code), movement_material_dictionary AS (SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT t.material_group_name) = 1 AND COUNT(NULLIF(t.material_group_name, '')) = COUNT(*) THEN MAX(t.material_group_name) ELSE NULL END AS material_group FROM agents_scm_material_in_out_summary_d AS t WHERE NOT t.material_code IS NULL GROUP BY t.material_code), material_dictionary AS (SELECT u.sku AS sku, COALESCE(MAX(u.order_category), MAX(u.movement_category)) AS category, MAX(u.item) AS item, COALESCE(MAX(u.order_group), MAX(u.movement_group)) AS material_group FROM (SELECT o.sku AS sku, o.category AS order_category, CAST(NULL AS TEXT) AS movement_category, o.item AS item, o.material_group AS order_group, CAST(NULL AS TEXT) AS movement_group FROM order_material_dictionary AS o UNION ALL SELECT m.sku AS sku, CAST(NULL AS TEXT) AS order_category, m.category AS movement_category, CAST(NULL AS TEXT) AS item, CAST(NULL AS TEXT) AS order_group, m.material_group AS movement_group FROM movement_material_dictionary AS m) AS u GROUP BY u.sku)\n  SELECT r.customer AS customer_code, CASE WHEN COUNT(DISTINCT r.customer_name) = 1 THEN MAX(r.customer_name) ELSE NULL END AS customer_name,\n    CASE WHEN :gea_p40 THEN r.sku ELSE NULL END AS sku,\n    CASE WHEN :gea_p40 THEN MAX(r.material_name) ELSE NULL END AS material_name, d.category AS category, CASE WHEN :gea_p42 THEN d.item ELSE NULL END AS item, CASE WHEN :gea_p42 THEN d.material_group ELSE NULL END AS material,\n    SUM(r.inventory) AS inventory, SUM(r.value) AS stock_value, SUM(r.older_qty) AS older_qty,\n    SUM(r.age_qty) AS age_qty, SUM(r.age_sum) AS age_sum,\n    COUNT(1) - COUNT(r.inventory) AS unknown_inventory_rows,\n    COUNT(1) - COUNT(r.value) AS unknown_value_rows,\n    COUNT(1) - COUNT(r.older_qty) AS unknown_older_rows\n  FROM sku_customer AS r LEFT JOIN material_dictionary AS d ON d.sku = r.sku\n  WHERE (:gea_p43 IS NULL OR COALESCE(d.category, '未分类') = :gea_p43) AND (:gea_p41 IS NULL OR LOWER(r.sku) LIKE :gea_p41 OR LOWER(r.material_name) LIKE :gea_p41 OR LOWER(d.material_group) LIKE :gea_p41)\n  GROUP BY r.customer, CASE WHEN :gea_p40 THEN r.sku ELSE NULL END, d.category, CASE WHEN :gea_p42 THEN d.item ELSE NULL END, CASE WHEN :gea_p42 THEN d.material_group ELSE NULL END) AS groups",
+        "parameters": {
+          "gea_p1": "2026-11-23",
+          "gea_p40": false,
+          "gea_p41": null,
+          "gea_p42": false,
+          "gea_p43": null,
+          "gea_p44": null,
+          "gea_p45": null
+        },
+        "includeTotal": false
+      },
+      "resultColumns": ["total"]
+    },
+    "lantern.warehouse-inventory": {
+      "title": "汤圆分仓库存分仓明细",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "stat_date",
+          "type": "string",
+          "example": "2026-10-14",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p2": {
+          "name": "warehouse_code",
+          "type": "string",
+          "nullable": true,
+          "maxLength": 100,
+          "example": null
+        },
+        "gea_p40": {
+          "name": "sku_detail",
+          "type": "boolean",
+          "example": false,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p41": {
+          "name": "product_pattern",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p42": {
+          "name": "group_detail",
+          "type": "boolean",
+          "example": false,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p43": {
+          "name": "product_category",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p1001": {
+          "name": "page_size",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "example": 10,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p1002": {
+          "name": "offset",
+          "type": "integer",
+          "minimum": 0,
+          "example": 0,
+          "required": true,
+          "nullable": false
+        }
+      },
+      "request": {
+        "sql": "WITH inventory_batch_dates AS (SELECT b.belong_base AS belong_base, b.warehouseid AS warehouseid, b.warehouse_name AS warehouse_name, b.material_code AS material_code, b.month_date AS month_date, b.live_qty AS live_qty, b.available_qty AS available_qty, b.pack_unit_qty AS pack_unit_qty, b.freeze_qty AS freeze_qty, CAST(SUBSTRING(b.month_date, 1, 4) AS INT) AS snapshot_year, CAST(SUBSTRING(b.month_date, 5, 2) AS INT) AS snapshot_month, CAST(SUBSTRING(b.month_date, 7, 2) AS INT) AS snapshot_day, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 1, 4) AS INT) ELSE NULL END AS production_year, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 6, 2) AS INT) ELSE NULL END AS production_month, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 9, 2) AS INT) ELSE NULL END AS production_day FROM (SELECT b.belong_base AS belong_base, SUM(b.available_qty) AS available_qty, SUM(b.freeze_qty) AS freeze_qty, SUM(b.live_qty) AS live_qty, b.material_code AS material_code, b.month_date AS month_date, SUM(b.pack_unit_qty) AS pack_unit_qty, b.prod_date AS prod_date, b.warehouse_classify AS warehouse_classify, b.warehouseid AS warehouseid, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(b.warehouse_name), '')) = 1 THEN MAX(NULLIF(TRIM(b.warehouse_name), '')) ELSE NULL END AS warehouse_name FROM agents_scm_inventory_sku_data_d AS b WHERE ((b.warehouse_classify = '20' OR b.warehouseid = 'N436') AND b.month_date = REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '')) AND (:gea_p2 IS NULL OR :gea_p2 = '' OR b.warehouseid = :gea_p2) GROUP BY b.belong_base, b.material_code, b.month_date, b.prod_date, b.warehouse_classify, b.warehouseid) AS b WHERE ((b.warehouse_classify = '20' OR b.warehouseid = 'N436') AND b.month_date = REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '')) AND (:gea_p2 IS NULL OR :gea_p2 = '' OR b.warehouseid = :gea_p2)), inventory_batch_ordinals AS (SELECT d.belong_base AS belong_base, d.warehouseid AS warehouseid, d.warehouse_name AS warehouse_name, d.material_code AS material_code, d.month_date AS month_date, d.live_qty AS live_qty, d.available_qty AS available_qty, d.pack_unit_qty AS pack_unit_qty, d.freeze_qty AS freeze_qty, d.production_year AS production_year, d.production_month AS production_month, d.production_day AS production_day, (365 * (d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) + FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 4.0) - FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 100.0) + FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 400.0) + FLOOR((153 * (d.snapshot_month + CASE WHEN d.snapshot_month > 2 THEN -3 ELSE 9 END) + 2) / 5.0) + d.snapshot_day) AS snapshot_ordinal, (365 * (d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) + FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 4.0) - FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 100.0) + FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 400.0) + FLOOR((153 * (d.production_month + CASE WHEN d.production_month > 2 THEN -3 ELSE 9 END) + 2) / 5.0) + d.production_day) AS production_ordinal FROM inventory_batch_dates AS d), inventory_batch_ages AS (SELECT d.belong_base AS belong_base, d.warehouseid AS warehouseid, d.warehouse_name AS warehouse_name, d.material_code AS material_code, d.month_date AS month_date, d.live_qty AS live_qty, d.available_qty AS available_qty, d.pack_unit_qty AS pack_unit_qty, d.freeze_qty AS freeze_qty, CASE WHEN d.live_qty > 0 AND d.production_year > 0 AND d.production_month BETWEEN 1 AND 12 AND d.production_day >= 1 AND d.production_day <= CASE WHEN d.production_month = 2 THEN CASE WHEN (d.production_year - 4 * FLOOR(d.production_year / 4.0) = 0 AND (d.production_year - 100 * FLOOR(d.production_year / 100.0) <> 0 OR d.production_year - 400 * FLOOR(d.production_year / 400.0) = 0)) THEN 29 ELSE 28 END WHEN d.production_month IN (4, 6, 9, 11) THEN 30 ELSE 31 END AND d.snapshot_ordinal >= d.production_ordinal THEN d.snapshot_ordinal - d.production_ordinal ELSE NULL END AS age_days FROM inventory_batch_ordinals AS d), order_material_dictionary AS (SELECT t.new_material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT t.pinxiang) = 1 AND COUNT(NULLIF(t.pinxiang, '')) = COUNT(*) THEN MAX(t.pinxiang) ELSE NULL END AS item, CASE WHEN COUNT(DISTINCT t.material_group_name) = 1 AND COUNT(NULLIF(t.material_group_name, '')) = COUNT(*) THEN MAX(t.material_group_name) ELSE NULL END AS material_group FROM agents_order_execute_isontime_mi AS t WHERE NOT t.new_material_code IS NULL GROUP BY t.new_material_code), movement_material_dictionary AS (SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT t.material_group_name) = 1 AND COUNT(NULLIF(t.material_group_name, '')) = COUNT(*) THEN MAX(t.material_group_name) ELSE NULL END AS material_group FROM agents_scm_material_in_out_summary_d AS t WHERE NOT t.material_code IS NULL GROUP BY t.material_code), material_dictionary AS (SELECT u.sku AS sku, COALESCE(MAX(u.order_category), MAX(u.movement_category)) AS category, MAX(u.item) AS item, COALESCE(MAX(u.order_group), MAX(u.movement_group)) AS material_group FROM (SELECT o.sku AS sku, o.category AS order_category, CAST(NULL AS TEXT) AS movement_category, o.item AS item, o.material_group AS order_group, CAST(NULL AS TEXT) AS movement_group FROM order_material_dictionary AS o UNION ALL SELECT m.sku AS sku, CAST(NULL AS TEXT) AS order_category, m.category AS movement_category, CAST(NULL AS TEXT) AS item, CAST(NULL AS TEXT) AS order_group, m.material_group AS movement_group FROM movement_material_dictionary AS m) AS u GROUP BY u.sku), catalog AS (SELECT c.material_code AS sku,\n  CASE WHEN COUNT(DISTINCT NULLIF(TRIM(c.material_name), '')) = 1 THEN MAX(NULLIF(TRIM(c.material_name), '')) ELSE NULL END AS name\n  FROM agents_dim_product_list_mi AS c GROUP BY c.material_code)\n    SELECT a.warehouseid AS base, CASE WHEN COUNT(DISTINCT a.warehouse_name) = 1 THEN MAX(a.warehouse_name) ELSE NULL END AS warehouse_name, CASE WHEN :gea_p40 THEN a.material_code ELSE NULL END AS sku,\n      CASE WHEN :gea_p40 THEN MAX(c.name) ELSE NULL END AS material_name, d.category AS category, CASE WHEN :gea_p42 THEN d.item ELSE NULL END AS item, CASE WHEN :gea_p42 THEN d.material_group ELSE NULL END AS material,\n      SUM(a.live_qty) AS inventory,\n      SUM(CASE WHEN a.age_days IS NOT NULL THEN a.live_qty ELSE 0 END) AS age_qty,\n      SUM(CASE WHEN a.age_days IS NOT NULL THEN a.live_qty * a.age_days ELSE 0 END) AS age_sum,\n      SUM(CASE WHEN a.age_days > 90 THEN a.live_qty ELSE 0 END) AS older_qty,\n      SUM(CASE WHEN a.live_qty > 0 AND a.age_days IS NULL THEN a.live_qty ELSE 0 END) AS unknown_age_qty\n    FROM inventory_batch_ages AS a LEFT JOIN material_dictionary AS d ON d.sku = a.material_code\n    LEFT JOIN catalog AS c ON c.sku = a.material_code\n    WHERE (:gea_p43 IS NULL OR COALESCE(d.category, '未分类') = :gea_p43) AND (:gea_p41 IS NULL OR LOWER(a.material_code) LIKE :gea_p41 OR LOWER(c.name) LIKE :gea_p41 OR LOWER(d.item) LIKE :gea_p41\n      OR LOWER(d.material_group) LIKE :gea_p41)\n    GROUP BY a.warehouseid, CASE WHEN :gea_p40 THEN a.material_code ELSE NULL END, d.category, CASE WHEN :gea_p42 THEN d.item ELSE NULL END, CASE WHEN :gea_p42 THEN d.material_group ELSE NULL END\nORDER BY base, category, item, material, sku LIMIT :gea_p1001 OFFSET :gea_p1002",
+        "parameters": {
+          "gea_p1": "2026-10-14",
+          "gea_p2": null,
+          "gea_p40": false,
+          "gea_p41": null,
+          "gea_p42": false,
+          "gea_p43": null,
+          "gea_p1001": 20,
+          "gea_p1002": 0
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "base",
+        "warehouse_name",
+        "sku",
+        "material_name",
+        "category",
+        "item",
+        "material",
+        "inventory",
+        "age_qty",
+        "age_sum",
+        "older_qty",
+        "unknown_age_qty"
+      ],
+      "pagination": {
+        "countQuery": "lantern.warehouse-inventory.count"
+      }
+    },
+    "lantern.warehouse-inventory.count": {
+      "title": "汤圆分仓库存分仓明细总数",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "stat_date",
+          "type": "string",
+          "example": "2026-10-14",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p2": {
+          "name": "warehouse_code",
+          "type": "string",
+          "nullable": true,
+          "maxLength": 100,
+          "example": null
+        },
+        "gea_p40": {
+          "name": "sku_detail",
+          "type": "boolean",
+          "example": false,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p41": {
+          "name": "product_pattern",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p42": {
+          "name": "group_detail",
+          "type": "boolean",
+          "example": false,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p43": {
+          "name": "product_category",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        }
+      },
+      "request": {
+        "sql": "SELECT COUNT(*) AS total FROM (WITH inventory_batch_dates AS (SELECT b.belong_base AS belong_base, b.warehouseid AS warehouseid, b.warehouse_name AS warehouse_name, b.material_code AS material_code, b.month_date AS month_date, b.live_qty AS live_qty, b.available_qty AS available_qty, b.pack_unit_qty AS pack_unit_qty, b.freeze_qty AS freeze_qty, CAST(SUBSTRING(b.month_date, 1, 4) AS INT) AS snapshot_year, CAST(SUBSTRING(b.month_date, 5, 2) AS INT) AS snapshot_month, CAST(SUBSTRING(b.month_date, 7, 2) AS INT) AS snapshot_day, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 1, 4) AS INT) ELSE NULL END AS production_year, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 6, 2) AS INT) ELSE NULL END AS production_month, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 9, 2) AS INT) ELSE NULL END AS production_day FROM (SELECT b.belong_base AS belong_base, SUM(b.available_qty) AS available_qty, SUM(b.freeze_qty) AS freeze_qty, SUM(b.live_qty) AS live_qty, b.material_code AS material_code, b.month_date AS month_date, SUM(b.pack_unit_qty) AS pack_unit_qty, b.prod_date AS prod_date, b.warehouse_classify AS warehouse_classify, b.warehouseid AS warehouseid, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(b.warehouse_name), '')) = 1 THEN MAX(NULLIF(TRIM(b.warehouse_name), '')) ELSE NULL END AS warehouse_name FROM agents_scm_inventory_sku_data_d AS b WHERE ((b.warehouse_classify = '20' OR b.warehouseid = 'N436') AND b.month_date = REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '')) AND (:gea_p2 IS NULL OR :gea_p2 = '' OR b.warehouseid = :gea_p2) GROUP BY b.belong_base, b.material_code, b.month_date, b.prod_date, b.warehouse_classify, b.warehouseid) AS b WHERE ((b.warehouse_classify = '20' OR b.warehouseid = 'N436') AND b.month_date = REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '')) AND (:gea_p2 IS NULL OR :gea_p2 = '' OR b.warehouseid = :gea_p2)), inventory_batch_ordinals AS (SELECT d.belong_base AS belong_base, d.warehouseid AS warehouseid, d.warehouse_name AS warehouse_name, d.material_code AS material_code, d.month_date AS month_date, d.live_qty AS live_qty, d.available_qty AS available_qty, d.pack_unit_qty AS pack_unit_qty, d.freeze_qty AS freeze_qty, d.production_year AS production_year, d.production_month AS production_month, d.production_day AS production_day, (365 * (d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) + FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 4.0) - FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 100.0) + FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 400.0) + FLOOR((153 * (d.snapshot_month + CASE WHEN d.snapshot_month > 2 THEN -3 ELSE 9 END) + 2) / 5.0) + d.snapshot_day) AS snapshot_ordinal, (365 * (d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) + FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 4.0) - FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 100.0) + FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 400.0) + FLOOR((153 * (d.production_month + CASE WHEN d.production_month > 2 THEN -3 ELSE 9 END) + 2) / 5.0) + d.production_day) AS production_ordinal FROM inventory_batch_dates AS d), inventory_batch_ages AS (SELECT d.belong_base AS belong_base, d.warehouseid AS warehouseid, d.warehouse_name AS warehouse_name, d.material_code AS material_code, d.month_date AS month_date, d.live_qty AS live_qty, d.available_qty AS available_qty, d.pack_unit_qty AS pack_unit_qty, d.freeze_qty AS freeze_qty, CASE WHEN d.live_qty > 0 AND d.production_year > 0 AND d.production_month BETWEEN 1 AND 12 AND d.production_day >= 1 AND d.production_day <= CASE WHEN d.production_month = 2 THEN CASE WHEN (d.production_year - 4 * FLOOR(d.production_year / 4.0) = 0 AND (d.production_year - 100 * FLOOR(d.production_year / 100.0) <> 0 OR d.production_year - 400 * FLOOR(d.production_year / 400.0) = 0)) THEN 29 ELSE 28 END WHEN d.production_month IN (4, 6, 9, 11) THEN 30 ELSE 31 END AND d.snapshot_ordinal >= d.production_ordinal THEN d.snapshot_ordinal - d.production_ordinal ELSE NULL END AS age_days FROM inventory_batch_ordinals AS d), order_material_dictionary AS (SELECT t.new_material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT t.pinxiang) = 1 AND COUNT(NULLIF(t.pinxiang, '')) = COUNT(*) THEN MAX(t.pinxiang) ELSE NULL END AS item, CASE WHEN COUNT(DISTINCT t.material_group_name) = 1 AND COUNT(NULLIF(t.material_group_name, '')) = COUNT(*) THEN MAX(t.material_group_name) ELSE NULL END AS material_group FROM agents_order_execute_isontime_mi AS t WHERE NOT t.new_material_code IS NULL GROUP BY t.new_material_code), movement_material_dictionary AS (SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT t.material_group_name) = 1 AND COUNT(NULLIF(t.material_group_name, '')) = COUNT(*) THEN MAX(t.material_group_name) ELSE NULL END AS material_group FROM agents_scm_material_in_out_summary_d AS t WHERE NOT t.material_code IS NULL GROUP BY t.material_code), material_dictionary AS (SELECT u.sku AS sku, COALESCE(MAX(u.order_category), MAX(u.movement_category)) AS category, MAX(u.item) AS item, COALESCE(MAX(u.order_group), MAX(u.movement_group)) AS material_group FROM (SELECT o.sku AS sku, o.category AS order_category, CAST(NULL AS TEXT) AS movement_category, o.item AS item, o.material_group AS order_group, CAST(NULL AS TEXT) AS movement_group FROM order_material_dictionary AS o UNION ALL SELECT m.sku AS sku, CAST(NULL AS TEXT) AS order_category, m.category AS movement_category, CAST(NULL AS TEXT) AS item, CAST(NULL AS TEXT) AS order_group, m.material_group AS movement_group FROM movement_material_dictionary AS m) AS u GROUP BY u.sku), catalog AS (SELECT c.material_code AS sku,\n  CASE WHEN COUNT(DISTINCT NULLIF(TRIM(c.material_name), '')) = 1 THEN MAX(NULLIF(TRIM(c.material_name), '')) ELSE NULL END AS name\n  FROM agents_dim_product_list_mi AS c GROUP BY c.material_code)\n    SELECT a.warehouseid AS base, CASE WHEN COUNT(DISTINCT a.warehouse_name) = 1 THEN MAX(a.warehouse_name) ELSE NULL END AS warehouse_name, CASE WHEN :gea_p40 THEN a.material_code ELSE NULL END AS sku,\n      CASE WHEN :gea_p40 THEN MAX(c.name) ELSE NULL END AS material_name, d.category AS category, CASE WHEN :gea_p42 THEN d.item ELSE NULL END AS item, CASE WHEN :gea_p42 THEN d.material_group ELSE NULL END AS material,\n      SUM(a.live_qty) AS inventory,\n      SUM(CASE WHEN a.age_days IS NOT NULL THEN a.live_qty ELSE 0 END) AS age_qty,\n      SUM(CASE WHEN a.age_days IS NOT NULL THEN a.live_qty * a.age_days ELSE 0 END) AS age_sum,\n      SUM(CASE WHEN a.age_days > 90 THEN a.live_qty ELSE 0 END) AS older_qty,\n      SUM(CASE WHEN a.live_qty > 0 AND a.age_days IS NULL THEN a.live_qty ELSE 0 END) AS unknown_age_qty\n    FROM inventory_batch_ages AS a LEFT JOIN material_dictionary AS d ON d.sku = a.material_code\n    LEFT JOIN catalog AS c ON c.sku = a.material_code\n    WHERE (:gea_p43 IS NULL OR COALESCE(d.category, '未分类') = :gea_p43) AND (:gea_p41 IS NULL OR LOWER(a.material_code) LIKE :gea_p41 OR LOWER(c.name) LIKE :gea_p41 OR LOWER(d.item) LIKE :gea_p41\n      OR LOWER(d.material_group) LIKE :gea_p41)\n    GROUP BY a.warehouseid, CASE WHEN :gea_p40 THEN a.material_code ELSE NULL END, d.category, CASE WHEN :gea_p42 THEN d.item ELSE NULL END, CASE WHEN :gea_p42 THEN d.material_group ELSE NULL END) AS grouped_rows",
+        "parameters": {
+          "gea_p1": "2026-10-14",
+          "gea_p2": null,
+          "gea_p40": false,
+          "gea_p41": null,
+          "gea_p42": false,
+          "gea_p43": null
+        },
+        "includeTotal": false
+      },
+      "resultColumns": ["total"]
+    },
     "lantern.customer-date": {
       "title": "客户库存可用计划快照",
       "parameterSpec": {
