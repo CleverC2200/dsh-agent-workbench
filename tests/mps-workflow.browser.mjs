@@ -206,6 +206,8 @@ test('Tab3 expands base then category, group and SKU with base-scoped totals and
   await workflowStep(frame, '需求加工与收敛');
   await expect(view.locator('.mps-batch-input')).toHaveCount(0);
   const detail = view.getByRole('table', { name: '加工后的需求明细', exact: true });
+  await expect(view.getByLabel('需求层级视角')).toHaveValue('base');
+  await view.getByLabel('需求层级视角').selectOption('all');
   await expect(
     detail.getByRole('columnheader', { name: '全国 / 基地 / 大类 / 物料组 / SKU', exact: true }),
   ).toBeVisible();
@@ -221,6 +223,7 @@ test('Tab3 expands base then category, group and SKU with base-scoped totals and
   const baseBranch = detail.getByRole('button', { name: '基地 · 郑州', exact: true });
   if ((await baseBranch.getAttribute('aria-expanded')) === 'false') await baseBranch.press('Enter');
   await detail.getByRole('button', { name: '郑州 大类 · 汤圆', exact: true }).press('Enter');
+  await detail.getByRole('button', { name: /^郑州 物料组 · 组/ }).press('Enter');
   await expect(detail.getByText('SKU · A 产品甲', { exact: true })).toHaveCount(1);
   await expect(detail.getByText('SKU · B 产品乙', { exact: true })).toHaveCount(1);
   await expect(
@@ -257,6 +260,7 @@ test('Tab3 expands base then category, group and SKU with base-scoped totals and
   await detail.getByRole('button', { name: '基地 · 郑州', exact: true }).press('Enter');
   await detail.getByRole('button', { name: '基地 · 华东', exact: true }).press('Enter');
   await detail.getByRole('button', { name: '华东 大类 · 汤圆', exact: true }).press('Enter');
+  await detail.getByRole('button', { name: /^华东 物料组 · 组/ }).press('Enter');
   const product = detail.getByRole('row').filter({ hasText: 'SKU · A 产品甲' });
   await expect(await columnCell(detail, product, 'M+1 2026-12 计划提报')).toHaveText('40');
   const csv = await download(page, view, '下载需求拆分');

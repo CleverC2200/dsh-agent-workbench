@@ -69,6 +69,7 @@ const percent = (value) =>
 
 export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPart }) {
   const h = react.createElement;
+  const periodHeader = (period, label) => h(react.Fragment, null, period, h('br'), label);
   const PlanRates = createPlanRates(react, { Dialog, table, downloadCsv });
   const GrowthAnomalyReport = createGrowthAnomalyReport(react, { table, downloadCsv });
   return function SourceInputs({
@@ -89,6 +90,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       [draft, categorySources],
     );
     const endMonth = calculated.endMonth;
+    const endMonthLabel = endMonth.replace('-', '');
+    const recentPeriodLabel = `${calculated.recent[0].replace('-', '')}–${endMonthLabel}`;
     const [preview, setPreview] = react.useState(null);
     const [page, setPage] = react.useState(0);
     const [showExcluded, setShowExcluded] = react.useState(false);
@@ -835,6 +838,12 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
             ...(showCheckIssues ? ['核对说明'] : []),
           ],
           basicRows,
+          {
+            基期实绩: periodHeader(endMonthLabel, '发货'),
+            三月实绩: periodHeader(recentPeriodLabel, '发货合计'),
+            三月计划量: periodHeader(recentPeriodLabel, '计划量'),
+            三月占比合计: periodHeader(recentPeriodLabel, '历史发货占比合计'),
+          },
         ),
         preview &&
           h(
