@@ -110,6 +110,7 @@ test('one forecast batch drives two selectable target months and delivery source
     t,
     config,
     fixture(source, { forecastProducts: ['001'] }),
+    { time: '2026-11-15T12:00:00+08:00' },
   );
   await december(frame);
   const forecast = frame.getByRole('region', {

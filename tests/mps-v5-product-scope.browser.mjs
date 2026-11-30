@@ -66,8 +66,12 @@ test('V5十二月评估独立选择十一月产品，范围贯通业务下载和
         hasMorePages: false,
       };
     },
-    { time: '2026-11-24T12:00:00+08:00' },
+    { time: '2026-11-15T12:00:00+08:00' },
   );
+  await expect
+    .poll(() => page.evaluate(() => window.readView()?.localDrafts?.drafts[0]?.month))
+    .toBe('2026-11');
+  await page.clock.setFixedTime(new Date('2026-11-24T12:00:00+08:00'));
   await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
   await frame.getByRole('dialog').getByLabel('评估月份', { exact: true }).fill('2026-12');
   await frame.getByRole('button', { name: '创建本地版本', exact: true }).click();

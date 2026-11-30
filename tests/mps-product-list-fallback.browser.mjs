@@ -51,7 +51,7 @@ test('产品清单回退贯通新建评估、锁月浏览、恢复与主动重�
         hasMorePages: false,
       };
     },
-    { time: '2026-11-24T12:00:00+08:00' },
+    { time: '2026-11-15T12:00:00+08:00' },
   );
   const products = await openMpsProductDetails(frame);
   await expect(products).toContainText('产品A');
@@ -107,6 +107,10 @@ test('产品清单回退贯通新建评估、锁月浏览、恢复与主动重�
   await page.evaluate(async () =>
     window.openAuthor('mps', 1200, structuredClone(window.readView())),
   );
+  await expect
+    .poll(() => page.evaluate(() => window.readView()?.localDrafts?.selected))
+    .toBe('local-1');
+  await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2027-01');
   await openMpsProductDetails(frame);
   await expect(products).toContainText('产品A');
   assert.equal(

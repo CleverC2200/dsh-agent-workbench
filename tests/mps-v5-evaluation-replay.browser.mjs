@@ -163,11 +163,12 @@ test('V5同一12月版本从同步产品到第7步，源明细、页面和实际
         hasMorePages: false,
       };
     },
-    { time: '2026-11-24T12:00:00+08:00' },
+    { time: '2026-11-15T12:00:00+08:00' },
   );
   await expect
     .poll(() => page.evaluate(() => window.readView()?.localDrafts?.drafts[0]?.productPeriod))
     .toEqual({ targetMonth: '2026-11', adoptedMonth: '2026-11' });
+  await page.clock.setFixedTime(new Date('2026-11-24T12:00:00+08:00'));
   const original = await page.evaluate(() => window.readView().localDrafts);
   await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
   await frame.getByRole('dialog').getByLabel('评估月份', { exact: true }).fill('2026-12');

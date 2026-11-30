@@ -342,7 +342,7 @@ test('版本切换后的迟到金额响应不覆盖新版本，切回旧版本�
   });
   t.after(() => releaseOld());
   let held = false;
-  const { frame } = await mpsPage(t, config, async ({ queryId, parameters }) => {
+  const execute = async ({ queryId, parameters }) => {
     const monetary = queryId.startsWith('facts.report-amounts');
     if (queryId === 'facts.report-amounts.count' && parameters.month === '2026-11-01' && !held) {
       held = true;
@@ -379,7 +379,8 @@ test('版本切换后的迟到金额响应不覆盖新版本，切回旧版本�
       returnedColumns: config.queries[queryId].columns,
       configVersion: 'late-amount',
     };
-  });
+  };
+  const { frame } = await mpsPage(t, config, execute, { time: '2026-11-15T12:00:00+08:00' });
   await expect.poll(() => held).toBe(true);
   await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
   const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
