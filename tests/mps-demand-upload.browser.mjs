@@ -75,6 +75,27 @@ async function setup(t, delisted = false) {
 
 test('需求导入保留系统列和导入原值，最终预测立即采用并支持再导入后手调', async (t) => {
   const { page, frame, month, view } = await setup(t);
+  const heading = view
+    .getByRole('region', { name: '加工后的需求', exact: true })
+    .locator(':scope > .dc-card-head');
+  const imports = heading.getByRole('group', { name: '需求修正', exact: true });
+  await expect(imports.getByRole('button', { name: '上传需求修正', exact: true })).toBeVisible();
+  const help = imports.getByRole('button', { name: '上传说明与模板', exact: true });
+  await expect(help.locator('svg')).toBeVisible();
+  const panel = imports.locator('[popover]');
+  await expect(panel).toBeHidden();
+  await help.click();
+  await expect(panel).toContainText('含第四月库存参考');
+  const templatePending = page.waitForEvent('download');
+  await panel.getByRole('button', { name: '下载模板', exact: true }).click();
+  const template = await templatePending;
+  assert.equal(template.suggestedFilename(), '需求修正-模板.csv');
+  assert.equal((await mpsDownloadText(await template.path())).trim(), columns);
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await expect(
+    heading.getByRole('button', { name: '下载当前范围需求', exact: true }),
+  ).toBeVisible();
   const summary = view.getByRole('table', { name: '大类需求总表', exact: true });
   const detail = view.getByRole('table', { name: '加工后的需求明细', exact: true });
   await expect(

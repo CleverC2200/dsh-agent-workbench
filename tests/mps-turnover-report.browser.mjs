@@ -145,6 +145,45 @@ test('周转报告区分有效零、缺失默认零和人工补充，筛选后�
   const target = view.getByRole('region', { name: '基地与单品目标库存', exact: true });
   const pendingStatus = target.getByRole('status');
   await expect(pendingStatus).toHaveText('周转天数待补 1 项');
+  await expect(target.getByText('周转天数与库存目标报告', { exact: true })).toHaveCount(0);
+  const inventoryCards = [
+    ['基地与单品目标库存', '周转天数与库存目标报告'],
+    ['目标周转天数待补', '目标周转天数待补'],
+    ['三个月目标库存汇总', '三个月目标库存汇总'],
+  ];
+  const root = page.locator('#root');
+  const originalWidth = await root.evaluate((element) => element.style.width);
+  for (const width of [1550, 755]) {
+    await root.evaluate((element, width) => {
+      element.style.width = `${width + 300}px`;
+    }, width);
+    await expect
+      .poll(() => page.locator('iframe').evaluate((element) => element.clientWidth))
+      .toBe(width);
+    let previousBottom = 0;
+    for (const [name, tableName] of inventoryCards) {
+      const card = view.getByRole('region', { name, exact: true });
+      const heading = card.locator('.dc-card-head');
+      const table = card.getByRole('table', { name: tableName, exact: true });
+      await expect(card.getByRole('heading', { name, exact: true })).toBeVisible();
+      await expect(card.getByRole('table')).toHaveCount(1);
+      const [cardBox, headingBox, tableBox] = await Promise.all([
+        card.boundingBox(),
+        heading.boundingBox(),
+        table.boundingBox(),
+      ]);
+      assert.ok(
+        Math.abs(tableBox.y - headingBox.y - headingBox.height) <= 2,
+        `${name} ${width}px 表头紧接卡片抬头`,
+      );
+      if (previousBottom)
+        assert.ok(cardBox.y - previousBottom >= 12, `${name} ${width}px 与上张表有分隔`);
+      previousBottom = cardBox.y + cardBox.height;
+    }
+  }
+  await root.evaluate((element, width) => {
+    element.style.width = width;
+  }, originalWidth);
   await expect(view.getByRole('button', { name: '下载本地配置', exact: true })).toHaveCount(0);
   const help = target.locator('.dc-calculation-help-panel');
   await expect(help).toBeHidden();

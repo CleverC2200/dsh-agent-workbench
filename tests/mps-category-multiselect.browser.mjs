@@ -218,6 +218,7 @@ test('前五步均可修改共享大类筛选，下载和异常随筛选，后�
     table.getByRole('button', { name: '全国合计 本月已发货 计算过程', exact: true }),
   ).toHaveText('30');
   await frame.getByRole('button', { name: '页面说明', exact: true }).click();
+  await frame.getByText('版本与核对底稿', { exact: true }).click();
   const saved = JSON.parse(
     await download(page, frame.getByRole('button', { name: '导出核对底稿', exact: true })),
   );
@@ -318,6 +319,7 @@ test('筛选内汇总调整及恢复只修改当前叶子，隐藏大类的调�
   await checkStock('C', 20, 114);
   await checkStock('A', 10, 62);
   await frame.getByRole('button', { name: '页面说明', exact: true }).click();
+  await frame.getByText('版本与核对底稿', { exact: true }).click();
   const saved = JSON.parse(
     await download(page, frame.getByRole('button', { name: '导出核对底稿', exact: true })),
   );

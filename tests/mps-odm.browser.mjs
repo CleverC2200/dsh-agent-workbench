@@ -138,12 +138,15 @@ test('第6步各产能表与下载把ODM需求单独汇总于表尾，收货与�
   assert.match(receipt[0].说明, /未验证/);
   await page.evaluate(() => window.renderStep('report'));
   const balance = page.getByRole('table', { name: '产销存汇总', exact: true });
-  await expect(
-    balance.getByRole('columnheader', { name: 'ODM默认计划到货量', exact: true }),
-  ).toBeVisible();
+  const arrivalColumn = balance.getByRole('columnheader', {
+    name: 'ODM默认计划到货量',
+    exact: true,
+  });
+  await expect(arrivalColumn).toBeVisible();
+  const arrivalIndex = await arrivalColumn.evaluate((header) => header.cellIndex);
   const national = balance
     .getByRole('row')
     .filter({ hasText: /2026-12.*全国/ })
     .first();
-  await expect(national.locator('td').nth(5)).toHaveText('190');
+  await expect(national.getByRole('cell').nth(arrivalIndex)).toHaveText('190');
 });

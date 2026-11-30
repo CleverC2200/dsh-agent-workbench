@@ -155,24 +155,15 @@
   font-size: 11.5px;
 }
 .dc-page-head {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   margin: 0 -24px 18px;
   padding: 0 24px;
   border-bottom: 1px solid var(--dc-border);
   background: var(--workbench-surface);
 }
-.dc-page-head-sticky {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-}
-.ap-app:is(
-    [data-step='check'],
-    [data-step='ship'],
-    [data-step='process'],
-    [data-step='masterdata'],
-    [data-step='constraints']
-  )
-  .ap-board-body {
+.ap-app .ap-board-body {
   scroll-padding-top: 120px;
 }
 .dc-title-row {
@@ -181,6 +172,17 @@
   align-items: center;
   gap: 8px 16px;
   padding: 12px 0;
+}
+.dc-title-row:has(> .dc-workflow-controls) {
+  display: flex;
+  flex-wrap: wrap;
+}
+.dc-workflow-controls {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.dc-workflow-controls + .dc-version-switch {
+  margin-inline-start: auto;
 }
 .dc-heading {
   display: flex;
@@ -239,6 +241,12 @@
   }
   .dc-version-switch {
     justify-content: flex-start;
+  }
+  .dc-workflow-controls {
+    flex-basis: 100%;
+  }
+  .dc-workflow-controls + .dc-version-switch {
+    margin-inline-start: 0;
   }
 }
 @container mps-board (max-width: 640px) {
@@ -420,6 +428,7 @@
   color: var(--dc-text);
   font-size: 12px;
   line-height: 1.65;
+  white-space: normal;
 }
 .dc-calculation-help-panel > h4 {
   margin: 0 0 8px;
@@ -812,7 +821,7 @@
 .mps-month-year .mps-month-prev::before {
   transform: rotate(135deg);
 }
-.dc-page .mps-month-options button[aria-pressed='true'] {
+.dc-page :is(.mps-month-options button, button.mps-pool-filter)[aria-pressed='true'] {
   border-color: var(--mps-accent-border);
   background: var(--workbench-brand-soft);
   color: var(--workbench-selected-text);
@@ -850,8 +859,9 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.dc-period {
-  min-height: 48px;
+.dc-source > .dc-card-head > .dc-period {
+  margin: 0;
+  min-inline-size: 0;
 }
 .dc-period label {
   flex-direction: row;
@@ -1065,54 +1075,38 @@
 .dc-page [hidden] {
   display: none;
 }
-.sp-snapshot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  padding: 9px 12px;
-  margin-bottom: 10px;
-  border: 1px solid var(--dc-border);
-  border-radius: 8px;
-  background: var(--workbench-surface);
-}
-.sp-snapshot > div {
-  flex: 1 1 280px;
-  min-width: 0;
-}
-.sp-snapshot p {
-  margin: 0;
-}
-.sp-snapshot [role='status'] {
-  color: var(--dc-muted);
-}
-.sp-parameters {
+.sp-heading,
+.sp-heading-controls {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  padding: 12px 16px;
-  margin: 0 0 16px;
-  background: var(--workbench-surface);
-  border: 1px solid var(--dc-border);
-  border-radius: 12px;
 }
-.sp-parameter-label {
-  padding: 3px 10px;
-  border: 1px solid var(--dc-border);
-  border-radius: 999px;
+.sp-heading-controls {
+  gap: 6px 8px;
+  margin-inline-start: 4px;
 }
-.sp-parameters label {
+.dc-page .sp-heading-controls label {
   flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  white-space: nowrap;
+}
+.sp-help-workbench {
+  margin-block-start: 8px;
+}
+.sp-help-workbench summary {
+  cursor: pointer;
+}
+.sp-help-workbench[open] summary {
+  margin-block-end: 8px;
 }
 .sp-card {
   overflow: hidden;
 }
-.sp-spacer {
-  flex: 1;
+.mps-import-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 .sp-scroll {
   container-type: inline-size;
@@ -1122,9 +1116,6 @@
   display: block;
   color: var(--dc-muted);
   font-size: 12px;
-}
-.sp-period {
-  color: var(--dc-muted);
 }
 .sp-issue-report table {
   width: max-content;
@@ -1326,16 +1317,6 @@
 .sp-negative,
 .sp-error {
   color: #b42318;
-}
-.sp-method > p {
-  margin: 10px 16px;
-  max-width: 100ch;
-}
-@media (max-width: 700px) {
-  .sp-parameters {
-    gap: 8px;
-    padding: 10px;
-  }
 }
 .dc-dialog:has(.sp-formula) {
   width: 700px;
@@ -1705,6 +1686,8 @@
   justify-content: flex-end;
   gap: 6px;
   margin-inline-start: auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 .dc-page button.mps-download {
   display: inline-flex;
@@ -1782,32 +1765,42 @@
   margin: 6px 16px;
 }
 @supports selector(::details-content) {
-  @container mps-board (min-width: 1000px) {
-    .mps-report-details[open]:has(> :is(.mps-disclosure-toolbar, .mps-download)) {
-      display: grid;
-      grid-template-columns: max-content minmax(0, 1fr);
-    }
-    .mps-report-details[open]:has(> :is(.mps-disclosure-toolbar, .mps-download))::details-content {
-      display: contents;
-    }
-    .mps-report-details[open] > :not(summary, .mps-disclosure-toolbar, .mps-download) {
-      grid-column: 1 / -1;
-    }
-    .mps-report-details[open] > .mps-disclosure-toolbar {
-      padding-inline-start: 0;
-    }
-    .mps-report-details[open]:has(> .mps-download) {
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
-    .mps-report-details[open] > .mps-download {
-      align-self: center;
-    }
-    .mps-report-details[open]:has(> .mps-download) > summary {
-      border-bottom: 0;
-    }
-    .mps-report-details[open] > .mps-download + * {
-      border-top: 1px solid var(--dc-border);
-    }
+  .mps-report-details[open]:has(> :is(.mps-disclosure-toolbar, .mps-download)) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .mps-report-details[open]:has(> :is(.mps-disclosure-toolbar, .mps-download))::details-content {
+    display: contents;
+  }
+  .mps-report-details[open]:has(> :is(.mps-disclosure-toolbar, .mps-download)) > summary {
+    max-inline-size: 100%;
+    border-block-end: 0;
+  }
+  .mps-report-details[open]:not(.dc-results):has(> .mps-disclosure-toolbar) > summary {
+    align-self: flex-start;
+  }
+  .mps-report-details[open]:has(> .mps-disclosure-toolbar > .dc-help:first-child) > summary {
+    padding-inline-end: 4px;
+  }
+  .mps-report-details[open] > .mps-disclosure-toolbar {
+    flex: 1 1 min-content;
+    max-inline-size: 100%;
+    border-block-end: 0;
+  }
+  .mps-report-details[open] > .mps-disclosure-toolbar:has(> .dc-help:first-child) {
+    padding-inline-start: 0;
+  }
+  .mps-report-details[open] > .mps-download,
+  .mps-disclosure-toolbar > .mps-download:last-child {
+    margin-inline-start: auto;
+  }
+  .mps-report-details[open] > :not(summary, .mps-disclosure-toolbar, .mps-download, dialog) {
+    flex: 0 0 100%;
+    min-inline-size: 0;
+  }
+  .mps-report-details[open] > :is(.mps-disclosure-toolbar, .mps-download) + :not(dialog) {
+    border-block-start: 1px solid var(--dc-border);
   }
 }
 .dc-page .mps-report-details[aria-label='同比环比异常报告'] table {

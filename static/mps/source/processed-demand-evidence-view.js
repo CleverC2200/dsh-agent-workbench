@@ -1,3 +1,4 @@
+import { createCalculationHelp } from './calculation-help.js';
 import { useStepViewField } from './step-view-state.js';
 const valueText = (value, percent = false) => {
   if (value == null) return '待补';
@@ -11,6 +12,7 @@ const valueText = (value, percent = false) => {
 
 export function createProcessedDemandEvidence(react, { downloadCsv }) {
   const h = react.createElement;
+  const CalculationHelp = createCalculationHelp(react);
   return function ProcessedDemandEvidence({ draft, result, rows, filters, table, view }) {
     const categories = [...new Set(rows.map((row) => row.category))];
     const available = result.rows.filter(
@@ -149,9 +151,70 @@ export function createProcessedDemandEvidence(react, { downloadCsv }) {
       },
       h('summary', null, '预览大类计算过程'),
       h(
-        'button',
-        { className: 'mps-download', disabled: !selected, onClick: exportRows },
-        '下载当前计算过程',
+        'div',
+        { className: 'dc-toolbar dc-report-filters mps-disclosure-toolbar' },
+        selected &&
+          h(
+            CalculationHelp,
+            { title: '本月采用依据与业务影响' },
+            h(
+              'p',
+              null,
+              `采用环比：${index < 2 ? '三年历史平均环比' : '年度需求环比'}。${selected.chain == null ? '所用环比系数待补。' : `${valueText(selected.chain, true)} 表示${new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 6 }).format(selected.chain)}倍，环比增长率为${valueText(selected.chain - 1, true)}。`}同比未参与本次大类需求计算。`,
+            ),
+            h(
+              'p',
+              null,
+              `数量来源：${selected.baseMonth} 第二步同版有效预估发货；${result.recent.join('、')} 实际发货和历史计划量；${(history?.years ?? []).map((row) => row.month).join('、')} 历史发货及财年发货。${index >= 2 ? `本月环比使用${previous[index - 1]?.month}与${selected.month}年度需求源数量。` : '历史环比使用同期月份与其上月发货。'}`,
+            ),
+            h(
+              'p',
+              null,
+              `业务影响：${index === 0 ? '环比和季节占比各占两法平均量的一半，再与校正销售提报各占最终系统需求的一半。' : '环比和季节占比各占系统需求的一半，本月不采用销售提报加权。'}${selected.adjusted ? `人工调整后采用${valueText(selected.quantity)}件，系统测算${valueText(selected.systemQuantity)}件保留供核对。` : `当前采用系统需求${valueText(selected.quantity)}件。`}缺项保留待补，不按零计算。`,
+            ),
+          ),
+        selected &&
+          h(
+            'div',
+            { className: 'wf-filters' },
+            h(
+              'label',
+              null,
+              '大类',
+              h(
+                'select',
+                {
+                  'aria-label': '计算大类',
+                  value: selectedCategory,
+                  onChange: (event) => select('category', event.target.value),
+                },
+                categories.map((category) =>
+                  h('option', { key: category, value: category }, category),
+                ),
+              ),
+            ),
+            h(
+              'label',
+              null,
+              '月份',
+              h(
+                'select',
+                {
+                  'aria-label': '计算月份',
+                  value: selected.month,
+                  onChange: (event) => select('month', event.target.value),
+                },
+                categoryRows.map((row) =>
+                  h('option', { key: row.month, value: row.month }, row.month),
+                ),
+              ),
+            ),
+          ),
+        h(
+          'button',
+          { className: 'mps-download', disabled: !selected, onClick: exportRows },
+          '下载当前计算过程',
+        ),
       ),
       h(
         'section',
@@ -160,61 +223,6 @@ export function createProcessedDemandEvidence(react, { downloadCsv }) {
           ? h(
               react.Fragment,
               null,
-              h(
-                'div',
-                { className: 'wf-filters' },
-                h(
-                  'label',
-                  null,
-                  '大类',
-                  h(
-                    'select',
-                    {
-                      'aria-label': '计算大类',
-                      value: selectedCategory,
-                      onChange: (event) => select('category', event.target.value),
-                    },
-                    categories.map((category) =>
-                      h('option', { key: category, value: category }, category),
-                    ),
-                  ),
-                ),
-                h(
-                  'label',
-                  null,
-                  '月份',
-                  h(
-                    'select',
-                    {
-                      'aria-label': '计算月份',
-                      value: selected.month,
-                      onChange: (event) => select('month', event.target.value),
-                    },
-                    categoryRows.map((row) =>
-                      h('option', { key: row.month, value: row.month }, row.month),
-                    ),
-                  ),
-                ),
-              ),
-              h(
-                'section',
-                { className: 'wf-calculation-basis', 'aria-label': '本月采用依据与业务影响' },
-                h(
-                  'p',
-                  null,
-                  `采用环比：${index < 2 ? '三年历史平均环比' : '年度需求环比'}。${selected.chain == null ? '所用环比系数待补。' : `${valueText(selected.chain, true)} 表示${new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 6 }).format(selected.chain)}倍，环比增长率为${valueText(selected.chain - 1, true)}。`}同比未参与本次大类需求计算。`,
-                ),
-                h(
-                  'p',
-                  null,
-                  `数量来源：${selected.baseMonth} 第二步同版有效预估发货；${result.recent.join('、')} 实际发货和历史计划量；${(history?.years ?? []).map((row) => row.month).join('、')} 历史发货及财年发货。${index >= 2 ? `本月环比使用${previous[index - 1]?.month}与${selected.month}年度需求源数量。` : '历史环比使用同期月份与其上月发货。'}`,
-                ),
-                h(
-                  'p',
-                  null,
-                  `业务影响：${index === 0 ? '环比和季节占比各占两法平均量的一半，再与校正销售提报各占最终系统需求的一半。' : '环比和季节占比各占系统需求的一半，本月不采用销售提报加权。'}${selected.adjusted ? `人工调整后采用${valueText(selected.quantity)}件，系统测算${valueText(selected.systemQuantity)}件保留供核对。` : `当前采用系统需求${valueText(selected.quantity)}件。`}缺项保留待补，不按零计算。`,
-                ),
-              ),
               table(
                 '大类计算步骤',
                 ['步骤', '数值', '计算依据'],

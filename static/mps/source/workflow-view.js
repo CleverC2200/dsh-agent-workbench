@@ -183,6 +183,7 @@ export function createWorkflow(
     onUndoShareAdjustment,
     onEditingChange,
     adjustmentActionsTarget,
+    filtersTarget,
     selectedCategories = [],
     stepViews,
     processBatch,
@@ -638,11 +639,22 @@ export function createWorkflow(
           renderTableFooter(h, columns, footer),
         ),
       );
-    const card = (name, body, actions) =>
+    const card = (name, body, actions, headingHelp) =>
       h(
         'section',
         { className: 'dc-card', 'aria-label': name },
-        h('div', { className: 'dc-card-head mps-report-heading' }, h('h3', null, name), actions),
+        h(
+          'div',
+          {
+            className: headingHelp
+              ? 'dc-card-head mps-report-heading mps-table-heading'
+              : 'dc-card-head mps-report-heading',
+          },
+          headingHelp
+            ? h('div', { className: 'dc-calculation-heading' }, h('h3', null, name), headingHelp)
+            : h('h3', null, name),
+          actions,
+        ),
         body,
       );
     const select = (label, value, values, setter) =>
@@ -1120,7 +1132,7 @@ export function createWorkflow(
     };
     const filterBar = h(
       'div',
-      { className: 'wf-filters' },
+      { className: 'wf-filters wf-step-filters', role: 'group', 'aria-label': '当前步骤筛选' },
       select('月份筛选', month, result.months, setMonth),
       select('基地筛选', base, bases, setBase),
       ['capacity', 'report'].includes(step) &&
@@ -1132,7 +1144,8 @@ export function createWorkflow(
         h('input', {
           type: 'search',
           'aria-label': '搜索当前步骤',
-          placeholder: '编码、名称、系列、物料组',
+          placeholder: '编码、名称等',
+          title: '搜索编码、名称、系列或物料组',
           value: search,
           onChange: (event) => {
             setSearch(event.target.value);
@@ -1153,7 +1166,24 @@ export function createWorkflow(
         }),
         '仅未评估',
       ),
-      h('span', { className: 'dc-card-note' }, `发货所属月 ${result.shipmentMonth}`),
+      h(
+        CalculationHelp,
+        { title: '统计范围', label: '统计范围', icon: true },
+        h('p', null, `发货所属月 ${result.shipmentMonth}`),
+        result.scopeCoverage !== 'national' && h('p', null, '按当前产品池汇总'),
+      ),
+      step === 'process' &&
+        h(
+          'button',
+          {
+            className: 'mps-download',
+            onClick: () => {
+              const { columns, rows } = workflowExport(processFields, true);
+              return downloadCsv(`${draft.month}-需求拆分.csv`, columns, rows);
+            },
+          },
+          '下载需求拆分',
+        ),
     );
     const undoShare = (rowId) => {
       const shares = (draft.adjustments?.shares ?? []).filter((item) => item.rowId !== rowId);
@@ -1644,12 +1674,6 @@ export function createWorkflow(
         if (batch.commit.current === applyConfiguration) batch.commit.current = null;
       };
     }, [step, batch.commit, applyConfiguration]);
-    const [diagnosticsOpen, setDiagnosticsOpen] = useStepViewField(
-      react,
-      view,
-      'diagnosticsOpen',
-      false,
-    );
     const [limitationsOpen, setLimitationsOpen] = useStepViewField(
       react,
       view,
@@ -1662,7 +1686,7 @@ export function createWorkflow(
       {
         className: 'wf-page',
         'data-planning': planning,
-        'aria-label': titles[step],
+        'aria-label': step === 'constraints' ? titles[step] : undefined,
         onKeyDown: batch.keyDown,
       },
       step === 'constraints'
@@ -1671,36 +1695,7 @@ export function createWorkflow(
             batch,
             hint: '',
           })
-        : h(
-            'div',
-            { className: 'wf-toolbar' },
-            filterBar,
-            step === 'process' &&
-              h(
-                'div',
-                { className: 'wf-toolbar-actions' },
-                h(
-                  'button',
-                  {
-                    className: 'mps-download',
-                    onClick: () => {
-                      const { columns, rows } = workflowExport(processFields, true);
-                      return downloadCsv(`${draft.month}-需求拆分.csv`, columns, rows);
-                    },
-                  },
-                  '下载需求拆分',
-                ),
-              ),
-          ),
-      step !== 'constraints' &&
-        result.scopeCoverage !== 'national' &&
-        h(
-          'p',
-          {
-            className: 'wf-pool-note',
-          },
-          '按当前产品池汇总',
-        ),
+        : active && (filtersTarget ? createPortal(filterBar, filtersTarget) : filterBar),
       step !== 'process' &&
         h(ShipmentScopeNotice, {
           scope: result.categoryComputation.shipmentScope,
@@ -1766,42 +1761,29 @@ export function createWorkflow(
                 ),
               ),
             h(
-              'details',
+              SourceDiagnostics,
               {
-                className: 'wf-disclosure mps-report-details',
-                open: diagnosticsOpen,
-                onToggle: (event) => {
-                  if (event.target === event.currentTarget)
-                    setDiagnosticsOpen(event.currentTarget.open);
-                },
+                draft,
+                result,
+                table,
+                view,
+                selectedCategories: viewCategories,
               },
-              h('summary', null, '来源诊断与缺项清单'),
-              h(
-                react.Fragment,
-                null,
-                (result.excludedCategoryDemand?.length ?? 0) > 0 &&
-                  card(
+              (result.excludedCategoryDemand?.length ?? 0) > 0 &&
+                card(
+                  '产品池外大类需求',
+                  table(
                     '产品池外大类需求',
-                    table(
-                      '产品池外大类需求',
-                      ['月份', '大类', '原始数量', '系统数量', '排除原因'],
-                      result.excludedCategoryDemand.map((row) => [
-                        row.month,
-                        row.category,
-                        numberText(row.quantity),
-                        numberText(row.systemQuantity),
-                        row.reason,
-                      ]),
-                    ),
+                    ['月份', '大类', '原始数量', '系统数量', '排除原因'],
+                    result.excludedCategoryDemand.map((row) => [
+                      row.month,
+                      row.category,
+                      numberText(row.quantity),
+                      numberText(row.systemQuantity),
+                      row.reason,
+                    ]),
                   ),
-                h(SourceDiagnostics, {
-                  draft,
-                  result,
-                  table,
-                  view,
-                  selectedCategories: viewCategories,
-                }),
-              ),
+                ),
             ),
           )
         : step === 'constraints'
@@ -1881,6 +1863,7 @@ export function createWorkflow(
                       ),
                   ),
                 ),
+                null,
                 h(
                   CalculationHelp,
                   { title: '既有库存变动 · 口径说明' },
@@ -1916,16 +1899,6 @@ export function createWorkflow(
                     weightBusy ? '读取中' : '读取件吨系数',
                   ),
                   weightError && h('p', { role: 'alert' }, weightError),
-                  weightRead &&
-                    h(
-                      CalculationHelp,
-                      { title: '件吨系数 · 口径说明' },
-                      h(
-                        'p',
-                        null,
-                        `已读取${weightRead.codes.length}个产品编码、${weightRead.rows.length}条系数。配置 ${weightRead.configVersion} · ${weightRead.readAt}`,
-                      ),
-                    ),
                   weightRead &&
                     h(
                       'button',
@@ -1986,6 +1959,17 @@ export function createWorkflow(
                       ),
                   ),
                 ),
+                null,
+                weightRead &&
+                  h(
+                    CalculationHelp,
+                    { title: '件吨系数 · 口径说明' },
+                    h(
+                      'p',
+                      null,
+                      `已读取${weightRead.codes.length}个产品编码、${weightRead.rows.length}条系数。配置 ${weightRead.configVersion} · ${weightRead.readAt}`,
+                    ),
+                  ),
               ),
               card(
                 '产能资源',

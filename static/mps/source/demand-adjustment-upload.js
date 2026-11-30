@@ -1,8 +1,10 @@
 import { adjustmentReasons, quantityAdjustmentKey } from './local-draft.js';
+import { createCalculationHelp } from './calculation-help.js';
 
 const columns = ['基地', 'SKU', '月份', '修正数量', '调整原因', '说明'];
 export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, downloadCsv }) {
   const h = react.createElement;
+  const CalculationHelp = createCalculationHelp(react);
   return function DemandAdjustmentUpload({ draft, result, batch, apply, table }) {
     const [preview, setPreview] = react.useState(null);
     const [error, setError] = react.useState('');
@@ -107,24 +109,24 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
       null,
       h(
         'div',
-        { className: 'wf-card-actions' },
+        { className: 'mps-import-action', role: 'group', 'aria-label': '需求修正' },
         !batch.active && h(Upload, { label: '选择需求修正CSV', text: '上传需求修正', read }),
         h(
-          'button',
-          {
-            className: 'mps-download',
-            onClick: () => downloadCsv('需求修正-模板.csv', columns, []),
-          },
-          '下载需求修正模板',
-        ),
-        h(
-          'span',
-          { className: 'dc-card-note' },
-          '按当前版本基地SKU月份修正，含第四月库存参考；校验预览后确认生效。',
+          CalculationHelp,
+          { label: '上传说明与模板', title: '需求修正上传说明', icon: !batch.active },
+          h('p', null, '按当前版本基地SKU月份修正，含第四月库存参考；校验预览后确认生效。'),
+          h(
+            'button',
+            {
+              className: 'mps-download',
+              onClick: () => downloadCsv('需求修正-模板.csv', columns, []),
+            },
+            '下载模板',
+          ),
         ),
       ),
-      !preview && error && h('p', { role: 'alert' }, error),
-      notice && h('p', { role: 'status' }, notice),
+      !preview && error && h('p', { role: 'alert', className: 'mps-batch-feedback' }, error),
+      notice && h('p', { role: 'status', className: 'mps-batch-feedback' }, notice),
       preview &&
         h(
           Dialog,

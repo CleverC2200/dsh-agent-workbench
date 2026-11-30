@@ -370,7 +370,7 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
           },
         ].filter(({ rows }) => rows.length),
       );
-    return card(
+    const targetReport = card(
       '基地与单品目标库存',
       h(
         react.Fragment,
@@ -382,16 +382,6 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
             h('strong', null, '目标库存读取失败'),
             read.error && h('p', null, read.error),
           ),
-        h(
-          'div',
-          { className: 'dc-card-head mps-report-heading mps-table-heading' },
-          h('h3', null, '周转天数与库存目标报告'),
-          h(
-            'span',
-            { className: reportStatus ? 'dc-status' : undefined, role: 'status' },
-            reportStatus,
-          ),
-        ),
         reportRows.length > 0 &&
           react.cloneElement(
             table(
@@ -425,55 +415,6 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
             ),
             { tabIndex: 0, role: 'region', 'aria-label': '周转天数报告滚动区域' },
           ),
-        h('h3', { className: 'wf-target-heading' }, '目标周转天数待补'),
-        batch.active && pending.length > 0 && h('p', { role: 'note' }, '填 0 表示零周转天数。'),
-        table(
-          '目标周转天数待补',
-          [
-            '基地',
-            '大类',
-            '物料组',
-            '产品编码',
-            '产品名称',
-            '待补原因',
-            '人工补充天数',
-            '有效天数',
-            '天数来源',
-          ],
-          supplementRows,
-        ),
-        pending.length > 25 &&
-          renderTablePagination(h, {
-            label: '待补天数',
-            page: supplementIndex,
-            total: pending.length,
-            onPageChange: setSupplementPage,
-            buttonLabels: ['上一页待补天数', '下一页待补天数'],
-          }),
-        h('h3', { className: 'wf-target-heading' }, '三个月目标库存汇总'),
-        table(
-          '三个月目标库存汇总',
-          [
-            '基地',
-            '月份',
-            '有效安全天数',
-            '下月需求已知小计（件）',
-            '下月自然天数',
-            '推导目标库存已知小计（件）',
-            '缺下月需求单品',
-            '推导库存缺项单品',
-          ],
-          summaryRows.map((row) => [
-            row.基地,
-            row.月份,
-            row.有效安全天数,
-            number(row.下月需求已知小计, 0),
-            row.下月自然天数,
-            number(row['目标库存已知小计（件）'], 0),
-            row.缺下月需求单品,
-            row.待补目标库存SKU数,
-          ]),
-        ),
       ),
       h(
         react.Fragment,
@@ -515,16 +456,6 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
         h(
           'div',
           { className: 'mps-report-actions' },
-          h(
-            CalculationHelp,
-            { title: '目标库存 · 口径说明' },
-            h(
-              'p',
-              null,
-              `业务日期${businessDate}，安全天数来源月${sourceMonth} · 采用版本 ${sourceVersions.join('、') || '待同步'}`,
-            ),
-            h('p', null, '来源无记录或天数为空时按 0 天计算，可在待补清单补充。'),
-          ),
           sourceActions,
           h(
             'button',
@@ -535,6 +466,89 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
             },
             '下载目标库存',
           ),
+        ),
+      ),
+      h(
+        react.Fragment,
+        null,
+        h(
+          CalculationHelp,
+          { title: '目标库存 · 口径说明' },
+          h(
+            'p',
+            null,
+            `业务日期${businessDate}，安全天数来源月${sourceMonth} · 采用版本 ${sourceVersions.join('、') || '待同步'}`,
+          ),
+          h('p', null, '来源无记录或天数为空时按 0 天计算，可在待补清单补充。'),
+        ),
+        h(
+          'span',
+          { className: reportStatus ? 'dc-status' : undefined, role: 'status' },
+          reportStatus,
+        ),
+      ),
+    );
+    return h(
+      react.Fragment,
+      null,
+      targetReport,
+      card(
+        '目标周转天数待补',
+        h(
+          react.Fragment,
+          null,
+          table(
+            '目标周转天数待补',
+            [
+              '基地',
+              '大类',
+              '物料组',
+              '产品编码',
+              '产品名称',
+              '待补原因',
+              '人工补充天数',
+              '有效天数',
+              '天数来源',
+            ],
+            supplementRows,
+          ),
+          pending.length > 25 &&
+            renderTablePagination(h, {
+              label: '待补天数',
+              page: supplementIndex,
+              total: pending.length,
+              onPageChange: setSupplementPage,
+              buttonLabels: ['上一页待补天数', '下一页待补天数'],
+            }),
+        ),
+        batch.active &&
+          pending.length > 0 &&
+          h('span', { className: 'dc-card-note', role: 'note' }, '填 0 表示零周转天数。'),
+      ),
+      card(
+        '三个月目标库存汇总',
+        table(
+          '三个月目标库存汇总',
+          [
+            '基地',
+            '月份',
+            '有效安全天数',
+            '下月需求已知小计（件）',
+            '下月自然天数',
+            '推导目标库存已知小计（件）',
+            '缺下月需求单品',
+            '推导库存缺项单品',
+          ],
+          summaryRows.map((row) => [
+            row.基地,
+            row.月份,
+            row.有效安全天数,
+            number(row.下月需求已知小计, 0),
+            row.下月自然天数,
+            number(row['目标库存已知小计（件）'], 0),
+            row.缺下月需求单品,
+            row.待补目标库存SKU数,
+          ]),
         ),
       ),
     );

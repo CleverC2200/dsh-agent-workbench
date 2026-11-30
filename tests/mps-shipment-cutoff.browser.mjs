@@ -256,17 +256,31 @@ test('当月发货可查看且能取得并保留上月计算快照', async (t) =
   await create(frame);
   const view = frame.getByRole('region', { name: '发货本地核对' });
   await expect(view.getByLabel('数据截止日')).toHaveValue('2026-11-16');
-  await expect(view).toContainText('当前展示月 2026-11');
-  await expect(view).toContainText('评估所需统计基月 2026-10');
-  await expect(view.getByRole('status', { name: '计算快照状态' })).toContainText(
-    '2026-10-31 快照已进入评估',
-  );
+  const heading = view.locator('.dc-page-head');
+  await expect(heading.getByLabel('数据截止日')).toBeVisible();
+  await expect(heading.getByLabel('发货数据来源')).toBeVisible();
+  await expect(heading.getByRole('button', { name: '同步实际发货' })).toBeVisible();
+  const infoButton = heading.getByRole('button', { name: '页面说明', exact: true });
+  const info = heading.locator('[popover][aria-label="页面说明"]');
+  await expect(info).toBeHidden();
+  await expect(view.getByRole('status', { name: '计算快照状态' })).toHaveCount(0);
+  await infoButton.hover();
+  await expect(info).toBeVisible();
+  await expect(infoButton).toHaveAttribute('aria-expanded', 'true');
+  await expect(info).toContainText('当前展示月 2026-11');
+  await expect(info).toContainText('评估所需统计基月 2026-10');
+  await expect(info).toContainText('2026-10-31 快照已进入评估');
+  await page.keyboard.press('Escape');
+  await expect(info).toBeHidden();
+  await infoButton.press('Enter');
+  await expect(info).toBeVisible();
+  await page.keyboard.press('Escape');
   const refresh = frame.locator('.dc-page-head').getByRole('button', { name: '刷新', exact: true });
   await expect(view.getByRole('button', { name: /读取.*计算快照/ })).toHaveCount(0);
   const refreshStart = calls.length;
   await refresh.click();
   await expect(view.getByLabel('数据截止日')).toHaveValue('2026-10-31');
-  await expect(view.getByRole('status', { name: '计算快照状态' })).toContainText('已进入评估');
+  await expect(info).toContainText('已进入评估');
   await expect
     .poll(async () => (await selected(page)).shipment.calculationCutoff)
     .toBe('2026-10-31');
@@ -280,8 +294,7 @@ test('当月发货可查看且能取得并保留上月计算快照', async (t) =
   await view.getByLabel('数据截止日').fill('2026-11-16');
   await view.getByRole('button', { name: '同步实际发货', exact: true }).click();
   await expect(view).toContainText('当前展示月 2026-11');
-  await expect(view.getByRole('status', { name: '计算快照状态' })).toContainText('2026-10-31');
-  await expect(view.getByRole('status', { name: '计算快照状态' })).toContainText('已进入评估');
+  await expect(info).toContainText('2026-10-31 快照已进入评估');
   assert.ok(
     calls.some((row) => row.queryId === 'facts.shipment' && row.parameters.cutoff === '2026-10-31'),
   );
@@ -301,10 +314,11 @@ test('重读失败清除旧快照，恢复页面后按保存的统计基月截�
   await create(frame);
   const view = frame.getByRole('region', { name: '发货本地核对' });
   const status = view.getByRole('status', { name: '计算快照状态' });
+  const info = view.locator('[popover][aria-label="页面说明"]');
   await expect(view.getByLabel('数据截止日')).toHaveValue('2026-11-16');
   const read = frame.locator('.dc-page-head').getByRole('button', { name: '刷新', exact: true });
   await read.click();
-  await expect(status).toContainText('已进入评估');
+  await expect(info).toContainText('已进入评估');
   await view.getByLabel('数据截止日').fill('2026-11-16');
   fail = true;
   await read.click();
@@ -318,7 +332,7 @@ test('重读失败清除旧快照，恢复页面后按保存的统计基月截�
   const beforeRestore = octoberReads();
   await page.evaluate((seed) => window.openAuthor('mps', 1200, seed), saved);
   await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
-  await expect(status).toContainText('2026-10-31 快照已进入评估');
+  await expect(info).toContainText('2026-10-31 快照已进入评估');
   assert.equal(octoberReads(), beforeRestore + 1);
   await expect(view.getByLabel('数据截止日')).toHaveValue('2026-11-16');
   assert.equal((await selected(page)).shipment.calculationCutoff, '2026-10-31');

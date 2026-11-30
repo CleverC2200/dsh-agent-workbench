@@ -251,6 +251,11 @@ test('category monthly totals retain missing inputs and real zero, and filters m
   assert.equal(checkedMissingSku['基地'], '郑州');
   assert.equal(checkedMissingSku['首个断点原因'], checkedMissing['首个断点原因']);
   assert.match(checkedMissingSku['首个断点原因'], /发货/);
+  await missingCheck.getByRole('button', { name: '查看原因', exact: true }).click();
+  const reason = frame.getByRole('region', { name: '丙类 2026-12 · 首个断点原因', exact: true });
+  await expect(reason).toContainText(checkedMissing['首个断点原因']);
+  await page.keyboard.press('Escape');
+  await expect(reason).toBeHidden();
   await frame.locator('.ap-page-tab').filter({ hasText: '产能评估与缺口' }).click();
   await frame.getByRole('button', { name: '执行评估', exact: true }).click();
   await expect(frame.getByRole('button', { name: '重新评估', exact: true })).toBeEnabled();

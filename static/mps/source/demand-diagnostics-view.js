@@ -1,4 +1,5 @@
 import { matchesCategories } from './category-filter.js';
+import { createCalculationHelp } from './calculation-help.js';
 import { useStepViewField } from './step-view-state.js';
 
 const labels = {
@@ -15,6 +16,7 @@ const format = (value) =>
     : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format(value);
 export function createDemandDiagnostics(react, { downloadCsv }) {
   const h = react.createElement;
+  const CalculationHelp = createCalculationHelp(react);
   return function DemandDiagnostics({ view, draft, result, rows, filters, table }) {
     const [open, setOpen] = useStepViewField(react, view, 'DemandDiagnostics.open', false);
     const categories = new Set(rows.map((row) => row.category));
@@ -104,7 +106,18 @@ export function createDemandDiagnostics(react, { downloadCsv }) {
             row.missing,
             `${row.includedShipments} / ${row.excludedShipments}`,
             labels[row.status],
-            row.reason || '无缺项',
+            row.reason
+              ? h(
+                  react.Fragment,
+                  null,
+                  h('span', { className: 'wf-evidence-preview' }, row.reason.split('；', 1)[0]),
+                  h(
+                    CalculationHelp,
+                    { label: '查看原因', title: `${row.category} ${row.month} · 首个断点原因` },
+                    h('p', { className: 'wf-evidence-text' }, row.reason),
+                  ),
+                )
+              : '无缺项',
           ]),
         ),
       ),

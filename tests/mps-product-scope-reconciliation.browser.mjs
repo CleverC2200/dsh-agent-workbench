@@ -198,8 +198,9 @@ test('三类池外异常页面和CSV保留双来源，按基地SKU去重并单�
     ['销售提报SKU', 1, ['OUT']],
     ['其他', 1, ['ZERO']],
   ]) {
-    await report.getByRole('button', { name: `${label}（${size}条）`, exact: true }).click();
-    await expect(report).toContainText(`当前查看${label}，共${size}条`);
+    const filter = report.getByRole('button', { name: `${label}（${size}条）`, exact: true });
+    await filter.click();
+    await expect(filter).toHaveAttribute('aria-pressed', 'true');
     const rows = await download();
     assert.deepEqual(
       rows.map((row) => row.SKU),

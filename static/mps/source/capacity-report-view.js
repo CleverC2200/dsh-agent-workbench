@@ -912,11 +912,6 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
             'div',
             { className: 'mps-report-actions' },
             h(
-              CalculationHelp,
-              { title: '成型机占用 · 口径说明' },
-              h('p', null, '按基地、SKU、月份的批准比例分配。同一产量同时占用隧道和成型机。'),
-            ),
-            h(
               'button',
               {
                 className: 'mps-download',
@@ -954,6 +949,11 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
               },
               '导出成型机实际占用',
             ),
+          ),
+          h(
+            CalculationHelp,
+            { title: '成型机占用 · 口径说明' },
+            h('p', null, '按基地、SKU、月份的批准比例分配。同一产量同时占用隧道和成型机。'),
           ),
         ),
       card(

@@ -26,7 +26,15 @@ const columns = [
 
 export function createSourceDiagnostics(react, { downloadCsv, Dialog }) {
   const h = react.createElement;
-  return function SourceDiagnostics({ draft, result, table, view, selectedCategories = [] }) {
+  return function SourceDiagnostics({
+    draft,
+    result,
+    table,
+    view,
+    selectedCategories = [],
+    children,
+  }) {
+    const [open, setOpen] = useStepViewField(react, view, 'diagnosticsOpen', false);
     const [preview, setPreview] = react.useState(null);
     const [page, setPage] = useStepViewField(react, view, 'SourceDiagnostics.page', 0);
     const products = new Map();
@@ -230,11 +238,17 @@ export function createSourceDiagnostics(react, { downloadCsv, Dialog }) {
       );
     return h(
       'section',
-      { className: 'dc-card wf-source-diagnostics', 'aria-label': '逐期来源诊断' },
+      { className: 'wf-source-diagnostics', 'aria-label': '逐期来源诊断' },
       h(
-        'div',
-        { className: 'dc-card-head' },
-        h('h3', null, '逐期来源诊断'),
+        'details',
+        {
+          className: 'wf-disclosure mps-report-details',
+          open,
+          onToggle: (event) => {
+            if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
+          },
+        },
+        h('summary', null, '来源诊断与缺项清单'),
         h(
           'button',
           {
@@ -248,69 +262,70 @@ export function createSourceDiagnostics(react, { downloadCsv, Dialog }) {
           },
           '导出来源诊断',
         ),
-      ),
-      table(
-        '逐期来源诊断',
-        [...columns, '明细'],
-        diagnostics.map((entry) => [
-          ...columns.map((column) =>
-            entry.summary[column] == null || entry.summary[column] === ''
-              ? '—'
-              : String(entry.summary[column]),
-          ),
-          h(
-            'button',
-            {
-              disabled: !entry.records.length,
-              onClick: () => {
-                setPreview(entry.id);
-                setPage(0);
-              },
-            },
-            '明细',
-          ),
-        ]),
-      ),
-      selected &&
-        h(
-          Dialog,
-          {
-            title: `${selected.summary['来源']} · ${selected.summary['期间']} · 来源明细`,
-            className: 'dc-source-detail',
-            close: () => setPreview(null),
-            footer: h(
-              'button',
-              { className: 'mps-download', onClick: () => download(selected) },
-              '下载明细',
+        table(
+          '逐期来源诊断',
+          [...columns, '明细'],
+          diagnostics.map((entry) => [
+            ...columns.map((column) =>
+              entry.summary[column] == null || entry.summary[column] === ''
+                ? '—'
+                : String(entry.summary[column]),
             ),
-          },
-          h(
-            'p',
-            null,
-            `读取状态：${selected.summary['读取状态']}；${selected.summary['原因'] || '按当前产品池与口径核对'}。池内源行${selected.summary['池内源行'] ?? '—'}条，缺基地或产品编码${selected.summary['缺业务键源行'] ?? '—'}条，池外${selected.summary['池外源行'] ?? '—'}条。优先展示池内明细，产品分类按编码补充当前产品清单的唯一对应值，缺基地的源行不能参与基地单品计算。`,
-          ),
-          table(
-            '来源明细',
-            selected.detailColumns,
-            selected.records
-              .slice(page * 25, (page + 1) * 25)
-              .map((row) =>
-                selected.detailColumns.map((column) =>
-                  column === '基地' && !text(row[column])
-                    ? '源数据缺基地'
-                    : row[column] == null || row[column] === ''
-                      ? '—'
-                      : String(row[column]),
-                ),
-              ),
-          ),
-          renderTablePagination(h, {
-            label: '来源明细',
-            page,
-            total: selected.records.length,
-            onPageChange: setPage,
-          }),
+            h(
+              'button',
+              {
+                disabled: !entry.records.length,
+                onClick: () => {
+                  setPreview(entry.id);
+                  setPage(0);
+                },
+              },
+              '明细',
+            ),
+          ]),
         ),
+        children,
+        selected &&
+          h(
+            Dialog,
+            {
+              title: `${selected.summary['来源']} · ${selected.summary['期间']} · 来源明细`,
+              className: 'dc-source-detail',
+              close: () => setPreview(null),
+              footer: h(
+                'button',
+                { className: 'mps-download', onClick: () => download(selected) },
+                '下载明细',
+              ),
+            },
+            h(
+              'p',
+              null,
+              `读取状态：${selected.summary['读取状态']}；${selected.summary['原因'] || '按当前产品池与口径核对'}。池内源行${selected.summary['池内源行'] ?? '—'}条，缺基地或产品编码${selected.summary['缺业务键源行'] ?? '—'}条，池外${selected.summary['池外源行'] ?? '—'}条。优先展示池内明细，产品分类按编码补充当前产品清单的唯一对应值，缺基地的源行不能参与基地单品计算。`,
+            ),
+            table(
+              '来源明细',
+              selected.detailColumns,
+              selected.records
+                .slice(page * 25, (page + 1) * 25)
+                .map((row) =>
+                  selected.detailColumns.map((column) =>
+                    column === '基地' && !text(row[column])
+                      ? '源数据缺基地'
+                      : row[column] == null || row[column] === ''
+                        ? '—'
+                        : String(row[column]),
+                  ),
+                ),
+            ),
+            renderTablePagination(h, {
+              label: '来源明细',
+              page,
+              total: selected.records.length,
+              onPageChange: setPage,
+            }),
+          ),
+      ),
     );
   };
 }
