@@ -201,7 +201,7 @@ test('default uses yesterday; manual day and restored selection stay exact', asy
             actual: 9899,
             records: 1,
             invalid: 0,
-            source_date: '2026-11-16',
+            source_date: '20261115',
           },
         ],
       },
@@ -223,6 +223,11 @@ test('default uses yesterday; manual day and restored selection stay exact', asy
   await expect(sales).toContainText('-4.78pp');
   await expect(sales).toContainText('进度偏慢');
   await expect(sales).not.toContainText('46.45');
+  const production = intelligent.locator('[data-context-id="intelligent-metric-生产计划达成率"]');
+  await expect(production).toContainText('98.99');
+  await expect(production.locator('.kpi-period-label')).toContainText('累计指标MES 截至');
+  await expect(production.locator('time')).toHaveAttribute('datetime', '2026-11-15');
+  await expect(production.locator('.kpi-period-label')).not.toContainText('2026-11-16');
   await expect(
     intelligent.locator('.intelligent-period-kpi-card').filter({ hasText: '订单满足率' }),
   ).toContainText('达标');

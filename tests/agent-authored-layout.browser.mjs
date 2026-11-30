@@ -3059,6 +3059,7 @@ test('APS 汤圆生产供应链骨架加载后按层展开，同屏保留父行'
         valid_records: 1,
         invalid: 0,
         source_basis: 'MES_QUANTITY',
+        source_date: '20261018',
       });
     }
     if (query.queryId === 'lantern.product-directory')
@@ -3089,6 +3090,13 @@ test('APS 汤圆生产供应链骨架加载后按层展开，同屏保留父行'
 
   const cards = dashboard.locator('[data-module="production"] .lantern-metric');
   await expect(cards).toHaveCount(3);
+  const productionCard = dashboard.locator('[data-metric="生产计划达成率"]');
+  await expect(productionCard.locator('.lantern-period')).toContainText('累计指标');
+  await expect(productionCard.locator('time')).toHaveAttribute('datetime', '2026-10-18');
+  await expect(dashboard.locator('.lantern-selected-range')).toContainText('2026-10-19');
+  const summary = list.getByRole('row', { name: /^汇总/ });
+  await expect(summary).toContainText('90.00');
+  await expect(summary.locator('time')).toHaveAttribute('datetime', '2026-10-18');
   const tops = await cards.evaluateAll((items) =>
     items.map((item) => Math.round(item.getBoundingClientRect().top)),
   );
@@ -3108,7 +3116,9 @@ test('APS 汤圆生产供应链骨架加载后按层展开，同屏保留父行'
     await list.getByRole('button', { name: `展开${parent}`, exact: true }).press('Enter');
     await expect(list.getByRole('button', { name: `折叠${parent}`, exact: true })).toBeVisible();
   }
-  await expect(list.getByRole('row', { name: /sku-A-000/ })).toBeVisible();
+  const sku = list.getByRole('row', { name: /sku-A-000/ });
+  await expect(sku).toBeVisible();
+  await expect(sku.locator('time')).toHaveAttribute('datetime', '2026-10-18');
   await expect(list.getByRole('button', { name: '折叠汤圆', exact: true })).toBeVisible();
   await list.getByRole('button', { name: '折叠汤圆', exact: true }).press('Enter');
   await expect(list.getByRole('row', { name: /sku-A-000/ })).toHaveCount(0);
