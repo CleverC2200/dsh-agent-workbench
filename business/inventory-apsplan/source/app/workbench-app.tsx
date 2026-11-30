@@ -1,3 +1,4 @@
+import frozenMetrics from './metric-help-v03.json';
 import { WarningViews, type WarningEvent } from './warning-views';
 import { parseWarningState } from './warning-state';
 import { ActionSuggestionViews } from './action-suggestion-views';
@@ -586,61 +587,69 @@ function productionMetricClass(metric: OverviewMetricName): '经营指标' | '�
   return overviewBusinessMetricNames.includes(metric) ? '经营指标' : '运营指标';
 }
 
-const metricHelp: Record<OverviewMetricName, string> = {
-  销售预算达成率:
-    '月度销售预算达成率 = 不含税销售额 ÷ 月度预算 × 100%；年度对有有效预算和实绩的月份取达成率平均。月中与截止日已过天数÷当月自然天数比较时间进度，差额为预算达成率减时间进度；完整月份健康 >95%，预警为 90%<x≤95%，严重 ≤90%。',
-  销售提报准确率:
-    '月度终值 = 初版准确率×50% + 月中纠偏准确率×50%；单阶段准确率 = 1 − Σ|单品偏差量| ÷ Σ单品计划量。年度取月度平均。健康 >70%，预警为 65%<x≤70%，严重 ≤65%。',
-  销售提报达成率:
-    '月度截止日实际发货量 ÷ 月度销售提报量 × 100%。健康线为（截止日−1）÷当月自然天数−3个百分点，预警线为−5个百分点。',
-  需求预测准确率:
-    '月度终值 = 初版准确率×50% + 月中纠偏准确率×50%；单阶段准确率 = 1 − Σ|单品偏差量| ÷ Σ单品计划量。年度取月度平均。健康 >80%，预警为 75%<x≤80%，严重 ≤75%。',
-  需求预测达成率:
-    '月度截止日实际发货量 ÷ 月底需求预测量 × 100%。健康线为（截止日−1）÷当月自然天数−3个百分点，预警线为−5个百分点。',
-  生产计划达成率:
-    '一定周期内实际生产产出量 ÷ 同期计划生产产出量 × 100%；跨周期先汇总数量再计算。健康 >99%，预警为 95%<x≤99%，严重 ≤95%。仅对同期间、同数量口径的计划与实绩计算，MES口径仅覆盖已返回产线。',
-  订单满足率:
-    '指标定义：计划可满足订单需求量占订单需求总量的比例。公式：可满足订单需求量 ÷ 订单需求总量 × 100%。目标值：> 95%。',
-  订单缺货量:
-    '指标定义：统计周期内因可用库存不足而无法满足订单的商品数量。常见公式：订单需求量 - 可满足订单量，最低为0。演示目标值：0万箱，正式口径需按企业订单行与缺货认定规则确认。',
-  可发货天数:
-    '指标定义：当前可用库存按照计划日均需求可支撑的天数。公式：可用库存量 ÷ 计划日均需求量。目标值：< 12天。',
-  库存量: '基地日库存实存数量，按库存来源的实际快照汇总。可用库存单独用于可发货天数，不与在途量相加；该指标观察库存规模，不设置统一目标。',
-};
+function metricLabel(name: string) {
+  return name === '生产计划达成率' ? '日排产计划达成率' : name;
+}
 
-const metricHelpIdentity: Record<OverviewMetricName, { helpId: string; storageKey?: string }> = {
-  销售预算达成率: { helpId: 'metric.sales-budget-achievement' },
-  销售提报准确率: { helpId: 'metric.sales-plan-accuracy' },
-  销售提报达成率: { helpId: 'metric.sales-plan-achievement' },
-  需求预测准确率: { helpId: 'metric.demand-forecast-accuracy' },
-  需求预测达成率: { helpId: 'metric.demand-forecast-achievement' },
-  生产计划达成率: { helpId: 'metric.production-plan-achievement' },
-  订单满足率: { helpId: 'metric.order-satisfaction-rate' },
-  订单缺货量: { helpId: 'metric.order-shortage-quantity' },
-  可发货天数: { helpId: 'metric.shippable-days' },
-  库存量: { helpId: 'metric.inventory-quantity' },
-};
+function metricStandardName(name: OverviewMetricName): keyof typeof frozenMetrics {
+  if (name === '生产计划达成率') return '日排产计划达成率';
+  if (name === '订单缺货量') return '未开订单缺货量';
+  if (name === '可发货天数') return '基地展望周转天数';
+  return name;
+}
 
-const scopeHelp: Record<AnalysisScope, { storageKey: string; label: string; defaultText: string }> =
-  {
-    overview: {
-      storageKey: 'plan-help-overall',
-      label: '查看并编辑总览分析模块说明',
-      defaultText:
-        '针对全部核心指标进行数据解释，优先说明未达标指标，并补充目标差距、环比与同比变化，形成会议研判结论。',
-    },
-    production: {
-      storageKey: 'plan-help-production',
-      label: '查看并编辑生产视角分析说明',
-      defaultText:
-        '围绕计划、订单与库存指标分析生产履约风险，并通过品类、基地和交叉分析三个维度继续下钻。',
-    },
-    sales: {
-      storageKey: 'plan-help-sales',
-      label: '查看并编辑销售视角分析说明',
-      defaultText: '围绕销售预算达成率和销售提报准确率，从各大区识别销售目标差距与提报质量问题。',
-    },
-  };
+function FrozenMetricHelp({ name }: { name: OverviewMetricName }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const standard = metricStandardName(name);
+  const record = frozenMetrics[standard];
+  return (
+    <div
+      className="editable-help compact"
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <button
+        type="button"
+        className="module-help"
+        aria-label={`查看${standard}指标说明`}
+        aria-haspopup="dialog"
+        onClick={() => dialog.current?.showModal()}
+      >
+        <CircleHelp />
+      </button>
+      {createPortal(
+        <dialog ref={dialog} className="frozen-metric-help" aria-label={`${standard}指标说明`}>
+          <header className="metric-help-heading">
+            <div>
+              <h2>{standard}</h2>
+              <small>核心指标问数 V0.3 · 冻结版</small>
+            </div>
+            <button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}>
+              ×
+            </button>
+          </header>
+          <div className="metric-help-body">
+            <section>
+              <h3>指标定义</h3>
+              <p>{record.definition || '冻结版未填写'}</p>
+            </section>
+            <section className="metric-help-formula">
+              <h3>指标公式</h3>
+              <p>{record.formula || '冻结版未填写'}</p>
+            </section>
+            <section>
+              <h3>系统截图</h3>
+              {record.images.map((src, index) => (
+                <img key={src} src={src} loading="lazy" alt={`${standard}系统截图 ${index + 1}`} />
+              ))}
+            </section>
+          </div>
+        </dialog>,
+        document.body,
+      )}
+    </div>
+  );
+}
 
 const annotationHelp = {
   period: {
@@ -660,51 +669,6 @@ const annotationHelp = {
     label: '查看并编辑周转风险清单说明',
     defaultText:
       '展示可发货天数偏高或接近上限的基地与品类组合，默认按风险状态排序，用于标注库存积压原因和去化重点。',
-  },
-};
-
-const matrixHelp: Record<MatrixMode, { storageKey: string; label: string; defaultText: string }> = {
-  rate: {
-    storageKey: 'plan-cross-ai-help-rate',
-    label: '查看并编辑订单满足率矩阵研判说明',
-    defaultText:
-      '按基地与品类交叉分析订单满足率，优先解释严重和预警组合、跨基地共性问题及其对整体订单满足率的影响。',
-  },
-  stock: {
-    storageKey: 'plan-cross-ai-help-stock',
-    label: '查看并编辑可发货天数矩阵研判说明',
-    defaultText:
-      '按基地与品类交叉分析可发货天数，以同一快照的可用库存合计除以计划日均需求合计；健康区间为8至12天（不含边界），低覆盖和高周转天数分别关注。零分母保持未知。',
-  },
-  plan: {
-    storageKey: 'plan-cross-ai-help-plan',
-    label: '查看并编辑生产计划达成率矩阵研判说明',
-    defaultText:
-      '按基地与品类汇总同期MES实际产出量与计划量，再计算生产计划达成率，不平均明细百分比。仅解释已返回的组合，不将公司合计分摊至缺失组合。',
-  },
-  inventory: {
-    storageKey: 'plan-cross-ai-help-inventory',
-    label: '查看并编辑库存量矩阵研判说明',
-    defaultText:
-      '按基地与品类汇总当前库存快照，观察库存数量及集中分布。库存量属于无目标观察指标，不自动判定达标状态；未返回的组合保持未知。',
-  },
-  delivery: {
-    storageKey: 'plan-cross-ai-help-delivery',
-    label: '查看并编辑准交率矩阵研判说明',
-    defaultText:
-      '按基地与品类交叉分析准交率，定位未达标组合并解释开单、派车、装车及交付节拍等主要影响因素。',
-  },
-  change: {
-    storageKey: 'plan-cross-ai-help-change',
-    label: '查看并编辑改单率矩阵研判说明',
-    defaultText:
-      '按基地与品类交叉分析改单率，定位高于目标的组合，并解释需求变更、计划调整及订单维护造成的异常。',
-  },
-  void: {
-    storageKey: 'plan-cross-ai-help-void',
-    label: '查看并编辑作废率矩阵研判说明',
-    defaultText:
-      '按基地与品类交叉分析作废率，定位高于目标的组合，并结合环比、同比及订单原因解释风险来源。',
   },
 };
 
@@ -2185,7 +2149,7 @@ function CoordinationDashboardPage({ onOpenPlan }: { onOpenPlan: () => void }) {
                 key={item.name}
               >
                 <div>
-                  <small>{item.name}</small>
+                  <small>{metricLabel(item.name)}</small>
                   <em className={item.tone}>{item.state}</em>
                 </div>
                 <strong>{item.value}</strong>
@@ -2345,7 +2309,7 @@ function DemandOperationsPage() {
           </div>
           {demandItems.map((item) => (
             <div className="board-row" key={item.name}>
-              <strong>{item.name}</strong>
+              <strong>{metricLabel(item.name)}</strong>
               <span>{item.forecast}</span>
               <span>{item.actual}</span>
               <b className={item.level}>{item.bias}</b>
@@ -3374,7 +3338,7 @@ function IntelligentWorkbenchPage({
                   }
                 >
                   <div className="kpi-name">
-                    <span>{item.name}</span>
+                    <span>{metricLabel(item.name)}</span>
                     <i
                       className={`achievement-status ${item.tone === 'neutral' ? 'status-neutral' : item.tone === 'good' ? 'status-ok' : item.tone === 'warning' ? 'level-watch' : 'status-bad'}`}
                     >
@@ -4312,7 +4276,7 @@ function DigitalHumanWorkbenchPage({
       {compactIdentityVisible && (
         <div className="digital-compact-identity">
           <div className="compact-person">
-            <img src="/images/sop-digital-human-avatar-cartoon.png" alt="产销协同数字人头像" />
+            <img src="/images/sop-digital-human-avatar-cartoon.webp" alt="产销协同数字人头像" />
             <span>
               <strong>
                 <i />
@@ -4352,7 +4316,7 @@ function DigitalHumanWorkbenchPage({
       <section className="digital-hero panel">
         <div className="digital-identity">
           <div className="digital-avatar">
-            <img src="/images/sop-digital-human-avatar-cartoon.png" alt="产销协同数字人头像" />
+            <img src="/images/sop-digital-human-avatar-cartoon.webp" alt="产销协同数字人头像" />
             <span />
           </div>
           <div>
@@ -4400,7 +4364,7 @@ function DigitalHumanWorkbenchPage({
                   <Icon />
                 </span>
                 <span>
-                  <small>{item.name}</small>
+                  <small>{metricLabel(item.name)}</small>
                   <strong>{item.value}</strong>
                   <em>{item.detail}</em>
                 </span>
@@ -4650,7 +4614,7 @@ function DigitalHumanWorkbenchPage({
                       onClick={() => metric.state !== '健康' && selectStage('diagnose')}
                     >
                       <span>
-                        <small>{metric.name}</small>
+                        <small>{metricLabel(metric.name)}</small>
                         <strong>{metric.value}</strong>
                       </span>
                       <span>
@@ -4905,7 +4869,7 @@ function DigitalHumanWorkbenchPage({
               ].map((item) => (
                 <article key={item.name}>
                   <div>
-                    <strong>{item.name}</strong>
+                    <strong>{metricLabel(item.name)}</strong>
                     <em>{item.time}</em>
                   </div>
                   <p>
@@ -4967,7 +4931,7 @@ function DigitalHumanWorkbenchPage({
               ].map((item) => (
                 <article key={item.name}>
                   <div>
-                    <strong>{item.name}</strong>
+                    <strong>{metricLabel(item.name)}</strong>
                     <em className={item.state === '建议通过' ? 'good' : 'watch'}>{item.state}</em>
                   </div>
                   <b>{item.result}</b>
@@ -5302,9 +5266,7 @@ export default function Home({
   const [completionTargetId, setCompletionTargetId] = useState<string | null>(null);
   const [completionDraft, setCompletionDraft] = useState('');
   const currentWorkspace = workspaceMeta[activeWorkspace];
-  const activeScopeHelp = scopeHelp[analysisScope];
   const activeCrossMode = matrixMode === 'delivery' ? 'rate' : matrixMode;
-  const activeMatrixHelp = matrixHelp[activeCrossMode];
   const activeMatrixListMeta = matrixListMeta[activeCrossMode];
   const selectedYear =
     yearOptions.find((item) => item.key === selectedYearKey) || yearOptions[yearOptions.length - 1];
@@ -5977,7 +5939,7 @@ export default function Home({
       id: 'cross',
       scope: '交叉分析',
       label: '基地 × 品类指标矩阵',
-      summary: `${matrixAnalysis.title}。${matrixAnalysis.copy}建议追问：${matrixAnalysis.question}`,
+      summary: `${matrixAnalysis.title}。${matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}建议追问：${matrixAnalysis.question}`,
     },
     {
       id: 'detail',
@@ -6092,20 +6054,9 @@ export default function Home({
         }}
         key={kpi.name}
       >
-        <EditableHelp
-          key={`metric-help-${kpi.name}`}
-          compact
-          storageKey={`plan-metric-help-${kpi.name}`}
-          {...metricHelpIdentity[kpi.name]}
-          label={`查看并编辑${kpi.name}指标说明`}
-          defaultText={
-            liveData
-              ? liveMetricNotes[kpi.name]?.note || metricHelp[kpi.name]
-              : metricHelp[kpi.name]
-          }
-        />
+        <FrozenMetricHelp name={kpi.name} />
         <div className="kpi-name">
-          <span>{kpi.name}</span>
+          <span>{metricLabel(kpi.name)}</span>
           <i
             className={`achievement-status ${kpi.ok === null ? 'status-neutral' : kpi.ok ? 'status-ok' : budgetPace ? 'level-watch' : 'status-bad'}`}
           >
@@ -8225,12 +8176,6 @@ export default function Home({
 
               <section className="summary-strip" data-context-id="summary">
                 <div className="summary-main">
-                  <EditableHelp
-                    key={activeScopeHelp.storageKey}
-                    storageKey={activeScopeHelp.storageKey}
-                    label={activeScopeHelp.label}
-                    defaultText={activeScopeHelp.defaultText}
-                  />
                   <span className="summary-tag">
                     <Sparkles />
                     {scopeSummary.tag}
@@ -8329,7 +8274,7 @@ export default function Home({
                         role="row"
                         key={meta.name}
                       >
-                        <strong role="rowheader">{meta.name}</strong>
+                        <strong role="rowheader">{metricLabel(meta.name)}</strong>
                         {analysisScope === 'overview' && (
                           <span
                             role="cell"
@@ -8723,7 +8668,7 @@ export default function Home({
                             className="category-card-title"
                             onClick={() => selectCategory(item.name)}
                           >
-                            <strong>{item.name}</strong>
+                            <strong>{metricLabel(item.name)}</strong>
                             <em
                               className={`achievement-status ${risk === null ? 'status-neutral' : risk === '健康' ? 'status-ok' : 'status-bad'}`}
                             >
@@ -8742,7 +8687,7 @@ export default function Home({
                               onClick={() => selectCategory(item.name, metric.name)}
                             >
                               <span className="category-card-label">
-                                {metric.name}
+                                {metricLabel(metric.name)}
                                 <small>
                                   {metric.statisticType === '快照指标'
                                     ? `最新快照 · 截至${snapshotDateLabel(metric.name)}`
@@ -8788,7 +8733,7 @@ export default function Home({
                             className={categoryTab === item.key ? 'selected' : ''}
                             onClick={() => setCategoryTab(item.key as CategoryMetricTab)}
                           >
-                            {item.label}
+                            {metricLabel(item.label)}
                           </button>
                         ))}
                       </div>
@@ -8802,7 +8747,7 @@ export default function Home({
                         <h3>
                           {categoryTab === 'overview'
                             ? `${activeProductionMetricNames.length}项指标${periodMeta.shortLabel}明细`
-                            : `${activeCategoryMetric}${periodMeta.shortLabel}明细`}
+                            : `${metricLabel(activeCategoryMetric || '')}${periodMeta.shortLabel}明细`}
                         </h3>
                       </div>
                       <p>
@@ -8837,7 +8782,7 @@ export default function Home({
                         {categoryTab === 'overview' ? (
                           activeProductionMetricNames.map((name) => (
                             <span role="columnheader" key={name}>
-                              {name}
+                              {metricLabel(name)}
                               {drillStatisticType(name) === '快照指标' ? (
                                 <small>{'快照'}</small>
                               ) : null}
@@ -9062,7 +9007,7 @@ export default function Home({
                               onClick={() => selectBaseCard(base.name, metric.name)}
                             >
                               <span className="base-card-label">
-                                {metric.name}
+                                {metricLabel(metric.name)}
                                 <small>
                                   {metric.statisticType === '快照指标'
                                     ? `最新快照 · 截至${snapshotDateLabel(metric.name)}`
@@ -9113,7 +9058,7 @@ export default function Home({
                           className={activeCrossMode === mode ? 'selected' : ''}
                           onClick={() => setMatrixMode(mode)}
                         >
-                          {matrixListMeta[mode].label}
+                          {metricLabel(matrixListMeta[mode].label)}
                         </button>
                       ))}
                     </div>
@@ -9152,7 +9097,7 @@ export default function Home({
                                 <button
                                   data-context-id={`cross-metric-${activeCrossMode}-${row.base}-${matrixCategoryNames[i]}`}
                                   data-context-scope="交叉分析单值"
-                                  data-context-label={`${row.base} × ${matrixCategoryNames[i]} · ${activeMatrixListMeta.label}`}
+                                  data-context-label={`${row.base} × ${matrixCategoryNames[i]} · ${metricLabel(activeMatrixListMeta.label)}`}
                                   data-context-summary={`${activeAnalysisPeriod}，当前值${displayValue}，目标${activeMatrixListMeta.target}。`}
                                   title={`${row.base} × ${matrixCategoryNames[i]} · ${activeAnalysisPeriod}`}
                                   key={matrixCategoryNames[i]}
@@ -9180,7 +9125,9 @@ export default function Home({
                           </div>
                         ))
                       ) : liveData ? (
-                        <p className="matrix-empty-state">{matrixAnalysis.copy}</p>
+                        <p className="matrix-empty-state">
+                          {matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}
+                        </p>
                       ) : (
                         base830.map((row) => (
                           <div
@@ -9197,19 +9144,12 @@ export default function Home({
                       )}
                     </div>
                     <aside className="panel matrix-note">
-                      <EditableHelp
-                        key={activeMatrixHelp.storageKey}
-                        compact
-                        storageKey={activeMatrixHelp.storageKey}
-                        label={activeMatrixHelp.label}
-                        defaultText={activeMatrixHelp.defaultText}
-                      />
                       <div className="ai-heading">
                         <Sparkles />
                         <span>{'AI 矩阵研判'}</span>
                       </div>
                       <h3>{matrixAnalysis.title}</h3>
-                      <p>{matrixAnalysis.copy}</p>
+                      <p>{matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}</p>
                       <div className="matrix-thresholds">
                         {matrixThresholdText[activeCrossMode]}
                       </div>
@@ -9240,7 +9180,7 @@ export default function Home({
                       <div>
                         <span>{'指标清单'}</span>
                         <h3 id="matrix-risk-list-title">
-                          {activeMatrixListMeta.label}
+                          {metricLabel(activeMatrixListMeta.label)}
                           {activeCrossMode === 'inventory'
                             ? '分布明细'
                             : matrix
@@ -9259,7 +9199,7 @@ export default function Home({
                     <div
                       className={`matrix-risk-table ${activeCrossMode === 'inventory' ? 'matrix-inventory-list' : ''}`}
                       role="table"
-                      aria-label={`${activeMatrixListMeta.label}${activeCrossMode === 'inventory' ? '分布明细' : '风险排序清单'}`}
+                      aria-label={`${metricLabel(activeMatrixListMeta.label)}${activeCrossMode === 'inventory' ? '分布明细' : '风险排序清单'}`}
                     >
                       <div className="matrix-risk-row matrix-risk-head" role="row">
                         <span role="columnheader">{'排序'}</span>
@@ -9335,7 +9275,9 @@ export default function Home({
                             </div>
                           ))
                         ) : (
-                          <div className="matrix-risk-empty">{matrixAnalysis.copy}</div>
+                          <div className="matrix-risk-empty">
+                            {matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -9374,7 +9316,7 @@ export default function Home({
                             className={baseTab === item.key ? 'selected' : ''}
                             onClick={() => setBaseTab(item.key as BaseMetricTab)}
                           >
-                            {item.label}
+                            {metricLabel(item.label)}
                           </button>
                         ))}
                       </div>
@@ -9388,7 +9330,7 @@ export default function Home({
                         <h3>
                           {baseTab === 'overview'
                             ? `基地${activeProductionMetricNames.length}项指标${periodMeta.shortLabel}明细`
-                            : `基地${activeBaseMetric}${periodMeta.shortLabel}明细`}
+                            : `基地${metricLabel(activeBaseMetric || '')}${periodMeta.shortLabel}明细`}
                         </h3>
                       </div>
                       <p>
@@ -9422,7 +9364,7 @@ export default function Home({
                         {baseTab === 'overview' ? (
                           activeProductionMetricNames.map((name) => (
                             <span role="columnheader" key={name}>
-                              {name}
+                              {metricLabel(name)}
                               {drillStatisticType(name) === '快照指标' ? (
                                 <small>{'快照'}</small>
                               ) : null}
@@ -9937,7 +9879,7 @@ export default function Home({
                 <div className="agent-avatar-action">
                   <span className="chat-bot-mark">
                     <img
-                      src="/images/sop-digital-human-avatar-cartoon.png"
+                      src="/images/sop-digital-human-avatar-cartoon.webp"
                       alt="产销协同数字人头像"
                     />
                   </span>
@@ -10042,7 +9984,7 @@ export default function Home({
                 <article key={item.id}>
                   <div>
                     <small>{item.scope}</small>
-                    <strong>{item.label}</strong>
+                    <strong>{metricLabel(item.label)}</strong>
                     <em title={item.summary}>{item.summary}</em>
                   </div>
                   <button
@@ -10204,7 +10146,7 @@ export default function Home({
               <header>
                 <div className="agent-detail-identity">
                   <img
-                    src="/images/sop-digital-human-avatar-cartoon.png"
+                    src="/images/sop-digital-human-avatar-cartoon.webp"
                     alt="产销协同数字人头像"
                   />
                   <div>

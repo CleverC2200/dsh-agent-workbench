@@ -264,11 +264,11 @@ for (const width of [1280, 900, 760]) {
         columns: getComputedStyle(row).gridTemplateColumns.split(' ').length,
       }));
     assert.deepEqual(grid, { display: 'grid', columns: 9 });
-    for (const metric of ['可发货天数', '生产计划达成率', '库存量']) {
+    for (const metric of ['可发货天数', '日排产计划达成率', '库存量']) {
       await cross.locator('.cross-tabs').getByRole('button', { name: metric, exact: true }).click();
       await expect(cross.locator('.matrix-row')).toHaveCount(4);
       await expect(cross.locator('.matrix-note p')).toContainText(metric);
-      if (metric === '生产计划达成率') {
+      if (metric === '日排产计划达成率') {
         await expect(cross.locator('.matrix-row > button:not(:disabled)')).toHaveCount(3);
         await expect(cell('华东 × 汤圆')).toHaveText('90.00%');
         await expect(cell('华东 × 汤圆')).toHaveClass('heat-critical');
@@ -471,7 +471,7 @@ test('APS monthly comparisons distinguish unavailable cutoff from empty history'
     has: frame.locator('strong').filter({ hasText: /^需求预测达成率$/ }),
   });
   const production = rows.filter({
-    has: frame.locator('strong').filter({ hasText: /^生产计划达成率$/ }),
+    has: frame.locator('strong').filter({ hasText: /^日排产计划达成率$/ }),
   });
   await expect(demand).toContainText('暂无同期口径');
   await expect(production).toContainText('暂无同期数据');
@@ -994,7 +994,7 @@ for (const [actual, valid, expected] of [
     await frame.getByRole('button', { name: '产销协同看板', exact: true }).click();
     const card = frame
       .locator('article.period-kpi-card')
-      .filter({ has: frame.locator('.kpi-name > span').filter({ hasText: /^生产计划达成率$/ }) });
+      .filter({ has: frame.locator('.kpi-name > span').filter({ hasText: /^日排产计划达成率$/ }) });
     await expect(card.locator('.kpi-value strong')).toHaveText(expected);
     assert.doesNotMatch(await card.innerText(), /有效范围|仅作观察/);
     assert.doesNotMatch(await card.locator('.kpi-comparison-grid').innerText(), /[-—]%/);
@@ -3378,7 +3378,7 @@ test('APS list expansion keeps loaded rows and collapse does not reread the work
   await expect(
     frame
       .locator('article.period-kpi-card')
-      .filter({ hasText: '生产计划达成率' })
+      .filter({ hasText: '日排产计划达成率' })
       .locator('.kpi-value strong'),
   ).not.toHaveText('-');
   hold = false;
@@ -3450,7 +3450,7 @@ for (const dimension of ['品类维度', '基地维度'])
       if (width === 1280)
         await frame
           .locator(base ? '#base' : '#category-operations')
-          .getByRole('tab', { name: '生产计划达成率', exact: true })
+          .getByRole('tab', { name: '日排产计划达成率', exact: true })
           .click();
       const table = frame.locator(
         base ? '#base .base-drill-table' : '#category-operations .category-drill-table',
@@ -3525,7 +3525,7 @@ for (const dimension of ['品类维度', '基地维度'])
       await tabs.getByRole('tab', { name: '订单缺货量', exact: true }).click();
       await expect(materialLoading).toHaveCount(0);
       await expect(item).not.toHaveAttribute('aria-busy', 'true');
-      await tabs.getByRole('tab', { name: '生产计划达成率', exact: true }).click();
+      await tabs.getByRole('tab', { name: '日排产计划达成率', exact: true }).click();
       await expect(materialLoading).toHaveCount(0);
       await expect(item).toHaveAttribute('aria-busy', 'true');
       if (process.env.AGENT_LAYOUT_EVIDENCE) {
