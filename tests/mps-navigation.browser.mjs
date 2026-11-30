@@ -45,7 +45,7 @@ test('窄屏加工表切步返回恢复横向位置，新版本从起点浏览',
   await selectStep(frame, '需求加工与收敛');
   const area = frame.getByRole('region', { name: '加工后的需求横向滚动区', exact: true });
   await expect(area.getByRole('columnheader')).toHaveText([
-    '全国 / 基地 / 大类 / 物料组 / SKU',
+    '基地 / 大类 / 物料组 / SKU',
     /本月预估发货（可调整）/,
     /计划提报/,
     ...[1, 2, 3].flatMap((index) => [
