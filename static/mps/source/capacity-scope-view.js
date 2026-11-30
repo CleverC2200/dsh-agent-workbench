@@ -380,16 +380,6 @@ export function createCapacityScopeView(react) {
           'div',
           { className: 'dc-toolbar dc-report-filters mps-table-controls' },
           h('span', { className: 'dc-card-note' }, `设备数据月份 ${month}`),
-          h(
-            CalculationHelp,
-            { title: '设备范围 · 口径说明' },
-            h('p', null, '关联需求按当前设备范围去重。隧道利用率为关联需求吨数除以月产能。'),
-            h(
-              'p',
-              null,
-              '排产占用是本轮分配给隧道的生产吨数，包含供应给其他基地的调拨量。关联需求是该隧道可承接的需求，同一需求可关联多条隧道。',
-            ),
-          ),
           selector(
             '设备基地',
             base,
@@ -440,6 +430,16 @@ export function createCapacityScopeView(react) {
             onClick: exportWorkbook,
           },
           '下载设备范围与产品占用',
+        ),
+      ),
+      h(
+        CalculationHelp,
+        { title: '设备范围 · 口径说明' },
+        h('p', null, '关联需求按当前设备范围去重。隧道利用率为关联需求吨数除以月产能。'),
+        h(
+          'p',
+          null,
+          '排产占用是本轮分配给隧道的生产吨数，包含供应给其他基地的调拨量。关联需求是该隧道可承接的需求，同一需求可关联多条隧道。',
         ),
       ),
     );

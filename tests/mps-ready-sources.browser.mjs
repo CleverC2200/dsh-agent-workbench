@@ -1022,16 +1022,28 @@ test(
     if (process.env.MPS05_EVIDENCE_DIR)
       await copyFile(updatedPath, `${process.env.MPS05_EVIDENCE_DIR}/adjusted-demand.xlsx`);
     await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
-    await frame.getByText('预览大类计算过程', { exact: true }).click();
+    const previewTitle = frame.getByText('预览大类计算过程', { exact: true });
+    await previewTitle.click();
+    const previewToolbar = previewTitle.locator('xpath=..').locator('.mps-disclosure-toolbar');
     const preview = frame.getByRole('region', { name: '大类计算过程预览', exact: true });
-    await preview.getByLabel('计算月份').selectOption('2026-10');
+    await previewToolbar.getByLabel('计算月份').selectOption('2026-10');
     const steps = preview.getByRole('table', { name: '大类计算步骤', exact: true });
     await expect(
       steps.getByRole('row').filter({ hasText: '最终两次平均' }).getByRole('cell').nth(1),
     ).toHaveText('275');
     await expect(steps.getByRole('row', { name: /^所用环比系数 / })).toContainText('100.00%');
-    await expect(preview).toContainText('同比未参与本次大类需求计算');
-    await expect(preview).toContainText('100.00% 表示1倍，环比增长率为0.00%');
+    const basis = frame.getByRole('region', { name: '本月采用依据与业务影响', exact: true });
+    await expect(basis).toBeHidden();
+    const basisButton = previewToolbar.getByRole('button', { name: '口径说明', exact: true });
+    await expect(
+      previewToolbar.locator(':scope > button[aria-label="口径说明"]:first-child svg'),
+    ).toBeVisible();
+    await basisButton.hover();
+    await expect(basis).toBeVisible();
+    await basisButton.click();
+    await expect(basis).toContainText('同比未参与本次大类需求计算');
+    await expect(basis).toContainText('100.00% 表示1倍，环比增长率为0.00%');
+    await page.keyboard.press('Escape');
     await expect(
       preview.getByRole('table', { name: '三年历史计算依据', exact: true }),
     ).toContainText('2025-10');
@@ -1040,24 +1052,21 @@ test(
       .locator('tbody tr td')
       .allTextContents();
     assert.ok(historyQuantities.every((value) => !value.includes('%')));
-    await preview.getByLabel('计算月份').selectOption('2026-11');
+    await previewToolbar.getByLabel('计算月份').selectOption('2026-11');
     await expect(steps.getByRole('row').filter({ hasText: '有效大类需求' })).toContainText('470');
     await expect(steps.getByRole('row').filter({ hasText: '最终两次平均' })).toContainText(
       '不适用',
     );
-    await preview.getByLabel('计算月份').selectOption('2026-12');
+    await previewToolbar.getByLabel('计算月份').selectOption('2026-12');
     await expect(steps.getByRole('row', { name: /^占比测算量 / })).toContainText('40');
     await expect(steps.getByRole('row', { name: /^两法平均量 / })).toContainText('695');
     await expect(steps.getByRole('row').filter({ hasText: '系统大类需求' })).toContainText('695');
     await expect(steps.getByRole('row').filter({ hasText: '最终两次平均' })).toContainText(
       '不适用',
     );
-    await preview.getByLabel('计算月份').selectOption('2026-11');
+    await previewToolbar.getByLabel('计算月份').selectOption('2026-11');
     const traceWaiting = page.waitForEvent('download');
-    await preview
-      .locator('..')
-      .getByRole('button', { name: '下载当前计算过程', exact: true })
-      .click();
+    await previewToolbar.getByRole('button', { name: '下载当前计算过程', exact: true }).click();
     const tracePath = await (await traceWaiting).path();
     const traceBook = XLSX.read(await readFile(tracePath), { type: 'buffer', raw: true });
     const trace = XLSX.utils.sheet_to_json(traceBook.Sheets[traceBook.SheetNames[0]]);
@@ -1214,7 +1223,7 @@ test('打开和恢复11月评估自动用10月快照计算需求，11月发货�
       ),
     )
     .toBe(true);
-  await expect(frame.getByRole('status', { name: '计算快照状态' })).toContainText(
+  await expect(frame.locator('[popover][aria-label="页面说明"]')).toContainText(
     '2026-10-31 快照已进入评估',
   );
 });
@@ -1267,7 +1276,7 @@ test('需求确认导出待定单品异常，拆分页面隐藏提示且导出�
   await version(frame, '2026-11');
   await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
   await frame.getByLabel('数据截止日').fill('2026-10-31');
-  await expect(frame.getByText('已过天数 31 天', { exact: true })).toBeVisible();
+  await expect(frame.locator('[popover][aria-label="页面说明"]')).toContainText('已过天数 31 天');
   await frame.getByLabel('选择发货输入CSV', { exact: true }).setInputFiles({
     name: '部分待定.csv',
     mimeType: 'text/csv',

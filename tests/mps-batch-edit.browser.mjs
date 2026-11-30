@@ -277,10 +277,13 @@ test('seven pages retain readable compact headers and contained toolbars at desk
   const header = frame.locator('.dc-page-head');
   const actions = header.locator('.dc-version-actions > .dc-adjustment-actions:last-child');
   const adjust = { name: '调整', exact: true };
-  for (const width of [1200, 720]) {
+  for (const width of [1550, 1200, 755]) {
     await page.evaluate((width) => {
-      document.getElementById('root').style.width = `${width + 520}px`;
+      document.getElementById('root').style.width = `${width + 300}px`;
     }, width);
+    await expect
+      .poll(() => page.locator('iframe').evaluate((element) => element.clientWidth))
+      .toBe(width);
     for (const name of [
       '需求确认',
       '本月预估发货',
@@ -291,7 +294,8 @@ test('seven pages retain readable compact headers and contained toolbars at desk
       '产销存报告',
     ]) {
       await frame.locator('.ap-page-tab').filter({ hasText: name }).click();
-      await expect(frame.getByRole('heading', { name, exact: true }).first()).toBeVisible();
+      const title = header.getByRole('heading', { name, exact: true, level: 1 });
+      await expect(title).toBeVisible();
       await expect(frame.getByRole('button', { name: /^下一步[:：]/ })).toHaveCount(0);
       const adjustmentCount = ['本月预估发货', '需求加工与收敛', '约束与配置'].includes(name)
         ? 1
@@ -299,17 +303,63 @@ test('seven pages retain readable compact headers and contained toolbars at desk
       await expect(header.getByText('本地草稿', { exact: true })).toHaveCount(0);
       await expect(actions.getByRole('button', adjust)).toHaveCount(adjustmentCount);
       await expect(frame.getByRole('button', adjust)).toHaveCount(adjustmentCount);
-      const toolbar = frame.locator('.wf-toolbar:visible').first();
-      if (await toolbar.count()) {
-        const bounds = await toolbar.boundingBox();
-        const container = await frame.locator('.dc-page').boundingBox();
-        assert.ok(
-          bounds.x >= container.x - 1 &&
-            bounds.x + bounds.width <= container.x + container.width + 1,
-        );
-        if (name === '需求加工与收敛' && width === 1200)
-          assert.ok(bounds.height <= 84, `filter toolbar height ${bounds.height}`);
+      const pageFilters = ['需求加工与收敛', '产能评估与缺口', '产销存报告'].includes(name);
+      const row = header.locator('.dc-title-row');
+      const filters = row.getByRole('group', { name: '当前步骤筛选', exact: true });
+      await expect(frame.getByLabel('月份筛选', { exact: true })).toHaveCount(Number(pageFilters));
+      if (pageFilters) {
+        await expect(filters).toBeVisible();
+        if (name === '需求加工与收敛')
+          await expect(
+            filters.getByRole('button', { name: '下载需求拆分', exact: true }),
+          ).toBeVisible();
+        const controls = filters.locator('label:visible, button:visible');
+        const [head, rowBounds, first, versions] = await Promise.all([
+          title.boundingBox(),
+          row.boundingBox(),
+          controls.first().boundingBox(),
+          row.locator('.dc-version-switch').boundingBox(),
+        ]);
+        const verticalCenter = (box) => box.y + box.height / 2;
+        for (const control of await controls.all()) {
+          const bounds = await control.boundingBox();
+          assert.ok(
+            bounds.x >= rowBounds.x && bounds.x + bounds.width <= rowBounds.x + rowBounds.width + 1,
+            `${name} ${width}px 筛选保留在抬头内`,
+          );
+          if (width === 1550) {
+            assert.ok(
+              Math.abs(verticalCenter(bounds) - verticalCenter(head)) <= 4,
+              `${name} 1550px 标题和筛选同排`,
+            );
+          }
+        }
+        if (width === 755) {
+          assert.ok(first.y < versions.y, `${name} 分栏时筛选紧接标题`);
+          const help = filters.getByRole('button', { name: '统计范围', exact: true });
+          const period = filters.getByText(/^发货所属月/);
+          assert.ok(
+            Math.abs(verticalCenter(await help.boundingBox()) - verticalCenter(first)) <= 4,
+            `${name} 分栏时统计说明留在筛选行`,
+          );
+          await expect(period).toBeHidden();
+          await help.click();
+          await expect(period).toBeVisible();
+          await help.press('Escape');
+          await expect(period).toBeHidden();
+        }
+      } else {
+        await expect(filters).toHaveCount(0);
+        await expect(header.locator('summary[aria-label="大类筛选"]')).toBeVisible();
       }
+      if (name === '本月预估发货') {
+        await expect(row.getByLabel('数据截止日', { exact: true })).toBeVisible();
+        await expect(header.getByLabel('搜索发货单品', { exact: true })).toHaveCount(0);
+      }
+      if (name === '主数据对应关系')
+        await expect(header.getByLabel('搜索关系记录', { exact: true })).toHaveCount(0);
+      if (name === '约束与配置')
+        await expect(header.getByLabel('目标明细月份', { exact: true })).toHaveCount(0);
       if (name === '需求加工与收敛') {
         await begin(frame);
         const headerBounds = await header.boundingBox();

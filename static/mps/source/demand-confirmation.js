@@ -539,12 +539,11 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const monthlyAmount = sumSourceAmounts(amountRows, '月初计划金额');
     const finalAmount = sumSourceAmounts(amountRows, '最终计划金额');
     const amountText = `月初计划总金额：${monthlyAmount.amount === null ? '待补' : monthlyAmount.amount + '元'}；最终计划总金额：${finalAmount.amount === null ? '待补' : finalAmount.amount + '元'}`;
-    const amountSummary =
+    const amountStatus =
       type === 'report' &&
       h(
-        'div',
-        { 'aria-label': '计划提报金额' },
-        h('p', {}, amountText),
+        react.Fragment,
+        null,
         amountRead?.status === 'loading' && h('p', { role: 'status' }, '正在读取金额…'),
         amountRows.some((row) => row['缺项原因']) &&
           h(
@@ -562,6 +561,9 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             )
           : null,
       );
+    const amountSummary =
+      type === 'report' &&
+      h('div', { 'aria-label': '计划提报金额' }, h('p', {}, amountText), amountStatus);
     const downloadSource = (name, records, includeAll = false) => {
       const columns = business ? detailColumns : definition.columns;
       const sheets = [{ name: '当前明细', columns, rows: records }];
@@ -660,8 +662,55 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       { 'aria-label': definition.title, className: 'dc-card dc-source' },
       h(
         'div',
-        { className: 'dc-card-head' },
-        h('h3', {}, definition.title),
+        { className: 'dc-card-head mps-report-heading mps-table-heading' },
+        h(
+          'div',
+          { className: 'dc-calculation-heading' },
+          h('h3', {}, definition.title),
+          showSourceData &&
+            rows.length > 0 &&
+            h(
+              CalculationHelp,
+              { title: definition.title + ' · 口径说明' },
+              draft.files[type] && h('p', {}, `${draft.files[type]} · ${draft[type].length}条`),
+              business && type === 'report' && h('p', {}, amountText),
+              business &&
+                type === 'history' &&
+                h(
+                  'p',
+                  {},
+                  ['数量', '含赠品数量', '不含税收入']
+                    .map((field) => {
+                      const known = rows.length && rows.every((row) => row[field] !== '');
+                      return `${field === '数量' ? '发货数量' : field}：${known ? (field === '不含税收入' ? amount(quantity(rows, field)) + '元' : integer(quantity(rows, field)) + '件') : '未提供'}`;
+                    })
+                    .join('；'),
+                ),
+              amountRead?.status === 'ready' &&
+                h(
+                  'p',
+                  {},
+                  `金额来源 ${amountRead.sourceTable ?? 'ai_db.agents_scm_dws_scm_cust_plan_exe_di'} · ${amountRows.length}条`,
+                ),
+              h(
+                'p',
+                {},
+                business && type === 'history'
+                  ? `当前期间${rows.length}条，缺失数量${missing}条`
+                  : `当前期间${rows.length}条，数量合计${total === null ? '未提供' : integer(total) + unit}，缺失数量${missing}条`,
+              ),
+              h(
+                'p',
+                {},
+                dimensions
+                  .map(
+                    (dimension) =>
+                      `${dimension}缺失${rows.filter((row) => !row[dimension]).length}条`,
+                  )
+                  .join('、'),
+              ),
+            ),
+        ),
         h(
           'span',
           { className: 'dc-status' },
@@ -675,42 +724,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                   ? '业务来源'
                   : '待同步',
         ),
-        showSourceData &&
-          rows.length > 0 &&
-          h(
-            'div',
-            { className: 'mps-report-actions' },
-            h(
-              CalculationHelp,
-              { title: definition.title + ' · 口径说明' },
-              draft.files[type] && h('p', {}, `${draft.files[type]} · ${draft[type].length}条`),
-              amountRead?.status === 'ready' &&
-                h(
-                  'p',
-                  {},
-                  `金额来源 ${amountRead.sourceTable ?? 'ai_db.agents_scm_dws_scm_cust_plan_exe_di'} · ${amountRows.length}条`,
-                ),
-              h(
-                'p',
-                {},
-                `当前期间${rows.length}条，数量合计${total === null ? '未提供' : integer(total) + unit}，缺失数量${missing}条`,
-              ),
-              h(
-                'p',
-                {},
-                dimensions
-                  .map(
-                    (dimension) =>
-                      `${dimension}缺失${rows.filter((row) => !row[dimension]).length}条`,
-                  )
-                  .join('、'),
-              ),
-            ),
-          ),
-      ),
-      h(
-        'div',
-        { className: 'dc-source-body' },
         h(
           'div',
           { className: 'dc-toolbar dc-period' },
@@ -772,22 +785,15 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 ),
               ),
             ),
-          type === 'report' && h('span', { className: 'dc-muted' }, period),
+          type === 'report' &&
+            period !== draft.month &&
+            h('span', { className: 'dc-muted' }, period),
         ),
-        showSourceData && business && amountSummary,
-        showSourceData &&
-          business &&
-          type === 'history' &&
-          h(
-            'p',
-            {},
-            ['数量', '含赠品数量', '不含税收入']
-              .map((field) => {
-                const known = rows.length && rows.every((row) => row[field] !== '');
-                return `${field === '数量' ? '发货数量' : field}：${known ? (field === '不含税收入' ? amount(quantity(rows, field)) + '元' : integer(quantity(rows, field)) + '件') : '未提供'}`;
-              })
-              .join('；'),
-          ),
+      ),
+      h(
+        'div',
+        { className: 'dc-source-body' },
+        showSourceData && business && amountStatus,
         showSourceData &&
           h(
             'div',
@@ -1084,6 +1090,11 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         h(
           'div',
           { className: 'dc-toolbar dc-report-filters mps-disclosure-toolbar' },
+          h(
+            CalculationHelp,
+            { title: '年度销售计划 · 口径说明' },
+            h('p', null, '每月先列计划量，再列较上月的增减幅度。'),
+          ),
           live &&
             h(
               'select',
@@ -1099,11 +1110,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           h(
             'div',
             { className: 'mps-report-actions' },
-            h(
-              CalculationHelp,
-              { title: '年度销售计划 · 口径说明' },
-              h('p', null, '每月先列计划量，再列较上月的增减幅度。'),
-            ),
             h(
               'button',
               {
@@ -1209,6 +1215,9 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const localRef = react.useRef(localState);
     const [adjusting, setAdjusting] = react.useState(false);
     const [adjustmentActionsTarget, setAdjustmentActionsTarget] = react.useState(null);
+    const [workflowFiltersTarget, setWorkflowFiltersTarget] = react.useState(null);
+    const [shipmentControlsTarget, setShipmentControlsTarget] = react.useState(null);
+    const [shipmentInfoTarget, setShipmentInfoTarget] = react.useState(null);
     react.useEffect(() => {
       onEditingChange?.(adjusting);
       return () => onEditingChange?.(false);
@@ -2520,15 +2529,76 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       '需求确认',
       checkActive,
     );
-    const filterStep = ['check', 'ship', 'process', 'masterdata', 'constraints'].includes(step);
+    const hasCategoryFilter = ['check', 'ship', 'process', 'masterdata', 'constraints'].includes(
+      step,
+    );
+    const hasWorkflowFilters = ['process', 'capacity', 'report'].includes(step);
+    const pageTitle = {
+      check: '需求确认',
+      ship: '本月预估发货',
+      process: '需求加工与收敛',
+      masterdata: '主数据对应关系',
+      constraints: '约束与配置',
+      capacity: '产能评估与缺口',
+      report: '产销存报告',
+    }[step];
+    const pageHelpContent = h(
+      react.Fragment,
+      null,
+      h(
+        'div',
+        { className: 'dc-page-help-copy' },
+        h(
+          'p',
+          {},
+          '评估版本、导入数据、约束与调整自动保存在本机。同一账号新建对话后，可以继续使用这些版本。业务数据按来源重新读取。',
+        ),
+        h(
+          'p',
+          {},
+          '业务数据由月主计划授权读取。产品关系调整保留在本地版本，自身历史与替换品历史按系数合计。冲突口径和正式保存待接入。',
+        ),
+        h('p', {}, '底稿JSON保留当前版本全部已读输入，供人工核对；正式导入与底稿重载尚未接入。'),
+      ),
+      h(
+        'button',
+        {
+          className: 'mps-download',
+          type: 'button',
+          onClick: () =>
+            downloadFile(
+              `MPS-${draft.month}-${draft.id}-核对底稿.json`,
+              'application/json',
+              JSON.stringify(
+                {
+                  format: 'mps-local-review-v1',
+                  scope: 'local-check-only',
+                  exportedAt: new Date().toISOString(),
+                  draft,
+                  businessSave: 'not-connected',
+                  calculation,
+                },
+                null,
+                2,
+              ),
+            ),
+        },
+        '导出核对底稿',
+      ),
+    );
     const content = h(
       'div',
-      { className: 'dc-page', hidden: !active },
+      {
+        className: 'dc-page',
+        hidden: !active,
+        role: hasWorkflowFilters || step === 'ship' ? 'region' : undefined,
+        'aria-label': hasWorkflowFilters ? pageTitle : step === 'ship' ? '发货本地核对' : undefined,
+      },
       retentionError && h('p', { role: 'alert' }, retentionError),
       h(
         'header',
         {
-          className: filterStep ? 'dc-page-head dc-page-head-sticky' : 'dc-page-head',
+          className: 'dc-page-head',
           onKeyDown: step === 'process' ? processBatch.keyDown : undefined,
         },
         h(
@@ -2536,54 +2606,57 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           { className: 'dc-title-row' },
           h(
             'div',
-            { className: 'dc-heading' },
-            h(
-              'h1',
-              { className: active ? 'ap-board-title' : undefined },
-              {
-                check: '需求确认',
-                ship: '本月预估发货',
-                process: '需求加工与收敛',
-                masterdata: '主数据对应关系',
-                constraints: '约束与配置',
-                capacity: '产能评估与缺口',
-                report: '产销存报告',
-              }[step],
-            ),
-            h(
-              'button',
-              {
-                className: 'dc-help',
-                type: 'button',
-                'aria-label': '页面说明',
-                'aria-expanded': helpOpen,
-                'aria-controls': helpId,
-                title: '页面说明',
-                onClick: () => setHelpOpen((open) => !open),
-              },
-              h(
-                'svg',
-                {
-                  width: 16,
-                  height: 16,
-                  viewBox: '0 0 24 24',
-                  fill: 'none',
-                  stroke: 'currentColor',
-                  strokeWidth: 1.5,
-                  'aria-hidden': true,
-                },
-                h('circle', { cx: 12, cy: 12, r: 9 }),
-                h('path', { d: 'M12 10v7M12 7v1' }),
-              ),
-            ),
+            { className: step === 'ship' ? 'dc-heading sp-heading' : 'dc-heading' },
+            h('h1', { className: active ? 'ap-board-title' : undefined }, pageTitle),
+            step === 'ship'
+              ? h(
+                  CalculationHelp,
+                  { title: '页面说明', label: '页面说明', icon: true },
+                  h('div', { ref: setShipmentInfoTarget }),
+                  h(
+                    'details',
+                    { className: 'sp-help-workbench' },
+                    h('summary', null, '版本与核对底稿'),
+                    pageHelpContent,
+                  ),
+                )
+              : h(
+                  'button',
+                  {
+                    className: 'dc-help',
+                    type: 'button',
+                    'aria-label': '页面说明',
+                    'aria-expanded': helpOpen,
+                    'aria-controls': helpId,
+                    title: '页面说明',
+                    onClick: () => setHelpOpen((open) => !open),
+                  },
+                  h(
+                    'svg',
+                    {
+                      width: 16,
+                      height: 16,
+                      viewBox: '0 0 24 24',
+                      fill: 'none',
+                      stroke: 'currentColor',
+                      strokeWidth: 1.5,
+                      'aria-hidden': true,
+                    },
+                    h('circle', { cx: 12, cy: 12, r: 9 }),
+                    h('path', { d: 'M12 10v7M12 7v1' }),
+                  ),
+                ),
+            step === 'ship' && h('div', { ref: setShipmentControlsTarget }),
           ),
+          hasWorkflowFilters &&
+            h('div', { ref: setWorkflowFiltersTarget, className: 'dc-workflow-controls' }),
           h(
             'div',
             { className: 'dc-version-switch' },
             h(
               'div',
               { className: 'dc-version-fields' },
-              filterStep &&
+              hasCategoryFilter &&
                 h(CategoryFilter, {
                   key: step,
                   categories: [
@@ -2755,54 +2828,12 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         ),
         refreshNotice?.step === step &&
           h('p', { role: 'status', className: 'dc-report-message' }, refreshNotice.text),
-        h(
-          'section',
-          { id: helpId, className: 'dc-page-help', hidden: !helpOpen, 'aria-label': '页面说明' },
+        step !== 'ship' &&
           h(
-            'div',
-            { className: 'dc-page-help-copy' },
-            h(
-              'p',
-              {},
-              '评估版本、导入数据、约束与调整自动保存在本机。同一账号新建对话后，可以继续使用这些版本。业务数据按来源重新读取。',
-            ),
-            h(
-              'p',
-              {},
-              '业务数据由月主计划授权读取。产品关系调整保留在本地版本，自身历史与替换品历史按系数合计。冲突口径和正式保存待接入。',
-            ),
-            h(
-              'p',
-              {},
-              '底稿JSON保留当前版本全部已读输入，供人工核对；正式导入与底稿重载尚未接入。',
-            ),
+            'section',
+            { id: helpId, className: 'dc-page-help', hidden: !helpOpen, 'aria-label': '页面说明' },
+            pageHelpContent,
           ),
-          h(
-            'button',
-            {
-              className: 'mps-download',
-              type: 'button',
-              onClick: () =>
-                downloadFile(
-                  `MPS-${draft.month}-${draft.id}-核对底稿.json`,
-                  'application/json',
-                  JSON.stringify(
-                    {
-                      format: 'mps-local-review-v1',
-                      scope: 'local-check-only',
-                      exportedAt: new Date().toISOString(),
-                      draft,
-                      businessSave: 'not-connected',
-                      calculation,
-                    },
-                    null,
-                    2,
-                  ),
-                ),
-            },
-            '导出核对底稿',
-          ),
-        ),
         adjusting &&
           h(
             'p',
@@ -3002,6 +3033,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             shipmentSnapshot?.scopeGeneration === scopeGeneration ? shipmentSnapshot : null,
           onEditingChange: setAdjusting,
           adjustmentActionsTarget: step === 'ship' ? adjustmentActionsTarget : null,
+          controlsTarget: step === 'ship' ? shipmentControlsTarget : null,
+          infoTarget: step === 'ship' ? shipmentInfoTarget : null,
         }),
       ),
       step === 'masterdata' &&
@@ -3045,6 +3078,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             update,
             onEditingChange: setAdjusting,
             adjustmentActionsTarget: workflowActive ? adjustmentActionsTarget : null,
+            filtersTarget: workflowActive ? workflowFiltersTarget : null,
             onUndoShareAdjustment: (input) =>
               update({ adjustments: changeAdjustment(draft.adjustments, 'shares', input, true) }),
             relations:

@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { expect } from '@playwright/test';
 import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
+import { checkMpsReportHeading } from './helpers/mps-report-heading.mjs';
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
 const plan = '';
 const currentMonth = new Date().toISOString().slice(0, 7) + '-01';
@@ -207,7 +208,16 @@ test('confirmed monthly versions and shipment measures populate independently wh
   const report = frame.getByRole('region', { name: '计划提报数据', exact: true });
   const history = frame.getByRole('region', { name: '历史同期发货', exact: true });
   await expect(report.getByText('业务来源', { exact: true })).toBeVisible();
-  await expect(history).toContainText('发货数量：7件；含赠品数量：9件；不含税收入：未提供');
+  await expect(
+    history.locator('.dc-card-head').getByLabel('历史同期', { exact: true }),
+  ).toBeVisible();
+  await expect(history.locator('.dc-source-body')).not.toContainText('发货数量：');
+  const historyHelp = history.getByRole('button', { name: '口径说明', exact: true });
+  await historyHelp.click();
+  await expect(
+    history.getByRole('region', { name: '历史同期发货 · 口径说明', exact: true }),
+  ).toContainText('发货数量：7件；含赠品数量：9件；不含税收入：未提供');
+  await historyHelp.press('Escape');
   await expect(history.locator('.dc-source-body')).not.toContainText('来源含不可用值');
   await report.getByRole('button', { name: '口径说明', exact: true }).click();
   await expect(report).toContainText('数量合计10件');
@@ -591,8 +601,18 @@ test('source diagnostics use current plan-rate rows and full-year history for co
   ]);
   await expect(row('销售提报占比', '2026-12')).toContainText('成功空集');
   await expect(row('上一财年发货', '2026-11')).toContainText('2025-07-01至2026-06-30');
+  await expect(diagnostics.getByText('逐期来源诊断', { exact: true })).toHaveCount(0);
+  const exportButton = diagnostics
+    .locator('summary + .mps-download')
+    .and(diagnostics.getByRole('button', { name: '导出来源诊断', exact: true }));
+  await checkMpsReportHeading(page, {
+    report: diagnostics,
+    title: diagnostics.getByText('来源诊断与缺项清单', { exact: true }),
+    download: exportButton,
+    table: diagnostics.getByRole('table', { name: '逐期来源诊断', exact: true }),
+  });
   const download = page.waitForEvent('download');
-  await diagnostics.getByRole('button', { name: '导出来源诊断', exact: true }).click();
+  await exportButton.click();
   const csv = await mpsDownloadText(await (await download).path());
   assert.match(csv, /销售提报占比,2026-12,成功空集,0,0,0\/2,0,0,0/);
   await row('销售提报占比', '2026-10').getByRole('button', { name: '明细', exact: true }).click();

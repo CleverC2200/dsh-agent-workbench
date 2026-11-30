@@ -10,6 +10,7 @@ import {
   openMpsProductDetails,
 } from './helpers/mps-page.mjs';
 import { authorPage } from './helpers/author-page.mjs';
+import { checkMpsReportHeading } from './helpers/mps-report-heading.mjs';
 
 const columns =
   '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库,近30天日均发货';
@@ -101,15 +102,39 @@ async function upload(frame, rows, valid = true) {
     ),
   });
   if (valid)
-    await expect(
-      frame
-        .getByRole('region', { name: '发货本地核对' })
-        .getByText('本地CSV：发货核对.csv', { exact: true }),
-    ).toBeVisible();
+    await expect(frame.locator('[popover][aria-label="页面说明"]')).toContainText(
+      '本地CSV：发货核对.csv',
+    );
 }
 
 test('MPS shipment totals corrected SKU forecasts and explains the SKU calculation separately', async (t) => {
-  const { frame, table } = await shipment(t);
+  const { page, frame, table } = await shipment(t);
+  const head = frame.locator('.sp-card > .dc-card-head');
+  for (const [group, uploadLabel, template, filename, header] of [
+    ['发货输入', '上传发货输入', '发货输入模板', '发货输入-模板.csv', columns],
+    [
+      '人工预测',
+      '导入人工预测',
+      '人工预测模板',
+      '发货人工预测-2026-09-模板.csv',
+      '月份,基地,产品编码,人工预测',
+    ],
+  ]) {
+    const actions = head.getByRole('group', { name: group, exact: true });
+    await expect(actions.getByRole('button', { name: uploadLabel, exact: true })).toBeVisible();
+    const help = actions.locator('[popover]');
+    await expect(help).toBeHidden();
+    await actions.getByRole('button', { name: template, exact: true }).click();
+    await expect(help).toBeVisible();
+    const pending = page.waitForEvent('download');
+    await help.getByRole('button', { name: '下载模板', exact: true }).click();
+    const result = await pending;
+    assert.equal(result.suggestedFilename(), filename);
+    assert.equal((await mpsDownloadText(await result.path())).trim(), header);
+    await page.keyboard.press('Escape');
+    await expect(help).toBeHidden();
+  }
+  await expect(frame.locator('.sp-card > .dc-card-foot')).toHaveCount(0);
   await upload(frame, [
     '2026-09,郑州,A,产品A,汤圆,系列,组,220,10,10,10,100,200,80',
     '2026-09,郑州,B,产品B,汤圆,系列,组,110,0,0,0,10,20,8',
@@ -568,9 +593,23 @@ test('第二步按上月BI日期分段应用大类系数，保留数量保底与
     ['2026-08-01', '2026-08-21'],
     ['2026-08-22', '2026-08-31'],
   ]);
-  await frame.getByText('大类发运系数', { exact: true }).click();
-  await expect(frame.getByText(/未过区间 2026-08-22 至 2026-08-31（10 天）/)).toBeVisible();
+  const title = frame.getByText('大类发运系数', { exact: true });
+  await title.click();
   const factors = frame.getByRole('table', { name: '大类发运系数' });
+  const coefficient = frame.locator('details').filter({ has: title });
+  const help = coefficient.getByRole('button', { name: '口径说明', exact: true });
+  const period = frame.getByText(/未过区间 2026-08-22 至 2026-08-31（10 天）/);
+  await checkMpsReportHeading(page, {
+    report: coefficient,
+    title,
+    controls: [help],
+    table: factors,
+  });
+  await expect(period).toBeHidden();
+  await help.click();
+  await expect(period).toBeVisible();
+  await help.press('Escape');
+  await expect(period).toBeHidden();
   await expect(factors.getByRole('row').filter({ hasText: '汤圆' }).getByRole('cell')).toHaveText([
     '210',
     '200',

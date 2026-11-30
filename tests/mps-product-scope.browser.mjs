@@ -7,6 +7,7 @@ import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs
 import { workflowStep } from './helpers/mps-edit.mjs';
 import { workflowExportRows } from './helpers/mps-workflow-export.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
+import { checkMpsReportHeading } from './helpers/mps-report-heading.mjs';
 
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
 const prefix = 'agents_scm_cust_deliv_daily_di.';
@@ -73,15 +74,36 @@ test('三类池外报告保留双来源和池外老品，基地筛选同步且�
   const view = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
   const report = view.getByRole('region', { name: '产品范围与池外异常', exact: true });
   await expect(report).toBeVisible();
+  const title = report.getByText('产品范围与池外异常', { exact: true });
+  const download = report.getByRole('button', { name: '下载当前池外异常明细', exact: true });
+  const filters = report.locator('button[aria-pressed]');
+  await expect(filters).toHaveCount(4);
+  await expect(download).toBeEnabled();
+  await checkMpsReportHeading(page, {
+    report,
+    title,
+    controls: await filters.all(),
+    download,
+    table: report.getByRole('table'),
+  });
+  await expect(report.getByText(/^当前查看/)).toHaveCount(0);
+  const filterBackground = await filters.first().evaluate((button) => {
+    return getComputedStyle(button).backgroundColor;
+  });
+  await expect(report.getByRole('button', { pressed: true })).not.toHaveCSS(
+    'background-color',
+    filterBackground,
+  );
+  await title.click();
+  await expect(download).toBeHidden();
+  await expect(filters.first()).toBeHidden();
+  await title.click();
   await report.getByRole('button', { name: '总异常清单（4项）', exact: true }).click();
   const scroll = report.getByRole('region', { name: '总异常清单明细，可横向滚动', exact: true });
   await scroll.focus();
   await scroll.press('ArrowRight');
   await expect.poll(() => scroll.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
-  const total = await downloadRows(
-    page,
-    report.getByRole('button', { name: '下载当前池外异常明细', exact: true }),
-  );
+  const total = await downloadRows(page, download);
   assert.equal(total.length, 4);
   assert.ok(total.every((row) => !['A', 'B'].includes(row.SKU)));
   assert.match(total.find((row) => row.SKU === 'OLD').来源, /历史发货.*销售提报/);
@@ -129,11 +151,24 @@ test('三类池外报告保留双来源和池外老品，基地筛选同步且�
   if (process.env.MPS_SCOPE_SCREENSHOT)
     await page.screenshot({ path: process.env.MPS_SCOPE_SCREENSHOT, fullPage: true });
   await workflowStep(frame, '产销存报告');
-  await expect(
-    frame
-      .getByRole('region', { name: '产销存报告', exact: true })
-      .getByRole('region', { name: '产品范围与池外异常', exact: true }),
-  ).toBeVisible();
+  const reportStep = frame
+    .getByRole('region', { name: '产销存报告', exact: true })
+    .getByRole('region', { name: '产品范围与池外异常', exact: true });
+  const reportDownload = reportStep.getByRole('button', {
+    name: '下载当前池外异常明细',
+    exact: true,
+  });
+  const reportFilters = reportStep.locator('button[aria-pressed]');
+  await expect(reportFilters).toHaveCount(4);
+  await expect(reportDownload).toBeEnabled();
+  await checkMpsReportHeading(page, {
+    report: reportStep,
+    title: reportStep.getByText('产品范围与池外异常', { exact: true }),
+    controls: await reportFilters.all(),
+    download: reportDownload,
+    table: reportStep.getByRole('table'),
+  });
+  await expect(reportStep.getByText(/^当前查看/)).toHaveCount(0);
 });
 
 test('实际提报池外项即使缺占比仍出现在产销存报告和下载', async (t) => {

@@ -495,7 +495,9 @@ test('MPS processing includes every current product category in its summary, fil
   }
   assert.match(csv, /汤圆/);
   await workflowStep(frame, '产销存报告');
-  await expect(frame.locator('section[aria-label="产销存报告"]')).toContainText('饺子');
+  await expect(frame.getByRole('region', { name: '产销存报告', exact: true })).toContainText(
+    '饺子',
+  );
   await workflowStep(frame, '需求确认');
   const filter = await openMpsCategoryFilter(frame);
   for (const category of ['饺子', '调理肉制品', '饼类'])
@@ -757,7 +759,7 @@ test('MPS configuration keeps accepted production days, explicit weight and assi
     await page.evaluate(() => {
       document.getElementById('root').style.width = '1120px';
     });
-    await view.locator('.wf-toolbar').scrollIntoViewIfNeeded();
+    await view.getByRole('region', { name: '可用生产天数', exact: true }).scrollIntoViewIfNeeded();
     await page.screenshot({
       path: `${process.env.MPS_WORKFLOW_SCREENSHOT_DIR}/U1-config-narrow.png`,
       fullPage: true,
@@ -1188,6 +1190,15 @@ test('MPS explicit leaf quantities and share history drive the same inventory an
   const detailBounds = await issueDetail.boundingBox();
   const cardBounds = await sourceProblems.boundingBox();
   assert.ok(detailBounds.width > cardBounds.width * 0.9);
+  await expect(
+    issueDetail.locator('.mps-disclosure-toolbar').getByLabel('问题分类筛选', { exact: true }),
+  ).toBeVisible();
+  await issueDetail.getByRole('button', { name: '查看证据', exact: true }).first().click();
+  const evidence = issueDetail.locator('[popover]:popover-open');
+  await expect(evidence).toContainText('源表 / 字段');
+  await expect(evidence).toContainText('核对处理');
+  await page.keyboard.press('Escape');
+  await expect(evidence).toHaveCount(0);
   const classifiedCsv = await download(page, sourceProblems, '导出分类问题清单');
   assert.match(classifiedCsv, /问题分类,来源标签,标签所属月,需求数量,源表,字段/);
   const classifiedBook = XLSX.read(classifiedCsv, { type: 'string', raw: true });
@@ -1224,6 +1235,15 @@ test('MPS explicit leaf quantities and share history drive the same inventory an
   await workflowStep(frame, '产销存报告');
   await expect(report.getByRole('button', { name: '执行评估', exact: true })).toHaveCount(0);
   await expect(report.getByRole('table', { name: '产销存汇总', exact: true })).toHaveCount(1);
+  assert.deepEqual(
+    (
+      await report
+        .getByRole('table', { name: '产销存汇总', exact: true })
+        .getByRole('columnheader')
+        .allTextContents()
+    ).slice(0, 6),
+    ['计划月', '基地', '需求数量', '实际期末库存', '未满足供应量', '状态 / 明细'],
+  );
   assert.ok(
     await report
       .getByRole('region', { name: '滚动主计划与产销存', exact: true })
@@ -1523,7 +1543,7 @@ test('MPS business-rule evidence produces a real conflict, keeps preview reversi
   await beginAdjustment(frame);
   await expect(result.getByRole('row').filter({ hasText: '2026-11' })).toContainText('满足约束');
   if (process.env.MPS_RULE_SCREENSHOTS === '1') {
-    await view.locator('.wf-toolbar').scrollIntoViewIfNeeded();
+    await result.scrollIntoViewIfNeeded();
     await page.screenshot({
       path: '.scratch/tab5-implementation/rules-desktop.png',
       fullPage: true,

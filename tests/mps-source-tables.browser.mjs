@@ -117,12 +117,12 @@ test('one forecast batch drives two selectable target months and delivery source
     exact: true,
   });
   await expect(forecast.getByText('业务来源', { exact: true })).toBeVisible();
+  const forecastPeriod = forecast.locator('.dc-card-head').getByLabel('预测期间', { exact: true });
+  await expect(forecastPeriod).toBeVisible();
   await forecast.getByRole('button', { name: '口径说明', exact: true }).click();
   await expect(forecast).toContainText('数量合计0（单位待确认）');
-  await forecast.getByLabel('预测期间').selectOption('2');
-  await expect(forecast.getByLabel('预测期间').locator('option:checked')).toHaveText(
-    'M+2 · 2027-01',
-  );
+  await forecastPeriod.selectOption('2');
+  await expect(forecastPeriod.locator('option:checked')).toHaveText('M+2 · 2027-01');
   await expect(forecast).toContainText('数量合计13（单位待确认）');
   await forecast.getByRole('button', { name: '基地 1', exact: true }).click();
   const preview = frame.getByRole('dialog');

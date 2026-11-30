@@ -475,6 +475,8 @@ export function createShipment(
     calculationSnapshot,
     onEditingChange,
     adjustmentActionsTarget,
+    controlsTarget,
+    infoTarget,
     selectedCategories = [],
   }) {
     const appliedRetry = react.useRef(calculationRetry);
@@ -2072,99 +2074,97 @@ export function createShipment(
             ),
         );
       })();
-    return h(
-      'section',
-      { hidden: !active, className: 'sp-page', 'aria-label': '发货本地核对' },
+    const snapshotStatus = usableCalculationSnapshot
+      ? `${calculationSnapshot.cutoff} 快照已进入评估。${calculationSnapshot.rows.length} 条基地 SKU；发货待补 ${calculationSnapshot.rows.filter((row) => row.fin == null).length} 条，预计月末结存待补 ${calculationSnapshot.rows.filter((row) => row.end == null).length} 条。`
+      : calculationSnapshot?.status === 'loading'
+        ? calculationSnapshot.waitingForCoefficients
+          ? '正在读取上月发运系数'
+          : `正在读取 ${calculationMonth} 发货快照`
+        : productInputsLoading && (business || backgroundBasis)
+          ? '发货来源已读取，正在等待产品清单'
+          : `${calculationMonth} 计算快照尚未取得或已失效。${calculationSnapshot?.shipmentMonth === calculationMonth ? (calculationSnapshot.error ?? '') : ''}`;
+    const snapshotDetails = h(
+      react.Fragment,
+      null,
+      h('p', null, `当前展示月 ${month}；评估所需统计基月 ${calculationMonth}。`),
       h(
-        'div',
-        { className: 'sp-snapshot' },
-        h(
-          'div',
-          {},
-          h('p', {}, `当前展示月 ${month}；评估所需统计基月 ${calculationMonth}。`),
-          h(
-            'p',
-            { role: 'status', 'aria-label': '计算快照状态' },
-            usableCalculationSnapshot
-              ? `${calculationSnapshot.cutoff} 快照已进入评估。${calculationSnapshot.rows.length} 条基地 SKU；发货待补 ${calculationSnapshot.rows.filter((row) => row.fin == null).length} 条，预计月末结存待补 ${calculationSnapshot.rows.filter((row) => row.end == null).length} 条。`
-              : calculationSnapshot?.status === 'loading'
-                ? calculationSnapshot.waitingForCoefficients
-                  ? '正在读取上月发运系数'
-                  : `正在读取 ${calculationMonth} 发货快照`
-                : productInputsLoading && (business || backgroundBasis)
-                  ? '发货来源已读取，正在等待产品清单'
-                  : `${calculationMonth} 计算快照尚未取得或已失效。${calculationSnapshot?.shipmentMonth === calculationMonth ? (calculationSnapshot.error ?? '') : ''}`,
-          ),
-        ),
+        'p',
+        usableCalculationSnapshot ? { role: 'status', 'aria-label': '计算快照状态' } : null,
+        snapshotStatus,
       ),
+      !busy &&
+        sourceKind === 'business' &&
+        h('p', { title: source }, `数据期间 ${month}-01 至 ${cutoff}`),
+      !busy && sourceKind === 'local-file' && h('p', null, source),
       h(
-        'div',
-        { className: 'sp-parameters' },
-        h('span', { className: 'sp-parameter-label' }, '算法参数'),
-        h('span', {}, '已过天数 ', h('b', {}, cutoff ? `${passed} 天` : '待定')),
+        'p',
+        null,
+        `已过天数 ${cutoff ? `${passed} 天` : '待定'} · 本月共计天数 ${cutoff || hasCutoffRange ? `${totalDays} 天` : '待定'} · 单位 件`,
+      ),
+    );
+    const shipmentControls = h(
+      'div',
+      { className: 'sp-heading-controls' },
+      h(
+        'label',
+        {},
+        '数据截止',
+        h('input', {
+          type: 'date',
+          'aria-label': '数据截止日',
+          value: cutoff,
+          min: minCutoff,
+          max: maxCutoff,
+          disabled: !hasCutoffRange || batch.active,
+          onChange: ({ target }) => {
+            const value = target.value;
+            if (!value || value === cutoff || !target.validity.valid) return;
+            setPendingCalculationRead(null);
+            changeCutoff(value);
+          },
+        }),
+      ),
+      hasCutoffRange &&
+        !cutoff &&
         h(
-          'span',
-          {},
-          '本月共计天数 ',
-          h('b', {}, cutoff || hasCutoffRange ? `${totalDays} 天` : '待定'),
+          'button',
+          { disabled: busy, onClick: () => readLatestDate() },
+          busy ? '读取最新日期中…' : '读取最新可用日期',
         ),
-        h('span', { className: 'sp-spacer' }),
+      (state.rows != null || state.businessAttempted || business) &&
         h(
           'label',
           {},
-          '数据截止',
-          h('input', {
-            type: 'date',
-            'aria-label': '数据截止日',
-            value: cutoff,
-            min: minCutoff,
-            max: maxCutoff,
-            disabled: !hasCutoffRange || batch.active,
-            onChange: ({ target }) => {
-              const value = target.value;
-              if (!value || value === cutoff || !target.validity.valid) return;
-              setPendingCalculationRead(null);
-              changeCutoff(value);
+          '发货数据来源',
+          h(
+            'select',
+            {
+              'aria-label': '发货数据来源',
+              value: activeSource,
+              disabled: busy || batch.active,
+              onChange: (event) => selectSource(event.target.value),
             },
-          }),
-        ),
-        cutoffIssue && h('span', { role: 'status' }, cutoffIssue),
-        hasCutoffRange &&
-          !cutoff &&
-          h(
-            'button',
-            { disabled: busy, onClick: () => readLatestDate() },
-            busy ? '读取最新日期中…' : '读取最新可用日期',
+            h('option', { value: 'business' }, '实际发货'),
+            h('option', { value: 'local-file', disabled: state.rows == null }, '本地CSV'),
           ),
-        (state.rows != null || state.businessAttempted || business) &&
-          h(
-            'label',
-            {},
-            '发货数据来源',
-            h(
-              'select',
-              {
-                'aria-label': '发货数据来源',
-                value: activeSource,
-                disabled: busy || batch.active,
-                onChange: (event) => selectSource(event.target.value),
-              },
-              h('option', { value: 'business' }, '实际发货'),
-              h('option', { value: 'local-file', disabled: state.rows == null }, '本地CSV'),
-            ),
-          ),
-        h('span', {}, '单位 件'),
-        h(
-          Button,
-          {
-            type: 'primary',
-            className: 'dc-primary',
-            disabled: busy || batch.active || !cutoff || !hasMpsSource(),
-            onClick: sync,
-          },
-          '同步实际发货',
         ),
+      h(
+        Button,
+        {
+          type: 'primary',
+          className: 'dc-primary',
+          disabled: busy || batch.active || !cutoff || !hasMpsSource(),
+          onClick: sync,
+        },
+        '同步实际发货',
       ),
+    );
+    return h(
+      'section',
+      { hidden: !active, className: 'sp-page' },
+      active &&
+        (controlsTarget ? createPortal(shipmentControls, controlsTarget) : shipmentControls),
+      active && infoTarget && createPortal(snapshotDetails, infoTarget),
       h(
         'div',
         { className: 'dc-card sp-card', onKeyDown: batch.keyDown },
@@ -2279,6 +2279,49 @@ export function createShipment(
                 '重置',
               ),
             h(
+              'div',
+              { className: 'mps-import-action', role: 'group', 'aria-label': '发货输入' },
+              !batch.active && h(Upload, { label: '选择发货输入CSV', text: '上传发货输入', read }),
+              h(
+                CalculationHelp,
+                { title: '发货输入模板', label: '发货输入模板', icon: !batch.active },
+                h('p', null, '用于上传各基地单品的发货和库存输入。'),
+                h(
+                  'button',
+                  {
+                    className: 'mps-download',
+                    onClick: () =>
+                      downloadCsv('发货输入-模板.csv', [...columns, '近30天日均发货'], []),
+                  },
+                  '下载模板',
+                ),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'mps-import-action', role: 'group', 'aria-label': '人工预测' },
+              !batch.active &&
+                h(Upload, {
+                  label: '选择发货人工预测CSV',
+                  text: '导入人工预测',
+                  read: readForecast,
+                }),
+              h(
+                CalculationHelp,
+                { title: '人工预测模板', label: '人工预测模板', icon: !batch.active },
+                h('p', null, '用于按月份、基地和产品编码导入人工预估发货量。'),
+                h(
+                  'button',
+                  {
+                    className: 'mps-download',
+                    onClick: () =>
+                      downloadCsv(`发货人工预测-${calculationMonth}-模板.csv`, forecastColumns, []),
+                  },
+                  '下载模板',
+                ),
+              ),
+            ),
+            h(
               'button',
               {
                 className: 'mps-download',
@@ -2294,10 +2337,13 @@ export function createShipment(
           ),
         ),
         busy && h('p', { role: 'status' }, '正在读取发货数据…'),
-        !busy &&
-          sourceKind === 'business' &&
-          h('p', { className: 'sp-period', title: source }, `数据期间 ${month}-01 至 ${cutoff}`),
-        !busy && sourceKind === 'local-file' && h('p', { className: 'sp-period' }, source),
+        cutoffIssue && h('p', { role: 'status', className: 'dc-report-message' }, cutoffIssue),
+        !usableCalculationSnapshot &&
+          h(
+            'p',
+            { role: 'status', 'aria-label': '计算快照状态', className: 'dc-report-message' },
+            snapshotStatus,
+          ),
         !busy &&
           syncStatus === 'failed' &&
           activeSource === 'business' &&
@@ -2308,13 +2354,21 @@ export function createShipment(
         coefficientCategories.length > 0 &&
           h(
             'details',
-            { className: 'sp-method mps-report-details' },
+            { className: 'mps-report-details' },
             h('summary', {}, '大类发运系数'),
             coefficientPeriods?.elapsed &&
               h(
-                'p',
-                {},
-                `按 BI 发运日期统计。上月已过区间 ${coefficientPeriods.elapsed.start} 至 ${coefficientPeriods.elapsed.end}（${coefficientPeriods.elapsed.days} 天），未过区间 ${coefficientPeriods.remaining.start} 至 ${coefficientPeriods.remaining.end}（${coefficientPeriods.remaining.days} 天）。`,
+                'div',
+                { className: 'dc-toolbar dc-report-filters mps-disclosure-toolbar' },
+                h(
+                  CalculationHelp,
+                  { title: '大类发运系数口径说明' },
+                  h(
+                    'p',
+                    null,
+                    `按 BI 发运日期统计。上月已过区间 ${coefficientPeriods.elapsed.start} 至 ${coefficientPeriods.elapsed.end}（${coefficientPeriods.elapsed.days} 天），未过区间 ${coefficientPeriods.remaining.start} 至 ${coefficientPeriods.remaining.end}（${coefficientPeriods.remaining.days} 天）。`,
+                  ),
+                ),
               ),
             h(
               'div',
@@ -2581,30 +2635,6 @@ export function createShipment(
             ),
         ),
         !rows.length && h('p', { className: 'dc-empty' }, '暂无数据'),
-        h(
-          'div',
-          { className: 'dc-card-foot' },
-          !batch.active && h(Upload, { label: '选择发货输入CSV', text: '上传输入', read }),
-          !batch.active &&
-            h(Upload, { label: '选择发货人工预测CSV', text: '导入人工预测', read: readForecast }),
-          h(
-            'button',
-            {
-              className: 'mps-download',
-              onClick: () =>
-                downloadCsv(`发货人工预测-${calculationMonth}-模板.csv`, forecastColumns, []),
-            },
-            '人工预测模板',
-          ),
-          h(
-            'button',
-            {
-              className: 'mps-download',
-              onClick: () => downloadCsv('发货输入-模板.csv', [...columns, '近30天日均发货'], []),
-            },
-            'CSV模板',
-          ),
-        ),
       ),
       formulas,
     );

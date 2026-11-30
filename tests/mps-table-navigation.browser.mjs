@@ -185,7 +185,7 @@ async function checkScrolledTable(table, frame) {
   const board = frame.locator('.ap-board-body');
   const before = await board.evaluate((element) => element.scrollTop);
   await board.evaluate((element) => {
-    element.scrollTop = Math.max(0, element.scrollTop - 50);
+    element.scrollTop += element.scrollTop > 0 ? -50 : 50;
   });
   assert.notEqual(
     await board.evaluate((element) => element.scrollTop),

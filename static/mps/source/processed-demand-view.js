@@ -1060,7 +1060,6 @@ export function createProcessedDemand(
         h(
           react.Fragment,
           null,
-          h(DemandAdjustmentUpload, { draft, result, batch, table, apply: applyBatch }),
           detailTable,
           !rows.length && h('p', { className: 'wf-note' }, '暂无匹配的基地 SKU'),
         ),
@@ -1084,6 +1083,7 @@ export function createProcessedDemand(
             h('option', { value: 'base' }, '按基地查看'),
             h('option', { value: 'national' }, '全国汇总查看'),
           ),
+          h(DemandAdjustmentUpload, { draft, result, batch, table, apply: applyBatch }),
           h('button', { className: 'mps-download', onClick: exportScope }, '下载当前范围需求'),
         ),
       ),
@@ -1099,8 +1099,9 @@ export function createProcessedDemand(
           },
           h('summary', null, `需求调整记录（${draft.adjustments.history.length}条）`),
           historyOpen &&
-            card(
-              '需求调整记录',
+            h(
+              'section',
+              { 'aria-label': '需求调整记录' },
               table(
                 '需求调整记录',
                 ['对象', '操作', '数量', '原因', '备注', '时间'],

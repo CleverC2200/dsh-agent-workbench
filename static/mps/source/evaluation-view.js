@@ -1,4 +1,5 @@
 import { downloadWorkbook } from './workbook.js';
+import { createCalculationHelp } from './calculation-help.js';
 import { renderTablePagination } from './report-page.js';
 import {
   compareBusinessRows,
@@ -149,6 +150,7 @@ export function planContext(plan, visible, { base, month }) {
 export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
   const CapacityReport = createCapacityReport(react, { downloadCsv, Dialog });
   const CapacityScopeView = createCapacityScopeView(react);
+  const CalculationHelp = createCalculationHelp(react);
   const { useSkuLabel } = createTablePresentation(react);
   const h = react.createElement;
   const plannedFields = [
@@ -173,6 +175,8 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
     '实际期末库存',
     '未满足供应量',
   ];
+  const balancePriority = ['demand', 'closingInventory', 'unfulfilled'];
+  const balanceRemaining = plannedFields.filter((field) => !balancePriority.includes(field));
   const known = (rows, read) => {
     const values = rows.map(read).filter(valid);
     return {
@@ -472,7 +476,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         }),
       );
     };
-    const disclosure = (name, count, body) =>
+    const disclosure = (name, count, body, controls) =>
       h(
         'details',
         {
@@ -489,7 +493,18 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
           name,
           count === null ? null : h('span', { className: 'dc-count' }, `${count}条`),
         ),
-        expanded[name] ? body() : null,
+        expanded[name] &&
+          h(
+            react.Fragment,
+            null,
+            controls &&
+              h(
+                'div',
+                { className: 'dc-toolbar dc-report-filters mps-disclosure-toolbar wf-filters' },
+                controls,
+              ),
+            body(),
+          ),
       );
     const active = Boolean(plan?.summary.totalRows && !stale && !executing && !error);
     const waitingForFirstResult = preparingInputs && !plan;
@@ -836,8 +851,17 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                 h(
                   'tr',
                   null,
-                  ['计划月', '基地', ...labels, '状态 / 明细'].map((name) =>
-                    h('th', { key: name, scope: 'col' }, reportColumnHeading(name)),
+                  ['计划月', '基地', ...balancePriority, '状态 / 明细', ...balanceRemaining].map(
+                    (field) =>
+                      h(
+                        'th',
+                        {
+                          key: field,
+                          scope: 'col',
+                          className: field === '状态 / 明细' ? 'wf-plan-balance-status' : undefined,
+                        },
+                        reportColumnHeading(labels[plannedFields.indexOf(field)] ?? field),
+                      ),
                   ),
                 ),
               ),
@@ -857,7 +881,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                           { className: reportOpen === key ? 'wf-plan-selected' : undefined },
                           h('td', null, group.month),
                           h('td', null, group.base),
-                          ...plannedFields.map((field) =>
+                          ...balancePriority.map((field) =>
                             h(
                               'td',
                               { key: field, className: 'wf-plan-number' },
@@ -866,7 +890,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                           ),
                           h(
                             'td',
-                            null,
+                            { className: 'wf-plan-balance-status' },
                             h(
                               'span',
                               { className: 'wf-plan-row-status' },
@@ -888,6 +912,13 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                                 onClick: () => setReportOpen(reportOpen === key ? null : key),
                               },
                               `${reportOpen === key ? '收起' : '展开'} ${numberText(group.rows.length)} 条基地 SKU 记录`,
+                            ),
+                          ),
+                          ...balanceRemaining.map((field) =>
+                            h(
+                              'td',
+                              { key: field, className: 'wf-plan-number' },
+                              metric(group.rows, field),
                             ),
                           ),
                         ),
@@ -1028,42 +1059,13 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                 ),
               )
             : null,
-          disclosure('查看分类问题明细', issues.length, () =>
-            h(
-              react.Fragment,
-              null,
-              h(
-                'label',
-                null,
-                '问题分类',
-                h(
-                  'select',
-                  {
-                    'aria-label': '问题分类筛选',
-                    value: issueKind,
-                    onChange: (event) => {
-                      setIssueKind(event.target.value);
-                      setDetailPages((value) => ({ ...value, classifiedIssues: 0 }));
-                    },
-                  },
-                  h('option', { value: '' }, '全部'),
-                  issueKinds.map((kind) => h('option', { key: kind, value: kind }, kind)),
-                ),
-              ),
+          disclosure(
+            '查看分类问题明细',
+            issues.length,
+            () =>
               paginate(
                 '分类问题明细',
-                [
-                  '需求月份',
-                  '问题分类',
-                  '基地',
-                  '产品编码',
-                  '产品名称',
-                  '上游原因组',
-                  '来源标签 / 所属月',
-                  '源值与证据',
-                  '源表 / 字段',
-                  '核对处理',
-                ],
+                ['需求月份', '问题分类', '基地', '产品编码', '源值与证据', '产品名称'],
                 selectedIssues,
                 'classifiedIssues',
                 (row) => [
@@ -1071,13 +1073,50 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                   row.kind,
                   row.base,
                   row.code,
+                  h(
+                    react.Fragment,
+                    null,
+                    h('span', { className: 'wf-evidence-preview' }, row.reason),
+                    h(
+                      CalculationHelp,
+                      {
+                        label: '查看证据',
+                        title: `${row.month} ${row.base} ${row.code} · ${row.kind}`,
+                      },
+                      h('p', { className: 'wf-evidence-text' }, row.reason),
+                      row.causeGroupId && h('p', null, `上游原因组 ${row.causeGroupId}`),
+                      h(
+                        'p',
+                        null,
+                        `来源标签 / 所属月 · ${row.tags || '未提供'} / ${row.sourceMonth || '未提供'}`,
+                      ),
+                      h(
+                        'p',
+                        { className: 'wf-evidence-text' },
+                        `源表 / 字段 · ${row.sourceTable} / ${row.sourceFields}`,
+                      ),
+                      h('p', { className: 'wf-evidence-text' }, `核对处理 · ${row.action}`),
+                    ),
+                  ),
                   row.name,
-                  row.causeGroupId,
-                  `${row.tags || '未提供'} / ${row.sourceMonth || '未提供'}`,
-                  row.reason,
-                  `${row.sourceTable} / ${row.sourceFields}`,
-                  row.action,
                 ],
+              ),
+            h(
+              'label',
+              null,
+              '问题分类',
+              h(
+                'select',
+                {
+                  'aria-label': '问题分类筛选',
+                  value: issueKind,
+                  onChange: (event) => {
+                    setIssueKind(event.target.value);
+                    setDetailPages((value) => ({ ...value, classifiedIssues: 0 }));
+                  },
+                },
+                h('option', { value: '' }, '全部'),
+                issueKinds.map((kind) => h('option', { key: kind, value: kind }, kind)),
               ),
             ),
           ),

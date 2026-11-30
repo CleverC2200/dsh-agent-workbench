@@ -128,30 +128,22 @@ export function createPoolExceptionReport(react, { downloadCsv }) {
       },
       '下载当前池外异常明细',
     );
+    const kindButtons = Object.entries(kinds).map(([key, label]) =>
+      h(
+        'button',
+        {
+          key,
+          className: 'mps-pool-filter',
+          'aria-pressed': kind === key,
+          onClick: () => {
+            setKind(key);
+            setPage(0);
+          },
+        },
+        `${label}（${key === 'total' ? records.length : groups[key].length}${key === 'total' ? '项' : '条'}）`,
+      ),
+    );
     const content = [
-      h(
-        'div',
-        { className: 'dc-toolbar' },
-        Object.entries(kinds).map(([key, label]) =>
-          h(
-            'button',
-            {
-              key,
-              'aria-pressed': kind === key,
-              onClick: () => {
-                setKind(key);
-                setPage(0);
-              },
-            },
-            `${label}（${key === 'total' ? records.length : groups[key].length}${key === 'total' ? '项' : '条'}）`,
-          ),
-        ),
-      ),
-      h(
-        'p',
-        { role: 'status', className: 'dc-card-note' },
-        `当前查看${kinds[kind]}，共${rows.length}${kind === 'total' ? '项' : '条'}`,
-      ),
       react.cloneElement(
         table(
           `${kinds[kind]}明细`,
@@ -177,9 +169,14 @@ export function createPoolExceptionReport(react, { downloadCsv }) {
       collapsible
         ? h(
             'details',
-            { className: 'wf-exception-report mps-report-details', open: true },
+            { className: 'mps-report-details', open: true },
             h('summary', null, title),
-            download,
+            h(
+              'div',
+              { className: 'dc-toolbar dc-report-filters mps-disclosure-toolbar' },
+              kindButtons,
+              download,
+            ),
             ...content,
           )
         : h(
@@ -187,8 +184,9 @@ export function createPoolExceptionReport(react, { downloadCsv }) {
             null,
             h(
               'div',
-              { className: 'dc-card-head mps-report-heading' },
+              { className: 'dc-card-head mps-report-heading mps-table-heading' },
               h('h3', null, title),
+              kindButtons,
               download,
             ),
             ...content,
