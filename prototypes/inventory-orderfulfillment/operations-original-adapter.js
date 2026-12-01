@@ -6,6 +6,7 @@ import { enrichOriginalData, operationsBaseNames } from './operations-original-d
 import { bindDocumentedPendingShortages } from './operations-document-shortage.mjs';
 import { documentedNextDeadline } from './operations-document-metrics.mjs';
 import { operationsViewInvalidations } from './operations-view-cache.mjs';
+import { operationsTooltip } from './operations-tooltip.mjs';
 import {
   documentedProgressSeries,
   documentedAchievementSeries,
@@ -294,6 +295,7 @@ chart = (id, opt) => {
       node.title =
         '仅显示原因分类完整、四类数量与未开总量对平的区域；其他区域不补0；不代表全国完整原因占比';
   }
+  opt = { ...opt, tooltip: operationsTooltip(opt.tooltip) };
   const result = originalChart(id, opt),
     node = $(id);
   if (node?.textContent === '—' && chartMissingReasons[id]) node.title = chartMissingReasons[id];

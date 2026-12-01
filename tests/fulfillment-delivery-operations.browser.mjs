@@ -440,6 +440,39 @@ test('delivery operations retains original layout while binding authorized data 
   await expect(frame.locator('#kpis .kpi').nth(8).locator('.val')).toHaveText('0');
   await expect(frame.locator('#t_overview')).not.toContainText('已知');
   await expect(frame.locator('#kpis .kpi').nth(8)).toHaveAttribute('title', /可判定/);
+  const tooltip = await frame.locator('body').evaluate(() => {
+    const option = CH.c_ov_funnel.getOption().tooltip[0];
+    return {
+      mode: option.renderMode,
+      confine: option.confine,
+      text: option.formatter([
+        { axisValueLabel: '郑州', seriesName: '计划量', marker: '<span></span>', value: 5329052 },
+        { axisValueLabel: '郑州', seriesName: '开单量', marker: '<span></span>', value: null },
+      ]),
+    };
+  });
+  assert.equal(tooltip.mode, 'richText');
+  assert.equal(tooltip.confine, true);
+  assert.match(tooltip.text, /郑州}\n● 计划量：\{metric\|5,329,052件\}\n● 开单量：—/);
+  assert.doesNotMatch(tooltip.text, /<br|<span|NaN|undefined/);
+  if (process.env.OPERATIONS_TOOLTIP_SCREENSHOT) {
+    await frame.locator('body').evaluate(() => {
+      CH.c_ov_funnel.dispatchAction({ type: 'showTip', seriesIndex: 3, dataIndex: 0 });
+    });
+    await expect
+      .poll(() =>
+        frame.locator('body').evaluate(() =>
+          CH.c_ov_funnel
+            .getZr()
+            .storage.getDisplayList()
+            .some((element) => String(element.style?.text).includes('计划量：')),
+        ),
+      )
+      .toBe(true);
+    await frame
+      .locator('#c_ov_funnel')
+      .screenshot({ path: process.env.OPERATIONS_TOOLTIP_SCREENSHOT });
+  }
   assert.deepEqual(await frame.locator('body').evaluate(() => [fv(10000), fv(0), fv(NaN)]), [
     '1',
     '0',
