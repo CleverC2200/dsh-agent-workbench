@@ -11,29 +11,70 @@ const period = { type: 'WEEK', start: '2026-10-19', end: '2026-10-26' };
 test('cross-base item preview shows its authorized scope without assigning an arbitrary base', async (t) => {
   const dom = new JSDOM('<div class="wb-summary-actions"></div>');
   t.after(() => dom.window.close());
-  const scope = { key: 'authorized-items', base: '', bases: ['华东', '华南', '西南', '遂平', '郑州'] };
-  const batch = { batchId: 'item-scope-preview', period, summary: {}, short: [], long: [], unmet: [
-    { key: 'hotpot', dimension: 'item', base: '', entity: '火锅料', reason: '动销不及预期', measure: '跟进省区拉货' },
-  ] };
+  const scope = {
+    key: 'authorized-items',
+    base: '',
+    bases: ['华东', '华南', '西南', '遂平', '郑州'],
+  };
+  const batch = {
+    batchId: 'item-scope-preview',
+    period,
+    summary: {},
+    short: [],
+    long: [],
+    unmet: [
+      {
+        key: 'hotpot',
+        dimension: 'item',
+        base: '',
+        entity: '火锅料',
+        reason: '动销不及预期',
+        measure: '跟进省区拉货',
+      },
+    ],
+  };
   const page = mountReportImport({
-    document: dom.window.document, state: () => ({ ready: true, key: 'week', period, scope }),
+    document: dom.window.document,
+    state: () => ({ ready: true, key: 'week', period, scope }),
     preview: async () => ({ batch, scope, previewId: 'scoped-preview', canCommit: true }),
-    commit: async () => { throw Error('preview must not write'); }, changed() {}, ask() {},
+    commit: async () => {
+      throw Error('preview must not write');
+    },
+    changed() {},
+    ask() {},
   });
   t.after(() => page.dispose());
-  await page.apply({ kind: 'invoke', target: 'report:import-preview', action: 'preview', value: JSON.stringify(batch) });
+  await page.apply({
+    kind: 'invoke',
+    target: 'report:import-preview',
+    action: 'preview',
+    value: JSON.stringify(batch),
+  });
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(page.context().status, /预览已准备/);
-  assert.ok(dom.window.document.getElementById('wbImportNote').textContent.includes('品项汇总范围：华东、华南、西南、遂平、郑州'));
-  assert.equal(dom.window.document.querySelector('.wb-import-card h4').textContent, '品项 · 火锅料');
+  assert.ok(
+    dom.window.document
+      .getElementById('wbImportNote')
+      .textContent.includes('品项汇总范围：华东、华南、西南、遂平、郑州'),
+  );
+  assert.equal(
+    dom.window.document.querySelector('.wb-import-card h4').textContent,
+    '品项 · 火锅料',
+  );
   assert.equal(batch.unmet[0].base, '');
 });
 
 test('failed preview retains its batch for targeted Agent repair and clears it when cancelled', async (t) => {
   const dom = new JSDOM('<div class="wb-summary-actions"></div>');
   t.after(() => dom.window.close());
-  const batch = { batchId: 'weekly-repair-20261123', period, long: [{ key: 'long-3', status: '' }] };
-  let repaired = false, sent, writes = 0;
+  const batch = {
+    batchId: 'weekly-repair-20261123',
+    period,
+    long: [{ key: 'long-3', status: '' }],
+  };
+  let repaired = false,
+    sent,
+    writes = 0;
   const page = mountReportImport({
     document: dom.window.document,
     state: () => ({ ready: true, key: 'week', period, editVersion: 0 }),
@@ -41,13 +82,22 @@ test('failed preview retains its batch for targeted Agent repair and clears it w
       if (!repaired) throw Error('ORDER_IMPORT_TEXT_INVALID：long[0].status 不能为空');
       return { batch: value, previewId: 'valid-preview', canCommit: true };
     },
-    commit: async () => { writes++; },
+    commit: async () => {
+      writes++;
+    },
     changed() {},
-    ask: async (message) => { sent = message; },
+    ask: async (message) => {
+      sent = message;
+    },
   });
   t.after(() => page.dispose());
   const apply = async () => {
-    await page.apply({ kind: 'invoke', target: 'report:import-preview', action: 'preview', value: JSON.stringify(batch) });
+    await page.apply({
+      kind: 'invoke',
+      target: 'report:import-preview',
+      action: 'preview',
+      value: JSON.stringify(batch),
+    });
     await new Promise((resolve) => setImmediate(resolve));
   };
   await apply();
