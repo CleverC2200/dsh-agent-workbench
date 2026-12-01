@@ -50,7 +50,6 @@ window.OrderShortageEditor = (() => {
     root.__fulfillmentEditorOwner = mountOwner;
     const original = Array.isArray(snapshot.lines) ? snapshot.lines : [];
     if (
-      original.length > 200 ||
       original.some((line) => !line.sku) ||
       new Set(original.map((line) => String(line.sku))).size !== original.length
     )
@@ -136,11 +135,9 @@ window.OrderShortageEditor = (() => {
       capabilities.recommendationsAvailable === true && Array.isArray(capabilities.recommendations)
         ? capabilities.recommendations
         : [];
-    const recommendations = supplied
-      .filter(
-        (line, index) => line?.sku && supplied.findIndex((item) => item.sku === line.sku) === index,
-      )
-      .slice(0, 50);
+    const recommendations = supplied.filter(
+      (line, index) => line?.sku && supplied.findIndex((item) => item.sku === line.sku) === index,
+    );
     function packagingError(line) {
       if (
         capabilities.packagingValidationAvailable !== true ||
@@ -224,7 +221,6 @@ window.OrderShortageEditor = (() => {
       const draftLines = inventoryLines();
       if (
         !draftLines.length ||
-        draftLines.length > 50 ||
         lines.some((line) => line.draftQuantity === null) ||
         root.querySelector('input[aria-invalid="true"]')
       ) {
@@ -398,7 +394,6 @@ window.OrderShortageEditor = (() => {
           (lines.length !== original.length || lines.some((line) => !(line.draftQuantity > 0)))
         )
           return '当前支持调整原单商品数量，新增或删除商品请联系业务处理。';
-        if (selected().length > 50) return '一次最多提交50种商品，请减少商品数量。';
         const packaging = selected().map(packagingError).find(Boolean);
         if (packaging) return packaging;
         if (
@@ -739,7 +734,6 @@ window.OrderShortageEditor = (() => {
                 existing[field] = item[field].trim();
             continue;
           }
-          if (lines.length >= 200) break;
           lines.push({
             ...item,
             ...orderingRules(item),
@@ -1229,14 +1223,6 @@ window.OrderShortageEditor = (() => {
             page === 'catalog' ? '完成选品' : '使用',
             () => {
               if (page === 'recommendations') {
-                const additions = recommendationDrafts.filter(
-                  (line) => line.draftQuantity > 0 && !lines.some((item) => item.sku === line.sku),
-                );
-                if (lines.length + additions.length > 200) {
-                  notice = '商品数量超过窗口支持范围，请减少推荐商品。';
-                  render();
-                  return;
-                }
                 for (const item of recommendationDrafts.filter((line) => line.draftQuantity > 0)) {
                   const existing = lines.find((line) => line.sku === item.sku);
                   if (existing) existing.draftQuantity = item.draftQuantity;
@@ -1352,7 +1338,10 @@ window.OrderShortageEditor = (() => {
                 lines: (capabilities.catalogAvailable === true
                   ? lines.filter((line) => line.draftQuantity > 0)
                   : lines
-                ).map((line) => ({ sku: line.sku, quantity: line.draftQuantity })),
+                ).map((line) => ({
+                  sku: line.sku,
+                  quantity: line.draftQuantity,
+                })),
               };
               saving = true;
               notice = '';
