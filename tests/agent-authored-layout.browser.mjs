@@ -837,7 +837,7 @@ for (const [quantity, count, display] of [
         result.rows = [{ month: '2026-10-01', inventory_version: '月初' }];
       if (['source.stock-date', 'source.health-date'].includes(query.queryId))
         result.rows[0].day = '2026-10-19';
-      if (query.queryId === 'current-shortage.locations')
+      if (query.queryId === 'snapshot.page.current-orders')
         Object.assign(result.rows[0], {
           demand: quantity,
           allocated: 50,
@@ -2381,7 +2381,7 @@ test('base batch-only inventory reconciles and age drill keeps the same fields a
         row_count: 14,
         age_valid_count: 14,
       });
-    if (query.queryId === 'current-shortage.locations')
+    if (query.queryId === 'snapshot.page.current-orders')
       Object.assign(result.rows[0], {
         base: '濮阳',
         demand: 25765,
@@ -2554,7 +2554,7 @@ test('inventory status and order shortages coexist; SKU risk menu retains select
         high_stock_count: 1,
         missing_target_count: 0,
       });
-    if (query.queryId.startsWith('current-shortage.'))
+    if (query.queryId === 'snapshot.page.current-orders')
       Object.assign(result.rows[0], {
         base: '郑州',
         category: '水饺',
@@ -2627,6 +2627,12 @@ test('inventory status and order shortages coexist; SKU risk menu retains select
       (call) =>
         call.queryId === 'page.sku-detail.atomic' && call.parameters.risks.includes('无目标'),
     ),
+  );
+  assert.deepEqual(
+    calls
+      .filter((call) => call.queryId === 'snapshot.page.current-orders')
+      .map((call) => call.parameters.group_category),
+    [false, true],
   );
   assert.ok(!calls.some((call) => call.queryId === 'current-shortage.skus'));
   assert.deepEqual(errors, []);

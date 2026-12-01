@@ -7,6 +7,14 @@ export function directSourceFixture(config) {
   const fixture = structuredClone(config);
   delete fixture.dailySummary;
   for (const query of Object.values(fixture.queries)) delete query.summaryRoute;
+  const baseOrders = fixture.queries['snapshot.page.current-orders'];
+  if (baseOrders) {
+    assert.equal(baseOrders.parameterSpec.gea_p90001.name, 'summary_batch_id');
+    assert.ok(baseOrders.request.sql.includes(':gea_p90001'));
+    delete baseOrders.parameterSpec.gea_p90001;
+    delete baseOrders.request.parameters.gea_p90001;
+    baseOrders.request.sql = baseOrders.request.sql.replace(':gea_p90001', "'fixture-batch'");
+  }
   return fixture;
 }
 export async function configuredPageHtml(id) {
@@ -18,7 +26,9 @@ export async function configuredPageHtml(id) {
 }
 
 export async function configuredWire(id) {
-  const config = JSON.parse(await readFile(`lib/business/inventory-${id}/sql.config.json`, 'utf8'));
+  const config = directSourceFixture(
+    JSON.parse(await readFile(`lib/business/inventory-${id}/sql.config.json`, 'utf8')),
+  );
   return (payload) => {
     assert.deepEqual(
       Object.keys(payload)
@@ -162,6 +172,15 @@ export async function configuredWire(id) {
     }
     if (id === 'fc' && payload.queryId === 'branch-warehouse.directory')
       rows = [{ warehouse_code: '001', warehouse_name: '上海分仓', base: '华东' }];
+    if (payload.queryId === 'snapshot.page.current-orders')
+      rows = [
+        {
+          ...makeRow(0),
+          snapshot_date: date,
+          category: p.group_category ? '汤圆' : null,
+          allocated: 0,
+        },
+      ];
     if (payload.queryId.startsWith('current-shortage.')) {
       const types = ['qll', 'apsplan'].includes(id)
         ? ['基地', '分仓']
