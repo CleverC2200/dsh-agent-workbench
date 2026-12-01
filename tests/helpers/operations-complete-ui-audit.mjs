@@ -14,6 +14,71 @@ export async function auditCompleteOperationsUi(page, frame, output) {
     '缺货排产',
     '仓点待发',
   ];
+  if (process.env.OPERATIONS_AUDIT_PERFORMANCE) {
+    await frame.locator('body').evaluate(() => {
+      window.operationCalculations = 0;
+      const render = renderKPI;
+      renderKPI = (...args) => {
+        window.operationCalculations++;
+        return render(...args);
+      };
+    });
+    const timings = [];
+    for (const round of ['first', 'cached'])
+      for (const name of tabs) {
+        const before = await page.evaluate(() => window.fixtureRequests.length);
+        const calculations = await frame
+          .locator('body')
+          .evaluate(() => window.operationCalculations);
+        const start = performance.now();
+        await frame.locator('#tabs .tab').filter({ hasText: name }).click();
+        await expect(frame.locator('#mCheck')).toContainText('已读取', { timeout: 60000 });
+        await page.waitForTimeout(100);
+        timings.push({
+          round,
+          name,
+          ms: Math.round(performance.now() - start),
+          queries: (await page.evaluate(() => window.fixtureRequests.length)) - before,
+          calculations:
+            (await frame.locator('body').evaluate(() => window.operationCalculations)) -
+            calculations,
+        });
+        if (process.env.OPERATIONS_AUDIT_PERFORMANCE === 'after' && round === 'cached') {
+          const beforeRender = await frame.locator('table:visible').allTextContents();
+          const key = {
+            全局总览: 'overview',
+            基地视角: 'base',
+            区域下钻: 'region',
+            未开订单诊断: 'unopen',
+            品项视角: 'item',
+            缺货排产: 'shortage',
+            仓点待发: 'warehouse',
+          }[name];
+          await frame.locator('body').evaluate((_node, key) => RENDER[key](), key);
+          const afterRender = await frame.locator('table:visible').allTextContents();
+          assert.ok(
+            JSON.stringify(beforeRender) === JSON.stringify(afterRender),
+            'cached table data must match a fresh render for ' + name,
+          );
+        }
+      }
+    const result = {
+      timings,
+      firstMs: timings.filter((x) => x.round === 'first').reduce((n, x) => n + x.ms, 0),
+      cachedMs: timings.filter((x) => x.round === 'cached').reduce((n, x) => n + x.ms, 0),
+      calculations: timings.reduce((n, x) => n + x.calculations, 0),
+    };
+    if (process.env.OPERATIONS_AUDIT_PERFORMANCE === 'after')
+      assert.ok(
+        timings.filter((row) => row.round === 'cached').every((row) => row.calculations === 0),
+        'cached views must not rebuild the full projection for unchanged nodes',
+      );
+    await writeFile(
+      output.replace('.json', '-performance-' + process.env.OPERATIONS_AUDIT_PERFORMANCE + '.json'),
+      JSON.stringify(result, null, 2),
+    );
+    return result;
+  }
   for (const name of tabs) {
     await frame.locator('#tabs .tab').filter({ hasText: name }).click();
     await expect(frame.locator('#mCheck')).toContainText('已读取', { timeout: 30000 });

@@ -1,4 +1,4 @@
-export function createOperationsLoader({ cache, read, changed, status }) {
+export function createOperationsLoader({ cache, read, changed, status, unchanged }) {
   let generation = 0,
     view = 0,
     running = 0;
@@ -10,14 +10,22 @@ export function createOperationsLoader({ cache, read, changed, status }) {
       const job = queue.shift();
       running++;
       Promise.resolve()
-        .then(() => {
+        .then(async () => {
           if (job.generation !== generation) throw stale();
-          return read(job.name);
+          try {
+            return await read(job.name);
+          } catch (error) {
+            if (job.generation !== generation) throw stale();
+            if (!/GEA_SQL_UNAVAILABLE/.test(String(error.code ?? '') + ' ' + String(error.message)))
+              throw error;
+            return read(job.name);
+          }
         })
         .then((result) => {
           if (job.generation !== generation) throw stale();
+          const previous = cache.get(job.name);
           cache.set(job.name, result);
-          changed();
+          if (!unchanged?.(job.name, previous, result)) changed(job.name);
           job.resolve(result);
         })
         .catch(job.reject)
@@ -28,32 +36,38 @@ export function createOperationsLoader({ cache, read, changed, status }) {
         });
     }
   }
-  function request(name) {
-    if (cache.has(name)) return Promise.resolve(cache.get(name));
+  function request(name, refresh, priority) {
     if (flights.has(name)) return flights.get(name).promise;
-    const job = { name, generation };
+    if (!refresh && cache.has(name)) return Promise.resolve(cache.get(name));
+    const job = { name, generation, priority };
     job.promise = new Promise((resolve, reject) => Object.assign(job, { resolve, reject }));
     flights.set(name, job);
     queue.push(job);
+    queue.sort((a, b) => b.priority - a.priority);
     pump();
     return job.promise;
   }
   return {
-    async load(names) {
+    async load(names, { refresh = [] } = {}) {
       const current = generation,
         selected = ++view,
         failures = [];
+      const wanted = new Set(['plan.base', ...names]);
+      for (const job of queue) if (wanted.has(job.name)) job.priority = selected;
+      queue.sort((a, b) => b.priority - a.priority);
       status('读取中…');
       const collect = async (name) => {
         try {
-          await request(name);
+          await request(name, refresh.includes(name), selected);
         } catch (error) {
+          if (current === generation && refresh.includes(name) && cache.has(name)) {
+            cache.delete(name);
+            changed(name);
+          }
           failures.push(name + '：' + String(error.message).slice(0, 80));
         }
       };
-      await collect('plan.base');
-      if (current !== generation) return;
-      await Promise.all([...new Set(names)].filter((name) => name !== 'plan.base').map(collect));
+      await Promise.all([...wanted].map(collect));
       if (current !== generation || selected !== view) return;
       status(failures.length ? '部分数据未读取：' + failures.join('；') : '已读取当前用户授权数据');
     },

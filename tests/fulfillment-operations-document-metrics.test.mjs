@@ -10,7 +10,44 @@ import {
   documentedAssessmentQuantity,
   documentedOrderEligible,
   reconcileDocumentedDemand,
+  documentedDeadlineSummary,
+  documentedNextDeadline,
 } from '../prototypes/inventory-orderfulfillment/operations-document-metrics.mjs';
+test('cached projections refresh at the next Shanghai deadline rather than using unchanged plan nodes to hide time changes', () => {
+  const now = Date.parse('2026-12-01T10:00:00+08:00');
+  const entries = [
+    {
+      source: [
+        { lastbillingdate: '2026-12-01 09:59:59' },
+        { lastbillingdate: null },
+        { lastbillingdate: '2026-12-01 10:00:01' },
+      ],
+    },
+  ];
+  assert.equal(documentedNextDeadline(entries, now), now + 1001);
+  assert.equal(documentedNextDeadline(entries, now + 1002), Infinity);
+});
+test('deadline summaries retain known overdue amounts and keep mixed deadlines or organizations unresolved', () => {
+  const make = (qty, times, scopeKnown = true) => ({
+    quantity: { adjusted_qty: qty },
+    source: times.map((lastbillingdate) => ({ lastbillingdate })),
+    scopeKnown,
+  });
+  const result = documentedDeadlineSummary(
+    [
+      make(10, ['2026-11-30 09:00:00']),
+      make(5, ['2026-12-02 09:00:00']),
+      make(9, [null]),
+      make(8, ['2026-11-30 09:00:00'], false),
+      make(6, ['2026-11-30 09:00:00', '2026-12-02 09:00:00']),
+    ],
+    Date.parse('2026-12-01T10:00:00+08:00'),
+  );
+  assert.ok(Number.isNaN(result.overdue));
+  assert.equal(result.overdueKnown, 10);
+  assert.equal(result.notDueKnown, 5);
+  assert.deepEqual(result.deadlineCoverage, { known: 2, unknown: 3, total: 5 });
+});
 
 test('confirmed virtual flag keeps null and zero but excludes only one and two', () => {
   for (const flag of [null, undefined, '', 0, '0', 3])

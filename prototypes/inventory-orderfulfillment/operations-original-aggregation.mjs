@@ -63,7 +63,23 @@ function summarize(rows, today, get = (row) => row['合计']) {
     orders: rows.length,
     unprepared: total(rows, (row) => get(row).unprepared),
     ...Object.fromEntries(bands.map((key) => [key, 0])),
+    known: Object.fromEntries(
+      ['qty', 'unprepared'].map((field) => {
+        const selected = rows.filter((row) => finite(get(row)[field]));
+        return [
+          field,
+          selected.length ? selected.reduce((sum, row) => sum + get(row)[field], 0) : NaN,
+        ];
+      }),
+    ),
+    coverage: {
+      total: rows.length,
+      qty: rows.filter((row) => finite(get(row).qty)).length,
+      unprepared: rows.filter((row) => finite(get(row).unprepared)).length,
+      age: 0,
+    },
   };
+  Object.assign(result.known, Object.fromEntries(bands.map((key) => [key, 0])));
   for (const row of rows) {
     const time = shanghaiTime(row.date);
     const day = time === null ? null : new Date(time + 8 * 3600000).toISOString().slice(0, 10);
@@ -75,8 +91,11 @@ function summarize(rows, today, get = (row) => row['合计']) {
       for (const key of bands) result[key] = NaN;
       continue;
     }
+    result.coverage.age++;
+    result.known[bands[age < 3 ? 0 : age < 6 ? 1 : age < 10 ? 2 : 3]]++;
     result[bands[age < 3 ? 0 : age < 6 ? 1 : age < 10 ? 2 : 3]]++;
   }
+  if (!result.coverage.age) for (const key of bands) result.known[key] = NaN;
   return result;
 }
 const rateKeys = ['rate95', 'rate90_95', 'rate80_90', 'rate70_80', 'rateBelow70', 'unallocated'];
@@ -369,11 +388,16 @@ export function knownShortageSummary(rows) {
       Number.isFinite(row.shipDays) && row.shipDays >= 17 && (row.prodToday > 0 || row.prod1 > 0),
   );
   const qty = lacking.reduce((sum, row) => sum - row[field], 0);
+  const five = rows.filter((row) => Number.isFinite(row.lack5d));
+  const fiveLacking = five.filter((row) => row.lack5d < 0);
   return {
     knownSkus: known.length,
     totalSkus: rows.length,
     qty: known.length ? qty : NaN,
     skus: known.length ? lacking.length : NaN,
+    fiveKnown: five.length,
+    fiveQty: five.length ? fiveLacking.reduce((sum, row) => sum - row.lack5d, 0) : NaN,
+    fiveSkus: five.length ? fiveLacking.length : NaN,
     turnSkus: turn.length,
     turnLackQty: turn.some((row) => Number.isFinite(row[field]))
       ? turn

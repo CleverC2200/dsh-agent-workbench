@@ -1,12 +1,58 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { enrichOriginalData } from '../prototypes/inventory-orderfulfillment/operations-original-data.mjs';
+import {
+  enrichOriginalData,
+  operationsBaseNames,
+} from '../prototypes/inventory-orderfulfillment/operations-original-data.mjs';
 import { readFile } from 'node:fs/promises';
 import {
   operationsCustomerGroups,
   knownOrderPlanSummary,
   bindPendingBreakdowns,
+  knownShortageSummary,
 } from '../prototypes/inventory-orderfulfillment/operations-original-aggregation.mjs';
+test('bases with stock or orders remain visible when the current month has no plan rows', () => {
+  const cache = new Map([
+    ['plan.base', { rows: [{ base: '郑州' }] }],
+    ['stock.sku', { rows: [{ base: '西南' }] }],
+    ['orders.facts', { rows: [{ belong_base: '濮阳' }, { belong_base: null }] }],
+  ]);
+  assert.deepEqual(operationsBaseNames(cache), ['郑州', '西南', '濮阳', '归属未知']);
+});
+test('partial age and quantity summaries retain known subtotals separately from full totals', () => {
+  const make = (date, qty) => ({
+    base: '郑州',
+    pickup: '提货点',
+    region: '大区',
+    province: '省',
+    group: '组',
+    custType: 'jxs',
+    date,
+    reasonFlags: {},
+    合计: { qty, occupied: 0, unprepared: qty },
+  });
+  const data = { orderDetail: [make('2026-12-01 09:00:00', 10), make('', NaN)], liveCharts: [] };
+  bindPendingBreakdowns(data, () => ({}), '2026-12-01');
+  const summary = data.unopenPickup[0].total;
+  assert.ok(Number.isNaN(summary.qty));
+  assert.ok(Number.isNaN(summary.d3));
+  assert.equal(summary.known.qty, 10);
+  assert.equal(summary.known.d3, 1);
+  assert.equal(summary.coverage.age, 1);
+  assert.equal(summary.coverage.total, 2);
+});
+test('five day shortage summary keeps known pools and never converts missing pools to zero', () => {
+  const result = knownShortageSummary([
+    { lackNow: -2, lack5d: -7 },
+    { lackNow: 0, lack5d: 0 },
+    { lackNow: NaN, lack5d: NaN },
+  ]);
+  assert.equal(result.fiveKnown, 2);
+  assert.equal(result.fiveQty, 7);
+  assert.equal(result.fiveSkus, 1);
+  assert.equal(result.totalSkus, 3);
+  assert.ok(Number.isNaN(knownShortageSummary([{ lack5d: NaN }]).fiveQty));
+});
 test('independently complete rate groups draw without claiming a complete global distribution', () => {
   const order = (base, quantity) => ({
     base,
@@ -1058,7 +1104,13 @@ test('warehouse stock uses an unambiguous visible physical pool without assignin
         },
       ],
       'warehouse.stock': [
-        { base: '华南', warehouse_code: 'W1', stock_qty: 12000, stock_date: '20261125' },
+        {
+          base: '华南',
+          warehouse_code: 'W1',
+          warehouse: '编码对应的仓库',
+          stock_qty: 12000,
+          stock_date: '20261125',
+        },
       ],
     }),
     template,
@@ -1066,6 +1118,7 @@ test('warehouse stock uses an unambiguous visible physical pool without assignin
   );
   assert.equal(data.warehouse[0].base, '郑州');
   assert.equal(data.warehouse[0].total.stock, 12000);
+  assert.equal(data.warehouse[0].name, '编码对应的仓库');
   assert.ok(data.warehouse.every((row) => row.stockShared));
   const ambiguous = fresh();
   enrichOriginalData(

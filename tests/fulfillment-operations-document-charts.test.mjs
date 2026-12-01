@@ -7,7 +7,24 @@ import {
   documentedAchievementSeries,
   documentedItemRateGroups,
   documentedRegionalCausePie,
+  documentedRateGroups,
 } from '../prototypes/inventory-orderfulfillment/operations-document-charts.mjs';
+test('rate distributions retain valid samples inside an incomplete group without changing the full denominator', () => {
+  const result = documentedRateGroups(
+    [
+      { base: '郑州', 合计: { qty: 10, occupied: 10 } },
+      { base: '郑州', 合计: { qty: 20, occupied: 0 } },
+      { base: '郑州', 合计: { qty: NaN, occupied: 0 } },
+      { base: '西南', 合计: { qty: NaN, occupied: 0 } },
+    ],
+    'base',
+  );
+  assert.equal(result.length, 1);
+  assert.equal(result[0].known, 2);
+  assert.equal(result[0].unknown, 1);
+  assert.equal(result[0].counts.rate95, 1);
+  assert.equal(result[0].quantities.unallocated, 20);
+});
 test('item rate samples exclude unresolved item membership and retain unknown coverage instead of falling back to the global distribution', () => {
   const rows = [
     {

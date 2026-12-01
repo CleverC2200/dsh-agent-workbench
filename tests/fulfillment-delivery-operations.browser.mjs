@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { delimiter, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { chromium, expect } from '@playwright/test';
 import { prepareFulfillmentPresentation } from '../prototypes/inventory-orderfulfillment/prepare-presentation.mjs';
@@ -20,10 +21,15 @@ import { auditCompleteOperationsUi } from './helpers/operations-complete-ui-audi
 import { auditOperationsTables } from './helpers/operations-table-audit.mjs';
 
 test('delivery operations retains original layout while binding authorized data and clearing identity changes', async (t) => {
-  const root = 'prototypes/inventory-orderfulfillment/';
+  const root =
+    process.env.OPERATIONS_PERFORMANCE_SOURCE_ROOT ?? 'prototypes/inventory-orderfulfillment/';
+  const operationsPlugin = process.env.OPERATIONS_PERFORMANCE_SOURCE_ROOT
+    ? (await import(pathToFileURL(resolve(root, 'delivery-operations-build.mjs')).href))
+        .deliveryOperationsPlugin
+    : deliveryOperationsPlugin;
   const original = await readFile(root + 'delivery-operations.html');
   let loadDocument;
-  deliveryOperationsPlugin().setup({
+  operationsPlugin().setup({
     onLoad(_options, handler) {
       loadDocument = handler;
     },
@@ -56,7 +62,7 @@ test('delivery operations retains original layout while binding authorized data 
     format: 'iife',
     platform: 'browser',
     target: 'es2022',
-    plugins: [deliveryOperationsPlugin()],
+    plugins: [operationsPlugin()],
     nodePaths: (process.env.WORKBENCH_BROWSER_NODE_PATH ?? '').split(delimiter).filter(Boolean),
   });
   const styles = await Promise.all(
@@ -346,7 +352,7 @@ test('delivery operations retains original layout while binding authorized data 
       operationsDatasets[name].columns,
     );
   await page.evaluate(
-    ({ records, columns }) => {
+    ({ records, columns, replyDelay }) => {
       window.fixtureRequests = [];
       window.fixtureDenied = false;
       const channel = new MessageChannel();
@@ -377,7 +383,9 @@ test('delivery operations retains original layout while binding authorized data 
                 configVersion: 'fixture-v1',
               };
         }
-        channel.port1.postMessage({ type: 'response', id: data.id, result });
+        const reply = () => channel.port1.postMessage({ type: 'response', id: data.id, result });
+        if (replyDelay) setTimeout(reply, replyDelay);
+        else reply();
       };
       window.postMessage(
         {
@@ -395,6 +403,7 @@ test('delivery operations retains original layout while binding authorized data 
     },
     {
       records,
+      replyDelay: process.env.OPERATIONS_AUDIT_PERFORMANCE ? 90 : 0,
       columns: Object.fromEntries([
         ...Object.entries(operationsDatasets).map(([name, dataset]) => [name, dataset.columns]),
         ...Array.from(operationsPacketDatasets, (name) => [
@@ -670,11 +679,20 @@ test('delivery operations retains original layout while binding authorized data 
       bases: [...BASES],
       charts: D.liveCharts,
       tab: unopenTab,
+      orders: D.orderDetail,
     };
     try {
       const known = Object.fromEntries(RATE_DEF.map((r, i) => [r.k, i === 0 ? 10 : 0]));
       const missing = Object.fromEntries(RATE_DEF.map((r) => [r.k, NaN]));
       D.baseRate = { 完整: known, 缺失: missing };
+      D.orderDetail = [
+        ...Array.from({ length: 10 }, () => ({
+          base: '完整',
+          custType: '完整组',
+          合计: { qty: 1, occupied: 1 },
+        })),
+        { base: '缺失', custType: '缺失组', 合计: { qty: NaN, occupied: NaN } },
+      ];
       BASES.splice(0, BASES.length, { base: '完整' }, { base: '缺失' });
       D.liveCharts = ['c_base_rate', 'c_rate_dist'];
       renderBase();
@@ -697,6 +715,7 @@ test('delivery operations retains original layout while binding authorized data 
     } finally {
       D.baseRate = previous.rates;
       D.rateDist = previous.distributions;
+      D.orderDetail = previous.orders;
       D.liveCharts = previous.charts;
       unopenTab = previous.tab;
       BASES.splice(0, BASES.length, ...previous.bases);
@@ -723,6 +742,28 @@ test('delivery operations retains original layout while binding authorized data 
   assert.match(await readFile(await downloaded.path(), 'utf8'), /已知 0\.001/);
   await downloaded.delete();
   await auditOperationsTables(frame);
+  const planReadsBefore = await page.evaluate(
+    () =>
+      window.fixtureRequests.filter((request) => request.queryId === 'operations.plan.base').length,
+  );
+  const tomorrow =
+    Date.parse((process.env.OPERATIONS_AUDIT_DATE ?? '2026-11-25') + 'T08:00:00Z') + 86400000;
+  await page.evaluate((time) => {
+    Date.now = () => time;
+  }, tomorrow);
+  await frame.locator('body').evaluate((_node, time) => {
+    Date.now = () => time;
+  }, tomorrow);
+  await frame.locator('#tabs .tab').filter({ hasText: '全局总览' }).click();
+  await expect(frame.locator('#mCheck')).toContainText('已读取');
+  assert.ok(
+    (await page.evaluate(
+      () =>
+        window.fixtureRequests.filter((request) => request.queryId === 'operations.plan.base')
+          .length,
+    )) > planReadsBefore,
+    'a new Shanghai day must invalidate cached data',
+  );
   await page.evaluate(() => {
     window.fixtureDenied = true;
     window.fixturePort.postMessage({ type: 'identity-changed' });
