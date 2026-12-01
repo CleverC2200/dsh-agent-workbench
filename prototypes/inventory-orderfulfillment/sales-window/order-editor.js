@@ -31,7 +31,7 @@ window.OrderShortageEditor = (() => {
     dms: snapshot.dmsOrderNo || snapshot.orderNo || '—',
   });
   const route = (snapshot) =>
-    snapshot.credit?.status === 'insufficient'
+    snapshot.credit && snapshot.credit.status !== 'sufficient'
       ? 'credit'
       : number(snapshot.satisfactionRate) !== null &&
           number(snapshot.satisfactionRate) >= 90 &&
@@ -159,7 +159,13 @@ window.OrderShortageEditor = (() => {
       draftQuantity: 0,
     }));
     let page =
-        state.view === 'details' ? 'details' : state.view === 'price' ? 'price' : route(snapshot),
+        state.view === 'details'
+          ? 'details'
+          : state.view === 'price'
+            ? 'price'
+            : state.view === 'credit'
+              ? 'credit'
+              : route(snapshot),
       search = '',
       category = '全部',
       subCategory = '全部';
@@ -363,7 +369,8 @@ window.OrderShortageEditor = (() => {
     }
     function reason() {
       if (!editable) return capabilities.reason || taskNotice();
-      if (snapshot.credit?.status === 'insufficient') return '信用额度不足，需先补充并经后台核验。';
+      if (snapshot.credit && snapshot.credit.status !== 'sufficient')
+        return snapshot.credit.message || '信用额度尚未通过核验，请先复核。';
       if (
         !priceRecalculationEnabled &&
         ((snapshot.priceStatus && snapshot.priceStatus !== 'READY') ||
@@ -458,7 +465,7 @@ window.OrderShortageEditor = (() => {
         priceRecalculationEnabled &&
         inventoryPhase === 'ready' &&
         inventoryResult &&
-        snapshot.credit?.status !== 'insufficient'
+        (!snapshot.credit || snapshot.credit.status === 'sufficient')
       ) {
         originalNotice.textContent = inventoryResult.pricesReady
           ? ''
@@ -914,11 +921,45 @@ window.OrderShortageEditor = (() => {
                 ? '信用额度校验未通过，具体缺口金额未提供。'
                 : '信用额度校验结果与缺口金额需核实，请联系业务确认。',
           ),
-          node('p', '请联系业务核实额度补充结果，以后台核验为准。'),
+          node(
+            'p',
+            notice ||
+              snapshot.credit?.message ||
+              '确认后查询下单剩余额度，与重新核价后的本次订单总金额比较，以后台核验为准。',
+          ),
         );
         panel.append(
-          button('确认', () => {}, true, 'editor-primary'),
-          button('返回', () => window.close()),
+          button(
+            saving ? '核验中…' : '确认',
+            async () => {
+              if (
+                saving ||
+                state.status !== 'pending' ||
+                state.permissions?.canAct !== true ||
+                state.previewOnly === true ||
+                typeof state.onCreditRecheck !== 'function'
+              )
+                return;
+              saving = true;
+              notice = '';
+              render();
+              try {
+                await state.onCreditRecheck();
+              } catch (error) {
+                notice = error.message;
+              } finally {
+                saving = false;
+                if (root.dataset.page === 'credit') render();
+              }
+            },
+            saving ||
+              state.status !== 'pending' ||
+              state.permissions?.canAct !== true ||
+              state.previewOnly === true ||
+              typeof state.onCreditRecheck !== 'function',
+            'editor-primary',
+          ),
+          button('返回', () => window.close(), saving),
         );
         body.append(infoBlock(), panel);
         root.append(header, body);

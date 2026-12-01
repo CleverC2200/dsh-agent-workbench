@@ -36,8 +36,11 @@ const pendingOrderReason = (row) => {
       ? snapshot.lines.filter((line) => line && typeof line === 'object')
       : [],
     reasons = [];
-  if (snapshot.credit?.status === 'insufficient' || snapshot.omsEventType === 'CREDIT_CHECK_FAILED')
-    reasons.push('信用额度校验未通过，待核实补充情况。');
+  if (
+    (snapshot.credit && snapshot.credit.status !== 'sufficient') ||
+    (snapshot.omsEventType === 'CREDIT_CHECK_FAILED' && snapshot.credit?.status !== 'sufficient')
+  )
+    reasons.push(snapshot.credit?.message || '信用额度校验未通过，待核实补充情况。');
   if (
     (snapshot.omsEventType === 'PRICE_CHECK_FAILED' && !snapshot.priceRecheckedAt) ||
     [snapshot.priceStatus, ...lines.map((line) => line.priceStatus)].some(
@@ -300,7 +303,10 @@ async function load() {
           throw Error('当前不能核算库存');
         return request('/inventory-preview', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': state.csrf },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': state.csrf,
+          },
           body: JSON.stringify({ expectedVersion: state.version, draft }),
         });
       },
@@ -333,8 +339,10 @@ async function load() {
         location.assign(url.href);
       },
       view:
-        mode === 'price' && state.permissions?.canAct === true && state.status === 'pending'
-          ? 'price'
+        ['price', 'credit'].includes(mode) &&
+        state.permissions?.canAct === true &&
+        state.status === 'pending'
+          ? mode
           : mode === 'details' || state.permissions?.canAct !== true || state.status !== 'pending'
             ? 'details'
             : 'process',
@@ -350,12 +358,44 @@ async function load() {
         try {
           const receipt = await request('/price-recheck', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': state.csrf },
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': state.csrf,
+            },
             body: JSON.stringify({ expectedVersion: state.version }),
           });
           if (receipt.version) state.version = receipt.version;
           if (receipt.ready !== true)
             throw Error(receipt.message || '价格仍有异常，请核对后重试。');
+          navigation.set('view', 'process');
+          history.replaceState(null, '', '?' + navigation.toString());
+          mode = 'process';
+          await load();
+        } finally {
+          inflight = false;
+        }
+      },
+      onCreditRecheck: async () => {
+        if (
+          inflight ||
+          state.previewOnly === true ||
+          state.permissions?.canAct !== true ||
+          state.status !== 'pending'
+        )
+          return;
+        inflight = true;
+        try {
+          const receipt = await request('/credit-recheck', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': state.csrf,
+            },
+            body: JSON.stringify({ expectedVersion: state.version }),
+          });
+          if (receipt.version) state.version = receipt.version;
+          if (receipt.ready !== true)
+            throw Error(receipt.message || '信贷额度尚未通过核验，请核对后重试。');
           navigation.set('view', 'process');
           history.replaceState(null, '', '?' + navigation.toString());
           mode = 'process';
@@ -385,7 +425,10 @@ async function load() {
         try {
           const receipt = await request(modifying ? '/modify' : '/action', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': state.csrf },
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': state.csrf,
+            },
             body: JSON.stringify(submitted),
           });
           if (!['accepted', 'already_resolved'].includes(receipt.status)) {
@@ -409,7 +452,10 @@ async function load() {
                 },
                 reason: '已提交OMS，本次提交已完成，请勿重复提交。',
               },
-              orderRefresh: { status: 'waiting', message: '已提交，正在读取最新订单状态。' },
+              orderRefresh: {
+                status: 'waiting',
+                message: '已提交，正在读取最新订单状态。',
+              },
             };
             const showReceipt = () =>
               window.OrderShortageEditor.mount(document, {
@@ -603,7 +649,10 @@ element('submit').onclick = async () => {
   try {
     const receipt = await request('/action', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': state.csrf },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': state.csrf,
+      },
       body: JSON.stringify(submitted),
     });
     if (
