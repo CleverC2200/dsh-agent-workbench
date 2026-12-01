@@ -39,6 +39,7 @@ async function fixture({
   available = { A: 20, B: 0 },
   preview = false,
   canAct = true,
+  lineCount,
 } = {}) {
   const dom = new JSDOM(html, {
     runScripts: 'outside-only',
@@ -75,6 +76,13 @@ async function fixture({
       inventoryRecalculationAvailable: true,
     },
   };
+  if (lineCount !== undefined)
+    state.snapshot.lines = Array.from({ length: lineCount }, (_, index) => ({
+      ...state.snapshot.lines[0],
+      sku: 'L-' + index,
+      name: '商品' + index,
+      quantity: 40,
+    }));
   const f = {
     dom,
     document: dom.window.document,
@@ -136,7 +144,11 @@ async function fixture({
         );
       }
       state.status = 'resolved';
-      state.editor = { editable: false, canSubmit: false, modificationState: 'succeeded' };
+      state.editor = {
+        editable: false,
+        canSubmit: false,
+        modificationState: 'succeeded',
+      };
       return reply({ status: 'accepted', orderModified: true });
     }
     return reply(structuredClone(state));
@@ -165,6 +177,35 @@ function quantity(f, sku, value) {
   input.value = String(value);
   input.dispatchEvent(new f.dom.window.Event('change'));
 }
+
+for (const count of [51, 201])
+  test(`all ${count} product rows reach inventory and one confirmed modification`, async () => {
+    const available = Object.fromEntries(
+      Array.from({ length: count }, (_, index) => ['L-' + index, 1000]),
+    );
+    const f = await fixture({ lineCount: count, available });
+    try {
+      assert.equal(f.document.querySelectorAll('#orderEditor input[type="number"]').length, count);
+      quantity(f, 'L-0', 50);
+      await waitFor(() => f.reads.length >= 2 && rate(f).includes('100'));
+      assert.ok(f.reads.every((read) => read.draft.lines.length === count));
+      click(f, '提交');
+      const confirmation = confirm(f);
+      assert.equal(confirmation.disabled, false);
+      confirmation.click();
+      confirmation.click();
+      await waitFor(() => f.writes.length === 1);
+      assert.equal(f.writes[0].draft.lines.length, count);
+      assert.deepEqual(f.writes[0].draft.lines[0], {
+        sku: 'L-0',
+        quantity: 50,
+      });
+      assert.equal(f.writes[0].draft.lines.at(-1).sku, 'L-' + (count - 1));
+      assert.ok(f.writes[0].draft.inventoryHash);
+    } finally {
+      f.dom.window.close();
+    }
+  });
 
 test('quantity changes, deletion and new SKUs recalculate the whole draft by quantity rather than SKU average', async () => {
   const f = await fixture();
@@ -273,7 +314,10 @@ test('preview and read-only windows do not invoke inventory recalculation', asyn
 });
 
 test('a stock change rejected before writing can be recalculated and confirmed with a fresh fingerprint', async () => {
-  const f = await fixture({ mode: 'stock-changed', available: { A: 40, B: 60 } });
+  const f = await fixture({
+    mode: 'stock-changed',
+    available: { A: 40, B: 60 },
+  });
   try {
     click(f, '提交');
     confirm(f).click();
