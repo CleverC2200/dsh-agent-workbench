@@ -1,10 +1,10 @@
-import { sourceDetailConfig } from './fixtures/source-detail-config.mjs';
+import { directSourceFixture } from './fixtures/configured-page.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-const config = sourceDetailConfig(
+const config = directSourceFixture(
   JSON.parse(await readFile('business/inventory-aqkc/sql.config.json', 'utf8')),
 );
 const bundle = await build({
@@ -126,15 +126,11 @@ globalThis.baseSummaryHost = async (_, call) => {
           max_age: values[base].age,
         }),
       );
-  else if (id === 'current-shortage.locations.count') rows = [{ total: bases.length }];
-  else if (id === 'current-shortage.locations')
+  else if (id === 'snapshot.page.current-orders')
     rows = bases.map((base) =>
       row({
         base,
-        location_type: '基地',
-        location_code: base,
-        page_scope_total: bases.length,
-        page_row_present: 1,
+        category: call.parameters.group_category ? '汤圆' : null,
         demand: values[base].demand,
         allocated: 0,
         remaining: values[base].demand,
