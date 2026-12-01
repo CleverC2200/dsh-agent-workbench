@@ -45,7 +45,7 @@ export function confirmationDraft(input) {
       : NaN;
   draft.rate = Number.isFinite(rate) && rate >= 0 && rate <= 100 ? rate : null;
   draft.scenario =
-    draft.credit?.status === 'insufficient'
+    draft.credit && draft.credit.status !== 'sufficient'
       ? 'credit'
       : draft.rate === null
         ? 'unknown'
