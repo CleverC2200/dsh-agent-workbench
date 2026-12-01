@@ -12,6 +12,16 @@ import {
 } from '../../aqkc/web/src/lib/safety-stock-scope';
 import type { WorkbenchSqlQuery } from '../../aqkc/web/src/lib/workbench-sql-types';
 
+export function readConfiguredCurrentOrders(groupCategory: boolean, signal?: AbortSignal) {
+  const config = agentSqlConfig(sqlConfiguration);
+  const queryId = 'snapshot.page.current-orders';
+  return createAgentQueries(config).read(
+    queryId,
+    { group_category: groupCategory },
+    { signal, requiredColumns: config.queries[queryId].resultColumns },
+  );
+}
+
 export async function readConfiguredStock(
   query: WorkbenchSqlQuery,
   options: { signal?: AbortSignal; execute?: any; now?: Date } = {},
