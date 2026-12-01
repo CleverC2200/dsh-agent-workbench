@@ -1399,7 +1399,7 @@ function Kpi({
               : title === '当前订单'
                 ? currentOrderMetricScopes.orderQuantity
                 : title === '订单满足率'
-                  ? '当月已发货订单行：逐行限额发货量合计÷同池原订货量合计；每行发货量以订货量为上限'
+                  ? '当月考核订单的满足率，按 1 减逐行缺货量合计除以最终需求量合计计算'
                   : undefined
         }
         className={`${styles.kpiValue} ${tone === 'red' ? styles.toneRed : ''}`}

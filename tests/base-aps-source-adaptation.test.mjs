@@ -162,7 +162,7 @@ const cube = await load('business/inventory-aqkc/source/aqkc/web/src/lib/cube-da
       );
       api.onLoad({ filter: /.*/, namespace: 'summary-fixture' }, () => ({
         contents:
-          'export const readConfiguredStockSummary=(...args)=>globalThis.__stockSummary(...args); export const readConfiguredHealthSummary=(...args)=>globalThis.__healthSummary?.(...args)??Promise.resolve({rows:[],summary:null}); export const readConfiguredStockPage=(...args)=>globalThis.__stockPage(...args);',
+          'export const readConfiguredStockSummary=(...args)=>globalThis.__stockSummary(...args); export const readConfiguredHealthSummary=(...args)=>globalThis.__healthSummary?.(...args)??Promise.resolve({rows:[],summary:null}); export const readConfiguredStockPage=(...args)=>globalThis.__stockPage(...args); export const readConfiguredCurrentOrders=async()=>({rows:[]});',
         loader: 'js',
       }));
       api.onResolve({ filter: /shared\/batch-age$/ }, (args) =>
