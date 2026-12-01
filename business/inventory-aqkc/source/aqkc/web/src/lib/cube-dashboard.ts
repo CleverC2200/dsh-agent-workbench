@@ -1,8 +1,9 @@
 import { readBatchAge, batchAgeShare, type BatchAgeRow } from '../../../../../../shared/batch-age';
 import sqlConfiguration from '../../../../../sql.config.json';
-import { readCurrentShortage, currentShortageSum } from '../../../../../../shared/current-shortage';
+import { currentShortageSum } from '../../../../../../shared/current-shortage';
 import {
   readConfiguredStockSummary,
+  readConfiguredCurrentOrders,
   readConfiguredHealthSummary,
   readConfiguredStockPage,
   type StockPageInput,
@@ -1265,12 +1266,10 @@ export async function loadInventoryDashboardTabs(
         if (signal?.aborted) throw error;
         return null;
       }),
-      readCurrentShortage(sqlConfiguration, 'current-shortage.categories', {}, { signal }).catch(
-        (error) => {
-          if (signal?.aborted) throw error;
-          return null;
-        },
-      ),
+      readConfiguredCurrentOrders(true, signal).catch((error) => {
+        if (signal?.aborted) throw error;
+        return null;
+      }),
     ]);
     const rows = groups
       .map((r: any) => {
@@ -1324,7 +1323,9 @@ export async function loadInventoryDashboardTabs(
             return age == null ? '-' : `${age.toFixed(1)}天`;
           })(),
           orderFillRate: invalid
-            ? '-'
+            ? orderRows?.length === 0
+              ? '暂无数据'
+              : '-'
             : need > 0
               ? `${((1 - shortage / need) * 100).toFixed(1)}%`
               : '不适用',
@@ -2483,9 +2484,9 @@ async function loadConfiguredSummaryDashboard(
   onProgress?: (workspace: WorkspaceState) => void,
 ): Promise<WorkspaceState> {
   let stock: Parameters<typeof configuredSummaryWorkspace>[0];
-  let support: CubeRow[] = [];
+  let support: CubeRow[] | undefined;
   let health: any = { rows: [], summary: null };
-  let current: any = { rows: undefined };
+  let current: { rows?: Record<string, unknown>[]; error?: string } = {};
   const readErrors: string[] = [];
   const snapshot = () => {
     const value = configuredSummaryWorkspace(stock, support, health, current, selectedBases);
@@ -2538,12 +2539,7 @@ async function loadConfiguredSummaryDashboard(
         readErrors.push(`批次货龄：${e.code || ''} ${e.message}`);
       })
       .then(publish),
-    readCurrentShortage(
-      sqlConfiguration,
-      'current-shortage.locations',
-      selectedBases?.length === 1 ? { base: selectedBases[0] } : {},
-      { signal },
-    )
+    readConfiguredCurrentOrders(false, signal)
       .then((value) => {
         current = value;
       })
@@ -2564,9 +2560,9 @@ function configuredSummaryWorkspace(
         over60Skus?: number | null;
       })
     | undefined,
-  support: CubeRow[],
+  support: CubeRow[] | undefined,
   health: any,
-  current: any,
+  current: { rows?: Record<string, unknown>[]; error?: string },
   selectedBases?: string[],
 ): WorkspaceState {
   const sourceGroups = stock?.groups ?? [];
@@ -2580,8 +2576,13 @@ function configuredSummaryWorkspace(
   };
   const day = stock?.day ?? '';
   const currentRows = current.rows?.filter(
-    (r: any) => !selectedBases?.length || selectedBases.includes(r.base),
+    (r) =>
+      typeof r.base === 'string' &&
+      KNOWN_BASES.has(r.base) &&
+      (!selectedBases?.length || selectedBases.includes(r.base)),
   );
+  const supportRows = support ?? [];
+  const monthWithoutOrders = support?.length === 0;
 
   const groups = sourceGroups
     .filter(
@@ -2621,19 +2622,19 @@ function configuredSummaryWorkspace(
     bases = [
       ...new Set([
         ...groups.map((r: any) => String(r.base)),
-        ...(currentRows ?? []).map((r: any) => String(r.base)),
-        ...(!stock ? support.map((r) => String(r['workbench.base'])).filter(Boolean) : []),
+        ...(currentRows ?? []).map((r) => String(r.base)),
+        ...(!stock ? supportRows.map((r) => String(r['workbench.base'])).filter(Boolean) : []),
         ...(!stock ? (health.rows ?? []).map((r: BatchAgeRow) => r.level) : []),
       ]),
     ].filter(
       (base) => KNOWN_BASES.has(base) && (!selectedBases?.length || selectedBases.includes(base)),
     );
   const business = workbenchBusinessSummaryFromRows(
-    support.filter((r) => bases.includes(String(r['workbench.base']))),
+    supportRows.filter((r) => bases.includes(String(r['workbench.base']))),
   );
   const orderCoverage = bases.filter((base) => business.orderByBase[base]?.rate != null).length;
   const helpers = shippedOrderMetricHelpers(
-    support.filter((r) => bases.includes(String(r['workbench.base']))),
+    supportRows.filter((r) => bases.includes(String(r['workbench.base']))),
   );
   const show = (s: ReturnType<typeof stats>, key: string, valid = false) =>
     s.sum(key + (valid ? '_valid_count' : '_count'))
@@ -2675,18 +2676,20 @@ function configuredSummaryWorkspace(
       ),
       orderFillRate:
         business.orderByBase[base]?.rate == null
-          ? '-'
+          ? monthWithoutOrders
+            ? '暂无数据'
+            : '-'
           : `${(business.orderByBase[base].rate! * 100).toFixed(1)}%`,
       orderQuantity: displayCurrentQuantity(
-        currentRows?.filter((r: any) => r.base === base),
+        currentRows?.filter((r) => r.base === base),
         'demand',
       ),
       shortageQuantity: displayCurrentQuantity(
-        currentRows?.filter((r: any) => r.base === base),
+        currentRows?.filter((r) => r.base === base),
         'shortage',
       ),
       allocatedQuantity: displayCurrentQuantity(
-        currentRows?.filter((r: any) => r.base === base),
+        currentRows?.filter((r) => r.base === base),
         'allocated',
       ),
       skuCount: displayNumber(s.n),
@@ -2777,7 +2780,12 @@ function configuredSummaryWorkspace(
     },
     {
       title: '订单满足率',
-      value: business.order.rate === null ? '-' : `${(business.order.rate * 100).toFixed(1)}%`,
+      value:
+        business.order.rate === null
+          ? monthWithoutOrders
+            ? '暂无当月数据'
+            : '-'
+          : `${(business.order.rate * 100).toFixed(1)}%`,
       coverage: `本月考核订单 · 有效数据覆盖 ${orderCoverage}/${bases.length} 个基地 · 按最终需求和缺货量计算`,
       helpers,
       tone: 'neutral',
@@ -2831,16 +2839,16 @@ function configuredSummaryWorkspace(
       status: 'ready',
       statusDescription: `工作台默认展示最新已发布数据：${scope.targetMonthLabel}，优先使用${scope.versionLabel}。`,
       overallAnalysis: overall,
-      currentOrders: (currentRows ?? []).map((r: any) => ({
-        base: r.base,
+      currentOrders: (currentRows ?? []).map((r) => ({
+        base: String(r.base),
         orderQuantity: numeric(r.demand),
         allocatedQuantity: numeric(r.allocated),
         shortageQuantity: numeric(r.shortage),
-        preparingQuantity: numeric(r.remaining),
-        orderSnapshot: String(r.snapshot_date),
-        inventorySnapshot: String(r.snapshot_date),
+        preparingQuantity: null,
+        orderSnapshot: '',
+        inventorySnapshot: typeof r.snapshot_date === 'string' ? r.snapshot_date : '',
       })),
-      currentOrderError: 'error' in current ? current.error : undefined,
+      currentOrderError: current.error,
       cards,
       inventoryInsight: {
         ...insight,

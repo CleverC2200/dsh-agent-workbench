@@ -698,6 +698,7 @@ test('FC shows system plans before import and downloads every authorized row thr
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.clock.setFixedTime(new Date('2026-10-28T01:00:00Z'));
   const calls = [],
     errors = [];
   page.on('pageerror', (error) => errors.push(error.message));

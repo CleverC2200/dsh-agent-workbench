@@ -22,6 +22,40 @@ class BaseInventoryTurnoverQueryTests(unittest.TestCase):
                 query = sqlglot.parse_one(config['queries'][query_id]['request']['sql'], read='postgres')
                 qualify(query, dialect='postgres')
 
+    def test_current_orders_use_published_base_sku_facts_at_each_grain(self):
+        config = config_for('aqkc')
+        query_id = 'snapshot.page.current-orders'
+        with sqlite3.connect(':memory:') as db:
+            db.execute("""CREATE TABLE agents_inv_base_sku_day (
+                inv_batch_id TEXT, inv_variant_id TEXT, stock_date TEXT, belong_base TEXT,
+                category TEXT, current_demand REAL, current_allocated REAL, current_shortage REAL
+            )""")
+            db.executemany('INSERT INTO agents_inv_base_sku_day VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+                ('active', 'BASE_STOCK:', '2026-11-30', '华东', '汤圆', 10, 6, 1),
+                ('active', 'BASE_STOCK:', '2026-11-30', '华东', '汤圆', 5, 2, None),
+                ('active', 'BASE_STOCK:', '2026-11-30', '华东', '饺子', 0, 0, 0),
+                ('active', 'BASE_STOCK:', '2026-11-30', '郑州', '饺子', 12, 7, 3),
+                ('active', 'BASE_STOCK:滚动', '2026-11-30', '华东', '汤圆', 99, 99, 99),
+                ('previous', 'BASE_STOCK:', '2026-11-29', '华东', '汤圆', 99, 99, 99),
+            ])
+            db.execute("CREATE TABLE selected_daily_batch AS SELECT 'active' AS batch_id")
+            values = {'gea_p90001': 'active', 'gea_p100082': 'active', 'gea_p1': False}
+            expected = {
+                ('2026-11-30', '华东', None, 15, 8, None),
+                ('2026-11-30', '郑州', None, 12, 7, 3),
+            }
+            for id in (query_id, 'summary.bootstrap', 'summary.first-screen'):
+                with self.subTest(query=id):
+                    tree = sqlglot.parse_one(config['queries'][id]['request']['sql'], read='postgres')
+                    query = tree if id == query_id else next(cte.this for cte in tree.ctes if cte.alias == 'q6')
+                    self.assertEqual(set(db.execute(query.sql(dialect='sqlite'), values)), expected)
+            sql = config['queries'][query_id]['request']['sql']
+            self.assertEqual(set(db.execute(sql, {**values, 'gea_p1': True})), {
+                ('2026-11-30', '华东', '汤圆', 15, 8, None),
+                ('2026-11-30', '华东', '饺子', 0, 0, 0),
+                ('2026-11-30', '郑州', '饺子', 12, 7, 3),
+            })
+
     def test_order_support_uses_assessed_demand_even_when_nothing_shipped(self):
         config = config_for('aqkc')
         with sqlite3.connect(':memory:') as db:
