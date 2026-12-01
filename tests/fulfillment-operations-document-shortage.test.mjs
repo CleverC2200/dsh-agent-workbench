@@ -103,6 +103,83 @@ test('branch demand uses its exact warehouse pool and does not consume the produ
   assert.equal(data.sku[1].lackNow, -7);
 });
 
+test('unobserved opening quantities remain unknown while a verified zero remains zero', () => {
+  for (const [known, quantity] of [
+    [0, null],
+    [1, 0],
+  ]) {
+    const data = { baseProgress: [{ base: '合计', planEval: 100 }], sku: [] };
+    const input = new Map([
+      [
+        'orders.opened',
+        {
+          rows: [
+            {
+              base: '郑州',
+              quantity: null,
+              known_quantity: quantity,
+              source_groups: 1,
+              known_groups: known,
+            },
+          ],
+        },
+      ],
+    ]);
+    bindDocumentedPendingShortages(data, input, '2026-12-01', now);
+    assert.ok(Number.isNaN(data.baseProgress[0].natOpen));
+    if (known) assert.equal(data.baseProgress[0].natOpenKnown, 0);
+    else assert.ok(Number.isNaN(data.baseProgress[0].natOpenKnown));
+  }
+});
+test('sales group aliases follow governed metrics instead of retaining legacy plan shipment values', () => {
+  const region = {
+    region: '大区',
+    province: '省区',
+    salesGroup: '销售组',
+    orderTotal: 12,
+    natShip: NaN,
+    ship: 999,
+    open: 999,
+    unopened: 4,
+  };
+  const data = { sku: [], baseProgress: [], areaProgress: [region], documentedPendingGroups: [] };
+  bindDocumentedPendingShortages(data, new Map(), '2026-12-01', now);
+  assert.equal(region.order, 12);
+  assert.ok(Number.isNaN(region.ship));
+  assert.ok(!Number.isFinite(region.open));
+  assert.equal(region.unopen, 4);
+});
+test('shipment subtotals do not invent zero when no source event is covered', () => {
+  const data = {
+    sku: [{ pickup: '郑州', code: 'S1' }],
+    baseProgress: [{ base: '郑州', planEval: 100 }],
+  };
+  const cache = new Map([
+    [
+      'orders.shipment',
+      {
+        rows: [
+          {
+            base: '郑州',
+            sku: 'S1',
+            pool_kind: 'base',
+            pool_code: '郑州',
+            monthly: null,
+            monthly_known: null,
+            monthly_coverage: 0,
+            recent: null,
+            recent_known: null,
+            recent_coverage: 0,
+            source_groups: 2,
+          },
+        ],
+      },
+    ],
+  ]);
+  bindDocumentedPendingShortages(data, cache, '2026-12-01', now);
+  assert.ok(Number.isNaN(data.baseProgress[0].natShipKnown));
+  assert.ok(Number.isNaN(data.sku[0].avgShipRecentKnown));
+});
 test('received orders keep partial numerators out of rates and distinguish all received demand from pending-only demand', () => {
   const rows = new Map([
     ...cache,

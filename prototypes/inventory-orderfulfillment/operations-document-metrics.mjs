@@ -1,4 +1,44 @@
 import { lineQuantities, shanghaiTime } from './order-metrics.mjs';
+export function documentedNextDeadline(entries, now) {
+  let next = Infinity;
+  for (const entry of entries ?? [])
+    for (const row of entry.source) {
+      const deadline = shanghaiTime(row.lastbillingdate);
+      if (deadline !== null && deadline >= now) next = Math.min(next, deadline + 1);
+    }
+  return next;
+}
+export function documentedDeadlineSummary(entries, now) {
+  let overdue = 0,
+    notDue = 0,
+    known = 0,
+    unknown = 0;
+  for (const entry of entries) {
+    const times = entry.source.map((row) => shanghaiTime(row.lastbillingdate));
+    const value = entry.quantity.adjusted_qty;
+    const quantity = value === null || value === undefined || value === '' ? NaN : Number(value);
+    if (
+      entry.scopeKnown === false ||
+      !times.length ||
+      times.some((time) => time === null) ||
+      !Number.isFinite(quantity) ||
+      (times.some((time) => time < now) && !times.every((time) => time < now))
+    ) {
+      unknown++;
+      continue;
+    }
+    known++;
+    if (times.every((time) => time < now)) overdue += quantity;
+    else notDue += quantity;
+  }
+  return {
+    overdue: unknown ? NaN : overdue,
+    notDue: unknown ? NaN : notDue,
+    overdueKnown: known ? overdue : NaN,
+    notDueKnown: known ? notDue : NaN,
+    deadlineCoverage: { known, unknown, total: entries.length },
+  };
+}
 function monthParts(month) {
   const match = /^(\d{4})-(\d{2})(?:-01)?$/.exec(String(month));
   if (!match || Number(match[2]) < 1 || Number(match[2]) > 12) return null;

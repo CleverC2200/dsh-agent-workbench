@@ -18,6 +18,16 @@ const missingData = (source, reason) => ({
   owner: '数据方补字段或修复关联；开发按现有口径接入',
 });
 export function operationDisposition({ kind, key, title, host, context }) {
+  if (['d5Qty', 'd5Skus'].includes(key))
+    return partial(
+      'orders.facts.lastbillingdate + physical inventory pools',
+      '未来5日可判定库存池的缺货量及池SKU数；日期、库存、数量未确认的池不补零',
+    );
+  if (key === 'overdue')
+    return partial(
+      'orders.facts.lastbillingdate / adjusted demand',
+      '按已确认最晚开单时间及调整需求量统计；基地及大区、省区、销售组共用规则，组织混合或缺时间、缺数量保留未知',
+    );
   if (key === 'correctionPlan')
     return connected('plan.base.adjusted_plan', '纠偏计划按当前销售口径源完整汇总');
   if (key === 'rate90above.qty')

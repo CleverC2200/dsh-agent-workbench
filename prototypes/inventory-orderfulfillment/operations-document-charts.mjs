@@ -1,4 +1,54 @@
 import { bucketOrderAges } from './operations-model.mjs';
+export function documentedRateGroups(rows, field) {
+  const keys = ['rate95', 'rate90_95', 'rate80_90', 'rate70_80', 'rateBelow70', 'unallocated'];
+  const groups = new Map();
+  for (const row of rows) {
+    const label =
+      typeof field === 'function'
+        ? field(row)
+        : field === 'date'
+          ? row.date?.slice(0, 7)
+          : row[field];
+    if (!label) continue;
+    if (!groups.has(label))
+      groups.set(label, {
+        label,
+        known: 0,
+        unknown: 0,
+        counts: Object.fromEntries(keys.map((key) => [key, 0])),
+        quantities: Object.fromEntries(keys.map((key) => [key, 0])),
+      });
+    const group = groups.get(label),
+      quantity = row['合计']?.qty,
+      allocated = row['合计']?.occupied;
+    if (
+      !Number.isFinite(quantity) ||
+      quantity <= 0 ||
+      !Number.isFinite(allocated) ||
+      allocated < 0
+    ) {
+      group.unknown++;
+      continue;
+    }
+    const rate = allocated / quantity;
+    const band =
+      rate === 0
+        ? 'unallocated'
+        : rate >= 0.95
+          ? 'rate95'
+          : rate >= 0.9
+            ? 'rate90_95'
+            : rate >= 0.8
+              ? 'rate80_90'
+              : rate >= 0.7
+                ? 'rate70_80'
+                : 'rateBelow70';
+    group.counts[band]++;
+    group.quantities[band] += quantity;
+    group.known++;
+  }
+  return [...groups.values()].filter((row) => row.known > 0).sort((a, b) => b.known - a.known);
+}
 export function documentedItemRateGroups(rows) {
   const keys = ['rate95', 'rate90_95', 'rate80_90', 'rate70_80', 'rateBelow70', 'unallocated'];
   return ['水饺', '汤圆', '馄饨', '面点', '预制食材', '火锅料', '休闲', '粽子']

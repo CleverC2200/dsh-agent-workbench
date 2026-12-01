@@ -23,6 +23,26 @@ const escape = (value) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 const key = (base, sku) => JSON.stringify([base, sku]);
+export function operationsBaseNames(cache) {
+  return [
+    ...new Set(
+      [
+        'plan.base',
+        'stock.sku',
+        'orders.facts',
+        'orders.received',
+        'orders.opened',
+        'warehouse.stage',
+      ]
+        .flatMap((name) =>
+          (cache.get(name)?.rows ?? []).map((row) =>
+            name === 'orders.facts' ? row.belong_base : row.base,
+          ),
+        )
+        .map((base) => base || '归属未知'),
+    ),
+  ];
+}
 export function enrichOriginalData(data, cache, template, today) {
   delete data.documentedPendingGroups;
   delete data.documentedOpenedGroups;
@@ -725,10 +745,14 @@ export function enrichOriginalData(data, cache, template, today) {
     byWarehouse.get(id).push(row);
   }
   data.warehouse = [...byWarehouse.values()].map((rows) => {
+    const sourceNames = new Set(rows.map((row) => row.warehouse_name));
     const result = Object.assign(template('warehouse'), {
       base: escape(rows[0].belong_base),
       code: escape(rows[0].warehouseid),
-      name: escape(rows[0].warehouse_name),
+      name:
+        sourceNames.size === 1 && !sourceNames.has(null) && !sourceNames.has(undefined)
+          ? escape([...sourceNames][0])
+          : '',
     });
     for (const [field, stage] of [
       ['unopen', '备单中'],
@@ -760,6 +784,14 @@ export function enrichOriginalData(data, cache, template, today) {
       (row) => escape(row.base) === result.base && escape(row.warehouse_code) === result.code,
     );
     const stock = exact.length === 1 ? exact : pools.length === 1 ? pools : [];
+    const poolNames = new Set(pools.map((row) => row.warehouse));
+    if (
+      poolNames.size === 1 &&
+      [...poolNames].every((name) => name != null && String(name).trim() !== '')
+    ) {
+      result.name = escape([...poolNames][0]);
+      result.warehouseNameSource = '库存明细按仓库编码唯一关联的名称';
+    }
     if (stock.length === 1) {
       result.total.stock = n(stock[0].stock_qty);
       result.stockDate = stock[0].stock_date;

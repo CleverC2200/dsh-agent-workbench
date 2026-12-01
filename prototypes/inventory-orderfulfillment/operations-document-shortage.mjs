@@ -3,6 +3,7 @@ import {
   documentedDailyDemand,
   documentedActiveOrderMonth,
   documentedOrderMonthWindow,
+  documentedDeadlineSummary,
 } from './operations-document-metrics.mjs';
 import { shanghaiTime } from './order-metrics.mjs';
 const key = (...values) => JSON.stringify(values);
@@ -91,7 +92,9 @@ export function bindDocumentedPendingShortages(data, cache, today, now = Date.no
       base.natOpen = rows.every((row) => Number.isFinite(number(row.quantity)))
         ? rows.reduce((sum, row) => sum + number(row.quantity), 0)
         : NaN;
-      base.natOpenKnown = rows.reduce((sum, row) => sum + (number(row.known_quantity) || 0), 0);
+      base.natOpenKnown = rows.some((row) => number(row.known_groups) > 0)
+        ? rows.reduce((sum, row) => sum + (number(row.known_quantity) || 0), 0)
+        : NaN;
       base.natOpenProg = base.planEval > 0 ? base.natOpen / base.planEval : NaN;
       base.documentedOpeningCoverage = {
         groups: rows.reduce((sum, row) => sum + number(row.source_groups), 0),
@@ -105,31 +108,37 @@ export function bindDocumentedPendingShortages(data, cache, today, now = Date.no
     const groups = data.documentedPendingGroups.filter(
       (entry) => base.base === '合计' || escape(entry.quantity.base || '归属未知') === base.base,
     );
-    let overdue = 0,
-      notDue = 0,
-      known = 0,
-      unknown = 0;
-    for (const entry of groups) {
-      const times = entry.source.map((row) => shanghaiTime(row.lastbillingdate)),
-        quantity = number(entry.quantity.adjusted_qty);
-      if (
-        !times.length ||
-        times.some((value) => value === null) ||
-        !Number.isFinite(quantity) ||
-        (times.some((value) => value < now) && !times.every((value) => value < now))
-      ) {
-        unknown++;
-        continue;
-      }
-      known++;
-      if (times.every((value) => value < now)) overdue += quantity;
-      else notDue += quantity;
+    Object.assign(base, documentedDeadlineSummary(groups, now));
+  }
+  const pendingByOrganization = new Map();
+  for (const entry of data.documentedPendingGroups) {
+    const organizations = new Set(
+      entry.source.map((row) =>
+        key(
+          escape(row.region_name),
+          escape(row.province_region_name),
+          escape(row.sales_group_name),
+        ),
+      ),
+    );
+    for (const organization of organizations) {
+      if (!pendingByOrganization.has(organization)) pendingByOrganization.set(organization, []);
+      pendingByOrganization
+        .get(organization)
+        .push({ ...entry, scopeKnown: organizations.size === 1 });
     }
-    base.overdue = unknown ? NaN : overdue;
-    base.notDue = unknown ? NaN : notDue;
-    base.overdueKnown = known ? overdue : NaN;
-    base.notDueKnown = known ? notDue : NaN;
-    base.deadlineCoverage = { known, unknown, total: groups.length };
+  }
+  for (const region of data.areaProgress ?? []) {
+    const entries =
+      pendingByOrganization.get(key(region.region, region.province, region.salesGroup)) ?? [];
+    Object.assign(region, documentedDeadlineSummary(entries, now));
+    Object.assign(region, {
+      order: region.orderTotal,
+      open: region.natOpen,
+      ship: region.natShip,
+      shipProg: region.natShipProg,
+      unopen: region.unopened,
+    });
   }
   const pools = new Map();
   const addPool = (id, stock) => {
@@ -265,13 +274,12 @@ function bindShipmentWindows(data, cache) {
     rows.every((row) => Number.isFinite(number(row[field])))
       ? rows.reduce((total, row) => total + number(row[field]), 0)
       : NaN;
-  const known = (rows, field, coverage) =>
-    rows.reduce(
-      (total, row) =>
-        total +
-        (number(row[coverage]) > 0 && Number.isFinite(number(row[field])) ? number(row[field]) : 0),
-      0,
+  const known = (rows, field, coverage) => {
+    const selected = rows.filter(
+      (row) => number(row[coverage]) > 0 && Number.isFinite(number(row[field])),
     );
+    return selected.length ? selected.reduce((total, row) => total + number(row[field]), 0) : NaN;
+  };
   for (const base of data.baseProgress ?? []) {
     const rows = shipments.filter(
       (row) => base.base === '合计' || escape(row.base || '归属未知') === base.base,

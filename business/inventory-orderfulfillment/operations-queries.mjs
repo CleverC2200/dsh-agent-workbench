@@ -183,7 +183,7 @@ export const operationsDatasets = {
   'warehouse.stock': {
     keys: ['base', 'warehouse_code'],
     columns: ['base', 'warehouse_code', 'warehouse', 'stock_date', 'stock_qty', 'source_rows'],
-    sql: `SELECT b.belong_base AS base,b.warehouseid AS warehouse_code,MAX(b.warehouse_name) AS warehouse,MAX(b.month_date) AS stock_date,CASE WHEN COUNT(b.live_qty)=COUNT(*) THEN SUM(b.live_qty) END AS stock_qty,COUNT(*) AS source_rows FROM agents_scm_inventory_sku_data_d b INNER JOIN (SELECT DISTINCT e.warehouseid FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.warehouseid=b.warehouseid WHERE b.month_date=(SELECT REPLACE(MAX(s.the_date),'-','') FROM agents_scm_stock_detail_d s WHERE s.the_date<=:today) GROUP BY b.belong_base,b.warehouseid`,
+    sql: `SELECT b.belong_base AS base,b.warehouseid AS warehouse_code,CASE WHEN COUNT(NULLIF(TRIM(b.warehouse_name),''))=COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(b.warehouse_name),''))=1 THEN MAX(NULLIF(TRIM(b.warehouse_name),'')) END AS warehouse,MAX(b.month_date) AS stock_date,CASE WHEN COUNT(b.live_qty)=COUNT(*) THEN SUM(b.live_qty) END AS stock_qty,COUNT(*) AS source_rows FROM agents_scm_inventory_sku_data_d b INNER JOIN (SELECT DISTINCT e.warehouseid FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.warehouseid=b.warehouseid WHERE b.month_date=(SELECT REPLACE(MAX(s.the_date),'-','') FROM agents_scm_stock_detail_d s WHERE s.the_date<=:today) GROUP BY b.belong_base,b.warehouseid`,
   },
   'supply.branch': {
     keys: ['warehouse_code', 'sku'],

@@ -2,8 +2,10 @@ import { operationsExportCell } from './operations-export.mjs';
 import { templateOperationsTableCell } from './operations-table-cell.mjs';
 import { createOperationsLoader } from './operations-loader.mjs';
 import { bucketOrderAges } from './operations-model.mjs';
-import { enrichOriginalData } from './operations-original-data.mjs';
+import { enrichOriginalData, operationsBaseNames } from './operations-original-data.mjs';
 import { bindDocumentedPendingShortages } from './operations-document-shortage.mjs';
+import { documentedNextDeadline } from './operations-document-metrics.mjs';
+import { operationsViewInvalidations } from './operations-view-cache.mjs';
 import {
   documentedProgressSeries,
   documentedAchievementSeries,
@@ -11,6 +13,7 @@ import {
   documentedRegionalCauseUnits,
   documentedItemRateGroups,
   documentedRegionalCausePie,
+  documentedRateGroups,
 } from './operations-document-charts.mjs';
 import { knownShortageSummary, knownOrderPlanSummary } from './operations-original-aggregation.mjs';
 
@@ -28,7 +31,10 @@ const unknown = (value) =>
       : value && typeof value === 'object'
         ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, unknown(item)]))
         : value;
-const rowTemplate = (name) => unknown(structuredClone(ORIGINAL_TEMPLATES[name]));
+const preparedTemplates = Object.fromEntries(
+  Object.entries(ORIGINAL_TEMPLATES).map(([name, value]) => [name, unknown(value)]),
+);
+const rowTemplate = (name) => structuredClone(preparedTemplates[name]);
 const finite = (value) =>
   value !== null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : NaN;
 const total = (rows, key) =>
@@ -50,7 +56,7 @@ const needs = {
     'orders.facts',
     'supply.branch',
   ],
-  base: ['plan.base', 'stock.sku', 'orders.facts'],
+  base: ['plan.base', 'stock.sku', 'orders.facts', 'warehouse.stock'],
   region: ['plan.region', 'orders.facts', 'orders.received.region'],
   unopen: ['orders.pending', 'orders.facts'],
   item: [
@@ -99,6 +105,66 @@ const chartMissingReasons = {
   wd_trend: '当前基地与仓点没有可确认关联的备单完成事件；不从当前状态反推历史，不将缺日期补0',
 };
 chart = (id, opt) => {
+  if (id === 'c_base_rate' || (id === 'c_rate_dist' && unopenTab !== 'item')) {
+    const field = id === 'c_base_rate' ? 'base' : UNOPEN_EXTRA_MAP[unopenTab]?.dist;
+    const keys = ['rate95', 'rate90_95', 'rate80_90', 'rate70_80', 'rateBelow70', 'unallocated'];
+    const observed = documentedRateGroups(D.orderDetail, field);
+    const groups =
+      id === 'c_base_rate'
+        ? BASES.map(
+            (base) =>
+              observed.find((row) => row.label === base.base) ?? {
+                label: base.base,
+                known: 0,
+                unknown: D.orderDetail.filter((row) => row.base === base.base).length,
+                quantities: Object.fromEntries(keys.map((key) => [key, NaN])),
+              },
+          )
+        : observed.slice(0, 12).reverse();
+    opt = {
+      ...opt,
+      yAxis: { ...opt.yAxis, data: groups.map((row) => row.label) },
+      series: opt.series.map((series, index) => ({
+        ...series,
+        data: groups.map((row) =>
+          id === 'c_base_rate'
+            ? Number(
+                (
+                  (100 * row.quantities[keys[index]]) /
+                  Object.values(row.quantities).reduce((a, b) => a + b, 0)
+                ).toFixed(1),
+              )
+            : row.counts[keys[index]],
+        ),
+      })),
+      tooltip: {
+        trigger: 'axis',
+        formatter: (params) => {
+          const row = groups.find((row) => row.label === params[0]?.axisValueLabel);
+          if (!row) return '—';
+          return (
+            escaped(row.label) +
+            '；可判定 ' +
+            row.known +
+            ' 单，另有 ' +
+            row.unknown +
+            ' 单数量未确认<br/>' +
+            params
+              .map(
+                (point) =>
+                  escaped(point.seriesName) +
+                  '：' +
+                  point.value +
+                  (id === 'c_base_rate' ? '%' : '张'),
+              )
+              .join('<br/>') +
+            '<br/>分布仅包含可判定订单，未知订单不补零，不代表全量占比'
+          );
+        },
+      },
+    };
+    if (groups.some((row) => row.known > 0) && !D.liveCharts.includes(id)) D.liveCharts.push(id);
+  }
   if (id === 'c_rate_dist' && unopenTab === 'item') {
     const groups = documentedItemRateGroups(D.orderDetail).reverse(),
       keys = ['rate95', 'rate90_95', 'rate80_90', 'rate70_80', 'rateBelow70', 'unallocated'];
@@ -445,12 +511,187 @@ renderKPI = () => {
     );
 };
 const originalTable = Table;
+const originalRegionRow = regionRow;
+regionRow = (key, rows, extra) => {
+  const result = originalRegionRow(key, rows, extra);
+  const organizations = new Set(
+    rows.map((row) => JSON.stringify([row.region, row.province, row.salesGroup])),
+  );
+  const candidates = D.orderDetail.filter((order) =>
+    order.organizationKeys?.some((key) => organizations.has(key)),
+  );
+  const complete = candidates.filter((order) =>
+    order.organizationKeys.every((key) => organizations.has(key)),
+  );
+  const rate = documentedRateGroups(complete, () => '当前组织')[0];
+  if (rate) {
+    result.rateKnownValues = rate.quantities;
+    result.rateKnownCoverage = {
+      known: rate.known,
+      unknown: rate.unknown + candidates.length - complete.length,
+    };
+  }
+  const selected = (D.documentedPendingGroups ?? []).filter(
+    (entry) =>
+      entry.source.length &&
+      entry.source.every((source) =>
+        organizations.has(
+          JSON.stringify([
+            escaped(source.region_name),
+            escaped(source.province_region_name),
+            escaped(source.sales_group_name),
+          ]),
+        ),
+      ),
+  );
+  const quantities = selected.filter((entry) =>
+    Number.isFinite(finite(entry.quantity.adjusted_qty)),
+  );
+  result.unopenKnown = quantities.length
+    ? quantities.reduce((sum, entry) => sum + Number(entry.quantity.adjusted_qty), 0)
+    : NaN;
+  result.unopenCoverage = { known: quantities.length, total: selected.length };
+  const known = rows.filter(
+    (row) => row.deadlineCoverage?.known > 0 && Number.isFinite(row.overdueKnown),
+  );
+  result.overdueKnown = known.length ? known.reduce((sum, row) => sum + row.overdueKnown, 0) : NaN;
+  result.deadlineCoverage = {
+    known: rows.reduce((sum, row) => sum + (row.deadlineCoverage?.known ?? 0), 0),
+    total: rows.reduce((sum, row) => sum + (row.deadlineCoverage?.total ?? 0), 0),
+  };
+  return result;
+};
+const knownDmsPlan = (row) => {
+  const rows = (Array.isArray(row.orderSources) ? row.orderSources : []).filter((source) =>
+    Number.isFinite(finite(source.adjusted_plan)),
+  );
+  return rows.length ? rows.reduce((sum, source) => sum + Number(source.adjusted_plan), 0) : NaN;
+};
+const originalRateCols = rateCols;
+rateCols = (getRate) => {
+  const selections = new WeakMap();
+  const select = (row) => {
+    if (selections.has(row)) return selections.get(row);
+    const full = getRate(row) ?? {};
+    let result = { values: full, partial: false };
+    if (
+      !Object.values(full).length ||
+      Object.values(full).some((value) => !Number.isFinite(value))
+    ) {
+      if (row.rateKnownValues)
+        result = { values: row.rateKnownValues, partial: true, ...row.rateKnownCoverage };
+      const field = row.pickup ? 'pickup' : row.base ? 'base' : null;
+      if (field) {
+        const candidates = D.orderDetail.filter((order) => !row.base || order.base === row.base);
+        const group = documentedRateGroups(candidates, field).find(
+          (group) => group.label === row[field],
+        );
+        if (group)
+          result = {
+            values: group.quantities,
+            partial: true,
+            known: group.known,
+            unknown: group.unknown,
+          };
+      }
+    }
+    selections.set(row, result);
+    return result;
+  };
+  return originalRateCols((row) => select(row).values).map((column) => ({
+    ...column,
+    fmt: (value, row) => {
+      const selected = select(row),
+        formatted = column.fmt(value, row);
+      return selected.partial
+        ? '<span title="满足率分档可判定小计；' +
+            selected.known +
+            ' 单已确认，' +
+            selected.unknown +
+            ' 单未知；占比仅在已确认样本内计算">' +
+            formatted +
+            '</span>'
+        : formatted;
+    },
+    raw: (_value, row) =>
+      select(row).partial ? '已知 ' + select(row).values[column.k] : select(row).values[column.k],
+  }));
+};
+const originalAgeCols = ageCols;
+ageCols = (prefix) =>
+  originalAgeCols(prefix).map((column) => ({
+    ...column,
+    fmt: (value, row) => {
+      const summary = row[prefix];
+      if (
+        summary &&
+        !Number.isFinite(summary[column.k]) &&
+        Number.isFinite(summary.known?.[column.k])
+      ) {
+        const known = summary.known[column.k],
+          covered = summary.coverage?.[column.k] ?? summary.coverage?.age;
+        return (
+          '<span title="可判定小计；覆盖 ' +
+          covered +
+          '/' +
+          summary.coverage.total +
+          ' 单；其余未知，未补零">' +
+          (column.k === 'qty' ? fv(known) : num(known)) +
+          '</span>'
+        );
+      }
+      return column.fmt(value, row);
+    },
+  }));
 Table = (host, cfg) => {
+  if (host === 't_region')
+    cfg = {
+      ...cfg,
+      rows: cfg.rows.map((row) =>
+        row.salesGroup
+          ? Object.assign({}, row, regionRow(row.salesGroup, [row]), {
+              group: row.salesGroup,
+              pending: row.pendingShip,
+            })
+          : row,
+      ),
+    };
   const protectedConfig = {
     ...cfg,
     cols: cfg.cols.map((column) => ({
       ...column,
       fmt: (value, row) => {
+        if (column.k === 'unopen' && !Number.isFinite(value) && Number.isFinite(row.unopenKnown))
+          return (
+            '<span title="当前组织可判定未开需求小计；数量覆盖 ' +
+            row.unopenCoverage.known +
+            '/' +
+            row.unopenCoverage.total +
+            ' 组；跨组织或缺值部分未计入">' +
+            fv(row.unopenKnown) +
+            '</span>'
+          );
+        if (column.k === 'planDms' && !Number.isFinite(value) && Number.isFinite(knownDmsPlan(row)))
+          return (
+            '<span title="已提供纠偏计划的来源分组小计；缺少计划的组织未计入，不代表全量">' +
+            fv(knownDmsPlan(row)) +
+            '</span>'
+          );
+        if (
+          value &&
+          typeof value === 'object' &&
+          !Number.isFinite(value.qty) &&
+          Number.isFinite(value.known?.qty)
+        )
+          return (
+            '<span title="数量可判定小计；覆盖 ' +
+            value.coverage.qty +
+            '/' +
+            value.coverage.total +
+            ' 单；其余未知，未补零">' +
+            fv(value.known.qty) +
+            '</span>'
+          );
         if (
           ['maxShip', 'avgShip', 'maxOpen', 'avgOpen'].includes(column.k) &&
           row.documentedOpeningHistory &&
@@ -840,6 +1081,32 @@ csv = (cfg, rows) =>
         raw: (value, row) => {
           const resolve = () => {
             if (
+              column.k === 'unopen' &&
+              !Number.isFinite(value) &&
+              Number.isFinite(row.unopenKnown)
+            )
+              return '已知 ' + row.unopenKnown;
+            if (
+              column.k === 'planDms' &&
+              !Number.isFinite(value) &&
+              Number.isFinite(knownDmsPlan(row))
+            )
+              return '已知 ' + knownDmsPlan(row);
+            if (
+              value &&
+              typeof value === 'object' &&
+              !Number.isFinite(value.qty) &&
+              Number.isFinite(value.known?.qty)
+            )
+              return '已知 ' + value.known.qty;
+            if (
+              row.total &&
+              !Number.isFinite(row.total[column.k]) &&
+              Number.isFinite(row.total.known?.[column.k]) &&
+              ['qty', 'd3', 'd3_6', 'd6_10', 'd10p'].includes(column.k)
+            )
+              return '已知 ' + row.total.known[column.k];
+            if (
               ['maxShip', 'avgShip', 'maxOpen', 'avgOpen'].includes(column.k) &&
               row.documentedOpeningHistory &&
               !row.documentedOpeningHistory.complete
@@ -929,8 +1196,9 @@ skuMetrics = (rows) => {
     ...originalSkuMetrics(rows),
     curQty: known.qty,
     curSkus: known.skus,
-    d5Qty: NaN,
-    d5Skus: NaN,
+    d5Qty: known.fiveQty,
+    d5Skus: known.fiveSkus,
+    shortageCoverage: { known: known.knownSkus, five: known.fiveKnown, total: known.totalSkus },
     afterQty: NaN,
     afterSkus: NaN,
     turn17Qty: known.turnLackQty,
@@ -945,6 +1213,14 @@ renderShortage = () => {
   const templateFootnotes = cards.map((card) => card.querySelector('.foot').innerHTML);
   const turn = document.getElementById('turn17_txt');
   const templateTurn = turn.textContent;
+  for (const index of [2, 3])
+    if (cards[index])
+      cards[index].title =
+        '未来5日缺货可判定小计；覆盖 ' +
+        known.fiveKnown +
+        '/' +
+        known.totalSkus +
+        ' 个库存池SKU；缺日期、库存或数量的未计入，不代表全量';
   for (const index of [0, 1]) {
     if (!cards[index]) continue;
     cards[index].querySelector('.val').textContent = known.knownSkus
@@ -994,7 +1270,6 @@ function request(dataset, page = 1) {
   });
 }
 async function read(dataset) {
-  if (cache.has(dataset)) return cache.get(dataset);
   const first = await request(dataset);
   let rows = first.rows;
   if (first.size) {
@@ -1008,18 +1283,19 @@ async function read(dataset) {
   }
   return { rows };
 }
-function update() {
+function update(changedDatasets) {
+  const timeChanged = projectionDay !== snapshotDay() || Date.now() >= nextProjectionAt;
   const baseRows = cache.get('plan.base')?.rows ?? [];
-  D.baseProgress = baseRows.map((row) =>
+  D.baseProgress = operationsBaseNames(cache).map((base) =>
     Object.assign(rowTemplate('baseProgress'), {
-      base: escaped(row.base || '归属未知'),
+      base: escaped(base),
       ym: values().month.slice(0, 7),
-      orderTotal: finite(row.ordered),
-      natShip: finite(row.shipped),
-      orderSources: [row],
+      orderTotal: finite(baseRows.find((row) => (row.base || '归属未知') === base)?.ordered),
+      natShip: finite(baseRows.find((row) => (row.base || '归属未知') === base)?.shipped),
+      orderSources: baseRows.filter((row) => (row.base || '归属未知') === base),
     }),
   );
-  if (baseRows.length)
+  if (D.baseProgress.length)
     D.baseProgress.push(
       Object.assign(rowTemplate('baseProgress'), {
         base: '合计',
@@ -1151,42 +1427,80 @@ function update() {
     period: values().month.slice(0, 7),
     generated: new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }),
   };
+  const periodBadge = document.querySelector('.hd-title .badge');
+  if (periodBadge) periodBadge.textContent = 'OVERVIEW · ' + D.meta.period;
+  projectionDay = snapshotDay();
+  nextProjectionAt = documentedNextDeadline(D.documentedPendingGroups, Date.now());
   renderMeta();
   renderKPI();
-  delete inited[active];
+  for (const key of operationsViewInvalidations(timeChanged ? undefined : changedDatasets))
+    delete inited[key];
   originalSwitch(active);
 }
-let renderTimer;
+let renderTimer,
+  projectionDirty = false,
+  projectionDay = snapshotDay(),
+  nextProjectionAt = Infinity;
+const changedDatasets = new Set();
+function flushProjection() {
+  clearTimeout(renderTimer);
+  renderTimer = undefined;
+  if (!projectionDirty) return;
+  projectionDirty = false;
+  const datasets = new Set(changedDatasets);
+  changedDatasets.clear();
+  update(datasets);
+}
 const loader = createOperationsLoader({
   cache,
   read,
-  changed() {
+  unchanged(name, previous, result) {
+    return (
+      name === 'plan.nodes' &&
+      previous &&
+      JSON.stringify(previous.rows) === JSON.stringify(result.rows)
+    );
+  },
+  changed(name) {
+    projectionDirty = true;
+    changedDatasets.add(name);
+    if (!needs[active].includes(name)) return;
+    if (
+      cache.has('orders.facts') &&
+      name !== 'orders.facts' &&
+      !needs[active].every((dataset) => cache.has(dataset))
+    )
+      return;
     if (renderTimer !== undefined) return;
-    renderTimer = setTimeout(() => {
-      renderTimer = undefined;
-      update();
-    }, 60);
+    renderTimer = setTimeout(flushProjection, 60);
   },
   status(value) {
     D.readStatus = value;
-    renderMeta();
+    if (value !== '读取中…' && projectionDirty) flushProjection();
+    else renderMeta();
   },
 });
 async function load() {
   if (!connected || !port) return;
-  cache.delete('plan.nodes');
-  await loader.load(needs[active]);
-  if (!cache.has('plan.nodes')) update();
+  if (projectionDay !== snapshotDay()) reset();
+  else if (Date.now() >= nextProjectionAt) {
+    projectionDirty = true;
+    flushProjection();
+  }
+  await loader.load(needs[active], { refresh: ['plan.nodes'] });
 }
 switchTab = (key) => {
   active = key;
-  originalSwitch(key);
+  if (projectionDirty) flushProjection();
+  else originalSwitch(key);
   void load();
 };
 function reset() {
   loader.reset();
   clearTimeout(renderTimer);
   renderTimer = undefined;
+  projectionDirty = false;
+  changedDatasets.clear();
   cache.clear();
   for (const key of Object.keys(inited)) delete inited[key];
   regLevel = 0;
