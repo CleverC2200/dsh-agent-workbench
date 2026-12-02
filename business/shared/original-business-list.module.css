@@ -200,7 +200,8 @@
   padding: 12px 16px;
   font: 12px/1.7 var(--ui-font);
 }
-.loading {
+.loading,
+.skuPrompt {
   display: grid;
   min-height: 128px;
   place-items: center;
@@ -411,6 +412,11 @@
 .fcToolbar .columns {
   flex: 0 0 auto;
   margin-left: auto;
+}
+@container fc-list (min-width: 961px) {
+  .fcToolbar.toolbar[data-view='base-resources'] .columns {
+    margin-left: 0;
+  }
 }
 .fcToolbar .columns summary {
   border: 1px solid var(--ui-border-strong);

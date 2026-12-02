@@ -650,7 +650,7 @@ export function OriginalBusinessList({
       {result?.status === 'select_customer' ? (
         <p className={css.empty}>请选择客户。</p>
       ) : result?.status === 'select_sku' ? (
-        <p className={css.empty} role="status">
+        <p className={css.skuPrompt} role="status">
           请输入 SKU 后查询基地资源。
         </p>
       ) : fc && ['SUMMARY_NOT_AVAILABLE', 'SUMMARY_SCOPE_NOT_COVERED'].includes(error?.code) ? (
