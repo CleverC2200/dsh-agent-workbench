@@ -40,6 +40,13 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
         if(scenario==='demand') sample.draft.categoryDemand[0].quantity=null;
         if(scenario==='upstream') {delete sample.draft.categoryDemand;sample.draft.historicalIndicatorsRead={status:'failed',month:sample.draft.month,error:'历史源读取拒绝-评估上游原因完整保留'};}
         if(scenario==='zero') sample.draft.categoryDemand.forEach(row=>row.quantity=0);
+        if(scenario==='overload') {
+          sample.draft.products[1]['大类']='速冻菜肴';
+          sample.draft.resourceAssignments=sample.draft.resourceAssignments.filter(row=>row.code==='0').flatMap(row=>[row,{...row,month:'2027-01'}]);
+          sample.draft.categoryDemand[0].quantity=150;
+          sample.draft.categoryDemand.push({month:'2026-12',category:'速冻菜肴',quantity:20});
+          sample.evaluation.annual={referenceMonth:'2026-12',rows:[{month:'2027-03',base:'甲',code:'0',quantity:130}]};
+        }
         if(scenario==='delisted') {
           sample.draft.products[1].transfer_tag='下市';
           sample.draft.resourceAssignments=sample.draft.resourceAssignments.filter(row=>row.code==='3');
@@ -52,7 +59,8 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
         const card=(title,body,actions,headingHelp)=>h('section',{className:'dc-card','aria-label':title},h('div',{className:'dc-card-head'},h('h2',null,title),headingHelp,actions),body);
         const table=(name,columns,rows)=>h('div',{className:'dc-table-scroll wf-table-scroll'},h('table',{'aria-label':name},h('thead',null,h('tr',null,...columns.map((c,i)=>h('th',{key:i,scope:'col'},c)))),h('tbody',null,...rows.map((r,i)=>h('tr',{key:i},...r.map((v,j)=>h('td',{key:j},v?.content??v)))))));
         const view=createStepViewState();
-        window.showStep=(step,filters={month:scenario==='reference'?'':'2026-12'})=>root.render(h(Provider,{draft:sample.draft},h(View,{view,step,draft:sample.draft,currentEvaluation:{at:'验收时间',result},filters,table,card,numberText:value=>value===null?'待补':new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2}).format(value),onExecute(){}})));
+        const numberText=(value,percent=false)=>value===null?'待补':new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2}).format(percent?value*100:value)+(percent?'%':'');
+        window.showStep=(step,filters={month:scenario==='reference'?'':'2026-12'})=>root.render(h(Provider,{draft:sample.draft},h(View,{view,step,draft:sample.draft,currentEvaluation:{at:'验收时间',result},filters,table,card,numberText,onExecute(){}})));
         window.showStep('capacity');};window.runCapacity(2,localStorage.getItem('capacityDraft')!==null);`,
     },
     plugins: [await mpsComputePlugin()],
@@ -83,6 +91,67 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   await page.addScriptTag({ content: output.outputFiles[0].text });
   assert.equal(await page.evaluate(() => localStorage.getItem('capacityDraft')), savedDraft);
   assert.ok(await page.evaluate(() => window.result.rows.some((row) => row.code === '2')));
+  await page.evaluate(() => window.runCapacity(2, false, 'overload'));
+  const rccp = page.getByRole('table', { name: '基地大类RCCP', exact: true });
+  const totals = page.getByRole('table', { name: '基地需求与月总产能', exact: true });
+  const annual = page.getByRole('table', { name: '全年月度隧道利用率矩阵', exact: true });
+  const gaps = page.getByRole('table', { name: '月产能缺口明细', exact: true });
+  for (const [table, targetColumn, utilization, balance] of [
+    [rccp, '2026-12隧道利用率', '100%', '-50'],
+    [totals, '隧道利用率', '100%', '-70'],
+    [totals, '2027-03隧道利用率（年度参考）', '100%', '-30'],
+    [annual, '2027-03隧道利用率', '100%', '-30'],
+    [gaps, '隧道利用率', '100%', '-50'],
+    [
+      page.getByRole('table', { name: '所选设备范围汇总', exact: true }),
+      '隧道利用率',
+      '100.00%',
+      '-50',
+    ],
+    [
+      page.getByRole('table', { name: '设备范围产品占用', exact: true }),
+      '隧道利用率',
+      '100.00%',
+      '-50',
+    ],
+    [
+      page.getByRole('table', { name: '设备范围明细', exact: true }),
+      '隧道利用率',
+      '100.00%',
+      '-100',
+    ],
+  ]) {
+    await expect(
+      table.getByRole('columnheader', { name: targetColumn, exact: true }),
+    ).toBeVisible();
+    const columns = await table.getByRole('columnheader').allTextContents();
+    for (const [index, column] of columns.entries()) {
+      if (column.includes('隧道利用率')) assert.match(columns[index + 1], /产能结余（吨）$/);
+    }
+    const utilizationIndex = columns.indexOf(targetColumn);
+    assert.ok(utilizationIndex >= 0, targetColumn);
+    const cells = table.locator('tbody > tr').first().locator('td');
+    await expect(cells.nth(utilizationIndex)).toHaveText(utilization);
+    await expect(cells.nth(utilizationIndex + 1)).toHaveText(balance);
+  }
+  await expect(rccp.locator('tbody > tr')).toHaveCount(1);
+  await expect(rccp).not.toContainText('速冻菜肴');
+  await expect(rccp.locator('tbody tr td').nth(8)).toHaveText('0');
+  await expect(page.getByRole('table', { name: '无设备关联需求', exact: true })).toContainText(
+    '速冻菜肴',
+  );
+  const balanceDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: '导出产能评估报告', exact: true }).click();
+  const balanceFile = await balanceDownload;
+  const balanceBook = XLSX.read(await readFile(await balanceFile.path()), { type: 'buffer' });
+  const balanceRows = XLSX.utils.sheet_to_json(balanceBook.Sheets[balanceBook.SheetNames[0]]);
+  assert.ok(balanceRows.every((row) => row.大类 === '点心' && row.隧道利用率 <= 1));
+  assert.equal(balanceRows.find((row) => row.月份 === '2026-12').产能结余吨数, -50);
+  await page.evaluate(() =>
+    window.showStep('capacity', { month: '2026-12', category: '速冻菜肴' }),
+  );
+  await expect(rccp).toContainText('当前范围暂无可评估的产能');
+
   await page.evaluate(() => window.runCapacity(2));
 
   await expect(
@@ -129,6 +198,7 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   assert.ok(saved.every((row) => row.范围月产能吨数 === 100));
   assert.ok(Math.abs(saved.reduce((sum, row) => sum + row.实际占用吨数, 0) - 100) < 1e-6);
   assert.ok(saved.every((row) => row.隧道利用率 === 0.5));
+  assert.ok(saved.every((row) => row.产能结余吨数 === 50));
   assert.deepEqual(workbook.SheetNames.slice(0, 2), ['产品占用', '设备范围']);
   const downloadSheet = async (label, name) => {
     const pending = page.waitForEvent('download');
@@ -138,13 +208,6 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
     assert.ok(book.Sheets[name]);
     return { rows: XLSX.utils.sheet_to_json(book.Sheets[name], { defval: null }) };
   };
-  const reportDownload = page.waitForEvent('download');
-  await page.getByRole('button', { name: '导出产能评估报告', exact: true }).click();
-  await reportDownload;
-  const capacityExport = await page.evaluate(() => window.downloads.at(-1));
-  assert.ok(capacityExport.columns.includes('隧道利用率'));
-  assert.ok(!capacityExport.columns.includes('负荷率'));
-  assert.equal(capacityExport.rows.find((row) => row.月份 === '2026-12').隧道利用率, 1);
   let exported;
   await page.getByLabel('设备基地', { exact: true }).selectOption('甲');
   await page.getByLabel('设备车间', { exact: true }).selectOption(JSON.stringify('一车间'));
@@ -179,7 +242,8 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   assert.equal(exported.rows.length, 1);
   assert.equal(exported.rows[0].隧道号, 'T2');
   assert.equal(exported.rows[0].关联需求吨数, 100);
-  assert.equal(exported.rows[0].隧道利用率, 2);
+  assert.equal(exported.rows[0].隧道利用率, 1);
+  assert.equal(exported.rows[0].产能结余吨数, -50);
   assert.equal(exported.rows[0].月产能吨数, 50);
   assert.ok(!('产线' in exported.rows[0]) && !('物理资源ID' in exported.rows[0]));
   await page.evaluate(() => window.runCapacity(26));
@@ -207,6 +271,7 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   await expect(summary).toContainText('项待补');
   exported = await downloadSheet('下载设备范围与产品占用', '产品占用');
   assert.ok(exported.rows.every((row) => row.隧道利用率 === '' || row.隧道利用率 === null));
+  assert.ok(exported.rows.every((row) => row.产能结余吨数 === '' || row.产能结余吨数 === null));
   assert.ok(exported.rows.every((row) => row.关联需求吨数 === '' || row.关联需求吨数 === null));
   assert.ok(exported.rows.every((row) => row.范围月产能吨数 === 100));
   assert.ok(exported.rows.every((row) => row.待补需求项数 === 2));
@@ -254,6 +319,7 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   await page.evaluate(() => window.runCapacity(2, false, 'reference'));
   await expect(page.getByText(/设备数据月份 2026-12/)).toBeVisible();
   await expect(summary).toContainText('本轮排产已计算');
+
   await page.evaluate(() => window.runCapacity(2, false, 'upstream'));
   await page.getByText('查看大类需求上游原因', { exact: false }).click();
   await expect(page.getByRole('table', { name: '大类需求上游原因', exact: true })).toContainText(

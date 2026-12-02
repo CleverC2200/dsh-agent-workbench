@@ -73,7 +73,9 @@ function sourceFixture(periods, products = []) {
   };
 }
 async function openChecks(t, products, periods, rawProducts) {
-  const result = await mpsPage(t, config, sourceFixture(periods, rawProducts));
+  const result = await mpsPage(t, config, sourceFixture(periods, rawProducts), {
+    time: '2026-11-15T12:00:00+08:00',
+  });
   const { frame } = result;
   await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
   await frame.getByRole('dialog').getByLabel('评估月份', { exact: true }).fill('2026-11');

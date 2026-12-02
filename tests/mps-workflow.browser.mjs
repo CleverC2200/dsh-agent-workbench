@@ -158,10 +158,10 @@ test('春节跨月扣减显示在生产日历和年度矩阵，人工覆盖可�
   await frame.getByRole('button', { name: '执行评估', exact: true }).click();
   const matrix = frame.getByRole('table', { name: '全年月度隧道利用率矩阵', exact: true });
   await expect(
-    matrix.getByRole('columnheader', { name: '2025-01 春节扣7天', exact: true }),
+    matrix.getByRole('columnheader', { name: '2025-01隧道利用率 春节扣7天', exact: true }),
   ).toBeVisible();
   await expect(
-    matrix.getByRole('columnheader', { name: '2025-02 春节扣3天', exact: true }),
+    matrix.getByRole('columnheader', { name: '2025-02隧道利用率 春节扣3天', exact: true }),
   ).toBeVisible();
   await expect(matrix.locator('th > .wf-capacity-holiday')).toHaveCount(2);
 });
@@ -1170,7 +1170,7 @@ test('MPS explicit leaf quantities and share history drive the same inventory an
   ).toBeVisible();
   await expect(capacity.getByRole('region', { name: '缺口明细', exact: true })).toBeVisible();
   const rccpReport = capacity.getByRole('table', { name: '基地大类RCCP', exact: true });
-  await expect(rccpReport.getByRole('columnheader')).toHaveCount(9);
+  await expect(rccpReport.getByRole('columnheader')).toHaveCount(10);
   await expect(rccpReport.getByRole('columnheader', { name: '2026-12需求（吨）' })).toBeVisible();
   await rccpReport.getByRole('button', { name: '郑州 汤圆 系列明细', exact: true }).click();
   await expect(rccpReport.getByRole('table', { name: 'RCCP系列明细', exact: true })).toContainText(
