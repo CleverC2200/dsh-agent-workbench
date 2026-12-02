@@ -24,7 +24,7 @@ export function readConfiguredCurrentOrders(groupCategory: boolean, signal?: Abo
 
 export async function readConfiguredStock(
   query: WorkbenchSqlQuery,
-  options: { signal?: AbortSignal; execute?: any; now?: Date } = {},
+  options: { signal?: AbortSignal; execute?: any; now?: Date; dashboardScope?: boolean } = {},
 ) {
   const config = agentSqlConfig(sqlConfiguration),
     binding = config.workspaceBindings[query.name];
@@ -57,6 +57,10 @@ export async function readConfiguredStock(
       ),
     );
   }
+  if (options.dashboardScope && query.name !== 'workbench-scope') {
+    const { scope, context } = await resolveStockContext(client, now, options.signal);
+    return readStockRows(scope, context.stockDate, context.stockMonth, context.configVersion);
+  }
   const versions = await readConfiguredTargetCalendar(client, end, options.signal);
   const scope = resolveInitialSafetyStockScope(versions.rows, now);
   if (query.name === 'workbench-scope') return versions.rows;
@@ -84,49 +88,58 @@ export async function readConfiguredStock(
     throw Object.assign(Error('所选读取时点之前无有效日库存快照'), {
       code: 'SOURCE_NOT_AVAILABLE',
     });
-  const q = config.queries[binding.queryId];
-  const values: Record<string, any> = Object.fromEntries(
-    Object.entries(q.parameterSpec).map(([key, spec]: any) => [
-      spec.name,
-      structuredClone(q.request.parameters[key]),
-    ]),
-  );
-  Object.assign(values, {
-    month: scope.targetMonth,
-    inventory_version: scope.versions[0],
-    stock_date: day,
-    stock_month: stockMonth,
-    page_size: binding.pageSize ?? 200,
-    offset: 0,
-  });
-  if (query.name === 'workbench-safety-stock-base-retry') {
-    values.bases_enabled = true;
-    values.bases = [query.parameters?.gea_p1];
-  }
-  const result = await client.readAll(binding.queryId, values, {
-    signal: options.signal,
-    keyFields: binding.keyFields,
-    requiredColumns: q.resultColumns,
-    maxRows: 50000,
-  });
-  if (result.configVersion !== versions.configVersion)
-    throw Object.assign(Error('目标版本与库存明细读取期间配置发生变化，请刷新重读'), {
-      code: 'QUERY_CONFIG_CHANGED',
-    });
-  return result.rows.map((row: any) => ({
-    ...Object.fromEntries(
-      Object.entries(config.resultAliases as Record<string, string>).map(([alias, source]) => [
-        alias,
-        row[source] ?? null,
-      ]),
-    ),
+  return readStockRows(scope, day, stockMonth, versions.configVersion);
 
-    'safety_stock.inventory_version': row.effective_version ?? scope.versions[0],
-    'safety_stock.id': JSON.stringify([row.base, row.sku]),
-    'safety_stock.source': row.target_source_rows > 0 ? 'ai-db-daily-stock' : 'ai-db-stock-only',
-    'safety_stock.record_count': 1,
-    'safety_stock.last_30d_shipment_quantity': row.rolling_ship_positive ?? null,
-  }));
+  async function readStockRows(
+    scope: SafetyStockScope,
+    day: string,
+    stockMonth: string,
+    configVersion: string,
+  ) {
+    const q = config.queries[binding.queryId];
+    const values: Record<string, any> = Object.fromEntries(
+      Object.entries(q.parameterSpec).map(([key, spec]: any) => [
+        spec.name,
+        structuredClone(q.request.parameters[key]),
+      ]),
+    );
+    Object.assign(values, {
+      month: scope.targetMonth,
+      inventory_version: scope.versions[0],
+      stock_date: day,
+      stock_month: stockMonth,
+      page_size: binding.pageSize ?? 200,
+      offset: 0,
+    });
+    if (query.name === 'workbench-safety-stock-base-retry') {
+      values.bases_enabled = true;
+      values.bases = [query.parameters?.gea_p1];
+    }
+    const result = await client.readAll(binding.queryId, values, {
+      signal: options.signal,
+      keyFields: binding.keyFields,
+      requiredColumns: q.resultColumns,
+      maxRows: 50000,
+    });
+    if (result.configVersion !== configVersion)
+      throw Object.assign(Error('目标版本与库存明细读取期间配置发生变化，请刷新重读'), {
+        code: 'QUERY_CONFIG_CHANGED',
+      });
+    return result.rows.map((row: any) => ({
+      ...Object.fromEntries(
+        Object.entries(config.resultAliases as Record<string, string>).map(([alias, source]) => [
+          alias,
+          row[source] ?? null,
+        ]),
+      ),
+
+      'safety_stock.inventory_version': row.effective_version ?? scope.versions[0],
+      'safety_stock.id': JSON.stringify([row.base, row.sku]),
+      'safety_stock.source': row.target_source_rows > 0 ? 'ai-db-daily-stock' : 'ai-db-stock-only',
+      'safety_stock.record_count': 1,
+      'safety_stock.last_30d_shipment_quantity': row.rolling_ship_positive ?? null,
+    }));
+  }
 }
 
 export type StockPageContext = {

@@ -5,6 +5,7 @@ export type DailyStock = {
   material: string;
   name: string;
   category: string;
+  stockSourceRows?: number | null;
   inventory: number | null;
   target: number | null;
   demand: number | null;
@@ -173,9 +174,16 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
   ];
   const age = unique(input.age.filter(inScope));
   const ageBySku = new Map(age.map((row) => [key(row), row]));
-  const stock = unique(input.stock.filter(inScope)).map((row) => {
+  const stockFacts = unique(input.stock.filter(inScope));
+  const stockInventory = total(
+    stockFacts.filter((row) => row.stockSourceRows !== 0).map((row) => row.inventory),
+  );
+  const stock = stockFacts.map((row) => {
     const snapshot = ageBySku.get(key(row));
-    return { ...row, inventory: snapshot && !snapshot.invalidQuantity ? snapshot.inventory : null };
+    return {
+      ...row,
+      inventory: snapshot ? (snapshot.invalidQuantity ? null : snapshot.inventory) : row.inventory,
+    };
   });
   const allowed = new Set([...stock, ...age].map(key));
   const pending = unique(input.pending.filter((row) => allowed.has(key(row))));
@@ -185,7 +193,7 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
   );
   const ageValid = age.length > 0 && !age.some((row) => row.invalidQuantity);
   const ageInventory = ageValid ? total(age.map((row) => row.inventory)) : null;
-  const current = ageInventory;
+  const current = ageInventory ?? stockInventory;
   const target = knownTotal(stock.map((row) => row.target));
   const gap = current !== null && stock.length && target !== null ? current - target : null;
   const demand = knownTotal(stock.map((row) => row.demand));
@@ -909,7 +917,7 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
         label: '当前库存',
         value: current,
         unit: '件',
-        note: stock.length ? '目标库存主表口径' : '货龄表口径',
+        note: ageInventory !== null ? '货龄表口径' : '基地库存快照口径',
       },
       {
         label: missingTargetCount ? '已知目标库存' : '目标库存',

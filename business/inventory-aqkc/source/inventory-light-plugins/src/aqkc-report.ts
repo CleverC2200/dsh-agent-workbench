@@ -1,3 +1,10 @@
+import sqlConfiguration from '../../../sql.config.json';
+import { readBatchAge } from '../../../../shared/batch-age';
+import { readConfiguredStock } from './configured-stock';
+import { readCurrentShortage } from '../../../../shared/current-shortage';
+import { agentSqlConfig, usesConfiguredSql } from '../../../../shared/sql-config';
+import { readWorkspaceQuery } from '../../../../shared/workspace-query';
+import { safetyStockRowsForBase } from '../../aqkc/web/src/lib/workbench-sql';
 import { queryStock } from './data';
 import { sqlReportCopy } from './query-error.js';
 import {
@@ -8,6 +15,7 @@ import { dailyReportSql } from '../../aqkc/web/src/lib/daily-report-sql';
 import {
   buildDailyReport,
   reportNumber,
+  reportDate,
   type DailySource,
   type DailyReportInput,
 } from '../../aqkc/web/src/lib/daily-report';
@@ -18,13 +26,140 @@ const nonnegative = (value: unknown) => {
   const n = reportNumber(value);
   return n !== null && n >= 0 ? n : null;
 };
+// The governed gateway returns at most 50 rows for these atomic queries.
+const reportPageSize = 50;
+async function readReportPages<T>(
+  readPage: (page: number) => Promise<{ rows: T[]; total: number; snapshotDate?: string | null }>,
+) {
+  const first = await readPage(1);
+  const rows = [...first.rows];
+  for (let page = 2; rows.length < first.total; page++) {
+    const next = await readPage(page);
+    if (next.total !== first.total || next.snapshotDate !== first.snapshotDate || !next.rows.length)
+      throw Error('日报读取期间明细发生变化，请重新读取');
+    rows.push(...next.rows);
+  }
+  if (rows.length !== first.total) throw Error('日报明细分页不完整，请重新读取');
+  return { rows, snapshotDate: first.snapshotDate };
+}
+
+async function readReportAge(base: string, asOf: string, signal?: AbortSignal) {
+  const config = agentSqlConfig(sqlConfiguration);
+  const { rows, snapshotDate } = await readReportPages((page) =>
+    readBatchAge(
+      config,
+      { asOf, bases: [base], groupBy: 'sku', page, pageSize: reportPageSize },
+      { signal },
+    ),
+  );
+  if (new Set(rows.map((row) => row.material_code)).size !== rows.length)
+    throw Error('日报货龄明细分页不完整，请重新读取');
+  return rows.map((row) => ({
+    base,
+    material: row.material_code,
+    material_name: row.material_name,
+    category: row.product_categ_name,
+    inventory: row.total_qty,
+    age_0: row.age0_30,
+    age_30: row.age31_40,
+    age_40: row.age41_60,
+    age_60: row.age60_plus,
+    age_unknown: row.unknown_age_qty,
+    weighted_age: row.weighted_age,
+    invalid_quantity: row.negative_qty,
+    snapshot: snapshotDate,
+  }));
+}
+
+async function readConfiguredSource(
+  source: DailySource,
+  base: string,
+  day: string,
+  signal?: AbortSignal,
+) {
+  const config = agentSqlConfig(sqlConfiguration);
+  if (source === 'age') return readReportAge(base, day, signal);
+  if (source === 'stock')
+    return readConfiguredStock(safetyStockRowsForBase(base), {
+      signal,
+      dashboardScope: true,
+    });
+  if (source === 'fulfillment')
+    return readWorkspaceQuery(
+      config,
+      dailyReportSql.fulfillment.name,
+      {
+        base,
+        start: day.slice(0, 7) + '-01',
+        end: day,
+        version: '滚动',
+        order_type: 'M',
+      },
+      { signal },
+    );
+  const { rows } = await readReportPages<Record<string, unknown>>((page) =>
+    readCurrentShortage(
+      config,
+      'current-shortage.detail',
+      { base },
+      { signal, page, pageSize: reportPageSize },
+    ),
+  );
+  const bySku = new Map<
+    string,
+    {
+      quantity: number | null;
+      shortage: number | null;
+      allocated: number | null;
+    }
+  >();
+  const keys = new Set<string>();
+  const add = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
+  let snapshot = '';
+  for (const row of rows) {
+    if (row.base !== base || row.location_type !== '基地') continue;
+    const sku = text(row.sku),
+      day = text(row.snapshot_date);
+    const key = JSON.stringify([row.location_code, row.warehouse_code, sku]);
+    if (!sku || !day || (snapshot && snapshot !== day) || keys.has(key))
+      throw Error('日报订单快照或明细不一致，请重新读取');
+    snapshot = day;
+    keys.add(key);
+    const sum = bySku.get(sku) ?? { quantity: 0, shortage: 0, allocated: 0 };
+    bySku.set(sku, {
+      quantity: add(sum.quantity, nonnegative(row.demand)),
+      shortage: add(sum.shortage, nonnegative(row.shortage)),
+      allocated: add(sum.allocated, nonnegative(row.allocated)),
+    });
+  }
+  return Array.from(bySku, ([sku, sum]) => ({
+    'workbench.domain': 'pending_sku',
+    'workbench.base': base,
+    'workbench.material_code': sku,
+    'workbench.order_quantity': sum.quantity,
+    'workbench.shortage_quantity': sum.shortage,
+    'workbench.allocated_quantity': sum.allocated,
+    'report.order_snapshot': snapshot,
+  }));
+}
+
 export async function loadDailyReportInput(
   signal?: AbortSignal,
   read = queryStock,
-): Promise<DailyReportInput & { sourceErrors: Record<string, { code: string; message: string }> }> {
+  base?: string,
+): Promise<
+  DailyReportInput & {
+    sourceErrors: Record<string, { code: string; message: string }>;
+  }
+> {
   const sources = Object.keys(dailyReportSql) as DailySource[];
+  const generatedAt = new Date().toISOString();
   const results = await Promise.allSettled(
-    sources.map((source) => read(dailyReportSql[source], signal)),
+    sources.map((source) =>
+      base && usesConfiguredSql()
+        ? readConfiguredSource(source, base, reportDate(generatedAt), signal)
+        : read(dailyReportSql[source], signal),
+    ),
   );
   signal?.throwIfAborted();
   const rows = results.map((result) => (result.status === 'fulfilled' ? result.value : []));
@@ -50,8 +185,13 @@ export async function loadDailyReportInput(
         : [],
     ),
   );
-  const generatedAt = new Date().toISOString();
   const selected = selectWorkbenchTargetRows(data.stock, new Date(generatedAt));
+  const categories = new Map(
+    selected.rows.map((row) => [
+      JSON.stringify([row['safety_stock.base_name'], row['safety_stock.material_code']]),
+      text(row['safety_stock.product_categ_name']),
+    ]),
+  );
   return {
     generatedAt,
     localPreview: false,
@@ -80,6 +220,7 @@ export async function loadDailyReportInput(
         name: text(row['safety_stock.material_name']),
         category: text(row['safety_stock.product_categ_name']),
         inventory: nonnegative(row['safety_stock.current_inventory']),
+        stockSourceRows: nonnegative(row['safety_stock.stock_source_rows']),
         target,
         demand,
         shipment30: nonnegative(row['safety_stock.last_30d_shipment_quantity']),
@@ -90,7 +231,8 @@ export async function loadDailyReportInput(
       base: text(row.base),
       material: text(row.material),
       name: text(row.material_name),
-      category: text(row.category),
+      category:
+        text(row.category) || categories.get(JSON.stringify([row.base, row.material])) || '',
       inventory: nonnegative(row.inventory),
       bands: [row.age_0, row.age_30, row.age_40, row.age_60, row.age_unknown].map(nonnegative),
       natural7: nonnegative(row.natural_7),
@@ -121,6 +263,15 @@ export async function loadDailyReportInput(
     })),
   };
 }
-export async function loadDailyReport(selectedBases?: string[]) {
-  return sqlReportCopy(buildDailyReport({ ...(await loadDailyReportInput()), selectedBases }));
+export async function loadDailyReport(selectedBases?: string[], signal?: AbortSignal) {
+  return sqlReportCopy(
+    buildDailyReport({
+      ...(await loadDailyReportInput(
+        signal,
+        queryStock,
+        selectedBases?.length === 1 ? selectedBases[0] : undefined,
+      )),
+      selectedBases,
+    }),
+  );
 }
