@@ -1,4 +1,4 @@
-import { categoryTreeReader, treeRatio } from './qll-category-tree';
+import { categoryTreeReader, treeRatio, type TreeRow } from './qll-category-tree';
 export { readBaseInventoryMetrics } from './base-inventory-metrics';
 import { fcCycleParameters, type FcCycleRule } from './fc-cycle-rules';
 import { unpackAtomicPage } from './atomic-page';
@@ -222,7 +222,7 @@ export async function readConfiguredFacts(
     const read = categoryTreeReader(config, options.execute);
     const signal = options.signal ?? new AbortController().signal;
     const filters = input.filters;
-    const groups = [];
+    const groups: TreeRow[] = [];
     let targetMonth: string | undefined;
     let targetVersion: string | undefined;
     let nextPage = true;
