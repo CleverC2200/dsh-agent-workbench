@@ -12,6 +12,9 @@ import configuredSql from '../../../sql.config.json';
 
 export type DateRange = { from: string; to: string };
 export type PeriodView = 'year' | 'month' | 'week' | 'day';
+export type SalesOrganizationPath =
+  | readonly []
+  | readonly [region: string, province: string, salesGroup: string];
 export type DashboardModule = 'sales' | 'production' | 'inventory';
 export type InventoryScope = 'all' | 'base' | 'branch' | 'customer';
 export type DashboardPeriod = { view: PeriodView; range: DateRange };
@@ -54,6 +57,8 @@ export type Scope = {
   province?: string;
   provinces?: readonly string[];
   organization?: readonly string[];
+  classification?: string;
+  sku?: string;
   product?: readonly string[];
 };
 export type ProductFilters = {
@@ -252,6 +257,7 @@ export async function readLanternFacts({
   period,
   signal,
   onSource,
+  orgPath,
   only,
   inventoryScope,
   product,
@@ -269,6 +275,7 @@ export async function readLanternFacts({
   period: DashboardPeriod;
   signal: AbortSignal;
   onSource?: (name: Source, data: SourceResult) => void;
+  orgPath?: SalesOrganizationPath;
   only?: MetricKey;
   inventoryScope?: InventoryScope;
   product?: ProductFilters;
@@ -358,6 +365,31 @@ export async function readLanternFacts({
   };
   const get = async (source: Source): Promise<SourceResult> => {
     const ready = (rows: Row[], date?: string): SourceResult => ({ status: 'ready', rows, date });
+    if (orgPath && (source === 'budget' || source === 'accuracy')) {
+      const skuRows = orgPath.length === 3;
+      const dates =
+        source === 'budget'
+          ? {
+              start_month: compact(fromMonth).slice(0, 6),
+              end_month_exclusive: compact(nextMonth).slice(0, 6),
+              as_of: to,
+              start: compact(from),
+              end_exclusive: compact(end),
+            }
+          : { start_month: fromMonth, end_month_exclusive: nextMonth };
+      const rows = query(
+        'lantern.sales-org-' + (skuRows ? 'sku-' : '') + source,
+        {
+          ...dates,
+          product_category: lanternCategory,
+          ...(skuRows
+            ? { org_region: orgPath[0], org_province: orgPath[1], org_sales_group: orgPath[2] }
+            : {}),
+        },
+        skuRows ? ['month', 'sku'] : ['month', 'region', 'province', 'sales_group'],
+      );
+      return ready(skuRows ? await enrich(rows) : await rows);
+    }
     switch (source) {
       case 'budget':
       case 'budgetProvince': {
@@ -618,6 +650,8 @@ export function productPath(row: Row) {
 
 function scoped(rows: Row[], scope: Scope) {
   return rows.filter((row) => {
+    if (scope.classification && productPath(row)[1] !== scope.classification) return false;
+    if (scope.sku && text(row.sku) !== scope.sku) return false;
     if (scope.base && row.base !== scope.base) return false;
     if (scope.customer && text(row.customer_code) !== scope.customer) return false;
     if (scope.province && text(row.province) !== scope.province) return false;

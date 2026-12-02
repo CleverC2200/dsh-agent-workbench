@@ -1,3 +1,4 @@
+import { plannedTurnover } from './base-planned-turnover';
 import { mergeFcOverviews } from './fc-overview-merge';
 import { createAgentQueries } from './agent-query';
 import type { FcCycleRule } from './fc-cycle-rules';
@@ -156,7 +157,9 @@ export async function readConfiguredOverview(
     if (publicationError) return;
     if (config.overviewQuickStock && ids.some((id) => ['health', 'branch-stock'].includes(id))) {
       try {
-        const result = await createAgentQueries(config, options.execute).read(
+        const result = await createAgentQueries(config, options.execute, {
+          businessDate: config.agentId === 'inventory-qll' ? asOf : undefined,
+        }).read(
           config.overviewQuickStock,
           { as_of: asOf },
           {
@@ -219,6 +222,48 @@ export async function readConfiguredOverview(
       }
       try {
         if (publicationError && !id.startsWith('channel-')) throw publicationError;
+        if (
+          id === 'base' &&
+          config.agentId === 'inventory-qll' &&
+          config.queries['summary.base-turnover']
+        ) {
+          const client = createAgentQueries(config, options.execute, {
+            businessDate: asOf,
+          });
+          const batch = await client.snapshot({ signal: options.signal });
+          if (batch.kind === 'ready' && batch.businessDate === asOf) {
+            const queryId = 'summary.base-turnover';
+            const result = await client.read(
+              queryId,
+              {
+                summary_batch_id: batch.batchId,
+                stock_date: batch.stockDate,
+                stock_month: batch.stockDate.slice(0, 7) + '-01',
+              },
+              {
+                signal: options.signal,
+                requiredColumns: config.queries[queryId].resultColumns,
+              },
+            );
+            if (result.rows.length !== 1)
+              throw Object.assign(Error('本批次缺少唯一的基地计划版本'), {
+                code: 'INVALID_PLAN_SCOPE',
+              });
+            const row = result.rows[0];
+            const turnover = plannedTurnover([row], row.month, false);
+            publish(id, {
+              summary: {
+                matched_turnover_inventory: turnover.turn === null ? null : turnover.inventory,
+                matched_turnover_demand: turnover.demand,
+              },
+              snapshotDate: batch.stockDate,
+              inventoryVersion: row.inventory_version,
+              configVersion: result.configVersion,
+              queryId,
+            });
+            return;
+          }
+        }
         if (id === 'current-shortage') {
           const result = await readCurrentShortage(
             config,

@@ -45852,6 +45852,56 @@
       "orderCountFromOverview": true,
       "maxConcurrency": 2
     },
+    "summary.base-turnover": {
+      "title": "同批基地库存与销售计划周转",
+      "plugins": ["qll"],
+      "grain": ["month", "inventory_version"],
+      "parameterSpec": {
+        "gea_p90001": {
+          "name": "summary_batch_id",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "example": "inventory_20261130140806000000"
+        },
+        "gea_p3": {
+          "name": "stock_date",
+          "type": "string",
+          "example": "2026-10-13",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p90": {
+          "name": "stock_month",
+          "type": "string",
+          "example": "2026-10-01",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        }
+      },
+      "resultColumns": [
+        "month",
+        "inventory_version",
+        "forecast_stock_qty",
+        "forecast_stock_count",
+        "forecast_plan_count",
+        "sales_plan_qty",
+        "sales_plan_count",
+        "sales_stock_covered",
+        "sales_plan_covered"
+      ],
+      "request": {
+        "sql": "WITH published_plan AS (\n  SELECT m.month AS month, m.effective_version AS inventory_version\n  FROM agents_inv_base_sku_day AS m\n  WHERE m.inv_batch_id = :gea_p90001 AND m.inv_variant_id = '__AQKC_PLAN_READY__'\n    AND m.inv_rule_version = 'inventory-daily-v5-20261103' AND m.belong_base IS NOT NULL\n  GROUP BY m.month, m.effective_version\n)\nSELECT p.month AS month, p.inventory_version AS inventory_version,\n  SUM(g.inventory) AS forecast_stock_qty, COUNT(g.inventory) AS forecast_stock_count,\n  COUNT(CASE WHEN g.target_source_rows > 0 THEN 1 END) AS forecast_plan_count,\n  SUM(CASE WHEN g.target_source_rows > 0 AND g.sales_plan_qty >= 0 THEN g.sales_plan_qty END) AS sales_plan_qty,\n  COUNT(CASE WHEN g.target_source_rows > 0 AND g.sales_plan_qty >= 0 THEN 1 END) AS sales_plan_count,\n  SUM(CASE WHEN g.inventory >= 0 AND g.sales_plan_qty >= 0 THEN g.inventory END) AS sales_stock_covered,\n  SUM(CASE WHEN g.inventory >= 0 AND g.sales_plan_qty >= 0 THEN g.sales_plan_qty END) AS sales_plan_covered\nFROM published_plan AS p\nLEFT JOIN agents_inv_base_sku_day AS g ON g.inv_batch_id = :gea_p90001\n  AND g.month = p.month AND g.inv_variant_id = CONCAT('BASE_STOCK:', p.inventory_version)\n  AND g.stock_date = :gea_p3 AND SUBSTRING(g.stock_date, 1, 7) = SUBSTRING(:gea_p90, 1, 7) AND (g.stock_source_rows > 0 OR g.target_source_rows > 0)\nGROUP BY p.month, p.inventory_version\nORDER BY month, inventory_version\nLIMIT 2",
+        "parameters": {
+          "gea_p90001": "inventory_20261130140806000000",
+          "gea_p3": "2026-10-13",
+          "gea_p90": "2026-10-01"
+        },
+        "includeTotal": false
+      }
+    },
     "summary.base-plan": {
       "title": "同批基地库存计划月份与版本",
       "plugins": ["qll"],
@@ -45873,6 +45923,27 @@
         },
         "includeTotal": false
       }
+    },
+    "summary.snapshot-by-day": {
+      "title": "指定业务日已完成的库存汇总",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "business_date",
+          "type": "string",
+          "format": "YYYY-MM-DD",
+          "required": true,
+          "nullable": false
+        }
+      },
+      "request": {
+        "sql": "WITH visible_completed AS (\n SELECT b.inv_batch_id AS batch_id,b.inv_business_date AS business_date,b.stock_date AS stock_date,b.month AS target_month FROM agents_inv_base_sku_day AS b WHERE b.inv_variant_id='__BASE_READY__' AND b.inv_rule_version='inventory-daily-v5-20261103' AND b.belong_base IS NOT NULL\n UNION ALL\n SELECT r.inv_batch_id AS batch_id,r.inv_business_date AS business_date,r.stock_date AS stock_date,CASE WHEN LENGTH(r.stat_month)=6 THEN CONCAT(SUBSTRING(r.stat_month,1,4),'-',SUBSTRING(r.stat_month,5,2),'-01') ELSE r.stat_month END AS target_month FROM agents_inv_branch_sku_day AS r WHERE r.inv_variant_id='__BRANCH_READY__' AND r.inv_rule_version='inventory-daily-v5-20261103' AND r.warehouseid IS NOT NULL\n) SELECT v.batch_id AS batch_id,MAX(v.business_date) AS business_date,MAX(v.stock_date) AS stock_date,MAX(v.target_month) AS target_month FROM visible_completed AS v GROUP BY v.batch_id HAVING COUNT(v.business_date)=COUNT(*) AND MIN(v.business_date)=MAX(v.business_date) AND COUNT(v.stock_date)=COUNT(*) AND MIN(v.stock_date)=MAX(v.stock_date) AND COUNT(v.target_month)=COUNT(*) AND MIN(v.target_month)=MAX(v.target_month) AND MIN(v.business_date)=:gea_p1 ORDER BY v.batch_id DESC LIMIT 1",
+        "parameters": {
+          "gea_p1": "2026-12-01"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": ["batch_id", "business_date", "stock_date", "target_month"],
+      "priority": 100
     },
     "summary.snapshot": {
       "title": "完整日汇总读取版本",
@@ -52122,6 +52193,7 @@
   },
   "dailySummary": {
     "snapshotQueryId": "summary.snapshot",
+    "historicalSnapshotQueryId": "summary.snapshot-by-day",
     "maxSnapshotAgeMs": 1200000,
     "bundle": {
       "queryId": "summary.first-screen",

@@ -1,3 +1,4 @@
+import { plannedTurnover } from '../../../../../../shared/base-planned-turnover';
 import { readBatchAge, batchAgeShare, type BatchAgeRow } from '../../../../../../shared/batch-age';
 import sqlConfiguration from '../../../../../sql.config.json';
 import { currentShortageSum } from '../../../../../../shared/current-shortage';
@@ -40,38 +41,6 @@ const coveredComparison = (rows: CubeRow[]) =>
   );
 const coveredDays = (days: number | null, partial: boolean) =>
   days === null ? '-' : partialTargetDisplay(`${days.toFixed(1)}天`, partial);
-
-function plannedTurnover(rows: Record<string, unknown>[], month: string, includeTransfer: boolean) {
-  const sum = (field: string) => rows.reduce((total, row) => total + (numeric(row[field]) ?? 0), 0);
-  const calendar = /^(20\d{2})-(0[1-9]|1[0-2])(?:-01)?$/.exec(month);
-  const days = calendar
-    ? new Date(Date.UTC(Number(calendar[1]), Number(calendar[2]), 0)).getUTCDate()
-    : 0;
-  const planned = sum('forecast_plan_count');
-  const salesCovered = sum('sales_plan_count');
-  const transferCovered = sum('transfer_plan_count');
-  const covered = includeTransfer ? Math.min(salesCovered, transferCovered) : salesCovered;
-  const complete = planned > 0 && covered === planned;
-  const forecastQuantity = complete
-    ? sum('sales_plan_qty') + (includeTransfer ? 0.5 * sum('transfer_out_plan_qty') : 0)
-    : sum(includeTransfer ? 'transfer_plan_covered' : 'sales_plan_covered');
-  const demand =
-    covered > 0 && days > 0 && (complete || forecastQuantity > 0) ? forecastQuantity / days : null;
-  const inventory = complete
-    ? sum('forecast_stock_qty')
-    : sum(includeTransfer ? 'transfer_stock_covered' : 'sales_stock_covered');
-  const targetPlan = sum('planned_target_quantity');
-  return {
-    demand,
-    turn:
-      demand !== null && demand > 0 && sum('forecast_stock_count') > 0 && inventory >= 0
-        ? inventory / demand
-        : null,
-    target: days > 0 && targetPlan > 0 ? sum('planned_target_stock') / (targetPlan / days) : null,
-    covered,
-    planned,
-  };
-}
 
 export function alignAgeInventory(targetRows: CubeRow[], ageRows: CubeRow[]): CubeRow[] {
   if (usesConfiguredSql()) return targetRows.map((row) => ({ ...row }));
@@ -2428,10 +2397,9 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
       'workbench.shortage_quantity': row.order_shortage,
       'workbench.invalid': row.order_invalid,
     }));
-  const age = input.tab === '货龄结构';
-  const computed = age
-    ? dailyAgeRows(result.rows, 'sku')
-    : aggregateDrillMetricRows(result.rows, null, orders, 'sku', null, { retainZeroRows: true });
+  const computed = aggregateDrillMetricRows(result.rows, null, orders, 'sku', null, {
+    retainZeroRows: true,
+  }).map((row) => ({ ...row, turnoverGap: '-' }));
 
   const order = new Map<string, number>(
     result.facts.map((row: any, index: number) => [String(row.sku), index]),
@@ -2462,9 +2430,9 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
   return {
     table: {
       columns: sourceColumns(
-        (age ? AGE_COLUMNS : CATEGORY_COLUMNS)
-          .filter((c) => c.key !== 'skuCount')
-          .map((c) => (c.key === 'warning' ? { ...c, label: '库存状态' } : c)),
+        CATEGORY_COLUMNS.filter((c) => c.key !== 'skuCount').map((c) =>
+          c.key === 'warning' ? { ...c, label: '库存状态' } : c,
+        ),
       ),
       rows: computed,
       notice: '暂无数据。',
@@ -2508,7 +2476,8 @@ async function loadConfiguredSummaryDashboard(
       .then((value) => {
         stock = value;
         if (value.reviewReadError) readErrors.push(`回顾周转和日均动销：${value.reviewReadError}`);
-        if (value.over60ReadError) readErrors.push(`超龄 SKU：${value.over60ReadError}`);
+        if ('over60ReadError' in value && value.over60ReadError)
+          readErrors.push(`超龄 SKU：${value.over60ReadError}`);
       })
       .catch((e) => {
         if (signal?.aborted) throw e;
@@ -2556,8 +2525,9 @@ async function loadConfiguredSummaryDashboard(
 
 function configuredSummaryWorkspace(
   stock:
-    | (Omit<Awaited<ReturnType<typeof readConfiguredStockSummary>>, 'over60Skus'> & {
+    | (Pick<Awaited<ReturnType<typeof readConfiguredStockSummary>>, 'groups' | 'scope' | 'day'> & {
         over60Skus?: number | null;
+        reviewReadError?: string;
       })
     | undefined,
   support: CubeRow[] | undefined,

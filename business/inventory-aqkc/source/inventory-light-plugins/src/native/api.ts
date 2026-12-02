@@ -11,7 +11,7 @@ async function dispatch(url: URL, method: string, body: any, signal?: AbortSigna
     if (path === '/api/inventory/daily-report' && method === 'GET') {
       const base = p.get('base');
       if (!base || base.length > 80) throw Error('请选择日报基地');
-      const report = await engine.loadDailyReport([base]);
+      const report = await engine.loadDailyReport([base], signal);
       updateContext('dailyReport', report);
       return {
         report,

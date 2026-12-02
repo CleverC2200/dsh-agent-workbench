@@ -1307,6 +1307,11 @@ test('replenishment quick filters use server scope, product links expand inline 
       () => calls.filter((c) => c.id === 'replenishment.detail.atomic').at(-1).values.business_only,
     )
     .toBe(true);
+  await page.getByRole('button', { name: '基地资源', exact: true }).click();
+  const emptyPrompt = page.getByText('请输入 SKU 后查询基地资源。', { exact: true });
+  await expect(emptyPrompt).toBeVisible();
+  await expect(emptyPrompt).toHaveCSS('place-items', 'center');
+  await page.getByRole('button', { name: '补货确认', exact: true }).click();
   await page.getByRole('button', { name: 'SKU1', exact: true }).click();
   const resources = page.getByRole('region', { name: 'SKU1基地资源', exact: true });
   await expect(resources).toContainText('华东');

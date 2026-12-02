@@ -38,7 +38,17 @@ function Quantity({
     </td>
   );
 }
-function Values({ row, layer, channel }: { row: TreeRow; layer?: ChainLayer; channel: boolean }) {
+function Values({
+  row,
+  layer,
+  tableLayer,
+  channel,
+}: {
+  row: TreeRow;
+  layer?: ChainLayer;
+  tableLayer?: ChainLayer;
+  channel: boolean;
+}) {
   const date = row.source_date
     ? row.latest_date && row.latest_date !== row.source_date
       ? `${row.source_date}～${row.latest_date}`
@@ -65,14 +75,18 @@ function Values({ row, layer, channel }: { row: TreeRow; layer?: ChainLayer; cha
       />
       <td>{show(treeRatio(row.turnover_qty, row.daily))}</td>
       <td>{show(treeRatio(row.age_sum, row.age_qty))}</td>
-      <Quantity
-        hidden={Boolean(layer && layer !== 'base')}
-        value={layer ? row.overaged : row.base_overaged}
-      />
-      <Quantity
-        hidden={Boolean(layer && layer !== 'branch')}
-        value={layer ? row.overaged : row.branch_overaged}
-      />
+      {(!tableLayer || tableLayer === 'base') && (
+        <Quantity
+          hidden={Boolean(layer && layer !== 'base')}
+          value={layer ? row.overaged : row.base_overaged}
+        />
+      )}
+      {(!tableLayer || tableLayer === 'branch') && (
+        <Quantity
+          hidden={Boolean(layer && layer !== 'branch')}
+          value={layer ? row.overaged : row.branch_overaged}
+        />
+      )}
       <td>
         {!layer || layer === 'base'
           ? show(treeRatio(row.target_turnover_qty, row.target_daily))
@@ -116,7 +130,15 @@ function Pager({
     </div>
   );
 }
-function Table({ channel, children }: { channel: boolean; children: React.ReactNode }) {
+function Table({
+  channel,
+  layer,
+  children,
+}: {
+  channel: boolean;
+  layer?: ChainLayer;
+  children: React.ReactNode;
+}) {
   return (
     <div className={css.scroll} role="region" aria-label="库存结构表格，可横向滚动" tabIndex={0}>
       <table>
@@ -133,8 +155,8 @@ function Table({ channel, children }: { channel: boolean; children: React.ReactN
               '分仓目标差额（件）',
               '周转（天）',
               '平均货龄（天）',
-              '基地大日期库存（>60天）',
-              '分仓大日期库存（>90天）',
+              ...(!layer || layer === 'base' ? ['基地大日期库存（>60天）'] : []),
+              ...(!layer || layer === 'branch' ? ['分仓大日期库存（>90天）'] : []),
               '基地目标周转（天）',
               '分仓目标周转（天）',
               '数据日期',
@@ -154,12 +176,14 @@ function ExpandRow({
   label,
   row,
   layer,
+  tableLayer,
   channel,
   children,
 }: {
   label: string;
   row: TreeRow;
   layer?: ChainLayer;
+  tableLayer?: ChainLayer;
   channel: boolean;
   children: React.ReactNode;
 }) {
@@ -173,11 +197,16 @@ function ExpandRow({
             {label}
           </button>
         </td>
-        <Values row={row} layer={layer} channel={channel} />
+        <Values row={row} layer={layer} tableLayer={tableLayer} channel={channel} />
       </tr>
       {open && (
         <tr>
-          <td className={css.child} colSpan={channel ? 15 : 14}>
+          <td
+            className={css.child}
+            colSpan={
+              14 + Number(channel) - (tableLayer === 'customer' ? 2 : Number(Boolean(tableLayer)))
+            }
+          >
             {children}
           </td>
         </tr>
@@ -314,7 +343,7 @@ function Children({
       )}
       {result && (
         <>
-          <Table channel={channel}>
+          <Table channel={channel} layer={layer}>
             {result.rows.map((row) =>
               leaf ? (
                 <tr key={row.node_key}>
@@ -323,7 +352,7 @@ function Children({
                       {row.node_key} {row.node_name !== row.node_key ? row.node_name : ''}
                     </span>
                   </td>
-                  <Values row={row} layer={layer} channel={channel} />
+                  <Values row={row} layer={layer} tableLayer={layer} channel={channel} />
                 </tr>
               ) : (
                 <ExpandRow
@@ -331,6 +360,7 @@ function Children({
                   label={row.node_name}
                   row={row}
                   layer={layer}
+                  tableLayer={layer}
                   channel={channel}
                 >
                   <Children

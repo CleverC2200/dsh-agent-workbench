@@ -9,6 +9,8 @@ const quantity = z.union([
 ]);
 const rowSchema = z.object({
   level: z.string().nullable(),
+  product_categ_name: z.string().nullable().optional(),
+  weighted_age: quantity.nullable().optional(),
   material_code: z.string().nullable(),
   material_name: z.string().nullable(),
   total_qty: quantity,

@@ -128,6 +128,12 @@ test(
     await page.getByRole('button', { name: '郑州', exact: true }).click();
     const leaf = page.getByRole('region', { name: '汤圆 / 基地 / 郑州 SKU 明细', exact: true });
     await expect(leaf.locator('tbody tr')).toHaveCount(10);
+    await expect(leaf.getByRole('columnheader', { name: '基地大日期库存（>60天）' })).toBeVisible();
+    await expect(leaf.getByRole('columnheader', { name: '分仓大日期库存（>90天）' })).toHaveCount(
+      0,
+    );
+    await expect(leaf.locator('thead tr > th')).toHaveCount(13);
+    await expect(leaf.locator('tbody tr').first().locator('td')).toHaveCount(13);
     await expect(leaf.getByTitle('123,456.78件', { exact: true }).first()).toHaveText('12.35万件');
     await leaf.getByRole('button', { name: '下一页' }).click();
     await expect(leaf.locator('tbody tr')).toHaveCount(2);
@@ -142,6 +148,15 @@ test(
     const before = calls.filter(
       (c) => c.queryId === 'category-tree.base' && c.level === 'category',
     ).length;
+    await page.getByRole('button', { name: '分仓', exact: true }).click();
+    const branch = page.getByRole('region', { name: '汤圆 / 分仓组织明细', exact: true });
+    await expect(
+      branch.getByRole('columnheader', { name: '分仓大日期库存（>90天）' }),
+    ).toBeVisible();
+    await expect(branch.getByRole('columnheader', { name: '基地大日期库存（>60天）' })).toHaveCount(
+      0,
+    );
+    await expect(branch.locator('tbody tr').first().locator('td')).toHaveCount(13);
     await page.getByRole('checkbox', { name: '含渠道' }).check();
     await page.getByRole('button', { name: '渠道', exact: true }).click();
     await page.getByRole('button', { name: '河南省区', exact: true }).click();

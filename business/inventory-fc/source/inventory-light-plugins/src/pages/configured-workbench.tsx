@@ -625,23 +625,27 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
                         .filter(Boolean)
                         .join(' ')}
                     >
-                      <div className="kpi-title">
-                        <span>{c.title}</span>
-                      </div>
-                      <div className={`kpi-value ${c.color}`}>
-                        {formatChainValueParts(c.value, c.unit).value}
-                        {formatChainValueParts(c.value, c.unit).unit && (
-                          <small>{formatChainValueParts(c.value, c.unit).unit}</small>
-                        )}
-                      </div>
-                      <dl>
-                        {c.details.map(([label, value, unit]) => (
-                          <div key={String(label)}>
-                            <dt>{label}</dt>
-                            <dd>{show(value as number | null, String(unit))}</dd>
-                          </div>
-                        ))}
-                      </dl>
+                      <details>
+                        <summary>
+                          <span className="kpi-title">
+                            <span>{c.title}</span>
+                          </span>
+                          <span className={`kpi-value ${c.color}`}>
+                            {formatChainValueParts(c.value, c.unit).value}
+                            {formatChainValueParts(c.value, c.unit).unit && (
+                              <small>{formatChainValueParts(c.value, c.unit).unit}</small>
+                            )}
+                          </span>
+                        </summary>
+                        <dl>
+                          {c.details.map(([label, value, unit]) => (
+                            <div key={String(label)}>
+                              <dt>{label}</dt>
+                              <dd>{show(value as number | null, String(unit))}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      </details>
                     </article>
                   ))}
                 </div>
@@ -653,13 +657,17 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
                   <h3>
                     <span className="analysis-label">AI 洞察</span>
                   </h3>
-                  <p role={modelInsight.status === 'error' ? 'status' : undefined}>
-                    {modelInsight.status === 'ready'
-                      ? modelInsight.answer?.replace(/\s*\n+\s*/g, ' ')
-                      : modelInsight.status === 'error'
-                        ? '-'
-                        : 'AI 洞察生成中…'}
-                  </p>
+                  {modelInsight.status === 'ready' ? (
+                    <details className="fc-insight-text">
+                      <summary title="展开或收起完整洞察">
+                        {modelInsight.answer.replace(/\s*\n+\s*/g, ' ')}
+                      </summary>
+                    </details>
+                  ) : (
+                    <p role={modelInsight.status === 'error' ? 'status' : undefined}>
+                      {modelInsight.status === 'error' ? '-' : 'AI 洞察生成中…'}
+                    </p>
+                  )}
                 </section>
               </>
             )}

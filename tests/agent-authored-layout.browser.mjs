@@ -1883,6 +1883,11 @@ test('FC overview fits five compact cards in a wide row and adapts without clipp
   const { page, frame, errors } = await mount(t, 'fc', 922, fcWorkflowRows);
   const grid = frame.locator('[data-overview-cards="fc"]');
   await expect(grid.locator('article')).toHaveCount(5);
+  const stock = grid.locator('article').first();
+  await expect(stock.locator('dl')).toBeHidden();
+  await stock.locator('summary').press('Enter');
+  await expect(stock.locator('dl')).toBeVisible();
+  await stock.locator('summary').press('Enter');
   for (const [width, columns] of [
     [1280, 5],
     [1000, 5],
@@ -2860,8 +2865,15 @@ test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块'
     'apsplan',
     768,
     ({ queryId, parameters }, result) => {
-      if (queryId === 'lantern.budget')
-        Object.assign(result.rows[0], { month: '202610', actual: 80000, budget: 100000 });
+      if (queryId === 'lantern.budget' || queryId === 'lantern.sales-org-budget')
+        Object.assign(result.rows[0], {
+          month: '202610',
+          actual: 80000,
+          budget: 100000,
+          region: '华东经销大区',
+          province: '上海',
+          sales_group: '625',
+        });
       if (queryId === 'lantern.accuracy')
         Object.assign(result.rows[0], {
           month: '2026-10-01',
@@ -2937,7 +2949,9 @@ test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块'
     false,
   );
   await dashboard.getByRole('tab', { name: '销售预算达成率', exact: true }).click();
-  const budgetRow = dashboard.getByRole('row', { name: /汤圆/ }).first();
+  const budgetRow = dashboard
+    .getByRole('table', { name: '销售组织明细' })
+    .getByRole('row', { name: /华东经销大区/ });
   await expect(budgetRow).toContainText('80.00%');
   await expect(dashboard.locator('[data-metric="销售提报达成率"]')).toContainText('80.00');
   await expect(dashboard.locator('[data-metric="未开订单量"]')).toContainText('1.20');
@@ -2955,7 +2969,7 @@ test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块'
   );
   await production.press('Enter');
   await expect(production).toHaveAttribute('aria-selected', 'true');
-  await expect(dashboard.locator('[data-metric="生产计划达成率"]')).toContainText('90.00');
+  await expect(dashboard.locator('[data-metric="日排产计划达成率"]')).toContainText('90.00');
   await expect(dashboard.locator('[data-metric="生产规划达成率"]')).toContainText('90.00');
   assert.equal(
     calls.find(({ queryId }) => queryId === 'lantern.production').parameters.end_exclusive,
@@ -3007,14 +3021,14 @@ test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块'
         !parameters.sku_detail,
     ).length;
   await production.click();
-  await expect(dashboard.locator('[data-metric="生产计划达成率"]')).toContainText('90.00');
+  await expect(dashboard.locator('[data-metric="日排产计划达成率"]')).toContainText('90.00');
   assert.equal(initialProductionCalls(), 1);
   await dashboard.getByRole('button', { name: '刷新', exact: true }).click();
-  await expect(dashboard.locator('[data-metric="生产计划达成率"]')).toContainText('90.00');
+  await expect(dashboard.locator('[data-metric="日排产计划达成率"]')).toContainText('90.00');
   assert.equal(initialProductionCalls(), 2);
-  const meter = dashboard.locator('[data-metric="生产计划达成率"]');
+  const meter = dashboard.locator('[data-metric="日排产计划达成率"]');
   await meter.getByRole('button').click();
-  const trend = dashboard.getByRole('region', { name: '生产计划达成率趋势', exact: true });
+  const trend = dashboard.getByRole('region', { name: '日排产计划达成率趋势', exact: true });
   await expect(trend.getByRole('columnheader', { name: '2026-09' })).toBeVisible();
   await expect(meter).toContainText('上月同期');
   await expect(meter).toContainText('+5.00pp');
@@ -3070,8 +3084,8 @@ test('APS 汤圆趋势按当前时间粒度读取，分指标向前补齐历史'
   await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
   const dashboard = frame.locator('.lantern-dashboard');
   await dashboard.getByRole('tab', { name: '生产供应链', exact: true }).click();
-  const card = dashboard.getByRole('button', { name: '生产计划达成率趋势', exact: true });
-  const trend = dashboard.getByRole('region', { name: '生产计划达成率趋势', exact: true });
+  const card = dashboard.getByRole('button', { name: '日排产计划达成率趋势', exact: true });
+  const trend = dashboard.getByRole('region', { name: '日排产计划达成率趋势', exact: true });
   const labels = trend.getByRole('columnheader');
   const values = trend.getByRole('cell');
   const load = trend.getByRole('button', { name: '加载更早数据', exact: true });
@@ -3114,9 +3128,9 @@ test('APS 汤圆趋势按当前时间粒度读取，分指标向前补齐历史'
     await expect(card).toBeFocused();
   }
   await dashboard.getByRole('tab', { name: '月度视角', exact: true }).click();
-  await dashboard.getByRole('tab', { name: '生产计划达成率', exact: true }).click();
+  await dashboard.getByRole('tab', { name: '日排产计划达成率', exact: true }).click();
   await expect(
-    dashboard.getByRole('button', { name: '查看生产计划达成率趋势', exact: true }),
+    dashboard.getByRole('button', { name: '查看日排产计划达成率趋势', exact: true }),
   ).toHaveCount(0);
   await card.press('Enter');
   await expect(load).toBeEnabled();
@@ -3144,21 +3158,44 @@ test('APS 汤圆趋势按当前时间粒度读取，分指标向前补齐历史'
 
 test('APS 汤圆销售预算和提报在同一份清单显示组织和商品数据', async (t) => {
   const { frame, calls, errors } = await mount(t, 'apsplan', 1280, ({ queryId }, result) => {
-    if (queryId === 'lantern.budget' || queryId === 'lantern.province-budget')
+    if (
+      ['lantern.budget', 'lantern.sales-org-budget', 'lantern.sales-org-sku-budget'].includes(
+        queryId,
+      )
+    )
       Object.assign(result.rows[0], {
         month: '202610',
+        region: '华东经销大区',
         actual: 80000,
         budget: 100000,
         province: '上海',
+        sales_group: 'G01',
+        sales_group_name: '上海组',
+        sku: 'TY01',
+        category: '汤圆',
       });
-    if (queryId === 'lantern.accuracy')
+    if (
+      ['lantern.accuracy', 'lantern.sales-org-accuracy', 'lantern.sales-org-sku-accuracy'].includes(
+        queryId,
+      )
+    )
       Object.assign(result.rows[0], {
         month: '2026-10-01',
         region: '华东经销大区',
         province: '上海',
+        sales_group: 'G01',
+        sales_group_name: '上海组',
+        sku: 'TY01',
+        category: '汤圆',
         shipped_qty: 90,
         submitted_plan_qty: 100,
         missing_ship_plan: 0,
+      });
+    if (queryId === 'lantern.product-directory')
+      Object.assign(result.rows[0], {
+        sku: 'TY01',
+        product_class: '基础',
+        material_name: '汤圆甲',
       });
     return result;
   });
@@ -3177,9 +3214,13 @@ test('APS 汤圆销售预算和提报在同一份清单显示组织和商品数�
       .getByRole('button', { name: /^展开/ })
       .click();
     await expect(organization.getByRole('row', { name: /上海/ })).toContainText(value);
-    await expect(dashboard.getByRole('table', { name: `${title}商品明细` })).toContainText(value);
+    await organization.getByRole('button', { name: '展开上海', exact: true }).click();
+    await organization.getByRole('button', { name: '展开上海组', exact: true }).click();
+    await organization.getByRole('button', { name: '展开基础', exact: true }).click();
+    await expect(organization.getByRole('row', { name: /TY01/ })).toContainText(value);
+    await expect(organization.getByRole('button', { name: '折叠上海组' })).toHaveCount(1);
   }
-  assert.ok(calls.some(({ queryId }) => queryId === 'lantern.province-budget'));
+  assert.ok(calls.some(({ queryId }) => queryId === 'lantern.sales-org-budget'));
   assert.deepEqual(errors, []);
 });
 
@@ -3233,7 +3274,7 @@ test('APS 汤圆生产供应链骨架加载后按层展开，同屏保留父行'
 
   const cards = dashboard.locator('[data-module="production"] .lantern-metric');
   await expect(cards).toHaveCount(3);
-  const productionCard = dashboard.locator('[data-metric="生产计划达成率"]');
+  const productionCard = dashboard.locator('[data-metric="日排产计划达成率"]');
   await expect(productionCard.locator('.lantern-period')).toContainText('累计指标');
   await expect(productionCard.locator('time')).toHaveAttribute('datetime', '2026-10-18');
   await expect(dashboard.locator('.lantern-selected-range')).toContainText('2026-10-19');
@@ -3371,11 +3412,13 @@ test('FC model insight stays independent of cards, tabs and list paging', async 
   finish({
     answer: '整体库存处于已核实范围。\n当前只确认分仓结构。建议今日复核缺口【待人工确认】。',
   });
-  await expect(insight.locator('p')).toHaveText(
+  await expect(insight.locator('summary')).toHaveText(
     '整体库存处于已核实范围。 当前只确认分仓结构。建议今日复核缺口【待人工确认】。',
   );
   await expect(insight.getByText('经营洞察', { exact: true })).toHaveCount(0);
-  await expect(insight.getByRole('button')).toHaveCount(0);
+  await expect(insight.locator('summary')).toHaveCSS('white-space', 'nowrap');
+  await insight.locator('summary').press('Enter');
+  await expect(insight.locator('summary')).toHaveCSS('white-space', 'normal');
   assert.deepEqual(errors, []);
 });
 

@@ -274,3 +274,38 @@ test('stock health without a summary route still shares the completed inventory 
     '2026-11-06',
   );
 });
+
+test('national base turnover uses the released plan and its covered sales and stock', async () => {
+  const row = {
+    month: '2026-12-01',
+    inventory_version: '滚动',
+    forecast_stock_qty: 9000,
+    forecast_stock_count: 3,
+    forecast_plan_count: 3,
+    sales_plan_qty: 6200,
+    sales_plan_count: 2,
+    sales_stock_covered: 2000,
+    sales_plan_covered: 3100,
+  };
+  const scoped = structuredClone(config);
+  delete scoped.queries['current-shortage.summary'];
+  const calls = [];
+  const execute = async (_, options) => {
+    calls.push(options.queryId);
+    if (options.queryId === 'summary.base-turnover') {
+      assert.equal(options.values.summary_batch_id, metadata.batch_id);
+      assert.equal(options.values.stock_date, metadata.stock_date);
+      return snapshotReply(options, row);
+    }
+    return snapshotReply(options);
+  };
+  const { base } = await readConfiguredOverview(scoped, metadata.business_date, '', {
+    execute,
+    viewIds: ['base'],
+  });
+  assert.equal(base.inventoryVersion, '滚动');
+  assert.equal(base.snapshotDate, metadata.stock_date);
+  assert.equal(base.summary.matched_turnover_inventory, 2000);
+  assert.equal(base.summary.matched_turnover_demand, 100);
+  assert.ok(!calls.includes('calendar.target_plan_versions'));
+});

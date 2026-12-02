@@ -64,6 +64,15 @@ class BatchAgeLists(unittest.TestCase):
   self.batch(20,10);self.batch(30,7,sku='BAD')
   self.db.execute("UPDATE agents_scm_inventory_sku_data_d SET prod_date='2026-02-30' WHERE material_code='BAD'")
   r=self.read()[0];self.assertEqual(r['unknown_age_qty'],7);self.assertEqual(r['age_weight_qty'],10);self.assertEqual(r['average_age'],20)
+ def test_report_natural_age_uses_net_batches_and_strict_sixty_day_crossings(self):
+  for age in (41,46,47,53,54,60,61):
+   self.batch(age,10,warehouse='Y204',kind='02')
+  self.batch(54,-3,warehouse='Y204',kind='02')
+  self.batch(55,100,kind='20');self.batch(55,100,base='华东');self.batch(55,100,sku='OTHER')
+  cutoff=lambda age:(self.day-datetime.timedelta(days=age)).isoformat()
+  row,=self.read(query_id='daily-report.natural-aging',base='郑州',skus=['S'],snapshot_key='20261022',
+                  age60_date=cutoff(60),age41_date=cutoff(41),age54_date=cutoff(54),age47_date=cutoff(47))
+  self.assertEqual((row['inventory'],row['age41_60'],row['new7'],row['new14']),(67,57,17,37))
  def test_fifo_consumes_old_stock_first_and_excludes_existing_sixty_plus(self):
   self.batch(90,10);self.batch(55,20);self.sales(60)
   self.batch(55,30,warehouse='OTHER');self.sales(3000,sku='UNRELATED')
