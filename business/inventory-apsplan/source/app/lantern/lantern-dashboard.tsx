@@ -105,7 +105,7 @@ const sales: readonly MetricDefinition[] = [
 const production: readonly MetricDefinition[] = [
   {
     key: 'production',
-    name: '生产计划达成率',
+    name: '日排产计划达成率',
     unit: '%',
     period: 'monthly',
     target: { operator: '>', value: 99 },

@@ -2960,7 +2960,7 @@ test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块'
   );
   await production.press('Enter');
   await expect(production).toHaveAttribute('aria-selected', 'true');
-  await expect(dashboard.locator('[data-metric="生产计划达成率"]')).toContainText('90.00');
+  await expect(dashboard.locator('[data-metric="日排产计划达成率"]')).toContainText('90.00');
   await expect(dashboard.locator('[data-metric="生产规划达成率"]')).toContainText('90.00');
   assert.equal(
     calls.find(({ queryId }) => queryId === 'lantern.production').parameters.end_exclusive,
@@ -3012,14 +3012,14 @@ test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块'
         !parameters.sku_detail,
     ).length;
   await production.click();
-  await expect(dashboard.locator('[data-metric="生产计划达成率"]')).toContainText('90.00');
+  await expect(dashboard.locator('[data-metric="日排产计划达成率"]')).toContainText('90.00');
   assert.equal(initialProductionCalls(), 1);
   await dashboard.getByRole('button', { name: '刷新', exact: true }).click();
-  await expect(dashboard.locator('[data-metric="生产计划达成率"]')).toContainText('90.00');
+  await expect(dashboard.locator('[data-metric="日排产计划达成率"]')).toContainText('90.00');
   assert.equal(initialProductionCalls(), 2);
-  const meter = dashboard.locator('[data-metric="生产计划达成率"]');
+  const meter = dashboard.locator('[data-metric="日排产计划达成率"]');
   await meter.getByRole('button').click();
-  const trend = dashboard.getByRole('region', { name: '生产计划达成率趋势', exact: true });
+  const trend = dashboard.getByRole('region', { name: '日排产计划达成率趋势', exact: true });
   await expect(trend.getByRole('columnheader', { name: '2026-09' })).toBeVisible();
   await expect(meter).toContainText('上月同期');
   await expect(meter).toContainText('+5.00pp');
@@ -3075,8 +3075,8 @@ test('APS 汤圆趋势按当前时间粒度读取，分指标向前补齐历史'
   await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
   const dashboard = frame.locator('.lantern-dashboard');
   await dashboard.getByRole('tab', { name: '生产供应链', exact: true }).click();
-  const card = dashboard.getByRole('button', { name: '生产计划达成率趋势', exact: true });
-  const trend = dashboard.getByRole('region', { name: '生产计划达成率趋势', exact: true });
+  const card = dashboard.getByRole('button', { name: '日排产计划达成率趋势', exact: true });
+  const trend = dashboard.getByRole('region', { name: '日排产计划达成率趋势', exact: true });
   const labels = trend.getByRole('columnheader');
   const values = trend.getByRole('cell');
   const load = trend.getByRole('button', { name: '加载更早数据', exact: true });
@@ -3119,9 +3119,9 @@ test('APS 汤圆趋势按当前时间粒度读取，分指标向前补齐历史'
     await expect(card).toBeFocused();
   }
   await dashboard.getByRole('tab', { name: '月度视角', exact: true }).click();
-  await dashboard.getByRole('tab', { name: '生产计划达成率', exact: true }).click();
+  await dashboard.getByRole('tab', { name: '日排产计划达成率', exact: true }).click();
   await expect(
-    dashboard.getByRole('button', { name: '查看生产计划达成率趋势', exact: true }),
+    dashboard.getByRole('button', { name: '查看日排产计划达成率趋势', exact: true }),
   ).toHaveCount(0);
   await card.press('Enter');
   await expect(load).toBeEnabled();
@@ -3238,7 +3238,7 @@ test('APS 汤圆生产供应链骨架加载后按层展开，同屏保留父行'
 
   const cards = dashboard.locator('[data-module="production"] .lantern-metric');
   await expect(cards).toHaveCount(3);
-  const productionCard = dashboard.locator('[data-metric="生产计划达成率"]');
+  const productionCard = dashboard.locator('[data-metric="日排产计划达成率"]');
   await expect(productionCard.locator('.lantern-period')).toContainText('累计指标');
   await expect(productionCard.locator('time')).toHaveAttribute('datetime', '2026-10-18');
   await expect(dashboard.locator('.lantern-selected-range')).toContainText('2026-10-19');
