@@ -4,6 +4,11 @@ import { selectCapacityScope } from 'dsh-agent-manage/mps-compute/capacity-repor
 import { useStepViewField } from './step-view-state.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { odmDemandFooter, odmDemandLabel, odmDemandTotal } from './odm-demand.js';
+import {
+  capacityBalance,
+  capacityBalanceColumn,
+  cappedTunnelUtilization,
+} from './capacity-metrics.js';
 
 export function createCapacityScopeView(react) {
   const h = react.createElement;
@@ -143,7 +148,7 @@ export function createCapacityScopeView(react) {
     };
     const utilization = (demand) =>
       demand !== null && selected.capacity !== null && selected.capacity > 0
-        ? demand / selected.capacity
+        ? cappedTunnelUtilization(demand / selected.capacity)
         : null;
     const scopeColumns = {
       月份: month,
@@ -165,6 +170,7 @@ export function createCapacityScopeView(react) {
       范围产能占比: row.occupancy,
       范围月产能吨数: selected.capacity,
       隧道利用率: utilization(row.demand.value),
+      产能结余吨数: capacityBalance(selected.capacity, row.demand.value),
     }));
     const equipmentRows = selected.lines.map((row) => {
       const equipment = selectCapacityScope(report, { ...scope, resourceId: row.resourceId });
@@ -180,7 +186,8 @@ export function createCapacityScopeView(react) {
         关联需求吨数: equipment.demand.value,
         已知关联需求吨数: equipment.demand.known,
         待补需求项数: equipment.demand.missing,
-        隧道利用率: equipment.load,
+        隧道利用率: cappedTunnelUtilization(equipment.load),
+        产能结余吨数: capacityBalance(row.capacity, equipment.demand.value),
         实际占用吨数: row.scheduledTons,
         排产状态: scheduleState([row.resourceId]),
       };
@@ -263,6 +270,7 @@ export function createCapacityScopeView(react) {
             '日标准产能（吨/日）',
             '月产能（吨）',
             '隧道利用率',
+            capacityBalanceColumn,
             '排产占用（吨）',
             '排产状态',
           ],
@@ -273,7 +281,8 @@ export function createCapacityScopeView(react) {
               metric(selected.demand),
               numberText(selected.dailyTons),
               numberText(selected.capacity),
-              percent(selected.load),
+              percent(cappedTunnelUtilization(selected.load)),
+              numberText(capacityBalance(selected.capacity, selected.demand.value), false, 2),
               numberText(selected.scheduledTons),
               scheduleState(resourceIds),
             ],
@@ -290,6 +299,7 @@ export function createCapacityScopeView(react) {
             '名称',
             '关联需求（吨）',
             '隧道利用率',
+            capacityBalanceColumn,
             '排产占用（吨）',
             '范围产能占比',
             '排产状态',
@@ -302,6 +312,7 @@ export function createCapacityScopeView(react) {
             row.name,
             metric(row.demand),
             percent(utilization(row.demand.value)),
+            numberText(capacityBalance(selected.capacity, row.demand.value), false, 2),
             numberText(row.scheduledTons),
             percent(row.occupancy),
             scheduleState(resourceIds, row),
@@ -326,6 +337,7 @@ export function createCapacityScopeView(react) {
             '月产能（吨）',
             '关联需求（吨）',
             '隧道利用率',
+            capacityBalanceColumn,
             '排产占用（吨）',
             '排产状态',
           ],
@@ -342,6 +354,7 @@ export function createCapacityScopeView(react) {
               missing: row.待补需求项数,
             }),
             percent(row.隧道利用率),
+            numberText(row.产能结余吨数, false, 2),
             numberText(row.实际占用吨数),
             row.排产状态,
           ]),
@@ -435,7 +448,11 @@ export function createCapacityScopeView(react) {
       h(
         CalculationHelp,
         { title: '设备范围 · 口径说明' },
-        h('p', null, '关联需求按当前设备范围去重。隧道利用率为关联需求吨数除以月产能。'),
+        h(
+          'p',
+          null,
+          '关联需求按当前设备范围去重。隧道利用率＝关联需求吨数÷月产能，最高显示100%。产能结余＝月产能－关联需求吨数。',
+        ),
         h(
           'p',
           null,
