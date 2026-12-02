@@ -696,7 +696,9 @@ export function InventoryOperationsWorkbench() {
     };
     const stop = aqkcView.subscribe(apply);
     apply(aqkcView.get());
-    return stop;
+    return () => {
+      stop();
+    };
   }, []);
   useEffect(() => {
     const intent = restoredView.current;
@@ -854,14 +856,15 @@ export function InventoryOperationsWorkbench() {
       !dashboardError &&
       !overviewReadFailure,
   );
+  const insightAnswer = modelInsight.status === 'ready' ? modelInsight.answer : undefined;
   useEffect(() => {
     updateContext('dashboardAIInsight', {
       scope: overviewKey,
       status: modelInsight.status,
-      text: modelInsight.status === 'ready' ? modelInsight.answer : undefined,
+      text: insightAnswer,
       source: 'model',
     });
-  }, [overviewKey, modelInsight.status, modelInsight.answer]);
+  }, [overviewKey, modelInsight.status, insightAnswer]);
   useEffect(() => {
     const tabError = activeBoardTab !== '基地结构' && !activeTabTable ? dashboardTabsError : null;
     const tabPending =
@@ -1136,7 +1139,8 @@ export function InventoryOperationsWorkbench() {
                       }))}
                       coverage={
                         (card.title === '当前库存' || card.title === '周转天数') &&
-                        'coverage' in card
+                        'coverage' in card &&
+                        typeof card.coverage === 'string'
                           ? card.coverage
                           : undefined
                       }
@@ -1167,7 +1171,7 @@ export function InventoryOperationsWorkbench() {
                     ) : modelInsight.status === 'error' ? (
                       <p>-</p>
                     ) : (
-                      modelInsight.answer
+                      insightAnswer
                         ?.split(/\n+/)
                         .filter(Boolean)
                         .map((line, index) => <p key={index}>{line}</p>)
@@ -1923,41 +1927,37 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
                       const numeric =
                         !['level', 'risk', 'warning'].includes(column.key) &&
                         (!remote || !!stockPageSortFields[column.key]);
+                      const direction =
+                        numeric && sort && sort.key === column.key ? sort.direction : undefined;
                       return (
                         <th
                           scope="col"
                           key={column.key}
                           aria-sort={
-                            numeric
-                              ? sort?.key === column.key
-                                ? sort.direction === 'asc'
-                                  ? 'ascending'
-                                  : 'descending'
-                                : 'none'
-                              : undefined
+                            direction === 'asc'
+                              ? 'ascending'
+                              : direction === 'desc'
+                                ? 'descending'
+                                : undefined
                           }
                         >
                           {numeric ? (
                             <button
                               type="button"
                               className={styles.rowAction}
+                              aria-description="可排序"
                               onClick={() => {
                                 setSort({
                                   key: column.key,
-                                  direction:
-                                    sort?.key === column.key && sort.direction === 'asc'
-                                      ? 'desc'
-                                      : 'asc',
+                                  direction: direction === 'asc' ? 'desc' : 'asc',
                                 });
                                 setPage(1);
                               }}
                             >
                               {column.label}{' '}
-                              {sort?.key === column.key
-                                ? sort.direction === 'asc'
-                                  ? '↑'
-                                  : '↓'
-                                : '↕'}
+                              <span aria-hidden="true">
+                                {direction === 'asc' ? '↑' : direction === 'desc' ? '↓' : '↕'}
+                              </span>
                             </button>
                           ) : column.key === 'level' ? (
                             'SKU'

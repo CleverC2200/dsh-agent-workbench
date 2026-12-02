@@ -626,6 +626,9 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
       ? '目标库存版本缺失或覆盖不足'
       : null,
     !age.length ? '货龄来源无可见数据，货龄模块无法判断' : !ageValid ? '货龄数量无效' : null,
+    ageValid && age.some((row) => row.natural7 == null || row.natural14 == null)
+      ? '自然超龄预测的批次明细不足或与库存快照不一致，预测量待核验'
+      : null,
     (bandTotals[4] ?? 0) > 0 ? '存在未知货龄，平均货龄无法判断' : null,
     ...sources.filter((s) => s.status !== '已读取').map((s) => `${s.label}：${s.status}`),
   ].filter(Boolean) as string[];

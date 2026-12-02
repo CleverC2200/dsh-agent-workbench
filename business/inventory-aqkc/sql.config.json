@@ -24921,6 +24921,63 @@
         "page_row_present"
       ],
       "notes": "仅统一GEA受控SQL。有效且未关闭、未取消、未发货完成订单，包含已备单和部分发货；qtyordered和qtyallocated逐行除以bizunitconvertrate统一为件，同一订单SKU先截零，基地SKU汇总后扣一次可用库存；缺失数量不按0，当前状态不可重建历史。 先在用户已授权范围内按商品编码跨基地加总，再按净缺口件数降序、商品编码升序分页。缺货SKU数只统计正缺口的不同商品，不使用基地SKU总行数；总量和排名在同条查询同批数据内读取。"
+    },
+    "daily-report.natural-aging": {
+      "title": "所选基地按库存快照核对SKU自然新增超龄量",
+      "grain": ["sku"],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "snapshot_key",
+          "type": "string",
+          "nullable": false
+        },
+        "gea_p2": {
+          "name": "base",
+          "type": "string",
+          "nullable": false
+        },
+        "gea_p3": {
+          "name": "skus",
+          "type": "array",
+          "items": "string",
+          "maxItems": 50
+        },
+        "gea_p4": {
+          "name": "age60_date",
+          "type": "string",
+          "nullable": false
+        },
+        "gea_p5": {
+          "name": "age41_date",
+          "type": "string",
+          "nullable": false
+        },
+        "gea_p6": {
+          "name": "age54_date",
+          "type": "string",
+          "nullable": false
+        },
+        "gea_p7": {
+          "name": "age47_date",
+          "type": "string",
+          "nullable": false
+        }
+      },
+      "request": {
+        "sql": "WITH batches AS (\n SELECT b.material_code AS sku, SUBSTRING(b.prod_date, 1, 10) AS production_day,\n SUM(b.live_qty) AS qty\n FROM agents_scm_inventory_sku_data_d AS b\n WHERE b.month_date = :gea_p1 AND b.belong_base = :gea_p2 AND b.material_code IN (:gea_p3)\n AND b.warehouse_classify IN ('01', '02')\n GROUP BY b.material_code, b.warehouse_classify, b.warehouseid, b.prod_date\n)\nSELECT f.sku AS sku, SUM(f.qty) AS inventory,\n SUM(CASE WHEN f.qty > 0 AND f.production_day BETWEEN :gea_p4 AND :gea_p5 THEN f.qty ELSE 0 END) AS age41_60,\n SUM(CASE WHEN f.qty > 0 AND f.production_day BETWEEN :gea_p4 AND :gea_p6 THEN f.qty ELSE 0 END) AS new7,\n SUM(CASE WHEN f.qty > 0 AND f.production_day BETWEEN :gea_p4 AND :gea_p7 THEN f.qty ELSE 0 END) AS new14\nFROM batches AS f GROUP BY f.sku",
+        "parameters": {
+          "gea_p1": "20261201",
+          "gea_p2": "华东",
+          "gea_p3": ["10000008"],
+          "gea_p4": "2026-10-02",
+          "gea_p5": "2026-10-21",
+          "gea_p6": "2026-10-08",
+          "gea_p7": "2026-10-15"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": ["sku", "inventory", "age41_60", "new7", "new14"],
+      "notes": ["仅核对41至60天库存。按批次净库存和实际生产日期计算，不扣减动销。"]
     }
   },
   "templates": {

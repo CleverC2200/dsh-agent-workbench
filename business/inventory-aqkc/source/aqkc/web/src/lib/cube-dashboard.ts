@@ -2397,10 +2397,9 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
       'workbench.shortage_quantity': row.order_shortage,
       'workbench.invalid': row.order_invalid,
     }));
-  const age = input.tab === '货龄结构';
-  const computed = age
-    ? dailyAgeRows(result.rows, 'sku')
-    : aggregateDrillMetricRows(result.rows, null, orders, 'sku', null, { retainZeroRows: true });
+  const computed = aggregateDrillMetricRows(result.rows, null, orders, 'sku', null, {
+    retainZeroRows: true,
+  }).map((row) => ({ ...row, turnoverGap: '-' }));
 
   const order = new Map<string, number>(
     result.facts.map((row: any, index: number) => [String(row.sku), index]),
@@ -2431,9 +2430,9 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
   return {
     table: {
       columns: sourceColumns(
-        (age ? AGE_COLUMNS : CATEGORY_COLUMNS)
-          .filter((c) => c.key !== 'skuCount')
-          .map((c) => (c.key === 'warning' ? { ...c, label: '库存状态' } : c)),
+        CATEGORY_COLUMNS.filter((c) => c.key !== 'skuCount').map((c) =>
+          c.key === 'warning' ? { ...c, label: '库存状态' } : c,
+        ),
       ),
       rows: computed,
       notice: '暂无数据。',
@@ -2477,7 +2476,8 @@ async function loadConfiguredSummaryDashboard(
       .then((value) => {
         stock = value;
         if (value.reviewReadError) readErrors.push(`回顾周转和日均动销：${value.reviewReadError}`);
-        if (value.over60ReadError) readErrors.push(`超龄 SKU：${value.over60ReadError}`);
+        if ('over60ReadError' in value && value.over60ReadError)
+          readErrors.push(`超龄 SKU：${value.over60ReadError}`);
       })
       .catch((e) => {
         if (signal?.aborted) throw e;
@@ -2525,8 +2525,9 @@ async function loadConfiguredSummaryDashboard(
 
 function configuredSummaryWorkspace(
   stock:
-    | (Omit<Awaited<ReturnType<typeof readConfiguredStockSummary>>, 'over60Skus'> & {
+    | (Pick<Awaited<ReturnType<typeof readConfiguredStockSummary>>, 'groups' | 'scope' | 'day'> & {
         over60Skus?: number | null;
+        reviewReadError?: string;
       })
     | undefined,
   support: CubeRow[] | undefined,

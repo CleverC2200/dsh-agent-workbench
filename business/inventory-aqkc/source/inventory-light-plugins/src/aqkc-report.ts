@@ -1,4 +1,5 @@
 import sqlConfiguration from '../../../sql.config.json';
+import { createAgentQueries } from '../../../../shared/agent-query';
 import { readBatchAge } from '../../../../shared/batch-age';
 import { readConfiguredStock } from './configured-stock';
 import { readCurrentShortage } from '../../../../shared/current-shortage';
@@ -26,7 +27,6 @@ const nonnegative = (value: unknown) => {
   const n = reportNumber(value);
   return n !== null && n >= 0 ? n : null;
 };
-// The governed gateway returns at most 50 rows for these atomic queries.
 const reportPageSize = 50;
 async function readReportPages<T>(
   readPage: (page: number) => Promise<{ rows: T[]; total: number; snapshotDate?: string | null }>,
@@ -54,6 +54,65 @@ async function readReportAge(base: string, asOf: string, signal?: AbortSignal) {
   );
   if (new Set(rows.map((row) => row.material_code)).size !== rows.length)
     throw Error('日报货龄明细分页不完整，请重新读取');
+  const exposures = new Map<string, { next7: number; next14: number }>();
+  const candidates = rows.filter(
+    (row) =>
+      row.age41_60 > 0 && row.unknown_age_qty === 0 && row.negative_qty === 0 && row.material_code,
+  );
+  if (snapshotDate && candidates.length) {
+    const ageDate = (days: number) => {
+      const date = new Date(snapshotDate + 'T00:00:00Z');
+      date.setUTCDate(date.getUTCDate() - days);
+      return date.toISOString().slice(0, 10);
+    };
+    const client = createAgentQueries(config);
+    const queryId = 'daily-report.natural-aging';
+    for (let offset = 0; offset < candidates.length; offset += reportPageSize) {
+      const group = candidates.slice(offset, offset + reportPageSize);
+      try {
+        const result = await client.read(
+          queryId,
+          {
+            base,
+            skus: group.map((r) => r.material_code),
+            snapshot_key: snapshotDate.replaceAll('-', ''),
+            age60_date: ageDate(60),
+            age41_date: ageDate(41),
+            age54_date: ageDate(54),
+            age47_date: ageDate(47),
+          },
+          { signal, requiredColumns: config.queries[queryId].resultColumns },
+        );
+        for (const fact of result.rows) {
+          const sku = text(fact.sku),
+            row = group.find((r) => r.material_code === sku);
+          const seven = nonnegative(fact.new7),
+            fourteen = nonnegative(fact.new14);
+          if (
+            row &&
+            nonnegative(fact.inventory) === row.total_qty &&
+            nonnegative(fact.age41_60) === row.age41_60 &&
+            seven !== null &&
+            fourteen !== null &&
+            seven <= fourteen &&
+            fourteen <= row.age41_60
+          ) {
+            exposures.set(sku, {
+              next7: row.age60_plus + seven,
+              next14: row.age60_plus + fourteen,
+            });
+          }
+        }
+      } catch {
+        signal?.throwIfAborted();
+        break;
+      }
+    }
+  }
+  const natural = (row: (typeof rows)[number], horizon: 'next7' | 'next14') =>
+    row.negative_qty === 0 && row.unknown_age_qty === 0 && row.age41_60 === 0
+      ? row.age60_plus
+      : (exposures.get(row.material_code ?? '')?.[horizon] ?? null);
   return rows.map((row) => ({
     base,
     material: row.material_code,
@@ -65,6 +124,8 @@ async function readReportAge(base: string, asOf: string, signal?: AbortSignal) {
     age_40: row.age41_60,
     age_60: row.age60_plus,
     age_unknown: row.unknown_age_qty,
+    natural_7: natural(row, 'next7'),
+    natural_14: natural(row, 'next14'),
     weighted_age: row.weighted_age,
     invalid_quantity: row.negative_qty,
     snapshot: snapshotDate,
