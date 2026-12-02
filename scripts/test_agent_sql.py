@@ -230,6 +230,25 @@ class BudgetPerformanceSqlTests(unittest.TestCase):
         company = self.read('page.budget-performance')[0]
         self.assertEqual((company['actual'], company['budget']), (580, 600))
 
+    def test_lantern_sales_group_skus_use_the_same_province_and_group_as_parent(self):
+        self.db.execute('CREATE TABLE agents_order_execute_isontime_mi (new_material_code TEXT, product_categ_name TEXT)')
+        self.db.execute('CREATE TABLE agents_scm_material_in_out_summary_d (material_code TEXT, product_categ_name TEXT)')
+        self.db.execute("INSERT INTO agents_order_execute_isontime_mi VALUES ('S1','汤圆')")
+        for table in ('agents_scm_cust_plan_order_analysis_d', 'agents_scm_cust_deliv_daily_di'):
+            for field, value in [('region_name','大区甲'), ('province_region_name','省区乙'),
+                                 ('sales_group_code','101'), ('sales_group_name','组丙')]:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT DEFAULT '{value}'")
+        self.db.execute("""INSERT INTO agents_scm_cust_deliv_daily_di
+                        VALUES ('20261019','A','S1',900,'大区甲','省区丁','101','组丙')""")
+        roots = self.read('lantern.sales-org-budget')
+        self.assertEqual({row['province']: row['actual'] for row in roots},
+                         {'省区乙': 80, '省区丁': 900})
+        scope = dict(org_region='大区甲', org_province='省区乙', org_sales_group='101')
+        sku = self.read('lantern.sales-org-sku-budget', **scope)
+        self.assertEqual([(row['sku'], row['actual'], row['budget']) for row in sku],
+                         [('S1', 80, 200)])
+        self.assertEqual(self.read('lantern.sales-org-sku-budget.count', **scope), [{'total': 1}])
+
     def test_daily_income_does_not_multiply_budget_and_cutoff_excludes_future(self):
         row = self.read('page.budget-performance')[0]
         self.assertEqual((row['matched_budget'], row['matched_income'], row['matched_keys']), (200, 80, 1))

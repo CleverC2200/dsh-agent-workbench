@@ -52475,6 +52475,640 @@
       "pagination": {
         "countQuery": "lantern.open-orders.count"
       }
+    },
+    "lantern.sales-org-budget": {
+      "title": "汤圆预算销售组织汇总",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "start_month",
+          "type": "string",
+          "format": "YYYYMM",
+          "nullable": false
+        },
+        "gea_p2": {
+          "name": "end_month_exclusive",
+          "type": "string",
+          "format": "YYYYMM",
+          "nullable": false
+        },
+        "gea_p3": {
+          "name": "as_of",
+          "type": "string",
+          "format": "YYYY-MM-DD",
+          "nullable": false
+        },
+        "gea_p4": {
+          "name": "start",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false
+        },
+        "gea_p5": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false
+        },
+        "gea_p350": {
+          "name": "product_category",
+          "type": "string",
+          "example": "汤圆",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p1001": {
+          "name": "page_size",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "example": 10,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p1002": {
+          "name": "offset",
+          "type": "integer",
+          "minimum": 0,
+          "example": 0,
+          "required": true,
+          "nullable": false
+        }
+      },
+      "request": {
+        "sql": "WITH order_categories AS (\n  SELECT t.new_material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_order_execute_isontime_mi AS t WHERE t.new_material_code IS NOT NULL GROUP BY t.new_material_code\n), movement_categories AS (\n  SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_scm_material_in_out_summary_d AS t WHERE t.material_code IS NOT NULL GROUP BY t.material_code\n), material_categories AS (\n  SELECT u.sku AS sku, COALESCE(MAX(u.order_category), MAX(u.movement_category)) AS category\n  FROM (\n    SELECT o.sku AS sku, o.category AS order_category, CAST(NULL AS TEXT) AS movement_category FROM order_categories AS o\n    UNION ALL\n    SELECT m.sku AS sku, CAST(NULL AS TEXT) AS order_category, m.category AS movement_category FROM movement_categories AS m\n  ) AS u GROUP BY u.sku\n), selected_materials AS (\n  SELECT d.sku AS sku FROM material_categories AS d WHERE d.category = :gea_p350\n), budget_dates AS (SELECT t.month AS month, MAX(t.create_date) AS snapshot_date FROM agents_scm_cust_plan_order_analysis_d AS t WHERE t.month >= :gea_p1 AND t.month < :gea_p2 AND t.create_date <= :gea_p3 AND REPLACE(SUBSTRING(t.create_date, 1, 7), '-', '') = t.month GROUP BY t.month), budget_keys AS (SELECT t.month AS month, COALESCE(NULLIF(TRIM(t.region_name), ''), '未归属大区') AS region, COALESCE(NULLIF(TRIM(t.province_region_name), ''), '未归属省区') AS province, COALESCE(NULLIF(TRIM(t.sales_group_code), ''), '未归属销售组') AS sales_group, MAX(t.sales_group_name) AS sales_group_name, NULLIF(TRIM(t.cust_code), '') AS customer, NULLIF(TRIM(t.material_code), '') AS sku, MAX(d.snapshot_date) AS budget_date, CASE WHEN COUNT(*) = 1 THEN MAX(t.simulation_need_mny) ELSE NULL END AS budget FROM agents_scm_cust_plan_order_analysis_d AS t INNER JOIN budget_dates AS d ON t.month = d.month AND t.create_date = d.snapshot_date INNER JOIN selected_materials AS c ON c.sku = TRIM(t.material_code) GROUP BY t.month, COALESCE(NULLIF(TRIM(t.region_name), ''), '未归属大区'), COALESCE(NULLIF(TRIM(t.province_region_name), ''), '未归属省区'), COALESCE(NULLIF(TRIM(t.sales_group_code), ''), '未归属销售组'), NULLIF(TRIM(t.cust_code), ''), NULLIF(TRIM(t.material_code), '')), income_keys AS (SELECT SUBSTRING(t.act_ship_date, 1, 6) AS month, COALESCE(NULLIF(TRIM(t.region_name), ''), '未归属大区') AS region, COALESCE(NULLIF(TRIM(t.province_region_name), ''), '未归属省区') AS province, COALESCE(NULLIF(TRIM(t.sales_group_code), ''), '未归属销售组') AS sales_group, MAX(t.sales_group_name) AS sales_group_name, NULLIF(TRIM(t.cust_code), '') AS customer, NULLIF(TRIM(t.material_code), '') AS sku, COALESCE(SUM(t.income_excl_tax_local), 0) AS income, COUNT(t.income_excl_tax_local) AS known_income, COUNT(*) - COUNT(t.income_excl_tax_local) AS missing_income, MAX(t.act_ship_date) AS income_date FROM agents_scm_cust_deliv_daily_di AS t INNER JOIN selected_materials AS c ON c.sku = TRIM(t.material_code) WHERE t.act_ship_date >= :gea_p4 AND t.act_ship_date < :gea_p5 GROUP BY SUBSTRING(t.act_ship_date, 1, 6), COALESCE(NULLIF(TRIM(t.region_name), ''), '未归属大区'), COALESCE(NULLIF(TRIM(t.province_region_name), ''), '未归属省区'), COALESCE(NULLIF(TRIM(t.sales_group_code), ''), '未归属销售组'), NULLIF(TRIM(t.cust_code), ''), NULLIF(TRIM(t.material_code), '')), budget_totals AS (SELECT b.month AS month, b.region AS region, b.province AS province, b.sales_group AS sales_group, MAX(b.sales_group_name) AS sales_group_name, COUNT(*) AS budget_keys, COALESCE(SUM(b.budget), 0) AS budget, SUM(CASE WHEN b.budget IS NULL OR b.budget < 0 THEN 1 ELSE 0 END) AS missing_budget_keys, MAX(b.budget_date) AS budget_date FROM budget_keys AS b GROUP BY b.month, b.region, b.province, b.sales_group), income_totals AS (SELECT i.month AS month, i.region AS region, i.province AS province, i.sales_group AS sales_group, MAX(i.sales_group_name) AS sales_group_name, COUNT(*) AS income_keys, SUM(CASE WHEN i.known_income > 0 THEN i.income ELSE NULL END) AS actual, SUM(i.missing_income) AS missing_income_records, MAX(i.income_date) AS source_date FROM income_keys AS i GROUP BY i.month, i.region, i.province, i.sales_group), matched_totals AS (SELECT b.month AS month, b.region AS region, b.province AS province, b.sales_group AS sales_group, COUNT(*) AS matched_keys, SUM(b.budget) AS matched_budget, SUM(i.income) AS matched_income FROM budget_keys AS b INNER JOIN income_keys AS i ON b.month = i.month AND b.customer = i.customer AND b.sku = i.sku AND b.region = i.region AND b.province = i.province AND b.sales_group = i.sales_group WHERE b.budget >= 0 AND i.income IS NOT NULL GROUP BY b.month, b.region, b.province, b.sales_group), months AS (SELECT u.month AS month, u.region AS region, u.province AS province, u.sales_group AS sales_group FROM (SELECT b.month AS month, b.region AS region, b.province AS province, b.sales_group AS sales_group FROM budget_totals AS b UNION ALL SELECT i.month AS month, i.region AS region, i.province AS province, i.sales_group AS sales_group FROM income_totals AS i) AS u WHERE u.province IS NOT NULL GROUP BY u.month, u.region, u.province, u.sales_group) SELECT 'MONTHLY_BUDGET_UNTAXED_INCOME' AS source_basis, m.month AS month, i.actual AS actual, COALESCE(b.budget, 0) AS budget, COALESCE(b.budget_keys, 0) + COALESCE(i.income_keys, 0) AS records, COALESCE(b.missing_budget_keys, 0) + COALESCE(i.missing_income_records, 0) AS invalid, COALESCE(b.budget_keys, 0) AS budget_keys, COALESCE(i.income_keys, 0) AS income_keys, COALESCE(b.missing_budget_keys, 0) AS missing_budget_keys, COALESCE(i.missing_income_records, 0) AS missing_income_records, COALESCE(s.matched_keys, 0) AS matched_keys, s.matched_budget AS matched_budget, s.matched_income AS matched_income, b.budget_date AS budget_date, i.source_date AS source_date, CAST(NULL AS TEXT) AS base, CAST(NULL AS TEXT) AS category, m.region AS region, m.province AS province, m.sales_group AS sales_group, COALESCE(b.sales_group_name, i.sales_group_name) AS sales_group_name FROM months AS m LEFT JOIN budget_totals AS b ON b.month = m.month AND b.region = m.region AND b.province = m.province AND b.sales_group = m.sales_group LEFT JOIN income_totals AS i ON i.month = m.month AND i.region = m.region AND i.province = m.province AND i.sales_group = m.sales_group LEFT JOIN matched_totals AS s ON s.month = m.month AND s.region = m.region AND s.province = m.province AND s.sales_group = m.sales_group\nORDER BY month, region, province, sales_group LIMIT :gea_p1001 OFFSET :gea_p1002",
+        "parameters": {
+          "gea_p1": "202610",
+          "gea_p2": "202611",
+          "gea_p3": "2026-10-20",
+          "gea_p4": "20261001",
+          "gea_p5": "20261021",
+          "gea_p350": "汤圆",
+          "gea_p1001": 20,
+          "gea_p1002": 0
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "source_basis",
+        "month",
+        "actual",
+        "budget",
+        "records",
+        "invalid",
+        "budget_keys",
+        "income_keys",
+        "missing_budget_keys",
+        "missing_income_records",
+        "matched_keys",
+        "matched_budget",
+        "matched_income",
+        "budget_date",
+        "source_date",
+        "base",
+        "category",
+        "region",
+        "province",
+        "sales_group",
+        "sales_group_name"
+      ],
+      "pagination": {
+        "countQuery": "lantern.sales-org-budget.count"
+      }
+    },
+    "lantern.sales-org-budget.count": {
+      "title": "汤圆预算销售组织汇总行数",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "start_month",
+          "type": "string",
+          "format": "YYYYMM",
+          "nullable": false
+        },
+        "gea_p2": {
+          "name": "end_month_exclusive",
+          "type": "string",
+          "format": "YYYYMM",
+          "nullable": false
+        },
+        "gea_p3": {
+          "name": "as_of",
+          "type": "string",
+          "format": "YYYY-MM-DD",
+          "nullable": false
+        },
+        "gea_p4": {
+          "name": "start",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false
+        },
+        "gea_p5": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false
+        },
+        "gea_p350": {
+          "name": "product_category",
+          "type": "string",
+          "example": "汤圆",
+          "required": true,
+          "nullable": false
+        }
+      },
+      "request": {
+        "sql": "SELECT COUNT(*) AS total FROM (WITH order_categories AS (\n  SELECT t.new_material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_order_execute_isontime_mi AS t WHERE t.new_material_code IS NOT NULL GROUP BY t.new_material_code\n), movement_categories AS (\n  SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_scm_material_in_out_summary_d AS t WHERE t.material_code IS NOT NULL GROUP BY t.material_code\n), material_categories AS (\n  SELECT u.sku AS sku, COALESCE(MAX(u.order_category), MAX(u.movement_category)) AS category\n  FROM (\n    SELECT o.sku AS sku, o.category AS order_category, CAST(NULL AS TEXT) AS movement_category FROM order_categories AS o\n    UNION ALL\n    SELECT m.sku AS sku, CAST(NULL AS TEXT) AS order_category, m.category AS movement_category FROM movement_categories AS m\n  ) AS u GROUP BY u.sku\n), selected_materials AS (\n  SELECT d.sku AS sku FROM material_categories AS d WHERE d.category = :gea_p350\n), budget_dates AS (SELECT t.month AS month, MAX(t.create_date) AS snapshot_date FROM agents_scm_cust_plan_order_analysis_d AS t WHERE t.month >= :gea_p1 AND t.month < :gea_p2 AND t.create_date <= :gea_p3 AND REPLACE(SUBSTRING(t.create_date, 1, 7), '-', '') = t.month GROUP BY t.month), budget_keys AS (SELECT t.month AS month, COALESCE(NULLIF(TRIM(t.region_name), ''), '未归属大区') AS region, COALESCE(NULLIF(TRIM(t.province_region_name), ''), '未归属省区') AS province, COALESCE(NULLIF(TRIM(t.sales_group_code), ''), '未归属销售组') AS sales_group, MAX(t.sales_group_name) AS sales_group_name, NULLIF(TRIM(t.cust_code), '') AS customer, NULLIF(TRIM(t.material_code), '') AS sku, MAX(d.snapshot_date) AS budget_date, CASE WHEN COUNT(*) = 1 THEN MAX(t.simulation_need_mny) ELSE NULL END AS budget FROM agents_scm_cust_plan_order_analysis_d AS t INNER JOIN budget_dates AS d ON t.month = d.month AND t.create_date = d.snapshot_date INNER JOIN selected_materials AS c ON c.sku = TRIM(t.material_code) GROUP BY t.month, COALESCE(NULLIF(TRIM(t.region_name), ''), '未归属大区'), COALESCE(NULLIF(TRIM(t.province_region_name), ''), '未归属省区'), COALESCE(NULLIF(TRIM(t.sales_group_code), ''), '未归属销售组'), NULLIF(TRIM(t.cust_code), ''), NULLIF(TRIM(t.material_code), '')), income_keys AS (SELECT SUBSTRING(t.act_ship_date, 1, 6) AS month, COALESCE(NULLIF(TRIM(t.region_name), ''), '未归属大区') AS region, COALESCE(NULLIF(TRIM(t.province_region_name), ''), '未归属省区') AS province, COALESCE(NULLIF(TRIM(t.sales_group_code), ''), '未归属销售组') AS sales_group, MAX(t.sales_group_name) AS sales_group_name, NULLIF(TRIM(t.cust_code), '') AS customer, NULLIF(TRIM(t.material_code), '') AS sku, COALESCE(SUM(t.income_excl_tax_local), 0) AS income, COUNT(t.income_excl_tax_local) AS known_income, COUNT(*) - COUNT(t.income_excl_tax_local) AS missing_income, MAX(t.act_ship_date) AS income_date FROM agents_scm_cust_deliv_daily_di AS t INNER JOIN selected_materials AS c ON c.sku = TRIM(t.material_code) WHERE t.act_ship_date >= :gea_p4 AND t.act_ship_date < :gea_p5 GROUP BY SUBSTRING(t.act_ship_date, 1, 6), COALESCE(NULLIF(TRIM(t.region_name), ''), '未归属大区'), COALESCE(NULLIF(TRIM(t.province_region_name), ''), '未归属省区'), COALESCE(NULLIF(TRIM(t.sales_group_code), ''), '未归属销售组'), NULLIF(TRIM(t.cust_code), ''), NULLIF(TRIM(t.material_code), '')), budget_totals AS (SELECT b.month AS month, b.region AS region, b.province AS province, b.sales_group AS sales_group, MAX(b.sales_group_name) AS sales_group_name, COUNT(*) AS budget_keys, COALESCE(SUM(b.budget), 0) AS budget, SUM(CASE WHEN b.budget IS NULL OR b.budget < 0 THEN 1 ELSE 0 END) AS missing_budget_keys, MAX(b.budget_date) AS budget_date FROM budget_keys AS b GROUP BY b.month, b.region, b.province, b.sales_group), income_totals AS (SELECT i.month AS month, i.region AS region, i.province AS province, i.sales_group AS sales_group, MAX(i.sales_group_name) AS sales_group_name, COUNT(*) AS income_keys, SUM(CASE WHEN i.known_income > 0 THEN i.income ELSE NULL END) AS actual, SUM(i.missing_income) AS missing_income_records, MAX(i.income_date) AS source_date FROM income_keys AS i GROUP BY i.month, i.region, i.province, i.sales_group), matched_totals AS (SELECT b.month AS month, b.region AS region, b.province AS province, b.sales_group AS sales_group, COUNT(*) AS matched_keys, SUM(b.budget) AS matched_budget, SUM(i.income) AS matched_income FROM budget_keys AS b INNER JOIN income_keys AS i ON b.month = i.month AND b.customer = i.customer AND b.sku = i.sku AND b.region = i.region AND b.province = i.province AND b.sales_group = i.sales_group WHERE b.budget >= 0 AND i.income IS NOT NULL GROUP BY b.month, b.region, b.province, b.sales_group), months AS (SELECT u.month AS month, u.region AS region, u.province AS province, u.sales_group AS sales_group FROM (SELECT b.month AS month, b.region AS region, b.province AS province, b.sales_group AS sales_group FROM budget_totals AS b UNION ALL SELECT i.month AS month, i.region AS region, i.province AS province, i.sales_group AS sales_group FROM income_totals AS i) AS u WHERE u.province IS NOT NULL GROUP BY u.month, u.region, u.province, u.sales_group) SELECT 'MONTHLY_BUDGET_UNTAXED_INCOME' AS source_basis, m.month AS month, i.actual AS actual, COALESCE(b.budget, 0) AS budget, COALESCE(b.budget_keys, 0) + COALESCE(i.income_keys, 0) AS records, COALESCE(b.missing_budget_keys, 0) + COALESCE(i.missing_income_records, 0) AS invalid, COALESCE(b.budget_keys, 0) AS budget_keys, COALESCE(i.income_keys, 0) AS income_keys, COALESCE(b.missing_budget_keys, 0) AS missing_budget_keys, COALESCE(i.missing_income_records, 0) AS missing_income_records, COALESCE(s.matched_keys, 0) AS matched_keys, s.matched_budget AS matched_budget, s.matched_income AS matched_income, b.budget_date AS budget_date, i.source_date AS source_date, CAST(NULL AS TEXT) AS base, CAST(NULL AS TEXT) AS category, m.region AS region, m.province AS province, m.sales_group AS sales_group, COALESCE(b.sales_group_name, i.sales_group_name) AS sales_group_name FROM months AS m LEFT JOIN budget_totals AS b ON b.month = m.month AND b.region = m.region AND b.province = m.province AND b.sales_group = m.sales_group LEFT JOIN income_totals AS i ON i.month = m.month AND i.region = m.region AND i.province = m.province AND i.sales_group = m.sales_group LEFT JOIN matched_totals AS s ON s.month = m.month AND s.region = m.region AND s.province = m.province AND s.sales_group = m.sales_group) AS grouped_rows",
+        "parameters": {
+          "gea_p1": "202610",
+          "gea_p2": "202611",
+          "gea_p3": "2026-10-20",
+          "gea_p4": "20261001",
+          "gea_p5": "20261021",
+          "gea_p350": "汤圆"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "total"
+      ]
+    },
+    "lantern.sales-org-sku-budget": {
+      "title": "汤圆预算销售组内 SKU 明细",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "start_month",
+          "type": "string",
+          "format": "YYYYMM",
+          "nullable": false
+        },
+        "gea_p2": {
+          "name": "end_month_exclusive",
+          "type": "string",
+          "format": "YYYYMM",
+          "nullable": false
+        },
+        "gea_p3": {
+          "name": "as_of",
+          "type": "string",
+          "format": "YYYY-MM-DD",
+          "nullable": false
+        },
+        "gea_p4": {
+          "name": "start",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false
+        },
+        "gea_p5": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false
+        },
+        "gea_p350": {
+          "name": "product_category",
+          "type": "string",
+          "example": "汤圆",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p1001": {
+          "name": "page_size",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "example": 10,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p1002": {
+          "name": "offset",
+          "type": "integer",
+          "minimum": 0,
+          "example": 0,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p355": {
+          "name": "org_region",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "example": "华东经销大区"
+        },
+        "gea_p356": {
+          "name": "org_province",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "example": "上海省区"
+        },
+        "gea_p357": {
+          "name": "org_sales_group",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "example": "未归属销售组"
+        }
+      },
+      "request": {
+        "sql": "WITH order_categories AS (\n  SELECT t.new_material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_order_execute_isontime_mi AS t WHERE t.new_material_code IS NOT NULL GROUP BY t.new_material_code\n), movement_categories AS (\n  SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_scm_material_in_out_summary_d AS t WHERE t.material_code IS NOT NULL GROUP BY t.material_code\n), material_categories AS (\n  SELECT u.sku AS sku, COALESCE(MAX(u.order_category), MAX(u.movement_category)) AS category\n  FROM (\n    SELECT o.sku AS sku, o.category AS order_category, CAST(NULL AS TEXT) AS movement_category FROM order_categories AS o\n    UNION ALL\n    SELECT m.sku AS sku, CAST(NULL AS TEXT) AS order_category, m.category AS movement_category FROM movement_categories AS m\n  ) AS u GROUP BY u.sku\n), selected_materials AS (\n  SELECT d.sku AS sku FROM material_categories AS d WHERE d.category = :gea_p350\n), budget_dates AS (SELECT t.month AS month, MAX(t.create_date) AS snapshot_date FROM agents_scm_cust_plan_order_analysis_d AS t WHERE t.month >= :gea_p1 AND t.month < :gea_p2 AND t.create_date <= :gea_p3 AND REPLACE(SUBSTRING(t.create_date, 1, 7), '-', '') = t.month GROUP BY t.month), budget_keys AS (SELECT t.month AS month, NULLIF(TRIM(t.cust_code), '') AS customer, NULLIF(TRIM(t.material_code), '') AS sku, MAX(d.snapshot_date) AS budget_date, CASE WHEN COUNT(*) = 1 THEN MAX(t.simulation_need_mny) ELSE NULL END AS budget FROM agents_scm_cust_plan_order_analysis_d AS t INNER JOIN budget_dates AS d ON t.month = d.month AND t.create_date = d.snapshot_date INNER JOIN selected_materials AS c ON c.sku = TRIM(t.material_code) WHERE COALESCE(NULLIF(TRIM(t.region_name), ''), '未归属大区') = :gea_p355 AND COALESCE(NULLIF(TRIM(t.province_region_name), ''), '未归属省区') = :gea_p356 AND COALESCE(NULLIF(TRIM(t.sales_group_code), ''), '未归属销售组') = :gea_p357 GROUP BY t.month, NULLIF(TRIM(t.cust_code), ''), NULLIF(TRIM(t.material_code), '')), income_keys AS (SELECT SUBSTRING(t.act_ship_date, 1, 6) AS month, NULLIF(TRIM(t.cust_code), '') AS customer, NULLIF(TRIM(t.material_code), '') AS sku, COALESCE(SUM(t.income_excl_tax_local), 0) AS income, COUNT(t.income_excl_tax_local) AS known_income, COUNT(*) - COUNT(t.income_excl_tax_local) AS missing_income, MAX(t.act_ship_date) AS income_date FROM agents_scm_cust_deliv_daily_di AS t INNER JOIN selected_materials AS c ON c.sku = TRIM(t.material_code) WHERE t.act_ship_date >= :gea_p4 AND t.act_ship_date < :gea_p5 AND COALESCE(NULLIF(TRIM(t.region_name), ''), '未归属大区') = :gea_p355 AND COALESCE(NULLIF(TRIM(t.province_region_name), ''), '未归属省区') = :gea_p356 AND COALESCE(NULLIF(TRIM(t.sales_group_code), ''), '未归属销售组') = :gea_p357 GROUP BY SUBSTRING(t.act_ship_date, 1, 6), NULLIF(TRIM(t.cust_code), ''), NULLIF(TRIM(t.material_code), '')), budget_totals AS (SELECT b.month AS month, b.sku AS sku, COUNT(*) AS budget_keys, COALESCE(SUM(b.budget), 0) AS budget, SUM(CASE WHEN b.budget IS NULL OR b.budget < 0 THEN 1 ELSE 0 END) AS missing_budget_keys, MAX(b.budget_date) AS budget_date FROM budget_keys AS b GROUP BY b.month, b.sku), income_totals AS (SELECT i.month AS month, i.sku AS sku, COUNT(*) AS income_keys, SUM(CASE WHEN i.known_income > 0 THEN i.income ELSE NULL END) AS actual, SUM(i.missing_income) AS missing_income_records, MAX(i.income_date) AS source_date FROM income_keys AS i GROUP BY i.month, i.sku), matched_totals AS (SELECT b.month AS month, b.sku AS sku, COUNT(*) AS matched_keys, SUM(b.budget) AS matched_budget, SUM(i.income) AS matched_income FROM budget_keys AS b INNER JOIN income_keys AS i ON b.month = i.month AND b.customer = i.customer AND b.sku = i.sku WHERE b.budget >= 0 AND i.income IS NOT NULL GROUP BY b.month, b.sku), months AS (SELECT u.month AS month, u.sku AS sku FROM (SELECT b.month AS month, b.sku AS sku FROM budget_totals AS b UNION ALL SELECT i.month AS month, i.sku AS sku FROM income_totals AS i) AS u GROUP BY u.month, u.sku) SELECT 'MONTHLY_BUDGET_UNTAXED_INCOME' AS source_basis, m.month AS month, m.sku AS sku, i.actual AS actual, COALESCE(b.budget, 0) AS budget, COALESCE(b.budget_keys, 0) + COALESCE(i.income_keys, 0) AS records, COALESCE(b.missing_budget_keys, 0) + COALESCE(i.missing_income_records, 0) AS invalid, COALESCE(b.budget_keys, 0) AS budget_keys, COALESCE(i.income_keys, 0) AS income_keys, COALESCE(b.missing_budget_keys, 0) AS missing_budget_keys, COALESCE(i.missing_income_records, 0) AS missing_income_records, COALESCE(s.matched_keys, 0) AS matched_keys, s.matched_budget AS matched_budget, s.matched_income AS matched_income, b.budget_date AS budget_date, i.source_date AS source_date, CAST(NULL AS TEXT) AS base, :gea_p350 AS category, CAST(NULL AS TEXT) AS region, CAST(NULL AS TEXT) AS province, CAST(NULL AS TEXT) AS sales_group FROM months AS m LEFT JOIN budget_totals AS b ON b.month = m.month AND b.sku = m.sku LEFT JOIN income_totals AS i ON i.month = m.month AND i.sku = m.sku LEFT JOIN matched_totals AS s ON s.month = m.month AND s.sku = m.sku\nORDER BY month, sku LIMIT :gea_p1001 OFFSET :gea_p1002",
+        "parameters": {
+          "gea_p1": "202610",
+          "gea_p2": "202611",
+          "gea_p3": "2026-10-20",
+          "gea_p4": "20261001",
+          "gea_p5": "20261021",
+          "gea_p350": "汤圆",
+          "gea_p1001": 20,
+          "gea_p1002": 0,
+          "gea_p355": "华东经销大区",
+          "gea_p356": "上海省区",
+          "gea_p357": "未归属销售组"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "source_basis",
+        "month",
+        "actual",
+        "budget",
+        "records",
+        "invalid",
+        "budget_keys",
+        "income_keys",
+        "missing_budget_keys",
+        "missing_income_records",
+        "matched_keys",
+        "matched_budget",
+        "matched_income",
+        "budget_date",
+        "source_date",
+        "base",
+        "category",
+        "region",
+        "province",
+        "sales_group",
+        "sku"
+      ],
+      "pagination": {
+        "countQuery": "lantern.sales-org-sku-budget.count"
+      }
+    },
+    "lantern.sales-org-sku-budget.count": {
+      "title": "汤圆预算销售组内 SKU 明细行数",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "start_month",
+          "type": "string",
+          "format": "YYYYMM",
+          "nullable": false
+        },
+        "gea_p2": {
+          "name": "end_month_exclusive",
+          "type": "string",
+          "format": "YYYYMM",
+          "nullable": false
+        },
+        "gea_p3": {
+          "name": "as_of",
+          "type": "string",
+          "format": "YYYY-MM-DD",
+          "nullable": false
+        },
+        "gea_p4": {
+          "name": "start",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false
+        },
+        "gea_p5": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false
+        },
+        "gea_p350": {
+          "name": "product_category",
+          "type": "string",
+          "example": "汤圆",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p355": {
+          "name": "org_region",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "example": "华东经销大区"
+        },
+        "gea_p356": {
+          "name": "org_province",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "example": "上海省区"
+        },
+        "gea_p357": {
+          "name": "org_sales_group",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "example": "未归属销售组"
+        }
+      },
+      "request": {
+        "sql": "SELECT COUNT(*) AS total FROM (WITH order_categories AS (\n  SELECT t.new_material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_order_execute_isontime_mi AS t WHERE t.new_material_code IS NOT NULL GROUP BY t.new_material_code\n), movement_categories AS (\n  SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_scm_material_in_out_summary_d AS t WHERE t.material_code IS NOT NULL GROUP BY t.material_code\n), material_categories AS (\n  SELECT u.sku AS sku, COALESCE(MAX(u.order_category), MAX(u.movement_category)) AS category\n  FROM (\n    SELECT o.sku AS sku, o.category AS order_category, CAST(NULL AS TEXT) AS movement_category FROM order_categories AS o\n    UNION ALL\n    SELECT m.sku AS sku, CAST(NULL AS TEXT) AS order_category, m.category AS movement_category FROM movement_categories AS m\n  ) AS u GROUP BY u.sku\n), selected_materials AS (\n  SELECT d.sku AS sku FROM material_categories AS d WHERE d.category = :gea_p350\n), budget_dates AS (SELECT t.month AS month, MAX(t.create_date) AS snapshot_date FROM agents_scm_cust_plan_order_analysis_d AS t WHERE t.month >= :gea_p1 AND t.month < :gea_p2 AND t.create_date <= :gea_p3 AND REPLACE(SUBSTRING(t.create_date, 1, 7), '-', '') = t.month GROUP BY t.month), budget_keys AS (SELECT t.month AS month, NULLIF(TRIM(t.cust_code), '') AS customer, NULLIF(TRIM(t.material_code), '') AS sku, MAX(d.snapshot_date) AS budget_date, CASE WHEN COUNT(*) = 1 THEN MAX(t.simulation_need_mny) ELSE NULL END AS budget FROM agents_scm_cust_plan_order_analysis_d AS t INNER JOIN budget_dates AS d ON t.month = d.month AND t.create_date = d.snapshot_date INNER JOIN selected_materials AS c ON c.sku = TRIM(t.material_code) WHERE COALESCE(NULLIF(TRIM(t.region_name), ''), '未归属大区') = :gea_p355 AND COALESCE(NULLIF(TRIM(t.province_region_name), ''), '未归属省区') = :gea_p356 AND COALESCE(NULLIF(TRIM(t.sales_group_code), ''), '未归属销售组') = :gea_p357 GROUP BY t.month, NULLIF(TRIM(t.cust_code), ''), NULLIF(TRIM(t.material_code), '')), income_keys AS (SELECT SUBSTRING(t.act_ship_date, 1, 6) AS month, NULLIF(TRIM(t.cust_code), '') AS customer, NULLIF(TRIM(t.material_code), '') AS sku, COALESCE(SUM(t.income_excl_tax_local), 0) AS income, COUNT(t.income_excl_tax_local) AS known_income, COUNT(*) - COUNT(t.income_excl_tax_local) AS missing_income, MAX(t.act_ship_date) AS income_date FROM agents_scm_cust_deliv_daily_di AS t INNER JOIN selected_materials AS c ON c.sku = TRIM(t.material_code) WHERE t.act_ship_date >= :gea_p4 AND t.act_ship_date < :gea_p5 AND COALESCE(NULLIF(TRIM(t.region_name), ''), '未归属大区') = :gea_p355 AND COALESCE(NULLIF(TRIM(t.province_region_name), ''), '未归属省区') = :gea_p356 AND COALESCE(NULLIF(TRIM(t.sales_group_code), ''), '未归属销售组') = :gea_p357 GROUP BY SUBSTRING(t.act_ship_date, 1, 6), NULLIF(TRIM(t.cust_code), ''), NULLIF(TRIM(t.material_code), '')), budget_totals AS (SELECT b.month AS month, b.sku AS sku, COUNT(*) AS budget_keys, COALESCE(SUM(b.budget), 0) AS budget, SUM(CASE WHEN b.budget IS NULL OR b.budget < 0 THEN 1 ELSE 0 END) AS missing_budget_keys, MAX(b.budget_date) AS budget_date FROM budget_keys AS b GROUP BY b.month, b.sku), income_totals AS (SELECT i.month AS month, i.sku AS sku, COUNT(*) AS income_keys, SUM(CASE WHEN i.known_income > 0 THEN i.income ELSE NULL END) AS actual, SUM(i.missing_income) AS missing_income_records, MAX(i.income_date) AS source_date FROM income_keys AS i GROUP BY i.month, i.sku), matched_totals AS (SELECT b.month AS month, b.sku AS sku, COUNT(*) AS matched_keys, SUM(b.budget) AS matched_budget, SUM(i.income) AS matched_income FROM budget_keys AS b INNER JOIN income_keys AS i ON b.month = i.month AND b.customer = i.customer AND b.sku = i.sku WHERE b.budget >= 0 AND i.income IS NOT NULL GROUP BY b.month, b.sku), months AS (SELECT u.month AS month, u.sku AS sku FROM (SELECT b.month AS month, b.sku AS sku FROM budget_totals AS b UNION ALL SELECT i.month AS month, i.sku AS sku FROM income_totals AS i) AS u GROUP BY u.month, u.sku) SELECT 'MONTHLY_BUDGET_UNTAXED_INCOME' AS source_basis, m.month AS month, m.sku AS sku, i.actual AS actual, COALESCE(b.budget, 0) AS budget, COALESCE(b.budget_keys, 0) + COALESCE(i.income_keys, 0) AS records, COALESCE(b.missing_budget_keys, 0) + COALESCE(i.missing_income_records, 0) AS invalid, COALESCE(b.budget_keys, 0) AS budget_keys, COALESCE(i.income_keys, 0) AS income_keys, COALESCE(b.missing_budget_keys, 0) AS missing_budget_keys, COALESCE(i.missing_income_records, 0) AS missing_income_records, COALESCE(s.matched_keys, 0) AS matched_keys, s.matched_budget AS matched_budget, s.matched_income AS matched_income, b.budget_date AS budget_date, i.source_date AS source_date, CAST(NULL AS TEXT) AS base, :gea_p350 AS category, CAST(NULL AS TEXT) AS region, CAST(NULL AS TEXT) AS province, CAST(NULL AS TEXT) AS sales_group FROM months AS m LEFT JOIN budget_totals AS b ON b.month = m.month AND b.sku = m.sku LEFT JOIN income_totals AS i ON i.month = m.month AND i.sku = m.sku LEFT JOIN matched_totals AS s ON s.month = m.month AND s.sku = m.sku) AS grouped_rows",
+        "parameters": {
+          "gea_p1": "202610",
+          "gea_p2": "202611",
+          "gea_p3": "2026-10-20",
+          "gea_p4": "20261001",
+          "gea_p5": "20261021",
+          "gea_p350": "汤圆",
+          "gea_p355": "华东经销大区",
+          "gea_p356": "上海省区",
+          "gea_p357": "未归属销售组"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "total"
+      ]
+    },
+    "lantern.sales-org-accuracy": {
+      "title": "汤圆销售提报销售组织汇总",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "start_month",
+          "type": "string",
+          "format": "YYYY-MM-01",
+          "example": "2026-11-01",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p2": {
+          "name": "end_month_exclusive",
+          "type": "string",
+          "format": "YYYY-MM-01",
+          "example": "2026-12-01",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p350": {
+          "name": "product_category",
+          "type": "string",
+          "example": "汤圆",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p1001": {
+          "name": "page_size",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "example": 10,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p1002": {
+          "name": "offset",
+          "type": "integer",
+          "minimum": 0,
+          "example": 0,
+          "required": true,
+          "nullable": false
+        }
+      },
+      "request": {
+        "sql": "WITH order_categories AS (\n  SELECT t.new_material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_order_execute_isontime_mi AS t WHERE t.new_material_code IS NOT NULL GROUP BY t.new_material_code\n), movement_categories AS (\n  SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_scm_material_in_out_summary_d AS t WHERE t.material_code IS NOT NULL GROUP BY t.material_code\n), material_categories AS (\n  SELECT u.sku AS sku, COALESCE(MAX(u.order_category), MAX(u.movement_category)) AS category\n  FROM (\n    SELECT o.sku AS sku, o.category AS order_category, CAST(NULL AS TEXT) AS movement_category FROM order_categories AS o\n    UNION ALL\n    SELECT m.sku AS sku, CAST(NULL AS TEXT) AS order_category, m.category AS movement_category FROM movement_categories AS m\n  ) AS u GROUP BY u.sku\n)\nSELECT s.stat_month AS month, COALESCE(NULLIF(TRIM(s.region_name), ''), '未归属大区') AS region,\n    COALESCE(NULLIF(TRIM(s.province_region_name), ''), '未归属省区') AS province, COALESCE(NULLIF(TRIM(s.sales_group_code), ''), '未归属销售组') AS sales_group, MAX(s.sales_group_name) AS sales_group_name,\n    SUM(COALESCE(s.plan_qty_initial, 0)) AS initial_plan, SUM(ABS((CASE WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.plan_qty_initial, 0) THEN COALESCE(s.act_dl_qty, 0) WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.act_dl_qty, 0) THEN COALESCE(s.order_qty_origin, 0) ELSE COALESCE(s.act_dl_qty, 0) END) - COALESCE(s.plan_qty_initial, 0))) AS initial_deviation, SUM(COALESCE(s.plan_qty_adjusted, 0)) AS adjusted_plan, SUM(ABS((CASE WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.plan_qty_adjusted, 0) THEN COALESCE(s.act_dl_qty, 0) WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.act_dl_qty, 0) THEN COALESCE(s.order_qty_origin, 0) ELSE COALESCE(s.act_dl_qty, 0) END) - COALESCE(s.plan_qty_adjusted, 0))) AS adjusted_deviation, SUM(s.act_dl_qty) AS shipped_qty, SUM(COALESCE(s.plan_qty_adjusted, s.plan_qty_initial)) AS submitted_plan_qty, SUM(CASE WHEN s.act_dl_qty IS NULL OR COALESCE(s.plan_qty_adjusted, s.plan_qty_initial) IS NULL THEN 1 ELSE 0 END) AS missing_ship_plan, COUNT(1) AS records\n  FROM agents_scm_demand_sales_f AS s LEFT JOIN material_categories AS md ON md.sku = s.material_code\n  WHERE s.source_flag = '销售口径' AND COALESCE(NULLIF(s.product_categ_name, ''), md.category) = :gea_p350 AND s.stat_month >= CAST(:gea_p1 AS DATE) AND s.stat_month < CAST(:gea_p2 AS DATE)\n  GROUP BY s.stat_month, COALESCE(NULLIF(TRIM(s.region_name), ''), '未归属大区'), COALESCE(NULLIF(TRIM(s.province_region_name), ''), '未归属省区'), COALESCE(NULLIF(TRIM(s.sales_group_code), ''), '未归属销售组')\nORDER BY month, region, province, sales_group LIMIT :gea_p1001 OFFSET :gea_p1002",
+        "parameters": {
+          "gea_p1": "2026-11-01",
+          "gea_p2": "2026-12-01",
+          "gea_p350": "汤圆",
+          "gea_p1001": 20,
+          "gea_p1002": 0
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "month",
+        "region",
+        "province",
+        "initial_plan",
+        "initial_deviation",
+        "adjusted_plan",
+        "adjusted_deviation",
+        "records",
+        "shipped_qty",
+        "submitted_plan_qty",
+        "missing_ship_plan",
+        "sales_group",
+        "sales_group_name"
+      ],
+      "pagination": {
+        "countQuery": "lantern.sales-org-accuracy.count"
+      }
+    },
+    "lantern.sales-org-accuracy.count": {
+      "title": "汤圆销售提报销售组织汇总行数",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "start_month",
+          "type": "string",
+          "format": "YYYY-MM-01",
+          "example": "2026-11-01",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p2": {
+          "name": "end_month_exclusive",
+          "type": "string",
+          "format": "YYYY-MM-01",
+          "example": "2026-12-01",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p350": {
+          "name": "product_category",
+          "type": "string",
+          "example": "汤圆",
+          "required": true,
+          "nullable": false
+        }
+      },
+      "request": {
+        "sql": "SELECT COUNT(*) AS total FROM (WITH order_categories AS (\n  SELECT t.new_material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_order_execute_isontime_mi AS t WHERE t.new_material_code IS NOT NULL GROUP BY t.new_material_code\n), movement_categories AS (\n  SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_scm_material_in_out_summary_d AS t WHERE t.material_code IS NOT NULL GROUP BY t.material_code\n), material_categories AS (\n  SELECT u.sku AS sku, COALESCE(MAX(u.order_category), MAX(u.movement_category)) AS category\n  FROM (\n    SELECT o.sku AS sku, o.category AS order_category, CAST(NULL AS TEXT) AS movement_category FROM order_categories AS o\n    UNION ALL\n    SELECT m.sku AS sku, CAST(NULL AS TEXT) AS order_category, m.category AS movement_category FROM movement_categories AS m\n  ) AS u GROUP BY u.sku\n)\nSELECT s.stat_month AS month, COALESCE(NULLIF(TRIM(s.region_name), ''), '未归属大区') AS region,\n    COALESCE(NULLIF(TRIM(s.province_region_name), ''), '未归属省区') AS province, COALESCE(NULLIF(TRIM(s.sales_group_code), ''), '未归属销售组') AS sales_group, MAX(s.sales_group_name) AS sales_group_name,\n    SUM(COALESCE(s.plan_qty_initial, 0)) AS initial_plan, SUM(ABS((CASE WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.plan_qty_initial, 0) THEN COALESCE(s.act_dl_qty, 0) WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.act_dl_qty, 0) THEN COALESCE(s.order_qty_origin, 0) ELSE COALESCE(s.act_dl_qty, 0) END) - COALESCE(s.plan_qty_initial, 0))) AS initial_deviation, SUM(COALESCE(s.plan_qty_adjusted, 0)) AS adjusted_plan, SUM(ABS((CASE WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.plan_qty_adjusted, 0) THEN COALESCE(s.act_dl_qty, 0) WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.act_dl_qty, 0) THEN COALESCE(s.order_qty_origin, 0) ELSE COALESCE(s.act_dl_qty, 0) END) - COALESCE(s.plan_qty_adjusted, 0))) AS adjusted_deviation, SUM(s.act_dl_qty) AS shipped_qty, SUM(COALESCE(s.plan_qty_adjusted, s.plan_qty_initial)) AS submitted_plan_qty, SUM(CASE WHEN s.act_dl_qty IS NULL OR COALESCE(s.plan_qty_adjusted, s.plan_qty_initial) IS NULL THEN 1 ELSE 0 END) AS missing_ship_plan, COUNT(1) AS records\n  FROM agents_scm_demand_sales_f AS s LEFT JOIN material_categories AS md ON md.sku = s.material_code\n  WHERE s.source_flag = '销售口径' AND COALESCE(NULLIF(s.product_categ_name, ''), md.category) = :gea_p350 AND s.stat_month >= CAST(:gea_p1 AS DATE) AND s.stat_month < CAST(:gea_p2 AS DATE)\n  GROUP BY s.stat_month, COALESCE(NULLIF(TRIM(s.region_name), ''), '未归属大区'), COALESCE(NULLIF(TRIM(s.province_region_name), ''), '未归属省区'), COALESCE(NULLIF(TRIM(s.sales_group_code), ''), '未归属销售组')) AS grouped_rows",
+        "parameters": {
+          "gea_p1": "2026-11-01",
+          "gea_p2": "2026-12-01",
+          "gea_p350": "汤圆"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "total"
+      ]
+    },
+    "lantern.sales-org-sku-accuracy": {
+      "title": "汤圆销售提报销售组内 SKU 明细",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "start_month",
+          "type": "string",
+          "format": "YYYY-MM-01",
+          "example": "2026-11-01",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p2": {
+          "name": "end_month_exclusive",
+          "type": "string",
+          "format": "YYYY-MM-01",
+          "example": "2026-12-01",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p350": {
+          "name": "product_category",
+          "type": "string",
+          "example": "汤圆",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p1001": {
+          "name": "page_size",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "example": 10,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p1002": {
+          "name": "offset",
+          "type": "integer",
+          "minimum": 0,
+          "example": 0,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p355": {
+          "name": "org_region",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "example": "华东经销大区"
+        },
+        "gea_p356": {
+          "name": "org_province",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "example": "上海省区"
+        },
+        "gea_p357": {
+          "name": "org_sales_group",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "example": "未归属销售组"
+        }
+      },
+      "request": {
+        "sql": "WITH order_categories AS (\n  SELECT t.new_material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_order_execute_isontime_mi AS t WHERE t.new_material_code IS NOT NULL GROUP BY t.new_material_code\n), movement_categories AS (\n  SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_scm_material_in_out_summary_d AS t WHERE t.material_code IS NOT NULL GROUP BY t.material_code\n), material_categories AS (\n  SELECT u.sku AS sku, COALESCE(MAX(u.order_category), MAX(u.movement_category)) AS category\n  FROM (\n    SELECT o.sku AS sku, o.category AS order_category, CAST(NULL AS TEXT) AS movement_category FROM order_categories AS o\n    UNION ALL\n    SELECT m.sku AS sku, CAST(NULL AS TEXT) AS order_category, m.category AS movement_category FROM movement_categories AS m\n  ) AS u GROUP BY u.sku\n)\nSELECT s.stat_month AS month, COALESCE(NULLIF(s.product_categ_name, ''), md.category) AS category, s.material_code AS sku,\n    SUM(COALESCE(s.plan_qty_initial, 0)) AS initial_plan, SUM(ABS((CASE WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.plan_qty_initial, 0) THEN COALESCE(s.act_dl_qty, 0) WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.act_dl_qty, 0) THEN COALESCE(s.order_qty_origin, 0) ELSE COALESCE(s.act_dl_qty, 0) END) - COALESCE(s.plan_qty_initial, 0))) AS initial_deviation, SUM(COALESCE(s.plan_qty_adjusted, 0)) AS adjusted_plan, SUM(ABS((CASE WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.plan_qty_adjusted, 0) THEN COALESCE(s.act_dl_qty, 0) WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.act_dl_qty, 0) THEN COALESCE(s.order_qty_origin, 0) ELSE COALESCE(s.act_dl_qty, 0) END) - COALESCE(s.plan_qty_adjusted, 0))) AS adjusted_deviation, SUM(s.act_dl_qty) AS shipped_qty, SUM(COALESCE(s.plan_qty_adjusted, s.plan_qty_initial)) AS submitted_plan_qty, SUM(CASE WHEN s.act_dl_qty IS NULL OR COALESCE(s.plan_qty_adjusted, s.plan_qty_initial) IS NULL THEN 1 ELSE 0 END) AS missing_ship_plan, COUNT(1) AS records\n  FROM agents_scm_demand_sales_f AS s LEFT JOIN material_categories AS md ON md.sku = s.material_code\n  WHERE COALESCE(NULLIF(TRIM(s.region_name), ''), '未归属大区') = :gea_p355 AND COALESCE(NULLIF(TRIM(s.province_region_name), ''), '未归属省区') = :gea_p356 AND COALESCE(NULLIF(TRIM(s.sales_group_code), ''), '未归属销售组') = :gea_p357 AND s.source_flag = '销售口径' AND COALESCE(NULLIF(s.product_categ_name, ''), md.category) = :gea_p350 AND s.stat_month >= CAST(:gea_p1 AS DATE) AND s.stat_month < CAST(:gea_p2 AS DATE)\n  GROUP BY s.stat_month, COALESCE(NULLIF(s.product_categ_name, ''), md.category), s.material_code\nORDER BY month, sku LIMIT :gea_p1001 OFFSET :gea_p1002",
+        "parameters": {
+          "gea_p1": "2026-11-01",
+          "gea_p2": "2026-12-01",
+          "gea_p350": "汤圆",
+          "gea_p1001": 20,
+          "gea_p1002": 0,
+          "gea_p355": "华东经销大区",
+          "gea_p356": "上海省区",
+          "gea_p357": "未归属销售组"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "category",
+        "sku",
+        "month",
+        "initial_plan",
+        "initial_deviation",
+        "adjusted_plan",
+        "adjusted_deviation",
+        "records",
+        "shipped_qty",
+        "submitted_plan_qty",
+        "missing_ship_plan"
+      ],
+      "pagination": {
+        "countQuery": "lantern.sales-org-sku-accuracy.count"
+      }
+    },
+    "lantern.sales-org-sku-accuracy.count": {
+      "title": "汤圆销售提报销售组内 SKU 明细行数",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "start_month",
+          "type": "string",
+          "format": "YYYY-MM-01",
+          "example": "2026-11-01",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p2": {
+          "name": "end_month_exclusive",
+          "type": "string",
+          "format": "YYYY-MM-01",
+          "example": "2026-12-01",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p350": {
+          "name": "product_category",
+          "type": "string",
+          "example": "汤圆",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p355": {
+          "name": "org_region",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "example": "华东经销大区"
+        },
+        "gea_p356": {
+          "name": "org_province",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "example": "上海省区"
+        },
+        "gea_p357": {
+          "name": "org_sales_group",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "example": "未归属销售组"
+        }
+      },
+      "request": {
+        "sql": "SELECT COUNT(*) AS total FROM (WITH order_categories AS (\n  SELECT t.new_material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_order_execute_isontime_mi AS t WHERE t.new_material_code IS NOT NULL GROUP BY t.new_material_code\n), movement_categories AS (\n  SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) END AS category\n  FROM agents_scm_material_in_out_summary_d AS t WHERE t.material_code IS NOT NULL GROUP BY t.material_code\n), material_categories AS (\n  SELECT u.sku AS sku, COALESCE(MAX(u.order_category), MAX(u.movement_category)) AS category\n  FROM (\n    SELECT o.sku AS sku, o.category AS order_category, CAST(NULL AS TEXT) AS movement_category FROM order_categories AS o\n    UNION ALL\n    SELECT m.sku AS sku, CAST(NULL AS TEXT) AS order_category, m.category AS movement_category FROM movement_categories AS m\n  ) AS u GROUP BY u.sku\n)\nSELECT s.stat_month AS month, COALESCE(NULLIF(s.product_categ_name, ''), md.category) AS category, s.material_code AS sku,\n    SUM(COALESCE(s.plan_qty_initial, 0)) AS initial_plan, SUM(ABS((CASE WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.plan_qty_initial, 0) THEN COALESCE(s.act_dl_qty, 0) WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.act_dl_qty, 0) THEN COALESCE(s.order_qty_origin, 0) ELSE COALESCE(s.act_dl_qty, 0) END) - COALESCE(s.plan_qty_initial, 0))) AS initial_deviation, SUM(COALESCE(s.plan_qty_adjusted, 0)) AS adjusted_plan, SUM(ABS((CASE WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.plan_qty_adjusted, 0) THEN COALESCE(s.act_dl_qty, 0) WHEN COALESCE(s.order_qty_origin, 0) > COALESCE(s.act_dl_qty, 0) THEN COALESCE(s.order_qty_origin, 0) ELSE COALESCE(s.act_dl_qty, 0) END) - COALESCE(s.plan_qty_adjusted, 0))) AS adjusted_deviation, SUM(s.act_dl_qty) AS shipped_qty, SUM(COALESCE(s.plan_qty_adjusted, s.plan_qty_initial)) AS submitted_plan_qty, SUM(CASE WHEN s.act_dl_qty IS NULL OR COALESCE(s.plan_qty_adjusted, s.plan_qty_initial) IS NULL THEN 1 ELSE 0 END) AS missing_ship_plan, COUNT(1) AS records\n  FROM agents_scm_demand_sales_f AS s LEFT JOIN material_categories AS md ON md.sku = s.material_code\n  WHERE COALESCE(NULLIF(TRIM(s.region_name), ''), '未归属大区') = :gea_p355 AND COALESCE(NULLIF(TRIM(s.province_region_name), ''), '未归属省区') = :gea_p356 AND COALESCE(NULLIF(TRIM(s.sales_group_code), ''), '未归属销售组') = :gea_p357 AND s.source_flag = '销售口径' AND COALESCE(NULLIF(s.product_categ_name, ''), md.category) = :gea_p350 AND s.stat_month >= CAST(:gea_p1 AS DATE) AND s.stat_month < CAST(:gea_p2 AS DATE)\n  GROUP BY s.stat_month, COALESCE(NULLIF(s.product_categ_name, ''), md.category), s.material_code) AS grouped_rows",
+        "parameters": {
+          "gea_p1": "2026-11-01",
+          "gea_p2": "2026-12-01",
+          "gea_p350": "汤圆",
+          "gea_p355": "华东经销大区",
+          "gea_p356": "上海省区",
+          "gea_p357": "未归属销售组"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "total"
+      ]
     }
   },
   "templates": {},

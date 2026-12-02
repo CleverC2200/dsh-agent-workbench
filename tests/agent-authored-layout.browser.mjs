@@ -2865,8 +2865,15 @@ test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块'
     'apsplan',
     768,
     ({ queryId, parameters }, result) => {
-      if (queryId === 'lantern.budget')
-        Object.assign(result.rows[0], { month: '202610', actual: 80000, budget: 100000 });
+      if (queryId === 'lantern.budget' || queryId === 'lantern.sales-org-budget')
+        Object.assign(result.rows[0], {
+          month: '202610',
+          actual: 80000,
+          budget: 100000,
+          region: '华东经销大区',
+          province: '上海',
+          sales_group: '625',
+        });
       if (queryId === 'lantern.accuracy')
         Object.assign(result.rows[0], {
           month: '2026-10-01',
@@ -2942,7 +2949,9 @@ test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块'
     false,
   );
   await dashboard.getByRole('tab', { name: '销售预算达成率', exact: true }).click();
-  const budgetRow = dashboard.getByRole('row', { name: /汤圆/ }).first();
+  const budgetRow = dashboard
+    .getByRole('table', { name: '销售组织明细' })
+    .getByRole('row', { name: /华东经销大区/ });
   await expect(budgetRow).toContainText('80.00%');
   await expect(dashboard.locator('[data-metric="销售提报达成率"]')).toContainText('80.00');
   await expect(dashboard.locator('[data-metric="未开订单量"]')).toContainText('1.20');
@@ -3149,21 +3158,44 @@ test('APS 汤圆趋势按当前时间粒度读取，分指标向前补齐历史'
 
 test('APS 汤圆销售预算和提报在同一份清单显示组织和商品数据', async (t) => {
   const { frame, calls, errors } = await mount(t, 'apsplan', 1280, ({ queryId }, result) => {
-    if (queryId === 'lantern.budget' || queryId === 'lantern.province-budget')
+    if (
+      ['lantern.budget', 'lantern.sales-org-budget', 'lantern.sales-org-sku-budget'].includes(
+        queryId,
+      )
+    )
       Object.assign(result.rows[0], {
         month: '202610',
+        region: '华东经销大区',
         actual: 80000,
         budget: 100000,
         province: '上海',
+        sales_group: 'G01',
+        sales_group_name: '上海组',
+        sku: 'TY01',
+        category: '汤圆',
       });
-    if (queryId === 'lantern.accuracy')
+    if (
+      ['lantern.accuracy', 'lantern.sales-org-accuracy', 'lantern.sales-org-sku-accuracy'].includes(
+        queryId,
+      )
+    )
       Object.assign(result.rows[0], {
         month: '2026-10-01',
         region: '华东经销大区',
         province: '上海',
+        sales_group: 'G01',
+        sales_group_name: '上海组',
+        sku: 'TY01',
+        category: '汤圆',
         shipped_qty: 90,
         submitted_plan_qty: 100,
         missing_ship_plan: 0,
+      });
+    if (queryId === 'lantern.product-directory')
+      Object.assign(result.rows[0], {
+        sku: 'TY01',
+        product_class: '基础',
+        material_name: '汤圆甲',
       });
     return result;
   });
@@ -3182,9 +3214,13 @@ test('APS 汤圆销售预算和提报在同一份清单显示组织和商品数�
       .getByRole('button', { name: /^展开/ })
       .click();
     await expect(organization.getByRole('row', { name: /上海/ })).toContainText(value);
-    await expect(dashboard.getByRole('table', { name: `${title}商品明细` })).toContainText(value);
+    await organization.getByRole('button', { name: '展开上海', exact: true }).click();
+    await organization.getByRole('button', { name: '展开上海组', exact: true }).click();
+    await organization.getByRole('button', { name: '展开基础', exact: true }).click();
+    await expect(organization.getByRole('row', { name: /TY01/ })).toContainText(value);
+    await expect(organization.getByRole('button', { name: '折叠上海组' })).toHaveCount(1);
   }
-  assert.ok(calls.some(({ queryId }) => queryId === 'lantern.province-budget'));
+  assert.ok(calls.some(({ queryId }) => queryId === 'lantern.sales-org-budget'));
   assert.deepEqual(errors, []);
 });
 
