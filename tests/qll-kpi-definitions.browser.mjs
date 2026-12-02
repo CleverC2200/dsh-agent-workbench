@@ -46,6 +46,7 @@ const built = await build({
   write: false,
   outdir: 'out',
   platform: 'browser',
+  alias: { react: resolve('node_modules/react'), 'react-dom': resolve('node_modules/react-dom') },
   format: 'iife',
   plugins: [
     {
