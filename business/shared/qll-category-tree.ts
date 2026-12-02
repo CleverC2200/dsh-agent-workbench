@@ -1,5 +1,7 @@
 import { createAgentQueries, type ConfiguredExecution } from './agent-query';
 import type { AgentSqlConfig } from './sql-config';
+import { configuredQueryFreshAfter, configuredQueryIdentity } from './query-cache';
+import { inventoryCacheTtl } from './inventory-cache-policy';
 import { qllPublishedDate } from './qll-published-date';
 import { readConfiguredTargetScope, targetPlanVersionsQuery } from './configured-target-scope';
 
@@ -34,8 +36,18 @@ export function treeRatio(numerator: unknown, denominator: unknown) {
   return n === null || d === null || d <= 0 ? null : n / d;
 }
 
+type BasePlan = { month: string; inventory_version: string };
+const lastPlan = new WeakMap<
+  object,
+  {
+    config: AgentSqlConfig;
+    key: string;
+    expiresAt: number;
+    plan: BasePlan;
+  }
+>();
+
 export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredExecution) {
-  const client = createAgentQueries(config, execute);
   return async (
     layer: ChainLayer,
     input: {
@@ -50,6 +62,9 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
     },
     signal: AbortSignal,
   ) => {
+    const freshAfter = configuredQueryFreshAfter();
+    const identity = configuredQueryIdentity();
+    const client = createAgentQueries(config, execute, { freshAfter });
     const requestedDate = input.date;
     if (layer !== 'customer')
       input = { ...input, date: await qllPublishedDate(config, input.date, { execute, signal }) };
@@ -106,29 +121,43 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
     ) {
       const planQuery = client.config.queries['summary.base-plan'];
       const batch = await client.snapshot({ signal });
-      let plan: { month: string; inventory_version: string } | null = null;
+      let plan: BasePlan | null = null;
       if (
         planQuery &&
         batch.kind === 'ready' &&
         batch.businessDate === requestedDate &&
         batch.stockDate === snapshot
       ) {
-        const result = await client.read(
-          'summary.base-plan',
-          { summary_batch_id: batch.batchId },
-          { signal, requiredColumns: planQuery.resultColumns },
-        );
-        const row = result.rows[0];
-        if (
-          result.rows.length === 1 &&
-          /^20\d{2}-(0[1-9]|1[0-2])-01$/.test(row.month) &&
-          ['月初', '纠偏', '滚动'].includes(row.inventory_version)
-        ) {
-          plan = row;
-          if (row.month !== batch.targetMonth) {
-            id = 'snapshot.category-tree.base';
-            values.summary_batch_id = batch.batchId;
+        const planConfig = execute ? config : client.config;
+        const scope = execute ?? planConfig;
+        const key = JSON.stringify([identity, freshAfter, batch.batchId]);
+        const cached = lastPlan.get(scope);
+        if (cached?.config === planConfig && cached.key === key && Date.now() < cached.expiresAt) {
+          plan = cached.plan;
+        } else {
+          const result = await client.read(
+            'summary.base-plan',
+            { summary_batch_id: batch.batchId },
+            { signal, requiredColumns: planQuery.resultColumns },
+          );
+          const row = result.rows[0];
+          if (
+            result.rows.length === 1 &&
+            /^20\d{2}-(0[1-9]|1[0-2])-01$/.test(row.month) &&
+            ['月初', '纠偏', '滚动'].includes(row.inventory_version)
+          ) {
+            plan = { month: row.month, inventory_version: row.inventory_version };
+            lastPlan.set(scope, {
+              config: planConfig,
+              key,
+              expiresAt: Date.now() + inventoryCacheTtl(config.agentId),
+              plan,
+            });
           }
+        }
+        if (plan && plan.month !== batch.targetMonth) {
+          id = 'snapshot.category-tree.base';
+          values.summary_batch_id = batch.batchId;
         }
       }
       if (plan) {
