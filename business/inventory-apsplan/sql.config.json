@@ -52628,9 +52628,7 @@
         },
         "includeTotal": false
       },
-      "resultColumns": [
-        "total"
-      ]
+      "resultColumns": ["total"]
     },
     "lantern.sales-org-sku-budget": {
       "title": "汤圆预算销售组内 SKU 明细",
@@ -52832,9 +52830,7 @@
         },
         "includeTotal": false
       },
-      "resultColumns": [
-        "total"
-      ]
+      "resultColumns": ["total"]
     },
     "lantern.sales-org-accuracy": {
       "title": "汤圆销售提报销售组织汇总",
@@ -52946,9 +52942,7 @@
         },
         "includeTotal": false
       },
-      "resultColumns": [
-        "total"
-      ]
+      "resultColumns": ["total"]
     },
     "lantern.sales-org-sku-accuracy": {
       "title": "汤圆销售提报销售组内 SKU 明细",
@@ -53106,9 +53100,7 @@
         },
         "includeTotal": false
       },
-      "resultColumns": [
-        "total"
-      ]
+      "resultColumns": ["total"]
     }
   },
   "templates": {},

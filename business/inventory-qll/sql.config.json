@@ -45892,12 +45892,7 @@
         },
         "includeTotal": false
       },
-      "resultColumns": [
-        "batch_id",
-        "business_date",
-        "stock_date",
-        "target_month"
-      ],
+      "resultColumns": ["batch_id", "business_date", "stock_date", "target_month"],
       "priority": 100
     },
     "summary.snapshot": {
