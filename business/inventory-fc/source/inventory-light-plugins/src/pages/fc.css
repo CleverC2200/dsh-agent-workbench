@@ -4720,7 +4720,7 @@ body,
 }
 .agent-root .fc-compact-kpis .kpi-card {
   display: flex;
-  min-height: 110px;
+  min-height: 0;
   flex-direction: column;
   padding: 8px;
 }
@@ -4886,8 +4886,41 @@ input:focus-visible,
   box-shadow: none;
 }
 
-.fc-dashboard-insight p {
-  min-height: 5.25em;
+.fc-compact-kpis summary {
+  display: block;
+  cursor: pointer;
+}
+.fc-compact-kpis summary::-webkit-details-marker {
+  display: none;
+}
+.agent-root .workspace > .fc-dashboard-insight {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-height: 0;
+  padding: 8px 12px;
+}
+.fc-insight-text {
+  min-width: 0;
+  flex: 1;
+}
+.fc-insight-text summary {
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fc-insight-text[open] summary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.fc-dashboard-insight h3 {
+  flex: none;
+  margin: 0;
+}
+.agent-root .fc-dashboard-insight p {
+  margin: 0;
+  min-height: 0;
   line-height: 1.75;
   overflow-wrap: anywhere;
 }

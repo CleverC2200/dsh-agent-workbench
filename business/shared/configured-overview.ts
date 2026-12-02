@@ -156,7 +156,9 @@ export async function readConfiguredOverview(
     if (publicationError) return;
     if (config.overviewQuickStock && ids.some((id) => ['health', 'branch-stock'].includes(id))) {
       try {
-        const result = await createAgentQueries(config, options.execute).read(
+        const result = await createAgentQueries(config, options.execute, {
+          businessDate: config.agentId === 'inventory-qll' ? asOf : undefined,
+        }).read(
           config.overviewQuickStock,
           { as_of: asOf },
           {

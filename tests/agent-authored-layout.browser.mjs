@@ -1883,6 +1883,11 @@ test('FC overview fits five compact cards in a wide row and adapts without clipp
   const { page, frame, errors } = await mount(t, 'fc', 922, fcWorkflowRows);
   const grid = frame.locator('[data-overview-cards="fc"]');
   await expect(grid.locator('article')).toHaveCount(5);
+  const stock = grid.locator('article').first();
+  await expect(stock.locator('dl')).toBeHidden();
+  await stock.locator('summary').press('Enter');
+  await expect(stock.locator('dl')).toBeVisible();
+  await stock.locator('summary').press('Enter');
   for (const [width, columns] of [
     [1280, 5],
     [1000, 5],
@@ -3371,11 +3376,13 @@ test('FC model insight stays independent of cards, tabs and list paging', async 
   finish({
     answer: '整体库存处于已核实范围。\n当前只确认分仓结构。建议今日复核缺口【待人工确认】。',
   });
-  await expect(insight.locator('p')).toHaveText(
+  await expect(insight.locator('summary')).toHaveText(
     '整体库存处于已核实范围。 当前只确认分仓结构。建议今日复核缺口【待人工确认】。',
   );
   await expect(insight.getByText('经营洞察', { exact: true })).toHaveCount(0);
-  await expect(insight.getByRole('button')).toHaveCount(0);
+  await expect(insight.locator('summary')).toHaveCSS('white-space', 'nowrap');
+  await insight.locator('summary').press('Enter');
+  await expect(insight.locator('summary')).toHaveCSS('white-space', 'normal');
   assert.deepEqual(errors, []);
 });
 

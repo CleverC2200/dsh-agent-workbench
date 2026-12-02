@@ -749,3 +749,32 @@ test('an incomplete base warehouse batch does not expose empty inventory or retr
   );
   assert.deepEqual(calls, ['base-warehouse.summary.snapshot']);
 });
+
+test('historical and latest business days keep separate reads on a shared stock date', async () => {
+  const cfg = config();
+  cfg.dailySummary.historicalSnapshotQueryId = 'summary.snapshot-by-day';
+  cfg.queries['summary.snapshot-by-day'] = {
+    ...cfg.queries['summary.snapshot'],
+    parameterSpec: { gea_p1: { name: 'business_date', type: 'string', required: true } },
+    request: { sql: 'SELECT :gea_p1 AS business_date', parameters: { gea_p1: row.stock_date } },
+  };
+  const history = { ...row, batch_id: 'archive', business_date: row.stock_date };
+  const execute = async (request, { queryId }) => {
+    if (queryId === 'summary.snapshot') return { rows: [row] };
+    if (queryId === 'summary.snapshot-by-day')
+      return {
+        rows: [row, history].filter((batch) => batch.business_date === request.parameters.gea_p1),
+      };
+    return { rows: [{ value: request.parameters.gea_p1 ?? 'raw' }] };
+  };
+  const dates = [row.business_date, row.stock_date, '2026-10-31'];
+  const results = await Promise.all(
+    dates.map((businessDate) =>
+      createAgentQueries(cfg, execute, { businessDate }).read('fact', {}),
+    ),
+  );
+  assert.deepEqual(
+    results.map((result) => result.rows[0].value),
+    [row.batch_id, 'archive', 'raw'],
+  );
+});

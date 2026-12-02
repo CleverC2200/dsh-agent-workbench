@@ -45874,6 +45874,32 @@
         "includeTotal": false
       }
     },
+    "summary.snapshot-by-day": {
+      "title": "指定业务日已完成的库存汇总",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "business_date",
+          "type": "string",
+          "format": "YYYY-MM-DD",
+          "required": true,
+          "nullable": false
+        }
+      },
+      "request": {
+        "sql": "WITH visible_completed AS (\n SELECT b.inv_batch_id AS batch_id,b.inv_business_date AS business_date,b.stock_date AS stock_date,b.month AS target_month FROM agents_inv_base_sku_day AS b WHERE b.inv_variant_id='__BASE_READY__' AND b.inv_rule_version='inventory-daily-v5-20261103' AND b.belong_base IS NOT NULL\n UNION ALL\n SELECT r.inv_batch_id AS batch_id,r.inv_business_date AS business_date,r.stock_date AS stock_date,CASE WHEN LENGTH(r.stat_month)=6 THEN CONCAT(SUBSTRING(r.stat_month,1,4),'-',SUBSTRING(r.stat_month,5,2),'-01') ELSE r.stat_month END AS target_month FROM agents_inv_branch_sku_day AS r WHERE r.inv_variant_id='__BRANCH_READY__' AND r.inv_rule_version='inventory-daily-v5-20261103' AND r.warehouseid IS NOT NULL\n) SELECT v.batch_id AS batch_id,MAX(v.business_date) AS business_date,MAX(v.stock_date) AS stock_date,MAX(v.target_month) AS target_month FROM visible_completed AS v GROUP BY v.batch_id HAVING COUNT(v.business_date)=COUNT(*) AND MIN(v.business_date)=MAX(v.business_date) AND COUNT(v.stock_date)=COUNT(*) AND MIN(v.stock_date)=MAX(v.stock_date) AND COUNT(v.target_month)=COUNT(*) AND MIN(v.target_month)=MAX(v.target_month) AND MIN(v.business_date)=:gea_p1 ORDER BY v.batch_id DESC LIMIT 1",
+        "parameters": {
+          "gea_p1": "2026-12-01"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "batch_id",
+        "business_date",
+        "stock_date",
+        "target_month"
+      ],
+      "priority": 100
+    },
     "summary.snapshot": {
       "title": "完整日汇总读取版本",
       "parameterSpec": {},
@@ -52122,6 +52148,7 @@
   },
   "dailySummary": {
     "snapshotQueryId": "summary.snapshot",
+    "historicalSnapshotQueryId": "summary.snapshot-by-day",
     "maxSnapshotAgeMs": 1200000,
     "bundle": {
       "queryId": "summary.first-screen",

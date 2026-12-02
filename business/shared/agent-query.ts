@@ -34,7 +34,7 @@ const suppliedSummaries = new WeakMap<ConfiguredExecution, SummaryReads>();
 export function createAgentQueries(
   fallback: AgentSqlConfig,
   execute?: ConfiguredExecution,
-  freshness: { freshAfter?: number } = {},
+  freshness: { freshAfter?: number; businessDate?: string } = {},
 ) {
   const config = agentSqlConfig(fallback);
   const freshAfter = freshness.freshAfter ?? configuredQueryFreshAfter();
@@ -136,7 +136,10 @@ export function createAgentQueries(
         return reads;
       })())
     : pageSummaries;
-  const readSnapshot = async (scopeSnapshotId?: string): Promise<DailySummarySnapshot> => {
+  const readSnapshot = async (
+    scopeSnapshotId?: string,
+    businessDate?: string,
+  ): Promise<DailySummarySnapshot> => {
     const readIdentity = identityGeneration;
     if (selectedIdentity !== identityGeneration) {
       selectedSnapshot = undefined;
@@ -153,6 +156,7 @@ export function createAgentQueries(
       identityGeneration,
       config.agentId,
       config.queries[snapshotId],
+      businessDate,
       businessDay(),
       freshAfter,
     ]);
@@ -166,7 +170,9 @@ export function createAgentQueries(
       const metadataColumns =
         config.queries[scopeSnapshotId ?? config.dailySummary.snapshotQueryId].resultColumns;
       const result = client
-        .read(snapshotId, {}, { requiredColumns: metadataColumns })
+        .read(snapshotId, businessDate ? { business_date: businessDate } : {}, {
+          requiredColumns: metadataColumns,
+        })
         .then((response: any): SummaryRead => {
           if (!bootstrapId) return { snapshot: parseDailySummarySnapshot(response) };
           const metadata = (row: any) =>
@@ -229,6 +235,17 @@ export function createAgentQueries(
     if (selectedRead.snapshot.kind === 'unavailable')
       snapshot.expiresAt = Math.min(snapshot.expiresAt, Date.now() + 45000);
     if (!scopeSnapshotId) {
+      const historicalId = config.dailySummary.historicalSnapshotQueryId;
+      if (
+        historicalId &&
+        freshness.businessDate &&
+        selectedRead.snapshot.kind === 'ready' &&
+        freshness.businessDate < selectedRead.snapshot.businessDate
+      ) {
+        selectedSnapshot = await readSnapshot(historicalId, freshness.businessDate);
+        preloaded = undefined;
+        return selectedSnapshot;
+      }
       selectedSnapshot = selectedRead.snapshot;
       preloaded = selectedRead.preloaded;
     }
@@ -281,6 +298,7 @@ export function createAgentQueries(
         config.agentId,
         id,
         config.queries[id],
+        freshness.businessDate,
         values,
         options.requiredColumns,
         freshAfter,

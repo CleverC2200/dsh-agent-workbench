@@ -64,7 +64,7 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
   ) => {
     const freshAfter = configuredQueryFreshAfter();
     const identity = configuredQueryIdentity();
-    const client = createAgentQueries(config, execute, { freshAfter });
+    const client = createAgentQueries(config, execute, { freshAfter, businessDate: input.date });
     const requestedDate = input.date;
     if (layer !== 'customer')
       input = { ...input, date: await qllPublishedDate(config, input.date, { execute, signal }) };

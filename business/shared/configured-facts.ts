@@ -208,6 +208,7 @@ export async function readConfiguredFacts(
       return fail('INVALID_FILTER', '筛选字段或值无效');
   const client = createAgentQueries(config, options.execute, {
       freshAfter: options.freshAfter,
+      businessDate: config.agentId === 'inventory-qll' ? input.asOf : undefined,
     }),
     q = config.queries[view.queryId];
   const requestedAsOf = input.asOf;
