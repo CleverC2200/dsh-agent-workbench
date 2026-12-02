@@ -13,6 +13,7 @@ const output = await build({
   platform: 'node',
   format: 'esm',
 });
+globalThis.window = new EventTarget();
 const { categorySummary, categoryTreeReader, treeRatio } = await import(
   'data:text/javascript;base64,' + Buffer.from(output.outputFiles[0].text).toString('base64')
 );
@@ -200,7 +201,7 @@ test('branch category requests actual movement through the requested day without
 test('base SKU drilldown stays on its authorized materialized rows instead of entering the raw order pool', async () => {
   const daily = JSON.parse(await readFile('business/inventory-qll/sql.config.json', 'utf8'));
   const calls = [];
-  const read = categoryTreeReader(daily, async (_request, options) => {
+  const execute = async (_request, options) => {
     calls.push(options);
     const columns = daily.queries[options.queryId].resultColumns;
     if (options.queryId === 'summary.bootstrap')
@@ -235,7 +236,8 @@ test('base SKU drilldown stays on its authorized materialized rows instead of en
       rejectedColumns: [],
       configVersion: 'fixed',
     };
-  });
+  };
+  const read = categoryTreeReader(daily, execute);
   const result = await read(
     'base',
     {
@@ -255,6 +257,26 @@ test('base SKU drilldown stays on its authorized materialized rows instead of en
   assert.equal(values.month, '2026-12-01');
   assert.equal(values.inventory_version, '滚动');
   assert.equal(values.summary_batch_id, 'batch');
+  const organization = await categoryTreeReader(daily, execute)(
+    'base',
+    { date: '2026-11-30', snapshot: '2026-11-26', level: 'organization' },
+    new AbortController().signal,
+  );
+  assert.equal(organization.targetVersion, '滚动');
+  assert.equal(calls.filter((call) => call.queryId === 'summary.base-plan').length, 1);
+  for (const event of ['gea-page-refresh', 'gea-identity-changed']) {
+    const before = calls.length;
+    window.dispatchEvent(new Event(event));
+    await read(
+      'base',
+      { date: '2026-11-30', snapshot: '2026-11-26', level: 'organization' },
+      new AbortController().signal,
+    );
+    assert.ok(
+      calls.slice(before).some((call) => call.queryId === 'summary.base-plan'),
+      event,
+    );
+  }
 });
 
 test('latest published company snapshot keeps a later as-of read out of raw permission scopes', async () => {

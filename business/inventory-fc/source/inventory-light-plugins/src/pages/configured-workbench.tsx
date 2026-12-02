@@ -59,6 +59,7 @@ import {
 import { updateContext } from '../native/context';
 import './fc.css';
 import common from '../../../../../shared/restored-workbench.module.css';
+const navigationSettleMs = 250;
 const tabs = [
   ['replenishment', '补货确认'],
   ['orders', '当前订单'],
@@ -688,6 +689,7 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
                 <div className="business-panel">
                   {management === 'overview' ? (
                     <OriginalOperations
+                      ready={!busy}
                       key={overviewScope}
                       warehouse={overviewWarehouse}
                       warehouseCodes={multiWarehouseCodes}
@@ -768,6 +770,7 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
                         initialFilters={tab === 'base' ? {} : { search: listSearch }}
                         presentation={originalFcView(config, tab, date)}
                         businessList={FcConfiguredList}
+                        initialReadDelayMs={tab === 'replenishment' ? navigationSettleMs : 0}
                         readFacts={readPlannedFacts}
                         viewIds={views[tab]}
                         date={date}
@@ -962,6 +965,7 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
 }
 
 function OriginalOperations({
+  ready,
   config,
   date,
   revision,
@@ -973,45 +977,54 @@ function OriginalOperations({
 }: any) {
   const [{ parts, errors }, setState] = useState<any>({ parts: {}, errors: [] });
   useEffect(() => {
-    const task = new AbortController();
     setState({ parts: {}, errors: [] });
-    void Promise.all(
-      ['branch-operations', 'warehouse-outbound'].map(async (id) => {
-        try {
-          const results = await Promise.all(
-            (warehouseCodes?.length ? warehouseCodes : [warehouse]).map(async (code: string) => {
-              const result = await readConfiguredFacts(
-                config,
-                id,
-                {
-                  asOf: date,
-                  filters: code
-                    ? id === 'branch-operations'
-                      ? { warehouse_id: code }
-                      : { warehouse_code: code }
-                    : {},
-                },
-                { signal: task.signal, summaryOnly: true },
-              );
-              if (result.summaryError)
-                throw Object.assign(Error(result.summaryError.message), result.summaryError);
-              return result;
-            }),
-          );
-          const result =
-            results.length === 1
-              ? results[0]
-              : { summary: mergeFcSummaries(results.map((result) => result.summary ?? {})) };
-          if (!task.signal.aborted)
-            setState((old: any) => ({ ...old, parts: { ...old.parts, [id]: result } }));
-        } catch (error) {
-          if (!task.signal.aborted)
-            setState((old: any) => ({ ...old, errors: [...old.errors, (error as Error).message] }));
-        }
-      }),
-    );
-    return () => task.abort();
-  }, [date, revision, warehouse, JSON.stringify(warehouseCodes)]);
+    if (!ready) return;
+    const task = new AbortController();
+    const timer = setTimeout(() => {
+      void Promise.all(
+        ['branch-operations', 'warehouse-outbound'].map(async (id) => {
+          try {
+            const results = await Promise.all(
+              (warehouseCodes?.length ? warehouseCodes : [warehouse]).map(async (code: string) => {
+                const result = await readConfiguredFacts(
+                  config,
+                  id,
+                  {
+                    asOf: date,
+                    filters: code
+                      ? id === 'branch-operations'
+                        ? { warehouse_id: code }
+                        : { warehouse_code: code }
+                      : {},
+                  },
+                  { signal: task.signal, summaryOnly: true },
+                );
+                if (result.summaryError)
+                  throw Object.assign(Error(result.summaryError.message), result.summaryError);
+                return result;
+              }),
+            );
+            const result =
+              results.length === 1
+                ? results[0]
+                : { summary: mergeFcSummaries(results.map((result) => result.summary ?? {})) };
+            if (!task.signal.aborted)
+              setState((old: any) => ({ ...old, parts: { ...old.parts, [id]: result } }));
+          } catch (error) {
+            if (!task.signal.aborted)
+              setState((old: any) => ({
+                ...old,
+                errors: [...old.errors, (error as Error).message],
+              }));
+          }
+        }),
+      );
+    }, navigationSettleMs);
+    return () => {
+      clearTimeout(timer);
+      task.abort();
+    };
+  }, [ready, date, revision, warehouse, JSON.stringify(warehouseCodes)]);
   const cost = parts['branch-operations']?.summary;
   useEffect(() => {
     updateContext('branchOperations', {

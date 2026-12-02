@@ -888,11 +888,12 @@ test('FC downstream customer orders show dealers, exact SKUs and preserve shippi
   await picker.click();
   await page.locator('[role=option][data-value="A020"]').click();
   await page.keyboard.press('Escape');
+  const enteredActions = calls.length;
   await page.getByRole('button', { name: '操作管理', exact: true }).click();
-
   await page.getByRole('button', { name: '当前订单', exact: true }).click();
   const list = page.getByRole('region', { name: '当前订单', exact: true });
   await expect(list.getByText('遂平', { exact: true })).toBeVisible();
+  assert.ok(!calls.slice(enteredActions).some((call) => call.id === 'replenishment.detail.atomic'));
   await expect(list.locator('thead').first().locator('th')).toHaveText([
     '',
     '订单号',

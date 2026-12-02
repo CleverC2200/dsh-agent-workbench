@@ -71,10 +71,12 @@ export function ConfiguredFactsPage({
   presentation,
   businessList,
   readFacts = readConfiguredFacts,
+  initialReadDelayMs = 0,
   initialState,
   rememberState,
 }: {
   readFacts?: typeof readConfiguredFacts;
+  initialReadDelayMs?: number;
   initialState?: ConfiguredListState;
   rememberState?: (state: ConfiguredListState) => void;
   businessList?: React.ComponentType<React.ComponentProps<typeof OriginalBusinessList>>;
@@ -204,6 +206,7 @@ export function ConfiguredFactsPage({
         businessPlanKeys: replenishment.businessOnly ? replenishment.businessPlanKeys : [],
       }
     : undefined;
+  const startedRead = useRef(false);
   const snapshot = useRef<{ key: string; context: any } | undefined>(undefined);
   const identity = useQueryIdentity();
   const scopeKey = JSON.stringify([
@@ -250,49 +253,58 @@ export function ConfiguredFactsPage({
 
         { signal: controller.signal, detailsOnly: Boolean(presentation), freshAfter },
       );
-    void (async () => {
-      try {
-        return await read();
-      } catch (failure) {
-        controller.signal.throwIfAborted();
-        if (
-          config.agentId !== 'inventory-fc' ||
-          !(failure instanceof Error) ||
-          !('code' in failure) ||
-          !['SOURCE_CHANGED', 'RESULT_INCOMPLETE'].includes(String(failure.code))
-        )
-          throw failure;
-        snapshot.current = undefined;
-        return read(Date.now());
-      }
-    })()
-      .then((value) => {
-        if (controller.signal.aborted) return;
-        snapshot.current = { key: scopeKey, context: value.readContext };
-        setResult(value);
-        onRead?.({
-          plugin: config.agentId,
-          ...value,
-          coverage: '当前来源与显示页；缺失领域不代表零，未计算全链或客户库存总量',
+    const load = () => {
+      startedRead.current = true;
+      void (async () => {
+        try {
+          return await read();
+        } catch (failure) {
+          controller.signal.throwIfAborted();
+          if (
+            config.agentId !== 'inventory-fc' ||
+            !(failure instanceof Error) ||
+            !('code' in failure) ||
+            !['SOURCE_CHANGED', 'RESULT_INCOMPLETE'].includes(String(failure.code))
+          )
+            throw failure;
+          snapshot.current = undefined;
+          return read(Date.now());
+        }
+      })()
+        .then((value) => {
+          if (controller.signal.aborted) return;
+          snapshot.current = { key: scopeKey, context: value.readContext };
+          setResult(value);
+          onRead?.({
+            plugin: config.agentId,
+            ...value,
+            coverage: '当前来源与显示页；缺失领域不代表零，未计算全链或客户库存总量',
+          });
+        })
+        .catch((e) => {
+          if (controller.signal.aborted) return;
+          const failure = {
+            code: e.code || e.errorCode || 'QUERY_FAILED',
+            message: e.message,
+            failure: e.failure,
+            returnedColumns: e.returnedColumns,
+            rejectedColumns: e.rejectedColumns,
+          };
+          setError(failure);
+          onRead?.({ plugin: config.agentId, viewId, status: 'failed', summary: null, ...failure });
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
         });
-      })
-      .catch((e) => {
-        if (controller.signal.aborted) return;
-        const failure = {
-          code: e.code || e.errorCode || 'QUERY_FAILED',
-          message: e.message,
-          failure: e.failure,
-          returnedColumns: e.returnedColumns,
-          rejectedColumns: e.rejectedColumns,
-        };
-        setError(failure);
-        onRead?.({ plugin: config.agentId, viewId, status: 'failed', summary: null, ...failure });
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [scopeKey, page, pageSize, readFacts]);
+    };
+    const delayed = !startedRead.current && initialReadDelayMs > 0;
+    const timer = delayed ? setTimeout(load, initialReadDelayMs) : undefined;
+    if (!delayed) load();
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [scopeKey, page, pageSize, readFacts, initialReadDelayMs]);
   const navigate = (id: string) => {
     setViewId(id);
     setPage(1);
