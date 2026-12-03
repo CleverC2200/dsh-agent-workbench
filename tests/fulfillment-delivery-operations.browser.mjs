@@ -107,6 +107,27 @@ test('delivery operations retains original layout while binding authorized data 
   await expect(frame.locator('body')).not.toContainText('830.7万');
   await expect(frame.locator('body')).not.toContainText('7/7 项合计对平');
   const records = {
+    'stock.snapshot': [{ stock_date: '2026-11-25' }],
+    'orders.opened.item': [
+      {
+        base: '郑州',
+        item: '水饺',
+        flow: 'sales',
+        quantity: null,
+        known_quantity: 33,
+        source_groups: 2,
+        known_groups: 1,
+      },
+      {
+        base: '郑州',
+        item: null,
+        flow: 'sales',
+        quantity: 8,
+        known_quantity: 8,
+        source_groups: 1,
+        known_groups: 1,
+      },
+    ],
     'orders.shipment': [
       {
         base: '郑州',
@@ -777,6 +798,22 @@ test('delivery operations retains original layout while binding authorized data 
   const downloaded = await itemExport;
   assert.match(await readFile(await downloaded.path(), 'utf8'), /已知 0\.001/);
   await downloaded.delete();
+  await frame.locator('#tabs .tab').filter({ hasText: '品项视角' }).click();
+  await expect(frame.locator('#mCheck')).toContainText('已读取');
+  const itemOpeningRow = frame.locator('#t_item tbody tr').filter({ hasText: '水饺' });
+  await expect(itemOpeningRow.locator('span[title^="已确认开单小计"]')).toHaveText('0.0033');
+  const itemOpening = await frame.locator('body').evaluate(() => ({
+    complete: D.dailyItem.find((row) => row.metric === '累计开单量').vals[1],
+    plotted: CH.c_item_ship.getOption().series.find((series) => series.name === '累计开单').data[1],
+  }));
+  assert.ok(Number.isNaN(itemOpening.complete));
+  assert.equal(itemOpening.plotted.value, 33);
+  assert.match(itemOpening.plotted.sourceScope, /已确认开单小计/);
+  const openingExport = page.waitForEvent('download');
+  await frame.locator('#t_item [data-act="csv"]').click();
+  const openingDownloaded = await openingExport;
+  assert.match(await readFile(await openingDownloaded.path(), 'utf8'), /已知 0\.0033/);
+  await openingDownloaded.delete();
   await auditOperationsTables(frame);
   const planReadsBefore = await page.evaluate(
     () =>

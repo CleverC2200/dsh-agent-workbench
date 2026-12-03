@@ -11,7 +11,7 @@ export function documentedReceivedQuery(where, organizations = false) {
     ${allocation} AS allocated
     FROM agents_scm_execute_detail_hourly_d e LEFT JOIN (SELECT executeorderno,executeorderlineno,COUNT(*) AS duplicate_rows FROM agents_scm_execute_detail_hourly_d GROUP BY executeorderno,executeorderlineno HAVING COUNT(*)>1) duplicates ON duplicates.executeorderno=e.executeorderno AND duplicates.executeorderlineno=e.executeorderlineno WHERE ${typedWhere}`;
   const same = (field) =>
-    `CASE WHEN COUNT(r.${field})=COUNT(*) AND COUNT(DISTINCT r.${field})=1 AND (COUNT(*)=1 OR (COUNT(r.fromorderno)=COUNT(*) AND COUNT(r.fromorderlineno)=COUNT(*))) THEN MAX(r.${field}) END`;
+    `CASE WHEN ${field === 'backup' ? 'COUNT(r.backup)>0' : `COUNT(r.${field})=COUNT(*)`} AND COUNT(DISTINCT r.${field})=1 AND (COUNT(*)=1 OR (COUNT(NULLIF(TRIM(r.fromorderno),''))=COUNT(*) AND COUNT(NULLIF(TRIM(r.fromorderlineno),''))=COUNT(*))) THEN MAX(r.${field}) END`;
   const period = (start, end) =>
     `CASE WHEN COUNT(r.header_addtime)<>COUNT(*) THEN NULL WHEN SUM(CASE WHEN r.header_addtime>=CAST(:${start} AS VARCHAR) AND r.header_addtime<CAST(:${end} AS VARCHAR) THEN 1 ELSE 0 END)=COUNT(*) THEN 1 WHEN SUM(CASE WHEN r.header_addtime>=CAST(:${start} AS VARCHAR) AND r.header_addtime<CAST(:${end} AS VARCHAR) THEN 1 ELSE 0 END)=0 THEN 0 END`;
   const parents = `SELECT r.base,r.sku,

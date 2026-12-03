@@ -5,6 +5,7 @@ import {
   operationsDatasets,
   operationsPacketDatasets,
   operationsPacketSize,
+  operationsInventorySnapshotDatasets,
 } from '../business/inventory-orderfulfillment/operations-queries.mjs';
 import {
   createOperationsReader,
@@ -35,6 +36,7 @@ test('both shipment-average datasets use thirty calendar days including today ac
 const filters = {
   month: '2026-11-01',
   today: '2026-11-25',
+  inventory_date: '2026-11-25',
   plan_end: '2026-12-01',
   basis: '销售口径',
   base: null,
@@ -48,6 +50,55 @@ const response = (id, rows, extra = {}) => ({
   rejectedColumns: [],
   configVersion: 'v1',
   ...extra,
+});
+
+test('inventory readers bind the authorized snapshot before partition reads and reject changing, denied or invalid snapshots', async () => {
+  for (const name of operationsInventorySnapshotDatasets) {
+    const calls = [];
+    const reader = createOperationsReader(config, async (_request, options) => {
+      calls.push(options);
+      const snapshot = options.queryId === 'operations.stock.snapshot';
+      return response(options.queryId, snapshot ? [{ stock_date: '2026-11-24' }] : []);
+    });
+    const result = await reader(
+      name,
+      { ...filters, inventory_date: '1999-01-01' },
+      { complete: true },
+    );
+    assert.deepEqual(result.rows, []);
+    assert.equal(calls[0].queryId, 'operations.stock.snapshot');
+    assert.equal(calls.at(-1).queryId, 'operations.stock.snapshot');
+    assert.ok(
+      calls
+        .filter((call) => call.queryId !== 'operations.stock.snapshot')
+        .every((call) => call.values.inventory_date === '2026-11-24'),
+    );
+  }
+  for (const failure of ['changed', 'denied', 'invalid', 'version', 'missing']) {
+    let snapshots = 0;
+    let inventoryReads = 0;
+    const reader = createOperationsReader(config, async (_request, options) => {
+      if (options.queryId === 'operations.stock.snapshot') {
+        snapshots++;
+        const date =
+          failure === 'invalid'
+            ? '2026-11-26'
+            : failure === 'changed' && snapshots > 1
+              ? '2026-11-25'
+              : '2026-11-24';
+        return response(options.queryId, failure === 'missing' ? [] : [{ stock_date: date }], {
+          rejectedColumns: failure === 'denied' ? ['stock_date'] : [],
+        });
+      }
+      inventoryReads++;
+      return response(options.queryId, [], { configVersion: failure === 'version' ? 'v2' : 'v1' });
+    });
+    await assert.rejects(
+      reader('stock.controls', filters, { complete: true }),
+      /SNAPSHOT|授权|PERMISSION|字段|CONFIG_CHANGED/,
+    );
+    if (['denied', 'invalid', 'missing'].includes(failure)) assert.equal(inventoryReads, 0);
+  }
 });
 
 test('dashboard complete reads use 200-row batches and only boundary counts while retaining stable keys', async () => {
@@ -183,7 +234,8 @@ test('operations SQL separates plan basis, current snapshots and production unit
       id.includes('warehouse.')
     )
       assert.ok(!names.includes('month'));
-    if (id.includes('plan.nodes') || id.includes('supply.pickup')) continue;
+    if (id.includes('plan.nodes') || id.includes('supply.pickup') || id.includes('stock.snapshot'))
+      continue;
     for (const name of ['base', 'region', 'province', 'sales_group'])
       assert.ok(names.includes(name), `${id}: ${name}`);
   }

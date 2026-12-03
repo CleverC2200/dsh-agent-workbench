@@ -1,7 +1,16 @@
 import { rowPacketSql } from '../shared/row-packets.mjs';
 import { documentedReceivedQuery } from './operations-received-query.mjs';
 import { documentedShipmentQuery } from './operations-shipment-query.mjs';
+import { documentedItemOpeningQuery } from './operations-item-opening-query.mjs';
 export const operationsPacketSize = 1024;
+export const operationsInventorySnapshotDatasets = new Set([
+  'stock.controls',
+  'product.master.attributes',
+  'product.attributes',
+  'warehouse.stock',
+  'supply.oem.stock',
+  'stock.age',
+]);
 export const operationsPacketColumns = [
   'packet_index',
   'packet_count',
@@ -41,6 +50,7 @@ const specs = {
   order_start: { type: 'string', format: 'YYYY-MM-DD' },
   order_end: { type: 'string', format: 'YYYY-MM-DD' },
   today: { type: 'string', format: 'YYYY-MM-DD' },
+  inventory_date: { type: 'string', format: 'YYYY-MM-DD', nullable: true },
   plan_end: { type: 'string', format: 'YYYY-MM-DD' },
   basis: { type: 'string', enum: ['基地口径', '销售口径'] },
   base: { type: 'string', nullable: true },
@@ -102,10 +112,17 @@ const stockRows = `SELECT s.belong_base AS base,s.material_code AS sku,CASE WHEN
 
 const productDictionary = `SELECT product.material_code,CASE WHEN COUNT(NULLIF(TRIM(product.sub_category),''))=COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(product.sub_category),''))=1 THEN MAX(NULLIF(TRIM(product.sub_category),'')) END AS item FROM agents_dim_product_list_mi product GROUP BY product.material_code`;
 const planItem = `COALESCE(NULLIF(TRIM(p.product_categ_name),''),dictionary.item)`;
-const oemProducts = `SELECT b.material_code FROM agents_scm_inventory_sku_data_d b LEFT JOIN (SELECT DISTINCT e.belong_base,e.material_code FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.belong_base=b.belong_base AND scoped.material_code=b.material_code WHERE b.month_date=(SELECT REPLACE(MAX(s.the_date),'-','') FROM agents_scm_stock_detail_d s WHERE s.the_date<=:today) AND b.warehouse_classify='03' AND (:base IS NULL OR b.belong_base=:base) AND ((:region IS NULL AND :province IS NULL AND :sales_group IS NULL) OR scoped.material_code IS NOT NULL)`;
+const inventorySnapshot = `b.month_date=REPLACE(:inventory_date,'-','') AND b.month_date=(SELECT REPLACE(MAX(s.the_date),'-','') FROM agents_scm_stock_detail_d s WHERE s.the_date<=:today)`;
+const oemProducts = `SELECT b.material_code FROM agents_scm_inventory_sku_data_d b LEFT JOIN (SELECT DISTINCT e.belong_base,e.material_code FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.belong_base=b.belong_base AND scoped.material_code=b.material_code WHERE ${inventorySnapshot} AND b.warehouse_classify='03' AND (:base IS NULL OR b.belong_base=:base) AND ((:region IS NULL AND :province IS NULL AND :sales_group IS NULL) OR scoped.material_code IS NOT NULL)`;
 const visibleProducts = `SELECT DISTINCT e.material_code FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope} UNION SELECT s.material_code FROM agents_scm_stock_detail_d s LEFT JOIN (SELECT DISTINCT e.belong_base,e.material_code FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.belong_base=s.belong_base AND scoped.material_code=s.material_code WHERE ${stockWhere} UNION SELECT p.material_code FROM agents_scm_demand_sales_f p WHERE ${planWhere} UNION ${oemProducts}`;
 
 export const operationsDatasets = {
+  'stock.snapshot': {
+    keys: ['stock_date'],
+    columns: ['stock_date'],
+    sql: 'SELECT MAX(s.the_date) AS stock_date FROM agents_scm_stock_detail_d s WHERE s.the_date<=:today',
+  },
+  'orders.opened.item': documentedItemOpeningQuery(ordersScope),
   'orders.opened.warehouse': {
     keys: ['base', 'warehouse', 'day'],
     columns: [
@@ -145,7 +162,7 @@ export const operationsDatasets = {
     ],
     sql: `SELECT b.belong_base AS base,b.warehouseid AS warehouse,b.material_code AS sku,b.warehouse_classify AS warehouse_class,MAX(b.month_date) AS stock_date,${knownSum('b.live_qty')} AS quantity,${knownSum('b.unrestricted_qty')} AS unrestricted,${knownSum('b.freeze_qty')} AS frozen_known,COUNT(NULLIF(TRIM(b.is_good_prod),'')) AS quality_known,COUNT(*) AS source_rows
       FROM agents_scm_inventory_sku_data_d b LEFT JOIN (SELECT DISTINCT e.belong_base,e.material_code FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.belong_base=b.belong_base AND scoped.material_code=b.material_code
-      WHERE b.month_date=(SELECT REPLACE(MAX(s.the_date),'-','') FROM agents_scm_stock_detail_d s WHERE s.the_date<=:today) AND (:base IS NULL OR b.belong_base=:base) AND ((:region IS NULL AND :province IS NULL AND :sales_group IS NULL) OR scoped.material_code IS NOT NULL)
+      WHERE ${inventorySnapshot} AND (:base IS NULL OR b.belong_base=:base) AND ((:region IS NULL AND :province IS NULL AND :sales_group IS NULL) OR scoped.material_code IS NOT NULL)
       GROUP BY b.belong_base,b.warehouseid,b.material_code,b.warehouse_classify`,
   },
   'orders.opened': {
@@ -183,7 +200,7 @@ export const operationsDatasets = {
   'warehouse.stock': {
     keys: ['base', 'warehouse_code'],
     columns: ['base', 'warehouse_code', 'warehouse', 'stock_date', 'stock_qty', 'source_rows'],
-    sql: `SELECT b.belong_base AS base,b.warehouseid AS warehouse_code,CASE WHEN COUNT(NULLIF(TRIM(b.warehouse_name),''))=COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(b.warehouse_name),''))=1 THEN MAX(NULLIF(TRIM(b.warehouse_name),'')) END AS warehouse,MAX(b.month_date) AS stock_date,CASE WHEN COUNT(b.live_qty)=COUNT(*) THEN SUM(b.live_qty) END AS stock_qty,COUNT(*) AS source_rows FROM agents_scm_inventory_sku_data_d b INNER JOIN (SELECT DISTINCT e.warehouseid FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.warehouseid=b.warehouseid WHERE b.month_date=(SELECT REPLACE(MAX(s.the_date),'-','') FROM agents_scm_stock_detail_d s WHERE s.the_date<=:today) GROUP BY b.belong_base,b.warehouseid`,
+    sql: `SELECT b.belong_base AS base,b.warehouseid AS warehouse_code,CASE WHEN COUNT(NULLIF(TRIM(b.warehouse_name),''))=COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(b.warehouse_name),''))=1 THEN MAX(NULLIF(TRIM(b.warehouse_name),'')) END AS warehouse,MAX(b.month_date) AS stock_date,CASE WHEN COUNT(b.live_qty)=COUNT(*) THEN SUM(b.live_qty) END AS stock_qty,COUNT(*) AS source_rows FROM agents_scm_inventory_sku_data_d b INNER JOIN (SELECT DISTINCT e.warehouseid FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.warehouseid=b.warehouseid WHERE ${inventorySnapshot} GROUP BY b.belong_base,b.warehouseid`,
   },
   'supply.branch': {
     keys: ['warehouse_code', 'sku'],
@@ -220,7 +237,7 @@ export const operationsDatasets = {
       'known_quantities',
       'negative_rows',
     ],
-    sql: `SELECT b.belong_base AS base,b.material_code AS sku,CASE WHEN COUNT(DISTINCT b.material_name)=1 THEN MAX(b.material_name) END AS material_name,MAX(b.month_date) AS snapshot_date,CASE WHEN COUNT(b.live_qty)=COUNT(*) THEN SUM(b.live_qty) END AS quantity,COUNT(*) AS source_rows,COUNT(b.live_qty) AS known_quantities,SUM(CASE WHEN b.live_qty<0 THEN 1 ELSE 0 END) AS negative_rows FROM agents_scm_inventory_sku_data_d b LEFT JOIN (SELECT DISTINCT e.belong_base,e.material_code FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.belong_base=b.belong_base AND scoped.material_code=b.material_code WHERE b.month_date=(SELECT REPLACE(MAX(s.the_date),'-','') FROM agents_scm_stock_detail_d s WHERE s.the_date<=:today) AND b.warehouse_classify='03' AND (:base IS NULL OR b.belong_base=:base) AND ((:region IS NULL AND :province IS NULL AND :sales_group IS NULL) OR scoped.material_code IS NOT NULL) GROUP BY b.belong_base,b.material_code`,
+    sql: `SELECT b.belong_base AS base,b.material_code AS sku,CASE WHEN COUNT(DISTINCT b.material_name)=1 THEN MAX(b.material_name) END AS material_name,MAX(b.month_date) AS snapshot_date,CASE WHEN COUNT(b.live_qty)=COUNT(*) THEN SUM(b.live_qty) END AS quantity,COUNT(*) AS source_rows,COUNT(b.live_qty) AS known_quantities,SUM(CASE WHEN b.live_qty<0 THEN 1 ELSE 0 END) AS negative_rows FROM agents_scm_inventory_sku_data_d b LEFT JOIN (SELECT DISTINCT e.belong_base,e.material_code FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.belong_base=b.belong_base AND scoped.material_code=b.material_code WHERE ${inventorySnapshot} AND b.warehouse_classify='03' AND (:base IS NULL OR b.belong_base=:base) AND ((:region IS NULL AND :province IS NULL AND :sales_group IS NULL) OR scoped.material_code IS NOT NULL) GROUP BY b.belong_base,b.material_code`,
   },
 
   'stock.age': {
@@ -235,7 +252,7 @@ export const operationsDatasets = {
       'known_quantities',
       'minimum_quantity',
     ],
-    sql: `SELECT b.belong_base AS base,b.material_code AS sku,b.month_date AS batch_date,CASE WHEN b.live_qty=0 THEN NULL ELSE b.prod_date END AS production_date,SUM(b.live_qty) AS quantity,COUNT(*) AS batch_rows,COUNT(b.live_qty) AS known_quantities,MIN(b.live_qty) AS minimum_quantity FROM agents_scm_inventory_sku_data_d b LEFT JOIN (SELECT DISTINCT e.belong_base,e.material_code FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.belong_base=b.belong_base AND scoped.material_code=b.material_code WHERE b.month_date=(SELECT REPLACE(MAX(s.the_date),'-','') FROM agents_scm_stock_detail_d s WHERE s.the_date<=:today) AND b.warehouse_classify='01' AND (:base IS NULL OR b.belong_base=:base) AND ((:region IS NULL AND :province IS NULL AND :sales_group IS NULL) OR scoped.material_code IS NOT NULL) GROUP BY b.belong_base,b.material_code,b.month_date,CASE WHEN b.live_qty=0 THEN NULL ELSE b.prod_date END`,
+    sql: `SELECT b.belong_base AS base,b.material_code AS sku,b.month_date AS batch_date,CASE WHEN b.live_qty=0 THEN NULL ELSE b.prod_date END AS production_date,SUM(b.live_qty) AS quantity,COUNT(*) AS batch_rows,COUNT(b.live_qty) AS known_quantities,MIN(b.live_qty) AS minimum_quantity FROM agents_scm_inventory_sku_data_d b LEFT JOIN (SELECT DISTINCT e.belong_base,e.material_code FROM agents_scm_execute_detail_hourly_d e WHERE ${ordersScope}) scoped ON scoped.belong_base=b.belong_base AND scoped.material_code=b.material_code WHERE ${inventorySnapshot} AND b.warehouse_classify='01' AND (:base IS NULL OR b.belong_base=:base) AND ((:region IS NULL AND :province IS NULL AND :sales_group IS NULL) OR scoped.material_code IS NOT NULL) GROUP BY b.belong_base,b.material_code,b.month_date,CASE WHEN b.live_qty=0 THEN NULL ELSE b.prod_date END`,
   },
 
   'stock.sku': {
