@@ -2158,6 +2158,18 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     );
     const governedCheck = checkActive && hasMpsSource();
     const demandLoading = governedCheck && primaryReads.some((item) => item.pending);
+    const workflowReadsEnabled = workflowActive && hasMpsSource();
+    const planQuantityReading =
+      workflowReadsEnabled &&
+      (draft.reportSource === 'business'
+        ? isReading(draft.planRatesRead)
+        : primaryReads[2].pending);
+    const demandInputsReading =
+      workflowReadsEnabled &&
+      (primaryReads.some((item) => item.pending) ||
+        isReading(draft.historyAnnualRead) ||
+        planQuantityReading ||
+        (festivalEnabled && isReading(draft.festivalHistoryRead)));
     const targetNeeded = active && businessReadsReady;
     react.useEffect(() => {
       if (!hasMpsSource() || !targetNeeded || inventoryReadScope.current === workflowScope) return;
@@ -3045,6 +3057,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             selectedCategories,
             stepViews,
             processBatch,
+            demandInputsReading,
+            planQuantityReading,
             key: workflowScope,
             active: workflowActive,
             result: retainedWorkflowResult,

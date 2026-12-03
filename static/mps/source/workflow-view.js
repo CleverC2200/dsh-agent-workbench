@@ -184,6 +184,8 @@ export function createWorkflow(
     selectedCategories = [],
     stepViews,
     processBatch,
+    demandInputsReading,
+    planQuantityReading,
   }) {
     const viewScope = JSON.stringify([savedDraft.id, savedDraft.month, scopeGeneration]);
     const fallbackViews = react.useRef({ scope: viewScope, views: new Map() });
@@ -1639,6 +1641,8 @@ export function createWorkflow(
               update,
               relations,
               shipmentSnapshot,
+              demandInputsReading,
+              planQuantityReading,
               table,
               card,
               onExplain: explain,

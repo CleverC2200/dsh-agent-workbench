@@ -824,6 +824,16 @@
 .wf-page .wf-processed-table td {
   white-space: nowrap;
   overflow-wrap: normal;
+  vertical-align: top;
+}
+.wf-page .wf-processed-table :is(.wf-source-value, .wf-demand-reference) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.wf-page .wf-processed-table :is(.wf-source-value small, .wf-source-status) {
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: end;
 }
 .wf-source-value small,
 .wf-demand-reference {

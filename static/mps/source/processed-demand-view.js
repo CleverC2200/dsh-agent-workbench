@@ -68,6 +68,8 @@ export function createProcessedDemand(
     update,
     relations,
     shipmentSnapshot,
+    demandInputsReading,
+    planQuantityReading,
     table,
     card,
     onExplain,
@@ -353,7 +355,9 @@ export function createProcessedDemand(
         if (batch.commit.current === applyBatch) batch.commit.current = null;
       };
     }, [batch.commit, applyBatch]);
+    const readingQuantity = h('span', { className: 'dc-card-note' }, '读取中');
     const controls = (entry, systemValue, value) => {
+      if (value == null && demandInputsReading) return readingQuantity;
       const fixed = saved(entry);
       const disabled =
         !months.includes(entry.month) ||
@@ -467,8 +471,9 @@ export function createProcessedDemand(
       ]
         .filter(Boolean)
         .join(' · ');
-    const sourceCell = (value) =>
-      h(
+    const sourceCell = (value, reading) => {
+      if (value.quantity == null && reading) return readingQuantity;
+      return h(
         'div',
         { className: 'wf-source-value' },
         value.quantity == null && value.knownQuantity == null
@@ -482,6 +487,9 @@ export function createProcessedDemand(
           sourceStatus(value) &&
           h('small', null, sourceStatus(value)),
       );
+    };
+    const demandCell = (selected, metric) =>
+      sourceCell(sourceSummary(selected.map((row) => row[metric])), demandInputsReading);
     const prediction = (selected) => {
       const imported = selected.filter((row) => row.importedDemand != null);
       const comparable = imported.filter((row) => row.systemDemand != null);
@@ -579,7 +587,7 @@ export function createProcessedDemand(
     const summaryRows = categorySummaries.map(({ category, compare, report }) => {
       const demand = (month) => {
         const selected = selectedMonthRows(category, month);
-        if (category === null) return sourceCell(sourceSummary(selected.map((row) => row.demand)));
+        if (category === null) return demandCell(selected, 'demand');
         return controls(
           { kind: 'category-total', category, month, editorRow: `summary:${category}` },
           sum(selected, 'systemDemand'),
@@ -590,13 +598,13 @@ export function createProcessedDemand(
         category ?? '全国',
         ...budgetCells(categoryBudget(category)),
         comparison(compare?.shipment),
-        sourceCell(report),
+        sourceCell(report, planQuantityReading),
         ...months.slice(0, 3).flatMap((month, index) => {
           const selected = selectedMonthRows(category, month);
           const quantity = forecastQuantity(compare?.forecast[month]);
           return [
             ...(index < 2 ? [quantity === null ? '' : number(quantity)] : []),
-            sourceCell(sourceSummary(selected.map((row) => row.systemDemand))),
+            demandCell(selected, 'systemDemand'),
             importedCell(selected),
             deviationCell(selected),
             demand(month),
@@ -794,7 +802,7 @@ export function createProcessedDemand(
             sourceStatus(data.shipmentEffective) &&
             h('small', { className: 'wf-source-status' }, sourceStatus(data.shipmentEffective)),
         ),
-        h('td', null, sourceCell(data.report)),
+        h('td', null, sourceCell(data.report, planQuantityReading)),
         ...months.flatMap((month, index) => {
           const selected = data.full.filter((row) => row.month === month);
           const value = sum(selected, 'demand');
@@ -813,7 +821,7 @@ export function createProcessedDemand(
                   h(
                     'td',
                     { key: `${month}-system` },
-                    sourceCell(sourceSummary(selected.map((row) => row.systemDemand))),
+                    demandCell(selected, 'systemDemand'),
                     forecastReference(data.forecasts[index]),
                   ),
                   h('td', { key: `${month}-import` }, importedCell(selected)),
@@ -825,7 +833,7 @@ export function createProcessedDemand(
               { key: month },
               editingKind
                 ? controls({ ...entry, kind: editingKind, month, editorRow: key }, system, value)
-                : sourceCell(sourceSummary(selected.map((row) => row.demand))),
+                : demandCell(selected, 'demand'),
               index === 3 && forecastReference(data.forecasts[index]),
             ),
           ];
@@ -848,7 +856,7 @@ export function createProcessedDemand(
           (value, index) => h('td', { key: budgetColumns[index] }, value),
         ),
         h('td', null, sourceCell(total.shipmentEffective)),
-        h('td', null, sourceCell(total.report)),
+        h('td', null, sourceCell(total.report, planQuantityReading)),
         ...months.flatMap((month, index) => {
           const selected = rows.filter((row) => row.month === month);
           return [
@@ -857,14 +865,14 @@ export function createProcessedDemand(
                   h(
                     'td',
                     { key: `${month}-system` },
-                    sourceCell(sourceSummary(selected.map((row) => row.systemDemand))),
+                    demandCell(selected, 'systemDemand'),
                     forecastReference(total.forecasts[index]),
                   ),
                   h('td', { key: `${month}-import` }, importedCell(selected)),
                   h('td', { key: `${month}-deviation` }, deviationCell(selected)),
                 ]
               : []),
-            h('td', { key: month }, sourceCell(sourceSummary(selected.map((row) => row.demand)))),
+            h('td', { key: month }, demandCell(selected, 'demand')),
           ];
         }),
       ),

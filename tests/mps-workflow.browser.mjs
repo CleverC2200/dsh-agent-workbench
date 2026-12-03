@@ -2296,6 +2296,7 @@ test(
     const total = detail.locator('tbody tr').first();
     const reportTotal = await columnCell(detail, total, 'M+1 2026-12 计划提报');
     const demandTotal = await columnCell(detail, total, 'M+1 2026-12 最终预测（可调整）');
+    const systemTotal = await columnCell(detail, total, 'M+1 2026-12 需求');
     const thirdMonthTotal = await columnCell(detail, total, 'M+3 2027-02 最终预测（可调整）');
 
     await expect(total.getByRole('rowheader')).toHaveText('全国合计');
@@ -2303,32 +2304,39 @@ test(
       await expect(cell).toContainText('15');
       await expect(cell).toContainText('已知小计 · 1项待补');
     }
-    await expect(
-      (await columnCell(detail, total, 'M+1 2026-12 需求')).locator('.wf-demand-reference'),
-    ).toHaveText('模型预测15');
+    await expect(systemTotal.locator('.wf-demand-reference')).toHaveText('模型预测15');
     const summaryTable = view.getByRole('table', { name: '大类需求总表', exact: true });
     const missingForecast = summaryTable.getByRole('row').filter({ hasText: '乙类' });
     await expect(
       await columnCell(summaryTable, missingForecast, 'M+1 2026-12 模型预测'),
     ).toBeEmpty();
     await expect(thirdMonthTotal).toContainText('待补');
-    const subtotalCell = reportTotal;
-    const valueBounds = await subtotalCell.evaluate((cell) => {
-      const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
-      let node;
-      while ((node = walker.nextNode())) {
-        if (node.textContent.trim() !== '15') continue;
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        const bounds = range.getBoundingClientRect();
-        return { y: bounds.y, height: bounds.height };
+    const [reportBounds, systemBounds, demandBounds] = await Promise.all(
+      [reportTotal, systemTotal, demandTotal].map((cell) =>
+        cell.evaluate((element) => {
+          const source = element.querySelector('.wf-source-value');
+          const range = document.createRange();
+          range.selectNodeContents(source.firstChild);
+          return {
+            value: range.getBoundingClientRect(),
+            note: source.querySelector('small')?.getBoundingClientRect(),
+            column: element.getBoundingClientRect(),
+          };
+        }),
+      ),
+    );
+    for (const { value, note, column } of [reportBounds, systemBounds, demandBounds]) {
+      assert.ok(
+        Math.abs(value.top - reportBounds.value.top) < 1,
+        'primary amounts share a baseline',
+      );
+      assert.ok(Math.abs(column.right - value.right - 6) < 1, 'primary amounts align right');
+      if (note) {
+        assert.ok(note.top >= value.bottom - 1);
+        assert.ok(note.left >= column.left);
+        assert.ok(note.right <= column.right);
       }
-      throw Error('Known subtotal 15 is missing');
-    });
-    const noteBounds = await subtotalCell
-      .getByText('已知小计 · 1项待补', { exact: true })
-      .boundingBox();
-    assert.ok(noteBounds.y >= valueBounds.y + valueBounds.height - 1);
+    }
 
     if (process.env.MPS07_EVIDENCE_DIR) {
       await total.scrollIntoViewIfNeeded();
