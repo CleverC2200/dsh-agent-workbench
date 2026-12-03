@@ -210,7 +210,7 @@ test('Tab3 expands base then category, group and SKU with base-scoped totals and
   await workflowStep(frame, '需求加工与收敛');
   await expect(view.locator('.mps-batch-input')).toHaveCount(0);
   const detail = view.getByRole('table', { name: '加工后的需求明细', exact: true });
-  await expect(view.getByLabel('需求层级视角')).toHaveValue('base');
+  await expect(view.getByLabel('需求层级视角')).toHaveValue('all');
   await view.getByLabel('需求层级视角').selectOption('all');
   await expect(
     detail.getByRole('columnheader', { name: '全国 / 基地 / 大类 / 物料组 / SKU', exact: true }),
