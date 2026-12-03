@@ -1930,6 +1930,25 @@ test('FC overview fits five compact cards in a wide row and adapts without clipp
       layout.cards.every((card) => card.height <= 145),
       `FC cards too tall at ${width}: ${layout.cards.map((card) => card.height).join(', ')}`,
     );
+    if (width === 1280) {
+      const toolbar = await frame.locator('[data-business-toolbar]').boundingBox();
+      const insight = frame.getByRole('region', { name: 'AI 洞察', exact: true });
+      const strip = await insight.boundingBox();
+      const card = layout.cards[0];
+      assert.ok(card.height >= 128 && card.top - toolbar.y - toolbar.height >= 18);
+      assert.ok(strip.height >= 60 && strip.y - card.top - card.height >= 18);
+      assert.ok(Math.abs(strip.x - card.left) <= 1);
+      await expect(stock.locator('.kpi-value')).toHaveCSS('font-size', '42px');
+      assert.ok(
+        await stock
+          .locator('.kpi-value small')
+          .evaluate((el) => parseFloat(getComputedStyle(el).fontSize) >= 22),
+      );
+      const answer = insight.locator('summary');
+      await answer.press('Enter');
+      await expect(insight.locator('details')).toHaveAttribute('open', '');
+      await answer.press('Enter');
+    }
     if (columns === 5)
       assert.equal(new Set(layout.cards.map((card) => Math.round(card.top))).size, 1);
     if (process.env.AGENT_COMPACT_EVIDENCE) {
