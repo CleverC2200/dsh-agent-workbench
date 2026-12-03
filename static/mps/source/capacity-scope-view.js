@@ -8,6 +8,9 @@ import {
   capacityBalance,
   capacityBalanceColumn,
   cappedTunnelUtilization,
+  capacityPercent,
+  capacityWarning,
+  capacityMetricCell,
 } from './capacity-metrics.js';
 
 export function createCapacityScopeView(react) {
@@ -104,7 +107,15 @@ export function createCapacityScopeView(react) {
       value.value === null
         ? `已知${numberText(value.known)}；${value.missing}项待补`
         : numberText(value.value);
-    const percent = (value) => (value === null ? '待补' : `${(value * 100).toFixed(2)}%`);
+    const percent = capacityPercent;
+    const capacityCells = (capacity, demand, load) => {
+      const balance = capacityBalance(capacity, demand);
+      const warning = capacityWarning(load, balance);
+      return [
+        capacityMetricCell(h, percent(cappedTunnelUtilization(load)), warning),
+        capacityMetricCell(h, numberText(balance, false, 2), balance != null && balance < 0),
+      ];
+    };
     const pairKey = (row) => JSON.stringify([row.base, row.code]);
     const productKey = (row) =>
       JSON.stringify([
@@ -281,8 +292,7 @@ export function createCapacityScopeView(react) {
               metric(selected.demand),
               numberText(selected.dailyTons),
               numberText(selected.capacity),
-              percent(cappedTunnelUtilization(selected.load)),
-              numberText(capacityBalance(selected.capacity, selected.demand.value), false, 2),
+              ...capacityCells(selected.capacity, selected.demand.value, selected.load),
               numberText(selected.scheduledTons),
               scheduleState(resourceIds),
             ],
@@ -293,10 +303,7 @@ export function createCapacityScopeView(react) {
           '设备范围产品占用',
           [
             '大类',
-            '物料组',
-            '需求基地',
-            'SKU',
-            '名称',
+            ...(level === 'category' ? [] : ['物料组', '需求基地', 'SKU', '名称']),
             '关联需求（吨）',
             '隧道利用率',
             capacityBalanceColumn,
@@ -306,18 +313,16 @@ export function createCapacityScopeView(react) {
           ],
           shownProducts.map((row) => [
             row.category || '大类待补',
-            level === 'category' ? '—' : row.group || '物料组待补',
-            row.base || '—',
-            row.code || '—',
-            row.name,
+            ...(level === 'category'
+              ? []
+              : [row.group || '物料组待补', row.base || '—', row.code || '—', row.name]),
             metric(row.demand),
-            percent(utilization(row.demand.value)),
-            numberText(capacityBalance(selected.capacity, row.demand.value), false, 2),
+            ...capacityCells(selected.capacity, row.demand.value, utilization(row.demand.value)),
             numberText(row.scheduledTons),
             percent(row.occupancy),
             scheduleState(resourceIds, row),
           ]),
-          odmDemandFooter(odmDemand, 5, numberText),
+          odmDemandFooter(odmDemand, level === 'category' ? 1 : 5, numberText),
         ),
         renderTablePagination(h, {
           label: '所选设备范围产品需求',
@@ -353,8 +358,7 @@ export function createCapacityScopeView(react) {
               known: row.已知关联需求吨数,
               missing: row.待补需求项数,
             }),
-            percent(row.隧道利用率),
-            numberText(row.产能结余吨数, false, 2),
+            ...capacityCells(row.月产能吨数, row.关联需求吨数, row.隧道利用率),
             numberText(row.实际占用吨数),
             row.排产状态,
           ]),
@@ -375,12 +379,13 @@ export function createCapacityScopeView(react) {
         unassignedProducts.length
           ? scopeTable(
               '无设备关联需求',
-              ['基地', '大类', '物料组', 'SKU', '需求（吨）'],
+              ['基地', '大类', '物料组', 'SKU', '名称', '需求（吨）'],
               unassignedProducts.map((row) => [
                 row.base,
                 row.category,
                 row.group,
                 row.code,
+                row.name,
                 numberText(row.demandTons),
               ]),
             )

@@ -1,7 +1,7 @@
 import { springFestivalCalendar } from './spring-festival-dates.js';
 
 export const productionCalendarRule =
-  '每月默认25天，春节前5天及后5天按自然日期归属月份扣减，共扣10天，春节当天不额外扣减；人工生产天数为最终覆盖值。';
+  '每月默认25天，春节前5天及从正月初一起5天按自然日期归属月份扣减，共扣10天；人工生产天数为最终覆盖值。';
 
 const calendars = new Map();
 
@@ -11,7 +11,7 @@ export function defaultProductionCalendar(month) {
   const date = valid ? springFestivalCalendar.dates[month.slice(0, 4)] : undefined;
   const springFestival = date ? `${month.slice(0, 4)}-${date}` : null;
   const holidayDates = springFestival
-    ? [-5, -4, -3, -2, -1, 1, 2, 3, 4, 5]
+    ? [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4]
         .map((offset) => {
           const day = new Date(`${springFestival}T00:00:00Z`);
           day.setUTCDate(day.getUTCDate() + offset);

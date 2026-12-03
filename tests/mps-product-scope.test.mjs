@@ -69,12 +69,14 @@ test('业务提报池外项保留大类，与同大类历史合并时保留双�
   const draft = workflowDraft();
   draft.reportSource = 'business';
   draft.planRatesRead = { status: 'ready' };
+  draft.report.push({ 月份: draft.month, 基地: '甲', 产品编码: 'OUT', 大类: '点心', 月初数量: 8 });
   draft.planRates = [
     {
       维度类型: '基地+产品',
       月份: draft.month,
       基地: '甲',
       产品编码: 'OUT',
+      产品名称: '提报来源产品',
       大类: '点心',
       系列: '系列',
       物料组: '包点',
@@ -86,6 +88,7 @@ test('业务提报池外项保留大类，与同大类历史合并时保留双�
   const records = result.poolExceptions.total
     .find((row) => row.code === 'OUT')
     .records.filter((row) => row.category === '点心');
+  assert.equal(records.find((row) => row.source === 'report').name, '提报来源产品');
   assert.deepEqual(
     records.map((row) => [row.source, row.quantity]),
     [

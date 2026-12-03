@@ -682,6 +682,10 @@ test('batched plan loading and separate fiscal-year failure or partial emptiness
   });
   await assessment(frame, '2027-06');
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+  const processed = frame.getByRole('table', { name: '加工后的需求明细', exact: true });
+  const totals = processed.locator('tbody tr').first().getByRole('cell');
+  const julyPlan = totals.nth(3);
+  const julyDemand = totals.nth(4);
   await frame.getByText('来源诊断与缺项清单', { exact: true }).click();
   const diagnostics = frame.getByRole('region', { name: '逐期来源诊断', exact: true });
   const row = (source, month) =>
@@ -690,6 +694,8 @@ test('batched plan loading and separate fiscal-year failure or partial emptiness
       .filter({ hasText: source })
       .filter({ has: frame.getByRole('cell', { name: new RegExp('^' + month) }) });
   await expect(row('销售提报占比', '2027-07')).toContainText('读取中');
+  await expect(julyPlan).toHaveText('读取中');
+  await expect(julyDemand).toHaveText('读取中');
   await expect(row('上一财年发货', '2027-06')).toContainText('暂无数据权限');
   await expect(row('上一财年发货', '2027-07')).toContainText('暂无数据权限');
   await expect(row('上一财年发货', '2027-07')).toContainText('2025-07-01至2026-06-30');
@@ -699,6 +705,8 @@ test('batched plan loading and separate fiscal-year failure or partial emptiness
     .toEqual(['navigation', 'process']);
   release();
   await expect(row('销售提报占比', '2027-07')).toContainText('成功空集');
+  await expect(julyPlan).toHaveText('10');
+  await expect(julyDemand).toContainText('待补');
 });
 
 test('a document without configured sources shows six unread periods without inventing empty successes', async (t) => {

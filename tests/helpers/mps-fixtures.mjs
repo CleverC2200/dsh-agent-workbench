@@ -57,3 +57,33 @@ export async function seedNoExistingMovements(frame, rows) {
   }, rows);
   await expect(frame.getByLabel('评估月份选择', { exact: true })).toBeVisible();
 }
+
+export async function seedUnitWeights(frame, rows) {
+  const page = frame.locator('body').page();
+  await expect
+    .poll(() =>
+      page.evaluate((rows) => {
+        const state = window.readView()?.localDrafts;
+        const draft = state?.drafts.find((draft) => draft.id === state.selected);
+        const products = draft?.inputs.products?.rows;
+        return (
+          Boolean(draft) &&
+          (!products ||
+            rows.every((row) =>
+              products.some(
+                (product) => product['基地'] === row.base && product['产品编码'] === row.code,
+              ),
+            ))
+        );
+      }, rows),
+    )
+    .toBe(true);
+  await page.evaluate(async (rows) => {
+    const seed = structuredClone(window.readView());
+    const state = seed.localDrafts;
+    const draft = state.drafts.find((row) => row.id === state.selected);
+    draft.unitWeights = rows;
+    await window.openAuthor('mps', 1200, seed);
+  }, rows);
+  await expect(frame.getByLabel('评估月份选择', { exact: true })).toBeVisible();
+}

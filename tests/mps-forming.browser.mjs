@@ -48,6 +48,14 @@ test('成型机配置经页面装配限制真实求解入口，页面占用与�
   await expect(page.getByRole('table', { name: '成型机实际占用', exact: true })).toContainText(
     '已批准成型机',
   );
+  await expect(
+    page
+      .getByRole('table', { name: '成型机实际占用', exact: true })
+      .locator('tbody tr')
+      .first()
+      .locator('td')
+      .nth(5),
+  ).toHaveText('100.0%');
   await page.getByRole('button', { name: '导出成型机实际占用', exact: true }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出求解结果', exact: true }).click();

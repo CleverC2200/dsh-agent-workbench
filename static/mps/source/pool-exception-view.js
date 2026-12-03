@@ -21,6 +21,7 @@ const columns = [
   '异常类别',
   '基地',
   'SKU',
+  '产品名称',
   '月份或历史窗口',
   '原始值',
   '计算用值',
@@ -38,6 +39,7 @@ export function poolSubmissionRows(exceptions, products, relations, categories) 
   return (exceptions?.report ?? [])
     .filter(
       (row) =>
+        row.quantity !== 0 &&
         matchesCategories(row.category || row.sourceCategory, categories) &&
         !(tags.get(JSON.stringify([row.base, row.code])) ?? []).some((source) =>
           ['新品', '下市品'].includes(source.transfer_tag?.trim()),
@@ -46,7 +48,16 @@ export function poolSubmissionRows(exceptions, products, relations, categories) 
     .map((row) => ({
       基地: row.base,
       SKU: row.code,
-      大类: row.category || row.sourceCategory,
+      产品名称:
+        row.name ||
+        [
+          ...new Set(
+            (products ?? [])
+              .filter((item) => item.material_code === row.code)
+              .map((item) => item.material_name)
+              .filter(Boolean),
+          ),
+        ].join('；'),
       月份: row.month,
       销售提报量: row.quantity,
       原因: row.reason,
@@ -88,10 +99,29 @@ export function createPoolExceptionReport(react, { downloadCsv }) {
         records.flatMap((row) => row.records.filter((record) => record.kind === group)),
       ]),
     );
+    const productName = (row) =>
+      row.name ||
+      [
+        ...new Set(
+          [
+            ...(draft.products ?? []),
+            ...(draft.report ?? []),
+            ...(draft.history ?? []),
+            ...(draft.historyAnnual?.periods ?? []).flatMap((period) => period.rows ?? []),
+          ]
+            .filter(
+              (item) =>
+                item['产品编码'] === row.code && (!item['基地'] || item['基地'] === row.base),
+            )
+            .map((item) => item['产品名称'])
+            .filter(Boolean),
+        ),
+      ].join('；');
     const detail = (row) => ({
       异常类别: kinds[row.kind],
       基地: row.base,
       SKU: row.code,
+      产品名称: productName(row),
       月份或历史窗口: row.source === 'history' ? `${period.start}至${period.end}` : row.month,
       原始值: value(row.quantity),
       计算用值: '',
@@ -105,6 +135,7 @@ export function createPoolExceptionReport(react, { downloadCsv }) {
             异常类别: [...new Set(row.records.map((record) => kinds[record.kind]))].join('；'),
             基地: row.base,
             SKU: row.code,
+            产品名称: [...new Set(row.records.map(productName).filter(Boolean))].join('；'),
             月份或历史窗口: [
               ...new Set(row.records.map((record) => detail(record).月份或历史窗口)),
             ].join('；'),

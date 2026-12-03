@@ -6,6 +6,123 @@
   "dialect": "GEA PostgreSQL subset",
   "templates": {},
   "queries": {
+    "budget-skus.detail": {
+      "title": "全国销售月度预算与未税实绩按SKU汇总",
+      "grain": ["sku"],
+      "columns": [
+        "sku",
+        "category",
+        "material_group",
+        "budget",
+        "actual",
+        "budget_keys",
+        "income_rows",
+        "missing_budget_keys",
+        "missing_income_records"
+      ],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "start_month",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYYMM"
+        },
+        "gea_p3": {
+          "name": "as_of",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p4": {
+          "name": "start",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYYMMDD"
+        },
+        "gea_p5": {
+          "name": "end_exclusive",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYYMMDD"
+        },
+        "gea_p6": {
+          "name": "catalog_month",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYY-MM"
+        },
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "nullable": false,
+          "minimum": 1,
+          "maximum": 5000
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "nullable": false,
+          "minimum": 0,
+          "maximum": 50000
+        }
+      },
+      "request": {
+        "sql": "WITH budget_date AS ( SELECT MAX(b.create_date) AS snapshot_date FROM agents_scm_cust_plan_order_analysis_d AS b WHERE b.month = :gea_p1 AND b.create_date <= :gea_p3 AND REPLACE(SUBSTRING(b.create_date, 1, 7), '-', '') = b.month ), budget_keys AS ( SELECT COALESCE(NULLIF(TRIM(b.material_code), ''), '') AS sku, CASE WHEN COUNT(*) = 1 THEN MAX(b.simulation_need_mny) ELSE NULL END AS budget FROM agents_scm_cust_plan_order_analysis_d AS b INNER JOIN budget_date AS d ON b.create_date = d.snapshot_date WHERE b.month = :gea_p1 GROUP BY COALESCE(NULLIF(TRIM(b.material_code), ''), ''), NULLIF(TRIM(b.cust_code), '') ), budget_skus AS ( SELECT b.sku AS sku, COUNT(*) AS budget_keys, COALESCE(SUM(b.budget), 0) AS budget, SUM(CASE WHEN b.budget IS NULL OR b.budget < 0 THEN 1 ELSE 0 END) AS missing_budget_keys FROM budget_keys AS b GROUP BY b.sku ), income_skus AS ( SELECT COALESCE(NULLIF(TRIM(d.material_code), ''), '') AS sku, COUNT(*) AS income_rows, SUM(d.income_excl_tax_local) AS actual, COUNT(*) - COUNT(d.income_excl_tax_local) AS missing_income_records FROM agents_scm_cust_deliv_daily_di AS d WHERE d.act_ship_date >= :gea_p4 AND d.act_ship_date < :gea_p5 GROUP BY COALESCE(NULLIF(TRIM(d.material_code), ''), '') ), sku_sources AS ( SELECT b.sku AS sku FROM budget_skus AS b UNION ALL SELECT i.sku AS sku FROM income_skus AS i ), skus AS ( SELECT s.sku AS sku FROM sku_sources AS s GROUP BY s.sku ), latest_product AS ( SELECT p.material_code AS sku, MAX(SUBSTRING(CAST(p.stat_period AS VARCHAR(32)), 1, 7)) AS period FROM agents_dim_product_list_mi AS p INNER JOIN skus AS s ON p.material_code = s.sku WHERE s.sku <> '' AND SUBSTRING(CAST(p.stat_period AS VARCHAR(32)), 1, 7) <= :gea_p6 GROUP BY p.material_code ), catalog AS ( SELECT p.material_code AS sku, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(p.responsible_item), '')) = 1 THEN MAX(NULLIF(TRIM(p.responsible_item), '')) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(p.product_item), '')) = 1 THEN MAX(NULLIF(TRIM(p.product_item), '')) ELSE NULL END AS material_group FROM agents_dim_product_list_mi AS p INNER JOIN latest_product AS l ON p.material_code = l.sku AND SUBSTRING(CAST(p.stat_period AS VARCHAR(32)), 1, 7) = l.period GROUP BY p.material_code ) SELECT s.sku AS sku, c.category AS category, c.material_group AS material_group, b.budget AS budget, i.actual AS actual, COALESCE(b.budget_keys, 0) AS budget_keys, COALESCE(i.income_rows, 0) AS income_rows, COALESCE(b.missing_budget_keys, 0) AS missing_budget_keys, COALESCE(i.missing_income_records, 0) AS missing_income_records FROM skus AS s LEFT JOIN budget_skus AS b ON s.sku = b.sku LEFT JOIN income_skus AS i ON s.sku = i.sku LEFT JOIN catalog AS c ON s.sku = c.sku ORDER BY s.sku LIMIT :gea_p98 OFFSET :gea_p99",
+        "parameters": {
+          "gea_p1": "202611",
+          "gea_p3": "2026-11-30",
+          "gea_p4": "20261101",
+          "gea_p5": "20261201",
+          "gea_p6": "2026-11",
+          "gea_p98": 5000,
+          "gea_p99": 0
+        },
+        "includeTotal": false
+      },
+      "pagination": {
+        "countQuery": "budget-skus.count"
+      }
+    },
+    "budget-skus.count": {
+      "title": "全国预算及实绩的月度SKU计数",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "start_month",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYYMM"
+        },
+        "gea_p3": {
+          "name": "as_of",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p4": {
+          "name": "start",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYYMMDD"
+        },
+        "gea_p5": {
+          "name": "end_exclusive",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYYMMDD"
+        }
+      },
+      "request": {
+        "sql": "WITH budget_date AS ( SELECT MAX(b.create_date) AS snapshot_date FROM agents_scm_cust_plan_order_analysis_d AS b WHERE b.month = :gea_p1 AND b.create_date <= :gea_p3 AND REPLACE(SUBSTRING(b.create_date, 1, 7), '-', '') = b.month ), sku_sources AS ( SELECT COALESCE(NULLIF(TRIM(b.material_code), ''), '') AS sku FROM agents_scm_cust_plan_order_analysis_d AS b INNER JOIN budget_date AS d ON b.create_date = d.snapshot_date WHERE b.month = :gea_p1 GROUP BY COALESCE(NULLIF(TRIM(b.material_code), ''), '') UNION ALL SELECT COALESCE(NULLIF(TRIM(d.material_code), ''), '') AS sku FROM agents_scm_cust_deliv_daily_di AS d WHERE d.act_ship_date >= :gea_p4 AND d.act_ship_date < :gea_p5 GROUP BY COALESCE(NULLIF(TRIM(d.material_code), ''), '') ), skus AS ( SELECT s.sku AS sku FROM sku_sources AS s GROUP BY s.sku ) SELECT COUNT(*) AS total FROM skus AS s",
+        "parameters": {
+          "gea_p1": "202611",
+          "gea_p3": "2026-11-30",
+          "gea_p4": "20261101",
+          "gea_p5": "20261201"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": ["total"]
+    },
     "products.period": {
       "priority": 3,
       "title": "产品清单最近有数月份",

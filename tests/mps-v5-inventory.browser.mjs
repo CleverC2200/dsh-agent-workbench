@@ -150,6 +150,10 @@ test('同一评估6/7页及业务工作簿逐列核库存，下市日均缺项�
   await step('本月预估发货');
   await frame.getByRole('button', { name: '同步实际发货', exact: true }).click();
   await expect(frame.getByRole('button', { name: '同步实际发货', exact: true })).toBeEnabled();
+  await page.clock.setFixedTime(new Date('2027-03-01T12:00:00+08:00'));
+  await step('约束与配置');
+  await frame.getByRole('button', { name: '同步目标库存', exact: true }).click();
+  await expect(frame.getByRole('button', { name: '同步目标库存', exact: true })).toBeEnabled();
   await step('产能评估与缺口');
   await frame.getByRole('button', { name: '执行评估', exact: true }).click();
   await expect(frame.getByRole('button', { name: '重新评估', exact: true })).toBeEnabled();

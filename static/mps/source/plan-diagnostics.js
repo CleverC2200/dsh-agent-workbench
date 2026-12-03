@@ -1,3 +1,4 @@
+import { inventoryMovementFields } from './inventory-movements.js';
 import { delistedReportIssues } from './delisted-report.js';
 import { canonicalBaseName, latestTransferSnapshot } from './relations.js';
 import { transferSupplyPaths } from 'dsh-agent-manage/mps-compute/plan';
@@ -188,6 +189,22 @@ export function attachPlanReport(
           : '先处理上月该基地SKU的需求、库存或产能异常，取得实际期末结存后重新评估',
       );
     }
+    if (
+      row.inventoryMovementMissing?.length &&
+      !row.planMissing.includes('既有入库或调拨计划缺项')
+    ) {
+      add(
+        '既有库存来源待确认',
+        row.inventoryMovementState,
+        '月度库存日报 / WMS-TMS-入库通知 / 当前评估版本既有库存变动确认',
+        row.inventoryMovementMissing.join(' / '),
+        `在第五步核对${inventoryMovementFields
+          .filter(([field]) => row.inventoryMovementMissing.includes(field))
+          .map(([, label]) => label)
+          .join('、')}，取得来源或人工确认后重新评估`,
+        false,
+      );
+    }
     if (row.planMissing.includes('既有入库或调拨计划缺项')) {
       const missing = [
         ['existingProductionInbound', '既有生产入库'],
@@ -248,7 +265,7 @@ export function attachPlanReport(
         `缺唯一有效吨/件${weightIssue ? `；${weightIssue.reason}` : ''}${own.length ? `；本基地已有${own.length}个已匹配物理资源，产线能力已取得` : ''}`,
         weightSource,
         weightFields,
-        '优先补齐最新产品清单的同基地SKU净重、重量单位和计量单位；无该基地SKU记录时核对旧来源渠道系数，也可人工维护经确认的吨/件；标准日产件数不能替代吨/件',
+        '优先补齐最新产品清单的同基地SKU净重、重量单位和计量单位；无该基地SKU记录时核对旧来源渠道系数及已有经确认的吨/件；标准日产件数不能替代吨/件',
       );
     if (row.supplyMode === 'odm') {
       row.odmBasis =

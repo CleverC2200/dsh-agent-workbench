@@ -4,6 +4,7 @@ import { matchesCategories } from './category-filter.js';
 const columns = [
   '基地',
   'SKU',
+  '产品名称',
   '大类',
   '物料组',
   '源统计期',
@@ -39,7 +40,10 @@ export function createProductScopeReport(react, { table, downloadCsv }) {
     const records = scope.rows.filter(
       (row) =>
         (!base || row.base === base) &&
-        (!search || [row.base, row.code, ...row.groups].some((value) => value.includes(search))) &&
+        (!search ||
+          [row.base, row.code, ...(row.names ?? []), ...row.groups].some((value) =>
+            value.includes(search),
+          )) &&
         (!onlyIssues || row.status !== '已覆盖' || row.issues.length) &&
         (!row.categories.length ||
           row.categories.some((category) => matchesCategories(category, selectedCategories))),
@@ -58,6 +62,7 @@ export function createProductScopeReport(react, { table, downloadCsv }) {
       缺少的覆盖证明: scope.coverageIssues.join('；'),
       基地: row.base,
       SKU: row.code,
+      产品名称: (row.names ?? []).join('；'),
       大类: row.categories.join('；'),
       物料组: row.groups.join('；'),
       源统计期: row.periods.join('；'),

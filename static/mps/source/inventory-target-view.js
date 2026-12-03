@@ -39,16 +39,17 @@ export function inventoryTurnoverReport(row) {
           ? '有效零周转天数'
           : manual
             ? '周转天数人工补充'
-            : row.turnoverPolicy.fallbackReason
-              ? '周转天数版本回退'
-              : '有效周转天数',
+            : '有效周转天数',
     原始周转天数: row.turnoverPolicy.sourceDays,
     计算用周转天数: row.safetyDays,
     目标期末库存: row.targetInventory,
+    下月需求: row.nextMonthDemand,
     来源: `${turnoverDaysSources[row.safetyDaysSource]}；来源月${row.turnoverPolicy.sourceMonths.join('、') || '待核'}；版本${row.turnoverPolicy.sourceVersion || '待核'}`,
     原因:
       sourceIssue ||
-      row.turnoverPolicy.fallbackReason ||
+      (row.turnoverPolicy.fallbackReason
+        ? `已采用有效${row.turnoverPolicy.sourceVersion}版本；${row.turnoverPolicy.fallbackReason.replaceAll('，请核对或人工补充', '')}`
+        : '') ||
       (zero ? '最终周转天数有效为0' : '最终周转天数有效'),
     实际处理: defaulted
       ? '缺周转天数时默认按0天计算，可人工补充'
@@ -269,6 +270,7 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
       '周转天数来源月',
       '周转天数来源版本',
       '目标期末库存',
+      '下月需求（件）',
       '核对事项',
     ];
     const summaryColumns = [
@@ -277,6 +279,11 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
       '基地',
       '目标库存已知小计（件）',
       '待补目标库存SKU数',
+      '缺下月需求单品',
+      '周转计算目标库存（件）',
+      '周转计算下月日均需求（件）',
+      '库存周转天数',
+      '周转计算范围',
     ];
     const sourceColumns = [
       '评估版本',
@@ -296,6 +303,24 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
         const days = [...new Set(group.map((row) => row.safetyDays))];
         const demand = group.filter((row) => row.nextMonthDemand !== null);
         const targets = group.filter((row) => row.targetInventory !== null);
+        const calculable = group.filter(
+          (row) =>
+            row.targetInventory !== null && row.nextMonthDemand !== null && row.nextMonthDays > 0,
+        );
+        const target = calculable.reduce((sum, row) => sum + row.targetInventory, 0);
+        const dailyDemand = calculable.reduce(
+          (sum, row) => sum + row.nextMonthDemand / row.nextMonthDays,
+          0,
+        );
+        const turnover = !calculable.length
+          ? '不可算：缺计算依据'
+          : dailyDemand === 0
+            ? '不可算：下月日均需求为0'
+            : number(target / dailyDemand, 2);
+        const calculationScope =
+          calculable.length === group.length
+            ? `完整范围 ${group.length} SKU`
+            : `已知范围 ${calculable.length}/${group.length} SKU`;
         return {
           评估版本: draft.name,
           月份: month,
@@ -310,6 +335,10 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
             : null,
           缺下月需求单品: group.length - demand.length,
           待补目标库存SKU数: group.length - targets.length,
+          '周转计算目标库存（件）': calculable.length ? target : null,
+          '周转计算下月日均需求（件）': calculable.length ? dailyDemand : null,
+          库存周转天数: turnover,
+          周转计算范围: calculationScope,
         };
       }),
     );
@@ -335,6 +364,7 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
               周转天数来源月: row.turnoverPolicy.sourceMonths.join('、'),
               周转天数来源版本: row.turnoverPolicy.sourceVersion,
               目标期末库存: row.targetInventory,
+              '下月需求（件）': row.nextMonthDemand,
               核对事项: (row.safetyDays === null ||
               row.safetyDaysSource === 'missing-turnover-days-zero'
                 ? row.turnoverPolicy.missing.join('；') || '周转天数待补'
@@ -389,10 +419,12 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
               [
                 '基地',
                 '产品编码',
+                '产品名称',
                 '异常类别',
                 '原始天数',
                 '计算用天数',
                 '目标期末库存',
+                '下月需求（件）',
                 '来源',
                 '原因',
                 '实际处理',
@@ -403,10 +435,12 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
                 .map((row) => [
                   row.基地,
                   row.产品编码,
+                  row.产品名称,
                   row.异常类别,
                   number(row.原始周转天数),
                   number(row.计算用周转天数),
                   number(row.目标期末库存),
+                  number(row.下月需求),
                   row.来源,
                   row.原因,
                   row.实际处理,
@@ -538,6 +572,8 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
             '推导目标库存已知小计（件）',
             '缺下月需求单品',
             '推导库存缺项单品',
+            '库存周转天数',
+            '周转计算范围',
           ],
           summaryRows.map((row) => [
             row.基地,
@@ -548,6 +584,14 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
             number(row['目标库存已知小计（件）'], 0),
             row.缺下月需求单品,
             row.待补目标库存SKU数,
+            h(
+              'span',
+              {
+                title: `同批SKU目标库存${number(row['周转计算目标库存（件）'])}件 ÷ 下月日均需求${number(row['周转计算下月日均需求（件）'])}件`,
+              },
+              row.库存周转天数,
+            ),
+            row.周转计算范围,
           ]),
         ),
       ),

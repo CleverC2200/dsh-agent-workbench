@@ -8,6 +8,9 @@ import {
   capacityBalance,
   capacityBalanceColumn,
   cappedTunnelUtilization,
+  capacityPercent,
+  capacityWarning,
+  capacityMetricCell,
 } from './capacity-metrics.js';
 
 const utilizationColumns = (period = '', suffix = '') => [
@@ -33,10 +36,12 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
     filters,
     card,
     table,
-    numberText,
+    numberText: formatNumber,
     active,
     view,
   }) {
+    const numberText = (value, percent = false, decimals) =>
+      percent ? capacityPercent(value) : formatNumber(value, false, decimals);
     const [rulesOpen, setRulesOpen] = useStepViewField(
       react,
       view,
@@ -90,6 +95,21 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
     });
     const report = plan.capacityReport;
     if (!report) return null;
+    const productName = (row) =>
+      row.name ||
+      [
+        ...new Set(
+          plan.rows
+            .filter(
+              (product) =>
+                product.code === row.code &&
+                (!row.base || product.base === row.base || product.base === row.demandBase) &&
+                (!row.month || product.month === row.month),
+            )
+            .map((product) => product.name)
+            .filter(Boolean),
+        ),
+      ].join('；');
     const downloadCsv = (name, columns, rows) =>
       downloadRawCsv(
         name,
@@ -167,7 +187,13 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
       if (row.load !== null)
         return h(
           'span',
-          { className: 'wf-capacity-load', 'data-band': row.band },
+          {
+            className: 'wf-capacity-load',
+            'data-band': row.band,
+            'data-warning':
+              capacityWarning(row.load, capacityBalance(row.capacity, row.demand.value)) ||
+              undefined,
+          },
           numberText(cappedTunnelUtilization(row.load), true),
         );
       if (row.capacity === null)
@@ -187,6 +213,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
             'span',
             {
               className: 'wf-capacity-partial',
+              'data-warning': capacityWarning(row.knownLoad, null) || undefined,
               title: '仅用已知需求除以产能；缺项未计入，完整隧道利用率仍未知',
             },
             `已知需求隧道利用率 ${numberText(cappedTunnelUtilization(row.knownLoad), true)}`,
@@ -198,7 +225,11 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
     };
     const capacityCells = (row, missing = '缺需求来源') => [
       row ? load(row) : missing,
-      numberText(capacityBalance(row?.capacity, row?.demand.value), false, 2),
+      capacityMetricCell(
+        h,
+        numberText(capacityBalance(row?.capacity, row?.demand.value), false, 2),
+        capacityBalance(row?.capacity, row?.demand.value) < 0,
+      ),
     ];
     const demandIssues = (report.demandIssues ?? []).filter(
       (row) =>
@@ -582,17 +613,26 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
           null,
           table(
             'ODM供方SKU月度默认计划',
-            ['月份', '供方口径', 'SKU', '收货基地', '默认计划到货量（件/月）', '默认计划到货吨数'],
+            [
+              '月份',
+              '供方口径',
+              'SKU',
+              '产品名称',
+              '收货基地',
+              '默认计划到货量（件/月）',
+              '默认计划到货吨数',
+            ],
             odmSchedules.length
               ? odmSchedules.map((row) => [
                   row.month,
                   'ODM默认供给，实际供方待确认',
                   row.code,
+                  productName(row),
                   row.receiptBases.join('、'),
                   numberText(row.quantity),
                   numberText(row.tons),
                 ])
-              : [[month, '无计划到货', '', filters.base || '', numberText(0), numberText(0)]],
+              : [[month, '无计划到货', '', '', filters.base || '', numberText(0), numberText(0)]],
           ),
         ),
         h(
@@ -607,6 +647,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                   '月份',
                   '供方口径',
                   '产品编码',
+                  '产品名称',
                   '收货基地',
                   '需求基地',
                   '默认计划到货量（件）',
@@ -618,6 +659,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                   月份: row.month,
                   供方口径: 'ODM默认供给，实际供方待确认',
                   产品编码: row.code,
+                  产品名称: productName(row),
                   收货基地: row.base,
                   需求基地: row.demandBase,
                   '默认计划到货量（件）': row.quantity,
@@ -676,7 +718,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                             openTransfers[key]
                               ? table(
                                   '线路调拨明细',
-                                  ['大类', '系列（物料组）', 'SKU', '调拨数量（件）'],
+                                  ['大类', '系列（物料组）', 'SKU', '产品名称', '调拨数量（件）'],
                                   items.map((item) => {
                                     const product = plan.rows.find(
                                       (row) =>
@@ -688,6 +730,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                                       product?.category ?? '待核对',
                                       product?.group ?? '待核对',
                                       item.code,
+                                      product?.name || '',
                                       numberText(item.quantity),
                                     ];
                                   }),
@@ -727,6 +770,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                   const rows = annualIssues.map((row) => ({
                     基地: row.base,
                     产品编码: row.code,
+                    产品名称: productName(row),
                     适用月份: [...new Set(row.months)].join('、'),
                     待补原因: row.reason,
                     源表: row.sourceTable,
@@ -734,7 +778,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                   }));
                   downloadCsv(
                     `${draft.month}-年度评估缺项.csv`,
-                    ['基地', '产品编码', '适用月份', '待补原因', '源表', '字段'],
+                    ['基地', '产品编码', '产品名称', '适用月份', '待补原因', '源表', '字段'],
                     rows,
                   );
                 },
@@ -754,10 +798,11 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
               (rows) =>
                 table(
                   '年度评估缺项',
-                  ['基地', 'SKU', '适用月份', '来源情况', '源表 / 字段'],
+                  ['基地', 'SKU', '产品名称', '适用月份', '来源情况', '源表 / 字段'],
                   rows.map((row) => [
                     row.base,
                     row.code,
+                    productName(row),
                     [...new Set(row.months)].join('、'),
                     row.reason,
                     `${row.sourceTable} / ${row.fields}`,
@@ -771,10 +816,11 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                 h('summary', null, `年度来源维度待核对 ${report.annualSource.unmappedCount}行`),
                 table(
                   '年度来源维度待核对',
-                  ['月份', 'SKU', '待补字段'],
+                  ['月份', 'SKU', '产品名称', '待补字段'],
                   report.annualSource.unmappedPreview.map((row) => [
                     row.month || '无法识别',
                     row.code,
+                    productName(row),
                     row.reason,
                   ]),
                 ),
@@ -917,7 +963,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                     row.name,
                     numberText(row.capacity),
                     numberText(row.scheduledTons),
-                    row.load === null ? '待补' : `${(row.load * 100).toFixed(2)}%`,
+                    capacityPercent(row.load),
                     row.missing.join('；') || '—',
                   ]),
                 )
@@ -1024,7 +1070,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
             h(
               'p',
               null,
-              '隧道利用率最高显示100%。按需求除以月产能的原始比值着色，90%至105%为黄色，超过105%为红色。产能结余＝月产能－需求，超出产能时显示负数。',
+              '隧道利用率＝需求÷月产能，保留一位小数，最高显示100.0%。显示为100.0%的隧道利用率标浅红。产能结余＝月产能－需求，结余为负时，结余及同一范围、同一月份的隧道利用率标浅红。基地大类RCCP表中，其余达到90%的隧道利用率标黄。',
             ),
             h('p', null, '系列配额＝大类月产能×归属需求占比，保留超配额正负值以对平大类产能结余。'),
             h(

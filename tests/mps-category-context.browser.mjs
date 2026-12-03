@@ -104,7 +104,12 @@ test('category context bounds source issues while the page and CSV retain all re
   assert.match(records.at(-1)['缺项原因'], /源汇总11999.*缺可追溯的基地SKU明细/);
   await openCategoryCalculation(frame);
   const calculation = frame.getByRole('region', { name: '逐月测算', exact: true });
-  const pageReasons = await matrix.locator('.dc-demand-amount').first().getAttribute('title');
+  const pageReasons = await matrix
+    .getByRole('row')
+    .filter({ hasText: '水饺' })
+    .locator('.dc-demand-amount')
+    .first()
+    .getAttribute('title');
   assert.match(pageReasons, /源汇总11999/);
   assert.ok(pageReasons.length > 32767);
   const downloading = page.waitForEvent('download', { timeout: 10000 });

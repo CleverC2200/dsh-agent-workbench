@@ -49,9 +49,14 @@ export function orderedTableEntries(columns, rows) {
     Array.isArray(row)
       ? Object.fromEntries(columns.map((column, index) => [column, row[index]]))
       : row;
-  return entries.sort((left, right) =>
-    compareBusinessRows(normalized(left.row), normalized(right.row)),
-  );
+  return entries.sort((left, right) => {
+    const a = normalized(left.row);
+    const b = normalized(right.row);
+    return (
+      Number(value(b, 'category') === '全国') - Number(value(a, 'category') === '全国') ||
+      compareBusinessRows(a, b)
+    );
+  });
 }
 const contexts = new WeakMap();
 export function createTablePresentation(react) {

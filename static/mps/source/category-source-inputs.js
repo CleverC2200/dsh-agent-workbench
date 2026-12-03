@@ -3,7 +3,11 @@ import {
   historyFiscalMonths,
   historyMonthOffset,
 } from './category-history-periods.js';
-import { createSourceProductMatcher, sourceProductMappings } from './source-projections.js';
+import {
+  createSourceProductMatcher,
+  sourceDimensions,
+  sourceProductMappings,
+} from './source-projections.js';
 import { canonicalBaseName } from './relations.js';
 
 const number = (value) =>
@@ -248,46 +252,54 @@ export function categorySourceInputs(draft) {
     源记录数: rows.reduce((sum, row) => sum + Number(row['源记录数'] || 0), 0),
   }));
   const sourceCategories = new Set([...details, ...annualDetails].map((row) => row['大类']));
-  const readSourceRows = () => [
-    ...details.map((row) => {
-      const annual = monthFiscal.get(JSON.stringify([row['月份'], row['大类']]));
-      return {
-        来源: '历史发货',
+  const readSourceRows = () => {
+    const rows = [
+      ...details.map((row) => {
+        const annual = monthFiscal.get(JSON.stringify([row['月份'], row['大类']]));
+        return {
+          来源: '历史发货',
+          月份: row['月份'],
+          基地: row['基地'],
+          产品编码: row['维度值'],
+          大类: row['大类'],
+          数量: row['月发货数量'],
+          原始来源数量: row['原始来源数量'],
+          财年: row['财年'],
+          原始全国SKU财年量: row['全国维度财年发货数量'],
+          基地SKU财年量: row['基地维度财年发货数量'],
+          财年源月份数: row['基地财年源月份数'],
+          财年有效月份数: row['基地财年有效月份数'],
+          池内大类财年量: annual?.quantity ?? null,
+          财年缺失或冲突月份: annual?.missing.join('、') ?? '',
+          财年核对异常: annual?.issue ?? '',
+          上年同期月份: row['上年同期月份'] ?? '',
+          上年同期发货数量: row['上年同期发货数量'],
+          上月月份: row['上月月份'] ?? '',
+          上月发货数量: row['上月发货数量'],
+          取数依据: '自然月独立按产品池汇总；财年按7月至次年6月完整源月份的池内记录合计',
+          缺项原因:
+            row['缺项原因'] ||
+            (number(row['基地维度财年发货数量']) === null
+              ? '原基地SKU财年量不可用；大类财年量由完整源月份独立汇总'
+              : ''),
+        };
+      }),
+      ...annualDetails.map((row) => ({
+        来源: '年度计划',
         月份: row['月份'],
         基地: row['基地'],
-        产品编码: row['维度值'],
+        产品编码: row['产品编码'],
         大类: row['大类'],
-        数量: row['月发货数量'],
+        数量: row['数量'],
         原始来源数量: row['原始来源数量'],
-        财年: row['财年'],
-        原始全国SKU财年量: row['全国维度财年发货数量'],
-        基地SKU财年量: row['基地维度财年发货数量'],
-        财年源月份数: row['基地财年源月份数'],
-        财年有效月份数: row['基地财年有效月份数'],
-        池内大类财年量: annual?.quantity ?? null,
-        财年缺失或冲突月份: annual?.missing.join('、') ?? '',
-        财年核对异常: annual?.issue ?? '',
-        上年同期发货数量: row['上年同期发货数量'],
-        上月发货数量: row['上月发货数量'],
-        取数依据: '自然月独立按产品池汇总；财年按7月至次年6月完整源月份的池内记录合计',
-        缺项原因:
-          row['缺项原因'] ||
-          (number(row['基地维度财年发货数量']) === null
-            ? '原基地SKU财年量不可用；大类财年量由完整源月份独立汇总'
-            : ''),
-      };
-    }),
-    ...annualDetails.map((row) => ({
-      来源: '年度计划',
-      月份: row['月份'],
-      基地: row['基地'],
-      产品编码: row['产品编码'],
-      大类: row['大类'],
-      数量: row['数量'],
-      原始来源数量: row['原始来源数量'],
-      取数依据: '年度需求基地SKU源记录',
-      缺项原因: row['缺项原因'] ?? '',
-    })),
-  ];
+        取数依据: '年度需求基地SKU源记录',
+        缺项原因: row['缺项原因'] ?? '',
+      })),
+    ];
+    return sourceDimensions(rows, products).map((row, index) => ({
+      ...rows[index],
+      产品名称: row['产品名称'],
+    }));
+  };
   return { history, annual, sourceCategories, readSourceRows, issues: [...new Set(issues)] };
 }

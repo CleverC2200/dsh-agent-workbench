@@ -2097,3 +2097,85 @@ test('未开始的12月承接11月预计结存，四项既有变动为零并可�
   assert.ok(missing.planMissing.includes('缺前月实际结存'));
   assert.equal(source.inventoryMovements[0].productionInbound, 500);
 });
+
+test('既有库存确认使用实际来源，缺项单列且未来月份无需确认', () => {
+  const { draft: source, shipment } = workflowPerformanceInput(2);
+  const evaluation = {
+    inventory: {
+      cutoff: '2026-12-03',
+      monthly: {
+        rows: [
+          {
+            month: '2026-12',
+            base: '甲',
+            code: '0',
+            productionInbound: 4,
+            transferIn: 0,
+            transferOut: 2,
+            sourceDate: '2026-12-03',
+          },
+        ],
+      },
+      transit: {
+        rows: [{ month: '2026-12', base: '甲', code: '0', quantity: 8, sourceOrders: 1 }],
+      },
+    },
+  };
+  source.inventoryMovements = [
+    { month: '2027-01', base: '甲', code: '0', productionInbound: 900, source: '旧人工值' },
+  ];
+  const result = buildMpsWorkflow(source, null, shipment, evaluation);
+  const started = result.inventoryMovements.find(
+    (row) => row.month === '2026-12' && row.code === '0',
+  );
+  assert.deepEqual(
+    [started.productionInbound, started.inTransitInbound, started.transferIn, started.transferOut],
+    [4, 8, 0, 2],
+  );
+  assert.deepEqual(started.missingFields, []);
+  const missing = result.inventoryMovements.find(
+    (row) => row.month === '2026-12' && row.code === '1',
+  );
+  assert.equal(missing.productionInbound, 0);
+  assert.deepEqual(missing.missingFields, [
+    'productionInbound',
+    'inTransitInbound',
+    'transferIn',
+    'transferOut',
+  ]);
+  const future = result.inventoryMovements.find(
+    (row) => row.month === '2027-01' && row.code === '0',
+  );
+  assert.equal(future.productionInbound, 0);
+  assert.deepEqual(future.missingFields, []);
+  assert.equal(future.future, true);
+  assert.equal(source.inventoryMovements[0].productionInbound, 900);
+  const diagnostics = result.plan.reportIssues.filter((row) => row.kind === '既有库存来源待确认');
+  assert.equal(diagnostics.length, 1);
+  assert.equal(diagnostics[0].blocking, false);
+  assert.equal(diagnostics[0].code, '1');
+});
+
+test('有效库存版本回退正常参与目标库存，不产生缺项', () => {
+  const { draft: source, shipment, evaluation } = workflowPerformanceInput(2);
+  source.inventoryTargetsRead = {
+    status: 'ready',
+    metadata: { start_month: '2026-12', businessDate: '2026-12-03' },
+  };
+  source.inventoryTargets = ['0', '1'].map((code) => ({
+    month: '2026-12',
+    base: '甲',
+    code,
+    version: '月初',
+    finalTurnoverDays: 10,
+    sourceRows: 1,
+  }));
+  const result = buildMpsWorkflow(source, null, shipment, evaluation);
+  const first = result.rows.find((row) => row.month === '2026-12' && row.code === '0');
+  assert.equal(first.turnoverPolicy.sourceVersion, '月初');
+  assert.ok(first.turnoverPolicy.fallbackReason);
+  assert.deepEqual(first.turnoverPolicy.missing, []);
+  assert.deepEqual(first.missing.targetInventory, []);
+  assert.equal(first.safetyDays, 10);
+  assert.equal(first.targetInventory, 500 / 31);
+});

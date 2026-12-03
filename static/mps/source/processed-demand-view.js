@@ -1,3 +1,4 @@
+import { budgetGroupKey, monthlyBudgetBreakdown, useMonthlyBudget } from './monthly-budget.js';
 import { compareBusinessRows, createTablePresentation } from './table-presentation.js';
 import { mpsLocalDraftSchema } from '../../../src/mps-local-draft.ts';
 import { createDemandAdjustmentUpload } from './demand-adjustment-upload.js';
@@ -17,6 +18,7 @@ import { createBatchEdit } from './batch-edit.js';
 import { createAmountReconciliation } from './amount-reconciliation-view.js';
 
 const formatInteger = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format;
+const formatBudget = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format;
 const number = (value) => (value == null ? '—' : formatInteger(value));
 const sum = (rows, field) =>
   rows.length && rows.every((row) => row[field] != null)
@@ -31,7 +33,9 @@ const comparison = (value) =>
 const forecastQuantity = (value) => value?.quantity ?? value?.knownQuantity ?? null;
 const adjustmentDepth = { 'category-total': 0, 'group-total': 2, 'base-sku': 4 };
 const label = (entry) =>
-  [entry.category, entry.group, entry.code, entry.base, entry.month].filter(Boolean).join(' ');
+  [entry.category, entry.group, entry.code, entry.name, entry.base, entry.month]
+    .filter(Boolean)
+    .join(' ');
 
 export function createProcessedDemand(
   react,
@@ -57,18 +61,97 @@ export function createProcessedDemand(
   const DemandDiagnostics = createDemandDiagnostics(react, { downloadCsv });
   return function ProcessedDemand({
     view,
+    scopeGeneration,
     draft,
     result,
     rows,
     update,
     relations,
     shipmentSnapshot,
+    demandInputsReading,
+    planQuantityReading,
     table,
     card,
     onExplain,
     batch,
     filters = {},
   }) {
+    const productName = (entry) =>
+      [
+        ...new Set(
+          (draft.products ?? [])
+            .filter(
+              (product) =>
+                product['产品编码'] === entry.code &&
+                (!entry.base || !product['基地'] || product['基地'] === entry.base),
+            )
+            .map((product) => product['产品名称'])
+            .filter(Boolean),
+        ),
+      ].join('；');
+    const budgetScope = JSON.stringify([
+      draft.id,
+      draft.month,
+      result.shipmentMonth,
+      scopeGeneration,
+    ]);
+    const {
+      company: budget,
+      details: budgetDetails,
+      retry: retryBudget,
+    } = useMonthlyBudget(react, view, budgetScope, result.shipmentMonth);
+    const breakdown = react.useMemo(
+      () => monthlyBudgetBreakdown(budgetDetails, budget),
+      [budgetDetails, budget],
+    );
+    const budgetColumns = ['销售月度预算', '销售月度预算达成率'];
+    const categoryBudget = (category) =>
+      (category === null ? budget : breakdown.categories.get(category)) ?? null;
+    const entryBudget = (entry) => {
+      if (entry.kind === 'national') return budget ?? null;
+      if (entry.kind === 'national-category') return categoryBudget(entry.category);
+      if (entry.kind === 'national-group')
+        return breakdown.groups.get(budgetGroupKey(entry.category, entry.group)) ?? null;
+      if (entry.kind === 'national-sku') {
+        const sku = breakdown.skus.get(entry.code);
+        return sku?.category === entry.category && (sku?.group ?? '') === (entry.group ?? '')
+          ? sku
+          : null;
+      }
+      return undefined;
+    };
+    const budgetValues = (metric) => [
+      metric?.budget ?? null,
+      metric?.rate == null ? null : `${(metric.rate * 100).toFixed(2)}%`,
+    ];
+    const budgetCells = (metric) =>
+      budgetValues(metric).map((value, index) =>
+        metric === undefined ? '' : value == null ? '—' : index === 0 ? formatBudget(value) : value,
+      );
+    const budgetExport = (metric) =>
+      Object.fromEntries(
+        budgetColumns.map((column, index) => [column, budgetValues(metric)[index]]),
+      );
+    const unclassified = [
+      [breakdown.unclassified.budget, '预算'],
+      [breakdown.unclassified.actual, '实绩'],
+    ]
+      .filter(([value]) => value)
+      .map(([value, name]) => `${name}${formatBudget(value)}元`)
+      .join('、');
+    const budgetNotice = h(
+      'p',
+      { role: 'status', className: 'wf-note' },
+      `${result.shipmentMonth}销售月度预算采用产销协同的全公司本币汇总金额，达成率为对应范围的未税实绩除以预算。全国树按大类、物料组和SKU展示。${budget?.status === 'error' ? budget.error : budget?.status !== 'ready' ? '读取全国合计中…' : budget.budget === null ? '预算缺失，达成率不可算。' : budget.budget === 0 ? '预算为0，达成率不可算。' : budget.rate === null ? '实绩缺失，达成率不可算。' : ''}`,
+      budget?.issues && `${budget.issues}。`,
+      budgetDetails?.status === 'loading' && '读取预算明细中…',
+      budgetDetails?.status === 'error' &&
+        budgetDetails.error !== budget?.error &&
+        `预算明细：${budgetDetails.error}`,
+      unclassified && `未归类的${unclassified}计入全国合计。`,
+      (budget?.status === 'error' || budgetDetails?.status === 'error') &&
+        h('button', { onClick: retryBudget }, '重试销售预算'),
+    );
     const [expanded, setExpanded] = useStepViewField(
       react,
       view,
@@ -79,7 +162,7 @@ export function createProcessedDemand(
       react,
       view,
       'ProcessedDemand.hierarchy',
-      'base',
+      'all',
     );
     const hierarchyId = react.useId();
     const [fixedQuantitiesOpen, setFixedQuantitiesOpen] = useStepViewField(
@@ -105,13 +188,11 @@ export function createProcessedDemand(
     );
     const quantities = draft.adjustments?.quantities ?? [];
     const fixedQuantities = quantities.filter((item) => item.kind === 'base-sku');
-    const toggle = (key, entry) => {
+    const toggle = (key) => {
       setExpanded((previous) => {
         const next = new Set(previous);
         if (!next.has(key)) {
           next.add(key);
-          if (entry.kind === 'national-category')
-            for (const childKey of indexed.children.get(key)?.keys() ?? []) next.add(childKey);
         } else next.delete(key);
         return next;
       });
@@ -274,7 +355,9 @@ export function createProcessedDemand(
         if (batch.commit.current === applyBatch) batch.commit.current = null;
       };
     }, [batch.commit, applyBatch]);
+    const readingQuantity = h('span', { className: 'dc-card-note' }, '读取中');
     const controls = (entry, systemValue, value) => {
+      if (value == null && demandInputsReading) return readingQuantity;
       const fixed = saved(entry);
       const disabled =
         !months.includes(entry.month) ||
@@ -313,6 +396,7 @@ export function createProcessedDemand(
       const path = (row, scope) =>
         scope === 'national'
           ? [
+              { kind: 'national' },
               { kind: 'national-category', category: row.category },
               { kind: 'national-group', category: row.category, group: row.group },
               { kind: 'national-sku', category: row.category, group: row.group, code: row.code },
@@ -387,8 +471,9 @@ export function createProcessedDemand(
       ]
         .filter(Boolean)
         .join(' · ');
-    const sourceCell = (value) =>
-      h(
+    const sourceCell = (value, reading) => {
+      if (value.quantity == null && reading) return readingQuantity;
+      return h(
         'div',
         { className: 'wf-source-value' },
         value.quantity == null && value.knownQuantity == null
@@ -402,6 +487,9 @@ export function createProcessedDemand(
           sourceStatus(value) &&
           h('small', null, sourceStatus(value)),
       );
+    };
+    const demandCell = (selected, metric) =>
+      sourceCell(sourceSummary(selected.map((row) => row[metric])), demandInputsReading);
     const prediction = (selected) => {
       const imported = selected.filter((row) => row.importedDemand != null);
       const comparable = imported.filter((row) => row.systemDemand != null);
@@ -438,6 +526,7 @@ export function createProcessedDemand(
     ];
     const summaryColumns = [
       '大类',
+      ...budgetColumns,
       `${result.shipmentMonth} 本月预估发货`,
       `M+1 ${months[0]} 销售提报总量`,
       ...months
@@ -467,11 +556,38 @@ export function createProcessedDemand(
         (firstMonthByCategory.get(category) ?? []).map((row) => row.reportQuantity),
       ),
     }));
+    const combineComparisons = (values) => {
+      const summary = sourceSummary(values.map((value) => value?.quantity));
+      return {
+        quantity: summary.quantity,
+        knownQuantity: sourceSummary(values.map((value) => value?.knownQuantity ?? value?.quantity))
+          .knownQuantity,
+      };
+    };
+    categorySummaries.unshift({
+      category: null,
+      compare: {
+        shipment: combineComparisons(categorySummaries.map((row) => row.compare?.shipment)),
+        forecast: Object.fromEntries(
+          months.map((month) => [
+            month,
+            combineComparisons(categorySummaries.map((row) => row.compare?.forecast[month])),
+          ]),
+        ),
+      },
+      report: {
+        ...sourceSummary(categorySummaries.map((row) => row.report.quantity)),
+        knownQuantity: sourceSummary(categorySummaries.map((row) => row.report.knownQuantity))
+          .knownQuantity,
+        missing: categorySummaries.reduce((total, row) => total + row.report.missing, 0),
+      },
+    });
     const selectedMonthRows = (category, month) =>
-      rows.filter((row) => row.category === category && row.month === month);
+      rows.filter((row) => (category === null || row.category === category) && row.month === month);
     const summaryRows = categorySummaries.map(({ category, compare, report }) => {
       const demand = (month) => {
         const selected = selectedMonthRows(category, month);
+        if (category === null) return demandCell(selected, 'demand');
         return controls(
           { kind: 'category-total', category, month, editorRow: `summary:${category}` },
           sum(selected, 'systemDemand'),
@@ -479,34 +595,37 @@ export function createProcessedDemand(
         );
       };
       return [
-        category,
+        category ?? '全国',
+        ...budgetCells(categoryBudget(category)),
         comparison(compare?.shipment),
-        sourceCell(report),
+        sourceCell(report, planQuantityReading),
         ...months.slice(0, 3).flatMap((month, index) => {
           const selected = selectedMonthRows(category, month);
           const quantity = forecastQuantity(compare?.forecast[month]);
           return [
             ...(index < 2 ? [quantity === null ? '' : number(quantity)] : []),
-            sourceCell(sourceSummary(selected.map((row) => row.systemDemand))),
+            demandCell(selected, 'systemDemand'),
             importedCell(selected),
             deviationCell(selected),
             demand(month),
           ];
         }),
         demand(result.months[3]),
-        h(Field, {
-          batch,
-          id: `category-remark:${category}`,
-          label: `${category} 调整备注`,
-          value:
-            [...quantities]
-              .reverse()
-              .find((item) => item.kind === 'category-total' && item.category === category)
-              ?.remark ?? '',
-          meta: { kind: 'category-remark', category },
-          textual: true,
-          placeholder: '未填写',
-        }),
+        category === null
+          ? ''
+          : h(Field, {
+              batch,
+              id: `category-remark:${category}`,
+              label: `${category} 调整备注`,
+              value:
+                [...quantities]
+                  .reverse()
+                  .find((item) => item.kind === 'category-total' && item.category === category)
+                  ?.remark ?? '',
+              meta: { kind: 'category-remark', category },
+              textual: true,
+              placeholder: '未填写',
+            }),
       ];
     });
     const forecastReference = (value) => {
@@ -538,7 +657,6 @@ export function createProcessedDemand(
         identities,
         report: sourceSummary(first.map((row) => row.reportQuantity)),
         history: sourceSummary(first.map((row) => row.historyQuantity)),
-        shipmentSystem: sourceSummary(shipment.map((row) => row?.prediction ?? null)),
         shipmentEffective: sourceSummary(shipment.map((row) => row?.fin ?? null)),
         forecasts: months.slice(0, 2).map((month) =>
           sourceSummary(
@@ -553,6 +671,7 @@ export function createProcessedDemand(
       };
     };
     const nodeName = (entry, data) => {
+      if (entry.kind === 'national') return '全国';
       if (entry.kind === 'base') return `基地 · ${entry.base || '基地缺失'}`;
       if (entry.kind === 'base-category' || entry.kind === 'national-category')
         return `大类 · ${entry.category}`;
@@ -568,6 +687,7 @@ export function createProcessedDemand(
         : hierarchy === 'base'
           ? '基地 / 大类 / 物料组 / SKU'
           : '全国 / 基地 / 大类 / 物料组 / SKU',
+      ...budgetColumns,
       `${result.shipmentMonth} 本月预估发货（可调整）`,
       `M+1 ${months[0]} 计划提报`,
       ...months
@@ -581,20 +701,16 @@ export function createProcessedDemand(
     const isExpanded = (key) => Boolean(filters.search) || expanded.has(key);
     const orderedEntries = (showAll) => {
       const roots = [...indexed.roots.values()].sort(compareBusinessRows);
-      const collect = (entries) => {
-        const ordered = [];
-        let level = entries.sort(compareBusinessRows);
-        for (let depth = 0; level.length; depth++) {
-          ordered.push(...level.map((entry) => ({ entry, depth })));
-          level = level.flatMap((entry) => {
-            const key = nodeKey(entry);
-            return showAll || isExpanded(key)
-              ? [...(indexed.children.get(key)?.values() ?? [])].sort(compareBusinessRows)
-              : [];
-          });
-        }
-        return ordered;
-      };
+      const collect = (entries, depth = 0) =>
+        entries.sort(compareBusinessRows).flatMap((entry) => {
+          const key = nodeKey(entry);
+          return [
+            { entry, depth },
+            ...(showAll || isExpanded(key)
+              ? collect([...(indexed.children.get(key)?.values() ?? [])], depth + 1)
+              : []),
+          ];
+        });
       return [
         ...collect(roots.filter((entry) => !entry.base)),
         ...roots.filter((entry) => entry.base).flatMap((entry) => collect([entry])),
@@ -615,16 +731,18 @@ export function createProcessedDemand(
           { scope: 'row' },
           h(
             'div',
-            { className: 'wf-demand-identity', style: { paddingInlineStart: depth * 18 } },
+            { className: 'wf-demand-identity', style: { paddingInlineStart: depth * 16 } },
             children
               ? h(
                   'button',
                   {
                     className: 'wf-demand-toggle',
                     disabled: Boolean(filters.search),
-                    'aria-label': entry.kind === 'base' ? name : `${entry.base || '全国'} ${name}`,
+                    'aria-label': ['base', 'national'].includes(entry.kind)
+                      ? name
+                      : `${entry.base || '全国'} ${name}`,
                     'aria-expanded': isExpanded(key),
-                    onClick: () => toggle(key, entry),
+                    onClick: () => toggle(key),
                   },
                   h(
                     'svg',
@@ -657,6 +775,9 @@ export function createProcessedDemand(
               ),
           ),
         ),
+        ...budgetCells(entryBudget(entry)).map((value, index) =>
+          h('td', { key: budgetColumns[index] }, value),
+        ),
         h(
           'td',
           null,
@@ -680,14 +801,8 @@ export function createProcessedDemand(
           currentShipment != null &&
             sourceStatus(data.shipmentEffective) &&
             h('small', { className: 'wf-source-status' }, sourceStatus(data.shipmentEffective)),
-          h(
-            'div',
-            { className: 'wf-demand-reference' },
-            h('span', null, '系统预估'),
-            sourceCell(data.shipmentSystem),
-          ),
         ),
-        h('td', null, sourceCell(data.report)),
+        h('td', null, sourceCell(data.report, planQuantityReading)),
         ...months.flatMap((month, index) => {
           const selected = data.full.filter((row) => row.month === month);
           const value = sum(selected, 'demand');
@@ -706,7 +821,7 @@ export function createProcessedDemand(
                   h(
                     'td',
                     { key: `${month}-system` },
-                    sourceCell(sourceSummary(selected.map((row) => row.systemDemand))),
+                    demandCell(selected, 'systemDemand'),
                     forecastReference(data.forecasts[index]),
                   ),
                   h('td', { key: `${month}-import` }, importedCell(selected)),
@@ -718,7 +833,7 @@ export function createProcessedDemand(
               { key: month },
               editingKind
                 ? controls({ ...entry, kind: editingKind, month, editorRow: key }, system, value)
-                : sourceCell(sourceSummary(selected.map((row) => row.demand))),
+                : demandCell(selected, 'demand'),
               index === 3 && forecastReference(data.forecasts[index]),
             ),
           ];
@@ -737,18 +852,11 @@ export function createProcessedDemand(
         'tr',
         { key: 'scope-total', className: 'wf-demand-row wf-demand-total' },
         h('th', { scope: 'row' }, scopeLabel),
-        h(
-          'td',
-          null,
-          sourceCell(total.shipmentEffective),
-          h(
-            'div',
-            { className: 'wf-demand-reference' },
-            h('span', null, '系统预估'),
-            sourceCell(total.shipmentSystem),
-          ),
+        ...budgetCells(scopeLabel === '全国合计' ? (budget ?? null) : undefined).map(
+          (value, index) => h('td', { key: budgetColumns[index] }, value),
         ),
-        h('td', null, sourceCell(total.report)),
+        h('td', null, sourceCell(total.shipmentEffective)),
+        h('td', null, sourceCell(total.report, planQuantityReading)),
         ...months.flatMap((month, index) => {
           const selected = rows.filter((row) => row.month === month);
           return [
@@ -757,14 +865,14 @@ export function createProcessedDemand(
                   h(
                     'td',
                     { key: `${month}-system` },
-                    sourceCell(sourceSummary(selected.map((row) => row.systemDemand))),
+                    demandCell(selected, 'systemDemand'),
                     forecastReference(total.forecasts[index]),
                   ),
                   h('td', { key: `${month}-import` }, importedCell(selected)),
                   h('td', { key: `${month}-deviation` }, deviationCell(selected)),
                 ]
               : []),
-            h('td', { key: month }, sourceCell(sourceSummary(selected.map((row) => row.demand)))),
+            h('td', { key: month }, demandCell(selected, 'demand')),
           ];
         }),
       ),
@@ -818,6 +926,7 @@ export function createProcessedDemand(
       const columns = [
         '评估版本',
         '评估月份',
+        ...budgetColumns,
         '粒度',
         '月份',
         ...(festival ? ['推算口径'] : []),
@@ -881,6 +990,7 @@ export function createProcessedDemand(
             return {
               ...context,
               粒度: scopeLabel,
+              ...budgetExport(scopeLabel === '全国合计' ? budget : undefined),
               月份: month,
               推算口径: demandBasisLabel(festival, month),
               计算用历史数量: total.history.quantity,
@@ -907,13 +1017,15 @@ export function createProcessedDemand(
           const data = nodeData(entry);
           if (entry.kind === 'base-sku') return data.full.map(leaf);
           const level =
-            entry.kind === 'base'
-              ? '基地汇总'
-              : entry.kind.endsWith('category')
-                ? '大类汇总'
-                : entry.kind.endsWith('group')
-                  ? '物料组汇总'
-                  : '全国SKU汇总';
+            entry.kind === 'national'
+              ? '全国汇总'
+              : entry.kind === 'base'
+                ? '基地汇总'
+                : entry.kind.endsWith('category')
+                  ? '大类汇总'
+                  : entry.kind.endsWith('group')
+                    ? '物料组汇总'
+                    : '全国SKU汇总';
           return months
             .filter((month) => !filters.month || filters.month === month)
             .map((month) => {
@@ -928,6 +1040,8 @@ export function createProcessedDemand(
                 大类: entry.category,
                 物料组: entry.group,
                 产品编码: entry.code,
+                产品名称: entry.code ? data.full[0]?.name : undefined,
+                ...budgetExport(entryBudget(entry)),
                 计算用历史数量: data.history.quantity,
                 历史期间: `${result.comparisonSources.historyPeriod.start}至${result.comparisonSources.historyPeriod.end}`,
                 系统需求数量: sum(selected, 'systemDemand'),
@@ -964,7 +1078,7 @@ export function createProcessedDemand(
         {
           className: 'wf-processed-table',
           'aria-label': '加工后的需求明细',
-          style: { minWidth: `${230 + (detailColumns.length - 1) * 128}px` },
+          style: { '--wf-demand-metric-columns': detailColumns.length - 1 },
         },
         h(
           'thead',
@@ -995,7 +1109,8 @@ export function createProcessedDemand(
         columns,
         categorySummaries.map(({ category, compare, report }) => {
           const values = [
-            category,
+            category ?? '全国',
+            ...budgetValues(categoryBudget(category)),
             compare?.shipment.quantity ?? compare?.shipment.knownQuantity,
             report.quantity ?? report.knownQuantity,
             ...months.slice(0, 3).flatMap((month, index) => {
@@ -1045,11 +1160,16 @@ export function createProcessedDemand(
       null,
       card(
         '大类需求总表',
-        table('大类需求总表', summaryColumns.map(periodHeader), summaryRows),
+        h(
+          react.Fragment,
+          null,
+          budgetNotice,
+          table('大类需求总表', summaryColumns.map(periodHeader), summaryRows),
+        ),
         h(
           'div',
           { className: 'wf-card-actions' },
-          h('span', { className: 'dc-card-note' }, '单位：件'),
+          h('span', { className: 'dc-card-note' }, '需求数量单位：件；预算金额单位：源本币'),
           h('button', { className: 'mps-download', onClick: exportSummary }, '下载大类需求总表'),
         ),
       ),
@@ -1069,7 +1189,7 @@ export function createProcessedDemand(
           h(
             'span',
             { className: 'dc-card-note' },
-            `${new Set(rows.map((row) => row.code)).size}个单品 · ${new Set(rows.map((row) => row.base)).size}个基地 · 单位：件`,
+            `${new Set(rows.map((row) => row.code)).size}个单品 · ${new Set(rows.map((row) => row.base)).size}个基地 · 需求数量单位：件；预算金额单位：源本币`,
           ),
           h('label', { htmlFor: hierarchyId }, '需求层级视角'),
           h(
@@ -1110,7 +1230,14 @@ export function createProcessedDemand(
                   if (item.kind === 'quantities') {
                     try {
                       const [month, category, group, , code, base] = JSON.parse(item.key);
-                      identity = label({ month, category, group, code, base });
+                      identity = label({
+                        month,
+                        category,
+                        group,
+                        code,
+                        base,
+                        name: productName({ code, base }),
+                      });
                     } catch {}
                   }
                   return [
@@ -1144,7 +1271,7 @@ export function createProcessedDemand(
               '当前固定数量',
               ['对象', '固定数量', '原因', '时间', '操作'],
               fixedQuantities.map((item) => [
-                label(item),
+                label({ ...item, name: productName(item) }),
                 number(item.quantity),
                 item.reason,
                 item.at,

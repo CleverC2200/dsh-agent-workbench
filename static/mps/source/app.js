@@ -31,23 +31,6 @@ function Mps() {
   const bodyRef = y.useRef(null);
   const [assistantDraft, setAssistantDraft] = usePageViewField(y, mpsView, 'assistantDraft', '');
   const actions = useAuthorQuote(y);
-  const stepListRef = y.useRef(null);
-  y.useLayoutEffect(() => {
-    const list = stepListRef.current;
-    if (!list) return;
-    const revealCurrent = () => {
-      const current = list.querySelector('[aria-current="step"]');
-      if (!current) return;
-      const container = list.getBoundingClientRect();
-      const item = current.getBoundingClientRect();
-      list.scrollLeft +=
-        Math.min(0, item.left - container.left) + Math.max(0, item.right - container.right);
-    };
-    revealCurrent();
-    const observer = new ResizeObserver(revealCurrent);
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, [step]);
   y.useEffect(() => {
     const receiveLayout = (event) => {
       if (event.source === window.parent && event.data?.protocol === 'gea-toolbar-layout')
@@ -118,7 +101,7 @@ function Mps() {
         { className: 'ap-board-head', 'aria-label': '月主计划评估步骤' },
         y.createElement(
           'div',
-          { className: 'ap-page-tabs', ref: stepListRef },
+          { className: 'ap-page-tabs' },
           mpsSteps.map((item) =>
             y.createElement(
               Ke,
@@ -137,20 +120,6 @@ function Mps() {
                 item.label,
               ),
             ),
-          ),
-        ),
-        y.createElement(
-          'select',
-          {
-            className: 'ap-step-jump',
-            'aria-label': '跳到评估步骤',
-            value: '',
-            disabled: adjusting,
-            onChange: (event) => select(event.target.value),
-          },
-          y.createElement('option', { value: '', disabled: true }, '全部步骤'),
-          ...mpsSteps.map(({ key, label, step: number }) =>
-            y.createElement('option', { key, value: key }, `${number}. ${label}`),
           ),
         ),
       ),
