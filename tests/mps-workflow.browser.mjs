@@ -1826,7 +1826,10 @@ test('MPS processing compares both forecast months and persists fixed quantities
     await selectAdjustmentReason(frame, reason);
     await saveAdjustment(frame);
     await expect(view.locator('.mps-batch-input')).toHaveCount(0);
-    await view.getByLabel('搜索当前步骤').fill('');
+    const search = view.getByLabel('搜索当前步骤');
+    await search.press('ControlOrMeta+a');
+    await search.press('Backspace');
+    await expect(search).toHaveValue('');
   };
   await seedLeafQuantities(
     frame,
