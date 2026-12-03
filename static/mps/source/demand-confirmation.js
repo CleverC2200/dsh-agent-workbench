@@ -40,6 +40,7 @@ import { createMonthPicker } from './month-picker.js';
 import { createWorkflow } from './workflow-view.js';
 import {
   productProjections,
+  createProductNameLookup,
   productSourceColumns,
   productSourceRows,
   sourceDimensions,
@@ -1436,6 +1437,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         ]);
         const rows = skuRows.flat();
         const matchProduct = createSourceProductMatcher(products);
+        const productName = createProductNameLookup(products, [{ rows, label: '年度销售计划' }]);
         const projected = rows.flatMap((row) => {
           const { category } = matchProduct(row.material_code, row.belong_base);
           if (!category) return [];
@@ -1443,6 +1445,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             {
               ...row,
               source_sub_category: row.sub_category,
+              source_material_name: row.material_name,
+              material_name: productName(row.material_code),
               sub_category: category,
             },
           ];

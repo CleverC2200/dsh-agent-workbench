@@ -1,3 +1,4 @@
+import { createProductNameLookup } from './source-projections.js';
 import { isClosedBusinessMonth } from './business-date.js';
 import { budgetGroupKey, monthlyBudgetBreakdown, useMonthlyBudget } from './monthly-budget.js';
 import { compareBusinessRows, createTablePresentation } from './table-presentation.js';
@@ -77,6 +78,10 @@ export function createProcessedDemand(
     batch,
     filters = {},
   }) {
+    const referenceName = react.useMemo(
+      () => createProductNameLookup(draft.products),
+      [draft.products],
+    );
     const namesByCode = react.useMemo(
       () =>
         Map.groupBy(
@@ -1008,7 +1013,13 @@ export function createProcessedDemand(
         大类: row.category,
         物料组: row.group,
         有效需求数量: row.demand,
-        ...historyExportRows([row], {}, result.comparisonSources.historyPeriod, false)[0],
+        ...historyExportRows(
+          [row],
+          {},
+          result.comparisonSources.historyPeriod,
+          false,
+          referenceName,
+        )[0],
         产品名称: row.name || productName(row),
         粒度: '基地SKU',
         系统需求数量: row.systemDemand,
@@ -1103,7 +1114,13 @@ export function createProcessedDemand(
               };
             });
         }),
-        ...historyExportRows(rows, context, result.comparisonSources.historyPeriod),
+        ...historyExportRows(
+          rows,
+          context,
+          result.comparisonSources.historyPeriod,
+          true,
+          referenceName,
+        ),
         ...missingRows.map((row) => ({ ...context, 粒度: '缺项报告', ...row })),
       ]);
     };

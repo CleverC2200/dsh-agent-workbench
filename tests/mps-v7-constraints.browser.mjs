@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { chromium, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import * as XLSX from 'xlsx-republish';
 import { mpsComputePlugin } from '../scripts/mps-compute-build.mjs';
 
 const output = await build({
@@ -27,7 +28,7 @@ const output = await build({
         const row={month:'2027-01',base:'西南',code:'A',name:'产品A',category:'点心',safetyDays:10,safetyDaysSource:'target-turnover-days',turnoverPolicy:policy,nextMonth:'2027-02',nextMonthDays:28,nextMonthDemand:280,targetInventory:100,missing:{}};
         const rows=[row,{...row,code:'B',name:'产品B',nextMonthDemand:null,targetInventory:60}];
         if(scenario==='zero') rows.splice(0,rows.length,{...row,nextMonthDemand:0,targetInventory:0});
-        root.render(h(Target,{view,draft:{id:'targets',name:'目标测试',month:'2027-01',inventoryTargetsRead:{status:'ready',metadata:{businessDate:'2027-01-03',start_month:'2026-12'}}},batch:{active:false},result:{months:['2027-01'],rows},table,card,update(){},sync(){}}));
+        root.render(h(Target,{view,draft:{id:'targets',name:'目标测试',month:'2027-01',products:[{产品编码:'A',产品名称:'主数据产品A'}],inventoryTargets:[{month:'2026-12',base:'西南',code:'A',version:'月初',finalTarget:100,dailyDemand:10,finalTurnoverDays:10}],inventoryTargetsRead:{status:'ready',metadata:{businessDate:'2027-01-03',start_month:'2026-12'}}},batch:{active:false},result:{months:['2027-01'],rows},table,card,update(){},sync(){}}));
       };
       const Workflow=createWorkflow(React,()=>{},{downloadCsv(){},downloadAmounts(){},Dialog:()=>null,Upload:()=>null,parseCsv(){},createPortal});
       function Movements(){
@@ -85,6 +86,12 @@ test('目标库存汇总仅用同批可计算SKU计算周转天数，零需求�
   await expect(
     page.getByRole('table', { name: '周转天数与库存目标报告', exact: true }),
   ).not.toContainText('周转天数版本回退');
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name: '下载目标库存', exact: true }).click();
+  const book = XLSX.read(await readFile(await (await pending).path()), { type: 'buffer' });
+  const source = XLSX.utils.sheet_to_json(book.Sheets['目标源记录']);
+  assert.equal(source[0]['产品编码'], 'A');
+  assert.equal(source[0]['产品名称'], '主数据产品A');
   await page.evaluate(() => window.showTargets('zero'));
   await expect(summary).toContainText('不可算：下月日均需求为0');
 });

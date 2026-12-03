@@ -4,7 +4,7 @@ import { matchesCategories } from './category-filter.js';
 import { call, ready } from '../../../business/shared/channel.js';
 import { sourceNames } from './master-data.js';
 import { readRelations } from './relations.js';
-import { createProductScopeMatcher } from './source-projections.js';
+import { createProductNameLookup, createProductScopeMatcher } from './source-projections.js';
 
 const groups = [
   {
@@ -60,6 +60,7 @@ const columns = {
     '源统计期',
     '物料编码',
     '物料名称',
+    '源物料名称',
     '源系列',
     '目标基地',
     '调拨品标签',
@@ -70,13 +71,13 @@ const columns = {
     '核对状态',
   ],
 };
-function cells(kind, row) {
+function cells(kind, row, productName) {
   const source = row.source ?? row.capacity ?? {},
     product = row.product ?? {};
   if (kind === 'sku')
     return [
       product.material_code ?? source.material_code,
-      product.material_name,
+      productName(product.material_code ?? source.material_code),
       product.series,
       product.responsible_item,
       source.material_name,
@@ -120,6 +121,7 @@ function cells(kind, row) {
   return [
     source.stat_period,
     source.material_code,
+    productName(source.material_code),
     source.material_name,
     source.series,
     source.target_base,
@@ -195,21 +197,21 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
         events.forEach((event) => window.removeEventListener(event, invalidate));
       };
     }, [scopeKey, refresh, enabled]);
-    const inScope = createProductScopeMatcher(products);
-    const codes = new Set(
-      products
-        .filter((row) => matchesCategories(row['大类'], selectedCategories))
-        .map((row) => row['产品编码']),
+    const productName = createProductNameLookup(state.sources?.products, [
+      { rows: state.sources?.sku_capacity, label: sourceNames.sku_capacity },
+      { rows: state.sources?.transfers, label: '调拨方向' },
+    ]);
+    const demandProducts = products.filter((row) =>
+      matchesCategories(row['大类'], selectedCategories),
     );
-    const selectedSkus = (state.records?.sku ?? []).filter(
-      (row) =>
-        inScope(
-          row.capacity?.belong_base ?? row.product?.target_base,
-          row.product?.material_code ?? row.capacity?.material_code,
-        ) &&
-        (matchesCategories(row.product?.responsible_item, selectedCategories) ||
-          codes.has(row.product?.material_code)),
-    );
+    const inScope = createProductScopeMatcher(demandProducts);
+    const codes = new Set(demandProducts.map((row) => row['产品编码']).filter(Boolean));
+    const selectedSkus = (state.records?.sku ?? []).filter((row) => {
+      const code = row.product?.material_code ?? row.capacity?.material_code;
+      return (
+        codes.has(code) && (!row.product?.target_base || inScope(row.product.target_base, code))
+      );
+    });
     const lineKeys = new Set(
       selectedSkus.map((row) => row.tunnelMatch?.resourceKey).filter(Boolean),
     );
@@ -243,7 +245,8 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
         records.filter(
           (row) =>
             (!onlyMissing || row.missing.length > 0 || row.pending?.length > 0) &&
-            (!search || cells(kind, row).some((value) => display(value).includes(search))),
+            (!search ||
+              cells(kind, row, productName).some((value) => display(value).includes(search))),
         ),
       [records, kind, onlyMissing, search],
     );
@@ -356,7 +359,10 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
                   filtered.map((row) => ({
                     评估版本: scope.name,
                     ...Object.fromEntries(
-                      columns[kind].map((column, index) => [column, cells(kind, row)[index]]),
+                      columns[kind].map((column, index) => [
+                        column,
+                        cells(kind, row, productName)[index],
+                      ]),
                     ),
                   })),
                 ),
@@ -401,7 +407,7 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
                         h(
                           'tr',
                           { key: pageIndex * 25 + index },
-                          cells(kind, row).map((value, cell) =>
+                          cells(kind, row, productName).map((value, cell) =>
                             h(
                               'td',
                               { key: cell },

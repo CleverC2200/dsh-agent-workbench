@@ -11,7 +11,11 @@ import { hasMpsSource } from './master-data.js';
 import { readFactMonth, readHistoryAnnual, readHistoryWindow } from './facts.js';
 import { readSourceTable } from './source-tables.js';
 import { buildMpsWorkflow } from './workflow-inputs.js';
-import { sourceCheckRows, sourceProductMappings } from './source-projections.js';
+import {
+  createProductNameLookup,
+  sourceCheckRows,
+  sourceProductMappings,
+} from './source-projections.js';
 import { createGrowthAnomalyReport, growthSourceAnomalies } from './growth-anomaly-report.js';
 import { cancelOnSourceReset, readFailureText } from './mps-read.js';
 
@@ -373,13 +377,22 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     const comparisonMonths = new Set(
       calculated.historical.flatMap((row) => row.years.map((year) => year.month)),
     );
-    const historicalRows = historical.filter(
-      (row) =>
-        comparisonMonths.has(row['月份']) &&
-        (!dimension || row['维度类型'] === dimension) &&
-        (!base || row['基地'] === base) &&
-        matchesDimension(row),
-    );
+    const productName = createProductNameLookup(draft.products);
+    const historicalRows = historical
+      .filter(
+        (row) =>
+          comparisonMonths.has(row['月份']) &&
+          (!dimension || row['维度类型'] === dimension) &&
+          (!base || row['基地'] === base) &&
+          matchesDimension(row),
+      )
+      .map((row) => ({
+        ...row,
+        产品名称: row['维度类型']?.endsWith('产品')
+          ? productName(row['维度值']) ||
+            (row['产品名称'] ? `${row['产品名称']}（来源：历史发货）` : '')
+          : '',
+      }));
     const growthAnomalies =
       kind === 'parameters'
         ? [
@@ -534,6 +547,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       '维度类型',
       '基地',
       '维度值',
+      '产品名称',
       '月发货数量',
       ...(metric.field === 'yoy'
         ? ['上年同期月份', '上年同期发货数量', '同比增长率']
@@ -797,6 +811,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                     '产品编码',
                     '当前产品编码',
                     '产品名称',
+                    '源产品名称',
                     '大类',
                     '系列',
                     '物料组',
@@ -911,6 +926,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                 '基地',
                 '产品编码',
                 '当前产品编码',
+                '产品名称',
+                '源产品名称',
                 '大类',
                 '数量',
                 '计划数量',

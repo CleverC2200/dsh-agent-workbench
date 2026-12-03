@@ -105,6 +105,8 @@ test('第三步完整月分类、财年补0与当前范围CSV贯通，并保留�
   const a = annual.find((row) => row.产品编码 === 'A');
   assert.equal(a.计算用历史数量, '0');
   assert.equal(a.自身原始数量, '');
+  assert.equal(a.替换品编码, 'OLD');
+  assert.equal(a.替换品名称, '老品（来源：产品关系替换品）');
   assert.equal(a.替换品原始数量, '');
   assert.equal(a.补0状态, '缺失数量补0');
   assert.equal(a.历史分类, '疑似新品或重新上市');

@@ -4,6 +4,43 @@ const text = (value) => (typeof value === 'string' ? value.trim() : '');
 const values = (rows, field) => [...new Set(rows.map((row) => text(row[field])).filter(Boolean))];
 const key = (code, group) => JSON.stringify([code, group]);
 const productCategoryField = 'responsible_item';
+
+export function createProductNameLookup(products, sources = []) {
+  const master = new Map(),
+    fallback = new Map();
+  const add = (index, code, name) => {
+    code = text(code);
+    name = text(name);
+    if (!code || !name) return;
+    const names = index.get(code) ?? new Set();
+    names.add(name);
+    index.set(code, names);
+  };
+  for (const row of products ?? []) {
+    add(
+      master,
+      row['产品编码'] ?? row.material_code ?? row.code,
+      row['产品名称'] ?? row.material_name ?? row.name,
+    );
+    add(
+      fallback,
+      row['老品编码'] ?? row.replacement_material_code,
+      text(row['老品名称'] ?? row.replacement_product)
+        ? `${text(row['老品名称'] ?? row.replacement_product)}（来源：产品关系替换品）`
+        : '',
+    );
+  }
+  for (const { rows, label } of sources)
+    for (const row of rows ?? []) {
+      const name = text(row['源产品名称'] ?? row['产品名称'] ?? row.material_name ?? row.name);
+      add(
+        fallback,
+        row['产品编码'] ?? row.material_code ?? row.code,
+        name ? `${name}（来源：${label}）` : '',
+      );
+    }
+  return (code) => [...(master.get(text(code)) ?? fallback.get(text(code)) ?? [])].join('；');
+}
 const productSourceFields = {
   统计月份: 'stat_period',
   目标基地: 'target_base',
@@ -133,6 +170,7 @@ export function productProjections(products, raw = [], facts = [], prices = []) 
 }
 
 export function sourceDimensions(rows, products) {
+  const productName = createProductNameLookup(products, [{ rows, label: '源记录' }]);
   const normalized = (products ?? []).map((product) => ({
     基地: text(product['基地'] ?? product.belong_base),
     产品编码: text(product['产品编码'] ?? product.material_code),
@@ -173,9 +211,8 @@ export function sourceDimensions(rows, products) {
     }
     return {
       ...row,
-      产品名称:
-        row['产品名称'] ||
-        [...new Set(matches.map((product) => product['产品名称']).filter(Boolean))].join('；'),
+      产品名称: productName(row['产品编码']),
+      源产品名称: row['源产品名称'] ?? row['产品名称'] ?? '',
       源大类: row['源大类'] ?? row['大类'] ?? '',
       源系列: row['源系列'] ?? row['系列'] ?? '',
       源物料组: row['源物料组'] ?? row['物料组'] ?? '',
@@ -335,6 +372,7 @@ export function createSourceProductMatcher(rawProducts) {
 export function sourceCheckRows(checks, rawProducts) {
   const excluded = [];
   const matchProduct = createSourceProductMatcher(rawProducts);
+  const productName = createProductNameLookup(rawProducts);
   const classify = (rows, month, source, error) =>
     rows.flatMap((row) => {
       const sourceCode = text(row['产品编码']);
@@ -343,6 +381,10 @@ export function sourceCheckRows(checks, rawProducts) {
       const mapped = {
         ...row,
         当前产品编码: currentCode,
+        产品名称:
+          productName(sourceCode) ||
+          (text(row['产品名称']) ? `${text(row['产品名称'])}（来源：${source}）` : ''),
+        源产品名称: row['产品名称'] ?? '',
         源大类: row['源大类'] ?? row['大类'] ?? '',
         大类: category,
       };
