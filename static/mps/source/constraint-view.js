@@ -1,3 +1,4 @@
+import { createProductNameLookup } from './source-projections.js';
 import { matchesCategories } from './category-filter.js';
 import { useStepViewField } from './step-view-state.js';
 const kinds = {
@@ -35,6 +36,10 @@ export function createConstraintPanel(react, { Dialog }) {
     disabled,
     selectedCategories = [],
   }) {
+    const productName = react.useMemo(
+      () => createProductNameLookup(draft.products),
+      [draft.products],
+    );
     const [hardOnly, setHardOnly] = useStepViewField(
       react,
       view,
@@ -227,7 +232,12 @@ export function createConstraintPanel(react, { Dialog }) {
                     [
                       rule.category || kinds[rule.effect?.kind]?.[1] || '待分类',
                       rule.description || '待填写',
-                      rule.target || rule.base || '全部基地',
+                      [
+                        rule.target || rule.base || '全部基地',
+                        rule.code ? productName(rule.code) : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' / '),
                       h(
                         'span',
                         { className: 'wf-rule-strength', 'data-strength': rule.strength },

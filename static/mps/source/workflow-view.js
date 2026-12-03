@@ -16,7 +16,11 @@ import {
 import { createStepViewState, useStepViewField } from './step-view-state.js';
 import { createBatchEdit } from './batch-edit.js';
 import { matchesCategories } from './category-filter.js';
-import { sourceProductMappings, createProductScopeMatcher } from './source-projections.js';
+import {
+  createProductNameLookup,
+  sourceProductMappings,
+  createProductScopeMatcher,
+} from './source-projections.js';
 import { createShipmentScopeNotice } from './category-demand-view.js';
 import { createProcessedDemand } from './processed-demand-view.js';
 import { demandBasisLabel } from './festival-demand.js';
@@ -206,6 +210,10 @@ export function createWorkflow(
     const batch = step === 'process' && processBatch ? processBatch : configurationBatch;
     const draft =
       step === 'constraints' && batch.active ? { ...savedDraft, ...configuration } : savedDraft;
+    const referenceName = react.useMemo(
+      () => createProductNameLookup(draft.products),
+      [draft.products],
+    );
     const update = (changes) => {
       if (step === 'constraints' && batch.active)
         setConfiguration((current) => ({ ...current, ...changes }));
@@ -858,6 +866,7 @@ export function createWorkflow(
           ...layerQuantityColumns,
           '分层缺项',
           '历史参考物料编码',
+          '历史参考物料名称',
           '历史源数量',
           '自身历史源数量',
           '自身历史源记录数',
@@ -930,6 +939,7 @@ export function createWorkflow(
           ),
           分层缺项: row.layerMissing?.join('；'),
           历史参考物料编码: row.historyCode || row.code,
+          历史参考物料名称: referenceName(row.historyCode || row.code),
           历史源数量: row.historyReferenceQuantity,
           自身历史源数量: row.historyOwnQuantity,
           自身历史源记录数: row.historyOwnRows,

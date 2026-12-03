@@ -1,3 +1,4 @@
+import { createProductNameLookup } from './source-projections.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { compareBusinessRows } from './table-presentation.js';
 import { useStepViewField } from './step-view-state.js';
@@ -93,6 +94,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
           setDisclosures((current) => ({ ...current, [key]: event.currentTarget.open }));
       },
     });
+    const referenceName = createProductNameLookup(draft.products);
     const report = plan.capacityReport;
     if (!report) return null;
     const productName = (row) =>
@@ -558,7 +560,15 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
               shownIssues.length
                 ? table(
                     '需求与折吨缺项',
-                    ['基地', '大类', 'SKU', '问题分类', '具体原因', '历史参考物料'],
+                    [
+                      '基地',
+                      '大类',
+                      'SKU',
+                      '问题分类',
+                      '具体原因',
+                      '历史参考物料',
+                      '历史参考物料名称',
+                    ],
                     shownIssues
                       .slice(issueIndex * 25, (issueIndex + 1) * 25)
                       .map((row) => [
@@ -568,6 +578,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                         row.kind,
                         row.reason,
                         row.referenceCode,
+                        referenceName(row.referenceCode),
                       ]),
                   )
                 : null,
@@ -597,6 +608,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                 问题分类: row.kind,
                 具体原因: row.reason,
                 历史参考物料: row.referenceCode,
+                历史参考物料名称: referenceName(row.referenceCode),
                 来源: row.sourceTable,
                 字段: row.fields,
               }));

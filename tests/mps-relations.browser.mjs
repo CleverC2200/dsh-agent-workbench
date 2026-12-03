@@ -316,3 +316,75 @@ test('source series and category gaps stay visible and filterable with a complet
   await expect(view.locator('tbody tr')).toContainText('缺SAP品类、缺老大类、缺调拨生产品类');
   await expect(view.locator('tbody tr')).not.toContainText('调拨方向待确认');
 });
+
+test('selected demand categories retain a candidate tunnel in another production base', async (t) => {
+  const { frame, view } = await relations(t, (query) => {
+    const result = fixture(query);
+    if (query.queryId === 'sku_capacity.detail')
+      Object.assign(result.rows[2], {
+        belong_base: '广州',
+        workshop: '广州一厂',
+        tunnel_no: 'G1#',
+        series: '外基地候选系列',
+      });
+    if (query.queryId === 'tunnels.detail')
+      Object.assign(result.rows[0], {
+        belong_base: '广州',
+        production_unit: '广州一厂',
+        tunnel_no: 'G1#',
+        series: '外基地来源系列',
+      });
+    return result;
+  });
+  const filter = await openMpsCategoryFilter(frame);
+  await filter.getByRole('checkbox', { name: '汤圆', exact: true }).check();
+  await view.getByRole('searchbox', { name: '搜索关系记录' }).fill('P001');
+  await expect(view.locator('tbody tr')).toContainText('外基地候选系列');
+  await view.getByRole('searchbox', { name: '搜索关系记录' }).fill('');
+  await view.getByRole('tab', { name: /隧道与源系列/ }).click();
+  await expect(view.locator('tbody tr')).toContainText('外基地来源系列');
+});
+
+test('relation names prefer exact-code master data and label candidate fallback in the table and export', async (t) => {
+  const { page, view } = await relations(t, (query) => {
+    const result = fixture(query);
+    if (query.queryId === 'products.detail') result.rows[1].material_name = '';
+    return result;
+  });
+  await view.getByRole('searchbox', { name: '搜索关系记录' }).fill('P001');
+  const record = view.locator('tbody tr');
+  await expect(record.locator('td').nth(1)).toHaveText('已匹配候选隧道（来源：SKU隧道产能）');
+  const pending = page.waitForEvent('download');
+  await view.getByRole('button', { name: '下载完整关系明细', exact: true }).click();
+  const chunks = [];
+  for await (const chunk of await (await pending).createReadStream()) chunks.push(chunk);
+  const book = XLSX.read(Buffer.concat(chunks), { type: 'buffer', raw: true });
+  const exported = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
+  assert.equal(exported[0]['产品名称'], '已匹配候选隧道（来源：SKU隧道产能）');
+  await view.getByRole('searchbox', { name: '搜索关系记录' }).fill('P000');
+  await expect(view.locator('tbody tr').first().locator('td').nth(1)).toHaveText('源产品0');
+  await view.getByRole('tab', { name: /基地与调拨/ }).click();
+  await expect(view.locator('tbody tr').locator('td').nth(2)).toHaveText('源产品0');
+});
+
+test('selected pool codes retain missing product records and exclude unrelated candidates', async (t) => {
+  let missing = false;
+  const { frame, view } = await relations(t, (query) => {
+    const result = fixture(query);
+    if (query.queryId === 'products.detail' && missing)
+      Object.assign(result.rows[1], { material_code: 'UNRELATED', responsible_item: '饺子' });
+    return result;
+  });
+  await expect(view).toContainText('共27条');
+  missing = true;
+  await frame.locator('.dc-page-head').getByRole('button', { name: '刷新', exact: true }).click();
+  const filter = await openMpsCategoryFilter(frame);
+  await filter.getByRole('checkbox', { name: '汤圆', exact: true }).check();
+  await view.getByRole('searchbox', { name: '搜索关系记录' }).fill('P001');
+  await expect(view.locator('tbody tr')).toContainText('无产品记录');
+  await expect(view.locator('tbody tr').locator('td').nth(1)).toHaveText(
+    '已匹配候选隧道（来源：SKU隧道产能）',
+  );
+  await view.getByRole('searchbox', { name: '搜索关系记录' }).fill('UNRELATED');
+  await expect(view.locator('tbody tr')).toHaveCount(0);
+});

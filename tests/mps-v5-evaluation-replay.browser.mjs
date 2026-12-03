@@ -279,6 +279,8 @@ test('V5同一12月版本从同步产品到第7步，源明细、页面和实际
   await workflowStep(frame, '产销存报告');
   const report = await download(page, frame, '导出产销存结果', '07-report');
   assert.deepEqual(capacity.rows, report.rows);
+  assert.equal(report.rows.find((row) => row.产品编码 === 'A').历史参考物料名称, '产品A');
+  assert.equal(report.rows.find((row) => row.产品编码 === 'A').历史参考物料编码, 'A');
   assert.deepEqual(
     report.rows
       .filter((row) => row.产品编码 === 'STILL')
