@@ -286,6 +286,7 @@ export function InventoryOperationsWorkbench() {
   );
   const realBoardTable = dashboardWorkspace
     ? {
+        columns: dashboardWorkspace.table.columns,
         headers: dashboardWorkspace.table.columns.map((column) => column.label),
         rows: dashboardWorkspace.table.rows.map((row) => ({
           id: String(row.level ?? row.base ?? row.name ?? JSON.stringify(row)),
@@ -302,6 +303,7 @@ export function InventoryOperationsWorkbench() {
       ? realBoardTable
       : activeTabTable
         ? {
+            columns: activeTabTable.columns,
             headers: activeTabTable.columns.map((column) => column.label),
             rows: (activeBoardTab === '品类结构'
               ? activeTabTable.rows
@@ -1264,6 +1266,11 @@ export function InventoryOperationsWorkbench() {
                               }
                               tone={row.tone}
                               metrics={row.metrics}
+                              expanded={
+                                activeBoardTab === '品类结构'
+                                  ? expandedCategoryDetail?.category === row.cells[0]
+                                  : expandedBaseDetail?.base === row.cells[0]
+                              }
                               onSelect={
                                 activeBoardTab === '基地结构'
                                   ? () => void toggleBaseDetail(row.cells[0], '品类结构')
@@ -1281,6 +1288,7 @@ export function InventoryOperationsWorkbench() {
                                 loading={expandedBaseDetail.loading}
                                 error={expandedBaseDetail.error}
                                 colSpan={activeTable.headers.length}
+                                parentColumns={activeTable.columns}
                                 onSelectCategory={(category) =>
                                   void toggleHierarchySkuDetail('品类结构', row.cells[0], category)
                                 }
@@ -1517,17 +1525,24 @@ function InventoryStatusCell({
 function BoardRow({
   row,
   tone: rowTone,
+  expanded,
+  child = false,
   metrics,
   onSelect,
 }: {
   row: string[];
   tone: string;
+  expanded?: boolean;
+  child?: boolean;
   metrics: Record<string, string | number>;
   onSelect?: () => void;
 }) {
   const tone = boardWarningTone(row[1], rowTone);
   return (
-    <tr className={onSelect ? styles.dataRow : undefined} onClick={onSelect}>
+    <tr
+      className={[onSelect && styles.dataRow, child && styles.childRow].filter(Boolean).join(' ')}
+      onClick={onSelect}
+    >
       {row.map((value, index) => (
         <td
           key={`${row[0]}-${index}`}
@@ -1550,8 +1565,10 @@ function BoardRow({
                   event.stopPropagation();
                   onSelect();
                 }}
-                aria-label={`${value}，查看详情`}
+                aria-expanded={expanded}
+                aria-label={child ? `${value}，查看 SKU 详情` : `${value}，查看详情`}
               >
+                <span aria-hidden="true" className={styles.disclosureArrow} />
                 {value}
               </button>
             ) : (
@@ -1729,6 +1746,8 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
     setPage(1);
   };
   const [remotePage, setRemotePage] = useState<any>(null);
+  const skuTableRef = useRef<HTMLDivElement>(null);
+  const previousTableHeight = useRef(0);
   const paginationScope = JSON.stringify([
     detail.base,
     detail.category,
@@ -1919,7 +1938,10 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
             </span>
           </div>
           {result.rows.length ? (
-            <div className={`${styles.inlineDetailTable} ${styles.skuPagedTable}`}>
+            <div
+              ref={skuTableRef}
+              className={`${styles.inlineDetailTable} ${styles.skuPagedTable}`}
+            >
               <table>
                 <thead>
                   <tr>
@@ -1980,13 +2002,13 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
                 </tbody>
               </table>
             </div>
+          ) : loading ? (
+            <div style={{ minHeight: previousTableHeight.current }}>
+              <DashboardTableSkeleton embedded label="正在加载 SKU 数据…" />
+            </div>
           ) : (
             <div className={styles.inlineDetailState} role="status">
-              {loading
-                ? '正在加载 SKU 数据…'
-                : error
-                  ? readFailureText(error)
-                  : table?.notice || '没有符合当前筛选条件的 SKU。'}
+              {error ? readFailureText(error) : table?.notice || '没有符合当前筛选条件的 SKU。'}
             </div>
           )}
           {(remote ? total !== null : !loading && !error) && (
@@ -2000,7 +2022,10 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
               pageSizeOptions={[10, 20, 50]}
               totalCount={result.total}
               statusLabel={`第 ${result.page} / ${result.pages} 页，共 ${result.total} 个 SKU`}
-              onPageChange={setPage}
+              onPageChange={(next) => {
+                previousTableHeight.current = skuTableRef.current?.offsetHeight ?? 0;
+                setPage(next);
+              }}
               onPageSizeChange={(size) => {
                 setPageSize(size);
                 setPage(1);
@@ -2014,6 +2039,7 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
 }
 
 function BaseCategoryDetail({
+  parentColumns,
   base,
   table,
   loading,
@@ -2022,6 +2048,7 @@ function BaseCategoryDetail({
   onSelectCategory,
   skuDetail,
 }: {
+  parentColumns?: DashboardTabTable['columns'];
   base: string;
   table: DashboardTabTable | null;
   loading: boolean;
@@ -2041,6 +2068,31 @@ function BaseCategoryDetail({
         </td>
       </tr>
     );
+  }
+  if (parentColumns) {
+    return state.table.rows.map((row) => {
+      const category = String(row.level ?? '');
+      const expanded = skuDetail?.category === category;
+      return (
+        <Fragment key={category}>
+          <BoardRow
+            child
+            expanded={expanded}
+            tone={String(row.warningTone ?? 'neutral')}
+            metrics={row}
+            row={parentColumns.map(({ key }) => String(row[key] ?? '-'))}
+            onSelect={() => onSelectCategory(category)}
+          />
+          {expanded && skuDetail && (
+            <InlineSkuDetail
+              key={skuDetail.focusMaterial ?? category}
+              detail={skuDetail}
+              colSpan={colSpan}
+            />
+          )}
+        </Fragment>
+      );
+    });
   }
   const categoryColumns = state.table.columns;
   return (

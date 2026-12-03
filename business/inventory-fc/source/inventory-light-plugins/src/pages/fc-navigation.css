@@ -63,7 +63,7 @@
   content: '';
   position: absolute;
   inset: auto 10px 3px;
-  border-block-end: 2px solid var(--ui-secondary, #596273);
+  border-block-end: 2px solid currentColor;
 }
 .agent-root.fc-redesign .fc-warehouse-row {
   display: flex;
