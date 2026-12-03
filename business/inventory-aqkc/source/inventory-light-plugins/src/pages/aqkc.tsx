@@ -1484,9 +1484,9 @@ function boardWarningTone(label: string | undefined, rowTone: string) {
 }
 
 const inventoryStatuses = [
-  { key: 'stockNormal', label: '正常', color: '#81c784' },
-  { key: 'stockLow', label: '偏低', color: '#ffe571' },
-  { key: 'stockHigh', label: '偏高', color: '#ffab91' },
+  { key: 'stockNormal', label: '正常', color: '#63aa79' },
+  { key: 'stockLow', label: '偏低', color: '#d39d35' },
+  { key: 'stockHigh', label: '偏高', color: '#7992b9' },
   { key: 'stockNoTarget', label: '无目标', color: '#d9dee6' },
 ];
 

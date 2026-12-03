@@ -5105,3 +5105,139 @@ input:focus-visible,
   outline: 2px solid #df1732;
   outline-offset: -2px;
 }
+
+.fc-redesign[data-management='overview'] [data-business-toolbar] {
+  margin: 3px 12px 0;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+}
+.fc-redesign[data-management='overview'] [data-business-toolbar-row] {
+  min-height: 54px;
+  padding: 7px 12px;
+}
+.fc-redesign[data-management='overview'] [data-business-toolbar-filters] {
+  gap: 12px;
+}
+.fc-redesign[data-management='overview'] [data-business-toolbar-row] .fc-management-switch button {
+  border-bottom: 0;
+  border-radius: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+.fc-redesign[data-management='overview'] [data-business-toolbar-row] .warehouse-group-tabs {
+  width: auto;
+  padding: 2px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-canvas);
+}
+.fc-redesign[data-management='overview'] [data-business-toolbar-row] .warehouse-group-tabs button {
+  min-height: 30px;
+  height: auto;
+  padding-inline: 14px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 15px;
+}
+.fc-redesign[data-management='overview'] .warehouse-group-tabs button[aria-selected='true'] {
+  background: white;
+  color: var(--ui-accent);
+}
+.fc-redesign[data-management='overview'] [data-business-toolbar-row] .warehouse-select-trigger {
+  min-width: 154px;
+}
+.fc-redesign[data-management='overview'] [data-business-toolbar-row] .warehouse-cycle-context {
+  padding-inline: 15px;
+  font-size: 14px;
+}
+.fc-redesign[data-management='overview'] [data-business-toolbar-row] .secondary-button {
+  min-width: 68px;
+  font-size: 14px;
+}
+.agent-root.fc-redesign[data-management='overview'] .workspace {
+  container-type: inline-size;
+  padding: 22px 12px 12px;
+}
+.fc-redesign[data-management='overview'] .workspace > .fc-compact-kpis {
+  gap: 12px;
+  margin: 0;
+}
+.fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-card {
+  justify-content: flex-start;
+  min-height: 132px;
+  padding: 16px;
+}
+.fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-title {
+  color: var(--ui-secondary, #4d5664);
+  font-size: 18px;
+  font-weight: 700;
+}
+.fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-card .kpi-value {
+  align-items: baseline;
+  column-gap: 5px;
+  margin: 14px 0 0;
+  font-size: 36px;
+  font-size: clamp(30px, 3.5cqi, 42px);
+  font-weight: 750;
+}
+.fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-value small {
+  margin: 0;
+  color: inherit;
+  font-size: 0.55em;
+  font-weight: 500;
+}
+.fc-redesign[data-management='overview'] .workspace > .fc-dashboard-insight {
+  min-height: 64px;
+  align-items: center;
+  gap: 18px;
+  margin: 22px 0 0;
+  padding: 12px 24px;
+  border: 1px solid #f2dadd;
+  border-radius: 10px;
+  background: #fbedef;
+  color: var(--ui-ink);
+  font-size: 16px;
+}
+.fc-redesign[data-management='overview'] .fc-dashboard-insight .analysis-label {
+  border-radius: 5px;
+  padding: 5px 12px;
+  font-size: 15px;
+  line-height: 1.3;
+}
+.fc-redesign[data-management='overview'] .fc-dashboard-insight .analysis-label::before {
+  display: none;
+}
+.fc-redesign[data-management='overview'] .fc-dashboard-insight p,
+.fc-redesign[data-management='overview'] .fc-insight-text summary {
+  font-size: inherit;
+}
+.fc-redesign[data-management='overview'] .fc-insight-text summary {
+  display: block;
+}
+.fc-redesign[data-management='overview'] .fc-insight-text summary::-webkit-details-marker {
+  display: none;
+}
+
+@container (max-width: 760px) {
+  .fc-redesign[data-management='overview'] .workspace > .fc-compact-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (max-width: 525px) {
+  .fc-redesign[data-management='overview'] .workspace > .fc-compact-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-card {
+    min-height: 102px;
+    padding: 12px;
+  }
+  .fc-redesign[data-management='overview'] .workspace > .fc-dashboard-insight {
+    gap: 12px;
+    padding: 10px 12px;
+  }
+}
+@container (max-width: 300px) {
+  .fc-redesign[data-management='overview'] .workspace > .fc-compact-kpis {
+    grid-template-columns: 1fr;
+  }
+}

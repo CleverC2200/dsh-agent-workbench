@@ -1595,17 +1595,18 @@
 
 .stockStatusBar {
   display: flex;
-  height: 7px;
+  height: 10px;
   overflow: hidden;
-  border-radius: 4px;
+  border-radius: 5px;
 }
 
 .stockStatusLabels {
   display: flex;
   flex-wrap: wrap;
   gap: 3px 8px;
-  margin-top: 4px;
-  font-size: 11px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ui-ink);
 }
 
 .stockStatusLabels > span {
