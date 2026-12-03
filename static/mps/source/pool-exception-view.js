@@ -39,6 +39,7 @@ export function poolSubmissionRows(exceptions, products, relations, categories) 
   return (exceptions?.report ?? [])
     .filter(
       (row) =>
+        row.quantity !== 0 &&
         matchesCategories(row.category || row.sourceCategory, categories) &&
         !(tags.get(JSON.stringify([row.base, row.code])) ?? []).some((source) =>
           ['新品', '下市品'].includes(source.transfer_tag?.trim()),
@@ -57,7 +58,6 @@ export function poolSubmissionRows(exceptions, products, relations, categories) 
               .filter(Boolean),
           ),
         ].join('；'),
-      大类: row.category || row.sourceCategory,
       月份: row.month,
       销售提报量: row.quantity,
       原因: row.reason,

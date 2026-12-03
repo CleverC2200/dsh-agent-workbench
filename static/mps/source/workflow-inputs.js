@@ -118,6 +118,7 @@ function workflowReportInputs(draft) {
       month: text(row['月份']),
       base: canonicalBaseName(row['基地']),
       code: text(row['产品编码']),
+      name: text(row['产品名称']),
       category: text(row['大类']),
       quantity: number(row[column]),
     }));
@@ -133,34 +134,45 @@ function workflowReportInputs(draft) {
       ? ['销售提报占比尚未同步']
       : issues;
   })();
+  const planRows = (draft.planRates ?? []).filter((row) => row['月份'] === draft.month);
+  const namedRowsByCode = Map.groupBy(
+    planRows.filter((row) => text(row['产品编码']) && text(row['产品名称'])),
+    (row) => text(row['产品编码']),
+  );
+  const basePlanRows = planRows.filter((row) => row['维度类型'] === '基地+产品');
   const planKeys = new Map();
-  for (const row of draft.planRates ?? []) {
-    if (row['维度类型'] !== '基地+产品' || row['月份'] !== draft.month) continue;
+  for (const row of basePlanRows) {
     const key = JSON.stringify([text(row['月份']), text(row['基地']), text(row['产品编码'])]);
     planKeys.set(key, (planKeys.get(key) ?? 0) + 1);
   }
-  const submittedReport = availableQuantity('report', reportColumn).filter(
-    (row) => row.month === draft.month,
-  );
+  const submittedReport = availableQuantity('report', reportColumn)
+    .filter((row) => row.month === draft.month)
+    .map((row) => ({
+      ...row,
+      name:
+        row.name ||
+        [
+          ...new Set((namedRowsByCode.get(row.code) ?? []).map((plan) => text(plan['产品名称']))),
+        ].join('；'),
+    }));
   const reportBasis =
     draft.reportSource === 'business'
-      ? (draft.planRates ?? [])
-          .filter((row) => row['维度类型'] === '基地+产品' && row['月份'] === draft.month)
-          .map((row) => ({
-            month: text(row['月份']),
-            base: canonicalBaseName(row['基地']),
-            code: text(row['产品编码']),
-            category: text(row['大类']),
-            group: text(row['物料组']),
-            series: text(row['系列']),
-            quantity:
-              reportIssues.length ||
-              planKeys.get(
-                JSON.stringify([text(row['月份']), text(row['基地']), text(row['产品编码'])]),
-              ) !== 1
-                ? null
-                : number(row['当前维度计划量']),
-          }))
+      ? basePlanRows.map((row) => ({
+          month: text(row['月份']),
+          base: canonicalBaseName(row['基地']),
+          code: text(row['产品编码']),
+          name: text(row['产品名称']),
+          category: text(row['大类']),
+          group: text(row['物料组']),
+          series: text(row['系列']),
+          quantity:
+            reportIssues.length ||
+            planKeys.get(
+              JSON.stringify([text(row['月份']), text(row['基地']), text(row['产品编码'])]),
+            ) !== 1
+              ? null
+              : number(row['当前维度计划量']),
+        }))
       : submittedReport;
   const submittedKeys = new Set(submittedReport.map(rowKey));
   const poolReport = [

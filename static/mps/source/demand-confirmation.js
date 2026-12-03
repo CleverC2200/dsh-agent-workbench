@@ -2821,10 +2821,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         h(
           Dialog,
           { title: '池外销售提报', close: () => setSubmissionWarningOpen(false) },
-          table(
-            ['基地', 'SKU', '产品名称', '大类', '月份', '销售提报量', '原因'],
-            submissionWarnings,
-          ),
+          table(['基地', 'SKU', '产品名称', '月份', '销售提报量', '原因'], submissionWarnings),
         ),
       versionOpen &&
         h(

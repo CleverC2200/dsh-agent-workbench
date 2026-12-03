@@ -66,6 +66,35 @@
 .wf-step-filters > .mps-download {
   margin-inline-start: auto;
 }
+.ap-app[data-step='process']
+  :is(
+    .dc-title-row,
+    .wf-step-filters,
+    .dc-version-switch,
+    .dc-version-fields,
+    .dc-version-actions
+  ) {
+  gap: 6px;
+}
+.ap-app[data-step='process'] .dc-title-row {
+  padding-block: 8px;
+}
+.ap-app[data-step='process'] .wf-step-filters select {
+  inline-size: 70px;
+}
+.ap-app[data-step='process'] .wf-step-filters input[type='search'] {
+  inline-size: 92px;
+}
+.ap-app[data-step='process'] .dc-version-fields .dc-version-select {
+  max-inline-size: 98px;
+}
+.ap-app[data-step='process'] :is(.dc-version-actions button, .dc-version-switch select) {
+  padding-inline: 7px;
+}
+.dc-page .wf-step-filters button.wf-step-download {
+  inline-size: 30px;
+  padding-inline: 0;
+}
 .wf-exception-reports {
   display: grid;
   gap: 12px;
@@ -620,9 +649,13 @@
   min-width: 0;
   white-space: nowrap;
 }
-.wf-processed-table {
-  width: 100%;
-  min-width: 920px;
+.wf-page .wf-processed-table {
+  --wf-demand-identity-width: 208px;
+  --wf-demand-metric-width: 104px;
+  min-width: calc(
+    var(--wf-demand-identity-width) + var(--wf-demand-metric-width) *
+      var(--wf-demand-metric-columns)
+  );
   table-layout: fixed;
   font-variant-numeric: tabular-nums;
 }
@@ -631,15 +664,13 @@
   min-width: 0;
 }
 .wf-page .wf-processed-table thead th {
-  height: 44px;
+  height: 40px;
   vertical-align: middle;
 }
 .wf-page .wf-processed-table tr > :first-child {
   position: sticky;
-  left: 0;
-  min-width: 230px;
-  max-width: 230px;
-  width: 230px;
+  inset-inline-start: 0;
+  width: var(--wf-demand-identity-width);
   z-index: 2;
   background: var(--workbench-surface);
   text-align: left;
@@ -783,9 +814,16 @@
 
 .wf-page .wf-processed-table th,
 .wf-page .wf-processed-table td {
-  padding: 10px 8px;
+  padding: 6px;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+.wf-page .wf-processed-table :is(th, td):not(:first-child) {
+  text-align: end;
+}
+.wf-page .wf-processed-table td {
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 .wf-source-value small,
 .wf-demand-reference {
@@ -796,8 +834,8 @@
 .wf-demand-reference {
   display: grid;
   justify-items: end;
-  gap: 4px;
-  margin-block-start: 8px;
+  gap: 2px;
+  margin-block-start: 4px;
 }
 .wf-page .wf-processed-table .mps-batch-input {
   width: 100%;

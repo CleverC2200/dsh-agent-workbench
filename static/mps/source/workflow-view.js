@@ -646,11 +646,11 @@ export function createWorkflow(
         ),
         body,
       );
-    const select = (label, value, values, setter) =>
+    const select = (label, value, values, setter, caption = label) =>
       h(
         'label',
         null,
-        label,
+        caption,
         h(
           'select',
           {
@@ -1115,14 +1115,14 @@ export function createWorkflow(
     const filterBar = h(
       'div',
       { className: 'wf-filters wf-step-filters', role: 'group', 'aria-label': '当前步骤筛选' },
-      select('月份筛选', month, result.months, setMonth),
-      select('基地筛选', base, bases, setBase),
+      select('月份筛选', month, result.months, setMonth, step === 'process' ? '月份' : '月份筛选'),
+      select('基地筛选', base, bases, setBase, step === 'process' ? '基地' : '基地筛选'),
       ['capacity', 'report'].includes(step) &&
         select('大类筛选', category, categories, setCategory),
       h(
         'label',
         null,
-        '搜索',
+        step !== 'process' && '搜索',
         h('input', {
           type: 'search',
           'aria-label': '搜索当前步骤',
@@ -1155,17 +1155,16 @@ export function createWorkflow(
         result.scopeCoverage !== 'national' && h('p', null, '按当前产品池汇总'),
       ),
       step === 'process' &&
-        h(
-          'button',
-          {
-            className: 'mps-download',
-            onClick: () => {
-              const { columns, rows } = workflowExport(processFields, true);
-              return downloadCsv(`${draft.month}-需求拆分.csv`, columns, rows);
-            },
+        h('button', {
+          className: 'mps-download wf-step-download',
+          type: 'button',
+          'aria-label': '下载需求拆分',
+          title: '下载需求拆分',
+          onClick: () => {
+            const { columns, rows } = workflowExport(processFields, true);
+            return downloadCsv(`${draft.month}-需求拆分.csv`, columns, rows);
           },
-          '下载需求拆分',
-        ),
+        }),
     );
     const undoShare = (rowId) => {
       const shares = (draft.adjustments?.shares ?? []).filter((item) => item.rowId !== rowId);
@@ -1753,11 +1752,40 @@ export function createWorkflow(
               card(
                 '既有库存变动确认',
                 h(
-                  react.Fragment,
-                  null,
+                  ReportPage,
+                  {
+                    view,
+                    stateKey: 'Workflow.movementsPage',
+                    label: '既有库存变动',
+                    rows: movementRows,
+                  },
+                  (visible) =>
+                    table(
+                      '既有库存变动确认',
+                      [
+                        '月份',
+                        '基地',
+                        'SKU',
+                        '产品名称',
+                        '既有生产入库',
+                        '既有在途入库',
+                        '既有调入',
+                        '既有调出',
+                        '计算采用来源',
+                        '人工来源',
+                        '确认原因',
+                        '确认时间',
+                        '操作',
+                      ],
+                      visible.map(renderMovementRow),
+                    ),
+                ),
+                h(
+                  'div',
+                  { className: 'wf-card-actions' },
                   h(
                     'label',
-                    null,
+                    { className: 'wf-check' },
                     h('input', {
                       type: 'checkbox',
                       'aria-label': '显示全部既有库存记录',
@@ -1766,37 +1794,7 @@ export function createWorkflow(
                     }),
                     '显示全部既有库存记录',
                   ),
-                  h(
-                    ReportPage,
-                    {
-                      view,
-                      stateKey: 'Workflow.movementsPage',
-                      label: '既有库存变动',
-                      rows: movementRows,
-                    },
-                    (visible) =>
-                      table(
-                        '既有库存变动确认',
-                        [
-                          '月份',
-                          '基地',
-                          'SKU',
-                          '产品名称',
-                          '既有生产入库',
-                          '既有在途入库',
-                          '既有调入',
-                          '既有调出',
-                          '计算采用来源',
-                          '人工来源',
-                          '确认原因',
-                          '确认时间',
-                          '操作',
-                        ],
-                        visible.map(renderMovementRow),
-                      ),
-                  ),
                 ),
-                null,
                 h(
                   CalculationHelp,
                   { title: '既有库存变动 · 口径说明' },

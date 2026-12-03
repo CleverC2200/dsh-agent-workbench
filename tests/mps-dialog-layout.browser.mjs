@@ -22,15 +22,18 @@ async function fixture(t) {
         : { sub_category: '点心', plannum_total: 8, allnum_total: 9 };
       const detail = queryId === 'products.detail' || queryId === 'facts.report';
       const rows = queryId.endsWith('.count')
-        ? [{ total: queryId === 'products.count' ? 25 : queryId === 'facts.report.count' ? 45 : 0 }]
+        ? [{ total: queryId === 'products.count' ? 25 : queryId === 'facts.report.count' ? 46 : 0 }]
         : detail
-          ? Array.from({ length: queryId === 'products.detail' ? 25 : 45 }, (_, index) => ({
+          ? Array.from({ length: queryId === 'products.detail' ? 25 : 46 }, (_, index) => ({
               ...Object.fromEntries(
                 config.queries[queryId].columns.map((column) => [column, null]),
               ),
               belong_base: '华南',
               material_code: `OUT${index}`,
               ...fields,
+              ...(queryId === 'facts.report' && index === 45
+                ? { plannum_total: 0, allnum_total: 0 }
+                : {}),
             }))
           : [];
       return {
@@ -81,6 +84,7 @@ test('长表弹窗滚动后表头贴齐正文顶端，横向滚动和关闭保�
   await bell.click();
   const dialog = frame.getByRole('dialog', { name: '池外销售提报', exact: true });
   await expect(dialog.getByRole('row')).toHaveCount(46);
+  await expect(dialog.getByRole('cell', { name: 'OUT45', exact: true })).toHaveCount(0);
   await capture(page, 'pool-before-scroll');
   const body = dialog.locator('.dc-dialog-body');
   await body.evaluate((element) => {

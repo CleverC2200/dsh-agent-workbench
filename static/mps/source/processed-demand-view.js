@@ -794,7 +794,7 @@ export function createProcessedDemand(
           { scope: 'row' },
           h(
             'div',
-            { className: 'wf-demand-identity', style: { paddingInlineStart: depth * 18 } },
+            { className: 'wf-demand-identity', style: { paddingInlineStart: depth * 16 } },
             children
               ? h(
                   'button',
@@ -1141,7 +1141,7 @@ export function createProcessedDemand(
         {
           className: 'wf-processed-table',
           'aria-label': '加工后的需求明细',
-          style: { minWidth: `${230 + (detailColumns.length - 1) * 128}px` },
+          style: { '--wf-demand-metric-columns': detailColumns.length - 1 },
         },
         h(
           'thead',

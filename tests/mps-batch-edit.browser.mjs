@@ -318,16 +318,22 @@ test('seven pages retain readable compact headers and contained toolbars at desk
           row.locator('.dc-version-switch').boundingBox(),
         ]);
         const verticalCenter = (box) => box.y + box.height / 2;
+        if (name === '需求加工与收敛' && width >= 1200) {
+          assert.ok(
+            Math.abs(verticalCenter(versions) - verticalCenter(head)) <= 4,
+            `${name} ${width}px 版本操作和标题同排`,
+          );
+        }
         for (const control of await controls.all()) {
           const bounds = await control.boundingBox();
           assert.ok(
             bounds.x >= rowBounds.x && bounds.x + bounds.width <= rowBounds.x + rowBounds.width + 1,
             `${name} ${width}px 筛选保留在抬头内`,
           );
-          if (width === 1550) {
+          if (width === 1550 || (name === '需求加工与收敛' && width === 1200)) {
             assert.ok(
               Math.abs(verticalCenter(bounds) - verticalCenter(head)) <= 4,
-              `${name} 1550px 标题和筛选同排`,
+              `${name} ${width}px 标题和筛选同排`,
             );
           }
         }
