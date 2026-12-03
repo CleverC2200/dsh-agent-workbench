@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { expect } from '@playwright/test';
 import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
+import { authorPage } from './helpers/author-page.mjs';
 const config = JSON.parse(await readFile('lib/static/mps/sql.config.json', 'utf8'));
 function fixture({ queryId, parameters }) {
   const query = config.queries[queryId];
@@ -122,4 +123,68 @@ test('a late previous-version budget cannot populate the newly selected month', 
   release();
   await expect(summary).not.toContainText('50.00%');
   await expect(summary).toContainText('800');
+});
+
+test('company budget stays blank on category and product rows', async (t) => {
+  const { frame } = await mpsPage(t, config, (request) => {
+    const response = fixture(request);
+    if (request.queryId === 'products.count') response.rows = [{ total: 1 }];
+    if (request.queryId === 'products.detail')
+      response.rows = [
+        {
+          ...Object.fromEntries(
+            config.queries['products.detail'].columns.map((column) => [column, null]),
+          ),
+          stat_period: request.parameters.month,
+          target_base: '郑州',
+          material_code: 'A',
+          material_name: '汤圆产品',
+          responsible_item: '汤圆',
+          series: '系列',
+          product_item: 'G',
+          source_rows: 1,
+        },
+      ];
+    return response;
+  });
+  await openProcess(frame);
+  const summary = frame.getByRole('table', { name: '大类需求总表', exact: true });
+  await expect(summary).toContainText('50.00%');
+  const category = summary.getByRole('row').filter({ hasText: '汤圆' });
+  await expect(category).toHaveCount(1);
+  await expect(category).not.toContainText('50.00%');
+  await frame.getByLabel('搜索当前步骤', { exact: true }).fill('A');
+  const product = frame
+    .getByRole('table', { name: '加工后的需求明细', exact: true })
+    .getByRole('row')
+    .filter({ hasText: 'SKU · A 汤圆产品' });
+  await expect(product).not.toHaveCount(0);
+  for (const row of await product.all()) await expect(row).not.toContainText('50.00%');
+});
+
+test('partial source fields preserve the APS company subtotal rate and show its limitation', async (t) => {
+  const { frame } = await mpsPage(t, config, (request) => {
+    const result = fixture(request);
+    if (request.queryId === 'page.budget-performance')
+      Object.assign(result.rows[0], {
+        missing_budget_keys: 1,
+        missing_income_records: 2,
+        invalid: 3,
+      });
+    return result;
+  });
+  await openProcess(frame);
+  await expect(frame.getByRole('table', { name: '大类需求总表', exact: true })).toContainText(
+    '50.00%',
+  );
+  await expect(frame.getByText(/预算原始字段缺1项.*实绩原始字段缺2项/)).toBeVisible();
+});
+
+test('a local page without SQL configuration keeps the third step readable and reports an unavailable budget', async (t) => {
+  const page = await authorPage(t);
+  await page.evaluate(() => window.openAuthor('mps', 1200));
+  const frame = page.frameLocator('iframe');
+  await openProcess(frame);
+  await expect(frame.getByRole('table', { name: '大类需求总表', exact: true })).toBeVisible();
+  await expect(frame.getByText('本地页面未配置销售预算来源。', { exact: false })).toBeVisible();
 });

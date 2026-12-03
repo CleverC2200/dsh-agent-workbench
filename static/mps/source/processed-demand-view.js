@@ -32,7 +32,9 @@ const comparison = (value) =>
 const forecastQuantity = (value) => value?.quantity ?? value?.knownQuantity ?? null;
 const adjustmentDepth = { 'category-total': 0, 'group-total': 2, 'base-sku': 4 };
 const label = (entry) =>
-  [entry.category, entry.group, entry.code, entry.base, entry.month].filter(Boolean).join(' ');
+  [entry.category, entry.group, entry.code, entry.name, entry.base, entry.month]
+    .filter(Boolean)
+    .join(' ');
 
 export function createProcessedDemand(
   react,
@@ -71,6 +73,19 @@ export function createProcessedDemand(
     batch,
     filters = {},
   }) {
+    const productName = (entry) =>
+      [
+        ...new Set(
+          (draft.products ?? [])
+            .filter(
+              (product) =>
+                product['产品编码'] === entry.code &&
+                (!entry.base || !product['基地'] || product['基地'] === entry.base),
+            )
+            .map((product) => product['产品名称'])
+            .filter(Boolean),
+        ),
+      ].join('；');
     const budgetScope = JSON.stringify([
       draft.id,
       draft.month,
@@ -89,34 +104,42 @@ export function createProcessedDemand(
       next.setUTCMonth(next.getUTCMonth() + 1);
       const end = next.toISOString().slice(0, 10);
       const asOf = new Date(next.valueOf() - 86400000).toISOString().slice(0, 10);
-      const config = JSON.parse(document.getElementById('agent-sql-config').textContent);
-      createMpsQueryClient(config)
-        .read(
-          'page.budget-performance',
-          {
-            start_month: month.replace('-', ''),
-            end_month_exclusive: end.slice(0, 7).replace('-', ''),
-            as_of: asOf,
-            start: `${month.replace('-', '')}01`,
-            end_exclusive: end.replaceAll('-', ''),
-            page_size: 1,
-            offset: 0,
-          },
-          {
-            signal: controller.signal,
-            requiredColumns: [
-              'source_basis',
-              'month',
-              'budget',
-              'actual',
-              'budget_keys',
-              'income_keys',
-              'missing_budget_keys',
-              'missing_income_records',
-            ],
-          },
-        )
-        .then(({ rows }) => {
+      Promise.resolve()
+        .then(async () => {
+          const element = document.getElementById('agent-sql-config');
+          if (!element)
+            throw Object.assign(Error('本地页面未配置销售预算来源。'), {
+              code: 'MPS_BUDGET_NOT_CONFIGURED',
+            });
+          const config = JSON.parse(element.textContent);
+          const result = await createMpsQueryClient(config).read(
+            'page.budget-performance',
+            {
+              start_month: month.replace('-', ''),
+              end_month_exclusive: end.slice(0, 7).replace('-', ''),
+              as_of: asOf,
+              start: `${month.replace('-', '')}01`,
+              end_exclusive: end.replaceAll('-', ''),
+              page_size: 1,
+              offset: 0,
+            },
+            {
+              signal: controller.signal,
+              requiredColumns: [
+                'source_basis',
+                'month',
+                'budget',
+                'actual',
+                'budget_keys',
+                'income_keys',
+                'missing_budget_keys',
+                'missing_income_records',
+              ],
+            },
+          );
+          return { ...result, missingValuePolicy: config.budgetMissingValuePolicy };
+        })
+        .then(({ rows, missingValuePolicy }) => {
           if (controller.signal.aborted) return;
           const row =
             rows.length === 1 &&
@@ -127,23 +150,43 @@ export function createProcessedDemand(
           const numeric = (value) =>
             value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
           const budget =
-            row && Number(row.budget_keys) > 0 && numeric(row.missing_budget_keys) === 0
+            row &&
+            Number(row.budget_keys) > 0 &&
+            (missingValuePolicy === 'zero' || numeric(row.missing_budget_keys) === 0)
               ? numeric(row.budget)
               : null;
           const actual =
-            row && Number(row.income_keys) > 0 && numeric(row.missing_income_records) === 0
+            row &&
+            Number(row.income_keys) > 0 &&
+            (missingValuePolicy === 'zero' || numeric(row.missing_income_records) === 0)
               ? numeric(row.actual)
               : null;
           setBudgetRead({
             scope: budgetScope,
             status: 'ready',
             budget,
+            issues: row
+              ? [
+                  [row.missing_budget_keys, '预算'],
+                  [row.missing_income_records, '实绩'],
+                ]
+                  .filter(([count]) => Number(count) > 0)
+                  .map(([count, name]) => `${name}原始字段缺${count}项`)
+                  .join('；')
+              : '',
             rate: budget > 0 && actual !== null ? actual / budget : null,
           });
         })
         .catch((error) => {
           if (!controller.signal.aborted)
-            setBudgetRead({ scope: budgetScope, status: 'error', error: readFailure(error).text });
+            setBudgetRead({
+              scope: budgetScope,
+              status: 'error',
+              error:
+                error.code === 'MPS_BUDGET_NOT_CONFIGURED'
+                  ? error.message
+                  : readFailure(error).text,
+            });
         });
       return stop;
     }, [budgetScope, budgetRetry]);
@@ -174,6 +217,7 @@ export function createProcessedDemand(
       'p',
       { role: 'status', className: 'wf-note' },
       `${result.shipmentMonth}销售月度预算采用全公司源本币金额及完整未税实绩，仅全国行展示。${budget?.status === 'error' ? budget.error : budget?.status !== 'ready' ? '读取中…' : budget.budget === null ? '预算缺失，达成率不可算。' : budget.budget === 0 ? '预算为0，达成率不可算。' : budget.rate === null ? '实绩缺失，达成率不可算。' : ''}`,
+      budget?.issues && `${budget.issues}；金额及达成率沿用产销协同的公司汇总口径。`,
       budget?.status === 'error' &&
         h('button', { onClick: () => setBudgetRetry((value) => value + 1) }, '重试销售预算'),
     );
@@ -1188,7 +1232,7 @@ export function createProcessedDemand(
         h(
           'div',
           { className: 'wf-card-actions' },
-          h('span', { className: 'dc-card-note' }, '单位：件'),
+          h('span', { className: 'dc-card-note' }, '需求数量单位：件；预算金额单位：源本币'),
           h('button', { className: 'mps-download', onClick: exportSummary }, '下载大类需求总表'),
         ),
       ),
@@ -1208,7 +1252,7 @@ export function createProcessedDemand(
           h(
             'span',
             { className: 'dc-card-note' },
-            `${new Set(rows.map((row) => row.code)).size}个单品 · ${new Set(rows.map((row) => row.base)).size}个基地 · 单位：件`,
+            `${new Set(rows.map((row) => row.code)).size}个单品 · ${new Set(rows.map((row) => row.base)).size}个基地 · 需求数量单位：件；预算金额单位：源本币`,
           ),
           h('label', { htmlFor: hierarchyId }, '需求层级视角'),
           h(
@@ -1249,7 +1293,14 @@ export function createProcessedDemand(
                   if (item.kind === 'quantities') {
                     try {
                       const [month, category, group, , code, base] = JSON.parse(item.key);
-                      identity = label({ month, category, group, code, base });
+                      identity = label({
+                        month,
+                        category,
+                        group,
+                        code,
+                        base,
+                        name: productName({ code, base }),
+                      });
                     } catch {}
                   }
                   return [
@@ -1283,7 +1334,7 @@ export function createProcessedDemand(
               '当前固定数量',
               ['对象', '固定数量', '原因', '时间', '操作'],
               fixedQuantities.map((item) => [
-                label(item),
+                label({ ...item, name: productName(item) }),
                 number(item.quantity),
                 item.reason,
                 item.at,

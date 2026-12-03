@@ -25,6 +25,7 @@ const apsConfig = JSON.parse(
   await readFile(new URL('../business/inventory-apsplan/sql.config.json', import.meta.url), 'utf8'),
 );
 mpsConfig.queries['page.budget-performance'] = apsConfig.queries['page.budget-performance'];
+mpsConfig.budgetMissingValuePolicy = apsConfig.missingValuePolicy;
 await writeFile(new URL('mps/sql.config.json', outputs), JSON.stringify(mpsConfig, null, 2) + '\n');
 for (const page of ['category', 'mps']) {
   const root = new URL(`../static/${page}/source/`, import.meta.url);
