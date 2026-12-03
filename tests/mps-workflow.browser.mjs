@@ -29,6 +29,7 @@ import * as XLSX from 'xlsx-republish';
 import {
   mpsPageWithExactProductPeriod as mpsPage,
   openMpsCategoryFilter,
+  openMpsProductDetails,
 } from './helpers/mps-page.mjs';
 
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
@@ -723,6 +724,7 @@ test('MPS configuration keeps accepted production days, explicit weight and assi
     '选择产品关系CSV或Excel',
     '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,产品甲,汤圆,系列甲,组甲,,',
   );
+  await expect(await openMpsProductDetails(frame)).toContainText('产品甲');
   await seedUnitWeights(frame, [{ base: '郑州', code: 'A', tonsPerPiece: 0.02 }]);
   await workflowStep(frame, '约束与配置');
   await beginAdjustment(frame);
