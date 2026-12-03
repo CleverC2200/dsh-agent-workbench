@@ -1,3 +1,4 @@
+import { createMpsQueryClient, readFailure, cancelOnSourceReset } from './mps-read.js';
 import { compareBusinessRows, createTablePresentation } from './table-presentation.js';
 import { mpsLocalDraftSchema } from '../../../src/mps-local-draft.ts';
 import { createDemandAdjustmentUpload } from './demand-adjustment-upload.js';
@@ -57,6 +58,7 @@ export function createProcessedDemand(
   const DemandDiagnostics = createDemandDiagnostics(react, { downloadCsv });
   return function ProcessedDemand({
     view,
+    scopeGeneration,
     draft,
     result,
     rows,
@@ -69,6 +71,112 @@ export function createProcessedDemand(
     batch,
     filters = {},
   }) {
+    const budgetScope = JSON.stringify([
+      draft.id,
+      draft.month,
+      result.shipmentMonth,
+      scopeGeneration,
+    ]);
+    const [budgetRead, setBudgetRead] = useStepViewField(react, view, 'monthlyBudget', null);
+    const [budgetRetry, setBudgetRetry] = react.useState(0);
+    react.useEffect(() => {
+      if (budgetRead?.scope === budgetScope && budgetRead.status === 'ready') return;
+      const controller = new AbortController();
+      const stop = cancelOnSourceReset(() => controller.abort());
+      setBudgetRead({ scope: budgetScope, status: 'loading' });
+      const month = result.shipmentMonth;
+      const next = new Date(`${month}-01T00:00:00Z`);
+      next.setUTCMonth(next.getUTCMonth() + 1);
+      const end = next.toISOString().slice(0, 10);
+      const asOf = new Date(next.valueOf() - 86400000).toISOString().slice(0, 10);
+      const config = JSON.parse(document.getElementById('agent-sql-config').textContent);
+      createMpsQueryClient(config)
+        .read(
+          'page.budget-performance',
+          {
+            start_month: month.replace('-', ''),
+            end_month_exclusive: end.slice(0, 7).replace('-', ''),
+            as_of: asOf,
+            start: `${month.replace('-', '')}01`,
+            end_exclusive: end.replaceAll('-', ''),
+            page_size: 1,
+            offset: 0,
+          },
+          {
+            signal: controller.signal,
+            requiredColumns: [
+              'source_basis',
+              'month',
+              'budget',
+              'actual',
+              'budget_keys',
+              'income_keys',
+              'missing_budget_keys',
+              'missing_income_records',
+            ],
+          },
+        )
+        .then(({ rows }) => {
+          if (controller.signal.aborted) return;
+          const row =
+            rows.length === 1 &&
+            rows[0].month === month.replace('-', '') &&
+            rows[0].source_basis === 'MONTHLY_BUDGET_UNTAXED_INCOME'
+              ? rows[0]
+              : null;
+          const numeric = (value) =>
+            value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
+          const budget =
+            row && Number(row.budget_keys) > 0 && numeric(row.missing_budget_keys) === 0
+              ? numeric(row.budget)
+              : null;
+          const actual =
+            row && Number(row.income_keys) > 0 && numeric(row.missing_income_records) === 0
+              ? numeric(row.actual)
+              : null;
+          setBudgetRead({
+            scope: budgetScope,
+            status: 'ready',
+            budget,
+            rate: budget > 0 && actual !== null ? actual / budget : null,
+          });
+        })
+        .catch((error) => {
+          if (!controller.signal.aborted)
+            setBudgetRead({ scope: budgetScope, status: 'error', error: readFailure(error).text });
+        });
+      return stop;
+    }, [budgetScope, budgetRetry]);
+    const budget = budgetRead?.scope === budgetScope ? budgetRead : null;
+    const budgetColumns = ['销售月度预算', '销售月度预算达成率'];
+    const budgetValues = (national) =>
+      national
+        ? [
+            budget?.budget ?? null,
+            budget?.rate == null ? null : `${(budget.rate * 100).toFixed(2)}%`,
+          ]
+        : [null, null];
+    const budgetCells = (national) =>
+      budgetValues(national).map((value, index) =>
+        !national
+          ? ''
+          : value == null
+            ? '—'
+            : index === 0
+              ? new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(value)
+              : value,
+      );
+    const budgetExport = (national) =>
+      Object.fromEntries(
+        budgetColumns.map((column, index) => [column, budgetValues(national)[index]]),
+      );
+    const budgetNotice = h(
+      'p',
+      { role: 'status', className: 'wf-note' },
+      `${result.shipmentMonth}销售月度预算采用全公司源本币金额及完整未税实绩，仅全国行展示。${budget?.status === 'error' ? budget.error : budget?.status !== 'ready' ? '读取中…' : budget.budget === null ? '预算缺失，达成率不可算。' : budget.budget === 0 ? '预算为0，达成率不可算。' : budget.rate === null ? '实绩缺失，达成率不可算。' : ''}`,
+      budget?.status === 'error' &&
+        h('button', { onClick: () => setBudgetRetry((value) => value + 1) }, '重试销售预算'),
+    );
     const [expanded, setExpanded] = useStepViewField(
       react,
       view,
@@ -437,6 +545,7 @@ export function createProcessedDemand(
     ];
     const summaryColumns = [
       '大类',
+      ...budgetColumns,
       `${result.shipmentMonth} 本月预估发货`,
       `M+1 ${months[0]} 销售提报总量`,
       ...months
@@ -506,6 +615,7 @@ export function createProcessedDemand(
       };
       return [
         category ?? '全国',
+        ...budgetCells(category === null),
         comparison(compare?.shipment),
         sourceCell(report),
         ...months.slice(0, 3).flatMap((month, index) => {
@@ -596,6 +706,7 @@ export function createProcessedDemand(
         : hierarchy === 'base'
           ? '基地 / 大类 / 物料组 / SKU'
           : '全国 / 基地 / 大类 / 物料组 / SKU',
+      ...budgetColumns,
       `${result.shipmentMonth} 本月预估发货（可调整）`,
       `M+1 ${months[0]} 计划提报`,
       ...months
@@ -683,6 +794,9 @@ export function createProcessedDemand(
               ),
           ),
         ),
+        ...budgetCells(entry.kind === 'national').map((value, index) =>
+          h('td', { key: budgetColumns[index] }, value),
+        ),
         h(
           'td',
           null,
@@ -757,6 +871,9 @@ export function createProcessedDemand(
         'tr',
         { key: 'scope-total', className: 'wf-demand-row wf-demand-total' },
         h('th', { scope: 'row' }, scopeLabel),
+        ...budgetCells(scopeLabel === '全国合计').map((value, index) =>
+          h('td', { key: budgetColumns[index] }, value),
+        ),
         h('td', null, sourceCell(total.shipmentEffective)),
         h('td', null, sourceCell(total.report)),
         ...months.flatMap((month, index) => {
@@ -828,6 +945,7 @@ export function createProcessedDemand(
       const columns = [
         '评估版本',
         '评估月份',
+        ...budgetColumns,
         '粒度',
         '月份',
         ...(festival ? ['推算口径'] : []),
@@ -891,6 +1009,7 @@ export function createProcessedDemand(
             return {
               ...context,
               粒度: scopeLabel,
+              ...budgetExport(scopeLabel === '全国合计'),
               月份: month,
               推算口径: demandBasisLabel(festival, month),
               计算用历史数量: total.history.quantity,
@@ -940,6 +1059,8 @@ export function createProcessedDemand(
                 大类: entry.category,
                 物料组: entry.group,
                 产品编码: entry.code,
+                产品名称: entry.code ? data.full[0]?.name : undefined,
+                ...budgetExport(entry.kind === 'national'),
                 计算用历史数量: data.history.quantity,
                 历史期间: `${result.comparisonSources.historyPeriod.start}至${result.comparisonSources.historyPeriod.end}`,
                 系统需求数量: sum(selected, 'systemDemand'),
@@ -1008,6 +1129,7 @@ export function createProcessedDemand(
         categorySummaries.map(({ category, compare, report }) => {
           const values = [
             category ?? '全国',
+            ...budgetValues(category === null),
             compare?.shipment.quantity ?? compare?.shipment.knownQuantity,
             report.quantity ?? report.knownQuantity,
             ...months.slice(0, 3).flatMap((month, index) => {
@@ -1057,7 +1179,12 @@ export function createProcessedDemand(
       null,
       card(
         '大类需求总表',
-        table('大类需求总表', summaryColumns.map(periodHeader), summaryRows),
+        h(
+          react.Fragment,
+          null,
+          budgetNotice,
+          table('大类需求总表', summaryColumns.map(periodHeader), summaryRows),
+        ),
         h(
           'div',
           { className: 'wf-card-actions' },

@@ -452,6 +452,16 @@ test('MPS keeps source review in cards and opens current-period final results af
   await expect(review).not.toContainText('公式：');
   await expect(review.locator('th')).toHaveText(['名称', '数量合计（件）']);
   await review.getByRole('button', { name: '关闭弹窗', exact: true }).click();
+  await source.getByRole('button', { name: /^产品 / }).click();
+  const productReview = frame.getByRole('dialog', {
+    name: '计划提报 · 2026-12 · 产品编码核对',
+    exact: true,
+  });
+  await expect(productReview.locator('th')).toHaveText(['产品编码', '产品名称', '数量合计（件）']);
+  await expect(productReview.getByRole('row').filter({ hasText: 'P1' }).first()).toContainText(
+    '产品',
+  );
+  await productReview.getByRole('button', { name: '关闭弹窗', exact: true }).click();
   await source.getByRole('button', { name: '预览当前明细', exact: true }).click();
   await expect(
     frame.getByRole('dialog', { name: '计划提报 · 2026-12 · 明细核对', exact: true }),

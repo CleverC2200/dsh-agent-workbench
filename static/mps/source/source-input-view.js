@@ -602,6 +602,23 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         来源: row.source === 'report' ? '销售提报' : '上一财年发货',
         基地: row.base,
         产品编码: row.code,
+        产品名称:
+          row.name ||
+          [
+            ...new Set(
+              [
+                ...(draft.report ?? []),
+                ...(draft.history ?? []),
+                ...(draft.historyAnnual?.periods ?? []).flatMap((period) => period.rows ?? []),
+              ]
+                .filter(
+                  (item) =>
+                    item['产品编码'] === row.code && (!item['基地'] || item['基地'] === row.base),
+                )
+                .map((item) => item['产品名称'])
+                .filter(Boolean),
+            ),
+          ].join('；'),
         数量: row.quantity,
         原分类: row.category ?? '',
         未对应原因: row.reason,
@@ -609,7 +626,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     const previewRows = isShare ? (showExcluded ? excludedRows : shareRows) : historicalRows;
     const previewColumns = isShare
       ? showExcluded
-        ? ['来源', '基地', '产品编码', '数量', '原分类', '未对应原因']
+        ? ['来源', '基地', '产品编码', '产品名称', '数量', '原分类', '未对应原因']
         : showLayers
           ? shareColumns
           : [

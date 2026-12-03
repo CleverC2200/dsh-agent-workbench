@@ -18,6 +18,14 @@ await cp(new URL('../static/', import.meta.url), outputs, {
   recursive: true,
   filter: (source) => !source.endsWith('/source'),
 });
+const mpsConfig = JSON.parse(
+  await readFile(new URL('../static/mps/sql.config.json', import.meta.url), 'utf8'),
+);
+const apsConfig = JSON.parse(
+  await readFile(new URL('../business/inventory-apsplan/sql.config.json', import.meta.url), 'utf8'),
+);
+mpsConfig.queries['page.budget-performance'] = apsConfig.queries['page.budget-performance'];
+await writeFile(new URL('mps/sql.config.json', outputs), JSON.stringify(mpsConfig, null, 2) + '\n');
 for (const page of ['category', 'mps']) {
   const root = new URL(`../static/${page}/source/`, import.meta.url);
   const source = JSON.parse(await readFile(new URL('SOURCE.json', root), 'utf8'));

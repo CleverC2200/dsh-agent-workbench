@@ -1,0 +1,125 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { expect } from '@playwright/test';
+import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs';
+import { mpsDownloadText } from './helpers/mps-download.mjs';
+const config = JSON.parse(await readFile('lib/static/mps/sql.config.json', 'utf8'));
+function fixture({ queryId, parameters }) {
+  const query = config.queries[queryId];
+  const row =
+    queryId === 'page.budget-performance'
+      ? {
+          source_basis: 'MONTHLY_BUDGET_UNTAXED_INCOME',
+          month: parameters.start_month,
+          budget: 300,
+          actual: 150,
+          budget_keys: 2,
+          income_keys: 2,
+          missing_budget_keys: 0,
+          missing_income_records: 0,
+          invalid: 0,
+          matched_budget: 100,
+          matched_income: 80,
+        }
+      : null;
+  return {
+    rows: row ? [row] : queryId.endsWith('.count') ? [{ total: 0 }] : [],
+    returnedColumns: query.resultColumns ?? query.columns,
+    configVersion: 'budget-fixture',
+  };
+}
+async function openProcess(frame, month = '2026-12') {
+  await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
+  const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
+  await dialog.getByLabel('评估月份', { exact: true }).fill(month);
+  await dialog.getByRole('button', { name: '创建本地版本', exact: true }).click();
+  await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+}
+test('third step shows full-company monthly budget once in both national tables and exports it', async (t) => {
+  const { page, frame, calls } = await mpsPage(t, config, fixture);
+  await openProcess(frame);
+  const summary = frame.getByRole('table', { name: '大类需求总表', exact: true });
+  await expect(summary.getByRole('columnheader', { name: /销售月度预算达成率/ })).toBeVisible();
+  await expect(summary).toContainText('50.00%');
+  await expect(frame.getByRole('table', { name: '加工后的需求明细', exact: true })).toContainText(
+    '50.00%',
+  );
+  const request = calls.filter((row) => row.queryId === 'page.budget-performance');
+  assert.equal(request.length, 1);
+  assert.deepEqual(request[0].parameters, {
+    start_month: '202611',
+    end_month_exclusive: '202612',
+    as_of: '2026-11-30',
+    start: '20261101',
+    end_exclusive: '20261201',
+    page_size: 1,
+    offset: 0,
+  });
+  const pending = page.waitForEvent('download');
+  await frame.getByRole('button', { name: '下载大类需求总表', exact: true }).click();
+  const csv = await mpsDownloadText(await (await pending).path());
+  assert.match(csv, /销售月度预算/);
+  assert.match(csv, /300/);
+  assert.match(csv, /50.00%/);
+  await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
+  await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+  await expect(summary).toContainText('50.00%');
+  assert.equal(calls.filter((row) => row.queryId === 'page.budget-performance').length, 1);
+});
+
+test('zero budget and missing company dimensions stay distinct from a denied read', async (t) => {
+  let state = 'zero';
+  const { frame, calls } = await mpsPage(t, config, (request) => {
+    if (request.queryId !== 'page.budget-performance') return fixture(request);
+    if (state === 'denied')
+      return { failure: { reasonCode: 'RESOURCE_NOT_IN_DATASET', message: 'not granted to MPS' } };
+    const response = fixture(request);
+    Object.assign(
+      response.rows[0],
+      state === 'zero' ? { budget: 0 } : { budget: 0, budget_keys: 0 },
+    );
+    return response;
+  });
+  await openProcess(frame);
+  await expect(frame.getByText('预算为0，达成率不可算。', { exact: false })).toBeVisible();
+  await expect(frame.getByRole('table', { name: '大类需求总表', exact: true })).not.toContainText(
+    'Infinity',
+  );
+  state = 'missing';
+  await openProcess(frame, '2027-01');
+  await expect(frame.getByText('预算缺失，达成率不可算。', { exact: false })).toBeVisible();
+  state = 'denied';
+  await openProcess(frame, '2027-02');
+  await expect(
+    frame.getByText('所需数据源尚未启用或发布，请联系管理员核对。', { exact: false }),
+  ).toBeVisible();
+  assert.equal(calls.filter((row) => row.queryId === 'page.budget-performance').length, 3);
+});
+
+test('a late previous-version budget cannot populate the newly selected month', async (t) => {
+  let release;
+  const { frame, calls } = await mpsPage(t, config, (request) => {
+    if (
+      request.queryId === 'page.budget-performance' &&
+      request.parameters.start_month === '202611'
+    )
+      return new Promise((resolve) => {
+        release = () => resolve(fixture(request));
+      });
+    const response = fixture(request);
+    if (request.queryId === 'page.budget-performance')
+      Object.assign(response.rows[0], { budget: 800, actual: 200 });
+    return response;
+  });
+  await openProcess(frame);
+  await expect
+    .poll(() => calls.some((row) => row.queryId === 'page.budget-performance'))
+    .toBe(true);
+  await openProcess(frame, '2027-01');
+  const summary = frame.getByRole('table', { name: '大类需求总表', exact: true });
+  await expect(summary).toContainText('25.00%');
+  release();
+  await expect(summary).not.toContainText('50.00%');
+  await expect(summary).toContainText('800');
+});

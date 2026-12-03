@@ -102,6 +102,10 @@ test('第6步各产能表与下载把ODM需求单独汇总于表尾，收货与�
     page.getByText('ODM默认供给，实际供方待确认', { exact: true }).first(),
   ).toBeVisible();
   const schedules = page.getByRole('table', { name: 'ODM供方SKU月度默认计划' });
+  await expect(
+    schedules.getByRole('columnheader', { name: '产品名称', exact: true }),
+  ).toBeVisible();
+  await expect(schedules).toContainText('产品A');
   await expect(schedules.getByRole('cell', { name: '90', exact: true }).first()).toBeVisible();
   await page.evaluate(() => window.renderStep('capacity', { month: '2026-11' }));
   const zeroSchedule = schedules.getByRole('row').filter({ hasText: '无计划到货' });
@@ -132,6 +136,7 @@ test('第6步各产能表与下载把ODM需求单独汇总于表尾，收货与�
   assert.equal(row.自身历史源数量, 1);
   assert.match(row.ODM估算说明, /默认估算/);
   const arrivals = downloads.find((item) => item.name.endsWith('ODM默认计划到货.csv'));
+  assert.equal(arrivals.rows.find((item) => item.产品编码 === '0')['产品名称'], '产品A');
   const receipt = arrivals.rows.filter((item) => item.月份 === '2026-12' && item.产品编码 === '0');
   assert.equal(receipt.length, 1);
   assert.ok(Math.abs(receipt[0]['默认计划到货量（件）'] - 90) < 1e-8);

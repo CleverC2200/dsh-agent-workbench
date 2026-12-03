@@ -90,6 +90,21 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
     });
     const report = plan.capacityReport;
     if (!report) return null;
+    const productName = (row) =>
+      row.name ||
+      [
+        ...new Set(
+          plan.rows
+            .filter(
+              (product) =>
+                product.code === row.code &&
+                (!row.base || product.base === row.base || product.base === row.demandBase) &&
+                (!row.month || product.month === row.month),
+            )
+            .map((product) => product.name)
+            .filter(Boolean),
+        ),
+      ].join('；');
     const downloadCsv = (name, columns, rows) =>
       downloadRawCsv(
         name,
@@ -582,17 +597,26 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
           null,
           table(
             'ODM供方SKU月度默认计划',
-            ['月份', '供方口径', 'SKU', '收货基地', '默认计划到货量（件/月）', '默认计划到货吨数'],
+            [
+              '月份',
+              '供方口径',
+              'SKU',
+              '产品名称',
+              '收货基地',
+              '默认计划到货量（件/月）',
+              '默认计划到货吨数',
+            ],
             odmSchedules.length
               ? odmSchedules.map((row) => [
                   row.month,
                   'ODM默认供给，实际供方待确认',
                   row.code,
+                  productName(row),
                   row.receiptBases.join('、'),
                   numberText(row.quantity),
                   numberText(row.tons),
                 ])
-              : [[month, '无计划到货', '', filters.base || '', numberText(0), numberText(0)]],
+              : [[month, '无计划到货', '', '', filters.base || '', numberText(0), numberText(0)]],
           ),
         ),
         h(
@@ -607,6 +631,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                   '月份',
                   '供方口径',
                   '产品编码',
+                  '产品名称',
                   '收货基地',
                   '需求基地',
                   '默认计划到货量（件）',
@@ -618,6 +643,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                   月份: row.month,
                   供方口径: 'ODM默认供给，实际供方待确认',
                   产品编码: row.code,
+                  产品名称: productName(row),
                   收货基地: row.base,
                   需求基地: row.demandBase,
                   '默认计划到货量（件）': row.quantity,
@@ -676,7 +702,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                             openTransfers[key]
                               ? table(
                                   '线路调拨明细',
-                                  ['大类', '系列（物料组）', 'SKU', '调拨数量（件）'],
+                                  ['大类', '系列（物料组）', 'SKU', '产品名称', '调拨数量（件）'],
                                   items.map((item) => {
                                     const product = plan.rows.find(
                                       (row) =>
@@ -688,6 +714,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                                       product?.category ?? '待核对',
                                       product?.group ?? '待核对',
                                       item.code,
+                                      product?.name || '',
                                       numberText(item.quantity),
                                     ];
                                   }),
@@ -727,6 +754,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                   const rows = annualIssues.map((row) => ({
                     基地: row.base,
                     产品编码: row.code,
+                    产品名称: productName(row),
                     适用月份: [...new Set(row.months)].join('、'),
                     待补原因: row.reason,
                     源表: row.sourceTable,
@@ -734,7 +762,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                   }));
                   downloadCsv(
                     `${draft.month}-年度评估缺项.csv`,
-                    ['基地', '产品编码', '适用月份', '待补原因', '源表', '字段'],
+                    ['基地', '产品编码', '产品名称', '适用月份', '待补原因', '源表', '字段'],
                     rows,
                   );
                 },
@@ -754,10 +782,11 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
               (rows) =>
                 table(
                   '年度评估缺项',
-                  ['基地', 'SKU', '适用月份', '来源情况', '源表 / 字段'],
+                  ['基地', 'SKU', '产品名称', '适用月份', '来源情况', '源表 / 字段'],
                   rows.map((row) => [
                     row.base,
                     row.code,
+                    productName(row),
                     [...new Set(row.months)].join('、'),
                     row.reason,
                     `${row.sourceTable} / ${row.fields}`,
@@ -771,10 +800,11 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                 h('summary', null, `年度来源维度待核对 ${report.annualSource.unmappedCount}行`),
                 table(
                   '年度来源维度待核对',
-                  ['月份', 'SKU', '待补字段'],
+                  ['月份', 'SKU', '产品名称', '待补字段'],
                   report.annualSource.unmappedPreview.map((row) => [
                     row.month || '无法识别',
                     row.code,
+                    productName(row),
                     row.reason,
                   ]),
                 ),

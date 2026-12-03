@@ -627,6 +627,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
               '月份',
               '基地',
               '产品编码',
+              '产品名称',
               '大类',
               '月初计划金额',
               '最终计划金额',
@@ -655,7 +656,14 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       ? [...new Set(rows.map((row) => row[preview]))].map((name) => {
           const records = rows.filter((row) => row[preview] === name);
           return {
-            名称: name,
+            ...(preview === '产品编码'
+              ? {
+                  产品编码: name,
+                  产品名称: [
+                    ...new Set(records.map((row) => row['产品名称']).filter(Boolean)),
+                  ].join('；'),
+                }
+              : { 名称: name }),
             数量合计:
               forecastReady &&
               records.some((row) => row[column] !== '') &&
@@ -666,7 +674,12 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         })
       : [];
     const displayed = preview === '明细' ? rows : grouped;
-    const columns = preview === '明细' ? detailColumns : ['名称', '数量合计'];
+    const columns =
+      preview === '明细'
+        ? detailColumns
+        : preview === '产品编码'
+          ? ['产品编码', '产品名称', '数量合计']
+          : ['名称', '数量合计'];
     return h(
       'section',
       { 'aria-label': definition.title, className: 'dc-card dc-source' },
@@ -2856,7 +2869,10 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         h(
           Dialog,
           { title: '池外销售提报', close: () => setSubmissionWarningOpen(false) },
-          table(['基地', 'SKU', '大类', '月份', '销售提报量', '原因'], submissionWarnings),
+          table(
+            ['基地', 'SKU', '产品名称', '大类', '月份', '销售提报量', '原因'],
+            submissionWarnings,
+          ),
         ),
       versionOpen &&
         h(

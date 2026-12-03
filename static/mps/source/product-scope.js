@@ -88,6 +88,9 @@ export function buildProductScope(draft, products, result, exclusions) {
     return {
       base: row.base,
       code: row.code,
+      names: unique(
+        [...sources, ...mappings, byActual.get(id)].filter(Boolean).map((source) => source.name),
+      ),
       categories: unique([...sources, ...mappings].map((source) => source.category)),
       groups: unique([...sources, ...mappings].map((source) => source.group)),
       periods: unique(sources.map((source) => source.period)),

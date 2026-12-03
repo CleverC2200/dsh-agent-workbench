@@ -136,6 +136,7 @@ export function sourceDimensions(rows, products) {
   const normalized = (products ?? []).map((product) => ({
     基地: text(product['基地'] ?? product.belong_base),
     产品编码: text(product['产品编码'] ?? product.material_code),
+    产品名称: text(product['产品名称'] ?? product.material_name),
     大类: text(product['大类'] ?? product[productCategoryField]),
     系列: text(product['系列'] ?? product.series),
     物料组: text(product['物料组'] ?? product.product_item),
@@ -172,6 +173,9 @@ export function sourceDimensions(rows, products) {
     }
     return {
       ...row,
+      产品名称:
+        row['产品名称'] ||
+        [...new Set(matches.map((product) => product['产品名称']).filter(Boolean))].join('；'),
       源大类: row['源大类'] ?? row['大类'] ?? '',
       源系列: row['源系列'] ?? row['系列'] ?? '',
       源物料组: row['源物料组'] ?? row['物料组'] ?? '',

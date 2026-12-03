@@ -773,7 +773,7 @@ export function createWorkflow(
       if (missing.length) expression += `${expression ? '；' : ''}缺项：${missing.join('、')}`;
       setFormula({
         title: `${row.base} ${row.code} ${row.month} ${labels[field]} 计算过程`,
-        expression,
+        expression: `${row.code} ${row.name || '产品名称未提供'}。${expression}`,
         value: row[field],
         percent: ['reportShare', 'historyShare', 'systemShare', 'share', 'load'].includes(field),
         missing,
@@ -1550,6 +1550,18 @@ export function createWorkflow(
         textEntry(`分配${index + 1} 产品编码`, assignment.code, (code) =>
           editEntry('resourceAssignments', assignments, index, { code }),
         ),
+        [
+          ...new Set(
+            (draft.products ?? [])
+              .filter(
+                (product) =>
+                  product['产品编码'] === assignment.code &&
+                  (!product['基地'] || product['基地'] === assignment.base),
+              )
+              .map((product) => product['产品名称'])
+              .filter(Boolean),
+          ),
+        ].join('；') || '—',
         h(
           'select',
           {
@@ -1713,6 +1725,7 @@ export function createWorkflow(
             react.Fragment,
             null,
             h(ProcessedDemand, {
+              scopeGeneration,
               view,
               draft,
               result,
@@ -2009,7 +2022,7 @@ export function createWorkflow(
                   null,
                   table(
                     '资源分配配置',
-                    ['月份', '基地', '产品编码', '资源', '分配比例', '操作'],
+                    ['月份', '基地', '产品编码', '产品名称', '资源', '分配比例', '操作'],
                     assignmentRows,
                   ),
                 ),
