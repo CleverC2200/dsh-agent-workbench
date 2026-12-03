@@ -3804,7 +3804,7 @@ for (const width of [1280, 760])
     await expect(pager).toBeVisible();
     await expect(table.locator('.material-level')).toHaveCount(10);
     await expect(pager.getByText('共 21 条')).toHaveCSS('font-size', '12px');
-    await expect(pager.getByRole('button', { name: '下一页' })).toHaveCSS('height', '36px');
+    await expect(pager.getByRole('button', { name: '下一页' })).toHaveCSS('height', '32px');
     await table.evaluate((el) => (el.scrollLeft = el.scrollWidth));
     await expect
       .poll(() =>

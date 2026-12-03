@@ -1,3 +1,4 @@
+import { PlanPagination } from '../../../../../shared/plan-pagination';
 import { queryErrorText } from '../query-error.js';
 import React, {
   Children,
@@ -622,32 +623,17 @@ export function DataPagination({
   disabled,
   ariaLabel = '数据分页',
 }: any) {
-  const max = Math.max(1, Math.ceil(totalCount / pageSize));
   return (
-    <nav className={css.pagination} aria-label={ariaLabel}>
-      <span>共 {totalCount} 条</span>
-      <select
-        aria-label="每页条数"
-        disabled={disabled}
-        value={pageSize}
-        onChange={(e) => onPageSizeChange?.(+e.target.value)}
-      >
-        {pageSizeOptions.map((n: number) => (
-          <option key={n} value={n}>
-            {n} 条/页
-          </option>
-        ))}
-      </select>
-      <Button disabled={disabled || pageNumber <= 1} onClick={() => onPageChange(pageNumber - 1)}>
-        上一页
-      </Button>
-      <span>
-        {pageNumber} / {max}
-      </span>
-      <Button disabled={disabled || pageNumber >= max} onClick={() => onPageChange(pageNumber + 1)}>
-        下一页
-      </Button>
-    </nav>
+    <PlanPagination
+      ariaLabel={ariaLabel}
+      totalCount={totalCount}
+      page={pageNumber}
+      pageSize={pageSize}
+      loading={Boolean(disabled)}
+      pageSizeOptions={pageSizeOptions}
+      onPageChange={onPageChange}
+      onPageSizeChange={onPageSizeChange}
+    />
   );
 }
 export const Message = {

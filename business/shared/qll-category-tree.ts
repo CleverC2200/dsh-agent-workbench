@@ -56,6 +56,8 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
       category?: string;
       organization?: string;
       page?: number;
+      pageSize?: number;
+      organizationSearch?: string;
       search?: string;
       risk?: string;
       snapshot?: string;
@@ -169,18 +171,18 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
         values.inventory_version = targetScope.inventoryVersion;
       }
     }
+    const pageSize = input.pageSize ?? 10;
+    const contains = (value?: string) =>
+      value?.trim() ? `%${value.trim().replace(/[\\%_]/g, '\\$&')}%` : null;
     Object.assign(values, {
       level: input.level,
       parent_category: input.category ?? null,
       parent_organization: input.organization ?? null,
-      tree_search:
-        (input.level === 'sku' || (layer === 'base' && input.level === 'organization')) &&
-        input.search?.trim()
-          ? `%${input.search.trim().replace(/[\\%_]/g, '\\$&')}%`
-          : null,
+      tree_search: contains(input.search),
+      tree_organization_search: contains(input.organizationSearch),
       tree_risk: input.level === 'sku' && input.risk ? input.risk : null,
-      page_size: 11,
-      offset: ((input.page ?? 1) - 1) * 10,
+      page_size: pageSize + 1,
+      offset: ((input.page ?? 1) - 1) * pageSize,
     });
 
     if (input.category && input.category !== '未分类') {
@@ -196,10 +198,22 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
         values.bases = [input.organization];
       } else if (layer === 'branch') values.warehouse_code = input.organization;
     }
-    const result = await client.read(id, values, { signal, requiredColumns: query.resultColumns });
+    const result = await client.read(id, values, {
+      signal,
+      requiredColumns: query.resultColumns.filter((column) => column !== 'tree_total'),
+    });
+    const reportedCount = treeNumber(result.rows[0]?.tree_total);
+    const minimum = ((input.page ?? 1) - 1) * pageSize + result.rows.length;
+    const totalCount =
+      reportedCount !== null && reportedCount >= minimum
+        ? reportedCount
+        : result.rows.length <= pageSize
+          ? minimum
+          : undefined;
     return {
-      rows: result.rows.slice(0, 10) as TreeRow[],
-      hasNext: result.rows.length > 10,
+      totalCount,
+      rows: result.rows.slice(0, pageSize) as TreeRow[],
+      hasNext: result.rows.length > pageSize,
       snapshot,
       readDate: input.date,
       targetMonth: typeof values.month === 'string' ? values.month : undefined,

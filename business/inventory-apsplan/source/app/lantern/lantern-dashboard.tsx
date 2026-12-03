@@ -1,3 +1,4 @@
+import { PlanPagination } from '../../../../shared/plan-pagination';
 import React, {
   useEffect,
   useId,
@@ -27,7 +28,7 @@ import {
 } from 'dsh-agent-manage/aps-compute/sales-org-hierarchy';
 import {
   comparisonPeriods,
-  customerPageSize,
+  customerPageSize as defaultCustomerPageSize,
   lanternCategory,
   latestBusinessDate,
   observe,
@@ -240,6 +241,7 @@ function useLanternFacts(
     warehouseCode,
     customerCode,
     customerPage,
+    customerPageSize,
     customerKeyword,
     enabled = true,
   }: {
@@ -253,6 +255,7 @@ function useLanternFacts(
     warehouseCode?: string;
     customerCode?: string;
     customerPage?: number;
+    customerPageSize?: number;
     customerKeyword?: string;
     enabled?: boolean;
   } = {},
@@ -290,6 +293,7 @@ function useLanternFacts(
     warehouseCode,
     customerCode,
     customerPage,
+    customerPageSize,
     customerKeyword,
     revision,
     queryIdentity,
@@ -314,6 +318,7 @@ function useLanternFacts(
         warehouseCode,
         customerCode,
         customerPage,
+        customerPageSize,
         customerKeyword,
         product:
           category === undefined
@@ -372,6 +377,7 @@ function useLanternFacts(
     warehouseCode,
     customerCode,
     customerPage,
+    customerPageSize,
     customerKeyword,
     enabled,
   ]);
@@ -1982,6 +1988,7 @@ function ProductMetricList({
   const [dimension, setDimension] = useState(0);
   const [base, setBase] = useState('');
   const [customerKeyword, setCustomerKeyword] = useState('');
+  const [customerPageSize, setCustomerPageSize] = useState(defaultCustomerPageSize);
   const [customerPage, setCustomerPage] = useState(0);
   const [expandedCustomer, setExpandedCustomer] = useState('');
   const [product, setProduct] = useState(emptyProductFilters);
@@ -2004,6 +2011,7 @@ function ProductMetricList({
     categoryView,
     warehouseView,
     customerPage: customerView ? customerPage : undefined,
+    customerPageSize: customerView ? customerPageSize : undefined,
     customerKeyword: customerView ? customerKeyword.trim() : undefined,
     only: active?.key,
     enabled: categoryView || warehouseView,
@@ -2405,26 +2413,21 @@ function ProductMetricList({
                   }
                 : {})}
             />
-            {customerView &&
-              (listBusy || customerFacts.length > customerPageSize || customerPage > 0) && (
-                <nav aria-label="客户列表分页" className="lantern-customer-pagination">
-                  <button
-                    type="button"
-                    disabled={customerPage === 0 || listBusy}
-                    onClick={() => changeCustomerPage(customerPage - 1)}
-                  >
-                    上一页
-                  </button>
-                  <span aria-live="polite">第 {customerPage + 1} 页</span>
-                  <button
-                    type="button"
-                    disabled={customerFacts.length <= customerPageSize || listBusy}
-                    onClick={() => changeCustomerPage(customerPage + 1)}
-                  >
-                    下一页
-                  </button>
-                </nav>
-              )}
+            {customerView && (listBusy || customerFacts.length > 0 || customerPage > 0) && (
+              <PlanPagination
+                ariaLabel="客户列表分页"
+                page={customerPage + 1}
+                pageSize={customerPageSize}
+                hasNext={customerFacts.length > customerPageSize}
+                loading={listBusy}
+                maxPageSize={50}
+                onPageSizeChange={(size) => {
+                  setCustomerPageSize(size);
+                  changeCustomerPage(0);
+                }}
+                onPageChange={(n) => changeCustomerPage(n - 1)}
+              />
+            )}
           </div>
         </div>
       </div>

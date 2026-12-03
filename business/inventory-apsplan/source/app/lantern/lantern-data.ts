@@ -267,6 +267,7 @@ export async function readLanternFacts({
   warehouseCode,
   customerCode,
   customerPage,
+  customerPageSize: selectedCustomerPageSize = customerPageSize,
   customerKeyword,
   background = false,
   execute,
@@ -285,6 +286,7 @@ export async function readLanternFacts({
   warehouseCode?: string;
   customerCode?: string;
   customerPage?: number;
+  customerPageSize?: number;
   customerKeyword?: string;
   background?: boolean;
   execute?: Parameters<typeof createAgentQueries>[1];
@@ -547,8 +549,8 @@ export async function readLanternFacts({
             stat_date: date,
             ...productDimensions,
             customer_pattern: pattern(customerKeyword),
-            page_size: customerPageSize + 1,
-            offset: customerPage * customerPageSize,
+            page_size: selectedCustomerPageSize + 1,
+            offset: customerPage * selectedCustomerPageSize,
           });
           return ready(
             rows.filter((row) => Number(row.page_row_present ?? 1) === 1),

@@ -5,17 +5,38 @@ import css from './plan-pagination.module.css';
 type Props = {
   ariaLabel?: string;
   maxPageSize?: number;
-  totalCount: number;
+  totalCount?: number;
+  hasNext?: boolean;
+  pageSizeOptions?: number[];
   page: number;
   pageSize: number;
   loading: boolean;
   onPageChange: (page: number) => void;
-  onPageSizeChange: (size: number) => void;
+  onPageSizeChange?: (size: number) => void;
 };
+
+function pageWindow(current: number, pages: number, knownTotal: boolean) {
+  if (!current) return [];
+  const numbers = new Set([1, current]);
+  if (knownTotal) numbers.add(pages);
+  for (let index = Math.max(1, current - 1); index <= Math.min(pages, current + 1); index++)
+    numbers.add(index);
+  if (pages <= 6) for (let index = 1; index <= pages; index++) numbers.add(index);
+  const result: number[] = [];
+  for (const index of [...numbers].sort((a, b) => a - b)) {
+    const last = result.at(-1) ?? 0;
+    if (index === last + 2) result.push(index - 1);
+    else if (index > last + 2) result.push(-index);
+    result.push(index);
+  }
+  return result;
+}
 
 export function PlanPagination({
   ariaLabel = '全链库存列表分页',
   maxPageSize = 100,
+  hasNext,
+  pageSizeOptions = [10, 20, 50, 100],
   totalCount,
   page,
   pageSize,
@@ -32,9 +53,15 @@ export function PlanPagination({
   const menu = useRef<HTMLDivElement>(null);
   const pageInput = useRef<HTMLInputElement>(null);
   const menuId = useId();
-  const sizes = [10, 20, 50, 100].filter((size) => size <= maxPageSize);
-  const pages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const sizes = [...new Set([...pageSizeOptions, pageSize])]
+    .filter((size) => size <= maxPageSize)
+    .sort((a, b) => a - b);
+  const pages = Math.max(
+    1,
+    totalCount == null ? page + Number(Boolean(hasNext)) : Math.ceil(totalCount / pageSize),
+  );
   const current = totalCount === 0 ? 0 : Math.min(Math.max(1, page), pages);
+  const visiblePages = pageWindow(current, pages, totalCount != null);
   const startPageEdit = () => {
     setOpen(false);
     setPageDraft(String(current));
@@ -117,73 +144,88 @@ export function PlanPagination({
 
   return (
     <nav className={css.footer} aria-label={ariaLabel} data-plan-pagination>
-      <span className={css.total}>共 {totalCount.toLocaleString('zh-CN')} 条</span>
+      {totalCount != null && (
+        <span className={css.total}>共 {totalCount.toLocaleString('zh-CN')} 条</span>
+      )}
       <div className={css.controls}>
-        <span className={css.sizeLabel}>每页条数</span>
-        <button
-          ref={trigger}
-          type="button"
-          className={css.sizeTrigger}
-          aria-label="每页条数"
-          aria-haspopup="listbox"
-          aria-expanded={open}
-          aria-controls={open ? menuId : undefined}
-          disabled={loading}
-          onClick={() => (open ? setOpen(false) : openMenu())}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowDown') {
-              event.preventDefault();
-              openMenu();
-            }
-          }}
-        >
-          {pageSize} 条/页 <span className={css.chevron} aria-hidden="true" />
-        </button>
-        {open &&
-          createPortal(
-            <div
-              ref={menu}
-              id={menuId}
-              className={css.menu}
-              role="listbox"
+        {onPageSizeChange ? (
+          <>
+            <span className={css.sizeLabel}>每页条数</span>
+            <button
+              ref={trigger}
+              type="button"
+              className={css.sizeTrigger}
               aria-label="每页条数"
-              style={position}
+              aria-haspopup="listbox"
+              aria-expanded={open}
+              aria-controls={open ? menuId : undefined}
+              disabled={loading}
+              onClick={() => (open ? setOpen(false) : openMenu())}
               onKeyDown={(event) => {
-                if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-                event.preventDefault();
-                const options = Array.from(
-                  event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'),
-                );
-                const index = options.indexOf(document.activeElement as HTMLButtonElement);
-                const next =
-                  event.key === 'Home'
-                    ? 0
-                    : event.key === 'End'
-                      ? options.length - 1
-                      : (index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) %
-                        options.length;
-                options[next]?.focus();
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  openMenu();
+                }
               }}
             >
-              {sizes.map((size) => (
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={size === pageSize}
-                  key={size}
-                  className={css.option}
-                  onClick={() => {
-                    setOpen(false);
-                    trigger.current?.focus();
-                    if (size !== pageSize) onPageSizeChange(size);
+              {pageSize} 条/页 <span className={css.chevron} aria-hidden="true" />
+            </button>
+            {open &&
+              createPortal(
+                <div
+                  ref={menu}
+                  id={menuId}
+                  className={css.menu}
+                  role="listbox"
+                  aria-label="每页条数"
+                  style={position}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setOpen(false);
+                      trigger.current?.focus();
+                      return;
+                    }
+                    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+                    event.preventDefault();
+                    const options = Array.from(
+                      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+                    );
+                    const index = options.indexOf(document.activeElement as HTMLButtonElement);
+                    const next =
+                      event.key === 'Home'
+                        ? 0
+                        : event.key === 'End'
+                          ? options.length - 1
+                          : (index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) %
+                            options.length;
+                    options[next]?.focus();
                   }}
                 >
-                  {size} 条/页
-                </button>
-              ))}
-            </div>,
-            trigger.current?.closest('dialog') ?? document.body,
-          )}
+                  {sizes.map((size) => (
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={size === pageSize}
+                      key={size}
+                      className={css.option}
+                      onClick={() => {
+                        setOpen(false);
+                        trigger.current?.focus();
+                        if (size !== pageSize) onPageSizeChange(size);
+                      }}
+                    >
+                      {size} 条/页
+                    </button>
+                  ))}
+                </div>,
+                trigger.current?.closest('dialog,[role="dialog"]') ?? document.body,
+              )}
+          </>
+        ) : (
+          <span className={css.sizeLabel}>{pageSize} 条/页</span>
+        )}
         <div className={css.navigation}>
           <button
             type="button"
@@ -192,54 +234,74 @@ export function PlanPagination({
             disabled={loading || current <= 1}
             onClick={() => onPageChange(current - 1)}
           >
-            <span className={`${css.arrowIcon} ${css.previous}`} aria-hidden="true" />
+            上一页
           </button>
-          <span className={css.currentSlot}>
-            {editingPage ? (
-              <input
-                ref={pageInput}
-                className={css.pageInput}
-                type="text"
-                inputMode="numeric"
-                autoComplete="off"
-                aria-label="输入页码"
-                aria-invalid={Boolean(pageError)}
-                aria-describedby={pageError ? `${menuId}-page-error` : undefined}
-                value={pageDraft}
-                onChange={(event) => {
-                  setPageDraft(event.target.value);
-                  setPageError('');
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') commitPageEdit();
-                  if (event.key === 'Escape') {
-                    setEditingPage(false);
-                    setPageError('');
-                  }
-                }}
-                onBlur={() => {
-                  setEditingPage(false);
-                  setPageError('');
-                }}
-                style={{ width: `${Math.max(36, String(pages).length * 12 + 20)}px` }}
-              />
-            ) : (
+          {visiblePages.map((number) =>
+            number < 0 ? (
+              <span key={number} aria-hidden="true">
+                …
+              </span>
+            ) : number !== current ? (
               <button
                 type="button"
-                className={css.currentPage}
-                aria-label={`当前第 ${current} 页，点击输入页码`}
-                disabled={loading || current === 0}
-                onClick={startPageEdit}
+                className={css.pageNumber}
+                key={number}
+                aria-label={`第 ${number} 页`}
+                disabled={loading}
+                onClick={() => onPageChange(number)}
               >
-                {current}
+                {number}
               </button>
-            )}
-            {pageError && (
-              <span id={`${menuId}-page-error`} className={css.pageError} role="alert">
-                {pageError}
+            ) : (
+              <span key={number} className={css.currentSlot}>
+                {editingPage ? (
+                  <input
+                    ref={pageInput}
+                    className={css.pageInput}
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    aria-label="输入页码"
+                    aria-invalid={Boolean(pageError)}
+                    aria-describedby={pageError ? `${menuId}-page-error` : undefined}
+                    value={pageDraft}
+                    onChange={(event) => {
+                      setPageDraft(event.target.value);
+                      setPageError('');
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') commitPageEdit();
+                      if (event.key === 'Escape') {
+                        setEditingPage(false);
+                        setPageError('');
+                      }
+                    }}
+                    onBlur={() => {
+                      setEditingPage(false);
+                      setPageError('');
+                    }}
+                    style={{ width: `${Math.max(36, String(pages).length * 12 + 20)}px` }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    aria-current="page"
+                    className={css.currentPage}
+                    aria-label={`当前第 ${current} 页，点击输入页码`}
+                    disabled={loading || current === 0}
+                    onClick={startPageEdit}
+                  >
+                    {current}
+                  </button>
+                )}
+                {pageError && (
+                  <span id={`${menuId}-page-error`} className={css.pageError} role="alert">
+                    {pageError}
+                  </span>
+                )}
               </span>
-            )}
-          </span>
+            ),
+          )}
           <button
             type="button"
             className={css.arrowButton}
@@ -247,9 +309,11 @@ export function PlanPagination({
             disabled={loading || current === 0 || current >= pages}
             onClick={() => onPageChange(current + 1)}
           >
-            <span className={`${css.arrowIcon} ${css.next}`} aria-hidden="true" />
+            下一页
           </button>
-          <span className={css.pages}>共 {totalCount === 0 ? 0 : pages} 页</span>
+          {totalCount != null && (
+            <span className={css.pages}>共 {totalCount === 0 ? 0 : pages} 页</span>
+          )}
         </div>
       </div>
     </nav>
