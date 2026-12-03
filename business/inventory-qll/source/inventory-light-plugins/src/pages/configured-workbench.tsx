@@ -7,6 +7,7 @@ import {
 import { inventoryAverageAge, companyAverageAge } from '../../../../../shared/inventory-age';
 import { BusinessToolbar } from '../../../../../shared/business-toolbar';
 import { LocalQueryForm } from '../../../../../shared/local-query-form';
+import { sqlQueryError } from '../../../../../shared/query-error.js';
 import { QueryErrors } from '../../../../../shared/query-errors';
 import { BusinessDateInput } from '../../../../../shared/business-date-input';
 import React, { useState, useEffect } from 'react';
@@ -66,6 +67,15 @@ export default function ConfiguredWorkbench() {
     undefined,
     overviewViews,
   );
+  const partErrors = Object.values(parts) as { error?: string; errorCode?: string }[];
+  const readStatus = [
+    ...new Set(
+      errors.map((message: string) => {
+        const code = partErrors.find((part) => part.error === message)?.errorCode;
+        return sqlQueryError({ code, message }).message;
+      }),
+    ),
+  ].join('。');
   const branch = parts['branch-stock']?.summary;
   const customer = parts['channel-overview']?.summary;
   const baseQty = knownNumber(parts.health?.summary?.total_qty),
@@ -204,6 +214,7 @@ export default function ConfiguredWorkbench() {
           />
           <div className={styles.boardScroll}>
             <QueryErrors errors={errors} />
+            <div role="status">{readStatus}</div>
             <div
               className={`${styles.kpiGrid} ${styles.compactKpiGrid} ${common.kpis}`}
               data-overview-cards="qll"

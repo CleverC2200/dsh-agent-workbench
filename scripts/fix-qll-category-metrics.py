@@ -135,13 +135,13 @@ def update(config):
             if changed_age:
                 query['request']['sql'] = tree.sql()
     for query_id in ['category-tree.base','snapshot.category-tree.base','category-tree.customer',
-                     'category-tree.branch','snapshot.category-tree.branch','summary.first-screen','summary.bootstrap']:
+                     'category-tree.branch','snapshot.category-tree.branch','summary.first-screen']:
         query = config['queries'][query_id]
         is_raw_base = query_id == 'category-tree.base'
         sql = patch(query['request']['sql'], add_base_target_daily=not is_raw_base)
         if is_raw_base:
             sql = compact_base_category_query(sql)
-        if query_id in ['summary.first-screen','summary.bootstrap']:
+        if query_id == 'summary.first-screen':
             sql = re.sub(r'\bCOUNT\s*\(\s*\*\s*\)', 'COUNT(1)', sql, flags=re.I)
         query['request']['sql'] = sql
     config['queries']['category-tree.branch']['summaryRoute']['kind'] = 'age-movement'

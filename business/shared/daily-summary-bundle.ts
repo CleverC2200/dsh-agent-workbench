@@ -175,7 +175,8 @@ export async function executeDailyBundle(
               });
         if (result?.failure || result?.error || result?.success === false)
           throw Object.assign(Error(result.failure?.message || result.message || '汇总读取失败'), {
-            code: result.failure?.reasonCode || 'QUERY_FAILED',
+            code: result.failure?.reasonCode || result.errorCode || 'QUERY_FAILED',
+            errorCode: result.errorCode,
             failure: result.failure,
           });
         requireColumns(result, [

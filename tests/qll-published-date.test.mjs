@@ -99,7 +99,7 @@ test('a denied publication is never retried through original resources or replac
       qllPublishedDate(config, '2026-11-09', { execute }),
       (e) => e.code === 'DATA_PERMISSION_DENIED',
     );
-  assert.deepEqual(calls, ['summary.bootstrap']);
+  assert.deepEqual(calls, ['summary.snapshot']);
 });
 test('snapshot lists preserve genuine zero and unknown target independently', async () => {
   const daily = structuredClone(config);
@@ -124,7 +124,7 @@ test('snapshot lists preserve genuine zero and unknown target independently', as
         rejectedColumns: [],
         configVersion: 'fixed',
       };
-    if (o.queryId === 'calendar.target_plan_versions')
+    if (o.queryId === 'summary.base-plan')
       return {
         rows: [{ month: '2026-11-01', inventory_version: '月初', usable_plan_rows: 1 }],
         returnedColumns: cols,
@@ -159,7 +159,7 @@ test('company metadata denial remains an error while an independently authorized
   const calls = [];
   const execute = async (_, o) => {
     calls.push(o.queryId);
-    if (o.queryId === 'summary.bootstrap')
+    if (o.queryId === 'summary.snapshot')
       throw Object.assign(Error('company denied'), { code: 'DATA_PERMISSION_DENIED' });
     assert.ok(
       o.queryId === 'source.dealer-stock-date' || o.queryId.startsWith('dealer.stock.'),
@@ -182,7 +182,7 @@ test('company metadata denial remains an error while an independently authorized
   assert.equal(parts['channel-overview'].error, undefined);
   assert.equal(parts['channel-overview'].readDate, '2026-11-09');
   assert.ok(parts['channel-overview'].summary);
-  assert.equal(calls.filter((id) => id === 'summary.bootstrap').length, 1);
+  assert.equal(calls.filter((id) => id === 'summary.snapshot').length, 1);
 });
 
 test('base fulfillment retains the base workbench current period while branch fulfillment follows the branch data day', async () => {

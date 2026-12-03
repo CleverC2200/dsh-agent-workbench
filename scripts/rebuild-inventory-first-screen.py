@@ -13,6 +13,7 @@ for agent in agents:
  calls=[]
  for member in cfg['dailySummary']['bundle']['members']:
   key=member['queryId']
+  if agent=='qll' and key=='snapshot.category-tree.base':continue
   if key=='snapshot.branch-supply.summary':continue
   query=cfg['queries'][key]
   values={spec['name']:query['request']['parameters'][name] for name,spec in query['parameterSpec'].items()}
