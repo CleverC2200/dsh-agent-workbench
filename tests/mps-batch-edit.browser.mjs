@@ -217,7 +217,7 @@ test('processing saves multiple base SKU months atomically and keeps other bases
   assert.deepEqual((await draft(page)).adjustments, changed);
 });
 
-test('configuration stages calendar, weights, rules and resources together; invalid hidden input blocks the whole save', async (t) => {
+test('configuration stages calendar, rules and resources together; invalid hidden input blocks the whole save', async (t) => {
   const { page, frame } = await setup(t);
   const view = await step(frame, '约束与配置');
   await expect(view.getByRole('button', { name: '新增约束', exact: true })).toBeDisabled();
@@ -227,7 +227,7 @@ test('configuration stages calendar, weights, rules and resources together; inva
   await begin(frame);
   await view.getByLabel('郑州 A 补充目标周转天数', { exact: true }).fill('7');
   await view.getByLabel('郑州 2026-12 生产天数', { exact: true }).fill('32');
-  await view.getByLabel('郑州 A 件吨系数', { exact: true }).fill('0.123456789');
+  await expect(view.getByLabel('郑州 A 件吨系数', { exact: true })).toHaveCount(0);
   await view.getByRole('button', { name: '新增产能资源', exact: true }).click();
   await view.getByLabel('资源1 名称', { exact: true }).fill('验收隧道');
   await view.getByLabel('资源1 日产吨数', { exact: true }).fill('8');
@@ -257,10 +257,7 @@ test('configuration stages calendar, weights, rules and resources together; inva
     saved.productionDays.find((row) => row.base === '郑州' && row.month === '2026-12').days,
     15,
   );
-  assert.equal(
-    saved.unitWeights.find((row) => row.base === '郑州' && row.code === 'A').tonsPerPiece,
-    0.123456789,
-  );
+  assert.deepEqual(saved.unitWeights, original.unitWeights);
   assert.equal(saved.resources[0].dailyTons, 8);
   await begin(frame);
   await view.getByLabel('郑州 A 补充目标周转天数', { exact: true }).fill('999');

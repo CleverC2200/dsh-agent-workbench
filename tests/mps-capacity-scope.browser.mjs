@@ -40,10 +40,10 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
         if(scenario==='demand') sample.draft.categoryDemand[0].quantity=null;
         if(scenario==='upstream') {delete sample.draft.categoryDemand;sample.draft.historicalIndicatorsRead={status:'failed',month:sample.draft.month,error:'历史源读取拒绝-评估上游原因完整保留'};}
         if(scenario==='zero') sample.draft.categoryDemand.forEach(row=>row.quantity=0);
-        if(['overload','rounded'].includes(scenario)) {
+        if(['overload','rounded','exact'].includes(scenario)) {
           sample.draft.products[1]['大类']='速冻菜肴';
           sample.draft.resourceAssignments=sample.draft.resourceAssignments.filter(row=>row.code==='0').flatMap(row=>[row,{...row,month:'2027-01'}]);
-          sample.draft.categoryDemand[0].quantity=scenario==='rounded'?99.96:150;
+          sample.draft.categoryDemand[0].quantity=scenario==='rounded'?99.96:scenario==='exact'?100:150;
           sample.draft.categoryDemand.push({month:'2026-12',category:'速冻菜肴',quantity:20});
           sample.evaluation.annual={referenceMonth:'2026-12',rows:[{month:'2027-03',base:'甲',code:'0',quantity:130}]};
         }
@@ -147,14 +147,30 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
     .allTextContents();
   for (const column of ['物料组', '需求基地', 'SKU', '名称'])
     assert.ok(!productColumns.includes(column));
-  await page.evaluate(() => window.runCapacity(2, false, 'rounded'));
-  const roundedCells = rccp.locator('tbody > tr').first().locator('td');
-  await expect(roundedCells.nth(5)).toHaveText('100.0%');
-  await expect(roundedCells.nth(6)).toHaveText('0.04');
-  assert.equal(
-    await roundedCells.nth(5).evaluate((element) => getComputedStyle(element).backgroundColor),
-    'rgb(255, 233, 236)',
-  );
+  for (const [scenario, balance] of [
+    ['rounded', '0.04'],
+    ['exact', '0'],
+  ]) {
+    await page.evaluate((scenario) => window.runCapacity(2, false, scenario), scenario);
+    for (const table of [
+      rccp,
+      page.getByRole('table', { name: '所选设备范围汇总', exact: true }),
+    ]) {
+      const columns = await table.getByRole('columnheader').allTextContents();
+      const index = columns.findIndex((column) => column.endsWith('隧道利用率'));
+      const cells = table.locator('tbody > tr').first().locator('td');
+      await expect(cells.nth(index)).toHaveText('100.0%');
+      await expect(cells.nth(index + 1)).toHaveText(balance);
+      assert.equal(
+        await cells.nth(index).evaluate((element) => getComputedStyle(element).backgroundColor),
+        'rgb(255, 233, 236)',
+      );
+      assert.notEqual(
+        await cells.nth(index + 1).evaluate((element) => getComputedStyle(element).backgroundColor),
+        'rgb(255, 233, 236)',
+      );
+    }
+  }
   await page.evaluate(() => window.runCapacity(2, false, 'overload'));
   await expect(rccp.locator('tbody > tr')).toHaveCount(1);
   await expect(rccp).not.toContainText('速冻菜肴');

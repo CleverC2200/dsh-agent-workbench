@@ -228,7 +228,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
       capacityMetricCell(
         h,
         numberText(capacityBalance(row?.capacity, row?.demand.value), false, 2),
-        capacityWarning(row?.load, capacityBalance(row?.capacity, row?.demand.value)),
+        capacityBalance(row?.capacity, row?.demand.value) < 0,
       ),
     ];
     const demandIssues = (report.demandIssues ?? []).filter(
@@ -963,7 +963,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                     row.name,
                     numberText(row.capacity),
                     numberText(row.scheduledTons),
-                    row.load === null ? '待补' : `${(row.load * 100).toFixed(2)}%`,
+                    capacityPercent(row.load),
                     row.missing.join('；') || '—',
                   ]),
                 )

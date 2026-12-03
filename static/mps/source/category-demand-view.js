@@ -254,6 +254,7 @@ export function createCategoryDemand(
             '月份',
             '基地',
             '产品编码',
+            '产品名称',
             '大类',
             '数量',
             '原始来源数量',

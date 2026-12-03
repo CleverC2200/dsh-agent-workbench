@@ -290,6 +290,16 @@ for (const scenario of [
     const sourceRecords = XLSX.utils.sheet_to_json(sourceBook.Sheets[sourceBook.SheetNames[0]], {
       defval: '',
     });
+    assert.ok(
+      sourceRecords
+        .filter((row) => row['基地'] === '郑州' && row['产品编码'] === 'A')
+        .every((row) => row['产品名称'] === '甲产品'),
+    );
+    assert.ok(
+      sourceRecords
+        .filter((row) => row['基地'] === '郑州' && row['产品编码'] === 'B')
+        .every((row) => row['产品名称'] === '乙产品'),
+    );
     const december = sourceRecords.find(
       (row) =>
         row['来源'] === '历史发货' &&

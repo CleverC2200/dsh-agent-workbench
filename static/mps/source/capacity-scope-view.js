@@ -113,7 +113,7 @@ export function createCapacityScopeView(react) {
       const warning = capacityWarning(load, balance);
       return [
         capacityMetricCell(h, percent(cappedTunnelUtilization(load)), warning),
-        capacityMetricCell(h, numberText(balance, false, 2), warning),
+        capacityMetricCell(h, numberText(balance, false, 2), balance != null && balance < 0),
       ];
     };
     const pairKey = (row) => JSON.stringify([row.base, row.code]);

@@ -490,11 +490,13 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
       code: row.code,
     });
   }
-  const evaluationCutoff = evaluation?.inventory?.cutoff ?? selectedInventoryBusinessDate(draft);
+  const evaluationCutoff =
+    evaluation?.inventory?.cutoff ??
+    (evaluation ? undefined : selectedInventoryBusinessDate(draft));
   const inventoryMovements = [...movementIdentities]
     .map(([key, identity]) => {
       if (!months.includes(identity.month)) return null;
-      const future = evaluationCutoff < identity.month + '-01';
+      const future = Boolean(evaluationCutoff && evaluationCutoff < identity.month + '-01');
       const matches = monthlyInventory.get(key) ?? [];
       const published = matches.length === 1 ? matches[0] : undefined;
       const arrivals = transitInventory.get(key) ?? [];
