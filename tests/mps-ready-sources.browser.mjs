@@ -179,7 +179,7 @@ async function version(frame, month = '2026-10') {
 }
 
 for (const saveData of [false, true]) {
-  test(`目标库存只在主要数据读齐后低优先级预加载，节流模式为 ${saveData}`, async (t) => {
+  test(`进入评估即读取目标库存且切步不重复读取，节流模式为 ${saveData}`, async (t) => {
     const history = Promise.withResolvers();
     t.after(() => history.resolve());
     const { frame, calls } = await mpsPage(
@@ -215,16 +215,10 @@ for (const saveData of [false, true]) {
     await expect
       .poll(() => calls.some((call) => call.queryId === 'category-history.detail'))
       .toBe(true);
-    assert.equal(attempts(), 0);
+    await expect.poll(attempts).toBe(2);
+    await expect(progress.getByRole('listitem')).toHaveCount(0);
+    await expect(progress.getByText('其他数据', { exact: true })).toHaveCount(0);
     history.resolve();
-    await expect(progress.getByRole('status').filter({ hasText: '主要数据已核对' })).toBeVisible();
-    if (!saveData) await expect.poll(attempts).toBe(2);
-    else {
-      await frame
-        .locator('body')
-        .evaluate(() => new Promise((resolve) => requestIdleCallback(resolve)));
-      assert.equal(attempts(), 0);
-    }
     await frame.locator('.ap-page-tab').filter({ hasText: '约束与配置' }).click();
     await expect.poll(attempts).toBe(2);
   });
@@ -321,6 +315,14 @@ test('source checks read allnum planned pieces for the same explicit window in b
   await expect(row.locator('td').nth(1)).toHaveText('40');
   await expect(row.locator('td').nth(2)).toHaveText('120');
   await expect(row.locator('td').nth(3)).toHaveText('120');
+  const national = section.locator('tbody tr').first();
+  await expect(national.locator('td').first()).toHaveText('全国');
+  await expect(national.locator('td').nth(2)).toHaveText('120');
+  await expect(national.locator('td').nth(3)).toHaveText('120');
+  await expect(national.locator('td').nth(4)).toHaveText('25.00%');
+  await expect(national.locator('td').nth(5)).toHaveText('480');
+  await expect(national.locator('td').nth(6)).toHaveText('100.00%');
+
   for (const month of ['2026-07-01', '2026-08-01', '2026-09-01'])
     assert(
       calls.some(
@@ -361,6 +363,8 @@ test('missing recent plans preserve the independent annual estimate and disclose
   await expect(
     frame
       .getByRole('region', { name: '大类预估需求数量', exact: true })
+      .getByRole('row')
+      .filter({ has: frame.getByRole('cell', { name: '汤圆', exact: true }) })
       .locator('.dc-demand-amount')
       .first(),
   ).toHaveAttribute('title', /2026-07至2026-09 计划量缺失或不完整/);
@@ -634,7 +638,7 @@ test('failed source-check refresh retracts old comparisons instead of leaving an
   await expect(row.locator('td').nth(3)).toHaveText('-');
 });
 
-test('历史窗口读取失败时保留已读窗口，页首重试只重读失败窗口', async (t) => {
+test('历史窗口读取失败时保留已读窗口，来源重读只读取失败窗口', async (t) => {
   let unavailable = true;
   const { frame, calls } = await mpsPage(t, config, (query) => {
     if (
@@ -661,7 +665,7 @@ test('历史窗口读取失败时保留已读窗口，页首重试只重读失�
   await dialog.getByRole('button', { name: '关闭弹窗', exact: true }).click();
   const readAfter = calls.length;
   unavailable = false;
-  await frame.getByRole('button', { name: '重试大类历史', exact: true }).click();
+  await frame.getByRole('button', { name: '读取三年同比源值', exact: true }).click();
   await expect(card).toContainText(/\d+ \/ \d+ 项可计算/);
   await expect(card).not.toContainText('部分原值已读取');
   const historyRequests = calls
@@ -1602,4 +1606,54 @@ test('退出或切换归属时不把默认版本写回旧评估，重新归属�
     await expect(productCell()).toBeVisible();
     assert.deepEqual(await page.evaluate(() => window.readView().localDrafts), saved);
   }
+});
+
+test('全国基础指标按合计分子分母计算占比与达成率', async (t) => {
+  const { frame } = await mpsPage(
+    t,
+    config,
+    (query) => {
+      const result = fixture(query);
+      if (query.queryId.startsWith('products.') && !query.queryId.endsWith('.count'))
+        result.rows = result.rows.map((row) =>
+          row.material_code === 'B'
+            ? { ...row, sub_category: '水饺', responsible_item: '水饺' }
+            : row,
+        );
+      if (query.queryId === 'facts.history')
+        result.rows = result.rows.map((row) => ({
+          ...row,
+          'agents_scm_cust_deliv_daily_di.act_dl_qty_total':
+            row['agents_scm_cust_deliv_daily_di.material_code'] === 'B' ? 60 : 20,
+        }));
+      if (query.queryId === 'category-history.count') result.rows[0].total *= 2;
+      if (query.queryId === 'category-history.detail')
+        result.rows = result.rows.flatMap((row) =>
+          ['A', 'B'].map((dimension_value) => ({
+            ...row,
+            dimension_value,
+            dimension_act_dl_qty:
+              dimension_value === 'A' || ['07', '08', '09'].includes(row.stat_month.slice(-2))
+                ? 100
+                : 300,
+          })),
+        );
+      result.totalRowCount = query.queryId.endsWith('.count')
+        ? result.rows[0]?.total
+        : result.rows.length;
+      return result;
+    },
+    { time: '2026-11-15T12:00:00+08:00' },
+  );
+  const national = frame
+    .getByRole('region', { name: '大类基础指标源值核对' })
+    .locator('tbody tr')
+    .first();
+  await expect(national.getByRole('cell').first()).toHaveText('全国');
+  await expect(national.getByRole('cell').nth(1)).toHaveText('80');
+  await expect(national.getByRole('cell').nth(2)).toHaveText('240');
+  await expect(national.getByRole('cell').nth(3)).toHaveText('120');
+  await expect(national.getByRole('cell').nth(4)).toHaveText('11.76%');
+  await expect(national.getByRole('cell').nth(5)).toHaveText('2,040');
+  await expect(national.getByRole('cell').nth(6)).toHaveText('200.00%');
 });

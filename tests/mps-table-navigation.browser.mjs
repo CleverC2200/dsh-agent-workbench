@@ -101,13 +101,19 @@ async function navigationPage(t) {
   return { page, frame, month };
 }
 
-test('第3步点击大类一次展开全部物料组和SKU，旁支与筛选独立', async (t) => {
+test('第3步全国按大类物料组逐层展开SKU，旁支与筛选独立', async (t) => {
   const { frame } = await navigationPage(t);
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   await frame.getByLabel('需求层级视角', { exact: true }).selectOption('national');
   const table = frame.getByRole('table', { name: '加工后的需求明细', exact: true });
+  await table.getByRole('button', { name: '全国', exact: true }).click();
   const category = table.getByRole('button', { name: '全国 大类 · 汤圆', exact: true });
   await category.press('Enter');
+  await expect(table.getByText('SKU · P01 产品1', { exact: true })).toHaveCount(0);
+  await table
+    .getByRole('button', { name: `全国 物料组 · ${longGroup} ${longGroup}`, exact: true })
+    .click();
+  await table.getByRole('button', { name: '全国 物料组 · G2 G2', exact: true }).click();
   await expect(table.getByText('SKU · P01 产品1', { exact: true })).toBeVisible();
   await expect(table.getByText('SKU · P60 产品60', { exact: true })).toHaveCount(1);
   await expect(table.getByText('SKU · P61 产品61', { exact: true })).toHaveCount(0);
@@ -117,7 +123,7 @@ test('第3步点击大类一次展开全部物料组和SKU，旁支与筛选独�
   await expect(table.getByText('SKU · P01 产品1', { exact: true })).toHaveCount(1);
   await category.press('Enter');
   await category.press('Enter');
-  await expect(table.getByText('SKU · P60 产品60', { exact: true })).toHaveCount(1);
+  await expect(table.getByText('SKU · P60 产品60', { exact: true })).toHaveCount(0);
   await frame.getByLabel('搜索当前步骤', { exact: true }).fill('产品61');
   await expect(table.getByText('SKU · P61 产品61', { exact: true })).toHaveCount(1);
   await expect(table.getByText('SKU · P01 产品1', { exact: true })).toHaveCount(0);

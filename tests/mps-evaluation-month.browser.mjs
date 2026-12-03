@@ -513,3 +513,55 @@ test('两个评估月的完整来源驱动系统有效需求，期间切换与�
   }
   console.log('MPS_SYSTEM_MONTH_RESULTS', JSON.stringify(results));
 });
+
+test('同月新建版本阻止去空格重名，默认名有效且历史重名候选按 ID 保留', async (t) => {
+  const page = await authorPage(t, { time: '2026-11-15T12:00:00+08:00' });
+  await page.evaluate(() => window.openAuthor('mps', 1200));
+  const frame = page.frameLocator('iframe');
+  const open = frame.getByRole('button', { name: '新建评估版本', exact: true });
+  const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
+  await open.click();
+  await dialog.getByLabel('版本名称', { exact: true }).fill(' 业务评估 ');
+  await dialog.getByRole('button', { name: '创建本地版本', exact: true }).click();
+  await open.click();
+  await dialog.getByLabel('版本名称', { exact: true }).fill('业务评估');
+  await expect(dialog.getByRole('button', { name: '创建本地版本', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('alert')).toContainText('同一评估月份已存在同名版本');
+  await dialog.getByLabel('版本名称', { exact: true }).fill('');
+  await expect(dialog.getByRole('button', { name: '创建本地版本', exact: true })).toBeEnabled();
+  await dialog.getByRole('button', { name: '创建本地版本', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.readView()?.localDrafts?.drafts.length))
+    .toBe(3);
+  await page.evaluate(() => {
+    const seed = structuredClone(window.readView());
+    const original = seed.localDrafts.drafts.find((draft) => draft.name === '业务评估');
+    seed.localDrafts.drafts.push({ ...structuredClone(original), id: 'historical-duplicate' });
+    window.openAuthor('mps', 1200, seed);
+  });
+  await frame.getByRole('button', { name: '版本对比', exact: true }).click();
+  const options = frame.getByLabel('对比版本选择', { exact: true }).locator('option');
+  await expect(options).toHaveCount(4);
+  const labels = await options.allTextContents();
+  assert.equal(new Set(labels).size, 4);
+  assert.equal(
+    labels.filter((label) => label.includes('业务评估') && label.includes('2026-11')).length,
+    2,
+  );
+  await frame
+    .getByRole('dialog', { name: '版本对比', exact: true })
+    .getByRole('button', { name: '关闭弹窗', exact: true })
+    .click();
+  await page.evaluate(() => {
+    const seed = structuredClone(window.readView());
+    seed.localDrafts.drafts[0].name = '11月滚动评估 · 第5版';
+    window.openAuthor('mps', 1200, seed);
+  });
+  await open.click();
+  await expect(dialog.getByRole('button', { name: '创建本地版本', exact: true })).toBeEnabled();
+  await dialog.getByRole('button', { name: '创建本地版本', exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.readView()?.localDrafts?.drafts.at(-1)?.name))
+    .toBe('11月滚动评估 · 第5版（2）');
+});

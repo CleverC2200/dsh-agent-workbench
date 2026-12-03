@@ -207,48 +207,14 @@ body {
 }
 .ap-page-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
-  overflow-x: auto;
   margin: 0 -24px;
   padding: 0 18px;
-  border-bottom: 1px solid var(--ap-line);
-  scrollbar-width: none;
 }
-.ap-page-tabs::-webkit-scrollbar {
-  display: none;
-}
-.ap-step-jump {
-  display: none;
-  flex: none;
-  max-width: 112px;
-  height: 30px;
-  color: var(--ap-ink);
-  background: var(--workbench-surface);
-  border: 1px solid var(--ap-line);
-  border-radius: 5px;
-  font: inherit;
-}
-.ap-page-tab.arco-btn:focus-visible,
-.ap-step-jump:focus-visible {
+.ap-page-tab.arco-btn:focus-visible {
   outline: 2px solid var(--workbench-brand);
   outline-offset: -2px;
-}
-@media (max-width: 900px) {
-  .ap-board-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .ap-page-tabs {
-    min-width: 0;
-    flex: 1;
-    margin: 0;
-    padding: 0;
-    border-bottom: 0;
-  }
-  .ap-step-jump {
-    display: block;
-  }
 }
 .ap-page-tab.arco-btn {
   height: 43px;
@@ -1316,8 +1282,9 @@ html[data-shared-workbench-toolbar] .ap-page-tabs {
   padding: 0;
   border-bottom: 0;
 }
-@media (max-width: 1340px) {
-  html[data-shared-workbench-toolbar] .ap-step-jump {
-    display: block;
+@container mps-board (max-width: 900px) {
+  html[data-shared-workbench-toolbar] .ap-board-head {
+    padding-block-start: 48px;
+    padding-inline-end: 24px;
   }
 }

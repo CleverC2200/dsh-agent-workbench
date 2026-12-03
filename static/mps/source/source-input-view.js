@@ -673,6 +673,32 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         核对说明: issues.join('；'),
       };
     });
+    if (basicRows.length) {
+      const bases = checks.categories.map((category) =>
+        calculated.bases.find((basis) => basis.category === category),
+      );
+      const sum = (field) => {
+        const values = bases.map((basis) => basis?.[field]);
+        if (values.some((value) => value == null)) return null;
+        const total = values.reduce((total, value) => total + value, 0);
+        return Number.isFinite(total) && Math.abs(total) <= Number.MAX_SAFE_INTEGER ? total : null;
+      };
+      const actual = sum('actual');
+      const plan = sum('plan');
+      const annual = sum('annualEstimate');
+      basicRows.unshift({
+        大类或源分类: '全国',
+        基期实绩: number(sum('baseActual')),
+        三月实绩: number(actual),
+        三月计划量: number(plan),
+        三月占比合计: percent(actual !== null && annual > 0 ? actual / annual : null),
+        全年预估: number(annual),
+        达成率: percent(actual !== null && plan > 0 ? actual / plan : null),
+        核对说明: [
+          ...new Set(basicRows.flatMap((row) => (row.核对说明 ? [row.核对说明] : []))),
+        ].join('；'),
+      });
+    }
     const showCheckIssues = basicRows.some((row) => row.核对说明);
     useMpsPart(
       react,
@@ -949,7 +975,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                   'button',
                   {
                     disabled: !active || !hasMpsSource() || busy,
-                    onClick: () => load(true),
+                    onClick: () => load(true, Boolean(state?.error)),
                     'aria-label': `读取${name}源值`,
                   },
                   busy ? '读取中…' : index < 3 ? '同步历史源值' : '同步全年历史占比',

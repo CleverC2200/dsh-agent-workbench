@@ -117,80 +117,30 @@ const groupDetail = (progress, fallback) =>
 export function createLoadingProgress(react) {
   const h = react.createElement;
   return function LoadingProgress({ primary, secondary, retrying, connected }) {
-    const pending = primary.filter((item) => item.pending).length;
-    const issues = primary.filter((item) => item.issue || item.status === '缺少输入').length;
-    const [detailsOpen, setDetailsOpen] = react.useState(null);
-    const open = detailsOpen ?? (pending > 0 || issues > 0 || retrying);
+    const items = [...primary, ...secondary];
+    const pending = items.filter((item) => item.pending).length;
+    const issues = items.filter(
+      (item) => item.issue || ['缺少输入', '部分可用', '读取失败'].includes(item.status),
+    ).length;
     const summary = !connected
       ? '正在连接页面能力'
       : pending
-        ? `${primary.length - pending}/${primary.length} 项主要数据已核对`
+        ? `${items.length - pending}/${items.length} 项数据已核对`
         : issues
-          ? `${issues} 项主要数据需要处理`
-          : '主要数据已核对';
-    const row = (item) =>
-      h(
-        'li',
-        { key: item.name },
-        h(
-          'div',
-          { className: 'dc-loading-line' },
-          h('strong', {}, item.name),
-          h(
-            'span',
-            {
-              className: 'dc-loading-state',
-              'data-state': item.issue ? 'issue' : item.pending ? 'pending' : 'done',
-            },
-            item.status,
-          ),
-        ),
-        item.detail && h('div', { className: 'dc-loading-detail' }, item.detail),
-        item.issue && h('div', { className: 'dc-loading-help' }, item.issue.text),
-        item.retry &&
-          h(
-            'button',
-            { type: 'button', 'aria-label': `重试${item.name}`, onClick: item.retry },
-            '重试此项',
-          ),
-      );
+          ? `数据已核对，${issues} 项来源需要处理`
+          : '数据已核对';
     return h(
       'section',
       { className: 'dc-card dc-loading', 'aria-label': '数据加载进度' },
-      h(
-        'details',
-        { open },
-        h(
-          'summary',
-          {
-            onClick: (event) => {
-              event.preventDefault();
-              setDetailsOpen(!open);
-            },
-          },
-          h('strong', {}, '数据加载进度'),
-          h('span', { role: 'status' }, summary),
-        ),
-        h(
-          'div',
-          { className: 'dc-loading-body' },
-          h('progress', {
-            max: primary.length,
-            value: primary.length - pending,
-            'aria-label': '主要数据核对进度',
-          }),
-          retrying &&
-            h('p', { role: 'status', className: 'dc-loading-help' }, '连接暂时不稳定，正在重试。'),
-          h('ul', { className: 'dc-loading-sources' }, ...primary.map(row)),
-          secondary.length > 0 &&
-            h(
-              'details',
-              { className: 'dc-loading-secondary' },
-              h('summary', {}, '其他数据'),
-              h('ul', { className: 'dc-loading-sources' }, ...secondary.map(row)),
-            ),
-        ),
-      ),
+      h('strong', {}, '数据加载进度'),
+      h('span', { role: 'status' }, summary),
+      h('progress', {
+        max: items.length,
+        value: items.length - pending,
+        'aria-label': '数据核对总进度',
+      }),
+      retrying &&
+        h('p', { role: 'status', className: 'dc-loading-help' }, '连接暂时不稳定，正在重试。'),
     );
   };
 }

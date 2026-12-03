@@ -45,7 +45,7 @@ test('窄屏加工表切步返回恢复横向位置，新版本从起点浏览',
   await selectStep(frame, '需求加工与收敛');
   const area = frame.getByRole('region', { name: '加工后的需求横向滚动区', exact: true });
   await expect(area.getByRole('columnheader')).toHaveText([
-    '基地 / 大类 / 物料组 / SKU',
+    '全国 / 基地 / 大类 / 物料组 / SKU',
     /本月预估发货（可调整）/,
     /计划提报/,
     ...[1, 2, 3].flatMap((index) => [
@@ -57,11 +57,19 @@ test('窄屏加工表切步返回恢复横向位置，新版本从起点浏览',
     /M\+4 .*库存参考（可调整）/,
   ]);
   const total = area.getByRole('row').filter({ hasText: '全国合计' });
-  await expect(total.getByRole('cell').nth(0)).toContainText('系统预估');
+  await expect(total.getByRole('cell').nth(0)).not.toContainText('系统预估');
   await expect(total.getByRole('cell').nth(1)).toHaveText('300');
   const base = area.getByRole('row').filter({ hasText: '基地 · 郑州' });
-  await expect(base.getByRole('cell').nth(0)).toContainText('系统预估');
+  await expect(base.getByRole('cell').nth(0)).not.toContainText('系统预估');
   await expect(base.getByRole('cell').nth(1)).toHaveText('300');
+  const national = area.getByRole('button', { name: '全国', exact: true });
+  await national.click();
+  await area.getByRole('button', { name: '全国 大类 · 汤圆', exact: true }).click();
+  await expect(
+    area.getByRole('button', { name: '全国 物料组 · 物料组甲', exact: true }),
+  ).toHaveAttribute('aria-expanded', 'false');
+  await area.getByRole('button', { name: '全国 物料组 · 物料组甲', exact: true }).click();
+  await expect(area.locator('tbody tr th').filter({ hasText: 'SKU · A 产品甲' })).toHaveCount(1);
   const left = await area.evaluate((element) => {
     element.scrollLeft = 200;
     return element.scrollLeft;
@@ -139,3 +147,29 @@ test('返回同一计算实例不追加查询，上游输入更新后读取新�
   assert.equal(await frame.locator('.ap-board-body').evaluate((element) => element.scrollTop), 0);
   assert.equal(await page.evaluate(() => window.peerDraft), '历史草稿，请保留。');
 });
+
+for (const width of [1200, 720, 480]) {
+  test(`评估宽度 ${width} 内七步同时可见且可操作`, async (t) => {
+    const { frame } = await navigationPage(t, false, width);
+    const navigation = frame.getByRole('navigation', { name: '月主计划评估步骤' });
+    await expect(navigation.getByRole('combobox')).toHaveCount(0);
+    const steps = navigation.getByRole('button');
+    await expect(steps).toHaveCount(7);
+    for (const step of await steps.all()) {
+      await expect(step).toBeVisible();
+      const inside = await step.evaluate((element) => {
+        const item = element.getBoundingClientRect();
+        const nav = element.closest('nav').getBoundingClientRect();
+        return (
+          item.left >= nav.left &&
+          item.right <= nav.right &&
+          item.top >= nav.top &&
+          item.bottom <= nav.bottom
+        );
+      });
+      assert.equal(inside, true);
+      await step.click();
+      await expect(step).toHaveAttribute('aria-current', 'step');
+    }
+  });
+}
