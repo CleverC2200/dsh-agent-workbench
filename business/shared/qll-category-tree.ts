@@ -1,7 +1,7 @@
 import { createAgentQueries, type ConfiguredExecution } from './agent-query';
 import type { AgentSqlConfig } from './sql-config';
-import { configuredQueryFreshAfter, configuredQueryIdentity } from './query-cache';
-import { inventoryCacheTtl } from './inventory-cache-policy';
+import { configuredQueryFreshAfter } from './query-cache';
+import { publishedBasePlan } from './qll-base-plan';
 import { qllPublishedDate } from './qll-published-date';
 import { readConfiguredTargetScope, targetPlanVersionsQuery } from './configured-target-scope';
 
@@ -36,17 +36,6 @@ export function treeRatio(numerator: unknown, denominator: unknown) {
   return n === null || d === null || d <= 0 ? null : n / d;
 }
 
-type BasePlan = { month: string; inventory_version: string };
-const lastPlan = new WeakMap<
-  object,
-  {
-    config: AgentSqlConfig;
-    key: string;
-    expiresAt: number;
-    plan: BasePlan;
-  }
->();
-
 export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredExecution) {
   return async (
     layer: ChainLayer,
@@ -65,7 +54,6 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
     signal: AbortSignal,
   ) => {
     const freshAfter = configuredQueryFreshAfter();
-    const identity = configuredQueryIdentity();
     const client = createAgentQueries(config, execute, { freshAfter, businessDate: input.date });
     const requestedDate = input.date;
     if (layer !== 'customer')
@@ -123,7 +111,7 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
     ) {
       const planQuery = client.config.queries['summary.base-plan'];
       const batch = await client.snapshot({ signal });
-      let plan: BasePlan | null = null;
+      let plan;
       if (
         planQuery &&
         batch.kind === 'ready' &&
@@ -131,31 +119,15 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
         batch.stockDate === snapshot
       ) {
         const planConfig = execute ? config : client.config;
-        const scope = execute ?? planConfig;
-        const key = JSON.stringify([identity, freshAfter, batch.batchId]);
-        const cached = lastPlan.get(scope);
-        if (cached?.config === planConfig && cached.key === key && Date.now() < cached.expiresAt) {
-          plan = cached.plan;
-        } else {
+        const published = publishedBasePlan(planConfig, execute, freshAfter);
+        plan = published.get(batch.batchId);
+        if (!plan) {
           const result = await client.read(
             'summary.base-plan',
             { summary_batch_id: batch.batchId },
             { signal, requiredColumns: planQuery.resultColumns },
           );
-          const row = result.rows[0];
-          if (
-            result.rows.length === 1 &&
-            /^20\d{2}-(0[1-9]|1[0-2])-01$/.test(row.month) &&
-            ['月初', '纠偏', '滚动'].includes(row.inventory_version)
-          ) {
-            plan = { month: row.month, inventory_version: row.inventory_version };
-            lastPlan.set(scope, {
-              config: planConfig,
-              key,
-              expiresAt: Date.now() + inventoryCacheTtl(config.agentId),
-              plan,
-            });
-          }
+          plan = published.remember(batch.batchId, result.rows);
         }
         if (!plan)
           throw Object.assign(Error('本批次暂无可用目标计划版本'), {

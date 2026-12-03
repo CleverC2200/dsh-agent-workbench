@@ -92,3 +92,24 @@ for (const agent of ['fc', 'qll']) {
     }
   });
 }
+
+test('全链库存首屏读取超时后，依赖快照的卡片保留错误，独立订单指标继续读取', async () => {
+  const config = sourceDetailConfig(
+    JSON.parse(await readFile('business/inventory-qll/sql.config.json', 'utf8')),
+  );
+  const calls = [];
+  const parts = await readConfiguredOverview(config, '2026-10-28', '', {
+    viewIds: ['factory-overview', 'branch-stock', 'branch-replenishment'],
+    execute: async (_, options) => {
+      calls.push(options.queryId);
+      if (options.queryId === config.overviewQuickStock)
+        throw Object.assign(new Error('GEA SQL 查询超时'), { code: 'GEA_SQL_QUERY_TIMEOUT' });
+      return overviewReply(config, options.queryId, '2026-10-28');
+    },
+  });
+  assert.ok(parts['factory-overview'].summary);
+  assert.ok(parts['branch-stock'].partial);
+  assert.equal(parts['branch-replenishment'].error, parts['branch-stock'].error);
+  assert.ok(parts['branch-replenishment'].error);
+  assert.ok(!calls.includes('source.branch-stock-date'));
+});
