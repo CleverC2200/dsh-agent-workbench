@@ -1829,9 +1829,13 @@ test('MPS processing compares both forecast months and persists fixed quantities
     await saveAdjustment(frame);
     await expect(view.locator('.mps-batch-input')).toHaveCount(0);
     const search = view.getByLabel('搜索当前步骤');
-    await search.press('ControlOrMeta+a');
-    await search.press('Backspace');
-    await expect(search).toHaveValue('');
+    const detail = view.getByRole('table', { name: '加工后的需求明细', exact: true });
+    await expect(async () => {
+      await search.fill('');
+      await expect(detail.getByRole('rowheader', { name: '全国合计', exact: true })).toBeVisible({
+        timeout: 750,
+      });
+    }).toPass({ timeout: 5000 });
   };
   await seedLeafQuantities(
     frame,
