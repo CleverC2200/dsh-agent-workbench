@@ -46,6 +46,8 @@ test('窄屏加工表切步返回恢复横向位置，新版本从起点浏览',
   const area = frame.getByRole('region', { name: '加工后的需求横向滚动区', exact: true });
   await expect(area.getByRole('columnheader')).toHaveText([
     '全国 / 基地 / 大类 / 物料组 / SKU',
+    '销售月度预算',
+    '销售月度预算达成率',
     /本月预估发货（可调整）/,
     /计划提报/,
     ...[1, 2, 3].flatMap((index) => [
@@ -58,10 +60,10 @@ test('窄屏加工表切步返回恢复横向位置，新版本从起点浏览',
   ]);
   const total = area.getByRole('row').filter({ hasText: '全国合计' });
   await expect(total.getByRole('cell').nth(0)).not.toContainText('系统预估');
-  await expect(total.getByRole('cell').nth(1)).toHaveText('300');
+  await expect(total.getByRole('cell').nth(3)).toHaveText('300');
   const base = area.getByRole('row').filter({ hasText: '基地 · 郑州' });
   await expect(base.getByRole('cell').nth(0)).not.toContainText('系统预估');
-  await expect(base.getByRole('cell').nth(1)).toHaveText('300');
+  await expect(base.getByRole('cell').nth(3)).toHaveText('300');
   const national = area.getByRole('button', { name: '全国', exact: true });
   await national.click();
   await area.getByRole('button', { name: '全国 大类 · 汤圆', exact: true }).click();

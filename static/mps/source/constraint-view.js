@@ -365,7 +365,7 @@ export function createConstraintPanel(react, { Dialog }) {
             if (event.target === event.currentTarget) setAdvancedOpen(event.currentTarget.open);
           },
         },
-        h('summary', null, '高级配置：生产日历、件吨系数与资源分配'),
+        h('summary', null, '高级配置：生产日历与资源分配'),
         (advancedOpen || !disabled) &&
           h('div', { className: 'wf-advanced-body' }, children.slice(2)),
       ),

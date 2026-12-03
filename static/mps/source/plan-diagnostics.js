@@ -265,7 +265,7 @@ export function attachPlanReport(
         `缺唯一有效吨/件${weightIssue ? `；${weightIssue.reason}` : ''}${own.length ? `；本基地已有${own.length}个已匹配物理资源，产线能力已取得` : ''}`,
         weightSource,
         weightFields,
-        '优先补齐最新产品清单的同基地SKU净重、重量单位和计量单位；无该基地SKU记录时核对旧来源渠道系数，也可人工维护经确认的吨/件；标准日产件数不能替代吨/件',
+        '优先补齐最新产品清单的同基地SKU净重、重量单位和计量单位；无该基地SKU记录时核对旧来源渠道系数及已有经确认的吨/件；标准日产件数不能替代吨/件',
       );
     if (row.supplyMode === 'odm') {
       row.odmBasis =

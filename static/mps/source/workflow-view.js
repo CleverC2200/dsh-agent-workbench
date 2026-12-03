@@ -1309,24 +1309,33 @@ export function createWorkflow(
     );
     const movements = draft.inventoryMovements ?? [];
     const movementKey = (item) => JSON.stringify([item.month, item.base, item.code]);
-    const movementByKey = react.useMemo(() => {
+    const indexMovements = (rows) => {
       const indexed = new Map();
-      for (const item of movements) {
+      for (const item of rows ?? []) {
         const key = movementKey(item);
         if (!indexed.has(key)) indexed.set(key, item);
       }
       return indexed;
-    }, [draft.inventoryMovements]);
+    };
+    const movementByKey = react.useMemo(
+      () => indexMovements(movements),
+      [draft.inventoryMovements],
+    );
+    const savedMovementByKey = react.useMemo(
+      () => indexMovements(savedDraft.inventoryMovements),
+      [savedDraft.inventoryMovements],
+    );
     const movementInputs =
       currentEvaluation?.result.inventoryMovements ?? result.inventoryMovements ?? [];
-    const resolvedMovementRows = movementInputs.map((row) =>
-      resolveInventoryMovement(row, movementByKey.get(movementKey(row))),
-    );
-    const movementRows = resolvedMovementRows.filter(
-      (row) =>
-        matchesCategories(row.category, viewCategories) &&
-        (showAllMovements || (!row.future && row.missingFields.length > 0)),
-    );
+    const movementRows = movementInputs
+      .filter((input) => {
+        const row = resolveInventoryMovement(input, savedMovementByKey.get(movementKey(input)));
+        return (
+          matchesCategories(row.category, viewCategories) &&
+          (showAllMovements || (!row.future && row.missingFields.length > 0))
+        );
+      })
+      .map((row) => resolveInventoryMovement(row, movementByKey.get(movementKey(row))));
     const renderMovementRow = (row) => {
       const identity = { month: row.month, base: row.base, code: row.code };
       const key = movementKey(identity);

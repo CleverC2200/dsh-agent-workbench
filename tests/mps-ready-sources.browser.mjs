@@ -1101,7 +1101,9 @@ test(
       available: table.parentElement.clientWidth,
       columns: table.querySelectorAll('thead th').length,
     }));
-    assert.equal(geometry.columns, 16);
+    assert.equal(geometry.columns, 18);
+    await expect(processed.getByRole('columnheader').nth(1)).toHaveText('销售月度预算');
+    await expect(processed.getByRole('columnheader').nth(2)).toHaveText('销售月度预算达成率');
     assert.ok(geometry.width > geometry.available, JSON.stringify(geometry));
     if (process.env.MPS05_EVIDENCE_DIR) {
       await processed.scrollIntoViewIfNeeded();

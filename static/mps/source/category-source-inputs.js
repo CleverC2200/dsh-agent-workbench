@@ -272,7 +272,9 @@ export function categorySourceInputs(draft) {
           池内大类财年量: annual?.quantity ?? null,
           财年缺失或冲突月份: annual?.missing.join('、') ?? '',
           财年核对异常: annual?.issue ?? '',
+          上年同期月份: row['上年同期月份'] ?? '',
           上年同期发货数量: row['上年同期发货数量'],
+          上月月份: row['上月月份'] ?? '',
           上月发货数量: row['上月发货数量'],
           取数依据: '自然月独立按产品池汇总；财年按7月至次年6月完整源月份的池内记录合计',
           缺项原因:

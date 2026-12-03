@@ -231,11 +231,11 @@ test('MPS narrow shipment jumps from the anomaly report to the matching base and
     '2026-09,郑州,A,完整产品,汤圆,系列,组,220,10,10,10,100,200,80',
     '2026-09,郑州,B,缺项产品,汤圆,系列,组,110,,10,10,,20,8',
   ]);
-  const jump = frame.getByRole('combobox', { name: '跳到评估步骤' });
-  await expect(jump.locator('option')).toHaveCount(8);
-  await jump.selectOption('process');
+  const navigation = frame.getByRole('navigation', { name: '月主计划评估步骤' });
+  await expect(navigation.getByRole('button')).toHaveCount(7);
+  await navigation.getByRole('button', { name: /需求加工与收敛/ }).click();
   await expect(frame.locator('[aria-current="step"]')).toContainText('需求加工与收敛');
-  await jump.selectOption('ship');
+  await navigation.getByRole('button', { name: /本月预估发货/ }).click();
   await expect(frame.locator('[aria-current="step"]')).toContainText('本月预估发货');
   if (process.env.MPS_SHIPMENT_SCREENSHOT) {
     await frame.locator('.ap-board-body').evaluate((body) => {

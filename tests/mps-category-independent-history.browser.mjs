@@ -120,6 +120,8 @@ for (const scenario of [
                         (belong_base !== '郑州' || dimension_value === 'Z')
                       ? quantity + 1
                       : quantity,
+              last_year_stat_month: stat_month === '202512' ? '2024-12' : null,
+              last_month_stat_month: stat_month === '202512' ? '2025-11' : null,
               last_year_dimension_act_dl_qty: null,
               last_month_dimension_act_dl_qty: null,
               base_fiscal_act_dl_qty: null,
@@ -307,6 +309,15 @@ for (const scenario of [
         row['基地'] === '郑州' &&
         row['产品编码'] === 'B',
     );
+    if (scenario === 'independent') {
+      assert.equal(december['上年同期月份'], '2024-12');
+      assert.equal(december['上月月份'], '2025-11');
+      const missingComparison = sourceRecords.find(
+        (row) => row['来源'] === '历史发货' && row['月份'] === '2025-11',
+      );
+      assert.equal(missingComparison['上年同期月份'], '');
+      assert.equal(missingComparison['上月月份'], '');
+    }
     if (complete) assert.equal(Number(december['池内大类财年量']), 1300);
     if (scenario === 'independent') {
       assert.equal(

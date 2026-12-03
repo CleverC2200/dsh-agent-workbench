@@ -124,9 +124,13 @@ const current = (page) =>
 test('既有入库确认保存重开后进入计算与真实下载，取消、缺计划和版本隔离保留', async (t) => {
   const { page, frame } = await open(t);
   const actions = frame.locator('.dc-adjustment-actions');
+  await page.clock.setFixedTime(new Date('2027-02-17T12:00:00+08:00'));
   await step(frame, '约束与配置');
+  await frame.getByRole('button', { name: '同步目标库存', exact: true }).click();
+  await expect(frame.getByRole('button', { name: '同步目标库存', exact: true })).toBeEnabled();
   const panel = frame.getByRole('region', { name: '既有库存变动确认', exact: true });
   await expect(panel).toBeVisible();
+  await expect(panel.getByRole('table').locator('tbody tr')).toHaveCount(3);
   await actions.getByRole('button', { name: '调整', exact: true }).click();
   await frame
     .getByLabel('郑州 A 2026-12 既有生产入库', { exact: true })
@@ -145,6 +149,7 @@ test('既有入库确认保存重开后进入计算与真实下载，取消、�
       ['既有调出', '0'],
     ])
       await frame.getByLabel(`郑州 A ${month} ${title}`, { exact: true }).fill(value);
+    await expect(panel.getByRole('table').locator('tbody tr')).toHaveCount(3);
     await frame.getByLabel(`郑州 A ${month} 既有计划来源`, { exact: true }).fill('已存在订单核对');
     await frame
       .getByLabel(`郑州 A ${month} 既有计划确认原因`, { exact: true })
@@ -154,10 +159,17 @@ test('既有入库确认保存重开后进入计算与真实下载，取消、�
   await expect.poll(async () => (await current(page)).inventoryMovements?.length).toBe(2);
   const saved = (await current(page)).inventoryMovements;
   assert.equal(saved.length, 2);
+  await expect(panel.getByRole('table').locator('tbody tr')).toHaveCount(1);
+  await page.clock.setFixedTime(new Date('2026-11-17T12:00:00+08:00'));
   await page.evaluate(async () =>
     window.openAuthor('mps', 1200, structuredClone(window.readView())),
   );
   await step(frame, '约束与配置');
+  await expect(frame.getByLabel('评估月份选择')).toHaveValue('2026-12');
+  await page.clock.setFixedTime(new Date('2027-02-17T12:00:00+08:00'));
+  await frame.getByRole('button', { name: '同步目标库存', exact: true }).click();
+  await expect(frame.getByRole('button', { name: '同步目标库存', exact: true })).toBeEnabled();
+  await frame.getByLabel('显示全部既有库存记录', { exact: true }).check();
   await expect(frame.getByLabel('郑州 A 2026-12 既有生产入库', { exact: true })).toHaveText('20');
   await expect.poll(async () => (await current(page)).inventoryMovements).toEqual(saved);
   await step(frame, '本月预估发货');
@@ -172,9 +184,9 @@ test('既有入库确认保存重开后进入计算与真实下载，取消、�
       .filter((row) => row.产品编码 === 'A' && ['2026-12', '2027-01', '2027-02'].includes(row.月份))
       .map((row) => [row.月份, row.参考期末库存, row.既有计划状态]),
     [
-      ['2026-12', '120', '已确认'],
-      ['2027-01', '125', '已确认'],
-      ['2027-02', '', '待补，未知不补0'],
+      ['2026-12', '120', '已取得来源或人工确认'],
+      ['2027-01', '125', '已取得来源或人工确认'],
+      ['2027-02', '', '缺既有生产入库、既有在途入库、既有调入、既有调出；待确认'],
     ],
   );
   assert.ok(
@@ -194,13 +206,17 @@ test('既有入库确认保存重开后进入计算与真实下载，取消、�
     (row) => row.产品编码 === 'A' && row.月份 === '2027-02',
   );
   assert.equal(zeroConfirmed.参考期末库存, '125');
-  assert.equal(zeroConfirmed.既有计划状态, '已确认');
+  assert.equal(zeroConfirmed.既有计划状态, '已取得来源或人工确认');
   await step(frame, '约束与配置');
   await actions.getByRole('button', { name: '调整', exact: true }).click();
-  await frame.getByRole('button', { name: '郑州 A 2027-02 恢复既有计划待补', exact: true }).click();
+  await frame
+    .getByRole('button', { name: '郑州 A 2027-02 恢复既有计划来源值', exact: true })
+    .click();
   await actions.getByRole('button', { name: '保存调整', exact: true }).click();
   await expect.poll(async () => (await current(page)).inventoryMovements).toEqual(saved);
+  await page.clock.setFixedTime(new Date('2026-11-17T12:00:00+08:00'));
   await step(frame, '需求确认');
+  await frame.getByLabel('评估月份选择', { exact: true }).focus();
   await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2027-01');
   await expect.poll(async () => (await current(page)).month).toBe('2027-01');
   assert.equal((await current(page)).inventoryMovements, undefined);

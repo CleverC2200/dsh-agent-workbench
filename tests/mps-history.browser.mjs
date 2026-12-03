@@ -247,7 +247,10 @@ test('历史明细和需求缺项导出保留全部当前范围的记录', async
     new Set(codes),
   );
 
+  await page.clock.setFixedTime(new Date('2027-02-17T12:00:00+08:00'));
   await workflowStep(frame, '约束与配置');
+  await frame.getByRole('button', { name: '同步目标库存', exact: true }).click();
+  await expect(frame.getByRole('button', { name: '同步目标库存', exact: true })).toBeEnabled();
   const constraints = frame.getByRole('region', { name: '约束与配置', exact: true });
   await constraints.locator('summary').filter({ hasText: '高级配置：' }).click();
   const movements = constraints.getByRole('region', { name: '既有库存变动确认', exact: true });
