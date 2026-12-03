@@ -172,7 +172,7 @@ export function createProcessedDemand(
                 ]
                   .filter(([count]) => Number(count) > 0)
                   .map(([count, name]) => `${name}原始字段缺${count}项`)
-                  .join('；')
+                  .join('，')
               : '',
             rate: budget > 0 && actual !== null ? actual / budget : null,
           });
@@ -216,8 +216,8 @@ export function createProcessedDemand(
     const budgetNotice = h(
       'p',
       { role: 'status', className: 'wf-note' },
-      `${result.shipmentMonth}销售月度预算采用全公司源本币金额及完整未税实绩，仅全国行展示。${budget?.status === 'error' ? budget.error : budget?.status !== 'ready' ? '读取中…' : budget.budget === null ? '预算缺失，达成率不可算。' : budget.budget === 0 ? '预算为0，达成率不可算。' : budget.rate === null ? '实绩缺失，达成率不可算。' : ''}`,
-      budget?.issues && `${budget.issues}；金额及达成率沿用产销协同的公司汇总口径。`,
+      `${result.shipmentMonth}销售月度预算采用产销协同的全公司本币汇总金额，达成率按同口径未税实绩除以预算计算。两项仅在全国行展示。${budget?.status === 'error' ? budget.error : budget?.status !== 'ready' ? '读取中…' : budget.budget === null ? '预算缺失，达成率不可算。' : budget.budget === 0 ? '预算为0，达成率不可算。' : budget.rate === null ? '实绩缺失，达成率不可算。' : ''}`,
+      budget?.issues && `${budget.issues}。`,
       budget?.status === 'error' &&
         h('button', { onClick: () => setBudgetRetry((value) => value + 1) }, '重试销售预算'),
     );

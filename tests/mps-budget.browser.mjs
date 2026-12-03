@@ -177,7 +177,9 @@ test('partial source fields preserve the APS company subtotal rate and show its 
   await expect(frame.getByRole('table', { name: '大类需求总表', exact: true })).toContainText(
     '50.00%',
   );
-  await expect(frame.getByText(/预算原始字段缺1项.*实绩原始字段缺2项/)).toBeVisible();
+  const notice = frame.getByText(/预算原始字段缺1项，实绩原始字段缺2项/);
+  await expect(notice).toContainText('产销协同的全公司本币汇总金额');
+  await expect(notice).not.toContainText('完整未税实绩');
 });
 
 test('a local page without SQL configuration keeps the third step readable and reports an unavailable budget', async (t) => {

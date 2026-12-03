@@ -1182,13 +1182,10 @@ test('MPS explicit leaf quantities and share history drive the same inventory an
     '产能配额',
   );
   await capacity.getByRole('button', { name: '口径与规则', exact: true }).click();
-  await expect(frame.getByRole('dialog', { name: '口径与规则', exact: true })).toContainText(
-    '超过105%为红色',
-  );
-  await frame
-    .getByRole('dialog', { name: '口径与规则', exact: true })
-    .getByRole('button', { name: '关闭弹窗', exact: true })
-    .click();
+  const rules = frame.getByRole('dialog', { name: '口径与规则', exact: true });
+  await expect(rules).toContainText('显示为100.0%的隧道利用率标浅红');
+  await expect(rules).toContainText('结余及同一范围、同一月份的隧道利用率标浅红');
+  await rules.getByRole('button', { name: '关闭弹窗', exact: true }).click();
   const physicalLines = capacity.getByRole('region', { name: '物理隧道产能明细', exact: true });
   await physicalLines.locator('summary').first().click();
   await expect(
