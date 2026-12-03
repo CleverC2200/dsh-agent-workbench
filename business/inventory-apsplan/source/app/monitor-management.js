@@ -1,3 +1,4 @@
+import { mountPagination } from './mount-pagination';
 import { renderOwnerDirectory } from './warning-owner-directory.js';
 import { warningMetricNames, warningMetricInfo } from '../../../shared/warning-metrics.mjs';
 import { describeRunResult, showRunContext, showRunResult } from './detection-record-view.js';
@@ -85,6 +86,8 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     runPending = null,
     runNotice = '',
     runPage = 0;
+  let pageSize = 10,
+    unmountPager;
   let deleteTarget = null;
   let deletePending = null;
   let deleteError = '';
@@ -248,7 +251,8 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     target.scrollIntoView({ block: 'center', inline: 'start', behavior: 'instant' });
   }
   function render() {
-    const pageSize = 10;
+    unmountPager?.();
+    unmountPager = undefined;
     const pageCount = Math.max(1, Math.ceil(logs.length / pageSize));
     runPage = Math.min(runPage, pageCount - 1);
     const pageLogs = logs.slice(runPage * pageSize, (runPage + 1) * pageSize);
@@ -450,37 +454,25 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       table.setAttribute('role', 'region');
       table.setAttribute('aria-label', '执行记录表格');
       const pager = document.createElement('div');
-      pager.className = 'am-pagination';
-      pager.setAttribute('aria-label', '执行记录分页');
-      pager.innerHTML =
-        '<span>共 ' +
-        logs.length +
-        ' 条 · 每页 ' +
-        pageSize +
-        ' 条</span><div><button type="button" data-page-prev ' +
-        (runPage === 0 ? 'disabled' : '') +
-        '>上一页</button><span aria-live="polite">' +
-        (runPage + 1) +
-        ' / ' +
-        pageCount +
-        '</span><button type="button" data-page-next ' +
-        (runPage >= pageCount - 1 ? 'disabled' : '') +
-        '>下一页</button></div>';
       main.append(pager);
-      pager.querySelector('[data-page-prev]').onclick = () => {
-        if (runPage > 0) {
-          runPage--;
+      unmountPager = mountPagination(pager, {
+        ariaLabel: '执行记录分页',
+        page: runPage + 1,
+        pageSize,
+        totalCount: logs.length,
+        loading: false,
+        onPageChange: (n) => {
+          runPage = n - 1;
           table.scrollTop = 0;
           render();
-        }
-      };
-      pager.querySelector('[data-page-next]').onclick = () => {
-        if (runPage < pageCount - 1) {
-          runPage++;
+        },
+        onPageSizeChange: (size) => {
+          pageSize = size;
+          runPage = 0;
           table.scrollTop = 0;
           render();
-        }
-      };
+        },
+      });
       table.scrollTop = previousRunTop;
       if (restoreTableFocus) table.focus({ preventScroll: true });
     }
@@ -1134,6 +1126,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   }
   function close() {
     clearTimeout(poll);
+    unmountPager?.();
     mask.remove();
     document.removeEventListener('keydown', key);
   }

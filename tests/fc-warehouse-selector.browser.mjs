@@ -472,7 +472,8 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
   await expect(confirmation).toContainText('0个SKU');
   await confirmation.screenshot({ path: '.scratch/fc-confirmation-style.png' });
   const pageSizeWidth = await confirmation
-    .getByLabel('每页条数')
+    .getByRole('navigation', { name: '操作预览分页' })
+    .getByText('10 条/页', { exact: true })
     .evaluate((el) => el.getBoundingClientRect().width);
   assert.ok(pageSizeWidth <= 100, `page-size control is oversized: ${pageSizeWidth}px`);
   assert.equal(

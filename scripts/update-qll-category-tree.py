@@ -61,6 +61,7 @@ for layer, (source, fields) in sources.items():
         ('tree_risk', 'string', None, None),
         ('page_size', 'integer', 11, None),
         ('offset', 'integer', 0, None),
+        ('tree_organization_search', 'string', None, None),
     ]
     for i, (name, typ, default, enum) in enumerate(extra, 9100):
         spec = {'name': name, 'type': typ, 'required': True, 'nullable': default is None}
@@ -89,7 +90,8 @@ MIN(n.source_date) AS source_date, MAX(n.source_date) AS latest_date
 FROM normalized AS n
 WHERE (:gea_p9101 IS NULL OR COALESCE(NULLIF(TRIM(n.category), ''), '未分类') = :gea_p9101)
 AND (:gea_p9102 IS NULL OR COALESCE(NULLIF(TRIM(n.organization), ''), '未归属') = :gea_p9102)
-AND (:gea_p9100 <> 'sku' OR :gea_p9103 IS NULL OR n.sku LIKE :gea_p9103 OR n.material_name LIKE :gea_p9103)
+AND (:gea_p9103 IS NULL OR LOWER(n.sku) LIKE LOWER(:gea_p9103) OR LOWER(n.material_name) LIKE LOWER(:gea_p9103))
+AND (:gea_p9107 IS NULL OR LOWER(n.organization) LIKE LOWER(:gea_p9107) OR LOWER(n.organization_name) LIKE LOWER(:gea_p9107))
 GROUP BY {key}
 HAVING (:gea_p9100 <> 'sku' OR :gea_p9104 IS NULL OR MIN({risk}) = CAST(:gea_p9104 AS INTEGER))
 ORDER BY node_key LIMIT :gea_p9105 OFFSET :gea_p9106"""

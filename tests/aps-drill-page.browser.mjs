@@ -72,8 +72,8 @@ for (const width of [1280, 480, 360])
     });
     const pager = page.getByRole('navigation', { name: '物料组分页' });
     const next = pager.getByRole('button', { name: '下一页' });
-    await expect(next).toHaveCSS('height', '36px');
-    await expect(next).toHaveCSS('width', '36px');
+    await expect(next).toHaveCSS('height', '32px');
+    await expect(next).toHaveText('下一页');
     await expect(pager.getByText('共 23 条')).toHaveCSS('font-size', '12px');
     const assertFits = async () => {
       await expect
@@ -90,6 +90,10 @@ for (const width of [1280, 480, 360])
     await assertFits();
     await next.click();
     await expect(page.locator('.leaf').first()).toHaveText('11');
+    if (process.env.AGENT_LAYOUT_EVIDENCE && width === 1280) {
+      await mkdir(process.env.AGENT_LAYOUT_EVIDENCE, { recursive: true });
+      await pager.screenshot({ path: process.env.AGENT_LAYOUT_EVIDENCE + '/aps-page-two.png' });
+    }
     await pager.getByRole('button', { name: /当前第 2 页/ }).click();
     await pager.getByRole('textbox', { name: '输入页码' }).fill('3');
     await pager.getByRole('textbox', { name: '输入页码' }).press('Enter');

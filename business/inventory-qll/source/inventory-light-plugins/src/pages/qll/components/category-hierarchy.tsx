@@ -1,3 +1,4 @@
+import { PlanPagination } from '../../../../../../../shared/plan-pagination';
 import { formatChainValue } from '../../../../../../../shared/full-chain-display';
 import { formatFactValue } from '../../../../../../../shared/fact-display';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -15,9 +16,9 @@ import { ownContextPart } from '../../../native/context';
 import config from '../../../../../../sql.config.json';
 import css from './category-hierarchy.module.css';
 import { DashboardTableSkeleton } from '../../../dsh-ui/workbench-loading';
-import { Select } from '../../../dsh-ui/controls';
+import { WarehouseSelect } from '../../../../../../../inventory-fc/source/inventory-light-plugins/src/pages/fc/components/warehouse-select';
 
-type Page = { rows: TreeRow[]; hasNext: boolean; snapshot?: string };
+type Page = { rows: TreeRow[]; hasNext: boolean; totalCount?: number; snapshot?: string };
 type Read = ReturnType<typeof categoryTreeReader>;
 const show = (value: unknown) =>
   treeNumber(value)?.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) ?? '-';
@@ -106,35 +107,13 @@ function Values({
     </>
   );
 }
-function Pager({
-  page,
-  next,
-  busy,
-  setPage,
-}: {
-  page: number;
-  next: boolean;
-  busy: boolean;
-  setPage: (page: number) => void;
-}) {
-  return (
-    <div className={css.pager} aria-label="明细分页">
-      <span>10 条/页</span>
-      <button disabled={busy || page === 1} onClick={() => setPage(page - 1)}>
-        上一页
-      </button>
-      <span>第 {page} 页</span>
-      <button disabled={busy || !next} onClick={() => setPage(page + 1)}>
-        下一页
-      </button>
-    </div>
-  );
-}
 function Table({
   channel,
   layer,
+  organizationFirst = false,
   children,
 }: {
+  organizationFirst?: boolean;
   channel: boolean;
   layer?: ChainLayer;
   children: React.ReactNode;
@@ -145,7 +124,7 @@ function Table({
         <thead>
           <tr>
             {[
-              '品类 / 层级 / 组织 / SKU',
+              organizationFirst ? '组织 / 品类 / SKU' : '品类 / 层级 / 组织 / SKU',
               '经营状态',
               '公司实物库存（件）',
               '基地库存（件）',
@@ -214,6 +193,123 @@ function ExpandRow({
     </>
   );
 }
+type TreeFilters = { category: string; layer: string; organizationSearch: string; search: string };
+const emptyFilters: TreeFilters = { category: '', layer: '', organizationSearch: '', search: '' };
+const baseFilters = config.sourceViews.views.find((view) => view.id === 'organization')?.filters;
+const baseOptions = (name: string): string[] =>
+  (baseFilters?.find((field) => field.name === name) as { selectOptions?: string[] } | undefined)
+    ?.selectOptions ?? [];
+
+function TreeFilterForm({
+  base,
+  channel,
+  categories,
+  apply,
+}: {
+  base?: boolean;
+  channel: boolean;
+  categories: string[];
+  apply: (value: TreeFilters) => void;
+}) {
+  const [draft, setDraft] = useState(emptyFilters);
+  function select(key: keyof TreeFilters, label: string, options: { id: string; name: string }[]) {
+    return (
+      <label>
+        {label}
+        <WarehouseSelect
+          compact
+          disabled={false}
+          label={label}
+          value={draft[key]}
+          options={[{ id: '', name: '全部' }, ...options]}
+          onChange={(value) => setDraft({ ...draft, [key]: value })}
+        />
+      </label>
+    );
+  }
+  const entries = (items: string[]) => items.map((name) => ({ id: name, name }));
+  return (
+    <form
+      className={css.filters}
+      onSubmit={(event) => {
+        event.preventDefault();
+        apply({
+          ...draft,
+          search: draft.search.trim(),
+          organizationSearch: draft.organizationSearch.trim(),
+        });
+      }}
+    >
+      {base && select('organizationSearch', '基地名称', entries(baseOptions('base')))}
+      {select('category', '品类', entries(categories))}
+      {!base && (
+        <>
+          {select(
+            'layer',
+            '层级',
+            Object.entries(layerLabels)
+              .filter(([id]) => channel || id !== 'customer')
+              .map(([id, name]) => ({ id, name })),
+          )}
+          <label>
+            组织
+            <input
+              aria-label="组织"
+              placeholder="组织名称或编码"
+              value={draft.organizationSearch}
+              onChange={(e) => setDraft({ ...draft, organizationSearch: e.target.value })}
+            />
+          </label>
+        </>
+      )}
+      <label>
+        SKU
+        <input
+          aria-label="检索 SKU"
+          placeholder="搜索 SKU 编码或名称"
+          value={draft.search}
+          onChange={(e) => setDraft({ ...draft, search: e.target.value })}
+        />
+      </label>
+      <button type="submit">查询</button>
+      <button
+        type="button"
+        onClick={() => {
+          setDraft(emptyFilters);
+          apply(emptyFilters);
+        }}
+      >
+        清空筛选
+      </button>
+    </form>
+  );
+}
+export function BaseHierarchy({ date, channel }: { date: string; channel: boolean }) {
+  const read = useMemo(() => categoryTreeReader(config), []);
+  const [filters, setFilters] = useState(emptyFilters);
+  return (
+    <div className={css.root} aria-label="基地组织结构">
+      <TreeFilterForm
+        base
+        channel={channel}
+        categories={baseOptions('category')}
+        apply={setFilters}
+      />
+      <Children
+        key={JSON.stringify(filters)}
+        read={read}
+        date={date}
+        layer="base"
+        level="organization"
+        organizationFirst
+        category={filters.category || undefined}
+        organization={filters.organizationSearch || undefined}
+        channel={channel}
+        filters={filters}
+      />
+    </div>
+  );
+}
 function Children({
   read,
   date,
@@ -222,12 +318,18 @@ function Children({
   category,
   organization,
   channel,
+  level = organization !== undefined ? 'sku' : 'organization',
+  organizationFirst = false,
+  filters = emptyFilters,
 }: {
   read: Read;
   date: string;
   snapshot?: string;
   layer: ChainLayer;
-  category: string;
+  category?: string;
+  level?: 'category' | 'organization' | 'sku';
+  organizationFirst?: boolean;
+  filters?: TreeFilters;
   organization?: string;
   channel: boolean;
 }) {
@@ -239,22 +341,24 @@ function Children({
   const [result, setResult] = useState<Page | null>(null),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(true);
-  const leaf = organization !== undefined;
+  const leaf = level === 'sku';
+  const [pageSize, setPageSize] = useState(10);
   useEffect(() => {
     const controller = new AbortController();
     setBusy(true);
     setError('');
-    setResult(null);
     void read(
       layer,
       {
         date,
         snapshot,
-        level: leaf ? 'sku' : 'organization',
+        level,
+        pageSize,
+        organizationSearch: filters.organizationSearch || undefined,
         category,
         organization,
         page,
-        search,
+        search: search || filters.search,
         risk,
       },
       controller.signal,
@@ -269,10 +373,24 @@ function Children({
         if (!controller.signal.aborted) setBusy(false);
       });
     return () => controller.abort();
-  }, [read, date, snapshot, layer, category, organization, page, search, risk, retry]);
+  }, [
+    read,
+    date,
+    snapshot,
+    layer,
+    category,
+    organization,
+    page,
+    pageSize,
+    level,
+    filters,
+    search,
+    risk,
+    retry,
+  ]);
   useEffect(
     () =>
-      result
+      result && !busy && !error
         ? ownContextPart('detail', {
             kind: 'category-tree',
             layer,
@@ -285,13 +403,13 @@ function Children({
             coverage: '当前展开范围分页，不能替代全量汇总',
           })
         : undefined,
-    [result, layer, category, organization, page, search, risk],
+    [result, layer, category, organization, page, search, risk, busy, error],
   );
   return (
     <section
-      aria-label={`${category} / ${layerLabels[layer]}${organization ? ` / ${organization} SKU 明细` : '组织明细'}`}
+      aria-label={`${category ?? '全部品类'} / ${layerLabels[layer]}${organization ? ` / ${organization} SKU 明细` : '组织明细'}`}
     >
-      {leaf && (
+      {leaf && !filters.search && (
         <form
           className={css.filters}
           onSubmit={(e) => {
@@ -302,10 +420,12 @@ function Children({
         >
           <label>
             状态
-            <Select
-              aria-label="状态快捷筛选"
+            <WarehouseSelect
+              compact
+              disabled={false}
+              label="状态快捷筛选"
               value={risk}
-              options={treeRisks.map((label, i) => ({ label, value: i ? String(i) : '' }))}
+              options={treeRisks.map((label, i) => ({ name: label, id: i ? String(i) : '' }))}
               onChange={(value: string) => {
                 setRisk(value);
                 setPage(1);
@@ -343,41 +463,58 @@ function Children({
       )}
       {result && (
         <>
-          <Table channel={channel} layer={layer}>
-            {result.rows.map((row) =>
-              leaf ? (
-                <tr key={row.node_key}>
-                  <td>
-                    <span className={css.product} title={row.node_name}>
-                      {row.node_key} {row.node_name !== row.node_key ? row.node_name : ''}
-                    </span>
-                  </td>
-                  <Values row={row} layer={layer} tableLayer={layer} channel={channel} />
-                </tr>
-              ) : (
-                <ExpandRow
-                  key={row.node_key}
-                  label={row.node_name}
-                  row={row}
-                  layer={layer}
-                  tableLayer={layer}
-                  channel={channel}
-                >
-                  <Children
-                    read={read}
-                    date={date}
-                    snapshot={result.snapshot}
-                    category={category}
-                    organization={row.node_key}
+          {!busy && !error && (
+            <Table channel={channel} layer={layer} organizationFirst={organizationFirst}>
+              {result.rows.map((row) =>
+                leaf ? (
+                  <tr key={row.node_key}>
+                    <td>
+                      <span className={css.product} title={row.node_name}>
+                        {row.node_key} {row.node_name !== row.node_key ? row.node_name : ''}
+                      </span>
+                    </td>
+                    <Values row={row} layer={layer} tableLayer={layer} channel={channel} />
+                  </tr>
+                ) : (
+                  <ExpandRow
+                    key={row.node_key}
+                    label={row.node_name}
+                    row={row}
                     layer={layer}
+                    tableLayer={layer}
                     channel={channel}
-                  />
-                </ExpandRow>
-              ),
-            )}
-          </Table>
-          {!result.rows.length && <p role="status">暂无符合条件的数据</p>}
-          <Pager page={page} next={result.hasNext} busy={busy} setPage={setPage} />
+                  >
+                    <Children
+                      read={read}
+                      date={date}
+                      snapshot={result.snapshot}
+                      category={level === 'category' ? row.node_key : category}
+                      organization={level === 'organization' ? row.node_key : organization}
+                      level={organizationFirst && level === 'organization' ? 'category' : 'sku'}
+                      organizationFirst={organizationFirst}
+                      filters={filters}
+                      layer={layer}
+                      channel={channel}
+                    />
+                  </ExpandRow>
+                ),
+              )}
+            </Table>
+          )}
+          {!busy && !error && !result.rows.length && <p role="status">暂无符合条件的数据</p>}
+          <PlanPagination
+            ariaLabel="明细分页"
+            page={page}
+            hasNext={result.hasNext}
+            totalCount={result.totalCount}
+            pageSize={pageSize}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+            loading={busy}
+            onPageChange={setPage}
+          />
         </>
       )}
     </section>
@@ -389,11 +526,13 @@ function LayerCatalog({
   date,
   onResult,
   onPending,
+  filters,
 }: {
   layer: ChainLayer;
   read: Read;
   date: string;
   onResult: (layer: ChainLayer, value: Page) => void;
+  filters: TreeFilters;
   onPending: (layer: ChainLayer, pending: boolean) => void;
 }) {
   const [error, setError] = useState(''),
@@ -410,7 +549,15 @@ function LayerCatalog({
       for (let page = 1; ; page++) {
         const value = await read(
           layer,
-          { date, level: 'category', page, snapshot },
+          {
+            date,
+            level: 'category',
+            page,
+            snapshot,
+            category: filters.category || undefined,
+            search: filters.search,
+            organizationSearch: filters.organizationSearch,
+          },
           controller.signal,
         );
         snapshot = value.snapshot;
@@ -431,7 +578,7 @@ function LayerCatalog({
         }
       });
     return () => controller.abort();
-  }, [read, date, layer, retry, onResult, onPending]);
+  }, [read, date, layer, retry, onResult, onPending, filters]);
   return busy ? null : error ? (
     <p role="alert">
       {layerLabels[layer]}：{error} <button onClick={() => setRetry(retry + 1)}>重试</button>
@@ -439,6 +586,32 @@ function LayerCatalog({
   ) : null;
 }
 export function CategoryHierarchy({ date, channel }: { date: string; channel: boolean }) {
+  const [filters, setFilters] = useState(emptyFilters);
+  const [options, setOptions] = useState<string[]>(baseOptions('category'));
+  return (
+    <div className={css.root}>
+      <TreeFilterForm categories={options} channel={channel} apply={setFilters} />
+      <CategoryResults
+        key={JSON.stringify(filters)}
+        date={date}
+        channel={channel}
+        filters={filters}
+        onCategories={setOptions}
+      />
+    </div>
+  );
+}
+function CategoryResults({
+  date,
+  channel,
+  filters,
+  onCategories,
+}: {
+  date: string;
+  channel: boolean;
+  filters: TreeFilters;
+  onCategories: (values: string[]) => void;
+}) {
   const read = useMemo(() => categoryTreeReader(config), []);
   const [catalog, setCatalog] = useState<Partial<Record<ChainLayer, Page>>>({}),
     [page, setPage] = useState(1);
@@ -455,14 +628,21 @@ export function CategoryHierarchy({ date, channel }: { date: string; channel: bo
     (layer: ChainLayer, value: Page) => setCatalog((old) => ({ ...old, [layer]: value })),
     [],
   );
-  const layers: ChainLayer[] = channel ? ['base', 'branch', 'customer'] : ['base', 'branch'];
+  const [pageSize, setPageSize] = useState(10);
+  const available: ChainLayer[] = channel ? ['base', 'branch', 'customer'] : ['base', 'branch'];
+  const layers = available.filter(
+    (layer) => !available.includes(filters.layer as ChainLayer) || layer === filters.layer,
+  );
   const active = Object.fromEntries(
     layers.filter((l) => catalog[l]).map((l) => [l, catalog[l]!.rows]),
   );
   const categories = [
     ...new Set(Object.values(active).flatMap((rows) => rows.map((r) => r.node_key))),
   ].sort();
-  useEffect(() => setPage(1), [channel]);
+  useEffect(() => {
+    if (!Object.values(filters).some(Boolean) && layers.every((layer) => catalog[layer]))
+      onCategories(categories);
+  }, [catalog, filters, channel, onCategories]);
   return (
     <div className={css.root} aria-label="品类结构四层下钻">
       {layers
@@ -474,6 +654,7 @@ export function CategoryHierarchy({ date, channel }: { date: string; channel: bo
             read={read}
             date={date}
             onResult={receive}
+            filters={filters}
             onPending={onPending}
           />
         ))}
@@ -482,11 +663,16 @@ export function CategoryHierarchy({ date, channel }: { date: string; channel: bo
       ) : (
         <>
           <Table channel={channel}>
-            {categories.slice((page - 1) * 10, page * 10).map((category) => (
+            {categories.slice((page - 1) * pageSize, page * pageSize).map((category) => (
               <ExpandRow
                 key={category}
                 label={category}
-                row={categorySummary(category, active)}
+                row={
+                  (layers.length === 1
+                    ? active[layers[0]]?.find((row) => row.node_key === category)
+                    : undefined) ?? categorySummary(category, active)
+                }
+                layer={layers.length === 1 ? layers[0] : undefined}
                 channel={channel}
               >
                 <Table channel={channel}>
@@ -504,6 +690,7 @@ export function CategoryHierarchy({ date, channel }: { date: string; channel: bo
                           read={read}
                           date={date}
                           snapshot={catalog[layer]?.snapshot}
+                          filters={filters}
                           category={category}
                           layer={layer}
                           channel={channel}
@@ -525,7 +712,18 @@ export function CategoryHierarchy({ date, channel }: { date: string; channel: bo
           {layers.every((l) => catalog[l]) && categories.length === 0 && (
             <p role="status">暂无符合条件的数据</p>
           )}
-          <Pager page={page} next={page * 10 < categories.length} busy={false} setPage={setPage} />
+          <PlanPagination
+            ariaLabel="品类分页"
+            page={page}
+            totalCount={categories.length}
+            pageSize={pageSize}
+            loading={false}
+            onPageChange={setPage}
+            onPageSizeChange={(n) => {
+              setPageSize(n);
+              setPage(1);
+            }}
+          />
         </>
       )}
     </div>

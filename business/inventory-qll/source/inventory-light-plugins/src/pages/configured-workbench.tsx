@@ -11,7 +11,7 @@ import { QueryErrors } from '../../../../../shared/query-errors';
 import { BusinessDateInput } from '../../../../../shared/business-date-input';
 import React, { useState, useEffect } from 'react';
 import { createPageViewState, usePageViewField } from '../../../../../shared/view-state.js';
-import { CategoryHierarchy } from './qll/components/category-hierarchy';
+import { CategoryHierarchy, BaseHierarchy } from './qll/components/category-hierarchy';
 import config from '../../../../sql.config.json';
 import { Tabs } from '../dsh-ui/controls';
 import { KpiCard } from './qll';
@@ -292,17 +292,20 @@ function OrganizationHierarchy({ date, revision, channel, onRead }: any) {
             <span aria-hidden="true">{open.includes(id) ? '▾' : '▸'}</span>
             {label}
           </button>
-          {open.includes(id) && (
-            <ConfiguredFactsPage
-              key={[id, date, revision].join(':')}
-              config={config}
-              embedded
-              viewIds={[viewId]}
-              date={date}
-              presentation={originalQllLayerView(config, id, channel)}
-              onRead={onRead}
-            />
-          )}
+          {open.includes(id) &&
+            (id === 'base' ? (
+              <BaseHierarchy key={[id, date, revision].join(':')} date={date} channel={channel} />
+            ) : (
+              <ConfiguredFactsPage
+                key={[id, date, revision].join(':')}
+                config={config}
+                embedded
+                viewIds={[viewId]}
+                date={date}
+                presentation={originalQllLayerView(config, id, channel)}
+                onRead={onRead}
+              />
+            ))}
         </section>
       ))}
     </div>
