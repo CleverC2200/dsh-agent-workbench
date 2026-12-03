@@ -5112,8 +5112,8 @@ input:focus-visible,
   border-radius: 10px;
 }
 .fc-redesign[data-management='overview'] [data-business-toolbar-row] {
-  min-height: 54px;
-  padding: 7px 12px;
+  min-height: 56px;
+  padding: 7px 16px;
 }
 .fc-redesign[data-management='overview'] [data-business-toolbar-filters] {
   gap: 12px;
