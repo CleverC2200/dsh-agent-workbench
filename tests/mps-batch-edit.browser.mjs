@@ -339,19 +339,27 @@ test('seven pages retain readable compact headers and contained toolbars at desk
             filters.getByRole('button', { name: '下载需求拆分', exact: true }),
           ).toBeVisible();
         const controls = filters.locator('label:visible, button:visible');
+        const versionSwitch = row.locator('.dc-version-switch');
+        const verticalCenter = (box) => box.y + box.height / 2;
+        if (name === '需求加工与收敛' && width >= 1200) {
+          await expect
+            .poll(async () => {
+              const [titleBox, versionBox] = await Promise.all([
+                title.boundingBox(),
+                versionSwitch.boundingBox(),
+              ]);
+              return titleBox && versionBox
+                ? Math.abs(verticalCenter(versionBox) - verticalCenter(titleBox))
+                : Infinity;
+            })
+            .toBeLessThanOrEqual(4);
+        }
         const [head, rowBounds, first, versions] = await Promise.all([
           title.boundingBox(),
           row.boundingBox(),
           controls.first().boundingBox(),
-          row.locator('.dc-version-switch').boundingBox(),
+          versionSwitch.boundingBox(),
         ]);
-        const verticalCenter = (box) => box.y + box.height / 2;
-        if (name === '需求加工与收敛' && width >= 1200) {
-          assert.ok(
-            Math.abs(verticalCenter(versions) - verticalCenter(head)) <= 4,
-            `${name} ${width}px 版本操作和标题同排`,
-          );
-        }
         for (const control of await controls.all()) {
           const bounds = await control.boundingBox();
           assert.ok(
