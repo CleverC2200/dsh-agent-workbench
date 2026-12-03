@@ -6,7 +6,7 @@ const countRows = (rows, noun = '') =>
 
 export const isReading = (read) => !read || ['unread', 'loading', 'queued'].includes(read.status);
 
-export function loadingItem(name, read, detail, retry) {
+export function loadingItem(name, read, detail, retry, actionLabel = `重试${name}`) {
   const error = read?.error;
   const issue = error && readFailure(error);
   const status = isReading(read)
@@ -22,11 +22,15 @@ export function loadingItem(name, read, detail, retry) {
           : '已读取';
   return {
     name,
+    actionLabel,
     status,
     detail,
     issue,
     pending: isReading(read),
-    retry: issue && ['network', 'offline', 'failed'].includes(issue.kind) ? retry : undefined,
+    retry:
+      !isReading(read) && (issue || ['missing', 'partial', 'failed'].includes(read.status))
+        ? retry
+        : undefined,
   };
 }
 
@@ -75,6 +79,7 @@ export function demandLoadingItems(draft, shipment, groups, retry) {
                 .join(' · ')
             : '读取统计基月的库存日报与发运系数',
       retry.shipment,
+      shipState?.status === 'missing' ? '选择发货来源' : undefined,
     ),
     loadingItem(
       '销售提报',
@@ -119,9 +124,10 @@ export function createLoadingProgress(react) {
   return function LoadingProgress({ primary, secondary, retrying, connected }) {
     const items = [...primary, ...secondary];
     const pending = items.filter((item) => item.pending).length;
-    const issues = items.filter(
+    const unresolved = items.filter(
       (item) => item.issue || ['缺少输入', '部分可用', '读取失败'].includes(item.status),
-    ).length;
+    );
+    const issues = unresolved.length;
     const summary = !connected
       ? '正在连接页面能力'
       : pending
@@ -139,6 +145,25 @@ export function createLoadingProgress(react) {
         value: items.length - pending,
         'aria-label': '数据核对总进度',
       }),
+      !pending &&
+        unresolved.length > 0 &&
+        h(
+          'ul',
+          { className: 'dc-loading-issues', 'aria-label': '待处理来源' },
+          unresolved.map((item) =>
+            h(
+              'li',
+              { key: item.name },
+              h('strong', {}, item.name),
+              h(
+                'span',
+                {},
+                ` · ${item.status} · ${item.issue?.text || item.detail || '请检查来源完整性'}`,
+              ),
+              item.retry && h('button', { type: 'button', onClick: item.retry }, item.actionLabel),
+            ),
+          ),
+        ),
       retrying &&
         h('p', { role: 'status', className: 'dc-loading-help' }, '连接暂时不稳定，正在重试。'),
     );

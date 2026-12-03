@@ -207,7 +207,7 @@ body {
 }
 .ap-page-tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 2px;
   margin: 0 -24px;
   padding: 0 18px;
@@ -218,8 +218,9 @@ body {
 }
 .ap-page-tab.arco-btn {
   height: 43px;
-  flex: none;
-  padding: 0 13px;
+  flex: 1;
+  min-inline-size: 0;
+  padding: 0 8px;
   border-radius: 0;
   border: none;
   background: transparent;
@@ -247,14 +248,19 @@ body {
   left: 11px;
   right: 11px;
   bottom: -1px;
-  height: 2px;
-  background: var(--workbench-brand);
+  height: 0;
+  border-block-end: 2px solid var(--workbench-brand);
   border-radius: 2px 2px 0 0;
+}
+.ap-page-tab-compact {
+  display: none;
 }
 .ap-page-tab-inner {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
+  justify-content: center;
+  white-space: nowrap;
 }
 .ap-page-tab-step {
   display: inline-grid;
@@ -1286,5 +1292,36 @@ html[data-shared-workbench-toolbar] .ap-page-tabs {
   html[data-shared-workbench-toolbar] .ap-board-head {
     padding-block-start: 48px;
     padding-inline-end: 24px;
+  }
+}
+
+@container mps-board (max-width: 1100px) {
+  .ap-page-tab-label {
+    display: none;
+  }
+  .ap-page-tab-compact {
+    display: inline;
+  }
+  .ap-page-tab.arco-btn {
+    padding-inline: 4px;
+  }
+}
+@container mps-board (max-width: 560px) {
+  .ap-page-tabs {
+    margin-inline: 0;
+    padding-inline: 0;
+    gap: 0;
+  }
+  .ap-page-tab.arco-btn {
+    padding-inline: 2px;
+    font-size: 12px;
+  }
+  .ap-page-tab-inner {
+    gap: 2px;
+  }
+  .ap-page-tab-step {
+    width: 14px;
+    height: 16px;
+    font-size: 10px;
   }
 }

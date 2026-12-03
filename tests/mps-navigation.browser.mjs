@@ -19,7 +19,7 @@ const selectStep = (frame, title) =>
 
 async function navigationPage(t, connected = false, width = 1200) {
   const source = connected ? await mpsPage(t, config, emptySource) : null;
-  const page = source?.page ?? (await authorPage(t));
+  const page = source?.page ?? (await authorPage(t, { time: '2026-12-03T12:00:00+08:00' }));
   if (!connected) await page.evaluate((width) => window.openAuthor('mps', width), width);
   const frame = page.frameLocator('iframe');
   await frame.getByLabel('选择产品关系CSV或Excel', { exact: true }).setInputFiles({
@@ -46,9 +46,9 @@ test('窄屏加工表切步返回恢复横向位置，新版本从起点浏览',
   const area = frame.getByRole('region', { name: '加工后的需求横向滚动区', exact: true });
   await expect(area.getByRole('columnheader')).toHaveText([
     '全国 / 基地 / 大类 / 物料组 / SKU',
-    '销售月度预算',
-    '销售月度预算达成率',
-    /本月预估发货（可调整）/,
+    '2026-11 销售月度预算（万元）',
+    '2026-11 销售月度预算达成率',
+    '2026-11 实际发货合计',
     /计划提报/,
     ...[1, 2, 3].flatMap((index) => [
       new RegExp(`M\\+${index} .*需求$`),
@@ -71,7 +71,7 @@ test('窄屏加工表切步返回恢复横向位置，新版本从起点浏览',
     ['end'],
   );
   const shipmentColumn = await area
-    .getByRole('columnheader', { name: /本月预估发货/ })
+    .getByRole('columnheader', { name: '2026-11 实际发货合计', exact: true })
     .boundingBox();
   assert.ok(shipmentColumn.width >= 100 && shipmentColumn.width < 115);
   const national = area.getByRole('button', { name: '全国', exact: true });
@@ -167,6 +167,10 @@ for (const width of [1200, 720, 480]) {
     await expect(navigation.getByRole('combobox')).toHaveCount(0);
     const steps = navigation.getByRole('button');
     await expect(steps).toHaveCount(7);
+    const tops = await steps.evaluateAll((elements) =>
+      elements.map((element) => Math.round(element.getBoundingClientRect().top)),
+    );
+    assert.equal(new Set(tops).size, 1, 'seven steps stay on one row');
     for (const step of await steps.all()) {
       await expect(step).toBeVisible();
       const inside = await step.evaluate((element) => {
@@ -185,3 +189,35 @@ for (const width of [1200, 720, 480]) {
     }
   });
 }
+
+test('销售提报和模型预测自动显示当前期间与口径的总量和前两大类', async (t) => {
+  const { page, frame, month } = await navigationPage(t);
+  const report = frame.getByRole('region', { name: '销售提报', exact: true });
+  const summary = report.getByLabel('销售提报小结', { exact: true });
+  await expect(summary).toHaveText(
+    `${month} 月初：总量 300 件；数量前两大类：水饺 200 件、汤圆 100 件。`,
+  );
+  await frame.getByLabel('选择计划提报CSV', { exact: true }).setInputFiles({
+    name: '纠偏.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      `月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n${month},郑州,A,产品甲,汤圆,系列甲,物料组甲,100,450\n${month},郑州,B,产品乙,水饺,系列乙,物料组乙,200,0`,
+    ),
+  });
+  await report.getByLabel('提报口径').selectOption('adjust');
+  await expect(summary).toHaveText(
+    `${month} 纠偏：总量 450 件；数量前两大类：汤圆 450 件、水饺 0 件。`,
+  );
+  await frame.getByLabel('选择模型预测CSV', { exact: true }).setInputFiles({
+    name: '预测.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      `月份,基地,产品编码,产品名称,大类,系列,物料组,数量\n${month},郑州,A,产品甲,汤圆,系列甲,物料组甲,80\n${month},郑州,B,产品乙,水饺,系列乙,物料组乙,120`,
+    ),
+  });
+  const forecast = frame.getByRole('region', { name: '模型预测', exact: true });
+  await expect(forecast.getByLabel('模型预测小结', { exact: true })).toHaveText(
+    `${month}：总量 200 件；数量前两大类：水饺 120 件、汤圆 80 件。`,
+  );
+  assert.deepEqual(await page.evaluate(() => window.corePrompts), []);
+});

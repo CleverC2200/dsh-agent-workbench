@@ -48,6 +48,16 @@ export async function readHistoryAnnual(month, signal) {
   const period = previousFiscalYear(month);
   return readFacts('facts.history-annual', period, signal, 'historyAnnual', undefined, -1);
 }
+export async function readShipmentHistory(start, end, signal) {
+  return readFacts(
+    'facts.shipment-history',
+    { start, end },
+    signal,
+    'shipmentHistory',
+    undefined,
+    3,
+  );
+}
 export async function readShipmentCoefficientFacts(periods, signal, priority) {
   if (periods.reason) return { reason: periods.reason };
   try {

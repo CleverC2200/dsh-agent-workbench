@@ -103,11 +103,11 @@ test('仅基地SKU编辑，原因点选、历史上层归档、四月参考与�
   const centerOffset = Math.abs(header.y + header.height / 2 - action.y - action.height / 2);
   assert.ok(centerOffset <= 2, `逐月测算标题和下载中心相差 ${centerOffset}px`);
   await expect(help).toBeHidden();
-  await expect(calculation.locator('thead')).not.toContainText('本月预估发货 × 环比');
+  await expect(calculation.locator('thead')).not.toContainText('发货基数 × 环比');
   await explanation.press('Enter');
   await expect(help).toBeVisible();
   await expect(help).toContainText('M+4仅作库存参考');
-  await expect(help).toContainText('本月预估发货 × 环比');
+  await expect(help).toContainText('发货基数 × 环比');
   await explanation.press('Escape');
   await expect(help).toBeHidden();
   const download = page.waitForEvent('download');

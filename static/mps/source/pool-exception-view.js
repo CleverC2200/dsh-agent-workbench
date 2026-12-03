@@ -1,3 +1,4 @@
+import { createProductNameLookup } from './source-projections.js';
 import { renderTablePagination } from './report-page.js';
 import { matchesCategories } from './category-filter.js';
 import { useStepViewField } from './step-view-state.js';
@@ -48,16 +49,7 @@ export function poolSubmissionRows(exceptions, products, relations, categories) 
     .map((row) => ({
       基地: row.base,
       SKU: row.code,
-      产品名称:
-        row.name ||
-        [
-          ...new Set(
-            (products ?? [])
-              .filter((item) => item.material_code === row.code)
-              .map((item) => item.material_name)
-              .filter(Boolean),
-          ),
-        ].join('；'),
+      产品名称: createProductNameLookup(products, [{ rows: [row], label: '销售提报' }])(row.code),
       月份: row.month,
       销售提报量: row.quantity,
       原因: row.reason,
@@ -99,24 +91,16 @@ export function createPoolExceptionReport(react, { downloadCsv }) {
         records.flatMap((row) => row.records.filter((record) => record.kind === group)),
       ]),
     );
-    const productName = (row) =>
-      row.name ||
-      [
-        ...new Set(
-          [
-            ...(draft.products ?? []),
-            ...(draft.report ?? []),
-            ...(draft.history ?? []),
-            ...(draft.historyAnnual?.periods ?? []).flatMap((period) => period.rows ?? []),
-          ]
-            .filter(
-              (item) =>
-                item['产品编码'] === row.code && (!item['基地'] || item['基地'] === row.base),
-            )
-            .map((item) => item['产品名称'])
-            .filter(Boolean),
-        ),
-      ].join('；');
+    const nameFor = createProductNameLookup(draft.products, [
+      { rows: draft.report, label: '销售提报' },
+      { rows: draft.history, label: '历史发货' },
+      {
+        rows: (draft.historyAnnual?.periods ?? []).flatMap((period) => period.rows ?? []),
+        label: '财年历史发货',
+      },
+      { rows: records.flatMap((row) => row.records), label: '源记录' },
+    ]);
+    const productName = (row) => nameFor(row.code);
     const detail = (row) => ({
       异常类别: kinds[row.kind],
       基地: row.base,

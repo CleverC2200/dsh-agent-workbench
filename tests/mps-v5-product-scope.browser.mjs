@@ -173,9 +173,9 @@ test('V5十二月评估独立选择十一月产品，范围贯通业务下载和
     JSON.stringify(scopeRows),
   );
   const relations = frame.getByRole('region', { name: '单品与候选隧道', exact: true });
-  await expect(relations.locator('tbody tr')).toHaveCount(1);
+  await expect(relations.locator('tbody tr')).toHaveCount(2);
   await expect(relations.locator('tbody')).toContainText('西南');
-  await expect(relations.locator('tbody')).not.toContainText('郑州');
+  await expect(relations.locator('tbody')).toContainText('郑州');
   for (const step of ['约束与配置', '产能评估与缺口', '产销存报告']) {
     await workflowStep(frame, step);
     const base = frame
