@@ -102,8 +102,16 @@ function partialDemandFixture() {
     sourceKind: 'business',
     source: '真实来源测试替身',
     rows: [
-      { base: '甲', code: 'A', category: '点心', fin: 100, end: 0 },
-      { base: '乙', code: 'B', category: '点心', fin: null, end: null, missingFields: ['prepped'] },
+      { base: '甲', code: 'A', category: '点心', fin: 100, shipped: 100, end: 0 },
+      {
+        base: '乙',
+        code: 'B',
+        category: '点心',
+        fin: null,
+        shipped: null,
+        end: null,
+        missingFields: ['prepped'],
+      },
     ],
   };
   return { source, snapshot };
@@ -161,6 +169,7 @@ test('待定发货单品隔离后，同范围的基数、提报和历史继续�
   assert.equal(result.excludedShipments[0].code, 'B');
   assert.deepEqual(source, untouched);
   snapshot.rows[0].fin = 0;
+  snapshot.rows[0].shipped = 0;
   assert.equal(buildMpsWorkflow(source, null, snapshot).categoryComputation.rows[0].shipment, 0);
   snapshot.draftId = 'other-version';
   assert.equal(buildMpsWorkflow(source, null, snapshot).categoryComputation.rows[0].shipment, null);
@@ -168,7 +177,7 @@ test('待定发货单品隔离后，同范围的基数、提报和历史继续�
 
 test('partial 全国SKU无法裁剪时隔离该SKU全部基地，全待定不生成零需求', () => {
   const { source, snapshot } = partialDemandFixture();
-  snapshot.rows.push({ base: '甲', code: 'B', category: '点心', fin: 10, end: 0 });
+  snapshot.rows.push({ base: '甲', code: 'B', category: '点心', fin: 10, shipped: 10, end: 0 });
   for (const period of source.sourceChecks.periods)
     for (const part of ['history', 'report'])
       period[part].rows.forEach((row) => {
@@ -182,6 +191,7 @@ test('partial 全国SKU无法裁剪时隔离该SKU全部基地，全待定不生
   assert.equal(source.sourceChecks.periods[0].history.rows[1]['数量'], 1000);
   snapshot.rows.forEach((row) => {
     row.fin = null;
+    row.shipped = null;
   });
   assert.ok(
     buildMpsWorkflow(source, null, snapshot).categoryComputation.rows.every(
@@ -231,7 +241,7 @@ test('需求诊断逐类月区分大类缺输入、拆分缺依据与完整有�
   source.productRaw.push({ material_code: 'OLD', target_base: '甲' });
   source.report.push({ 月份: source.month, 基地: '甲', 产品编码: 'OLD', 月初数量: 0 });
   source.historyAnnual.periods[0].rows.push({ 基地: '甲', 产品编码: 'OLD', 数量: 0 });
-  snapshot.rows.push({ base: '甲', code: 'OLD', category: '点心', fin: 0, end: 0 });
+  snapshot.rows.push({ base: '甲', code: 'OLD', category: '点心', fin: 0, shipped: 0, end: 0 });
   const noSplit = buildMpsWorkflow(source, null, snapshot);
   assert.equal(noSplit.demandDiagnostics[0].sourceQuantity, 110);
   assert.equal(noSplit.demandDiagnostics[0].status, 'split-basis-missing');
@@ -372,7 +382,7 @@ test('部分范围求解和对照显式保留范围，完整总量未知而已�
     status: 'partial',
   });
   sample.shipment.rows.forEach((row, index) =>
-    Object.assign(row, { fin: index ? null : 10, category: '点心' }),
+    Object.assign(row, { fin: index ? null : 10, shipped: index ? null : 10, category: '点心' }),
   );
   const result = buildMpsWorkflow(
     sample.draft,
@@ -1716,7 +1726,7 @@ test('无关缓存财年与提报月份不改变当前参与范围', () => {
 
 test('缺基地的真实零事实不污染部分范围基数，原异常仍由来源校验', () => {
   const { source, snapshot } = partialDemandFixture();
-  snapshot.rows.push({ base: '甲', code: 'B', category: '点心', fin: 10, end: 0 });
+  snapshot.rows.push({ base: '甲', code: 'B', category: '点心', fin: 10, shipped: 10, end: 0 });
   for (const period of source.sourceChecks.periods) {
     Object.assign(period.history.rows[1], { 基地: '', 数量: 0 });
     Object.assign(period.report.rows[1], { 基地: '', 计划数量: 0 });
@@ -1780,8 +1790,8 @@ test('历史占比使用同基地的当前或替换编码，池外编码仅保�
     { 基地: '甲', 产品编码: 'OLD', 大类: '点心', 数量: 20 },
   );
   source.products.find((row) => row['产品编码'] === 'NEW')['老品编码'] = 'OLD';
-  snapshot.rows[1] = { ...snapshot.rows[1], fin: 200, end: 0, missingFields: [] };
-  snapshot.rows.push({ base: '甲', code: 'NEW', category: '点心', fin: 50, end: 0 });
+  snapshot.rows[1] = { ...snapshot.rows[1], fin: 200, shipped: 200, end: 0, missingFields: [] };
+  snapshot.rows.push({ base: '甲', code: 'NEW', category: '点心', fin: 50, shipped: 50, end: 0 });
   const before = structuredClone({ source, snapshot });
   const result = buildMpsWorkflow(source, null, snapshot);
   const currentRows = result.rows.filter((row) => row.month === source.month);
@@ -1810,7 +1820,7 @@ test('有效新品引用的历史源只供参考，不把已隔离的老品重�
   const { source, snapshot } = partialDemandFixture();
   source.products.push({ ...source.products[1], 产品编码: 'NEW', 产品名称: '新品', 老品编码: 'B' });
   source.report.push({ 月份: source.month, 基地: '乙', 产品编码: 'NEW', 月初数量: 50 });
-  snapshot.rows.push({ base: '乙', code: 'NEW', category: '点心', fin: 50, end: 0 });
+  snapshot.rows.push({ base: '乙', code: 'NEW', category: '点心', fin: 50, shipped: 50, end: 0 });
   const result = buildMpsWorkflow(source, null, snapshot);
   assert.ok(result.excludedShipments.some((row) => row.code === 'B'));
   assert.ok(!result.rows.some((row) => row.code === 'B'));
@@ -1981,7 +1991,7 @@ test('评估接入已确认的月初及库存变动，保留预计结存和逐�
     cutoff: '2026-11-30',
     sourceKind: 'business',
     status: 'partial',
-    rows: [{ base: '甲', code: 'A', end: 12, fin: 5 }],
+    rows: [{ base: '甲', code: 'A', end: 12, fin: 5, shipped: 5 }],
   };
   const evaluation = {
     inventory: {
@@ -2178,4 +2188,16 @@ test('有效库存版本回退正常参与目标库存，不产生缺项', () =>
   assert.deepEqual(first.missing.targetInventory, []);
   assert.equal(first.safetyDays, 10);
   assert.equal(first.targetInventory, 500 / 31);
+});
+
+test('闭月仅有部分实绩时，已有实际发货小计进入环比计算，缺全部实绩仍待补', () => {
+  const { source, snapshot } = partialDemandFixture();
+  snapshot.rows[0].fin = 999;
+  snapshot.rows[0].shipped = 50;
+  const result = buildMpsWorkflow(source, null, snapshot);
+  assert.equal(result.categoryComputation.rows[0].shipment, 50);
+  assert.equal(result.categoryComputation.rows[0].momMethod, 50);
+  assert.equal(result.categoryComparisons[0].shipment.quantity, 50);
+  snapshot.rows[0].shipped = null;
+  assert.equal(buildMpsWorkflow(source, null, snapshot).categoryComputation.rows[0].shipment, null);
 });

@@ -173,9 +173,9 @@ test('category monthly totals retain missing inputs and real zero, and filters m
   const summary = frame.getByRole('table', { name: '大类需求总表', exact: true });
   await expect(summary.getByRole('columnheader')).toHaveText([
     '大类',
-    '销售月度预算',
-    '销售月度预算达成率',
-    '2026-11 本月预估发货',
+    '2026-11 销售月度预算（万元）',
+    '2026-11 销售月度预算达成率',
+    '2026-11 预估发货',
     'M+1 2026-12 销售提报总量',
     'M+1 2026-12 模型预测',
     'M+1 2026-12 有效需求',
@@ -217,7 +217,7 @@ test('category monthly totals retain missing inputs and real zero, and filters m
     /2026-\d{2}、2026-\d{2}、2026-\d{2} 历史同期占比合计/,
   );
   assert.match(evidenceBasis('同期平均占比'), /2025-12/);
-  assert.match(evidenceBasis('环比起点'), /2026-11 本月有效预估发货/);
+  assert.match(evidenceBasis('环比起点'), /2026-11 预估发货/);
   await expect(frame.getByRole('table', { name: '三年历史计算依据', exact: true })).toContainText(
     '2025-11',
   );

@@ -54,7 +54,7 @@ const shipmentColumnGroups = [
     ],
   ],
   ['系统预测', ['shipDays', 'prediction']],
-  ['人工预测与采用值', ['manualPrediction', 'deviation', 'fin']],
+  ['人工预测与采用值', ['manualPrediction', 'deviation', 'fin', 'remainingDaily']],
   ['当月结存', ['remaining', 'end']],
 ];
 const fields = shipmentColumnGroups.flatMap(([, columns]) => columns);
@@ -82,6 +82,7 @@ const names = [
   '人工预测',
   '预测偏差',
   '整月预估发货',
+  '剩余日均发货',
   '剩余天数入库',
   '预计月末结存',
 ];
@@ -121,10 +122,13 @@ const deviationBand = (prediction, manual) => {
 const keyOf = (row) => JSON.stringify([row.base, row.code]);
 const display = (value, field) =>
   value == null
-    ? '待定'
+    ? field === 'remainingDaily'
+      ? '—'
+      : '待定'
     : (Object.is(value, -0) ? 0 : value).toLocaleString('zh-CN', {
         maximumFractionDigits: [
           'average',
+          'remainingDaily',
           'monthOrder',
           'manualPrediction',
           'deviation',
@@ -193,6 +197,7 @@ function projectShipment(draft, cutoff, month, sourceKind, inputRows, coefficien
     ? emptyRows
     : (draft.products ?? emptyRows);
   const productMappings = sourceProductMappings(products, draft.productRaw);
+  const namesByCode = Map.groupBy(productMappings, (row) => row['产品编码']);
   const inScope = createProductScopeMatcher(productMappings);
   const shipmentsWithoutStock = new Map();
   const sourceRows = inputRows.filter((row) => {
@@ -282,6 +287,16 @@ function projectShipment(draft, cutoff, month, sourceKind, inputRows, coefficien
       )
       .map((row) => {
         const dimension = dimensions.get(keyOf(row));
+        const masterName = [
+          ...new Set(
+            (namesByCode.get(row.code) ?? [])
+              .filter(
+                (product) => !product['基地'] || canonicalBaseName(product['基地']) === row.base,
+              )
+              .map((product) => product['产品名称'])
+              .filter(Boolean),
+          ),
+        ].join('；');
         const category = sourceKind === 'business' ? (dimension?.['大类'] ?? '') : row.category;
         const derived = applyShipmentCoefficient(
           derive(row, passed, totalDays),
@@ -330,6 +345,8 @@ function projectShipment(draft, cutoff, month, sourceKind, inputRows, coefficien
         ];
         return {
           ...derived,
+          name: masterName || row.name,
+          nameSource: masterName ? '产品主数据' : row.name ? '发货输入' : '',
           monthOrder: row.monthOrder ?? null,
           manualPrediction,
           deviation,
@@ -352,6 +369,10 @@ function projectShipment(draft, cutoff, month, sourceKind, inputRows, coefficien
               }
             : {}),
           fin,
+          remainingDaily:
+            totalDays > passed && fin != null && row.shipped != null
+              ? Math.max(0, fin - row.shipped) / (totalDays - passed)
+              : null,
           remaining,
           inputRemaining: row.remaining,
           transferIn,
@@ -801,6 +822,10 @@ export function createShipment(
         transferOut: knownSum(children, 'transferOut'),
         who,
         fin: knownSum(children, 'fin'),
+        remainingDaily:
+          totalDays > passed && knownSum(children, 'fin') != null && inputs.shipped != null
+            ? Math.max(0, knownSum(children, 'fin') - inputs.shipped) / (totalDays - passed)
+            : null,
         end: knownSum(children, 'end'),
         calculation,
         missingCounts: Object.fromEntries(
@@ -1523,6 +1548,7 @@ export function createShipment(
         '发货来源日期异常',
         '物料组名称',
         '分类待补原因',
+        '产品名称来源',
       ];
       return {
         name: '基地SKU明细',
@@ -1537,6 +1563,7 @@ export function createShipment(
           基地: row.base,
           产品编码: row.code,
           产品名称: row.name,
+          产品名称来源: row.nameSource,
           大类: row.category,
           系列: row.series,
           物料组: row.group,
@@ -1741,7 +1768,9 @@ export function createShipment(
               .filter(Boolean)
               .join(' · '),
           },
-          row.name || '产品名称未提供',
+          row.name
+            ? `${row.name}${row.nameSource === '发货输入' ? '（来源：发货输入）' : ''}`
+            : '产品名称未提供',
         ),
       );
     const groupLabel = (value, children) => {
@@ -1924,6 +1953,9 @@ export function createShipment(
               ? '本月已发货取日度计划明细的 ship_qty，按月初至截止日合计。无记录按0，重复日或数量为空时待定。'
               : `本月已发货 = ${row.children ? '下级同字段已有数据之和' : '当前月份输入原值'}`,
             `表内取值 ${raw('shipped')}`,
+          ],
+          remainingDaily: [
+            '剩余日均发货 = max(0, 整月预估发货 − 已发货) ÷ 截止日之后的剩余自然日；没有剩余天数显示 —。',
           ],
           manualPrediction: [
             '人工预测 = 当前评估最近一次导入的发货预测，后续手工调整不改变此列',
@@ -2308,19 +2340,28 @@ export function createShipment(
                   read: readForecast,
                 }),
               h(
-                CalculationHelp,
-                { title: '人工预测模板', label: '人工预测模板', icon: !batch.active },
-                h('p', null, '用于按月份、基地和产品编码导入人工预估发货量。'),
-                h(
-                  'button',
-                  {
-                    className: 'mps-download',
-                    onClick: () =>
-                      downloadCsv(`发货人工预测-${calculationMonth}-模板.csv`, forecastColumns, []),
-                  },
-                  '下载模板',
-                ),
+                'button',
+                {
+                  className: 'mps-download',
+                  onClick: () =>
+                    downloadCsv(
+                      `发货人工预测-${calculationMonth}-模板.csv`,
+                      forecastColumns,
+                      [
+                        ['郑州', '示例SKU001', 120],
+                        ['华东', '示例SKU002', 80],
+                        ['遂平', '示例SKU003', 60],
+                      ].map(([base, code, quantity]) => ({
+                        月份: calculationMonth,
+                        基地: base,
+                        产品编码: code,
+                        人工预测: quantity,
+                      })),
+                    ),
+                },
+                '下载模板',
               ),
+              h('small', null, '模板含虚拟示例，导入前替换或删除。'),
             ),
             h(
               'button',
