@@ -3,6 +3,7 @@ import {
   operationsDatasets,
   operationsPacketSize,
   operationsPacketColumns,
+  operationsInventorySnapshotDatasets,
 } from '../../business/inventory-orderfulfillment/operations-queries.mjs';
 import { unpackRowPackets } from '../../business/shared/row-packets.mjs';
 import {
@@ -56,6 +57,34 @@ export function createOperationsReader(config, execute) {
     const id = 'operations.' + name;
     if (!Number.isSafeInteger(page) || page < 1 || page > 100000)
       throw Error('INVALID_OPERATIONS_PAGE');
+    let snapshot;
+    const readSnapshot = async () => {
+      const queryId = 'operations.stock.snapshot';
+      const result = await client.read(
+        queryId,
+        operationsValues(config, queryId, { ...filters, page_size: 1, offset: 0 }),
+        { signal, requiredColumns: ['stock_date'] },
+      );
+      if (result.rows.length !== 1) throw Error('OPERATIONS_SNAPSHOT_INCOMPLETE');
+      const date = result.rows[0].stock_date;
+      if (date !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > filters.today))
+        throw Error('OPERATIONS_SNAPSHOT_INVALID');
+      return { date, configVersion: result.configVersion };
+    };
+    if (operationsInventorySnapshotDatasets.has(name)) {
+      snapshot = await readSnapshot();
+      filters = { ...filters, inventory_date: snapshot.date };
+    }
+    const checkSnapshot = async (result) => {
+      if (!snapshot) return;
+      const after = await readSnapshot();
+      if (
+        snapshot.configVersion !== result.configVersion ||
+        after.configVersion !== result.configVersion
+      )
+        throw Error('QUERY_CONFIG_CHANGED');
+      if (after.date !== snapshot.date) throw Error('OPERATIONS_SNAPSHOT_CHANGED');
+    };
     const packetId = id + '.packets';
     if (complete && config.queries[packetId]) {
       const result = await client.read(packetId, operationsValues(config, packetId, filters), {
@@ -70,6 +99,7 @@ export function createOperationsReader(config, execute) {
         30000,
         operationsPacketSize,
       );
+      await checkSnapshot(result);
       return {
         ...result,
         rows,
@@ -93,6 +123,7 @@ export function createOperationsReader(config, execute) {
         maxRows: 30000,
         singlePageFirst: true,
       });
+      await checkSnapshot(result);
       return {
         ...result,
         readAt: new Date().toISOString(),
