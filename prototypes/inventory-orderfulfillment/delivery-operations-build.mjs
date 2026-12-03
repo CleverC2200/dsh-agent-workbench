@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
+import { operationsRedThemeCss, operationsRedChartPalette } from './operations-red-theme.mjs';
 
 export function deliveryOperationsPlugin() {
   return {
@@ -56,7 +57,9 @@ export function deliveryOperationsPlugin() {
               : value && typeof value === 'object'
                 ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrub(item)]))
                 : '';
-        let render = application[1].slice(dataEnd).replace(/boot\(\);\s*$/, '');
+        let render = operationsRedChartPalette(
+          application[1].slice(dataEnd).replace(/boot\(\);\s*$/, ''),
+        );
         render = render.replace(
           'n=Number(n)||0;',
           'if(n==null||n===""||!Number.isFinite(Number(n)))return "—";n=Number(n);',
@@ -174,6 +177,12 @@ export function deliveryOperationsPlugin() {
         const html =
           original
             .slice(0, application.index)
+            .replace(
+              '</head>',
+              '<style id="delivery-operations-red-theme">' +
+                operationsRedThemeCss +
+                '</style></head>',
+            )
             .replace(
               '</head>',
               '<style id="delivery-operations-table-fix">.tbl-scroll{isolation:isolate} .tbl-scroll table{border-collapse:separate;border-spacing:0} .tbl-scroll thead th{position:sticky;top:0;z-index:3;background:#f8fafc} .tbl-scroll tbody td:first-child{position:sticky;left:0;z-index:1;background:#f8fafc} .tbl-scroll thead th:first-child{left:0;z-index:4}</style></head>',
