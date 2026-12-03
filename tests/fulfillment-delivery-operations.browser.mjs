@@ -41,7 +41,10 @@ test('delivery operations retains original layout while binding authorized data 
   const withoutScripts = (text) => text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
   assert.equal(
     withoutScripts(
-      restored.replace(/<style id="delivery-operations-(?:layout|table)-fix">[^<]*<\/style>/g, ''),
+      restored.replace(
+        /<style id="delivery-operations-(?:(?:layout|table)-fix|red-theme)">[^<]*<\/style>/g,
+        '',
+      ),
     ),
     withoutScripts(original.toString('utf8')),
     'original markup and styles must remain byte-for-byte unchanged',
