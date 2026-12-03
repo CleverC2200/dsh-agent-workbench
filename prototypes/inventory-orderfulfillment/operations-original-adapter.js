@@ -7,6 +7,7 @@ import { bindDocumentedPendingShortages } from './operations-document-shortage.m
 import { documentedNextDeadline } from './operations-document-metrics.mjs';
 import { operationsViewInvalidations } from './operations-view-cache.mjs';
 import { operationsTooltip } from './operations-tooltip.mjs';
+import { bindDocumentedItemOpenings } from './operations-item-data.mjs';
 import {
   documentedProgressSeries,
   documentedAchievementSeries,
@@ -63,6 +64,7 @@ const needs = {
   region: ['plan.region', 'orders.facts', 'orders.received.region'],
   unopen: ['orders.pending', 'orders.facts'],
   item: [
+    'orders.opened.item',
     'plan.item',
     'plan.sku',
     'stock.sku',
@@ -309,7 +311,29 @@ catBar = (id, labels, series, extra = {}) => {
     return originalCatBar(id, labels, series, extra);
   const values =
     id === 'c_item_ship'
-      ? series
+      ? series.map((entry) =>
+          entry.name !== '累计开单'
+            ? entry
+            : {
+                ...entry,
+                data: entry.data.map((value, index) => {
+                  const opening = D.itemOpenings?.[labels[index]];
+                  return !Number.isFinite(value) && Number.isFinite(opening?.knownQuantity)
+                    ? {
+                        value: Math.round(opening.knownQuantity),
+                        sourceScope:
+                          '已确认开单小计；覆盖 ' +
+                          opening.known +
+                          '/' +
+                          opening.groups +
+                          ' 组；另有 ' +
+                          opening.unresolvedGroups +
+                          ' 组品项或销售归属未确认，不计入完整进度',
+                      }
+                    : value;
+                }),
+              },
+        )
       : id === 'c_ov_gap'
         ? documentedAchievementSeries(labels, series, D)
         : documentedProgressSeries(labels, series, D);
@@ -667,6 +691,21 @@ Table = (host, cfg) => {
     cols: cfg.cols.map((column) => ({
       ...column,
       fmt: (value, row) => {
+        if (host === 't_item' && column.k === 'open' && !Number.isFinite(value)) {
+          const opening = D.itemOpenings?.[row.item];
+          if (Number.isFinite(opening?.knownQuantity))
+            return (
+              '<span title="已确认开单小计；覆盖 ' +
+              opening.known +
+              '/' +
+              opening.groups +
+              ' 组；另有 ' +
+              opening.unresolvedGroups +
+              ' 组品项或销售归属未确认，不代表全量">' +
+              fv(opening.knownQuantity) +
+              '</span>'
+            );
+        }
         if (column.k === 'unopen' && !Number.isFinite(value) && Number.isFinite(row.unopenKnown))
           return (
             '<span title="当前组织可判定未开需求小计；数量覆盖 ' +
@@ -1087,6 +1126,13 @@ csv = (cfg, rows) =>
         raw: (value, row) => {
           const resolve = () => {
             if (
+              column.k === 'open' &&
+              row.item &&
+              (value === '' || !Number.isFinite(value)) &&
+              Number.isFinite(D.itemOpenings?.[row.item]?.knownQuantity)
+            )
+              return '已知 ' + D.itemOpenings[row.item].knownQuantity;
+            if (
               column.k === 'unopen' &&
               !Number.isFinite(value) &&
               Number.isFinite(row.unopenKnown)
@@ -1415,6 +1461,7 @@ function update(changedDatasets) {
   D.liveCharts = ['c_ov_funnel', 'c_base_prog', 'c_item_ship', ...(ageRows ? ['c_ov_age'] : [])];
   enrichOriginalData(D, cache, rowTemplate, snapshotDay());
   bindDocumentedPendingShortages(D, cache, snapshotDay(), Date.now(), rowTemplate);
+  bindDocumentedItemOpenings(D, cache, snapshotDay());
   const overall = D.baseProgress.find((row) => row.base === '合计');
   for (const description of document.querySelectorAll('#p-overview .desc'))
     if (description.textContent.startsWith('柱高为累计量；折线为发货进度，虚线为应达进度'))

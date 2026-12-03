@@ -1,5 +1,6 @@
 const views = ['overview', 'base', 'region', 'unopen', 'item', 'shortage', 'warehouse'];
 const scopes = {
+  'orders.opened.item': ['item'],
   'plan.region': ['region'],
   'orders.received.region': ['region'],
   'orders.pending': ['overview', 'base', 'unopen'],
