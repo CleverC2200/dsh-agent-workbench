@@ -32,6 +32,7 @@ export function createConstraintPanel(react, { Dialog }) {
     table,
     card,
     previewRules,
+    turnoverSupplements,
     children,
     disabled,
     selectedCategories = [],
@@ -298,7 +299,7 @@ export function createConstraintPanel(react, { Dialog }) {
           ),
         ),
       ),
-      children.slice(0, 2),
+      turnoverSupplements,
       evaluations.length > 0 &&
         card(
           '冲突与放宽建议',
@@ -376,8 +377,7 @@ export function createConstraintPanel(react, { Dialog }) {
           },
         },
         h('summary', null, '高级配置：生产日历与资源分配'),
-        (advancedOpen || !disabled) &&
-          h('div', { className: 'wf-advanced-body' }, children.slice(2)),
+        (advancedOpen || !disabled) && h('div', { className: 'wf-advanced-body' }, children),
       ),
       editor &&
         h(

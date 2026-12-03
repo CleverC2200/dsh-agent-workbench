@@ -1905,6 +1905,8 @@ test('MPS processing compares both forecast months and persists fixed quantities
   await frame.getByRole('button', { name: '归档历史上层修正', exact: true }).click();
   await view.getByLabel('搜索当前步骤').fill('A');
   await apply('汤圆 组 A 郑州 2026-12', 180, '分层数量核对');
+  await expect(processed.getByRole('rowheader', { name: '全国合计', exact: true })).toBeVisible();
+  await expect(demand).toHaveText('220');
   await expectWorkflowExportValue(frame, '郑州 A 2026-12 需求数量 计算过程', '180');
   await expectWorkflowExportValue(frame, '郑州 B 2026-12 需求数量 计算过程', '40');
   await expect

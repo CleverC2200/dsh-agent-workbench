@@ -246,7 +246,10 @@ test('configuration stages calendar, rules and resources together; invalid hidde
   const { page, frame } = await setup(t);
   const view = await step(frame, '约束与配置');
   await expect(view.getByRole('button', { name: '新增约束', exact: true })).toBeDisabled();
+  const productionDays = view.getByRole('table', { name: '可用生产天数', exact: true });
+  await expect(productionDays).toBeHidden();
   await view.locator('summary').filter({ hasText: '高级配置：' }).click();
+  await expect(productionDays).toBeVisible();
   await expect(view.locator('.mps-batch-input')).toHaveCount(0);
   const original = await draft(page);
   await begin(frame);
