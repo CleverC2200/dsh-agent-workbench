@@ -5,14 +5,14 @@ import { usePageViewField } from '../../../business/shared/view-state.js';
 import { AuthorQuestions, useAuthorQuote } from '../../../business/shared/author-questions.js';
 
 const mpsSteps = [
-  ['check', '需求确认'],
-  ['ship', '本月预估发货'],
-  ['process', '需求加工与收敛'],
-  ['masterdata', '主数据对应关系'],
-  ['constraints', '约束与配置'],
-  ['capacity', '产能评估与缺口'],
-  ['report', '产销存报告'],
-].map(([key, label], index) => ({ key, label, step: String(index + 1) }));
+  ['check', '需求确认', '确认'],
+  ['ship', '本月预估发货', '发货'],
+  ['process', '需求加工与收敛', '加工'],
+  ['masterdata', '主数据对应关系', '主数据'],
+  ['constraints', '约束与配置', '约束'],
+  ['capacity', '产能评估与缺口', '产能'],
+  ['report', '产销存报告', '报告'],
+].map(([key, label, compact], index) => ({ key, label, compact, step: String(index + 1) }));
 const DemandConfirmation = createDemandConfirmation(y, useMpsPart, mpsView, Ke, Mn.createPortal);
 const Relations = createRelations(y, useMpsPart, { downloadCsv });
 const selectedStep = () => {
@@ -109,6 +109,8 @@ function Mps() {
                 key: item.key,
                 className: 'ap-page-tab',
                 'data-active': step === item.key,
+                'aria-label': `${item.step} ${item.label}`,
+                title: item.label,
                 'aria-current': step === item.key ? 'step' : undefined,
                 disabled: adjusting && step !== item.key,
                 onClick: () => select(item.key),
@@ -117,7 +119,12 @@ function Mps() {
                 'span',
                 { className: 'ap-page-tab-inner' },
                 y.createElement('span', { className: 'ap-page-tab-step' }, item.step),
-                item.label,
+                y.createElement('span', { className: 'ap-page-tab-label' }, item.label),
+                y.createElement(
+                  'span',
+                  { className: 'ap-page-tab-compact', 'aria-hidden': true },
+                  item.compact,
+                ),
               ),
             ),
           ),
@@ -136,6 +143,7 @@ function Mps() {
           onEditingChange: setAdjusting,
           step,
           onScopeChange: setScope,
+          onNavigate: select,
           relations,
           masterData: y.createElement(Relations, {
             scope,

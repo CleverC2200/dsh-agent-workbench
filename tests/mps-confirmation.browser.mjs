@@ -45,7 +45,7 @@ test('MPS keeps confirmed sources awaiting a Host, including forecast awaiting a
     0,
   );
   await expect(frame.locator('.ap-page-tab')).toHaveCount(7);
-  for (const name of ['计划提报数据', '模型双期预测', '历史同期发货']) {
+  for (const name of ['销售提报', '模型预测', '历史同期发货']) {
     const source = frame.getByRole('region', { name, exact: true });
     await expect(source.getByText('待同步', { exact: true })).toBeVisible();
     await expect(source.getByRole('button', { name: '同步', exact: true })).toBeDisabled();
@@ -160,10 +160,10 @@ test('MPS reads CSV atomically and uses the same selected-period rows for covera
   const { page, frame } = await confirmation(t);
   await createVersion(frame, '2026-12');
   await upload(frame, '选择产品关系CSV或Excel', reportProductCsv);
-  const source = frame.getByRole('region', { name: '计划提报数据', exact: true });
+  const source = frame.getByRole('region', { name: '销售提报', exact: true });
   await upload(frame, '选择计划提报CSV', reportCsv);
   await source.getByRole('button', { name: '口径说明', exact: true }).click();
-  await expect(source.getByRole('region', { name: '计划提报数据 · 口径说明' })).toContainText(
+  await expect(source.getByRole('region', { name: '销售提报 · 口径说明' })).toContainText(
     '核对.csv · 4条',
   );
   await expect(source.getByRole('button', { name: '基地 2', exact: true })).toBeVisible();
@@ -177,7 +177,7 @@ test('MPS reads CSV atomically and uses the same selected-period rows for covera
   await frame.getByRole('button', { name: '关闭弹窗', exact: true }).click();
   const download = page.waitForEvent('download');
   await source
-    .getByRole('button', { name: /^下载(计划提报数据|模型双期预测|历史同期发货)$/, exact: true })
+    .getByRole('button', { name: /^下载(销售提报|模型预测|历史同期发货)$/, exact: true })
     .click();
   const file = await download;
   const csv = await mpsDownloadText(await file.path());
@@ -211,7 +211,7 @@ test('MPS forecast crosses the year and historical periods do not borrow other r
     '选择模型预测CSV',
     columns + '\n2026-12,郑州,F1,=1+1,汤圆,系列甲,组甲,7\n2027-01,华东,F2,一月,饺子,系列乙,组乙,9',
   );
-  const forecast = frame.getByRole('region', { name: '模型双期预测' });
+  const forecast = frame.getByRole('region', { name: '模型预测' });
   await openCategoryCalculation(frame);
   const monthly = frame.getByRole('region', { name: '逐月测算', exact: true });
   await expect(monthly.getByRole('cell', { name: '2026-12（M+1）', exact: true })).toHaveCount(2);
@@ -219,7 +219,7 @@ test('MPS forecast crosses the year and historical periods do not borrow other r
   await expect(forecast).toContainText('当前期间1条，数量合计7件');
   const download = page.waitForEvent('download');
   await forecast
-    .getByRole('button', { name: /^下载(计划提报数据|模型双期预测|历史同期发货)$/, exact: true })
+    .getByRole('button', { name: /^下载(销售提报|模型预测|历史同期发货)$/, exact: true })
     .click();
   const book = XLSX.read(await readFile(await (await download).path()), { type: 'buffer' });
   const cell = Object.values(book.Sheets[book.SheetNames[0]]).find((cell) => cell?.v === '=1+1');
@@ -327,7 +327,7 @@ test('MPS keeps signed local quantities and excludes records with an unassigned 
     '选择计划提报CSV',
     headers + '\n2026-12,郑州,P1,缺字段,汤圆,,组甲,-2,\n2026-12,,P2,未定基地,汤圆,系列甲,,5,7',
   );
-  const source = frame.getByRole('region', { name: '计划提报数据' });
+  const source = frame.getByRole('region', { name: '销售提报', exact: true });
   await expect(source).toContainText('当前期间1条，数量合计-2件，缺失数量0条');
   await expect(source.getByRole('button', { name: '基地 1', exact: true })).toBeVisible();
   await expect(source).toContainText('基地缺失0条');
@@ -339,7 +339,7 @@ test('MPS keeps signed local quantities and excludes records with an unassigned 
   await source.getByRole('button', { name: '口径说明', exact: true }).click();
   const downloading = page.waitForEvent('download');
   await source
-    .getByRole('button', { name: /^下载(计划提报数据|模型双期预测|历史同期发货)$/, exact: true })
+    .getByRole('button', { name: /^下载(销售提报|模型预测|历史同期发货)$/, exact: true })
     .click();
   const csv = await mpsDownloadText(await (await downloading).path());
   assert.match(csv, /,-2,/);
@@ -436,7 +436,7 @@ test('MPS keeps source review in cards and opens current-period final results af
   const page = await authorPage(t);
   await page.evaluate(() => window.openAuthor('mps', 1200));
   const frame = page.frameLocator('iframe');
-  const source = frame.getByRole('region', { name: '计划提报数据' });
+  const source = frame.getByRole('region', { name: '销售提报', exact: true });
   await expect(source.locator('input[type="file"]')).toBeHidden();
   await expect(frame.locator('.dc-source-grid > section')).toHaveCount(3);
   await expect(frame.locator('.dc-parameter-grid > section')).toHaveCount(5);
@@ -487,7 +487,7 @@ test('MPS preview keeps its title and close button visible while long content sc
       ),
   );
   await frame
-    .getByRole('region', { name: '计划提报数据' })
+    .getByRole('region', { name: '销售提报', exact: true })
     .getByRole('button', { name: '产品 30', exact: true })
     .click();
   const dialog = frame.getByRole('dialog');

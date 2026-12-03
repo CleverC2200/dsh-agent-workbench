@@ -114,7 +114,7 @@ test('one forecast batch drives two selectable target months and delivery source
   );
   await december(frame);
   const forecast = frame.getByRole('region', {
-    name: '模型双期预测',
+    name: '模型预测',
     exact: true,
   });
   await expect(forecast.getByText('业务来源', { exact: true })).toBeVisible();
@@ -132,9 +132,7 @@ test('one forecast batch drives two selectable target months and delivery source
   await expect(preview).not.toContainText('公式');
   await preview.getByRole('button', { name: '关闭弹窗' }).click();
   const download = page.waitForEvent('download');
-  await forecast
-    .getByRole('button', { name: /^下载(计划提报数据|模型双期预测|历史同期发货)$/ })
-    .click();
+  await forecast.getByRole('button', { name: /^下载(销售提报|模型预测|历史同期发货)$/ }).click();
   const csv = await mpsDownloadText(await (await download).path());
   assert.match(csv, /预测批次,源批次月份,源当月预测数量,源下一月预测数量,源记录数,读取状态/);
   assert(csv.includes('2026-12,2026/12,0,12.5,1,ready'));
@@ -153,7 +151,7 @@ test('one forecast batch drives two selectable target months and delivery source
   assert.equal(next[headers.indexOf('预测批次')], '2026-12');
   const allDownload = page.waitForEvent('download');
   await forecast
-    .getByRole('button', { name: /^下载(计划提报数据|模型双期预测|历史同期发货)$/, exact: true })
+    .getByRole('button', { name: /^下载(销售提报|模型预测|历史同期发货)$/, exact: true })
     .click();
   const allCsv = await mpsDownloadText(await (await allDownload).path(), '全部已读明细');
   assert(allCsv.includes('汤圆'));
@@ -225,7 +223,7 @@ test('all group forecast pages are loaded, grouped source counts retain valid qu
     ),
   );
   const forecast = frame.getByRole('region', {
-    name: '模型双期预测',
+    name: '模型预测',
     exact: true,
   });
   await expect(forecast.getByText('业务来源', { exact: true })).toBeVisible();
@@ -277,7 +275,7 @@ test('forecast context reports unread business data and preserves a local file w
   );
   await december(frame);
   const forecast = frame.getByRole('region', {
-    name: '模型双期预测',
+    name: '模型预测',
     exact: true,
   });
   await expect(forecast.getByRole('alert')).toContainText('当前账号暂无数据权限');

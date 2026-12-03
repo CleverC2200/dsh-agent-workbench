@@ -1,3 +1,4 @@
+import { isClosedBusinessMonth } from './business-date.js';
 import { computeMpsCategoryDemand } from 'dsh-agent-manage/mps-compute/category-demand';
 import {
   createSourceProductMatcher,
@@ -84,12 +85,19 @@ export function buildCategoryDemand(
     ['ok', 'partial', 'local-file'].includes(shipmentSnapshot.status);
   const productMappings = sourceProductMappings(draft.products, draft.productRaw);
   const matchProduct = createSourceProductMatcher(productMappings);
-  const sourceRows = shipmentReady ? (shipmentSnapshot.rows ?? []) : [];
+  const shipmentClosed = isClosedBusinessMonth(baseMonth);
+  const sourceRows = shipmentReady
+    ? (shipmentSnapshot.rows ?? []).map((row) =>
+        shipmentClosed ? { ...row, fin: number(row.shipped), forecastIssue: '' } : row,
+      )
+    : [];
   const excluded = sourceRows.flatMap((row) => {
     const category = row.category || matchProduct(row.code, row.base).category;
     const missing = [
       ...(!category ? ['缺可唯一对应的产品大类'] : []),
-      ...(number(row.fin) === null ? ['本月有效预估发货待定'] : []),
+      ...(number(row.fin) === null
+        ? [shipmentClosed ? '实际发货数量待定' : '有效预估发货待定']
+        : []),
       ...(row.forecastIssue ? [row.forecastIssue] : []),
     ];
     return missing.length
@@ -280,14 +288,8 @@ export function buildCategoryDemand(
       ? values.reduce((sum, value) => sum + value, 0)
       : null;
   };
-  const actualQuantity = (row) => {
-    if (!festival?.months.includes(row.month)) return row.actual.quantity;
-    const rows = (festivalActual.get(row.month) ?? []).filter(
-      ({ source }) => source.dimension_value === row.category,
-    );
-    if (new Set(rows.map(({ source }) => source.belong_base)).size !== rows.length) return null;
-    return total(rows, ({ source }) => number(source.dimension_act_dl_qty));
-  };
+  const actualQuantity = (row) =>
+    festivalActual?.get(JSON.stringify([row.month, row.category])) ?? row.actual.quantity;
   const reportReady = (month) => {
     const read = draft.reportRead?.periods?.[month] ?? draft.reportRead;
     return (
@@ -340,7 +342,7 @@ export function buildCategoryDemand(
         fiscalYear: row['财年'],
         valid: row['粒度状态'] !== '业务键重复，仅保留源值' && !!row['维度值'],
       })),
-    festivalMonths: festival?.months,
+    festivalPeriods: festival?.periods,
     checks: checks.rows.map((row) => ({
       month: row.month,
       category: row.category,

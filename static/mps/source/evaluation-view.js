@@ -435,7 +435,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
             物料组: entry.group,
             产品编码: entry.code,
             产品名称: entry.name,
-            推算口径: demandBasisLabel(festival, scope.month),
+            推算口径: demandBasisLabel(festival, scope.month, entry.category),
             ...Object.fromEntries(
               plannedFields.flatMap((field, index) => {
                 const data = known(entry.rows, (row) => row[field]);
@@ -548,7 +548,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         排除单品记录数: plan.excludedShipments?.length ?? 0,
         结果时间: stamp,
         月份: row.month,
-        ...(festival ? { 推算口径: demandBasisLabel(festival, row.month) } : {}),
+        ...(festival ? { 推算口径: demandBasisLabel(festival, row.month, row.category) } : {}),
         基地: row.base,
         大类: row.category,
         系列: row.series,

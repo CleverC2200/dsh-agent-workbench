@@ -927,7 +927,7 @@ export function createWorkflow(
         return {
           评估版本: draft.name,
           评估月份: draft.month,
-          推算口径: demandBasisLabel(result.categoryComputation.festival, row.month),
+          推算口径: demandBasisLabel(result.categoryComputation.festival, row.month, row.category),
           计算范围: result.partial ? '部分可计算，待定单品已单列异常' : '当前参与范围',
           相对月份: `M+${result.months.indexOf(row.month) + 1}`,
           粒度: includeCategory ? '基地×物料组×SKU' : '需求推导产销存参考',
