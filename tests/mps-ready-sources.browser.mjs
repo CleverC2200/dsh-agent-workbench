@@ -363,6 +363,8 @@ test('missing recent plans preserve the independent annual estimate and disclose
   await expect(
     frame
       .getByRole('region', { name: '大类预估需求数量', exact: true })
+      .getByRole('row')
+      .filter({ has: frame.getByRole('cell', { name: '汤圆', exact: true }) })
       .locator('.dc-demand-amount')
       .first(),
   ).toHaveAttribute('title', /2026-07至2026-09 计划量缺失或不完整/);
