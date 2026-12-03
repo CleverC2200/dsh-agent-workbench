@@ -139,3 +139,29 @@ test('返回同一计算实例不追加查询，上游输入更新后读取新�
   assert.equal(await frame.locator('.ap-board-body').evaluate((element) => element.scrollTop), 0);
   assert.equal(await page.evaluate(() => window.peerDraft), '历史草稿，请保留。');
 });
+
+for (const width of [1200, 720, 480]) {
+  test(`评估宽度 ${width} 内七步同时可见且可操作`, async (t) => {
+    const { frame } = await navigationPage(t, false, width);
+    const navigation = frame.getByRole('navigation', { name: '月主计划评估步骤' });
+    await expect(navigation.getByRole('combobox')).toHaveCount(0);
+    const steps = navigation.getByRole('button');
+    await expect(steps).toHaveCount(7);
+    for (const step of await steps.all()) {
+      await expect(step).toBeVisible();
+      const inside = await step.evaluate((element) => {
+        const item = element.getBoundingClientRect();
+        const nav = element.closest('nav').getBoundingClientRect();
+        return (
+          item.left >= nav.left &&
+          item.right <= nav.right &&
+          item.top >= nav.top &&
+          item.bottom <= nav.bottom
+        );
+      });
+      assert.equal(inside, true);
+      await step.click();
+      await expect(step).toHaveAttribute('aria-current', 'step');
+    }
+  });
+}

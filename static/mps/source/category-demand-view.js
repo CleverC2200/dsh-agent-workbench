@@ -366,8 +366,8 @@ export function createCategoryDemand(
         ),
       }));
     if (summary.length)
-      summary.push({
-        大类: selectedCategories.length ? '当前范围合计' : '合计',
+      summary.unshift({
+        大类: '全国',
         ...Object.fromEntries(
           [...new Set(result.rows.map((row) => row.month))].map((month, index) => {
             const entries = selectedRows.filter((row) => row.month === month);
