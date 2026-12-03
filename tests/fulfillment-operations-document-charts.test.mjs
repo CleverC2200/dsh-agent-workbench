@@ -8,7 +8,33 @@ import {
   documentedItemRateGroups,
   documentedRegionalCausePie,
   documentedRateGroups,
+  documentedChartAxes,
 } from '../prototypes/inventory-orderfulfillment/operations-document-charts.mjs';
+test('percentage axes reserve label room, retain unknown rates and show real zero on a 100 percent scale', () => {
+  const option = {
+    grid: { left: 50, right: 24 },
+    yAxis: [{ type: 'value' }, { axisLabel: { formatter: '{value}%' } }],
+    series: [
+      {
+        yAxisIndex: 1,
+        data: [0, NaN],
+        markLine: { data: [{ yAxis: 6.5, label: { formatter: '应达6.5%' } }] },
+      },
+    ],
+  };
+  const adjusted = documentedChartAxes(option);
+  assert.equal(adjusted.yAxis[1].max, 100);
+  assert.equal(adjusted.grid.containLabel, true);
+  assert.equal(adjusted.grid.right, 50);
+  assert.equal(adjusted.series[0].data[0], 0);
+  assert.ok(Number.isNaN(adjusted.series[0].data[1]));
+  assert.equal(adjusted.series[0].markLine.data[0].label.position, 'insideEndTop');
+  assert.equal(
+    documentedChartAxes({ ...option, series: [{ yAxisIndex: 1, data: [123] }] }).yAxis[1].max,
+    140,
+  );
+  assert.equal(option.grid.right, 24);
+});
 test('rate distributions retain valid samples inside an incomplete group without changing the full denominator', () => {
   const result = documentedRateGroups(
     [

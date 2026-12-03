@@ -1,4 +1,40 @@
 import { bucketOrderAges } from './operations-model.mjs';
+export function documentedChartAxes(option) {
+  if (!Array.isArray(option.yAxis) || option.yAxis.length < 2) return option;
+  const axes = option.yAxis.map((axis, index) => {
+    if (index === 0 || axis.axisLabel?.formatter !== '{value}%') return axis;
+    const values = (option.series ?? [])
+      .filter((series) => series.yAxisIndex === index)
+      .flatMap((series) => series.data ?? [])
+      .map((point) => (point && typeof point === 'object' ? point.value : point))
+      .filter(Number.isFinite);
+    return { ...axis, min: 0, max: Math.max(100, Math.ceil(Math.max(0, ...values) / 20) * 20) };
+  });
+  return {
+    ...option,
+    yAxis: axes,
+    grid: {
+      ...option.grid,
+      containLabel: true,
+      right: Math.max(Number(option.grid?.right) || 0, 50),
+    },
+    series: option.series?.map((series) =>
+      series.markLine
+        ? {
+            ...series,
+            markLine: {
+              ...series.markLine,
+              label: { ...series.markLine.label, position: 'insideEndTop' },
+              data: series.markLine.data?.map((line) => ({
+                ...line,
+                label: { ...line.label, position: 'insideEndTop' },
+              })),
+            },
+          }
+        : series,
+    ),
+  };
+}
 export function documentedRateGroups(rows, field) {
   const keys = ['rate95', 'rate90_95', 'rate80_90', 'rate70_80', 'rateBelow70', 'unallocated'];
   const groups = new Map();

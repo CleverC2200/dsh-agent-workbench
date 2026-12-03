@@ -15,9 +15,11 @@ import {
   documentedItemRateGroups,
   documentedRegionalCausePie,
   documentedRateGroups,
+  documentedChartAxes,
 } from './operations-document-charts.mjs';
 import { knownShortageSummary, knownOrderPlanSummary } from './operations-original-aggregation.mjs';
 
+document.querySelector('#c_base_rate + .legend-inline')?.remove();
 const snapshotDay = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
 const escaped = (value) =>
   String(value ?? '').replace(
@@ -295,7 +297,7 @@ chart = (id, opt) => {
       node.title =
         '仅显示原因分类完整、四类数量与未开总量对平的区域；其他区域不补0；不代表全国完整原因占比';
   }
-  opt = { ...opt, tooltip: operationsTooltip(opt.tooltip) };
+  opt = documentedChartAxes({ ...opt, tooltip: operationsTooltip(opt.tooltip) });
   const result = originalChart(id, opt),
     node = $(id);
   if (node?.textContent === '—' && chartMissingReasons[id]) node.title = chartMissingReasons[id];
@@ -303,12 +305,14 @@ chart = (id, opt) => {
 };
 const originalCatBar = catBar;
 catBar = (id, labels, series, extra = {}) => {
-  if (!['c_ov_funnel', 'c_base_prog', 'c_base_unopen', 'c_ov_gap'].includes(id))
+  if (!['c_ov_funnel', 'c_base_prog', 'c_base_unopen', 'c_ov_gap', 'c_item_ship'].includes(id))
     return originalCatBar(id, labels, series, extra);
   const values =
-    id === 'c_ov_gap'
-      ? documentedAchievementSeries(labels, series, D)
-      : documentedProgressSeries(labels, series, D);
+    id === 'c_item_ship'
+      ? series
+      : id === 'c_ov_gap'
+        ? documentedAchievementSeries(labels, series, D)
+        : documentedProgressSeries(labels, series, D);
   if (
     ['c_base_unopen', 'c_ov_gap'].includes(id) &&
     values.some((item) =>
