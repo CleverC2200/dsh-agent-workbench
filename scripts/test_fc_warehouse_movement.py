@@ -30,4 +30,24 @@ class Movement(unittest.TestCase):
   self.db.execute("DELETE FROM agents_scm_execute_detail_d WHERE warehouseid='A030'")
   self.db.execute("INSERT INTO agents_scm_material_in_out_summary_d VALUES('A030','20','2026-10-20',-2)")
   r=self.read('A030');self.assertIsNone(r['outgoing_qty']);self.assertEqual(r['incoming_qty'],13);self.assertGreater(r['row_count'],0)
+ def test_published_directory_matches_actual_warehouse_in_selected_batch(self):
+  queries=json.loads((ROOT/'business/inventory-fc/sql.config.json').read_text())['queries']
+  self.db.execute("CREATE TABLE agents_inv_branch_sku_day(inv_batch_id TEXT,inv_business_date TEXT,inv_variant_id TEXT,warehouseid TEXT)")
+  normal='BRANCH_WAREHOUSE_DIRECTORY'
+  base='WAREHOUSE_BASE:BRANCH_WAREHOUSE_DIRECTORY'
+  self.db.executemany("INSERT INTO agents_inv_branch_sku_day VALUES(?,?,?,?)",[
+   ('current','2026-10-30',normal,code) for code in ('A030','A020','A020','Y204','A540')
+  ]+[('current','2026-10-30',base,code) for code in ('Y204','N436','A221')]
+    +[('previous','2026-10-30',normal,'BASE'),('current','2026-10-29',normal,'BASE')])
+  for warehouse in (None,'A030','A020','Y204','N436','A221'):
+   with self.subTest(warehouse=warehouse):
+    prefix='base-warehouse.' if warehouse in ('Y204','N436','A221') else ''
+    source=queries[prefix+'warehouse-outbound.summary']
+    snapshot=queries[source['summaryRoute']['queryId']]
+    args={'gea_p1':'2026-10-01','gea_p2':'2026-10-31','gea_p3':'2026-10-30','gea_p4':warehouse,'gea_p90001':'current'}
+    def read(query):
+     sql=re.sub(r'CAST\((:gea_p\d+) AS DATE\)',r'\1',query['request']['sql'])
+     return dict(self.db.execute(sql,args).fetchone())
+    self.assertEqual(read(snapshot),read(source))
+    self.assertNotIn('agents_scm_inventory_sku_data_d',snapshot['request']['sql'])
 if __name__=='__main__':unittest.main()

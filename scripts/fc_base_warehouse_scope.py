@@ -171,6 +171,12 @@ def update(path):
             continue
         scoped = copy.deepcopy(query)
         scoped.pop('summaryRoute', None)
+        if key == 'warehouse-outbound.summary' and 'base-warehouse.snapshot.warehouse-outbound.summary' in config['queries']:
+            scoped['summaryRoute'] = {
+                'queryId': 'base-warehouse.snapshot.warehouse-outbound.summary',
+                'kind': 'branch-period',
+                'snapshotQueryId': 'base-warehouse.summary.snapshot',
+            }
         scoped['title'] = '基地仓 ' + query.get('title', key)
         if any(spec.get('name') == 'pickup_type_mode' for spec in scoped['parameterSpec'].values()):
             scoped['inputOverrides'] = {'pickup_type_mode': 'all'}
