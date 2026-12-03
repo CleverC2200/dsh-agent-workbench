@@ -1841,7 +1841,7 @@ test('MPS processing compares both forecast months and persists fixed quantities
   );
   await workflowStep(frame, '需求加工与收敛');
   const summary = view.getByRole('table', { name: '大类需求总表', exact: true });
-  await expect(summary.locator('tbody tr')).toHaveCount(1);
+  await expect(summary.locator('tbody tr')).toHaveCount(2);
   await expect(
     summary.getByRole('columnheader', { name: 'M+1 2026-12 模型预测', exact: true }),
   ).toBeVisible();
@@ -1867,7 +1867,7 @@ test('MPS processing compares both forecast months and persists fixed quantities
   );
   await expect(
     await columnCell(processed, categoryDetail, '2026-11 本月预估发货（可调整）'),
-  ).toHaveText('300系统预估300');
+  ).toHaveText('300');
   const demand = await columnCell(processed, categoryDetail, 'M+1 2026-12 最终预测（可调整）');
   await expect(demand).toHaveText('100');
   for (const name of ['基地 · 郑州', '郑州 大类 · 汤圆', '郑州 物料组 · 组']) {
@@ -1999,6 +1999,13 @@ test('MPS processing compares both forecast months and persists fixed quantities
     frame.getByRole('button', { name: '全国合计 整月预估发货 计算过程', exact: true }),
   ).toHaveText('600');
   await workflowStep(frame, '需求加工与收敛');
+  const adjustedShipment = view
+    .getByRole('row')
+    .filter({ hasText: '全国合计' })
+    .getByRole('cell')
+    .first();
+  await expect(adjustedShipment).toHaveText('600');
+  await expect(view.getByText('系统预估', { exact: true })).toHaveCount(0);
   for (const name of ['基地 · 郑州', '郑州 大类 · 汤圆', '郑州 物料组 · 组']) {
     const branch = view.getByRole('button', { name, exact: true });
     if ((await branch.getAttribute('aria-expanded')) === 'false') await branch.press('Enter');

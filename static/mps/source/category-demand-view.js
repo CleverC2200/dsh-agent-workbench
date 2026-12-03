@@ -1,3 +1,4 @@
+import { categoryHistoryComparisons } from './category-history-periods.js';
 import { matchesCategories } from './category-filter.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { categoryDemandMissing } from './category-demand.js';
@@ -161,6 +162,8 @@ export function createCategoryDemand(
     '加权',
   ];
   const detailColumns = [
+    '历史环比比较月份',
+    '年度环比比较月份',
     '大类',
     '月份',
     '系统需求数量',
@@ -299,6 +302,8 @@ export function createCategoryDemand(
         大类: row.category,
         月份: `${row.month}（M+${(index % 4) + 1}）`,
         历史平均环比: row.mom ?? '',
+        历史环比比较月份: categoryHistoryComparisons(result, row.category, row.month),
+        年度环比比较月份: index % 4 >= 2 ? `${row.month} 对 ${result.rows[index - 1]?.month}` : '',
         [chainColumn]: row.chain ?? '',
         '① 环比法': row.momMethod ?? '',
         同期平均占比: row.share ?? '',

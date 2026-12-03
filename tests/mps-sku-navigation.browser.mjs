@@ -136,11 +136,13 @@ test('全国视角逐层汇总大类、物料组和SKU，不重复累计多月�
     .evaluate((header) => header.cellIndex - 1);
   await expect(total.getByRole('rowheader')).toHaveText('全国合计');
   await expect(total.getByRole('cell').nth(reportColumn)).toHaveText('120');
+  await table.getByRole('button', { name: '全国', exact: true }).click();
   const category = table.getByRole('button', { name: '全国 大类 · 汤圆', exact: true });
   await expect(category).toHaveAttribute('aria-expanded', 'false');
   await category.press('Enter');
   const group = table.getByRole('button', { name: '全国 物料组 · G1 物料组甲', exact: true });
-  await expect(group).toHaveAttribute('aria-expanded', 'true');
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  await group.click();
   await expect(table.getByText('SKU · A 产品甲', { exact: true })).toHaveCount(1);
   for (const name of ['大类 · 汤圆', '物料组 · G1 物料组甲', 'SKU · A 产品甲']) {
     const row = table.getByRole('row').filter({ has: frame.getByText(name, { exact: true }) });
@@ -168,9 +170,9 @@ test('全国视角逐层汇总大类、物料组和SKU，不重复累计多月�
 
 test('基地SKU修正后父级读取有效数量，全国汇总与明细下载一致且不挤占其他基地', async (t) => {
   const { frame, table, month } = await skuPage(t, true);
-  await expect(frame.getByLabel('需求层级视角', { exact: true })).toHaveValue('base');
+  await expect(frame.getByLabel('需求层级视角', { exact: true })).toHaveValue('all');
   await expect(
-    table.getByRole('columnheader', { name: '基地 / 大类 / 物料组 / SKU', exact: true }),
+    table.getByRole('columnheader', { name: '全国 / 基地 / 大类 / 物料组 / SKU', exact: true }),
   ).toBeVisible();
   const base = table.getByRole('button', { name: '基地 · 郑州', exact: true });
   const category = table.getByRole('button', { name: '郑州 大类 · 汤圆', exact: true });
@@ -205,7 +207,9 @@ test('基地SKU修正后父级读取有效数量，全国汇总与明细下载�
   await demandCell('大类 · 汤圆', '50');
   await demandCell('基地 · 郑州', '70');
   await frame.getByLabel('需求层级视角', { exact: true }).selectOption('national');
+  await table.getByRole('button', { name: '全国', exact: true }).click();
   await table.getByRole('button', { name: '全国 大类 · 汤圆', exact: true }).press('Enter');
+  await table.getByRole('button', { name: '全国 物料组 · G1 物料组甲', exact: true }).click();
   await demandCell('SKU · A 产品甲', '90');
   await demandCell('物料组 · G1 物料组甲', '90');
   await demandCell('大类 · 汤圆', '90');

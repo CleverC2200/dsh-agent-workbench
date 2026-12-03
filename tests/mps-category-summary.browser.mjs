@@ -195,9 +195,19 @@ test('category monthly totals retain missing inputs and real zero, and filters m
     'M+4 2027-03 库存参考',
     '调整备注',
   ]);
+  await expect(summary.locator('tbody tr').first().getByRole('cell').first()).toHaveText('全国');
   const firstSummary = summary.getByRole('row').filter({ hasText: '甲类' });
   await expect(firstSummary.getByRole('cell').nth(2)).toHaveText('100');
   await expect(firstSummary.getByRole('cell').nth(4)).toHaveText('100');
+  await frame.getByText('预览大类计算过程', { exact: true }).click();
+  await frame.getByLabel('计算大类', { exact: true }).selectOption('甲类');
+  await frame.getByLabel('计算月份', { exact: true }).selectOption('2026-12');
+  const evidenceDownload = page.waitForEvent('download');
+  await frame.getByRole('button', { name: '下载当前计算过程', exact: true }).click();
+  assert.match(await mpsDownloadText(await (await evidenceDownload).path()), /2025-12 对 2025-11/);
+  await expect(frame.getByRole('table', { name: '三年历史计算依据', exact: true })).toContainText(
+    '2025-11',
+  );
   const summaryDownload = page.waitForEvent('download');
   await frame.getByRole('button', { name: '下载大类需求总表', exact: true }).click();
   const summaryBook = XLSX.read(await mpsDownloadText(await (await summaryDownload).path()), {
@@ -212,6 +222,7 @@ test('category monthly totals retain missing inputs and real zero, and filters m
     summaryHeader.slice(1, 20),
     await summary.getByRole('columnheader').allTextContents(),
   );
+  assert.equal(summaryValues[0][1], '全国');
   assert.equal(Number(summaryValues.find((row) => row[1] === '甲类')[3]), 100);
   await frame.getByText('有效需求计算核对', { exact: true }).click();
   const demandCheck = frame.getByRole('region', { name: '有效需求计算核对', exact: true });
