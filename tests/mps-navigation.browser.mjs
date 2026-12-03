@@ -19,7 +19,7 @@ const selectStep = (frame, title) =>
 
 async function navigationPage(t, connected = false, width = 1200) {
   const source = connected ? await mpsPage(t, config, emptySource) : null;
-  const page = source?.page ?? (await authorPage(t));
+  const page = source?.page ?? (await authorPage(t, { time: '2026-12-03T12:00:00+08:00' }));
   if (!connected) await page.evaluate((width) => window.openAuthor('mps', width), width);
   const frame = page.frameLocator('iframe');
   await frame.getByLabel('选择产品关系CSV或Excel', { exact: true }).setInputFiles({
@@ -46,9 +46,9 @@ test('窄屏加工表切步返回恢复横向位置，新版本从起点浏览',
   const area = frame.getByRole('region', { name: '加工后的需求横向滚动区', exact: true });
   await expect(area.getByRole('columnheader')).toHaveText([
     '全国 / 基地 / 大类 / 物料组 / SKU',
-    '销售月度预算',
-    '销售月度预算达成率',
-    /本月预估发货（可调整）/,
+    '2026-11 销售月度预算（万元）',
+    '2026-11 销售月度预算达成率',
+    '2026-11 实际发货合计',
     /计划提报/,
     ...[1, 2, 3].flatMap((index) => [
       new RegExp(`M\\+${index} .*需求$`),
@@ -71,7 +71,7 @@ test('窄屏加工表切步返回恢复横向位置，新版本从起点浏览',
     ['end'],
   );
   const shipmentColumn = await area
-    .getByRole('columnheader', { name: /本月预估发货/ })
+    .getByRole('columnheader', { name: '2026-11 实际发货合计', exact: true })
     .boundingBox();
   assert.ok(shipmentColumn.width >= 100 && shipmentColumn.width < 115);
   const national = area.getByRole('button', { name: '全国', exact: true });

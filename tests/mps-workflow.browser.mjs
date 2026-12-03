@@ -333,6 +333,7 @@ async function downloadReviewDraft(page, frame) {
 test('MPS split export labels the participating shipment scope and restores full scope when missing SKU becomes zero', async (t) => {
   const { page, frame } = await workflowPage(t);
   await version(frame, '2026-10');
+  await page.clock.setFixedTime(new Date('2026-09-22T12:00:00+08:00'));
   await upload(
     frame,
     '选择产品关系CSV或Excel',
@@ -356,7 +357,7 @@ test('MPS split export labels the participating shipment scope and restores full
   const view = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
   const summary = view.getByRole('table', { name: '大类需求总表', exact: true });
   await expect(
-    await columnCell(summary, summary.locator('tbody tr').first(), '2026-09 本月预估发货'),
+    await columnCell(summary, summary.locator('tbody tr').first(), '2026-09 预估发货'),
   ).toHaveText('300');
   await expect(view.getByRole('region', { name: '待定单品异常', exact: true })).toHaveCount(0);
   const categoryRow = summary.locator('tbody tr').first();
@@ -386,7 +387,7 @@ test('MPS split export labels the participating shipment scope and restores full
   );
   await workflowStep(frame, '需求加工与收敛');
   await expect(
-    await columnCell(summary, summary.locator('tbody tr').first(), '2026-09 本月预估发货'),
+    await columnCell(summary, summary.locator('tbody tr').first(), '2026-09 预估发货'),
   ).toHaveText('300');
   const complete = (await readExport()).find(
     (row) => row['粒度'] === '大类' && row['月份'] === '2026-10',
@@ -1175,7 +1176,7 @@ test('MPS explicit leaf quantities and share history drive the same inventory an
   ).toBeVisible();
   await expect(capacity.getByRole('region', { name: '缺口明细', exact: true })).toBeVisible();
   const rccpReport = capacity.getByRole('table', { name: '基地大类RCCP', exact: true });
-  await expect(rccpReport.getByRole('columnheader')).toHaveCount(10);
+  await expect(rccpReport.getByRole('columnheader')).toHaveCount(14);
   await expect(rccpReport.getByRole('columnheader', { name: '2026-12需求（吨）' })).toBeVisible();
   await rccpReport.getByRole('button', { name: '郑州 汤圆 系列明细', exact: true }).click();
   await expect(rccpReport.getByRole('table', { name: 'RCCP系列明细', exact: true })).toContainText(
@@ -1788,6 +1789,7 @@ test('MPS Tab5 reuses explicit SKU turnover supplements across three months whil
 test('MPS processing compares both forecast months and persists fixed quantities with current-baseline undo', async (t) => {
   const { page, frame } = await workflowPage(t);
   await version(frame, '2026-12');
+  await page.clock.setFixedTime(new Date('2026-11-22T12:00:00+08:00'));
   await upload(
     frame,
     '选择产品关系CSV或Excel',
@@ -1861,14 +1863,14 @@ test('MPS processing compares both forecast months and persists fixed quantities
     processed.getByRole('columnheader', { name: 'M+1 2026-12 计划提报', exact: true }),
   ).toBeVisible();
   await expect(
-    processed.getByRole('columnheader', { name: '2026-11 本月预估发货（可调整）', exact: true }),
+    processed.getByRole('columnheader', { name: '2026-11 预估发货（可调整）', exact: true }),
   ).toBeVisible();
   const categoryDetail = processed.locator('tbody tr').first();
   await expect(await columnCell(processed, categoryDetail, 'M+1 2026-12 计划提报')).toHaveText(
     '100',
   );
   await expect(
-    await columnCell(processed, categoryDetail, '2026-11 本月预估发货（可调整）'),
+    await columnCell(processed, categoryDetail, '2026-11 预估发货（可调整）'),
   ).toHaveText('300');
   const demand = await columnCell(processed, categoryDetail, 'M+1 2026-12 最终预测（可调整）');
   await expect(demand).toHaveText('100');
@@ -2004,7 +2006,7 @@ test('MPS processing compares both forecast months and persists fixed quantities
   const adjustedShipment = await columnCell(
     processed,
     processed.getByRole('row').filter({ hasText: '全国合计' }),
-    '2026-11 本月预估发货（可调整）',
+    '2026-11 预估发货（可调整）',
   );
   await expect(adjustedShipment).toHaveText('600');
   await expect(view.getByText('系统预估', { exact: true })).toHaveCount(0);

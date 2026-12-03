@@ -36,7 +36,10 @@ export function categoryDemandMissing(result, row) {
       .filter((issue) => issue.category === row.category)
       .flatMap((issue) => issue.missing),
   );
-  if (row.shipment === null) missing.push(`${row.baseMonth} 本月有效预估发货缺失`);
+  if (row.shipment === null)
+    missing.push(
+      `${row.baseMonth} ${isClosedBusinessMonth(row.baseMonth) ? '实际发货合计缺失' : '本月有效预估发货缺失'}`,
+    );
   if (basis.actual === null)
     missing.push(`${result.recent[0]}至${basis.endMonth} BI实绩缺失或不完整`);
   if (basis.recentShare === null || basis.recentShare <= 0)
