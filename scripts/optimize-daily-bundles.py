@@ -33,6 +33,11 @@ for agent in parser.parse_args().agents:
  used=set(re.findall(r':(gea_p\d+)\b',sql))
  q['request']['sql']=sql;q['parameterSpec']={k:v for k,v in q['parameterSpec'].items() if k in used};q['request']['parameters']={k:v for k,v in q['request']['parameters'].items() if k in used}
  for member in bundle['members']:member['bindings']={k:v for k,v in member['bindings'].items() if k in used}
+ if agent=='qll':
+  cfg['queries'].pop('summary.bootstrap',None)
+  bundle.pop('bootstrapQueryId',None)
+  if cfg!=original:(repo/f'business/inventory-{agent}/sql.config.json').write_text(json.dumps(cfg,ensure_ascii=False,indent=2)+'\n')
+  continue
  bootstrap=copy.deepcopy(q)
  selected=sqlglot.parse_one(cfg['queries']['summary.snapshot']['request']['sql'])
  bootstrap_tree=sqlglot.parse_one(sql)

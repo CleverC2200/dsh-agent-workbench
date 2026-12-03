@@ -218,7 +218,7 @@ test('base SKU drilldown stays on its authorized materialized rows instead of en
   const execute = async (_request, options) => {
     calls.push(options);
     const columns = daily.queries[options.queryId].resultColumns;
-    if (options.queryId === 'summary.bootstrap')
+    if (options.queryId === 'summary.snapshot')
       return {
         rows: [
           {
