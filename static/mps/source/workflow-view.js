@@ -1,4 +1,3 @@
-import { inventoryMovementFields, resolveInventoryMovement } from './inventory-movements.js';
 import { categoryHistoryComparisons } from './category-history-periods.js';
 import { createCalculationHelp } from './calculation-help.js';
 import {
@@ -25,7 +24,7 @@ import { createShipmentScopeNotice } from './category-demand-view.js';
 import { createProcessedDemand } from './processed-demand-view.js';
 import { demandBasisLabel } from './festival-demand.js';
 import { matchesQuantityAdjustment } from './local-draft.js';
-import { createReportPage, renderTableFooter } from './report-page.js';
+import { renderTableFooter } from './report-page.js';
 import {
   createInventoryTargetPanel,
   inventoryDependencyColumns,
@@ -159,7 +158,6 @@ export function createWorkflow(
     Upload,
     parseCsv,
   });
-  const ReportPage = createReportPage(react);
   const DelistedReport = createDelistedReport(react, { downloadCsv });
   const PoolExceptionReport = createPoolExceptionReport(react, { downloadCsv });
   const SourceDiagnostics = createSourceDiagnostics(react, { downloadCsv, Dialog });
@@ -1311,106 +1309,6 @@ export function createWorkflow(
         value: value ?? '',
         onChange: (event) => change(event.target.value),
       });
-    const movementFields = inventoryMovementFields;
-    const [showAllMovements, setShowAllMovements] = useStepViewField(
-      react,
-      view,
-      'Workflow.showAllMovements',
-      false,
-    );
-    const movements = draft.inventoryMovements ?? [];
-    const movementKey = (item) => JSON.stringify([item.month, item.base, item.code]);
-    const indexMovements = (rows) => {
-      const indexed = new Map();
-      for (const item of rows ?? []) {
-        const key = movementKey(item);
-        if (!indexed.has(key)) indexed.set(key, item);
-      }
-      return indexed;
-    };
-    const movementByKey = react.useMemo(
-      () => indexMovements(movements),
-      [draft.inventoryMovements],
-    );
-    const savedMovementByKey = react.useMemo(
-      () => indexMovements(savedDraft.inventoryMovements),
-      [savedDraft.inventoryMovements],
-    );
-    const movementInputs =
-      currentEvaluation?.result.inventoryMovements ?? result.inventoryMovements ?? [];
-    const movementRows = movementInputs
-      .filter((input) => {
-        const row = resolveInventoryMovement(input, savedMovementByKey.get(movementKey(input)));
-        return (
-          matchesCategories(row.category, viewCategories) &&
-          (showAllMovements || (!row.future && row.missingFields.length > 0))
-        );
-      })
-      .map((row) => resolveInventoryMovement(row, movementByKey.get(movementKey(row))));
-    const renderMovementRow = (row) => {
-      const identity = { month: row.month, base: row.base, code: row.code };
-      const key = movementKey(identity);
-      const existing = movementByKey.get(key);
-      const label = `${row.base} ${row.code} ${row.month}`;
-      const change = (patch) =>
-        update({
-          inventoryMovements: [
-            ...movements.filter((item) => movementKey(item) !== key),
-            {
-              ...identity,
-              ...Object.fromEntries(movementFields.map(([field]) => [field, row[field]])),
-              source: '',
-              reason: '',
-              ...existing,
-              ...patch,
-              at: new Date().toISOString(),
-            },
-          ],
-        });
-      return [
-        row.month,
-        row.base,
-        row.code,
-        row.name,
-        ...movementFields.map(([field, title]) =>
-          h(NumberInput, {
-            batch: row.future ? { ...batch, active: false } : batch,
-            label: `${label} ${title}`,
-            value: row[field],
-            commit: (value) => change({ [field]: value === '' ? null : value }),
-            max: Number.MAX_SAFE_INTEGER,
-          }),
-        ),
-        row.source,
-        textEntry(`${label} 既有计划来源`, existing?.source, (source) => change({ source })),
-        textEntry(`${label} 既有计划确认原因`, existing?.reason, (reason) => change({ reason })),
-        row.future
-          ? h(
-              'span',
-              null,
-              '尚未开始，无需确认',
-              existing &&
-                h(
-                  'div',
-                  null,
-                  `历史人工值：${movementFields.map(([field, title]) => `${title} ${existing[field] ?? '未填'}`).join('；')}`,
-                ),
-            )
-          : (existing?.at ?? (row.missingFields.length ? '待确认缺项' : '已取得来源')),
-        h(
-          'button',
-          {
-            disabled: !batch.active || !existing,
-            'aria-label': `${label} 恢复既有计划来源值`,
-            onClick: () =>
-              update({
-                inventoryMovements: movements.filter((item) => movementKey(item) !== key),
-              }),
-          },
-          '恢复来源值',
-        ),
-      ];
-    };
     const configuring = step === 'constraints';
     const resourceRows = (configuring ? resources : []).map((resource, index) => [
       textEntry(`资源${index + 1} 唯一编号`, resource.id, (id) =>
@@ -1573,26 +1471,6 @@ export function createWorkflow(
           ...row,
           dailyTons: number(row.dailyTons, `资源${index + 1} 日产吨数`),
         }));
-      if (changes.inventoryMovements)
-        changes.inventoryMovements = changes.inventoryMovements.map((row) => {
-          const values = Object.fromEntries(
-            movementFields.map(([field, title]) => [
-              field,
-              number(row[field], `${row.base} ${row.code} ${row.month} ${title}`),
-            ]),
-          );
-          if (!row.source.trim() || !row.reason.trim())
-            throw Error(
-              `${row.base} ${row.code} ${row.month}：请填写既有计划来源和确认原因；明确0表示已确认无计划。`,
-            );
-          return {
-            ...row,
-            ...values,
-            source: row.source.trim(),
-            reason: row.reason.trim(),
-            at: row.at ?? new Date().toISOString(),
-          };
-        });
       if (changes.resourceAssignments)
         changes.resourceAssignments = changes.resourceAssignments.map((row, index) => ({
           ...row,
@@ -1763,62 +1641,6 @@ export function createWorkflow(
                 table,
                 card,
               }),
-              card(
-                '既有库存变动确认',
-                h(
-                  ReportPage,
-                  {
-                    view,
-                    stateKey: 'Workflow.movementsPage',
-                    label: '既有库存变动',
-                    rows: movementRows,
-                  },
-                  (visible) =>
-                    table(
-                      '既有库存变动确认',
-                      [
-                        '月份',
-                        '基地',
-                        'SKU',
-                        '产品名称',
-                        '既有生产入库',
-                        '既有在途入库',
-                        '既有调入',
-                        '既有调出',
-                        '计算采用来源',
-                        '人工来源',
-                        '确认原因',
-                        '确认时间',
-                        '操作',
-                      ],
-                      visible.map(renderMovementRow),
-                    ),
-                ),
-                h(
-                  'div',
-                  { className: 'wf-card-actions' },
-                  h(
-                    'label',
-                    { className: 'wf-check' },
-                    h('input', {
-                      type: 'checkbox',
-                      'aria-label': '显示全部既有库存记录',
-                      checked: showAllMovements,
-                      onChange: (event) => setShowAllMovements(event.target.checked),
-                    }),
-                    '显示全部既有库存记录',
-                  ),
-                ),
-                h(
-                  CalculationHelp,
-                  { title: '既有库存变动 · 口径说明' },
-                  h(
-                    'p',
-                    null,
-                    '默认显示已开始月份的待确认缺项。已取得来源自动带出，可在调整时修正并恢复来源值。未取得的变动量评估时按0计并保留缺项；尚未开始的月份四项均为0，无需确认。前月变动通过月末结存转入下月期初。',
-                  ),
-                ),
-              ),
               card(
                 '可用生产天数',
                 table(

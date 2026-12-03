@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { expect } from '@playwright/test';
 import * as XLSX from 'xlsx-republish';
 import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs';
-import { beginAdjustment, saveAdjustment, workflowStep } from './helpers/mps-edit.mjs';
+import { workflowStep } from './helpers/mps-edit.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
 
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
@@ -248,35 +248,4 @@ test('历史明细和需求缺项导出保留全部当前范围的记录', async
     new Set(demand.filter((row) => row.粒度 === '缺项报告').map((row) => row.产品编码)),
     new Set(codes),
   );
-
-  await page.clock.setFixedTime(new Date('2027-02-17T12:00:00+08:00'));
-  await workflowStep(frame, '约束与配置');
-  await frame.getByRole('button', { name: '同步目标库存', exact: true }).click();
-  await expect(frame.getByRole('button', { name: '同步目标库存', exact: true })).toBeEnabled();
-  const constraints = frame.getByRole('region', { name: '约束与配置', exact: true });
-  await constraints.locator('summary').filter({ hasText: '高级配置：' }).click();
-  const movements = constraints.getByRole('region', { name: '既有库存变动确认', exact: true });
-  const entries = movements.getByRole('table').locator('tbody tr');
-  await expect(entries).toHaveCount(25);
-  await beginAdjustment(frame);
-  const enterMovement = async (quantity) => {
-    const entry = entries.first();
-    const input = entry.getByRole('textbox', { name: /既有生产入库$/ });
-    const label = await input.getAttribute('aria-label');
-    await input.fill(quantity);
-    await entry.getByRole('textbox', { name: /既有计划来源$/ }).fill('已确认计划');
-    await entry.getByRole('textbox', { name: /既有计划确认原因$/ }).fill('验证跨页草稿');
-    return label;
-  };
-  const firstInput = await enterMovement('10');
-  await movements.getByRole('button', { name: '既有库存变动下一页' }).click();
-  const secondInput = await enterMovement('20');
-  assert.notEqual(firstInput, secondInput);
-  await saveAdjustment(frame);
-  await expect(
-    frame.locator('.dc-adjustment-actions').getByRole('button', { name: '调整', exact: true }),
-  ).toBeEnabled();
-  await expect(movements.getByLabel(secondInput, { exact: true })).toHaveText('20');
-  await movements.getByRole('button', { name: '既有库存变动上一页' }).click();
-  await expect(movements.getByLabel(firstInput, { exact: true })).toHaveText('10');
 });

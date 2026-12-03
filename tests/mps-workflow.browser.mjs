@@ -672,9 +672,9 @@ test('MPS capacity and report keep missing formula dependencies empty and export
     '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-10,郑州,A,=1+1,汤圆,系列甲,组甲,10,10',
   );
   await workflowStep(frame, '约束与配置');
-  await expect(
-    frame.getByRole('table', { name: '周转天数与库存目标报告', exact: true }),
-  ).toContainText('默认按0天计算');
+  await expect(frame.getByRole('table', { name: '目标周转天数待补', exact: true })).toContainText(
+    '缺输入，默认0天',
+  );
   await workflowStep(frame, '产能评估与缺口');
   const capacity = frame.getByRole('region', { name: '产能评估与缺口', exact: true });
   await expectWorkflowExportValue(frame, '郑州 A 2026-10 目标库存 计算过程', '0');
@@ -728,7 +728,9 @@ test('MPS configuration keeps accepted production days, explicit weight and assi
   await beginAdjustment(frame);
   const view = frame.getByRole('region', { name: '约束与配置', exact: true });
   await view.locator('summary').filter({ hasText: '高级配置：' }).click();
-  await expect(view.getByRole('status').filter({ hasText: /周转天数待补 \d+ 项/ })).toBeVisible();
+  await expect(view.getByRole('table', { name: '目标周转天数待补', exact: true })).toContainText(
+    '产品甲',
+  );
   await expect(view.getByLabel('郑州 2026-12 生产天数', { exact: true })).toHaveValue('25');
   await commitNumber(view.getByLabel('郑州 2026-12 生产天数', { exact: true }), '15');
   await view.getByRole('button', { name: '郑州 2026-12 恢复默认生产天数', exact: true }).click();
@@ -2073,12 +2075,6 @@ test('Tab5 uses one source final turnover day per base-SKU and persists manual s
   await expect(pending).toContainText('产品乙');
   await expect(view).toContainText('业务日期2026-12-15，安全天数来源月2026-12');
   await expect(view).toContainText('采用版本 月初');
-  const turnoverReport = view.getByRole('table', { name: '周转天数与库存目标报告', exact: true });
-  await expect(
-    turnoverReport
-      .getByRole('row')
-      .filter({ has: frame.getByRole('cell', { name: /^(?:常规\s*)?A$/ }) }),
-  ).toContainText('有效周转天数');
   if (process.env.MPS_TURNOVER_SCREENSHOT)
     await page.screenshot({ path: process.env.MPS_TURNOVER_SCREENSHOT, fullPage: true });
   const referenceRows = async (label) => {

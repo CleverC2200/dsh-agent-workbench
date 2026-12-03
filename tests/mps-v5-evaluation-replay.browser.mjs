@@ -7,6 +7,7 @@ import {
   mpsPageWithExactProductPeriod as mpsPage,
   openMpsProductDetails,
 } from './helpers/mps-page.mjs';
+import { seedNoExistingMovements } from './helpers/mps-fixtures.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
 import {
   workflowStep,
@@ -174,6 +175,10 @@ test('V5同一12月版本从同步产品到第7步，源明细、页面和实际
   await frame.getByRole('dialog').getByLabel('评估月份', { exact: true }).fill('2026-12');
   await frame.getByRole('button', { name: '创建本地版本', exact: true }).click();
   const selected = await frame.getByLabel('评估版本选择').inputValue();
+  await seedNoExistingMovements(
+    frame,
+    codes.flatMap((code) => months.map((month) => ({ month, base: '郑州', code }))),
+  );
   const products = await openMpsProductDetails(frame);
   await expect(products).toContainText('产品STILL');
   await expect(products).not.toContainText('产品Z');
@@ -250,21 +255,9 @@ test('V5同一12月版本从同步产品到第7步，源明细、页面和实际
   await expect(
     constraints.getByRole('button', { name: '同步目标库存', exact: true }),
   ).toBeEnabled();
-  await constraints.getByLabel('显示全部既有库存记录', { exact: true }).check();
   await actions.getByRole('button', { name: '调整', exact: true }).click();
-  for (const code of codes) {
+  for (const code of codes)
     await constraints.getByLabel(`郑州 ${code} 补充目标周转天数`, { exact: true }).fill('0');
-    for (const month of months) {
-      for (const title of ['既有生产入库', '既有在途入库', '既有调入', '既有调出'])
-        await frame.getByLabel(`郑州 ${code} ${month} ${title}`, { exact: true }).fill('0');
-      await frame
-        .getByLabel(`郑州 ${code} ${month} 既有计划来源`, { exact: true })
-        .fill('固定源明细已核对');
-      await frame
-        .getByLabel(`郑州 ${code} ${month} 既有计划确认原因`, { exact: true })
-        .fill('确认无期间进出');
-    }
-  }
   await actions.getByRole('button', { name: '保存调整', exact: true }).click();
   await workflowStep(frame, '产能评估与缺口');
   await frame.getByRole('button', { name: '执行评估', exact: true }).click();
