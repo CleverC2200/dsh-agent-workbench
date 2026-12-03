@@ -105,11 +105,12 @@ test('production host and warning UI bundle every definition rather than referen
       format: 'esm',
       write: false,
       metafile: true,
+      outdir: 'out',
     });
     assert.ok(
       Object.keys(result.metafile.inputs).includes('business/shared/warning-metric-catalog.json'),
     );
-    const emitted = result.outputFiles[0].text;
+    const emitted = result.outputFiles.find((file) => file.path.endsWith('.js')).text;
     for (const record of catalog.records)
       assert.ok(emitted.includes(record.recordId), entry + ': ' + record.selectionName);
     for (const output of Object.values(result.metafile.outputs))
