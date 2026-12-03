@@ -108,18 +108,21 @@ export function createAgentQueries(
   let selectedSnapshot: DailySummarySnapshot | undefined;
   let selectedIdentity = identityGeneration;
   let preloaded: SummaryRead['preloaded'];
-  const client = createQueryClient(config, (request, options) =>
+  const readBundle = (request: any, options: Parameters<ConfiguredExecution>[1], dispatch = run) =>
     executeDailyBundle(
       config,
       selectedSnapshot,
-      run,
+      dispatch,
       execute,
       request,
       options,
       freshAfter,
       preloaded,
-    ),
-  );
+    );
+  const client =
+    config.agentId === 'inventory-qll' && config.dailySummary?.bundle
+      ? createQueryClient(config, run, readBundle)
+      : createQueryClient(config, readBundle);
   const shared = execute
     ? (suppliedReads.get(execute) ??
       (() => {

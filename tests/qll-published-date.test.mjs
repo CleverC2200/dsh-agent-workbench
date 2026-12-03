@@ -309,3 +309,94 @@ test('national base turnover uses the released plan and its covered sales and st
   assert.equal(base.summary.matched_turnover_demand, 100);
   assert.ok(!calls.includes('calendar.target_plan_versions'));
 });
+
+function turnoverReply(options) {
+  return snapshotReply(options, {
+    ...Object.fromEntries(
+      config.queries['summary.base-turnover'].resultColumns.map((key) => [key, 1]),
+    ),
+    month: metadata.target_month,
+    inventory_version: '月初',
+  });
+}
+
+test('a delayed shared first-screen query leaves capacity for base turnover in the same batch', async () => {
+  const scoped = structuredClone(config);
+  delete scoped.queries['current-shortage.summary'];
+  const calls = [];
+  const blocked = Promise.withResolvers();
+  const turnoverStarted = Promise.withResolvers();
+  const execute = async (_, options) => {
+    calls.push(options.queryId);
+    if (options.queryId === 'summary.snapshot') return snapshotReply(options);
+    if (options.queryId === 'summary.first-screen') {
+      await blocked.promise;
+      throw Object.assign(Error('timeout'), { code: 'GEA_SQL_QUERY_TIMEOUT' });
+    }
+    if (options.queryId === 'summary.base-turnover') {
+      turnoverStarted.resolve();
+      return turnoverReply(options);
+    }
+    throw Error('Unexpected query ' + options.queryId);
+  };
+  const loading = readConfiguredOverview(scoped, metadata.business_date, '', {
+    execute,
+    viewIds: ['health', 'branch-stock', 'branch-overview', 'base'],
+  });
+  let timer;
+  try {
+    await Promise.race([
+      turnoverStarted.promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(Error('independent query was queued behind shared read')),
+          1500,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    blocked.resolve();
+  }
+  const parts = await loading;
+  assert.equal(parts.base.snapshotDate, metadata.stock_date);
+  assert.equal(parts.health.errorCode, 'GEA_SQL_QUERY_TIMEOUT');
+  assert.equal(calls.filter((id) => id === 'summary.first-screen').length, 1);
+  assert.ok(!calls.includes('source.branch-stock-date'));
+});
+
+test('category lists reuse the authorized plan for the matching batch and isolate other callers', async () => {
+  const scoped = structuredClone(config);
+  delete scoped.queries['current-shortage.summary'];
+  const calls = [];
+  const plan = { month: metadata.target_month, inventory_version: '月初' };
+  const execute = async (_, options) => {
+    calls.push(options.queryId);
+    if (options.queryId === 'summary.snapshot') return snapshotReply(options);
+    if (options.queryId === 'summary.base-turnover') return turnoverReply(options);
+    if (options.queryId === 'snapshot.category-tree.base') {
+      assert.equal(options.values.inventory_version, plan.inventory_version);
+      assert.equal(options.values.summary_batch_id, metadata.batch_id);
+      return { ...snapshotReply(options), rows: [] };
+    }
+    throw Error('Unexpected query ' + options.queryId);
+  };
+  await readConfiguredOverview(scoped, metadata.business_date, '', { execute, viewIds: ['base'] });
+  const input = { date: metadata.business_date, snapshot: metadata.stock_date, level: 'category' };
+  const result = await categoryTreeReader(scoped, execute)(
+    'base',
+    input,
+    new AbortController().signal,
+  );
+  assert.equal(result.targetVersion, plan.inventory_version);
+  assert.ok(!calls.includes('summary.base-plan'));
+  const restricted = async (request, options) => {
+    if (options.queryId === 'summary.base-plan')
+      throw Object.assign(Error('denied'), { code: 'DATA_PERMISSION_DENIED' });
+    return execute(request, options);
+  };
+  await assert.rejects(
+    categoryTreeReader(scoped, restricted)('base', input, new AbortController().signal),
+    { code: 'DATA_PERMISSION_DENIED' },
+  );
+});

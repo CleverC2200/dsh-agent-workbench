@@ -170,7 +170,7 @@ export function requireColumns(result, columns) {
     });
 }
 
-export function createQueryClient(config, execute) {
+export function createQueryClient(config, execute, routeExecution) {
   config = immutableRegistries.has(config) ? config : structuredClone(config);
   const concurrency = [
     'inventory-apsplan',
@@ -186,16 +186,23 @@ export function createQueryClient(config, execute) {
     signal?.throwIfAborted();
     const request = makeRequest(config, id, values);
 
-    const result = await scheduledQuery(
-      () => execute(request, { signal, queryId: id, values: structuredClone(values) }),
-      signal,
-      priority ?? query(config, id).priority ?? 0,
-      query(config, id).maxConcurrency === 1 ? 1 : concurrency,
-
-      ['inventory-fc', 'inventory-qll', 'inventory-aqkc'].includes(config.agentId) ||
-        (config.agentId === 'inventory-orderworkbench' &&
-          (id.includes('.periods.') || id === 'workbench.period-snapshots')),
-    );
+    const schedule = (physicalRequest, options) => {
+      const definition = query(config, options.queryId);
+      return scheduledQuery(
+        () => execute(physicalRequest, options),
+        options.signal,
+        priority ?? definition.priority ?? 0,
+        definition.maxConcurrency === 1 ? 1 : concurrency,
+        ['inventory-fc', 'inventory-qll', 'inventory-aqkc'].includes(config.agentId) ||
+          (config.agentId === 'inventory-orderworkbench' &&
+            (options.queryId.includes('.periods.') ||
+              options.queryId === 'workbench.period-snapshots')),
+      );
+    };
+    const options = { signal, queryId: id, values: structuredClone(values) };
+    const result = await (routeExecution
+      ? routeExecution(request, options, schedule)
+      : schedule(request, options));
     signal?.throwIfAborted();
     const failure = result?.failure ?? result?.error;
     if (failure || result?.success === false)
