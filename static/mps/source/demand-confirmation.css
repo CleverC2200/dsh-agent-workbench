@@ -1750,3 +1750,16 @@
 .dc-page .mps-report-details[aria-label='同比环比异常报告'] :is(th, td) {
   white-space: nowrap;
 }
+
+.ap-app[data-step='ship'] .sp-table .sp-sku > th:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ap-app[data-step='ship'] .sp-product-name {
+  display: block;
+  max-inline-size: 100%;
+  margin-inline-start: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}

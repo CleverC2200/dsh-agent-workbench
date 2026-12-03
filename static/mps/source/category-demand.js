@@ -1,3 +1,4 @@
+import { isClosedBusinessMonth } from './business-date.js';
 import { computeMpsCategoryDemand } from 'dsh-agent-manage/mps-compute/category-demand';
 import {
   createSourceProductMatcher,
@@ -84,12 +85,19 @@ export function buildCategoryDemand(
     ['ok', 'partial', 'local-file'].includes(shipmentSnapshot.status);
   const productMappings = sourceProductMappings(draft.products, draft.productRaw);
   const matchProduct = createSourceProductMatcher(productMappings);
-  const sourceRows = shipmentReady ? (shipmentSnapshot.rows ?? []) : [];
+  const shipmentClosed = isClosedBusinessMonth(baseMonth);
+  const sourceRows = shipmentReady
+    ? (shipmentSnapshot.rows ?? []).map((row) =>
+        shipmentClosed ? { ...row, fin: number(row.shipped), forecastIssue: '' } : row,
+      )
+    : [];
   const excluded = sourceRows.flatMap((row) => {
     const category = row.category || matchProduct(row.code, row.base).category;
     const missing = [
       ...(!category ? ['缺可唯一对应的产品大类'] : []),
-      ...(number(row.fin) === null ? ['本月有效预估发货待定'] : []),
+      ...(number(row.fin) === null
+        ? [shipmentClosed ? '实际发货数量待定' : '有效预估发货待定']
+        : []),
       ...(row.forecastIssue ? [row.forecastIssue] : []),
     ];
     return missing.length

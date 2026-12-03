@@ -61,7 +61,7 @@ test('third step shows full-company monthly budget once in both national tables 
   await frame.getByRole('button', { name: '下载大类需求总表', exact: true }).click();
   const csv = await mpsDownloadText(await (await pending).path());
   assert.match(csv, /销售月度预算/);
-  assert.match(csv, /300/);
+  assert.match(csv, /0.03/);
   assert.match(csv, /50.00%/);
   await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
@@ -122,7 +122,7 @@ test('a late previous-version budget cannot populate the newly selected month', 
   await expect(summary).toContainText('25.00%');
   release();
   await expect(summary).not.toContainText('50.00%');
-  await expect(summary).toContainText('800');
+  await expect(summary).toContainText('0.08');
 });
 
 test('monthly budget fills the national category, material group and SKU rows while bases stay blank', async (t) => {
@@ -184,21 +184,21 @@ test('monthly budget fills the national category, material group and SKU rows wh
   const budgets = (row) => row.locator('td, th').nth(1);
   const rates = (row) => row.locator('td, th').nth(2);
   const row = (table, label) => table.locator('tbody tr').filter({ hasText: label });
-  await expect(budgets(row(summary, /^全国/))).toHaveText('350');
+  await expect(budgets(row(summary, /^全国/))).toHaveText('0.04');
   await expect(rates(row(summary, /^全国/))).toHaveText('42.86%');
-  await expect(budgets(row(summary, /^汤圆/))).toHaveText('300');
+  await expect(budgets(row(summary, /^汤圆/))).toHaveText('0.03');
   await expect(rates(row(summary, /^汤圆/))).toHaveText('50.00%');
   await expect(frame.getByText(/未归类的预算50元计入全国合计/)).toBeVisible();
   await detail.getByRole('button', { name: '全国', exact: true }).click();
   const nationalCategory = detail.getByRole('button', { name: '全国 大类 · 汤圆', exact: true });
-  await expect(budgets(nationalCategory.locator('xpath=ancestor::tr'))).toHaveText('300');
+  await expect(budgets(nationalCategory.locator('xpath=ancestor::tr'))).toHaveText('0.03');
   await nationalCategory.click();
   const group = detail.getByRole('button', { name: '全国 物料组 · G', exact: true });
   await expect(rates(group.locator('xpath=ancestor::tr'))).toHaveText('50.00%');
   await group.click();
-  await expect(budgets(row(detail, 'SKU · A 汤圆产品A'))).toHaveText('100');
+  await expect(budgets(row(detail, 'SKU · A 汤圆产品A'))).toHaveText('0.01');
   await expect(rates(row(detail, 'SKU · A 汤圆产品A'))).toHaveText('150.00%');
-  await expect(budgets(row(detail, 'SKU · B 汤圆产品B'))).toHaveText('200');
+  await expect(budgets(row(detail, 'SKU · B 汤圆产品B'))).toHaveText('0.02');
   await expect(rates(row(detail, 'SKU · B 汤圆产品B'))).toHaveText('0.00%');
   const base = detail.getByRole('button', { name: '基地 · 郑州', exact: true });
   await expect(budgets(base.locator('xpath=ancestor::tr'))).toHaveText('');
@@ -211,7 +211,7 @@ test('monthly budget fills the national category, material group and SKU rows wh
   await expect(rates(repeatedSku.last())).toHaveText('');
   const pending = page.waitForEvent('download');
   await frame.getByRole('button', { name: '下载大类需求总表', exact: true }).click();
-  assert.match(await mpsDownloadText(await (await pending).path()), /汤圆,300,50.00%/);
+  assert.match(await mpsDownloadText(await (await pending).path()), /汤圆,0.03,50.00%/);
 });
 
 test('partial source fields preserve the APS company subtotal rate and show its limitation', async (t) => {
@@ -241,4 +241,23 @@ test('a local page without SQL configuration keeps the third step readable and r
   await openProcess(frame);
   await expect(frame.getByRole('table', { name: '大类需求总表', exact: true })).toBeVisible();
   await expect(frame.getByText('本地页面未配置销售预算来源。', { exact: false })).toBeVisible();
+});
+
+test('预算列与达成率标注发货月份并以万元展示', async (t) => {
+  const { frame } = await mpsPage(t, config, (request) => {
+    const response = fixture(request);
+    if (request.queryId === 'page.budget-performance')
+      Object.assign(response.rows[0], { budget: 3000000, actual: 1500000 });
+    return response;
+  });
+  await openProcess(frame);
+  const table = frame.getByRole('table', { name: '大类需求总表', exact: true });
+  await expect(
+    table.getByRole('columnheader', { name: '2026-11 销售月度预算（万元）', exact: true }),
+  ).toBeVisible();
+  await expect(
+    table.getByRole('columnheader', { name: '2026-11 销售月度预算达成率', exact: true }),
+  ).toBeVisible();
+  await expect(table).toContainText('300');
+  await expect(table).not.toContainText('3,000,000');
 });

@@ -386,3 +386,44 @@ test('seven pages retain readable compact headers and contained toolbars at desk
     }
   }
 });
+
+test('全国SKU保存后分到基地，基地手调后再次全国SKU修改覆盖先前基地手调', async (t) => {
+  const { page, frame } = await setup(t);
+  const view = await step(frame, '需求加工与收敛');
+  await view.getByLabel('搜索当前步骤').fill('A');
+  const national = view.getByLabel('汤圆 组 A 2026-12 需求数量', { exact: true });
+  await begin(frame);
+  await expect(national).toBeEditable();
+  await national.fill('100');
+  await selectAdjustmentReason(frame, '全国SKU调整');
+  await save(frame);
+  await expect(frame.locator('.dc-adjustment-actions').getByRole('alert')).toHaveCount(0);
+  await begin(frame);
+  await expect(view.getByLabel('汤圆 组 A 郑州 2026-12 需求数量', { exact: true })).toHaveValue(
+    '50',
+  );
+  await view.getByLabel('汤圆 组 A 郑州 2026-12 需求数量', { exact: true }).fill('80');
+  await selectAdjustmentReason(frame, '基地SKU调整');
+  await save(frame);
+  await begin(frame);
+  await expect(national).toHaveValue('130');
+  await national.fill('200');
+  await selectAdjustmentReason(frame, '重新分摊');
+  await save(frame);
+  await begin(frame);
+  await expect(view.getByLabel('汤圆 组 A 郑州 2026-12 需求数量', { exact: true })).toHaveValue(
+    '100',
+  );
+  await expect(view.getByLabel('汤圆 组 A 华东 2026-12 需求数量', { exact: true })).toHaveValue(
+    '100',
+  );
+  await frame
+    .locator('.dc-adjustment-actions')
+    .getByRole('button', { name: '取消', exact: true })
+    .click();
+  const snapshot = await page.evaluate(() => window.readView());
+  await page.evaluate((seed) => window.openAuthor('mps', 1200, seed), snapshot);
+  await expect
+    .poll(async () => (await draft(page)).adjustments.quantities.at(-1).kind)
+    .toBe('national-sku');
+});
