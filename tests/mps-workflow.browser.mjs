@@ -355,7 +355,9 @@ test('MPS split export labels the participating shipment scope and restores full
   await workflowStep(frame, '需求加工与收敛');
   const view = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
   const summary = view.getByRole('table', { name: '大类需求总表', exact: true });
-  await expect(summary.locator('tbody tr td').nth(1)).toHaveText('300');
+  await expect(
+    await columnCell(summary, summary.locator('tbody tr').first(), '2026-09 本月预估发货'),
+  ).toHaveText('300');
   await expect(view.getByRole('region', { name: '待定单品异常', exact: true })).toHaveCount(0);
   const categoryRow = summary.locator('tbody tr').first();
   await expect(await columnCell(summary, categoryRow, 'M+1 2026-10 模型预测')).toHaveText('10');
@@ -383,7 +385,9 @@ test('MPS split export labels the participating shipment scope and restores full
     shipmentHeader + known + '2026-09,郑州,B,产品乙,汤圆,系列,组,0,0,0,0,0,0,0,0',
   );
   await workflowStep(frame, '需求加工与收敛');
-  await expect(summary.locator('tbody tr td').nth(1)).toHaveText('300');
+  await expect(
+    await columnCell(summary, summary.locator('tbody tr').first(), '2026-09 本月预估发货'),
+  ).toHaveText('300');
   const complete = (await readExport()).find(
     (row) => row['粒度'] === '大类' && row['月份'] === '2026-10',
   );
@@ -2000,11 +2004,11 @@ test('MPS processing compares both forecast months and persists fixed quantities
     frame.getByRole('button', { name: '全国合计 整月预估发货 计算过程', exact: true }),
   ).toHaveText('600');
   await workflowStep(frame, '需求加工与收敛');
-  const adjustedShipment = view
-    .getByRole('row')
-    .filter({ hasText: '全国合计' })
-    .getByRole('cell')
-    .first();
+  const adjustedShipment = await columnCell(
+    processed,
+    processed.getByRole('row').filter({ hasText: '全国合计' }),
+    '2026-11 本月预估发货（可调整）',
+  );
   await expect(adjustedShipment).toHaveText('600');
   await expect(view.getByText('系统预估', { exact: true })).toHaveCount(0);
   for (const name of ['基地 · 郑州', '郑州 大类 · 汤圆', '郑州 物料组 · 组']) {
@@ -2307,7 +2311,9 @@ test(
     ).toHaveText('模型预测15');
     const summaryTable = view.getByRole('table', { name: '大类需求总表', exact: true });
     const missingForecast = summaryTable.getByRole('row').filter({ hasText: '乙类' });
-    await expect(missingForecast.getByRole('cell').nth(3)).toBeEmpty();
+    await expect(
+      await columnCell(summaryTable, missingForecast, 'M+1 2026-12 模型预测'),
+    ).toBeEmpty();
     await expect(thirdMonthTotal).toContainText('待补');
     const subtotalCell = reportTotal;
     const valueBounds = await subtotalCell.evaluate((cell) => {

@@ -243,8 +243,14 @@ test('V5同一12月版本从同步产品到第7步，源明细、页面和实际
   await expect(
     frame.getByRole('region', { name: '单品与候选隧道', exact: true }),
   ).not.toContainText('华东');
+  await page.clock.setFixedTime(new Date('2027-03-01T12:00:00+08:00'));
   await workflowStep(frame, '约束与配置');
   const constraints = frame.getByRole('region', { name: '约束与配置', exact: true });
+  await constraints.getByRole('button', { name: '同步目标库存', exact: true }).click();
+  await expect(
+    constraints.getByRole('button', { name: '同步目标库存', exact: true }),
+  ).toBeEnabled();
+  await constraints.getByLabel('显示全部既有库存记录', { exact: true }).check();
   await actions.getByRole('button', { name: '调整', exact: true }).click();
   for (const code of codes) {
     await constraints.getByLabel(`郑州 ${code} 补充目标周转天数`, { exact: true }).fill('0');

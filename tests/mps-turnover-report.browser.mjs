@@ -73,22 +73,26 @@ async function downloadRows(page, view, sheet) {
 
 test('周转报告区分有效零、缺失默认零和人工补充，筛选后下载与目标库存同步', async (t) => {
   let holdTargets;
-  const { page, frame, calls } = await mpsPage(t, config, async ({ queryId }) => {
-    if (queryId.startsWith('inventory-targets.')) await holdTargets;
-    return {
-      rows: queryId.endsWith('.count')
-        ? [{ total: queryId.startsWith('inventory-targets.') ? 2 : 0 }]
-        : queryId.startsWith('inventory-targets.')
-          ? [
-              zeroSource('甲'),
-              { ...zeroSource('乙'), inventory_version: '滚动', final_target_turnover_days: 10 },
-            ]
-          : [],
-      returnedColumns: queryId.endsWith('.count') ? ['total'] : config.queries[queryId].columns,
-      configVersion: 'turnover-report-fixture',
-    };
-  });
-  await page.clock.install({ time: new Date('2026-11-21T12:00:00+08:00') });
+  const { page, frame, calls } = await mpsPage(
+    t,
+    config,
+    async ({ queryId }) => {
+      if (queryId.startsWith('inventory-targets.')) await holdTargets;
+      return {
+        rows: queryId.endsWith('.count')
+          ? [{ total: queryId.startsWith('inventory-targets.') ? 2 : 0 }]
+          : queryId.startsWith('inventory-targets.')
+            ? [
+                zeroSource('甲'),
+                { ...zeroSource('乙'), inventory_version: '滚动', final_target_turnover_days: 10 },
+              ]
+            : [],
+        returnedColumns: queryId.endsWith('.count') ? ['total'] : config.queries[queryId].columns,
+        configVersion: 'turnover-report-fixture',
+      };
+    },
+    { time: '2026-11-21T12:00:00+08:00' },
+  );
   await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2026-12');
   await frame.getByLabel('选择产品关系CSV或Excel', { exact: true }).setInputFiles({
     name: '产品范围.csv',
@@ -131,7 +135,9 @@ test('周转报告区分有效零、缺失默认零和人工补充，筛选后�
   await expect(report).toContainText('有效零周转天数');
   await expect(report).toContainText('周转天数待补');
   await expect(report).toContainText('缺目标记录');
-  await expect(report).toContainText('周转天数版本回退');
+  const fallbackRow = report.getByRole('row').filter({ hasText: '乙零周转' });
+  await expect(fallbackRow.getByRole('cell').nth(3)).toHaveText('有效周转天数');
+  await expect(fallbackRow).toContainText('已采用有效滚动版本');
   const targetRead = Promise.withResolvers();
   holdTargets = targetRead.promise;
   try {
@@ -217,8 +223,10 @@ test('周转报告区分有效零、缺失默认零和人工补充，筛选后�
     '周转天数来源月',
     '周转天数来源版本',
     '目标期末库存',
+    '下月需求（件）',
     '核对事项',
   ]);
+  assert.equal(zero['下月需求（件）'], '10');
   assert.equal(zero['有效周转天数'], '0');
   assert.equal(zero['目标期末库存'], '0');
   assert.equal(zero['天数来源'], '源最终目标周转天数');
@@ -226,6 +234,9 @@ test('周转报告区分有效零、缺失默认零和人工补充，筛选后�
   const fallback = rows.find((row) => row['基地'] === '乙');
   assert.equal(fallback['周转天数来源月'], '2026-12');
   assert.equal(fallback['周转天数来源版本'], '滚动');
+  assert.equal(fallback['下月需求（件）'], '10');
+  assert.equal(fallback['有效周转天数'], '10');
+  assert.equal(fallback['天数来源'], '源最终目标周转天数');
   assert.match(fallback['核对事项'], /月初.*缺目标记录/);
   assert.doesNotMatch(fallback['核对事项'], /请核对或人工补充/);
   assert.ok(Math.abs(Number(fallback['目标期末库存']) - 100 / 31) < 1e-8);
