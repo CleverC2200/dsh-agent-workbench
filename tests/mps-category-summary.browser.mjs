@@ -111,11 +111,9 @@ test('category monthly totals retain missing inputs and real zero, and filters m
   const creation = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
   await creation.getByLabel('评估月份', { exact: true }).fill('2026-12');
   await creation.getByRole('button', { name: '创建本地版本', exact: true }).click();
-  const shipmentProgress = frame
-    .getByRole('region', { name: '数据加载进度' })
-    .getByRole('listitem')
-    .filter({ hasText: '发货快照' });
-  await expect(shipmentProgress).toContainText('读取中');
+  await expect(
+    frame.getByRole('region', { name: '数据加载进度' }).getByRole('progressbar'),
+  ).toBeVisible();
   await frame.getByLabel('选择产品关系CSV或Excel', { exact: true }).setInputFiles({
     name: '大类.csv',
     mimeType: 'text/csv',
@@ -124,11 +122,10 @@ test('category monthly totals retain missing inputs and real zero, and filters m
     ),
   });
   const matrix = frame.getByRole('region', { name: '大类预估需求数量', exact: true });
-  const total = () => matrix.getByRole('row').filter({ hasText: /^(合计|当前范围合计)/ });
+  const total = () => matrix.getByRole('row').filter({ hasText: /^全国/ });
   await expect(total().locator('.dc-demand-amount')).toHaveText(['待补', '待补', '待补', '待补'], {
     timeout: 15000,
   });
-  await expect(shipmentProgress).toContainText('缺少输入');
   shipmentRead.resolve();
   await expect(matrix.getByRole('button', { name: '调整', exact: true })).toHaveCount(0);
   await frame.getByLabel('选择计划提报CSV', { exact: true }).setInputFiles({
@@ -176,6 +173,8 @@ test('category monthly totals retain missing inputs and real zero, and filters m
   const summary = frame.getByRole('table', { name: '大类需求总表', exact: true });
   await expect(summary.getByRole('columnheader')).toHaveText([
     '大类',
+    '销售月度预算',
+    '销售月度预算达成率',
     '2026-11 本月预估发货',
     'M+1 2026-12 销售提报总量',
     'M+1 2026-12 模型预测',
@@ -195,9 +194,33 @@ test('category monthly totals retain missing inputs and real zero, and filters m
     'M+4 2027-03 库存参考',
     '调整备注',
   ]);
+  await expect(summary.locator('tbody tr').first().getByRole('cell').first()).toHaveText('全国');
   const firstSummary = summary.getByRole('row').filter({ hasText: '甲类' });
-  await expect(firstSummary.getByRole('cell').nth(2)).toHaveText('100');
   await expect(firstSummary.getByRole('cell').nth(4)).toHaveText('100');
+  await expect(firstSummary.getByRole('cell').nth(6)).toHaveText('100');
+  await frame.getByText('预览大类计算过程', { exact: true }).click();
+  await frame.getByLabel('计算大类', { exact: true }).selectOption('甲类');
+  await frame.getByLabel('计算月份', { exact: true }).selectOption('2026-12');
+  const evidenceDownload = page.waitForEvent('download');
+  await frame.getByRole('button', { name: '下载当前计算过程', exact: true }).click();
+  const evidenceCsv = await mpsDownloadText(await (await evidenceDownload).path());
+  assert.match(evidenceCsv, /2025-12 对 2025-11/);
+  const evidenceBook = XLSX.read(evidenceCsv, { type: 'string', raw: true });
+  const evidenceRows = XLSX.utils.sheet_to_json(evidenceBook.Sheets[evidenceBook.SheetNames[0]]);
+  const evidenceBasis = (step) => evidenceRows.find((row) => row['步骤'] === step)['计算依据'];
+  assert.match(
+    evidenceBasis('近三月计划数量'),
+    /2026-\d{2}、2026-\d{2}、2026-\d{2} 历史计划数量合计/,
+  );
+  assert.match(
+    evidenceBasis('近三月历史占比合计'),
+    /2026-\d{2}、2026-\d{2}、2026-\d{2} 历史同期占比合计/,
+  );
+  assert.match(evidenceBasis('同期平均占比'), /2025-12/);
+  assert.match(evidenceBasis('环比起点'), /2026-11 本月有效预估发货/);
+  await expect(frame.getByRole('table', { name: '三年历史计算依据', exact: true })).toContainText(
+    '2025-11',
+  );
   const summaryDownload = page.waitForEvent('download');
   await frame.getByRole('button', { name: '下载大类需求总表', exact: true }).click();
   const summaryBook = XLSX.read(await mpsDownloadText(await (await summaryDownload).path()), {
@@ -209,10 +232,11 @@ test('category monthly totals retain missing inputs and real zero, and filters m
     { header: 1 },
   );
   assert.deepEqual(
-    summaryHeader.slice(1, 20),
+    summaryHeader.slice(1, 22),
     await summary.getByRole('columnheader').allTextContents(),
   );
-  assert.equal(Number(summaryValues.find((row) => row[1] === '甲类')[3]), 100);
+  assert.equal(summaryValues[0][1], '全国');
+  assert.equal(Number(summaryValues.find((row) => row[1] === '甲类')[5]), 100);
   await frame.getByText('有效需求计算核对', { exact: true }).click();
   const demandCheck = frame.getByRole('region', { name: '有效需求计算核对', exact: true });
   const checkRows = demandCheck.getByRole('table', { name: '逐类月需求核对', exact: true });
@@ -301,23 +325,23 @@ test('category monthly totals retain missing inputs and real zero, and filters m
     ),
   });
   await frame.getByRole('button', { name: '确认应用修正', exact: true }).click();
-  await expect(firstSummary.getByRole('cell').nth(4)).toHaveText('100');
-  await expect(firstSummary.getByRole('cell').nth(5)).toHaveText('130');
-  await expect(firstSummary.getByRole('cell').nth(6)).toHaveText('+30');
+  await expect(firstSummary.getByRole('cell').nth(6)).toHaveText('100');
   await expect(firstSummary.getByRole('cell').nth(7)).toHaveText('130');
-  await expect(firstSummary.getByRole('cell').nth(9)).toHaveText('100');
-  await expect(firstSummary.getByRole('cell').nth(10)).toHaveText('140');
-  await expect(firstSummary.getByRole('cell').nth(11)).toHaveText('+40');
+  await expect(firstSummary.getByRole('cell').nth(8)).toHaveText('+30');
+  await expect(firstSummary.getByRole('cell').nth(9)).toHaveText('130');
+  await expect(firstSummary.getByRole('cell').nth(11)).toHaveText('100');
   await expect(firstSummary.getByRole('cell').nth(12)).toHaveText('140');
-  await expect(firstSummary.getByRole('cell').nth(14)).toHaveText('150');
-  await expect(firstSummary.getByRole('cell').nth(15)).toHaveText('');
+  await expect(firstSummary.getByRole('cell').nth(13)).toHaveText('+40');
+  await expect(firstSummary.getByRole('cell').nth(14)).toHaveText('140');
   await expect(firstSummary.getByRole('cell').nth(16)).toHaveText('150');
+  await expect(firstSummary.getByRole('cell').nth(17)).toHaveText('');
+  await expect(firstSummary.getByRole('cell').nth(18)).toHaveText('150');
   await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
   await frame.getByRole('button', { name: '读取三年同比源值', exact: true }).click();
   await expect(frame.getByRole('button', { name: '读取三年同比源值', exact: true })).toBeEnabled();
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
-  await expect(firstSummary.getByRole('cell').nth(5)).toHaveText('130');
   await expect(firstSummary.getByRole('cell').nth(7)).toHaveText('130');
+  await expect(firstSummary.getByRole('cell').nth(9)).toHaveText('130');
   await frame.locator('.ap-page-tab').filter({ hasText: '产能评估与缺口' }).click();
   await frame.getByRole('button', { name: '重新评估', exact: true }).click();
   await expect(frame.getByRole('button', { name: '重新评估', exact: true })).toBeEnabled();

@@ -47,7 +47,7 @@ export function createDemandDiagnostics(react, { downloadCsv }) {
       状态: labels[row.status],
       首个断点原因: row.reason,
     }));
-    const columns = [...Object.keys(records[0] ?? {}), '基地', '物料组', '产品编码'];
+    const columns = [...Object.keys(records[0] ?? {}), '基地', '物料组', '产品编码', '产品名称'];
     const exportRows = () =>
       downloadCsv(`${draft.month}-需求计算核对.csv`, columns, [
         ...records,
@@ -58,6 +58,10 @@ export function createDemandDiagnostics(react, { downloadCsv }) {
             基地: leaf.base,
             物料组: leaf.group,
             产品编码: leaf.code,
+            产品名称: result.rows.find(
+              (item) =>
+                item.code === leaf.code && item.base === leaf.base && item.month === row.month,
+            )?.name,
             状态: labels[leaf.stage],
             首个断点原因:
               leaf.stage === 'category-demand-missing' ? row.reason : leaf.reasons.join('；'),

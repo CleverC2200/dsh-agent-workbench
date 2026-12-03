@@ -141,7 +141,7 @@ test('需求确认等待真实来源，网络波动时只自动重试失败的�
   });
   const progress = frame.getByRole('region', { name: '数据加载进度' });
   await expect(progress.getByRole('progressbar')).toBeVisible({ timeout: 2000 });
-  await expect(progress.getByText('产品清单', { exact: true })).toBeVisible();
+  await expect(progress.getByRole('status').first()).toContainText('项数据已核对');
   await expect(
     frame.getByRole('region', { name: '大类预估需求数量' }).getByRole('table'),
   ).toHaveCount(0);
@@ -153,7 +153,14 @@ test('需求确认等待真实来源，网络波动时只自动重试失败的�
   await expect(progress.getByText('连接暂时不稳定，正在重试。')).toBeVisible();
   await expect.poll(() => productAttempts).toBe(2);
   recoveredProduct.resolve();
-  await expect(progress.getByText('未返回记录', { exact: false }).first()).toBeVisible();
+  await expect(progress.getByRole('status').first()).toContainText('数据已核对');
+  await expect(progress.getByRole('progressbar')).toHaveAttribute(
+    'value',
+    await progress.getByRole('progressbar').getAttribute('max'),
+  );
+  await expect(
+    (await openMpsProductDetails(frame)).getByText('0 个产品', { exact: true }),
+  ).toBeVisible();
   await expect(progress.getByText('连接暂时不稳定，正在重试。')).toHaveCount(0);
   assert.equal(productAttempts, 2);
 });
@@ -166,14 +173,16 @@ test('两次超时后停止自动重试，用户可单独恢复产品清单', as
     },
   });
   const progress = frame.getByRole('region', { name: '数据加载进度' });
-  const retry = progress.getByRole('button', { name: '重试产品清单', exact: true });
-  await expect(retry).toBeVisible();
+  await expect(progress.getByRole('status').first()).toContainText('项来源需要处理');
+  const products = await openMpsProductDetails(frame);
+  const retry = products.getByRole('button', { name: '同步产品', exact: true });
+  await expect(retry).toBeEnabled();
   assert.equal(attempts, 2);
   await expect(frame.getByRole('region', { name: '大类预估需求数量' })).toContainText(
     '需求暂不可计算',
   );
   await retry.click();
-  await expect(retry).toHaveCount(0);
+  await expect(products.getByRole('alert')).toHaveCount(0);
   await expect.poll(() => attempts).toBe(3);
   await expect(frame.getByRole('region', { name: '产品明细' })).toContainText('0 个产品');
 });

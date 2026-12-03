@@ -1,3 +1,4 @@
+import { categoryHistoryComparisons } from './category-history-periods.js';
 import { matchesCategories } from './category-filter.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { categoryDemandMissing } from './category-demand.js';
@@ -161,6 +162,8 @@ export function createCategoryDemand(
     '加权',
   ];
   const detailColumns = [
+    '历史环比比较月份',
+    '年度环比比较月份',
     '大类',
     '月份',
     '系统需求数量',
@@ -251,6 +254,7 @@ export function createCategoryDemand(
             '月份',
             '基地',
             '产品编码',
+            '产品名称',
             '大类',
             '数量',
             '原始来源数量',
@@ -262,7 +266,9 @@ export function createCategoryDemand(
             '池内大类财年量',
             '财年缺失或冲突月份',
             '财年核对异常',
+            '上年同期月份',
             '上年同期发货数量',
+            '上月月份',
             '上月发货数量',
             '取数依据',
             '缺项原因',
@@ -299,6 +305,8 @@ export function createCategoryDemand(
         大类: row.category,
         月份: `${row.month}（M+${(index % 4) + 1}）`,
         历史平均环比: row.mom ?? '',
+        历史环比比较月份: categoryHistoryComparisons(result, row.category, row.month),
+        年度环比比较月份: index % 4 >= 2 ? `${row.month} 对 ${result.rows[index - 1]?.month}` : '',
         [chainColumn]: row.chain ?? '',
         '① 环比法': row.momMethod ?? '',
         同期平均占比: row.share ?? '',
@@ -366,8 +374,8 @@ export function createCategoryDemand(
         ),
       }));
     if (summary.length)
-      summary.push({
-        大类: selectedCategories.length ? '当前范围合计' : '合计',
+      summary.unshift({
+        大类: '全国',
         ...Object.fromEntries(
           [...new Set(result.rows.map((row) => row.month))].map((month, index) => {
             const entries = selectedRows.filter((row) => row.month === month);

@@ -186,6 +186,7 @@ test('实际提报池外项即使缺占比仍出现在产销存报告和下载',
               record({
                 belong_base: '甲',
                 material_code: 'OUT',
+                material_name: '池外提报产品',
                 sub_category: '点心',
                 plannum_total: 8,
                 allnum_total: 9,
@@ -225,6 +226,8 @@ test('实际提报池外项即使缺占比仍出现在产销存报告和下载',
   await bell.click();
   const warning = frame.getByRole('dialog', { name: '池外销售提报', exact: true });
   await expect(warning.getByRole('cell', { name: 'OUT', exact: true })).toBeVisible();
+  await expect(warning.getByRole('cell', { name: '池外提报产品', exact: true })).toBeVisible();
+  await expect(warning.getByRole('columnheader', { name: '大类', exact: true })).toHaveCount(0);
   await warning.getByRole('button', { name: '关闭弹窗' }).click();
   await workflowStep(frame, '产销存报告');
   await expect(bell).toHaveCount(0);

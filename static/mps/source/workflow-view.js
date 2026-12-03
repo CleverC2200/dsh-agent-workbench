@@ -1,3 +1,5 @@
+import { inventoryMovementFields, resolveInventoryMovement } from './inventory-movements.js';
+import { categoryHistoryComparisons } from './category-history-periods.js';
 import { createCalculationHelp } from './calculation-help.js';
 import {
   compareBusinessRows,
@@ -30,12 +32,7 @@ import { buildMpsWorkflow } from './workflow-inputs.js';
 import { createPoolExceptionReport } from './pool-exception-view.js';
 import { createSourceDiagnostics } from './source-diagnostics.js';
 import { call } from '../../../business/shared/channel.js';
-import {
-  hasUnitWeightOverride,
-  readUnitWeights,
-  unitWeightCandidate,
-  productWeightCandidate,
-} from './unit-weights.js';
+import { readUnitWeights } from './unit-weights.js';
 import {
   createEvaluationOverview,
   planContext,
@@ -187,6 +184,8 @@ export function createWorkflow(
     selectedCategories = [],
     stepViews,
     processBatch,
+    demandInputsReading,
+    planQuantityReading,
   }) {
     const viewScope = JSON.stringify([savedDraft.id, savedDraft.month, scopeGeneration]);
     const fallbackViews = react.useRef({ scope: viewScope, views: new Map() });
@@ -257,8 +256,6 @@ export function createWorkflow(
       ].some((state) => state?.status === 'loading');
     const coverage = result.scopeCoverage === 'national' ? '全国' : '范围内';
     const [weightRead, setWeightRead] = react.useState(null);
-    const [weightError, setWeightError] = react.useState('');
-    const [weightBusy, setWeightBusy] = react.useState(false);
     const weightController = react.useRef(null);
     const weightGeneration = react.useRef(0);
     const weightCodes = [
@@ -270,8 +267,6 @@ export function createWorkflow(
         weightGeneration.current++;
         weightController.current?.abort();
         setWeightRead(null);
-        setWeightError('');
-        setWeightBusy(false);
       };
       invalidate();
       const events = [
@@ -295,9 +290,7 @@ export function createWorkflow(
       const signal = parentSignal
         ? AbortSignal.any([parentSignal, controller.signal])
         : controller.signal;
-      setWeightBusy(true);
       setWeightRead(null);
-      setWeightError('');
       try {
         const config = JSON.parse(document.getElementById('agent-sql-config').textContent);
         const read = await readUnitWeights(
@@ -316,9 +309,7 @@ export function createWorkflow(
           return read;
         }
       } catch (error) {
-        if (generation === weightGeneration.current) setWeightError(error.message);
-      } finally {
-        if (generation === weightGeneration.current) setWeightBusy(false);
+        if (generation === weightGeneration.current && !signal.aborted) throw error;
       }
     };
     const currentEvaluation =
@@ -657,11 +648,11 @@ export function createWorkflow(
         ),
         body,
       );
-    const select = (label, value, values, setter) =>
+    const select = (label, value, values, setter, caption = label) =>
       h(
         'label',
         null,
-        label,
+        caption,
         h(
           'select',
           {
@@ -725,6 +716,10 @@ export function createWorkflow(
         if (category) {
           const index = result.months.indexOf(row.month);
           expression += `大类需求采用${index < 2 ? '三年历史平均' : '年度需求'}环比倍率${percent(category.chain)}${category.chain == null ? '' : `，对应环比增长率${percent(category.chain - 1)}`}及同期平均占比${percent(category.share)}。同比未参与本次大类需求计算。`;
+          expression +=
+            index < 2
+              ? `历史环比比较：${categoryHistoryComparisons(result.categoryComputation, row.category, row.month) || '历史月份待补'}。`
+              : `年度需求比较：${row.month} 对 ${result.months[index - 1]}。`;
           if (
             result.categoryRows.some(
               (item) => item.month === row.month && item.category === row.category && item.adjusted,
@@ -768,7 +763,7 @@ export function createWorkflow(
       if (missing.length) expression += `${expression ? '；' : ''}缺项：${missing.join('、')}`;
       setFormula({
         title: `${row.base} ${row.code} ${row.month} ${labels[field]} 计算过程`,
-        expression,
+        expression: `${row.code} ${row.name || '产品名称未提供'}。${expression}`,
         value: row[field],
         percent: ['reportShare', 'historyShare', 'systemShare', 'share', 'load'].includes(field),
         missing,
@@ -953,24 +948,13 @@ export function createWorkflow(
           系统SKU需求: row.systemDemand,
           ...delistedDownloadFields(row),
           参考期末库存: row.projectedClosing,
-          既有计划来源:
-            (draft.inventoryMovements ?? []).find(
-              (item) =>
-                item.month === row.month && item.base === row.base && item.code === row.code,
-            )?.source ?? '',
+          既有计划来源: row.inventoryMovementSource ?? '',
           既有计划确认原因:
             (draft.inventoryMovements ?? []).find(
               (item) =>
                 item.month === row.month && item.base === row.base && item.code === row.code,
             )?.reason ?? '',
-          既有计划状态: [
-            row.existingProductionInbound,
-            row.existingInTransitInbound,
-            row.existingTransferIn,
-            row.existingTransferOut,
-          ].every((value) => value !== null)
-            ? '已确认'
-            : '待补，未知不补0',
+          既有计划状态: row.inventoryMovementState ?? '',
           原始期初库存: row.rawOpeningInventory,
           原始预测期末库存: row.rawProjectedClosing,
           库存归零记录: (row.inventoryIssues ?? [])
@@ -1133,14 +1117,14 @@ export function createWorkflow(
     const filterBar = h(
       'div',
       { className: 'wf-filters wf-step-filters', role: 'group', 'aria-label': '当前步骤筛选' },
-      select('月份筛选', month, result.months, setMonth),
-      select('基地筛选', base, bases, setBase),
+      select('月份筛选', month, result.months, setMonth, step === 'process' ? '月份' : '月份筛选'),
+      select('基地筛选', base, bases, setBase, step === 'process' ? '基地' : '基地筛选'),
       ['capacity', 'report'].includes(step) &&
         select('大类筛选', category, categories, setCategory),
       h(
         'label',
         null,
-        '搜索',
+        step !== 'process' && '搜索',
         h('input', {
           type: 'search',
           'aria-label': '搜索当前步骤',
@@ -1173,17 +1157,16 @@ export function createWorkflow(
         result.scopeCoverage !== 'national' && h('p', null, '按当前产品池汇总'),
       ),
       step === 'process' &&
-        h(
-          'button',
-          {
-            className: 'mps-download',
-            onClick: () => {
-              const { columns, rows } = workflowExport(processFields, true);
-              return downloadCsv(`${draft.month}-需求拆分.csv`, columns, rows);
-            },
+        h('button', {
+          className: 'mps-download wf-step-download',
+          type: 'button',
+          'aria-label': '下载需求拆分',
+          title: '下载需求拆分',
+          onClick: () => {
+            const { columns, rows } = workflowExport(processFields, true);
+            return downloadCsv(`${draft.month}-需求拆分.csv`, columns, rows);
           },
-          '下载需求拆分',
-        ),
+        }),
     );
     const undoShare = (rowId) => {
       const shares = (draft.adjustments?.shares ?? []).filter((item) => item.rowId !== rowId);
@@ -1228,7 +1211,6 @@ export function createWorkflow(
         commit: (text) => change(text === '' ? null : text),
       });
     const productionDays = draft.productionDays ?? [];
-    const weights = draft.unitWeights ?? [];
     const resources = draft.resources ?? [];
     const assignments = draft.resourceAssignments ?? [];
     const editEntry = (key, entries, index, patch) =>
@@ -1284,106 +1266,6 @@ export function createWorkflow(
               : `默认25天，春节扣减${defaultProductionCalendar(sourceMonth).holidayDates.length}天；${defaultProductionCalendar(sourceMonth).holidayDates.join('、') || '本月无春节扣减'}`,
           ]),
       );
-    const renderWeightRow = (row) => {
-      const isRow = (item) => item.base === row.base && item.code === row.code;
-      const matching = weights.filter(isRow);
-      const override = matching.find((item) => hasUnitWeightOverride(item.tonsPerPiece));
-      const current = override ?? matching[0];
-      const productWeight = productWeightCandidate(
-        (draft.productRaw ?? []).filter((product) => product.material_code === row.code),
-        row.base,
-        row.code,
-      );
-      const candidate = unitWeightCandidate(
-        weightRead?.rows ?? [],
-        row.code,
-        current?.channels ?? '',
-      );
-      const automaticWeight = override ? null : (productWeight?.tonsPerPiece ?? null);
-      let weightStatus =
-        candidate.missing.join('；') || '适用渠道已填写，尚未采用来源值；可按确认净重手工维护';
-      if (override?.source)
-        weightStatus = `已按适用渠道采用；读取配置 ${override.source.configVersion}；${override.source.readAt}`;
-      else if (productWeight)
-        weightStatus = override
-          ? '已填写人工系数'
-          : productWeight.missing.join('；') || '自动采用产品清单';
-      const setWeight = (patch) => {
-        const next = {
-          base: row.base,
-          code: row.code,
-          tonsPerPiece: override?.tonsPerPiece ?? null,
-          channels: current?.channels ?? '',
-          ...patch,
-        };
-        update({
-          unitWeights: [
-            ...weights.filter((item) => !isRow(item)),
-            ...(hasUnitWeightOverride(next.tonsPerPiece) || next.channels.trim() ? [next] : []),
-          ],
-        });
-      };
-      return [
-        row.base,
-        row.code,
-        row.name,
-        h(
-          'div',
-          null,
-          numberInput(
-            `${row.base} ${row.code} 件吨系数`,
-            override?.tonsPerPiece ?? (batch.active ? null : automaticWeight),
-            (tonsPerPiece) => setWeight({ tonsPerPiece }),
-            undefined,
-            automaticWeight === null ? undefined : '可填人工值',
-          ),
-          automaticWeight !== null &&
-            h('div', null, batch.active ? `自动采用 ${automaticWeight}` : '自动采用'),
-        ),
-        h('input', {
-          'aria-label': `${row.base} ${row.code} 适用渠道`,
-          disabled: !batch.active,
-          placeholder: '填写本基地SKU实际适用渠道，多个用逗号分隔',
-          value: current?.channels ?? '',
-          onChange: (event) =>
-            setWeight({
-              channels: event.target.value,
-              tonsPerPiece: override?.source ? null : (override?.tonsPerPiece ?? null),
-            }),
-        }),
-        h(
-          'span',
-          null,
-          productWeight
-            ? `产品清单：${productWeight.rows.map((item) => `${display(item.net_weight)}${display(item.weight_unit)}/${display(item.measure_unit)}`).join('；')}；${productWeight.tonsPerPiece === null ? productWeight.missing.join('；') : `${productWeight.tonsPerPiece}吨/计量单位，未设人工值时自动使用`}`
-            : weightRead
-              ? candidate.rows
-                  .map(
-                    (item) => `${display(item.channel_name)}：${display(item.ton_per_piece)}吨/件`,
-                  )
-                  .join('；') || '无来源记录'
-              : '尚未完整读取',
-        ),
-        h(
-          'button',
-          {
-            'aria-label': `${row.base} ${row.code} 使用来源系数`,
-            disabled: !batch.active || !weightRead || candidate.tonsPerPiece === null,
-            onClick: () =>
-              setWeight({
-                tonsPerPiece: candidate.tonsPerPiece,
-                channels: candidate.channels.join('、'),
-                source: {
-                  configVersion: weightRead.configVersion ?? '',
-                  readAt: weightRead.readAt,
-                },
-              }),
-          },
-          '使用来源系数',
-        ),
-        h('span', null, weightStatus),
-      ];
-    };
     const inputGaps = [
       ['B3 实际生产入库', '缺日发生或累计快照合同、正式业务类型及冲销规则；不跨日猜测累计'],
       ['B3 剩余预计入库', '缺截至时点已批准生效排程、版本及单位映射；不以历史产量或能力估算'],
@@ -1419,22 +1301,42 @@ export function createWorkflow(
         value: value ?? '',
         onChange: (event) => change(event.target.value),
       });
-    const movementFields = [
-      ['productionInbound', '既有生产入库'],
-      ['inTransitInbound', '既有在途入库'],
-      ['transferIn', '既有调入'],
-      ['transferOut', '既有调出'],
-    ];
+    const movementFields = inventoryMovementFields;
+    const [showAllMovements, setShowAllMovements] = useStepViewField(
+      react,
+      view,
+      'Workflow.showAllMovements',
+      false,
+    );
     const movements = draft.inventoryMovements ?? [];
     const movementKey = (item) => JSON.stringify([item.month, item.base, item.code]);
-    const movementByKey = react.useMemo(() => {
+    const indexMovements = (rows) => {
       const indexed = new Map();
-      for (const item of movements) {
+      for (const item of rows ?? []) {
         const key = movementKey(item);
         if (!indexed.has(key)) indexed.set(key, item);
       }
       return indexed;
-    }, [draft.inventoryMovements]);
+    };
+    const movementByKey = react.useMemo(
+      () => indexMovements(movements),
+      [draft.inventoryMovements],
+    );
+    const savedMovementByKey = react.useMemo(
+      () => indexMovements(savedDraft.inventoryMovements),
+      [savedDraft.inventoryMovements],
+    );
+    const movementInputs =
+      currentEvaluation?.result.inventoryMovements ?? result.inventoryMovements ?? [];
+    const movementRows = movementInputs
+      .filter((input) => {
+        const row = resolveInventoryMovement(input, savedMovementByKey.get(movementKey(input)));
+        return (
+          matchesCategories(row.category, viewCategories) &&
+          (showAllMovements || (!row.future && row.missingFields.length > 0))
+        );
+      })
+      .map((row) => resolveInventoryMovement(row, movementByKey.get(movementKey(row))));
     const renderMovementRow = (row) => {
       const identity = { month: row.month, base: row.base, code: row.code };
       const key = movementKey(identity);
@@ -1446,10 +1348,7 @@ export function createWorkflow(
             ...movements.filter((item) => movementKey(item) !== key),
             {
               ...identity,
-              productionInbound: null,
-              inTransitInbound: null,
-              transferIn: null,
-              transferOut: null,
+              ...Object.fromEntries(movementFields.map(([field]) => [field, row[field]])),
               source: '',
               reason: '',
               ...existing,
@@ -1462,25 +1361,43 @@ export function createWorkflow(
         row.month,
         row.base,
         row.code,
+        row.name,
         ...movementFields.map(([field, title]) =>
-          numberInput(`${label} ${title}`, existing?.[field] ?? null, (value) =>
-            change({ [field]: value }),
-          ),
+          h(NumberInput, {
+            batch: row.future ? { ...batch, active: false } : batch,
+            label: `${label} ${title}`,
+            value: row[field],
+            commit: (value) => change({ [field]: value === '' ? null : value }),
+            max: Number.MAX_SAFE_INTEGER,
+          }),
         ),
+        row.source,
         textEntry(`${label} 既有计划来源`, existing?.source, (source) => change({ source })),
         textEntry(`${label} 既有计划确认原因`, existing?.reason, (reason) => change({ reason })),
-        existing?.at ?? '待确认',
+        row.future
+          ? h(
+              'span',
+              null,
+              '尚未开始，无需确认',
+              existing &&
+                h(
+                  'div',
+                  null,
+                  `历史人工值：${movementFields.map(([field, title]) => `${title} ${existing[field] ?? '未填'}`).join('；')}`,
+                ),
+            )
+          : (existing?.at ?? (row.missingFields.length ? '待确认缺项' : '已取得来源')),
         h(
           'button',
           {
             disabled: !batch.active || !existing,
-            'aria-label': `${label} 恢复既有计划待补`,
+            'aria-label': `${label} 恢复既有计划来源值`,
             onClick: () =>
               update({
                 inventoryMovements: movements.filter((item) => movementKey(item) !== key),
               }),
           },
-          '恢复待补',
+          '恢复来源值',
         ),
       ];
     };
@@ -1545,6 +1462,18 @@ export function createWorkflow(
         textEntry(`分配${index + 1} 产品编码`, assignment.code, (code) =>
           editEntry('resourceAssignments', assignments, index, { code }),
         ),
+        [
+          ...new Set(
+            (draft.products ?? [])
+              .filter(
+                (product) =>
+                  product['产品编码'] === assignment.code &&
+                  (!product['基地'] || product['基地'] === assignment.base),
+              )
+              .map((product) => product['产品名称'])
+              .filter(Boolean),
+          ),
+        ].join('；') || '—',
         h(
           'select',
           {
@@ -1629,11 +1558,6 @@ export function createWorkflow(
           ...row,
           days: number(row.days, `${row.base} ${row.month} 生产天数`, 31),
         }));
-      if (changes.unitWeights)
-        changes.unitWeights = changes.unitWeights.map((row) => ({
-          ...row,
-          tonsPerPiece: number(row.tonsPerPiece, `${row.base} ${row.code} 件吨系数`),
-        }));
       if (changes.resources)
         changes.resources = changes.resources.map((row, index) => ({
           ...row,
@@ -1708,6 +1632,7 @@ export function createWorkflow(
             react.Fragment,
             null,
             h(ProcessedDemand, {
+              scopeGeneration,
               view,
               draft,
               result,
@@ -1716,6 +1641,8 @@ export function createWorkflow(
               update,
               relations,
               shipmentSnapshot,
+              demandInputsReading,
+              planQuantityReading,
               table,
               card,
               onExplain: explain,
@@ -1829,48 +1756,56 @@ export function createWorkflow(
               card(
                 '既有库存变动确认',
                 h(
-                  react.Fragment,
-                  null,
+                  ReportPage,
+                  {
+                    view,
+                    stateKey: 'Workflow.movementsPage',
+                    label: '既有库存变动',
+                    rows: movementRows,
+                  },
+                  (visible) =>
+                    table(
+                      '既有库存变动确认',
+                      [
+                        '月份',
+                        '基地',
+                        'SKU',
+                        '产品名称',
+                        '既有生产入库',
+                        '既有在途入库',
+                        '既有调入',
+                        '既有调出',
+                        '计算采用来源',
+                        '人工来源',
+                        '确认原因',
+                        '确认时间',
+                        '操作',
+                      ],
+                      visible.map(renderMovementRow),
+                    ),
+                ),
+                h(
+                  'div',
+                  { className: 'wf-card-actions' },
                   h(
-                    ReportPage,
-                    {
-                      view,
-                      stateKey: 'Workflow.movementsPage',
-                      label: '既有库存变动',
-                      rows: configurationPairs
-                        .filter((row) => matchesCategories(row.category, viewCategories))
-                        .flatMap((pair) =>
-                          result.months.slice(0, 3).map((month) => ({ ...pair, month })),
-                        ),
-                    },
-                    (visible) =>
-                      table(
-                        '既有库存变动确认',
-                        [
-                          '月份',
-                          '基地',
-                          'SKU',
-                          '既有生产入库',
-                          '既有在途入库',
-                          '既有调入',
-                          '既有调出',
-                          '来源',
-                          '确认原因',
-                          '确认时间',
-                          '操作',
-                        ],
-                        visible.map(renderMovementRow),
-                      ),
+                    'label',
+                    { className: 'wf-check' },
+                    h('input', {
+                      type: 'checkbox',
+                      'aria-label': '显示全部既有库存记录',
+                      checked: showAllMovements,
+                      onChange: (event) => setShowAllMovements(event.target.checked),
+                    }),
+                    '显示全部既有库存记录',
                   ),
                 ),
-                null,
                 h(
                   CalculationHelp,
                   { title: '既有库存变动 · 口径说明' },
                   h(
                     'p',
                     null,
-                    '按评估月份采用已取得的生产入库、在途和调拨数量，未取得的变动量按 0 计。前月变动通过月末结存转入下月期初。',
+                    '默认显示已开始月份的待确认缺项。已取得来源自动带出，可在调整时修正并恢复来源值。未取得的变动量评估时按0计并保留缺项；尚未开始的月份四项均为0，无需确认。前月变动通过月末结存转入下月期初。',
                   ),
                 ),
               ),
@@ -1881,95 +1816,6 @@ export function createWorkflow(
                   ['基地', '月份', '生产天数', '默认设置', '维护说明'],
                   productionRows,
                 ),
-              ),
-              card(
-                '件吨系数',
-                h(
-                  react.Fragment,
-                  null,
-                  h(
-                    'button',
-                    {
-                      onClick: () => syncWeights(),
-                      disabled:
-                        weightBusy ||
-                        !weightCodes.length ||
-                        !document.getElementById('agent-sql-config'),
-                    },
-                    weightBusy ? '读取中' : '读取件吨系数',
-                  ),
-                  weightError && h('p', { role: 'alert' }, weightError),
-                  weightRead &&
-                    h(
-                      'button',
-                      {
-                        className: 'mps-download',
-                        onClick: () =>
-                          downloadCsv(
-                            `${draft.month}-件吨系数来源.csv`,
-                            ['产品编码', '渠道', '吨/件', '读取配置版本', '读取时间', '来源说明'],
-                            weightRead.codes.flatMap((code) => {
-                              const records = weightRead.rows.filter(
-                                (row) => row.material_code === code,
-                              );
-                              return (records.length ? records : [{ material_code: code }]).map(
-                                (row) => ({
-                                  产品编码: code,
-                                  渠道: row.channel_name,
-                                  '吨/件': row.ton_per_piece,
-                                  读取配置版本: weightRead.configVersion,
-                                  读取时间: weightRead.readAt,
-                                  来源说明: records.length
-                                    ? '来源原值，适用渠道须按基地SKU维护；NULL不补0'
-                                    : '无来源记录',
-                                }),
-                              );
-                            }),
-                          ),
-                      },
-                      '下载系数来源',
-                    ),
-                  h(
-                    ReportPage,
-                    {
-                      view,
-                      stateKey: 'Workflow.weightsPage',
-                      label: '件吨系数',
-                      rows: configurationPairs.filter(
-                        (row) =>
-                          (!base || row.base === base) &&
-                          matchesCategories(row.category, viewCategories) &&
-                          (!search || `${row.base} ${row.code} ${row.name}`.includes(search)),
-                      ),
-                    },
-                    (visible) =>
-                      table(
-                        '件吨系数',
-                        [
-                          '基地',
-                          '产品编码',
-                          '产品名称',
-                          '吨/件',
-                          '适用渠道',
-                          '来源候选',
-                          '采用来源值',
-                          '来源与缺项',
-                        ],
-                        visible.map(renderWeightRow),
-                      ),
-                  ),
-                ),
-                null,
-                weightRead &&
-                  h(
-                    CalculationHelp,
-                    { title: '件吨系数 · 口径说明' },
-                    h(
-                      'p',
-                      null,
-                      `已读取${weightRead.codes.length}个产品编码、${weightRead.rows.length}条系数。配置 ${weightRead.configVersion} · ${weightRead.readAt}`,
-                    ),
-                  ),
               ),
               card(
                 '产能资源',
@@ -2004,7 +1850,7 @@ export function createWorkflow(
                   null,
                   table(
                     '资源分配配置',
-                    ['月份', '基地', '产品编码', '资源', '分配比例', '操作'],
+                    ['月份', '基地', '产品编码', '产品名称', '资源', '分配比例', '操作'],
                     assignmentRows,
                   ),
                 ),

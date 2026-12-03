@@ -22,7 +22,7 @@ test('七步导航与全宽会话工具栏共用抬头时互不遮挡', async (t
   await page.getByRole('button', { name: '中间区域最大，隐藏会话区' }).click();
   const toolbar = page.locator('.agent-workbench-document-chrome-shared');
   const nav = frame.getByRole('navigation', { name: '月主计划评估步骤' });
-  const jump = nav.getByRole('combobox', { name: '跳到评估步骤' });
+  await expect(nav.getByRole('button')).toHaveCount(7);
 
   for (const width of [1500, 1200]) {
     await page.locator('#root').evaluate((root, width) => {
@@ -34,24 +34,29 @@ test('七步导航与全宽会话工具栏共用抬头时互不遮挡', async (t
     for (const step of ['需求确认', '本月预估发货', '产能评估与缺口']) {
       await nav.getByRole('button', { name: new RegExp(step) }).click();
       await expect(nav.locator('[aria-current="step"]')).toContainText(step);
-      const { x } = await toolbar.boundingBox();
-      const tabs = await nav.locator('.ap-page-tabs').boundingBox();
-      assert.ok(tabs.x + tabs.width <= x, `${width}px ${step}的导航侵入会话工具栏`);
-      if (await jump.isVisible()) {
-        const box = await jump.boundingBox();
-        assert.ok(box.x + box.width <= x, `${width}px ${step}的步骤下拉侵入会话工具栏`);
+      const toolbarBox = await toolbar.boundingBox();
+      for (const button of await nav.getByRole('button').all()) {
+        await expect(button).toBeVisible();
+        const box = await button.boundingBox();
+        assert.ok(
+          box.x + box.width <= toolbarBox.x ||
+            box.x >= toolbarBox.x + toolbarBox.width ||
+            box.y + box.height <= toolbarBox.y ||
+            box.y >= toolbarBox.y + toolbarBox.height,
+          `${width}px ${step}的导航侵入会话工具栏`,
+        );
       }
     }
   }
-  await jump.selectOption('check');
+  await nav.getByRole('button', { name: /需求确认/ }).click();
   await expect(nav.locator('[aria-current="step"]')).toContainText('需求确认');
   await page.getByRole('button', { name: '同时显示中间区域和会话区' }).click();
   await page.locator('#root').evaluate((root) => {
     root.style.width = '1000px';
   });
   await expect(frame.locator('html')).not.toHaveAttribute('data-shared-workbench-toolbar', '');
-  await expect(jump).toBeVisible();
-  await jump.selectOption('report');
+  await expect(nav.getByRole('button')).toHaveCount(7);
+  await nav.getByRole('button', { name: /产销存报告/ }).click();
   await expect(nav.locator('[aria-current="step"]')).toContainText('产销存报告');
 });
 
@@ -101,13 +106,19 @@ async function navigationPage(t) {
   return { page, frame, month };
 }
 
-test('第3步点击大类一次展开全部物料组和SKU，旁支与筛选独立', async (t) => {
+test('第3步全国按大类物料组逐层展开SKU，旁支与筛选独立', async (t) => {
   const { frame } = await navigationPage(t);
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   await frame.getByLabel('需求层级视角', { exact: true }).selectOption('national');
   const table = frame.getByRole('table', { name: '加工后的需求明细', exact: true });
+  await table.getByRole('button', { name: '全国', exact: true }).click();
   const category = table.getByRole('button', { name: '全国 大类 · 汤圆', exact: true });
   await category.press('Enter');
+  await expect(table.getByText('SKU · P01 产品1', { exact: true })).toHaveCount(0);
+  await table
+    .getByRole('button', { name: `全国 物料组 · ${longGroup} ${longGroup}`, exact: true })
+    .click();
+  await table.getByRole('button', { name: '全国 物料组 · G2 G2', exact: true }).click();
   await expect(table.getByText('SKU · P01 产品1', { exact: true })).toBeVisible();
   await expect(table.getByText('SKU · P60 产品60', { exact: true })).toHaveCount(1);
   await expect(table.getByText('SKU · P61 产品61', { exact: true })).toHaveCount(0);
@@ -117,7 +128,7 @@ test('第3步点击大类一次展开全部物料组和SKU，旁支与筛选独�
   await expect(table.getByText('SKU · P01 产品1', { exact: true })).toHaveCount(1);
   await category.press('Enter');
   await category.press('Enter');
-  await expect(table.getByText('SKU · P60 产品60', { exact: true })).toHaveCount(1);
+  await expect(table.getByText('SKU · P60 产品60', { exact: true })).toHaveCount(0);
   await frame.getByLabel('搜索当前步骤', { exact: true }).fill('产品61');
   await expect(table.getByText('SKU · P61 产品61', { exact: true })).toHaveCount(1);
   await expect(table.getByText('SKU · P01 产品1', { exact: true })).toHaveCount(0);
@@ -426,7 +437,12 @@ test('第3步正常和窄窗滚动后表头与首列保持可辨', async (t) => 
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   await frame.getByLabel('需求层级视角', { exact: true }).selectOption('national');
   const table = frame.getByRole('table', { name: '加工后的需求明细', exact: true });
+  await table.getByRole('button', { name: '全国', exact: true }).press('Enter');
   await table.getByRole('button', { name: '全国 大类 · 汤圆', exact: true }).press('Enter');
+  await table
+    .getByRole('button', { name: `全国 物料组 · ${longGroup} ${longGroup}`, exact: true })
+    .click();
+  await table.getByRole('button', { name: '全国 物料组 · G2 G2', exact: true }).click();
   for (const width of [1200, 600]) {
     await page.evaluate((width) => {
       document.getElementById('root').style.width = `${width + 300}px`;
@@ -527,13 +543,16 @@ test('七步按业务层级排序，SKU编码顺序独立于同版标签优先�
     ['郑州', '西南', '华东', '华南', '遂平'],
   );
   await frame.getByLabel('需求层级视角', { exact: true }).selectOption('national');
-  const categories = table.locator('.wf-demand-level-0 button');
+  await table.getByRole('button', { name: '全国', exact: true }).click();
+  const categories = table.locator('.wf-demand-level-1 button');
   await expect(categories).toHaveText(['大类 · 水饺', '大类 · 汤圆']);
   await categories.first().click();
-  await expect(table.locator('.wf-demand-level-1 button')).toHaveText([
+  await expect(table.locator('.wf-demand-level-2 button')).toHaveText([
     '物料组 · G1 G1',
     '物料组 · G2 G2',
   ]);
+  await table.getByRole('button', { name: '全国 物料组 · G1 G1', exact: true }).click();
+  await table.getByRole('button', { name: '全国 物料组 · G2 G2', exact: true }).click();
   await expect(table.locator('.mps-sku-tag')).toHaveText(['定制', '新品', '常规']);
   await frame.getByLabel('基地筛选', { exact: true }).selectOption('华南');
   await expect(table.locator('.mps-sku-tag')).toHaveText(['下市']);
@@ -599,7 +618,7 @@ test('七步按业务层级排序，SKU编码顺序独立于同版标签优先�
   ]);
   await stickyHead(relations);
   await frame.locator('.ap-page-tab').filter({ hasText: '约束与配置' }).click();
-  await frame.getByText('高级配置：生产日历、件吨系数与资源分配', { exact: true }).click();
+  await frame.getByText('高级配置：生产日历与资源分配', { exact: true }).click();
   const days = frame.getByRole('table', { name: '可用生产天数', exact: true });
   await expect(days.locator('tbody tr td:first-child')).toHaveText([
     '郑州',
@@ -618,6 +637,7 @@ test('七步按业务层级排序，SKU编码顺序独立于同版标签优先�
     '遂平',
     '遂平',
   ]);
+  await frame.getByLabel('显示全部既有库存记录', { exact: true }).check();
   await expect(
     frame.getByRole('table', { name: '既有库存变动确认', exact: true }).locator('.mps-sku-tag'),
   ).toHaveCount(15);

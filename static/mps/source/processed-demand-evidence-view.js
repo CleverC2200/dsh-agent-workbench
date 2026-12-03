@@ -1,3 +1,4 @@
+import { categoryHistoryComparisons, historyMonthOffset } from './category-history-periods.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { useStepViewField } from './step-view-state.js';
 const valueText = (value, percent = false) => {
@@ -46,28 +47,47 @@ export function createProcessedDemandEvidence(react, { downloadCsv }) {
     const history = result.historical.find(
       (row) => row.category === selectedCategory && row.month === selected?.month,
     );
+    const historicalComparison = categoryHistoryComparisons(
+      result,
+      selectedCategory,
+      selected?.month,
+    );
     const previous = result.rows.filter((row) => row.category === selectedCategory);
     const index = previous.indexOf(selected);
     const steps = selected
       ? [
           ['本月有效预估发货', selected.shipment, `${selected.baseMonth} 第二页同版有效预估`],
           ['近三月实际发货', basis.actual, `${result.recent.join('、')} 合计`],
-          ['近三月计划数量', basis.plan, '近三月历史计划数量合计'],
-          ['近三月历史占比合计', basis.recentShare, '三个统计月历史同期占比合计', true],
+          ['近三月计划数量', basis.plan, `${result.recent.join('、')} 历史计划数量合计`],
+          [
+            '近三月历史占比合计',
+            basis.recentShare,
+            `${result.recent.join('、')} 历史同期占比合计`,
+            true,
+          ],
           ['全年预估', basis.annualEstimate, '以近期发货和历史季节分布估计全年数量'],
           [
             '环比起点',
             index === 0 ? selected.shipment : previous[index - 1]?.momMethod,
-            index === 0 ? '本月有效预估发货' : '前月环比测算量，独立于加权及人工调整',
+            index === 0
+              ? `${selected.baseMonth} 本月有效预估发货`
+              : `${previous[index - 1]?.month} 环比测算量，独立于加权及人工调整`,
           ],
           [
             '所用环比系数',
             selected.chain,
-            index < 2 ? '三年历史平均环比倍率' : '年度需求环比倍率',
+            index < 2
+              ? `三年历史平均环比倍率：${historicalComparison || '历史月份待补'}`
+              : `${selected.month} 对 ${previous[index - 1]?.month} 年度需求环比倍率`,
             true,
           ],
           ['独立环比测算量', selected.momMethod, '以所用环比系数延续前月发货水平'],
-          ['同期平均占比', selected.share, '三年该月占比平均', true],
+          [
+            '同期平均占比',
+            selected.share,
+            `${(history?.years ?? []).map((row) => row.month).join('、') || '历史月份待补'} 占比平均`,
+            true,
+          ],
           ['占比测算量', selected.shareMethod, '按历史季节分布分配全年预估'],
           ['两法平均量', selected.methodAverage, '环比测算量与占比测算量各占一半'],
           [
@@ -122,6 +142,8 @@ export function createProcessedDemandEvidence(react, { downloadCsv }) {
         '数值',
         '计算依据',
         '历史月份',
+        '环比比较月份',
+        '上年同期月份',
         '历史发货',
         '上月发货',
         '上年同期发货',
@@ -133,6 +155,8 @@ export function createProcessedDemandEvidence(react, { downloadCsv }) {
           ...context,
           步骤: '三年历史依据',
           历史月份: row.month,
+          环比比较月份: `${row.month} 对 ${historyMonthOffset(row.month, -1)}`,
+          上年同期月份: row.denominatorMonth ?? historyMonthOffset(row.month, -12),
           历史发货: row.quantity,
           上月发货: row.priorMonthQuantity,
           上年同期发货: row.priorYearQuantity,
@@ -165,7 +189,7 @@ export function createProcessedDemandEvidence(react, { downloadCsv }) {
             h(
               'p',
               null,
-              `数量来源：${selected.baseMonth} 第二步同版有效预估发货；${result.recent.join('、')} 实际发货和历史计划量；${(history?.years ?? []).map((row) => row.month).join('、')} 历史发货及财年发货。${index >= 2 ? `本月环比使用${previous[index - 1]?.month}与${selected.month}年度需求源数量。` : '历史环比使用同期月份与其上月发货。'}`,
+              `数量来源：${selected.baseMonth} 第二步同版有效预估发货；${result.recent.join('、')} 实际发货和历史计划量；${(history?.years ?? []).map((row) => row.month).join('、')} 历史发货及财年发货。${index >= 2 ? `本月环比使用${previous[index - 1]?.month}与${selected.month}年度需求源数量。` : `历史环比比较：${historicalComparison || '历史月份待补'}。`}`,
             ),
             h(
               'p',
@@ -236,9 +260,19 @@ export function createProcessedDemandEvidence(react, { downloadCsv }) {
               ),
               table(
                 '三年历史计算依据',
-                ['历史月份', '历史发货', '上月发货', '上年同期发货', '财年发货'],
+                [
+                  '历史月份',
+                  '环比比较月份',
+                  '上年同期月份',
+                  '历史发货',
+                  '上月发货',
+                  '上年同期发货',
+                  '财年发货',
+                ],
                 historyRows.map((row) => [
                   row.month,
+                  `${row.month} 对 ${historyMonthOffset(row.month, -1)}`,
+                  row.denominatorMonth ?? historyMonthOffset(row.month, -12),
                   ...[
                     row.quantity,
                     row.priorMonthQuantity,

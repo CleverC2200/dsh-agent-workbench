@@ -24,7 +24,14 @@ export function createUpperAdjustmentConflicts(react) {
           h(
             'li',
             { key: index },
-            `${entry.month} ${entry.category} ${entry.group ?? ''} ${entry.code ?? ''}：${entry.quantity}，${entry.reason}，${entry.at}`,
+            `${entry.month} ${entry.category} ${entry.group ?? ''} ${entry.code ?? ''} ${[
+              ...new Set(
+                (draft.products ?? [])
+                  .filter((product) => product['产品编码'] === entry.code)
+                  .map((product) => product['产品名称'])
+                  .filter(Boolean),
+              ),
+            ].join('；')}：${entry.quantity}，${entry.reason}，${entry.at}`,
           ),
         ),
       ),

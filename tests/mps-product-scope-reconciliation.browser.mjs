@@ -66,6 +66,8 @@ test('第3步隐藏产品范围对账，第4步展示和下载源清单覆盖、
   await expect(section).not.toContainText(/实际参与 \d+ 个基地 SKU|筛选结果/);
   const rows = await downloadRows(page, section);
   assert.equal(rows.length, 3);
+  assert.equal(rows.find((row) => row.SKU === 'B')['产品名称'], '产品B');
+  await expect(section.getByRole('table')).toContainText('产品B');
   assert.equal(rows.find((row) => row.SKU === 'B')['对账结果'], '已覆盖');
   assert.match(rows.find((row) => row.SKU === 'A')['缺项或处理原因'], /大类冲突/);
   assert.equal(rows.find((row) => row.SKU === 'NOBASE')['对账结果'], '主数据缺项');

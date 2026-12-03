@@ -1,3 +1,4 @@
+import { capacityPercent } from './capacity-metrics.js';
 import { downloadWorkbook } from './workbook.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { renderTablePagination } from './report-page.js';
@@ -200,8 +201,10 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
     filters,
     table,
     card,
-    numberText,
+    numberText: formatNumber,
   }) {
+    const numberText = (value, percent = false, decimals) =>
+      percent ? capacityPercent(value) : formatNumber(value, false, decimals);
     const [trace, setTrace] = react.useState(null);
     const [reportExpanded, setReportExpanded] = useStepViewField(
       react,
@@ -558,6 +561,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         ...delistedDownloadFields(row),
         期初库存来源: row.openingInventorySource,
         既有库存变动来源: row.inventoryMovementSource,
+        既有库存变动状态: row.inventoryMovementState,
         需求已满足量: row.fulfilledDemand,
         ODM默认计划到货吨数: row.odmArrivalTons,
         ODM估算说明: row.odmBasis,
