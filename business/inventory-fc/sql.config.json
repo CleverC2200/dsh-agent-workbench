@@ -22505,6 +22505,75 @@
         "incoming_source_rows",
         "incoming_missing_quantity_count",
         "latest_incoming_date"
+      ],
+      "summaryRoute": {
+        "queryId": "snapshot.warehouse-outbound.summary",
+        "kind": "branch-period"
+      }
+    },
+    "snapshot.warehouse-outbound.summary": {
+      "title": "分仓本月实际出库（件）",
+      "grain": "actual warehouse + execution order + execution line + SKU",
+      "notes": "按工作台所选业务日和已发布 V25 批次读取对应仓库分类目录，通过实际出库仓编码关联 WMS 关单明细。按实际仓库编码匹配当前分仓目录，以WMS关单日期限定所选月截至日；delivery_qty为件，含赠品；不按提货点限定实际出库仓库，不使用qtyshipped基本数量或客户销售发货代替。重复订单行仅在数量一致时折叠，键缺失、负数或数量冲突保持缺失。 本月入库独立按出入库台账transactiontime统计in_qty，包含台账调整；不使用ASN累计实收量代替本月入库，入库缺失不影响WMS出库数量。 row_count以出库订单行计数，无出库时用入库来源行数保持入库结果可见。",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "month",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p2": {
+          "name": "end_exclusive",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p3": {
+          "name": "as_of",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p4": {
+          "name": "warehouse_code",
+          "type": "string",
+          "required": true,
+          "nullable": true
+        },
+        "gea_p90001": {
+          "name": "summary_batch_id",
+          "type": "string",
+          "nullable": false
+        }
+      },
+      "request": {
+        "sql": "/* inventory-branch-exclusions:N436,Y204 */\nWITH branch_scope AS (\n SELECT TRIM(w.warehouseid) AS warehouse_code\n FROM agents_inv_branch_sku_day AS w\n WHERE w.inv_batch_id = :gea_p90001 AND w.inv_business_date = CAST(:gea_p3 AS DATE)\n AND w.inv_variant_id = 'BRANCH_WAREHOUSE_DIRECTORY' AND w.warehouseid NOT IN ('N436', 'Y204', 'A221', 'A540')\n AND NULLIF(TRIM(w.warehouseid), '') IS NOT NULL\n AND (:gea_p4 IS NULL OR TRIM(w.warehouseid) = :gea_p4)\n GROUP BY TRIM(w.warehouseid)\n), outbound_lines AS (\n SELECT b.warehouse_code AS warehouse_code, NULLIF(TRIM(e.executeorderno), '') AS order_no,\n NULLIF(TRIM(e.executeorderlineno), '') AS line_no, NULLIF(TRIM(e.material_code), '') AS sku,\n COUNT(*) AS source_rows,\n CASE WHEN COUNT(e.delivery_qty) = COUNT(*) AND COUNT(DISTINCT e.delivery_qty) = 1 THEN MAX(e.delivery_qty) ELSE NULL END AS outgoing_qty,\n MAX(e.wms_close_time) AS closed_at, MAX(e.load_time) AS loaded_at\n FROM agents_scm_execute_detail_d AS e\n INNER JOIN branch_scope AS b ON TRIM(e.warehouseid) = b.warehouse_code\n WHERE e.wms_close_time >= CAST(:gea_p1 AS DATE) AND e.wms_close_time < CAST(:gea_p2 AS DATE)\n GROUP BY b.warehouse_code, NULLIF(TRIM(e.executeorderno), ''), NULLIF(TRIM(e.executeorderlineno), ''), NULLIF(TRIM(e.material_code), '')\n), checked_lines AS (\n SELECT l.warehouse_code AS warehouse_code, l.sku AS sku, l.source_rows AS source_rows,\n l.closed_at AS closed_at, l.loaded_at AS loaded_at,\n CASE WHEN l.order_no IS NULL OR l.line_no IS NULL OR l.sku IS NULL OR l.outgoing_qty IS NULL OR l.outgoing_qty < 0 THEN 1 ELSE 0 END AS invalid,\n CASE WHEN l.order_no IS NOT NULL AND l.line_no IS NOT NULL AND l.sku IS NOT NULL AND l.outgoing_qty >= 0 THEN l.outgoing_qty ELSE NULL END AS outgoing_qty\n FROM outbound_lines AS l\n), incoming_totals AS (\n SELECT CASE WHEN COUNT(f.in_qty)=COUNT(*) THEN SUM(f.in_qty) ELSE NULL END AS incoming_qty,\n COUNT(*) AS incoming_source_rows,\n SUM(CASE WHEN f.in_qty IS NULL THEN 1 ELSE 0 END) AS incoming_missing_quantity_count,\n CAST(MAX(f.transactiontime) AS TEXT) AS latest_incoming_date\n FROM agents_scm_material_in_out_summary_d AS f\n WHERE ((f.warehouse_classify='20' AND f.warehouseid NOT IN ('N436', 'Y204', 'A221', 'A540')))\n AND (:gea_p4 IS NULL OR f.warehouseid=:gea_p4)\n AND f.transactiontime>=CAST(:gea_p1 AS DATE) AND f.transactiontime<CAST(:gea_p2 AS DATE)\n), outbound_totals AS (\nSELECT COUNT(*) AS row_count, COUNT(DISTINCT l.warehouse_code) AS warehouse_count,\n COUNT(DISTINCT l.sku) AS sku_count,\n CASE WHEN SUM(l.invalid) = 0 THEN SUM(l.outgoing_qty) ELSE NULL END AS outgoing_qty,\n SUM(l.outgoing_qty) AS known_outgoing_qty, SUM(l.invalid) AS missing_quantity_count,\n SUM(CASE WHEN l.source_rows > 1 THEN 1 ELSE 0 END) AS repeated_line_count,\n CAST(MAX(l.closed_at) AS TEXT) AS latest_close_time, CAST(MAX(l.loaded_at) AS TEXT) AS source_load_time\nFROM checked_lines AS l\n)\nSELECT CASE WHEN o.row_count>0 THEN o.row_count ELSE m.incoming_source_rows END AS row_count, o.warehouse_count AS warehouse_count, o.sku_count AS sku_count, o.outgoing_qty AS outgoing_qty, o.known_outgoing_qty AS known_outgoing_qty, o.missing_quantity_count AS missing_quantity_count, o.repeated_line_count AS repeated_line_count, o.latest_close_time AS latest_close_time, o.source_load_time AS source_load_time,\n m.incoming_qty AS incoming_qty, m.incoming_source_rows AS incoming_source_rows,\n m.incoming_missing_quantity_count AS incoming_missing_quantity_count,\n m.latest_incoming_date AS latest_incoming_date\nFROM outbound_totals AS o CROSS JOIN incoming_totals AS m",
+        "parameters": {
+          "gea_p1": "2026-10-01",
+          "gea_p2": "2026-10-31",
+          "gea_p3": "2026-10-30",
+          "gea_p4": null,
+          "gea_p90001": "inventory_example"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "row_count",
+        "warehouse_count",
+        "sku_count",
+        "outgoing_qty",
+        "known_outgoing_qty",
+        "missing_quantity_count",
+        "repeated_line_count",
+        "latest_close_time",
+        "source_load_time",
+        "incoming_qty",
+        "incoming_source_rows",
+        "incoming_missing_quantity_count",
+        "latest_incoming_date"
       ]
     },
     "base-batches.page": {
@@ -63472,6 +63541,77 @@
           "gea_p2": "2026-10-31",
           "gea_p3": "2026-10-30",
           "gea_p4": "Y204"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "row_count",
+        "warehouse_count",
+        "sku_count",
+        "outgoing_qty",
+        "known_outgoing_qty",
+        "missing_quantity_count",
+        "repeated_line_count",
+        "latest_close_time",
+        "source_load_time",
+        "incoming_qty",
+        "incoming_source_rows",
+        "incoming_missing_quantity_count",
+        "latest_incoming_date"
+      ],
+      "summaryRoute": {
+        "queryId": "base-warehouse.snapshot.warehouse-outbound.summary",
+        "kind": "branch-period",
+        "snapshotQueryId": "base-warehouse.summary.snapshot"
+      }
+    },
+    "base-warehouse.snapshot.warehouse-outbound.summary": {
+      "title": "基地仓 分仓本月实际出库（件）",
+      "grain": "actual warehouse + execution order + execution line + SKU",
+      "notes": "按工作台所选业务日和已发布 V25 批次读取对应仓库分类目录，通过实际出库仓编码关联 WMS 关单明细。按实际仓库编码匹配当前分仓目录，以WMS关单日期限定所选月截至日；delivery_qty为件，含赠品；不按提货点限定实际出库仓库，不使用qtyshipped基本数量或客户销售发货代替。重复订单行仅在数量一致时折叠，键缺失、负数或数量冲突保持缺失。 本月入库独立按出入库台账transactiontime统计in_qty，包含台账调整；不使用ASN累计实收量代替本月入库，入库缺失不影响WMS出库数量。 row_count以出库订单行计数，无出库时用入库来源行数保持入库结果可见。",
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "month",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p2": {
+          "name": "end_exclusive",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p3": {
+          "name": "as_of",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p4": {
+          "name": "warehouse_code",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "enum": ["Y204", "N436", "A221"]
+        },
+        "gea_p90001": {
+          "name": "summary_batch_id",
+          "type": "string",
+          "nullable": false
+        }
+      },
+      "request": {
+        "sql": "/* fc-base-warehouses:Y204,N436,A221 */\n/* inventory-branch-exclusions:N436,Y204 */ WITH branch_scope AS (\n SELECT TRIM(w.warehouseid) AS warehouse_code\n FROM agents_inv_branch_sku_day AS w\n WHERE w.inv_batch_id = :gea_p90001 AND w.inv_business_date = CAST(:gea_p3 AS DATE)\n AND w.inv_variant_id = 'WAREHOUSE_BASE:BRANCH_WAREHOUSE_DIRECTORY' AND w.warehouseid IN ('Y204', 'N436', 'A221') AND w.warehouseid = :gea_p4\n AND NULLIF(TRIM(w.warehouseid), '') IS NOT NULL\n AND (:gea_p4 IS NULL OR TRIM(w.warehouseid) = :gea_p4)\n GROUP BY TRIM(w.warehouseid)\n), outbound_lines AS (SELECT b.warehouse_code AS warehouse_code, NULLIF(TRIM(e.executeorderno), '') AS order_no, NULLIF(TRIM(e.executeorderlineno), '') AS line_no, NULLIF(TRIM(e.material_code), '') AS sku, COUNT(*) AS source_rows, CASE WHEN COUNT(e.delivery_qty) = COUNT(*) AND COUNT(DISTINCT e.delivery_qty) = 1 THEN MAX(e.delivery_qty) ELSE NULL END AS outgoing_qty, MAX(e.wms_close_time) AS closed_at, MAX(e.load_time) AS loaded_at FROM agents_scm_execute_detail_d AS e INNER JOIN branch_scope AS b ON TRIM(e.warehouseid) = b.warehouse_code WHERE e.wms_close_time >= CAST(:gea_p1 AS DATE) AND e.wms_close_time < CAST(:gea_p2 AS DATE) GROUP BY b.warehouse_code, NULLIF(TRIM(e.executeorderno), ''), NULLIF(TRIM(e.executeorderlineno), ''), NULLIF(TRIM(e.material_code), '')), checked_lines AS (SELECT l.warehouse_code AS warehouse_code, l.sku AS sku, l.source_rows AS source_rows, l.closed_at AS closed_at, l.loaded_at AS loaded_at, CASE WHEN l.order_no IS NULL OR l.line_no IS NULL OR l.sku IS NULL OR l.outgoing_qty IS NULL OR l.outgoing_qty < 0 THEN 1 ELSE 0 END AS invalid, CASE WHEN l.order_no IS NOT NULL AND l.line_no IS NOT NULL AND l.sku IS NOT NULL AND l.outgoing_qty >= 0 THEN l.outgoing_qty ELSE NULL END AS outgoing_qty FROM outbound_lines AS l), incoming_totals AS (SELECT CASE WHEN COUNT(f.in_qty) = COUNT(*) THEN SUM(f.in_qty) ELSE NULL END AS incoming_qty, COUNT(*) AS incoming_source_rows, SUM(CASE WHEN f.in_qty IS NULL THEN 1 ELSE 0 END) AS incoming_missing_quantity_count, CAST(MAX(f.transactiontime) AS TEXT) AS latest_incoming_date FROM agents_scm_material_in_out_summary_d AS f WHERE ((f.warehouseid = :gea_p4 AND f.warehouseid = :gea_p4)) AND (:gea_p4 IS NULL OR f.warehouseid = :gea_p4) AND f.transactiontime >= CAST(:gea_p1 AS DATE) AND f.transactiontime < CAST(:gea_p2 AS DATE)), outbound_totals AS (SELECT COUNT(*) AS row_count, COUNT(DISTINCT l.warehouse_code) AS warehouse_count, COUNT(DISTINCT l.sku) AS sku_count, CASE WHEN SUM(l.invalid) = 0 THEN SUM(l.outgoing_qty) ELSE NULL END AS outgoing_qty, SUM(l.outgoing_qty) AS known_outgoing_qty, SUM(l.invalid) AS missing_quantity_count, SUM(CASE WHEN l.source_rows > 1 THEN 1 ELSE 0 END) AS repeated_line_count, CAST(MAX(l.closed_at) AS TEXT) AS latest_close_time, CAST(MAX(l.loaded_at) AS TEXT) AS source_load_time FROM checked_lines AS l) SELECT CASE WHEN o.row_count > 0 THEN o.row_count ELSE m.incoming_source_rows END AS row_count, o.warehouse_count AS warehouse_count, o.sku_count AS sku_count, o.outgoing_qty AS outgoing_qty, o.known_outgoing_qty AS known_outgoing_qty, o.missing_quantity_count AS missing_quantity_count, o.repeated_line_count AS repeated_line_count, o.latest_close_time AS latest_close_time, o.source_load_time AS source_load_time, m.incoming_qty AS incoming_qty, m.incoming_source_rows AS incoming_source_rows, m.incoming_missing_quantity_count AS incoming_missing_quantity_count, m.latest_incoming_date AS latest_incoming_date FROM outbound_totals AS o CROSS JOIN incoming_totals AS m",
+        "parameters": {
+          "gea_p1": "2026-10-01",
+          "gea_p2": "2026-10-31",
+          "gea_p3": "2026-10-30",
+          "gea_p4": "Y204",
+          "gea_p90001": "inventory_example"
         },
         "includeTotal": false
       },
