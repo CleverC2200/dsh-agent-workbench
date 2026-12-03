@@ -6,6 +6,7 @@ import { readConfiguredFacts, type FactInput } from './configured-facts';
 import { agentSqlConfig, type AgentSqlConfig } from './sql-config';
 import { readCurrentShortage } from './current-shortage';
 import { readGroupedOrderOverview } from './grouped-order-overview';
+import { publishedBasePlan } from './qll-base-plan';
 import { qllPublishedDate } from './qll-published-date';
 
 export { businessDay } from './business-day';
@@ -65,7 +66,12 @@ export async function readConfiguredOverview(
     options.onProgress?.(merged);
     return merged;
   }
+  const callerConfig = config;
   config = agentSqlConfig(config);
+  const planCache =
+    config.agentId === 'inventory-qll'
+      ? publishedBasePlan(options.execute ? callerConfig : config, options.execute)
+      : undefined;
   const requestedAsOf = asOf;
   let publicationError: unknown;
   try {
@@ -152,7 +158,7 @@ export async function readConfiguredOverview(
           configVersion: result.configVersion,
           queryId: result.queryId,
         };
-  let quickStockFailed = false;
+  let quickStockFailure: { error: string; errorCode?: string; partial: true } | undefined;
   const quickStock = (async () => {
     if (publicationError) return;
     if (config.overviewQuickStock && ids.some((id) => ['health', 'branch-stock'].includes(id))) {
@@ -200,10 +206,7 @@ export async function readConfiguredOverview(
         }
       } catch (error: any) {
         if (options.signal?.aborted || error.code === 'QUERY_CONFIG_CHANGED') throw error;
-        quickStockFailed = true;
-        for (const id of ['health', 'branch-stock'])
-          if (ids.includes(id))
-            publish(id, { error: error.message, errorCode: error.code, partial: true });
+        quickStockFailure = { error: error.message, errorCode: error.code, partial: true };
       }
     }
   })();
@@ -213,13 +216,6 @@ export async function readConfiguredOverview(
       let part: any;
       const view = config.sourceViews?.views.find((view: any) => view.id === id);
 
-      if (
-        ['health', 'branch-stock'].includes(id) ||
-        ['source.health-date', 'source.branch-stock-date'].includes(view?.snapshotQuery)
-      ) {
-        if (config.overviewQuickStock) await quickStock;
-        if (quickStockFailed && ['health', 'branch-stock'].includes(id)) return;
-      }
       try {
         if (publicationError && !id.startsWith('channel-')) throw publicationError;
         if (
@@ -249,6 +245,7 @@ export async function readConfiguredOverview(
               throw Object.assign(Error('本批次缺少唯一的基地计划版本'), {
                 code: 'INVALID_PLAN_SCOPE',
               });
+            planCache?.remember(batch.batchId, result.rows);
             const row = result.rows[0];
             const turnover = plannedTurnover([row], row.month, false);
             publish(id, {
@@ -261,6 +258,19 @@ export async function readConfiguredOverview(
               configVersion: result.configVersion,
               queryId,
             });
+            return;
+          }
+        }
+        if (
+          ['health', 'branch-stock'].includes(id) ||
+          ['source.health-date', 'source.branch-stock-date'].includes(view?.snapshotQuery)
+        ) {
+          if (config.overviewQuickStock) await quickStock;
+          if (
+            quickStockFailure &&
+            (config.agentId === 'inventory-qll' || ['health', 'branch-stock'].includes(id))
+          ) {
+            publish(id, quickStockFailure);
             return;
           }
         }
