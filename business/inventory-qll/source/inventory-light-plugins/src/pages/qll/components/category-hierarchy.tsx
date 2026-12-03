@@ -668,9 +668,9 @@ function CategoryResults({
                 key={category}
                 label={category}
                 row={
-                  layers.length === 1
-                    ? active[layers[0]]?.find((row) => row.node_key === category)!
-                    : categorySummary(category, active)
+                  (layers.length === 1
+                    ? active[layers[0]]?.find((row) => row.node_key === category)
+                    : undefined) ?? categorySummary(category, active)
                 }
                 layer={layers.length === 1 ? layers[0] : undefined}
                 channel={channel}
