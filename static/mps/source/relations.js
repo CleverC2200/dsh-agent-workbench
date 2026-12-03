@@ -75,27 +75,38 @@ export function canonicalBaseName(value) {
 }
 export const physicalTunnelKey = (base, unit, tunnel) => JSON.stringify([base, unit, tunnel]);
 export function tunnelCapacityConflicts(tunnels, skus) {
-  return [
-    ['standard_daily_output_ton', '标准日产吨数'],
-    ['standard_daily_output_pc', '标准日产件数'],
-  ].flatMap(([field, label]) => {
-    const values = (rows) => [
-      ...new Set(
-        rows
-          .map((row) => row[field])
-          .filter(
-            (value) =>
-              value != null && String(value).trim() !== '' && Number.isFinite(Number(value)),
-          )
-          .map(Number),
-      ),
-    ];
-    const sourceValues = values(tunnels),
-      skuValues = values(skus);
+  const values = (rows, field) => [
+    ...new Set(
+      rows
+        .map((row) => row[field])
+        .filter(
+          (value) => value != null && String(value).trim() !== '' && Number.isFinite(Number(value)),
+        )
+        .map(Number),
+    ),
+  ];
+  const conflicts = (source, sku, field, label) => {
+    const sourceValues = values(source, field),
+      skuValues = values(sku, field);
     return new Set([...sourceValues, ...skuValues]).size > 1
       ? [{ field, sourceValues, skuValues, reason: `两表同物理隧道${label}冲突，待核` }]
       : [];
-  });
+  };
+  return [
+    ...conflicts(tunnels, skus, 'standard_daily_output_ton', '标准日产吨数'),
+    ...[...new Set(tunnels.map((row) => text(row.series)))].flatMap((series) =>
+      conflicts(
+        tunnels.filter((row) => text(row.series) === series),
+        skus.filter(
+          (row) =>
+            text(row.series) === series ||
+            (!text(row.series) && new Set(tunnels.map((item) => text(item.series))).size === 1),
+        ),
+        'standard_daily_output_pc',
+        `源系列${series}标准日产件数`,
+      ),
+    ),
+  ];
 }
 export function matchTunnelCapacity(capacity, tunnels) {
   const base = text(capacity.belong_base),
