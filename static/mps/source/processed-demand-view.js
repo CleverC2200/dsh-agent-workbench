@@ -1,4 +1,4 @@
-import { createMpsQueryClient, readFailure, cancelOnSourceReset } from './mps-read.js';
+import { budgetGroupKey, monthlyBudgetBreakdown, useMonthlyBudget } from './monthly-budget.js';
 import { compareBusinessRows, createTablePresentation } from './table-presentation.js';
 import { mpsLocalDraftSchema } from '../../../src/mps-local-draft.ts';
 import { createDemandAdjustmentUpload } from './demand-adjustment-upload.js';
@@ -18,6 +18,7 @@ import { createBatchEdit } from './batch-edit.js';
 import { createAmountReconciliation } from './amount-reconciliation-view.js';
 
 const formatInteger = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format;
+const formatBudget = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format;
 const number = (value) => (value == null ? '—' : formatInteger(value));
 const sum = (rows, field) =>
   rows.length && rows.every((row) => row[field] != null)
@@ -92,134 +93,62 @@ export function createProcessedDemand(
       result.shipmentMonth,
       scopeGeneration,
     ]);
-    const [budgetRead, setBudgetRead] = useStepViewField(react, view, 'monthlyBudget', null);
-    const [budgetRetry, setBudgetRetry] = react.useState(0);
-    react.useEffect(() => {
-      if (budgetRead?.scope === budgetScope && budgetRead.status === 'ready') return;
-      const controller = new AbortController();
-      const stop = cancelOnSourceReset(() => controller.abort());
-      setBudgetRead({ scope: budgetScope, status: 'loading' });
-      const month = result.shipmentMonth;
-      const next = new Date(`${month}-01T00:00:00Z`);
-      next.setUTCMonth(next.getUTCMonth() + 1);
-      const end = next.toISOString().slice(0, 10);
-      const asOf = new Date(next.valueOf() - 86400000).toISOString().slice(0, 10);
-      Promise.resolve()
-        .then(async () => {
-          const element = document.getElementById('agent-sql-config');
-          if (!element)
-            throw Object.assign(Error('本地页面未配置销售预算来源。'), {
-              code: 'MPS_BUDGET_NOT_CONFIGURED',
-            });
-          const config = JSON.parse(element.textContent);
-          const result = await createMpsQueryClient(config).read(
-            'page.budget-performance',
-            {
-              start_month: month.replace('-', ''),
-              end_month_exclusive: end.slice(0, 7).replace('-', ''),
-              as_of: asOf,
-              start: `${month.replace('-', '')}01`,
-              end_exclusive: end.replaceAll('-', ''),
-              page_size: 1,
-              offset: 0,
-            },
-            {
-              signal: controller.signal,
-              requiredColumns: [
-                'source_basis',
-                'month',
-                'budget',
-                'actual',
-                'budget_keys',
-                'income_keys',
-                'missing_budget_keys',
-                'missing_income_records',
-              ],
-            },
-          );
-          return { ...result, missingValuePolicy: config.budgetMissingValuePolicy };
-        })
-        .then(({ rows, missingValuePolicy }) => {
-          if (controller.signal.aborted) return;
-          const row =
-            rows.length === 1 &&
-            rows[0].month === month.replace('-', '') &&
-            rows[0].source_basis === 'MONTHLY_BUDGET_UNTAXED_INCOME'
-              ? rows[0]
-              : null;
-          const numeric = (value) =>
-            value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
-          const budget =
-            row &&
-            Number(row.budget_keys) > 0 &&
-            (missingValuePolicy === 'zero' || numeric(row.missing_budget_keys) === 0)
-              ? numeric(row.budget)
-              : null;
-          const actual =
-            row &&
-            Number(row.income_keys) > 0 &&
-            (missingValuePolicy === 'zero' || numeric(row.missing_income_records) === 0)
-              ? numeric(row.actual)
-              : null;
-          setBudgetRead({
-            scope: budgetScope,
-            status: 'ready',
-            budget,
-            issues: row
-              ? [
-                  [row.missing_budget_keys, '预算'],
-                  [row.missing_income_records, '实绩'],
-                ]
-                  .filter(([count]) => Number(count) > 0)
-                  .map(([count, name]) => `${name}原始字段缺${count}项`)
-                  .join('，')
-              : '',
-            rate: budget > 0 && actual !== null ? actual / budget : null,
-          });
-        })
-        .catch((error) => {
-          if (!controller.signal.aborted)
-            setBudgetRead({
-              scope: budgetScope,
-              status: 'error',
-              error:
-                error.code === 'MPS_BUDGET_NOT_CONFIGURED'
-                  ? error.message
-                  : readFailure(error).text,
-            });
-        });
-      return stop;
-    }, [budgetScope, budgetRetry]);
-    const budget = budgetRead?.scope === budgetScope ? budgetRead : null;
+    const {
+      company: budget,
+      details: budgetDetails,
+      retry: retryBudget,
+    } = useMonthlyBudget(react, view, budgetScope, result.shipmentMonth);
+    const breakdown = react.useMemo(
+      () => monthlyBudgetBreakdown(budgetDetails, budget),
+      [budgetDetails, budget],
+    );
     const budgetColumns = ['销售月度预算', '销售月度预算达成率'];
-    const budgetValues = (national) =>
-      national
-        ? [
-            budget?.budget ?? null,
-            budget?.rate == null ? null : `${(budget.rate * 100).toFixed(2)}%`,
-          ]
-        : [null, null];
-    const budgetCells = (national) =>
-      budgetValues(national).map((value, index) =>
-        !national
-          ? ''
-          : value == null
-            ? '—'
-            : index === 0
-              ? new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(value)
-              : value,
+    const categoryBudget = (category) =>
+      (category === null ? budget : breakdown.categories.get(category)) ?? null;
+    const entryBudget = (entry) => {
+      if (entry.kind === 'national') return budget ?? null;
+      if (entry.kind === 'national-category') return categoryBudget(entry.category);
+      if (entry.kind === 'national-group')
+        return breakdown.groups.get(budgetGroupKey(entry.category, entry.group)) ?? null;
+      if (entry.kind === 'national-sku') {
+        const sku = breakdown.skus.get(entry.code);
+        return sku?.category === entry.category && (sku?.group ?? '') === (entry.group ?? '')
+          ? sku
+          : null;
+      }
+      return undefined;
+    };
+    const budgetValues = (metric) => [
+      metric?.budget ?? null,
+      metric?.rate == null ? null : `${(metric.rate * 100).toFixed(2)}%`,
+    ];
+    const budgetCells = (metric) =>
+      budgetValues(metric).map((value, index) =>
+        metric === undefined ? '' : value == null ? '—' : index === 0 ? formatBudget(value) : value,
       );
-    const budgetExport = (national) =>
+    const budgetExport = (metric) =>
       Object.fromEntries(
-        budgetColumns.map((column, index) => [column, budgetValues(national)[index]]),
+        budgetColumns.map((column, index) => [column, budgetValues(metric)[index]]),
       );
+    const unclassified = [
+      [breakdown.unclassified.budget, '预算'],
+      [breakdown.unclassified.actual, '实绩'],
+    ]
+      .filter(([value]) => value)
+      .map(([value, name]) => `${name}${formatBudget(value)}元`)
+      .join('、');
     const budgetNotice = h(
       'p',
       { role: 'status', className: 'wf-note' },
-      `${result.shipmentMonth}销售月度预算采用产销协同的全公司本币汇总金额，达成率按同口径未税实绩除以预算计算。两项仅在全国行展示。${budget?.status === 'error' ? budget.error : budget?.status !== 'ready' ? '读取中…' : budget.budget === null ? '预算缺失，达成率不可算。' : budget.budget === 0 ? '预算为0，达成率不可算。' : budget.rate === null ? '实绩缺失，达成率不可算。' : ''}`,
+      `${result.shipmentMonth}销售月度预算采用产销协同的全公司本币汇总金额，达成率为对应范围的未税实绩除以预算。全国树按大类、物料组和SKU展示。${budget?.status === 'error' ? budget.error : budget?.status !== 'ready' ? '读取全国合计中…' : budget.budget === null ? '预算缺失，达成率不可算。' : budget.budget === 0 ? '预算为0，达成率不可算。' : budget.rate === null ? '实绩缺失，达成率不可算。' : ''}`,
       budget?.issues && `${budget.issues}。`,
-      budget?.status === 'error' &&
-        h('button', { onClick: () => setBudgetRetry((value) => value + 1) }, '重试销售预算'),
+      budgetDetails?.status === 'loading' && '读取预算明细中…',
+      budgetDetails?.status === 'error' &&
+        budgetDetails.error !== budget?.error &&
+        `预算明细：${budgetDetails.error}`,
+      unclassified && `未归类的${unclassified}计入全国合计。`,
+      (budget?.status === 'error' || budgetDetails?.status === 'error') &&
+        h('button', { onClick: retryBudget }, '重试销售预算'),
     );
     const [expanded, setExpanded] = useStepViewField(
       react,
@@ -659,7 +588,7 @@ export function createProcessedDemand(
       };
       return [
         category ?? '全国',
-        ...budgetCells(category === null),
+        ...budgetCells(categoryBudget(category)),
         comparison(compare?.shipment),
         sourceCell(report),
         ...months.slice(0, 3).flatMap((month, index) => {
@@ -838,7 +767,7 @@ export function createProcessedDemand(
               ),
           ),
         ),
-        ...budgetCells(entry.kind === 'national').map((value, index) =>
+        ...budgetCells(entryBudget(entry)).map((value, index) =>
           h('td', { key: budgetColumns[index] }, value),
         ),
         h(
@@ -915,8 +844,8 @@ export function createProcessedDemand(
         'tr',
         { key: 'scope-total', className: 'wf-demand-row wf-demand-total' },
         h('th', { scope: 'row' }, scopeLabel),
-        ...budgetCells(scopeLabel === '全国合计').map((value, index) =>
-          h('td', { key: budgetColumns[index] }, value),
+        ...budgetCells(scopeLabel === '全国合计' ? (budget ?? null) : undefined).map(
+          (value, index) => h('td', { key: budgetColumns[index] }, value),
         ),
         h('td', null, sourceCell(total.shipmentEffective)),
         h('td', null, sourceCell(total.report)),
@@ -1053,7 +982,7 @@ export function createProcessedDemand(
             return {
               ...context,
               粒度: scopeLabel,
-              ...budgetExport(scopeLabel === '全国合计'),
+              ...budgetExport(scopeLabel === '全国合计' ? budget : undefined),
               月份: month,
               推算口径: demandBasisLabel(festival, month),
               计算用历史数量: total.history.quantity,
@@ -1104,7 +1033,7 @@ export function createProcessedDemand(
                 物料组: entry.group,
                 产品编码: entry.code,
                 产品名称: entry.code ? data.full[0]?.name : undefined,
-                ...budgetExport(entry.kind === 'national'),
+                ...budgetExport(entryBudget(entry)),
                 计算用历史数量: data.history.quantity,
                 历史期间: `${result.comparisonSources.historyPeriod.start}至${result.comparisonSources.historyPeriod.end}`,
                 系统需求数量: sum(selected, 'systemDemand'),
@@ -1173,7 +1102,7 @@ export function createProcessedDemand(
         categorySummaries.map(({ category, compare, report }) => {
           const values = [
             category ?? '全国',
-            ...budgetValues(category === null),
+            ...budgetValues(categoryBudget(category)),
             compare?.shipment.quantity ?? compare?.shipment.knownQuantity,
             report.quantity ?? report.knownQuantity,
             ...months.slice(0, 3).flatMap((month, index) => {

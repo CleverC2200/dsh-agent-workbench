@@ -54,6 +54,71 @@ test('company budget and income aggregate independently across unmatched custome
   assert.equal(row.matched_income, 80);
 });
 
+test('SKU budget and income reconcile to the company query and use one contemporaneous product classification', (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(`CREATE TABLE agents_scm_cust_plan_order_analysis_d(month TEXT,create_date TEXT,cust_code TEXT,material_code TEXT,simulation_need_mny REAL);
+    CREATE TABLE agents_scm_cust_deliv_daily_di(act_ship_date TEXT,cust_code TEXT,material_code TEXT,income_excl_tax_local REAL);
+    CREATE TABLE agents_dim_product_list_mi(stat_period TEXT,material_code TEXT,responsible_item TEXT,product_item TEXT);
+    INSERT INTO agents_scm_cust_plan_order_analysis_d VALUES
+    ('202611','2026-11-01','C1','A',999),('202611','2026-11-30','C1','A',100),('202611','2026-11-30','C2','A',200),
+    ('202611','2026-11-30','C1','B',30),('202611','2026-11-30','C1','B',30),
+    ('202611','2026-11-30','C1',' D ',50),('202611','2026-11-30','C1',NULL,75),('202611','2026-12-01','C1','A',9999);
+    INSERT INTO agents_scm_cust_deliv_daily_di VALUES
+    ('20261101','C1','A',60),('20261130','C1','A',10),('20261130','C2','A',NULL),
+    ('20261130','C3','C',90),('20261130','C1',NULL,40),('20261201','C1','A',9999);
+    INSERT INTO agents_dim_product_list_mi VALUES
+    ('2026-10-01','A','上一月','OLD'),('2026-11-01','A','水饺','G'),('2026-11-30','A','水饺','G'),
+    ('2026-12-01','A','未来分类','NEW'),('2026-10-01','B','汤圆','B'),
+    ('2026-11-01','C','点心','C'),('2026-11-02','C','汤圆','C');`);
+  const scope = { gea_p1: '202611', gea_p3: '2026-11-30', gea_p4: '20261101', gea_p5: '20261201' };
+  const rows = db.prepare(config.queries['budget-skus.detail'].request.sql).all({
+    ...scope,
+    gea_p6: '2026-11',
+    gea_p98: 20,
+    gea_p99: 0,
+  });
+  const company = db.prepare(config.queries['page.budget-performance'].request.sql).get({
+    ...scope,
+    gea_p2: '202612',
+    gea_p1001: 1,
+    gea_p1002: 0,
+  });
+  assert.equal(
+    db.prepare(config.queries['budget-skus.count'].request.sql).get(scope).total,
+    rows.length,
+  );
+  for (const field of [
+    'budget',
+    'actual',
+    'budget_keys',
+    'missing_budget_keys',
+    'missing_income_records',
+  ])
+    assert.equal(
+      rows.reduce((sum, row) => sum + (row[field] ?? 0), 0),
+      company[field],
+      field,
+    );
+  assert.deepEqual(
+    rows.map(({ sku, category, material_group, budget, actual, income_rows }) => [
+      sku,
+      category,
+      material_group,
+      budget,
+      actual,
+      income_rows,
+    ]),
+    [
+      ['', null, null, 75, 40, 1],
+      ['A', '水饺', 'G', 300, 70, 3],
+      ['B', '汤圆', 'B', 0, null, 0],
+      ['C', null, 'C', null, 90, 1],
+      ['D', null, null, 50, null, 0],
+    ],
+  );
+});
+
 test('APS company monthly metric keeps nonempty aggregate subtotals despite missing source fields', () => {
   const row = {
     source_basis: 'MONTHLY_BUDGET_UNTAXED_INCOME',

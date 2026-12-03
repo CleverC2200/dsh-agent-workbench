@@ -125,41 +125,93 @@ test('a late previous-version budget cannot populate the newly selected month', 
   await expect(summary).toContainText('800');
 });
 
-test('company budget stays blank on category and product rows', async (t) => {
-  const { frame } = await mpsPage(t, config, (request) => {
+test('monthly budget fills the national category, material group and SKU rows while bases stay blank', async (t) => {
+  const { page, frame } = await mpsPage(t, config, (request) => {
     const response = fixture(request);
-    if (request.queryId === 'products.count') response.rows = [{ total: 1 }];
-    if (request.queryId === 'products.detail')
+    if (request.queryId === 'page.budget-performance') response.rows[0].budget = 350;
+    if (request.queryId === 'budget-skus.detail')
       response.rows = [
         {
-          ...Object.fromEntries(
-            config.queries['products.detail'].columns.map((column) => [column, null]),
-          ),
-          stat_period: request.parameters.month,
-          target_base: '郑州',
-          material_code: 'A',
-          material_name: '汤圆产品',
-          responsible_item: '汤圆',
-          series: '系列',
-          product_item: 'G',
-          source_rows: 1,
+          sku: 'A',
+          category: '汤圆',
+          material_group: 'G',
+          budget: 100,
+          actual: 150,
+          income_rows: 3,
         },
-      ];
+        {
+          sku: 'B',
+          category: '汤圆',
+          material_group: 'G',
+          budget: 200,
+          actual: null,
+          income_rows: 0,
+        },
+        {
+          sku: 'OUT',
+          category: null,
+          material_group: null,
+          budget: 50,
+          actual: null,
+          income_rows: 0,
+        },
+      ].map((row) => ({
+        ...row,
+        budget_keys: 1,
+        missing_budget_keys: 0,
+        missing_income_records: 0,
+      }));
+    if (request.queryId === 'products.count') response.rows = [{ total: 2 }];
+    if (request.queryId === 'products.detail')
+      response.rows = ['A', 'B'].map((sku) => ({
+        ...Object.fromEntries(
+          config.queries['products.detail'].columns.map((column) => [column, null]),
+        ),
+        stat_period: request.parameters.month,
+        target_base: '郑州',
+        material_code: sku,
+        material_name: `汤圆产品${sku}`,
+        responsible_item: '汤圆',
+        series: '系列',
+        product_item: 'G',
+        source_rows: 1,
+      }));
     return response;
   });
   await openProcess(frame);
   const summary = frame.getByRole('table', { name: '大类需求总表', exact: true });
-  await expect(summary).toContainText('50.00%');
-  const category = summary.getByRole('row').filter({ hasText: '汤圆' });
-  await expect(category).toHaveCount(1);
-  await expect(category).not.toContainText('50.00%');
-  await frame.getByLabel('搜索当前步骤', { exact: true }).fill('A');
-  const product = frame
-    .getByRole('table', { name: '加工后的需求明细', exact: true })
-    .getByRole('row')
-    .filter({ hasText: 'SKU · A 汤圆产品' });
-  await expect(product).not.toHaveCount(0);
-  for (const row of await product.all()) await expect(row).not.toContainText('50.00%');
+  const detail = frame.getByRole('table', { name: '加工后的需求明细', exact: true });
+  const budgets = (row) => row.locator('td, th').nth(1);
+  const rates = (row) => row.locator('td, th').nth(2);
+  const row = (table, label) => table.locator('tbody tr').filter({ hasText: label });
+  await expect(budgets(row(summary, /^全国/))).toHaveText('350');
+  await expect(rates(row(summary, /^全国/))).toHaveText('42.86%');
+  await expect(budgets(row(summary, /^汤圆/))).toHaveText('300');
+  await expect(rates(row(summary, /^汤圆/))).toHaveText('50.00%');
+  await expect(frame.getByText(/未归类的预算50元计入全国合计/)).toBeVisible();
+  await detail.getByRole('button', { name: '全国', exact: true }).click();
+  const nationalCategory = detail.getByRole('button', { name: '全国 大类 · 汤圆', exact: true });
+  await expect(budgets(nationalCategory.locator('xpath=ancestor::tr'))).toHaveText('300');
+  await nationalCategory.click();
+  const group = detail.getByRole('button', { name: '全国 物料组 · G', exact: true });
+  await expect(rates(group.locator('xpath=ancestor::tr'))).toHaveText('50.00%');
+  await group.click();
+  await expect(budgets(row(detail, 'SKU · A 汤圆产品A'))).toHaveText('100');
+  await expect(rates(row(detail, 'SKU · A 汤圆产品A'))).toHaveText('150.00%');
+  await expect(budgets(row(detail, 'SKU · B 汤圆产品B'))).toHaveText('200');
+  await expect(rates(row(detail, 'SKU · B 汤圆产品B'))).toHaveText('0.00%');
+  const base = detail.getByRole('button', { name: '基地 · 郑州', exact: true });
+  await expect(budgets(base.locator('xpath=ancestor::tr'))).toHaveText('');
+  await base.click();
+  await detail.getByRole('button', { name: '郑州 大类 · 汤圆', exact: true }).click();
+  await detail.getByRole('button', { name: '郑州 物料组 · G', exact: true }).click();
+  const repeatedSku = row(detail, 'SKU · A 汤圆产品A');
+  await expect(repeatedSku).toHaveCount(2);
+  await expect(budgets(repeatedSku.last())).toHaveText('');
+  await expect(rates(repeatedSku.last())).toHaveText('');
+  const pending = page.waitForEvent('download');
+  await frame.getByRole('button', { name: '下载大类需求总表', exact: true }).click();
+  assert.match(await mpsDownloadText(await (await pending).path()), /汤圆,300,50.00%/);
 });
 
 test('partial source fields preserve the APS company subtotal rate and show its limitation', async (t) => {
