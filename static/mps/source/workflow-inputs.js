@@ -22,6 +22,11 @@ import { buildCapacityReport } from 'dsh-agent-manage/mps-compute/capacity-repor
 import { productionCalendarDays } from './production-calendar.js';
 import { buildProductScope } from './product-scope.js';
 import { isCalendarMonthEnd } from './business-date.js';
+import {
+  inventoryMovementFields,
+  resolveInventoryMovement,
+  inventoryMovementStatus,
+} from './inventory-movements.js';
 
 const number = (value) => {
   if (
@@ -58,7 +63,6 @@ const inventoryIdentity = (row) => ({
   base: canonicalBaseName(row.base),
   code: text(row.code),
 });
-const movementFields = ['productionInbound', 'inTransitInbound', 'transferIn', 'transferOut'];
 function productHistoryMappings(products, raw) {
   const sources = new Map();
   for (const row of raw ?? []) {
@@ -340,6 +344,8 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
           month: draft.month,
           base: row.base,
           code: row.code,
+          name: row.name,
+          category: row.category,
         },
       ]),
   );
@@ -466,12 +472,10 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
     (draft.inventoryMovements ?? []).map(inventoryIdentity).map((row) => [inventoryKey(row), row]),
   );
   const movementIdentities = new Map();
-  if (evaluation) {
-    for (const product of productMonths.values()) {
-      for (const month of months) {
-        const identity = { ...product, month };
-        movementIdentities.set(inventoryKey(identity), identity);
-      }
+  for (const product of productMonths.values()) {
+    for (const month of months) {
+      const identity = { ...product, month };
+      movementIdentities.set(inventoryKey(identity), identity);
     }
   }
   for (const row of [
@@ -479,45 +483,44 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
     ...[...transitInventory.values()].map(([row]) => row),
     ...confirmedMovements.values(),
   ]) {
-    movementIdentities.set(inventoryKey(row), { month: row.month, base: row.base, code: row.code });
+    movementIdentities.set(inventoryKey(row), {
+      ...movementIdentities.get(inventoryKey(row)),
+      month: row.month,
+      base: row.base,
+      code: row.code,
+    });
   }
-  const evaluationCutoff = evaluation?.inventory?.cutoff;
+  const evaluationCutoff = evaluation?.inventory?.cutoff ?? selectedInventoryBusinessDate(draft);
   const inventoryMovements = [...movementIdentities]
     .map(([key, identity]) => {
       if (!months.includes(identity.month)) return null;
-      const future = evaluationCutoff && evaluationCutoff < identity.month + '-01';
-      if (future)
-        return {
-          ...identity,
-          productionInbound: 0,
-          inTransitInbound: 0,
-          transferIn: 0,
-          transferOut: 0,
-          source: '评估月份尚未开始',
-        };
-      const confirmed = confirmedMovements.get(key);
+      const future = evaluationCutoff < identity.month + '-01';
       const matches = monthlyInventory.get(key) ?? [];
       const published = matches.length === 1 ? matches[0] : undefined;
-      const quantities = {};
-      const sources = [];
       const arrivals = transitInventory.get(key) ?? [];
       const transit = arrivals.length === 1 ? arrivals[0] : null;
-      for (const field of movementFields) {
-        const explicit = number(confirmed?.[field]);
-        const automatic =
+      const sourceValues = {};
+      const fieldSources = {};
+      for (const [field] of inventoryMovementFields) {
+        sourceValues[field] =
           field === 'inTransitInbound' ? number(transit?.quantity) : number(published?.[field]);
-        quantities[field] = explicit ?? automatic ?? (evaluation ? 0 : null);
-        if (explicit !== null && confirmed.source) sources.push(confirmed.source);
-        else if (automatic !== null)
-          sources.push(
-            field === 'productionInbound'
-              ? `库存日报截至 ${published.sourceDate} 实际生产入库`
-              : field === 'inTransitInbound'
-                ? `WMS 发运和收货 / TMS 到货 / ASN ${transit.sourceOrders} 单尚未收货`
-                : `库存日报截至 ${published.sourceDate} 实际调拨`,
-          );
+        fieldSources[field] =
+          field === 'productionInbound'
+            ? `库存日报截至 ${published?.sourceDate} 实际生产入库`
+            : field === 'inTransitInbound'
+              ? `WMS 发运和收货 / TMS 到货 / ASN ${transit?.sourceOrders} 单尚未收货`
+              : `库存日报截至 ${published?.sourceDate} 实际调拨`;
       }
-      return { ...identity, ...quantities, source: [...new Set(sources)].join('；') };
+      return resolveInventoryMovement(
+        {
+          ...identity,
+          sourceValues,
+          fieldSources,
+          future,
+          defaultMissingToZero: Boolean(evaluation),
+        },
+        confirmedMovements.get(key),
+      );
     })
     .filter(Boolean);
   const workflowInput = {
@@ -668,7 +671,16 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
   const imports = new Map(
     (draft.demandImports ?? []).map((row) => [inventoryKey(row), row.quantity]),
   );
-  for (const row of result.rows) row.importedDemand = imports.get(inventoryKey(row)) ?? null;
+  result.inventoryMovements = inventoryMovements;
+  const movementByIdentity = new Map(inventoryMovements.map((row) => [inventoryKey(row), row]));
+  for (const row of result.rows) {
+    row.importedDemand = imports.get(inventoryKey(row)) ?? null;
+    const movement = movementByIdentity.get(inventoryKey(row));
+    if (movement) {
+      row.inventoryMovementSource = movement.source;
+      row.inventoryMovementState = inventoryMovementStatus(movement);
+    }
+  }
   result.productScope = buildProductScope(draft, products, result, excludedShipments);
   result.delistedIssues = delistedReportIssues(result.rows, result.context);
   result.categoryComputation = categoryComputation;
@@ -758,9 +770,6 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
       planSourceIssues: [...planSources.planSourceIssues, ...(evaluation.sourceIssues ?? [])],
     };
     result.plan = solveMpsPlan(planInput);
-    const movementSources = new Map(
-      inventoryMovements.map((row) => [inventoryKey(row), row.source]),
-    );
     for (const row of result.plan.rows) {
       row.openingInventorySource =
         row.openingInventory === null
@@ -768,7 +777,10 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
           : row.month === draft.month
             ? (openingSources.get(rowKey(row)) ?? '第二步预计月末结存')
             : '上月求解实际期末库存';
-      row.inventoryMovementSource = movementSources.get(inventoryKey(row)) ?? '';
+      const movement = movementByIdentity.get(inventoryKey(row));
+      row.inventoryMovementSource = movement?.source ?? '';
+      row.inventoryMovementMissing = movement?.missingFields ?? [];
+      row.inventoryMovementState = movement ? inventoryMovementStatus(movement) : '';
     }
     result.plan.partial = result.partial;
     result.plan.scopeStatus = result.scopeStatus;

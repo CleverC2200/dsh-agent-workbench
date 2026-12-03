@@ -844,3 +844,10 @@
 .wf-plan-detail-row th:has(> .wf-odm-arrival-label) {
   min-width: 12em;
 }
+
+.wf-page td:has([data-warning='true']),
+.wf-capacity-load[data-warning='true'],
+.wf-capacity-partial[data-warning='true'] {
+  color: #c8112a;
+  background: #ffe9ec;
+}

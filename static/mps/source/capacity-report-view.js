@@ -8,6 +8,9 @@ import {
   capacityBalance,
   capacityBalanceColumn,
   cappedTunnelUtilization,
+  capacityPercent,
+  capacityWarning,
+  capacityMetricCell,
 } from './capacity-metrics.js';
 
 const utilizationColumns = (period = '', suffix = '') => [
@@ -33,10 +36,12 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
     filters,
     card,
     table,
-    numberText,
+    numberText: formatNumber,
     active,
     view,
   }) {
+    const numberText = (value, percent = false, decimals) =>
+      percent ? capacityPercent(value) : formatNumber(value, false, decimals);
     const [rulesOpen, setRulesOpen] = useStepViewField(
       react,
       view,
@@ -167,7 +172,13 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
       if (row.load !== null)
         return h(
           'span',
-          { className: 'wf-capacity-load', 'data-band': row.band },
+          {
+            className: 'wf-capacity-load',
+            'data-band': row.band,
+            'data-warning':
+              capacityWarning(row.load, capacityBalance(row.capacity, row.demand.value)) ||
+              undefined,
+          },
           numberText(cappedTunnelUtilization(row.load), true),
         );
       if (row.capacity === null)
@@ -187,6 +198,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
             'span',
             {
               className: 'wf-capacity-partial',
+              'data-warning': capacityWarning(row.knownLoad, null) || undefined,
               title: '仅用已知需求除以产能；缺项未计入，完整隧道利用率仍未知',
             },
             `已知需求隧道利用率 ${numberText(cappedTunnelUtilization(row.knownLoad), true)}`,
@@ -198,7 +210,11 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
     };
     const capacityCells = (row, missing = '缺需求来源') => [
       row ? load(row) : missing,
-      numberText(capacityBalance(row?.capacity, row?.demand.value), false, 2),
+      capacityMetricCell(
+        h,
+        numberText(capacityBalance(row?.capacity, row?.demand.value), false, 2),
+        capacityWarning(row?.load, capacityBalance(row?.capacity, row?.demand.value)),
+      ),
     ];
     const demandIssues = (report.demandIssues ?? []).filter(
       (row) =>
