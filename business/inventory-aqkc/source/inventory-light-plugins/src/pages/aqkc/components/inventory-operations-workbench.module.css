@@ -1595,17 +1595,18 @@
 
 .stockStatusBar {
   display: flex;
-  height: 7px;
+  height: 10px;
   overflow: hidden;
-  border-radius: 4px;
+  border-radius: 5px;
 }
 
 .stockStatusLabels {
   display: flex;
   flex-wrap: wrap;
   gap: 3px 8px;
-  margin-top: 4px;
-  font-size: 11px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ui-ink);
 }
 
 .stockStatusLabels > span {
@@ -1619,4 +1620,24 @@
   margin-inline-end: 4px;
   border: 1px solid var(--ui-border-strong, #a8afb8);
   border-radius: 50%;
+}
+
+.tableCard .childRow > td:first-child {
+  padding-inline-start: 28px;
+}
+.tableCard .childRow > td {
+  background: var(--ui-canvas, #f8f9fb);
+}
+.rowAction .disclosureArrow {
+  display: inline-block;
+  width: 0.45em;
+  height: 0.45em;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  margin-inline-end: 0.75em;
+  vertical-align: 0.15em;
+}
+.rowAction[aria-expanded='true'] .disclosureArrow {
+  transform: rotate(45deg);
 }

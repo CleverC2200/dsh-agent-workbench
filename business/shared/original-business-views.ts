@@ -378,7 +378,12 @@ export function originalQllLayerView(
   const inventory = base ? 'known_inventory' : dealer ? 'inventory' : 'total_qty';
   return {
     title: base ? '基地' : dealer ? '渠道' : '分仓',
-    filters: dealer ? ['category', 'search'] : ['base', 'category', 'search'],
+    filters: [
+      ...(id === 'branch-structure' ? ['warehouse_code'] : []),
+      ...(dealer ? [] : ['base']),
+      'category',
+      'search',
+    ],
     columns: [
       col(
         base ? 'base' : dealer ? 'customer_name' : 'warehouse_name',

@@ -17,6 +17,10 @@ import config from '../../../../sql.config.json';
 import { Tabs } from '../dsh-ui/controls';
 import { KpiCard } from './qll';
 import { originalQllLayerView } from '../../../../../shared/original-business-views';
+import { OriginalBusinessList } from '../../../../../shared/original-business-list';
+import { categoryTreeReader } from '../../../../../shared/qll-category-tree';
+import { useQueryIdentity } from '../../../../../shared/use-query-identity';
+import { WarehouseSelect } from '../../../../../inventory-fc/source/inventory-light-plugins/src/pages/fc/components/warehouse-select';
 import { ConfiguredFactsPage } from '../../../../../shared/configured-facts-page';
 import { useConfiguredOverview } from '../../../../../shared/use-configured-overview';
 import { currentShortageSum } from '../../../../../shared/current-shortage';
@@ -313,6 +317,7 @@ function OrganizationHierarchy({ date, revision, channel, onRead }: any) {
                 embedded
                 viewIds={[viewId]}
                 date={date}
+                businessList={id === 'branch' ? BranchOrganizationList : undefined}
                 presentation={originalQllLayerView(config, id, channel)}
                 onRead={onRead}
               />
@@ -320,5 +325,77 @@ function OrganizationHierarchy({ date, revision, channel, onRead }: any) {
         </section>
       ))}
     </div>
+  );
+}
+
+function BranchOrganizationList(props: React.ComponentProps<typeof OriginalBusinessList>) {
+  const identity = useQueryIdentity();
+  const date = props.actionScope.input.asOf;
+  return (
+    <OriginalBusinessList
+      {...props}
+      renderFilter={(name: string) =>
+        name === 'warehouse_code' ? (
+          <BranchNameFilter
+            key={JSON.stringify([identity, date])}
+            date={date}
+            value={props.filters.warehouse_code ?? ''}
+            onChange={(code) => props.onFilter(name, code)}
+          />
+        ) : undefined
+      }
+    />
+  );
+}
+
+function BranchNameFilter({
+  date,
+  value,
+  onChange,
+}: {
+  date: string;
+  value: string;
+  onChange: (code: string) => void;
+}) {
+  const [requested, setRequested] = useState(false);
+  const [options, setOptions] = useState<{ id: string; name: string }[]>([]);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!requested) return;
+    const controller = new AbortController();
+    const load = async () => {
+      const read = categoryTreeReader(config);
+      const entries: { id: string; name: string }[] = [];
+      for (let page = 1; ; page++) {
+        const result = await read(
+          'branch',
+          { date, level: 'organization', page, pageSize: 100 },
+          controller.signal,
+        );
+        for (const row of result.rows) {
+          if (row.node_key && row.node_key !== '未归属')
+            entries.push({ id: row.node_key, name: row.node_name || row.node_key });
+        }
+        if (!result.hasNext) break;
+      }
+      if (!controller.signal.aborted) setOptions(entries);
+    };
+    load().catch((cause) => {
+      if (!controller.signal.aborted) setError(sqlQueryError(cause).message);
+    });
+    return () => controller.abort();
+  }, [date, requested]);
+  return (
+    <span onFocusCapture={() => setRequested(true)} onPointerDownCapture={() => setRequested(true)}>
+      <WarehouseSelect
+        compact
+        label="分仓名称"
+        value={value}
+        options={[{ id: '', name: '全部' }, ...options]}
+        disabled={false}
+        onChange={onChange}
+      />
+      {error && <span role="status">{error}</span>}
+    </span>
   );
 }

@@ -466,7 +466,7 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
     },
   ];
   return (
-    <main className={`agent-root fc-redesign ${common.root}`}>
+    <main className={`agent-root fc-redesign ${common.root}`} data-management={management}>
       <div className="agent-shell">
         <BusinessToolbar
           filters={

@@ -1324,12 +1324,20 @@ test('replenishment quick filters use server scope, product links expand inline 
     .locator('.table-scroll')
     .filter({ has: page.locator(':scope > .replenishment-table') })
     .first();
+  const frozenProduct = scroll.locator('.replenishment-table > thead [data-column=material_name]');
+  const productBody = scroll
+    .locator('.replenishment-table > tbody > tr > [data-column=material_name]')
+    .first();
+  const productX = (await frozenProduct.boundingBox()).x;
+  const productBodyX = (await productBody.boundingBox()).x;
   const box = await resources.boundingBox();
   await scroll.evaluate((node) => {
     node.scrollLeft = 800;
   });
   const after = await resources.boundingBox();
   assert.ok(Math.abs(after.x - box.x) < 3, 'inline resource panel keeps its position');
+  assert.ok(Math.abs((await frozenProduct.boundingBox()).x - productX) < 2);
+  assert.ok(Math.abs((await productBody.boundingBox()).x - productBodyX) < 2);
   const outer = await scroll.boundingBox();
   for (const field of ['sku', 'material_name', 'missing_actualQty']) {
     const cell = scroll.locator(`.replenishment-table > thead > tr > [data-column=${field}]`);
