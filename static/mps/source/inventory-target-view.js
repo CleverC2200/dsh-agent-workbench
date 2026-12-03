@@ -1,3 +1,4 @@
+import { createProductNameLookup } from './source-projections.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { downloadWorkbook } from './workbook.js';
 import { renderTablePagination } from './report-page.js';
@@ -114,6 +115,10 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
       view,
       'InventoryTargetPanel.supplementPage',
       0,
+    );
+    const productName = react.useMemo(
+      () => createProductNameLookup(draft.products),
+      [draft.products],
     );
     const scopedRows = result.rows
       .filter((row) => matchesCategories(row.category, selectedCategories))
@@ -290,6 +295,7 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
       '来源月',
       '基地',
       '产品编码',
+      '产品名称',
       '来源版本',
       '源最终目标库存',
       '源日均计划需求',
@@ -389,6 +395,7 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
                 来源月: row.month,
                 基地: row.base,
                 产品编码: row.code,
+                产品名称: productName(row.code),
                 来源版本: row.version,
                 源最终目标库存: row.finalTarget,
                 源日均计划需求: row.dailyDemand,
