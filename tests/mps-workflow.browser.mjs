@@ -5,7 +5,11 @@ import {
   syncShipmentSource,
 } from './helpers/mps-shipment-source.mjs';
 import { fillTurnoverDays } from './helpers/mps-edit.mjs';
-import { seedLeafQuantities, seedNoExistingMovements } from './helpers/mps-fixtures.mjs';
+import {
+  seedLeafQuantities,
+  seedNoExistingMovements,
+  seedUnitWeights,
+} from './helpers/mps-fixtures.mjs';
 import { selectAdjustmentReason } from './helpers/mps-edit.mjs';
 import { expandShipmentBase } from './helpers/mps-shipment.mjs';
 import {
@@ -147,21 +151,21 @@ test('春节跨月扣减显示在生产日历和年度矩阵，人工覆盖可�
   await beginAdjustment(frame);
   const view = frame.getByRole('region', { name: '约束与配置', exact: true });
   await view.locator('summary').filter({ hasText: '高级配置：' }).click();
-  await expect(view.getByLabel('郑州 2025-01 生产天数', { exact: true })).toHaveValue('18');
-  await expect(view.getByLabel('郑州 2025-02 生产天数', { exact: true })).toHaveValue('22');
+  await expect(view.getByLabel('郑州 2025-01 生产天数', { exact: true })).toHaveValue('17');
+  await expect(view.getByLabel('郑州 2025-02 生产天数', { exact: true })).toHaveValue('23');
   await expect(view.getByLabel('郑州 2025-03 生产天数', { exact: true })).toHaveValue('25');
   await commitNumber(view.getByLabel('郑州 2025-01 生产天数', { exact: true }), '15');
   await expect(view.getByLabel('郑州 2025-01 生产天数', { exact: true })).toHaveValue('15');
   await view.getByRole('button', { name: '郑州 2025-01 恢复默认生产天数', exact: true }).click();
-  await expect(view.getByLabel('郑州 2025-01 生产天数', { exact: true })).toHaveValue('18');
+  await expect(view.getByLabel('郑州 2025-01 生产天数', { exact: true })).toHaveValue('17');
   await workflowStep(frame, '产能评估与缺口');
   await frame.getByRole('button', { name: '执行评估', exact: true }).click();
   const matrix = frame.getByRole('table', { name: '全年月度隧道利用率矩阵', exact: true });
   await expect(
-    matrix.getByRole('columnheader', { name: '2025-01隧道利用率 春节扣7天', exact: true }),
+    matrix.getByRole('columnheader', { name: '2025-01隧道利用率 春节扣8天', exact: true }),
   ).toBeVisible();
   await expect(
-    matrix.getByRole('columnheader', { name: '2025-02隧道利用率 春节扣3天', exact: true }),
+    matrix.getByRole('columnheader', { name: '2025-02隧道利用率 春节扣2天', exact: true }),
   ).toBeVisible();
   await expect(matrix.locator('th > .wf-capacity-holiday')).toHaveCount(2);
 });
@@ -206,7 +210,7 @@ test('Tab3 expands base then category, group and SKU with base-scoped totals and
   await workflowStep(frame, '需求加工与收敛');
   await expect(view.locator('.mps-batch-input')).toHaveCount(0);
   const detail = view.getByRole('table', { name: '加工后的需求明细', exact: true });
-  await expect(view.getByLabel('需求层级视角')).toHaveValue('base');
+  await expect(view.getByLabel('需求层级视角')).toHaveValue('all');
   await view.getByLabel('需求层级视角').selectOption('all');
   await expect(
     detail.getByRole('columnheader', { name: '全国 / 基地 / 大类 / 物料组 / SKU', exact: true }),
@@ -641,12 +645,7 @@ test('MPS constraints retain prototype rule management, collapse advanced inputs
   await expect(view.getByRole('table', { name: '约束列表', exact: true })).toContainText('已停用');
   const advanced = view.locator('summary').filter({ hasText: '高级配置：' });
   await advanced.click();
-  const weight = view.getByLabel('郑州 A 件吨系数', { exact: true });
-  await commitNumber(weight, '0.01');
-  await advanced.click();
-  await expect(weight).toBeHidden();
-  await advanced.click();
-  await expect(weight).toHaveValue('0.01');
+  await expect(view.getByRole('table', { name: '件吨系数', exact: true })).toHaveCount(0);
   await expect(view.getByRole('button', { name: '保存正式配置', exact: true })).toBeDisabled();
   await saveAdjustment(frame);
   const draft = await downloadReviewDraft(page, frame);
@@ -719,6 +718,7 @@ test('MPS configuration keeps accepted production days, explicit weight and assi
     '选择产品关系CSV或Excel',
     '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,产品甲,汤圆,系列甲,组甲,,',
   );
+  await seedUnitWeights(frame, [{ base: '郑州', code: 'A', tonsPerPiece: 0.02 }]);
   await workflowStep(frame, '约束与配置');
   await beginAdjustment(frame);
   const view = frame.getByRole('region', { name: '约束与配置', exact: true });
@@ -728,7 +728,6 @@ test('MPS configuration keeps accepted production days, explicit weight and assi
   await commitNumber(view.getByLabel('郑州 2026-12 生产天数', { exact: true }), '15');
   await view.getByRole('button', { name: '郑州 2026-12 恢复默认生产天数', exact: true }).click();
   await expect(view.getByLabel('郑州 2026-12 生产天数', { exact: true })).toHaveValue('25');
-  await commitNumber(view.getByLabel('郑州 A 件吨系数', { exact: true }), '0.02');
   await view.getByRole('button', { name: '新增产能资源', exact: true }).click();
   await view.getByLabel('资源1 唯一编号', { exact: true }).fill('ZZ-T1');
   await view.getByLabel('资源1 基地', { exact: true }).fill('郑州');
@@ -836,12 +835,12 @@ test('MPS report and CSV derive all three months from evaluation-month coefficie
   await workflowStep(frame, '本月预估发货');
   annualFixtures.get(frame).shipmentRows = [shipmentSourceRow()];
   await syncShipmentSource(frame, '2026-11-17');
+  await seedUnitWeights(frame, [{ base: '郑州', code: 'A', tonsPerPiece: 1 }]);
   await workflowStep(frame, '约束与配置');
   await beginAdjustment(frame);
   const constraints = frame.getByRole('region', { name: '约束与配置', exact: true });
   await constraints.locator('summary').filter({ hasText: '高级配置：' }).click();
   await fillTurnoverDays(frame, constraints, '郑州', '0');
-  await commitNumber(constraints.getByLabel('郑州 A 件吨系数', { exact: true }), '1');
   await saveAdjustment(frame);
   await seedNoExistingMovements(
     frame,
@@ -958,6 +957,10 @@ async function preparedPlan(t, { partialHistory = false, transfers = [] } = {}) 
   await beginAdjustment(frame);
   await shipmentEstimate.fill('5');
   await saveAdjustment(frame);
+  await seedUnitWeights(frame, [
+    { base: '郑州', code: 'A', tonsPerPiece: 0.01 },
+    { base: '郑州', code: 'B', tonsPerPiece: 0.02 },
+  ]);
   await workflowStep(frame, '约束与配置');
   await beginAdjustment(frame);
   const constraints = frame.getByRole('region', { name: '约束与配置', exact: true });
@@ -965,8 +968,6 @@ async function preparedPlan(t, { partialHistory = false, transfers = [] } = {}) 
   await fillTurnoverDays(frame, constraints, '郑州', '31');
   for (const month of ['2026-12', '2027-01', '2027-02'])
     await commitNumber(constraints.getByLabel(`郑州 ${month} 生产天数`, { exact: true }), '25');
-  await commitNumber(constraints.getByLabel('郑州 A 件吨系数', { exact: true }), '0.01');
-  await commitNumber(constraints.getByLabel('郑州 B 件吨系数', { exact: true }), '0.02');
   for (const [index, id, kind, tons] of [
     [1, 'T', 'tunnel', '0.1'],
     [2, 'F', 'forming', '1'],
@@ -1159,7 +1160,7 @@ test('MPS explicit leaf quantities and share history drive the same inventory an
   await expect(capacity.getByRole('button', { name: '导出求解结果', exact: true })).toBeEnabled();
   await capacity.locator('summary').filter({ hasText: '未覆盖缺口与公平分配' }).click();
   await expect(capacity.getByRole('table', { name: '求解缺口明细', exact: true })).toContainText(
-    '61.73%',
+    '61.7%',
   );
   const solvedCsv = await download(page, capacity, '导出求解结果');
   await expect(capacity.getByRole('table', { name: '基地大类RCCP', exact: true })).toContainText(
@@ -2074,7 +2075,7 @@ test('Tab5 uses one source final turnover day per base-SKU and persists manual s
     turnoverReport
       .getByRole('row')
       .filter({ has: frame.getByRole('cell', { name: /^(?:常规\s*)?A$/ }) }),
-  ).toContainText('周转天数版本回退');
+  ).toContainText('有效周转天数');
   if (process.env.MPS_TURNOVER_SCREENSHOT)
     await page.screenshot({ path: process.env.MPS_TURNOVER_SCREENSHOT, fullPage: true });
   const referenceRows = async (label) => {

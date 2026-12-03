@@ -40,10 +40,10 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
         if(scenario==='demand') sample.draft.categoryDemand[0].quantity=null;
         if(scenario==='upstream') {delete sample.draft.categoryDemand;sample.draft.historicalIndicatorsRead={status:'failed',month:sample.draft.month,error:'历史源读取拒绝-评估上游原因完整保留'};}
         if(scenario==='zero') sample.draft.categoryDemand.forEach(row=>row.quantity=0);
-        if(scenario==='overload') {
+        if(['overload','rounded'].includes(scenario)) {
           sample.draft.products[1]['大类']='速冻菜肴';
           sample.draft.resourceAssignments=sample.draft.resourceAssignments.filter(row=>row.code==='0').flatMap(row=>[row,{...row,month:'2027-01'}]);
-          sample.draft.categoryDemand[0].quantity=150;
+          sample.draft.categoryDemand[0].quantity=scenario==='rounded'?99.96:150;
           sample.draft.categoryDemand.push({month:'2026-12',category:'速冻菜肴',quantity:20});
           sample.evaluation.annual={referenceMonth:'2026-12',rows:[{month:'2027-03',base:'甲',code:'0',quantity:130}]};
         }
@@ -97,27 +97,27 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   const annual = page.getByRole('table', { name: '全年月度隧道利用率矩阵', exact: true });
   const gaps = page.getByRole('table', { name: '月产能缺口明细', exact: true });
   for (const [table, targetColumn, utilization, balance] of [
-    [rccp, '2026-12隧道利用率', '100%', '-50'],
-    [totals, '隧道利用率', '100%', '-70'],
-    [totals, '2027-03隧道利用率（年度参考）', '100%', '-30'],
-    [annual, '2027-03隧道利用率', '100%', '-30'],
-    [gaps, '隧道利用率', '100%', '-50'],
+    [rccp, '2026-12隧道利用率', '100.0%', '-50'],
+    [totals, '隧道利用率', '100.0%', '-70'],
+    [totals, '2027-03隧道利用率（年度参考）', '100.0%', '-30'],
+    [annual, '2027-03隧道利用率', '100.0%', '-30'],
+    [gaps, '隧道利用率', '100.0%', '-50'],
     [
       page.getByRole('table', { name: '所选设备范围汇总', exact: true }),
       '隧道利用率',
-      '100.00%',
+      '100.0%',
       '-50',
     ],
     [
       page.getByRole('table', { name: '设备范围产品占用', exact: true }),
       '隧道利用率',
-      '100.00%',
+      '100.0%',
       '-50',
     ],
     [
       page.getByRole('table', { name: '设备范围明细', exact: true }),
       '隧道利用率',
-      '100.00%',
+      '100.0%',
       '-100',
     ],
   ]) {
@@ -133,7 +133,29 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
     const cells = table.locator('tbody > tr').first().locator('td');
     await expect(cells.nth(utilizationIndex)).toHaveText(utilization);
     await expect(cells.nth(utilizationIndex + 1)).toHaveText(balance);
+    for (const cell of [cells.nth(utilizationIndex), cells.nth(utilizationIndex + 1)]) {
+      assert.equal(
+        await cell.evaluate((element) => getComputedStyle(element).backgroundColor),
+        'rgb(255, 233, 236)',
+        await cell.evaluate((element) => element.outerHTML),
+      );
+    }
   }
+  const productColumns = await page
+    .getByRole('table', { name: '设备范围产品占用', exact: true })
+    .getByRole('columnheader')
+    .allTextContents();
+  for (const column of ['物料组', '需求基地', 'SKU', '名称'])
+    assert.ok(!productColumns.includes(column));
+  await page.evaluate(() => window.runCapacity(2, false, 'rounded'));
+  const roundedCells = rccp.locator('tbody > tr').first().locator('td');
+  await expect(roundedCells.nth(5)).toHaveText('100.0%');
+  await expect(roundedCells.nth(6)).toHaveText('0.04');
+  assert.equal(
+    await roundedCells.nth(5).evaluate((element) => getComputedStyle(element).backgroundColor),
+    'rgb(255, 233, 236)',
+  );
+  await page.evaluate(() => window.runCapacity(2, false, 'overload'));
   await expect(rccp.locator('tbody > tr')).toHaveCount(1);
   await expect(rccp).not.toContainText('速冻菜肴');
   await expect(rccp.locator('tbody tr td').nth(8)).toHaveText('0');
@@ -177,7 +199,7 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   await expect(
     summary.getByRole('columnheader', { name: '隧道利用率', exact: true }),
   ).toBeVisible();
-  await expect(summary).toContainText('100.00%');
+  await expect(summary).toContainText('100.0%');
   await page.getByLabel('产品查看层级', { exact: true }).selectOption('sku');
   const filePromise = page.waitForEvent('download');
   await page.getByRole('button', { name: '下载设备范围与产品占用', exact: true }).click();
@@ -266,7 +288,7 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   assert.ok(exported.rows.every((row) => row.实际占用吨数 === 0));
   await page.evaluate(() => window.runCapacity(2, false, 'zero'));
   await expect(summary).toContainText('本轮排产已计算，排产占用为0');
-  await expect(summary).toContainText('0.00%');
+  await expect(summary).toContainText('0.0%');
   await page.evaluate(() => window.runCapacity(2, false, 'demand'));
   await expect(summary).toContainText('项待补');
   exported = await downloadSheet('下载设备范围与产品占用', '产品占用');
