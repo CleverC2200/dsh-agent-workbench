@@ -958,7 +958,7 @@ export function createProcessedDemand(
       const leaf = (row) => ({
         ...context,
         月份: row.month,
-        推算口径: demandBasisLabel(festival, row.month),
+        推算口径: demandBasisLabel(festival, row.month, row.category),
         基地: row.base,
         产品编码: row.code,
         产品名称: row.name,
@@ -1035,7 +1035,7 @@ export function createProcessedDemand(
                 ...context,
                 粒度: level,
                 月份: month,
-                推算口径: demandBasisLabel(festival, month),
+                推算口径: demandBasisLabel(festival, month, entry.category),
                 基地: entry.base || '全国',
                 大类: entry.category,
                 物料组: entry.group,

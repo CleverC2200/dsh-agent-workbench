@@ -13,6 +13,7 @@ import { createCategoryFilter, matchesCategories } from './category-filter.js';
 import { canonicalBaseName } from './relations.js';
 import { buildMpsWorkflow, submittedPoolExceptions } from './workflow-inputs.js';
 import { buildCategoryDemand } from './category-demand.js';
+import { readFestivalHistory } from './festival-history.js';
 import { encodeLocalDrafts, decodeLocalDrafts, changeAdjustment } from './local-draft.js';
 import { nextMpsDraftId } from '../../../src/mps-local-draft.ts';
 import { createCategoryDemand } from './category-demand-view.js';
@@ -76,11 +77,11 @@ const dimensions = ['基地', '大类', '系列', '产品编码'];
 const sourceColumns = ['月份', ...productColumns.slice(0, 6)];
 const sourceDefinitions = {
   report: {
-    title: '计划提报数据',
+    title: '销售提报',
     short: '计划提报',
     columns: [...sourceColumns, '月初数量', '纠偏数量'],
   },
-  forecast: { title: '模型双期预测', short: '模型预测', columns: [...sourceColumns, '数量'] },
+  forecast: { title: '模型预测', short: '模型预测', columns: [...sourceColumns, '数量'] },
   history: { title: '历史同期发货', short: '历史发货', columns: [...sourceColumns, '数量'] },
 };
 const monthOffset = (month, offset) => {
@@ -648,6 +649,28 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       forecastReady && rows.some((row) => row[column] !== '') && (!business || !missing)
         ? quantity(rows, column)
         : null;
+    const sourceSummary = (() => {
+      if (
+        !['report', 'forecast'].includes(type) ||
+        !showSourceData ||
+        sourceRead?.status === 'failed'
+      )
+        return null;
+      const basis = `${period}${type === 'report' ? ` ${draft.pull === 'monthly' ? '月初' : '纠偏'}` : ''}`;
+      if (total === null || missing)
+        return rows.length ? `${basis}：数量待补，暂不能生成完整总量与大类排名。` : null;
+      const categories = new Map();
+      for (const row of rows) {
+        const category = row['大类'] || '未归类';
+        categories.set(category, (categories.get(category) ?? 0) + Number(row[column] || 0));
+      }
+      const leaders = [...categories]
+        .sort(([left, a], [right, b]) => b - a || left.localeCompare(right, 'zh-CN'))
+        .slice(0, 2)
+        .map(([category, value]) => `${category} ${integer(value)} ${unit}`)
+        .join('、');
+      return `${basis}：总量 ${integer(total)} ${unit}；数量前两大类：${leaders}。`;
+    })();
     const change = (changes) => {
       update(changes);
       setPage(0);
@@ -816,6 +839,12 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       h(
         'div',
         { className: 'dc-source-body' },
+        sourceSummary &&
+          h(
+            'p',
+            { className: 'dc-source-summary', 'aria-label': `${definition.title}小结` },
+            sourceSummary,
+          ),
         showSourceData && business && amountStatus,
         showSourceData &&
           h(
@@ -1223,6 +1252,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     relations,
     masterData,
     onEditingChange,
+    onNavigate,
   }) {
     const canPersistLocal = react.useRef(true);
     const restoredView = react.useRef(false);
@@ -2026,10 +2056,9 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       }
       update({ festivalHistoryRead: { month, status: 'loading' } });
       ready
-        .then(() => readSourceTable('festival-history', month, controller.signal))
-        .then(({ rows }) => {
-          if (!controller.signal.aborted)
-            update({ festivalHistoryRead: { month, status: 'ready', rows } });
+        .then(() => readFestivalHistory(month, draft.festivalBasis, controller.signal))
+        .then((read) => {
+          if (!controller.signal.aborted) update({ festivalHistoryRead: read });
         })
         .catch((error) => {
           if (!controller.signal.aborted)
@@ -2041,6 +2070,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     }, [
       demandSourcesActive,
       festivalEnabled,
+      draft.festivalBasis?.name,
+      draft.festivalBasis?.date,
       draft.id,
       draft.month,
       scopeGeneration,
@@ -2149,7 +2180,10 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             restoreProducts:
               (draft.productMonth ?? draft.month) === activeProductPeriod?.targetMonth,
           }),
-        shipment: () => retrySource('shipment'),
+        shipment: () =>
+          !shipmentSnapshot || shipmentSnapshot.status === 'missing'
+            ? onNavigate?.('ship')
+            : retrySource('shipment'),
         report: () => void sync('report', [draft.month]),
         annual: () => void sync('annual', undefined, { refreshAnnualPool: true }),
         parameters: () => retrySource('parameters'),
@@ -2184,7 +2218,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const secondaryReads = governedCheck
       ? [
           loadingItem(
-            '模型双期预测',
+            '模型预测',
             draft.files.forecast ? { status: 'ready' } : draft.forecastRead,
             `${draft.month} 批次`,
             () => void sync('forecast'),
@@ -2203,8 +2237,18 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             draft.deliveryMonth ?? draft.month,
             () => void sync('delivery'),
           ),
-          loadingItem('上一财年发运占比', draft.historyAnnualRead),
-          loadingItem('后续步骤的目标库存', draft.inventoryTargetsRead),
+          loadingItem(
+            '上一财年发运占比',
+            draft.historyAnnualRead,
+            '核对上一财年的基地SKU发货',
+            () => retrySource('parameters'),
+          ),
+          loadingItem(
+            '后续步骤的目标库存',
+            draft.inventoryTargetsRead,
+            '读取评估各月的目标库存',
+            () => void syncInventoryTargets(),
+          ),
         ]
       : [];
     const hasBaseSkuAdjustment = (draft.adjustments?.quantities ?? []).some(

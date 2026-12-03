@@ -88,15 +88,15 @@ async function setup(t, extra = {}) {
     '2 个产品',
   );
   await frame
-    .getByRole('region', { name: '计划提报数据', exact: true })
+    .getByRole('region', { name: '销售提报', exact: true })
     .getByRole('button', { name: '同步', exact: true })
     .click();
-  await expect(frame.getByRole('region', { name: '计划提报数据', exact: true })).toContainText(
+  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
     /最终计划总金额：[0-9]/,
   );
   await expect(
     frame
-      .getByRole('region', { name: '计划提报数据', exact: true })
+      .getByRole('region', { name: '销售提报', exact: true })
       .getByRole('button', { name: '同步', exact: true }),
   ).toBeEnabled();
   await frame.getByLabel('选择计划提报CSV', { exact: true }).setInputFiles({
@@ -124,15 +124,15 @@ async function setup(t, extra = {}) {
     })),
   );
   await frame
-    .getByRole('region', { name: '计划提报数据', exact: true })
+    .getByRole('region', { name: '销售提报', exact: true })
     .getByRole('button', { name: '同步', exact: true })
     .press('Enter');
-  await expect(frame.getByRole('region', { name: '计划提报数据', exact: true })).toContainText(
+  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
     /最终计划总金额：[0-9]/,
   );
   await expect(
     frame
-      .getByRole('region', { name: '计划提报数据', exact: true })
+      .getByRole('region', { name: '销售提报', exact: true })
       .getByRole('button', { name: '同步', exact: true }),
   ).toBeEnabled();
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
@@ -316,7 +316,7 @@ test('跨月提报先显示已确认数量，金额等待独立完成', async (t
   await expect(frame.getByRole('region', { name: '产品明细', exact: true })).toContainText(
     '1 个产品',
   );
-  const report = frame.getByRole('region', { name: '计划提报数据', exact: true });
+  const report = frame.getByRole('region', { name: '销售提报', exact: true });
   await expect
     .poll(() =>
       calls.some(
@@ -386,12 +386,12 @@ test('版本切换后的迟到金额响应不覆盖新版本，切回旧版本�
   const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
   await dialog.getByLabel('评估月份', { exact: true }).fill('2026-12');
   await dialog.getByRole('button', { name: '创建本地版本', exact: true }).click();
-  const source = frame.getByRole('region', { name: '计划提报数据', exact: true });
+  const source = frame.getByRole('region', { name: '销售提报', exact: true });
   await expect(frame.getByRole('region', { name: '产品明细', exact: true })).toContainText(
     '1 个产品',
   );
   await source.getByRole('button', { name: '口径说明', exact: true }).click();
-  const help = source.getByRole('region', { name: '计划提报数据 · 口径说明', exact: true });
+  const help = source.getByRole('region', { name: '销售提报 · 口径说明', exact: true });
   await expect(help).toBeVisible();
   await expect(help).toContainText('最终计划总金额：120.00元');
   releaseOld();

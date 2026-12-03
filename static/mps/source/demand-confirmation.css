@@ -445,7 +445,7 @@
   gap: 8px;
   padding: 8px 16px 0;
 }
-.dc-festival-status[data-state='unavailable'] {
+.dc-festival-status[data-state='fallback'] {
   color: #785318;
   background: #fff8e8;
   padding-block-end: 8px;
@@ -1749,4 +1749,16 @@
 }
 .dc-page .mps-report-details[aria-label='同比环比异常报告'] :is(th, td) {
   white-space: nowrap;
+}
+
+.dc-loading-issues {
+  margin-block: 10px 0;
+  padding-inline-start: 18px;
+}
+.dc-loading-issues li {
+  margin-block: 6px;
+  line-height: 1.7;
+}
+.dc-loading-issues button {
+  margin-inline-start: 8px;
 }
