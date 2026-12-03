@@ -1,3 +1,4 @@
+import { categoryHistoryComparisons } from './category-history-periods.js';
 import { createCalculationHelp } from './calculation-help.js';
 import {
   compareBusinessRows,
@@ -725,6 +726,10 @@ export function createWorkflow(
         if (category) {
           const index = result.months.indexOf(row.month);
           expression += `大类需求采用${index < 2 ? '三年历史平均' : '年度需求'}环比倍率${percent(category.chain)}${category.chain == null ? '' : `，对应环比增长率${percent(category.chain - 1)}`}及同期平均占比${percent(category.share)}。同比未参与本次大类需求计算。`;
+          expression +=
+            index < 2
+              ? `历史环比比较：${categoryHistoryComparisons(result.categoryComputation, row.category, row.month) || '历史月份待补'}。`
+              : `年度需求比较：${row.month} 对 ${result.months[index - 1]}。`;
           if (
             result.categoryRows.some(
               (item) => item.month === row.month && item.category === row.category && item.adjusted,

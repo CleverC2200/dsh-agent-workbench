@@ -22,3 +22,21 @@ export function categoryHistoryMonths(month) {
 export function historyComparisonMonths(month) {
   return Array.from({ length: 8 }, (_, index) => historyMonthOffset(month, index - 4));
 }
+
+export function categoryHistoryComparisons(result, category, month) {
+  const history = result.historical.find((row) => row.category === category && row.month === month);
+  return (history?.years ?? [])
+    .map((row) => {
+      const comparison = `${row.month} 对 ${historyMonthOffset(row.month, -1)}`;
+      const anomaly = result.growthAnomalies?.find(
+        (entry) =>
+          entry.category === category && entry.month === row.month && entry.metric === '历史环比',
+      );
+      if (!anomaly) return row.mom == null ? `${comparison}（缺项，未取得有效环比）` : comparison;
+      const samples = anomaly.samples.map(
+        (sample) => `${sample} 对 ${historyMonthOffset(sample, -1)}`,
+      );
+      return `${comparison}（${anomaly.handling}${samples.length ? `；实际采用：${samples.join('、')}` : ''}）`;
+    })
+    .join('；');
+}
