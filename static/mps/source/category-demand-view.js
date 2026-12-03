@@ -141,7 +141,7 @@ export function createCategoryDemand(
   const CalculationHelp = createCalculationHelp(react);
   const ShipmentScopeNotice = createShipmentScopeNotice(react, { downloadCsv: downloadExceptions });
   const calculationFormulas = [
-    ['① 环比法', '本月预估发货 × 环比'],
+    ['① 环比法', '发货基数 × 环比'],
     ['② 占比法', '全年预估 × 占比'],
     ['两法平均量', '①、②各占一半'],
     ['销售校正量', '销售提报量 × 达成率'],
@@ -528,7 +528,7 @@ export function createCategoryDemand(
               h(
                 'p',
                 null,
-                `${result.rows[0]?.baseMonth ?? ''}为统计基月M。${festival ? '节日覆盖月份使用对照区间的历史环比和同期占比，窗口外沿用自然月。' : 'M+1、M+2使用历史环比，M+3、M+4使用年度环比；'}后月只承接前月环比测算量。四个月均计算两法平均量，仅M+1再与销售校正量各占一半，M+2至M+4直接使用两法平均量。M+4仅作库存参考。`,
+                `${result.rows[0]?.baseMonth ?? ''}为统计基月M。基月已结束时，发货基数使用已有实际发货合计；基月进行中时，使用整月预估发货。${festival ? '节日覆盖月份使用对照区间的历史环比和同期占比，窗口外沿用自然月。' : 'M+1、M+2使用历史环比，M+3、M+4使用年度环比；'}后月只承接前月环比测算量。四个月均计算两法平均量，仅M+1再与销售校正量各占一半，M+2至M+4直接使用两法平均量。M+4仅作库存参考。`,
               ),
               h(
                 'dl',

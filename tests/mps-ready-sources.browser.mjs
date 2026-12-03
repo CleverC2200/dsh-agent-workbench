@@ -931,6 +931,7 @@ test(
       };
     });
     await version(frame);
+    await page.clock.setFixedTime(new Date('2026-09-22T12:00:00+08:00'));
     await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
     await frame.getByLabel('数据截止日').fill('2026-09-22');
     await frame.getByLabel('选择发货输入CSV', { exact: true }).setInputFiles({
@@ -969,7 +970,10 @@ test(
     await expect(calculationHelp).toBeHidden();
     const help = calculationSection.getByRole('button', { name: '口径说明', exact: true });
     await help.click();
-    await expect(calculationHelp).toContainText('本月预估发货 × 环比');
+    await expect(calculationHelp).toContainText('发货基数 × 环比');
+    await expect(calculationHelp).toContainText(
+      '基月已结束时，发货基数使用已有实际发货合计；基月进行中时，使用整月预估发货。',
+    );
     await help.press('Escape');
     const waiting = page.waitForEvent('download');
     await frame.getByRole('button', { name: '下载测算明细', exact: true }).click();
@@ -1089,7 +1093,7 @@ test(
     const traceBook = XLSX.read(await readFile(tracePath), { type: 'buffer', raw: true });
     const trace = XLSX.utils.sheet_to_json(traceBook.Sheets[traceBook.SheetNames[0]]);
     assert.equal(Number(trace.find((row) => row['步骤'] === '有效大类需求')['数值']), 470);
-    assert.equal(Number(trace.find((row) => row['步骤'] === '本月有效预估发货')['数值']), 900);
+    assert.equal(Number(trace.find((row) => row['步骤'] === '2026-09 预估发货')['数值']), 900);
     assert.deepEqual([...new Set(trace.map((row) => row['月份']))], ['2026-11']);
     if (process.env.MPS07_EVIDENCE_DIR) {
       await copyFile(tracePath, `${process.env.MPS07_EVIDENCE_DIR}/calculation.csv`);
@@ -1102,8 +1106,12 @@ test(
       columns: table.querySelectorAll('thead th').length,
     }));
     assert.equal(geometry.columns, 18);
-    await expect(processed.getByRole('columnheader').nth(1)).toHaveText('销售月度预算');
-    await expect(processed.getByRole('columnheader').nth(2)).toHaveText('销售月度预算达成率');
+    await expect(processed.getByRole('columnheader').nth(1)).toHaveText(
+      '2026-09 销售月度预算（万元）',
+    );
+    await expect(processed.getByRole('columnheader').nth(2)).toHaveText(
+      '2026-09 销售月度预算达成率',
+    );
     assert.ok(geometry.width > geometry.available, JSON.stringify(geometry));
     if (process.env.MPS05_EVIDENCE_DIR) {
       await processed.scrollIntoViewIfNeeded();
@@ -1148,13 +1156,17 @@ test(
     await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
     await version(frame, '2026-11');
     await expect(result.locator('td').nth(1).locator('.dc-demand-amount')).toHaveText('待补');
+    await expect(result.locator('td').nth(1).locator('.dc-demand-amount')).toHaveAttribute(
+      'title',
+      /2026-10 实际发货合计缺失/,
+    );
     await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
     await frame.getByText('预览大类计算过程', { exact: true }).click();
     await expect(frame.getByLabel('计算月份')).toHaveValue('2026-11');
     await expect(
       frame
         .getByRole('table', { name: '大类计算步骤', exact: true })
-        .getByRole('row', { name: /^本月有效预估发货 / }),
+        .getByRole('row', { name: /^2026-10 实际发货合计 / }),
     ).toContainText('待补');
   },
 );
@@ -1269,7 +1281,7 @@ test('missing current shipment keeps demand pending and exports the missing sour
   const csv = await mpsDownloadText(await (await waiting).path());
   assert.match(csv, /2026-10（M\+1）/);
   assert.match(csv, /2027-01（M\+4）/);
-  assert.match(csv, /2026-09 本月有效预估发货缺失/);
+  assert.match(csv, /2026-09 实际发货合计缺失/);
   assert.doesNotMatch(csv, /NaN|Infinity/);
 });
 
@@ -1302,12 +1314,12 @@ test('需求确认导出待定单品异常，拆分页面隐藏提示且导出�
     name: '部分待定.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(
-      '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库\n2026-10,郑州,A,产品A,汤圆,系列甲,G,100,0,0,1,100,100,0\n2026-10,郑州,B,产品B,汤圆,系列甲,G,10,,0,1,100,100,0',
+      '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库\n2026-10,郑州,A,产品A,汤圆,系列甲,G,100,0,0,1,100,100,0\n2026-10,郑州,B,产品B,汤圆,系列甲,G,,,0,1,100,100,0',
     ),
   });
   await expect(
     frame.getByRole('button', { name: '郑州 本月已发货 计算过程', exact: true }),
-  ).toHaveText('110');
+  ).toHaveText('100');
   await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
   const notice = frame.getByRole('region', { name: '待定单品异常', exact: true });
   await expect(notice).toContainText('参与1条，排除1条');
@@ -1322,7 +1334,7 @@ test('需求确认导出待定单品异常，拆分页面隐藏提示且导出�
   assert.notEqual(exceptionBytes.subarray(0, 2).toString(), 'PK');
   const csv = exceptionBytes.toString('utf8');
   assert.match(csv, /产品B/);
-  assert.match(csv, /已备/);
+  assert.match(csv, /实际发货数量待定/);
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   await expect(notice).toHaveCount(0);
   const downstream = page.waitForEvent('download');
