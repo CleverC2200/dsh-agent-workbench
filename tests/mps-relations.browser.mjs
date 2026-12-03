@@ -200,7 +200,8 @@ test('fourth MPS step uses exact-code source relations, paginates the full set a
   assert.equal(candidate['隧道类型'], '双螺旋');
   assert.equal(candidate['组合标准日产/件'], 50);
   assert.equal(candidate['组合标准日产/吨'], 0);
-  assert.match(candidate['核对状态'], /标准日产件数冲突/);
+  assert.match(candidate['核对状态'], /来源业务字段重复/);
+  assert.doesNotMatch(candidate['核对状态'], /标准日产件数冲突/);
   assert.doesNotMatch(candidate['核对状态'], /独立产线|产线归属/);
   assert.equal(exported.find((row) => row['产品编码'] === 'P001')['核对状态'], '无缺项');
   await view.getByRole('button', { name: '下一页', exact: true }).click();
