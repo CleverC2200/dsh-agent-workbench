@@ -331,7 +331,7 @@ test('latest published company snapshot keeps a later as-of read out of raw perm
         rejectedColumns: [],
         configVersion: 'fixed',
       };
-    if (options.queryId === 'calendar.target_plan_versions')
+    if (options.queryId === 'summary.base-plan')
       return {
         rows: [{ month: '2026-11-01', inventory_version: '月初', usable_plan_rows: 1 }],
         returnedColumns: columns,

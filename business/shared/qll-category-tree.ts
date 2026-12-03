@@ -127,7 +127,7 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
       if (
         planQuery &&
         batch.kind === 'ready' &&
-        batch.businessDate === requestedDate &&
+        batch.businessDate === input.date &&
         batch.stockDate === snapshot
       ) {
         const planConfig = execute ? config : client.config;
@@ -157,7 +157,11 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
             });
           }
         }
-        if (plan && plan.month !== batch.targetMonth) {
+        if (!plan)
+          throw Object.assign(Error('本批次暂无可用目标计划版本'), {
+            code: 'SUMMARY_NOT_AVAILABLE',
+          });
+        if (plan.month !== batch.targetMonth) {
           id = 'snapshot.category-tree.base';
           values.summary_batch_id = batch.batchId;
         }

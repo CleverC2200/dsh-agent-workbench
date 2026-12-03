@@ -124,7 +124,7 @@ test('snapshot lists preserve genuine zero and unknown target independently', as
         rejectedColumns: [],
         configVersion: 'fixed',
       };
-    if (o.queryId === 'calendar.target_plan_versions')
+    if (o.queryId === 'summary.base-plan')
       return {
         rows: [{ month: '2026-11-01', inventory_version: '月初', usable_plan_rows: 1 }],
         returnedColumns: cols,

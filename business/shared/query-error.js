@@ -7,7 +7,7 @@ export function sqlQueryError(cause) {
     .join(' ');
   const message = String(cause?.message ?? '');
   const denied =
-    /(?:DATA_PERMISSION_DENIED|RETURN_PERMISSION_DENIED|NO_RETURN_COLUMN_ALLOWED|ACCESS_DENIED)/.test(
+    /(?:ROW_SCOPE_DENIED|GEA_SQL_PERMISSION_DENIED|当前账号暂无数据权限|DATA_PERMISSION_DENIED|RETURN_PERMISSION_DENIED|NO_RETURN_COLUMN_ALLOWED|ACCESS_DENIED)/.test(
       code + ' ' + message,
     );
   const expired =
@@ -20,16 +20,21 @@ export function sqlQueryError(cause) {
   const unavailable = /(?:RESOURCE_NOT_IN_DATASET|RESOURCE_NOT_PUBLISHED|FIELD_NOT_PUBLISHED)/.test(
     code + ' ' + message,
   );
+  const connectionBusy = /(?:DATABASE_UNAVAILABLE|GEA_SQL_CONNECTION_BUSY|数据连接暂时繁忙)/.test(
+    code + ' ' + message,
+  );
   const error = new Error(
     denied
       ? DATA_PERMISSION_MESSAGE
-      : expired
-        ? '数据会话已失效，请刷新页面重试'
-        : tenantDatasetDisabled
-          ? '当前租户尚未启用此数据集，请联系管理员启用；暂时无法读取，不能判断数据是否为空。'
-          : unavailable
-            ? '当前环境所需数据源或字段尚未发布或授权，请联系管理员核对；暂时无法读取，不能判断数据是否为空。'
-            : '数据读取失败，请刷新重试；若仍失败，请查看接口错误详情',
+      : connectionBusy
+        ? '数据连接暂时繁忙，请稍后刷新'
+        : expired
+          ? '数据会话已失效，请刷新页面重试'
+          : tenantDatasetDisabled
+            ? '当前租户尚未启用此数据集，请联系管理员启用；暂时无法读取，不能判断数据是否为空。'
+            : unavailable
+              ? '当前环境所需数据源或字段尚未发布或授权，请联系管理员核对；暂时无法读取，不能判断数据是否为空。'
+              : '数据读取失败，请刷新重试；若仍失败，请查看接口错误详情',
     { cause },
   );
   error.code = 'GEA_SQL_DISPLAY_ERROR';
