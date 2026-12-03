@@ -51,7 +51,7 @@ test('第6步各产能表与下载把ODM需求单独汇总于表尾，收货与�
   await page.addScriptTag({ content: output.outputFiles[0].text });
   for (const [name, demandColumn, expected] of [
     ['所选设备范围汇总', 2, '200'],
-    ['设备范围产品占用', 5, '200'],
+    ['设备范围产品占用', 1, '200'],
     ['设备范围明细', 6, '200'],
     ['基地需求与月总产能', 2, '200'],
     ['基地大类RCCP', 2, '200'],
@@ -114,7 +114,7 @@ test('第6步各产能表与下载把ODM需求单独汇总于表尾，收货与�
   await expect(page.getByRole('heading', { name: /1 项需求已按 0 计算/ })).toBeVisible();
   await expect(page.getByRole('table', { name: '年度评估缺项' })).toContainText('按 0 计算');
   const annualMatrix = page.getByRole('table', { name: '全年月度隧道利用率矩阵' });
-  await expect(annualMatrix.locator('tbody tr').first().locator('td').nth(9)).toHaveText('0%');
+  await expect(annualMatrix.locator('tbody tr').first().locator('td').nth(9)).toHaveText('0.0%');
   await page.evaluate(() => window.renderStep('capacity'));
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出求解结果', exact: true }).click();
