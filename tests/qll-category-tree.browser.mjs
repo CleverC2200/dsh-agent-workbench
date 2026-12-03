@@ -256,9 +256,10 @@ test('a later read date renders published company rows and retains zero and miss
         pack_unit_qty: 0,
         freeze_qty: 0,
       }));
-    else if (queryId === 'calendar.target_plan_versions')
-      rows = [{ month: '2026-11-01', inventory_version: '月初', usable_plan_rows: 1 }];
-    else if (queryId.startsWith('snapshot.category-tree.')) {
+    else if (queryId === 'summary.base-plan') {
+      assert.equal(p.summary_batch_id, 'batch');
+      rows = [{ month: '2026-11-01', inventory_version: '月初' }];
+    } else if (queryId.startsWith('snapshot.category-tree.')) {
       const base = queryId.endsWith('.base');
       const row = (key, inventory, target, gap) => ({
         ...Object.fromEntries(columns.map((c) => [c, null])),
