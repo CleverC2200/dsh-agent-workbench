@@ -90,6 +90,14 @@ test('category monthly totals retain missing inputs and real zero, and filters m
       );
     if (queryId.startsWith('annual-pool.')) rows = [];
     if (queryId.startsWith('festival-history.')) rows = holidayRows(products);
+    if (queryId === 'facts.shipment-history')
+      rows = [
+        {
+          'agents_scm_cust_deliv_daily_di.belong_base': null,
+          'agents_scm_cust_deliv_daily_di.material_code': 'A',
+          'agents_scm_cust_deliv_daily_di.act_dl_qty_total': 200,
+        },
+      ];
     return {
       rows: queryId.endsWith('.count')
         ? [{ total: rows.length }]
@@ -162,11 +170,19 @@ test('category monthly totals retain missing inputs and real zero, and filters m
   const calendar = calculation.getByRole('radio', { name: '自然月', exact: true });
   await expect(calendar).toBeChecked();
   await calculation.getByRole('radio', { name: '节日推算', exact: true }).check();
-  await expect(calculation).toContainText('缺可追溯的基地SKU明细');
+  await calculation
+    .getByLabel('评估节日', { exact: true })
+    .selectOption(JSON.stringify(['春节', '2027-02-06']));
+  await expect(calculation).toContainText('自然月补齐');
+  await expect(calculation).toContainText('无法核清覆盖范围');
   await expect(calculation.getByRole('button', { name: '重试节日发货' })).toHaveCount(0);
   await expect(
     calculation.getByRole('button', { name: '下载测算明细', exact: true }),
-  ).toBeDisabled();
+  ).toBeEnabled();
+  const festivalDownload = page.waitForEvent('download');
+  await calculation.getByRole('button', { name: '下载测算明细', exact: true }).click();
+  const festivalCsv = await mpsDownloadText(await (await festivalDownload).path());
+  assert.match(festivalCsv, /自然月补齐/);
   await calculation.getByRole('button', { name: '改用自然月', exact: true }).click();
   await expect(calendar).toBeChecked();
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
@@ -368,3 +384,171 @@ test('category monthly totals retain missing inputs and real zero, and filters m
   if (process.env.MPS03_EVIDENCE_DIR)
     await page.screenshot({ path: `${process.env.MPS03_EVIDENCE_DIR}/category-summary.png` });
 });
+
+for (const mode of ['traceable', 'failed', 'partial', 'partial-year', 'missing-year']) {
+  test(`节日窗口按池内基地SKU计算并逐组补齐自然月：${mode}`, async (t) => {
+    const { page, frame } = await mpsPage(
+      t,
+      config,
+      async ({ queryId, parameters }) => {
+        const products = [
+          ['A', '甲类'],
+          ['B', '乙类'],
+        ];
+        let rows = [];
+        if (queryId.startsWith('facts.history'))
+          rows = products.map(([code]) => ({
+            'agents_scm_cust_deliv_daily_di.belong_base': '郑州',
+            'agents_scm_cust_deliv_daily_di.material_code': code,
+            'agents_scm_cust_deliv_daily_di.act_dl_qty_total': 100,
+          }));
+        if (queryId === 'facts.shipment-history')
+          rows = [
+            ['A', 200],
+            ['B', 9999],
+            ['OUT', 99999],
+          ].map(([code, value]) => ({
+            'agents_scm_cust_deliv_daily_di.belong_base': '郑州',
+            'agents_scm_cust_deliv_daily_di.material_code': code,
+            'agents_scm_cust_deliv_daily_di.act_dl_qty_total': value,
+          }));
+        if (queryId.startsWith('facts.plan-quantity'))
+          rows = products.map(([material_code]) => ({
+            belong_base: '郑州',
+            material_code,
+            plan_qty_total: 100,
+            known_plan_qty_total: 100,
+            source_plan_qty_total: 100,
+            source_rows: 1,
+            missing_rows: 0,
+            duplicate_rows: 0,
+          }));
+        if (queryId.startsWith('category-history.'))
+          rows = parameters.months.flatMap((stat_month) =>
+            products.map(([dimension_value]) => ({
+              dimension_type: '基地+产品',
+              stat_month,
+              belong_base: '郑州',
+              dimension_value,
+              dimension_act_dl_qty: 100,
+              fiscal_year: `${Number(stat_month.slice(0, 4)) - (Number(stat_month.slice(4)) < 7 ? 1 : 0)}财年`,
+              source_rows: 1,
+            })),
+          );
+        if (queryId.startsWith('annual-pool.'))
+          rows = ['2026-12', '2027-01', '2027-02', '2027-03'].flatMap((stat_month) =>
+            products.map(([material_code]) => ({
+              stat_month,
+              belong_base: '郑州',
+              material_code,
+              source_rows: 1,
+              missing_qty: 0,
+              duplicate_rows: 0,
+              demand_qty: 100,
+            })),
+          );
+        if (queryId.startsWith('festival-history.')) {
+          if (mode === 'failed') throw Error('DATA_PERMISSION_DENIED');
+          rows = holidayRows([['A', '甲类']]).filter(
+            (row) =>
+              row.mother_month === '202702' &&
+              (mode !== 'missing-year' || row.festival_year !== 2024),
+          );
+        }
+        return {
+          rows: queryId.endsWith('.count')
+            ? [{ total: rows.length }]
+            : rows.map((row) => ({
+                ...Object.fromEntries(
+                  config.queries[queryId].columns.map((column) => [column, null]),
+                ),
+                ...row,
+              })),
+          returnedColumns: config.queries[queryId].columns,
+          configVersion: 'festival-sku-fixture',
+          totalRowCount: rows.length,
+          offset: 0,
+          hasMorePages: false,
+          dataStatus:
+            queryId === 'facts.shipment-history' &&
+            (mode === 'partial' || (mode === 'partial-year' && parameters.start.startsWith('2024')))
+              ? 'partial'
+              : 'ok',
+          warnings: [],
+        };
+      },
+      { time: '2026-11-22T12:00:00+08:00' },
+    );
+    await frame.getByLabel('选择产品关系CSV或Excel', { exact: true }).setInputFiles({
+      name: '产品.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(
+        '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,甲产品,甲类,系列,组,,\n郑州,B,乙产品,乙类,系列,组,,',
+      ),
+    });
+    await frame.getByLabel('选择计划提报CSV', { exact: true }).setInputFiles({
+      name: '计划.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(
+        '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-12,郑州,A,甲产品,甲类,系列,组,100,100\n2026-12,郑州,B,乙产品,乙类,系列,组,100,100',
+      ),
+    });
+    await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
+    await frame.getByLabel('数据截止日', { exact: true }).fill('2026-11-22');
+    await frame.getByLabel('选择发货输入CSV', { exact: true }).setInputFiles({
+      name: '发货.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(
+        '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库,近30天日均发货\n2026-11,郑州,A,甲产品,甲类,系列,组,100,0,0,0,0,0,0,0\n2026-11,郑州,B,乙产品,乙类,系列,组,100,0,0,0,0,0,0,0',
+      ),
+    });
+    await beginAdjustment(frame);
+    await frame.getByLabel('全国合计 整月预估发货', { exact: true }).fill('200');
+    await saveAdjustment(frame);
+    await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
+    await openCategoryCalculation(frame);
+    const calculation = frame.getByRole('region', { name: '逐月测算', exact: true });
+    await calculation.getByRole('radio', { name: '节日推算', exact: true }).check();
+    await expect(calculation).toContainText(
+      ['failed', 'partial', 'partial-year'].includes(mode)
+        ? '整组用自然月补齐'
+        : '缺项按对应大类和月份用自然月补齐',
+    );
+    const pending = page.waitForEvent('download');
+    await calculation.getByRole('button', { name: '下载测算明细', exact: true }).click();
+    const book = XLSX.read(await mpsDownloadText(await (await pending).path()), {
+      type: 'string',
+      raw: true,
+    });
+    const records = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
+    const find = (category, month) =>
+      records.find((row) => row['大类'] === category && row['月份'].startsWith(month));
+    const expected = mode === 'traceable' ? 200 : mode === 'missing-year' ? 500 / 3 : 100;
+    const basis =
+      mode === 'traceable' ? '春节' : mode === 'missing-year' ? '春节 + 自然月补齐' : '自然月补齐';
+    assert.ok(Math.abs(Number(find('甲类', '2027-02')['系统需求数量']) - expected) < 0.01);
+    assert.equal(find('甲类', '2027-02')['推算口径'], basis);
+    assert.equal(Number(find('乙类', '2027-02')['系统需求数量']), 100);
+    assert.equal(find('乙类', '2027-02')['推算口径'], '自然月补齐');
+    assert.equal(find('甲类', '2026-12')['推算口径'], '自然月补齐');
+    await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+    const processedDownload = page.waitForEvent('download');
+    await frame.getByRole('button', { name: '下载当前范围需求', exact: true }).click();
+    const processedBook = XLSX.read(await mpsDownloadText(await (await processedDownload).path()), {
+      type: 'string',
+      raw: true,
+    });
+    const processed = XLSX.utils.sheet_to_json(processedBook.Sheets[processedBook.SheetNames[0]]);
+    assert.ok(
+      processed.some(
+        (row) => row['产品编码'] === 'A' && row['月份'] === '2027-02' && row['推算口径'] === basis,
+      ),
+    );
+    assert.ok(
+      processed.some(
+        (row) =>
+          row['产品编码'] === 'B' && row['月份'] === '2027-02' && row['推算口径'] === '自然月补齐',
+      ),
+    );
+  });
+}

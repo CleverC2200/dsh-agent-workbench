@@ -1396,7 +1396,7 @@ test('较长历史窗口未结束时，比较窗已经发出，上一财年占�
   }
 });
 
-test('模型双期预测沿用四项统计，明细保留物料组及零数量', async (t) => {
+test('模型预测沿用四项统计，明细保留物料组及零数量', async (t) => {
   const { frame } = await mpsPage(t, config, (query) => {
     if (!query.queryId.startsWith('forecast.')) return fixture(query);
     const rows = ['A', 'B'].map((code, index) =>
@@ -1420,7 +1420,7 @@ test('模型双期预测沿用四项统计，明细保留物料组及零数量',
     };
   });
   await version(frame, '2026-11');
-  const card = frame.getByRole('region', { name: '模型双期预测', exact: true });
+  const card = frame.getByRole('region', { name: '模型预测', exact: true });
   await expect(card.getByRole('button', { name: '大类 1', exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: '系列 1', exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: /^物料组/ })).toHaveCount(0);

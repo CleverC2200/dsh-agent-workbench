@@ -42,6 +42,11 @@ async function fixture(t, { failEvents = false, sql } = {}) {
                 : [],
           returnedColumns: config.queries[input.parameters.queryId].columns,
           configVersion: 'v1',
+          totalRowCount: input.parameters.queryId === 'products.period' ? 1 : 0,
+          offset: 0,
+          hasMorePages: false,
+          dataStatus: 'ok',
+          warnings: [],
         },
       });
     await route.fulfill({
@@ -175,7 +180,13 @@ test('两次超时后停止自动重试，用户可单独恢复产品清单', as
   const progress = frame.getByRole('region', { name: '数据加载进度' });
   await expect(progress.getByRole('status').first()).toContainText('项来源需要处理');
   const products = await openMpsProductDetails(frame);
-  const retry = products.getByRole('button', { name: '同步产品', exact: true });
+  const retry = progress.getByRole('button', { name: '重试产品清单', exact: true });
+  await expect(progress.getByRole('listitem').filter({ hasText: '产品清单' })).toContainText(
+    '读取失败',
+  );
+  await expect(progress.getByRole('listitem').filter({ hasText: '产品清单' })).toContainText(
+    '连接暂时不稳定',
+  );
   await expect(retry).toBeEnabled();
   assert.equal(attempts, 2);
   await expect(frame.getByRole('region', { name: '大类预估需求数量' })).toContainText(
@@ -200,4 +211,20 @@ test('其他业务页的快捷问题继续转入草稿', { timeout: 30000 }, asy
   await expect(frame.locator('.author-quote-status')).toContainText('已转入当前对话草稿');
   assert.match(await page.evaluate(() => window.peerDraft), /^历史草稿，请保留。引用：/);
   assert.equal(await page.evaluate(() => window.corePrompts.length), 0);
+});
+
+test('上一财年发运占比失败后可从待处理来源重试并采用新结果', async (t) => {
+  let attempts = 0;
+  const { frame } = await fixture(t, {
+    sql: async ({ queryId }) => {
+      if (queryId === 'facts.history-annual' && ++attempts <= 2) return 'GEA_SQL_QUERY_TIMEOUT';
+    },
+  });
+  const progress = frame.getByRole('region', { name: '数据加载进度' });
+  const item = progress.getByRole('listitem').filter({ hasText: '上一财年发运占比' });
+  await expect(item).toContainText('读取失败');
+  assert.equal(attempts, 2);
+  await item.getByRole('button', { name: '重试上一财年发运占比', exact: true }).click();
+  await expect.poll(() => attempts).toBe(3);
+  await expect(item).toHaveCount(0);
 });

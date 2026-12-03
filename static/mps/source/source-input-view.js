@@ -130,12 +130,15 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       const stop = new AbortController();
       controller.current = stop;
       const previous = retryFailed && state?.month === draft.month ? draft[type] : null;
+      const readAnnual =
+        kind === 'parameters' &&
+        (!previous || ['failed', 'partial'].includes(draft.historyAnnualRead?.status));
       const progressTotal = kind === 'parameters' ? 4 : calculated.recent.length * 2;
       let progressDone = 0;
       onProgress?.({ total: progressTotal, done: progressDone });
       update({
         [type + 'Read']: { status: 'loading', month: draft.month },
-        ...(kind === 'parameters' && !previous
+        ...(readAnnual
           ? {
               historyAnnualRead: { status: 'loading', month: draft.month },
               historyWindowRead: { status: 'loading', month: draft.month },
@@ -164,7 +167,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         }
         return result;
       };
-      if (kind === 'parameters' && !previous) {
+      if (readAnnual) {
         retryHistoryDetails();
         void read(() => readHistoryAnnual(draft.month, stop.signal))
           .then((annual) => {

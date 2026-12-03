@@ -288,14 +288,8 @@ export function buildCategoryDemand(
       ? values.reduce((sum, value) => sum + value, 0)
       : null;
   };
-  const actualQuantity = (row) => {
-    if (!festival?.months.includes(row.month)) return row.actual.quantity;
-    const rows = (festivalActual.get(row.month) ?? []).filter(
-      ({ source }) => source.dimension_value === row.category,
-    );
-    if (new Set(rows.map(({ source }) => source.belong_base)).size !== rows.length) return null;
-    return total(rows, ({ source }) => number(source.dimension_act_dl_qty));
-  };
+  const actualQuantity = (row) =>
+    festivalActual?.get(JSON.stringify([row.month, row.category])) ?? row.actual.quantity;
   const reportReady = (month) => {
     const read = draft.reportRead?.periods?.[month] ?? draft.reportRead;
     return (
@@ -348,7 +342,7 @@ export function buildCategoryDemand(
         fiscalYear: row['财年'],
         valid: row['粒度状态'] !== '业务键重复，仅保留源值' && !!row['维度值'],
       })),
-    festivalMonths: festival?.months,
+    festivalPeriods: festival?.periods,
     checks: checks.rows.map((row) => ({
       month: row.month,
       category: row.category,

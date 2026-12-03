@@ -288,10 +288,8 @@ export function createCategoryDemand(
     const naturalActualMonths = result.recent.filter((month) => !festivalMonths.has(month));
     const option = festival?.selected ? festivalOptionValue(festival.selected) : '';
     const waiting =
-      loading ||
-      blocked ||
-      ['loading', 'choose', 'failed', 'unavailable'].includes(festival?.status);
-    const festivalIssue = festival?.status === 'failed' ? readFailure(festival.error) : null;
+      loading || blocked || ['loading', 'choose', 'failed'].includes(festival?.status);
+    const festivalIssue = festival?.readError ? readFailure(festival.readError) : null;
     const useNaturalMonth = () =>
       update({ festivalBasis: undefined, festivalHistoryRead: undefined });
     const chainColumn = festival ? '采用环比' : '年度环比';
@@ -328,7 +326,7 @@ export function createCategoryDemand(
           result.shipmentScope.coverage.find((entry) => entry.category === row.category)
             ?.excluded ?? 0,
         计算口径: row.method,
-        推算口径: demandBasisLabel(festival, row.month),
+        推算口径: demandBasisLabel(festival, row.month, row.category),
         节日对照区间: (festival?.windows ?? [])
           .filter((window) => window.month === row.month)
           .map(
@@ -499,9 +497,7 @@ export function createCategoryDemand(
                 ? '主要数据就绪后显示需求结果。'
                 : blocked
                   ? '需求暂不可计算。请处理数据加载进度中标出的来源。'
-                  : festival?.status === 'unavailable'
-                    ? '节日推算缺少可用来源。可在逐月测算依据中改用自然月。'
-                    : '节日推算就绪后显示需求结果。',
+                  : '节日推算就绪后显示需求结果。',
             )
           : table(
               ['大类', 'M+1', 'M+2', 'M+3', 'M+4'],
@@ -641,14 +637,14 @@ export function createCategoryDemand(
                   ? '请选择本评估使用的节日。整份评估使用同一套节日映射。'
                   : festival.status === 'failed'
                     ? `节日发货读取失败。${festivalIssue.text}`
-                    : festival.status === 'unavailable'
-                      ? '当前节日来源缺可追溯的基地SKU明细，暂无法按节日推算。'
+                    : festival.status === 'fallback'
+                      ? `${festival.fallbackReason}。相关大类和月份整组用自然月补齐。`
                       : festival.status === 'outside'
                         ? '本期没有节日映射，逐月测算采用自然月。'
                         : [
                             `${festival.selected.name}（${festival.selected.date}）`,
-                            festival.naturalMonths.length
-                              ? `预测沿用自然月：${festival.naturalMonths.join('、')}`
+                            festival.coverage.some((row) => row.fallback)
+                              ? '缺项按对应大类和月份用自然月补齐，明细标明实际推算口径'
                               : '',
                             naturalActualMonths.length
                               ? `近三月实绩沿用自然月：${naturalActualMonths.join('、')}`
@@ -663,7 +659,7 @@ export function createCategoryDemand(
                   { type: 'button', onClick: retryFestivalHistory, disabled: basisDisabled },
                   '重试节日发货',
                 ),
-              (festival.status === 'unavailable' || festivalIssue) &&
+              (festival.status === 'fallback' || festivalIssue) &&
                 h(
                   'button',
                   {

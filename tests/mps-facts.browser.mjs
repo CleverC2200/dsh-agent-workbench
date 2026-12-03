@@ -71,7 +71,7 @@ test('reported plan details use current product mapping, retain source dimension
       '基地,产品编码,产品名称,大类,系列,物料组,物料组名称,老品编码,老品名称\n华东,10000008,小小汤圆,汤圆,3.9g汤圆,102018,小小汤圆组,,',
     ),
   });
-  const report = frame.getByRole('region', { name: '计划提报数据', exact: true });
+  const report = frame.getByRole('region', { name: '销售提报', exact: true });
   await expect(report.getByText('业务来源', { exact: true })).toBeVisible();
   await report.getByRole('button', { name: '预览当前明细', exact: true }).click();
   const preview = frame.getByRole('dialog');
@@ -206,7 +206,7 @@ function fixture({ queryId, parameters }, records, productCodes = ['001']) {
 }
 test('confirmed monthly versions and shipment measures populate independently while forecast source reads an empty published collection', async (t) => {
   const { page, frame, calls } = await mpsPage(t, config, fixture);
-  const report = frame.getByRole('region', { name: '计划提报数据', exact: true });
+  const report = frame.getByRole('region', { name: '销售提报', exact: true });
   const history = frame.getByRole('region', { name: '历史同期发货', exact: true });
   await expect(report.getByText('业务来源', { exact: true })).toBeVisible();
   await expect(
@@ -237,9 +237,7 @@ test('confirmed monthly versions and shipment measures populate independently wh
   assert.match(previewCsv, /,7,9,/);
   await preview.getByRole('button', { name: '关闭弹窗' }).click();
   const downloaded = page.waitForEvent('download');
-  await history
-    .getByRole('button', { name: /^下载(计划提报数据|模型双期预测|历史同期发货)$/ })
-    .click();
+  await history.getByRole('button', { name: /^下载(销售提报|模型预测|历史同期发货)$/ }).click();
   const csv = await mpsDownloadText(await (await downloaded).path());
   assert.match(csv, /数量,含赠品数量,不含税收入/);
   assert.match(csv, /,7,9,/);
@@ -253,7 +251,7 @@ test('confirmed monthly versions and shipment measures populate independently wh
   await frame.getByRole('dialog').getByRole('button', { name: '关闭弹窗' }).click();
   await expect(
     frame
-      .getByRole('region', { name: '模型双期预测' })
+      .getByRole('region', { name: '模型预测' })
       .getByRole('button', { name: '同步', exact: true }),
   ).toBeEnabled();
   assert(
@@ -285,7 +283,7 @@ test('full fact paging keeps zero and missing base distinct, without a failed sh
     );
   };
   const { page, frame, calls } = await mpsPage(t, config, execute, november);
-  const report = frame.getByRole('region', { name: '计划提报数据', exact: true });
+  const report = frame.getByRole('region', { name: '销售提报', exact: true });
   await expect(report.getByText('业务来源', { exact: true })).toBeVisible();
   await report.getByRole('button', { name: '口径说明', exact: true }).click();
   await expect(report).toContainText('当前期间200条，数量合计0件，缺失数量0条');
@@ -345,7 +343,7 @@ test('历史实绩大页碰到返回上限时缩小该页，从原偏移继续�
 
 test('refreshing facts keeps an uploaded annual plan marked as a local file', async (t) => {
   const { frame, calls } = await mpsPage(t, config, fixture, november);
-  const report = frame.getByRole('region', { name: '计划提报数据', exact: true });
+  const report = frame.getByRole('region', { name: '销售提报', exact: true });
   await expect(report.getByText('业务来源', { exact: true })).toBeVisible();
   const annual = frame.getByRole('region', { name: '年度销售计划', exact: true });
   await frame.getByLabel('选择年度计划CSV', { exact: true }).setInputFiles({
@@ -384,7 +382,7 @@ test('truncated facts are rejected and a late historical period cannot overwrite
   };
   const { frame } = await mpsPage(t, config, execute, november);
   await expect(
-    frame.getByRole('region', { name: '计划提报数据' }).getByRole('alert'),
+    frame.getByRole('region', { name: '销售提报', exact: true }).getByRole('alert'),
   ).toContainText('分页与计数不一致');
   const history = frame.getByRole('region', { name: '历史同期发货' });
   await expect.poll(() => historyCalls).toBeGreaterThanOrEqual(1);
@@ -456,7 +454,7 @@ test('source previews omit missing-count columns while downloads preserve decima
   const history = frame.getByRole('region', { name: '历史同期发货', exact: true });
   await expect(history).toContainText('发货数量：8件；含赠品数量：0件；不含税收入：10.50元');
   for (const [title, expected] of [
-    ['计划提报数据', '13'],
+    ['销售提报', '13'],
     ['历史同期发货', '8'],
   ]) {
     const section = frame.getByRole('region', { name: title, exact: true });
@@ -471,11 +469,9 @@ test('source previews omit missing-count columns while downloads preserve decima
     await expect(section.getByRole('button', { name: '下载CSV模板' })).toHaveCount(0);
     await expect(section).not.toContainText('公式：');
     const download = page.waitForEvent('download');
-    await section
-      .getByRole('button', { name: /^下载(计划提报数据|模型双期预测|历史同期发货)$/ })
-      .click();
+    await section.getByRole('button', { name: /^下载(销售提报|模型预测|历史同期发货)$/ }).click();
     const csv = await mpsDownloadText(await (await download).path());
-    assert(csv.includes(title === '计划提报数据' ? '12.5' : '7.5,0,10.5'));
+    assert(csv.includes(title === '销售提报' ? '12.5' : '7.5,0,10.5'));
   }
 });
 
