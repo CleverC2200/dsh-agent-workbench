@@ -13,7 +13,6 @@ for agent in agents:
  calls=[]
  for member in cfg['dailySummary']['bundle']['members']:
   key=member['queryId']
-  # Full-chain categories are loaded with the selected plan version after the cards.
   if agent=='qll' and key=='snapshot.category-tree.base':continue
   if key=='snapshot.branch-supply.summary':continue
   query=cfg['queries'][key]
