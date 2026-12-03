@@ -52,7 +52,7 @@ import { sumSourceAmounts } from './source-money.js';
 import { downloadFile, downloadWorkbook, workbookBytes } from './workbook.js';
 import { annualWorkbookTables } from './annual-workbook.js';
 import { poolSubmissionRows } from './pool-exception-view.js';
-import { canPrefetchMps, readFailureText } from './mps-read.js';
+import { readFailureText } from './mps-read.js';
 import {
   createLoadingProgress,
   demandLoadingItems,
@@ -1279,6 +1279,19 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const [editorOpen, setEditorOpen] = react.useState(false);
     const [versionOpen, setVersionOpen] = react.useState(false);
     const [versionName, setVersionName] = react.useState('');
+    const versionId = nextMpsDraftId(new Set(drafts.map((entry) => entry.id)));
+    const namesForMonth = new Set(
+      drafts.filter((entry) => entry.month === month).map((entry) => entry.name.trim()),
+    );
+    const defaultVersionName = makeDraft(versionId, month).name;
+    let availableVersionName = defaultVersionName;
+    for (let suffix = 2; namesForMonth.has(availableVersionName); suffix++)
+      availableVersionName = `${defaultVersionName}（${suffix}）`;
+    const newVersionName = versionName.trim() || availableVersionName;
+    const duplicateVersionName = drafts.some(
+      (entry) => entry.month === month && entry.name.trim() === newVersionName,
+    );
+    const candidateLabel = (entry) => `${entry.name} · ${entry.month} · ${entry.id}`;
     const [reference, setReference] = react.useState('');
     const [compareOpen, setCompareOpen] = react.useState(false);
     const [compareId, setCompareId] = react.useState('local-1');
@@ -1306,10 +1319,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const [sourceProgress, setSourceProgress] = react.useState(null);
     const [retrying, setRetrying] = react.useState(false);
     const [readAttempts, setReadAttempts] = react.useState({});
-    const unstableRead = react.useRef(false);
-    const inventoryPrefetchScope = react.useRef(null);
     const inventoryReadScope = react.useRef(null);
-    const loadingClock = react.useRef(null);
     const workflowStep = react.useRef({ scope: '', step: null });
     const receiveShipment = react.useCallback(
       (snapshot) => {
@@ -1343,7 +1353,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       setBusy({});
       setSourceProgress(null);
       setRetrying(false);
-      unstableRead.current = false;
     };
     const sourceRead = (entry, type, period, read) =>
       period
@@ -1633,20 +1642,14 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       }
       if (valid()) setBusy((state) => ({ ...state, [type]: false }));
     };
-    const syncInventoryTargets = async ({ prefetch = false } = {}) => {
+    const syncInventoryTargets = async () => {
       const id = draft.id;
       inventoryReadScope.current = workflowScope;
-      if (prefetch) inventoryPrefetchScope.current = workflowScope;
       const { signal, valid } = begin('inventoryTargets');
       try {
         const businessDate = mpsBusinessDate();
         const sourceMonth = defaultInventoryMonth(businessDate);
-        const result = await readInventoryTargets(
-          sourceMonth,
-          sourceMonth,
-          signal,
-          prefetch ? -2 : undefined,
-        );
+        const result = await readInventoryTargets(sourceMonth, sourceMonth, signal, 4);
         result.metadata.businessDate = businessDate;
         if (valid())
           setDrafts((entries) =>
@@ -1662,7 +1665,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           );
       } catch (failure) {
         if (valid()) {
-          if (prefetch) inventoryReadScope.current = null;
           setDrafts((entries) =>
             entries.map((entry) =>
               entry.id === id
@@ -1812,8 +1814,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     if (businessReadsReady && (view.get().tab ?? step) === step && (checkActive || workflowActive))
       demandReadScope.current = workflowScope;
     const demandSourcesActive = active && demandReadScope.current === workflowScope;
-    if (demandSourcesActive && loadingClock.current?.scope !== workflowScope)
-      loadingClock.current = { scope: workflowScope, started: performance.now() };
     const reportReadProgress = (kind, progress) =>
       setSourceProgress((previous) => ({
         ...(previous?.scope === workflowScope ? previous : { scope: workflowScope }),
@@ -1826,7 +1826,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       const onRetry = ({ detail: { retry, active } }) => {
         if (active) {
           queries.add(retry);
-          unstableRead.current = true;
         } else queries.delete(retry);
         setRetrying(queries.size > 0);
       };
@@ -2159,15 +2158,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     );
     const governedCheck = checkActive && hasMpsSource();
     const demandLoading = governedCheck && primaryReads.some((item) => item.pending);
-    const targetNeeded =
-      active && businessReadsReady && ['constraints', 'capacity', 'report'].includes(step);
-    const fastReady =
-      checkActive &&
-      demandSourcesActive &&
-      !demandLoading &&
-      draft.products.length > 0 &&
-      currentShipment?.rows?.length > 0 &&
-      primaryReads.every((item) => !item.issue && item.status !== '缺少输入');
+    const targetNeeded = active && businessReadsReady;
     react.useEffect(() => {
       if (!hasMpsSource() || !targetNeeded || inventoryReadScope.current === workflowScope) return;
       let current = true;
@@ -2178,45 +2169,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         current = false;
       };
     }, [targetNeeded, workflowScope, draft.inventoryTargetsRead?.status]);
-    react.useEffect(() => {
-      if (!hasMpsSource() || !fastReady || !loadingClock.current || unstableRead.current) return;
-      if (performance.now() - loadingClock.current.started > 20000) return;
-      if (
-        inventoryReadScope.current === workflowScope ||
-        inventoryPrefetchScope.current === workflowScope
-      )
-        return;
-      let idle;
-      const cancel = () => {
-        if (idle !== undefined) window.cancelIdleCallback(idle);
-        idle = undefined;
-      };
-      const schedule = () => {
-        cancel();
-        if (!window.requestIdleCallback || !canPrefetchMps() || unstableRead.current) return;
-        idle = window.requestIdleCallback(() => {
-          idle = undefined;
-          if (
-            generation.current === readEpoch &&
-            inventoryReadScope.current !== workflowScope &&
-            inventoryPrefetchScope.current !== workflowScope &&
-            canPrefetchMps() &&
-            !unstableRead.current
-          )
-            void syncInventoryTargets({ prefetch: true });
-        });
-      };
-      schedule();
-      document.addEventListener('visibilitychange', schedule);
-      window.addEventListener('offline', cancel);
-      navigator.connection?.addEventListener?.('change', schedule);
-      return () => {
-        cancel();
-        document.removeEventListener('visibilitychange', schedule);
-        window.removeEventListener('offline', cancel);
-        navigator.connection?.removeEventListener?.('change', schedule);
-      };
-    }, [fastReady, workflowScope]);
     const secondaryReads = governedCheck
       ? [
           loadingItem(
@@ -2888,11 +2840,12 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 'button',
                 {
                   className: 'dc-primary',
-                  disabled: !evaluationMonths.includes(month),
+                  disabled: !evaluationMonths.includes(month) || duplicateVersionName,
                   onClick: () => {
                     const start = currentMonth();
-                    if (month < start || month > monthOffset(start, 2)) return;
-                    const id = nextMpsDraftId(new Set(drafts.map((row) => row.id))),
+                    if (month < start || month > monthOffset(start, 2) || duplicateVersionName)
+                      return;
+                    const id = versionId,
                       base = drafts.find((entry) => entry.id === reference);
                     const next = {
                       ...(base ? structuredClone(base) : makeDraft(id, month)),
@@ -2927,7 +2880,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                             demandImports: undefined,
                           }
                         : {}),
-                      name: versionName.trim() || makeDraft(id, month).name,
+                      name: newVersionName,
                     };
                     clearFiles();
                     saveLocal({ drafts: [...drafts, next], selected: id });
@@ -2961,6 +2914,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 onChange: (event) => setVersionName(event.target.value),
               }),
             ),
+            duplicateVersionName &&
+              h('p', { role: 'alert' }, '同一评估月份已存在同名版本，请修改版本名称。'),
             h(
               'label',
               {},
@@ -2977,7 +2932,9 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                   { value: '' },
                   hasMpsSource() ? '不复制已读输入' : '不复制本地输入，使用演示产品',
                 ),
-                drafts.map((entry) => h('option', { key: entry.id, value: entry.id }, entry.name)),
+                drafts.map((entry) =>
+                  h('option', { key: entry.id, value: entry.id }, candidateLabel(entry)),
+                ),
               ),
             ),
           ),
@@ -3002,7 +2959,9 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 value: compareId,
                 onChange: (event) => setCompareId(event.target.value),
               },
-              drafts.map((entry) => h('option', { key: entry.id, value: entry.id }, entry.name)),
+              drafts.map((entry) =>
+                h('option', { key: entry.id, value: entry.id }, candidateLabel(entry)),
+              ),
             ),
           ),
           h(
