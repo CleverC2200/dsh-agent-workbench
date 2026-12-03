@@ -1440,7 +1440,6 @@ test('模型双期预测沿用四项统计，明细保留物料组及零数量',
 test('同比缺一年时预览按两年计算并列出有效年份', async (t) => {
   const { frame, contexts } = await mpsPage(t, config, (query) => {
     const result = fixture(query);
-    if (query.queryId === 'category-history.count') result.rows[0].total *= 2;
     if (query.queryId === 'category-history.detail')
       result.rows.forEach((row) => {
         if (row.stat_month.startsWith('2022')) row.dimension_act_dl_qty = null;
