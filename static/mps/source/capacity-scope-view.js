@@ -47,7 +47,7 @@ export function createCapacityScopeView(react) {
     const resourceId = workshopLines.some((row) => row.resourceId === selection.resourceId)
       ? selection.resourceId
       : '';
-    const scope = { month, base, workshop, resourceId };
+    const scope = { month, base, workshop, resourceId, category: filters.category };
     const selected = selectCapacityScope(report, scope, level);
     const odmDemand =
       showOdmDemand && workshop === undefined && !resourceId
@@ -222,10 +222,25 @@ export function createCapacityScopeView(react) {
         月份: row.month,
         基地: row.base,
         SKU: row.code,
+        产品名称: row.name,
         问题: row.reason,
         源表: row.sourceTable,
         字段: row.fields,
       }));
+    const seriesRows = selected.tunnelSeries.map((row) => ({
+      月份: row.month,
+      基地: row.base,
+      车间: row.workshop || '车间归属待补',
+      隧道号: row.tunnel || '隧道号待补',
+      源系列: row.series,
+      产品编码: row.products.map((product) => product.code).join('；'),
+      产品名称: row.products.map((product) => product.name).join('；'),
+      分配生产天数: row.days,
+      标准日产件数: row.dailyPieces,
+      需求件数: row.demandPieces,
+      产能件数: row.capacityPieces,
+      结余件数: row.balancePieces,
+    }));
     const exportWorkbook = () =>
       downloadWorkbook(
         `${month}-设备范围与产品占用.xlsx`,
@@ -261,6 +276,7 @@ export function createCapacityScopeView(react) {
                 ]
               : equipmentRows,
           ],
+          ['隧道系列明细', seriesRows],
           ['设备归属问题', issueRows],
           ['无设备关联需求', unassignedRows],
         ]
@@ -323,6 +339,40 @@ export function createCapacityScopeView(react) {
             scheduleState(resourceIds, row),
           ]),
           odmDemandFooter(odmDemand, level === 'category' ? 1 : 5, numberText),
+        ),
+        scopeTable(
+          '隧道系列明细',
+          [
+            '基地',
+            '车间',
+            '隧道号',
+            '源系列',
+            '产品编码',
+            '产品名称',
+            '分配生产天数',
+            '标准日产件数',
+            '需求件数',
+            '产能件数',
+            '结余件数',
+          ],
+          seriesRows.map((row) => [
+            row.基地,
+            row.车间,
+            row.隧道号,
+            row.源系列,
+            row.产品编码,
+            row.产品名称,
+            numberText(row.分配生产天数),
+            numberText(row.标准日产件数),
+            numberText(row.需求件数),
+            numberText(row.产能件数),
+            numberText(row.结余件数),
+          ]),
+        ),
+        h(
+          'p',
+          { className: 'wf-note' },
+          '有效生产天数在本轮纳入的源系列之间均分，筛选不重新分配。需求件数按排产分配及设备占用份额计入一次，未分配需求在大类汇总单列。',
         ),
         renderTablePagination(h, {
           label: '所选设备范围产品需求',
