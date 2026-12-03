@@ -1,7 +1,7 @@
 import { formatChainValue } from './full-chain-display';
 import { formatFactValue } from './fact-display';
 import { QueryErrors } from './query-errors';
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useState } from 'react';
 import { LocalQueryForm } from './local-query-form';
 import { PlanPagination } from './plan-pagination';
 import { DashboardTableSkeleton } from '../inventory-aqkc/source/inventory-light-plugins/src/dsh-ui/workbench-loading';
@@ -59,6 +59,7 @@ export function OriginalBusinessList({
   onPageSize,
   renderCell,
   renderSummaryCell,
+  renderFilter,
   toolbarActions,
   quickFilterActions,
   emptyMessage = '暂无符合条件的数据。',
@@ -104,7 +105,7 @@ export function OriginalBusinessList({
         ),
       ]
     : selectedColumns;
-  const table = useRef<HTMLTableElement>(null);
+  const [table, setTable] = useState<HTMLTableElement | null>(null);
   const resizable = Boolean(view.resizableColumns);
   const widthOf = (column: { field: string; format?: string }) =>
     columnWidths[column.field] ??
@@ -122,8 +123,8 @@ export function OriginalBusinessList({
   const [offsets, setOffsets] = useState<Record<string, number>>({});
   const columnKey = columns.map((column: any) => column.field).join(':');
   useLayoutEffect(() => {
-    if (!fc || !table.current) return;
-    const element = table.current;
+    if (!fc || !table) return;
+    const element = table;
     const measure = () => {
       let left = 0;
       const next: Record<string, number> = {};
@@ -139,8 +140,9 @@ export function OriginalBusinessList({
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    element.querySelectorAll('thead th').forEach((header) => observer.observe(header));
     return () => observer.disconnect();
-  }, [fc, columnKey, frozen]);
+  }, [fc, table, columnKey, frozen]);
   const fixedStyle = (field: string): React.CSSProperties | undefined =>
     fc && frozen.includes(field) && field !== 'missing_actualQty'
       ? {
@@ -186,7 +188,7 @@ export function OriginalBusinessList({
     );
   const rawTable = (
     <table
-      ref={table}
+      ref={fc ? setTable : undefined}
       data-resizable={resizable || undefined}
       style={
         resizable
@@ -487,42 +489,43 @@ export function OriginalBusinessList({
             .map((f: any) => (
               <label key={f.name} className={fc ? css.filterField : undefined}>
                 <span>{f.label}</span>
-                {f.selectOptions && (fc || qll) ? (
-                  <WarehouseSelect
-                    label={f.label}
-                    compact
-                    disabled={false}
-                    value={filters[f.name] ?? ''}
-                    options={[
-                      { id: '', name: '全部' },
-                      ...f.selectOptions.map((value: string) => ({ id: value, name: value })),
-                    ]}
-                    onChange={(value) => onFilter(f.name, value)}
-                  />
-                ) : f.selectOptions ? (
-                  <Select
-                    aria-label={f.label}
-                    placeholder="全部"
-                    value={filters[f.name] ?? ''}
-                    options={f.selectOptions.map((value: string) => ({ value, label: value }))}
-                    onChange={(value: string) => onFilter(f.name, value)}
-                  />
-                ) : fc ? (
-                  <WorkbenchSearch
-                    label={f.label}
-                    value={filters[f.name] ?? ''}
-                    placeholder={f.placeholder ?? `搜索${f.label}`}
-                    onChange={(value) => onFilter(f.name, value)}
-                  />
-                ) : (
-                  <Input
-                    aria-label={f.label}
-                    placeholder={f.placeholder ?? (fc ? `请输入${f.label}` : undefined)}
-                    maxLength={100}
-                    value={filters[f.name] ?? ''}
-                    onChange={(value: string) => onFilter(f.name, value)}
-                  />
-                )}
+                {renderFilter?.(f.name) ??
+                  (f.selectOptions && (fc || qll) ? (
+                    <WarehouseSelect
+                      label={f.label}
+                      compact
+                      disabled={false}
+                      value={filters[f.name] ?? ''}
+                      options={[
+                        { id: '', name: '全部' },
+                        ...f.selectOptions.map((value: string) => ({ id: value, name: value })),
+                      ]}
+                      onChange={(value) => onFilter(f.name, value)}
+                    />
+                  ) : f.selectOptions ? (
+                    <Select
+                      aria-label={f.label}
+                      placeholder="全部"
+                      value={filters[f.name] ?? ''}
+                      options={f.selectOptions.map((value: string) => ({ value, label: value }))}
+                      onChange={(value: string) => onFilter(f.name, value)}
+                    />
+                  ) : fc ? (
+                    <WorkbenchSearch
+                      label={f.label}
+                      value={filters[f.name] ?? ''}
+                      placeholder={f.placeholder ?? `搜索${f.label}`}
+                      onChange={(value) => onFilter(f.name, value)}
+                    />
+                  ) : (
+                    <Input
+                      aria-label={f.label}
+                      placeholder={f.placeholder ?? (fc ? `请输入${f.label}` : undefined)}
+                      maxLength={100}
+                      value={filters[f.name] ?? ''}
+                      onChange={(value: string) => onFilter(f.name, value)}
+                    />
+                  ))}
               </label>
             ))}
           {!fc && quickFilters}

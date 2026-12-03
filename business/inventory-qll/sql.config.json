@@ -51542,6 +51542,10 @@
         ],
         "filters": [
           {
+            "name": "warehouse_code",
+            "label": "分仓名称"
+          },
+          {
             "name": "base",
             "label": "基地名称",
             "selectOptions": ["华东", "华南", "濮阳", "西南", "遂平", "郑州"]

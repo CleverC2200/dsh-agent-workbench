@@ -4625,16 +4625,17 @@ body,
 }
 .agent-root .fc-compact-kpis .kpi-card {
   display: flex;
-  min-height: 0;
+  min-height: 96px;
   flex-direction: column;
-  padding: 8px;
+  justify-content: center;
+  padding: 12px 14px;
 }
 .agent-root .fc-compact-kpis > :last-child {
   grid-column: auto;
 }
 .agent-root .fc-compact-kpis .kpi-title {
   min-height: 18px;
-  font-size: 11px;
+  font-size: 14px;
 }
 .agent-root .fc-compact-kpis .kpi-card .kpi-value {
   display: flex;
@@ -5073,8 +5074,10 @@ input:focus-visible,
   display: flex;
   flex: 0 0 auto;
   overflow-x: auto;
-  background: #fff;
-  border-bottom: 1px solid #e3e6ea;
+  padding: 2px;
+  border: 1px solid #e3e6ea;
+  border-radius: 8px;
+  background: #f6f7f9;
 }
 .warehouse-group-tabs > button {
   position: relative;
@@ -5082,7 +5085,7 @@ input:focus-visible,
   min-height: 31px;
   padding: 4px 12px;
   border: 0;
-  border-radius: 0;
+  border-radius: 6px;
   color: #555d68;
   background: transparent;
   font-size: 11px;
@@ -5095,12 +5098,8 @@ input:focus-visible,
 }
 .warehouse-group-tabs > button[aria-selected='true'] {
   color: #df1732;
-}
-.warehouse-group-tabs > button[aria-selected='true']::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 0;
-  border-bottom: 2px solid #df1732;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(18 24 33 / 12%);
 }
 .warehouse-group-tabs > button:focus-visible {
   outline: 2px solid #df1732;
