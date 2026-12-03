@@ -1,3 +1,4 @@
+import { mountPagination } from './mount-pagination';
 import { call, ask } from '../../../shared/channel.js';
 import { openWarningDetail } from './warning-detail.js';
 const esc = (v) =>
@@ -19,7 +20,11 @@ function modal(title, note, onClose) {
     previous?.focus();
   };
   const key = (e) => {
-    if (document.querySelector('.wd-mask')) return;
+    if (
+      document.querySelector('.wd-mask') ||
+      (e.key === 'Escape' && e.target?.closest?.('[role="listbox"]'))
+    )
+      return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -254,9 +259,12 @@ export function combineWarnings(_board, events, _range) {
     );
 }
 export async function openWarningList(board, context) {
+  let unmountPager;
+  let pageSize = 10;
   const view = modal(
     '预警列表',
     '当前预警按严重优先、最近检测优先展示；已恢复事件待用户关闭后进入历史。仅展示检测任务生成的预警；合并留痕默认隐藏。',
+    () => unmountPager?.(),
   );
   let state,
     tab = 'active',
@@ -271,6 +279,8 @@ export async function openWarningList(board, context) {
     return;
   }
   function draw() {
+    if (!view.main.isConnected) return;
+    unmountPager?.();
     const current = combineWarnings(board, state.events, context.cutoff);
     const history = state.events
       .filter(
@@ -289,8 +299,8 @@ export async function openWarningList(board, context) {
         .toLowerCase()
         .includes(query.toLowerCase()),
     );
-    const rows = all.slice(page * 10, page * 10 + 10);
-    view.main.innerHTML = `<div class="audit-tabs"><button data-tab="active" class="${tab === 'active' ? 'active' : ''}">当前预警 <b>${current.length}</b></button><button data-tab="history" class="${tab === 'history' ? 'active' : ''}">历史预警</button></div><div class="audit-tools"><input type="search" placeholder="搜索指标、对象或统计期间" aria-label="搜索预警" value="${esc(query)}">${tab === 'history' ? `<label><input type="checkbox" data-merged ${showMerged ? 'checked' : ''}>显示合并留痕</label>` : ''}<span>共 ${all.length} 条</span></div><div class="am-table audit-event-table"><table><thead><tr><th>异常对象 / 指标</th><th>检测范围 / 期间</th><th>风险 / 状态</th><th>来源</th><th>最近检测 / 恢复时间</th><th>操作</th></tr></thead><tbody>${rows.map((e) => `<tr><td><strong>${esc(e.scope)}</strong><small>${esc(e.metric)}</small></td><td>${esc(e.scopeType)}<small>${esc(e.period)}</small></td><td><span class="audit-status ${e.level === '严重' ? 'risk' : e.level === '健康' ? 'healthy' : 'warning'}">${esc(e.level || '预警')}</span><small>${esc(e.isSnapshot ? '即时风险' : e.eventStatus)}</small></td><td>${esc(e.source || '指标检测')}</td><td>${esc(date(e.recoveredAt || e.lastChecked || e.first))}</td><td><button data-detail="${esc(e.id)}">查看详情</button></td></tr>`).join('')}</tbody></table>${rows.length ? '' : `<div class="am-empty">${tab === 'active' ? '暂无活跃预警。检测到异常后将在这里展示。' : '暂无已关闭的历史预警。失败执行请在“执行记录”中查看。'}</div>`}</div><footer class="audit-pagination"><span>第 ${page + 1} / ${Math.max(1, Math.ceil(all.length / 10))} 页</span><button data-prev ${page === 0 ? 'disabled' : ''}>上一页</button><button data-next ${(page + 1) * 10 >= all.length ? 'disabled' : ''}>下一页</button></footer>`;
+    const rows = all.slice(page * pageSize, (page + 1) * pageSize);
+    view.main.innerHTML = `<div class="audit-tabs"><button data-tab="active" class="${tab === 'active' ? 'active' : ''}">当前预警 <b>${current.length}</b></button><button data-tab="history" class="${tab === 'history' ? 'active' : ''}">历史预警</button></div><div class="audit-tools"><input type="search" placeholder="搜索指标、对象或统计期间" aria-label="搜索预警" value="${esc(query)}">${tab === 'history' ? `<label><input type="checkbox" data-merged ${showMerged ? 'checked' : ''}>显示合并留痕</label>` : ''}<span>共 ${all.length} 条</span></div><div class="am-table audit-event-table"><table><thead><tr><th>异常对象 / 指标</th><th>检测范围 / 期间</th><th>风险 / 状态</th><th>来源</th><th>最近检测 / 恢复时间</th><th>操作</th></tr></thead><tbody>${rows.map((e) => `<tr><td><strong>${esc(e.scope)}</strong><small>${esc(e.metric)}</small></td><td>${esc(e.scopeType)}<small>${esc(e.period)}</small></td><td><span class="audit-status ${e.level === '严重' ? 'risk' : e.level === '健康' ? 'healthy' : 'warning'}">${esc(e.level || '预警')}</span><small>${esc(e.isSnapshot ? '即时风险' : e.eventStatus)}</small></td><td>${esc(e.source || '指标检测')}</td><td>${esc(date(e.recoveredAt || e.lastChecked || e.first))}</td><td><button data-detail="${esc(e.id)}">查看详情</button></td></tr>`).join('')}</tbody></table>${rows.length ? '' : `<div class="am-empty">${tab === 'active' ? '暂无活跃预警。检测到异常后将在这里展示。' : '暂无已关闭的历史预警。失败执行请在“执行记录”中查看。'}</div>`}</div><div data-audit-pager></div>`;
     view.main.querySelectorAll('[data-tab]').forEach(
       (b) =>
         (b.onclick = () => {
@@ -314,14 +324,22 @@ export async function openWarningList(board, context) {
       page = 0;
       draw();
     });
-    view.main.querySelector('[data-prev]').onclick = () => {
-      page--;
-      draw();
-    };
-    view.main.querySelector('[data-next]').onclick = () => {
-      page++;
-      draw();
-    };
+    unmountPager = mountPagination(view.main.querySelector('[data-audit-pager]'), {
+      ariaLabel: '预警列表分页',
+      page: page + 1,
+      pageSize,
+      totalCount: all.length,
+      loading: false,
+      onPageChange: (n) => {
+        page = n - 1;
+        draw();
+      },
+      onPageSizeChange: (size) => {
+        pageSize = size;
+        page = 0;
+        draw();
+      },
+    });
     view.main.querySelectorAll('[data-detail]').forEach(
       (b) =>
         (b.onclick = () => {

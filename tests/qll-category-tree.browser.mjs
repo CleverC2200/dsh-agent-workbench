@@ -138,7 +138,8 @@ test(
     await leaf.getByRole('button', { name: '下一页' }).click();
     await expect(leaf.locator('tbody tr')).toHaveCount(2);
     assert.equal(calls.at(-1).offset, 10);
-    await leaf.getByRole('combobox', { name: '状态快捷筛选' }).selectOption('1');
+    await leaf.getByRole('button', { name: '状态快捷筛选' }).click();
+    await page.getByRole('option', { name: '缺货', exact: true }).click();
     await expect(leaf.locator('tbody tr')).toHaveCount(1);
     assert.equal(calls.at(-1).offset, 0);
     assert.equal(calls.at(-1).parent_organization, '郑州');

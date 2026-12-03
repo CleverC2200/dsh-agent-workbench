@@ -134,6 +134,20 @@ test('hierarchy uses distinct branch codes and province keys, aggregates before 
   }
 });
 
+test('snapshot tree counts filtered groups and both paths bind organization and SKU filters before aggregation', () => {
+  for (const [id, query] of Object.entries(config.queries)) {
+    if (!id.includes('category-tree.')) continue;
+    assert.equal(query.parameterSpec.gea_p9107.name, 'tree_organization_search');
+    assert.match(query.request.sql, /LOWER\(n\.organization_name\) LIKE LOWER\(:gea_p9107\)/);
+    assert.doesNotMatch(query.request.sql, /:gea_p9100 <> 'sku' OR :gea_p9103 IS NULL/);
+    assert.doesNotMatch(query.request.sql, /OVER\s*\(/i);
+    if (id.startsWith('snapshot.')) {
+      assert.ok(query.resultColumns.includes('tree_total'));
+      assert.match(query.request.sql, /COUNT\(1\) AS tree_total FROM tree_nodes/);
+    }
+  }
+});
+
 test('category snapshots reuse the card read and keep base and branch dates independent', async () => {
   const calls = [];
   const execute = async (_request, options) => {

@@ -487,7 +487,7 @@ export function OriginalBusinessList({
             .map((f: any) => (
               <label key={f.name} className={fc ? css.filterField : undefined}>
                 <span>{f.label}</span>
-                {f.selectOptions && fc ? (
+                {f.selectOptions && (fc || qll) ? (
                   <WarehouseSelect
                     label={f.label}
                     compact
