@@ -1594,6 +1594,8 @@ async function loadItemPage(kind, patch = {}) {
       ? $('itemInventoryPanel').querySelector('tbody')
       : $('itemCoordinationTable').tBodies[0];
   placeholder(body, '正在读取当前页…');
+  body.rows[0].cells[0].classList.add('order-page-loading');
+  body.rows[0].cells[0].setAttribute('role', 'status');
   try {
     const paint = (result, ages = null, owners = null) => {
       if (signal.aborted || !activeRead.current()) return;

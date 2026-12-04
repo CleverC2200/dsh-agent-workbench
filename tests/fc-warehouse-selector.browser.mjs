@@ -562,6 +562,7 @@ test('FC aging exposes immediate risk filters, leading risk column and ten-row s
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const calls = [],
     errors = [];
+  const secondPage = Promise.withResolvers();
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('http://127.0.0.1:19486/**', async (route) => {
     if (route.request().method() !== 'POST')
@@ -570,6 +571,7 @@ test('FC aging exposes immediate risk filters, leading risk column and ten-row s
         body: `<style>${css}</style><main id="app"></main><script id="agent-sql-direct" type="application/json">{"path":"/api/agents/inventory-fc/query","token":"fixture-only"}</script><script>${js}</script>`,
       });
     const { queryId: id, parameters: values } = route.request().postDataJSON();
+    if (id === 'batch-age.atomic' && values.offset === 10) await secondPage.promise;
     if (['summary.snapshot', 'summary.bootstrap'].includes(id))
       return route.fulfill({
         json: {
@@ -651,6 +653,14 @@ test('FC aging exposes immediate risk filters, leading risk column and ten-row s
   await list.getByRole('button', { name: 'TEST-SKU-0', exact: true }).click();
   const pager = list.getByRole('navigation', { name: '货龄结构分页' });
   await pager.getByRole('button', { name: '下一页' }).click();
+  try {
+    await expect(list.getByRole('status', { name: '货龄结构加载中' })).toBeVisible();
+    await expect(list.getByRole('columnheader', { name: '风险状态' })).toBeVisible();
+    await expect(list.getByRole('heading', { name: /货龄结构/ })).toBeVisible();
+    await expect(pager.getByRole('button', { name: '下一页' })).toBeDisabled();
+  } finally {
+    secondPage.resolve();
+  }
   await expect(list.locator('tbody tr').first()).toContainText('TEST-SKU-10');
   const agingReads = calls.filter((c) => c.id === 'batch-age.atomic');
   assert.equal(agingReads.length, 2);
@@ -1334,6 +1344,20 @@ test('replenishment quick filters use server scope, product links expand inline 
   await scroll.evaluate((node) => {
     node.scrollLeft = 800;
   });
+  assert.ok(await scroll.evaluate((node) => node.scrollLeft > 400));
+  for (const field of ['sku', 'material_name']) {
+    const table = scroll.locator(':scope > .replenishment-table');
+    const heading = await table
+      .locator(':scope > thead > tr > [data-column="' + field + '"]')
+      .boundingBox();
+    const value = await table
+      .locator(':scope > tbody > tr:first-child > [data-column="' + field + '"]')
+      .boundingBox();
+    assert.ok(
+      Math.abs(heading.x - value.x) < 1 && Math.abs(heading.width - value.width) < 1,
+      field + ' header lines up with its values',
+    );
+  }
   const after = await resources.boundingBox();
   assert.ok(Math.abs(after.x - box.x) < 3, 'inline resource panel keeps its position');
   assert.ok(Math.abs((await frozenProduct.boundingBox()).x - productX) < 2);

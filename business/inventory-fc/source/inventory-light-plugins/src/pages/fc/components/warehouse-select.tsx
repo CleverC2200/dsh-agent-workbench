@@ -9,9 +9,11 @@ export function WarehouseSelect({
   options,
   disabled,
   onChange,
+  onOpen,
   label = '选择分仓',
   compact = false,
 }: {
+  onOpen?: () => void;
   value: string;
   values?: string[];
   onValuesChange?: (values: string[]) => void;
@@ -36,6 +38,7 @@ export function WarehouseSelect({
     trigger.current?.focus();
   };
   const show = () => {
+    onOpen?.();
     setActive(
       Math.max(
         0,

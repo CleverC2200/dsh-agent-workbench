@@ -87,7 +87,9 @@ test(
           : queryId.startsWith('source.')
             ? [row('', '')]
             : p.level === 'category'
-              ? [row('汤圆', '汤圆')]
+              ? p.tree_search === '%不存在%'
+                ? []
+                : [row('汤圆', '汤圆')]
               : p.level === 'organization'
                 ? [
                     row(
@@ -132,8 +134,9 @@ test(
     await expect(leaf.getByRole('columnheader', { name: '分仓大日期库存（>90天）' })).toHaveCount(
       0,
     );
-    await expect(leaf.locator('thead tr > th')).toHaveCount(13);
-    await expect(leaf.locator('tbody tr').first().locator('td')).toHaveCount(13);
+    await expect(leaf.getByRole('columnheader', { name: /分仓目标/ })).toHaveCount(0);
+    await expect(leaf.locator('thead tr > th')).toHaveCount(11);
+    await expect(leaf.locator('tbody tr').first().locator('td')).toHaveCount(11);
     await expect(leaf.getByTitle('123,456.78件', { exact: true }).first()).toHaveText('12.35万件');
     await leaf.getByRole('button', { name: '下一页' }).click();
     await expect(leaf.locator('tbody tr')).toHaveCount(2);
@@ -208,6 +211,23 @@ test(
       );
     }
     await page.setViewportSize({ width: 1280, height: 900 });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByRole('button', { name: '组织', exact: true }).click();
+    await page.getByRole('option', { name: '长沙分仓（A020）' }).click();
+    const keyword = page.getByRole('textbox', { name: '检索 SKU' });
+    await keyword.fill('不存在');
+    await keyword.press('Enter');
+    await expect(page.getByText('暂无符合条件的数据')).toBeVisible();
+    const latest = calls.filter((call) => call.level === 'category').at(-1);
+    assert.equal(latest.queryId, 'category-tree.branch');
+    assert.equal(latest.parent_organization, 'A020');
+    assert.equal(latest.tree_search, '%不存在%');
+    await keyword.fill('');
+    await page.getByRole('button', { name: '查询', exact: true }).click();
+    await expect(page.getByRole('button', { name: '汤圆', exact: true })).toBeVisible();
+    await expect(page.getByRole('cell', { name: '12.35万件', exact: true }).first()).toBeVisible();
+    await page.getByRole('button', { name: '清空筛选', exact: true }).click();
+    await expect(page.getByRole('cell', { name: '24.69万件', exact: true }).first()).toBeVisible();
     const evidence = process.env.QLL_TREE_EVIDENCE;
     if (evidence) {
       await mkdir(evidence, { recursive: true });

@@ -1,3 +1,4 @@
+import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import React, { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { AgentSqlConfig } from '../../../../../shared/sql-config';
 import { LocalQueryForm } from '../../../../../shared/local-query-form';
@@ -7,7 +8,6 @@ import { currentOrderStatus, ORDER_STATUSES } from '../../../fc/src/lib/current-
 import { useFcWorkflow } from './configured-fc-list';
 import { fcWarehouseStatus } from './fc-warehouse-presentation';
 import { PlanPagination } from '../../../../../shared/plan-pagination';
-import { DashboardTableSkeleton } from '../dsh-ui/workbench-loading';
 import { ColumnResizeHandle } from '../../../../../shared/table-column-controls';
 import { downloadWorkbook } from '../dsh-ui/workbook';
 import {
@@ -66,6 +66,10 @@ function OrderLines({
 }) {
   const [page, setPage] = useState(1);
   const [state, setState] = useState<ReadState<Line>>({ kind: 'loading' });
+  const [pendingPage, setPendingPage] = useState<{ page: number; total: number } | null>(null);
+  useEffect(() => {
+    if (state.kind !== 'loading') setPendingPage(null);
+  }, [state.kind]);
   const [widths, setWidths] = useState<Record<string, number>>({});
   useEffect(() => {
     const controller = new AbortController();
@@ -94,9 +98,7 @@ function OrderLines({
   return (
     <section aria-label={`${order.order_no}订单明细`} className={css.details}>
       <b>订单明细</b>
-      {state.kind === 'loading' ? (
-        <DashboardTableSkeleton label="订单明细加载中" />
-      ) : state.kind === 'failed' ? (
+      {state.kind === 'failed' ? (
         <p role="alert">{state.message}</p>
       ) : (
         <>
@@ -134,32 +136,44 @@ function OrderLines({
                 </tr>
               </thead>
               <tbody>
-                {state.data.rows.map((row) => (
-                  <tr key={row.sku}>
-                    <td>
-                      {text(row.sku)} {text(row.material_name)}
-                    </td>
-                    {[row.demand, row.allocated, row.remaining, row.shortage].map(
-                      (value, index) => (
-                        <td key={index}>{qty(value)}</td>
-                      ),
-                    )}
-                  </tr>
-                ))}
+                {state.kind === 'loading' ? (
+                  <TableLoadingRows columns={lineLabels.length} label="订单明细加载中" />
+                ) : (
+                  state.data.rows.map((row) => (
+                    <tr key={row.sku}>
+                      <td>
+                        {text(row.sku)} {text(row.material_name)}
+                      </td>
+                      {[row.demand, row.allocated, row.remaining, row.shortage].map(
+                        (value, index) => (
+                          <td key={index}>{qty(value)}</td>
+                        ),
+                      )}
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
-          {!state.data.rows.length && <p>暂无订单明细。</p>}
-          <PlanPagination
-            ariaLabel="订单明细分页"
-            totalCount={state.data.total}
-            page={page}
-            pageSize={10}
-            maxPageSize={10}
-            loading={false}
-            onPageChange={setPage}
-            onPageSizeChange={() => setPage(1)}
-          />
+          {state.kind === 'ready' && !state.data.rows.length && <p>暂无订单明细。</p>}
+          {(state.kind === 'ready' || pendingPage?.page === page) && (
+            <PlanPagination
+              ariaLabel="订单明细分页"
+              totalCount={state.kind === 'ready' ? state.data.total : pendingPage?.total}
+              page={page}
+              pageSize={10}
+              maxPageSize={10}
+              loading={state.kind === 'loading'}
+              onPageChange={(next) => {
+                setPendingPage({
+                  page: next,
+                  total: state.kind === 'ready' ? state.data.total : 0,
+                });
+                setPage(next);
+              }}
+              onPageSizeChange={() => setPage(1)}
+            />
+          )}
         </>
       )}
     </section>
@@ -193,6 +207,10 @@ export function FcCurrentOrders({
     [pageSize, setPageSize] = useState(10);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [state, setState] = useState<ReadState<Order>>({ kind: 'loading' });
+  const [pendingPage, setPendingPage] = useState<{ page: number; total: number } | null>(null);
+  useEffect(() => {
+    if (state.kind !== 'loading') setPendingPage(null);
+  }, [state.kind]);
   const [identityRevision, reloadIdentity] = useState(0);
   const [widths, setWidths] = useState<Record<string, number>>({});
   const [selection, setSelection] = useState<
@@ -429,9 +447,7 @@ export function FcCurrentOrders({
           </span>
         )}
       </div>
-      {state.kind === 'loading' ? (
-        <DashboardTableSkeleton label="当前订单加载中" embedded />
-      ) : state.kind === 'failed' ? (
+      {state.kind === 'failed' ? (
         <p className={css.error} role="alert">
           {state.message}
         </p>
@@ -457,9 +473,20 @@ export function FcCurrentOrders({
                   <th className={css.selection}>
                     <SelectionCheckbox
                       aria-label="全选本页订单"
-                      checked={state.data.rows.length > 0 && state.data.rows.every(selected)}
-                      mixed={state.data.rows.some(selected) && !state.data.rows.every(selected)}
-                      onChange={(event) => selectRows(state.data.rows, event.target.checked)}
+                      disabled={state.kind === 'loading'}
+                      checked={
+                        state.kind === 'ready' &&
+                        state.data.rows.length > 0 &&
+                        state.data.rows.every(selected)
+                      }
+                      mixed={
+                        state.kind === 'ready' &&
+                        state.data.rows.some(selected) &&
+                        !state.data.rows.every(selected)
+                      }
+                      onChange={(event) =>
+                        state.kind === 'ready' && selectRows(state.data.rows, event.target.checked)
+                      }
                     />
                   </th>
                   {orderLabels.map((label) => (
@@ -480,84 +507,88 @@ export function FcCurrentOrders({
                 </tr>
               </thead>
               <tbody>
-                {state.data.rows.map((row) => (
-                  <React.Fragment key={orderKey(row)}>
-                    <tr
-                      aria-selected={selected(row)}
-                      className={selected(row) ? css.selectedRow : undefined}
-                    >
-                      <td className={css.selection}>
-                        <SelectionCheckbox
-                          aria-label={`选择订单${row.order_no}`}
-                          checked={selected(row)}
-                          onChange={(event) => selectRows([row], event.target.checked)}
-                        />
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className={css.order}
-                          aria-label={`${expanded.has(orderKey(row)) ? '收起' : '展开'}订单${row.order_no}`}
-                          aria-expanded={expanded.has(orderKey(row))}
-                          onClick={() =>
-                            setExpanded((previous) => {
-                              const next = new Set(previous);
-                              const key = orderKey(row);
-                              if (next.has(key)) next.delete(key);
-                              else next.add(key);
-                              return next;
-                            })
+                {state.kind === 'loading' ? (
+                  <TableLoadingRows columns={orderLabels.length + 1} label="当前订单加载中" />
+                ) : (
+                  state.data.rows.map((row) => (
+                    <React.Fragment key={orderKey(row)}>
+                      <tr
+                        aria-selected={selected(row)}
+                        className={selected(row) ? css.selectedRow : undefined}
+                      >
+                        <td className={css.selection}>
+                          <SelectionCheckbox
+                            aria-label={`选择订单${row.order_no}`}
+                            checked={selected(row)}
+                            onChange={(event) => selectRows([row], event.target.checked)}
+                          />
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className={css.order}
+                            aria-label={`${expanded.has(orderKey(row)) ? '收起' : '展开'}订单${row.order_no}`}
+                            aria-expanded={expanded.has(orderKey(row))}
+                            onClick={() =>
+                              setExpanded((previous) => {
+                                const next = new Set(previous);
+                                const key = orderKey(row);
+                                if (next.has(key)) next.delete(key);
+                                else next.add(key);
+                                return next;
+                              })
+                            }
+                          >
+                            {row.order_no}
+                          </button>
+                        </td>
+                        <td>
+                          <span className="fc-warehouse-cell">
+                            {text(row.warehouse_name || row.warehouse_code)}
+                            {fcWarehouseStatus(row.warehouse_code ?? '') && (
+                              <span className="warehouse-select-status">已关仓</span>
+                            )}
+                          </span>
+                        </td>
+                        <td>{text(row.customer_name || row.customer_code)}</td>
+                        <td>{text(row.created_at?.slice(0, 10) ?? null)}</td>
+                        <td>{qty(row.sku_count)}</td>
+                        <td>{qty(row.demand)}</td>
+                        <td>{qty(row.allocated)}</td>
+                        <td
+                          className={
+                            row.remaining !== null && row.remaining > 0 ? 'danger-text' : undefined
                           }
                         >
-                          {row.order_no}
-                        </button>
-                      </td>
-                      <td>
-                        <span className="fc-warehouse-cell">
-                          {text(row.warehouse_name || row.warehouse_code)}
-                          {fcWarehouseStatus(row.warehouse_code ?? '') && (
-                            <span className="warehouse-select-status">已关仓</span>
-                          )}
-                        </span>
-                      </td>
-                      <td>{text(row.customer_name || row.customer_code)}</td>
-                      <td>{text(row.created_at?.slice(0, 10) ?? null)}</td>
-                      <td>{qty(row.sku_count)}</td>
-                      <td>{qty(row.demand)}</td>
-                      <td>{qty(row.allocated)}</td>
-                      <td
-                        className={
-                          row.remaining !== null && row.remaining > 0 ? 'danger-text' : undefined
-                        }
-                      >
-                        {qty(row.remaining)}
-                      </td>
-                      <td
-                        className={
-                          row.shortage !== null && row.shortage > 0 ? 'danger-text' : undefined
-                        }
-                      >
-                        {qty(row.shortage)}
-                      </td>
-                      <td>
-                        <span
-                          className={`status ${currentOrderStatus(row.shortage, row.demand) === '缺口' ? 'danger' : currentOrderStatus(row.shortage, row.demand) === '正常' ? 'success' : 'warning'}`}
+                          {qty(row.remaining)}
+                        </td>
+                        <td
+                          className={
+                            row.shortage !== null && row.shortage > 0 ? 'danger-text' : undefined
+                          }
                         >
-                          {currentOrderStatus(row.shortage, row.demand)}
-                        </span>
-                      </td>
-                    </tr>
-                    {expanded.has(orderKey(row)) && (
-                      <tr className="detail-row">
-                        <td colSpan={11}>
-                          <OrderLines config={config} order={row} revision={revision} />
+                          {qty(row.shortage)}
+                        </td>
+                        <td>
+                          <span
+                            className={`status ${currentOrderStatus(row.shortage, row.demand) === '缺口' ? 'danger' : currentOrderStatus(row.shortage, row.demand) === '正常' ? 'success' : 'warning'}`}
+                          >
+                            {currentOrderStatus(row.shortage, row.demand)}
+                          </span>
                         </td>
                       </tr>
-                    )}
-                  </React.Fragment>
-                ))}
+                      {expanded.has(orderKey(row)) && (
+                        <tr className="detail-row">
+                          <td colSpan={11}>
+                            <OrderLines config={config} order={row} revision={revision} />
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  ))
+                )}
               </tbody>
-              {state.data.totals && (
+              {state.kind === 'ready' && state.data.totals && (
                 <tfoot aria-label="当前筛选合计">
                   <tr>
                     <td>-</td>
@@ -576,20 +607,28 @@ export function FcCurrentOrders({
               )}
             </table>
           </div>
-          {!state.data.rows.length && <p>暂无未发货完成订单。</p>}
-          <PlanPagination
-            ariaLabel="当前订单分页"
-            totalCount={state.data.total}
-            page={page}
-            pageSize={pageSize}
-            maxPageSize={50}
-            loading={false}
-            onPageChange={setPage}
-            onPageSizeChange={(size) => {
-              setPageSize(size);
-              setPage(1);
-            }}
-          />
+          {state.kind === 'ready' && !state.data.rows.length && <p>暂无未发货完成订单。</p>}
+          {(state.kind === 'ready' || pendingPage?.page === page) && (
+            <PlanPagination
+              ariaLabel="当前订单分页"
+              totalCount={state.kind === 'ready' ? state.data.total : pendingPage?.total}
+              page={page}
+              pageSize={pageSize}
+              maxPageSize={50}
+              loading={state.kind === 'loading'}
+              onPageChange={(next) => {
+                setPendingPage({
+                  page: next,
+                  total: state.kind === 'ready' ? state.data.total : 0,
+                });
+                setPage(next);
+              }}
+              onPageSizeChange={(size) => {
+                setPageSize(size);
+                setPage(1);
+              }}
+            />
+          )}
         </>
       )}
     </section>

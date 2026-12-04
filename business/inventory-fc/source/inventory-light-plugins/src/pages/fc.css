@@ -4649,7 +4649,8 @@ body,
   font-weight: 700;
 }
 .agent-root .fc-compact-kpis .kpi-card dl {
-  margin-top: auto;
+  margin: 6px 0 0;
+  border-top: 1px solid var(--ui-divider);
   padding-top: 6px;
 }
 .agent-root .fc-compact-kpis .kpi-card dl > div {
@@ -4657,12 +4658,12 @@ body,
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 6px;
-  font-size: 9px;
-  line-height: 1.4;
+  font-size: 13px;
+  line-height: 1.55;
 }
 .agent-root .fc-compact-kpis .kpi-card :is(dt, dd) {
-  font-size: 9px;
-  line-height: 1.4;
+  font-size: 13px;
+  line-height: 1.55;
 }
 .fc-quantity-input,
 .fc-reason-input {
@@ -4777,11 +4778,11 @@ body,
   }
 }
 
-input:focus-visible,
-.dsh-modal-content div input:focus-visible {
+.fc-redesign :is(input:not([type='checkbox']):not([type='radio']), textarea, select):focus,
+.dsh-modal-content:has(.fc-workflow-dialog) :is(input, textarea, select):focus {
   outline: none;
-  border-color: var(--ui-accent);
-  box-shadow: var(--ui-focus);
+  border-color: #e59ca8;
+  box-shadow: 0 0 0 3px #df17321a;
 }
 
 .warehouse-switch:has(> .warehouse-select-trigger) {
@@ -5159,6 +5160,7 @@ input:focus-visible,
   padding: 22px 12px 12px;
 }
 .fc-redesign[data-management='overview'] .workspace > .fc-compact-kpis {
+  grid-auto-rows: 1fr;
   gap: 12px;
   margin: 0;
 }
@@ -5166,6 +5168,10 @@ input:focus-visible,
   justify-content: flex-start;
   min-height: 132px;
   padding: 16px;
+}
+.fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-card.amber {
+  border-color: var(--ui-accent-line, #efaab5);
+  background: var(--ui-hover, #fffafb);
 }
 .fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-title {
   color: var(--ui-secondary, #4d5664);

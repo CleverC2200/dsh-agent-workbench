@@ -1,3 +1,4 @@
+import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import { PlanPagination } from '../../../../../shared/plan-pagination';
 import { queryErrorText } from '../query-error.js';
 import React, {
@@ -554,11 +555,6 @@ export function Table<_T = any>({
   return (
     <div aria-busy={loading}>
       <div className={css.tableRegion}>
-        {loading && (
-          <div className={css.tableLoading} role="status">
-            正在读取…
-          </div>
-        )}
         <div className={`${css.tableScroll} dsh-table-body`} style={{ maxHeight: scroll?.y }}>
           <table className={css.table} style={{ minWidth: scroll?.x }}>
             <thead>
@@ -586,7 +582,13 @@ export function Table<_T = any>({
                 ))}
               </tr>
             </thead>
-            <tbody>{rows.map((r: any, i: number) => render(r, i))}</tbody>
+            <tbody>
+              {loading ? (
+                <TableLoadingRows columns={columns.length} label="表格加载中" />
+              ) : (
+                rows.map((r: any, i: number) => render(r, i))
+              )}
+            </tbody>
           </table>
           {!rows.length && !loading && <p>暂无符合条件的数据</p>}
         </div>

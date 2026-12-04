@@ -1498,6 +1498,13 @@ test('QLL overview fits five compact cards in a wide row and adapts without clip
   const { page, frame, errors } = await mount(t, 'qll', 922);
   const grid = frame.locator('[data-overview-cards="qll"]');
   await expect(grid.getByRole('button')).toHaveCount(5);
+  await expect(grid.locator('dl:visible')).toHaveCount(5);
+  assert.deepEqual(
+    await grid
+      .locator('dl')
+      .evaluateAll((items) => items.map((item) => item.querySelectorAll('dt').length)),
+    [4, 2, 2, 2, 2],
+  );
   for (const [width, columns] of [
     [1280, 5],
     [1000, 5],
@@ -1537,7 +1544,7 @@ test('QLL overview fits five compact cards in a wide row and adapts without clip
       `QLL card clips at ${width}`,
     );
     assert.ok(
-      layout.cards.every((card) => card.height <= 145),
+      layout.cards.every((card) => Math.abs(card.height - layout.cards[0].height) < 1),
       `QLL cards too tall at ${width}`,
     );
     if (columns === 5)
@@ -1645,7 +1652,7 @@ test('AQKC overview fits five compact cards in a wide row and adapts without cli
       `AQKC card clips at ${width}`,
     );
     assert.ok(
-      layout.cards.every((card) => card.height <= 145),
+      layout.cards.every((card) => Math.abs(card.height - layout.cards[0].height) < 1),
       `AQKC cards too tall at ${width}`,
     );
     if (columns === 5)
@@ -1884,9 +1891,9 @@ test('FC overview fits five compact cards in a wide row and adapts without clipp
   const grid = frame.locator('[data-overview-cards="fc"]');
   await expect(grid.locator('article')).toHaveCount(5);
   const stock = grid.locator('article').first();
-  await expect(stock.locator('dl')).toBeHidden();
-  await stock.locator('summary').press('Enter');
   await expect(stock.locator('dl')).toBeVisible();
+  await stock.locator('summary').press('Enter');
+  await expect(stock.locator('dl')).toBeHidden();
   await stock.locator('summary').press('Enter');
   for (const [width, columns] of [
     [1280, 5],
@@ -1927,8 +1934,8 @@ test('FC overview fits five compact cards in a wide row and adapts without clipp
       `FC card clips at ${width}`,
     );
     assert.ok(
-      layout.cards.every((card) => card.height <= 145),
-      `FC cards too tall at ${width}: ${layout.cards.map((card) => card.height).join(', ')}`,
+      layout.cards.every((card) => Math.abs(card.height - layout.cards[0].height) < 1),
+      `FC card heights differ at ${width}: ${layout.cards.map((card) => card.height).join(', ')}`,
     );
     if (width === 1280) {
       const toolbar = await frame.locator('[data-business-toolbar]').boundingBox();

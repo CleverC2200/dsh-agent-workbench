@@ -4,7 +4,8 @@ import { QueryErrors } from './query-errors';
 import React, { useLayoutEffect, useState } from 'react';
 import { LocalQueryForm } from './local-query-form';
 import { PlanPagination } from './plan-pagination';
-import { DashboardTableSkeleton } from '../inventory-aqkc/source/inventory-light-plugins/src/dsh-ui/workbench-loading';
+import { InventoryListHeading } from './inventory-list-heading';
+import { TableLoadingRows } from './table-loading-rows';
 import {
   Table,
   DataPagination,
@@ -128,7 +129,7 @@ export function OriginalBusinessList({
     const measure = () => {
       let left = 0;
       const next: Record<string, number> = {};
-      for (const header of element.querySelectorAll<HTMLTableCellElement>('thead th')) {
+      for (const header of element.tHead?.rows[0]?.cells ?? []) {
         const field = header.dataset.field;
         if (field && frozen.includes(field) && field !== 'missing_actualQty') {
           next[field] = left;
@@ -140,16 +141,16 @@ export function OriginalBusinessList({
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    element.querySelectorAll('thead th').forEach((header) => observer.observe(header));
+    Array.from(element.tHead?.rows[0]?.cells ?? []).forEach((header) => observer.observe(header));
     return () => observer.disconnect();
   }, [fc, table, columnKey, frozen]);
-  const fixedStyle = (field: string): React.CSSProperties | undefined =>
+  const fixedStyle = (field: string, header = false): React.CSSProperties | undefined =>
     fc && frozen.includes(field) && field !== 'missing_actualQty'
       ? {
           position: 'sticky',
           left: offsets[field] ?? 0,
-          zIndex: 2,
-          background: 'var(--ui-surface)',
+          zIndex: header ? 8 : 2,
+          background: header ? 'var(--ui-soft, #f5f6f8)' : 'var(--ui-surface, #fff)',
         }
       : undefined;
   const displayCell = (row: any, column: any, summary = false) => {
@@ -249,7 +250,7 @@ export function OriginalBusinessList({
               scope="col"
               aria-label={resizable ? c.label : undefined}
               title={c.reason}
-              style={{ ...fixedStyle(c.field), ...(resizable ? { width: widthOf(c) } : {}) }}
+              style={{ ...fixedStyle(c.field, true), ...(resizable ? { width: widthOf(c) } : {}) }}
               aria-sort={
                 fc && view.sortFields?.[c.field] === appliedFilters?.sort_field
                   ? appliedFilters.sort_direction === 'desc'
@@ -285,36 +286,40 @@ export function OriginalBusinessList({
         </tr>
       </thead>
       <tbody>
-        {result?.rows?.map((row: any, i: number) => (
-          <React.Fragment key={getRowKey?.(row) ?? i}>
-            <tr>
-              {columns.map((c: any) => (
-                <td
-                  key={c.field}
-                  data-column={c.field}
-                  data-sticky-end={
-                    fc && c.field === 'missing_actualQty' && frozen.includes(c.field)
-                      ? ''
-                      : undefined
-                  }
-                  style={fixedStyle(c.field)}
-                  title={
-                    fc && typeof row[c.valueField ?? c.field] === 'string'
-                      ? row[c.valueField ?? c.field]
-                      : undefined
-                  }
-                >
-                  {displayCell(row, c)}
-                </td>
-              ))}
-            </tr>
-            {renderRowDetails?.(row) && (
-              <tr className="detail-row fc-expanded-row">
-                <td colSpan={columns.length}>{renderRowDetails(row)}</td>
+        {loading ? (
+          <TableLoadingRows columns={columns.length} label={view.title + '加载中'} />
+        ) : (
+          result?.rows?.map((row: any, i: number) => (
+            <React.Fragment key={getRowKey?.(row) ?? i}>
+              <tr>
+                {columns.map((c: any) => (
+                  <td
+                    key={c.field}
+                    data-column={c.field}
+                    data-sticky-end={
+                      fc && c.field === 'missing_actualQty' && frozen.includes(c.field)
+                        ? ''
+                        : undefined
+                    }
+                    style={fixedStyle(c.field)}
+                    title={
+                      fc && typeof row[c.valueField ?? c.field] === 'string'
+                        ? row[c.valueField ?? c.field]
+                        : undefined
+                    }
+                  >
+                    {displayCell(row, c)}
+                  </td>
+                ))}
               </tr>
-            )}
-          </React.Fragment>
-        ))}
+              {renderRowDetails?.(row) && (
+                <tr className="detail-row fc-expanded-row">
+                  <td colSpan={columns.length}>{renderRowDetails(row)}</td>
+                </tr>
+              )}
+            </React.Fragment>
+          ))
+        )}
       </tbody>
       {result?.tableSummary && !error && !loading && (
         <tfoot>
@@ -352,7 +357,12 @@ export function OriginalBusinessList({
   const BusinessTable = qll ? ChainTable : Table;
   const renderTable =
     fc || aqkc ? (
-      <div className={fc ? 'table-scroll' : base.tableCard}>
+      <div
+        className={fc ? 'table-scroll' : base.tableCard}
+        tabIndex={0}
+        role="region"
+        aria-label={view.title + '明细表格'}
+      >
         {rawTable}
         {!loading && !error && !data.length && (
           <p className={css.empty}>
@@ -471,6 +481,19 @@ export function OriginalBusinessList({
       aria-label={view.title}
       aria-busy={loading}
     >
+      {(fc || aqkc || qll) && (
+        <InventoryListHeading
+          title={view.title}
+          count={result?.total}
+          path={
+            fc && view.id === 'inventory'
+              ? 'SKU › 库存批次'
+              : fc && view.id === 'replenishment'
+                ? 'SKU › 基地资源'
+                : undefined
+          }
+        />
+      )}
       {fc && (
         <div className={css.quickBar}>
           {quickFilters}
@@ -667,13 +690,10 @@ export function OriginalBusinessList({
             </button>
           )}
         </div>
-      ) : loading && (aqkc || fc) ? (
-        <DashboardTableSkeleton label={`${view.title}加载中`} embedded />
       ) : (
         renderTable
       )}
       {result?.total != null &&
-        !(loading && (fc || agentId === 'inventory-dealer')) &&
         (qll || aqkc || fc || agentId === 'inventory-dealer' ? (
           <PlanPagination
             ariaLabel={qll ? undefined : `${view.title}分页`}

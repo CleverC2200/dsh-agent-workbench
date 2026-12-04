@@ -727,3 +727,7 @@ body {
   border: 0;
   background: #eef2f7;
 }
+
+@keyframes inventory-page-pulse { 50% { opacity: .52; } }
+.order-page-loading { animation: inventory-page-pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .order-page-loading { animation: none; } }

@@ -276,3 +276,7 @@ body[data-ds-dark-theme] .metric-card .metric-benchmark :is(span, small) {
 
 .customer-sku-cell { white-space: normal; overflow-wrap: anywhere; }
 .customer-sku-cell small { display: block; margin-top: 4px; color: var(--workbench-muted); font-size: 12px; }
+
+@keyframes inventory-page-pulse { 50% { opacity: .52; } }
+.customer-sku-loading { animation: inventory-page-pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .customer-sku-loading { animation: none; } }

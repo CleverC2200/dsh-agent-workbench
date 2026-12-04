@@ -1,3 +1,5 @@
+import { InventoryListHeading } from '../../../../../shared/inventory-list-heading';
+import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import { formatInventoryMetricTextParts } from '../../../../../shared/full-chain-display';
 import { QueryErrors } from '../../../../../shared/query-errors';
 import { BusinessToolbar } from '../../../../../shared/business-toolbar';
@@ -1236,6 +1238,17 @@ export function InventoryOperationsWorkbench() {
                 activeTabLoading || (activeBoardTab === '基地结构' && dashboardReadPending)
               }
             >
+              <InventoryListHeading
+                title={activeBoardTab}
+                count={activeTable?.rows.length}
+                path={
+                  activeBoardTab === '品类结构'
+                    ? '品类 › 基地 › SKU'
+                    : activeBoardTab === '基地结构'
+                      ? '基地 › 品类 › SKU'
+                      : undefined
+                }
+              />
               {activeTable && (activeBoardTab === '基地结构' || activeTable.rows.length > 0) ? (
                 <div className={styles.tableCard}>
                   <table>
@@ -1765,7 +1778,9 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
     const controller = new AbortController();
     setRemoteLoading(true);
     setRemoteError(null);
-    setRemotePage(null);
+    setRemotePage((prior: any) =>
+      prior ? { table: { columns: prior.table?.columns, rows: [] } } : null,
+    );
 
     const timer = setTimeout(
       () => {
@@ -1902,7 +1917,7 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
       </tr>
     );
   }
-  const columns = table?.columns.filter((column) => age || column.key !== 'skuCount') ?? [];
+  const columns = table?.columns?.filter((column) => age || column.key !== 'skuCount') ?? [];
   return (
     <tr className={styles.skuExpandedRow}>
       <td colSpan={colSpan}>
@@ -1937,7 +1952,7 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
               {detail.base} / {detail.category} · SKU 明细
             </span>
           </div>
-          {result.rows.length ? (
+          {result.rows.length || (loading && columns.length > 0) ? (
             <div
               ref={skuTableRef}
               className={`${styles.inlineDetailTable} ${styles.skuPagedTable}`}
@@ -1992,13 +2007,17 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
                   </tr>
                 </thead>
                 <tbody>
-                  {result.rows.map((row, index) => (
-                    <tr key={`${String(row.level ?? 'sku')}-${index}`}>
-                      {columns.map((column) => (
-                        <td key={column.key}>{String(row[column.key] ?? '-')}</td>
-                      ))}
-                    </tr>
-                  ))}
+                  {loading ? (
+                    <TableLoadingRows columns={columns.length} label="正在加载 SKU 数据…" />
+                  ) : (
+                    result.rows.map((row, index) => (
+                      <tr key={`${String(row.level ?? 'sku')}-${index}`}>
+                        {columns.map((column) => (
+                          <td key={column.key}>{String(row[column.key] ?? '-')}</td>
+                        ))}
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
