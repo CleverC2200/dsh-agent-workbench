@@ -2357,6 +2357,7 @@ async function readCurrentPeriod() {
   if (!liveConnected) return;
   const key=periodMode+':'+selectedMonth+(periodMode==='week'?':'+selectedWeek:'');
   if (key===liveReadKey) return;
+  closeWorkbenchUnmetDelete();
   reportImporter?.invalidate();
   if(activePeriodReport && reportLoaded) activePeriodReport.edits=structuredClone(reportEdits());
   if (activePeriodReport && !activePeriodReport.finished) {
@@ -2553,6 +2554,7 @@ const resumeWorkbenchConnection = () => {
   liveConnected=true;liveReadKey='';renderSelectedPeriod();
 };
 const suspendWorkbenchConnection = (clear = false) => {
+  closeWorkbenchUnmetDelete();
   for (const entry of periodReports.values()) { entry.provinceOrderController?.abort(); entry.provinceReasonController?.abort(); }
   if (clear) scopedFactsCache.clear();
   if (clear) periodCacheLifecycle.clear(); else periodCacheLifecycle.suspend();
@@ -3123,12 +3125,13 @@ function openWorkbenchUnmetAdd(kind, trigger, itemKey = '') {
   const entityLabel = kind === 'province' ? '省区' : kind === 'director' ? '应责总监' : isBase ? '基地' : '品项';
   const entitySelect = document.getElementById('wbUnmetEntity');
   const item = itemKey ? getWorkbenchUnmetItems(kind).find((entry) => entry.key === itemKey) : null;
-  const options = kind === 'province' ? [...new Set(workbenchDimensions['province-performance'].tables[0].rows.map(row => row[0].text))].filter(name => name && name !== '省区待补全') : kind === 'director' ? [...new Set(getWorkbenchUnmetItems('director').map(row => row.entity))] : isBase
+  const options = kind === 'province' ? [...new Set(workbenchDimensions['province-performance'].tables[0].rows.map(row => row[0].text))].filter(name => name && name !== '省区待补全') : kind === 'director' ? [...new Set(workbenchPerformance['director-performance'][periodMode === 'week' ? 'weekly' : 'monthly'].rows.map(row => row[0]))].filter(name => typeof name === 'string' && name.trim() && !['合计', '全国合计', '未映射', '归属待补全', '—'].includes(name)) : isBase
     ? workbenchPerformance['base-performance'].monthly.rows
         .map((row) => row[0])
         .filter((base) => base !== '合计')
     : [...new Set(workbenchPerformance['item-performance'][periodMode === 'week' ? 'weekly' : 'monthly'].rows
         .map((row) => row[0]))].filter((name) => name && !['合计', '未映射', '—'].includes(name));
+  if (kind === 'director' && item?.entity && !options.includes(item.entity)) options.push(item.entity);
   document.getElementById('wbUnmetAddForm').reset();
   document.getElementById('wbUnmetAddTitle').textContent = item
     ? isBase
@@ -3319,9 +3322,23 @@ function openWorkbenchUnmetDelete(key, trigger) {
   const kind = key.startsWith('base:') ? 'base' : key.startsWith('director:') ? 'director' : key.startsWith('province:') ? 'province' : 'item';
   const item = getWorkbenchUnmetItems(kind).find((entry) => entry.key === key);
   if (!item) return;
-  document.getElementById('wbUnmetDeleteCopy').textContent =
-    `确认删除“${item.title}”吗？删除后可重新添加，但当前删除无法撤销。`;
-  pendingWorkbenchUnmetDelete = { key, kind, trigger };
+  openWorkbenchDelete(
+    `确认删除“${item.title}”吗？删除后可重新添加，但当前删除无法撤销。`,
+    trigger,
+    () => {
+      deletedWorkbenchUnmetKeys.add(key);
+      const persisted = saveWorkbenchUnmetState();
+      renderWorkbenchDimensions();
+      workbenchView.querySelector(`[data-wb-add-unmet="${kind}"]`)?.focus();
+      showWorkbenchToast(
+        persisted ? '未达成项已删除。' : '未达成项已从当前列表移除；数据库未保存，请查看页面保存状态。',
+      );
+    },
+  );
+}
+function openWorkbenchDelete(message, trigger, confirm) {
+  document.getElementById('wbUnmetDeleteCopy').textContent = message;
+  pendingWorkbenchUnmetDelete = { trigger, confirm, period: workbenchTaskKey('delete'), persistence, scope: persistence.scope()?.key };
   document.getElementById('wbUnmetDeleteOverlay').hidden = false;
   document.getElementById('wbUnmetDeleteConfirm').focus();
 }
@@ -3333,16 +3350,11 @@ function closeWorkbenchUnmetDelete() {
 }
 function confirmWorkbenchUnmetDelete() {
   if (!pendingWorkbenchUnmetDelete) return;
-  const { key, kind } = pendingWorkbenchUnmetDelete;
-  deletedWorkbenchUnmetKeys.add(key);
-  const persisted = saveWorkbenchUnmetState();
+  const pending = pendingWorkbenchUnmetDelete;
   document.getElementById('wbUnmetDeleteOverlay').hidden = true;
   pendingWorkbenchUnmetDelete = null;
-  renderWorkbenchDimensions();
-  workbenchView.querySelector(`[data-wb-add-unmet="${kind}"]`)?.focus();
-  showWorkbenchToast(
-    persisted ? '未达成项已删除。' : '未达成项已从当前列表移除；数据库未保存，请查看页面保存状态。',
-  );
+  if (pending.period !== workbenchTaskKey('delete') || pending.persistence !== persistence || pending.scope !== persistence.scope()?.key) return;
+  pending.confirm();
 }
 document.getElementById('wbUnmetDeleteClose').addEventListener('click', closeWorkbenchUnmetDelete);
 document.getElementById('wbUnmetDeleteCancel').addEventListener('click', closeWorkbenchUnmetDelete);
@@ -3639,14 +3651,16 @@ workbenchView.addEventListener('click', (event) => {
     const item = workbenchReferenceLinks.find(
       (link) => link.id === referenceDelete.dataset.wbDeleteReference,
     );
-    if (!item || !window.confirm(`确认删除参考链接“${item.name}”吗？`)) return;
-    workbenchReferenceLinks = workbenchReferenceLinks.filter((link) => link.id !== item.id);
-    const saved = saveWorkbenchReferenceLinks();
-    renderWorkbenchReferenceLinks();
-    document.querySelector('[data-wb-reference-add]')?.focus();
-    showWorkbenchToast(
-      saved ? '参考链接已删除。' : '参考链接已从当前页面移除，但数据库未保存，请查看页面保存状态。',
-    );
+    if (!item) return;
+    openWorkbenchDelete(`确认删除参考链接“${item.name}”吗？`, referenceDelete, () => {
+      workbenchReferenceLinks = workbenchReferenceLinks.filter((link) => link.id !== item.id);
+      const saved = saveWorkbenchReferenceLinks();
+      renderWorkbenchReferenceLinks();
+      document.querySelector('[data-wb-reference-add]')?.focus();
+      showWorkbenchToast(
+        saved ? '参考链接已删除。' : '参考链接已从当前页面移除，但数据库未保存，请查看页面保存状态。',
+      );
+    });
     return;
   }
   const improvementAdd = event.target.closest('[data-wb-improvement-add]');
@@ -3680,11 +3694,16 @@ workbenchView.addEventListener('click', (event) => {
   }
   const improvementDelete = event.target.closest('[data-wb-improvement-delete]');
   if (improvementDelete) {
-    if (!window.confirm('确认删除这条改善措施吗？删除将保存到当前周期报告。')) return;
     const row = improvementDelete.closest('tr');
-    if (row?.dataset.importRow) workbenchImportOverrides[row.dataset.importRow] = null;
-    row?.remove();
-    saveEditedReport(); showWorkbenchToast('正在保存删除结果…');
+    if (!row) return;
+    const addTrigger = row.closest('.wb-improvement-block')?.querySelector('[data-wb-improvement-add]');
+    openWorkbenchDelete('确认删除这条改善措施吗？删除将保存到当前周期报告。', improvementDelete, () => {
+      if (!row.isConnected) return;
+      if (row?.dataset.importRow) workbenchImportOverrides[row.dataset.importRow] = null;
+      row?.remove();
+      saveEditedReport(); showWorkbenchToast('正在保存删除结果…');
+      addTrigger?.focus();
+    });
     return;
   }
   const editUnmet = event.target.closest('[data-wb-edit-unmet]');
@@ -3745,16 +3764,18 @@ workbenchView.addEventListener('click', (event) => {
     const note = workbenchDirectorNotes.find(
       (item) => item.id === deleteDirectorNote.dataset.wbDeleteDirectorNote,
     );
-    if (!note || !window.confirm(`确认删除“${note.director}｜${note.title}”吗？`)) return;
-    workbenchDirectorNotes = workbenchDirectorNotes.filter((item) => item.id !== note.id);
-    const persisted = saveWorkbenchDirectorNotes();
-    renderWorkbenchDimensions();
-    workbenchView.querySelector('[data-wb-add-director-note]')?.focus();
-    showWorkbenchToast(
-      persisted
-        ? '应责总监备注已删除。'
-        : '备注已从当前页面移除；数据库未保存，请查看页面保存状态。',
-    );
+    if (!note) return;
+    openWorkbenchDelete(`确认删除“${note.director}｜${note.title}”吗？`, deleteDirectorNote, () => {
+      workbenchDirectorNotes = workbenchDirectorNotes.filter((item) => item.id !== note.id);
+      const persisted = saveWorkbenchDirectorNotes();
+      renderWorkbenchDimensions();
+      workbenchView.querySelector('[data-wb-add-director-note]')?.focus();
+      showWorkbenchToast(
+        persisted
+          ? '应责总监备注已删除。'
+          : '备注已从当前页面移除；数据库未保存，请查看页面保存状态。',
+      );
+    });
     return;
   }
   const customerOrders = event.target.closest('[data-wb-customer-orders]');
@@ -4213,6 +4234,7 @@ const updateReport = publishReport(
     };
   },
   () => {
+    closeWorkbenchUnmetDelete();
     reportImporter.dispose();
     for (const handle of pageTimeouts) clearTimeout(handle);
     for (const url of downloadUrls) URL.revokeObjectURL(url);
