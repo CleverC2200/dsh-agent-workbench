@@ -93,6 +93,91 @@ test('MPS seven steps share the selected evaluation without legacy simulation co
   assert.match(csv, /缺|未|待/);
 });
 
+test('旧版评估恢复保留结果与导入，重新评估可生成产能明细', async (t) => {
+  const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
+  const relationsReady = Promise.withResolvers();
+  t.after(relationsReady.resolve);
+  const { page, frame, calls } = await mpsPage(
+    t,
+    config,
+    async ({ queryId }) => {
+      if (queryId === 'sku_capacity.count') await relationsReady.promise;
+      return {
+        rows: queryId.endsWith('.count') ? [{ total: 0 }] : [],
+        returnedColumns: queryId.endsWith('.count') ? ['total'] : config.queries[queryId].columns,
+        configVersion: 'legacy-evaluation-fixture',
+      };
+    },
+    { time: '2026-12-04T12:00:00+08:00' },
+  );
+  const step = (title) => frame.locator('.ap-page-tab').filter({ hasText: title });
+  const capacity = '产能评估与缺口';
+  const series = frame.getByRole('table', { name: '隧道系列明细', exact: true });
+  const legacyNotice = frame.getByRole('alert').filter({ hasText: '重新评估后可查看产能明细' });
+  await frame.getByLabel('选择产品关系CSV或Excel', { exact: true }).setInputFiles({
+    name: '评估产品.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,产品甲,汤圆,系列甲,物料组甲,,',
+    ),
+  });
+  await step(capacity).click();
+  await expect.poll(() => calls.some(({ queryId }) => queryId === 'sku_capacity.count')).toBe(true);
+  await expect(frame.getByRole('button', { name: '输入准备中…', exact: true })).toBeDisabled();
+  relationsReady.resolve();
+  const relationReads = () =>
+    calls.filter(({ queryId }) => queryId === 'sku_capacity.count').length;
+  await expect(frame.getByRole('button', { name: '执行评估', exact: true })).toBeEnabled();
+  const initialReads = relationReads();
+  await frame.getByRole('button', { name: '执行评估', exact: true }).click();
+  await expect(series).toBeVisible();
+  assert.equal(relationReads(), initialReads);
+  const before = await page.evaluate(() => window.readView());
+  const savedAt = await page.evaluate(async () => {
+    const database = await new Promise((resolve, reject) => {
+      const open = indexedDB.open('agent-workbench.mps-evaluations', 1);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const transaction = database.transaction('version-results', 'readwrite');
+        const read = transaction.objectStore('version-results').openCursor();
+        let at;
+        read.onsuccess = () => {
+          const cursor = read.result;
+          const snapshot = cursor.value;
+          at = snapshot.at;
+          delete snapshot.result.plan.capacityReport.tunnelSeries;
+          cursor.update(snapshot);
+        };
+        transaction.oncomplete = () => resolve(at);
+        transaction.onabort = () => reject(transaction.error);
+      });
+    } finally {
+      database.close();
+    }
+  });
+  await page.evaluate((view) => window.openAuthor('mps', 1200, view), before);
+  await expect(frame.getByRole('heading', { name: capacity, exact: true, level: 1 })).toBeVisible();
+  await expect(legacyNotice).toBeVisible();
+  await expect(series).toHaveCount(0);
+  await expect(frame.getByText(new RegExp(savedAt))).toBeVisible();
+  assert.deepEqual(await page.evaluate(() => window.readView()?.localDrafts), before.localDrafts);
+  await step('产销存报告').click();
+  await expect(legacyNotice).toBeVisible();
+  await expect(
+    frame.getByRole('heading', { name: '产销存报告', exact: true, level: 1 }),
+  ).toBeVisible();
+  await step(capacity).click();
+  await frame.getByRole('button', { name: '重新评估', exact: true }).click();
+  await expect(series).toBeVisible();
+  await expect(legacyNotice).toHaveCount(0);
+  await page.evaluate(() => window.openAuthor('mps', 1200, window.readView()));
+  await expect(series).toBeVisible();
+  await expect(legacyNotice).toHaveCount(0);
+});
+
 async function monthlyScope(frame) {
   await frame.getByLabel('选择计划提报CSV', { exact: true }).setInputFiles({
     name: '当月范围.csv',

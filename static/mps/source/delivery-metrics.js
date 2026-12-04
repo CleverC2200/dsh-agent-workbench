@@ -15,9 +15,11 @@ export function createDeliveryMetrics(react, { table, downloadCsv, useMpsPart })
     busy,
     error,
     active,
+    autoRead,
     selectedCategories = [],
   }) {
     const month = draft.deliveryMonth ?? draft.month;
+    const [expanded, setExpanded] = react.useState(false);
     const [dimension, setDimension] = react.useState('');
     const [base, setBase] = react.useState('');
     const [page, setPage] = react.useState(0);
@@ -39,6 +41,16 @@ export function createDeliveryMetrics(react, { table, downloadCsv, useMpsPart })
         (!selectedBase || row['基地'] === selectedBase),
     );
     const read = draft.deliveryRead?.periods?.[month];
+    const readVisible = react.useRef(null);
+    readVisible.current = () => void sync('delivery');
+    react.useEffect(() => {
+      if (
+        autoRead &&
+        expanded &&
+        (!read || read.status === 'unread' || (read.status === 'loading' && !busy))
+      )
+        readVisible.current();
+    }, [autoRead, expanded, month, read, busy]);
     react.useEffect(
       () => setPage(0),
       [month, dimension, base, draft.delivery, pageSize, selectedCategories],
@@ -67,7 +79,12 @@ export function createDeliveryMetrics(react, { table, downloadCsv, useMpsPart })
       { 'aria-label': '基地多维发货指标' },
       h(
         'details',
-        { className: 'dc-card dc-delivery-metrics mps-report-details' },
+        {
+          className: 'dc-card dc-delivery-metrics mps-report-details',
+          onToggle: (event) => {
+            if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);
+          },
+        },
         h(
           'summary',
           null,

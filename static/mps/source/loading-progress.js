@@ -121,8 +121,7 @@ const groupDetail = (progress, fallback) =>
 
 export function createLoadingProgress(react) {
   const h = react.createElement;
-  return function LoadingProgress({ primary, secondary, retrying, connected }) {
-    const items = [...primary, ...secondary];
+  return function LoadingProgress({ primary: items, retrying, connected }) {
     const pending = items.filter((item) => item.pending).length;
     const unresolved = items.filter(
       (item) => item.issue || ['缺少输入', '部分可用', '读取失败'].includes(item.status),

@@ -22,14 +22,23 @@ export function useMpsEvaluation(react, view, draft, scopeGeneration, active) {
     void view.evaluationRequest({ operation: 'read', version }).then(
       (snapshot) => {
         if (!reading) return;
+        const report = snapshot?.result.plan.capacityReport;
+        const legacyReport = report && !Array.isArray(report.tunnelSeries);
+        const result = legacyReport
+          ? {
+              ...snapshot.result,
+              plan: { ...snapshot.result.plan, capacityReport: undefined },
+            }
+          : snapshot?.result;
         setState((previous) =>
           previous?.scope === scope
             ? previous
             : {
                 scope,
                 evaluation: snapshot
-                  ? { ...snapshot, draft, scopeGeneration, restored: true }
+                  ? { ...snapshot, result, draft, scopeGeneration, restored: true }
                   : null,
+                error: legacyReport ? '上次评估由旧版生成，重新评估后可查看产能明细。' : undefined,
               },
         );
       },

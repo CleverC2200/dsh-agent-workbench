@@ -129,10 +129,11 @@ async function commitNumber(input, value) {
   await beginAdjustment(input.page().frameLocator('iframe'));
 }
 async function version(frame, month) {
-  await frame
-    .locator('body')
-    .page()
-    .clock.setFixedTime(new Date(`${month}-15T12:00:00+08:00`));
+  const page = frame.locator('body').page();
+  await expect
+    .poll(() => page.evaluate(() => window.readView()?.localDrafts?.selected))
+    .toMatch(/^local-/);
+  await page.clock.setFixedTime(new Date(`${month}-15T12:00:00+08:00`));
   await saveAdjustment(frame);
   await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
   const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
@@ -407,17 +408,25 @@ test('MPS basic inputs finish while navigating through shipment to processing an
   t.after(() => release());
   let started = false;
   let countCalls = 0;
-  const { frame } = await mpsPage(t, config, async (query) => {
-    if (query.queryId === 'facts.plan-quantity.count' && query.parameters.month === '2027-01-01') {
-      countCalls++;
-      if (!started) {
-        started = true;
-        await pending;
+  const { frame } = await mpsPage(
+    t,
+    config,
+    async (query) => {
+      if (
+        query.queryId === 'facts.plan-quantity.count' &&
+        query.parameters.month === '2027-01-01'
+      ) {
+        countCalls++;
+        if (!started) {
+          started = true;
+          await pending;
+        }
       }
-    }
-    return emptySource(query);
-  });
-  await version(frame, '2027-03');
+      return emptySource(query);
+    },
+    { time: '2027-03-15T12:00:00+08:00' },
+  );
+  await expect(frame.getByLabel('评估月份选择', { exact: true })).toHaveValue('2027-03');
   await expect.poll(() => started).toBe(true);
   await workflowStep(frame, '本月预估发货');
   await workflowStep(frame, '需求加工与收敛');
@@ -609,6 +618,8 @@ test('MPS 评估月提报与完整财年形成固定系数，后月提报不改�
 test('MPS constraints retain prototype rule management, collapse advanced inputs and isolate versions', async (t) => {
   const { page, frame } = await workflowPage(t);
   await version(frame, '2026-10');
+  const versionSelector = frame.getByLabel('评估版本选择', { exact: true });
+  const originalVersion = await versionSelector.inputValue();
   await upload(
     frame,
     '选择产品关系CSV或Excel',
@@ -641,6 +652,7 @@ test('MPS constraints retain prototype rule management, collapse advanced inputs
     '最低库存核对',
   );
   await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2026-10');
+  await versionSelector.selectOption(originalVersion);
   await beginAdjustment(frame);
   await expect(view.getByRole('table', { name: '约束列表', exact: true })).toContainText(
     '最低库存核对',
@@ -2231,7 +2243,7 @@ test('evaluation explains cancellation when a saved input changes during a held 
   });
   t.after(() => release());
   const { page, frame } = await mpsPage(t, config, async (query) => {
-    if (query.queryId.startsWith('tunnels.')) await held;
+    if (query.queryId === 'unit-weights.count') await held;
     return emptySource(query);
   });
   await upload(

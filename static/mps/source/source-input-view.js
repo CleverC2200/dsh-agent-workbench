@@ -84,6 +84,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     categorySources,
     readAnnualPool,
     active,
+    historyWindowActive = false,
+    planRatesNeeded = false,
     contextActive = active,
     onProgress,
     retry = 0,
@@ -122,7 +124,6 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
             ...(kind === 'parameters'
               ? {
                   historyAnnualRead: { status: 'unread', month: draft.month },
-                  historyWindowRead: { status: 'unread', month: draft.month },
                 }
               : {}),
           });
@@ -145,7 +146,6 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         ...(readAnnual
           ? {
               historyAnnualRead: { status: 'loading', month: draft.month },
-              historyWindowRead: { status: 'loading', month: draft.month },
             }
           : {}),
       });
@@ -203,7 +203,14 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           metadata: { requestedMonths },
           ...(await readPart(
             `${month} 历史窗口`,
-            () => readSourceTable('category-history', month, stop.signal, requestedMonths),
+            () =>
+              readSourceTable(
+                'category-history',
+                month,
+                stop.signal,
+                requestedMonths,
+                demandSourcePriority,
+              ),
             previous?.periods?.find((entry) => entry.month === month),
           )),
         };
@@ -289,9 +296,17 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       };
     }, [active, draft.month, retry]);
     react.useEffect(() => {
-      if (!active || kind !== 'parameters' || !historyReadAttempt || !recentDemandSettled) return;
+      if (
+        !active ||
+        !historyWindowActive ||
+        kind !== 'parameters' ||
+        !historyReadAttempt ||
+        !recentDemandSettled
+      )
+        return;
       const stop = new AbortController();
       const recent = recentDemandRead.status === 'ready' ? draft.sourceChecks?.periods : [];
+      update({ historyWindowRead: { status: 'loading', month: draft.month } });
       void readHistoryWindow(draft.month, stop.signal, recent)
         .then((historyWindow) => {
           if (!stop.signal.aborted)
@@ -307,7 +322,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
             });
         });
       return cancelOnSourceReset(() => stop.abort());
-    }, [active, kind, draft.month, historyReadAttempt, recentDemandSettled]);
+    }, [active, historyWindowActive, kind, draft.month, historyReadAttempt, recentDemandSettled]);
     const workflow = react.useMemo(
       () =>
         kind === 'parameters' && contextActive
@@ -962,6 +977,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                 draft,
                 update,
                 active,
+                needed: planRatesNeeded,
                 workflow,
                 selectedCategories,
               });

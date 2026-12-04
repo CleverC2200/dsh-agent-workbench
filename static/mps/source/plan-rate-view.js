@@ -18,10 +18,12 @@ export function createPlanRates(react, { Dialog, table, downloadCsv }) {
     '父级计划量',
     '计划占比',
   ];
-  return function PlanRates({ draft, update, active, workflow, selectedCategories = [] }) {
+  return function PlanRates({ draft, update, active, needed, workflow, selectedCategories = [] }) {
     const [preview, setPreview] = react.useState(false);
     const [dimension, setDimension] = react.useState('大类+物料组');
     const [page, setPage] = react.useState(0);
+    const section = react.useRef(null);
+    const [visible, setVisible] = react.useState(false);
     const controller = react.useRef(null);
     const state = draft.planRatesRead;
     const current = state?.status === 'ready' && state.month === draft.month;
@@ -50,17 +52,31 @@ export function createPlanRates(react, { Dialog, table, downloadCsv }) {
           update({ planRatesRead: { status: 'failed', month: draft.month, error: error.message } });
       }
     };
+    const requested = needed || visible;
+    react.useEffect(() => {
+      if (!active || requested || !section.current) return;
+      const observer = new IntersectionObserver(([entry]) => {
+        if (entry.isIntersecting) setVisible(true);
+      });
+      observer.observe(section.current);
+      return () => observer.disconnect();
+    }, [active, requested]);
     react.useEffect(() => {
       let current = true;
-      if (active && hasMpsSource())
+      if (active && requested && hasMpsSource())
         ready.then(() => {
-          if (current) void load();
+          if (
+            current &&
+            (!controller.current || controller.current.signal.aborted) &&
+            (!state || state.month !== draft.month || ['unread', 'loading'].includes(state.status))
+          )
+            void load();
         });
       return () => {
         current = false;
         controller.current?.abort();
       };
-    }, [active, draft.month]);
+    }, [active, requested, draft.month]);
     const display = (row) => ({
       ...row,
       计划占比:
@@ -73,7 +89,7 @@ export function createPlanRates(react, { Dialog, table, downloadCsv }) {
     });
     return h(
       'section',
-      { className: 'dc-card dc-parameter', 'aria-label': '销售提报占比' },
+      { ref: section, className: 'dc-card dc-parameter', 'aria-label': '销售提报占比' },
       h(
         'div',
         { className: 'dc-card-head' },
