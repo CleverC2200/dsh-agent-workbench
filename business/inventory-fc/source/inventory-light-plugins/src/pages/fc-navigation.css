@@ -47,8 +47,8 @@
 }
 .agent-root.fc-redesign .fc-management-switch button {
   position: relative;
-  height: 34px;
-  min-height: 34px;
+  height: auto;
+  min-height: 36px;
   padding: 0 10px;
   border: 0;
   border-radius: 6px;

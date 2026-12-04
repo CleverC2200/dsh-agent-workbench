@@ -1,6 +1,7 @@
 import { refreshConfiguredQueries } from '../../../../../shared/query-cache';
 import { QueryErrors } from '../../../../../shared/query-errors';
 import React, { useState, useEffect } from 'react';
+import { WorkbenchLoading } from '../dsh-ui/workbench-loading';
 import { createRoot } from 'react-dom/client';
 import Page from '@business-page';
 import { mountBusinessFetch, clearBusinessCache } from './api';
@@ -88,18 +89,13 @@ function ConnectedApp() {
     };
   }, [attempt]);
   if (connection.status === 'connected') return <App />;
+  if (connection.status === 'connecting') return <WorkbenchLoading compact />;
   return (
-    <section role={connection.status === 'error' ? 'alert' : 'status'} style={{ padding: 24 }}>
-      <p>
-        {connection.status === 'error'
-          ? '基地工作台连接未完成，请重试连接。'
-          : '正在连接基地工作台…'}
-      </p>
-      {connection.status === 'error' && (
-        <button type="button" onClick={() => retry((value) => value + 1)}>
-          重试连接
-        </button>
-      )}
+    <section role="alert" style={{ padding: 24 }}>
+      <p>基地工作台连接未完成，请重试连接。</p>
+      <button type="button" onClick={() => retry((value) => value + 1)}>
+        重试连接
+      </button>
     </section>
   );
 }

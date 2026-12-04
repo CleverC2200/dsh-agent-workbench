@@ -660,8 +660,8 @@
   font-size: 12px;
 }
 .expandedRow > td {
-  padding: 12px 28px;
-  background: var(--ui-warning-soft);
+  padding: 0;
+  background: var(--surface);
 }
 .inlineDetailState {
   display: flex;
@@ -703,8 +703,8 @@
   white-space: nowrap;
 }
 .skuExpandedRow > td {
-  padding: 10px 12px !important;
-  background: var(--ui-warning-soft);
+  padding: 0 !important;
+  background: var(--surface);
 }
 .skuDetailSection {
   display: grid;
@@ -1109,7 +1109,7 @@
 }
 
 .skuDetailSection {
-  width: min(100%, calc(100cqw - 96px));
+  width: min(100%, 100cqw);
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
 }

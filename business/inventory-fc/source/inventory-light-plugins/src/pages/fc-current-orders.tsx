@@ -1,3 +1,4 @@
+import { InventoryListHeading } from '../../../../../shared/inventory-list-heading';
 import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import React, { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { AgentSqlConfig } from '../../../../../shared/sql-config';
@@ -97,7 +98,17 @@ function OrderLines({
   }, [config, order, page, revision]);
   return (
     <section aria-label={`${order.order_no}订单明细`} className={css.details}>
-      <b>订单明细</b>
+      <InventoryListHeading
+        title="订单明细"
+        path={order.order_no}
+        count={
+          state.kind === 'ready'
+            ? state.data.total
+            : pendingPage?.page === page
+              ? pendingPage.total
+              : undefined
+        }
+      />
       {state.kind === 'failed' ? (
         <p role="alert">{state.message}</p>
       ) : (
@@ -108,7 +119,7 @@ function OrderLines({
               data-resizable
               style={{
                 width: lineLabels.reduce((n, label) => n + widthOf(widths, label), 0),
-                minWidth: 0,
+                minWidth: '100%',
               }}
             >
               <colgroup>
@@ -351,6 +362,17 @@ export function FcCurrentOrders({
   };
   return (
     <section aria-label="当前订单" className={filtersCss.list}>
+      <InventoryListHeading
+        title="当前订单"
+        path="订单 › SKU"
+        count={
+          state.kind === 'ready'
+            ? state.data.total
+            : pendingPage?.page === page
+              ? pendingPage.total
+              : undefined
+        }
+      />
       <LocalQueryForm
         className={`panel-actions ${filtersCss.toolbar} ${filtersCss.fcToolbar}`}
         onSubmit={submit}

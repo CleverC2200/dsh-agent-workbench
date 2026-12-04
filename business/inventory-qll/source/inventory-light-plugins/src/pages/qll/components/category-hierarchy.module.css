@@ -52,28 +52,34 @@
   text-align: left;
   white-space: nowrap;
 }
-.scroll tbody > tr:hover > td:not(.child) {
+.scroll tbody > tr[data-depth]:hover > td {
   background: #fffafb;
 }
-.scroll .child {
-  padding: 16px;
-  background: #fff4d9;
+.scroll tr[data-depth] > td {
+  height: 44px;
+  box-sizing: border-box;
+  padding-block: 8px;
 }
-.child > section,
-.child > .scroll {
-  width: calc(100cqw - 48px);
-  max-width: 100%;
-  border: 1px solid #e3e6ea;
-  border-radius: 10px;
+.scroll tr[data-depth='1'] {
+  background: #fafbfc;
+}
+.scroll .controlsRow > td {
+  padding: 0;
   background: #fff;
+  text-align: start;
 }
-.child .child > section,
-.child .child > .scroll {
-  width: calc(100cqw - 88px);
+.controls {
+  position: sticky;
+  inset-inline-start: 0;
+  width: 100%;
+  max-width: 100cqw;
+  box-sizing: border-box;
 }
-.child .child .child > section,
-.child .child .child > .scroll {
-  width: calc(100cqw - 128px);
+.controls header {
+  padding-block: 6px;
+}
+.controls h3 {
+  font-size: 13px;
 }
 .expand {
   border: 0;

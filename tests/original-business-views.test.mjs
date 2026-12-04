@@ -57,7 +57,7 @@ test('QLL organization labels base age and turnover, with pieces for company sto
   );
   const labels = [...original.matchAll(/title: '([^']+)'/g)]
     .map((m) => m[1])
-    .filter((v) => !v.startsWith('渠道日快照库存'))
+    .filter((v) => !v.startsWith('渠道日快照库存') && v !== '分仓库存（件）')
     .map(
       (label) =>
         ({ '大日期库存（件）': '基地大日期库存（件）', '目标周转（天）': '基地目标周转（天）' })[
@@ -68,6 +68,16 @@ test('QLL organization labels base age and turnover, with pieces for company sto
     views.originalQllView(c, 'structure').columns.map((c) => c.label),
     ['组织 / 品类 / SKU', ...labels],
   );
+  for (const channel of [false, true]) {
+    for (const [layer, own, other] of [
+      ['base', 'base_inventory', 'branch_inventory'],
+      ['branch', 'branch_inventory', 'base_inventory'],
+    ]) {
+      const { columns } = views.originalQllLayerView(c, layer, channel);
+      assert.ok(columns.some((column) => column.field === own && column.valueField));
+      assert.ok(!columns.some((column) => column.field === other));
+    }
+  }
   assert.equal(
     views
       .originalQllLayerView(c, 'customer', true)

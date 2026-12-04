@@ -17,14 +17,12 @@
   flex: none;
   border-radius: 50%;
   background: var(--ui-accent);
-  animation: loadingPulse 1.4s ease-in-out infinite;
 }
 .skeletonBlock {
   display: block;
   height: 8px;
   border-radius: 6px;
   background: #e8edf3;
-  animation: skeletonPulse 1.4s ease-in-out infinite;
 }
 .skeletonCard {
   min-height: 119px;
@@ -203,19 +201,11 @@
     padding: 12px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .loadingDot,
-  .skeletonBlock {
-    animation: none;
+@media (prefers-reduced-motion: no-preference) {
+  .loadingDot {
+    animation: loadingPulse 1.4s ease-in-out infinite;
   }
-}
-
-.embedded .content {
-  padding: 0;
-}
-
-.embeddedTable {
-  margin: 0;
-  border: 0;
-  border-radius: 0;
+  .skeletonBlock {
+    animation: skeletonPulse 1.4s ease-in-out infinite;
+  }
 }

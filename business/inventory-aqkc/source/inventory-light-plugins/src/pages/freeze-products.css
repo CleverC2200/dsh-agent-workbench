@@ -23,6 +23,8 @@
 }
 .freeze-products input {
   width: min(260px, 65vw);
+  min-height: 36px;
+  border-radius: 8px;
 }
 .freeze-products button[type='submit'] {
   background: #dd123c;
@@ -35,6 +37,18 @@
 .freeze-products :focus-visible {
   outline: 2px solid #ac1639;
   outline-offset: 2px;
+}
+.freeze-products form input:is(:focus, :focus-visible) {
+  border-color: #c77b89;
+  box-shadow: var(--ui-focus, 0 0 0 3px #df173226);
+  outline: 2px solid transparent;
+  outline-offset: 0;
+}
+@media (forced-colors: active) {
+  .freeze-products form input:focus-visible {
+    outline-color: Highlight;
+    outline-offset: 2px;
+  }
 }
 .freeze-products p,
 .freeze-chips {

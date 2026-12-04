@@ -167,6 +167,27 @@ test('snapshot permission denial stops the read and never invokes original detai
   );
   assert.deepEqual(calls, ['summary.snapshot']);
 });
+test('full-chain rereads an expired denial and picks up the next publication within the cache lifetime', async (t) => {
+  const cfg = { ...config(), agentId: 'inventory-qll' };
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  let reads = 0;
+  const execute = async (_, options) => {
+    assert.equal(options.queryId, 'summary.snapshot');
+    reads++;
+    if (reads === 1) throw Object.assign(Error('denied'), { code: 'DATA_PERMISSION_DENIED' });
+    return { rows: [{ ...row, batch_id: row.batch_id + reads }] };
+  };
+  const read = () => createAgentQueries(cfg, execute).snapshot();
+  await assert.rejects(read(), { code: 'DATA_PERMISSION_DENIED' });
+  await assert.rejects(read(), { code: 'DATA_PERMISSION_DENIED' });
+  assert.equal(reads, 1);
+  now += 45000;
+  assert.equal((await read()).batchId, row.batch_id + '2');
+  assert.equal((await read()).batchId, row.batch_id + '2');
+  now += 20 * 60000;
+  assert.equal((await read()).batchId, row.batch_id + '3');
+});
 test('summary query failure never falls through to original query', async () => {
   const calls = [];
   const execute = async (_, o) => {

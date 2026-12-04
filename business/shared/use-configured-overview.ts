@@ -25,6 +25,7 @@ export function useConfiguredOverview(
   }
   const scopeKey = JSON.stringify([
     identity,
+    revision,
     config.agentId,
     viewIds,
     date,

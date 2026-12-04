@@ -42,10 +42,8 @@
   outline-offset: 2px;
 }
 .details {
-  padding: 12px;
-  background: #fafafa;
-  border: 1px solid #e3e6ea;
-  border-radius: 8px;
+  background: var(--ui-surface, #fff);
+  min-width: 0;
 }
 .error {
   color: #c8112a;

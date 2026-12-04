@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { readTurnoverCandidates, turnoverCandidate } from '../configured-stock';
 import { DataPagination } from '../dsh-ui/controls';
-import { DashboardTableSkeleton } from '../dsh-ui/workbench-loading';
+import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import './freeze-products.css';
 
 type Candidate = ReturnType<typeof turnoverCandidate>[number];
@@ -185,60 +185,63 @@ export function FreezeProducts({
             </tr>
           </thead>
           <tbody>
-            {rows.slice((page - 1) * size, page * size).map((row) => (
-              <tr key={JSON.stringify([row.base, row.sku])}>
-                <th scope="row">{row.base}</th>
-                <td>{row.sku}</td>
-                <td>{row.name || '—'}</td>
-                <td>
-                  <div className="freeze-days">
-                    {['当前', '未来1天', '未来2天', '未来3天'].map((label, i) => (
-                      <span key={label}>
-                        <b>{format(row.days - i)}</b>
-                        <i
-                          aria-hidden="true"
-                          style={{ height: (22 * (row.days - i)) / row.days + 'px' }}
-                        />
-                        {label}
-                      </span>
-                    ))}
-                  </div>
-                </td>
-                {[row.targetDays, row.demand, row.inventory, row.target, row.gap].map(
-                  (value, i) => (
-                    <td key={i}>
-                      {i === 4 && value != null && value > 0 ? '+' : ''}
-                      {format(value)}
-                    </td>
-                  ),
-                )}
-                <td>—</td>
-                <td>待核实</td>
-                <td>
-                  <button disabled title="SAP 状态待接入">
-                    冻结操作
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {loading ? (
+              <TableLoadingRows columns={12} label="正在读取高周转产品" />
+            ) : (
+              rows.slice((page - 1) * size, page * size).map((row) => (
+                <tr key={JSON.stringify([row.base, row.sku])}>
+                  <th scope="row">{row.base}</th>
+                  <td>{row.sku}</td>
+                  <td>{row.name || '—'}</td>
+                  <td>
+                    <div className="freeze-days">
+                      {['当前', '未来1天', '未来2天', '未来3天'].map((label, i) => (
+                        <span key={label}>
+                          <b>{format(row.days - i)}</b>
+                          <i
+                            aria-hidden="true"
+                            style={{ height: (22 * (row.days - i)) / row.days + 'px' }}
+                          />
+                          {label}
+                        </span>
+                      ))}
+                    </div>
+                  </td>
+                  {[row.targetDays, row.demand, row.inventory, row.target, row.gap].map(
+                    (value, i) => (
+                      <td key={i}>
+                        {i === 4 && value != null && value > 0 ? '+' : ''}
+                        {format(value)}
+                      </td>
+                    ),
+                  )}
+                  <td>—</td>
+                  <td>待核实</td>
+                  <td>
+                    <button disabled title="SAP 状态待接入">
+                      冻结操作
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>
-      {loading ? (
-        <DashboardTableSkeleton label="正在读取高周转产品" />
-      ) : error ? (
-        <p role="alert">
-          {error} <button onClick={() => setAttempt(attempt + 1)}>重新读取</button>
-        </p>
-      ) : (
-        !rows.length && (
-          <p role="status">
-            {!bases.length
-              ? scopeError || '当前没有已选的可见基地。'
-              : '当前范围内没有符合条件的高周转产品。'}
+      {!loading &&
+        (error ? (
+          <p role="alert">
+            {error} <button onClick={() => setAttempt(attempt + 1)}>重新读取</button>
           </p>
-        )
-      )}
+        ) : (
+          !rows.length && (
+            <p role="status">
+              {!bases.length
+                ? scopeError || '当前没有已选的可见基地。'
+                : '当前范围内没有符合条件的高周转产品。'}
+            </p>
+          )
+        ))}
       {data && (
         <DataPagination
           ariaLabel="周转产品分页"
