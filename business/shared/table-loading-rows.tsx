@@ -1,4 +1,4 @@
-import styles from '../inventory-apsplan/source/app/drill-branch-loading.module.css';
+import styles from './drill-branch-loading.module.css';
 import tableStyles from './table-loading-rows.module.css';
 
 export function TableLoadingRows({
@@ -17,6 +17,7 @@ export function TableLoadingRows({
           <div
             className={styles.caption}
             role="status"
+            aria-label={label}
             style={{ paddingInlineStart: 14 + depth * 16 }}
           >
             <i aria-hidden="true" data-loading-dot />
