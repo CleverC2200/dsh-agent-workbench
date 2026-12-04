@@ -1,5 +1,6 @@
 import { formatChainValue } from './full-chain-display';
 import { formatFactValue } from './fact-display';
+import { sqlQueryError } from './query-error.js';
 import { QueryErrors } from './query-errors';
 import React, { useLayoutEffect, useState } from 'react';
 import { LocalQueryForm } from './local-query-form';
@@ -421,6 +422,7 @@ export function OriginalBusinessList({
           render: (_: any, row: any) => displayCell(row, c),
         }))}
         data={data}
+        showEmpty={result?.status === 'empty'}
         pagination={false}
         rowKey={(row: any) => data.indexOf(row)}
         loading={loading}
@@ -681,9 +683,9 @@ export function OriginalBusinessList({
         </p>
       ) : fc && ['SUMMARY_NOT_AVAILABLE', 'SUMMARY_SCOPE_NOT_COVERED'].includes(error?.code) ? (
         <p className={css.empty}>-</p>
-      ) : fc && error ? (
+      ) : (fc || qll) && error ? (
         <div role="alert" className={css.empty}>
-          <p>该列表读取失败：{error.message}</p>
+          <p>该列表读取失败：{qll ? sqlQueryError(error).message : error.message}</p>
           {retry && (
             <button type="button" className="secondary-button" onClick={retry}>
               重新加载数据
