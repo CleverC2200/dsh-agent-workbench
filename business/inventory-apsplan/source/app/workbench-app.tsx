@@ -84,7 +84,7 @@ import {
 } from 'dsh-agent-manage/aps-compute/base-product-hierarchy';
 import { browserStorage } from './data/browser-storage';
 import { useWorkspace } from './data/use-workspace';
-import { useDefaultProductionDate } from './data/use-default-production-date';
+import { previousBusinessDate, useDefaultProductionDate } from './data/use-default-production-date';
 import { usesConfiguredSql } from '../../../shared/sql-config';
 import { comparisonEvidence } from './data/comparison-evidence';
 import { deriveMetrics, type MetricData } from 'dsh-agent-manage/aps-compute/metrics';
@@ -5312,9 +5312,9 @@ export default function Home({
       label: '月度累计',
       shortLabel: '月度',
       current: '本月累计',
-      previous: '上月同期',
+      previous: liveData && effectiveEnd.day === daysInSelectedMonth ? '上月整月' : '上月同期',
       change: '环比变化',
-      same: '去年同月同期',
+      same: liveData && effectiveEnd.day === daysInSelectedMonth ? '去年同月整月' : '去年同月同期',
       yoy: '同比变化',
       range: `${effectiveEnd.year}.${String(effectiveEnd.month).padStart(2, '0')}.01—${effectiveEnd.iso.replaceAll('-', '.')}`,
     },
@@ -6021,7 +6021,32 @@ export default function Home({
     if (!data) return (comparison ? live.comparisonBusy : live.busy) ? '读取中' : '无数据';
     if (sources?.some((section) => section.status === 'loading')) return '读取中';
     if (sources?.some((section) => section.status === 'error')) return '读取失败';
-    if (sources?.some((section) => section.status === 'unavailable')) return '暂无同期口径';
+    if (name === '需求预测准确率') {
+      const source = sources?.find((section) => section.id === 'demand-accuracy');
+      if (!source || source.status === 'deferred') return '等待读取';
+      if (source.status === 'unavailable') return comparison ? '无同期快照' : '当前周期无可用口径';
+      if (source.status === 'empty')
+        return data.granularity === 'month' ? '当月无基地明细' : '所选期间无基地明细';
+      return '计算依据不足';
+    }
+    if (sources?.some((section) => section.status === 'unavailable'))
+      return comparison ? '暂无同期口径' : '当前周期无可用口径';
+    if (name === '可发货天数') {
+      const supply = sources?.find((section) => section.id === 'shippable');
+      if (supply?.status === 'ready') {
+        const rows = supply.rows.filter(
+          (r) => selectedBase === '全部基地' || r.base === selectedBase,
+        );
+        if (
+          rows.length &&
+          rows.every((r) => Number(r.records) > 0 && Number(r.missing_demand) === Number(r.records))
+        )
+          return '缺计划日均需求';
+        if (rows.length && rows.every((r) => r.demand === 0 && r.missing_demand === 0))
+          return '计划日均需求为零';
+        return rows.length ? '计算依据不足' : '无库存明细';
+      }
+    }
     return comparison ? '暂无同期数据' : '无数据';
   };
   const renderPeriodKpiCard = (kpi: (typeof periodKpis)[number]) => {
@@ -6038,10 +6063,17 @@ export default function Home({
     const displayValue = observation?.value ?? kpi.value;
     const budgetPace = kpi.name === '销售预算达成率' ? budgetProgress(live.data, kpi.value) : null;
     const readFailed = metricReadFailed(kpi.name);
-    const comparisonValue = (value: number | null) =>
-      !observation && value !== null && Number.isFinite(value)
+    const accuracyCard = liveData && kpi.name === '需求预测准确率';
+    const missingLabel =
+      liveData && (accuracyCard || kpi.name === '可发货天数') && !Number.isFinite(displayValue)
+        ? metricMissingText(kpi.name, live.data)
+        : null;
+    const comparisonValue = (value: number | null, data: typeof live.data) =>
+      value !== null && Number.isFinite(value)
         ? `${formatNumber(value, 2)}${kpi.unit}`
-        : '-';
+        : liveData
+          ? metricMissingText(kpi.name, data, true)
+          : '-';
     return (
       <article
         role="button"
@@ -6067,9 +6099,7 @@ export default function Home({
                   ? '同范围'
                   : '匹配范围'
               : !Number.isFinite(kpi.value)
-                ? readFailed
-                  ? '读取失败'
-                  : '数据不足'
+                ? (missingLabel ?? (readFailed ? '读取失败' : '数据不足'))
                 : budgetPace
                   ? budgetPace.achieved
                     ? '进度正常'
@@ -6102,6 +6132,11 @@ export default function Home({
           liveMetricNotes[kpi.name]?.detail && (
             <p className="kpi-source-note">{liveMetricNotes[kpi.name].detail}</p>
           )}
+        {missingLabel === '当月无基地明细' && live.data && (
+          <p className="kpi-source-note">
+            {live.data.start.slice(0, 7)} 在当前范围内尚无基地需求预测准确率明细。
+          </p>
+        )}
         <div className="kpi-comparison-head">
           <span>{'对比指标'}</span>
           <span>{'变化量'}</span>
@@ -6109,10 +6144,10 @@ export default function Home({
         <div className="kpi-comparison-grid">
           <div className="comparison-values">
             <span>
-              {periodMeta.previous} {comparisonValue(kpi.previous)}
+              {periodMeta.previous} {comparisonValue(kpi.previous, live.previous)}
             </span>
             <span>
-              {periodMeta.same} {comparisonValue(kpi.same)}
+              {periodMeta.same} {comparisonValue(kpi.same, live.annual)}
             </span>
           </div>
           <div className="comparison-deltas">
@@ -6763,35 +6798,34 @@ export default function Home({
     setToast(`已切换至${label}口径`);
     setTimeout(() => setToast(''), 1600);
   };
+  const dayForSelectedMonth = (year: YearOption, month: MonthOption) => {
+    const lastDay = new Date(Number(year.key), month.value, 0).getDate();
+    if (!liveData || timeGranularity !== 'month') return Math.min(selectedDay, lastDay);
+    const cutoff = previousBusinessDate();
+    const selected = year.key + '-' + month.key;
+    if (selected < cutoff.slice(0, 7)) return lastDay;
+    return selected === cutoff.slice(0, 7) ? Number(cutoff.slice(8)) : 1;
+  };
+  const selectPeriodDay = (year: number, month: number, day: number) => {
+    setSelectedDay(day);
+    if (intelligentPeriod) return;
+    const weeks = buildNaturalWeeks(year, month);
+    const week = weeks.find((item) => day >= item.startDay && day <= item.endDay);
+    if (week) setSelectedWeekKey(week.key);
+  };
   const chooseYear = (year: YearOption) => {
     setSelectedDateMode('manual');
     setSelectedYearKey(year.key);
-    const maxDay = new Date(Number(year.key), selectedMonth.value, 0).getDate();
-    const nextDay = Math.min(selectedDay, maxDay);
-    const nextWeeks = buildNaturalWeeks(Number(year.key), selectedMonth.value);
-    setSelectedDay(nextDay);
-    setSelectedWeekKey(
-      (
-        nextWeeks.find((item) => nextDay >= item.startDay && nextDay <= item.endDay) ||
-        nextWeeks[nextWeeks.length - 1]
-      ).key,
-    );
+    const nextDay = dayForSelectedMonth(year, selectedMonth);
+    selectPeriodDay(Number(year.key), selectedMonth.value, nextDay);
     setToast(`已切换至${year.label}数据`);
     setTimeout(() => setToast(''), 1800);
   };
   const chooseMonth = (month: MonthOption) => {
     setSelectedDateMode('manual');
     setSelectedMonthKey(month.key);
-    const maxDay = new Date(Number(selectedYear.key), month.value, 0).getDate();
-    const nextDay = Math.min(selectedDay, maxDay);
-    const nextWeeks = buildNaturalWeeks(Number(selectedYear.key), month.value);
-    setSelectedDay(nextDay);
-    setSelectedWeekKey(
-      (
-        nextWeeks.find((item) => nextDay >= item.startDay && nextDay <= item.endDay) ||
-        nextWeeks[nextWeeks.length - 1]
-      ).key,
-    );
+    const nextDay = dayForSelectedMonth(selectedYear, month);
+    selectPeriodDay(Number(selectedYear.key), month.value, nextDay);
     setToast(`已切换至${selectedYear.label}${month.label}数据`);
     setTimeout(() => setToast(''), 1800);
   };

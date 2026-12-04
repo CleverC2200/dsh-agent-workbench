@@ -99,10 +99,6 @@
 body[data-ds-dark-theme] .fc-search-control {
   --fc-search-focus: var(--ui-accent);
 }
-.agent-root.fc-redesign .panel-actions .fc-search-control:has(input:focus-visible) {
-  outline: 2px solid var(--ui-accent, #df1732);
-  outline-offset: 1px;
-}
 @media (forced-colors: active) {
   .agent-root.fc-redesign .panel-actions .fc-search-control:focus-within {
     outline: 2px solid Highlight;

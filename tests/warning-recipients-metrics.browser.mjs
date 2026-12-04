@@ -198,6 +198,9 @@ test('scheduled task edits report progress, retain inputs on error, and acknowle
   await page.getByLabel('任务说明').fill('核实库存超标');
   await page.getByRole('button', { name: '执行小时' }).click();
   await page.getByRole('option', { name: '10', exact: true }).press('Enter');
+  await page.getByRole('tab', { name: '执行记录' }).click();
+  await page.getByRole('tab', { name: '检测任务' }).click();
+  await expect(page.getByLabel('任务说明')).toHaveValue('核实库存超标');
   await page.evaluate(() => (window.saveError = '调度配置暂不可用'));
   await page.getByRole('button', { name: '保存修改' }).click();
   await expect(page.getByRole('button', { name: '正在保存…' })).toBeDisabled();
@@ -270,6 +273,24 @@ test('the warning dialog shows the registered gap definition and selects the ver
   await input.fill('刘壮壮');
   await page.getByRole('button', { name: '刘壮壮 · 10008447 · 产品生成数智化组' }).click();
   await expect(page.getByRole('button', { name: '移除接收人 刘壮壮' })).toBeVisible();
+  await page.getByLabel('任务说明').fill('核实分仓差额');
+  await page.getByRole('button', { name: '执行小时' }).click();
+  await page.getByRole('option', { name: '10', exact: true }).click();
+  await page.getByRole('tab', { name: '通知负责人' }).click();
+  await expect(page.getByLabel('任务说明')).toBeHidden();
+  await page.getByRole('tab', { name: '通知负责人' }).press('ArrowLeft');
+  await expect(page.getByRole('tab', { name: '执行记录' })).toBeFocused();
+  await page.getByRole('tab', { name: '执行记录' }).press('ArrowLeft');
+  await expect(page.getByLabel('任务说明')).toHaveValue('核实分仓差额');
+  await expect(page.getByRole('button', { name: '执行小时' })).toHaveText('10');
+  await expect(page.getByRole('button', { name: '移除接收人 刘壮壮' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '选择指标', exact: true })).toHaveText(
+    '分仓库存差额',
+  );
+  assert.equal(
+    await page.evaluate(() => window.calls.filter((x) => x.input.op === 'save').length),
+    0,
+  );
   const chosen = await page
     .locator('[data-recipient-picker] input[type=hidden]')
     .evaluateAll((xs) => xs.map((x) => x.value));
@@ -283,6 +304,10 @@ test('the warning dialog shows the registered gap definition and selects the ver
     (await page.evaluate(() => window.calls)).filter((x) => x.input.op === 'metric').length,
     0,
   );
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByRole('button', { name: /新增检测/ }).click();
+  await expect(page.getByLabel('任务说明')).toHaveValue('');
+  await expect(page.getByRole('button', { name: '移除接收人 刘壮壮' })).toHaveCount(0);
 });
 
 test('the existing current-stock task displays its fixed V0.6 definition while metadata queries are unavailable', async (t) => {

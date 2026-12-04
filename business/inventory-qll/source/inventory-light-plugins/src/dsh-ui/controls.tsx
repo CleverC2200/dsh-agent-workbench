@@ -12,7 +12,7 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Button as DshButton } from './DshButton';
-import { DashboardTableSkeleton } from './workbench-loading';
+import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import css from './controls.module.css';
 
 export function Button({
@@ -508,43 +508,45 @@ export function Table<_T = any>({
   };
   return (
     <div aria-busy={loading}>
-      {loading ? (
-        <DashboardTableSkeleton label="表格加载中" embedded />
-      ) : (
-        <div className={css.tableRegion}>
-          <div className={`${css.tableScroll} dsh-table-body`} style={{ maxHeight: scroll?.y }}>
-            <table className={css.table} style={{ minWidth: scroll?.x }}>
-              <thead>
-                <tr>
-                  {columns.map((c, i) => (
-                    <th
-                      key={c.key ?? c.dataIndex ?? i}
-                      style={{ textAlign: c.align, width: c.width }}
-                    >
-                      {typeof c.sorter === 'function' ? (
-                        <button
-                          onClick={() =>
-                            setSort({
-                              index: i,
-                              desc: sort?.index === i ? !sort.desc : false,
-                            })
-                          }
-                        >
-                          {c.title} ↕
-                        </button>
-                      ) : (
-                        c.title
-                      )}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>{rows.map((r: any, i: number) => render(r, i))}</tbody>
-            </table>
-            {!rows.length && <p>暂无符合条件的数据</p>}
-          </div>
+      <div className={css.tableRegion}>
+        <div className={`${css.tableScroll} dsh-table-body`} style={{ maxHeight: scroll?.y }}>
+          <table className={css.table} style={{ minWidth: scroll?.x }}>
+            <thead>
+              <tr>
+                {columns.map((c, i) => (
+                  <th
+                    key={c.key ?? c.dataIndex ?? i}
+                    style={{ textAlign: c.align, width: c.width }}
+                  >
+                    {typeof c.sorter === 'function' ? (
+                      <button
+                        onClick={() =>
+                          setSort({
+                            index: i,
+                            desc: sort?.index === i ? !sort.desc : false,
+                          })
+                        }
+                      >
+                        {c.title} ↕
+                      </button>
+                    ) : (
+                      c.title
+                    )}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <TableLoadingRows columns={columns.length} label="表格加载中" />
+              ) : (
+                rows.map((r: any, i: number) => render(r, i))
+              )}
+            </tbody>
+          </table>
+          {!rows.length && <p>暂无符合条件的数据</p>}
         </div>
-      )}
+      </div>
       {pagination && (
         <DataPagination
           pageNumber={current}

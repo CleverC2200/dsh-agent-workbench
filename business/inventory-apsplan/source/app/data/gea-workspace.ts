@@ -12,6 +12,7 @@ type Input = {
   orderType: string;
   stage?: string;
   comparison?: boolean;
+  fullCalendarMonth?: boolean;
   summary?: boolean;
   detailMode?: 'organization' | 'product';
   productScope?: {
@@ -502,7 +503,11 @@ export function createGeaWorkspace(transport: SqlTransport) {
     }
 
     const deferred = usesConfiguredSql()
-      ? ['forecast-products', ...(input.summary ? ['branch', 'operations'] : [])]
+      ? [
+          'forecast-products',
+          ...(input.summary || input.detailMode === 'product' ? ['branch'] : []),
+          ...(input.summary ? ['operations'] : []),
+        ]
       : [];
     const keys =
       selected ??
@@ -623,6 +628,15 @@ export function createGeaWorkspace(transport: SqlTransport) {
           : shiftDays(s, input.granularity === 'week' ? -7 : -1),
     ) as [string, string];
     const annual = bounds.map((s) => shiftMonths(s, -12)) as [string, string];
+    if (
+      input.fullCalendarMonth &&
+      input.granularity === 'month' &&
+      shiftDays(bounds[1], 1).endsWith('-01')
+    ) {
+      for (const comparison of [previous, annual]) {
+        comparison[1] = shiftDays(shiftMonths(comparison[0], 1), -1);
+      }
+    }
 
     const keys = usesConfiguredSql()
       ? [...comparisonKeys.filter((key) => key !== 'shippable'), 'plans', 'production', 'shippable']

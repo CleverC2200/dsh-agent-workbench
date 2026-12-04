@@ -106,6 +106,19 @@ test('month facts stay missing for historical partial month; leap comparisons us
   assert.deepEqual(period('2026-09-22', 'week'), ['2026-09-21', '2026-09-22']);
 });
 
+test('monthly dashboard compares closed months end-to-end and retains month-to-date cutoffs', async () => {
+  const workspace = createGeaWorkspace(async () => ({ rows: [] }));
+  for (const [date, prior, annual] of [
+    ['2026-11-30', '2026-10-31', '2025-11-30'],
+    ['2024-02-29', '2024-01-31', '2023-02-28'],
+    ['2026-12-03', '2026-11-03', '2025-12-03'],
+  ]) {
+    const result = await workspace({ ...input, date, comparison: true, fullCalendarMonth: true });
+    assert.equal(result.previous.end, prior);
+    assert.equal(result.annual.end, annual);
+  }
+});
+
 test('inventory snapshots retain the selected day and reject a known earlier snapshot', () => {
   assert.equal(snapshotMatchesDate([{ source_date: '2026-11-16' }], '2026-11-16'), true);
   assert.equal(snapshotMatchesDate([{ source_date: '20261116' }], '2026-11-16'), true);

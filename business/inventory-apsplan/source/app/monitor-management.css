@@ -58,6 +58,9 @@
   gap: 8px;
   border-bottom: 1px solid #eceef1;
 }
+.am-panel main[hidden] {
+  display: none;
+}
 .am-panel main {
   overflow: auto;
   padding: 18px 24px 24px;

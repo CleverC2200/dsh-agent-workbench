@@ -16,6 +16,7 @@ const bundle = await build({
 });
 const {
   readConfiguredStockPage,
+  turnoverCandidate,
   readConfiguredStockSummary,
   readConfiguredHealthSummary,
   startConfiguredStockReadCycle,
@@ -636,4 +637,28 @@ test('a selected base retains its final scope while remaining eligible for the d
     values,
   );
   assert.equal(routed?.queryId, 'snapshot.page.sku-detail.atomic');
+});
+
+test('基地冻结候选按未舍入的14天门槛取数，只接受纠偏或月初计划', () => {
+  const fact = {
+    base: '华东',
+    sku: '0012',
+    inventory: 140,
+    daily_demand: 10,
+    target: null,
+    effective_version: '月初',
+  };
+  const [row] = turnoverCandidate(fact);
+  assert.equal(row.days, 14);
+  assert.equal(row.gap, null);
+  assert.equal(row.targetDays, null);
+  assert.equal(row.sku, '0012');
+  assert.equal(turnoverCandidate({ ...fact, inventory: 139.999 }).length, 0);
+  for (const daily_demand of [null, '', 0, -1]) {
+    assert.equal(turnoverCandidate({ ...fact, daily_demand }).length, 0);
+  }
+  assert.equal(turnoverCandidate({ ...fact, effective_version: '滚动' }).length, 0);
+  const [corrected] = turnoverCandidate({ ...fact, effective_version: '纠偏', target: 0 });
+  assert.equal(corrected.targetDays, 0);
+  assert.equal(corrected.gap, 140);
 });

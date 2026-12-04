@@ -117,6 +117,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     deleteDialog.returnValue = '';
     if (confirmed && mask.isConnected) void removeTask(target);
   };
+  let draftPanel;
   let poll;
   let loading = false;
   let canWrite = false;
@@ -174,8 +175,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     runEvents = state.events || [];
     logs = readRunLogs(state);
     window.dispatchEvent(new Event('gea-detection-updated'));
-    if (!main.classList.contains('am-editing') && before !== JSON.stringify([monitors, logs]))
-      render();
+    if (tab !== 'owners' && !main.hidden && before !== JSON.stringify([monitors, logs])) render();
   }
   function showNewRun(run) {
     if (run) logs = [runLog(run), ...logs.filter((entry) => entry.id !== run.id)];
@@ -279,6 +279,10 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       'aria-label',
       nav.querySelector('[aria-selected="true"]')?.textContent || '预警管理内容',
     );
+    const showDraft = tab === 'monitors' && !!draftPanel && !locatedTaskId;
+    main.hidden = showDraft;
+    if (draftPanel) draftPanel.hidden = !showDraft;
+    if (showDraft) return;
     if (tab === 'owners') {
       void renderOwnerDirectory(main, api, { canWrite, writeReason });
       return;
@@ -625,8 +629,8 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     trigger.onclick = (e) => {
       e.preventDefault();
       const opening = menu.hidden;
-      main.querySelectorAll('.am-select-menu').forEach((n) => (n.hidden = true));
-      main
+      select.form.querySelectorAll('.am-select-menu').forEach((n) => (n.hidden = true));
+      select.form
         .querySelectorAll('.am-select-trigger')
         .forEach((n) => n.setAttribute('aria-expanded', 'false'));
       if (opening) {
@@ -890,9 +894,24 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     ).join('');
     const formCatalog =
       edit?.metric && !catalog.includes(edit.metric) ? [...catalog, edit.metric] : catalog;
-    main.classList.remove('am-run-list');
-    main.classList.add('am-editing');
-    main.innerHTML =
+    tab = 'monitors';
+    locatedTaskId = undefined;
+    if (draftPanel) {
+      render();
+      return;
+    }
+    const editor = document.createElement('main');
+    editor.className = 'am-editing';
+    editor.setAttribute('role', 'tabpanel');
+    editor.setAttribute('aria-label', '检测任务');
+    main.after(editor);
+    draftPanel = editor;
+    const discard = () => {
+      editor.remove();
+      draftPanel = undefined;
+    };
+    render();
+    editor.innerHTML =
       '<h3>' +
       (edit ? '修改检测任务' : '新增检测任务') +
       '</h3><p class="am-mode-note">指标口径已按 V0.6 固定，展示和执行使用同一份配置。新建后按设定时间检测，可勾选保存后立即执行一次；修改仅更新配置，保留原启用状态。</p><form class="am-form"><label style="grid-column:1/-1">选择指标<select name="metric"><option value="">请选择检测指标</option>' +
@@ -926,7 +945,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       '<p class="am-validation" role="alert"></p><footer><button type="button" data-cancel>取消</button><button type="submit" class="am-primary">' +
       (edit ? '保存修改' : '保存检测任务') +
       '</button></footer></form>';
-    let f = main.querySelector('form');
+    const f = editor.querySelector('form');
     f.elements.notifyStrategy.value = edit?.notifyStrategy || 'specified';
     if (edit) {
       f.elements.notifyMode.value = edit.notifyMode || 'repeat';
@@ -962,13 +981,13 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     const updateSchedule = () => {
       f.elements.time.value = f.elements.timeHour.value + ':' + f.elements.timeMinute.value;
       const v = f.elements.frequency.value;
-      main.querySelector('[data-week]').hidden = v !== 'weekly';
-      main.querySelector('[data-month]').hidden = v !== 'monthly';
-      main.querySelector('[data-interval]').hidden = v !== 'interval';
-      main.querySelector('[data-time]').hidden = v === 'interval';
+      editor.querySelector('[data-week]').hidden = v !== 'weekly';
+      editor.querySelector('[data-month]').hidden = v !== 'monthly';
+      editor.querySelector('[data-interval]').hidden = v !== 'interval';
+      editor.querySelector('[data-time]').hidden = v === 'interval';
       f.elements.time.disabled = v === 'interval';
       f.elements.interval.disabled = v !== 'interval';
-      main.querySelector('[data-preview]').textContent =
+      editor.querySelector('[data-preview]').textContent =
         monitorScheduleLabel({
           frequency: v,
           time: f.elements.time.value,
@@ -988,7 +1007,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       }
       try {
         const m = warningMetricInfo(metric);
-        if (!main.contains(f)) return;
+        if (!editor.contains(f)) return;
         if (m.status !== 'available') {
           box.innerHTML = '<h4>V0.6 未登记此指标</h4><p>' + esc(m.message) + '</p>';
           return;
@@ -1025,14 +1044,18 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     };
     f.elements.metric.addEventListener('change', loadMetric);
     loadMetric();
-    main.querySelector('[data-cancel]').onclick = render;
+    editor.querySelector('[data-cancel]').onclick = () => {
+      discard();
+      render();
+      main.querySelector('[data-new]')?.focus();
+    };
     f.noValidate = true;
     const submit = f.querySelector('button[type=submit]');
     const feedback = f.querySelector('.am-validation');
     feedback.tabIndex = -1;
     const showError = (message) => {
       feedback.textContent = message;
-      feedback.focus();
+      if (!editor.hidden) feedback.focus();
     };
     const saveTask = async (e) => {
       e.preventDefault();
@@ -1098,7 +1121,9 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       monitors = edit
         ? monitors.map((task) => (task.id === saved.id ? saved : task))
         : [saved, ...monitors.filter((task) => task.id !== saved.id)];
-      if (f.isConnected) {
+      const showSaved = f.isConnected && !editor.hidden;
+      if (f.isConnected) discard();
+      if (showSaved) {
         tab = 'monitors';
         if (m.runImmediately && !saved.immediateRunError) showNewRun(saved.immediateRun);
         runNotice = edit
