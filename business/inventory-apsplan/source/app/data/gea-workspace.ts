@@ -21,6 +21,7 @@ type Input = {
     items: string[];
   };
   refresh?: boolean;
+  comparisonReady?: Promise<unknown>;
   signal?: AbortSignal;
   onProgress?: (data: any) => void;
   onComparison?: (data: any) => void;
@@ -236,6 +237,8 @@ export function createGeaWorkspace(transport: SqlTransport) {
     let publishInventory: ((rows: Row[]) => void) | undefined;
     async function read(name: string): Promise<Row[]> {
       if (usesConfiguredSql() && name === 'pending') {
+        await input.comparisonReady;
+        input.signal?.throwIfAborted();
         const result = await limited(() => {
           input.signal?.throwIfAborted();
           return readCurrentShortage(
@@ -259,7 +262,7 @@ export function createGeaWorkspace(transport: SqlTransport) {
         const binding =
           (input.summary
             ? config.workspaceSummaryBindings?.[name]
-            : config.workspaceDrillBindings?.[input.detailMode]?.[name]) ??
+            : input.detailMode && config.workspaceDrillBindings?.[input.detailMode]?.[name]) ??
           config.workspaceBindings?.[name];
         const key = binding ? JSON.stringify(binding) : name;
         const query = binding && config.queries[binding.queryId];
@@ -588,17 +591,31 @@ export function createGeaWorkspace(transport: SqlTransport) {
       });
       input.onProgress?.(snapshot());
     };
+    const deferredShortage =
+      input.comparisonReady && keys.includes('pending')
+        ? section('pending').then((result) => {
+            byId.set('pending', result);
+            if (!input.signal?.aborted) input.onProgress?.(snapshot());
+          })
+        : undefined;
+    const scheduledKeys = deferredShortage ? keys.filter((key) => key !== 'pending') : keys;
     let nextKey = 0;
     await Promise.all(
-      Array.from({ length: Math.min(sourceConcurrency ?? keys.length, keys.length) }, async () => {
-        while (nextKey < keys.length) {
-          const key = keys[nextKey++];
-          const result = await section(key);
-          byId.set(key, result);
-          if (!input.signal?.aborted) input.onProgress?.(snapshot());
-        }
-      }),
+      Array.from(
+        {
+          length: Math.min(sourceConcurrency ?? scheduledKeys.length, scheduledKeys.length),
+        },
+        async () => {
+          while (nextKey < scheduledKeys.length) {
+            const key = scheduledKeys[nextKey++];
+            const result = await section(key);
+            byId.set(key, result);
+            if (!input.signal?.aborted) input.onProgress?.(snapshot());
+          }
+        },
+      ),
     );
+    await deferredShortage;
     return snapshot();
   }
   return async (input: Input): Promise<any> => {
@@ -618,7 +635,8 @@ export function createGeaWorkspace(transport: SqlTransport) {
       configuredReads.clear();
       unavailable.clear();
     }
-    if (!input.comparison) return run(input);
+    if (!input.comparison)
+      return run(input, undefined, undefined, input.comparisonReady ? 4 : undefined);
     const bounds = period(input.date, input.granularity);
     const previous = bounds.map((s) =>
       input.granularity === 'year'
@@ -649,6 +667,7 @@ export function createGeaWorkspace(transport: SqlTransport) {
       },
       previous,
       keys,
+      2,
     ).then((before) => {
       if (!input.signal?.aborted) input.onComparison?.({ previous: before });
       return before;

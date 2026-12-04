@@ -72,7 +72,10 @@ export default function ConfiguredWorkbench() {
     undefined,
     overviewViews,
   );
-  const partErrors = Object.values(parts) as { error?: string; errorCode?: string }[];
+  const partErrors = Object.values(parts) as {
+    error?: string;
+    errorCode?: string;
+  }[];
   const readStatus = [
     ...new Set(
       errors.map((message: string) => {
@@ -279,7 +282,7 @@ export default function ConfiguredWorkbench() {
                   key={[date, revision].join(':')}
                   date={date}
                   channel={channel}
-                  waitForBasePlan={busy && overviewViews.includes('base') && !parts.base}
+                  shareOverviewPlan={overviewViews.includes('base')}
                 />
               ) : (
                 <OrganizationHierarchy
@@ -388,7 +391,10 @@ function BranchNameFilter({
         );
         for (const row of result.rows) {
           if (row.node_key && row.node_key !== '未归属')
-            entries.push({ id: row.node_key, name: row.node_name || row.node_key });
+            entries.push({
+              id: row.node_key,
+              name: row.node_name || row.node_key,
+            });
         }
         if (!result.hasNext) break;
       }

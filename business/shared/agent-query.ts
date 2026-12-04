@@ -1,4 +1,6 @@
 import { executeDailyBundle } from './daily-summary-bundle';
+import { isInventoryTransportFailure } from './query-error.js';
+import { historicalChainStock } from './qll-historical-stock';
 import { businessDay } from './business-day';
 import { inFlightQueries } from './in-flight-query';
 import { configuredQueryFreshAfter } from './query-cache';
@@ -15,7 +17,12 @@ const sourceFetch = globalThis.fetch?.bind(globalThis);
 
 export type ConfiguredExecution = (
   request: any,
-  options: { signal?: AbortSignal; queryId: string; values: Record<string, unknown> },
+  options: {
+    signal?: AbortSignal;
+    deferTransportWarning?: boolean;
+    queryId: string;
+    values: Record<string, unknown>;
+  },
 ) => Promise<any>;
 
 const pageReads = inFlightQueries<any>();
@@ -38,7 +45,7 @@ export function createAgentQueries(
 ) {
   const config = agentSqlConfig(fallback);
   const freshAfter = freshness.freshAfter ?? configuredQueryFreshAfter();
-  const run: ConfiguredExecution =
+  const transport: ConfiguredExecution =
     execute ??
     (async (request, options) => {
       const local =
@@ -51,8 +58,14 @@ export function createAgentQueries(
         const response = await sourceFetch(settings.path, {
           method: 'POST',
           signal: options.signal,
-          headers: { 'Content-Type': 'application/json', 'X-SQL-Preview': settings.token },
-          body: JSON.stringify({ queryId: options.queryId, parameters: options.values }),
+          headers: {
+            'Content-Type': 'application/json',
+            'X-SQL-Preview': settings.token,
+          },
+          body: JSON.stringify({
+            queryId: options.queryId,
+            parameters: options.values,
+          }),
         });
         const body = await response.json();
         if (!response.ok) throw Object.assign(Error(body.message || 'DIRECT_SQL_FAILED'), body);
@@ -102,9 +115,30 @@ export function createAgentQueries(
           parameters: options.values,
           freshAfter,
         },
-        { signal: options.signal },
+        {
+          signal: options.signal,
+          deferTransportWarning: options.deferTransportWarning,
+        },
       );
     });
+  const run: ConfiguredExecution = async (request, options) => {
+    if (config.agentId !== 'inventory-qll') return transport(request, options);
+    const generation = identityGeneration;
+    const refreshGeneration = configuredQueryFreshAfter();
+    try {
+      const result = await transport(request, {
+        ...options,
+        deferTransportWarning: true,
+      });
+      if (!isInventoryTransportFailure(result)) return result;
+    } catch (error) {
+      if (!isInventoryTransportFailure(error)) throw error;
+    }
+    options.signal?.throwIfAborted();
+    if (generation !== identityGeneration || refreshGeneration !== configuredQueryFreshAfter())
+      throw new DOMException('读取已被替换', 'AbortError');
+    return transport(request, options);
+  };
   let selectedSnapshot: DailySummarySnapshot | undefined;
   let selectedIdentity = identityGeneration;
   let preloaded: SummaryRead['preloaded'];
@@ -198,7 +232,9 @@ export function createAgentQueries(
                 ),
             );
           return {
-            snapshot: parseDailySummarySnapshot({ rows: rows.length ? [metadata(rows[0])] : [] }),
+            snapshot: parseDailySummarySnapshot({
+              rows: rows.length ? [metadata(rows[0])] : [],
+            }),
             preloaded: {
               at: Date.now(),
               result: {
@@ -276,7 +312,9 @@ export function createAgentQueries(
     const scopeSnapshotId = config.queries[id].summaryRoute.snapshotQueryId;
     const snapshot = await readSnapshot(scopeSnapshotId);
     if (scopeSnapshotId && snapshot.kind === 'unavailable')
-      throw Object.assign(Error('当前范围的汇总数据尚未就绪'), { code: 'SUMMARY_NOT_AVAILABLE' });
+      throw Object.assign(Error('当前范围的汇总数据尚未就绪'), {
+        code: 'SUMMARY_NOT_AVAILABLE',
+      });
     const selected = dailySummaryQuery(config.queries[id], snapshot, values);
     if (!selected && config.queries[id].summaryRoute.required === true)
       throw Object.assign(Error('当前范围的汇总数据尚未就绪'), {
@@ -315,7 +353,35 @@ export function createAgentQueries(
         async (signal) => {
           const selected = await selectRead(id, values);
           signal?.throwIfAborted();
-          return client.read(selected.id, selected.values, { ...options, signal });
+          if (
+            config.agentId === 'inventory-qll' &&
+            id === config.overviewQuickStock &&
+            selected.id === id &&
+            selectedSnapshot?.kind === 'unavailable' &&
+            config.queries['overview.stock-on-day'] &&
+            typeof values.as_of === 'string'
+          ) {
+            return historicalChainStock(config, client.read, values.as_of, signal);
+          }
+          if (
+            id === 'category-tree.base' &&
+            selected.id === id &&
+            selectedSnapshot?.kind === 'unavailable' &&
+            config.queries['history.category-tree.base']
+          ) {
+            const queryId = 'history.category-tree.base';
+            const inputs = Object.fromEntries(
+              Object.values(config.queries[queryId].parameterSpec).map((p: any) => [
+                p.name,
+                values[p.name],
+              ]),
+            );
+            return client.read(queryId, inputs, { ...options, signal });
+          }
+          return client.read(selected.id, selected.values, {
+            ...options,
+            signal,
+          });
         },
         options.signal,
       ).then((result) => {

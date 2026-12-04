@@ -40,7 +40,9 @@ test('direct initial metrics omit unused forecast SKU details; an explicit detai
   t.after(() => {
     for (const [k, v] of before) v ? Object.defineProperty(globalThis, k, v) : delete globalThis[k];
   });
-  globalThis.document = { getElementById: (id) => (id === 'agent-sql-direct' ? {} : null) };
+  globalThis.document = {
+    getElementById: (id) => (id === 'agent-sql-direct' ? {} : null),
+  };
   const calls = [];
   globalThis.__apsSourceRead = async (name) => {
     calls.push(name);
@@ -49,7 +51,12 @@ test('direct initial metrics omit unused forecast SKU details; an explicit detai
   const run = createGeaWorkspace(() => {
     throw Error('unexpected transport');
   });
-  const input = { date: '2026-10-15', granularity: 'month', version: '滚动', orderType: 'M' };
+  const input = {
+    date: '2026-10-15',
+    granularity: 'month',
+    version: '滚动',
+    orderType: 'M',
+  };
   const initial = await run(input);
   assert.ok(!calls.includes('forecast-products'));
   assert.equal(initial.sections.find((s) => s.id === 'forecast-products').status, 'deferred');
@@ -68,7 +75,9 @@ test('direct stock and shippable reuse one snapshot within a load, but a refresh
   t.after(() => {
     for (const [k, v] of before) v ? Object.defineProperty(globalThis, k, v) : delete globalThis[k];
   });
-  globalThis.document = { getElementById: (id) => (id === 'agent-sql-direct' ? {} : null) };
+  globalThis.document = {
+    getElementById: (id) => (id === 'agent-sql-direct' ? {} : null),
+  };
   const calls = [];
   globalThis.__apsSourceRead = async (name) => {
     calls.push(name);
@@ -88,7 +97,12 @@ test('direct stock and shippable reuse one snapshot within a load, but a refresh
   const run = createGeaWorkspace(() => {
     throw Error('unexpected transport');
   });
-  const input = { date: '2026-10-15', granularity: 'month', version: '滚动', orderType: 'M' };
+  const input = {
+    date: '2026-10-15',
+    granularity: 'month',
+    version: '滚动',
+    orderType: 'M',
+  };
   const initial = await run(input);
   assert.equal(calls.filter((n) => ['stock', 'shippable'].includes(n)).length, 1);
   const stock = initial.sections.find((s) => s.id === 'stock').rows[0],
@@ -113,7 +127,9 @@ test('annual order and production queries overlap a slow stock query within thre
   t.after(() => {
     for (const [k, v] of before) v ? Object.defineProperty(globalThis, k, v) : delete globalThis[k];
   });
-  globalThis.document = { getElementById: (id) => (id === 'agent-sql-direct' ? {} : null) };
+  globalThis.document = {
+    getElementById: (id) => (id === 'agent-sql-direct' ? {} : null),
+  };
   let release,
     active = 0,
     peak = 0;
@@ -161,7 +177,9 @@ test('summary defers branch and operations until explicit details are requested'
     globalThis.document = prior;
     delete globalThis.__apsSourceRead;
   });
-  globalThis.document = { getElementById: (id) => (id === 'agent-sql-direct' ? {} : null) };
+  globalThis.document = {
+    getElementById: (id) => (id === 'agent-sql-direct' ? {} : null),
+  };
   const calls = [];
   globalThis.__apsSourceRead = async (name) => {
     calls.push(name);
@@ -184,7 +202,11 @@ test('summary defers branch and operations until explicit details are requested'
   await load({ ...input, stage: 'details' });
   assert.deepEqual(calls.slice(mark), ['forecast-products', 'branch', 'operations']);
   calls.length = 0;
-  const production = await load({ ...input, summary: false, detailMode: 'product' });
+  const production = await load({
+    ...input,
+    summary: false,
+    detailMode: 'product',
+  });
   assert.equal(production.sections.find((section) => section.id === 'branch').status, 'deferred');
   assert.ok(!calls.includes('branch'));
 });
@@ -195,7 +217,9 @@ test('ready landing stock survives a later full-source failure without inventing
     globalThis.document = prior;
     delete globalThis.__apsSourceRead;
   });
-  globalThis.document = { getElementById: (id) => (id === 'agent-sql-direct' ? {} : null) };
+  globalThis.document = {
+    getElementById: (id) => (id === 'agent-sql-direct' ? {} : null),
+  };
   const progress = [];
   globalThis.__apsSourceRead = async (name, values, options) => {
     if (name === 'stock') {
@@ -211,7 +235,9 @@ test('ready landing stock survives a later full-source failure without inventing
           demand: null,
         },
       ]);
-      throw Object.assign(Error('full source unavailable'), { code: 'GEA_QUERY_FAILED' });
+      throw Object.assign(Error('full source unavailable'), {
+        code: 'GEA_QUERY_FAILED',
+      });
     }
     return [];
   };
@@ -247,7 +273,9 @@ test('landing cards start before pending-order analysis and all sources share th
     delete globalThis.__apsSourceRead;
     delete globalThis.__apsPendingRead;
   });
-  globalThis.document = { getElementById: (id) => (id === 'agent-sql-direct' ? {} : null) };
+  globalThis.document = {
+    getElementById: (id) => (id === 'agent-sql-direct' ? {} : null),
+  };
   let active = 0,
     peak = 0,
     pendingStarted = false;
@@ -296,7 +324,9 @@ test('complete historical months include demand plan dependencies; month-to-date
     globalThis.document = prior;
     delete globalThis.__apsSourceRead;
   });
-  globalThis.document = { getElementById: (id) => (id === 'agent-sql-direct' ? {} : null) };
+  globalThis.document = {
+    getElementById: (id) => (id === 'agent-sql-direct' ? {} : null),
+  };
   const calls = [];
   globalThis.__apsSourceRead = async (name, values) => {
     calls.push({ name, start: values.start, end: values.end });
@@ -327,4 +357,45 @@ test('complete historical months include demand plan dependencies; month-to-date
   }
   assert.ok(!calls.some((c) => ['sales-accuracy', 'demand-accuracy'].includes(c.name)));
   assert.ok(calls.some((c) => c.name === 'production'));
+});
+
+test('current shortage waits for dashboard comparisons without blocking current cards', async (t) => {
+  const prior = globalThis.document;
+  const comparison = Promise.withResolvers();
+  t.after(() => {
+    comparison.resolve();
+    globalThis.document = prior;
+    delete globalThis.__apsSourceRead;
+    delete globalThis.__apsPendingRead;
+  });
+  globalThis.document = {
+    getElementById: (id) => (id === 'agent-sql-direct' ? {} : null),
+  };
+  globalThis.__apsSourceRead = async () => [];
+  let pendingStarted = false;
+  globalThis.__apsPendingRead = async () => {
+    pendingStarted = true;
+    return { rows: [] };
+  };
+  const stockPublished = Promise.withResolvers();
+  const load = createGeaWorkspace(() => {
+    throw Error('unexpected transport');
+  });
+  const current = load({
+    date: '2026-10-15',
+    granularity: 'month',
+    version: '滚动',
+    orderType: 'M',
+    summary: true,
+    comparisonReady: comparison.promise,
+    onProgress: ({ sections }) => {
+      if (sections.some(({ id, status }) => id === 'stock' && status !== 'loading'))
+        stockPublished.resolve();
+    },
+  });
+  await stockPublished.promise;
+  assert.equal(pendingStarted, false);
+  comparison.resolve();
+  await current;
+  assert.equal(pendingStarted, true);
 });

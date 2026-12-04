@@ -20,7 +20,12 @@ import config from '../../../../../../sql.config.json';
 import css from './category-hierarchy.module.css';
 import { WarehouseSelect } from '../../../../../../../inventory-fc/source/inventory-light-plugins/src/pages/fc/components/warehouse-select';
 
-type Page = { rows: TreeRow[]; hasNext: boolean; totalCount?: number; snapshot?: string };
+type Page = {
+  rows: TreeRow[];
+  hasNext: boolean;
+  totalCount?: number;
+  snapshot?: string;
+};
 type Read = ReturnType<typeof categoryTreeReader>;
 const show = (value: unknown) =>
   treeNumber(value)?.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) ?? '-';
@@ -213,8 +218,18 @@ function ExpandRow({
     </>
   );
 }
-type TreeFilters = { category: string; layer: string; organizationSearch: string; search: string };
-const emptyFilters: TreeFilters = { category: '', layer: '', organizationSearch: '', search: '' };
+type TreeFilters = {
+  category: string;
+  layer: string;
+  organizationSearch: string;
+  search: string;
+};
+const emptyFilters: TreeFilters = {
+  category: '',
+  layer: '',
+  organizationSearch: '',
+  search: '',
+};
 const baseFilters = config.sourceViews.views.find((view) => view.id === 'organization')?.filters;
 const baseOptions = (name: string): string[] =>
   (baseFilters?.find((field) => field.name === name) as { selectOptions?: string[] } | undefined)
@@ -261,7 +276,11 @@ function TreeFilterForm({
           );
           snapshot = response.snapshot;
           options.push(
-            ...response.rows.map((row) => ({ id: row.node_key, name: row.node_name, layer })),
+            ...response.rows.map((row) => ({
+              id: row.node_key,
+              name: row.node_name,
+              layer,
+            })),
           );
           if (!response.hasNext) return options;
         }
@@ -543,7 +562,10 @@ function Children({
                 disabled={false}
                 label="状态快捷筛选"
                 value={risk}
-                options={treeRisks.map((label, i) => ({ name: label, id: i ? String(i) : '' }))}
+                options={treeRisks.map((label, i) => ({
+                  name: label,
+                  id: i ? String(i) : '',
+                }))}
                 onChange={(value: string) => {
                   setRisk(value);
                   setPage(1);
@@ -723,11 +745,11 @@ function LayerCatalog({
 export function CategoryHierarchy({
   date,
   channel,
-  waitForBasePlan = false,
+  shareOverviewPlan = false,
 }: {
   date: string;
   channel: boolean;
-  waitForBasePlan?: boolean;
+  shareOverviewPlan?: boolean;
 }) {
   const [filters, setFilters] = useState(emptyFilters);
   const [options, setOptions] = useState<string[]>(baseOptions('category'));
@@ -739,7 +761,7 @@ export function CategoryHierarchy({
         date={date}
         channel={channel}
         filters={filters}
-        waitForBasePlan={waitForBasePlan}
+        shareOverviewPlan={shareOverviewPlan}
         onCategories={setOptions}
       />
     </div>
@@ -750,15 +772,18 @@ function CategoryResults({
   channel,
   filters,
   onCategories,
-  waitForBasePlan,
+  shareOverviewPlan,
 }: {
   date: string;
   channel: boolean;
   filters: TreeFilters;
-  waitForBasePlan: boolean;
+  shareOverviewPlan: boolean;
   onCategories: (values: string[]) => void;
 }) {
-  const read = useMemo(() => categoryTreeReader(config), []);
+  const read = useMemo(
+    () => categoryTreeReader(config, undefined, shareOverviewPlan),
+    [shareOverviewPlan],
+  );
   const [catalog, setCatalog] = useState<Partial<Record<ChainLayer, Page>>>({}),
     [page, setPage] = useState(1);
   const [pending, setPending] = useState<Partial<Record<ChainLayer, boolean>>>({
@@ -798,7 +823,7 @@ function CategoryResults({
         path="品类 › 层级 › 组织 › SKU"
       />
       {layers
-        .filter((layer) => !catalog[layer] && (layer !== 'base' || !waitForBasePlan))
+        .filter((layer) => !catalog[layer])
         .map((layer) => (
           <LayerCatalog
             key={layer}
