@@ -3,6 +3,24 @@ import { renderOwnerDirectory } from './warning-owner-directory.js';
 import { warningMetricNames, warningMetricInfo } from '../../../shared/warning-metrics.mjs';
 import { describeRunResult, showRunContext, showRunResult } from './detection-record-view.js';
 import { call } from '../../../shared/channel.js';
+function timestamp(value) {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : -Infinity;
+}
+
+function newestFirst(rows, timeOf) {
+  return rows
+    .map((row) => ({ row, time: timeOf(row) }))
+    .sort((a, b) => (a.time === b.time ? 0 : b.time - a.time))
+    .map(({ row }) => row);
+}
+
+function displayTime(time) {
+  return Number.isFinite(time)
+    ? new Date(time).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+    : '时间未记录';
+}
+
 const monitorScheduleLabel = function (v) {
   const t = v.time || '09:00';
   switch (v.frequency) {
@@ -255,7 +273,6 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     unmountPager = undefined;
     const pageCount = Math.max(1, Math.ceil(logs.length / pageSize));
     runPage = Math.min(runPage, pageCount - 1);
-    const pageLogs = logs.slice(runPage * pageSize, (runPage + 1) * pageSize);
     const previousTable = main.querySelector('.am-table');
     const previousScroll = previousTable?.scrollLeft || 0;
     const previousRunTop = previousTable?.matches('.am-run-table') ? previousTable.scrollTop : 0;
@@ -302,16 +319,28 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         : '') +
       '<div class="am-toolbar"><span>' +
       (tab === 'monitors'
-        ? '管理指标的检测范围、执行频次与任务说明'
+        ? '按最近执行时间排序，尚未执行的任务按创建时间排序。'
         : tab === 'events'
           ? '同一指标、范围和周期持续异常时更新原事件。'
           : '每次执行单独留痕，包括持续异常的重复检查。') +
       '</span><button data-new class="am-primary">＋ 新增检测</button></div><div class="am-table"></div>';
     let html = '';
-    if (tab === 'monitors')
+    if (tab === 'monitors') {
+      const lastRunByTask = new Map();
+      for (const run of logs) {
+        const time = timestamp(run.at);
+        if (time > (lastRunByTask.get(run.taskId) ?? -Infinity))
+          lastRunByTask.set(run.taskId, time);
+      }
+      const lastRunTime = (task) =>
+        Math.max(timestamp(task.lastRun), lastRunByTask.get(task.id) ?? -Infinity);
+      const taskTime = (task) => {
+        const lastRun = lastRunTime(task);
+        return Number.isFinite(lastRun) ? lastRun : timestamp(task.createdAt);
+      };
       html =
-        '<table><thead><tr><th>指标</th><th>检测范围</th><th>执行频次</th><th>任务说明</th><th>预警设置人</th><th>判定规则</th><th>操作</th></tr></thead><tbody>' +
-        monitors
+        '<table><thead><tr><th>指标</th><th>检测范围</th><th scope="col" aria-sort="descending">执行频次 / 时间</th><th>任务说明</th><th>预警设置人</th><th>判定规则</th><th>操作</th></tr></thead><tbody>' +
+        newestFirst(monitors, taskTime)
           .map(
             (m) =>
               (locatedTaskId && m.id === locatedTaskId
@@ -328,12 +357,11 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               esc(m.frequency) +
               '<small>' +
               esc(
-                m.lastRun
-                  ? new Date(m.lastRun).toLocaleString('zh-CN', {
-                      timeZone: 'Asia/Shanghai',
-                      hour12: false,
-                    })
-                  : '尚未执行',
+                Number.isFinite(lastRunTime(m))
+                  ? '最近执行 ' + displayTime(lastRunTime(m))
+                  : Number.isFinite(timestamp(m.createdAt))
+                    ? '尚未执行 · 创建于 ' + displayTime(timestamp(m.createdAt))
+                    : '尚未执行 · 创建时间未记录',
               ) +
               '</small></td><td>' +
               esc(m.description) +
@@ -361,6 +389,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           )
           .join('') +
         '</tbody></table>';
+    }
     if (tab === 'events')
       html =
         '<table><thead><tr><th>对象 / 指标</th><th>来源</th><th>依据</th><th>首次 / 最近检查</th><th>状态</th><th>异常次数</th></tr></thead><tbody>' +
@@ -390,19 +419,18 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           .join('') +
         '</tbody></table>';
     if (tab === 'logs') {
+      const pageLogs = newestFirst(logs, (run) => timestamp(run.at)).slice(
+        runPage * pageSize,
+        (runPage + 1) * pageSize,
+      );
       const taskIds = new Set(monitors.map((task) => task.id));
       html =
-        '<table><thead><tr><th>执行时间</th><th>检测任务</th><th>执行数字人</th><th>实际模型</th><th>检测结果</th><th scope="col">检测状态</th><th scope="col">发送对象</th><th>AI上下文</th><th>处理结果</th></tr></thead><tbody>' +
+        '<table><thead><tr><th scope="col" aria-sort="descending">执行时间</th><th>检测任务</th><th>执行数字人</th><th>实际模型</th><th>检测结果</th><th scope="col">检测状态</th><th scope="col">发送对象</th><th>AI上下文</th><th>处理结果</th></tr></thead><tbody>' +
         pageLogs
           .map(
             (x) =>
               '<tr><td>' +
-              esc(
-                new Date(x.at).toLocaleString('zh-CN', {
-                  timeZone: 'Asia/Shanghai',
-                  hour12: false,
-                }),
-              ) +
+              esc(displayTime(timestamp(x.at))) +
               '</td><td>' +
               (x.taskId && taskIds.has(x.taskId)
                 ? '<button type="button" class="am-run-task-link" data-locate-task="' +

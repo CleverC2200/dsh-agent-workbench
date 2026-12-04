@@ -926,6 +926,7 @@ export async function installDetection(ctx) {
             throw Error('无法记录预警设置人，请重新登录后保存');
           const t = {
             ...old,
+            ...(!old && { createdAt: new Date().toISOString() }),
             id: old?.id || createdId || 'monitor-' + randomUUID(),
             name: v.metric + '检测',
             metric: v.metric.trim(),
