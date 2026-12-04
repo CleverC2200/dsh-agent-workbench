@@ -114,3 +114,7 @@ table[class^='wb-'] :is(th, td) {
 table[class^='wb-'] :is(.wb-region-order-count, .category-toggle, .region-change-toggle) {
   text-align: center;
 }
+
+@keyframes inventory-page-pulse { 50% { opacity: .52; } }
+.wb-sku-page-loading { animation: inventory-page-pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .wb-sku-page-loading { animation: none; } }

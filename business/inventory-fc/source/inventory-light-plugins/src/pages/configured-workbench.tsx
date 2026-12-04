@@ -625,7 +625,7 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
                         .filter(Boolean)
                         .join(' ')}
                     >
-                      <details>
+                      <details open>
                         <summary>
                           <span className="kpi-title">
                             <span>{c.title}</span>

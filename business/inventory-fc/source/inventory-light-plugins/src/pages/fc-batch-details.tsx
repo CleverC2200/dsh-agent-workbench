@@ -1,3 +1,4 @@
+import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import React, { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { createAgentQueries } from '../../../../../shared/agent-query';
@@ -46,6 +47,10 @@ export function FcBatchDetails({
   const [page, setPage] = useState(1);
   const [revision, retry] = useState(0);
   const [state, setState] = useState<State>({ kind: 'loading' });
+  const [pendingPage, setPendingPage] = useState<{ page: number; total: number } | null>(null);
+  useEffect(() => {
+    if (state.kind !== 'loading') setPendingPage(null);
+  }, [state.kind]);
   useEffect(() => {
     const controller = new AbortController();
     setState({ kind: 'loading' });
@@ -88,9 +93,7 @@ export function FcBatchDetails({
   return (
     <section aria-label={`${sku}库存批次`}>
       <strong>库存批次明细 · {sku}</strong>
-      {state.kind === 'loading' ? (
-        <p role="status">批次加载中…</p>
-      ) : state.kind === 'failed' ? (
+      {state.kind === 'failed' ? (
         <p role="alert">
           {state.message}{' '}
           <button type="button" onClick={() => retry((x) => x + 1)}>
@@ -114,36 +117,45 @@ export function FcBatchDetails({
               </tr>
             </thead>
             <tbody>
-              {state.rows.map((row, index) => {
-                const produced = row.production_date ? date(row.production_date) : null,
-                  at = date(snapshot);
-                const age =
-                  produced && at && row.quantity !== null && row.quantity > 0
-                    ? Math.max(0, Math.round((Date.parse(at) - Date.parse(produced)) / 86400000))
-                    : null;
-                return (
-                  <tr key={index}>
-                    {base && <td>{row.warehouse_code}</td>}
-                    <td>{produced ?? row.production_date ?? '-'}</td>
-                    <td>{qty(row.quantity)}</td>
-                    <td>{qty(row.available_qty)}</td>
-                    <td>{age ?? '-'}</td>
-                  </tr>
-                );
-              })}
+              {state.kind === 'loading' ? (
+                <TableLoadingRows columns={base ? 5 : 4} label="明细加载中" />
+              ) : (
+                state.rows.map((row, index) => {
+                  const produced = row.production_date ? date(row.production_date) : null,
+                    at = date(snapshot);
+                  const age =
+                    produced && at && row.quantity !== null && row.quantity > 0
+                      ? Math.max(0, Math.round((Date.parse(at) - Date.parse(produced)) / 86400000))
+                      : null;
+                  return (
+                    <tr key={index}>
+                      {base && <td>{row.warehouse_code}</td>}
+                      <td>{produced ?? row.production_date ?? '-'}</td>
+                      <td>{qty(row.quantity)}</td>
+                      <td>{qty(row.available_qty)}</td>
+                      <td>{age ?? '-'}</td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
-          {!state.rows.length && <p>暂无该快照的批次数据。</p>}
-          <PlanPagination
-            ariaLabel="库存批次分页"
-            totalCount={state.total}
-            page={page}
-            pageSize={10}
-            maxPageSize={10}
-            loading={false}
-            onPageChange={setPage}
-            onPageSizeChange={() => setPage(1)}
-          />
+          {state.kind === 'ready' && !state.rows.length && <p>暂无该快照的批次数据。</p>}
+          {(state.kind === 'ready' || pendingPage?.page === page) && (
+            <PlanPagination
+              ariaLabel="库存批次分页"
+              totalCount={state.kind === 'ready' ? state.total : pendingPage?.total}
+              page={page}
+              pageSize={10}
+              maxPageSize={10}
+              loading={state.kind === 'loading'}
+              onPageChange={(next) => {
+                setPendingPage({ page: next, total: state.kind === 'ready' ? state.total : 0 });
+                setPage(next);
+              }}
+              onPageSizeChange={() => setPage(1)}
+            />
+          )}
         </>
       )}
     </section>

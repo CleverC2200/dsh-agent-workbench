@@ -2341,6 +2341,10 @@ async function loadServerSku(category,page=0){
  const entry=activePeriodReport,facts=liveFacts;
  if(!entry||!facts?.sqlSummary)return;
  entry.skuPages??=new Map();const key=category+':'+page;
+ entry.skuStates??=new Map();
+ entry.skuStates.set(category, 'loading');
+ workbenchSkuPages.set(category, page);
+ renderWorkbenchDimensions();
  if(!entry.skuPages.has(key)){
   const selected=facts.periods[facts.selected];
   const pending=loadWorkbenchSkuPage(selected.start,selected.end,category,page,entry.controller.signal,entry.persistence.scope()?.base??'').then(result=>{
@@ -2350,8 +2354,14 @@ async function loadServerSku(category,page=0){
   });
   entry.skuPages.set(key,pending);pending.catch(()=>entry.skuPages.delete(key));
  }
- try{const result=await entry.skuPages.get(key);if(activePeriodReport!==entry||entry.controller.signal.aborted)return;entry.skuStates?.set(category,'ready');liveSkuDetails[category]=result.rows;liveSkuPagination[category]=result.pagination;renderWorkbenchDimensions();}
- catch(error){if(activePeriodReport===entry&&!entry.controller.signal.aborted)showWorkbenchToast('SKU明细读取失败，未用不完整数据替代。');}
+ try{const result=await entry.skuPages.get(key);if(activePeriodReport!==entry||entry.controller.signal.aborted||workbenchSkuPages.get(category)!==page)return;entry.skuStates.set(category,'ready');liveSkuDetails[category]=result.rows;liveSkuPagination[category]=result.pagination;renderWorkbenchDimensions();}
+ catch(error){
+   if(activePeriodReport===entry&&!entry.controller.signal.aborted&&workbenchSkuPages.get(category)===page){
+     entry.skuStates.set(category,'error');
+     renderWorkbenchDimensions();
+     showWorkbenchToast('SKU明细读取失败，未用不完整数据替代。');
+   }
+ }
 }
 async function readCurrentPeriod() {
   if (!liveConnected) return;
@@ -2673,18 +2683,18 @@ function renderWorkbenchDimensionIssues(risk, base, dimensionKey, rowIndex) {
 }
 function renderWorkbenchSkuDetail(category) {
   const samples = liveSkuDetails[category] || [];
-  if(liveFacts?.sqlSummary&&activePeriodReport?.skuStates?.get(category)==='loading')return '<div class="wb-sku-detail"><p>正在读取当前页 SKU 明细…</p></div>';
-  if(liveFacts?.sqlSummary&&activePeriodReport?.skuStates?.get(category)==='error')return '<div class="wb-sku-detail"><p>当前页读取失败，未使用不完整数据。</p></div>';
-  if (!samples.length)
+  const state = liveFacts?.sqlSummary && activePeriodReport?.skuStates?.get(category);
+  if (!samples.length && state !== 'loading' && state !== 'error')
     return `<div class="wb-sku-detail"><p>${escapeHtml(category)}当前范围暂无已授权 SKU 数据。</p></div>`;
-  const rows = samples
+  const rows = state === 'loading' ? '<tr><td colspan="5" role="status" class="wb-sku-page-loading">正在读取当前页 SKU 明细…</td></tr>'
+    : state === 'error' ? '<tr><td colspan="5" role="alert">当前页读取失败，请重试。</td></tr>' : samples
     .map(
       (sku) =>
         `<tr><td>${escapeHtml(sku.name)}</td><td class="sku-code">${escapeHtml(sku.code)}</td><td title="${escapeHtml(sku.inventory==="—"?(sku.missingReasons?.inventory||"当前来源或计算条件不足，未补0"):"")}">${escapeHtml(sku.inventory)}</td><td title="${escapeHtml(sku.salesPlan==="—"?(sku.missingReasons?.salesPlan||"当前来源或计算条件不足，未补0"):"")}">${escapeHtml(sku.salesPlan)}</td><td title="${escapeHtml(sku.shipDays==="—"?(sku.missingReasons?.shipDays||"当前来源或计算条件不足，未补0"):"")}">${escapeHtml(sku.shipDays)}</td></tr>`,
     )
     .join('');
   const paging=liveSkuPagination[category];
-  const nav=paging?`<nav class="wb-sku-pagination" aria-label="SKU明细分页"><span>共 ${paging.total} 条 · 第 ${paging.page+1} / ${Math.max(1,Math.ceil(paging.total/20))} 页</span><button type="button" data-wb-sku-page="${encodeURIComponent(category)}" data-page="${paging.page-1}" ${paging.page===0?'disabled':''}>上一页</button><button type="button" data-wb-sku-page="${encodeURIComponent(category)}" data-page="${paging.page+1}" ${(paging.page+1)*20>=paging.total?'disabled':''}>下一页</button></nav>`:'';
+  const nav=paging?`<nav class="wb-sku-pagination" aria-label="SKU明细分页"><span>共 ${paging.total} 条 · 第 ${paging.page+1} / ${Math.max(1,Math.ceil(paging.total/20))} 页</span><button type="button" data-wb-sku-page="${encodeURIComponent(category)}" data-page="${paging.page-1}" ${state==='loading'||paging.page===0?'disabled':''}>上一页</button><button type="button" data-wb-sku-page="${encodeURIComponent(category)}" data-page="${paging.page+1}" ${state==='loading'||(paging.page+1)*20>=paging.total?'disabled':''}>下一页</button></nav>`:'';
   return `<div class="wb-sku-detail"><p>${escapeHtml(metricDefinition('周转天数','base'))}</p><table class="wb-sku-table"><thead><tr><th>SKU名称</th><th>编码</th><th>库存</th><th>销售计划</th><th>可发货天数</th></tr></thead><tbody>${rows}</tbody></table>${nav}</div>`;
 }
 function renderWorkbenchRegionCustomerDetail(regionIndex) {

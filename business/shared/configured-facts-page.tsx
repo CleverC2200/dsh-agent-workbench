@@ -1,3 +1,4 @@
+import { TableLoadingRows } from './table-loading-rows';
 import { refreshConfiguredQueries } from './query-cache';
 import { useQueryIdentity } from './use-query-identity';
 import type { FcCycleRule } from './fc-cycle-rules';
@@ -225,7 +226,7 @@ export function ConfiguredFactsPage({
   ]);
   useEffect(() => {
     const controller = new AbortController();
-    setResult(null);
+    if (snapshot.current?.key !== scopeKey) setResult(null);
     setError(null);
     setLoading(true);
     onRead?.({ plugin: config.agentId, viewId, status: 'loading', summary: null });
@@ -290,6 +291,7 @@ export function ConfiguredFactsPage({
             returnedColumns: e.returnedColumns,
             rejectedColumns: e.rejectedColumns,
           };
+          setResult(null);
           setError(failure);
           onRead?.({ plugin: config.agentId, viewId, status: 'failed', summary: null, ...failure });
         })
@@ -631,7 +633,9 @@ export function ConfiguredFactsPage({
           </LocalQueryForm>
         )}
         <QueryErrors errors={error ? [`${error.message}（${error.code}）`] : []} />
-        {loading && <DashboardTableSkeleton label={`${view.title}加载中`} embedded={embedded} />}
+        {loading && !result && (
+          <DashboardTableSkeleton label={`${view.title}加载中`} embedded={embedded} />
+        )}
         {!loading && result?.status === 'select_customer' && (
           <p role="status" className={css.empty}>
             请选择客户后查看该客户的{view.title}。
@@ -668,7 +672,7 @@ export function ConfiguredFactsPage({
               {presentation ? '暂无数据。' : view.description}
             </p>
           ))}
-        {!loading && result && ['available', 'empty'].includes(result.status) && (
+        {result && ['available', 'empty'].includes(result.status) && (
           <>
             <QueryErrors
               errors={
@@ -725,81 +729,91 @@ export function ConfiguredFactsPage({
                       </tr>
                     </thead>
                     <tbody>
-                      {result.rows.map((row: any, i: number) => (
-                        <tr key={i}>
-                          {columns.map((c: any) => (
-                            <td
-                              key={c.field}
-                              className={
-                                ['decimal', 'decimal2', 'percent'].includes(c.format)
-                                  ? css.numeric
-                                  : ['material_name', 'customer_name', 'receive_address'].includes(
-                                        c.field,
+                      {loading ? (
+                        <TableLoadingRows label={view.title + '加载中'} columns={columns.length} />
+                      ) : (
+                        result.rows.map((row: any, i: number) => (
+                          <tr key={i}>
+                            {columns.map((c: any) => (
+                              <td
+                                key={c.field}
+                                className={
+                                  ['decimal', 'decimal2', 'percent'].includes(c.format)
+                                    ? css.numeric
+                                    : [
+                                          'material_name',
+                                          'customer_name',
+                                          'receive_address',
+                                        ].includes(c.field)
+                                      ? css.descriptionCell
+                                      : undefined
+                                }
+                                title={
+                                  c.unavailable
+                                    ? c.reason || '当前来源缺少该字段'
+                                    : row[c.field] == null
+                                      ? undefined
+                                      : String(row[c.field])
+                                }
+                              >
+                                {c.context ? (
+                                  display(
+                                    c.context === 'stock_date' ? result.snapshotDate : c.value,
+                                  )
+                                ) : c.unavailable ? (
+                                  '-'
+                                ) : definition.customerScope &&
+                                  view.id === 'customer' &&
+                                  c.field === 'customer' ? (
+                                  <button
+                                    className={css.link}
+                                    type="button"
+                                    disabled={!row.customer}
+                                    onClick={() => chooseCustomer(String(row.customer))}
+                                  >
+                                    {display(row.customer)}
+                                  </button>
+                                ) : c.secondary ? (
+                                  <div className={css.product}>
+                                    <strong>
+                                      {cellValue(row, c.valueField ?? c.field, c.format)}
+                                    </strong>
+                                    {c.secondary
+                                      .filter(
+                                        (field: string) => row[field] != null && row[field] !== '',
                                       )
-                                    ? css.descriptionCell
-                                    : undefined
-                              }
-                              title={
-                                c.unavailable
-                                  ? c.reason || '当前来源缺少该字段'
-                                  : row[c.field] == null
-                                    ? undefined
-                                    : String(row[c.field])
-                              }
-                            >
-                              {c.context ? (
-                                display(c.context === 'stock_date' ? result.snapshotDate : c.value)
-                              ) : c.unavailable ? (
-                                '-'
-                              ) : definition.customerScope &&
-                                view.id === 'customer' &&
-                                c.field === 'customer' ? (
-                                <button
-                                  className={css.link}
-                                  type="button"
-                                  disabled={!row.customer}
-                                  onClick={() => chooseCustomer(String(row.customer))}
-                                >
-                                  {display(row.customer)}
-                                </button>
-                              ) : c.secondary ? (
-                                <div className={css.product}>
-                                  <strong>
-                                    {cellValue(row, c.valueField ?? c.field, c.format)}
-                                  </strong>
-                                  {c.secondary
-                                    .filter(
-                                      (field: string) => row[field] != null && row[field] !== '',
-                                    )
-                                    .map((field: string) => (
-                                      <small key={field}>{cellValue(row, field)}</small>
-                                    ))}
-                                </div>
-                              ) : (
-                                cellValue(row, c.valueField ?? c.field, c.format)
-                              )}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
+                                      .map((field: string) => (
+                                        <small key={field}>{cellValue(row, field)}</small>
+                                      ))}
+                                  </div>
+                                ) : (
+                                  cellValue(row, c.valueField ?? c.field, c.format)
+                                )}
+                              </td>
+                            ))}
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
-                <PlanPagination
-                  ariaLabel={`${view.title}分页`}
-                  totalCount={result.total}
-                  page={page}
-                  pageSize={pageSize}
-                  loading={loading}
-                  onPageChange={setPage}
-                  onPageSizeChange={(size) => {
-                    setPageSize(size);
-                    setPage(1);
-                  }}
-                />
               </>
             )}
           </>
+        )}
+        {result?.total > 0 && (
+          <PlanPagination
+            ariaLabel={`${view.title}分页`}
+            totalCount={result.total}
+            page={page}
+            pageSize={pageSize}
+            loading={loading}
+            onPageChange={setPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+          />
         )}
         {result?.summaryError?.failure && (
           <details className={css.details}>
