@@ -9,7 +9,12 @@ import {
   drainNotifications,
   requeueFailedNotification,
 } from './feishu-warning-transport.mjs';
-import { baseOwners, categoryOwners, resolveWarningRoutes } from './warning-recipient-routing.mjs';
+import {
+  baseOwners,
+  categoryOwners,
+  resolveWarningRoutes,
+  warningOwnerDirectory,
+} from './warning-recipient-routing.mjs';
 import { validateOwnerDirectory } from './warning-owner-directory.mjs';
 import { normalizeDetectionScope, parseDetectionOutput } from './detection-output.mjs';
 import { detectionNullPolicy } from './detection-null-policy.mjs';
@@ -729,15 +734,16 @@ export async function installDetection(ctx) {
       run.response = result;
       await locked(save);
       const rows = validate(result, t);
-      const automatic = t.notifyStrategy === 'automatic';
-      const recipients = automatic || t.notifyStrategy === 'off' ? [] : taskRecipients(t);
+      const automatic = t.notifyStrategy === 'automatic' || t.notifyStrategy === 'combined';
+      const recipients =
+        t.notifyStrategy === 'automatic' || t.notifyStrategy === 'off' ? [] : taskRecipients(t);
       let routing;
       if (automatic) {
         try {
           const directory = await store.ownerDirectory.load();
           routing = await resolveWarningRoutes(rows, t.scope, notificationConfig, directory.owners);
           run.notificationRouting = {
-            strategy: 'automatic',
+            strategy: t.notifyStrategy,
             directoryRevision: directory.revision,
             matches: rows.map((row) => ({
               objectKey: row.objectKey,
@@ -751,7 +757,7 @@ export async function installDetection(ctx) {
         } catch (error) {
           routing = {
             routes: new Map(),
-            unresolved: ['负责人配置未能读取，本次不推送：' + error.message],
+            unresolved: ['负责人配置未能读取，无法向对应负责人推送：' + error.message],
           };
         }
       }
@@ -762,14 +768,23 @@ export async function installDetection(ctx) {
         result.status === 'fulfilled' && result.value ? [result.value] : [],
       );
       const unavailable = recipients.length - deliveryConfig.length;
-      if (unavailable) run.notificationIssue = unavailable + ' 位飞书接收人不可用。';
-      if (routing?.unresolved.length) run.notificationIssue = routing.unresolved.join('；');
+      const issues = [...(routing?.unresolved ?? [])];
+      if (unavailable) issues.push(unavailable + ' 位指定接收人不可用');
+      if (issues.length) run.notificationIssue = issues.join('；');
+      if (t.notifyStrategy === 'combined') {
+        run.notificationRouting ??= { strategy: 'combined', matches: [] };
+        run.notificationRouting.specifiedRecipients = deliveryConfig.map((person) => ({
+          name: person.recipientName,
+          account: person.receiveId,
+        }));
+      }
       await locked(async () => {
         const previous = new Map(
           state.events.map((e) => [e.id, { level: e.level, eventStatus: e.eventStatus }]),
         );
         merge(state, t, rows, run);
-        enqueueChanges(state, previous, run, routing?.routes ?? deliveryConfig, t);
+        if (routing) enqueueChanges(state, previous, run, routing.routes, t);
+        if (deliveryConfig.length) enqueueChanges(state, previous, run, deliveryConfig, t);
         run.status = '成功';
         run.completedAt = new Date().toISOString();
         run.result = `新增${run.created}，更新${run.updated}，恢复${run.recovered}，数据未更新${run.unchanged || 0}`;
@@ -796,6 +811,7 @@ export async function installDetection(ctx) {
       case 'owner-directory':
         return {
           ...(await store.ownerDirectory.load()),
+          defaults: warningOwnerDirectory(),
           bases: Object.keys(baseOwners),
           categories: Object.keys(categoryOwners),
         };
@@ -894,17 +910,21 @@ export async function installDetection(ctx) {
           if (old && running.has(old.id)) throw Error('检测正在执行，请结束后再修改任务');
           if (v.id && (!old || old.deletedAt)) throw Error('任务不存在或已删除');
           const notifyStrategy = v.notifyStrategy ?? old?.notifyStrategy ?? 'specified';
-          if (!['specified', 'automatic', 'off'].includes(notifyStrategy))
+          if (!['specified', 'automatic', 'combined', 'off'].includes(notifyStrategy))
             throw Error('请选择有效的接收人策略');
-          if (notifyStrategy === 'automatic' && !['品类', '基地', '品类*基地'].includes(v.scope))
+          if (
+            ['automatic', 'combined'].includes(notifyStrategy) &&
+            !['品类', '基地', '品类*基地'].includes(v.scope)
+          )
             throw Error('自动匹配仅支持品类、基地及品类×基地');
-          const recipients =
-            notifyStrategy !== 'specified'
-              ? []
-              : (v.notifyRecipients ??
-                (v.notifyRecipient == null
-                  ? taskRecipients(old)
-                  : taskRecipients({ notifyRecipient: v.notifyRecipient })));
+          const recipients = !['specified', 'combined'].includes(notifyStrategy)
+            ? []
+            : (v.notifyRecipients ??
+              (v.notifyRecipient == null
+                ? notifyStrategy === 'combined'
+                  ? (old?.notifyRecipients ?? [])
+                  : taskRecipients(old)
+                : taskRecipients({ notifyRecipient: v.notifyRecipient })));
           if (
             !Array.isArray(recipients) ||
             recipients.some(
@@ -912,6 +932,8 @@ export async function installDetection(ctx) {
             )
           )
             throw Error('请选择有效的飞书接收人');
+          if (notifyStrategy === 'combined' && !recipients.length)
+            throw Error('请添加指定接收人，或只勾选对应责任人');
           v.notifyRecipients = [...new Set(recipients)];
           const configs = await Promise.all(
             v.notifyRecipients.map((recipient) => notificationConfig(recipient)),

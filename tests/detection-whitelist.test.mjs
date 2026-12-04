@@ -71,7 +71,7 @@ test('owner configuration shares the authenticated whitelist and binds saves to 
   };
   const store = createWhitelistStore(ctx);
   assert.throws(() => store.ownerDirectory.save(0, []), /先读取/);
-  await store.ownerDirectory.load();
+  assert.equal((await store.ownerDirectory.load()).owners.length, 15);
   await store.ownerDirectory.save(0, []);
   assert.deepEqual(calls, [
     { operation: 'directory-load' },

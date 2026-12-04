@@ -1,10 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  matchWarningOwners,
-  resolveWarningRoutes,
-  warningOwnerDirectory,
-} from '../src/warning-recipient-routing.mjs';
+import { matchWarningOwners, resolveWarningRoutes } from '../src/warning-recipient-routing.mjs';
 import { enqueueChanges, drainNotifications } from '../src/feishu-warning-transport.mjs';
 
 const directory = [
@@ -16,7 +12,6 @@ const directory = [
 ];
 
 test('组合按两套清单匹配，同人去重，无法识别的对象不猜测', () => {
-  assert.deepEqual(warningOwnerDirectory(), []);
   assert.deepEqual(matchWarningOwners('品类*基地', '遂平基地 × 水饺', directory), [
     'gea:10007538',
     'gea:10008296',

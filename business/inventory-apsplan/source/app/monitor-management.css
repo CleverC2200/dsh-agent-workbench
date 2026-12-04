@@ -3502,3 +3502,29 @@
 .am-owner-form input {
   margin-top: 6px;
 }
+
+.am-panel .am-form .am-routing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 18px;
+}
+.am-panel .am-routing label {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+.am-panel .am-routing input[type='checkbox'] {
+  width: 1.2em;
+  height: 1.2em;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  accent-color: #df1732;
+}
+.am-panel .am-routing input:focus-visible {
+  outline: 2px solid currentColor !important;
+  outline-offset: 2px;
+}
