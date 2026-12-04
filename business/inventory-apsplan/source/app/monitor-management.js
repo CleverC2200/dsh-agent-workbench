@@ -3,6 +3,24 @@ import { renderOwnerDirectory } from './warning-owner-directory.js';
 import { warningMetricNames, warningMetricInfo } from '../../../shared/warning-metrics.mjs';
 import { describeRunResult, showRunContext, showRunResult } from './detection-record-view.js';
 import { call } from '../../../shared/channel.js';
+function timestamp(value) {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : -Infinity;
+}
+
+function newestFirst(rows, timeOf) {
+  return rows
+    .map((row) => ({ row, time: timeOf(row) }))
+    .sort((a, b) => (a.time === b.time ? 0 : b.time - a.time))
+    .map(({ row }) => row);
+}
+
+function displayTime(time) {
+  return Number.isFinite(time)
+    ? new Date(time).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+    : '时间未记录';
+}
+
 const monitorScheduleLabel = function (v) {
   const t = v.time || '09:00';
   switch (v.frequency) {
@@ -255,7 +273,6 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     unmountPager = undefined;
     const pageCount = Math.max(1, Math.ceil(logs.length / pageSize));
     runPage = Math.min(runPage, pageCount - 1);
-    const pageLogs = logs.slice(runPage * pageSize, (runPage + 1) * pageSize);
     const previousTable = main.querySelector('.am-table');
     const previousScroll = previousTable?.scrollLeft || 0;
     const previousRunTop = previousTable?.matches('.am-run-table') ? previousTable.scrollTop : 0;
@@ -302,16 +319,28 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         : '') +
       '<div class="am-toolbar"><span>' +
       (tab === 'monitors'
-        ? '管理指标的检测范围、执行频次与任务说明'
+        ? '按最近执行时间排序，尚未执行的任务按创建时间排序。'
         : tab === 'events'
           ? '同一指标、范围和周期持续异常时更新原事件。'
           : '每次执行单独留痕，包括持续异常的重复检查。') +
       '</span><button data-new class="am-primary">＋ 新增检测</button></div><div class="am-table"></div>';
     let html = '';
-    if (tab === 'monitors')
+    if (tab === 'monitors') {
+      const lastRunByTask = new Map();
+      for (const run of logs) {
+        const time = timestamp(run.at);
+        if (time > (lastRunByTask.get(run.taskId) ?? -Infinity))
+          lastRunByTask.set(run.taskId, time);
+      }
+      const lastRunTime = (task) =>
+        Math.max(timestamp(task.lastRun), lastRunByTask.get(task.id) ?? -Infinity);
+      const taskTime = (task) => {
+        const lastRun = lastRunTime(task);
+        return Number.isFinite(lastRun) ? lastRun : timestamp(task.createdAt);
+      };
       html =
-        '<table><thead><tr><th>指标</th><th>检测范围</th><th>执行频次</th><th>任务说明</th><th>预警设置人</th><th>判定规则</th><th>操作</th></tr></thead><tbody>' +
-        monitors
+        '<table><thead><tr><th>指标</th><th>检测范围</th><th scope="col" aria-sort="descending">执行频次 / 时间</th><th>任务说明</th><th>预警设置人</th><th>判定规则</th><th>操作</th></tr></thead><tbody>' +
+        newestFirst(monitors, taskTime)
           .map(
             (m) =>
               (locatedTaskId && m.id === locatedTaskId
@@ -328,12 +357,11 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               esc(m.frequency) +
               '<small>' +
               esc(
-                m.lastRun
-                  ? new Date(m.lastRun).toLocaleString('zh-CN', {
-                      timeZone: 'Asia/Shanghai',
-                      hour12: false,
-                    })
-                  : '尚未执行',
+                Number.isFinite(lastRunTime(m))
+                  ? '最近执行 ' + displayTime(lastRunTime(m))
+                  : Number.isFinite(timestamp(m.createdAt))
+                    ? '尚未执行 · 创建于 ' + displayTime(timestamp(m.createdAt))
+                    : '尚未执行 · 创建时间未记录',
               ) +
               '</small></td><td>' +
               esc(m.description) +
@@ -361,6 +389,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           )
           .join('') +
         '</tbody></table>';
+    }
     if (tab === 'events')
       html =
         '<table><thead><tr><th>对象 / 指标</th><th>来源</th><th>依据</th><th>首次 / 最近检查</th><th>状态</th><th>异常次数</th></tr></thead><tbody>' +
@@ -390,19 +419,18 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           .join('') +
         '</tbody></table>';
     if (tab === 'logs') {
+      const pageLogs = newestFirst(logs, (run) => timestamp(run.at)).slice(
+        runPage * pageSize,
+        (runPage + 1) * pageSize,
+      );
       const taskIds = new Set(monitors.map((task) => task.id));
       html =
-        '<table><thead><tr><th>执行时间</th><th>检测任务</th><th>执行数字人</th><th>实际模型</th><th>检测结果</th><th scope="col">检测状态</th><th scope="col">发送对象</th><th>AI上下文</th><th>处理结果</th></tr></thead><tbody>' +
+        '<table><thead><tr><th scope="col" aria-sort="descending">执行时间</th><th>检测任务</th><th>执行数字人</th><th>实际模型</th><th>检测结果</th><th scope="col">检测状态</th><th scope="col">发送对象</th><th>AI上下文</th><th>处理结果</th></tr></thead><tbody>' +
         pageLogs
           .map(
             (x) =>
               '<tr><td>' +
-              esc(
-                new Date(x.at).toLocaleString('zh-CN', {
-                  timeZone: 'Asia/Shanghai',
-                  hour12: false,
-                }),
-              ) +
+              esc(displayTime(timestamp(x.at))) +
               '</td><td>' +
               (x.taskId && taskIds.has(x.taskId)
                 ? '<button type="button" class="am-run-task-link" data-locate-task="' +
@@ -938,7 +966,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           String(i).padStart(2, '0') +
           '</option>',
       ).join('') +
-      '</select></label><small>上海时间</small></div></div><fieldset data-week hidden><legend>执行星期（可多选）</legend><label><input type="checkbox" name="days" value="1" checked>周一</label><label><input type="checkbox" name="days" value="2" >周二</label><label><input type="checkbox" name="days" value="3" >周三</label><label><input type="checkbox" name="days" value="4" >周四</label><label><input type="checkbox" name="days" value="5" >周五</label><label><input type="checkbox" name="days" value="6" >周六</label><label><input type="checkbox" name="days" value="7" >周日</label></fieldset><label data-month hidden>每月日期<select name="monthday"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option><option>17</option><option>18</option><option>19</option><option>20</option><option>21</option><option>22</option><option>23</option><option>24</option><option>25</option><option>26</option><option>27</option><option>28</option></select><small>仅支持 1—28 日，避免部分月份跳过。</small></label><label data-interval hidden>每隔小时数<input name="interval" type="number" min="1" max="23" step="1" value="2"></label><p data-preview aria-live="polite"></p></div><label style="grid-column:1/-1">任务说明<textarea name="description" required placeholder="描述关注的问题和期望的分析" style="min-height:90px"></textarea></label><label style="grid-column:1/-1">执行数字人<select name="agentPreset" required disabled><option value="">正在读取数字人…</option></select><small data-agent-status aria-live="polite"></small></label><fieldset style="grid-column:1/-1" class="am-people"><legend>消息通知</legend><label for="am-notify-strategy">接收人策略<select id="am-notify-strategy" name="notifyStrategy"><option value="specified">指定接收人</option><option value="automatic">按责任范围自动匹配</option><option value="off">不发送通知</option></select></label><p data-routing-help role="status" hidden>请先在“通知负责人”维护配置。交叉范围专属负责人优先，否则合并品类、基地负责人；同一任务同次检测向每人只发一条汇总。</p><div class="am-recipient-picker" data-recipient-picker><label for="am-recipient-search">飞书接收人</label><div class="am-recipient-control"><div class="am-recipient-chips" data-people-selected></div><input id="am-recipient-search" data-people-keyword type="search" maxlength="80" placeholder="输入姓名或 GEA 账号，搜索添加"></div><div class="am-recipient-menu" data-people-menu hidden><p data-people-status role="status"></p><div data-people-results></div><button type="button" data-people-more hidden>加载更多</button></div><small>可选择多位接收人，留空不发送通知。</small></div><label>通知频率<select name="notifyMode"><option value="repeat">重复通知</option><option value="once">通知一次</option></select><small>通知一次：首次异常发送。重复通知：异常触发后，每次检测都发送，恢复后也继续，直到手动关闭预警。</small></label></fieldset><p class="am-mode-note">时间按上海时区。指标定义、公式、排除规则和统计期间按 V0.6 固定配置执行。</p>' +
+      '</select></label><small>上海时间</small></div></div><fieldset data-week hidden><legend>执行星期（可多选）</legend><label><input type="checkbox" name="days" value="1" checked>周一</label><label><input type="checkbox" name="days" value="2" >周二</label><label><input type="checkbox" name="days" value="3" >周三</label><label><input type="checkbox" name="days" value="4" >周四</label><label><input type="checkbox" name="days" value="5" >周五</label><label><input type="checkbox" name="days" value="6" >周六</label><label><input type="checkbox" name="days" value="7" >周日</label></fieldset><label data-month hidden>每月日期<select name="monthday"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option><option>17</option><option>18</option><option>19</option><option>20</option><option>21</option><option>22</option><option>23</option><option>24</option><option>25</option><option>26</option><option>27</option><option>28</option></select><small>仅支持 1—28 日，避免部分月份跳过。</small></label><label data-interval hidden>每隔小时数<input name="interval" type="number" min="1" max="23" step="1" value="2"></label><p data-preview aria-live="polite"></p></div><label style="grid-column:1/-1">任务说明<textarea name="description" required placeholder="描述关注的问题和期望的分析" style="min-height:90px"></textarea></label><label style="grid-column:1/-1">执行数字人<select name="agentPreset" required disabled><option value="">正在读取数字人…</option></select><small data-agent-status aria-live="polite"></small></label><fieldset style="grid-column:1/-1" class="am-people"><legend>消息通知</legend><fieldset class="am-routing"><legend>推送给（可多选）</legend><label><input type="checkbox" name="automaticRecipients">对应责任人</label><label><input type="checkbox" name="specifiedRecipients">指定接收人</label><small>两项都不选时不发送通知。</small></fieldset><p data-routing-help role="status" hidden>负责人按“通知负责人”清单匹配。交叉范围专属负责人优先，否则合并品类、基地负责人；同一任务同次检测向每人只发一条汇总。</p><div class="am-recipient-picker" data-recipient-picker><label for="am-recipient-search">飞书接收人</label><div class="am-recipient-control"><div class="am-recipient-chips" data-people-selected></div><input id="am-recipient-search" data-people-keyword type="search" maxlength="80" placeholder="输入姓名或 GEA 账号，搜索添加"></div><div class="am-recipient-menu" data-people-menu hidden><p data-people-status role="status"></p><div data-people-results></div><button type="button" data-people-more hidden>加载更多</button></div><small>可搜索并添加多位指定接收人。</small></div><label>通知频率<select name="notifyMode"><option value="repeat">重复通知</option><option value="once">通知一次</option></select><small>通知一次：首次异常发送。重复通知：异常触发后，每次检测都发送，恢复后也继续，直到手动关闭预警。</small></label></fieldset><p class="am-mode-note">时间按上海时区。指标定义、公式、排除规则和统计期间按 V0.6 固定配置执行。</p>' +
       (!edit
         ? '<label style="grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-direction:row"><input type="checkbox" name="runImmediately" style="width:16px;height:16px;margin:0;flex:none">保存后立即执行一次</label>'
         : '') +
@@ -946,7 +974,11 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       (edit ? '保存修改' : '保存检测任务') +
       '</button></footer></form>';
     const f = editor.querySelector('form');
-    f.elements.notifyStrategy.value = edit?.notifyStrategy || 'specified';
+    const strategy = edit?.notifyStrategy ?? 'specified';
+    const automatic = f.elements.automaticRecipients;
+    const specified = f.elements.specifiedRecipients;
+    automatic.checked = strategy === 'automatic' || strategy === 'combined';
+    specified.checked = strategy === 'specified' || strategy === 'combined';
     if (edit) {
       f.elements.notifyMode.value = edit.notifyMode || 'repeat';
       const v = edit.schedule || { frequency: 'daily', time: '09:00' };
@@ -967,15 +999,15 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     );
     bindPersonnelSearch(f, api, edit);
     const syncRouting = () => {
-      const specified = f.elements.notifyStrategy.value === 'specified';
       const picker = f.querySelector('[data-recipient-picker]');
-      picker.hidden = !specified;
-      picker.inert = !specified;
-      f.querySelector('[data-routing-help]').hidden =
-        f.elements.notifyStrategy.value !== 'automatic';
-      f.elements.notifyMode.disabled = f.elements.notifyStrategy.value === 'off';
+      picker.hidden = !specified.checked;
+      picker.inert = !specified.checked;
+      f.querySelector('[data-routing-help]').hidden = !automatic.checked;
+      f.elements.notifyMode.disabled = !automatic.checked && !specified.checked;
+      f.elements.notifyMode.closest('label').hidden = f.elements.notifyMode.disabled;
     };
-    f.elements.notifyStrategy.addEventListener('change', syncRouting);
+    automatic.addEventListener('change', syncRouting);
+    specified.addEventListener('change', syncRouting);
     syncRouting();
     void bindAgentSelect(f, api, edit?.agentPreset);
     const updateSchedule = () => {
@@ -1060,10 +1092,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     const saveTask = async (e) => {
       e.preventDefault();
       if (submit.disabled) return;
-      if (
-        f.elements.notifyStrategy.value === 'specified' &&
-        f.querySelector('[data-recipient-picker][aria-busy=true]')
-      ) {
+      if (specified.checked && f.querySelector('[data-recipient-picker][aria-busy=true]')) {
         return showError('正在核验飞书接收人，请稍候再保存');
       }
       const data = new FormData(f);
@@ -1073,7 +1102,18 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       }
       m.days = [...f.querySelectorAll('[name=days]:checked')].map((x) => x.value).join(',');
       Object.keys(m).forEach((k) => (m[k] = m[k].trim()));
-      m.notifyRecipients = m.notifyStrategy === 'specified' ? data.getAll('notifyRecipients') : [];
+      delete m.automaticRecipients;
+      delete m.specifiedRecipients;
+      m.notifyStrategy = automatic.checked
+        ? specified.checked
+          ? 'combined'
+          : 'automatic'
+        : specified.checked
+          ? 'specified'
+          : 'off';
+      m.notifyRecipients = specified.checked ? data.getAll('notifyRecipients') : [];
+      if (m.notifyStrategy === 'combined' && !m.notifyRecipients.length)
+        return showError('请添加指定接收人，或只勾选对应责任人');
       m.runImmediately = !edit && f.elements.runImmediately.checked;
       if (!formCatalog.includes(m.metric)) return showError('请从指标清单选择有效指标');
       if (!m.scope || !m.description) {

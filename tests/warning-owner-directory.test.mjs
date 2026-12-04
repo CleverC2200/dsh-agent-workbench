@@ -4,7 +4,13 @@ import { validateOwnerDirectory } from '../src/warning-owner-directory.mjs';
 import { matchWarningOwners, warningOwnerDirectory } from '../src/warning-recipient-routing.mjs';
 
 test('清单维护校验与组合专属优先', () => {
-  assert.deepEqual(warningOwnerDirectory(), []);
+  const defaults = validateOwnerDirectory(warningOwnerDirectory());
+  assert.equal(defaults.filter((row) => row.type === '品类').length, 9);
+  assert.equal(defaults.filter((row) => row.type === '基地').length, 6);
+  assert.deepEqual(matchWarningOwners('基地', '郑州基地', defaults), [
+    'gea:10000667',
+    'gea:10008732',
+  ]);
   const owners = [
     { type: '基地', scope: '遂平', name: '测试一', employeeNo: '10000001' },
     { type: '品类', scope: '面点', name: '测试一', employeeNo: '10000001' },

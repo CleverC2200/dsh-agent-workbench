@@ -13,6 +13,7 @@ export async function renderOwnerDirectory(main, api, { canWrite = true, writeRe
   view.className = 'am-owner-view';
   main.replaceChildren(view);
   let owners = [],
+    defaults = [],
     revision = 0,
     filter = '',
     keyword = '',
@@ -24,6 +25,7 @@ export async function renderOwnerDirectory(main, api, { canWrite = true, writeRe
       const result = await api({ op: 'owner-directory' });
       if (!active()) return;
       owners = result.owners;
+      defaults = result.defaults ?? [];
       revision = result.revision;
       render();
     } catch (error) {
@@ -54,7 +56,7 @@ export async function renderOwnerDirectory(main, api, { canWrite = true, writeRe
   function render() {
     view.innerHTML =
       (writeReason ? '<p role="status">' + escape(writeReason) + '</p>' : '') +
-      '<div class="am-toolbar"><div><h3>责任人清单</h3><p>用于当前账号的自动预警推送，修改后从下次检测生效。</p></div><button class="am-primary" data-add>＋ 新增责任人</button></div><div class="am-owner-guide">组合专属负责人优先；未配置时匹配基地及品类负责人。同次检测中，同一人收到一条汇总消息。</div><search class="am-owner-filters"><label for="am-owner-filter">责任类型<select id="am-owner-filter" name="ownerFilter" data-filter><option value="">全部类型</option><option>基地</option><option>品类</option><option>基地×品类</option></select></label><label for="am-owner-search">搜索<input id="am-owner-search" name="ownerSearch" data-search type="search" placeholder="范围、姓名或工号"></label><button type="button" data-refresh>刷新</button></search><p data-status role="status"></p><div class="am-table am-owner-table"><table><thead><tr><th>责任类型</th><th>责任范围</th><th>责任人</th><th>工号</th><th>操作</th></tr></thead><tbody></tbody></table></div><p data-count class="am-owner-count"></p>';
+      '<div class="am-toolbar"><div><h3>责任人清单</h3><p>用于当前账号的自动预警推送，修改后从下次检测生效。</p></div><button class="am-primary" data-add>＋ 新增责任人</button></div><div class="am-owner-guide">组合专属负责人优先；未配置时匹配基地及品类负责人。同次检测中，同一人收到一条汇总消息。</div><search class="am-owner-filters"><label for="am-owner-filter">责任类型<select id="am-owner-filter" name="ownerFilter" data-filter><option value="">全部类型</option><option>基地</option><option>品类</option><option>基地×品类</option></select></label><label for="am-owner-search">搜索<input id="am-owner-search" name="ownerSearch" data-search type="search" placeholder="范围、姓名或工号"></label><button type="button" data-refresh>刷新</button><button type="button" data-add-defaults hidden>补充内置负责人</button></search><p data-status role="status"></p><div class="am-table am-owner-table"><table><thead><tr><th>责任类型</th><th>责任范围</th><th>责任人</th><th>工号</th><th>操作</th></tr></thead><tbody></tbody></table></div><p data-count class="am-owner-count"></p>';
     view.querySelector('[data-filter]').value = filter;
     view.querySelector('[data-search]').value = keyword;
     const rows = () => {
@@ -113,6 +115,20 @@ export async function renderOwnerDirectory(main, api, { canWrite = true, writeRe
     view.querySelector('[data-search]').oninput = (event) => {
       keyword = event.target.value.trim();
       rows();
+    };
+    const missing = defaults.filter(
+      (row) =>
+        !owners.some(
+          (owner) =>
+            owner.type === row.type &&
+            owner.scope === row.scope &&
+            owner.employeeNo === row.employeeNo,
+        ),
+    );
+    const addDefaults = view.querySelector('[data-add-defaults]');
+    addDefaults.hidden = !canWrite || !missing.length;
+    addDefaults.onclick = async () => {
+      if (await save([...owners, ...missing])) render();
     };
     view.querySelector('[data-add]').disabled = !canWrite;
     view.querySelector('[data-add]').onclick = () => edit(-1);

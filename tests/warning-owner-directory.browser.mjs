@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { warningOwnerDirectory } from '../src/warning-recipient-routing.mjs';
 import { chromium, expect } from '@playwright/test';
 const bundle = await build({
   stdin: {
@@ -54,24 +55,35 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
       window.calls.push(input);
       if (input.op === 'list')
         return {
-          tasks: [],
+          tasks: window.savedTask ? [window.savedTask] : [],
           runs: [],
           events: [],
           capabilities: { write: window.allowWrite, reason: window.allowWrite ? '' : '仅可读取' },
         };
       if (input.op === 'owner-directory')
-        return { owners: window.owners, revision: window.revision };
+        return { owners: window.owners, revision: window.revision, defaults: window.packageOwners };
       if (input.op === 'owner-directory-save') {
         if (window.saveError) throw Error(window.saveError);
         if (input.revision !== window.revision) throw Error('已被其他窗口修改');
         window.owners = input.owners;
         window.revision++;
-        return { owners: window.owners, revision: window.revision };
+        return { owners: window.owners, revision: window.revision, defaults: window.packageOwners };
       }
       if (input.op === 'agents')
         return [{ id: 'gea-html-inventory-apsplan', name: '产销协同Agent' }];
       if (input.op === 'feishu-status') return { enabled: true };
-      if (input.op === 'save') return input.task;
+      if (input.op === 'people')
+        return { people: [{ username: '10008732', realname: '张慧丽' }], hasMore: false };
+      if (input.op === 'recipient-check') return { mapped: true };
+      if (input.op === 'save') {
+        window.savedTask = {
+          ...input.task,
+          id: 'task',
+          name: input.task.metric + '检测',
+          enabled: true,
+        };
+        return window.savedTask;
+      }
       throw Error('unhandled ' + input.op);
     };
   });
@@ -136,15 +148,16 @@ test('read only directory cannot mutate and narrow layout remains within the pan
 test('automatic notification strategy hides manual picker and round trips through task save', async (t) => {
   const page = await setup(t);
   await page.getByRole('button', { name: '新增检测' }).click();
-  const strategy = page.locator('select[name=notifyStrategy]');
-  await strategy.selectOption('automatic', { force: true });
-  await expect(page.locator('[data-recipient-picker]')).toBeHidden();
+  const automatic = page.getByRole('checkbox', { name: '对应责任人' });
+  const specified = page.getByRole('checkbox', { name: '指定接收人' });
+  await automatic.check();
   await expect(page.locator('[data-routing-help]')).toBeVisible();
-  await strategy.selectOption('off', { force: true });
-  await expect(page.locator('[data-routing-help]')).toBeHidden();
-  await strategy.selectOption('specified', { force: true });
   await expect(page.locator('[data-recipient-picker]')).toBeVisible();
-  await strategy.selectOption('automatic', { force: true });
+  await specified.uncheck();
+  await expect(page.locator('[data-recipient-picker]')).toBeHidden();
+  await automatic.uncheck();
+  await expect(page.locator('[data-routing-help]')).toBeHidden();
+  await automatic.check();
   await page.locator('select[name=metric]').selectOption({ index: 1 }, { force: true });
   await page.locator('select[name=scope]').selectOption('品类', { force: true });
   await page.locator('textarea[name=description]').fill('低于95时预警');
@@ -178,4 +191,49 @@ test('owner form validates and saves by click and Enter inside the production op
   await page.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(page.locator('tbody')).toContainText('10000002');
   assert.equal(await page.evaluate(() => self.origin), 'null');
+});
+
+test('mixed recipients survive tab changes, save and reopening the task', async (t) => {
+  const page = await setup(t);
+  await page.getByRole('button', { name: '新增检测' }).click();
+  await page.locator('select[name=metric]').selectOption({ index: 1 }, { force: true });
+  await page.locator('select[name=scope]').selectOption('基地', { force: true });
+  await page.locator('textarea[name=description]').fill('库存不足时通知');
+  const automatic = page.getByRole('checkbox', { name: '对应责任人' });
+  const specified = page.getByRole('checkbox', { name: '指定接收人' });
+  await automatic.check();
+  await expect(specified).toBeChecked();
+  await page.getByLabel('飞书接收人', { exact: true }).fill('张慧丽');
+  await page.getByRole('button', { name: /张慧丽 · 10008732/ }).click();
+  await page.getByRole('tab', { name: '通知负责人' }).click();
+  await page.getByRole('tab', { name: '检测任务' }).click();
+  await expect(automatic).toBeChecked();
+  await expect(page.getByRole('button', { name: '移除接收人 张慧丽' })).toBeVisible();
+  await page.getByRole('button', { name: '保存检测任务', exact: true }).click();
+  await page.getByRole('button', { name: '修改', exact: true }).click();
+  await expect(automatic).toBeChecked();
+  await expect(specified).toBeChecked();
+  await expect(page.getByRole('button', { name: '移除接收人 张慧丽' })).toBeVisible();
+  const saved = await page.evaluate(() => window.savedTask);
+  assert.equal(saved.notifyStrategy, 'combined');
+  assert.deepEqual(saved.notifyRecipients, ['gea:10008732']);
+});
+test('supplementing built-in owners preserves existing assignments and supports both Zhengzhou owners', async (t) => {
+  const page = await setup(t);
+  await page.evaluate((defaults) => {
+    window.packageOwners = defaults;
+    window.revision = 1;
+    window.owners = [
+      { type: '基地', scope: '郑州', name: '自定义人员', employeeNo: '10000009' },
+      defaults[4],
+    ];
+  }, warningOwnerDirectory());
+  await page.getByRole('tab', { name: '通知负责人' }).click();
+  await page.getByRole('button', { name: '补充内置负责人' }).click();
+  await expect(page.locator('[data-count]')).toContainText('共 16 条');
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await page.getByRole('searchbox').fill('郑州');
+  await expect(page.locator('tbody tr')).toHaveCount(3);
+  await expect(page.locator('tbody')).toContainText('张慧丽');
+  await expect(page.getByRole('button', { name: '补充内置负责人' })).toBeHidden();
 });

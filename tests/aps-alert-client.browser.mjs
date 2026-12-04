@@ -220,6 +220,13 @@ test('执行记录可以在表格顶部横向滚动，分页保持在可视区�
     assert.ok(layout.scrollbarHeight > 0, JSON.stringify(layout));
     assert.equal(layout.scrollTop, 0);
     await expect(next).toBeInViewport();
+    const pager = dialog.getByRole('navigation', { name: '执行记录分页' });
+    await expect(pager).toHaveCSS('column-gap', '8px');
+    const current = pager.locator('[aria-current="page"]');
+    await expect(current).toHaveCSS('height', '32px');
+    await expect(current).toHaveCSS('width', '32px');
+    await expect(next).toHaveCSS('border-top-width', '1px');
+    await expect(next).toHaveCSS('border-radius', '8px');
   }
 
   const thumb = await table.evaluate((el) => {
@@ -249,6 +256,27 @@ test('执行记录可以在表格顶部横向滚动，分页保持在可视区�
   await table.focus();
   await table.press('ArrowRight');
   await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(previousLeft);
+  await dialog.getByRole('button', { name: '当前第 2 页，点击输入页码' }).click();
+  const jump = dialog.getByRole('textbox', { name: '输入页码' });
+  await expect(jump).toHaveCSS('width', '36px');
+  await jump.fill('1');
+  await jump.press('Enter');
+  await expect(table.getByText('测试记录 1', { exact: true })).toBeVisible();
+  const size = dialog.getByRole('button', { name: '每页条数' });
+  await expect(size).toHaveCSS('height', '36px');
+  await size.focus();
+  await size.press('ArrowDown');
+  const option = dialog.getByRole('option', { name: '20 条/页' });
+  await expect(option).toHaveCSS('border-top-width', '0px');
+  await table.evaluate((el) => el.scrollBy({ left: 30, behavior: 'instant' }));
+  await option.click();
+  await expect(next).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: '上一页' })).toBeDisabled();
+  await expect(dialog.getByText('共 1 页', { exact: true })).toBeVisible();
+  await table.evaluate((el) => el.scrollTo({ left: 0, top: 0, behavior: 'instant' }));
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await mkdir('.runtime/alert-client-evidence', { recursive: true });
+  await dialog.screenshot({ path: '.runtime/alert-client-evidence/run-pagination.png' });
 });
 
 test('后台不可用时正式智能工作台保留原入口且不显示模拟建议', async (t) => {

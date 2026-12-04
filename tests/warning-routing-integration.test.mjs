@@ -16,6 +16,8 @@ async function setup(
   t,
   {
     directoryError = false,
+    notifyStrategy = 'automatic',
+    notifyRecipients = ['self'],
     answerGate,
     answer,
     enabled = true,
@@ -35,9 +37,9 @@ async function setup(
         enabled,
         jobId: 42,
         schedule: { frequency: 'daily', time: '09:00' },
-        notifyStrategy: 'automatic',
+        notifyStrategy,
         notifyMode: 'repeat',
-        notifyRecipients: ['self'],
+        notifyRecipients,
       },
     ],
     runs: structuredClone(runs),
@@ -448,4 +450,54 @@ test('saving owners verifies the employee and name through the shared service be
   const saves = f.calls.filter((call) => call.body.operation === 'directory-save');
   assert.equal(saves.length, 1);
   assert.equal(saves[0].body.directoryId, 'fixture-dir');
+});
+
+test('combined routing delivers to owners and named recipients, with one digest per recipient', async (t) => {
+  const f = await setup(t);
+  const task = f.state().tasks[0];
+  await f.service.api({
+    op: 'save',
+    task: {
+      ...task,
+      notifyStrategy: 'combined',
+      notifyRecipients: ['gea:10000001', 'gea:10000002'],
+    },
+  });
+  const result = await f.service.runTask('task', 'combined');
+  assert.equal(result.notificationRouting.strategy, 'combined');
+  const state = f.state();
+  for (const event of state.events)
+    assert.deepEqual(event.notifications.map((job) => job.receiveId).sort(), [
+      '10000001',
+      '10000002',
+    ]);
+  const sent = [];
+  await drainNotifications({
+    state,
+    save: async () => {},
+    locked: (fn) => fn(),
+    send: async (job) => {
+      sent.push(job.receiveId);
+      return { messageId: 'om_test_' + job.receiveId };
+    },
+  });
+  assert.deepEqual(sent.sort(), ['10000001', '10000002']);
+});
+
+test('combined routing retains explicit recipients when the owner directory is unavailable', async (t) => {
+  const f = await setup(t, {
+    directoryError: true,
+    notifyStrategy: 'combined',
+    notifyRecipients: ['gea:10000002'],
+  });
+  const run = await f.service.runTask('task', 'combined-unavailable');
+  assert.match(run.notificationIssue, /负责人配置未能读取/);
+  assert.ok(
+    f
+      .state()
+      .events.every(
+        (event) =>
+          event.notifications.length === 1 && event.notifications[0].receiveId === '10000002',
+      ),
+  );
 });

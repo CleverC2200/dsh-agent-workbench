@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
 import { build } from 'esbuild';
 import { chromium, expect } from '@playwright/test';
 
@@ -14,6 +15,11 @@ const output = await build({
   write: false,
   outfile: 'page.js',
   format: 'iife',
+  jsx: 'automatic',
+  alias: {
+    react: resolve('business/inventory-apsplan/source/node_modules/react'),
+    'react-dom': resolve('business/inventory-apsplan/source/node_modules/react-dom'),
+  },
   platform: 'browser',
   plugins: [
     {
@@ -388,4 +394,47 @@ test('two empty browser profiles show all fixed definitions without network or m
     results.push(definitions);
   }
   assert.deepEqual(results[0], results[1]);
+});
+
+test('warning tasks and paginated runs stay newest first after a refresh', async (t) => {
+  const page = await warningPage(t, [
+    { id: 'legacy', metric: '旧任务' },
+    { id: 'executed', metric: '已执行', lastRun: '2026-12-01T01:00:00Z' },
+    { id: 'new', metric: '新建任务', createdAt: '2026-12-04T08:00:00+08:00' },
+  ]);
+  await page.clock.install();
+  await page.evaluate(() => {
+    window.warningRuns = [
+      { id: 'undated', name: '未知时间', at: 'invalid' },
+      ...Array.from({ length: 11 }, (_, hour) => ({
+        id: 'run-' + hour,
+        taskId: 'executed',
+        name: '记录' + hour,
+        at: new Date(Date.UTC(2026, 11, 3, hour)).toISOString(),
+      })),
+    ];
+  });
+  await page.evaluate(() => window.openWarning(false));
+  const taskNames = page.locator('.am-task-table tbody td:first-child');
+  await expect(taskNames).toHaveText([/^新建任务/, /^已执行/, /^旧任务/]);
+  await page.getByRole('tab', { name: '执行记录' }).click();
+  const names = page.locator('.am-run-table tbody td:nth-child(2)');
+  await expect(names).toHaveText(Array.from({ length: 10 }, (_, i) => '记录' + (10 - i)));
+  await page.getByRole('button', { name: '下一页' }).click();
+  await expect(names).toHaveText(['记录0', '未知时间']);
+  await page.evaluate(() => {
+    window.warningRuns.reverse();
+    window.warningRuns.push({
+      id: 'later',
+      taskId: 'executed',
+      name: '最新执行',
+      at: '2026-12-04T09:00:00+08:00',
+    });
+  });
+  await page.clock.runFor(5100);
+  await expect(names).toHaveText(['记录1', '记录0', '未知时间']);
+  await page.getByRole('button', { name: '上一页' }).click();
+  await expect(names.first()).toHaveText('最新执行');
+  await page.getByRole('tab', { name: '检测任务' }).click();
+  await expect(taskNames).toHaveText([/^已执行/, /^新建任务/, /^旧任务/]);
 });

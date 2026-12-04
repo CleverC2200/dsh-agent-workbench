@@ -1,3 +1,5 @@
+import { warningOwnerDirectory } from './warning-recipient-routing.mjs';
+
 export function createWhitelistStore(ctx) {
   let revision, directoryId;
   const invoke = async (body) => {
@@ -20,7 +22,9 @@ export function createWhitelistStore(ctx) {
       async load() {
         const value = await invoke({ operation: 'directory-load' });
         directoryId = value.directoryId;
-        return value;
+        return value.revision === 0 && value.owners.length === 0
+          ? { ...value, owners: warningOwnerDirectory() }
+          : value;
       },
       save: (revision, owners) => {
         if (!directoryId) throw Error('请先读取责任人配置');

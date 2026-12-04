@@ -119,19 +119,22 @@ export function PlanPagination({
         trigger.current?.focus();
       }
     };
-    const reposition = (event: Event) => {
-      if (!menu.current?.contains(event.target as Node)) setOpen(false);
+    const closeOnAnchorScroll = (event: Event) => {
+      if (event.target instanceof Node && event.target.contains(trigger.current)) setOpen(false);
     };
+    const closeOnResize = () => setOpen(false);
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', keyboard);
-    window.addEventListener('scroll', reposition, true);
-    window.addEventListener('resize', reposition);
-    menu.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
+    window.addEventListener('scroll', closeOnAnchorScroll, true);
+    window.addEventListener('resize', closeOnResize);
+    menu.current
+      ?.querySelector<HTMLButtonElement>('[aria-selected="true"]')
+      ?.focus({ preventScroll: true });
     return () => {
       document.removeEventListener('pointerdown', outside);
       document.removeEventListener('keydown', keyboard);
-      window.removeEventListener('scroll', reposition, true);
-      window.removeEventListener('resize', reposition);
+      window.removeEventListener('scroll', closeOnAnchorScroll, true);
+      window.removeEventListener('resize', closeOnResize);
     };
   }, [open]);
   useEffect(() => {
@@ -176,6 +179,7 @@ export function PlanPagination({
                   ref={menu}
                   id={menuId}
                   className={css.menu}
+                  data-plan-pagination-menu
                   role="listbox"
                   aria-label="每页条数"
                   style={position}
