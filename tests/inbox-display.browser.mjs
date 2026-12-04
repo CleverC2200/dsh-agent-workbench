@@ -18,6 +18,7 @@ const { outputFiles } = await build({
   bundle: true,
   write: false,
   platform: 'browser',
+  loader: { '.css': 'text' },
   format: 'iife',
 });
 const css = await readFile(new URL('../src/client/native-pages.css', import.meta.url), 'utf8');

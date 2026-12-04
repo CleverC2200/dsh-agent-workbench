@@ -312,6 +312,7 @@ const copy = {
   inboxNotConnected: ['消息待办接口尚未接入', 'Message inbox service is not connected'],
   messageInbox: ['消息中心', 'Message center'],
   businessReminder: ['业务提醒', 'Business reminders'],
+  businessTasks: ['处置待办', 'Tasks'],
   announcements: ['通知公告', 'Announcements'],
   announcementSearch: ['公告标题', 'Announcement title'],
   announcementSearchSubmit: ['搜索', 'Search'],
