@@ -5106,7 +5106,15 @@ body,
   outline-offset: -2px;
 }
 
-.fc-redesign [data-business-toolbar-row] :is(.fc-management-switch button, .warehouse-group-tabs button, .warehouse-select-trigger, .warehouse-cycle-context, .secondary-button) {
+.fc-redesign
+  [data-business-toolbar-row]
+  :is(
+    .fc-management-switch button,
+    .warehouse-group-tabs button,
+    .warehouse-select-trigger,
+    .warehouse-cycle-context,
+    .secondary-button
+  ) {
   height: auto;
   min-height: 36px;
   line-height: 1.4;
