@@ -252,6 +252,33 @@ export function trendUnavailableReason(
   if (!supported(sourceForMetric(metric), period)) return '当前时间粒度暂无同口径的趋势数据。';
 }
 
+function loadProductDirectory(
+  query: (id: string, params: Record<string, unknown>, keys: string[]) => Promise<Row[]>,
+  category: string,
+) {
+  const date = latestBusinessDate();
+  return query(
+    'lantern.product-directory',
+    {
+      start: compact(shiftMonth(date, -6)),
+      end_exclusive: compact(shiftDay(date, 1)),
+      product_category: category,
+    },
+    ['sku'],
+  );
+}
+
+export function readProductDirectory(signal: AbortSignal) {
+  const freshness = configuredQueryFreshAfter();
+  const identity = configuredQueryIdentity();
+  const client = createAgentQueries(config, undefined, { freshAfter: freshness });
+  return loadProductDirectory(
+    (id, params, keys) =>
+      read(client, id, params, signal, keys, { identity, freshness }, true, true),
+    lanternCategory,
+  );
+}
+
 export async function readLanternFacts({
   module,
   period,
@@ -269,6 +296,7 @@ export async function readLanternFacts({
   customerPage,
   customerPageSize: selectedCustomerPageSize = customerPageSize,
   customerKeyword,
+  customerSkus,
   background = false,
   execute,
 }: {
@@ -288,6 +316,7 @@ export async function readLanternFacts({
   customerPage?: number;
   customerPageSize?: number;
   customerKeyword?: string;
+  customerSkus?: string[];
   background?: boolean;
   execute?: Parameters<typeof createAgentQueries>[1];
 }): Promise<LanternFacts> {
@@ -324,16 +353,7 @@ export async function readLanternFacts({
   const enrich = async (result: Promise<Row[]>, directoryCategory = category) => {
     const rows = await result;
     if (!rows.some((row) => text(row.sku))) return rows;
-    const directoryDate = latestBusinessDate();
-    directory ??= query(
-      'lantern.product-directory',
-      {
-        start: compact(shiftMonth(directoryDate, -6)),
-        end_exclusive: compact(shiftDay(directoryDate, 1)),
-        product_category: directoryCategory,
-      },
-      ['sku'],
-    )
+    directory ??= loadProductDirectory(query, directoryCategory)
       .then((items) => new Map(items.map((row) => [text(row.sku), row])))
       .catch((error) => {
         signal.throwIfAborted();
@@ -378,7 +398,7 @@ export async function readLanternFacts({
               start: compact(from),
               end_exclusive: compact(end),
             }
-          : { start_month: fromMonth, end_month_exclusive: nextMonth };
+          : { start_month: fromMonth, end_month_exclusive: nextMonth, end_exclusive: compact(end) };
       const rows = query(
         'lantern.sales-org-' + (skuRows ? 'sku-' : '') + source,
         {
@@ -427,6 +447,7 @@ export async function readLanternFacts({
           {
             start_month: fromMonth,
             end_month_exclusive: nextMonth,
+            end_exclusive: compact(end),
             product_category: lanternCategory,
           },
           byProduct ? ['month', 'category', 'sku'] : ['month', 'region', 'province'],
@@ -544,10 +565,14 @@ export async function readLanternFacts({
               ? 'lantern.customer-stock'
               : 'lantern.stock-' + source;
         const productKeys = ['category', 'item', 'material', 'sku'];
+        if (byCustomer && customerSkus?.length === 0) return ready([], date);
+        const skuSelection =
+          byCustomer && customerSkus ? { filter_skus: true, selected_skus: customerSkus } : {};
         if (customerDirectory) {
           const rows = await query(id, {
             stat_date: date,
             ...productDimensions,
+            ...skuSelection,
             customer_pattern: pattern(customerKeyword),
             page_size: selectedCustomerPageSize + 1,
             offset: customerPage * selectedCustomerPageSize,
@@ -565,6 +590,7 @@ export async function readLanternFacts({
                 stat_date: date,
                 ...productDimensions,
                 group_detail: Boolean(product),
+                ...skuSelection,
                 customer_code: customerCode || null,
                 warehouse_code: warehouseCode || null,
               },
@@ -584,6 +610,7 @@ export async function readLanternFacts({
   const names = sources[module].filter(
     (source) =>
       supported(source, period) &&
+      (!orgPath || source === 'budget' || source === 'accuracy') &&
       (organization ? source === 'budgetProvince' : source !== 'budgetProvince') &&
       (!only || source === metricSource || inventorySources.includes(source)) &&
       (module !== 'inventory' ||
@@ -754,7 +781,16 @@ export function observe(
         ['实际入库量', inbound],
         ['纠偏生产计划量', planned],
       ],
-      note: period.view === 'month' ? '按期间入库累计与月纠偏计划计算' : '生产规划达成率按月统计',
+      note:
+        period.view !== 'month'
+          ? '生产规划达成率按月统计'
+          : planned === 0
+            ? '当月纠偏生产计划量为 0，无法计算达成率'
+            : planned === null
+              ? '缺当月纠偏生产计划量'
+              : (known(rows, 'invalid') ?? 0) > 0
+                ? '入库或计划明细不完整，无法计算达成率'
+                : '按期间入库累计与月纠偏计划计算',
     };
   }
   if (key === 'openQuantity' || key === 'openShortage') {

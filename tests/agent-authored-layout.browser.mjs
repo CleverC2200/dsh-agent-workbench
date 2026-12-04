@@ -2899,6 +2899,24 @@ test('汤圆看板沿用经营简报底色，按实际分仓和客户逐级下�
   await expect(dashboard.getByRole('tab', { name: '基地维度', exact: true })).toHaveCount(0);
 
   await dashboard.getByRole('tab', { name: '客户库存', exact: true }).click();
+  const classification = dashboard.getByRole('button', { name: /汤圆分类/ });
+  await expect(classification).toBeEnabled();
+  await classification.scrollIntoViewIfNeeded();
+  await classification.click();
+  await frame.getByRole('option', { name: '基础汤圆', exact: true }).click();
+  await expect
+    .poll(() =>
+      calls.some(
+        ({ queryId, parameters }) =>
+          queryId === 'lantern.customer-inventory' &&
+          parameters.filter_skus &&
+          parameters.selected_skus.includes('sku-A-000') &&
+          !parameters.sku_detail,
+      ),
+    )
+    .toBe(true);
+  await classification.click();
+  await frame.getByRole('option', { name: '全部汤圆分类', exact: true }).click();
   const customer = dashboard.getByRole('searchbox', { name: '客户', exact: true });
   assert.equal(
     calls.some(
@@ -3285,12 +3303,25 @@ test('APS 汤圆销售预算和提报在同一份清单显示组织和商品数�
   });
   await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
   const dashboard = frame.locator('.lantern-dashboard');
+  const organizationTable = dashboard.getByRole('table', { name: '销售组织明细' });
+  const overview = organizationTable.getByRole('row', { name: /华东经销大区/ });
+  await expect(overview).toContainText('80.00%');
+  await expect(overview).toContainText('90.00%');
+  const regionRows = organizationTable.locator('tr[data-depth="0"] th');
+  const regions = await regionRows.allTextContents();
+  await expect(dashboard.locator('[data-metric="销售预算达成率"]')).toContainText(
+    '上月同期 80.00%',
+  );
+  await expect(dashboard.locator('[data-metric="未开订单量"]')).toContainText(
+    '未开订单来源仅提供当前快照',
+  );
   for (const [title, value] of [
     ['销售预算达成率', '80.00%'],
     ['销售提报达成率', '90.00%'],
   ]) {
     await dashboard.getByRole('tab', { name: title, exact: true }).click();
     await expect(dashboard.getByRole('tablist', { name: '清单维度' })).toHaveCount(0);
+    await expect(regionRows).toHaveText(regions);
     const organization = dashboard.getByRole('table', { name: '销售组织明细' });
     await organization
       .locator('tbody tr')

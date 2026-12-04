@@ -151,10 +151,19 @@ class AccuracyBaseSqlTests(unittest.TestCase):
         self.db.execute("UPDATE agents_scm_demand_sales_f SET material_code = 'L1', product_categ_name = NULL WHERE source_flag = '销售口径' AND belong_name = '华东'")
         self.db.execute("INSERT INTO agents_order_execute_isontime_mi VALUES ('L1', '汤圆', NULL, NULL)")
         self.db.execute("INSERT INTO agents_order_execute_isontime_mi VALUES ('SKU1', '汤圆', NULL, NULL)")
-        values = dict(start_month='2026-10-01', end_month_exclusive='2026-11-01')
+        self.db.execute('CREATE TABLE agents_scm_cust_deliv_daily_di (ship_month TEXT, act_ship_date TEXT, product_categ_name TEXT, region_name TEXT, province_region_name TEXT, act_dl_qty REAL)')
+        self.db.executemany('INSERT INTO agents_scm_cust_deliv_daily_di VALUES (?,?,?,?,?,?)', [
+            ('202610', '20261001', '汤圆', '大区', '省区', 35),
+            ('202610', '20261003', '汤圆', '大区', '省区', 15),
+            ('202610', '20261004', '汤圆', '大区', '省区', 900),
+            ('202610', '20261002', '饺子', '大区', '省区', 1200),
+            ('202610', '20261002', '汤圆', '无计划大区', '省区', 5),
+        ])
+        values = dict(start_month='2026-10-01', end_month_exclusive='2026-11-01', end_exclusive='20261004')
         rows = self.read('lantern.accuracy', **values)
-        self.assertEqual([(r['initial_plan'], r['records']) for r in rows], [(100, 1)])
-        self.assertEqual(self.read('lantern.accuracy.count', **values), [{'total': 1}])
+        self.assertEqual({r['region']: (r['submitted_plan_qty'], r['shipped_qty']) for r in rows},
+                         {'大区': (100, 50), '无计划大区': (None, 5)})
+        self.assertEqual(self.read('lantern.accuracy.count', **values), [{'total': 2}])
 
     def test_summary_and_drill_keep_base_without_changing_company_totals(self):
         for section in ['sales-accuracy', 'demand-accuracy']:

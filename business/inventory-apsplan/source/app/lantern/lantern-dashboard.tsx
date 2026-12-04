@@ -22,10 +22,7 @@ import {
 import { useDashboardInsight } from '../../../../shared/use-dashboard-insight';
 import { useQueryIdentity } from '../../../../shared/use-query-identity';
 import { MesProductionCutoff } from '../mes-production-cutoff';
-import {
-  salesOrgHierarchy,
-  type SalesOrgNode,
-} from 'dsh-agent-manage/aps-compute/sales-org-hierarchy';
+import type { SalesOrgNode } from 'dsh-agent-manage/aps-compute/sales-org-hierarchy';
 import {
   comparisonPeriods,
   customerPageSize as defaultCustomerPageSize,
@@ -35,6 +32,7 @@ import {
   productFacts,
   productPath,
   readLanternFacts,
+  readProductDirectory,
   sourceLabels,
   sourceForMetric,
   shiftDay,
@@ -62,6 +60,7 @@ type Metric = {
   value: string;
   unit?: string;
   status?: Status;
+  comparisonMessage?: string;
   valueDetails?: readonly Note[];
   notes?: readonly Note[];
   snapshot?: { date: string; source: string };
@@ -201,7 +200,10 @@ function metricValue(definition: MetricDefinition, observation: Observation): Me
       (value === null
         ? failed
           ? ['查询失败', 'warning']
-          : ['无数据', 'neutral']
+          : definition.key === 'planning' &&
+              details?.some(([label, amount]) => label === '纠偏生产计划量' && amount === 0)
+            ? ['纠偏计划为零', 'neutral']
+            : ['无数据', 'neutral']
         : definition.target
           ? [met ? '达标' : '未达', met ? 'success' : 'warning']
           : undefined),
@@ -243,6 +245,7 @@ function useLanternFacts(
     customerPage,
     customerPageSize,
     customerKeyword,
+    customerSkus,
     enabled = true,
   }: {
     orgPath?: SalesOrganizationPath;
@@ -257,6 +260,7 @@ function useLanternFacts(
     customerPage?: number;
     customerPageSize?: number;
     customerKeyword?: string;
+    customerSkus?: string[];
     enabled?: boolean;
   } = {},
 ) {
@@ -295,6 +299,7 @@ function useLanternFacts(
     customerPage,
     customerPageSize,
     customerKeyword,
+    customerSkus,
     revision,
     queryIdentity,
     freshness,
@@ -320,6 +325,7 @@ function useLanternFacts(
         customerPage,
         customerPageSize,
         customerKeyword,
+        customerSkus,
         product:
           category === undefined
             ? undefined
@@ -379,6 +385,7 @@ function useLanternFacts(
     customerPage,
     customerPageSize,
     customerKeyword,
+    customerSkus,
     enabled,
   ]);
   return {
@@ -533,7 +540,9 @@ function MetricCard({
           </dl>
         ) : (
           <p className="lantern-comparison-empty">
-            <span>{expanded ? '暂无对比数据' : '展开查看同期对比'}</span>
+            <span>
+              {metric.comparisonMessage ?? (expanded ? '暂无对比数据' : '展开查看同期对比')}
+            </span>
             <span>-</span>
           </p>
         )}
@@ -590,7 +599,7 @@ function trendLabel(view: PeriodView, range: DateRange) {
 function useHistoricalFacts(
   timing: SelectedPeriod,
   module: DashboardModule,
-  key?: MetricKey,
+  key?: MetricKey | 'salesCards',
   inventoryScope?: InventoryScope,
   product?: ProductFilters,
   organization = false,
@@ -599,10 +608,11 @@ function useHistoricalFacts(
     warehouseView?: boolean;
     warehouseCode?: string;
     customerCode?: string;
+    customerSkus?: string[];
     orgPath?: SalesOrganizationPath;
   } = {},
 ): History {
-  const { warehouseView, warehouseCode, customerCode, orgPath } = inventoryDetails;
+  const { warehouseView, warehouseCode, customerCode, customerSkus, orgPath } = inventoryDetails;
   const queryIdentity = useQueryIdentity();
   const freshness = configuredQueryFreshAfter();
   const {
@@ -625,6 +635,7 @@ function useHistoricalFacts(
     warehouseView,
     warehouseCode,
     customerCode,
+    customerSkus,
     view,
     from,
     to,
@@ -658,7 +669,7 @@ function useHistoricalFacts(
           period,
           signal: controller.signal,
           background: true,
-          only: key,
+          only: key === 'salesCards' ? undefined : key,
           inventoryScope,
           categoryView,
           organization,
@@ -666,6 +677,7 @@ function useHistoricalFacts(
           warehouseView,
           warehouseCode,
           customerCode,
+          customerSkus,
           product:
             category === undefined
               ? undefined
@@ -681,7 +693,10 @@ function useHistoricalFacts(
         entries.push({ label, period, facts });
         if (!controller.signal.aborted)
           setHistory({ key: queryKey, entries: [...entries], busy: true });
-        if (Object.values(facts).some((source) => source.status === 'failed' && source.restricted))
+        if (
+          key !== 'salesCards' &&
+          Object.values(facts).some((source) => source.status === 'failed' && source.restricted)
+        )
           return;
       }
     })().then(finish, finish);
@@ -700,6 +715,7 @@ function useHistoricalFacts(
     warehouseView,
     warehouseCode,
     customerCode,
+    customerSkus,
     category,
     classification,
     series,
@@ -1106,14 +1122,39 @@ function MetricCards({
   const history = useHistoricalFacts(
     period,
     module,
-    externalHistory ? undefined : active?.key,
+    externalHistory ? undefined : module === 'sales' ? 'salesCards' : active?.key,
     inventoryScope,
   );
   const trend = externalHistory ?? history;
-  const points = active ? historyPoints(active.key, trend, undefined, inventoryScope) : [];
-  const comparisons = active?.unit
-    ? metricComparisons(active.amount, active.unit, period.view, points)
-    : undefined;
+  function cardWithHistory(metric: Metric): Metric {
+    if (module !== 'sales' && active?.name !== metric.name) return metric;
+    const points = historyPoints(metric.key, trend, undefined, inventoryScope);
+    const comparisons = metric.unit
+      ? metricComparisons(metric.amount, metric.unit, period.view, points)
+      : undefined;
+    const reason = trendUnavailableReason(metric.key, period, inventoryScope);
+    if (module !== 'sales' || reason) return { ...metric, comparisons, comparisonMessage: reason };
+    const labels = salesComparisonColumns[period.view];
+    return {
+      ...metric,
+      comparisons: [0, 2].map((index) => {
+        const basis = labels[index];
+        const entry = trend.entries.find((item) => item.label === basis);
+        const existing = comparisons?.find((item) => item.basis === basis);
+        if (existing) return existing;
+        const result = entry?.facts[sourceForMetric(metric.key)];
+        const reference =
+          result?.status === 'failed'
+            ? result.reason
+            : !entry && trend.busy
+              ? '读取中…'
+              : entry && metric.key === 'salesPlan' && !result
+                ? '缺同期提报计划版本'
+                : '暂无可比数据';
+        return { basis, reference, change: [labels[index + 1], '—'] };
+      }),
+    };
+  }
 
   function findCard(name: string | null) {
     return Array.from(grid.current?.querySelectorAll<HTMLElement>('[data-metric]') ?? []).find(
@@ -1180,7 +1221,7 @@ function MetricCards({
           hidden={Boolean(active && active.name !== metric.name)}
         >
           <MetricCard
-            metric={active?.name === metric.name ? { ...metric, comparisons } : metric}
+            metric={cardWithHistory(metric)}
             expanded={active?.name === metric.name}
             trendId={trendId}
             onToggle={() => toggle(metric.name)}
@@ -1379,7 +1420,7 @@ const salesComparisonColumns = {
   week: ['上周同期', '周环比', '去年同期', '同比变化'],
   day: ['前一日', '较前日', '去年同日', '同比变化'],
 } satisfies Record<PeriodView, readonly string[]>;
-const salesOrgLevels = ['大区', '省区', '区域', '销售组'];
+const salesOrgLevels = ['大区', '省区', '区域（销售组）'];
 const noSalesData = <span className="lantern-sales-no-data">无数据</span>;
 
 type SalesRisk = '健康' | '预警' | '严重';
@@ -1481,7 +1522,7 @@ function rowCells(
       risk,
       mesDate: metric.mesDate,
     });
-    values.set('达成状态', { value: data.value === null ? '-' : (metric.status?.[0] ?? '无目标') });
+    values.set('达成状态', { value: metric.status?.[0] ?? (data.value === null ? '-' : '无目标') });
     values.set('风险状态', { value: risk ?? '-', risk });
     if (definition.detailUnit && data.details) {
       for (const [name, amount] of data.details)
@@ -1685,7 +1726,11 @@ function SalesFilterSelect({
     if (!position) return;
     const selected = menu.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
     selected?.focus({ preventScroll: true });
-    selected?.scrollIntoView({ block: 'nearest' });
+    if (selected && menu.current)
+      menu.current.scrollTop = Math.max(
+        0,
+        selected.offsetTop - menu.current.clientHeight + selected.offsetHeight,
+      );
     const closeOutside = (event: Event) => {
       if (
         !(event.target instanceof Node) ||
@@ -1842,10 +1887,38 @@ function SalesSearch({
   );
 }
 
+function useInventoryFilterDirectory(enabled: boolean) {
+  const identity = useQueryIdentity();
+  const freshness = configuredQueryFreshAfter();
+  const key = JSON.stringify([identity, freshness]);
+  const [state, setState] = useState<{
+    key: string;
+    options: ProductNode[];
+    rows: ReturnType<typeof productFacts>;
+    failed?: boolean;
+  }>();
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    readProductDirectory(controller.signal).then(
+      (rows) => {
+        if (!controller.signal.aborted) setState({ key, options: buildProductTree(rows), rows });
+      },
+      () => {
+        if (!controller.signal.aborted) setState({ key, options: [], rows: [], failed: true });
+      },
+    );
+    return () => controller.abort();
+  }, [enabled, key]);
+  return state?.key === key ? state : undefined;
+}
+
 function useProductFilters(
   categories: readonly ProductNode[],
   onFilters: (value: ProductFilters) => void,
   onClearBase?: () => void,
+  optionCategories = categories,
+  optionsStatus?: string,
 ) {
   const [filters, setFilters] = useState(emptyProductFilters);
   const [expanded, setExpanded] = useState<ReadonlyMap<string, boolean>>(() => new Map());
@@ -1856,7 +1929,11 @@ function useProductFilters(
   const categoryRows = categories
     .filter(({ name }) => name === lanternCategory)
     .map((node) => ({ node, path: [node.name] }));
-  const classes = childProductRows(categoryRows);
+  const classes = childProductRows(
+    optionCategories
+      .filter(({ name }) => name === lanternCategory)
+      .map((node) => ({ node, path: [node.name] })),
+  );
   const classRows = classes.filter(({ node }) => !classification || node.name === classification);
   const allSeries = childProductRows(classRows);
   const matches = [
@@ -1914,6 +1991,7 @@ function useProductFilters(
       <span className="lantern-fixed-category">
         品类 <strong>{lanternCategory}</strong>
       </span>
+      {optionsStatus && <span role="status">{optionsStatus}</span>}
       <SalesFilterSelect
         label="汤圆分类"
         value={classification}
@@ -1993,6 +2071,31 @@ function ProductMetricList({
   const [expandedCustomer, setExpandedCustomer] = useState('');
   const [product, setProduct] = useState(emptyProductFilters);
   const customerView = inventoryScope === 'customer';
+  const directory = useInventoryFilterDirectory(module === 'inventory');
+  const { classification, series, group, sku } = product;
+  const customerSkus = useMemo(() => {
+    if (!customerView || !(classification || series || group.trim() || sku.trim())) return;
+    const groupText = group.trim().toLowerCase();
+    const search = sku.trim().toLowerCase();
+    return (directory?.rows ?? []).flatMap((row) => {
+      const [category, grade, item, material, code] = productPath(row);
+      if (
+        !code ||
+        category !== lanternCategory ||
+        (classification && grade !== classification) ||
+        (series && series !== item) ||
+        !material.toLowerCase().includes(groupText) ||
+        !(
+          code.toLowerCase().includes(search) ||
+          String(row.material_name ?? '')
+            .toLowerCase()
+            .includes(search)
+        )
+      )
+        return [];
+      return [code];
+    });
+  }, [customerView, directory, classification, series, group, sku]);
   const canBrowseBases = !customerView;
   const byBase = canBrowseBases && dimension === 1;
   const warehouseView = inventoryScope === 'branch' && byBase;
@@ -2010,6 +2113,7 @@ function ProductMetricList({
     inventoryScope,
     categoryView,
     warehouseView,
+    customerSkus,
     customerPage: customerView ? customerPage : undefined,
     customerPageSize: customerView ? customerPageSize : undefined,
     customerKeyword: customerView ? customerKeyword.trim() : undefined,
@@ -2021,6 +2125,7 @@ function ProductMetricList({
     categoryView,
     warehouseView,
     warehouseCode: warehouseView ? base : undefined,
+    customerSkus,
     customerCode: customerView ? expandedCustomer : undefined,
     only: active?.key,
     product,
@@ -2074,8 +2179,24 @@ function ProductMetricList({
   ]);
   const products = useProductFilters(
     categories,
-    setProduct,
+    (next) => {
+      if (
+        customerView &&
+        (next.classification !== classification ||
+          next.series !== series ||
+          next.group !== group ||
+          next.sku !== sku)
+      )
+        setCustomerPage(0);
+      setProduct(next);
+    },
     byBase && base ? () => setBase('') : undefined,
+    module === 'inventory' && !directory?.failed ? (directory?.options ?? []) : categories,
+    module === 'inventory' && !directory
+      ? '正在读取分类和系列…'
+      : directory?.failed
+        ? '商品目录读取失败，可刷新重试'
+        : undefined,
   );
   const showBaseRows = byBase && !base && !products.filtering;
   const history = useHistoricalFacts(
@@ -2098,7 +2219,7 @@ function ProductMetricList({
     needsDetail ? product : undefined,
     false,
     categoryView,
-    { customerCode: expandedCustomer },
+    { customerCode: expandedCustomer, customerSkus },
   );
   const definitions = module === 'production' ? production : inventoryMetrics(inventoryScope);
   const labels = ['指标总览', ...metrics.map(({ name }) => name)];
@@ -2169,7 +2290,7 @@ function ProductMetricList({
   if (summaryActive) {
     for (const [name, value] of summaryActive.valueDetails ?? []) summary.set(name, value);
     const status = summaryActive.status?.[0];
-    summary.set('达成状态', summaryActive.value === '-' ? '无数据' : (status ?? '无目标'));
+    summary.set('达成状态', status ?? (summaryActive.value === '-' ? '无数据' : '无目标'));
     summary.set(
       '风险状态',
       status && ['健康', '预警', '严重', '大日期风险'].includes(status) ? status : '-',
@@ -2219,7 +2340,7 @@ function ProductMetricList({
 
   function expandCustomer(code: string) {
     setExpandedCustomer(code);
-    products.reset();
+    if (!products.filtering) products.reset();
   }
 
   function changeCustomerPage(page: number) {
@@ -2339,13 +2460,7 @@ function ProductMetricList({
                 }}
               />
             )}
-            {customerView && !expandedCustomer ? (
-              <span className="lantern-fixed-category">
-                品类 <strong>{lanternCategory}</strong>
-              </span>
-            ) : (
-              products.controls
-            )}
+            {products.controls}
           </div>
           <div
             id={`${id}-dimension-panel`}
@@ -2577,11 +2692,10 @@ function SalesOrgList({
   const showProductList = useProductOnly || (hasProductDimension && dimension === 1);
   const showOrganization = mergedDimensions || !showProductList;
   const orgData = useLanternFacts('sales', period, {
-    only: listMetric,
     orgPath: allSalesOrganizations,
-    enabled: mergedDimensions,
+    enabled: showOrganization,
   });
-  const facts = mergedDimensions ? orgData.facts : primaryFacts;
+  const facts = { ...primaryFacts, ...orgData.facts };
   const groupNames = useMemo(
     () =>
       new Map(
@@ -2593,43 +2707,33 @@ function SalesOrgList({
     [orgData.facts],
   );
   const organizations = useMemo(() => {
-    if (mergedDimensions) {
-      const roots: SalesOrgNode[] = [];
-      for (const row of productFacts(orgData.facts, ['budget', 'accuracy'])) {
-        let siblings = roots;
-        for (const part of [row.region, row.province, row.sales_group]) {
-          const name = String(part);
-          let node = siblings.find((item) => item.name === name);
-          if (!node) {
-            node = { name, children: [] };
-            siblings.push(node);
-          }
-          siblings = node.children ??= [];
+    const roots: SalesOrgNode[] = [];
+    const rows = [
+      ...productFacts(orgData.facts, ['budget', 'accuracy']),
+      ...productFacts(primaryFacts, ['amendment']),
+    ];
+    for (const row of rows) {
+      let siblings = roots;
+      for (const part of [row.region, row.province, row.sales_group]) {
+        if (typeof part !== 'string' || !part.trim()) break;
+        const name = part.trim();
+        let node = siblings.find((item) => item.name === name);
+        if (!node) {
+          node = { name, children: [] };
+          siblings.push(node);
         }
+        siblings = node.children ??= [];
       }
-      return roots;
     }
-    const roots = salesOrgHierarchy.map(({ name, children }) => ({
-      name,
-      children: [...(children ?? [])],
-    }));
-    const sources = ['accuracy', 'amendment'] as const;
-    for (const row of productFacts(primaryFacts, sources)) {
-      if (typeof row.region !== 'string' || !row.region.trim()) continue;
-      let root = roots.find(({ name }) => name === row.region);
-      if (!root) {
-        root = { name: row.region, children: [] };
-        roots.push(root);
-      }
-      if (
-        typeof row.province === 'string' &&
-        row.province.trim() &&
-        !root.children.some(({ name }) => name === row.province)
-      )
-        root.children.push({ name: row.province });
-    }
+    const sort = (nodes: SalesOrgNode[]) => {
+      nodes.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+      for (const node of nodes) if (node.children) sort(node.children);
+    };
+    sort(roots);
     return roots;
-  }, [orgData.facts, mergedDimensions, primaryFacts]);
+  }, [orgData.facts, primaryFacts]);
+  const overviewTotals =
+    isOverview && !filtering ? rowCells(sales, primaryFacts, period, {}) : undefined;
   const provinces = organizations.find(({ name }) => name === region)?.children ?? [];
   const columns: SalesColumn[] = isOverview
     ? tab.columns.flatMap((label) => [{ label: '目标', targetFor: label }, { label }])
@@ -2725,13 +2829,13 @@ function SalesOrgList({
       );
       const id = JSON.stringify(path);
       const salesGroup = mergedDimensions && depth === 2;
-      const label = salesGroup ? groupNames.get(id) || name : name;
-      const hasChildren = salesGroup || Boolean(children?.length);
+      const label = depth === 2 ? groupNames.get(id) || name : name;
+      const hasChildren =
+        salesGroup || (Boolean(children?.length) && !(listMetric === 'amendment' && depth === 1));
       const isExpanded = filtering
         ? (filterOverrides.get(id) ??
           Boolean(keyword || (depth === 0 && region) || (depth === 1 && province)))
         : expanded.has(id);
-      const level = mergedDimensions || depth === 0 || hasChildren ? Math.min(depth, 3) : 3;
       return (
         <React.Fragment key={id}>
           <tr data-depth={depth}>
@@ -2771,11 +2875,17 @@ function SalesOrgList({
               </div>
             </th>
             <td>
-              <span className="lantern-sales-level" data-level={level}>
-                {salesGroup ? '区域（销售组）' : salesOrgLevels[level]}
+              <span className="lantern-sales-level" data-level={depth}>
+                {salesOrgLevels[depth]}
               </span>
             </td>
             {columns.map(({ label: column, targetFor }) => {
+              if (
+                isOverview &&
+                !targetFor &&
+                (column === '未开订单量' || column === '未开订单缺货量')
+              )
+                return <td key={column}>仅按商品统计</td>;
               if (targetFor)
                 return <td key={`目标 ${targetFor}`}>{salesTargets.get(targetFor)}</td>;
               const metric = metrics.get(column);
@@ -2826,7 +2936,9 @@ function SalesOrgList({
             ? ['大区', '省区', '区域（销售组）', '汤圆分类', 'SKU']
             : showProductList
               ? productLevels
-              : salesOrgLevels
+              : listMetric === 'amendment'
+                ? salesOrgLevels.slice(0, 2)
+                : salesOrgLevels
           ).join(' › ')}
         </span>
       </div>
@@ -2952,7 +3064,11 @@ function SalesOrgList({
               <p role="status">正在读取清单同期数据…</p>
             )}
             {showOrganization &&
-              ((mergedDimensions ? orgData.busy : loading) ? (
+              Object.values(orgData.facts).some((result) => result.status === 'failed') && (
+                <p role="status">部分销售组织指标读取失败，可刷新重试。</p>
+              )}
+            {showOrganization &&
+              (orgData.busy || loading ? (
                 <DashboardTableSkeleton label="销售明细加载中" embedded />
               ) : (
                 <div
@@ -2964,6 +3080,19 @@ function SalesOrgList({
                   <table aria-label="销售组织明细">
                     <SalesTableHeader name="组织名称" columns={columns} />
                     <tbody>
+                      {overviewTotals && (
+                        <tr>
+                          <th scope="row">汇总</th>
+                          <td>全部大区</td>
+                          {columns.map(({ label, targetFor }) => (
+                            <td key={targetFor ? '目标 ' + targetFor : label}>
+                              {targetFor
+                                ? salesTargets.get(targetFor)
+                                : (overviewTotals.get(label)?.value ?? '—')}
+                            </td>
+                          ))}
+                        </tr>
+                      )}
                       {organizations.some((node) => matchesFilters(node, 0)) ? (
                         renderRows(organizations)
                       ) : (
