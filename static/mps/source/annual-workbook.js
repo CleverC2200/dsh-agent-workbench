@@ -19,9 +19,15 @@ export function annualWorkbookTables(source, months, base, projectedSummary, sou
     const values = fields.map((field) => row[field] ?? '');
     const key = JSON.stringify(values);
     if (!records.has(key))
-      records.set(key, { values, cells: new Map(), sourceCategories: new Set() });
+      records.set(key, {
+        values,
+        cells: new Map(),
+        sourceCategories: new Set(),
+        sourceNames: new Set(),
+      });
     const cells = records.get(key).cells;
     if (row.source_sub_category) records.get(key).sourceCategories.add(row.source_sub_category);
+    if (row.source_material_name) records.get(key).sourceNames.add(row.source_material_name);
     if (!cells.has(month)) cells.set(month, new Set());
     const quantity = row.demand_qty == null || row.demand_qty === '' ? '' : Number(row.demand_qty);
     if (
@@ -33,7 +39,7 @@ export function annualWorkbookTables(source, months, base, projectedSummary, sou
   }
   const sku = [],
     groups = [];
-  for (const { values, cells, sourceCategories } of records.values()) {
+  for (const { values, cells, sourceCategories, sourceNames } of records.values()) {
     const row = Object.fromEntries(dimensions.map((column, index) => [column, values[index]]));
     let total = 0,
       complete = true;
@@ -51,6 +57,7 @@ export function annualWorkbookTables(source, months, base, projectedSummary, sou
     row['全年合计'] = complete ? total : '';
     row['核对说明'] = notes.join('；');
     row['源大类'] = [...sourceCategories].join('、');
+    row['源物料名称'] = [...sourceNames].join('；');
     (row['物料编码'] ? sku : groups).push(row);
   }
   const summary = [...new Set((projectedSummary ?? sku).map((row) => row['大类']))].map(
@@ -89,7 +96,7 @@ export function annualWorkbookTables(source, months, base, projectedSummary, sou
         ...months,
         '全年合计',
         '核对说明',
-        ...(projectedSummary ? ['源大类'] : []),
+        ...(projectedSummary ? ['源大类', '源物料名称'] : []),
       ],
       rows: sku,
     },

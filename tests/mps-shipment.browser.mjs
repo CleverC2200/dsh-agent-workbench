@@ -123,14 +123,18 @@ test('MPS shipment totals corrected SKU forecasts and explains the SKU calculati
     const actions = head.getByRole('group', { name: group, exact: true });
     await expect(actions.getByRole('button', { name: uploadLabel, exact: true })).toBeVisible();
     const help = actions.locator('[popover]');
-    await expect(help).toBeHidden();
-    await actions.getByRole('button', { name: template, exact: true }).click();
-    await expect(help).toBeVisible();
+    if (group === '发货输入') {
+      await expect(help).toBeHidden();
+      await actions.getByRole('button', { name: template, exact: true }).click();
+      await expect(help).toBeVisible();
+    }
     const pending = page.waitForEvent('download');
-    await help.getByRole('button', { name: '下载模板', exact: true }).click();
+    await (group === '发货输入' ? help : actions)
+      .getByRole('button', { name: '下载模板', exact: true })
+      .click();
     const result = await pending;
     assert.equal(result.suggestedFilename(), filename);
-    assert.equal((await mpsDownloadText(await result.path())).trim(), header);
+    assert.equal((await mpsDownloadText(await result.path())).trim().split(/\r?\n/)[0], header);
     await page.keyboard.press('Escape');
     await expect(help).toBeHidden();
   }
@@ -1531,6 +1535,7 @@ test('V6 发货人工导入独立于原始输入，采用导入、偏差分档�
       '人工预测',
       '预测偏差',
       '整月预估发货',
+      '剩余日均发货',
       '剩余天数入库',
       '预计月末结存',
     ],
@@ -1741,4 +1746,87 @@ test('V6 同版月下单量显示零与待补，月末结存采用人工值且�
     buffer: Buffer.from('月份,基地,产品编码,人工预测\n2026-09,郑州,A,180'),
   });
   await expectShipment(table, '郑州 A 整月预估发货', '180');
+});
+
+test('剩余日均按整月采用量减已发货和截止日后的自然日计算，模板直接下载且名称可换行', async (t) => {
+  const { page, frame, table } = await shipment(t, '2026-12');
+  await frame.getByLabel('数据截止日').fill('2026-11-20');
+  await upload(frame, [
+    '2026-11,郑州,A,这是需要完整展示并允许换行的很长产品名称汤圆家庭装,汤圆,系列,组,100,0,0,10,1000,0,0,10',
+  ]);
+  await frame.getByLabel('选择发货人工预测CSV', { exact: true }).setInputFiles({
+    name: '人工.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('月份,基地,产品编码,人工预测\n2026-11,郑州,A,300'),
+  });
+  await expandShipmentBase(frame, '郑州');
+  const row = table.locator('tr[data-shipment-sku="A"]');
+  await expect(
+    row.getByRole('button', { name: '郑州 A 剩余日均发货 计算过程', exact: true }),
+  ).toHaveText('20');
+  await frame.getByLabel('选择发货人工预测CSV', { exact: true }).setInputFiles({
+    name: '达成.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('月份,基地,产品编码,人工预测\n2026-11,郑州,A,90'),
+  });
+  await expect(
+    row.getByRole('button', { name: '郑州 A 剩余日均发货 计算过程', exact: true }),
+  ).toHaveText('0');
+  const name = row.locator('.sp-product-name');
+  assert.equal(await name.evaluate((element) => getComputedStyle(element).whiteSpace), 'normal');
+  await frame.locator('.sp-scroll').evaluate((element) => {
+    element.scrollLeft = element.scrollWidth;
+  });
+  assert.ok(
+    await name.evaluate((element) => {
+      const parent = element.closest('th').getBoundingClientRect();
+      const scroll = element.closest('.sp-scroll').getBoundingClientRect();
+      return parent.left >= scroll.left - 1 && parent.right <= scroll.right + 1;
+    }),
+  );
+  const imports = frame.getByRole('group', { name: '人工预测', exact: true });
+  const pending = page.waitForEvent('download');
+  await imports.getByRole('button', { name: '下载模板', exact: true }).click();
+  const csv = await mpsDownloadText(await (await pending).path());
+  assert.equal(csv.trim().split(/\r?\n/).length, 4);
+  assert.match(csv, /月份,基地,产品编码,人工预测/);
+  await expect(imports).toContainText('导入前替换或删除');
+  await frame.getByLabel('数据截止日').fill('2026-11-30');
+  await upload(frame, ['2026-11,郑州,A,产品A,汤圆,系列,组,100,0,0,10,1000,0,0,10']);
+  await expandShipmentBase(frame, '郑州');
+  await expect(
+    row.getByRole('button', { name: '郑州 A 剩余日均发货 计算过程', exact: true }),
+  ).toHaveText('—');
+});
+
+test('月结后的第三步使用已有实际发货合计，预估缺项也保留已发货数量', async (t) => {
+  const { page, frame } = await shipment(t, '2026-12');
+  await upload(frame, ['2026-11,郑州,A,产品A,汤圆,系列,组,100,,,10,1000,0,0,10']);
+  await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+  const table = frame.getByRole('table', { name: '加工后的需求明细', exact: true });
+  await expect(
+    table.getByRole('columnheader', { name: '2026-11 实际发货合计', exact: true }),
+  ).toBeVisible();
+  await expect(table.locator('tbody tr').first().locator('td').nth(2)).toHaveText('100');
+  const pending = page.waitForEvent('download');
+  await frame.getByRole('button', { name: '下载当前范围需求', exact: true }).click();
+  const csv = await mpsDownloadText(await (await pending).path());
+  assert.match(csv, /2026-11 实际发货合计/);
+});
+
+test('发货期间进行中第三步列名包含月份并采用整月预估', async (t) => {
+  const { page, frame } = await shipment(t, '2026-12');
+  await page.clock.setFixedTime(new Date('2026-11-22T12:00:00+08:00'));
+  await upload(frame, ['2026-11,郑州,A,产品A,汤圆,系列,组,100,0,0,10,1000,0,0,10']);
+  await frame.getByLabel('选择发货人工预测CSV', { exact: true }).setInputFiles({
+    name: '人工.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('月份,基地,产品编码,人工预测\n2026-11,郑州,A,300'),
+  });
+  await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+  const table = frame.getByRole('table', { name: '加工后的需求明细', exact: true });
+  await expect(
+    table.getByRole('columnheader', { name: '2026-11 预估发货（可调整）', exact: true }),
+  ).toBeVisible();
+  await expect(table.locator('tbody tr').first().locator('td').nth(2)).toHaveText('300');
 });

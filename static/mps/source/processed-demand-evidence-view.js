@@ -1,3 +1,4 @@
+import { isClosedBusinessMonth } from './business-date.js';
 import { categoryHistoryComparisons, historyMonthOffset } from './category-history-periods.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { useStepViewField } from './step-view-state.js';
@@ -54,9 +55,12 @@ export function createProcessedDemandEvidence(react, { downloadCsv }) {
     );
     const previous = result.rows.filter((row) => row.category === selectedCategory);
     const index = previous.indexOf(selected);
+    const shipmentLabel = selected
+      ? `${selected.baseMonth} ${isClosedBusinessMonth(selected.baseMonth) ? '实际发货合计' : '预估发货'}`
+      : '发货基数';
     const steps = selected
       ? [
-          ['本月有效预估发货', selected.shipment, `${selected.baseMonth} 第二页同版有效预估`],
+          [shipmentLabel, selected.shipment, '第二步同版发货基数'],
           ['近三月实际发货', basis.actual, `${result.recent.join('、')} 合计`],
           ['近三月计划数量', basis.plan, `${result.recent.join('、')} 历史计划数量合计`],
           [
@@ -70,7 +74,7 @@ export function createProcessedDemandEvidence(react, { downloadCsv }) {
             '环比起点',
             index === 0 ? selected.shipment : previous[index - 1]?.momMethod,
             index === 0
-              ? `${selected.baseMonth} 本月有效预估发货`
+              ? shipmentLabel
               : `${previous[index - 1]?.month} 环比测算量，独立于加权及人工调整`,
           ],
           [

@@ -1,3 +1,4 @@
+import { createProductNameLookup } from './source-projections.js';
 import { capacityPercent } from './capacity-metrics.js';
 import { downloadWorkbook } from './workbook.js';
 import { createCalculationHelp } from './calculation-help.js';
@@ -203,6 +204,10 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
     card,
     numberText: formatNumber,
   }) {
+    const referenceName = react.useMemo(
+      () => createProductNameLookup(draft.products),
+      [draft.products],
+    );
     const numberText = (value, percent = false, decimals) =>
       percent ? capacityPercent(value) : formatNumber(value, false, decimals);
     const [trace, setTrace] = react.useState(null);
@@ -430,7 +435,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
             物料组: entry.group,
             产品编码: entry.code,
             产品名称: entry.name,
-            推算口径: demandBasisLabel(festival, scope.month),
+            推算口径: demandBasisLabel(festival, scope.month, entry.category),
             ...Object.fromEntries(
               plannedFields.flatMap((field, index) => {
                 const data = known(entry.rows, (row) => row[field]);
@@ -543,7 +548,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         排除单品记录数: plan.excludedShipments?.length ?? 0,
         结果时间: stamp,
         月份: row.month,
-        ...(festival ? { 推算口径: demandBasisLabel(festival, row.month) } : {}),
+        ...(festival ? { 推算口径: demandBasisLabel(festival, row.month, row.category) } : {}),
         基地: row.base,
         大类: row.category,
         系列: row.series,
@@ -551,6 +556,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         产品编码: row.code,
         产品名称: row.name,
         历史参考物料编码: row.historyCode || row.code,
+        历史参考物料名称: referenceName(row.historyCode || row.code),
         历史源数量: row.historyReferenceQuantity,
         自身历史源数量: row.historyOwnQuantity,
         自身历史源记录数: row.historyOwnRows,
@@ -603,6 +609,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
             '产品编码',
             '产品名称',
             '历史参考物料编码',
+            '历史参考物料名称',
             '历史源数量',
             '自身历史源数量',
             '自身历史源记录数',

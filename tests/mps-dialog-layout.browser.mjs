@@ -130,7 +130,7 @@ test('源明细保留吸顶和键盘横滚，表单弹窗保留留白及操作�
   await form.getByLabel('版本名称', { exact: true }).fill('弹窗验证');
   await capture(page, 'version-form-desktop');
   await form.getByRole('button', { name: '创建本地版本', exact: true }).click();
-  const report = frame.getByRole('region', { name: '计划提报数据', exact: true });
+  const report = frame.getByRole('region', { name: '销售提报', exact: true });
   await frame.getByLabel('选择产品关系CSV或Excel', { exact: true }).setInputFiles({
     name: '产品.csv',
     mimeType: 'text/csv',

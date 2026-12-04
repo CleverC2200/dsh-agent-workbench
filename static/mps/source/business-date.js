@@ -10,3 +10,5 @@ export const isBusinessDate = (value) =>
 
 export const isCalendarMonthEnd = (day) =>
   isBusinessDate(day) && new Date(Date.parse(day + 'T00:00:00Z') + 86400000).getUTCDate() === 1;
+
+export const isClosedBusinessMonth = (month) => month < mpsBusinessDate().slice(0, 7);
