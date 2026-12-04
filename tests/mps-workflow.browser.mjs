@@ -407,17 +407,25 @@ test('MPS basic inputs finish while navigating through shipment to processing an
   t.after(() => release());
   let started = false;
   let countCalls = 0;
-  const { frame } = await mpsPage(t, config, async (query) => {
-    if (query.queryId === 'facts.plan-quantity.count' && query.parameters.month === '2027-01-01') {
-      countCalls++;
-      if (!started) {
-        started = true;
-        await pending;
+  const { frame } = await mpsPage(
+    t,
+    config,
+    async (query) => {
+      if (
+        query.queryId === 'facts.plan-quantity.count' &&
+        query.parameters.month === '2027-01-01'
+      ) {
+        countCalls++;
+        if (!started) {
+          started = true;
+          await pending;
+        }
       }
-    }
-    return emptySource(query);
-  });
-  await version(frame, '2027-03');
+      return emptySource(query);
+    },
+    { time: '2027-03-15T12:00:00+08:00' },
+  );
+  await expect(frame.getByLabel('评估月份选择', { exact: true })).toHaveValue('2027-03');
   await expect.poll(() => started).toBe(true);
   await workflowStep(frame, '本月预估发货');
   await workflowStep(frame, '需求加工与收敛');
