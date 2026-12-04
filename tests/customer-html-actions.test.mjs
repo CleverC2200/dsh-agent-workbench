@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { createHtmlSessions } from '../src/html-sessions.ts';
 
 test('owned HTML filter reaches the existing page Session guard and returns its correlated receipt', async (t) => {
@@ -44,15 +43,7 @@ test('owned HTML filter reaches the existing page Session guard and returns its 
     globalThis.window = priorWindow;
     globalThis.document = priorDocument;
   });
-  const source = (
-    await readFile(new URL('../business/shared/channel.js', import.meta.url), 'utf8')
-  ).replace(
-    "import { sqlQueryError } from './query-error.js';",
-    'const sqlQueryError = error => error;',
-  );
-  const channel = await import(
-    'data:text/javascript;base64,' + Buffer.from(source).toString('base64')
-  );
+  const channel = await import('../business/shared/channel.js');
   for (const listener of listeners)
     listener({
       source: parent,
