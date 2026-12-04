@@ -2231,7 +2231,7 @@ test('evaluation explains cancellation when a saved input changes during a held 
   });
   t.after(() => release());
   const { page, frame } = await mpsPage(t, config, async (query) => {
-    if (query.queryId.startsWith('tunnels.')) await held;
+    if (query.queryId === 'unit-weights.count') await held;
     return emptySource(query);
   });
   await upload(
