@@ -1,1 +1,5 @@
-export { DashboardOverviewSkeleton, DashboardTableSkeleton, WorkbenchLoading } from '../../../../../shared/workbench-loading';
+export {
+  DashboardOverviewSkeleton,
+  DashboardTableSkeleton,
+  WorkbenchLoading,
+} from '../../../../../shared/workbench-loading';

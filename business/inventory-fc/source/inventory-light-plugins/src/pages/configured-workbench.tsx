@@ -126,8 +126,7 @@ function DailyWorkbench() {
   };
   if (!activeConfig.dailySummary)
     return <WorkbenchBody dataDay={calendarDay} onDataRefresh={() => setReload((n) => n + 1)} />;
-  if (state.identity !== identity || state.kind === 'loading')
-    return <WorkbenchLoading compact />;
+  if (state.identity !== identity || state.kind === 'loading') return <WorkbenchLoading compact />;
   if (state.kind === 'failed')
     return (
       <div role="alert">
