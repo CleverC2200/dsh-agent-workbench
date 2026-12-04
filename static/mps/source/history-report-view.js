@@ -4,6 +4,7 @@ export const historyColumns = [
   '自身原始数量',
   '自身计算用数量',
   '替换品编码',
+  '替换品名称',
   '替换系数',
   '替换品原始数量',
   '替换品计算用数量',
@@ -43,7 +44,13 @@ const reason = (row) =>
         : []),
     ]),
   ].join('；');
-export function historyExportRows(rows, context, period, includeMonths = true) {
+export function historyExportRows(
+  rows,
+  context,
+  period,
+  includeMonths = true,
+  productName = () => '',
+) {
   return uniqueRows(rows).flatMap((row) => {
     const common = {
       ...context,
@@ -62,6 +69,7 @@ export function historyExportRows(rows, context, period, includeMonths = true) {
         自身计算用数量: row.historyOwnCalculationQuantity,
         替换品计算用数量: row.historyReferenceCalculationQuantity,
         替换品编码: row.historyCode,
+        替换品名称: productName(row.historyCode),
         替换系数: row.historyFactor === undefined ? 1 : row.historyFactor,
         替换品原始数量: row.historyReferenceQuantity,
         计算用历史数量: row.historyQuantity,
@@ -93,6 +101,7 @@ export function historyExportRows(rows, context, period, includeMonths = true) {
             历史期间: month.month,
             自身原始数量: month.ownQuantity,
             替换品编码: row.historyCode,
+            替换品名称: productName(row.historyCode),
             替换系数: row.historyFactor === undefined ? 1 : row.historyFactor,
             替换品原始数量: month.referenceQuantity,
             原始历史数量: month.quantity,

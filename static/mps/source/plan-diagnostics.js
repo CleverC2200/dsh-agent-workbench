@@ -196,12 +196,12 @@ export function attachPlanReport(
       add(
         '既有库存来源待确认',
         row.inventoryMovementState,
-        '月度库存日报 / WMS-TMS-入库通知 / 当前评估版本既有库存变动确认',
+        '月度库存日报 / WMS-TMS-入库通知 / 当前评估版本保留的人工确认',
         row.inventoryMovementMissing.join(' / '),
-        `在第五步核对${inventoryMovementFields
+        `核对原始来源的${inventoryMovementFields
           .filter(([field]) => row.inventoryMovementMissing.includes(field))
           .map(([, label]) => label)
-          .join('、')}，取得来源或人工确认后重新评估`,
+          .join('、')}，待源数据补齐后刷新并重新评估`,
         false,
       );
     }
@@ -215,9 +215,9 @@ export function attachPlanReport(
       add(
         '既有入库或调拨计划缺项',
         `${row.month} ${row.base} ${row.code} 缺${missing.map(([, label]) => label).join('、')}，可用库存与实际期末结存不能完整计算，未知值不补0`,
-        '月度库存日报 / WMS-TMS-入库通知 / 当前评估版本既有库存变动确认',
+        '月度库存日报 / WMS-TMS-入库通知 / 当前评估版本保留的人工确认',
         missing.map(([field]) => field).join(' / '),
-        `在第五步约束与配置的既有库存变动确认中核对${row.month} ${row.base} ${row.code}已有订单和在途计划，补齐所列字段并填写来源和确认原因；确认无计划时明确填0，保存后重新评估`,
+        `在库存日报或入库通知中核对${row.month} ${row.base} ${row.code}已有订单和在途计划，待源数据补齐后刷新并重新评估`,
       );
     }
     for (const issue of row.inventoryIssues ?? [])

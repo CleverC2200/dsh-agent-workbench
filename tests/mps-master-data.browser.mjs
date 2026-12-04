@@ -382,6 +382,7 @@ test('年度计算大页回退，全年预览和工作簿保留计算窗口外�
           ...Object.fromEntries(config.queries[queryId].columns.map((key) => [key, null])),
           belong_base: '郑州',
           material_code: '001',
+          material_name: '年度来源产品名',
           sub_category: '汤圆',
           stat_month,
           demand_qty,
@@ -421,6 +422,10 @@ test('年度计算大页回退，全年预览和工作簿保留计算窗口外�
     const rows = XLSX.utils.sheet_to_json(book.Sheets[sheet]);
     assert.equal(rows.find((row) => row['大类'] === '汤圆')['2027-06'], 987);
   }
+  const sku = XLSX.utils.sheet_to_json(book.Sheets['SKU明细']);
+  assert.equal(sku[0]['物料编码'], '001');
+  assert.equal(sku[0]['物料名称'], '源产品甲');
+  assert.equal(sku[0]['源物料名称'], '年度来源产品名');
   assert.equal(calls.filter(({ queryId }) => queryId === 'annual-pool.detail').length, 1);
 });
 

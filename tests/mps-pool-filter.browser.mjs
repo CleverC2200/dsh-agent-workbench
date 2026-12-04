@@ -121,9 +121,9 @@ test('来源核对保留池外非零BI和计划量，池外老品不归入当前
         month: '2026-07',
         history: {
           rows: [
-            { 基地: '郑州', 产品编码: 'A', 数量: 0 },
+            { 基地: '郑州', 产品编码: 'A', 产品名称: '来源旧称', 数量: 0 },
             { 基地: '郑州', 产品编码: 'OLD', 数量: 3 },
-            { 基地: '郑州', 产品编码: 'OUT', 数量: -2418 },
+            { 基地: '郑州', 产品编码: 'OUT', 产品名称: '源池外产品', 数量: -2418 },
             { 基地: '郑州', 产品编码: 'ZERO', 数量: 0 },
           ],
         },
@@ -155,6 +155,13 @@ test('来源核对保留池外非零BI和计划量，池外老品不归入当前
     '来源明细',
   );
   assert.equal(all.length, 5);
+  assert.equal(all.find((row) => row['产品编码'] === 'A')['产品名称'], '新品');
+  assert.equal(all.find((row) => row['产品编码'] === 'A')['源产品名称'], '来源旧称');
+  assert.equal(all.find((row) => row['产品编码'] === 'OUT')['产品名称'], '源池外产品（来源：BI）');
+  assert.equal(
+    all.find((row) => row['产品编码'] === 'OLD')['产品名称'],
+    '老品（来源：产品关系替换品）',
+  );
   const old = all.filter((row) => row['产品编码'] === 'OLD');
   assert.equal(old.length, 2);
   assert(old.every((row) => row['当前产品编码'] === '' && row['原因'] === '不在当前产品池'));

@@ -115,6 +115,11 @@
     },
     {
       "repo": "dsh-agent-workbench",
+      "pattern": "^tests/mps-turnover-report\\.test\\.mjs$",
+      "tests": ["tests/mps-turnover-report.browser.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
       "pattern": "^(?:static/mps/|scripts/(?:mps-compute-build|build-static-authors|static-author-provenance)\\.mjs$)",
       "tests": [
         "tests/mps-*.browser.mjs",

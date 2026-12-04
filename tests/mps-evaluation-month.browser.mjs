@@ -281,7 +281,7 @@ test('月份切换贯通取数、需求计算和下载，保留历史版本、�
   const { page, frame, calls } = await mpsPage(t, config, source, {
     time: '2026-11-15T12:00:00+08:00',
   });
-  const report = frame.getByRole('region', { name: '计划提报数据', exact: true });
+  const report = frame.getByRole('region', { name: '销售提报', exact: true });
   await expect(report).toContainText('数量合计11件');
   await frame.getByLabel('选择计划提报CSV', { exact: true }).setInputFiles({
     name: '十一月本地提报.csv',
@@ -434,7 +434,7 @@ test('两个评估月的完整来源驱动系统有效需求，期间切换与�
     );
     await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
     await frame.getByLabel('评估月份选择', { exact: true }).selectOption(month);
-    await expect(frame.getByRole('region', { name: '计划提报数据', exact: true })).toContainText(
+    await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
       `数量合计${month === '2026-11' ? 150 : 250}件`,
     );
     await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();

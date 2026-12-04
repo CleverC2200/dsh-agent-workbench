@@ -21,7 +21,7 @@ import {
 import { buildCapacityReport } from 'dsh-agent-manage/mps-compute/capacity-report';
 import { productionCalendarDays } from './production-calendar.js';
 import { buildProductScope } from './product-scope.js';
-import { isCalendarMonthEnd } from './business-date.js';
+import { isCalendarMonthEnd, isClosedBusinessMonth } from './business-date.js';
 import {
   inventoryMovementFields,
   resolveInventoryMovement,
@@ -712,6 +712,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
     ? sourceDimensions(
         (shipmentSnapshot.rows ?? []).map((row) => ({
           ...row,
+          fin: isClosedBusinessMonth(shipmentMonth) ? number(row.shipped) : row.fin,
           基地: row.base,
           产品编码: row.code,
         })),

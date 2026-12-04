@@ -181,7 +181,8 @@ test('前五步均可修改共享大类筛选，下载和异常随筛选，后�
     constraintsFilter.getByRole('checkbox', { name: '乙类', exact: true }),
   ).not.toBeChecked();
   await constraintsFilter.getByRole('checkbox', { name: '乙类', exact: true }).check();
-  const inventory = frame.getByRole('region', { name: '基地与单品目标库存', exact: true });
+  const inventory = frame.getByRole('table', { name: '目标周转天数待补', exact: true });
+  await expect(inventory).toBeVisible();
   await expect(inventory).not.toContainText('产品C');
   await openMpsCategoryFilter(frame);
   await expect(constraintsFilter).toBeVisible();

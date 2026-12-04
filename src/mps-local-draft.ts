@@ -48,6 +48,7 @@ const quantityAdjustment = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('group-total'), ...quantityIdentity, base: text.optional() }),
   z.strictObject({ kind: z.literal('group'), ...quantityIdentity }),
   z.strictObject({ kind: z.literal('sku'), ...quantityIdentity, code: text }),
+  z.strictObject({ kind: z.literal('national-sku'), ...quantityIdentity, code: text }),
   z.strictObject({ kind: z.literal('base-sku'), ...quantityIdentity, code: text, base: text }),
 ]);
 const adjustmentHistory = z.strictObject({

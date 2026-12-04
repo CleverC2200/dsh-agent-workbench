@@ -637,10 +637,6 @@ test('七步按业务层级排序，SKU编码顺序独立于同版标签优先�
     '遂平',
     '遂平',
   ]);
-  await frame.getByLabel('显示全部既有库存记录', { exact: true }).check();
-  await expect(
-    frame.getByRole('table', { name: '既有库存变动确认', exact: true }).locator('.mps-sku-tag'),
-  ).toHaveCount(15);
   await stickyHead(days);
   await frame.locator('.ap-page-tab').filter({ hasText: '产能评估与缺口' }).click();
   await frame.getByRole('button', { name: '执行评估', exact: true }).click();

@@ -131,32 +131,17 @@ test('周转报告区分有效零、缺失默认零和人工补充，筛选后�
   await workflowStep(frame, '约束与配置');
   const view = frame.getByRole('region', { name: '约束与配置', exact: true });
   await view.getByLabel('目标明细月份', { exact: true }).selectOption('2026-12');
-  const report = view.getByRole('table', { name: '周转天数与库存目标报告', exact: true });
-  await expect(report).toContainText('有效零周转天数');
-  await expect(report).toContainText('周转天数待补');
-  await expect(report).toContainText('缺目标记录');
-  const fallbackRow = report.getByRole('row').filter({ hasText: '乙零周转' });
-  await expect(fallbackRow.getByRole('cell').nth(3)).toHaveText('有效周转天数');
-  await expect(fallbackRow).toContainText('已采用有效滚动版本');
   const targetRead = Promise.withResolvers();
   holdTargets = targetRead.promise;
   try {
     await view.getByRole('button', { name: '同步目标库存', exact: true }).click();
     await expect(view.getByText('正在读取目标库存', { exact: true })).toBeVisible();
-    await expect(report).toHaveCount(0);
     await expect(view.getByRole('table', { name: '目标周转天数待补', exact: true })).toHaveCount(0);
   } finally {
     targetRead.resolve();
   }
-  const target = view.getByRole('region', { name: '基地与单品目标库存', exact: true });
-  const pendingStatus = target.getByRole('status');
-  await expect(pendingStatus).toHaveText('周转天数待补 1 项');
-  await expect(target.getByText('周转天数与库存目标报告', { exact: true })).toHaveCount(0);
-  const inventoryCards = [
-    ['基地与单品目标库存', '周转天数与库存目标报告'],
-    ['目标周转天数待补', '目标周转天数待补'],
-    ['三个月目标库存汇总', '三个月目标库存汇总'],
-  ];
+  const target = view.getByRole('region', { name: '目标周转天数待补', exact: true });
+  const pending = target.getByRole('table', { name: '目标周转天数待补', exact: true });
   const root = page.locator('#root');
   const originalWidth = await root.evaluate((element) => element.style.width);
   for (const width of [1550, 755]) {
@@ -166,26 +151,17 @@ test('周转报告区分有效零、缺失默认零和人工补充，筛选后�
     await expect
       .poll(() => page.locator('iframe').evaluate((element) => element.clientWidth))
       .toBe(width);
-    let previousBottom = 0;
-    for (const [name, tableName] of inventoryCards) {
-      const card = view.getByRole('region', { name, exact: true });
-      const heading = card.locator('.dc-card-head');
-      const table = card.getByRole('table', { name: tableName, exact: true });
-      await expect(card.getByRole('heading', { name, exact: true })).toBeVisible();
-      await expect(card.getByRole('table')).toHaveCount(1);
-      const [cardBox, headingBox, tableBox] = await Promise.all([
-        card.boundingBox(),
-        heading.boundingBox(),
-        table.boundingBox(),
-      ]);
-      assert.ok(
-        Math.abs(tableBox.y - headingBox.y - headingBox.height) <= 2,
-        `${name} ${width}px 表头紧接卡片抬头`,
-      );
-      if (previousBottom)
-        assert.ok(cardBox.y - previousBottom >= 12, `${name} ${width}px 与上张表有分隔`);
-      previousBottom = cardBox.y + cardBox.height;
-    }
+    for (const name of ['既有库存变动确认', '三个月目标库存汇总', '基地与单品目标库存'])
+      await expect(
+        view.getByRole('region', { name, exact: true, includeHidden: true }),
+      ).toHaveCount(0);
+    await expect(pending).toBeVisible();
+    await expect(target.getByRole('table')).toHaveCount(1);
+    const [heading, table] = await Promise.all([
+      target.locator('.dc-card-head').boundingBox(),
+      pending.boundingBox(),
+    ]);
+    assert.ok(Math.abs(table.y - heading.y - heading.height) <= 2);
   }
   await root.evaluate((element, width) => {
     element.style.width = width;
@@ -198,7 +174,6 @@ test('周转报告区分有效零、缺失默认零和人工补充，筛选后�
   await expect(help).toBeVisible();
   await expect(help).toContainText('安全天数来源月2026-12');
   await openHelp.press('Escape');
-  await expect(report).toContainText('有效零周转天数');
   assert.ok(
     calls
       .filter((call) => call.queryId.startsWith('inventory-targets.'))
@@ -207,7 +182,7 @@ test('周转报告区分有效零、缺失默认零和人工补充，筛选后�
           call.parameters.start_month === '2026-12' && call.parameters.end_month === '2026-12',
       ),
   );
-  await expect(report).toContainText('默认按0天计算');
+  await expect(pending).toContainText('缺输入，默认0天');
   await expect(view.getByRole('table', { name: '基地安全天数策略', exact: true })).toHaveCount(0);
   let rows = await downloadRows(page, view, '当前筛选');
   assert.equal(rows.length, 3);
@@ -260,8 +235,7 @@ test('周转报告区分有效零、缺失默认零和人工补充，筛选后�
   assert.equal(rows[0]['目标期末库存'], '0');
   assert.equal(rows[0]['天数来源'], '缺输入，默认0天');
   await commitNumber(view.getByLabel('甲 B 补充目标周转天数', { exact: true }), '15');
-  await expect(report).toContainText('周转天数人工补充');
-  await expect(pendingStatus).toBeEmpty();
+  await expect(pending).toContainText('人工补充目标周转天数');
   rows = await downloadRows(page, view, '当前筛选');
   assert.equal(rows.length, 1);
   assert.equal(rows[0]['有效周转天数'], '15');
