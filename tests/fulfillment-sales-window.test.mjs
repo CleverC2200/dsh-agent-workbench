@@ -1287,3 +1287,102 @@ test('late catalog responses cannot alter a newly mounted order', async () => {
     f.dom.window.close();
   }
 });
+
+for (const outcome of ['processed', 'insufficient', 'unavailable', 'ready-only']) {
+  test('credit confirmation closes only on persisted completion: ' + outcome, async () => {
+    const dom = new JSDOM(html, {
+      runScripts: 'outside-only',
+      url: 'https://fixture.invalid/window/test?view=credit',
+    });
+    const realClose = dom.window.close.bind(dom.window);
+    let closes = 0;
+    const requests = [];
+    const state = {
+      ...fixture(),
+      previewOnly: false,
+      version: 'v1',
+      csrf: 'csrf',
+      snapshot: { ...fixture().snapshot, credit: { status: 'insufficient', shortfall: 200 } },
+    };
+    dom.window.close = () => {
+      closes++;
+    };
+    dom.window.fetch = async (url, options = {}) => {
+      requests.push({ url, options });
+      if (String(url).includes('/credit-recheck'))
+        return {
+          ok: true,
+          json: async () =>
+            outcome === 'processed'
+              ? {
+                  ready: true,
+                  processed: true,
+                  status: 'resolved',
+                  version: 'v2',
+                  credit: { status: 'sufficient' },
+                }
+              : outcome === 'ready-only'
+                ? { ready: true, version: 'v2' }
+                : {
+                    ready: false,
+                    processed: false,
+                    version: 'v2',
+                    message:
+                      outcome === 'insufficient' ? '剩余额度不足，缺口200元' : 'SAP信贷查询超时',
+                  },
+        };
+      return { ok: true, json: async () => structuredClone(state) };
+    };
+    try {
+      dom.window.eval(editor + '\n' + controller);
+      await new Promise((resolve) => setImmediate(resolve));
+      const confirm = [...dom.window.document.querySelectorAll('#orderEditor button')].find(
+        (button) => button.textContent === '确认',
+      );
+      assert.ok(confirm);
+      confirm.click();
+      confirm.click();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(requests.filter((r) => String(r.url).includes('/credit-recheck')).length, 1);
+      const posted = requests.find((r) => String(r.url).includes('/credit-recheck'));
+      assert.deepEqual(JSON.parse(posted.options.body), { expectedVersion: 'v1' });
+      assert.equal(posted.options.headers['X-CSRF-Token'], 'csrf');
+      assert.equal(closes, outcome === 'processed' ? 1 : 0);
+      if (outcome === 'processed') {
+        assert.equal(requests.length, 2);
+        assert.equal(dom.window.document.querySelector('#orderEditor').dataset.page, 'details');
+        assert.equal(dom.window.document.querySelector('[aria-label="A 增加"]'), null);
+      } else
+        assert.match(
+          dom.window.document.querySelector('#orderEditor').textContent,
+          outcome === 'insufficient'
+            ? /缺口200元/
+            : outcome === 'unavailable'
+              ? /SAP信贷查询超时/
+              : /处理结果尚未确认/,
+        );
+    } finally {
+      realClose();
+    }
+  });
+}
+
+test('processed card keeps the original message and replaces actions with grey status', () => {
+  const input = {
+    orderNo: 'ORDER',
+    executionOrderNo: 'EXEC',
+    customer: '客户',
+    rate: 95,
+    quantity: 10,
+    notice: '原订单异常提示',
+    submission: { status: 'submitted' },
+  };
+  const card = salesConfirmationCard(input, { entryUrl: 'https://fixture.invalid/window/test' });
+  assert.equal(card.header.title.content, '订单待确认');
+  const serialized = JSON.stringify(card);
+  assert.match(serialized, /原订单异常提示/);
+  assert.match(serialized, /<font color='grey'>已处理<\/font>/);
+  assert.doesNotMatch(serialized, /"tag":"button"/);
+  assert.match(serialized, /ORDER/);
+  assert.match(serialized, /EXEC/);
+});
