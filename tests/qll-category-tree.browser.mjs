@@ -83,7 +83,7 @@ test(
           ]),
         );
       const rows =
-        queryId === 'overview.quick-stock'
+        queryId === 'overview.stock-on-day'
           ? ['基地', '分仓'].map((location_type) => ({
               ...row('', ''),
               location_type,
@@ -165,7 +165,7 @@ test(
     await rows.getByRole('button', { name: '查询', exact: true }).click();
     await expect.poll(() => calls.at(-1).tree_search).toBe('%SKU0%');
     const before = calls.filter(
-      (c) => c.queryId === 'category-tree.base' && c.level === 'category',
+      (c) => c.queryId === 'history.category-tree.base' && c.level === 'category',
     ).length;
     await page.getByRole('button', { name: '分仓', exact: true }).click();
     await expect(rows.getByRole('button', { name: '长沙分仓', exact: true })).toBeVisible();
@@ -175,7 +175,8 @@ test(
     await page.getByRole('button', { name: '河南省区', exact: true }).click();
     await expect(page.locator('tr[data-sku-scope="汤圆 › 渠道 › 河南省区"]')).toHaveCount(10);
     assert.equal(
-      calls.filter((c) => c.queryId === 'category-tree.base' && c.level === 'category').length,
+      calls.filter((c) => c.queryId === 'history.category-tree.base' && c.level === 'category')
+        .length,
       before,
     );
     assert.equal(
