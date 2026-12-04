@@ -11,6 +11,9 @@ test('清单维护校验与组合专属优先', () => {
     'gea:10000667',
     'gea:10008732',
   ]);
+  const namesByEmployee = new Map(defaults.map((row) => [row.employeeNo, row.name]));
+  assert.equal(namesByEmployee.get('10000292'), '费惠琴');
+  assert.equal(namesByEmployee.get('10000875'), '佘云锋');
   const owners = [
     { type: '基地', scope: '遂平', name: '测试一', employeeNo: '10000001' },
     { type: '品类', scope: '面点', name: '测试一', employeeNo: '10000001' },
