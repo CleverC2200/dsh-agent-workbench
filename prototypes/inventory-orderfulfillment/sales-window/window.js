@@ -396,10 +396,20 @@ async function load() {
           if (receipt.version) state.version = receipt.version;
           if (receipt.ready !== true)
             throw Error(receipt.message || '信贷额度尚未通过核验，请核对后重试。');
-          navigation.set('view', 'process');
+          if (receipt.processed !== true || receipt.status !== 'resolved')
+            throw Error('额度核验已通过，但处理结果尚未确认，请刷新后重试。');
+          state.status = 'resolved';
+          state.snapshot.credit = receipt.credit ?? { status: 'sufficient' };
+          state.permissions = { ...state.permissions, canAct: false };
+          mode = 'details';
+          navigation.set('view', 'details');
           history.replaceState(null, '', '?' + navigation.toString());
-          mode = 'process';
-          await load();
+          window.OrderShortageEditor.mount(document, {
+            ...state,
+            view: 'details',
+            editor: { ...state.editor, editable: false, reason: '额度核验通过，已处理。' },
+          });
+          window.close();
         } finally {
           inflight = false;
         }
