@@ -1519,10 +1519,10 @@ test('QLL overview fits five compact cards in a wide row and adapts without clip
     [1000, 5],
     [922, 5],
     [880, 5],
-    [800, 3],
+    [800, 5],
     [768, 3],
     [640, 3],
-    [560, 2],
+    [560, 3],
     [480, 2],
     [400, 2],
     [390, 2],
@@ -1553,11 +1553,7 @@ test('QLL overview fits five compact cards in a wide row and adapts without clip
       `QLL card clips at ${width}`,
     );
     assert.ok(
-      layout.cards.every((card) =>
-        layout.cards
-          .filter((other) => Math.abs(other.top - card.top) < 1)
-          .every((other) => Math.abs(other.height - card.height) < 1),
-      ),
+      layout.cards.every((card) => Math.abs(card.height - layout.cards[0].height) < 1),
       `QLL cards too tall at ${width}`,
     );
     if (columns === 5)
@@ -1631,10 +1627,10 @@ test('AQKC overview fits five compact cards in a wide row and adapts without cli
     [1000, 5],
     [922, 5],
     [880, 5],
-    [800, 3],
+    [800, 5],
     [768, 3],
     [640, 3],
-    [560, 2],
+    [560, 3],
     [480, 2],
     [400, 2],
     [390, 2],
@@ -1665,11 +1661,7 @@ test('AQKC overview fits five compact cards in a wide row and adapts without cli
       `AQKC card clips at ${width}`,
     );
     assert.ok(
-      layout.cards.every((card) =>
-        layout.cards
-          .filter((other) => Math.abs(other.top - card.top) < 1)
-          .every((other) => Math.abs(other.height - card.height) < 1),
-      ),
+      layout.cards.every((card) => Math.abs(card.height - layout.cards[0].height) < 1),
       `AQKC cards too tall at ${width}`,
     );
     if (columns === 5)
