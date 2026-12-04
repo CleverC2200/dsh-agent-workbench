@@ -9,6 +9,7 @@ const valid = {
   thresholdPercent: 95,
   reminderEnabled: true,
   reminderHours: 2,
+  updateIntervalMinutes: 5,
 };
 test('execution status distinguishes configured, running, rejected and actually completed cycles', () => {
   const state = { settings: valid, workerEnabled: true };
@@ -33,7 +34,7 @@ test('execution status distinguishes configured, running, rejected and actually 
       { ...state, settings: off, workerRunning: true, lastCycleResult: 'COMPLETED' },
       true,
     ),
-    /设置已保存；后台调度运行中；达标推送和定时提醒均已关闭/,
+    /设置已保存；后台调度运行中；同单更新不合并/,
   );
 });
 test('settings preserve equality threshold and independent disabled rules', () => {
@@ -47,6 +48,9 @@ test('invalid numbers, missing switches and authority overrides are rejected', (
     { ...valid, thresholdPercent: NaN },
     { ...valid, thresholdPercent: 100.01 },
     { ...valid, thresholdPercent: 95.001 },
+    { ...valid, updateIntervalMinutes: -1 },
+    { ...valid, updateIntervalMinutes: 1441 },
+    { ...valid, updateIntervalMinutes: 1.5 },
     { ...valid, reminderHours: 0 },
     { ...valid, reminderHours: 1.5 },
     { ...valid, reminderHours: 169 },
