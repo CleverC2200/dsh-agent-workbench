@@ -2,8 +2,9 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'reac
 import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5';
 import { formatDate, Inbox } from './inbox.tsx';
 import type { CopyKey } from './locales.ts';
+import { TaskInbox } from './task-inbox.tsx';
 
-const tabs = ['businessReminder', 'announcements'] as const;
+const tabs = ['businessReminder', 'announcements', 'businessTasks'] as const;
 type Tab = (typeof tabs)[number];
 type Translate = (key: CopyKey) => string;
 
@@ -33,7 +34,13 @@ export function MessageCenter({
           const { key } = event;
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) return;
           event.preventDefault();
-          buttons[key === 'Home' ? 0 : key === 'End' ? buttons.length - 1 : 1 - index]?.focus();
+          const next =
+            key === 'Home'
+              ? 0
+              : key === 'End'
+                ? buttons.length - 1
+                : (index + buttons.length + (key === 'ArrowLeft' ? -1 : 1)) % buttons.length;
+          buttons[next]?.focus();
         }}
       >
         {tabs.map((key) => (
@@ -59,6 +66,9 @@ export function MessageCenter({
       </div>
       <div role="tabpanel" aria-labelledby={id + 'announcements'} hidden={tab !== 'announcements'}>
         {tab === 'announcements' && <Announcements t={props.t} />}
+      </div>
+      <div role="tabpanel" aria-labelledby={id + 'businessTasks'} hidden={tab !== 'businessTasks'}>
+        {tab === 'businessTasks' && <TaskInbox />}
       </div>
     </div>
   );
