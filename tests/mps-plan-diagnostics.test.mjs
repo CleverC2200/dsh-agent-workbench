@@ -290,8 +290,8 @@ test('既有库存变动缺项列出实际缺字段与确认入口，明确零�
   assert.equal(issue.sourceFields, 'existingProductionInbound / existingTransferIn');
   assert.match(issue.reason, /缺既有生产入库、既有调入/);
   assert.doesNotMatch(issue.reason, /既有在途入库|既有调出/);
-  assert.match(issue.sourceTable, /当前评估版本.*既有库存变动确认/);
-  assert.match(issue.action, /约束与配置.*2026-11.*甲.*A.*来源.*原因.*0.*重新评估/);
+  assert.match(issue.sourceTable, /当前评估版本保留的人工确认/);
+  assert.match(issue.action, /库存日报或入库通知.*2026-11.*甲.*A.*补齐.*重新评估/);
   assert.deepEqual(plan.rows[0].reportIssueKinds, ['既有入库或调拨计划缺项']);
   assert.match(
     plan.reportIssues.find((row) => row.month === '2026-12').rootCause,

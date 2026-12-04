@@ -706,3 +706,68 @@ export async function readConfiguredStockSummary(
     ...over60Result,
   };
 }
+
+/** Read the selected batch once so every displayed base/SKU and every page uses the same snapshot. */
+export async function readTurnoverCandidates(bases: string[], signal: AbortSignal) {
+  const config = agentSqlConfig(sqlConfiguration);
+  const client = createAgentQueries(config);
+  const snapshot = await client.snapshot({ signal });
+  if (snapshot.kind !== 'ready' || !snapshot.stockDate || !snapshot.batchId)
+    throw Error('库存汇总尚无可用批次');
+  const stockMonth = snapshot.stockDate.slice(0, 7) + '-01';
+  if (stockMonth !== snapshot.targetMonth) throw Error('库存日期与需求计划月份不一致');
+  const queryId = 'snapshot.page.base-stock';
+  const query = config.queries[queryId];
+  const values = Object.fromEntries(
+    Object.entries(query.parameterSpec).map(([key, spec]: any) => [
+      spec.name,
+      structuredClone(query.request.parameters[key]),
+    ]),
+  );
+  if (!bases.length) throw Error('缺少可查询的基地');
+  Object.assign(values, {
+    summary_batch_id: snapshot.batchId,
+    month: stockMonth,
+    inventory_version: '纠偏',
+    stock_date: snapshot.stockDate,
+    stock_month: stockMonth,
+    bases_enabled: true,
+    bases: bases.map((base) => base.replace(/基地$/u, '')),
+    offset: 0,
+    page_size: 200,
+  });
+  const result = await client.readAll(queryId, values, {
+    keyFields: ['base', 'sku'],
+    requiredColumns: query.resultColumns,
+    signal,
+    maxRows: 50000,
+  });
+  return { date: snapshot.stockDate, rows: result.rows.flatMap(turnoverCandidate) };
+}
+
+export function turnoverCandidate(row: Record<string, unknown>) {
+  const inventory = knownNumber(row.inventory),
+    demand = knownNumber(row.daily_demand);
+  if (
+    inventory == null ||
+    demand == null ||
+    demand <= 0 ||
+    inventory / demand < 14 ||
+    !['纠偏', '月初'].includes(String(row.effective_version))
+  )
+    return [];
+  const target = knownNumber(row.target);
+  return [
+    {
+      base: String(row.base),
+      sku: String(row.sku),
+      name: String(row.material_name ?? ''),
+      inventory,
+      demand,
+      days: inventory / demand,
+      target,
+      targetDays: target == null ? null : target / demand,
+      gap: target == null ? null : inventory - target,
+    },
+  ];
+}

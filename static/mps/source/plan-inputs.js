@@ -139,13 +139,18 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
     groups.set(key, group);
   }
   const resources = [...manual];
+  const tunnelSeries = [];
   const sourceResources = [];
   for (const [key, group] of groups) {
     const first = group[0];
     if (manualBases.has(text(first.belong_base))) continue;
     const values = [...new Set(group.map((row) => number(row.standard_daily_output_ton)))];
-    const pieces = [...new Set(group.map((row) => number(row.standard_daily_output_pc)))];
-    if (values.length !== 1 || values[0] === null || pieces.length > 1) {
+    const pieces = new Set(group.map((row) => number(row.standard_daily_output_pc)));
+    if (
+      values.length !== 1 ||
+      values[0] === null ||
+      (pieces.size > 1 && group.some((row) => !text(row.series)))
+    ) {
       issues.push(
         `${text(first.belong_base)} ${text(first.production_unit)} ${text(first.tunnel_no)} 日产能力冲突或缺失`,
       );
@@ -174,6 +179,24 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
       workshop: text(first.production_unit),
       tunnel: text(first.tunnel_no),
     };
+    for (const series of new Set(group.map((row) => text(row.series)))) {
+      const rows = group.filter((row) => text(row.series) === series);
+      const pieces = [...new Set(rows.map((row) => number(row.standard_daily_output_pc)))];
+      tunnelSeries.push({
+        resourceId: resource.id,
+        series,
+        dailyPieces: pieces.length === 1 ? pieces[0] : null,
+        codes: [
+          ...new Set(
+            skuRows
+              .filter(
+                (row) => text(row.series) === series || (group.length === 1 && !text(row.series)),
+              )
+              .map((row) => text(row.material_code)),
+          ),
+        ],
+      });
+    }
     sourceResources.push(resource);
     resources.push(resource);
   }
@@ -347,6 +370,7 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
   );
   return {
     resources,
+    tunnelSeries,
     planCandidates: uniqueCandidates,
     odmProductCodes: [...odmCodes],
     odmSupplies,

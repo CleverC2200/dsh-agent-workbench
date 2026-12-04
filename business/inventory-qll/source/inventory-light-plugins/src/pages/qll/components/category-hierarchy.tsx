@@ -192,10 +192,7 @@ function ExpandRow({
       </tr>
       {open && (
         <tr>
-          <td
-            className={css.child}
-            colSpan={columnCount(channel, tableLayer)}
-          >
+          <td className={css.child} colSpan={columnCount(channel, tableLayer)}>
             {children}
           </td>
         </tr>

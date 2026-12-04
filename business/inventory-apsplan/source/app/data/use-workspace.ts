@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { calendarDay } from 'dsh-agent-manage/aps-compute/period';
 import { request, setLiveContext, onRefresh } from './host-bridge';
 import { createGeaWorkspace } from './gea-workspace';
 import { readMockWorkspace } from './mock-workspace';
@@ -89,9 +90,11 @@ export function useWorkspace(
     }
     let active = true;
     let controller: AbortController | undefined;
+    const monthDay = granularity === 'month' ? calendarDay(date) : null;
     const input = {
       date,
       granularity,
+      fullCalendarMonth: !!monthDay && monthDay.day === monthDay.daysInMonth,
       summary,
       detailMode,
       productScope: requestedScope,

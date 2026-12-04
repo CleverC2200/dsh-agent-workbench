@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs';
 
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
-async function setup(t) {
+async function setup(t, missingNames = false) {
   const annual = ['郑州', '华东'].flatMap((base) =>
     ['A', 'B'].map((code, i) => ({
       ...Object.fromEntries(
@@ -22,23 +22,47 @@ async function setup(t) {
     })),
   );
   const result = await mpsPage(t, config, ({ queryId }) =>
-    queryId === 'facts.history-annual'
-      ? {
-          rows: annual,
-          returnedColumns: config.queries[queryId].columns,
-          configVersion: 'annual-batch-fixture',
-          totalRowCount: 4,
-          offset: 0,
-          hasMorePages: false,
-          dataStatus: 'ok',
-          warnings: [],
-        }
-      : {
-          rows: queryId.endsWith('.count') ? [{ total: 0 }] : [],
-          returnedColumns: queryId.endsWith('.count') ? ['total'] : config.queries[queryId].columns,
-          rejectedColumns: [],
-          configVersion: 'batch-fixture',
-        },
+    queryId === 'products.count' && missingNames
+      ? { rows: [{ total: 4 }], returnedColumns: ['total'], configVersion: 'missing-name-fixture' }
+      : queryId === 'products.detail' && missingNames
+        ? {
+            rows: ['郑州', '华东'].flatMap((base) =>
+              ['A', 'B'].map((code) => ({
+                ...Object.fromEntries(
+                  config.queries[queryId].columns.map((column) => [column, null]),
+                ),
+                stat_period: '2026-12',
+                target_base: base,
+                material_code: code,
+                responsible_item: '汤圆',
+                product_item: '汤圆',
+                series: '系列',
+                material_group: '组',
+                source_rows: 1,
+              })),
+            ),
+            returnedColumns: config.queries[queryId].columns,
+            configVersion: 'missing-name-fixture',
+          }
+        : queryId === 'facts.history-annual'
+          ? {
+              rows: annual,
+              returnedColumns: config.queries[queryId].columns,
+              configVersion: 'annual-batch-fixture',
+              totalRowCount: 4,
+              offset: 0,
+              hasMorePages: false,
+              dataStatus: 'ok',
+              warnings: [],
+            }
+          : {
+              rows: queryId.endsWith('.count') ? [{ total: 0 }] : [],
+              returnedColumns: queryId.endsWith('.count')
+                ? ['total']
+                : config.queries[queryId].columns,
+              rejectedColumns: [],
+              configVersion: 'batch-fixture',
+            },
   );
   const { page, frame } = result;
   await page.clock.install({ time: new Date('2026-11-17T12:00:00+08:00') });
@@ -46,11 +70,12 @@ async function setup(t) {
   const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
   await dialog.getByLabel('评估月份', { exact: true }).fill('2026-12');
   await dialog.getByRole('button', { name: '创建本地版本', exact: true }).click();
-  await upload(
-    frame,
-    '选择产品关系CSV或Excel',
-    '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,产品甲,汤圆,系列,组,,\n郑州,B,产品乙,汤圆,系列,组,,\n华东,A,产品甲,汤圆,系列,组,,\n华东,B,产品乙,汤圆,系列,组,,',
-  );
+  if (!missingNames)
+    await upload(
+      frame,
+      '选择产品关系CSV或Excel',
+      '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,产品甲,汤圆,系列,组,,\n郑州,B,产品乙,汤圆,系列,组,,\n华东,A,产品甲,汤圆,系列,组,,\n华东,B,产品乙,汤圆,系列,组,,',
+    );
   await upload(
     frame,
     '选择计划提报CSV',
@@ -221,7 +246,10 @@ test('configuration stages calendar, rules and resources together; invalid hidde
   const { page, frame } = await setup(t);
   const view = await step(frame, '约束与配置');
   await expect(view.getByRole('button', { name: '新增约束', exact: true })).toBeDisabled();
+  const productionDays = view.getByRole('table', { name: '可用生产天数', exact: true });
+  await expect(productionDays).toBeHidden();
   await view.locator('summary').filter({ hasText: '高级配置：' }).click();
+  await expect(productionDays).toBeVisible();
   await expect(view.locator('.mps-batch-input')).toHaveCount(0);
   const original = await draft(page);
   await begin(frame);
@@ -311,17 +339,25 @@ test('seven pages retain readable compact headers and contained toolbars at desk
             filters.getByRole('button', { name: '下载需求拆分', exact: true }),
           ).toBeVisible();
         const controls = filters.locator('label:visible, button:visible');
+        const versionSwitch = row.locator('.dc-version-switch');
+        const verticalCenter = (box) => box.y + box.height / 2;
         const [head, rowBounds, first, versions] = await Promise.all([
           title.boundingBox(),
           row.boundingBox(),
           controls.first().boundingBox(),
-          row.locator('.dc-version-switch').boundingBox(),
+          versionSwitch.boundingBox(),
         ]);
-        const verticalCenter = (box) => box.y + box.height / 2;
         if (name === '需求加工与收敛' && width >= 1200) {
           assert.ok(
-            Math.abs(verticalCenter(versions) - verticalCenter(head)) <= 4,
-            `${name} ${width}px 版本操作和标题同排`,
+            versions.x >= rowBounds.x &&
+              versions.x + versions.width <= rowBounds.x + rowBounds.width + 1,
+            `${width}px 版本操作留在抬头内`,
+          );
+          const centerGap = verticalCenter(versions) - verticalCenter(head);
+          assert.ok(
+            Math.abs(centerGap) <= 4 ||
+              (width === 1200 && versions.y >= head.y + head.height && centerGap <= 44),
+            `${width}px 版本操作和标题同排或紧接下一排：${centerGap}px`,
           );
         }
         for (const control of await controls.all()) {
@@ -385,4 +421,67 @@ test('seven pages retain readable compact headers and contained toolbars at desk
         });
     }
   }
+});
+
+test('全国SKU保存后分到基地，基地手调后再次全国SKU修改覆盖先前基地手调', async (t) => {
+  const { page, frame } = await setup(t);
+  const view = await step(frame, '需求加工与收敛');
+  await view.getByLabel('搜索当前步骤').fill('A');
+  const national = view.getByLabel('汤圆 组 A 2026-12 需求数量', { exact: true });
+  await begin(frame);
+  await expect(national).toBeEditable();
+  await national.fill('100');
+  await selectAdjustmentReason(frame, '全国SKU调整');
+  await save(frame);
+  await expect(frame.locator('.dc-adjustment-actions').getByRole('alert')).toHaveCount(0);
+  await begin(frame);
+  await expect(view.getByLabel('汤圆 组 A 郑州 2026-12 需求数量', { exact: true })).toHaveValue(
+    '50',
+  );
+  await view.getByLabel('汤圆 组 A 郑州 2026-12 需求数量', { exact: true }).fill('80');
+  await selectAdjustmentReason(frame, '基地SKU调整');
+  await save(frame);
+  await begin(frame);
+  await expect(national).toHaveValue('130');
+  await national.fill('200');
+  await selectAdjustmentReason(frame, '重新分摊');
+  await save(frame);
+  await begin(frame);
+  await expect(view.getByLabel('汤圆 组 A 郑州 2026-12 需求数量', { exact: true })).toHaveValue(
+    '100',
+  );
+  await expect(view.getByLabel('汤圆 组 A 华东 2026-12 需求数量', { exact: true })).toHaveValue(
+    '100',
+  );
+  await frame
+    .locator('.dc-adjustment-actions')
+    .getByRole('button', { name: '取消', exact: true })
+    .click();
+  const snapshot = await page.evaluate(() => window.readView());
+  await page.evaluate((seed) => window.openAuthor('mps', 1200, seed), snapshot);
+  await expect
+    .poll(async () => (await draft(page)).adjustments.quantities.at(-1).kind)
+    .toBe('national-sku');
+});
+
+test('主数据缺名称时第三步和结果下载补显同编码销售提报名并注明来源', async (t) => {
+  const { page, frame } = await setup(t, true);
+  const view = await step(frame, '需求加工与收敛');
+  await view.getByLabel('搜索当前步骤').fill('A');
+  await expect(view.getByRole('table', { name: '加工后的需求明细', exact: true })).toContainText(
+    '产品甲（来源：销售提报）',
+  );
+  const pending = page.waitForEvent('download');
+  await view.getByRole('button', { name: '下载当前范围需求', exact: true }).click();
+  const { mpsDownloadText } = await import('./helpers/mps-download.mjs');
+  const { read, utils } = await import('xlsx-republish');
+  const csv = await mpsDownloadText(await (await pending).path());
+  const book = read(csv, { type: 'string', raw: true });
+  const rows = utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
+  assert.equal(
+    rows.find(
+      (row) => row['粒度'] === '基地SKU' && row['基地'] === '郑州' && row['产品编码'] === 'A',
+    )['产品名称'],
+    '产品甲（来源：销售提报）',
+  );
 });

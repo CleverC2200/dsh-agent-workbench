@@ -240,7 +240,7 @@ test('主动排除的基地SKU继续列在对账内，页面和CSV给出首个�
     name: '部分发货.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(
-      '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库,近30天日均发货\n2026-09,郑州,A,产品甲,汤圆,系列,组,220,10,10,10,100,200,80,0\n2026-09,郑州,B,产品乙,汤圆,系列,组,110,,10,10,,20,8,0',
+      '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库,近30天日均发货\n2026-09,郑州,A,产品甲,汤圆,系列,组,220,10,10,10,100,200,80,0\n2026-09,郑州,B,产品乙,汤圆,系列,组,,,10,10,,20,8,0',
     ),
   });
   await frame.locator('.ap-page-tab').filter({ hasText: '主数据对应关系' }).click();
@@ -251,7 +251,7 @@ test('主动排除的基地SKU继续列在对账内，页面和CSV给出首个�
   const excluded = rows.find((row) => row.SKU === 'B');
   assert.equal(excluded['对账结果'], '主动排除');
   assert.equal(excluded['实际参与'], '否');
-  assert.match(excluded['缺项或处理原因'], /本月有效预估发货待定/);
+  assert.match(excluded['缺项或处理原因'], /实际发货数量待定/);
   await section.getByRole('checkbox', { name: '仅看范围或主数据问题', exact: true }).check();
   assert.deepEqual(
     (await downloadRows(page, section)).map((row) => row.SKU),

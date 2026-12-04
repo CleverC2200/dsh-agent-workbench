@@ -1,0 +1,105 @@
+.freeze-products {
+  color: #20242e;
+  padding-block: 12px;
+}
+.freeze-products form,
+.freeze-products label,
+.freeze-chips {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.freeze-products form {
+  gap: 16px;
+}
+.freeze-products :is(select, input, button) {
+  font: inherit;
+  color: inherit;
+  background: white;
+  border: 1px solid #d8dde5;
+  padding: 7px 12px;
+  border-radius: 7px;
+}
+.freeze-products input {
+  width: min(260px, 65vw);
+}
+.freeze-products button[type='submit'] {
+  background: #dd123c;
+  color: white;
+  border-color: #dd123c;
+}
+.freeze-products :disabled {
+  color: #727884;
+}
+.freeze-products :focus-visible {
+  outline: 2px solid #ac1639;
+  outline-offset: 2px;
+}
+.freeze-products p,
+.freeze-chips {
+  margin: 10px 0;
+}
+.freeze-products p {
+  font-size: 13px;
+  color: #586172;
+}
+.freeze-scroll {
+  overflow: auto;
+  max-height: 65vh;
+  position: relative;
+}
+.freeze-scroll table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+.freeze-scroll :is(th, td) {
+  padding: 9px;
+  white-space: nowrap;
+  text-align: right;
+  border-bottom: 1px solid #e8eaee;
+}
+.freeze-scroll tr > :nth-child(-n + 3) {
+  text-align: left;
+}
+.freeze-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f5f6f8;
+}
+.freeze-scroll tr > th:first-child {
+  position: sticky;
+  left: 0;
+  background: white;
+  z-index: 1;
+}
+.freeze-scroll thead th:first-child {
+  z-index: 3;
+  background: #f5f6f8;
+}
+.freeze-days {
+  display: flex;
+  align-items: end;
+  gap: 5px;
+  justify-content: center;
+}
+.freeze-days span {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  font-size: 10px;
+}
+.freeze-days b {
+  font-size: 12px;
+}
+.freeze-days i {
+  width: 18px;
+  background: #ff99aa;
+  border-radius: 3px 3px 0 0;
+}
+.freeze-days span:first-child i {
+  background: #dc123b;
+}

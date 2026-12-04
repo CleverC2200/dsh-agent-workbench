@@ -158,7 +158,7 @@ export const matchesQuantityAdjustment = (row, entry) =>
   row.category === entry.category &&
   (entry.group === undefined || row.group === entry.group) &&
   (entry.base === undefined || row.base === entry.base) &&
-  (entry.kind === 'base-sku' ? row.code === entry.code : !row.delisted);
+  (['base-sku', 'national-sku'].includes(entry.kind) ? row.code === entry.code : !row.delisted);
 
 export function changeAdjustment(adjustments, kind, input, undo = false) {
   return changeAdjustments(adjustments, kind, [{ input, undo }]);
@@ -173,7 +173,8 @@ export function changeAdjustments(adjustments, kind, changes) {
   for (const { input, undo = false } of changes) {
     if (
       kind !== 'shares' &&
-      (kind !== 'quantities' || !['base-sku', 'category-total', 'group-total'].includes(input.kind))
+      (kind !== 'quantities' ||
+        !['base-sku', 'national-sku', 'category-total', 'group-total'].includes(input.kind))
     )
       throw Error('需求调整范围无效。');
     const key = keyOf(input);

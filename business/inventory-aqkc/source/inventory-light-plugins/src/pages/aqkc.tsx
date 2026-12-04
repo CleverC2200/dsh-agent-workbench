@@ -5,6 +5,7 @@ import { QueryErrors } from '../../../../../shared/query-errors';
 import { BusinessToolbar } from '../../../../../shared/business-toolbar';
 import { useDashboardInsight } from '../../../../../shared/use-dashboard-insight';
 import { usesConfiguredSql } from '../../../../../shared/sql-config';
+import { FreezeProducts } from './freeze-products';
 import { stockPageSortFields } from '../configured-stock';
 import { currentOrderMetricScopes } from '../../../aqkc/web/src/lib/workbench-current-order.ts';
 import { createPageViewState } from '../../../../../shared/view-state.js';
@@ -85,7 +86,9 @@ import type { WorkspaceState } from './aqkc/components/analytics/workspace-store
 
 import styles from './aqkc/components/inventory-operations-workbench.module.css';
 
-type BoardTabName = '基地结构' | DashboardTabName;
+type BoardTabName = '基地结构' | DashboardTabName | '周转天数冻结产品';
+const isDrillTab = (tab: BoardTabName): tab is DashboardTabName =>
+  tab === '品类结构' || tab === '货龄结构';
 
 type RoleKey = 'platform' | 'base' | 'supply';
 
@@ -140,7 +143,7 @@ function moveTabFocus<T extends string>(
   });
 }
 
-const boardTabs: BoardTabName[] = ['基地结构', '品类结构', '货龄结构'];
+const boardTabs: BoardTabName[] = ['基地结构', '品类结构', '货龄结构', '周转天数冻结产品'];
 
 const reportCategoryOrder = ['汤圆', '水饺', '面点', '休闲', '馄饨', '预制食材', '火锅料', '粽子'];
 const reportCategoryRanks = new Map(reportCategoryOrder.map((name, index) => [name, index]));
@@ -277,7 +280,7 @@ export function InventoryOperationsWorkbench() {
       loading: dashboardLoading,
       bases: basePaths,
       selectedBases: paths,
-      tabs: ['基地结构', '品类结构', '货龄结构'],
+      tabs: boardTabs,
       tab: activeBoardTab,
     },
     (args) => {
@@ -298,8 +301,7 @@ export function InventoryOperationsWorkbench() {
         })),
       }
     : null;
-  const activeTabTable =
-    activeBoardTab === '基地结构' ? null : dashboardTabs?.[activeBoardTab as keyof DashboardTabs];
+  const activeTabTable = isDrillTab(activeBoardTab) ? dashboardTabs?.[activeBoardTab] : null;
   const activeTable =
     activeBoardTab === '基地结构'
       ? realBoardTable
@@ -320,7 +322,7 @@ export function InventoryOperationsWorkbench() {
             })),
           }
         : null;
-  const activeTabLoading = activeBoardTab !== '基地结构' && dashboardTabsLoading === activeBoardTab;
+  const activeTabLoading = isDrillTab(activeBoardTab) && dashboardTabsLoading === activeBoardTab;
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -444,7 +446,7 @@ export function InventoryOperationsWorkbench() {
     [paths],
   );
   useEffect(() => {
-    if (activeBoardTab === '基地结构' || dashboardTabs?.[activeBoardTab]) return;
+    if (!isDrillTab(activeBoardTab) || dashboardTabs?.[activeBoardTab]) return;
     void loadDashboardTab(activeBoardTab, true);
   }, [activeBoardTab, dashboardTabs, loadDashboardTab]);
   useEffect(
@@ -870,10 +872,10 @@ export function InventoryOperationsWorkbench() {
     });
   }, [overviewKey, modelInsight.status, insightAnswer]);
   useEffect(() => {
-    const tabError = activeBoardTab !== '基地结构' && !activeTabTable ? dashboardTabsError : null;
+    const tabError = isDrillTab(activeBoardTab) && !activeTabTable ? dashboardTabsError : null;
     const tabPending =
       paths.length > 0 &&
-      activeBoardTab !== '基地结构' &&
+      isDrillTab(activeBoardTab) &&
       (!activeTabTable || activeTabLoading) &&
       !tabError;
     const state =
@@ -1195,10 +1197,10 @@ export function InventoryOperationsWorkbench() {
                   aria-controls="inventory-table-content"
                   aria-busy={tab !== '基地结构' && dashboardTabsLoading === tab}
                   onPointerEnter={() => {
-                    if (tab !== '基地结构') void loadDashboardTab(tab, false);
+                    if (isDrillTab(tab)) void loadDashboardTab(tab, false);
                   }}
                   onFocus={() => {
-                    if (tab !== '基地结构') void loadDashboardTab(tab, false);
+                    if (isDrillTab(tab)) void loadDashboardTab(tab, false);
                   }}
                   onKeyDown={(event) =>
                     moveTabFocus(event, boardTabs, activeBoardTab, (nextTab) => {
@@ -1238,141 +1240,160 @@ export function InventoryOperationsWorkbench() {
                 activeTabLoading || (activeBoardTab === '基地结构' && dashboardReadPending)
               }
             >
-              <InventoryListHeading
-                title={activeBoardTab}
-                count={activeTable?.rows.length}
-                path={
-                  activeBoardTab === '品类结构'
-                    ? '品类 › 基地 › SKU'
-                    : activeBoardTab === '基地结构'
-                      ? '基地 › 品类 › SKU'
-                      : undefined
-                }
-              />
-              {activeTable && (activeBoardTab === '基地结构' || activeTable.rows.length > 0) ? (
-                <div className={styles.tableCard}>
-                  <table>
-                    <thead>
-                      <tr>
-                        {activeTable.headers.map((header) => (
-                          <th scope="col" key={header}>
-                            {header}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {activeTable.rows
-                        .filter(
-                          (row) =>
-                            paths.length > 0 &&
-                            (activeBoardTab === '品类结构' ||
-                              paths.some((path) => row.cells[0] === path.replace('基地', ''))),
-                        )
-                        .map((row) => (
-                          <Fragment key={row.id}>
-                            <BoardRow
-                              row={
-                                activeBoardTab === '基地结构' && dashboardReadPending
-                                  ? row.cells.map((value) => (value === '-' ? '加载中' : value))
-                                  : row.cells
-                              }
-                              tone={row.tone}
-                              metrics={row.metrics}
-                              expanded={
-                                activeBoardTab === '品类结构'
-                                  ? expandedCategoryDetail?.category === row.cells[0]
-                                  : expandedBaseDetail?.base === row.cells[0]
-                              }
-                              onSelect={
-                                activeBoardTab === '基地结构'
-                                  ? () => void toggleBaseDetail(row.cells[0], '品类结构')
-                                  : activeBoardTab === '品类结构'
-                                    ? () => void toggleCategoryDetail(row.cells[0])
-                                    : () => void toggleBaseDetail(row.cells[0], '货龄结构')
-                              }
-                            />
-                            {activeBoardTab === '基地结构' &&
-                            expandedBaseDetail?.base === row.cells[0] &&
-                            expandedBaseDetail.tab === '品类结构' ? (
-                              <BaseCategoryDetail
-                                base={expandedBaseDetail.base}
-                                table={expandedBaseDetail.table}
-                                loading={expandedBaseDetail.loading}
-                                error={expandedBaseDetail.error}
-                                colSpan={activeTable.headers.length}
-                                parentColumns={activeTable.columns}
-                                onSelectCategory={(category) =>
-                                  void toggleHierarchySkuDetail('品类结构', row.cells[0], category)
-                                }
-                                skuDetail={
-                                  expandedSkuDetail?.base === row.cells[0] &&
-                                  expandedSkuDetail.tab === '品类结构'
-                                    ? expandedSkuDetail
-                                    : null
-                                }
-                              />
-                            ) : null}
-                            {activeBoardTab === '品类结构' &&
-                            expandedCategoryDetail?.category === row.cells[0] ? (
-                              <CategoryBaseDetail
-                                category={expandedCategoryDetail.category}
-                                table={expandedCategoryDetail.table}
-                                loading={expandedCategoryDetail.loading}
-                                error={expandedCategoryDetail.error}
-                                colSpan={activeTable.headers.length}
-                                onSelectBase={(base) =>
-                                  void toggleHierarchySkuDetail('品类结构', base, row.cells[0])
-                                }
-                                skuDetail={
-                                  expandedSkuDetail?.category === row.cells[0] &&
-                                  expandedSkuDetail.tab === '品类结构'
-                                    ? expandedSkuDetail
-                                    : null
-                                }
-                              />
-                            ) : null}
-                            {activeBoardTab === '货龄结构' &&
-                            expandedBaseDetail?.base === row.cells[0] &&
-                            expandedBaseDetail.tab === '货龄结构' ? (
-                              <BaseCategoryDetail
-                                base={expandedBaseDetail.base}
-                                table={expandedBaseDetail.table}
-                                loading={expandedBaseDetail.loading}
-                                error={expandedBaseDetail.error}
-                                colSpan={activeTable.headers.length}
-                                onSelectCategory={(category) =>
-                                  void toggleHierarchySkuDetail('货龄结构', row.cells[0], category)
-                                }
-                                skuDetail={
-                                  expandedSkuDetail?.base === row.cells[0] &&
-                                  expandedSkuDetail.tab === '货龄结构'
-                                    ? expandedSkuDetail
-                                    : null
-                                }
-                              />
-                            ) : null}
-                          </Fragment>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : activeBoardTab === '基地结构' ? (
-                dashboardLoading ? (
-                  <DashboardTableSkeleton label="基地结构加载中" />
-                ) : (
-                  <DataState>
-                    {dashboardError ? readFailureText(dashboardError) : '暂无基地结构数据。'}
-                  </DataState>
-                )
-              ) : activeTabLoading ? (
-                <DashboardTableSkeleton label={`${activeBoardTab}加载中`} />
-              ) : dashboardTabsError ? (
-                <DataState>{readFailureText(dashboardTabsError)}</DataState>
-              ) : activeTabTable?.notice ? (
-                <DataState>{sanitizeUserVisibleCopy(activeTabTable.notice)}</DataState>
+              {activeBoardTab === '周转天数冻结产品' ? (
+                <FreezeProducts
+                  key={JSON.stringify(paths)}
+                  bases={paths}
+                  scopeLoading={dashboardReadPending}
+                  scopeError={dashboardError}
+                />
               ) : (
-                <DataState>暂无数据。</DataState>
+                <>
+                  <InventoryListHeading
+                    title={activeBoardTab}
+                    count={activeTable?.rows.length}
+                    path={
+                      activeBoardTab === '品类结构'
+                        ? '品类 › 基地 › SKU'
+                        : activeBoardTab === '基地结构'
+                          ? '基地 › 品类 › SKU'
+                          : undefined
+                    }
+                  />
+                  {activeTable && (activeBoardTab === '基地结构' || activeTable.rows.length > 0) ? (
+                    <div className={styles.tableCard}>
+                      <table>
+                        <thead>
+                          <tr>
+                            {activeTable.headers.map((header) => (
+                              <th scope="col" key={header}>
+                                {header}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {activeTable.rows
+                            .filter(
+                              (row) =>
+                                paths.length > 0 &&
+                                (activeBoardTab === '品类结构' ||
+                                  paths.some((path) => row.cells[0] === path.replace('基地', ''))),
+                            )
+                            .map((row) => (
+                              <Fragment key={row.id}>
+                                <BoardRow
+                                  row={
+                                    activeBoardTab === '基地结构' && dashboardReadPending
+                                      ? row.cells.map((value) => (value === '-' ? '加载中' : value))
+                                      : row.cells
+                                  }
+                                  tone={row.tone}
+                                  metrics={row.metrics}
+                                  expanded={
+                                    activeBoardTab === '品类结构'
+                                      ? expandedCategoryDetail?.category === row.cells[0]
+                                      : expandedBaseDetail?.base === row.cells[0]
+                                  }
+                                  onSelect={
+                                    activeBoardTab === '基地结构'
+                                      ? () => void toggleBaseDetail(row.cells[0], '品类结构')
+                                      : activeBoardTab === '品类结构'
+                                        ? () => void toggleCategoryDetail(row.cells[0])
+                                        : () => void toggleBaseDetail(row.cells[0], '货龄结构')
+                                  }
+                                />
+                                {activeBoardTab === '基地结构' &&
+                                expandedBaseDetail?.base === row.cells[0] &&
+                                expandedBaseDetail.tab === '品类结构' ? (
+                                  <BaseCategoryDetail
+                                    base={expandedBaseDetail.base}
+                                    table={expandedBaseDetail.table}
+                                    loading={expandedBaseDetail.loading}
+                                    error={expandedBaseDetail.error}
+                                    colSpan={activeTable.headers.length}
+                                    parentColumns={activeTable.columns}
+                                    onSelectCategory={(category) =>
+                                      void toggleHierarchySkuDetail(
+                                        '品类结构',
+                                        row.cells[0],
+                                        category,
+                                      )
+                                    }
+                                    skuDetail={
+                                      expandedSkuDetail?.base === row.cells[0] &&
+                                      expandedSkuDetail.tab === '品类结构'
+                                        ? expandedSkuDetail
+                                        : null
+                                    }
+                                  />
+                                ) : null}
+                                {activeBoardTab === '品类结构' &&
+                                expandedCategoryDetail?.category === row.cells[0] ? (
+                                  <CategoryBaseDetail
+                                    category={expandedCategoryDetail.category}
+                                    table={expandedCategoryDetail.table}
+                                    loading={expandedCategoryDetail.loading}
+                                    error={expandedCategoryDetail.error}
+                                    colSpan={activeTable.headers.length}
+                                    onSelectBase={(base) =>
+                                      void toggleHierarchySkuDetail('品类结构', base, row.cells[0])
+                                    }
+                                    skuDetail={
+                                      expandedSkuDetail?.category === row.cells[0] &&
+                                      expandedSkuDetail.tab === '品类结构'
+                                        ? expandedSkuDetail
+                                        : null
+                                    }
+                                  />
+                                ) : null}
+                                {activeBoardTab === '货龄结构' &&
+                                expandedBaseDetail?.base === row.cells[0] &&
+                                expandedBaseDetail.tab === '货龄结构' ? (
+                                  <BaseCategoryDetail
+                                    base={expandedBaseDetail.base}
+                                    table={expandedBaseDetail.table}
+                                    loading={expandedBaseDetail.loading}
+                                    error={expandedBaseDetail.error}
+                                    colSpan={activeTable.headers.length}
+                                    onSelectCategory={(category) =>
+                                      void toggleHierarchySkuDetail(
+                                        '货龄结构',
+                                        row.cells[0],
+                                        category,
+                                      )
+                                    }
+                                    skuDetail={
+                                      expandedSkuDetail?.base === row.cells[0] &&
+                                      expandedSkuDetail.tab === '货龄结构'
+                                        ? expandedSkuDetail
+                                        : null
+                                    }
+                                  />
+                                ) : null}
+                              </Fragment>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : activeBoardTab === '基地结构' ? (
+                    dashboardLoading ? (
+                      <DashboardTableSkeleton label="基地结构加载中" />
+                    ) : (
+                      <DataState>
+                        {dashboardError ? readFailureText(dashboardError) : '暂无基地结构数据。'}
+                      </DataState>
+                    )
+                  ) : activeTabLoading ? (
+                    <DashboardTableSkeleton label={`${activeBoardTab}加载中`} />
+                  ) : dashboardTabsError ? (
+                    <DataState>{readFailureText(dashboardTabsError)}</DataState>
+                  ) : activeTabTable?.notice ? (
+                    <DataState>{sanitizeUserVisibleCopy(activeTabTable.notice)}</DataState>
+                  ) : (
+                    <DataState>暂无数据。</DataState>
+                  )}
+                </>
               )}
             </div>
           </>
