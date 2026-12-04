@@ -183,6 +183,10 @@ test('summary defers branch and operations until explicit details are requested'
   const mark = calls.length;
   await load({ ...input, stage: 'details' });
   assert.deepEqual(calls.slice(mark), ['forecast-products', 'branch', 'operations']);
+  calls.length = 0;
+  const production = await load({ ...input, summary: false, detailMode: 'product' });
+  assert.equal(production.sections.find((section) => section.id === 'branch').status, 'deferred');
+  assert.ok(!calls.includes('branch'));
 });
 
 test('ready landing stock survives a later full-source failure without inventing target or demand', async (t) => {

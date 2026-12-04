@@ -503,7 +503,11 @@ export function createGeaWorkspace(transport: SqlTransport) {
     }
 
     const deferred = usesConfiguredSql()
-      ? ['forecast-products', ...(input.summary ? ['branch', 'operations'] : [])]
+      ? [
+          'forecast-products',
+          ...(input.summary || input.detailMode === 'product' ? ['branch'] : []),
+          ...(input.summary ? ['operations'] : []),
+        ]
       : [];
     const keys =
       selected ??

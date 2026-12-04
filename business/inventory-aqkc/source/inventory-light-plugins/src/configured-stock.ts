@@ -707,7 +707,6 @@ export async function readConfiguredStockSummary(
   };
 }
 
-/** Read the selected batch once so every displayed base/SKU and every page uses the same snapshot. */
 export async function readTurnoverCandidates(bases: string[], signal: AbortSignal) {
   const config = agentSqlConfig(sqlConfiguration);
   const client = createAgentQueries(config);
