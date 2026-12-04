@@ -13,14 +13,14 @@ export function mountPushSettings(document, request) {
       <label class="push-setting-value">已发出确认卡片但未处理的订单，每 <input name="reminderHours" aria-label="提醒间隔小时" type="number" min="1" max="168" step="1" required> 小时提醒一次，确认、暂缓或过期后停止</label>
     </fieldset>
     <p class="push-settings-status" role="status">正在读取设置…</p>
-    <div class="push-settings-actions"><button type="button" data-close>返回</button><button type="submit" disabled>保存设置</button></div>
+    <div class="push-settings-actions"><button type="button" data-close>返回</button><button type="button" data-save disabled>保存设置</button></div>
   </form>`;
   document.body.append(dialog);
   const form = dialog.querySelector('form'),
     fields = form.elements;
   const status = dialog.querySelector('[role="status"]'),
     fieldset = dialog.querySelector('fieldset');
-  const save = dialog.querySelector('[type="submit"]');
+  const save = dialog.querySelector('[data-save]');
   let generation = 0,
     controller,
     version;
@@ -53,7 +53,8 @@ export function mountPushSettings(document, request) {
       const value = await request({ operation: 'settings_get' }, controller.signal);
       if (own !== generation || !dialog.open) return;
       const settings = validatePushSettings(value.settings);
-      if (typeof value.version !== 'string') throw Error('设置响应不完整');
+      if (typeof value.version !== 'string' || !value.version.trim())
+        throw Error('设置响应不完整，请重新读取');
       for (const name of ['thresholdEnabled', 'reminderEnabled'])
         fields[name].checked = settings[name];
       for (const name of ['thresholdPercent', 'reminderHours'])
@@ -68,9 +69,16 @@ export function mountPushSettings(document, request) {
       if (own === generation) status.textContent = '设置读取失败，未启用推送：' + error.message;
     }
   });
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (!version || save.disabled || !form.reportValidity()) return;
+  async function saveSettings() {
+    if (save.disabled) return;
+    if (!version) {
+      status.textContent = '设置尚未完整读取，请关闭后重新打开';
+      return;
+    }
+    if (!form.reportValidity()) {
+      status.textContent = '请核对满足率阈值和提醒间隔后再保存';
+      return;
+    }
     const own = generation;
     let settings;
     try {
@@ -93,7 +101,8 @@ export function mountPushSettings(document, request) {
       );
       if (own !== generation || !dialog.open) return;
       const saved = validatePushSettings(result.settings);
-      if (typeof result.version !== 'string') throw Error('未取得保存回执，请关闭后重新核对');
+      if (typeof result.version !== 'string' || !result.version.trim())
+        throw Error('未取得保存回执，请关闭后重新核对');
       version = result.version;
       for (const name of ['thresholdEnabled', 'reminderEnabled'])
         fields[name].checked = saved[name];
@@ -107,6 +116,11 @@ export function mountPushSettings(document, request) {
         version = undefined;
       }
     }
+  }
+  save.addEventListener('click', saveSettings);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void saveSettings();
   });
   for (const event of ['gea-session-changing', 'gea-identity-changed', 'pagehide'])
     document.defaultView.addEventListener(event, reset);

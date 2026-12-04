@@ -154,7 +154,8 @@
         "tests/fulfillment-metrics.test.mjs",
         "tests/fulfillment-panels.test.mjs",
         "tests/fulfillment-presentation.test.mjs",
-        "tests/fulfillment-live.browser.mjs"
+        "tests/fulfillment-live.browser.mjs",
+        "tests/fulfillment-actions-sandbox.browser.mjs"
       ],
       "sourceTests": ["tests/fulfillment-governed.test.mjs", "tests/fulfillment-metrics.test.mjs"]
     },
