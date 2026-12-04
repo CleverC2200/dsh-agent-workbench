@@ -703,7 +703,7 @@ body {
   border-radius: 6px;
   cursor: pointer;
 }
-.push-settings-actions [type='submit'] {
+.push-settings-actions [data-save] {
   background: #ed002e;
   color: white;
   border-color: #ed002e;
