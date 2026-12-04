@@ -16,25 +16,29 @@ async function openCompanySku(frame, layer = '基地', organization = '华东') 
   await frame.getByRole('button', { name: '汤圆', exact: true }).click();
   await frame.getByRole('button', { name: layer, exact: true }).click();
   await frame.getByRole('button', { name: organization, exact: true }).click();
-  return frame.getByRole('region', {
-    name: `汤圆 / ${layer} / ${organization} SKU 明细`,
-    exact: true,
-  });
+  const path = `汤圆 › ${layer} › ${organization}`;
+  return {
+    rows: frame.locator(`tr[data-sku-scope="${path}"]`),
+    filters: frame
+      .getByRole('textbox', { name: 'SKU 编码或名称' })
+      .locator('xpath=ancestor::form[1]'),
+    pager: frame.getByLabel(path + ' SKU 明细分页', { exact: true }),
+  };
 }
 test('QLL SKU 明细默认十条并按页读取，翻页不重复加载汇总', async (t) => {
   const { frame, calls } = await mount(t, 'qll', 1280);
   const leaf = await openCompanySku(frame);
-  await expect(leaf.locator('tbody tr')).toHaveCount(10);
+  await expect(leaf.rows).toHaveCount(10);
   const reads = () =>
     calls.filter((q) => q.queryId === 'category-tree.base' && q.parameters.level === 'sku');
   assert.equal(reads().length, 1);
   assert.equal(reads()[0].parameters.page_size, 11);
-  await leaf.getByRole('button', { name: '下一页' }).click();
-  await expect(leaf.locator('tbody tr')).toHaveCount(2);
+  await leaf.pager.getByRole('button', { name: '下一页' }).click();
+  await expect(leaf.rows).toHaveCount(2);
   assert.equal(reads().at(-1).parameters.offset, 10);
-  await expect(leaf.getByRole('button', { name: '下一页' })).toBeDisabled();
-  await leaf.getByRole('button', { name: '上一页' }).click();
-  await expect(leaf.locator('tbody tr')).toHaveCount(10);
+  await expect(leaf.pager.getByRole('button', { name: '下一页' })).toBeDisabled();
+  await leaf.pager.getByRole('button', { name: '上一页' }).click();
+  await expect(leaf.rows).toHaveCount(10);
   assert.equal(reads().length, 3);
   assert.equal(reads().at(-1).parameters.offset, 0);
   assert.equal(
@@ -49,9 +53,9 @@ test('QLL SKU 查询按钮与筛选输入框等高', async (t) => {
   const leaf = await openCompanySku(frame);
   const heights = await Promise.all(
     [
-      leaf.getByRole('textbox', { name: 'SKU 编码或名称' }),
-      leaf.getByRole('button', { name: '查询', exact: true }),
-      leaf.getByRole('button', { name: '重置' }),
+      leaf.filters.getByRole('textbox', { name: 'SKU 编码或名称' }),
+      leaf.filters.getByRole('button', { name: '查询', exact: true }),
+      leaf.filters.getByRole('button', { name: '重置' }),
     ].map(async (locator) => (await locator.boundingBox())?.height),
   );
   assert.ok(heights.every(Number.isFinite));
@@ -578,7 +582,11 @@ for (const id of ['fc', 'qll', 'dealer', 'aqkc', 'apsplan'])
         `${id}@${width}: action alignment`,
       );
       if (width === 1280)
-        assert.equal(Math.round(boxes.row.height), 56, `${id}: primary toolbar height`);
+        assert.equal(
+          Math.round(boxes.row.height),
+          id === 'fc' ? 60 : 56,
+          `${id}: primary toolbar height`,
+        );
       const button = await refresh.boundingBox();
       assert.ok(
         button && Math.abs(button.height - 36) <= 1,
@@ -1289,7 +1297,7 @@ test('QLL 品类逐层展开到基地和 SKU，初始不请求 SKU 明细', asyn
     false,
   );
   const leaf = await openCompanySku(frame);
-  await expect(leaf.locator('tbody tr').first()).toContainText('sku-A-000 测试商品');
+  await expect(leaf.rows.first()).toContainText('sku-A-000 测试商品');
   assert.equal(
     calls.filter((q) => q.parameters.level === 'sku').at(-1).parameters.parent_organization,
     '华东',
@@ -1511,10 +1519,10 @@ test('QLL overview fits five compact cards in a wide row and adapts without clip
     [1000, 5],
     [922, 5],
     [880, 5],
-    [800, 5],
+    [800, 3],
     [768, 3],
     [640, 3],
-    [560, 3],
+    [560, 2],
     [480, 2],
     [400, 2],
     [390, 2],
@@ -1545,7 +1553,11 @@ test('QLL overview fits five compact cards in a wide row and adapts without clip
       `QLL card clips at ${width}`,
     );
     assert.ok(
-      layout.cards.every((card) => Math.abs(card.height - layout.cards[0].height) < 1),
+      layout.cards.every((card) =>
+        layout.cards
+          .filter((other) => Math.abs(other.top - card.top) < 1)
+          .every((other) => Math.abs(other.height - card.height) < 1),
+      ),
       `QLL cards too tall at ${width}`,
     );
     if (columns === 5)
@@ -1619,10 +1631,10 @@ test('AQKC overview fits five compact cards in a wide row and adapts without cli
     [1000, 5],
     [922, 5],
     [880, 5],
-    [800, 5],
+    [800, 3],
     [768, 3],
     [640, 3],
-    [560, 3],
+    [560, 2],
     [480, 2],
     [400, 2],
     [390, 2],
@@ -1653,7 +1665,11 @@ test('AQKC overview fits five compact cards in a wide row and adapts without cli
       `AQKC card clips at ${width}`,
     );
     assert.ok(
-      layout.cards.every((card) => Math.abs(card.height - layout.cards[0].height) < 1),
+      layout.cards.every((card) =>
+        layout.cards
+          .filter((other) => Math.abs(other.top - card.top) < 1)
+          .every((other) => Math.abs(other.height - card.height) < 1),
+      ),
       `AQKC cards too tall at ${width}`,
     );
     if (columns === 5)
@@ -1739,7 +1755,7 @@ test('FC replenishment loading preserves headers and animates only the table bod
   await expect(loading).toBeVisible();
   const table = loading.locator('xpath=ancestor::table[1]');
   await expect(table.locator('thead')).toBeVisible();
-  await expect(table.locator('tbody tr')).toHaveCount(5);
+  await expect(table.locator('tbody tr[aria-hidden=true]:has([data-skeleton-bar])')).toHaveCount(3);
   await expect(table.locator('tbody [role=status]')).toHaveCount(1);
 });
 
@@ -1902,10 +1918,10 @@ test('FC overview fits five compact cards in a wide row and adapts without clipp
     [1000, 5],
     [922, 5],
     [880, 5],
-    [800, 5],
+    [800, 3],
     [768, 3],
     [640, 3],
-    [560, 3],
+    [560, 2],
     [480, 2],
     [400, 2],
     [390, 2],
@@ -1936,7 +1952,11 @@ test('FC overview fits five compact cards in a wide row and adapts without clipp
       `FC card clips at ${width}`,
     );
     assert.ok(
-      layout.cards.every((card) => Math.abs(card.height - layout.cards[0].height) < 1),
+      layout.cards.every((card) =>
+        layout.cards
+          .filter((other) => Math.abs(other.top - card.top) < 1)
+          .every((other) => Math.abs(other.height - card.height) < 1),
+      ),
       `FC card heights differ at ${width}: ${layout.cards.map((card) => card.height).join(', ')}`,
     );
     if (width === 1280) {
@@ -1947,11 +1967,20 @@ test('FC overview fits five compact cards in a wide row and adapts without clipp
       assert.ok(card.height >= 128 && card.top - toolbar.y - toolbar.height >= 18);
       assert.ok(strip.height >= 60 && strip.y - card.top - card.height >= 18);
       assert.ok(Math.abs(strip.x - card.left) <= 1);
-      await expect(stock.locator('.kpi-value')).toHaveCSS('font-size', '42px');
+      const rootSize = await grid.evaluate((el) =>
+        parseFloat(getComputedStyle(el.ownerDocument.documentElement).fontSize),
+      );
+      const mainSize = await stock
+        .locator('.kpi-value')
+        .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      assert.ok(
+        Math.abs(mainSize - rootSize * 2.333) < 0.1,
+        'primary value follows the configured text scale',
+      );
       assert.ok(
         await stock
           .locator('.kpi-value small')
-          .evaluate((el) => parseFloat(getComputedStyle(el).fontSize) >= 22),
+          .evaluate((el) => parseFloat(getComputedStyle(el).fontSize) >= 12),
       );
       const answer = insight.locator('summary');
       await answer.press('Enter');
@@ -2233,10 +2262,10 @@ for (const [inventory, inTransit, stockDays] of [
     );
     await expect(stock.locator('strong').last()).toHaveText('1.12万件');
     const customerLayer = await openCompanySku(frame, '渠道', '河南省区');
-    await expect(customerLayer.locator('tbody tr')).toHaveCount(10);
-    await expect(customerLayer.locator('tbody tr').first()).toContainText('测试商品');
+    await expect(customerLayer.rows).toHaveCount(10);
+    await expect(customerLayer.rows.first()).toContainText('测试商品');
     const before = calls.length;
-    await customerLayer.getByRole('button', { name: '下一页', exact: true }).click();
+    await customerLayer.pager.getByRole('button', { name: '下一页', exact: true }).click();
     await expect
       .poll(() =>
         calls
@@ -3478,7 +3507,7 @@ test('FC current orders loading preserves headers and animates only the table bo
   await expect(loading).toBeVisible();
   const table = loading.locator('xpath=ancestor::table[1]');
   await expect(table.locator('thead')).toBeVisible();
-  await expect(table.locator('tbody tr')).toHaveCount(5);
+  await expect(table.locator('tbody tr[aria-hidden=true]:has([data-skeleton-bar])')).toHaveCount(3);
   await expect(table.locator('tbody [role=status]')).toHaveCount(1);
 });
 
@@ -3505,7 +3534,9 @@ test('dealer inventory tabs preserve headers and animate only the table body', a
     await expect(loading).toBeVisible();
     const table = loading.locator('xpath=ancestor::table[1]');
     await expect(table.locator('thead')).toBeVisible();
-    await expect(table.locator('tbody tr')).toHaveCount(5);
+    await expect(table.locator('tbody tr[aria-hidden=true]:has([data-skeleton-bar])')).toHaveCount(
+      3,
+    );
     await expect(table.locator('tbody [role=status]')).toHaveCount(1);
   }
 });

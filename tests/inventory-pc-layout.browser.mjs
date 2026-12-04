@@ -648,31 +648,38 @@ test('full-chain content is readable and scrollable in the actual 559px PC panel
     'the middle of the panel contains business content',
   );
   const leaf = await openCompanySku(frame);
-  await leaf.getByRole('button', { name: '下一页', exact: true }).scrollIntoViewIfNeeded();
-  await leaf.getByRole('button', { name: '下一页', exact: true }).click();
-  await expect(leaf.locator('tbody tr')).toHaveCount(2);
-  await expect(leaf.getByRole('button', { name: '上一页', exact: true })).toBeInViewport();
+  await leaf.pager.getByRole('button', { name: '下一页', exact: true }).scrollIntoViewIfNeeded();
+  await leaf.pager.getByRole('button', { name: '下一页', exact: true }).click();
+  await expect(leaf.rows).toHaveCount(2);
+  await expect(leaf.pager.getByRole('button', { name: '上一页', exact: true })).toBeInViewport();
   if (evidence) await page.screenshot({ path: evidence + '/qll-sku-559.png' });
 });
-async function openCompanySku(frame) {
+async function openCompanySku(frame, layer = '基地', organization = '华东') {
   await frame.getByRole('button', { name: '汤圆', exact: true }).click();
   await frame.getByRole('button', { name: '基地', exact: true }).click();
   await frame.getByRole('button', { name: '华东', exact: true }).click();
-  return frame.getByRole('region', { name: '汤圆 / 基地 / 华东 SKU 明细', exact: true });
+  const path = `汤圆 › ${layer} › ${organization}`;
+  return {
+    rows: frame.locator(`tr[data-sku-scope="${path}"]`),
+    filters: frame
+      .getByRole('textbox', { name: 'SKU 编码或名称' })
+      .locator('xpath=ancestor::form[1]'),
+    pager: frame.getByLabel(path + ' SKU 明细分页', { exact: true }),
+  };
 }
 test('PC 品类下钻明细在窄面板保留可读字号和可操作的十条分页', async (t) => {
   const { page, frame } = await fixture(t, 'qll', 400);
   const leaf = await openCompanySku(frame);
-  await expect(leaf.locator('tbody tr')).toHaveCount(10);
+  await expect(leaf.rows).toHaveCount(10);
   for (const width of [400, 559, 1199]) {
     await page.locator('iframe').evaluate((el, width) => (el.style.width = width + 'px'), width);
-    const text = leaf.locator('tbody tr').first().locator('td').first();
+    const text = leaf.rows.first().locator('td').first();
     assert.ok((await text.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))) >= 12);
-    await leaf.getByRole('button', { name: '下一页', exact: true }).scrollIntoViewIfNeeded();
-    await expect(leaf.getByRole('button', { name: '下一页', exact: true })).toBeInViewport();
+    await leaf.pager.getByRole('button', { name: '下一页', exact: true }).scrollIntoViewIfNeeded();
+    await expect(leaf.pager.getByRole('button', { name: '下一页', exact: true })).toBeInViewport();
   }
-  await leaf.getByRole('button', { name: '下一页', exact: true }).click();
-  await expect(leaf.locator('tbody tr')).toHaveCount(2);
+  await leaf.pager.getByRole('button', { name: '下一页', exact: true }).click();
+  await expect(leaf.rows).toHaveCount(2);
   await expect(frame.getByRole('region', { name: '全链库存趋势与缺口' })).toHaveCount(0);
 });
 
