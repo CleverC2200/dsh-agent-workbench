@@ -1263,7 +1263,7 @@ test('received MPS keeps saved versions and local files in new Sessions and reje
     };
   });
   await upload(csv.replace(',8,9', ',88,99'));
-  await expect(frame.getByRole('region', { name: '计划提报数据' })).toContainText(
+  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
     '正在读取 2026-12 的计划提报。',
   );
   await page.evaluate(() =>
@@ -1271,7 +1271,9 @@ test('received MPS keeps saved versions and local files in new Sessions and reje
   );
   await frame.locator('body').evaluate(() => window.releaseLocalFile());
   await expect(frame.getByLabel('评估版本选择', { exact: true })).toHaveValue('local-2');
-  await expect(frame.getByRole('region', { name: '计划提报数据' })).toContainText('数量合计8件');
+  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
+    '数量合计8件',
+  );
   await expect.poll(() => mpsProductPairs(page)).toEqual([['郑州', 'P1']]);
   await page.evaluate(() =>
     window.switchViewSession('session-33333333-3333-4333-8333-333333333333', 'fixture-account-B'),
@@ -1303,7 +1305,9 @@ test('received MPS keeps saved versions and local files in new Sessions and reje
     )
     .toBe(1);
   await expect.poll(() => mpsProductPairs(page)).toEqual([['郑州', 'P1']]);
-  await expect(frame.getByRole('region', { name: '计划提报数据' })).toContainText('数量合计8件');
+  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
+    '数量合计8件',
+  );
 });
 
 test('MPS restores evaluation tables by version across Sessions without starting the solver', async (t) => {
@@ -1318,13 +1322,39 @@ test('MPS restores evaluation tables by version across Sessions without starting
       '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-10,郑州,P1,产品,汤圆,系列,组,8,9',
     ),
   });
-  await expect(frame.getByRole('region', { name: '计划提报数据' })).toContainText('数量合计8件');
-  await frame.locator('body').evaluate(() => {
-    const sqlConfig = document.createElement('script');
-    sqlConfig.id = 'agent-sql-config';
-    sqlConfig.type = 'application/json';
-    sqlConfig.textContent = '{"queries":{}}';
-    document.head.append(sqlConfig);
+  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
+    '数量合计8件',
+  );
+  const sqlConfig = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
+  await page.evaluate((config) => {
+    const port = window.mockChannels['plan-category-production'];
+    const receive = port.onmessage;
+    port.onmessage = (event) => {
+      const { data } = event;
+      if (data.type !== 'request' || data.method !== 'sql') return receive.call(port, event);
+      const { queryId } = data.parameters;
+      const { columns } = config.queries[queryId];
+      const rows = queryId.endsWith('.count') ? [{ total: 0 }] : [];
+      port.postMessage({
+        type: 'response',
+        id: data.id,
+        result: {
+          rows,
+          returnedColumns: columns,
+          rejectedColumns: [],
+          configVersion: 'empty-evaluation-sources',
+          totalRowCount: rows.length,
+          hasMorePages: false,
+        },
+      });
+    };
+  }, sqlConfig);
+  await frame.locator('body').evaluate((_body, config) => {
+    const element = document.createElement('script');
+    element.id = 'agent-sql-config';
+    element.type = 'application/json';
+    element.textContent = JSON.stringify(config);
+    document.head.append(element);
     window.evaluationStarts = 0;
     window.Worker = new Proxy(window.Worker, {
       construct(Worker, args, owner) {
@@ -1332,7 +1362,7 @@ test('MPS restores evaluation tables by version across Sessions without starting
         return Reflect.construct(Worker, args, owner);
       },
     });
-  });
+  }, sqlConfig);
   const step = (label) => frame.locator('.ap-page-tab').filter({ hasText: label }).click();
   const status = frame.locator('.wf-plan-status:visible');
   const run = frame.getByRole('button', { name: '执行评估', exact: true });
@@ -1376,7 +1406,9 @@ test('MPS restores evaluation tables by version across Sessions without starting
       '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-10,郑州,P1,产品,汤圆,系列,组,18,19',
     ),
   });
-  await expect(frame.getByRole('region', { name: '计划提报数据' })).toContainText('数量合计18件');
+  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
+    '数量合计18件',
+  );
   await step('产销存报告');
   await expect(status).toContainText('上次生成');
   await expect.poll(() => supply.innerText()).toBe(supplyBefore);

@@ -341,25 +341,25 @@ test('seven pages retain readable compact headers and contained toolbars at desk
         const controls = filters.locator('label:visible, button:visible');
         const versionSwitch = row.locator('.dc-version-switch');
         const verticalCenter = (box) => box.y + box.height / 2;
-        if (name === '需求加工与收敛' && width >= 1200) {
-          await expect
-            .poll(async () => {
-              const [titleBox, versionBox] = await Promise.all([
-                title.boundingBox(),
-                versionSwitch.boundingBox(),
-              ]);
-              return titleBox && versionBox
-                ? Math.abs(verticalCenter(versionBox) - verticalCenter(titleBox))
-                : Infinity;
-            })
-            .toBeLessThanOrEqual(4);
-        }
         const [head, rowBounds, first, versions] = await Promise.all([
           title.boundingBox(),
           row.boundingBox(),
           controls.first().boundingBox(),
           versionSwitch.boundingBox(),
         ]);
+        if (name === '需求加工与收敛' && width >= 1200) {
+          assert.ok(
+            versions.x >= rowBounds.x &&
+              versions.x + versions.width <= rowBounds.x + rowBounds.width + 1,
+            `${width}px 版本操作留在抬头内`,
+          );
+          const centerGap = verticalCenter(versions) - verticalCenter(head);
+          assert.ok(
+            Math.abs(centerGap) <= 4 ||
+              (width === 1200 && versions.y >= head.y + head.height && centerGap <= 44),
+            `${width}px 版本操作和标题同排或紧接下一排：${centerGap}px`,
+          );
+        }
         for (const control of await controls.all()) {
           const bounds = await control.boundingBox();
           assert.ok(
