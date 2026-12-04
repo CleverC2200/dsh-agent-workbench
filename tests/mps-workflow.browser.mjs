@@ -129,10 +129,11 @@ async function commitNumber(input, value) {
   await beginAdjustment(input.page().frameLocator('iframe'));
 }
 async function version(frame, month) {
-  await frame
-    .locator('body')
-    .page()
-    .clock.setFixedTime(new Date(`${month}-15T12:00:00+08:00`));
+  const page = frame.locator('body').page();
+  await expect
+    .poll(() => page.evaluate(() => window.readView()?.localDrafts?.selected))
+    .toMatch(/^local-/);
+  await page.clock.setFixedTime(new Date(`${month}-15T12:00:00+08:00`));
   await saveAdjustment(frame);
   await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
   const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
@@ -617,6 +618,8 @@ test('MPS 评估月提报与完整财年形成固定系数，后月提报不改�
 test('MPS constraints retain prototype rule management, collapse advanced inputs and isolate versions', async (t) => {
   const { page, frame } = await workflowPage(t);
   await version(frame, '2026-10');
+  const versionSelector = frame.getByLabel('评估版本选择', { exact: true });
+  const originalVersion = await versionSelector.inputValue();
   await upload(
     frame,
     '选择产品关系CSV或Excel',
@@ -649,6 +652,7 @@ test('MPS constraints retain prototype rule management, collapse advanced inputs
     '最低库存核对',
   );
   await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2026-10');
+  await versionSelector.selectOption(originalVersion);
   await beginAdjustment(frame);
   await expect(view.getByRole('table', { name: '约束列表', exact: true })).toContainText(
     '最低库存核对',
