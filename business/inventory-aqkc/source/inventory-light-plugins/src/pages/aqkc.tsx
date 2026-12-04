@@ -1336,6 +1336,7 @@ export function InventoryOperationsWorkbench() {
                                     loading={expandedCategoryDetail.loading}
                                     error={expandedCategoryDetail.error}
                                     colSpan={activeTable.headers.length}
+                                    parentColumns={activeTable.columns}
                                     onSelectBase={(base) =>
                                       void toggleHierarchySkuDetail('品类结构', base, row.cells[0])
                                     }
@@ -1356,6 +1357,7 @@ export function InventoryOperationsWorkbench() {
                                     loading={expandedBaseDetail.loading}
                                     error={expandedBaseDetail.error}
                                     colSpan={activeTable.headers.length}
+                                    parentColumns={activeTable.columns}
                                     onSelectCategory={(category) =>
                                       void toggleHierarchySkuDetail(
                                         '货龄结构',
@@ -1917,15 +1919,7 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
     };
   }, [detail, query, risks, page, pageSize, sort, remotePage, loading, error]);
   if (loading && !remote) {
-    return (
-      <tr className={styles.skuExpandedRow}>
-        <td colSpan={colSpan}>
-          <div className={styles.inlineDetailState} role="status">
-            正在加载 SKU 数据…
-          </div>
-        </td>
-      </tr>
-    );
+    return <TableLoadingRows columns={colSpan} depth={2} label="正在加载 SKU 数据…" />;
   }
   if (error && !remote) {
     return (
@@ -2088,7 +2082,7 @@ function BaseCategoryDetail({
   onSelectCategory,
   skuDetail,
 }: {
-  parentColumns?: DashboardTabTable['columns'];
+  parentColumns: DashboardTabTable['columns'];
   base: string;
   table: DashboardTabTable | null;
   loading: boolean;
@@ -2098,6 +2092,8 @@ function BaseCategoryDetail({
   skuDetail: ExpandedSkuDetail | null;
 }) {
   const state = baseCategoryDetailState({ base, table, loading, error });
+  if (state.kind === 'loading')
+    return <TableLoadingRows columns={colSpan} depth={1} label={state.message} />;
   if (state.kind !== 'ready') {
     return (
       <tr className={styles.expandedRow}>
@@ -2109,91 +2105,29 @@ function BaseCategoryDetail({
       </tr>
     );
   }
-  if (parentColumns) {
-    return state.table.rows.map((row) => {
-      const category = String(row.level ?? '');
-      const expanded = skuDetail?.category === category;
-      return (
-        <Fragment key={category}>
-          <BoardRow
-            child
-            expanded={expanded}
-            tone={String(row.warningTone ?? 'neutral')}
-            metrics={row}
-            row={parentColumns.map(({ key }) => String(row[key] ?? '-'))}
-            onSelect={() => onSelectCategory(category)}
+  return state.table.rows.map((row) => {
+    const category = String(row.level ?? '');
+    const expanded = skuDetail?.category === category;
+    return (
+      <Fragment key={category}>
+        <BoardRow
+          child
+          expanded={expanded}
+          tone={String(row.warningTone ?? 'neutral')}
+          metrics={row}
+          row={parentColumns.map(({ key }) => String(row[key] ?? '-'))}
+          onSelect={() => onSelectCategory(category)}
+        />
+        {expanded && skuDetail && (
+          <InlineSkuDetail
+            key={skuDetail.focusMaterial ?? category}
+            detail={skuDetail}
+            colSpan={colSpan}
           />
-          {expanded && skuDetail && (
-            <InlineSkuDetail
-              key={skuDetail.focusMaterial ?? category}
-              detail={skuDetail}
-              colSpan={colSpan}
-            />
-          )}
-        </Fragment>
-      );
-    });
-  }
-  const categoryColumns = state.table.columns;
-  return (
-    <tr className={styles.expandedRow}>
-      <td colSpan={colSpan}>
-        <div className={styles.inlineDetailTable}>
-          <table>
-            <thead>
-              <tr>
-                {categoryColumns.map((column) => (
-                  <th scope="col" key={column.key}>
-                    {column.key === 'level' ? '基地+大类' : column.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {state.table.rows.map((row, index) => {
-                const category = String(row.level ?? '');
-                return (
-                  <Fragment key={`${category}-${index}`}>
-                    <tr className={styles.dataRow} onClick={() => onSelectCategory(category)}>
-                      {categoryColumns.map((column, columnIndex) => (
-                        <td key={column.key}>
-                          {columnIndex === 0 ? (
-                            <button
-                              type="button"
-                              className={styles.rowAction}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                onSelectCategory(category);
-                              }}
-                              aria-expanded={skuDetail?.category === category}
-                              aria-label={`${category}，查看 SKU 详情`}
-                            >
-                              {String(row[column.key] ?? '-')}
-                            </button>
-                          ) : column.key === 'warning' ? (
-                            <InventoryStatusCell row={row} fallback={row.warning} />
-                          ) : (
-                            String(row[column.key] ?? '-')
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-                    {skuDetail?.category === category ? (
-                      <InlineSkuDetail
-                        key={`${skuDetail.tab}:${skuDetail.base}:${skuDetail.category}:${skuDetail.focusMaterial ?? ''}`}
-                        detail={skuDetail}
-                        colSpan={categoryColumns.length}
-                      />
-                    ) : null}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </td>
-    </tr>
-  );
+        )}
+      </Fragment>
+    );
+  });
 }
 
 function CategoryBaseDetail({
@@ -2202,6 +2136,7 @@ function CategoryBaseDetail({
   loading,
   error,
   colSpan,
+  parentColumns,
   onSelectBase,
   skuDetail,
 }: {
@@ -2210,10 +2145,13 @@ function CategoryBaseDetail({
   loading: boolean;
   error: string | null;
   colSpan: number;
+  parentColumns: DashboardTabTable['columns'];
   onSelectBase: (base: string) => void;
   skuDetail: ExpandedSkuDetail | null;
 }) {
   const state = categoryBaseDetailState({ category, table, loading, error });
+  if (state.kind === 'loading')
+    return <TableLoadingRows columns={colSpan} depth={1} label={state.message} />;
   if (state.kind !== 'ready') {
     return (
       <tr className={styles.expandedRow}>
@@ -2225,66 +2163,29 @@ function CategoryBaseDetail({
       </tr>
     );
   }
-  const baseColumns = state.table.columns;
-  return (
-    <tr className={styles.expandedRow}>
-      <td colSpan={colSpan}>
-        <div className={styles.inlineDetailTable}>
-          <table>
-            <thead>
-              <tr>
-                {baseColumns.map((column) => (
-                  <th scope="col" key={column.key}>
-                    {column.key === 'level' ? '基地' : column.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {state.table.rows.map((row, index) => {
-                const base = String(row.level ?? '');
-                return (
-                  <Fragment key={`${base}-${index}`}>
-                    <tr className={styles.dataRow} onClick={() => onSelectBase(base)}>
-                      {baseColumns.map((column, columnIndex) => (
-                        <td key={column.key}>
-                          {columnIndex === 0 ? (
-                            <button
-                              type="button"
-                              className={styles.rowAction}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                onSelectBase(base);
-                              }}
-                              aria-expanded={skuDetail?.base === base}
-                              aria-label={`${base}，查看 SKU 详情`}
-                            >
-                              {String(row[column.key] ?? '-')}
-                            </button>
-                          ) : column.key === 'warning' ? (
-                            <InventoryStatusCell row={row} fallback={row.warning} />
-                          ) : (
-                            String(row[column.key] ?? '-')
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-                    {skuDetail?.base === base ? (
-                      <InlineSkuDetail
-                        key={`${skuDetail.tab}:${skuDetail.base}:${skuDetail.category}:${skuDetail.focusMaterial ?? ''}`}
-                        detail={skuDetail}
-                        colSpan={baseColumns.length}
-                      />
-                    ) : null}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </td>
-    </tr>
-  );
+  return state.table.rows.map((row) => {
+    const base = String(row.level ?? '');
+    const expanded = skuDetail?.base === base;
+    return (
+      <Fragment key={base}>
+        <BoardRow
+          child
+          expanded={expanded}
+          tone={String(row.warningTone ?? 'neutral')}
+          metrics={row}
+          row={parentColumns.map(({ key }) => String(row[key] ?? '-'))}
+          onSelect={() => onSelectBase(base)}
+        />
+        {expanded && skuDetail && (
+          <InlineSkuDetail
+            key={skuDetail.focusMaterial ?? base}
+            detail={skuDetail}
+            colSpan={colSpan}
+          />
+        )}
+      </Fragment>
+    );
+  });
 }
 
 function DataState({ children }: { children?: ReactNode }) {

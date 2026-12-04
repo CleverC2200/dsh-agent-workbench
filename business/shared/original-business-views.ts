@@ -403,12 +403,11 @@ export function originalQllLayerView(
       dealer
         ? zero('company_inventory', '公司实物库存（件）')
         : col('company_inventory', inventory, '公司实物库存（件）'),
-      base
-        ? col('base_inventory', inventory, '基地库存（件）')
-        : zero('base_inventory', '基地库存（件）'),
-      !base && !dealer
-        ? col('branch_inventory', inventory, '分仓库存（件）')
-        : zero('branch_inventory', '分仓库存（件）'),
+      ...(base ? [col('base_inventory', inventory, '基地库存（件）')] : []),
+      ...(!base && !dealer ? [col('branch_inventory', inventory, '分仓库存（件）')] : []),
+      ...(dealer
+        ? [zero('base_inventory', '基地库存（件）'), zero('branch_inventory', '分仓库存（件）')]
+        : []),
       ...(channel
         ? [
             dealer

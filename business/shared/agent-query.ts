@@ -210,10 +210,9 @@ export function createAgentQueries(
           };
         });
       snapshot = {
-        expiresAt:
-          config.agentId === 'inventory-fc'
-            ? Date.now() + inventoryCacheTtl(config.agentId)
-            : Infinity,
+        expiresAt: ['inventory-fc', 'inventory-qll'].includes(config.agentId)
+          ? Date.now() + inventoryCacheTtl(config.agentId)
+          : Infinity,
         result,
       };
       summaryReads.set(key, snapshot);
@@ -222,8 +221,13 @@ export function createAgentQueries(
 
         if (
           /PERMISSION|NOT_PUBLISHED|NO_RETURN_COLUMN_ALLOWED|REQUIRED_COLUMN_UNAVAILABLE/.test(code)
-        )
+        ) {
+          if (config.agentId === 'inventory-qll') {
+            const denied = summaryReads.get(key);
+            if (denied?.result === result) denied.expiresAt = Date.now() + 45000;
+          }
           return;
+        }
         if (summaryReads.get(key)?.result === result) summaryReads.delete(key);
       });
 

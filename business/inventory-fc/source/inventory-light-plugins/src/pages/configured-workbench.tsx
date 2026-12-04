@@ -4,7 +4,7 @@ import { mergeFcSummaries } from '../../../../../shared/fc-overview-merge';
 import { inventoryCacheTtl } from '../../../../../shared/inventory-cache-policy';
 import { resolveFcDataDay } from '../../../../../shared/fc-data-day';
 import { useQueryIdentity } from '../../../../../shared/use-query-identity';
-import { DashboardTableSkeleton } from '../dsh-ui/workbench-loading';
+import { DashboardOverviewSkeleton, WorkbenchLoading } from '../dsh-ui/workbench-loading';
 import { agentSqlConfig } from '../../../../../shared/sql-config';
 import { useDashboardInsight } from '../../../../../shared/use-dashboard-insight';
 import { branchDashboardEvidence } from '../../../../../shared/fc-dashboard-insight';
@@ -126,8 +126,7 @@ function DailyWorkbench() {
   };
   if (!activeConfig.dailySummary)
     return <WorkbenchBody dataDay={calendarDay} onDataRefresh={() => setReload((n) => n + 1)} />;
-  if (state.identity !== identity || state.kind === 'loading')
-    return <DashboardTableSkeleton label="分仓汇总数据加载中" />;
+  if (state.identity !== identity || state.kind === 'loading') return <WorkbenchLoading compact />;
   if (state.kind === 'failed')
     return (
       <div role="alert">
@@ -600,77 +599,80 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
               }}
             />
 
-            {management === 'overview' && (
-              <>
-                <div
-                  className={`kpi-grid safety-stock-kpis fc-compact-kpis ${common.kpis}`}
-                  data-overview-cards="fc"
-                  aria-busy={busy}
-                >
-                  {cards.map((c) => (
-                    <article
-                      key={c.title}
-                      className={`kpi-card ${c.color}`}
-                      title={[
-                        c.title === '平均货龄'
-                          ? '按有效批次库存数量加权；批次货龄为库存快照日减生产日。最大货龄见货龄结构明细。'
-                          : c.description,
-                        c.title === '待补货量' && missingRecommendations > 0
-                          ? `已忽略 ${missingRecommendations} 项异常或缺失记录。`
-                          : null,
-                        c.title === '当前订单' && c.partial
-                          ? '按有效记录计算，明细中缺失项显示 -。'
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                    >
-                      <details open>
-                        <summary>
-                          <span className="kpi-title">
-                            <span>{c.title}</span>
-                          </span>
-                          <span className={`kpi-value ${c.color}`}>
-                            {formatChainValueParts(c.value, c.unit).value}
-                            {formatChainValueParts(c.value, c.unit).unit && (
-                              <small>{formatChainValueParts(c.value, c.unit).unit}</small>
-                            )}
-                          </span>
+            {management === 'overview' &&
+              (busy && Object.keys(parts).length === 0 ? (
+                <DashboardOverviewSkeleton compact />
+              ) : (
+                <>
+                  <div
+                    className={`kpi-grid safety-stock-kpis fc-compact-kpis ${common.kpis}`}
+                    data-overview-cards="fc"
+                    aria-busy={busy}
+                  >
+                    {cards.map((c) => (
+                      <article
+                        key={c.title}
+                        className={`kpi-card ${c.color}`}
+                        title={[
+                          c.title === '平均货龄'
+                            ? '按有效批次库存数量加权；批次货龄为库存快照日减生产日。最大货龄见货龄结构明细。'
+                            : c.description,
+                          c.title === '待补货量' && missingRecommendations > 0
+                            ? `已忽略 ${missingRecommendations} 项异常或缺失记录。`
+                            : null,
+                          c.title === '当前订单' && c.partial
+                            ? '按有效记录计算，明细中缺失项显示 -。'
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                      >
+                        <details open>
+                          <summary>
+                            <span className="kpi-title">
+                              <span>{c.title}</span>
+                            </span>
+                            <span className={`kpi-value ${c.color}`}>
+                              {formatChainValueParts(c.value, c.unit).value}
+                              {formatChainValueParts(c.value, c.unit).unit && (
+                                <small>{formatChainValueParts(c.value, c.unit).unit}</small>
+                              )}
+                            </span>
+                          </summary>
+                          <dl>
+                            {c.details.map(([label, value, unit]) => (
+                              <div key={String(label)}>
+                                <dt>{label}</dt>
+                                <dd>{show(value as number | null, String(unit))}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        </details>
+                      </article>
+                    ))}
+                  </div>
+                  <section
+                    className="priority-analysis fc-dashboard-insight"
+                    aria-label="AI 洞察"
+                    aria-busy={modelInsight.status === 'loading'}
+                  >
+                    <h3>
+                      <span className="analysis-label">AI 洞察</span>
+                    </h3>
+                    {modelInsight.status === 'ready' ? (
+                      <details className="fc-insight-text">
+                        <summary title="展开或收起完整洞察">
+                          {modelInsight.answer.replace(/\s*\n+\s*/g, ' ')}
                         </summary>
-                        <dl>
-                          {c.details.map(([label, value, unit]) => (
-                            <div key={String(label)}>
-                              <dt>{label}</dt>
-                              <dd>{show(value as number | null, String(unit))}</dd>
-                            </div>
-                          ))}
-                        </dl>
                       </details>
-                    </article>
-                  ))}
-                </div>
-                <section
-                  className="priority-analysis fc-dashboard-insight"
-                  aria-label="AI 洞察"
-                  aria-busy={modelInsight.status === 'loading'}
-                >
-                  <h3>
-                    <span className="analysis-label">AI 洞察</span>
-                  </h3>
-                  {modelInsight.status === 'ready' ? (
-                    <details className="fc-insight-text">
-                      <summary title="展开或收起完整洞察">
-                        {modelInsight.answer.replace(/\s*\n+\s*/g, ' ')}
-                      </summary>
-                    </details>
-                  ) : (
-                    <p role={modelInsight.status === 'error' ? 'status' : undefined}>
-                      {modelInsight.status === 'error' ? '-' : 'AI 洞察生成中…'}
-                    </p>
-                  )}
-                </section>
-              </>
-            )}
+                    ) : (
+                      <p role={modelInsight.status === 'error' ? 'status' : undefined}>
+                        {modelInsight.status === 'error' ? '-' : 'AI 洞察生成中…'}
+                      </p>
+                    )}
+                  </section>
+                </>
+              ))}
             {(management === 'overview' ||
               (!!warehouse &&
                 selectedDirectory.some((item) => item.warehouse_code === warehouse))) && (

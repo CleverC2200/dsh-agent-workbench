@@ -1,4 +1,4 @@
-import styles from './drill-branch-loading.module.css';
+import styles from '../../../shared/drill-branch-loading.module.css';
 
 export function DrillBranchLoading({
   label,

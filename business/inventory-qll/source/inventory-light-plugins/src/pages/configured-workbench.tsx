@@ -14,6 +14,7 @@ import React, { useState, useEffect } from 'react';
 import { createPageViewState, usePageViewField } from '../../../../../shared/view-state.js';
 import { CategoryHierarchy, BaseHierarchy } from './qll/components/category-hierarchy';
 import config from '../../../../sql.config.json';
+import { DashboardOverviewSkeleton } from '../dsh-ui/workbench-loading';
 import { Tabs } from '../dsh-ui/controls';
 import { KpiCard } from './qll';
 import { originalQllLayerView } from '../../../../../shared/original-business-views';
@@ -218,47 +219,55 @@ export default function ConfiguredWorkbench() {
           />
           <div className={styles.boardScroll}>
             <QueryErrors errors={errors} />
-            <div role="status">{readStatus}</div>
-            <div
-              className={`${styles.kpiGrid} ${styles.compactKpiGrid} ${common.kpis}`}
-              data-overview-cards="qll"
-              aria-busy={busy}
-            >
-              {(['inventoryLevel', 'turnover', 'aging', 'fulfillment', 'orderGap'] as const).map(
-                (key) => (
-                  <KpiCard
-                    key={key}
-                    metricKey={key}
-                    metric={workspace.kpis[key]}
-                    workspace={workspace}
-                    channelSnapshot={{
-                      inventory: knownNumber(customer?.inventory),
-                      inTransit: knownNumber(customer?.in_transit),
-                      stockDays: knownNumber(customer?.onhand_days),
-                      date: parts['channel-overview']?.snapshotDate,
-                    }}
-                    onOpen={() => setTab('structure')}
-                  />
-                ),
-              )}
+            <div role="status">
+              {[readStatus, parts.base?.turnoverNote].filter(Boolean).join('。')}
             </div>
-            <section
-              className={styles.aiInsight}
-              aria-label="AI 洞察"
-              aria-busy={modelInsight.status === 'loading'}
-            >
-              <div className={styles.aiInsightHeading}>
-                <span className={styles.aiInsightIcon} aria-hidden="true" />
-                <strong>AI 洞察</strong>
-              </div>
-              <p>
-                {modelInsight.status === 'ready'
-                  ? modelInsight.answer
-                  : modelInsight.status === 'error'
-                    ? '-'
-                    : '正在分析当前库存…'}
-              </p>
-            </section>
+            {busy && Object.keys(parts).length === 0 ? (
+              <DashboardOverviewSkeleton compact />
+            ) : (
+              <>
+                <div
+                  className={`${styles.kpiGrid} ${styles.compactKpiGrid} ${common.kpis}`}
+                  data-overview-cards="qll"
+                  aria-busy={busy}
+                >
+                  {(
+                    ['inventoryLevel', 'turnover', 'aging', 'fulfillment', 'orderGap'] as const
+                  ).map((key) => (
+                    <KpiCard
+                      key={key}
+                      metricKey={key}
+                      metric={workspace.kpis[key]}
+                      workspace={workspace}
+                      channelSnapshot={{
+                        inventory: knownNumber(customer?.inventory),
+                        inTransit: knownNumber(customer?.in_transit),
+                        stockDays: knownNumber(customer?.onhand_days),
+                        date: parts['channel-overview']?.snapshotDate,
+                      }}
+                      onOpen={() => setTab('structure')}
+                    />
+                  ))}
+                </div>
+                <section
+                  className={styles.aiInsight}
+                  aria-label="AI 洞察"
+                  aria-busy={modelInsight.status === 'loading'}
+                >
+                  <div className={styles.aiInsightHeading}>
+                    <span className={styles.aiInsightIcon} aria-hidden="true" />
+                    <strong>AI 洞察</strong>
+                  </div>
+                  <p>
+                    {modelInsight.status === 'ready'
+                      ? modelInsight.answer
+                      : modelInsight.status === 'error'
+                        ? '-'
+                        : '正在分析当前库存…'}
+                  </p>
+                </section>
+              </>
+            )}
             <section className={styles.detailCard}>
               <Tabs activeTab={tab} onChange={setTab}>
                 {tabs.map(([id, label]) => (
@@ -266,7 +275,12 @@ export default function ConfiguredWorkbench() {
                 ))}
               </Tabs>
               {tab === 'category' ? (
-                <CategoryHierarchy key={[date, revision].join(':')} date={date} channel={channel} />
+                <CategoryHierarchy
+                  key={[date, revision].join(':')}
+                  date={date}
+                  channel={channel}
+                  waitForBasePlan={busy && overviewViews.includes('base') && !parts.base}
+                />
               ) : (
                 <OrganizationHierarchy
                   date={date}

@@ -18,7 +18,6 @@ import {
 import { ownContextPart } from '../../../native/context';
 import config from '../../../../../../sql.config.json';
 import css from './category-hierarchy.module.css';
-import { DashboardTableSkeleton } from '../../../dsh-ui/workbench-loading';
 import { WarehouseSelect } from '../../../../../../../inventory-fc/source/inventory-light-plugins/src/pages/fc/components/warehouse-select';
 
 type Page = { rows: TreeRow[]; hasNext: boolean; totalCount?: number; snapshot?: string };
@@ -64,8 +63,12 @@ function Values({
         {treeNumber(row.risk_rank) === null ? '-' : (treeRisks[Number(row.risk_rank)] ?? '-')}
       </td>
       <Quantity value={layer === 'customer' ? 0 : row.inventory} />
-      <Quantity value={layer ? (layer === 'base' ? row.inventory : 0) : row.base_inventory} />
-      <Quantity value={layer ? (layer === 'branch' ? row.inventory : 0) : row.branch_inventory} />
+      {tableLayer !== 'branch' && (
+        <Quantity value={layer ? (layer === 'base' ? row.inventory : 0) : row.base_inventory} />
+      )}
+      {tableLayer !== 'base' && (
+        <Quantity value={layer ? (layer === 'branch' ? row.inventory : 0) : row.branch_inventory} />
+      )}
       {channel && (
         <Quantity
           unit="箱"
@@ -132,20 +135,7 @@ function Table({
           <tr>
             {[
               organizationFirst ? '组织 / 品类 / SKU' : '品类 / 层级 / 组织 / SKU',
-              '经营状态',
-              '公司实物库存（件）',
-              '基地库存（件）',
-              '分仓库存（件）',
-              ...(channel ? ['渠道库存（箱）'] : []),
-              '公司目标差额（件）',
-              ...(layer === 'base' ? [] : ['分仓目标差额（件）']),
-              '周转（天）',
-              '平均货龄（天）',
-              ...(!layer || layer === 'base' ? ['基地大日期库存（>60天）'] : []),
-              ...(!layer || layer === 'branch' ? ['分仓大日期库存（>90天）'] : []),
-              '基地目标周转（天）',
-              ...(layer === 'base' ? [] : ['分仓目标周转（天）']),
-              '数据日期',
+              ...metricLabels(channel, layer),
             ].map((label) => (
               <th key={label} scope="col">
                 {label}
@@ -158,9 +148,36 @@ function Table({
     </div>
   );
 }
+function metricLabels(channel: boolean, layer?: ChainLayer) {
+  return [
+    '经营状态',
+    '公司实物库存（件）',
+    ...(layer === 'branch' ? [] : ['基地库存（件）']),
+    ...(layer === 'base' ? [] : ['分仓库存（件）']),
+    ...(channel ? ['渠道库存（箱）'] : []),
+    '公司目标差额（件）',
+    ...(layer === 'base' ? [] : ['分仓目标差额（件）']),
+    '周转（天）',
+    '平均货龄（天）',
+    ...(!layer || layer === 'base' ? ['基地大日期库存（>60天）'] : []),
+    ...(!layer || layer === 'branch' ? ['分仓大日期库存（>90天）'] : []),
+    '基地目标周转（天）',
+    ...(layer === 'base' ? [] : ['分仓目标周转（天）']),
+    '数据日期',
+  ];
+}
 function columnCount(channel: boolean, layer?: ChainLayer) {
-  const agingColumnsHidden = layer === 'customer' ? 2 : Number(Boolean(layer));
-  return 14 + Number(channel) - (layer === 'base' ? 2 : 0) - agingColumnsHidden;
+  return 1 + metricLabels(channel, layer).length;
+}
+
+function DetailControls({ columns, children }: { columns: number; children: React.ReactNode }) {
+  return (
+    <tr className={css.controlsRow}>
+      <td colSpan={columns}>
+        <div className={css.controls}>{children}</div>
+      </td>
+    </tr>
+  );
 }
 
 function ExpandRow({
@@ -168,9 +185,11 @@ function ExpandRow({
   row,
   layer,
   tableLayer,
+  depth = 0,
   channel,
   children,
 }: {
+  depth?: number;
   label: string;
   row: TreeRow;
   layer?: ChainLayer;
@@ -181,8 +200,8 @@ function ExpandRow({
   const [open, setOpen] = useState(false);
   return (
     <>
-      <tr>
-        <td>
+      <tr data-depth={depth}>
+        <td style={{ paddingInlineStart: 12 + depth * 16 }}>
           <button className={css.expand} aria-expanded={open} onClick={() => setOpen(!open)}>
             <span aria-hidden="true">{open ? '▾' : '▸'}</span>
             {label}
@@ -190,13 +209,7 @@ function ExpandRow({
         </td>
         <Values row={row} layer={layer} tableLayer={tableLayer} channel={channel} />
       </tr>
-      {open && (
-        <tr>
-          <td className={css.child} colSpan={columnCount(channel, tableLayer)}>
-            {children}
-          </td>
-        </tr>
-      )}
+      {open && children}
     </>
   );
 }
@@ -383,22 +396,28 @@ export function BaseHierarchy({ date, channel }: { date: string; channel: boolea
         categories={baseOptions('category')}
         apply={setFilters}
       />
-      <Children
-        key={JSON.stringify(filters)}
-        read={read}
-        date={date}
-        layer="base"
-        level="organization"
-        organizationFirst
-        category={filters.category || undefined}
-        organization={filters.organizationSearch || undefined}
-        channel={channel}
-        filters={filters}
-      />
+      <Table channel={channel} layer="base" organizationFirst>
+        <Children
+          key={JSON.stringify(filters)}
+          depth={0}
+          tableLayer="base"
+          read={read}
+          date={date}
+          layer="base"
+          level="organization"
+          organizationFirst
+          category={filters.category || undefined}
+          organization={filters.organizationSearch || undefined}
+          channel={channel}
+          filters={filters}
+        />
+      </Table>
     </div>
   );
 }
 function Children({
+  depth,
+  tableLayer,
   read,
   date,
   snapshot,
@@ -410,6 +429,8 @@ function Children({
   organizationFirst = false,
   filters = emptyFilters,
 }: {
+  depth: number;
+  tableLayer?: ChainLayer;
   read: Read;
   date: string;
   snapshot?: string;
@@ -493,109 +514,103 @@ function Children({
         : undefined,
     [result, layer, category, organization, page, search, risk, busy, error],
   );
+  const columns = columnCount(channel, tableLayer);
+  const detailTitle = leaf ? 'SKU 明细' : level === 'organization' ? '组织明细' : '品类明细';
+  const path = (
+    organizationFirst
+      ? [layerLabels[layer], organization, category]
+      : [category, layerLabels[layer], organization]
+  )
+    .filter(Boolean)
+    .join(' › ');
   return (
-    <section
-      aria-label={`${category ?? '全部品类'} / ${layerLabels[layer]}${organization ? ` / ${organization} SKU 明细` : '组织明细'}`}
-    >
-      <InventoryListHeading
-        title={leaf ? 'SKU 明细' : level === 'organization' ? '组织明细' : '品类明细'}
-        count={result?.totalCount}
-        path={[
-          layerLabels[layer],
-          organizationFirst ? organization : category,
-          organizationFirst ? category : organization,
-        ]
-          .filter(Boolean)
-          .join(' › ')}
-      />
-      {leaf && !filters.search && (
-        <LocalQueryForm
-          className={css.filters}
-          onSubmit={(e) => {
-            e.preventDefault();
-            setSearch(draft);
-            setPage(1);
-          }}
-        >
-          <label>
-            状态
-            <WarehouseSelect
-              compact
-              disabled={false}
-              label="状态快捷筛选"
-              value={risk}
-              options={treeRisks.map((label, i) => ({ name: label, id: i ? String(i) : '' }))}
-              onChange={(value: string) => {
-                setRisk(value);
-                setPage(1);
-              }}
-            />
-          </label>
-          <label>
-            SKU
-            <input
-              aria-label="SKU 编码或名称"
-              placeholder="编码或名称"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-            />
-          </label>
-          <button>查询</button>
-          <button
-            type="button"
-            onClick={() => {
-              setDraft('');
-              setSearch('');
-              setRisk('');
+    <>
+      <DetailControls columns={columns}>
+        <InventoryListHeading title={detailTitle} count={result?.totalCount} path={path} />
+        {leaf && !filters.search && (
+          <LocalQueryForm
+            className={css.filters}
+            onSubmit={(e) => {
+              e.preventDefault();
+              setSearch(draft);
               setPage(1);
             }}
           >
-            重置
-          </button>
-        </LocalQueryForm>
-      )}
-
+            <label>
+              状态
+              <WarehouseSelect
+                compact
+                disabled={false}
+                label="状态快捷筛选"
+                value={risk}
+                options={treeRisks.map((label, i) => ({ name: label, id: i ? String(i) : '' }))}
+                onChange={(value: string) => {
+                  setRisk(value);
+                  setPage(1);
+                }}
+              />
+            </label>
+            <label>
+              SKU
+              <input
+                aria-label="SKU 编码或名称"
+                placeholder="编码或名称"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+              />
+            </label>
+            <button>查询</button>
+            <button
+              type="button"
+              onClick={() => {
+                setDraft('');
+                setSearch('');
+                setRisk('');
+                setPage(1);
+              }}
+            >
+              重置
+            </button>
+          </LocalQueryForm>
+        )}
+      </DetailControls>
       {error && (
-        <p role="alert">
-          {error} <button onClick={() => setRetry(retry + 1)}>重试</button>
-        </p>
+        <DetailControls columns={columns}>
+          <p role="alert">
+            {error} <button onClick={() => setRetry(retry + 1)}>重试</button>
+          </p>
+        </DetailControls>
       )}
       {(busy || result) && (
         <>
           {!error && (
-            <Table channel={channel} layer={layer} organizationFirst={organizationFirst}>
+            <>
               {busy ? (
-                <TableLoadingRows
-                  columns={
-                    layer === 'base'
-                      ? 11 + Number(channel)
-                      : layer === 'customer'
-                        ? 12 + Number(channel)
-                        : 13 + Number(channel)
-                  }
-                  label="明细加载中"
-                />
+                <TableLoadingRows columns={columns} depth={depth} label={detailTitle + '加载中'} />
               ) : (
                 result?.rows.map((row) =>
                   leaf ? (
-                    <tr key={row.node_key}>
-                      <td>
+                    <tr key={row.node_key} data-depth={depth} data-sku-scope={path}>
+                      <td style={{ paddingInlineStart: 12 + depth * 16 }}>
                         <span className={css.product} title={row.node_name}>
                           {row.node_key} {row.node_name !== row.node_key ? row.node_name : ''}
                         </span>
                       </td>
-                      <Values row={row} layer={layer} tableLayer={layer} channel={channel} />
+                      <Values row={row} layer={layer} tableLayer={tableLayer} channel={channel} />
                     </tr>
                   ) : (
                     <ExpandRow
+                      depth={depth}
                       key={row.node_key}
                       label={row.node_name}
                       row={row}
                       layer={layer}
-                      tableLayer={layer}
+                      tableLayer={tableLayer}
                       channel={channel}
                     >
                       <Children
+                        depth={depth + 1}
+                        tableLayer={tableLayer}
                         read={read}
                         date={date}
                         snapshot={result?.snapshot}
@@ -611,27 +626,33 @@ function Children({
                   ),
                 )
               )}
-            </Table>
+            </>
           )}
-          {!busy && !error && !result?.rows.length && <p role="status">暂无符合条件的数据</p>}
+          {!busy && !error && !result?.rows.length && (
+            <DetailControls columns={columns}>
+              <p role="status">暂无符合条件的数据</p>
+            </DetailControls>
+          )}
           {result && (
-            <PlanPagination
-              ariaLabel="明细分页"
-              page={page}
-              hasNext={result.hasNext}
-              totalCount={result.totalCount}
-              pageSize={pageSize}
-              onPageSizeChange={(size) => {
-                setPageSize(size);
-                setPage(1);
-              }}
-              loading={busy}
-              onPageChange={setPage}
-            />
+            <DetailControls columns={columns}>
+              <PlanPagination
+                ariaLabel={path + ' ' + detailTitle + '分页'}
+                page={page}
+                hasNext={result.hasNext}
+                totalCount={result.totalCount}
+                pageSize={pageSize}
+                onPageSizeChange={(size) => {
+                  setPageSize(size);
+                  setPage(1);
+                }}
+                loading={busy}
+                onPageChange={setPage}
+              />
+            </DetailControls>
           )}
         </>
       )}
-    </section>
+    </>
   );
 }
 function LayerCatalog({
@@ -699,7 +720,15 @@ function LayerCatalog({
     </p>
   ) : null;
 }
-export function CategoryHierarchy({ date, channel }: { date: string; channel: boolean }) {
+export function CategoryHierarchy({
+  date,
+  channel,
+  waitForBasePlan = false,
+}: {
+  date: string;
+  channel: boolean;
+  waitForBasePlan?: boolean;
+}) {
   const [filters, setFilters] = useState(emptyFilters);
   const [options, setOptions] = useState<string[]>(baseOptions('category'));
   return (
@@ -710,6 +739,7 @@ export function CategoryHierarchy({ date, channel }: { date: string; channel: bo
         date={date}
         channel={channel}
         filters={filters}
+        waitForBasePlan={waitForBasePlan}
         onCategories={setOptions}
       />
     </div>
@@ -720,10 +750,12 @@ function CategoryResults({
   channel,
   filters,
   onCategories,
+  waitForBasePlan,
 }: {
   date: string;
   channel: boolean;
   filters: TreeFilters;
+  waitForBasePlan: boolean;
   onCategories: (values: string[]) => void;
 }) {
   const read = useMemo(() => categoryTreeReader(config), []);
@@ -766,7 +798,7 @@ function CategoryResults({
         path="品类 › 层级 › 组织 › SKU"
       />
       {layers
-        .filter((layer) => !catalog[layer])
+        .filter((layer) => !catalog[layer] && (layer !== 'base' || !waitForBasePlan))
         .map((layer) => (
           <LayerCatalog
             key={layer}
@@ -778,75 +810,75 @@ function CategoryResults({
             onPending={onPending}
           />
         ))}
-      {!layers.some((layer) => catalog[layer]) && layers.some((layer) => pending[layer]) ? (
-        <DashboardTableSkeleton label="品类结构加载中" embedded />
-      ) : (
-        <>
-          <Table channel={channel} layer={tableLayer}>
-            {categories.slice((page - 1) * pageSize, page * pageSize).map((category) => (
-              <ExpandRow
-                key={category}
-                label={category}
-                row={
-                  (layers.length === 1
-                    ? active[layers[0]]?.find((row) => row.node_key === category)
-                    : undefined) ?? categorySummary(category, active)
-                }
-                layer={tableLayer}
-                tableLayer={tableLayer}
-                channel={channel}
-              >
-                <Table channel={channel} layer={tableLayer}>
-                  {layers.map((layer) => {
-                    const row = catalog[layer]?.rows.find((r) => r.node_key === category);
-                    return row ? (
-                      <ExpandRow
-                        key={layer}
-                        label={layerLabels[layer]}
-                        row={row}
-                        layer={layer}
-                        tableLayer={tableLayer}
-                        channel={channel}
-                      >
-                        <Children
-                          read={read}
-                          date={date}
-                          snapshot={catalog[layer]?.snapshot}
-                          filters={filters}
-                          category={category}
-                          layer={layer}
-                          channel={channel}
-                        />
-                      </ExpandRow>
-                    ) : (
-                      <tr key={layer}>
-                        <td>{layerLabels[layer]}</td>
-                        <td colSpan={columnCount(channel, tableLayer) - 1}>
-                          {catalog[layer] ? '该品类无数据' : '该层数据尚未取得'}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </Table>
-              </ExpandRow>
-            ))}
-          </Table>
-          {layers.every((l) => catalog[l]) && categories.length === 0 && (
-            <p role="status">暂无符合条件的数据</p>
-          )}
-          <PlanPagination
-            ariaLabel="品类分页"
-            page={page}
-            totalCount={categories.length}
-            pageSize={pageSize}
-            loading={false}
-            onPageChange={setPage}
-            onPageSizeChange={(n) => {
-              setPageSize(n);
-              setPage(1);
-            }}
-          />
-        </>
+      <Table channel={channel} layer={tableLayer}>
+        {!layers.some((layer) => catalog[layer]) && layers.some((layer) => pending[layer]) && (
+          <TableLoadingRows columns={columnCount(channel, tableLayer)} label="品类结构加载中" />
+        )}
+        {categories.slice((page - 1) * pageSize, page * pageSize).map((category) => (
+          <ExpandRow
+            key={category}
+            label={category}
+            row={
+              (layers.length === 1
+                ? active[layers[0]]?.find((row) => row.node_key === category)
+                : undefined) ?? categorySummary(category, active)
+            }
+            layer={tableLayer}
+            tableLayer={tableLayer}
+            channel={channel}
+          >
+            {layers.map((layer) => {
+              const row = catalog[layer]?.rows.find((r) => r.node_key === category);
+              return row ? (
+                <ExpandRow
+                  depth={1}
+                  key={layer}
+                  label={layerLabels[layer]}
+                  row={row}
+                  layer={layer}
+                  tableLayer={tableLayer}
+                  channel={channel}
+                >
+                  <Children
+                    depth={2}
+                    tableLayer={tableLayer}
+                    read={read}
+                    date={date}
+                    snapshot={catalog[layer]?.snapshot}
+                    filters={filters}
+                    category={category}
+                    layer={layer}
+                    channel={channel}
+                  />
+                </ExpandRow>
+              ) : (
+                <tr key={layer}>
+                  <td>{layerLabels[layer]}</td>
+                  <td colSpan={columnCount(channel, tableLayer) - 1}>
+                    {catalog[layer] ? '该品类无数据' : '该层数据尚未取得'}
+                  </td>
+                </tr>
+              );
+            })}
+          </ExpandRow>
+        ))}
+      </Table>
+      {layers.every((l) => catalog[l]) && categories.length === 0 && (
+        <p role="status">暂无符合条件的数据</p>
+      )}
+      {layers.some((l) => catalog[l]) && (
+        <PlanPagination
+          ariaLabel="品类分页"
+          page={page}
+          totalCount={categories.length}
+          pageSize={pageSize}
+          loading={false}
+          onPageChange={setPage}
+          onPageSizeChange={(n) => {
+            setPageSize(n);
+            setPage(1);
+          }}
+        />
       )}
     </div>
   );

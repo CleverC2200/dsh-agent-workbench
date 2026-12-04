@@ -1,3 +1,4 @@
+import { InventoryListHeading } from '../../../../../shared/inventory-list-heading';
 import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import React, { useEffect, useState } from 'react';
 import { z } from 'zod';
@@ -75,6 +76,17 @@ export function FcTransferDetails({
   }, [config, warehouse, sku, page, revision]);
   return (
     <section aria-label={`${sku}调拨订单明细`}>
+      <InventoryListHeading
+        title="调拨订单明细"
+        path={sku}
+        count={
+          state.kind === 'ready'
+            ? state.total
+            : pendingPage?.page === page
+              ? pendingPage.total
+              : undefined
+        }
+      />
       <p>
         调拨中汇总：{qty(expected)}
         {expected === null ? '' : '件'}
@@ -105,7 +117,9 @@ export function FcTransferDetails({
             <thead>
               <tr>
                 {['订单号', '状态', '需求量', '占用量', '已发量', '未发量', '在途量'].map((x) => (
-                  <th key={x}>{x}</th>
+                  <th scope="col" key={x}>
+                    {x}
+                  </th>
                 ))}
               </tr>
             </thead>

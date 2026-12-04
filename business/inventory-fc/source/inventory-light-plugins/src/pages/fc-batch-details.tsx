@@ -1,3 +1,4 @@
+import { InventoryListHeading } from '../../../../../shared/inventory-list-heading';
 import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import React, { useEffect, useState } from 'react';
 import { z } from 'zod';
@@ -92,7 +93,17 @@ export function FcBatchDetails({
   }, [config, warehouse, base, sku, snapshot, page, revision]);
   return (
     <section aria-label={`${sku}库存批次`}>
-      <strong>库存批次明细 · {sku}</strong>
+      <InventoryListHeading
+        title="库存批次明细"
+        path={sku}
+        count={
+          state.kind === 'ready'
+            ? state.total
+            : pendingPage?.page === page
+              ? pendingPage.total
+              : undefined
+        }
+      />
       {state.kind === 'failed' ? (
         <p role="alert">
           {state.message}{' '}
@@ -112,7 +123,9 @@ export function FcBatchDetails({
                   '可用库存（件）',
                   '货龄（天）',
                 ].map((label) => (
-                  <th key={label}>{label}</th>
+                  <th scope="col" key={label}>
+                    {label}
+                  </th>
                 ))}
               </tr>
             </thead>

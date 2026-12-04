@@ -26,6 +26,10 @@ test(
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     const calls = [];
     let failBranch = true;
+    let releaseNextPage;
+    const pagePending = new Promise((resolve) => {
+      releaseNextPage = resolve;
+    });
     await page.route('http://tree.test/**', async (route) => {
       if (!route.request().url().includes('/api/agents/'))
         return route.fulfill({
@@ -59,6 +63,7 @@ test(
           json: { message: '分仓查询暂时失败', code: 'QUERY_FAILED' },
         });
       }
+      if (p.level === 'sku' && p.offset === 10) await pagePending;
       const columns = config.queries[queryId].resultColumns;
       const row = (key, name) =>
         Object.fromEntries(
@@ -119,6 +124,12 @@ test(
     assert.equal(await rows.evaluate((element) => element.scrollWidth > element.clientWidth), true);
     await expect(rows.getByRole('columnheader', { name: '基地库存结构符合率' })).toHaveCount(0);
     await expect(rows.getByRole('columnheader', { name: '分仓目标周转（天）' })).toBeVisible();
+    await expect(
+      rows.getByRole('columnheader', { name: '基地库存（件）', exact: true }),
+    ).toBeVisible();
+    await expect(
+      rows.getByRole('columnheader', { name: '分仓库存（件）', exact: true }),
+    ).toBeVisible();
     assert.equal(
       calls.some((c) => c.level === 'sku'),
       false,
@@ -128,47 +139,41 @@ test(
     await page.getByRole('button', { name: '汤圆', exact: true }).click();
     await page.getByRole('button', { name: '基地', exact: true }).click();
     await page.getByRole('button', { name: '郑州', exact: true }).click();
-    const leaf = page.getByRole('region', { name: '汤圆 / 基地 / 郑州 SKU 明细', exact: true });
-    await expect(leaf.locator('tbody tr')).toHaveCount(10);
-    await expect(leaf.getByRole('columnheader', { name: '基地大日期库存（>60天）' })).toBeVisible();
-    await expect(leaf.getByRole('columnheader', { name: '分仓大日期库存（>90天）' })).toHaveCount(
-      0,
-    );
-    await expect(leaf.getByRole('columnheader', { name: /分仓目标/ })).toHaveCount(0);
-    await expect(leaf.locator('thead tr > th')).toHaveCount(11);
-    await expect(leaf.locator('tbody tr').first().locator('td')).toHaveCount(11);
+    const leaf = page.locator('tr[data-sku-scope="汤圆 › 基地 › 郑州"]');
+    const pager = page.getByLabel('汤圆 › 基地 › 郑州 SKU 明细分页');
+    await expect(leaf).toHaveCount(10);
+    await expect(rows.locator('thead')).toHaveCount(1);
+    await expect(leaf.first().locator('td')).toHaveCount(await rows.locator('thead th').count());
     await expect(leaf.getByTitle('123,456.78件', { exact: true }).first()).toHaveText('12.35万件');
-    await leaf.getByRole('button', { name: '下一页' }).click();
-    await expect(leaf.locator('tbody tr')).toHaveCount(2);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await pager.getByRole('button', { name: '下一页' }).click();
+    await expect(rows.getByRole('status').filter({ hasText: 'SKU 明细加载中' })).toBeVisible();
+    const bars = rows.locator('tr[aria-hidden="true"]:has([data-skeleton-bar])');
+    await expect(bars).toHaveCount(3);
+    await expect(bars.first().locator('i').first()).toHaveCSS('animation-name', 'none');
+    await expect(pager).toBeVisible();
+    await expect(rows.locator('thead')).toHaveCount(1);
+    releaseNextPage();
+    await expect(leaf).toHaveCount(2);
     assert.equal(calls.at(-1).offset, 10);
-    await leaf.getByRole('button', { name: '状态快捷筛选' }).click();
+    await rows.getByRole('button', { name: '状态快捷筛选' }).click();
     await page.getByRole('option', { name: '缺货', exact: true }).click();
-    await expect(leaf.locator('tbody tr')).toHaveCount(1);
+    await expect(leaf).toHaveCount(1);
     assert.equal(calls.at(-1).offset, 0);
     assert.equal(calls.at(-1).parent_organization, '郑州');
-    await leaf.getByRole('textbox', { name: 'SKU 编码或名称' }).fill('SKU0');
-    await leaf.getByRole('button', { name: '查询', exact: true }).click();
+    await rows.getByRole('textbox', { name: 'SKU 编码或名称' }).fill('SKU0');
+    await rows.getByRole('button', { name: '查询', exact: true }).click();
     await expect.poll(() => calls.at(-1).tree_search).toBe('%SKU0%');
     const before = calls.filter(
       (c) => c.queryId === 'category-tree.base' && c.level === 'category',
     ).length;
     await page.getByRole('button', { name: '分仓', exact: true }).click();
-    const branch = page.getByRole('region', { name: '汤圆 / 分仓组织明细', exact: true });
-    await expect(
-      branch.getByRole('columnheader', { name: '分仓大日期库存（>90天）' }),
-    ).toBeVisible();
-    await expect(branch.getByRole('columnheader', { name: '基地大日期库存（>60天）' })).toHaveCount(
-      0,
-    );
-    await expect(branch.locator('tbody tr').first().locator('td')).toHaveCount(13);
+    await expect(rows.getByRole('button', { name: '长沙分仓', exact: true })).toBeVisible();
+    await expect(rows.locator('thead')).toHaveCount(1);
     await page.getByRole('checkbox', { name: '含渠道' }).check();
     await page.getByRole('button', { name: '渠道', exact: true }).click();
     await page.getByRole('button', { name: '河南省区', exact: true }).click();
-    await expect(
-      page
-        .getByRole('region', { name: '汤圆 / 渠道 / 河南省区 SKU 明细', exact: true })
-        .locator('tbody tr'),
-    ).toHaveCount(10);
+    await expect(page.locator('tr[data-sku-scope="汤圆 › 渠道 › 河南省区"]')).toHaveCount(10);
     assert.equal(
       calls.filter((c) => c.queryId === 'category-tree.base' && c.level === 'category').length,
       before,
@@ -189,9 +194,9 @@ test(
     );
     for (const width of [1280, 560]) {
       await page.setViewportSize({ width, height: 900 });
-      const bounds = await leaf.getByRole('button', { name: '下一页' }).boundingBox();
+      const bounds = await pager.getByRole('button', { name: '下一页' }).boundingBox();
       assert.equal(
-        await leaf.getByRole('button', { name: '下一页' }).evaluate((button) => {
+        await pager.getByRole('button', { name: '下一页' }).evaluate((button) => {
           const right = button.getBoundingClientRect().right;
           for (let parent = button.parentElement; parent; parent = parent.parentElement) {
             if (
@@ -226,8 +231,27 @@ test(
     await page.getByRole('button', { name: '查询', exact: true }).click();
     await expect(page.getByRole('button', { name: '汤圆', exact: true })).toBeVisible();
     await expect(page.getByRole('cell', { name: '12.35万件', exact: true }).first()).toBeVisible();
+    await expect(
+      rows.getByRole('columnheader', { name: '基地库存（件）', exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      rows.getByRole('columnheader', { name: '分仓库存（件）', exact: true }),
+    ).toBeVisible();
     await page.getByRole('button', { name: '清空筛选', exact: true }).click();
     await expect(page.getByRole('cell', { name: '24.69万件', exact: true }).first()).toBeVisible();
+    await page.getByRole('button', { name: '层级', exact: true }).click();
+    await page.getByRole('option', { name: '基地', exact: true }).click();
+    await page.getByRole('button', { name: '查询', exact: true }).click();
+    await expect(
+      rows.getByRole('columnheader', { name: /分仓库存|分仓目标|分仓大日期/ }),
+    ).toHaveCount(0);
+    await rows.getByRole('button', { name: '汤圆', exact: true }).click();
+    await rows.getByRole('button', { name: '基地', exact: true }).click();
+    await rows.getByRole('button', { name: '郑州', exact: true }).click();
+    await expect(rows.locator('tr[data-sku-scope]').first().locator('td')).toHaveCount(
+      await rows.locator('thead th').count(),
+    );
+    await expect(rows.getByRole('columnheader', { name: '基地大日期库存（>60天）' })).toBeVisible();
     const evidence = process.env.QLL_TREE_EVIDENCE;
     if (evidence) {
       await mkdir(evidence, { recursive: true });
@@ -323,11 +347,11 @@ test('a later read date renders published company rows and retains zero and miss
   await category.click();
   await page.getByRole('button', { name: '基地', exact: true }).click();
   await page.getByRole('button', { name: '华南', exact: true }).click();
-  const leaf = page.getByRole('region', { name: '汤圆 / 基地 / 华南 SKU 明细', exact: true });
-  await expect(leaf.locator('tbody tr')).toHaveCount(2);
-  const zero = leaf.locator('tbody tr').filter({ hasText: '无库存SKU' });
+  const leaf = page.locator('tr[data-sku-scope="汤圆 › 基地 › 华南"]');
+  await expect(leaf).toHaveCount(2);
+  const zero = leaf.filter({ hasText: '无库存SKU' });
   await expect(zero).toContainText('0件');
-  const nonzero = leaf.locator('tbody tr').filter({ hasText: '有库存SKU' });
+  const nonzero = leaf.filter({ hasText: '有库存SKU' });
   await expect(nonzero).toContainText('100件');
   const gap = zero.locator('td').nth(5);
   await expect(gap).toHaveText('-');
