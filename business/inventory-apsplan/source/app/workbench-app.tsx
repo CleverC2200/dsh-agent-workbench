@@ -6806,18 +6806,18 @@ export default function Home({
     if (selected < cutoff.slice(0, 7)) return lastDay;
     return selected === cutoff.slice(0, 7) ? Number(cutoff.slice(8)) : 1;
   };
+  const selectPeriodDay = (year: number, month: number, day: number) => {
+    setSelectedDay(day);
+    if (intelligentPeriod) return;
+    const weeks = buildNaturalWeeks(year, month);
+    const week = weeks.find((item) => day >= item.startDay && day <= item.endDay);
+    if (week) setSelectedWeekKey(week.key);
+  };
   const chooseYear = (year: YearOption) => {
     setSelectedDateMode('manual');
     setSelectedYearKey(year.key);
     const nextDay = dayForSelectedMonth(year, selectedMonth);
-    const nextWeeks = buildNaturalWeeks(Number(year.key), selectedMonth.value);
-    setSelectedDay(nextDay);
-    setSelectedWeekKey(
-      (
-        nextWeeks.find((item) => nextDay >= item.startDay && nextDay <= item.endDay) ||
-        nextWeeks[nextWeeks.length - 1]
-      ).key,
-    );
+    selectPeriodDay(Number(year.key), selectedMonth.value, nextDay);
     setToast(`已切换至${year.label}数据`);
     setTimeout(() => setToast(''), 1800);
   };
@@ -6825,14 +6825,7 @@ export default function Home({
     setSelectedDateMode('manual');
     setSelectedMonthKey(month.key);
     const nextDay = dayForSelectedMonth(selectedYear, month);
-    const nextWeeks = buildNaturalWeeks(Number(selectedYear.key), month.value);
-    setSelectedDay(nextDay);
-    setSelectedWeekKey(
-      (
-        nextWeeks.find((item) => nextDay >= item.startDay && nextDay <= item.endDay) ||
-        nextWeeks[nextWeeks.length - 1]
-      ).key,
-    );
+    selectPeriodDay(Number(selectedYear.key), month.value, nextDay);
     setToast(`已切换至${selectedYear.label}${month.label}数据`);
     setTimeout(() => setToast(''), 1800);
   };

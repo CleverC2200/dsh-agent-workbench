@@ -394,7 +394,7 @@ test('APS demand accuracy retains the initial-stage explanation without replacin
       await expect(explanation).toContainText('纠偏计划合计为0');
       await expect(explanation).toContainText('暂不能计算两阶段综合准确率');
       await expect(card.locator('.kpi-value')).toHaveText('-');
-      await expect(card.locator('.achievement-status')).toHaveText('数据不足');
+      await expect(card.locator('.achievement-status')).toHaveText('计算依据不足');
       await expect(card.locator('.kpi-foot')).toContainText('差距 -');
       const fits = await explanation.evaluate((node) => {
         const note = node.getBoundingClientRect();
@@ -1499,11 +1499,12 @@ test('QLL overview fits five compact cards in a wide row and adapts without clip
   const grid = frame.locator('[data-overview-cards="qll"]');
   await expect(grid.getByRole('button')).toHaveCount(5);
   await expect(grid.locator('dl:visible')).toHaveCount(5);
+  await expect(grid.locator('dl').first().locator('dt')).toHaveText(['基地库存', '分仓当前库存']);
   assert.deepEqual(
     await grid
       .locator('dl')
       .evaluateAll((items) => items.map((item) => item.querySelectorAll('dt').length)),
-    [4, 2, 2, 2, 2],
+    [2, 2, 2, 2, 2],
   );
   for (const [width, columns] of [
     [1280, 5],
@@ -1728,7 +1729,7 @@ function fcWorkflowRows(query, result) {
   return { ...result, rows };
 }
 
-test('FC embedded loading replaces the table without a second rounded border', async (t) => {
+test('FC replenishment loading preserves headers and animates only the table body', async (t) => {
   const { frame } = await mount(t, 'fc', 1280, (query, result) => {
     if (query.queryId === 'replenishment.detail.atomic') return new Promise(() => {});
     return fcWorkflowRows(query, result);
@@ -1736,9 +1737,10 @@ test('FC embedded loading replaces the table without a second rounded border', a
   await frame.getByRole('button', { name: '操作管理', exact: true }).click();
   const loading = frame.getByRole('status', { name: '补货确认加载中' });
   await expect(loading).toBeVisible();
-  await expect(loading).toHaveCSS('border-top-width', '0px');
-  await expect(loading).toHaveCSS('border-radius', '0px');
-  await expect(loading.locator('table')).toHaveAttribute('aria-hidden', 'true');
+  const table = loading.locator('xpath=ancestor::table[1]');
+  await expect(table.locator('thead')).toBeVisible();
+  await expect(table.locator('tbody tr')).toHaveCount(5);
+  await expect(table.locator('tbody [role=status]')).toHaveCount(1);
 });
 
 test('FC restored quantity draft survives server paging and submits a real workbook', async (t) => {
@@ -3463,7 +3465,7 @@ test('FC model failure leaves stock cards and ten-row list available', async (t)
   assert.deepEqual(errors, []);
 });
 
-test('FC current orders loading stays square within its panel', async (t) => {
+test('FC current orders loading preserves headers and animates only the table body', async (t) => {
   const { frame } = await mount(t, 'fc', 1280, (query, result) =>
     query.queryId === 'branch-current-orders.page' ? new Promise(() => {}) : result,
   );
@@ -3474,8 +3476,10 @@ test('FC current orders loading stays square within its panel', async (t) => {
     .click();
   const loading = frame.getByRole('status', { name: '当前订单加载中' });
   await expect(loading).toBeVisible();
-  await expect(loading).toHaveCSS('border-radius', '0px');
-  await expect(loading).toHaveCSS('border-top-width', '0px');
+  const table = loading.locator('xpath=ancestor::table[1]');
+  await expect(table.locator('thead')).toBeVisible();
+  await expect(table.locator('tbody tr')).toHaveCount(5);
+  await expect(table.locator('tbody [role=status]')).toHaveCount(1);
 });
 
 test('QLL category loading stays square within its panel', async (t) => {
@@ -3488,7 +3492,7 @@ test('QLL category loading stays square within its panel', async (t) => {
   await expect(loading).toHaveCSS('border-top-width', '0px');
 });
 
-test('dealer inventory tabs use square embedded loading', async (t) => {
+test('dealer inventory tabs preserve headers and animate only the table body', async (t) => {
   const { frame } = await mount(t, 'dealer', 1280, (query, result) =>
     query.queryId.startsWith('dealer.stock.') &&
     (query.queryId.endsWith('.atomic') || query.queryId.endsWith('.count'))
@@ -3499,8 +3503,10 @@ test('dealer inventory tabs use square embedded loading', async (t) => {
     await frame.getByRole('tab', { name: tab, exact: true }).click();
     const loading = frame.getByRole('status', { name: '表格加载中' });
     await expect(loading).toBeVisible();
-    await expect(loading).toHaveCSS('border-radius', '0px');
-    await expect(loading).toHaveCSS('border-top-width', '0px');
+    const table = loading.locator('xpath=ancestor::table[1]');
+    await expect(table.locator('thead')).toBeVisible();
+    await expect(table.locator('tbody tr')).toHaveCount(5);
+    await expect(table.locator('tbody [role=status]')).toHaveCount(1);
   }
 });
 
