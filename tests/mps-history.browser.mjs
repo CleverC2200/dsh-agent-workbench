@@ -90,6 +90,7 @@ test('第三步完整月分类、财年补0与当前范围CSV贯通，并保留�
   const report = view.getByRole('region', { name: '历史发货分类与补0', exact: true });
   await expect(report).toHaveCount(0);
   await expect(view.getByText('核对近24个月历史', { exact: true })).toHaveCount(0);
+  await expect(view.getByRole('button', { name: '下载当前范围需求', exact: true })).toBeEnabled();
   assert.equal(
     new Set(
       calls.filter((call) => call.queryId === 'facts.history').map((call) => call.parameters.month),

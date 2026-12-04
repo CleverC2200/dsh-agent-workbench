@@ -179,7 +179,7 @@ async function version(frame, month = '2026-10') {
 }
 
 for (const saveData of [false, true]) {
-  test(`进入评估即读取目标库存且切步不重复读取，节流模式为 ${saveData}`, async (t) => {
+  test(`首屏只查询当前提报，后续步骤和收起的明细按需读取，节流模式为 ${saveData}`, async (t) => {
     const history = Promise.withResolvers();
     t.after(() => history.resolve());
     const { frame, calls } = await mpsPage(
@@ -210,17 +210,47 @@ for (const saveData of [false, true]) {
     );
     const attempts = () =>
       calls.filter((call) => call.queryId === 'inventory-targets.count').length;
+    const reportMonths = () => [
+      ...new Set(
+        calls
+          .filter((call) => call.queryId === 'facts.report')
+          .map((call) => call.parameters.month),
+      ),
+    ];
+    const longHistory = () =>
+      calls.some(
+        (call) => call.queryId === 'facts.history' && call.parameters.month === '2026-01-01',
+      );
+    const deliveryReads = () => calls.filter((call) => call.queryId === 'delivery.detail').length;
     const progress = frame.getByRole('region', { name: '数据加载进度' });
     await expect(progress.getByRole('progressbar')).toBeVisible();
     await expect
       .poll(() => calls.some((call) => call.queryId === 'category-history.detail'))
       .toBe(true);
-    await expect.poll(attempts).toBe(2);
-    await expect(progress.getByRole('listitem')).toHaveCount(0);
-    await expect(progress.getByText('其他数据', { exact: true })).toHaveCount(0);
     history.resolve();
+    await expect(progress.getByRole('progressbar')).toHaveJSProperty('value', 7);
+    assert.deepEqual(reportMonths(), ['2026-11-01']);
+    assert.equal(longHistory(), false);
+    assert.equal(attempts(), 0);
+    assert.equal(deliveryReads(), 0);
+    await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
+    await expect(frame.getByRole('heading', { name: '本月预估发货', level: 1 })).toBeVisible();
+    assert.deepEqual(reportMonths(), ['2026-11-01']);
+    await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+    await expect.poll(reportMonths).toEqual(['2026-11-01', '2026-12-01', '2027-01-01']);
+    await expect.poll(longHistory).toBe(true);
+    assert.equal(attempts(), 0);
     await frame.locator('.ap-page-tab').filter({ hasText: '约束与配置' }).click();
     await expect.poll(attempts).toBe(2);
+    await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
+    assert.equal(deliveryReads(), 0);
+    await frame
+      .getByRole('region', { name: '基地多维发货指标' })
+      .locator('summary')
+      .first()
+      .click();
+    await expect.poll(deliveryReads).toBe(1);
+    assert.equal(attempts(), 2);
   });
 }
 
@@ -741,7 +771,7 @@ test('identity reset cancels pending source checks even when the replacement dra
   });
   t.after(() => release());
   const { page, frame } = await mpsPage(t, config, async (query) => {
-    if (!held && query.queryId === 'facts.history' && query.parameters.month === '2026-07-01') {
+    if (!held && query.queryId === 'facts.plan-quantity') {
       held = true;
       await pending;
       completed = true;
@@ -766,14 +796,7 @@ test('identity and page lifecycle resets pause sources until the owned view rest
   const productsSection = frame.getByRole('region', { name: '产品明细', exact: true });
   await expect(productsSection).toContainText('3 个产品');
   const checks = frame.getByRole('region', { name: '大类基础指标源值核对', exact: true });
-  const sources = [
-    'products.detail',
-    'annual-pool.count',
-    'facts.report',
-    'facts.history',
-    'forecast.count',
-    'delivery.detail',
-  ];
+  const sources = ['products.detail', 'annual-pool.count', 'facts.report', 'facts.plan-quantity'];
   for (const event of ['gea-identity-changed', 'gea-session-changing', 'pagehide']) {
     await expect
       .poll(() => sources.filter((queryId) => !calls.some((call) => call.queryId === queryId)))
@@ -876,6 +899,7 @@ test('sales plan share card rebuilds three dimensions using current material-gro
   const { page, frame, calls } = await mpsPage(t, config, fixture);
   await version(frame);
   const card = frame.getByRole('region', { name: '销售提报占比', exact: true });
+  await card.getByRole('heading').scrollIntoViewIfNeeded();
   await expect(card).toContainText('3 条源记录');
   await card.getByRole('button', { name: '预览', exact: true }).click();
   const dialog = frame.getByRole('dialog', { name: '销售提报占比 · 当前物料组核对', exact: true });
@@ -1225,13 +1249,11 @@ test('打开和恢复11月评估自动用10月快照计算需求，11月发货�
       (call) => call.queryId === 'facts.shipment' && call.parameters.cutoff === '2026-11-14',
     ),
   );
-  await expect
-    .poll(() =>
-      calls.some(
-        (call) => call.queryId === 'facts.history' && call.parameters.month === '2026-01-01',
-      ),
-    )
-    .toBe(true);
+  assert.ok(
+    !calls.some(
+      (call) => call.queryId === 'facts.history' && call.parameters.month === '2026-01-01',
+    ),
+  );
   for (const month of ['2026-07-01', '2026-08-01', '2026-09-01'])
     assert.equal(
       calls.filter((call) => call.queryId === 'facts.history' && call.parameters.month === month)

@@ -89,18 +89,17 @@ export async function readMasterPage(kind, month, page, signal, { configVersion 
   const id = kind + '.detail';
   const scope =
     kind === 'annual' ? { months: sourceMonthValues(month) } : kind === 'products' ? { month } : {};
-  const count = await query.read(kind + '.count', scope, { signal, requiredColumns: ['total'] });
+  const [count, result] = await Promise.all([
+    query.read(kind + '.count', scope, { signal, requiredColumns: ['total'] }),
+    query.read(
+      id,
+      { ...scope, page_size: 25, offset: page * 25 },
+      { signal, requiredColumns: config.queries[id].columns },
+    ),
+  ]);
   const total = number(count.rows[0]?.total);
   if (count.rows.length !== 1 || !Number.isSafeInteger(total) || total < 0)
     throw Error('数据源返回了无效行数');
-  const result = await query.read(
-    id,
-    { ...scope, page_size: 25, offset: page * 25 },
-    {
-      signal,
-      requiredColumns: config.queries[id].columns,
-    },
-  );
   if (
     result.configVersion !== count.configVersion ||
     result.rows.length !== Math.min(25, Math.max(0, total - page * 25))

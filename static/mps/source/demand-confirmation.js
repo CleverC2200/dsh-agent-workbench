@@ -58,8 +58,8 @@ import { readFailureText } from './mps-read.js';
 import {
   createLoadingProgress,
   demandLoadingItems,
-  isReading,
   loadingItem,
+  isReading,
 } from './loading-progress.js';
 import { createProductScopeReport } from './product-scope-view.js';
 const productColumns = [
@@ -485,6 +485,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     busy,
     progressive,
     productsPending,
+    autoRead,
+    syncAmounts,
     selectedCategories = [],
   }) {
     const definition = sourceDefinitions[type];
@@ -501,10 +503,29 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const business = draft[type + 'Source'] === 'business';
     const reportRead = draft.reportRead;
     const reportPeriodStatus = reportRead?.periods?.[period]?.status;
-    const sourceRead =
-      type === 'forecast'
-        ? draft.forecastRead
-        : (draft[type + 'Read']?.periods?.[period] ?? draft[type + 'Read']);
+    const readState = draft[type + 'Read'];
+    const sourceRead = readState?.periods ? readState.periods[period] : readState;
+    const amountRead = type === 'report' ? reportAmountSource(draft, period) : null;
+    const needsVisibleRead =
+      type === 'report'
+        ? sourceRead?.status === 'ready' && !amountRead
+        : (isReading(sourceRead) && (sourceRead?.status !== 'loading' || !busy)) ||
+          (type === 'forecast' &&
+            sourceRead?.status === 'ready' &&
+            sourceRead.metadata?.period !== draft.month);
+    const section = react.useRef(null);
+    const readVisible = react.useRef(null);
+    readVisible.current = () => void (type === 'report' ? syncAmounts(period) : sync(type));
+    react.useEffect(() => {
+      if (!autoRead || !needsVisibleRead || !section.current) return;
+      const observer = new IntersectionObserver(([entry]) => {
+        if (!entry.isIntersecting) return;
+        observer.disconnect();
+        readVisible.current();
+      });
+      observer.observe(section.current);
+      return () => observer.disconnect();
+    }, [autoRead, period, needsVisibleRead]);
     const sourcePending =
       progressive && !draft.files[type] && (isReading(sourceRead) || productsPending);
     const showSourceData = !sourcePending && (sourceRead?.status !== 'failed' || rows.length > 0);
@@ -539,7 +560,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         ]
       : [...sourceColumns, column];
     react.useEffect(() => setPage(0), [draft[type], selectedCategories]);
-    const amountRead = type === 'report' ? reportAmountSource(draft, period) : null;
     const amountRows = scopedProductRows(
       amountRead?.status === 'ready' ? amountRead.rows : [],
       draft.products,
@@ -706,7 +726,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           : ['名称', '数量合计'];
     return h(
       'section',
-      { 'aria-label': definition.title, className: 'dc-card dc-source' },
+      { ref: section, 'aria-label': definition.title, className: 'dc-card dc-source' },
       h(
         'div',
         { className: 'dc-card-head mps-report-heading mps-table-heading' },
@@ -761,7 +781,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         h(
           'span',
           { className: 'dc-status' },
-          sourcePending
+          sourcePending && (sourceRead?.status === 'loading' || busy || productsPending)
             ? '加载中'
             : sourceRead?.status === 'failed'
               ? '读取失败'
@@ -877,7 +897,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
               ? '当前期间提报源未返回记录，数量待补。'
               : '当前期间无已读取记录，不能判定业务数据为零。',
           ),
-        (sourcePending || (busy && (type !== 'report' || reportLoading))) &&
+        ((sourcePending && (sourceRead?.status === 'loading' || productsPending)) ||
+          (busy && (type !== 'report' || reportLoading))) &&
           h(
             'p',
             { role: 'status', className: 'dc-muted' },
@@ -1334,6 +1355,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const [sharedCategories, setSharedCategories] = react.useState([]);
     const [productPage, setProductPage] = react.useState(0);
     const [productPageSize, setProductPageSize] = react.useState(10);
+    const [productsExpanded, setProductsExpanded] = react.useState(false);
     const [productDetails, setProductDetails] = react.useState(null);
     const [masterOpen, setMasterOpen] = react.useState(false);
     const [errors, setErrors] = react.useState({});
@@ -1371,6 +1393,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       requests = react.useRef({}),
       controllers = react.useRef({});
     const annualPools = react.useRef({});
+    const requestedReportMonths = react.useRef(new Set());
     const clearFiles = () => {
       generation.current++;
       refreshInProgress.current = null;
@@ -1379,6 +1402,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       Object.values(controllers.current).forEach((controller) => controller.abort());
       controllers.current = {};
       annualPools.current = {};
+      requestedReportMonths.current.clear();
       requests.current = {};
       setErrors({});
       setBusy({});
@@ -1486,7 +1510,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         draft.month,
         controller.signal,
         undefined,
-        full ? -1 : undefined,
+        full ? -1 : 3,
         { full },
       ).then(
         (result) => {
@@ -1500,6 +1524,31 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       );
       annualPools.current[key] = entry;
       return entry.result;
+    };
+    const syncAmounts = async (month) => {
+      const id = draft.id;
+      const key = 'reportAmounts-' + month;
+      if (controllers.current[key]) return;
+      const controller = new AbortController();
+      controllers.current[key] = controller;
+      const apply = (amounts) =>
+        setDrafts((entries) =>
+          entries.map((entry) =>
+            entry.id === id && !entry.files.report
+              ? { ...entry, reportAmounts: { ...entry.reportAmounts, [month]: amounts } }
+              : entry,
+          ),
+        );
+      apply({ period: month, rows: [], status: 'loading' });
+      try {
+        const amounts = await readReportAmounts(month, controller.signal);
+        if (!controller.signal.aborted && canPersistLocal.current) apply(amounts);
+      } catch (error) {
+        if (!controller.signal.aborted && canPersistLocal.current)
+          apply({ period: month, rows: [], status: 'failed', error: readFailureText(error) });
+      } finally {
+        if (controllers.current[key] === controller) delete controllers.current[key];
+      }
     };
     const sync = async (
       type,
@@ -1523,30 +1572,19 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       if (type === 'report' && requestedPeriods) {
         const current = localRef.current.drafts.find((entry) => entry.id === id);
         for (const [month, read] of Object.entries(current?.reportRead?.periods ?? {})) {
-          if (read.status === 'loading' && !periods.includes(month)) periods.push(month);
+          if (
+            read.status === 'loading' &&
+            requestedReportMonths.current.has(month) &&
+            !periods.includes(month)
+          )
+            periods.push(month);
         }
       }
+      if (type === 'report') periods.forEach((month) => requestedReportMonths.current.add(month));
       const { signal, valid } = begin(
         type,
         type === 'report' ? periods : (requestedPeriods ?? period),
       );
-      const syncAmounts = async (month) => {
-        let amounts;
-        try {
-          amounts = await readReportAmounts(month, signal);
-        } catch (error) {
-          if (!valid()) return;
-          amounts = { period: month, rows: [], status: 'failed', error: readFailureText(error) };
-        }
-        if (valid())
-          setDrafts((entries) =>
-            entries.map((entry) =>
-              entry.id === id
-                ? { ...entry, reportAmounts: { ...entry.reportAmounts, [month]: amounts } }
-                : entry,
-            ),
-          );
-      };
       for (const readPeriod of periods) {
         if (!valid()) return;
         try {
@@ -1572,6 +1610,11 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                       type === 'history' ? -1 : readPeriod === draft.month ? 3 : undefined,
                     );
           if (!valid()) return;
+          if (type === 'report') {
+            const key = 'reportAmounts-' + readPeriod;
+            controllers.current[key]?.abort();
+            delete controllers.current[key];
+          }
           if (readPeriod === period)
             setErrors((state) => (state[type] ? { ...state, [type]: '' } : state));
           setDrafts((entries) =>
@@ -1601,7 +1644,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                       ? {
                           reportAmounts: {
                             ...entry.reportAmounts,
-                            [readPeriod]: { period: readPeriod, rows: [], status: 'loading' },
+                            [readPeriod]: undefined,
                           },
                         }
                       : {}),
@@ -1618,9 +1661,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                                 },
                               }
                             : {}),
-                          productPrices: result.period.adoptedMonth
-                            ? { status: 'loading' }
-                            : undefined,
+                          productPrices: undefined,
                         }
                       : type === 'annual'
                         ? { annualSource: 'business' }
@@ -1634,25 +1675,10 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 : entry,
             ),
           );
-          if (type === 'report') void syncAmounts(readPeriod);
           if (type === 'products') {
             resetEditor();
             controllers.current.productPrices?.abort();
-            if (result.period.adoptedMonth) {
-              const priceController = new AbortController();
-              controllers.current.productPrices = priceController;
-              void readProductPrices(priceController.signal).then(
-                (prices) => {
-                  if (!priceController.signal.aborted && canPersistLocal.current)
-                    setDrafts((entries) =>
-                      entries.map((entry) =>
-                        entry.id === id ? { ...entry, productPrices: prices } : entry,
-                      ),
-                    );
-                },
-                () => {},
-              );
-            }
+            delete controllers.current.productPrices;
           }
         } catch (failure) {
           if (valid()) {
@@ -1848,6 +1874,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     if (businessReadsReady && (view.get().tab ?? step) === step && (checkActive || workflowActive))
       demandReadScope.current = workflowScope;
     const demandSourcesActive = active && demandReadScope.current === workflowScope;
+    const workflowSourcesActive = demandSourcesActive && Boolean(workflowStep.current.step);
     const reportReadProgress = (kind, progress) =>
       setSourceProgress((previous) => ({
         ...(previous?.scope === workflowScope ? previous : { scope: workflowScope }),
@@ -1866,17 +1893,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       window.addEventListener('mps-read-retry', onRetry);
       return () => window.removeEventListener('mps-read-retry', onRetry);
     }, []);
-    const secondaryReadScope = react.useRef(null);
-    const readSettled = (read) =>
-      read?.month === draft.month && ['ready', 'failed'].includes(read.status);
-    if (
-      demandSourcesActive &&
-      (workflowActive ||
-        (readSettled(draft.sourceChecksRead) && readSettled(draft.historicalIndicatorsRead)))
-    )
-      secondaryReadScope.current = workflowScope;
-    const secondarySourcesActive =
-      demandSourcesActive && secondaryReadScope.current === workflowScope;
     react.useEffect(() => {
       onScopeChange?.({
         id: draft.id,
@@ -1999,44 +2015,84 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     }, [draft.id, draft.month, demandSourcesActive, scopeGeneration]);
     react.useEffect(() => {
       let current = true;
-      if (demandSourcesActive && hasMpsSource())
+      if (demandSourcesActive && !busy.report && !draft.files.report && hasMpsSource())
         ready.then(() => {
-          if (current && canPersistLocal.current && !draft.files.report) void sync('report');
+          if (!current || !canPersistLocal.current) return;
+          const months = workflowSourcesActive
+            ? [draft.month, monthOffset(draft.month, 1), monthOffset(draft.month, 2)]
+            : [draft.month];
+          const unread = months.filter((month) => !requestedReportMonths.current.has(month));
+          if (unread.length) void sync('report', unread);
         });
       return () => {
         current = false;
       };
-    }, [draft.id, draft.month, demandSourcesActive, scopeGeneration]);
+    }, [
+      draft.id,
+      draft.month,
+      draft.files.report,
+      demandSourcesActive,
+      workflowSourcesActive,
+      scopeGeneration,
+      busy.report,
+    ]);
     react.useEffect(() => {
       let current = true;
-      if (secondarySourcesActive && hasMpsSource())
+      if (workflowSourcesActive && !draft.files.forecast && hasMpsSource())
         ready.then(() => {
-          if (current && canPersistLocal.current && !draft.files.history) void sync('history');
+          const latest = localRef.current.drafts.find((entry) => entry.id === draft.id);
+          if (
+            current &&
+            canPersistLocal.current &&
+            latest &&
+            !busy.forecast &&
+            (isReading(latest.forecastRead) ||
+              (latest.forecastRead.status === 'ready' &&
+                latest.forecastRead.metadata?.period !== draft.month))
+          )
+            void sync('forecast');
         });
       return () => {
         current = false;
       };
-    }, [draft.id, draft.month, draft.historyYears, secondarySourcesActive, scopeGeneration]);
+    }, [draft.id, draft.month, draft.files.forecast, workflowSourcesActive, scopeGeneration]);
+    const processActive = active && step === 'process';
     react.useEffect(() => {
-      let current = true;
-      if (secondarySourcesActive && hasMpsSource())
-        ready.then(() => {
-          if (current && canPersistLocal.current && !draft.files.forecast) void sync('forecast');
-        });
-      return () => {
-        current = false;
-      };
-    }, [draft.id, draft.month, secondarySourcesActive, scopeGeneration]);
+      if (!processActive || !businessReadsReady || draft.files.report) return;
+      for (const [month, read] of Object.entries(draft.reportRead?.periods ?? {})) {
+        if (read.status === 'ready' && !reportAmountSource(draft, month)) void syncAmounts(month);
+      }
+    }, [processActive, businessReadsReady, draft.id, draft.reportRead, draft.reportAmounts]);
+    const needProductPrices = (checkActive && productsExpanded) || processActive;
     react.useEffect(() => {
-      let current = true;
-      if (secondarySourcesActive && hasMpsSource())
-        ready.then(() => {
-          if (current) void sync('delivery');
-        });
-      return () => {
-        current = false;
+      if (
+        !needProductPrices ||
+        !businessReadsReady ||
+        draft.productsRead?.status !== 'ready' ||
+        !draft.productReadPeriod?.adoptedMonth ||
+        controllers.current.productPrices
+      )
+        return;
+      const controller = new AbortController();
+      controllers.current.productPrices = controller;
+      const apply = (prices) => {
+        if (!controller.signal.aborted && canPersistLocal.current)
+          setDrafts((entries) =>
+            entries.map((entry) =>
+              entry.id === draft.id ? { ...entry, productPrices: prices } : entry,
+            ),
+          );
       };
-    }, [draft.id, draft.month, draft.deliveryMonth, secondarySourcesActive, scopeGeneration]);
+      apply({ status: 'loading' });
+      void readProductPrices(controller.signal).then(apply, () => {});
+    }, [
+      needProductPrices,
+      businessReadsReady,
+      draft.id,
+      draft.productsRead,
+      draft.productReadPeriod,
+      scopeGeneration,
+    ]);
     const readEpoch = generation.current;
     const update = (changes) =>
       setDrafts((entries) =>
@@ -2197,6 +2253,13 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const governedCheck = checkActive && hasMpsSource();
     const demandLoading = governedCheck && primaryReads.some((item) => item.pending);
     const workflowReadsEnabled = workflowActive && hasMpsSource();
+    const historyWindowReading = workflowReadsEnabled && isReading(draft.historyWindowRead);
+    const reportPeriodsReading =
+      workflowReadsEnabled &&
+      !draft.files.report &&
+      [0, 1, 2].some((offset) =>
+        isReading(draft.reportRead?.periods?.[monthOffset(draft.month, offset)]),
+      );
     const planQuantityReading =
       workflowReadsEnabled &&
       (draft.reportSource === 'business'
@@ -2206,9 +2269,11 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       workflowReadsEnabled &&
       (primaryReads.some((item) => item.pending) ||
         isReading(draft.historyAnnualRead) ||
+        historyWindowReading ||
+        reportPeriodsReading ||
         planQuantityReading ||
         (festivalEnabled && isReading(draft.festivalHistoryRead)));
-    const targetNeeded = active && businessReadsReady;
+    const targetNeeded = workflowActive && step !== 'process' && businessReadsReady;
     react.useEffect(() => {
       if (!hasMpsSource() || !targetNeeded || inventoryReadScope.current === workflowScope) return;
       let current = true;
@@ -2219,42 +2284,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         current = false;
       };
     }, [targetNeeded, workflowScope, draft.inventoryTargetsRead?.status]);
-    const secondaryReads = governedCheck
-      ? [
-          loadingItem(
-            '模型预测',
-            draft.files.forecast ? { status: 'ready' } : draft.forecastRead,
-            `${draft.month} 批次`,
-            () => void sync('forecast'),
-          ),
-          loadingItem(
-            '历史同期发货',
-            draft.files.history
-              ? { status: 'ready' }
-              : draft.historyRead?.periods?.[sourcePeriod(draft, 'history')],
-            sourcePeriod(draft, 'history'),
-            () => void sync('history'),
-          ),
-          loadingItem(
-            '基地多维发货指标',
-            draft.deliveryRead?.periods?.[draft.deliveryMonth ?? draft.month],
-            draft.deliveryMonth ?? draft.month,
-            () => void sync('delivery'),
-          ),
-          loadingItem(
-            '上一财年发运占比',
-            draft.historyAnnualRead,
-            '核对上一财年的基地SKU发货',
-            () => retrySource('parameters'),
-          ),
-          loadingItem(
-            '后续步骤的目标库存',
-            draft.inventoryTargetsRead,
-            '读取评估各月的目标库存',
-            () => void syncInventoryTargets(),
-          ),
-        ]
-      : [];
     const hasBaseSkuAdjustment = (draft.adjustments?.quantities ?? []).some(
       (entry) => entry.kind === 'base-sku',
     );
@@ -3106,6 +3135,9 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             stepViews,
             processBatch,
             demandInputsReading,
+            preparingEvaluationSources:
+              workflowReadsEnabled &&
+              (!currentRelations || currentRelations.busy || busy.history || busy.delivery),
             planQuantityReading,
             key: workflowScope,
             active: workflowActive,
@@ -3139,8 +3171,15 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         governedCheck &&
           h(LoadingProgress, {
             key: 'loading-' + workflowScope,
-            primary: primaryReads,
-            secondary: secondaryReads,
+            primary: [
+              ...primaryReads,
+              loadingItem(
+                '上一财年发运占比',
+                draft.historyAnnualRead,
+                '核对上一财年的基地SKU发货',
+                () => retrySource('parameters'),
+              ),
+            ],
             retrying,
             connected: businessReadsReady,
           }),
@@ -3183,7 +3222,13 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           { 'aria-label': '产品明细' },
           h(
             'details',
-            { className: 'dc-card dc-products mps-report-details' },
+            {
+              className: 'dc-card dc-products mps-report-details',
+              onToggle: (event) => {
+                if (event.target === event.currentTarget)
+                  setProductsExpanded(event.currentTarget.open);
+              },
+            },
             h(
               'summary',
               null,
@@ -3595,6 +3640,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
               busy: busy[type],
               progressive: governedCheck,
               productsPending: primaryReads[0].pending,
+              autoRead: governedCheck && businessReadsReady && !draft.files[type],
+              syncAmounts,
             }),
           ),
         ),
@@ -3608,6 +3655,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             busy: busy.delivery,
             error: errors.delivery,
             active: active && step === 'check',
+            autoRead: governedCheck && businessReadsReady,
           }),
         h(SourceInputs, {
           selectedCategories,
@@ -3623,6 +3671,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
               : null,
 
           active: demandSourcesActive,
+          historyWindowActive: workflowSourcesActive || hasBaseSkuAdjustment,
+          planRatesNeeded: workflowSourcesActive || hasBaseSkuAdjustment,
           contextActive: checkActive,
           onProgress: (progress) => reportReadProgress('parameters', progress),
           retry: readAttempts.parameters ?? 0,

@@ -187,6 +187,7 @@ export function createWorkflow(
     stepViews,
     processBatch,
     demandInputsReading,
+    preparingEvaluationSources,
     planQuantityReading,
   }) {
     const viewScope = JSON.stringify([savedDraft.id, savedDraft.month, scopeGeneration]);
@@ -229,6 +230,19 @@ export function createWorkflow(
     const executionGeneration = react.useRef(0);
     const executionController = react.useRef(null);
     const executingRef = react.useRef(false);
+    const evaluationDraftRef = react.useRef(savedDraft);
+    const previousDraft = evaluationDraftRef.current;
+    if (
+      previousDraft !== savedDraft &&
+      Object.keys({ ...previousDraft, ...savedDraft }).some(
+        (key) =>
+          key !== 'reportAmounts' &&
+          key !== 'productPrices' &&
+          previousDraft[key] !== savedDraft[key],
+      )
+    )
+      evaluationDraftRef.current = savedDraft;
+    const evaluationDraft = evaluationDraftRef.current;
     react.useEffect(() => {
       executionGeneration.current++;
       setExecuting(false);
@@ -239,9 +253,11 @@ export function createWorkflow(
         executionGeneration.current++;
         executionController.current?.abort();
       };
-    }, [savedDraft, relations, shipmentSnapshot, scopeGeneration]);
+    }, [evaluationDraft, relations, shipmentSnapshot, scopeGeneration]);
 
     const preparingInputs =
+      preparingEvaluationSources ||
+      demandInputsReading ||
       ['loading', 'choose'].includes(result.categoryComputation.festival?.status) ||
       (savedDraft.productSource === 'business' &&
         (!shipmentSnapshot || ['unread', 'loading'].includes(shipmentSnapshot.status))) ||
@@ -257,8 +273,6 @@ export function createWorkflow(
         savedDraft.forecastRead,
         savedDraft.reportRead,
         ...Object.values(savedDraft.reportRead?.periods ?? {}),
-        ...Object.values(savedDraft.historyRead?.periods ?? {}),
-        ...Object.values(savedDraft.deliveryRead?.periods ?? {}),
       ].some((state) => state?.status === 'loading');
     const coverage = result.scopeCoverage === 'national' ? '全国' : '范围内';
     const [weightRead, setWeightRead] = react.useState(null);
@@ -327,13 +341,13 @@ export function createWorkflow(
         Boolean(
           currentEvaluation &&
           (currentEvaluation.restored
-            ? currentEvaluation.inputs !== evaluationInputs(savedDraft)
-            : currentEvaluation.draft !== savedDraft ||
+            ? currentEvaluation.inputs !== evaluationInputs(evaluationDraft)
+            : currentEvaluation.draft !== evaluationDraft ||
               currentEvaluation.relations !== relations ||
               currentEvaluation.shipmentSnapshot !== shipmentSnapshot ||
               (weightRead && weightRead !== currentEvaluation.weights)),
         ),
-      [currentEvaluation, savedDraft, relations, shipmentSnapshot, weightRead],
+      [currentEvaluation, evaluationDraft, relations, shipmentSnapshot, weightRead],
     );
     const executeEvaluation = async () => {
       const ticket = ++executionGeneration.current;
@@ -433,7 +447,7 @@ export function createWorkflow(
         );
         if (ticket !== executionGeneration.current) return;
         await setEvaluation({
-          draft,
+          draft: evaluationDraft,
           relations,
           shipmentSnapshot,
           scopeGeneration,
@@ -1169,7 +1183,8 @@ export function createWorkflow(
           className: 'mps-download wf-step-download',
           type: 'button',
           'aria-label': '下载需求拆分',
-          title: '下载需求拆分',
+          title: demandInputsReading ? '正在准备需求数据' : '下载需求拆分',
+          disabled: demandInputsReading,
           onClick: () => {
             const { columns, rows } = workflowExport(processFields, true);
             return downloadCsv(`${draft.month}-需求拆分.csv`, columns, rows);

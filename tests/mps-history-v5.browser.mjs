@@ -72,6 +72,7 @@ test('第3步按三月实际归零历史占比并在业务CSV核对同组承接�
   );
   await frame.getByRole('button', { name: '读取去年发运占比源值', exact: true }).click();
   await expect(frame.getByText('全年历史读取中…')).toHaveCount(0);
+  await workflowStep(frame, '需求加工与收敛');
   await expect
     .poll(
       () =>
@@ -82,7 +83,6 @@ test('第3步按三月实际归零历史占比并在业务CSV核对同组承接�
         ).size,
     )
     .toBe(24);
-  await workflowStep(frame, '需求加工与收敛');
   const rows = await download(page, frame);
   const annual = rows.filter((row) => row.粒度 === '财年历史');
   assert.deepEqual(

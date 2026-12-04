@@ -1269,7 +1269,11 @@ export function createProcessedDemand(
             h('option', { value: 'all' }, '全国和基地'),
           ),
           h(DemandAdjustmentUpload, { draft, result, batch, table, apply: applyBatch }),
-          h('button', { className: 'mps-download', onClick: exportScope }, '下载当前范围需求'),
+          h(
+            'button',
+            { className: 'mps-download', onClick: exportScope, disabled: demandInputsReading },
+            demandInputsReading ? '正在准备需求数据' : '下载当前范围需求',
+          ),
         ),
       ),
       (draft.adjustments?.history?.length ?? 0) > 0 &&

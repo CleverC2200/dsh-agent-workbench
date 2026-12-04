@@ -317,6 +317,8 @@ test('跨月提报先显示已确认数量，金额等待独立完成', async (t
     '1 个产品',
   );
   const report = frame.getByRole('region', { name: '销售提报', exact: true });
+  await expect(report).toContainText('数量合计42件');
+  await report.locator('.dc-card-head').scrollIntoViewIfNeeded();
   await expect
     .poll(() =>
       calls.some(
@@ -325,7 +327,6 @@ test('跨月提报先显示已确认数量，金额等待独立完成', async (t
       ),
     )
     .toBe(true);
-  await expect(report).toContainText('数量合计42件');
   await expect(report.getByRole('button', { name: '预览当前明细', exact: true })).toBeEnabled();
   await expect(report).toContainText('最终计划总金额：待补');
   releaseAmount();
@@ -381,15 +382,19 @@ test('版本切换后的迟到金额响应不覆盖新版本，切回旧版本�
     };
   };
   const { frame } = await mpsPage(t, config, execute, { time: '2026-11-15T12:00:00+08:00' });
+  const source = frame.getByRole('region', { name: '销售提报', exact: true });
+  await expect(source.getByText('业务来源', { exact: true })).toBeVisible();
+  await source.locator('.dc-card-head').scrollIntoViewIfNeeded();
   await expect.poll(() => held).toBe(true);
   await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
   const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
   await dialog.getByLabel('评估月份', { exact: true }).fill('2026-12');
   await dialog.getByRole('button', { name: '创建本地版本', exact: true }).click();
-  const source = frame.getByRole('region', { name: '销售提报', exact: true });
   await expect(frame.getByRole('region', { name: '产品明细', exact: true })).toContainText(
     '1 个产品',
   );
+  await expect(source.getByText('业务来源', { exact: true })).toBeVisible();
+  await source.locator('.dc-card-head').scrollIntoViewIfNeeded();
   await source.getByRole('button', { name: '口径说明', exact: true }).click();
   const help = source.getByRole('region', { name: '销售提报 · 口径说明', exact: true });
   await expect(help).toBeVisible();
@@ -397,6 +402,8 @@ test('版本切换后的迟到金额响应不覆盖新版本，切回旧版本�
   releaseOld();
   await expect(source).not.toContainText('990.00元');
   await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2026-11');
+  await expect(source.getByText('业务来源', { exact: true })).toBeVisible();
+  await source.locator('.dc-card-head').scrollIntoViewIfNeeded();
   await expect(source).toContainText('最终计划总金额：990.00元');
   await expect(source).not.toContainText('120.00元');
 });

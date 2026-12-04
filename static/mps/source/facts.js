@@ -274,31 +274,27 @@ async function readFacts(id, parameters, signal, type, month, priority, largerPa
         throw Error('事实读取范围超过上限或缺少完整计数');
       acceptPage(first, 0);
     }
-    if (type === 'shipmentHistory') {
-      let next = rows.length;
-      let failure;
-      const pages = new Map();
-      const readRemaining = async () => {
-        while (!pageSignal.aborted && next < total) {
-          const offset = next;
-          next += pageSize;
-          try {
-            pages.set(offset, await readPage(offset, Math.min(priority ?? 3, 3)));
-          } catch (error) {
-            if (!failure) failure = { error };
-            stop.abort(error);
-          }
+    let next = rows.length;
+    let failure;
+    const pages = new Map();
+    const remainingPriority = type === 'shipmentHistory' ? Math.min(priority ?? 3, 3) : priority;
+    const readRemaining = async () => {
+      while (!pageSignal.aborted && next < total) {
+        const offset = next;
+        next += pageSize;
+        try {
+          pages.set(offset, await readPage(offset, remainingPriority));
+        } catch (error) {
+          if (!failure) failure = { error };
+          stop.abort(error);
         }
-      };
-      await Promise.all([readRemaining(), readRemaining()]);
-      signal?.throwIfAborted();
-      while (pages.has(rows.length)) acceptPage(pages.get(rows.length), rows.length);
-      if (failure) throw failure.error;
-      pageSignal.throwIfAborted();
-    } else {
-      for (let offset = rows.length; offset < total; offset += pageSize)
-        acceptPage(await readPage(offset), offset);
-    }
+      }
+    };
+    await Promise.all([readRemaining(), readRemaining()]);
+    signal?.throwIfAborted();
+    while (pages.has(rows.length)) acceptPage(pages.get(rows.length), rows.length);
+    if (failure) throw failure.error;
+    pageSignal.throwIfAborted();
   };
   for (const [index, size] of sizes.entries()) {
     try {

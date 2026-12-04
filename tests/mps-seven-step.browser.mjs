@@ -95,14 +95,19 @@ test('MPS seven steps share the selected evaluation without legacy simulation co
 
 test('旧版评估恢复保留结果与导入，重新评估可生成产能明细', async (t) => {
   const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
-  const { page, frame } = await mpsPage(
+  const relationsReady = Promise.withResolvers();
+  t.after(relationsReady.resolve);
+  const { page, frame, calls } = await mpsPage(
     t,
     config,
-    ({ queryId }) => ({
-      rows: queryId.endsWith('.count') ? [{ total: 0 }] : [],
-      returnedColumns: queryId.endsWith('.count') ? ['total'] : config.queries[queryId].columns,
-      configVersion: 'legacy-evaluation-fixture',
-    }),
+    async ({ queryId }) => {
+      if (queryId === 'sku_capacity.count') await relationsReady.promise;
+      return {
+        rows: queryId.endsWith('.count') ? [{ total: 0 }] : [],
+        returnedColumns: queryId.endsWith('.count') ? ['total'] : config.queries[queryId].columns,
+        configVersion: 'legacy-evaluation-fixture',
+      };
+    },
     { time: '2026-12-04T12:00:00+08:00' },
   );
   const step = (title) => frame.locator('.ap-page-tab').filter({ hasText: title });
@@ -117,8 +122,16 @@ test('旧版评估恢复保留结果与导入，重新评估可生成产能明�
     ),
   });
   await step(capacity).click();
+  await expect.poll(() => calls.some(({ queryId }) => queryId === 'sku_capacity.count')).toBe(true);
+  await expect(frame.getByRole('button', { name: '输入准备中…', exact: true })).toBeDisabled();
+  relationsReady.resolve();
+  const relationReads = () =>
+    calls.filter(({ queryId }) => queryId === 'sku_capacity.count').length;
+  await expect(frame.getByRole('button', { name: '执行评估', exact: true })).toBeEnabled();
+  const initialReads = relationReads();
   await frame.getByRole('button', { name: '执行评估', exact: true }).click();
   await expect(series).toBeVisible();
+  assert.equal(relationReads(), initialReads);
   const before = await page.evaluate(() => window.readView());
   const savedAt = await page.evaluate(async () => {
     const database = await new Promise((resolve, reject) => {

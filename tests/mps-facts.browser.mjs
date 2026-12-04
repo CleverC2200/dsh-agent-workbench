@@ -305,17 +305,19 @@ test('full fact paging keeps zero and missing base distinct, without a failed sh
   assert(csv.includes('00000'));
   assert(!csv.includes('00200'));
 });
-test('历史实绩大页碰到返回上限时缩小该页，从原偏移继续完整取数', async (t) => {
-  const records = Array.from({ length: 740 }, (_, index) => ({
+test('历史实绩大页超限后从原偏移并行读取小页，保留完整结果', async (t) => {
+  const records = Array.from({ length: 940 }, (_, index) => ({
     [shipment + 'belong_base']: '基地甲',
     [shipment + 'material_code']: String(index).padStart(5, '0'),
-    [shipment + 'act_dl_qty_total']: index === 739 ? 11 : 1,
+    [shipment + 'act_dl_qty_total']: index === 939 ? 11 : 1,
   }));
+  const pendingPage = Promise.withResolvers();
+  t.after(pendingPage.resolve);
   const pages = [];
   const { frame } = await mpsPage(
     t,
     config,
-    (query) => {
+    async (query) => {
       if (query.queryId !== 'facts.history' || query.parameters.month !== '2023-11-01')
         return fixture(
           query,
@@ -325,19 +327,23 @@ test('历史实绩大页碰到返回上限时缩小该页，从原偏移继续�
       const { offset, page_size: size } = query.parameters;
       pages.push([offset, size]);
       if (offset === 500 && size > 200) throw Error('AI_GATEWAY_MCP_RESULT_TOO_LARGE');
+      if (offset === 500) await pendingPage.promise;
       return fixture(query, records);
     },
     { time: '2026-11-15T12:00:00+08:00' },
   );
   const history = frame.getByRole('region', { name: '历史同期发货', exact: true });
   await history.getByLabel('历史同期', { exact: true }).selectOption('3');
-  await expect(history).toContainText('发货数量：750件');
-  await expect(history).toContainText('当前期间740条');
+  await expect.poll(() => pages.some(([offset]) => offset === 700)).toBe(true);
+  pendingPage.resolve();
+  await expect(history).toContainText('发货数量：950件');
+  await expect(history).toContainText('当前期间940条');
   assert.deepEqual(pages, [
     [0, 500],
     [500, 500],
     [500, 200],
     [700, 200],
+    [900, 200],
   ]);
 });
 
@@ -385,8 +391,10 @@ test('truncated facts are rejected and a late historical period cannot overwrite
     frame.getByRole('region', { name: '销售提报', exact: true }).getByRole('alert'),
   ).toContainText('分页与计数不一致');
   const history = frame.getByRole('region', { name: '历史同期发货' });
+  await history.scrollIntoViewIfNeeded();
   await expect.poll(() => historyCalls).toBeGreaterThanOrEqual(1);
   await history.getByLabel('历史同期', { exact: true }).selectOption('2');
+  await history.getByLabel('历史同期', { exact: true }).scrollIntoViewIfNeeded();
   await expect(history.getByText('业务来源', { exact: true })).toBeVisible();
   release();
   await expect(history.getByLabel('历史同期', { exact: true })).toHaveValue('2');
@@ -531,6 +539,7 @@ test('an annual-source denial is visible for its complete fiscal scope while sal
     return fixture(query);
   });
   await assessment(frame);
+  await frame.getByRole('heading', { name: '销售提报占比', exact: true }).scrollIntoViewIfNeeded();
   await expect(frame.getByRole('region', { name: '销售提报占比', exact: true })).toContainText(
     '2 条源记录',
   );
@@ -574,6 +583,7 @@ test('source diagnostics use current plan-rate rows and full-year history for co
     return result;
   });
   await assessment(frame, '2026-10', ['001', '002']);
+  await frame.getByRole('heading', { name: '销售提报占比', exact: true }).scrollIntoViewIfNeeded();
   await expect(frame.getByRole('region', { name: '销售提报占比', exact: true })).toContainText(
     '4 条源记录',
   );
@@ -634,6 +644,7 @@ test('source detail joins product classifications and shows matched rows before 
     ),
   );
   await assessment(frame);
+  await frame.getByRole('heading', { name: '销售提报占比', exact: true }).scrollIntoViewIfNeeded();
   await expect(frame.getByRole('region', { name: '销售提报占比', exact: true })).toContainText(
     '2 条源记录',
   );

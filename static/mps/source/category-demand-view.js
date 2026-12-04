@@ -287,8 +287,6 @@ export function createCategoryDemand(
     const festivalMonths = new Set(festival?.months);
     const naturalActualMonths = result.recent.filter((month) => !festivalMonths.has(month));
     const option = festival?.selected ? festivalOptionValue(festival.selected) : '';
-    const waiting =
-      loading || blocked || ['loading', 'choose', 'failed'].includes(festival?.status);
     const festivalIssue = festival?.readError ? readFailure(festival.readError) : null;
     const useNaturalMonth = () =>
       update({ festivalBasis: undefined, festivalHistoryRead: undefined });
@@ -297,6 +295,11 @@ export function createCategoryDemand(
     const selectedRows = result.rows.filter((row) =>
       matchesCategories(row.category, selectedCategories),
     );
+    const showingPartial = loading && selectedRows.some((row) => row.quantity != null);
+    const waiting =
+      (loading && !showingPartial) ||
+      blocked ||
+      ['loading', 'choose', 'failed'].includes(festival?.status);
     const rows = result.rows.map((row, index) => {
       const missing = categoryDemandMissing(result, row);
       return {
@@ -470,6 +473,13 @@ export function createCategoryDemand(
           ),
         ),
         sourceExport?.error && h('p', { role: 'alert' }, sourceExport.error),
+        showingPartial &&
+          !waiting &&
+          h(
+            'p',
+            { role: 'status', className: 'dc-card-note' },
+            '已显示可计算结果，其他来源仍在读取。',
+          ),
         !showLoadingProgress &&
           shipmentSnapshot?.status === 'loading' &&
           h(
