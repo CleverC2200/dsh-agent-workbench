@@ -126,7 +126,13 @@ test('snapshot lists preserve genuine zero and unknown target independently', as
       };
     if (o.queryId === 'summary.base-plan')
       return {
-        rows: [{ month: '2026-11-01', inventory_version: '月初', usable_plan_rows: 1 }],
+        rows: [
+          {
+            month: '2026-11-01',
+            inventory_version: '月初',
+            usable_plan_rows: 1,
+          },
+        ],
         returnedColumns: cols,
         rejectedColumns: [],
         configVersion: 'fixed',
@@ -136,7 +142,10 @@ test('snapshot lists preserve genuine zero and unknown target independently', as
       rows: [
         { node_key: 'S0', inventory: 0, target: null, gap: null, daily: 0 },
         { node_key: 'S1', inventory: 100, target: 80, gap: 20, daily: 10 },
-      ].map((r) => ({ ...Object.fromEntries(cols.map((c) => [c, null])), ...r })),
+      ].map((r) => ({
+        ...Object.fromEntries(cols.map((c) => [c, null])),
+        ...r,
+      })),
       returnedColumns: cols,
       rejectedColumns: [],
       configVersion: 'fixed',
@@ -144,7 +153,12 @@ test('snapshot lists preserve genuine zero and unknown target independently', as
   };
   const result = await categoryTreeReader(daily, execute)(
     'base',
-    { date: '2026-11-09', level: 'sku', category: '汤圆', organization: '华南' },
+    {
+      date: '2026-11-09',
+      level: 'sku',
+      category: '汤圆',
+      organization: '华南',
+    },
     new AbortController().signal,
   );
   assert.equal(result.readDate, '2026-11-06');
@@ -160,7 +174,9 @@ test('company metadata denial remains an error while an independently authorized
   const execute = async (_, o) => {
     calls.push(o.queryId);
     if (o.queryId === 'summary.snapshot')
-      throw Object.assign(Error('company denied'), { code: 'DATA_PERMISSION_DENIED' });
+      throw Object.assign(Error('company denied'), {
+        code: 'DATA_PERMISSION_DENIED',
+      });
     assert.ok(
       o.queryId === 'source.dealer-stock-date' || o.queryId.startsWith('dealer.stock.'),
       'denied company resources must not be retried',
@@ -361,7 +377,7 @@ test('a delayed shared first-screen query leaves capacity for base turnover in t
   const parts = await loading;
   assert.equal(parts.base.snapshotDate, metadata.stock_date);
   assert.equal(parts.health.errorCode, 'GEA_SQL_QUERY_TIMEOUT');
-  assert.equal(calls.filter((id) => id === 'summary.first-screen').length, 1);
+  assert.equal(calls.filter((id) => id === 'summary.first-screen').length, 2);
   assert.ok(!calls.includes('source.branch-stock-date'));
 });
 
@@ -381,8 +397,15 @@ test('category lists reuse the authorized plan for the matching batch and isolat
     }
     throw Error('Unexpected query ' + options.queryId);
   };
-  await readConfiguredOverview(scoped, metadata.business_date, '', { execute, viewIds: ['base'] });
-  const input = { date: metadata.business_date, snapshot: metadata.stock_date, level: 'category' };
+  await readConfiguredOverview(scoped, metadata.business_date, '', {
+    execute,
+    viewIds: ['base'],
+  });
+  const input = {
+    date: metadata.business_date,
+    snapshot: metadata.stock_date,
+    level: 'category',
+  };
   const result = await categoryTreeReader(scoped, execute)(
     'base',
     input,
@@ -399,4 +422,37 @@ test('category lists reuse the authorized plan for the matching batch and isolat
     categoryTreeReader(scoped, restricted)('base', input, new AbortController().signal),
     { code: 'DATA_PERMISSION_DENIED' },
   );
+});
+
+test('published branch category reads its batch before the overview returns', async () => {
+  const calls = [];
+  const execute = async (_, options) => {
+    calls.push(options.queryId);
+    if (options.queryId === 'summary.snapshot') return snapshotReply(options);
+    assert.equal(options.queryId, 'snapshot.category-tree.branch');
+    assert.equal(options.values.summary_batch_id, metadata.batch_id);
+    assert.equal(options.values.stat_date, metadata.stock_date);
+    return { ...snapshotReply(options), rows: [] };
+  };
+  const result = await categoryTreeReader(config, execute)(
+    'branch',
+    { date: metadata.business_date, level: 'category' },
+    new AbortController().signal,
+  );
+  assert.deepEqual(calls, ['summary.snapshot', 'snapshot.category-tree.branch']);
+  assert.deepEqual(result.rows, []);
+});
+
+test('all concurrent snapshot consumers recover from one transport timeout together', async () => {
+  let calls = 0;
+  const execute = async (_, options) => {
+    assert.equal(options.queryId, 'summary.snapshot');
+    if (++calls === 1) throw Object.assign(Error('timeout'), { code: 'GEA_SQL_QUERY_TIMEOUT' });
+    return snapshotReply(options);
+  };
+  const results = await Promise.all(
+    Array.from({ length: 4 }, () => createAgentQueries(config, execute).snapshot()),
+  );
+  assert.equal(calls, 2);
+  assert.ok(results.every((row) => row.batchId === metadata.batch_id));
 });

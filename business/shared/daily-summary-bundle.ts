@@ -196,7 +196,9 @@ export async function executeDailyBundle(
           result.rows.some((row: any) => Number(row.bundle_scope_total) !== count) ||
           result.rows.length !== Math.min(bundle.maxRows, Math.max(0, count - offset))
         )
-          throw Object.assign(Error('首屏汇总分页不完整'), { code: 'RESULT_INCOMPLETE' });
+          throw Object.assign(Error('首屏汇总分页不完整'), {
+            code: 'RESULT_INCOMPLETE',
+          });
         if (
           first &&
           (count !== total ||
@@ -230,7 +232,9 @@ export async function executeDailyBundle(
             rows.filter((row: any) => row.bundle_present != null).length !== total ||
             (total === 0 && rows.length !== 1)
           )
-            throw Object.assign(Error('首屏汇总返回不完整'), { code: 'RESULT_INCOMPLETE' });
+            throw Object.assign(Error('首屏汇总返回不完整'), {
+              code: 'RESULT_INCOMPLETE',
+            });
         }
         return result;
       })
@@ -293,7 +297,7 @@ export async function executeDailyBundle(
     if (abort) options.signal?.removeEventListener('abort', abort);
     if (--current.users === 0 && !current.settled) {
       current.controller.abort();
-      cache.delete(key);
+      if (cache.get(key) === current) cache.delete(key);
     }
   }
 }

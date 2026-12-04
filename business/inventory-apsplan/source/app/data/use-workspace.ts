@@ -5,11 +5,19 @@ import { createGeaWorkspace } from './gea-workspace';
 import { readMockWorkspace } from './mock-workspace';
 import { deriveMetrics, type MetricData } from 'dsh-agent-manage/aps-compute/metrics';
 type Data = MetricData & { readAt: string; limitations: string[] };
-type ProductScope = { mode: 'category' | 'base'; categories: string[]; items: string[] };
+type ProductScope = {
+  mode: 'category' | 'base';
+  categories: string[];
+  items: string[];
+};
 
 type Result = {
   loadedScope?: ProductScope;
-  sourcePending?: { current?: string[]; previous?: string[]; annual?: string[] };
+  sourcePending?: {
+    current?: string[];
+    previous?: string[];
+    annual?: string[];
+  };
   key: string;
   data: Data | null;
   previous: Data | null;
@@ -41,7 +49,11 @@ export function useWorkspace(
 ) {
   const periodKey = JSON.stringify([date, granularity, summary, detailMode, productScope?.mode]);
 
-  const requested = useRef({ periodKey, categories: new Set<string>(), items: new Set<string>() });
+  const requested = useRef({
+    periodKey,
+    categories: new Set<string>(),
+    items: new Set<string>(),
+  });
   if (requested.current.periodKey !== periodKey)
     requested.current = { periodKey, categories: new Set(), items: new Set() };
   for (const category of productScope?.categories ?? []) requested.current.categories.add(category);
@@ -114,15 +126,19 @@ export function useWorkspace(
       const id = ++generation.current;
       const current = () => active && id === generation.current && !signal.aborted;
       let loaded: Data | null = samePeriod(lastData.current.key) ? lastData.current.data : null;
+      let comparisonError = '';
       function publish(data: Data, busy: boolean) {
         const sourcePending = data.sections
           .filter(
             (section) =>
               busy &&
               (section.status === 'loading' ||
-                ((section as { partial?: boolean }).partial && !section.error)),
+                ('partial' in section &&
+                  section.partial === true &&
+                  !('error' in section && section.error))),
           )
           .map((section) => section.id);
+        const dashboardBusy = busy && sourcePending.some((id) => id !== 'pending');
         data = retainLoadingSections(data, loaded);
         loaded = data;
         const failures = data.sections.filter((section) => section.status === 'error');
@@ -135,12 +151,14 @@ export function useWorkspace(
             }) =>
               `${section.label || section.id}：${section.error?.message || '读取失败'}（${section.error?.code || 'QUERY_FAILED'}）`,
           )
+          .concat(comparisonError)
+          .filter(Boolean)
           .join('；');
         setResult((old) => ({
           key,
           data,
           error,
-          busy,
+          busy: dashboardBusy,
           loadedScope: samePeriod(old.key) ? old.loadedScope : undefined,
           sourcePending: { ...old.sourcePending, current: sourcePending },
           comparisonBusy: samePeriod(old.key) && old.comparisonBusy,
@@ -151,7 +169,13 @@ export function useWorkspace(
           {
             realData: !APS_MOCK,
             simulated: APS_MOCK,
-            status: busy ? 'loading' : failures.length ? 'partial' : APS_MOCK ? 'mock' : 'ready',
+            status: sourcePending.length
+              ? 'loading'
+              : failures.length
+                ? 'partial'
+                : APS_MOCK
+                  ? 'mock'
+                  : 'ready',
             period: input,
             readAt: data.readAt,
             metrics: deriveMetrics(data),
@@ -166,7 +190,14 @@ export function useWorkspace(
       }
       setResult((old) =>
         samePeriod(old.key)
-          ? { ...old, key, sourcePending: undefined, error: '', busy: true, comparisonBusy: true }
+          ? {
+              ...old,
+              key,
+              sourcePending: undefined,
+              error: '',
+              busy: true,
+              comparisonBusy: true,
+            }
           : {
               key,
               data: null,
@@ -179,9 +210,14 @@ export function useWorkspace(
       );
       setLiveContext({ realData: !!loaded, status: 'loading', period: input });
       try {
+        let finishComparison!: () => void;
+        const comparisonReady = new Promise<void>((resolve) => {
+          finishComparison = resolve;
+        });
         const dataRead = workspace({
           ...input,
           refresh,
+          comparisonReady,
           signal,
           onProgress: (data: Data) => {
             if (current()) publish(data, true);
@@ -217,33 +253,38 @@ export function useWorkspace(
                 }),
               }));
           },
-        }).then(
-          (comparison) => ({ comparison }),
-          (error) => ({ error }),
-        );
+        })
+          .then(
+            (comparison) => {
+              if (current())
+                setResult((r) => ({
+                  ...r,
+                  ...comparison,
+                  comparisonBusy: false,
+                  sourcePending: {
+                    ...r.sourcePending,
+                    previous: [],
+                    annual: [],
+                  },
+                }));
+            },
+            (error) => {
+              if (!current()) return;
+              comparisonError = '对比期读取失败：' + String(error);
+              setResult((r) => ({
+                ...r,
+                comparisonBusy: false,
+                sourcePending: { ...r.sourcePending, previous: [], annual: [] },
+                error: [r.error, comparisonError].filter(Boolean).join('；'),
+              }));
+            },
+          )
+          .finally(finishComparison);
         const data: Data = await dataRead;
         if (!current()) return;
         publish(data, false);
-        const comparisonResult = await comparisonRead;
-        if (!current()) return;
-        if ('comparison' in comparisonResult)
-          setResult((r) => ({
-            ...r,
-            ...comparisonResult.comparison,
-            comparisonBusy: false,
-            loadedScope: requestedScope,
-            sourcePending: { ...r.sourcePending, previous: [], annual: [] },
-          }));
-        else
-          setResult((r) => ({
-            ...r,
-            comparisonBusy: false,
-            loadedScope: requestedScope,
-            sourcePending: { ...r.sourcePending, previous: [], annual: [] },
-            error: [r.error, '对比期读取失败：' + String(comparisonResult.error)]
-              .filter(Boolean)
-              .join('；'),
-          }));
+        await comparisonRead;
+        if (current()) setResult((r) => ({ ...r, loadedScope: requestedScope }));
       } catch (error) {
         if (signal.aborted && active && id === generation.current) {
           setResult({
@@ -255,7 +296,11 @@ export function useWorkspace(
             busy: false,
             comparisonBusy: false,
           });
-          setLiveContext({ realData: false, status: 'cancelled', period: input });
+          setLiveContext({
+            realData: false,
+            status: 'cancelled',
+            period: input,
+          });
         } else if (current()) {
           setResult({
             key,
@@ -280,7 +325,11 @@ export function useWorkspace(
       lastData.current = { key: '', data: null };
       controller?.abort();
       ++generation.current;
-      setLiveContext({ realData: false, status: 'identity-changed', period: input });
+      setLiveContext({
+        realData: false,
+        status: 'identity-changed',
+        period: input,
+      });
       setResult({
         key,
         data: null,
@@ -314,7 +363,13 @@ export function useWorkspace(
     result.key === key
       ? result
       : samePeriod(result.key)
-        ? { ...result, key, sourcePending: undefined, busy: enabled, comparisonBusy: enabled }
+        ? {
+            ...result,
+            key,
+            sourcePending: undefined,
+            busy: enabled,
+            comparisonBusy: enabled,
+          }
         : {
             key,
             data: null,

@@ -71,6 +71,41 @@ test('QLL 只保留品类与组织结构，不加载已移除的趋势与缺口'
     false,
   );
 });
+test('QLL 分仓组织列表只在成功返回零条时显示空提示', async (t) => {
+  const pending = Promise.withResolvers();
+  t.after(pending.resolve);
+  let outcome = 'empty';
+  const { frame } = await mount(t, 'qll', 1280, async (query, result) => {
+    if (query.queryId !== 'branch-structure.atomic') return result;
+    await pending.promise;
+    if (outcome === 'failure') throw new Error('QUERY_FAILED');
+    if (outcome === 'empty') {
+      return {
+        ...result,
+        rows: [{ ...result.rows[0], page_scope_total: 0, page_row_present: null }],
+      };
+    }
+    return { ...result, rows: [{ ...result.rows[0], warehouse_name: '济南分仓' }] };
+  });
+  await frame.getByRole('tab', { name: '组织结构' }).click();
+  await frame.getByRole('button', { name: '分仓库存明细' }).click();
+  const list = frame.getByRole('region', { name: '分仓', exact: true });
+  const empty = list.getByText('暂无符合条件的数据', { exact: true });
+  await expect(list.getByRole('status', { name: '表格加载中' })).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  pending.resolve();
+  await expect(list).toHaveAttribute('aria-busy', 'false');
+  await expect(empty).toBeVisible();
+  outcome = 'failure';
+  await list.getByRole('button', { name: '查询', exact: true }).click();
+  await expect(list.getByRole('alert')).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  outcome = 'available';
+  await list.getByRole('button', { name: '重新加载数据' }).click();
+  await expect(list.locator('tbody')).toContainText('济南分仓');
+  await expect(list.getByRole('alert')).toHaveCount(0);
+  await expect(empty).toHaveCount(0);
+});
 const styles = (
   await Promise.all(['theme/tokens.css', 'theme/html-defaults.css'].map((p) => readFile(p, 'utf8')))
 ).join('\n');

@@ -426,6 +426,7 @@ export function Table<_T = any>({
   columns = [],
   data = [],
   rowKey = 'key',
+  showEmpty = true,
   pagination = false,
   loading,
   onRow,
@@ -544,7 +545,7 @@ export function Table<_T = any>({
               )}
             </tbody>
           </table>
-          {!rows.length && <p>暂无符合条件的数据</p>}
+          {!loading && showEmpty && !rows.length && <p>暂无符合条件的数据</p>}
         </div>
       </div>
       {pagination && (

@@ -1,4 +1,4 @@
-import { sqlQueryError } from './query-error.js';
+import { sqlQueryError, isInventoryTransportFailure } from './query-error.js';
 let context;
 let channel,
   sequence = 0;
@@ -148,9 +148,17 @@ window.addEventListener('message', (event) => {
       clearTimeout(item.timer);
       item.cleanup?.();
       if (message.error) {
-        const error =
-          item.method === 'sql' ? sqlQueryError(Error(message.error)) : Error(message.error);
-        if (item.method === 'sql' || item.method === 'workspace')
+        const raw =
+          typeof message.error === 'string'
+            ? Error(message.error)
+            : Object.assign(Error(message.error.message || '读取失败'), {
+                code: message.error.code,
+              });
+        const error = item.method === 'sql' ? sqlQueryError(raw) : raw;
+        if (
+          (item.method === 'sql' || item.method === 'workspace') &&
+          !(item.deferTransportWarning && isInventoryTransportFailure(raw))
+        )
           window.dispatchEvent(
             new CustomEvent('gea-query-warning', {
               detail: { message: error.message.slice(0, 600) },
@@ -214,14 +222,21 @@ window.addEventListener('message', (event) => {
         .then(async () => {
           if (!handler) throw Error('页面未注册该操作');
           controller.signal.throwIfAborted();
-          const result = await handler(message.arguments, { signal: controller.signal });
+          const result = await handler(message.arguments, {
+            signal: controller.signal,
+          });
           controller.signal.throwIfAborted();
           if (context?.session !== session) throw Error('PAGE_SESSION_CHANGED');
           return result;
         })
         .then(
           (result) =>
-            ownerChannel.postMessage({ type: 'invoked', id: message.id, session, result }),
+            ownerChannel.postMessage({
+              type: 'invoked',
+              id: message.id,
+              session,
+              result,
+            }),
           (error) =>
             ownerChannel.postMessage({
               type: 'invoked',
@@ -274,7 +289,14 @@ export async function call(method, parameters = {}, options = {}) {
       const error = Error('业务请求超时');
       reject(method === 'sql' ? sqlQueryError(error) : error);
     }, 120000);
-    pending.set(id, { resolve, reject, timer, method, cleanup });
+    pending.set(id, {
+      resolve,
+      reject,
+      timer,
+      method,
+      cleanup,
+      deferTransportWarning: options.deferTransportWarning,
+    });
     options.signal?.addEventListener('abort', abort, { once: true });
     channel.postMessage({
       type: 'request',
@@ -308,7 +330,12 @@ export function action(name, description, handler, { effect } = {}) {
       : undefined;
   void ready.then(() => {
     if (handlers.get(name) === handler && context?.session)
-      channel.postMessage({ type: 'register', name, description, session: context.session });
+      channel.postMessage({
+        type: 'register',
+        name,
+        description,
+        session: context.session,
+      });
   });
   return () => {
     if (handlers.get(name) === handler) handlers.delete(name);

@@ -6,7 +6,10 @@ import { qllPublishedDate } from './qll-published-date';
 import { readConfiguredTargetScope, targetPlanVersionsQuery } from './configured-target-scope';
 
 export type ChainLayer = 'base' | 'branch' | 'customer';
-export type TreeRow = Record<string, any> & { node_key: string; node_name: string };
+export type TreeRow = Record<string, any> & {
+  node_key: string;
+  node_name: string;
+};
 export const layerLabels: Record<ChainLayer, string> = {
   base: '基地',
   branch: '分仓',
@@ -36,7 +39,11 @@ export function treeRatio(numerator: unknown, denominator: unknown) {
   return n === null || d === null || d <= 0 ? null : n / d;
 }
 
-export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredExecution) {
+export function categoryTreeReader(
+  config: AgentSqlConfig,
+  execute?: ConfiguredExecution,
+  shareOverviewPlan = false,
+) {
   return async (
     layer: ChainLayer,
     input: {
@@ -54,14 +61,24 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
     signal: AbortSignal,
   ) => {
     const freshAfter = configuredQueryFreshAfter();
-    const client = createAgentQueries(config, execute, { freshAfter, businessDate: input.date });
+    const client = createAgentQueries(config, execute, {
+      freshAfter,
+      businessDate: input.date,
+    });
     const requestedDate = input.date;
     if (layer !== 'customer')
-      input = { ...input, date: await qllPublishedDate(config, input.date, { execute, signal }) };
+      input = {
+        ...input,
+        date: await qllPublishedDate(config, input.date, { execute, signal }),
+      };
     let id = `category-tree.${layer}`;
     const query = client.config.queries[id];
     if (!query) throw Error('品类下钻查询未装载，请更新全链库存插件');
     let snapshot = input.snapshot;
+    if (!snapshot && layer !== 'customer' && config.dailySummary && query.summaryRoute) {
+      const batch = await client.snapshot({ signal });
+      if (batch.kind === 'ready' && batch.businessDate === input.date) snapshot = batch.stockDate;
+    }
     if (!snapshot) {
       const quick = layer !== 'customer' && config.overviewQuickStock;
       const source =
@@ -84,10 +101,17 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
         ? result.rows.find((row) => row.location_type === layerLabels[layer])?.snapshot_date
         : result.rows[0]?.day?.slice(0, 10);
       if (snapshot && (!/^20\d{2}-\d{2}-\d{2}$/.test(snapshot) || snapshot > input.date))
-        throw Object.assign(Error('库存快照日期无效'), { code: 'INVALID_SOURCE_DATE' });
+        throw Object.assign(Error('库存快照日期无效'), {
+          code: 'INVALID_SOURCE_DATE',
+        });
     }
     if (!snapshot)
-      return { rows: [] as TreeRow[], hasNext: false, snapshot: undefined, readDate: input.date };
+      return {
+        rows: [] as TreeRow[],
+        hasNext: false,
+        snapshot: undefined,
+        readDate: input.date,
+      };
     const values: Record<string, any> = {};
     for (const [key, spec] of Object.entries(query.parameterSpec) as [string, any][]) {
       let value = structuredClone(query.request.parameters[key]);
@@ -122,11 +146,19 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
         const published = publishedBasePlan(planConfig, execute, freshAfter);
         plan = published.get(batch.batchId);
         if (!plan) {
-          const result = await client.read(
-            'summary.base-plan',
-            { summary_batch_id: batch.batchId },
-            { signal, requiredColumns: planQuery.resultColumns },
-          );
+          const useTurnover = shareOverviewPlan && client.config.queries['summary.base-turnover'];
+          const planId = useTurnover ? 'summary.base-turnover' : 'summary.base-plan';
+          const planInputs = useTurnover
+            ? {
+                summary_batch_id: batch.batchId,
+                stock_date: batch.stockDate,
+                stock_month: batch.stockDate.slice(0, 7) + '-01',
+              }
+            : { summary_batch_id: batch.batchId };
+          const result = await client.read(planId, planInputs, {
+            signal,
+            requiredColumns: client.config.queries[planId].resultColumns,
+          });
           plan = published.remember(batch.batchId, result.rows);
         }
         if (!plan)

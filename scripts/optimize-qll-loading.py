@@ -11,6 +11,26 @@ from sqlglot.optimizer.pushdown_projections import pushdown_projections
 ROOT = Path(__file__).resolve().parents[1]
 PATH = ROOT / 'business/inventory-qll/sql.config.json'
 
+def historical_base_tree(source):
+    query = copy.deepcopy(source)
+    query.pop('summaryRoute', None)
+    query['title'] = '历史基地品类明细'
+    sql = query['request']['sql']
+    for start, end in (
+        ('rolling_shipments AS (', 'stock_rows AS ('),
+        ('order_rows AS (WITH source_records', 'sku_rows AS ('),
+        (' LEFT JOIN order_metrics AS o ON o.base = s.base', ' WHERE (:gea_p3000 = FALSE OR s.risk'),
+    ):
+        if sql.count(start) != 1 or sql.count(end) != 1:
+            raise ValueError('BASE_CATEGORY_TREE_SOURCE_CHANGED')
+        left = sql.index(start)
+        sql = sql[:left] + sql[sql.index(end, left):]
+    parameters = set(re.findall(r':(gea_p\d+)\b', sql))
+    query['request']['sql'] = sql
+    query['request']['parameters'] = {k: v for k, v in query['request']['parameters'].items() if k in parameters}
+    query['parameterSpec'] = {k: v for k, v in query['parameterSpec'].items() if k in parameters}
+    return query
+
 def optimize(config):
     config = copy.deepcopy(config)
     queries = config['queries']
@@ -39,6 +59,17 @@ FROM {prefix}_quantities AS q CROSS JOIN {prefix}_latest AS l WHERE l.day_key IS
     for query_id in ['overview.quick-stock', 'health.cards', 'branch-health.cards',
                      'branch-turnover.cards', 'base_shipments.summary', 'overview.orders-by-pickup']:
         queries[query_id]['priority'] = 30
+
+    exact = copy.deepcopy(queries['overview.quick-stock'])
+    exact.pop('summaryRoute', None)
+    exact['title'] = '按指定日读取基地与分仓库存'
+    exact_sql = exact['request']['sql'].replace('b.month_date <= ' + date, 'b.month_date = ' + date)
+    for prefix in ('base', 'branch'):
+        exact_sql = exact_sql.replace(f'(SELECT l.day_key AS day_key FROM {prefix}_latest AS l)', date)
+    exact['request']['sql'] = exact_sql
+    queries['overview.stock-on-day'] = exact
+    if 'category-tree.base' in queries:
+        queries['history.category-tree.base'] = historical_base_tree(queries['category-tree.base'])
 
     turnover = queries['branch-turnover.cards']
     tree = sqlglot.parse_one(turnover['request']['sql'], read='postgres')
