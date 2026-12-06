@@ -49209,7 +49209,14 @@
     "lantern.accuracy": {
       "title": "汤圆销售提报准确率和达成率",
       "parameterSpec": {
-        "gea_p3": { "name": "end_exclusive", "type": "string", "format": "YYYYMMDD", "example": "20261201", "required": true, "nullable": false },
+        "gea_p3": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "example": "20261201",
+          "required": true,
+          "nullable": false
+        },
         "gea_p1": {
           "name": "start_month",
           "type": "string",
@@ -49283,7 +49290,14 @@
     "lantern.accuracy.count": {
       "title": "汤圆销售提报准确率和达成率计数",
       "parameterSpec": {
-        "gea_p3": { "name": "end_exclusive", "type": "string", "format": "YYYYMMDD", "example": "20261201", "required": true, "nullable": false },
+        "gea_p3": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "example": "20261201",
+          "required": true,
+          "nullable": false
+        },
         "gea_p1": {
           "name": "start_month",
           "type": "string",
@@ -49843,8 +49857,22 @@
     "lantern.customer-inventory": {
       "title": "汤圆客户库存分客户明细",
       "parameterSpec": {
-        "gea_p46": { "name": "filter_skus", "type": "boolean", "example": false, "required": true, "nullable": false },
-        "gea_p47": { "name": "selected_skus", "type": "array", "items": "string", "minItems": 1, "example": ["10000001"], "required": true, "nullable": false },
+        "gea_p46": {
+          "name": "filter_skus",
+          "type": "boolean",
+          "example": false,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p47": {
+          "name": "selected_skus",
+          "type": "array",
+          "items": "string",
+          "minItems": 1,
+          "example": ["10000001"],
+          "required": true,
+          "nullable": false
+        },
         "gea_p1": {
           "name": "stat_date",
           "type": "string",
@@ -49956,8 +49984,22 @@
     "lantern.customer-inventory.count": {
       "title": "汤圆客户库存分客户明细总数",
       "parameterSpec": {
-        "gea_p46": { "name": "filter_skus", "type": "boolean", "example": false, "required": true, "nullable": false },
-        "gea_p47": { "name": "selected_skus", "type": "array", "items": "string", "minItems": 1, "example": ["10000001"], "required": true, "nullable": false },
+        "gea_p46": {
+          "name": "filter_skus",
+          "type": "boolean",
+          "example": false,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p47": {
+          "name": "selected_skus",
+          "type": "array",
+          "items": "string",
+          "minItems": 1,
+          "example": ["10000001"],
+          "required": true,
+          "nullable": false
+        },
         "gea_p1": {
           "name": "stat_date",
           "type": "string",
@@ -51711,7 +51753,14 @@
     "lantern.product-accuracy.count": {
       "title": "汤圆销售提报商品明细计数",
       "parameterSpec": {
-        "gea_p3": { "name": "end_exclusive", "type": "string", "format": "YYYYMMDD", "example": "20261201", "required": true, "nullable": false },
+        "gea_p3": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "example": "20261201",
+          "required": true,
+          "nullable": false
+        },
         "gea_p1": {
           "name": "start_month",
           "type": "string",
@@ -51751,7 +51800,14 @@
     "lantern.product-accuracy": {
       "title": "汤圆销售提报商品明细",
       "parameterSpec": {
-        "gea_p3": { "name": "end_exclusive", "type": "string", "format": "YYYYMMDD", "example": "20261201", "required": true, "nullable": false },
+        "gea_p3": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "example": "20261201",
+          "required": true,
+          "nullable": false
+        },
         "gea_p1": {
           "name": "start_month",
           "type": "string",
@@ -52851,7 +52907,14 @@
     "lantern.sales-org-accuracy": {
       "title": "汤圆销售提报销售组织汇总",
       "parameterSpec": {
-        "gea_p3": { "name": "end_exclusive", "type": "string", "format": "YYYYMMDD", "example": "20261201", "required": true, "nullable": false },
+        "gea_p3": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "example": "20261201",
+          "required": true,
+          "nullable": false
+        },
         "gea_p1": {
           "name": "start_month",
           "type": "string",
@@ -52927,7 +52990,14 @@
     "lantern.sales-org-accuracy.count": {
       "title": "汤圆销售提报销售组织汇总行数",
       "parameterSpec": {
-        "gea_p3": { "name": "end_exclusive", "type": "string", "format": "YYYYMMDD", "example": "20261201", "required": true, "nullable": false },
+        "gea_p3": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "example": "20261201",
+          "required": true,
+          "nullable": false
+        },
         "gea_p1": {
           "name": "start_month",
           "type": "string",
@@ -52967,7 +53037,14 @@
     "lantern.sales-org-sku-accuracy": {
       "title": "汤圆销售提报销售组内 SKU 明细",
       "parameterSpec": {
-        "gea_p3": { "name": "end_exclusive", "type": "string", "format": "YYYYMMDD", "example": "20261201", "required": true, "nullable": false },
+        "gea_p3": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "example": "20261201",
+          "required": true,
+          "nullable": false
+        },
         "gea_p1": {
           "name": "start_month",
           "type": "string",
@@ -53065,7 +53142,14 @@
     "lantern.sales-org-sku-accuracy.count": {
       "title": "汤圆销售提报销售组内 SKU 明细行数",
       "parameterSpec": {
-        "gea_p3": { "name": "end_exclusive", "type": "string", "format": "YYYYMMDD", "example": "20261201", "required": true, "nullable": false },
+        "gea_p3": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "example": "20261201",
+          "required": true,
+          "nullable": false
+        },
         "gea_p1": {
           "name": "start_month",
           "type": "string",
