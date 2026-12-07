@@ -1022,72 +1022,72 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
     <div className={styles.shell}>
       <section ref={boardRef} className={styles.boardPanel} aria-label="业务看板">
         <BusinessToolbar
-          navigation={
-            overviewWorkspace &&
-            !dashboardLoading &&
-            !overviewLoading &&
-            !dashboardError &&
-            !overviewError ? (
-              <div
-                className={styles.sourceScope}
-                aria-label="当前库存数据口径"
-                title={overviewWorkspace.versionSummary.planScope}
-              >
-                <span>目标月份：{overviewWorkspace.versionSummary.targetMonth}</span>
-                <span>版本：{overviewWorkspace.versionSummary.currentVersion}</span>
-                <span title="库存快照取每日 09:00（北京时间）数据">
-                  库存快照：
-                  {stockSnapshots.length
-                    ? stockSnapshots.map((day, index) => (
-                        <Fragment key={day}>
-                          {index > 0 && '、'}
-                          <InventorySnapshotTime day={day} />
-                        </Fragment>
-                      ))
-                    : '未返回'}
-                </span>
-              </div>
-            ) : undefined
-          }
           filters={
-            <Dropdown
-              trigger="click"
-              position="bl"
-              droplist={
-                <Menu
-                  className={styles.objectMenu}
-                  selectedKeys={selectedPathKeys}
-                  onClickMenuItem={(key) => togglePath(String(key))}
-                >
-                  {[ALL_VISIBLE_BASES, ...basePaths].map((path) => {
-                    const checked = selectedPathKeys.includes(path);
-                    return (
-                      <Menu.Item key={path}>
-                        <span className={styles.objectOption}>
-                          <span
-                            className={`${styles.objectCheckbox} ${checked ? styles.objectCheckboxChecked : ''}`}
-                            aria-hidden="true"
-                          >
-                            {checked ? '✓' : ''}
+            <>
+              <Dropdown
+                trigger="click"
+                position="bl"
+                droplist={
+                  <Menu
+                    className={styles.objectMenu}
+                    selectedKeys={selectedPathKeys}
+                    onClickMenuItem={(key) => togglePath(String(key))}
+                  >
+                    {[ALL_VISIBLE_BASES, ...basePaths].map((path) => {
+                      const checked = selectedPathKeys.includes(path);
+                      return (
+                        <Menu.Item key={path}>
+                          <span className={styles.objectOption}>
+                            <span
+                              className={`${styles.objectCheckbox} ${checked ? styles.objectCheckboxChecked : ''}`}
+                              aria-hidden="true"
+                            >
+                              {checked ? '✓' : ''}
+                            </span>
+                            {path === ALL_VISIBLE_BASES ? '全部可见基地' : path}
                           </span>
-                          {path === ALL_VISIBLE_BASES ? '全部可见基地' : path}
-                        </span>
-                      </Menu.Item>
-                    );
-                  })}
-                </Menu>
-              }
-            >
-              <Button
-                size="small"
-                disabled={dashboardLoading || basePaths.length === 0}
-                className={styles.objectSelect}
-                aria-label={`切换当前对象，当前为${pathTitle}`}
+                        </Menu.Item>
+                      );
+                    })}
+                  </Menu>
+                }
               >
-                <span>{pathTitle}</span>
-                <IconDown />
-              </Button>
-            </Dropdown>
+                <Button
+                  size="small"
+                  disabled={dashboardLoading || basePaths.length === 0}
+                  className={styles.objectSelect}
+                  aria-label={`切换当前对象，当前为${pathTitle}`}
+                >
+                  <span>{pathTitle}</span>
+                  <IconDown />
+                </Button>
+              </Dropdown>
+              {overviewWorkspace &&
+              !dashboardLoading &&
+              !overviewLoading &&
+              !dashboardError &&
+              !overviewError ? (
+                <div
+                  className={styles.sourceScope}
+                  aria-label="当前库存数据口径"
+                  title={overviewWorkspace.versionSummary.planScope}
+                >
+                  <span>目标月份：{overviewWorkspace.versionSummary.targetMonth}</span>
+                  <span>版本：{overviewWorkspace.versionSummary.currentVersion}</span>
+                  <span title="库存快照取每日 09:00（北京时间）数据">
+                    库存快照：
+                    {stockSnapshots.length
+                      ? stockSnapshots.map((day, index) => (
+                          <Fragment key={day}>
+                            {index > 0 && '、'}
+                            <InventorySnapshotTime day={day} />
+                          </Fragment>
+                        ))
+                      : '未返回'}
+                  </span>
+                </div>
+              ) : undefined}
+            </>
           }
           actions={
             <>
