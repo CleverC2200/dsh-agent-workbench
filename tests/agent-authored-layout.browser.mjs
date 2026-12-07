@@ -236,6 +236,7 @@ for (const width of [1280, 900, 760]) {
       if (
         [
           'overview.stock',
+          'overview.stock-with-date',
           'page.stock-overview',
           'drill.organization.stock',
           'drill.product.stock',
@@ -1061,6 +1062,7 @@ for (const [quantity, demand, expected] of [
       if (
         [
           'overview.stock',
+          'overview.stock-with-date',
           'page.stock-overview',
           'drill.organization.stock',
           'drill.product.stock',

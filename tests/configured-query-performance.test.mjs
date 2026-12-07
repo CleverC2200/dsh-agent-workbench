@@ -594,7 +594,7 @@ test('a headline read retries one time on transient gateway errors and never ret
   }
 });
 
-test('production headline uses one complete stock read and falls back to the same snapshot on failure', async () => {
+test('production headline reads the latest stock in one statement and preserves fallback paths', async () => {
   const input = {
     start: '2026-10-01',
     end: '2026-10-23',
@@ -603,35 +603,73 @@ test('production headline uses one complete stock read and falls back to the sam
     summary: true,
     headline: 'production',
   };
-  for (const fullRejected of [false, true]) {
+  for (const outcome of ['ready', 'field-denied', 'no-month-snapshot']) {
     const calls = [],
       progress = [];
     const execute = async (_, { queryId, values }) => {
       calls.push(queryId);
       if (queryId === 'source.stock-date')
-        return { configVersion: 'v1', rows: [{ day: '2026-10-22' }] };
-      assert.equal(values.stock_date, '2026-10-22');
-      if (queryId === 'overview.stock' && fullRejected)
-        throw Object.assign(Error('target field unavailable'), { code: 'FIELD_NOT_PUBLISHED' });
+        return {
+          configVersion: 'v1',
+          rows: [{ day: outcome === 'no-month-snapshot' ? null : '2026-10-22' }],
+        };
+      if (queryId === 'source.previous-stock-date')
+        return { configVersion: 'v1', rows: [{ day: '2026-09-30' }] };
+      if (queryId === 'overview.stock-with-date') {
+        assert.equal(values.stock_date, '2026-10-23');
+        if (outcome === 'field-denied')
+          throw Object.assign(Error('target field unavailable'), { code: 'FIELD_NOT_PUBLISHED' });
+        if (outcome === 'no-month-snapshot') return { configVersion: 'v1', rows: [] };
+      } else {
+        assert.equal(
+          values.stock_date,
+          outcome === 'no-month-snapshot' ? '2026-09-30' : '2026-10-22',
+        );
+      }
       const row = Object.fromEntries(
         config.queries[queryId].resultColumns.map((field) => [field, 0]),
       );
       return {
         configVersion: 'v1',
-        rows: [{ ...row, base: '郑州', category: '汤圆', inventory: 100 }],
+        rows: [
+          {
+            ...row,
+            base: '郑州',
+            category: '汤圆',
+            inventory: 100,
+            source_date: outcome === 'no-month-snapshot' ? '2026-09-30' : '2026-10-22',
+          },
+        ],
       };
     };
     const result = readWorkspaceQuery(config, 'stock', input, {
       execute,
+      allowPreviousStock: true,
       onInventory: (rows) => progress.push(rows),
     });
-    if (fullRejected) {
+    if (outcome === 'field-denied') {
       await assert.rejects(result, { code: 'FIELD_NOT_PUBLISHED' });
       assert.equal(progress[0][0].inventory, 100);
-      assert.deepEqual(calls, ['source.stock-date', 'overview.stock', 'overview.inventory']);
+      assert.deepEqual(calls, [
+        'overview.stock-with-date',
+        'source.stock-date',
+        'overview.inventory',
+      ]);
     } else {
-      assert.equal((await result)[0].inventory, 100);
-      assert.deepEqual(calls, ['source.stock-date', 'overview.stock']);
+      const [row] = await result;
+      assert.equal(row.inventory, 100);
+      if (outcome === 'no-month-snapshot') {
+        assert.equal(row.source_date, '2026-09-30');
+        assert.deepEqual(calls, [
+          'overview.stock-with-date',
+          'source.stock-date',
+          'source.previous-stock-date',
+          'overview.stock',
+        ]);
+      } else {
+        assert.equal(row.source_date, '2026-10-22');
+        assert.deepEqual(calls, ['overview.stock-with-date']);
+      }
       assert.deepEqual(progress, []);
     }
   }

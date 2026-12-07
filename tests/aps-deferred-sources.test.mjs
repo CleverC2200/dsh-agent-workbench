@@ -426,7 +426,7 @@ test('production and sales headlines request only the sources required by their 
     summary: true,
   };
   for (const [headline, sections] of [
-    ['production', ['stock', 'orders', 'production', 'shippable', 'demand-accuracy']],
+    ['production', ['orders', 'production', 'stock', 'shippable', 'demand-accuracy']],
     ['sales', ['finance', 'sales-accuracy', 'sales-budget']],
   ]) {
     const run = createGeaWorkspace(() => assert.fail('unexpected transport'));

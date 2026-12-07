@@ -22,11 +22,13 @@ export async function readWorkspaceQuery(
     onInventory?: (rows: Record<string, unknown>[]) => void;
     allowPreviousStock?: boolean;
     stockSnapshot?: Promise<{ rows: Record<string, unknown>[]; configVersion: unknown }>;
+    includeStockDate?: boolean;
   } = {},
 ): Promise<Record<string, unknown>[]> {
   const config = agentSqlConfig(fallback);
+  const productionHeadline = input.headline === 'production';
   const client = createAgentQueries(config, options.execute, {
-    retryHeadlineTransport: input.headline === 'production' || input.headline === 'sales',
+    retryHeadlineTransport: productionHeadline || input.headline === 'sales',
   });
   const end = input.end;
   const snapshotOptions = { signal: options.signal, requiredColumns: ['day'] };
@@ -37,17 +39,31 @@ export async function readWorkspaceQuery(
     return current;
   };
   if (options.onInventory && input.summary && config.workspaceQuickBindings?.[name]) {
-    const stockSnapshot = readSnapshot(end.slice(0, 7) + '-01');
-    const readOptions = {
+    let stockSnapshot: ReturnType<typeof readSnapshot> | undefined;
+    const readOptions = () => ({
       signal: options.signal,
       execute: options.execute,
       allowPreviousStock: options.allowPreviousStock,
-      stockSnapshot,
+      stockSnapshot: (stockSnapshot ??= readSnapshot(end.slice(0, 7) + '-01')),
+    });
+    const readFull = async () => {
+      if (
+        productionHeadline &&
+        options.allowPreviousStock !== false &&
+        config.queries['overview.stock-with-date']
+      ) {
+        const rows = await readWorkspaceQuery(fallback, name, input, {
+          ...options,
+          onInventory: undefined,
+          includeStockDate: true,
+        });
+        if (rows.length) return rows;
+      }
+      return readWorkspaceQuery(fallback, name, input, readOptions());
     };
-    const readFull = () => readWorkspaceQuery(fallback, name, input, readOptions);
     const readQuick = () =>
-      readWorkspaceQuery(fallback, name, { ...input, inventoryOnly: true }, readOptions);
-    if (input.headline === 'production') {
+      readWorkspaceQuery(fallback, name, { ...input, inventoryOnly: true }, readOptions());
+    if (productionHeadline) {
       try {
         return await readFull();
       } catch (error) {
@@ -89,7 +105,8 @@ export async function readWorkspaceQuery(
       Error(config.workspaceUnavailable?.[name] || '新库尚无该页面数据的等价来源：' + name),
       { code: 'SOURCE_NOT_AVAILABLE' },
     );
-  const query = config.queries[binding.queryId];
+  const queryId = options.includeStockDate ? 'overview.stock-with-date' : binding.queryId;
+  const query = config.queries[queryId];
   const start = input.start;
   const values: Record<string, unknown> = {};
   let dateConfigVersion: unknown;
@@ -138,7 +155,7 @@ export async function readWorkspaceQuery(
     values.base_mode = 'equal';
     values.base = input.base;
   }
-  if ('stock_date' in values) {
+  if ('stock_date' in values && !options.includeStockDate) {
     values.month = end.slice(0, 7) + '-01';
     const result = await (options.stockSnapshot ??
       readSnapshot(values.stock_month ?? values.month));
@@ -160,13 +177,12 @@ export async function readWorkspaceQuery(
     input.detailMode === 'product' &&
     Boolean(input.productScope?.items?.length) &&
     binding.queryId === 'drill.product.stock';
-  const result = await client.readAll(binding.queryId, values, {
+  const result = await client.readAll(queryId, values, {
     signal: options.signal,
     keyFields: binding.keyFields,
     requiredColumns: query.resultColumns,
     maxRows: 100000,
-    priority:
-      input.headline === 'production' && name === 'stock' && !input.inventoryOnly ? 20 : undefined,
+    priority: productionHeadline && name === 'stock' && !input.inventoryOnly ? 20 : undefined,
     atomicPages: expandedProductStock,
     singlePageFirst:
       !expandedProductStock &&

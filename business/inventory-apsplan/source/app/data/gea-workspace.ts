@@ -34,7 +34,7 @@ const queries = registry.queries as Record<string, { sql: string; parameters: st
 
 const primarySources = ['stock', 'orders', 'finance', 'sales-budget'];
 const headlineSources: Record<DashboardHeadline, string[]> = {
-  production: ['stock', 'orders', 'production', 'shippable', 'demand-accuracy'],
+  production: ['orders', 'production', 'stock', 'shippable', 'demand-accuracy'],
   sales: ['finance', 'sales-accuracy', 'sales-budget'],
 };
 
