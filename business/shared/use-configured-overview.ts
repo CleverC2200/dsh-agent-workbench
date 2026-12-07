@@ -18,6 +18,7 @@ export function useConfiguredOverview(
   fcCycleWarehouse?: string,
   warehouseCodes?: string[],
   enabled = true,
+  batchId?: string,
 ) {
   const identity = useQueryIdentity();
   const previousRevision = useRef(revision);
@@ -33,6 +34,7 @@ export function useConfiguredOverview(
     config.agentId,
     viewIds,
     date,
+    batchId,
     customer,
     cycleDays,
     fcCycleRules,

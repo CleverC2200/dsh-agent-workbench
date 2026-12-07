@@ -5370,6 +5370,44 @@ export default function Home({
     currentDate: liveDate,
     onDate: applyDefaultDate,
   });
+  const dashboardHeadline =
+    !APS_MOCK && activeWorkspace === 'plan' && analysisScope !== 'overview'
+      ? analysisScope
+      : undefined;
+  const drillPeriod = JSON.stringify([analysisScope, liveDate, timeGranularity]);
+  const [drillSection, setDrillSection] = React.useState<HTMLElement | null>(null);
+  const [requestedDrill, setRequestedDrill] = React.useState('');
+  const drillRequested = requestedDrill === drillPeriod;
+  const requestDashboardDrill = () => {
+    if (dashboardHeadline) setRequestedDrill(drillPeriod);
+  };
+  React.useEffect(() => {
+    if (!dashboardHeadline || !drillSection || drillRequested) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setRequestedDrill(drillPeriod);
+      return;
+    }
+    let isVisible = false;
+    function onScroll() {
+      if (!isVisible) return;
+      for (let parent = drillSection?.parentElement; parent; parent = parent.parentElement) {
+        if (parent.scrollTop > 0) {
+          setRequestedDrill(drillPeriod);
+          return;
+        }
+      }
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      isVisible = entry.isIntersecting;
+      onScroll();
+    });
+    observer.observe(drillSection);
+    document.addEventListener('scroll', onScroll, true);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('scroll', onScroll, true);
+    };
+  }, [dashboardHeadline, drillSection, drillPeriod, drillRequested]);
   const periodLive = useWorkspace(
     liveData && ['intelligent', 'plan'].includes(activeWorkspace),
     liveDate,
@@ -5392,7 +5430,11 @@ export default function Home({
             categories: productionDimension === 'category' ? expandedCategoryListCategories : [],
             items: productionDimension === 'category' ? expandedCategoryListItems : [],
           },
-    { paused: defaultProductionDate.pending },
+    {
+      paused: defaultProductionDate.pending,
+      headline: dashboardHeadline,
+      drillRequested,
+    },
   );
   const live = {
     ...periodLive,
@@ -6196,6 +6238,7 @@ export default function Home({
     );
   };
   const selectCategory = (name: string, metric?: OverviewMetricName) => {
+    requestDashboardDrill();
     const directCategory = activeProductHierarchy.find((category) => category.name === name);
     const itemCategory = directCategory
       ? undefined
@@ -6218,6 +6261,7 @@ export default function Home({
     scrollToDashboardList(`category-row-${stableMetricSeed(rowKey)}`, 'center');
   };
   const toggleCategoryListCategory = (category: string) => {
+    requestDashboardDrill();
     setExpandedCategoryListCategories((current) =>
       current.includes(category)
         ? current.filter((item) => item !== category)
@@ -6225,12 +6269,14 @@ export default function Home({
     );
   };
   const toggleCategoryListItem = (category: string, item: string) => {
+    requestDashboardDrill();
     const key = `${category}::${item}`;
     setExpandedCategoryListItems((current) =>
       current.includes(key) ? current.filter((entry) => entry !== key) : [...current, key],
     );
   };
   const selectBaseCard = (name: string, metric?: OverviewMetricName) => {
+    requestDashboardDrill();
     setSelectedBase(name);
     setSelectedBaseRowKey(name);
     setExpandedBaseRows((current) => (current.includes(name) ? current : [...current, name]));
@@ -6238,34 +6284,40 @@ export default function Home({
     scrollToDashboardList(`base-row-${stableMetricSeed(name)}`, 'center');
   };
   const toggleBaseRow = (base: string) => {
+    requestDashboardDrill();
     setExpandedBaseRows((current) =>
       current.includes(base) ? current.filter((item) => item !== base) : [...current, base],
     );
   };
   const toggleBaseCategoryRow = (base: string, category: string) => {
+    requestDashboardDrill();
     const key = `${base}::${category}`;
     setExpandedBaseCategoryRows((current) =>
       current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
     );
   };
   const toggleBaseItemRow = (base: string, category: string, item: string) => {
+    requestDashboardDrill();
     const key = `${base}::${category}::${item}`;
     setExpandedBaseItemRows((current) =>
       current.includes(key) ? current.filter((entry) => entry !== key) : [...current, key],
     );
   };
   const toggleSalesRegion = (region: string) => {
+    requestDashboardDrill();
     setExpandedSalesRegions((current) =>
       current.includes(region) ? current.filter((item) => item !== region) : [...current, region],
     );
   };
   const toggleSalesProvince = (region: string, provinceName: string) => {
+    requestDashboardDrill();
     const key = `${region}::${provinceName}`;
     setExpandedSalesProvinces((current) =>
       current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
     );
   };
   const selectSalesRegion = (region: string, metricTab: SalesMetricTab = 'overview') => {
+    requestDashboardDrill();
     setSelectedSalesOrg(region);
     setSalesMetricTab(metricTab);
     setExpandedSalesRegions((current) =>
@@ -8397,7 +8449,10 @@ export default function Home({
                     data-context-id="category"
                     aria-selected={productionDimension === 'category'}
                     className={productionDimension === 'category' ? 'selected' : ''}
-                    onClick={() => setProductionDimension('category')}
+                    onClick={() => {
+                      requestDashboardDrill();
+                      setProductionDimension('category');
+                    }}
                   >
                     {'品类维度'}
                   </button>
@@ -8406,7 +8461,10 @@ export default function Home({
                     data-context-id="base"
                     aria-selected={productionDimension === 'base'}
                     className={productionDimension === 'base' ? 'selected' : ''}
-                    onClick={() => setProductionDimension('base')}
+                    onClick={() => {
+                      requestDashboardDrill();
+                      setProductionDimension('base');
+                    }}
                   >
                     {'基地维度'}
                   </button>
@@ -8415,7 +8473,10 @@ export default function Home({
                     data-context-id="cross"
                     aria-selected={productionDimension === 'cross'}
                     className={productionDimension === 'cross' ? 'selected' : ''}
-                    onClick={() => setProductionDimension('cross')}
+                    onClick={() => {
+                      requestDashboardDrill();
+                      setProductionDimension('cross');
+                    }}
                   >
                     {'交叉分析'}
                   </button>
@@ -8423,7 +8484,11 @@ export default function Home({
               )}
 
               {analysisScope === 'sales' && (
-                <section id="sales-region-dashboard" aria-labelledby="sales-region-title">
+                <section
+                  id="sales-region-dashboard"
+                  aria-labelledby="sales-region-title"
+                  ref={setDrillSection}
+                >
                   <div className="section-heading">
                     <div>
                       <span>{'销售组织维度'}</span>
@@ -8440,6 +8505,11 @@ export default function Home({
                       {' 个销售组'}
                     </p>
                   </div>
+                  {dashboardHeadline && !drillRequested && (
+                    <button type="button" className="secondary" onClick={requestDashboardDrill}>
+                      加载组织明细
+                    </button>
+                  )}
                   <div className="sales-region-grid">
                     {salesOrgHierarchy.map((region) => {
                       const values = salesOrgMetrics(region.name);
@@ -8666,7 +8736,7 @@ export default function Home({
               )}
 
               {analysisScope === 'production' && productionDimension === 'category' && (
-                <section id="category-operations" data-context-id="category">
+                <section id="category-operations" data-context-id="category" ref={setDrillSection}>
                   <div className="section-heading">
                     <div>
                       <span>
@@ -8986,7 +9056,7 @@ export default function Home({
               )}
 
               {analysisScope === 'production' && productionDimension === 'base' && (
-                <section id="base-dashboard" data-context-id="base">
+                <section id="base-dashboard" data-context-id="base" ref={setDrillSection}>
                   <div className="section-heading">
                     <div>
                       <span>
@@ -9062,7 +9132,7 @@ export default function Home({
               )}
 
               {analysisScope === 'production' && productionDimension === 'cross' && (
-                <section id="cross-analysis" data-context-id="cross">
+                <section id="cross-analysis" data-context-id="cross" ref={setDrillSection}>
                   <div className="matrix-heading cross-heading">
                     <div>
                       <span>

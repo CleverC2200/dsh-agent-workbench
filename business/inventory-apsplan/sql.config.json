@@ -29052,6 +29052,419 @@
       "description": "同一基地/品类/品项/物料组库存快照，供库存与可发货天数各自计算；不跨加载缓存。",
       "notes": "原查询聚合后保留基地/品类/月，缺值传播及异常计数不变；明细下钻使用原查询。；商品资料仅按唯一SKU匹配产品清单补空名称/物料组；同SKU字段冲突保留空，数量与日期范围不变。"
     },
+    "overview.stock-with-date": {
+      "title": "生产视角库存快照汇总",
+      "activation": "explicit_local_read_only_pending_gea",
+      "grain": ["base", "category"],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "month",
+          "type": "string",
+          "example": "2026-10-01",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p2": {
+          "name": "inventory_version",
+          "type": "string",
+          "example": "滚动",
+          "required": true,
+          "nullable": false,
+          "enum": ["月初", "滚动", "纠偏"]
+        },
+        "gea_p3": {
+          "name": "stock_date",
+          "type": "string",
+          "example": "2026-10-13",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p4": {
+          "name": "bases_enabled",
+          "type": "boolean",
+          "example": false,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p5": {
+          "name": "bases",
+          "type": "array",
+          "example": ["郑州"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1
+        },
+        "gea_p6": {
+          "name": "sku_mode",
+          "type": "string",
+          "example": "all",
+          "required": true,
+          "nullable": false,
+          "enum": ["all", "equal", "missing"]
+        },
+        "gea_p7": {
+          "name": "sku",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p8": {
+          "name": "category_mode",
+          "type": "string",
+          "example": "all",
+          "required": true,
+          "nullable": false,
+          "enum": ["all", "equal", "missing"]
+        },
+        "gea_p9": {
+          "name": "category",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p10": {
+          "name": "item_mode",
+          "type": "string",
+          "example": "all",
+          "required": true,
+          "nullable": false,
+          "enum": ["all", "equal", "missing"]
+        },
+        "gea_p11": {
+          "name": "item",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p12": {
+          "name": "series_mode",
+          "type": "string",
+          "example": "all",
+          "required": true,
+          "nullable": false,
+          "enum": ["all", "equal", "missing"]
+        },
+        "gea_p13": {
+          "name": "series",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p14": {
+          "name": "channel_mode",
+          "type": "string",
+          "example": "all",
+          "required": true,
+          "nullable": false,
+          "enum": ["all", "equal", "missing"]
+        },
+        "gea_p15": {
+          "name": "channel",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p16": {
+          "name": "risk_mode",
+          "type": "string",
+          "example": "all",
+          "required": true,
+          "nullable": false,
+          "enum": ["all", "equal", "missing"]
+        },
+        "gea_p17": {
+          "name": "risk",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p18": {
+          "name": "search_pattern",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true,
+          "format": "LIKE pattern; host escapes literal %/_/backslash and surrounds with % for literal contains"
+        },
+        "gea_p19": {
+          "name": "exclude_category",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p90": {
+          "name": "stock_month",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p1001": {
+          "name": "page_size",
+          "type": "integer",
+          "nullable": false,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "gea_p1002": {
+          "name": "offset",
+          "type": "integer",
+          "nullable": false,
+          "minimum": 0
+        }
+      },
+      "request": {
+        "sql": "WITH headline_stock_day AS (SELECT MAX(hs.the_date) AS day FROM agents_scm_stock_detail_d AS hs WHERE hs.the_date >= :gea_p90 AND hs.the_date <= :gea_p3), product_list_dictionary AS (SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(t.material_name), '')) = 1 THEN MAX(NULLIF(TRIM(t.material_name), '')) ELSE NULL END AS material_name FROM agents_dim_product_list_mi AS t WHERE NOT NULLIF(TRIM(t.material_code), '') IS NULL GROUP BY t.material_code) SELECT g.base AS base, g.category AS category, CAST(NULL AS TEXT) AS item, CAST(NULL AS TEXT) AS material, COALESCE(SUM(g.records), 0) AS records, COALESCE(SUM(g.demand), 0) AS demand, MAX(g.source_date) AS source_date, COALESCE(SUM(g.inventory), 0) AS inventory, COALESCE(SUM(g.target), 0) AS target, COALESCE(SUM(g.missing_demand), 0) AS missing_demand, COALESCE(SUM(g.missing_target), 0) AS missing_target, MAX(g.target_month) AS target_month, COALESCE(SUM(g.available), 0) AS available, COALESCE(SUM(g.invalid), 0) AS invalid, CASE WHEN COUNT(g.covered_support_count) = COUNT(*) AND SUM(CASE WHEN g.covered_support_count > 0 AND g.covered_support_quantity IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_support_count = 0 THEN 0 ELSE g.covered_support_quantity END) ELSE NULL END AS covered_support_quantity, CASE WHEN COUNT(g.covered_support_count) = COUNT(*) AND SUM(CASE WHEN g.covered_support_count > 0 AND g.covered_support_demand IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_support_count = 0 THEN 0 ELSE g.covered_support_demand END) ELSE NULL END AS covered_support_demand, COALESCE(SUM(g.covered_support_count), 0) AS covered_support_count, CASE WHEN COUNT(g.covered_shippable_count) = COUNT(*) AND SUM(CASE WHEN g.covered_shippable_count > 0 AND g.covered_shippable_quantity IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_shippable_count = 0 THEN 0 ELSE g.covered_shippable_quantity END) ELSE NULL END AS covered_shippable_quantity, CASE WHEN COUNT(g.covered_shippable_count) = COUNT(*) AND SUM(CASE WHEN g.covered_shippable_count > 0 AND g.covered_shippable_demand IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_shippable_count = 0 THEN 0 ELSE g.covered_shippable_demand END) ELSE NULL END AS covered_shippable_demand, COALESCE(SUM(g.covered_shippable_count), 0) AS covered_shippable_count FROM (SELECT fact.base AS base, fact.category AS category, COUNT(*) AS records, COALESCE(SUM(fact.daily_demand), 0) AS demand, MAX(fact.stock_date) AS source_date, COALESCE(SUM(fact.inventory), 0) AS inventory, COALESCE(SUM(fact.target), 0) AS target, SUM(CASE WHEN fact.daily_demand IS NULL THEN 1 ELSE 0 END) AS missing_demand, SUM(CASE WHEN fact.target IS NULL THEN 1 ELSE 0 END) AS missing_target, MAX(fact.month) AS target_month, COALESCE(SUM(fact.available), 0) AS available, SUM(CASE WHEN fact.available IS NULL OR fact.available < 0 OR fact.daily_demand IS NULL OR fact.daily_demand < 0 THEN 1 ELSE 0 END) AS invalid, SUM(CASE WHEN fact.inventory >= 0 AND fact.daily_demand >= 0 THEN fact.inventory ELSE NULL END) AS covered_support_quantity, SUM(CASE WHEN fact.inventory >= 0 AND fact.daily_demand >= 0 THEN fact.daily_demand ELSE NULL END) AS covered_support_demand, COUNT(CASE WHEN fact.inventory >= 0 AND fact.daily_demand >= 0 THEN 1 ELSE NULL END) AS covered_support_count, SUM(CASE WHEN fact.available >= 0 AND fact.daily_demand >= 0 THEN fact.available ELSE NULL END) AS covered_shippable_quantity, SUM(CASE WHEN fact.available >= 0 AND fact.daily_demand >= 0 THEN fact.daily_demand ELSE NULL END) AS covered_shippable_demand, COUNT(CASE WHEN fact.available >= 0 AND fact.daily_demand >= 0 THEN 1 ELSE NULL END) AS covered_shippable_count FROM (WITH order_material_dictionary AS (SELECT t.new_material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT t.pinxiang) = 1 AND COUNT(NULLIF(t.pinxiang, '')) = COUNT(*) THEN MAX(t.pinxiang) ELSE NULL END AS item, CASE WHEN COUNT(DISTINCT t.material_group_name) = 1 AND COUNT(NULLIF(t.material_group_name, '')) = COUNT(*) THEN MAX(t.material_group_name) ELSE NULL END AS material_group FROM agents_order_execute_isontime_mi AS t WHERE NOT t.new_material_code IS NULL GROUP BY t.new_material_code), movement_material_dictionary AS (SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT t.material_group_name) = 1 AND COUNT(NULLIF(t.material_group_name, '')) = COUNT(*) THEN MAX(t.material_group_name) ELSE NULL END AS material_group FROM agents_scm_material_in_out_summary_d AS t WHERE NOT t.material_code IS NULL GROUP BY t.material_code), material_dictionary AS (SELECT u.sku AS sku, COALESCE(MAX(u.order_category), MAX(u.movement_category)) AS category, MAX(u.item) AS item, COALESCE(MAX(u.order_group), MAX(u.movement_group)) AS material_group FROM (SELECT o.sku AS sku, o.category AS order_category, CAST(NULL AS TEXT) AS movement_category, o.item AS item, o.material_group AS order_group, CAST(NULL AS TEXT) AS movement_group FROM order_material_dictionary AS o UNION ALL SELECT m.sku AS sku, CAST(NULL AS TEXT) AS order_category, m.category AS movement_category, CAST(NULL AS TEXT) AS item, CAST(NULL AS TEXT) AS order_group, m.material_group AS movement_group FROM movement_material_dictionary AS m) AS u GROUP BY u.sku), target_source AS (SELECT t.inventory_version AS inventory_version, t.belong_base AS belong_base, t.material_code AS material_code, CASE WHEN COUNT(*) = 1 THEN MAX(t.material_name) ELSE NULL END AS material_name, CASE WHEN COUNT(*) = 1 THEN MAX(t.product_categ_name) ELSE NULL END AS product_categ_name, CASE WHEN COUNT(*) = 1 THEN MAX(t.product_tag) ELSE NULL END AS product_tag, CASE WHEN COUNT(*) = 1 THEN MAX(t.turnover_inventory) ELSE NULL END AS turnover_inventory, CASE WHEN COUNT(*) = 1 THEN MAX(t.avg_daily_planned_demand) ELSE NULL END AS avg_daily_planned_demand, CASE WHEN COUNT(*) = 1 THEN MAX(t.final_target_inventory) ELSE NULL END AS final_target_inventory, COUNT(*) AS source_rows FROM agents_scm_goods_inventory_turnover_data_m AS t WHERE t.year_month = :gea_p1 AND (t.inventory_version = :gea_p2 OR (:gea_p2 = '纠偏' AND t.inventory_version = '月初')) GROUP BY t.year_month, t.inventory_version, t.belong_base, t.material_code), stock_source AS (SELECT MAX(t.the_date) AS actual_stock_date, t.belong_base AS belong_base, t.material_code AS material_code, CASE WHEN COUNT(*) = 1 THEN MAX(t.material_name) ELSE NULL END AS material_name, CASE WHEN COUNT(*) = 1 THEN MAX(t.product_item) ELSE NULL END AS product_item, CASE WHEN COUNT(*) = 1 THEN MAX(t.channel_name) ELSE NULL END AS channel_name, CASE WHEN COUNT(*) = 1 THEN MAX(t.current_stock) ELSE NULL END AS current_stock, CASE WHEN COUNT(*) = 1 THEN MAX(t.available_stock) ELSE NULL END AS available_stock, COUNT(*) AS source_rows FROM agents_scm_stock_detail_d AS t INNER JOIN headline_stock_day AS h ON t.the_date = h.day WHERE t.data_month = CAST(:gea_p90 AS DATE) GROUP BY t.data_month, t.the_date, t.belong_base, t.material_code), target_keys AS (SELECT t.belong_base AS base, t.material_code AS sku FROM target_source AS t GROUP BY t.belong_base, t.material_code), targets AS (SELECT k.base AS base, k.sku AS sku, CASE WHEN c.material_code IS NULL THEN m.material_name ELSE c.material_name END AS material_name, CASE WHEN c.material_code IS NULL THEN m.product_categ_name ELSE c.product_categ_name END AS product_categ_name, CASE WHEN c.material_code IS NULL THEN m.product_tag ELSE c.product_tag END AS product_tag, CASE WHEN :gea_p2 = '纠偏' AND (c.material_code IS NULL OR (c.source_rows = 1 AND (c.turnover_inventory IS NULL OR c.turnover_inventory <= 0))) AND m.turnover_inventory > 0 THEN m.turnover_inventory WHEN c.material_code IS NULL THEN m.turnover_inventory ELSE c.turnover_inventory END AS turnover_inventory, CASE WHEN :gea_p2 = '纠偏' AND (c.material_code IS NULL OR (c.source_rows = 1 AND (c.avg_daily_planned_demand IS NULL OR c.avg_daily_planned_demand <= 0))) AND m.avg_daily_planned_demand > 0 THEN m.avg_daily_planned_demand WHEN c.material_code IS NULL THEN m.avg_daily_planned_demand ELSE c.avg_daily_planned_demand END AS avg_daily_planned_demand, CASE WHEN :gea_p2 = '纠偏' AND (c.material_code IS NULL OR (c.source_rows = 1 AND (c.final_target_inventory IS NULL OR c.final_target_inventory <= 0))) AND m.final_target_inventory > 0 THEN m.final_target_inventory WHEN c.material_code IS NULL THEN m.final_target_inventory ELSE c.final_target_inventory END AS final_target_inventory FROM target_keys AS k LEFT JOIN target_source AS c ON c.belong_base = k.base AND c.material_code = k.sku AND c.inventory_version = :gea_p2 LEFT JOIN target_source AS m ON m.belong_base = k.base AND m.material_code = k.sku AND m.inventory_version = '月初' AND :gea_p2 = '纠偏'), inventory_keys AS (SELECT t.base AS base, t.sku AS sku FROM targets AS t UNION ALL SELECT s.belong_base AS base, s.material_code AS sku FROM stock_source AS s LEFT JOIN targets AS t ON t.base = s.belong_base AND t.sku = s.material_code WHERE t.sku IS NULL), aligned AS (SELECT k.base AS base, k.sku AS sku, :gea_p1 AS month, s.actual_stock_date AS stock_date, COALESCE(NULLIF(TRIM(COALESCE(s.material_name, t.material_name)), ''), pm.material_name) AS material_name, COALESCE(t.product_categ_name, d.category) AS category, COALESCE(s.product_item, d.item) AS item, d.material_group AS series, s.channel_name AS channel, s.current_stock AS inventory, s.available_stock AS available, t.avg_daily_planned_demand AS daily_demand, CASE WHEN t.sku IS NULL THEN NULL WHEN t.product_categ_name = '粽子' OR t.product_tag LIKE '%粽子%' OR t.material_name LIKE '%粽子%' THEN CASE WHEN t.avg_daily_planned_demand IS NULL THEN NULL WHEN t.avg_daily_planned_demand > 0 THEN t.turnover_inventory ELSE 0 END ELSE t.final_target_inventory END AS target, COALESCE(s.source_rows, 0) AS stock_source_rows FROM inventory_keys AS k LEFT JOIN targets AS t ON t.base = k.base AND t.sku = k.sku LEFT JOIN stock_source AS s ON s.belong_base = k.base AND s.material_code = k.sku LEFT JOIN material_dictionary AS d ON d.sku = k.sku LEFT JOIN product_list_dictionary AS pm ON pm.sku = k.sku), business_rows AS (SELECT a.base AS base, a.sku AS sku, a.month AS month, a.stock_date AS stock_date, a.material_name AS material_name, a.category AS category, a.item AS item, a.series AS series, a.channel AS channel, a.inventory AS inventory, a.available AS available, a.daily_demand AS daily_demand, a.target AS target, a.stock_source_rows AS stock_source_rows, CASE WHEN a.inventory IS NULL OR a.target IS NULL THEN 'unknown' WHEN a.inventory < a.target THEN 'low' WHEN a.inventory > a.target THEN 'high' ELSE 'normal' END AS risk FROM aligned AS a), filtered AS (SELECT r.base AS base, r.month AS month, r.stock_date AS stock_date, r.category AS category, r.item AS item, r.series AS series, r.inventory AS inventory, r.available AS available, r.daily_demand AS daily_demand, r.target AS target, r.stock_source_rows AS stock_source_rows FROM business_rows AS r WHERE (:gea_p4 = FALSE OR r.base IN (:gea_p5)) AND (:gea_p6 = 'all' OR (:gea_p6 = 'equal' AND r.sku = :gea_p7) OR (:gea_p6 = 'missing' AND r.sku IS NULL)) AND (:gea_p8 = 'all' OR (:gea_p8 = 'equal' AND r.category = :gea_p9) OR (:gea_p8 = 'missing' AND r.category IS NULL)) AND (:gea_p10 = 'all' OR (:gea_p10 = 'equal' AND r.item = :gea_p11) OR (:gea_p10 = 'missing' AND r.item IS NULL)) AND (:gea_p12 = 'all' OR (:gea_p12 = 'equal' AND r.series = :gea_p13) OR (:gea_p12 = 'missing' AND r.series IS NULL)) AND (:gea_p14 = 'all' OR (:gea_p14 = 'equal' AND r.channel = :gea_p15) OR (:gea_p14 = 'missing' AND r.channel IS NULL)) AND (:gea_p16 = 'all' OR (:gea_p16 = 'equal' AND r.risk = :gea_p17) OR (:gea_p16 = 'missing' AND r.risk IS NULL)) AND (:gea_p18 IS NULL OR LOWER(r.sku) LIKE LOWER(:gea_p18) OR LOWER(r.material_name) LIKE LOWER(:gea_p18) OR LOWER(r.category) LIKE LOWER(:gea_p18)) AND (:gea_p19 IS NULL OR r.category IS NULL OR r.category <> :gea_p19)) SELECT r.base AS base, r.month AS month, r.stock_date AS stock_date, r.category AS category, r.item AS item, r.series AS series, r.inventory AS inventory, r.available AS available, r.daily_demand AS daily_demand, r.target AS target, r.stock_source_rows AS stock_source_rows FROM filtered AS r) AS fact WHERE fact.stock_source_rows > 0 GROUP BY fact.base, fact.category, fact.item, fact.series) AS g GROUP BY g.base, g.category ORDER BY base, category LIMIT :gea_p1001 OFFSET :gea_p1002",
+        "parameters": {
+          "gea_p1": "2026-10-01",
+          "gea_p2": "滚动",
+          "gea_p3": "2026-10-13",
+          "gea_p4": false,
+          "gea_p5": ["郑州"],
+          "gea_p6": "all",
+          "gea_p7": null,
+          "gea_p8": "all",
+          "gea_p9": null,
+          "gea_p10": "all",
+          "gea_p11": null,
+          "gea_p12": "all",
+          "gea_p13": null,
+          "gea_p14": "all",
+          "gea_p15": null,
+          "gea_p16": "all",
+          "gea_p17": null,
+          "gea_p18": null,
+          "gea_p19": null,
+          "gea_p90": "2026-10-01",
+          "gea_p1001": 10,
+          "gea_p1002": 0
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "base",
+        "category",
+        "item",
+        "material",
+        "records",
+        "demand",
+        "source_date",
+        "inventory",
+        "target",
+        "missing_demand",
+        "missing_target",
+        "target_month",
+        "available",
+        "invalid",
+        "covered_support_quantity",
+        "covered_support_demand",
+        "covered_support_count",
+        "covered_shippable_quantity",
+        "covered_shippable_demand",
+        "covered_shippable_count"
+      ],
+      "pagination": {
+        "countQuery": "overview.stock-with-date.count"
+      },
+      "description": "同一基地/品类/品项/物料组库存快照，供库存与可发货天数各自计算；不跨加载缓存。",
+      "notes": "与原库存汇总同范围、同计划版本、同分类及同分组。截止日为查询上界，单次读取当月最近快照和库存汇总。"
+    },
+    "overview.stock-with-date.count": {
+      "title": "生产视角库存快照分组计数",
+      "activation": "explicit_local_read_only_pending_gea",
+      "grain": ["base", "category"],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "month",
+          "type": "string",
+          "example": "2026-10-01",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p2": {
+          "name": "inventory_version",
+          "type": "string",
+          "example": "滚动",
+          "required": true,
+          "nullable": false,
+          "enum": ["月初", "滚动", "纠偏"]
+        },
+        "gea_p3": {
+          "name": "stock_date",
+          "type": "string",
+          "example": "2026-10-13",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p4": {
+          "name": "bases_enabled",
+          "type": "boolean",
+          "example": false,
+          "required": true,
+          "nullable": false
+        },
+        "gea_p5": {
+          "name": "bases",
+          "type": "array",
+          "example": ["郑州"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1
+        },
+        "gea_p6": {
+          "name": "sku_mode",
+          "type": "string",
+          "example": "all",
+          "required": true,
+          "nullable": false,
+          "enum": ["all", "equal", "missing"]
+        },
+        "gea_p7": {
+          "name": "sku",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p8": {
+          "name": "category_mode",
+          "type": "string",
+          "example": "all",
+          "required": true,
+          "nullable": false,
+          "enum": ["all", "equal", "missing"]
+        },
+        "gea_p9": {
+          "name": "category",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p10": {
+          "name": "item_mode",
+          "type": "string",
+          "example": "all",
+          "required": true,
+          "nullable": false,
+          "enum": ["all", "equal", "missing"]
+        },
+        "gea_p11": {
+          "name": "item",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p12": {
+          "name": "series_mode",
+          "type": "string",
+          "example": "all",
+          "required": true,
+          "nullable": false,
+          "enum": ["all", "equal", "missing"]
+        },
+        "gea_p13": {
+          "name": "series",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p14": {
+          "name": "channel_mode",
+          "type": "string",
+          "example": "all",
+          "required": true,
+          "nullable": false,
+          "enum": ["all", "equal", "missing"]
+        },
+        "gea_p15": {
+          "name": "channel",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p16": {
+          "name": "risk_mode",
+          "type": "string",
+          "example": "all",
+          "required": true,
+          "nullable": false,
+          "enum": ["all", "equal", "missing"]
+        },
+        "gea_p17": {
+          "name": "risk",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p18": {
+          "name": "search_pattern",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true,
+          "format": "LIKE pattern; host escapes literal %/_/backslash and surrounds with % for literal contains"
+        },
+        "gea_p19": {
+          "name": "exclude_category",
+          "type": "string",
+          "example": null,
+          "required": true,
+          "nullable": true
+        },
+        "gea_p90": {
+          "name": "stock_month",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        }
+      },
+      "request": {
+        "sql": "WITH headline_stock_day AS (SELECT MAX(hs.the_date) AS day FROM agents_scm_stock_detail_d AS hs WHERE hs.the_date >= :gea_p90 AND hs.the_date <= :gea_p3), product_list_dictionary AS (SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(t.material_name), '')) = 1 THEN MAX(NULLIF(TRIM(t.material_name), '')) ELSE NULL END AS material_name, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(t.product_item_name), '')) = 1 THEN MAX(NULLIF(TRIM(t.product_item_name), '')) ELSE NULL END AS material_group FROM agents_dim_product_list_mi AS t WHERE NOT NULLIF(TRIM(t.material_code), '') IS NULL GROUP BY t.material_code) SELECT COUNT(*) AS total FROM (SELECT g.base AS base, g.category AS category, CAST(NULL AS TEXT) AS item, CAST(NULL AS TEXT) AS material, COALESCE(SUM(g.records), 0) AS records, COALESCE(SUM(g.demand), 0) AS demand, MAX(g.source_date) AS source_date, COALESCE(SUM(g.inventory), 0) AS inventory, COALESCE(SUM(g.target), 0) AS target, COALESCE(SUM(g.missing_demand), 0) AS missing_demand, COALESCE(SUM(g.missing_target), 0) AS missing_target, MAX(g.target_month) AS target_month, COALESCE(SUM(g.available), 0) AS available, COALESCE(SUM(g.invalid), 0) AS invalid, CASE WHEN COUNT(g.covered_support_count) = COUNT(*) AND SUM(CASE WHEN g.covered_support_count > 0 AND g.covered_support_quantity IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_support_count = 0 THEN 0 ELSE g.covered_support_quantity END) ELSE NULL END AS covered_support_quantity, CASE WHEN COUNT(g.covered_support_count) = COUNT(*) AND SUM(CASE WHEN g.covered_support_count > 0 AND g.covered_support_demand IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_support_count = 0 THEN 0 ELSE g.covered_support_demand END) ELSE NULL END AS covered_support_demand, COALESCE(SUM(g.covered_support_count), 0) AS covered_support_count, CASE WHEN COUNT(g.covered_shippable_count) = COUNT(*) AND SUM(CASE WHEN g.covered_shippable_count > 0 AND g.covered_shippable_quantity IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_shippable_count = 0 THEN 0 ELSE g.covered_shippable_quantity END) ELSE NULL END AS covered_shippable_quantity, CASE WHEN COUNT(g.covered_shippable_count) = COUNT(*) AND SUM(CASE WHEN g.covered_shippable_count > 0 AND g.covered_shippable_demand IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_shippable_count = 0 THEN 0 ELSE g.covered_shippable_demand END) ELSE NULL END AS covered_shippable_demand, COALESCE(SUM(g.covered_shippable_count), 0) AS covered_shippable_count FROM (SELECT fact.base AS base, fact.category AS category, fact.item AS item, fact.series AS material, COUNT(*) AS records, COALESCE(SUM(fact.daily_demand), 0) AS demand, MAX(fact.stock_date) AS source_date, COALESCE(SUM(fact.inventory), 0) AS inventory, COALESCE(SUM(fact.target), 0) AS target, SUM(CASE WHEN fact.daily_demand IS NULL THEN 1 ELSE 0 END) AS missing_demand, SUM(CASE WHEN fact.target IS NULL THEN 1 ELSE 0 END) AS missing_target, MAX(fact.month) AS target_month, COALESCE(SUM(fact.available), 0) AS available, SUM(CASE WHEN fact.available IS NULL OR fact.available < 0 OR fact.daily_demand IS NULL OR fact.daily_demand < 0 THEN 1 ELSE 0 END) AS invalid, SUM(CASE WHEN fact.inventory >= 0 AND fact.daily_demand >= 0 THEN fact.inventory ELSE NULL END) AS covered_support_quantity, SUM(CASE WHEN fact.inventory >= 0 AND fact.daily_demand >= 0 THEN fact.daily_demand ELSE NULL END) AS covered_support_demand, COUNT(CASE WHEN fact.inventory >= 0 AND fact.daily_demand >= 0 THEN 1 ELSE NULL END) AS covered_support_count, SUM(CASE WHEN fact.available >= 0 AND fact.daily_demand >= 0 THEN fact.available ELSE NULL END) AS covered_shippable_quantity, SUM(CASE WHEN fact.available >= 0 AND fact.daily_demand >= 0 THEN fact.daily_demand ELSE NULL END) AS covered_shippable_demand, COUNT(CASE WHEN fact.available >= 0 AND fact.daily_demand >= 0 THEN 1 ELSE NULL END) AS covered_shippable_count FROM (WITH order_material_dictionary AS (SELECT t.new_material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT t.pinxiang) = 1 AND COUNT(NULLIF(t.pinxiang, '')) = COUNT(*) THEN MAX(t.pinxiang) ELSE NULL END AS item, CASE WHEN COUNT(DISTINCT t.material_group_name) = 1 AND COUNT(NULLIF(t.material_group_name, '')) = COUNT(*) THEN MAX(t.material_group_name) ELSE NULL END AS material_group FROM agents_order_execute_isontime_mi AS t WHERE NOT t.new_material_code IS NULL GROUP BY t.new_material_code), movement_material_dictionary AS (SELECT t.material_code AS sku, CASE WHEN COUNT(DISTINCT t.product_categ_name) = 1 AND COUNT(NULLIF(t.product_categ_name, '')) = COUNT(*) THEN MAX(t.product_categ_name) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT t.material_group_name) = 1 AND COUNT(NULLIF(t.material_group_name, '')) = COUNT(*) THEN MAX(t.material_group_name) ELSE NULL END AS material_group FROM agents_scm_material_in_out_summary_d AS t WHERE NOT t.material_code IS NULL GROUP BY t.material_code), material_dictionary AS (SELECT u.sku AS sku, COALESCE(MAX(u.order_category), MAX(u.movement_category)) AS category, MAX(u.item) AS item, COALESCE(MAX(u.order_group), MAX(u.movement_group)) AS material_group FROM (SELECT o.sku AS sku, o.category AS order_category, CAST(NULL AS TEXT) AS movement_category, o.item AS item, o.material_group AS order_group, CAST(NULL AS TEXT) AS movement_group FROM order_material_dictionary AS o UNION ALL SELECT m.sku AS sku, CAST(NULL AS TEXT) AS order_category, m.category AS movement_category, CAST(NULL AS TEXT) AS item, CAST(NULL AS TEXT) AS order_group, m.material_group AS movement_group FROM movement_material_dictionary AS m) AS u GROUP BY u.sku), target_source AS (SELECT t.year_month AS year_month, t.inventory_version AS inventory_version, t.belong_base AS belong_base, t.material_code AS material_code, CASE WHEN COUNT(*) = 1 THEN MAX(t.material_name) ELSE NULL END AS material_name, CASE WHEN COUNT(*) = 1 THEN MAX(t.product_categ_name) ELSE NULL END AS product_categ_name, CASE WHEN COUNT(*) = 1 THEN MAX(t.product_tag) ELSE NULL END AS product_tag, CASE WHEN COUNT(*) = 1 THEN MAX(t.current_inventory) ELSE NULL END AS current_inventory, CASE WHEN COUNT(*) = 1 THEN MAX(t.turnover_inventory) ELSE NULL END AS turnover_inventory, CASE WHEN COUNT(*) = 1 THEN MAX(t.safety_stock) ELSE NULL END AS safety_stock, CASE WHEN COUNT(*) = 1 THEN MAX(t.avg_daily_planned_demand) ELSE NULL END AS avg_daily_planned_demand, CASE WHEN COUNT(*) = 1 THEN MAX(t.target_inventory) ELSE NULL END AS target_inventory, CASE WHEN COUNT(*) = 1 THEN MAX(t.management_target_inventory) ELSE NULL END AS management_target_inventory, CASE WHEN COUNT(*) = 1 THEN MAX(t.final_target_inventory) ELSE NULL END AS final_target_inventory, CASE WHEN COUNT(*) = 1 THEN MAX(t.current_turnover_days) ELSE NULL END AS current_turnover_days, CASE WHEN COUNT(*) = 1 THEN MAX(t.target_fill_rate) ELSE NULL END AS target_fill_rate, CASE WHEN COUNT(*) = 1 THEN MAX(t.avg_30d_sale) ELSE NULL END AS avg_30d_sale, COUNT(*) AS source_rows FROM agents_scm_goods_inventory_turnover_data_m AS t WHERE t.year_month = :gea_p1 AND (t.inventory_version = :gea_p2 OR (:gea_p2 = '纠偏' AND t.inventory_version = '月初')) GROUP BY t.year_month, t.inventory_version, t.belong_base, t.material_code), stock_source AS (SELECT MAX(t.the_date) AS actual_stock_date, t.data_month AS data_month, t.the_date AS the_date, t.belong_base AS belong_base, t.material_code AS material_code, CASE WHEN COUNT(*) = 1 THEN MAX(t.material_name) ELSE NULL END AS material_name, CASE WHEN COUNT(*) = 1 THEN MAX(t.product_item) ELSE NULL END AS product_item, CASE WHEN COUNT(*) = 1 THEN MAX(t.series) ELSE NULL END AS series, CASE WHEN COUNT(*) = 1 THEN MAX(t.spec) ELSE NULL END AS spec, CASE WHEN COUNT(*) = 1 THEN MAX(t.channel_name) ELSE NULL END AS channel_name, CASE WHEN COUNT(*) = 1 THEN MAX(t.current_stock) ELSE NULL END AS current_stock, CASE WHEN COUNT(*) = 1 THEN MAX(t.available_stock) ELSE NULL END AS available_stock, CASE WHEN COUNT(*) = 1 THEN MAX(t.current_stock_60) ELSE NULL END AS current_stock_60, CASE WHEN COUNT(*) = 1 THEN MAX(t.allocated_qty) ELSE NULL END AS allocated_qty, CASE WHEN COUNT(*) = 1 THEN MAX(t.ordered_qty) ELSE NULL END AS ordered_qty, CASE WHEN COUNT(*) = 1 THEN MAX(t.pre_order_qty) ELSE NULL END AS pre_order_qty, CASE WHEN COUNT(*) = 1 THEN MAX(t.avg_30d_send) ELSE NULL END AS avg_30d_send, CASE WHEN COUNT(*) = 1 THEN MAX(t.avg_30d_sale) ELSE NULL END AS avg_30d_sale, CASE WHEN COUNT(*) = 1 THEN MAX(t.begin_stock) ELSE NULL END AS begin_stock, CASE WHEN COUNT(*) = 1 THEN MAX(t.month_plan_qty) ELSE NULL END AS month_plan_qty, CASE WHEN COUNT(*) = 1 THEN MAX(t.month_order_qty) ELSE NULL END AS month_order_qty, CASE WHEN COUNT(*) = 1 THEN MAX(t.next_month_out_plan) ELSE NULL END AS next_month_out_plan, CASE WHEN COUNT(*) = 1 THEN MAX(t.next_month_sales_plan) ELSE NULL END AS next_month_sales_plan, COUNT(*) AS source_rows FROM agents_scm_stock_detail_d AS t INNER JOIN headline_stock_day AS h ON t.the_date = h.day WHERE t.data_month = CAST(:gea_p90 AS DATE) GROUP BY t.data_month, t.the_date, t.belong_base, t.material_code), target_keys AS (SELECT t.belong_base AS base, t.material_code AS sku FROM target_source AS t GROUP BY t.belong_base, t.material_code), targets AS (SELECT k.base AS base, k.sku AS sku, CASE WHEN c.material_code IS NULL THEN m.inventory_version ELSE c.inventory_version END AS effective_version, CASE WHEN c.material_code IS NULL THEN m.material_name ELSE c.material_name END AS material_name, CASE WHEN c.material_code IS NULL THEN m.product_categ_name ELSE c.product_categ_name END AS product_categ_name, CASE WHEN c.material_code IS NULL THEN m.product_tag ELSE c.product_tag END AS product_tag, CASE WHEN c.material_code IS NULL THEN m.current_inventory ELSE c.current_inventory END AS current_inventory, CASE WHEN :gea_p2 = '纠偏' AND (c.material_code IS NULL OR (c.source_rows = 1 AND (c.turnover_inventory IS NULL OR c.turnover_inventory <= 0))) AND m.turnover_inventory > 0 THEN m.turnover_inventory WHEN c.material_code IS NULL THEN m.turnover_inventory ELSE c.turnover_inventory END AS turnover_inventory, CASE WHEN :gea_p2 = '纠偏' AND (c.material_code IS NULL OR (c.source_rows = 1 AND (c.safety_stock IS NULL OR c.safety_stock <= 0))) AND m.safety_stock > 0 THEN m.safety_stock WHEN c.material_code IS NULL THEN m.safety_stock ELSE c.safety_stock END AS safety_stock, CASE WHEN :gea_p2 = '纠偏' AND (c.material_code IS NULL OR (c.source_rows = 1 AND (c.avg_daily_planned_demand IS NULL OR c.avg_daily_planned_demand <= 0))) AND m.avg_daily_planned_demand > 0 THEN m.avg_daily_planned_demand WHEN c.material_code IS NULL THEN m.avg_daily_planned_demand ELSE c.avg_daily_planned_demand END AS avg_daily_planned_demand, CASE WHEN :gea_p2 = '纠偏' AND (c.material_code IS NULL OR (c.source_rows = 1 AND (c.target_inventory IS NULL OR c.target_inventory <= 0))) AND m.target_inventory > 0 THEN m.target_inventory WHEN c.material_code IS NULL THEN m.target_inventory ELSE c.target_inventory END AS target_inventory, CASE WHEN :gea_p2 = '纠偏' AND (c.material_code IS NULL OR (c.source_rows = 1 AND (c.management_target_inventory IS NULL OR c.management_target_inventory <= 0))) AND m.management_target_inventory > 0 THEN m.management_target_inventory WHEN c.material_code IS NULL THEN m.management_target_inventory ELSE c.management_target_inventory END AS management_target_inventory, CASE WHEN :gea_p2 = '纠偏' AND (c.material_code IS NULL OR (c.source_rows = 1 AND (c.final_target_inventory IS NULL OR c.final_target_inventory <= 0))) AND m.final_target_inventory > 0 THEN m.final_target_inventory WHEN c.material_code IS NULL THEN m.final_target_inventory ELSE c.final_target_inventory END AS final_target_inventory, CASE WHEN :gea_p2 = '纠偏' AND (c.material_code IS NULL OR (c.source_rows = 1 AND (c.current_turnover_days IS NULL OR c.current_turnover_days <= 0))) AND m.current_turnover_days > 0 THEN m.current_turnover_days WHEN c.material_code IS NULL THEN m.current_turnover_days ELSE c.current_turnover_days END AS current_turnover_days, CASE WHEN :gea_p2 = '纠偏' AND (c.material_code IS NULL OR (c.source_rows = 1 AND (c.target_fill_rate IS NULL OR c.target_fill_rate <= 0))) AND m.target_fill_rate > 0 THEN m.target_fill_rate WHEN c.material_code IS NULL THEN m.target_fill_rate ELSE c.target_fill_rate END AS target_fill_rate, CASE WHEN c.material_code IS NULL THEN m.avg_30d_sale ELSE c.avg_30d_sale END AS avg_30d_sale, CASE WHEN c.material_code IS NULL THEN m.source_rows ELSE c.source_rows END AS target_rows FROM target_keys AS k LEFT JOIN target_source AS c ON c.belong_base = k.base AND c.material_code = k.sku AND c.inventory_version = :gea_p2 LEFT JOIN target_source AS m ON m.belong_base = k.base AND m.material_code = k.sku AND m.inventory_version = '月初' AND :gea_p2 = '纠偏'), inventory_keys AS (SELECT t.base AS base, t.sku AS sku FROM targets AS t UNION ALL SELECT s.belong_base AS base, s.material_code AS sku FROM stock_source AS s LEFT JOIN targets AS t ON t.base = s.belong_base AND t.sku = s.material_code WHERE t.sku IS NULL), aligned AS (SELECT k.base AS base, k.sku AS sku, :gea_p1 AS month, s.actual_stock_date AS stock_date, t.effective_version AS effective_version, COALESCE(NULLIF(TRIM(COALESCE(s.material_name, t.material_name)), ''), pm.material_name) AS material_name, COALESCE(t.product_categ_name, d.category) AS category, COALESCE(s.product_item, d.item) AS item, d.material_group AS series, s.channel_name AS channel, t.product_tag AS product_tag, s.current_stock AS inventory, s.available_stock AS available, s.current_stock_60 AS over60, t.avg_daily_planned_demand AS daily_demand, t.safety_stock AS safety_stock, t.turnover_inventory AS turnover_inventory, t.target_inventory AS initial_target, t.management_target_inventory AS management_target, t.final_target_inventory AS final_target, CASE WHEN t.sku IS NULL THEN NULL WHEN t.product_categ_name = '粽子' OR t.product_tag LIKE '%粽子%' OR t.material_name LIKE '%粽子%' THEN CASE WHEN t.avg_daily_planned_demand IS NULL THEN NULL WHEN t.avg_daily_planned_demand > 0 THEN t.turnover_inventory ELSE 0 END ELSE t.final_target_inventory END AS target, t.avg_30d_sale AS target_avg_30d_sale, s.avg_30d_sale AS stock_avg_30d_sale, s.allocated_qty AS allocated, s.ordered_qty AS ordered, COALESCE(t.target_rows, 0) AS target_source_rows, COALESCE(s.source_rows, 0) AS stock_source_rows FROM inventory_keys AS k LEFT JOIN targets AS t ON t.base = k.base AND t.sku = k.sku LEFT JOIN stock_source AS s ON s.belong_base = k.base AND s.material_code = k.sku LEFT JOIN material_dictionary AS d ON d.sku = k.sku LEFT JOIN product_list_dictionary AS pm ON pm.sku = k.sku), business_rows AS (SELECT a.base AS base, a.sku AS sku, a.month AS month, a.stock_date AS stock_date, a.effective_version AS effective_version, a.material_name AS material_name, a.category AS category, a.item AS item, a.series AS series, a.channel AS channel, a.product_tag AS product_tag, a.inventory AS inventory, a.available AS available, a.over60 AS over60, a.daily_demand AS daily_demand, a.safety_stock AS safety_stock, a.turnover_inventory AS turnover_inventory, a.initial_target AS initial_target, a.management_target AS management_target, a.final_target AS final_target, a.target AS target, a.target_avg_30d_sale AS target_avg_30d_sale, a.stock_avg_30d_sale AS stock_avg_30d_sale, a.allocated AS allocated, a.ordered AS ordered, a.target_source_rows AS target_source_rows, a.stock_source_rows AS stock_source_rows, a.inventory - a.target AS gap, CASE WHEN a.inventory IS NULL OR a.target IS NULL THEN 'unknown' WHEN a.inventory < a.target THEN 'low' WHEN a.inventory > a.target THEN 'high' ELSE 'normal' END AS risk FROM aligned AS a), filtered AS (SELECT r.base AS base, r.sku AS sku, r.month AS month, r.stock_date AS stock_date, r.effective_version AS effective_version, r.material_name AS material_name, r.category AS category, r.item AS item, r.series AS series, r.channel AS channel, r.product_tag AS product_tag, r.inventory AS inventory, r.available AS available, r.over60 AS over60, r.daily_demand AS daily_demand, r.safety_stock AS safety_stock, r.turnover_inventory AS turnover_inventory, r.initial_target AS initial_target, r.management_target AS management_target, r.final_target AS final_target, r.target AS target, r.target_avg_30d_sale AS target_avg_30d_sale, r.stock_avg_30d_sale AS stock_avg_30d_sale, r.allocated AS allocated, r.ordered AS ordered, r.target_source_rows AS target_source_rows, r.stock_source_rows AS stock_source_rows, r.gap AS gap, r.risk AS risk FROM business_rows AS r WHERE (:gea_p4 = FALSE OR r.base IN (:gea_p5)) AND (:gea_p6 = 'all' OR (:gea_p6 = 'equal' AND r.sku = :gea_p7) OR (:gea_p6 = 'missing' AND r.sku IS NULL)) AND (:gea_p8 = 'all' OR (:gea_p8 = 'equal' AND r.category = :gea_p9) OR (:gea_p8 = 'missing' AND r.category IS NULL)) AND (:gea_p10 = 'all' OR (:gea_p10 = 'equal' AND r.item = :gea_p11) OR (:gea_p10 = 'missing' AND r.item IS NULL)) AND (:gea_p12 = 'all' OR (:gea_p12 = 'equal' AND r.series = :gea_p13) OR (:gea_p12 = 'missing' AND r.series IS NULL)) AND (:gea_p14 = 'all' OR (:gea_p14 = 'equal' AND r.channel = :gea_p15) OR (:gea_p14 = 'missing' AND r.channel IS NULL)) AND (:gea_p16 = 'all' OR (:gea_p16 = 'equal' AND r.risk = :gea_p17) OR (:gea_p16 = 'missing' AND r.risk IS NULL)) AND (:gea_p18 IS NULL OR LOWER(r.sku) LIKE LOWER(:gea_p18) OR LOWER(r.material_name) LIKE LOWER(:gea_p18) OR LOWER(r.category) LIKE LOWER(:gea_p18)) AND (:gea_p19 IS NULL OR r.category IS NULL OR r.category <> :gea_p19)) SELECT r.base AS base, r.sku AS sku, r.month AS month, r.stock_date AS stock_date, r.effective_version AS effective_version, r.material_name AS material_name, r.category AS category, r.item AS item, r.series AS series, r.channel AS channel, r.product_tag AS product_tag, r.inventory AS inventory, r.available AS available, r.over60 AS over60, r.daily_demand AS daily_demand, r.safety_stock AS safety_stock, r.turnover_inventory AS turnover_inventory, r.initial_target AS initial_target, r.management_target AS management_target, r.final_target AS final_target, r.target AS target, r.target_avg_30d_sale AS target_avg_30d_sale, r.stock_avg_30d_sale AS stock_avg_30d_sale, r.allocated AS allocated, r.ordered AS ordered, r.target_source_rows AS target_source_rows, r.stock_source_rows AS stock_source_rows, r.gap AS gap, r.risk AS risk FROM filtered AS r) AS fact WHERE fact.stock_source_rows > 0 GROUP BY fact.base, fact.category, fact.item, fact.series) AS g GROUP BY g.base, g.category) AS grouped_rows",
+        "parameters": {
+          "gea_p1": "2026-10-01",
+          "gea_p2": "滚动",
+          "gea_p3": "2026-10-13",
+          "gea_p4": false,
+          "gea_p5": ["郑州"],
+          "gea_p6": "all",
+          "gea_p7": null,
+          "gea_p8": "all",
+          "gea_p9": null,
+          "gea_p10": "all",
+          "gea_p11": null,
+          "gea_p12": "all",
+          "gea_p13": null,
+          "gea_p14": "all",
+          "gea_p15": null,
+          "gea_p16": "all",
+          "gea_p17": null,
+          "gea_p18": null,
+          "gea_p19": null,
+          "gea_p90": "2026-10-01"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": ["total"],
+      "description": "同一基地/品类/品项/物料组库存快照，供库存与可发货天数各自计算；不跨加载缓存。",
+      "notes": "与原库存汇总同范围、同计划版本、同分类及同分组。截止日为查询上界，单次读取当月最近快照和库存汇总。"
+    },
     "overview.stock.count": {
       "title": "首屏汇总：stock",
       "activation": "explicit_local_read_only_pending_gea",

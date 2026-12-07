@@ -399,3 +399,50 @@ test('current shortage waits for dashboard comparisons without blocking current 
   await current;
   assert.equal(pendingStarted, true);
 });
+
+test('production and sales headlines request only the sources required by their cards', async (t) => {
+  const before = new Map(
+    ['document', '__apsSourceRead'].map((key) => [
+      key,
+      Object.getOwnPropertyDescriptor(globalThis, key),
+    ]),
+  );
+  t.after(() => {
+    for (const [key, value] of before)
+      value ? Object.defineProperty(globalThis, key, value) : delete globalThis[key];
+  });
+  globalThis.document = { getElementById: (id) => (id === 'agent-sql-direct' ? {} : null) };
+  const calls = [];
+  const allSources = [];
+  globalThis.__apsSourceRead = async (name, values) => {
+    calls.push({ name, headline: values.headline });
+    return [];
+  };
+  const input = {
+    date: '2026-10-31',
+    granularity: 'month',
+    version: '滚动',
+    orderType: 'M',
+    summary: true,
+  };
+  for (const [headline, sections] of [
+    ['production', ['orders', 'production', 'stock', 'shippable', 'demand-accuracy']],
+    ['sales', ['finance', 'sales-accuracy', 'sales-budget']],
+  ]) {
+    const run = createGeaWorkspace(() => assert.fail('unexpected transport'));
+    const current = await run({ ...input, headline });
+    assert.deepEqual(
+      current.sections.filter((source) => source.status !== 'deferred').map((source) => source.id),
+      sections,
+    );
+    await run({ ...input, headline, comparison: true, fullCalendarMonth: true });
+    assert.ok(calls.every((call) => call.headline === headline));
+    allSources.push(...calls.splice(0).map((call) => call.name));
+  }
+  assert.equal(
+    allSources.some((name) =>
+      /plans-source|orders-month-products|branch|operations|pending/.test(name),
+    ),
+    false,
+  );
+});

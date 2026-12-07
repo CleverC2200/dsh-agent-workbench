@@ -89,18 +89,21 @@ function DailyWorkbench() {
   const identity = useQueryIdentity();
   const [calendarDay, setCalendarDay] = useState(businessDay);
   const [reload, setReload] = useState(0);
+  const [warehouseGroup, setWarehouseGroup] = useState<FcWarehouseGroup>('branch');
   const [state, setState] = useState<
-    | { kind: 'loading'; identity: number }
+    | { kind: 'loading' }
     | {
         kind: 'ready';
         identity: number;
+        warehouseGroup: FcWarehouseGroup;
+        batchId?: string;
         businessDate: string;
         stockDate: string | null;
         revision: number;
         refreshError?: string;
       }
-    | { kind: 'failed'; identity: number; message: string }
-  >({ kind: 'loading', identity });
+    | { kind: 'failed'; identity: number; warehouseGroup: FcWarehouseGroup; message: string }
+  >({ kind: 'loading' });
   const activeConfig = agentSqlConfig(config);
   useEffect(() => {
     const syncDay = () => setCalendarDay(businessDay());
@@ -114,52 +117,58 @@ function DailyWorkbench() {
   useEffect(() => {
     if (!activeConfig.dailySummary) return;
     const controller = new AbortController();
-    void resolveFcDataSnapshot(activeConfig, calendarDay, { signal: controller.signal }).then(
+    void resolveFcDataSnapshot(activeConfig, calendarDay, {
+      signal: controller.signal,
+      warehouseGroup,
+    }).then(
       (snapshot) => {
         if (!controller.signal.aborted)
-          setState({ kind: 'ready', identity, ...snapshot, revision: reload });
+          setState({ kind: 'ready', identity, warehouseGroup, ...snapshot, revision: reload });
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
         setState((previous) =>
-          previous.identity === identity &&
           previous.kind === 'ready' &&
+          previous.identity === identity &&
+          previous.warehouseGroup === warehouseGroup &&
           previous.stockDate &&
           isInventoryTransportFailure(error)
             ? { ...previous, refreshError: '刷新暂未成功，继续显示最近一次读取的库存快照。' }
             : {
                 kind: 'failed',
                 identity,
+                warehouseGroup,
                 message: error instanceof Error ? error.message : '汇总日期读取失败',
               },
         );
       },
     );
     return () => controller.abort();
-  }, [identity, calendarDay, reload, activeConfig]);
+  }, [identity, calendarDay, reload, activeConfig, warehouseGroup]);
   const retry = () => {
     refreshConfiguredQueries();
     setReload((n) => n + 1);
   };
-  if (!activeConfig.dailySummary)
-    return <WorkbenchBody date={calendarDay} revision={reload} onDataRefresh={retry} />;
-  if (state.identity !== identity || state.kind === 'loading') return <WorkbenchLoading compact />;
-  if (state.kind === 'failed')
-    return (
-      <div role="alert">
-        <p>{state.message}</p>
-        <button type="button" onClick={retry}>
-          重新读取数据
-        </button>
-      </div>
-    );
+  const selected =
+    state.kind !== 'loading' &&
+    state.identity === identity &&
+    state.warehouseGroup === warehouseGroup
+      ? state
+      : undefined;
+  const ready = selected?.kind === 'ready' ? selected : undefined;
+  const snapshotError = selected?.kind === 'failed' ? selected.message : undefined;
   return (
     <WorkbenchBody
-      date={state.businessDate}
-      stockDate={state.stockDate}
-      revision={state.revision}
-      refreshError={state.refreshError}
-      usingPreviousBatch={state.stockDate !== null && state.businessDate < calendarDay}
+      date={ready?.businessDate ?? calendarDay}
+      stockDate={ready?.stockDate}
+      batchId={ready?.batchId}
+      revision={ready?.revision ?? reload}
+      refreshError={ready?.refreshError}
+      usingPreviousBatch={!!ready?.stockDate && ready.businessDate < calendarDay}
+      warehouseGroup={warehouseGroup}
+      onWarehouseGroupChange={setWarehouseGroup}
+      scopeReady={!!ready || !activeConfig.dailySummary}
+      snapshotError={snapshotError}
       onDataRefresh={retry}
     />
   );
@@ -170,6 +179,11 @@ function WorkbenchBody({
   revision,
   refreshError,
   usingPreviousBatch,
+  batchId,
+  warehouseGroup,
+  onWarehouseGroupChange,
+  scopeReady,
+  snapshotError,
   onDataRefresh,
 }: {
   date: string;
@@ -177,6 +191,11 @@ function WorkbenchBody({
   revision: number;
   refreshError?: string;
   usingPreviousBatch?: boolean;
+  batchId?: string;
+  warehouseGroup: FcWarehouseGroup;
+  onWarehouseGroupChange: (group: FcWarehouseGroup) => void;
+  scopeReady: boolean;
+  snapshotError?: string;
   onDataRefresh: () => void;
 }) {
   const {
@@ -189,7 +208,6 @@ function WorkbenchBody({
     setListSearch,
   } = useFcWorkflow();
   const readPlannedFacts = useMemo(() => fcPlannedReader(planningPlans), [planningPlans]);
-  const [warehouseGroup, setWarehouseGroup] = useState<FcWarehouseGroup>('branch');
   const warehouseGroupId = useId();
   const groupWarehouses = useRef<Record<FcWarehouseGroup, string>>({
     branch: '',
@@ -216,7 +234,7 @@ function WorkbenchBody({
     setListSearch(searches.current[selected] ?? '');
     setWarehouse(selected);
     setWarehouseLoading(true);
-    setWarehouseGroup(next);
+    onWarehouseGroupChange(next);
     setOperationSearch('');
     setTrial(null);
   };
@@ -244,7 +262,7 @@ function WorkbenchBody({
     const plans = planningPlans;
     setTrial(null);
     setPlanningError('');
-    if (!plans?.length || !warehouse) return;
+    if (!scopeReady || !plans?.length || !warehouse) return;
     const controller = new AbortController();
     void readFcActionRows(
       {
@@ -288,6 +306,8 @@ function WorkbenchBody({
     revision,
     planningPlans,
     setTrial,
+    scopeReady,
+    batchId,
   ]);
   useEffect(
     () =>
@@ -299,7 +319,8 @@ function WorkbenchBody({
     [],
   );
   useEffect(() => {
-    const key = JSON.stringify([date, warehouseRevision, warehouseGroup]);
+    if (!scopeReady) return;
+    const key = JSON.stringify([date, batchId, warehouseRevision, warehouseGroup]);
     const cached = directoryCache.current.get(key);
     if (cached && Date.now() - cached.at < inventoryCacheTtl(config.agentId)) {
       setWarehouses(cached.rows);
@@ -331,12 +352,12 @@ function WorkbenchBody({
         if (!task.signal.aborted) setWarehouseLoading(false);
       });
     return () => task.abort();
-  }, [date, revision, warehouseRevision, warehouseGroup]);
+  }, [date, batchId, revision, warehouseRevision, warehouseGroup, scopeReady]);
   useEffect(() => {
     const clear = () => {
       directoryCache.current.clear();
       setWarehouse('');
-      setWarehouseGroup('branch');
+      onWarehouseGroupChange('branch');
       groupWarehouses.current = { branch: '', base: fcBaseWarehouses[0].code };
       setSelectedWarehouses([]);
       setOperationSearch('');
@@ -364,6 +385,11 @@ function WorkbenchBody({
       changeWarehouse(selectedDirectory[0]?.warehouse_code ?? '');
     }
   }, [warehouseGroup, management, warehouseLoading, selectedDirectory, warehouse]);
+  const showOverview = scopeReady && management === 'overview';
+  const showBusinessList =
+    scopeReady &&
+    (management === 'overview' ||
+      (!!warehouse && selectedDirectory.some((item) => item.warehouse_code === warehouse)));
   const multiWarehouseCodes =
     warehouseGroup === 'branch' && selectedWarehouses.length > 1 ? selectedWarehouses : undefined;
   const overviewWarehouse =
@@ -392,7 +418,8 @@ function WorkbenchBody({
     overviewWarehouse,
     cycleWarehouse,
     multiWarehouseCodes,
-    management === 'overview',
+    showOverview,
+    batchId,
   );
   const order = parts.orders?.summary,
     plan = parts.replenishment?.summary;
@@ -430,7 +457,10 @@ function WorkbenchBody({
     missingCalculationCount: missingRecommendations,
     currentOrderShortageQty: currentShortageSum(parts['current-shortage']?.rows, 'shortage'),
   });
-  const modelInsight = useDashboardInsight(insightEvidence, !busy && Object.keys(parts).length > 0);
+  const modelInsight = useDashboardInsight(
+    insightEvidence,
+    scopeReady && !busy && Object.keys(parts).length > 0,
+  );
   const insightAnswer = modelInsight.status === 'ready' ? modelInsight.answer : undefined;
   useEffect(() => {
     updateContext('dashboardAIInsight', {
@@ -540,7 +570,7 @@ function WorkbenchBody({
                   setSelectedWarehouses(values);
                   if (values.length === 1) changeWarehouse(values[0]);
                 }}
-                disabled={warehouseLoading}
+                disabled={!scopeReady || warehouseLoading}
                 options={[
                   ...(warehouseGroup === 'branch'
                     ? [{ id: '', name: warehouseLoading ? '分仓加载中…' : '全部分仓' }]
@@ -597,7 +627,7 @@ function WorkbenchBody({
             </LocalQueryForm>
           }
           navigation={
-            management === 'actions' && warehouseGroup === 'branch' ? (
+            scopeReady && management === 'actions' && warehouseGroup === 'branch' ? (
               <div className="fc-navigation-stack">
                 <FcWarehouseTabs
                   rows={selectedDirectory}
@@ -616,32 +646,50 @@ function WorkbenchBody({
           aria-labelledby={`${warehouseGroupId}-${warehouseGroup}`}
         >
           <section className="workspace">
-            <QueryErrors errors={[...errors, ...(planningError ? [planningError] : [])]} />
+            {!scopeReady &&
+              (snapshotError ? (
+                <div role="alert">
+                  <p>{snapshotError}</p>
+                  <button type="button" onClick={onDataRefresh}>
+                    重新读取数据
+                  </button>
+                </div>
+              ) : (
+                <WorkbenchLoading compact />
+              ))}
+            {scopeReady && (
+              <QueryErrors errors={[...errors, ...(planningError ? [planningError] : [])]} />
+            )}
             {refreshError && <div role="status">{refreshError}</div>}
-            <FcPersistencePanel
-              showControls={false}
-              plans={planningPlans}
-              days={cycleDays}
-              rules={cycleRules}
-              cycleWarehouse={cycleWarehouse}
-              refreshKey={revision}
-              onCycles={(days, rules, warehouse, version) => {
-                configuredCycleState.save(days, rules, warehouse);
-                if (version)
-                  recordVersion(warehouse, 'cycles', { revision: version, value: { days, rules } });
-              }}
-              onPlans={async (plans, signal, version, warehouse) => {
-                signal.throwIfAborted();
-                setPlanningPlans([
-                  ...planningPlans.filter((p) => p.warehouseCode !== warehouse),
-                  ...plans,
-                ]);
-                if (version && warehouse)
-                  recordVersion(warehouse, 'plans', { revision: version, value: { plans } });
-              }}
-            />
+            {scopeReady && (
+              <FcPersistencePanel
+                showControls={false}
+                plans={planningPlans}
+                days={cycleDays}
+                rules={cycleRules}
+                cycleWarehouse={cycleWarehouse}
+                refreshKey={revision}
+                onCycles={(days, rules, warehouse, version) => {
+                  configuredCycleState.save(days, rules, warehouse);
+                  if (version)
+                    recordVersion(warehouse, 'cycles', {
+                      revision: version,
+                      value: { days, rules },
+                    });
+                }}
+                onPlans={async (plans, signal, version, warehouse) => {
+                  signal.throwIfAborted();
+                  setPlanningPlans([
+                    ...planningPlans.filter((p) => p.warehouseCode !== warehouse),
+                    ...plans,
+                  ]);
+                  if (version && warehouse)
+                    recordVersion(warehouse, 'plans', { revision: version, value: { plans } });
+                }}
+              />
+            )}
 
-            {management === 'overview' &&
+            {showOverview &&
               (busy && Object.keys(parts).length === 0 ? (
                 <DashboardOverviewSkeleton compact />
               ) : (
@@ -715,9 +763,7 @@ function WorkbenchBody({
                   </section>
                 </>
               ))}
-            {(management === 'overview' ||
-              (!!warehouse &&
-                selectedDirectory.some((item) => item.warehouse_code === warehouse))) && (
+            {showBusinessList && (
               <section
                 className={`fc-list-panel${management === 'overview' ? ' fc-overview-panel' : ''}`}
                 aria-label="库存业务列表"

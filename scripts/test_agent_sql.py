@@ -106,7 +106,23 @@ class StockObservationRollupTests(unittest.TestCase):
                             db.execute('DELETE FROM fixture')
                             db.executemany('INSERT INTO fixture VALUES (?,?,?,?,?,?)', [row + row for row in rows])
                             self.assertEqual(db.execute(sql).fetchone(), expected)
-        self.assertEqual(len(checked), 13)
+        self.assertEqual(checked, {
+            'drill.organization.shippable',
+            'drill.organization.shippable.count',
+            'drill.organization.stock',
+            'drill.organization.stock.count',
+            'drill.product.shippable',
+            'drill.product.shippable.count',
+            'drill.product.stock',
+            'drill.product.stock.atomic',
+            'drill.product.stock.count',
+            'overview.shippable',
+            'overview.shippable.count',
+            'overview.stock',
+            'overview.stock.count',
+            'overview.stock-with-date',
+            'overview.stock-with-date.count',
+        })
 
 class AccuracyBaseSqlTests(unittest.TestCase):
     """Execute configured aggregates on isolated fixtures; never contact a database."""

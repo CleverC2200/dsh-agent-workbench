@@ -236,6 +236,7 @@ for (const width of [1280, 900, 760]) {
       if (
         [
           'overview.stock',
+          'overview.stock-with-date',
           'page.stock-overview',
           'drill.organization.stock',
           'drill.product.stock',
@@ -1061,6 +1062,7 @@ for (const [quantity, demand, expected] of [
       if (
         [
           'overview.stock',
+          'overview.stock-with-date',
           'page.stock-overview',
           'drill.organization.stock',
           'drill.product.stock',
@@ -1199,7 +1201,7 @@ for (const deniedBudget of [false, true])
     assert.ok(
       calls.some(
         (query) =>
-          query.queryId === 'drill.organization.sales-accuracy' &&
+          query.queryId === 'overview.sales-accuracy' &&
           query.parameters.source_flag === '销售口径',
       ),
     );
@@ -3681,6 +3683,11 @@ test('APS list expansion keeps loaded rows and collapse does not reread the work
   const table = frame.locator('#category-operations .category-drill-table');
   const row = table.locator('.category-level').filter({ hasText: '汤圆' });
   await expect(row).toHaveCount(1);
+  await frame.getByRole('tab', { name: '品类维度', exact: true }).click();
+  await expect
+    .poll(() => calls.some((query) => query.queryId === 'drill.product.production'))
+    .toBe(true);
+  await expect(frame.locator('main.main-content')).toHaveAttribute('aria-busy', 'false');
   const before = await row.textContent();
   const count = calls.length;
   const budgets = () => calls.filter((q) => q.queryId === 'page.budget-performance').length;

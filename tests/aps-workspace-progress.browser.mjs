@@ -9,10 +9,10 @@ const bundle = await build({
     contents: `import React from 'react';
       import { createRoot } from 'react-dom/client';
       import { useWorkspace } from './business/inventory-apsplan/source/app/data/use-workspace';
-      function App({date}) { const result=useWorkspace(true,date,'month');
+      function App({date, compact, drill}) { const result=useWorkspace(true,date,'month',false,undefined,undefined,{headline: compact ? 'production' : undefined,drillRequested: drill});
         return <pre>{JSON.stringify(result)}</pre>; }
       const root=createRoot(document.getElementById('app'));
-      window.renderDate=(date)=>root.render(<App date={date}/>);
+      window.renderDate=(date,compact=false,drill=false)=>root.render(<App date={date} compact={compact} drill={drill}/>);
       window.renderDate('2026-10-29');`,
     resolveDir: process.cwd(),
     loader: 'tsx',
@@ -97,4 +97,49 @@ test('current and comparison reads overlap; late current progress preserves comp
   assert.equal(result.previous, null);
   assert.equal(result.annual, null);
   assert.match(result.error, /comparison unavailable/);
+});
+
+test('dashboard drill waits for current headline cards without waiting on historical comparisons', async (t) => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  await page.setContent('<div id="app"></div>');
+  await page.evaluate(() => {
+    window.reads = [];
+    window.readWorkspace = (input) =>
+      new Promise((resolve) => window.reads.push({ input, resolve }));
+  });
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.evaluate(() => window.renderDate('2026-10-28', true, false));
+  await page.waitForFunction(() => window.reads.some((r) => r.input.date === '2026-10-28'));
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.reads
+        .filter((r) => r.input.date === '2026-10-28')
+        .map((r) => [r.input.summary, !!r.input.comparison]),
+    ),
+    [[true, false]],
+  );
+  await page.evaluate(() => window.renderDate('2026-10-28', true, true));
+  await page.evaluate(() => {
+    const reads = window.reads.filter((r) => r.input.date === '2026-10-28');
+    reads[0].resolve({ sections: [], limitations: [], readAt: 'headline' });
+  });
+  await page.waitForFunction(
+    () => window.reads.filter((r) => r.input.date === '2026-10-28').length === 4,
+  );
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.reads
+        .filter((r) => r.input.date === '2026-10-28')
+        .slice(2)
+        .map((r) => [r.input.summary, !!r.input.comparison]),
+    ),
+    [
+      [false, false],
+      [false, true],
+    ],
+  );
+  assert.equal(JSON.parse(await page.locator('pre').textContent()).data.readAt, 'headline');
 });
