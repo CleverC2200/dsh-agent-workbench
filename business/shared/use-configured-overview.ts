@@ -17,11 +17,12 @@ export function useConfiguredOverview(
   warehouseCode?: string,
   fcCycleWarehouse?: string,
   warehouseCodes?: string[],
+  enabled = true,
 ) {
   const identity = useQueryIdentity();
   const previousRevision = useRef(revision);
   if (previousRevision.current !== revision) {
-    refreshConfiguredQueries();
+    if (config.agentId !== 'inventory-fc') refreshConfiguredQueries();
     previousRevision.current = revision;
   }
   const retainsDuringRefresh =
@@ -42,6 +43,7 @@ export function useConfiguredOverview(
   const [state, setState] = useState<any>({ key: scopeKey, parts: {}, busy: true, errors: [] });
   const completed = useRef<{ key: string; parts: Record<string, any> } | null>(null);
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     let previous =
       retainsDuringRefresh && completed.current?.key === scopeKey ? completed.current : null;
@@ -141,6 +143,7 @@ export function useConfiguredOverview(
     warehouseCode,
     JSON.stringify(warehouseCodes),
     fcCycleWarehouse,
+    enabled,
   ]);
   return state.key === scopeKey ? state : { parts: {}, busy: true, errors: [] };
 }
