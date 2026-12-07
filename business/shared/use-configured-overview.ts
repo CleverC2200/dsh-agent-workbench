@@ -2,6 +2,7 @@ import { refreshConfiguredQueries } from './query-cache';
 import { useQueryIdentity } from './use-query-identity';
 import { useEffect, useState, useRef } from 'react';
 import type { FcCycleRule } from './fc-cycle-rules';
+import { isInventoryTransportFailure } from './query-error.js';
 import { readConfiguredOverview } from './configured-overview';
 import type { AgentSqlConfig } from './sql-config';
 export function useConfiguredOverview(
@@ -23,9 +24,11 @@ export function useConfiguredOverview(
     refreshConfiguredQueries();
     previousRevision.current = revision;
   }
+  const retainsDuringRefresh =
+    config.agentId === 'inventory-qll' || config.agentId === 'inventory-fc';
   const scopeKey = JSON.stringify([
     identity,
-    revision,
+    retainsDuringRefresh ? null : revision,
     config.agentId,
     viewIds,
     date,
@@ -37,14 +40,22 @@ export function useConfiguredOverview(
     fcCycleWarehouse,
   ]);
   const [state, setState] = useState<any>({ key: scopeKey, parts: {}, busy: true, errors: [] });
+  const completed = useRef<{ key: string; parts: Record<string, any> } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    setState((old: any) => ({
-      key: scopeKey,
-      parts: old.key === scopeKey ? old.parts : {},
-      busy: true,
-      errors: [],
-    }));
+    let previous =
+      retainsDuringRefresh && completed.current?.key === scopeKey ? completed.current : null;
+    setState({ key: scopeKey, parts: previous?.parts ?? {}, busy: true, errors: [] });
+    const clearRetained = (parts: Record<string, any>) => {
+      const hardFailure = Object.values(parts).some(
+        (part) =>
+          part.error && !isInventoryTransportFailure({ code: part.errorCode, message: part.error }),
+      );
+      if (hardFailure) {
+        previous = null;
+        completed.current = null;
+      }
+    };
     void readConfiguredOverview(config, date, customer, {
       signal: controller.signal,
       cycleDays,
@@ -54,45 +65,66 @@ export function useConfiguredOverview(
       fcCycleWarehouse,
       viewIds,
       onProgress: (parts) => {
-        if (!controller.signal.aborted)
-          setState((old: any) => ({
-            key: scopeKey,
-            parts: { ...(old.key === scopeKey ? old.parts : {}), ...parts },
-            busy: true,
-            errors: Object.values(parts)
-              .map((p: any) => p.error)
-              .filter(Boolean),
-          }));
+        if (controller.signal.aborted) return;
+        clearRetained(parts);
+        if (previous) return;
+        setState({
+          key: scopeKey,
+          parts,
+          busy: true,
+          errors: Object.values(parts)
+            .map((part) => part.error)
+            .filter(Boolean),
+        });
       },
     })
       .then((parts) => {
         if (controller.signal.aborted) return;
+        clearRetained(parts);
         const errors = Object.values(parts)
-          .map((p: any) => p.error)
+          .map((part) => part.error)
           .filter(Boolean);
-        setState({ key: scopeKey, parts, busy: false, errors });
+        const restored = errors.length > 0 && previous;
+        const visible = restored ? restored.parts : parts;
+        if (
+          !errors.length &&
+          Object.values(parts).some((part) => part.snapshotDate && part.summary)
+        )
+          completed.current = { key: scopeKey, parts };
+        setState({
+          key: scopeKey,
+          parts: visible,
+          busy: false,
+          errors: restored ? ['刷新暂未成功，继续显示上一次读取的库存快照。', ...errors] : errors,
+        });
         onRead?.({
           status:
-            errors.length || Object.values(parts).some((part: any) => part.partial)
+            errors.length || Object.values(parts).some((part) => part.partial)
               ? 'partial'
               : 'available',
           date,
           customer,
           warehouseCode,
           warehouseCodes,
-          overview: parts,
+          overview: visible,
           cycleDays,
           coverage: '各来源独立统计；基地库存不等于全链库存，累计订单不等于当前待发',
         });
       })
       .catch((e) => {
         if (!controller.signal.aborted) {
-          setState((old: any) => ({
+          if (!isInventoryTransportFailure(e)) {
+            previous = null;
+            completed.current = null;
+          }
+          setState({
             key: scopeKey,
-            parts: e.code === 'QUERY_CONFIG_CHANGED' || old.key !== scopeKey ? {} : old.parts,
+            parts: previous?.parts ?? {},
             busy: false,
-            errors: [e.message],
-          }));
+            errors: previous
+              ? ['刷新暂未成功，继续显示上一次读取的库存快照。', e.message]
+              : [e.message],
+          });
           onRead?.({ status: 'failed', date, customer, error: e.message });
         }
       });
