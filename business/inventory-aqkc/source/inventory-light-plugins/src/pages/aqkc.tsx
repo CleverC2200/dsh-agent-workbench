@@ -1,7 +1,9 @@
+import { isInventoryTransportFailure } from '../../../../../shared/query-error.js';
 import { InventoryListHeading } from '../../../../../shared/inventory-list-heading';
 import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import { formatInventoryMetricTextParts } from '../../../../../shared/full-chain-display';
 import { QueryErrors } from '../../../../../shared/query-errors';
+import { InventorySnapshotTime } from '../../../../../shared/inventory-snapshot-time';
 import { BusinessToolbar } from '../../../../../shared/business-toolbar';
 import { useDashboardInsight } from '../../../../../shared/use-dashboard-insight';
 import { usesConfiguredSql } from '../../../../../shared/sql-config';
@@ -201,7 +203,7 @@ const roleConfig: Record<RoleKey, { name: string; quick: string[] }> = {
   },
 };
 
-export function InventoryOperationsWorkbench() {
+export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevision?: number } = {}) {
   const restoredView = useRef<Record<string, unknown> | null>(null);
   const restorePhase = useRef(0);
   const [activeBoardTab, setActiveBoardTab] = useState<BoardTabName>('基地结构');
@@ -217,6 +219,7 @@ export function InventoryOperationsWorkbench() {
     workspace: WorkspaceState | null;
     error: string | null;
   } | null>(null);
+  const [refreshWarning, setRefreshWarning] = useState('');
   const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [dashboardLoading, setDashboardLoading] = useState(true);
   const [dashboardReadPending, setDashboardReadPending] = useState(true);
@@ -326,10 +329,18 @@ export function InventoryOperationsWorkbench() {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    setDashboardLoading(true);
+    const previous = dashboardWorkspace;
+    setDashboardLoading(previous === null);
+    setDashboardReadPending(true);
+    setDashboardError(null);
+    setRefreshWarning('');
+    dashboardTabControllersRef.current.forEach((tabController) => tabController.abort());
+    dashboardTabControllersRef.current.clear();
+    dashboardTabRequestsRef.current.clear();
+    setDashboardTabs(null);
     const progress = (event: Event) => {
       if (!active || controller.signal.aborted || !(event instanceof CustomEvent)) return;
-      if (event.detail?.bases !== undefined) return;
+      if (previous || event.detail?.bases !== undefined) return;
       const workspace = normalizeWorkspaceState(event.detail?.workspace);
       if (workspace) {
         setDashboardWorkspaceState(workspace);
@@ -351,6 +362,12 @@ export function InventoryOperationsWorkbench() {
       })
       .catch((error: unknown) => {
         if (!active) return;
+        if (previous && isInventoryTransportFailure(error)) {
+          setRefreshWarning('刷新暂未成功，继续显示上一次读取的库存快照。');
+          return;
+        }
+        setDashboardWorkspaceState(null);
+        setScopedOverview(null);
         setDashboardError(
           sanitizeUserVisibleCopy(
             error instanceof Error ? error.message : '库存数据加载失败，请稍后重试。',
@@ -368,7 +385,7 @@ export function InventoryOperationsWorkbench() {
       controller.abort();
       window.removeEventListener('aqkc-dashboard-progress', progress);
     };
-  }, []);
+  }, [readRevision]);
   const loadDashboardTab = useCallback(
     (requestedTab: DashboardTabName, interactive: boolean) => {
       if (!paths.length) return Promise.resolve();
@@ -951,6 +968,7 @@ export function InventoryOperationsWorkbench() {
   useEffect(() => {
     if (!hasDashboardWorkspace || allBasesSelected || !overviewKey) return;
     const controller = new AbortController();
+    const previous = scopedOverview?.key === overviewKey ? scopedOverview.workspace : null;
     setScopedPendingKey(overviewKey);
     const selectedPaths = overviewKey.split(',');
     const selectedBases = selectedPaths.map((path) => path.replace(/基地$/u, '')).sort();
@@ -964,7 +982,7 @@ export function InventoryOperationsWorkbench() {
       )
         return;
       const workspace = normalizeWorkspaceState(event.detail?.workspace);
-      if (workspace) setScopedOverview({ key: overviewKey, workspace, error: null });
+      if (workspace && !previous) setScopedOverview({ key: overviewKey, workspace, error: null });
     };
     window.addEventListener('aqkc-dashboard-progress', progress);
     loadSelectedDashboardPayload(selectedPaths, controller.signal)
@@ -976,6 +994,10 @@ export function InventoryOperationsWorkbench() {
       })
       .catch((error: unknown) => {
         if (!active) return;
+        if (previous && isInventoryTransportFailure(error)) {
+          setRefreshWarning('刷新暂未成功，继续显示上一次读取的库存快照。');
+          return;
+        }
         setScopedOverview({
           key: overviewKey,
           workspace: null,
@@ -993,7 +1015,9 @@ export function InventoryOperationsWorkbench() {
       setScopedPendingKey((key) => (key === overviewKey ? null : key));
       window.removeEventListener('aqkc-dashboard-progress', progress);
     };
-  }, [allBasesSelected, hasDashboardWorkspace, overviewKey]);
+  }, [allBasesSelected, hasDashboardWorkspace, overviewKey, readRevision]);
+  const stockSnapshots =
+    overviewWorkspace?.workbench?.inventoryInsight?.sources?.inventorySnapshots ?? [];
   return (
     <div className={styles.shell}>
       <section ref={boardRef} className={styles.boardPanel} aria-label="业务看板">
@@ -1011,11 +1035,16 @@ export function InventoryOperationsWorkbench() {
               >
                 <span>目标月份：{overviewWorkspace.versionSummary.targetMonth}</span>
                 <span>版本：{overviewWorkspace.versionSummary.currentVersion}</span>
-                <span>
+                <span title="库存快照取每日 09:00（北京时间）数据">
                   库存快照：
-                  {overviewWorkspace.workbench?.inventoryInsight?.sources?.inventorySnapshots.join(
-                    '、',
-                  ) || '未返回'}
+                  {stockSnapshots.length
+                    ? stockSnapshots.map((day, index) => (
+                        <Fragment key={day}>
+                          {index > 0 && '、'}
+                          <InventorySnapshotTime day={day} />
+                        </Fragment>
+                      ))
+                    : '未返回'}
                 </span>
               </div>
             ) : undefined
@@ -1097,6 +1126,7 @@ export function InventoryOperationsWorkbench() {
         />
         <div id="inventory-board-content" className={styles.boardScroll}>
           <FloatingTableScrollbar />
+          {refreshWarning && <div role="status">{refreshWarning}</div>}
           <>
             {dashboardLoading || overviewLoading ? (
               <DashboardOverviewSkeleton compact />

@@ -2724,7 +2724,7 @@ function configuredSummaryWorkspace(
     {
       title: '周转天数',
       value: days(all.turn),
-      coverage: `展望按${selectedBases?.length === 1 ? '销售计划加50%调拨计划' : '销售计划'}计算，计划覆盖 ${all.plan.covered}/${all.plan.planned} 个基地SKU。计划缺失时仅使用现库存与计划均有值的SKU。回顾按当前库存除以近30日实际正向发货日均量计算。天数差额按回顾周转减目标周转。${stock?.reviewReadError ? ' 回顾周转读取失败，请刷新重试。' : ''}`,
+      coverage: `展望按${selectedBases?.length === 1 ? '销售计划加50%调拨计划' : '销售计划'}计算，计划覆盖 ${all.plan.covered}/${all.plan.planned} 个基地SKU。沿用月初日均需求的 SKU 使用同口径月初计划。计划缺失时仅使用现库存与计划均有值的SKU。回顾按当前库存除以近30日实际正向发货日均量计算。天数差额按回顾周转减目标周转。${stock?.reviewReadError ? ' 回顾周转读取失败，请刷新重试。' : ''}`,
       helpers: [
         { label: '回顾周转天数', value: days(all.reviewTurn) },
         { label: '目标周转天数', value: days(all.targetTurn) },

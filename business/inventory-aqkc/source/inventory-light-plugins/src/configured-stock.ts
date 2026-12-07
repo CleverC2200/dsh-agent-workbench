@@ -94,7 +94,7 @@ export async function readConfiguredStock(
     scope: SafetyStockScope,
     day: string,
     stockMonth: string,
-    configVersion: string,
+    configVersion: string | undefined,
   ) {
     const q = config.queries[binding.queryId];
     const values: Record<string, any> = Object.fromEntries(
@@ -148,7 +148,7 @@ export type StockPageContext = {
   version: string;
   stockMonth: string;
   stockDate: string;
-  configVersion: string;
+  configVersion: string | undefined;
 };
 type ResolvedStockScope = { context: StockPageContext; scope: SafetyStockScope };
 let readCycle:
@@ -208,11 +208,6 @@ async function resolveStockContext(
       ) {
         const version = summary.defaultInventoryVersion;
         const targetMonth = summary.targetMonth;
-        const latest = await readBatchSnapshot(client, end, readSignal);
-        if (latest.rows[0]?.day !== summary.stockDate)
-          throw Object.assign(Error('汇总批次与库存快照日期不一致，请刷新重读'), {
-            code: 'SUMMARY_DATE_MISMATCH',
-          });
         const [targetYear, targetMonthNumber] = targetMonth.split('-');
         const targetMonthLabel = `${targetYear}年${Number(targetMonthNumber)}月`;
         const scope: SafetyStockScope = {
@@ -235,7 +230,7 @@ async function resolveStockContext(
             version,
             stockMonth: summary.stockDate.slice(0, 7) + '-01',
             stockDate: summary.stockDate,
-            configVersion: latest.configVersion,
+            configVersion: summary.configVersion,
           },
         };
       }

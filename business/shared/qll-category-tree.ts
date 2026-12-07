@@ -61,16 +61,16 @@ export function categoryTreeReader(
     signal: AbortSignal,
   ) => {
     const freshAfter = configuredQueryFreshAfter();
-    const client = createAgentQueries(config, execute, {
-      freshAfter,
-      businessDate: input.date,
-    });
     const requestedDate = input.date;
     if (layer !== 'customer')
       input = {
         ...input,
         date: await qllPublishedDate(config, input.date, { execute, signal }),
       };
+    const client = createAgentQueries(config, execute, {
+      freshAfter,
+      businessDate: input.date,
+    });
     let id = `category-tree.${layer}`;
     const query = client.config.queries[id];
     if (!query) throw Error('品类下钻查询未装载，请更新全链库存插件');

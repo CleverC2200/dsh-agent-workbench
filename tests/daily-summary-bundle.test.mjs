@@ -91,6 +91,20 @@ test('nondefault filters execute the original selected query without using a bun
   );
   assert.deepEqual(ids, ['a']);
 });
+test('a gateway timeout recovers both members with their original snapshot inputs', async () => {
+  const reads = [];
+  const cfg = fixture();
+  const run = async (req, options) => {
+    reads.push(options.queryId);
+    if (options.queryId === 'bundle') return { failure: { reasonCode: 'QUERY_TIMEOUT' } };
+    assert.deepEqual(req.parameters, options.queryId === 'a' ? { gea_p1: 'all' } : {});
+    return { rows: [{ value: options.queryId === 'a' ? 12 : 23 }] };
+  };
+  const [a, b] = await Promise.all([call(cfg, run), call(cfg, run, 'b', {}, { parameters: {} })]);
+  assert.deepEqual(a.rows, [{ value: 12 }]);
+  assert.deepEqual(b.rows, [{ value: 23 }]);
+  assert.deepEqual(reads.sort(), ['a', 'b', 'bundle']);
+});
 test('permission denied response is retained and never retried through original queries', async () => {
   let n = 0;
   const run = async () => {

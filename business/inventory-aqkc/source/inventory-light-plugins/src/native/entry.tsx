@@ -27,9 +27,10 @@ class Boundary extends React.Component<any, { error: string }> {
     );
   }
 }
-let refreshPage = (_refreshCache = true) => {};
+let refreshPage = (_refreshCache = true, _resetPage = true) => {};
 function App() {
   const [revision, bump] = useState(0),
+    [readRevision, reread] = useState(0),
     [warnings, setWarnings] = useState<string[]>([]);
   useEffect(() => {
     const warn = (event: any) => {
@@ -42,18 +43,19 @@ function App() {
     window.addEventListener('gea-query-warning', warn);
     return () => window.removeEventListener('gea-query-warning', warn);
   }, []);
-  refreshPage = (refreshCache = true) => {
+  refreshPage = (refreshCache = true, resetPage = true) => {
     clearBusinessCache();
     clearContext();
     setWarnings([]);
     if (refreshCache) window.dispatchEvent(new Event('light-refresh'));
-    bump((n) => n + 1);
+    if (resetPage) bump((n) => n + 1);
+    else reread((n) => n + 1);
   };
   return (
     <>
       <QueryErrors errors={warnings} scope="inventory-aqkc" />
       <Boundary key={revision}>
-        <Page />
+        <Page readRevision={readRevision} />
       </Boundary>
     </>
   );
@@ -103,11 +105,11 @@ function mount() {
   const element = document.getElementById('app');
   if (!element) throw Error('PAGE_ROOT_MISSING');
   createRoot(element).render(<ConnectedApp />);
-  window.addEventListener('gea-page-refresh', () => refreshPage());
+  window.addEventListener('gea-page-refresh', () => refreshPage(true, false));
   window.addEventListener('gea-session-changed', () => refreshPage(false));
-  action('refresh', '清除本页快照并重新查询 GEA', () => {
+  action('refresh', '重新读取库存快照', () => {
     refreshConfiguredQueries();
-    refreshPage();
+    refreshPage(true, false);
     return { refreshing: true };
   });
   window.addEventListener('gea-session-changing', () => refreshPage(false));

@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 const out = await build({
   stdin: {
     contents:
-      "export {resolveFcDataDay} from './business/shared/fc-data-day'; export {readConfiguredFacts} from './business/shared/configured-facts'; export {refreshConfiguredQueries} from './business/shared/query-cache';",
+      "export {resolveFcDataSnapshot} from './business/shared/fc-data-day'; export {readConfiguredFacts} from './business/shared/configured-facts'; export {refreshConfiguredQueries} from './business/shared/query-cache';",
     resolveDir: process.cwd(),
   },
   bundle: true,
@@ -13,7 +13,7 @@ const out = await build({
   platform: 'node',
   format: 'esm',
 });
-const { resolveFcDataDay, readConfiguredFacts, refreshConfiguredQueries } = await import(
+const { resolveFcDataSnapshot, readConfiguredFacts, refreshConfiguredQueries } = await import(
   'data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64')
 );
 const production = JSON.parse(await readFile('business/inventory-fc/sql.config.json', 'utf8'));
@@ -90,8 +90,9 @@ test('late daily sync cannot blank replenishment after midnight; every branch ca
     }),
     (e) => e.code === 'SUMMARY_SCOPE_NOT_COVERED',
   );
-  const date = await resolveFcDataDay(f.config, input.asOf, { execute: f.execute });
-  assert.equal(date, '2026-11-05');
+  const snapshot = await resolveFcDataSnapshot(f.config, input.asOf, { execute: f.execute });
+  assert.deepEqual(snapshot, { businessDate: '2026-11-05', stockDate: '2026-11-04' });
+  const date = snapshot.businessDate;
   const summary = await readConfiguredFacts(
     f.config,
     'replenishment',
@@ -129,13 +130,13 @@ test('explicit refresh advances the batch day and month rollover keeps the prior
   const f = fixture();
   f.setDay('2026-11-30');
   assert.equal(
-    await resolveFcDataDay(f.config, '2026-12-01', { execute: f.execute }),
+    (await resolveFcDataSnapshot(f.config, '2026-12-01', { execute: f.execute })).businessDate,
     '2026-11-30',
   );
   f.setDay('2026-12-01');
   refreshConfiguredQueries();
   assert.equal(
-    await resolveFcDataDay(f.config, '2026-12-01', { execute: f.execute }),
+    (await resolveFcDataSnapshot(f.config, '2026-12-01', { execute: f.execute })).businessDate,
     '2026-12-01',
   );
 });
@@ -143,17 +144,23 @@ test('denied metadata and future-dated batches are not replaced with another sou
   const f = fixture();
   f.setDay('2026-11-07');
   await assert.rejects(
-    resolveFcDataDay(f.config, '2026-11-06', { execute: f.execute }),
+    resolveFcDataSnapshot(f.config, '2026-11-06', { execute: f.execute }),
     /晚于当前/,
   );
   const denied = async () => {
     throw Object.assign(Error('denied'), { code: 'ROW_SCOPE_DENIED' });
   };
-  await assert.rejects(resolveFcDataDay(f.config, '2026-11-06', { execute: denied }), /denied/);
+  await assert.rejects(
+    resolveFcDataSnapshot(f.config, '2026-11-06', { execute: denied }),
+    /denied/,
+  );
   const controller = new AbortController();
   controller.abort();
   await assert.rejects(
-    resolveFcDataDay(f.config, '2026-11-06', { execute: f.execute, signal: controller.signal }),
+    resolveFcDataSnapshot(f.config, '2026-11-06', {
+      execute: f.execute,
+      signal: controller.signal,
+    }),
     { name: 'AbortError' },
   );
 });

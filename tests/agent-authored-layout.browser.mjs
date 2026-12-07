@@ -2987,6 +2987,8 @@ test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块'
           submitted_plan_qty: 100,
           missing_ship_plan: 0,
         });
+      if (queryId === 'lantern.open-orders-stock-date')
+        Object.assign(result.rows[0], { day: '20261019' });
       if (queryId === 'lantern.open-orders')
         Object.assign(result.rows[0], { open_qty: 12000, shortage_qty: 2000, invalid: 0 });
       if (queryId === 'lantern.planning')
@@ -3114,6 +3116,12 @@ test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块'
       '汤圆',
     );
   }
+  const stockDateRead = calls.findIndex(
+    ({ queryId }) => queryId === 'lantern.open-orders-stock-date',
+  );
+  const openOrdersRead = calls.findIndex(({ queryId }) => queryId === 'lantern.open-orders');
+  assert(stockDateRead >= 0 && stockDateRead < openOrdersRead);
+  assert.equal(calls[openOrdersRead].parameters.stock_snapshot, '20261019');
   const initialProductionCalls = () =>
     calls.filter(
       ({ queryId, parameters }) =>

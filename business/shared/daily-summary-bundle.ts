@@ -1,5 +1,6 @@
 import { makeRequest, requireColumns } from './configured-query-client.mjs';
 import { configuredQueryIdentity } from './query-cache';
+import { isInventoryTransportFailure } from './query-error.js';
 import { inventoryCacheTtl } from './inventory-cache-policy';
 import type { AgentSqlConfig } from './sql-config';
 import type { DailySummarySnapshot } from './daily-summary';
@@ -130,8 +131,9 @@ export async function executeDailyBundle(
         return cache;
       })())
     : page;
+  const identity = configuredQueryIdentity();
   const key = JSON.stringify([
-    configuredQueryIdentity(),
+    identity,
     config.agentId,
     config.queries[bundle.queryId],
     snapshot,
@@ -240,6 +242,7 @@ export async function executeDailyBundle(
       })
       .catch((error) => {
         fresh.failed = true;
+        if (isInventoryTransportFailure(error)) return null;
         throw error;
       })
       .finally(() => {
@@ -266,6 +269,8 @@ export async function executeDailyBundle(
         ])
       : current.promise);
     options.signal?.throwIfAborted();
+    if (identity !== configuredQueryIdentity()) throw new DOMException('身份已变化', 'AbortError');
+    if (result === null) return await run(request, options);
     const rows = result.rows
       .filter((row: any) => String(row.bundle_part) === member.part && row.bundle_present != null)
       .map((row: any) =>

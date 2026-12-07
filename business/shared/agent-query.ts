@@ -33,6 +33,7 @@ const suppliedReads = new WeakMap<ConfiguredExecution, ReturnType<typeof inFligh
 type SummaryRead = {
   snapshot: DailySummarySnapshot;
   preloaded?: { at: number; result: any };
+  useIndividualReads?: boolean;
 };
 type SummaryReads = Map<string, { expiresAt: number; result: Promise<SummaryRead> }>;
 const pageSummaries: SummaryReads = new Map();
@@ -41,10 +42,11 @@ const suppliedSummaries = new WeakMap<ConfiguredExecution, SummaryReads>();
 export function createAgentQueries(
   fallback: AgentSqlConfig,
   execute?: ConfiguredExecution,
-  freshness: { freshAfter?: number; businessDate?: string } = {},
+  freshness: { freshAfter?: number; businessDate?: string; individualReads?: boolean } = {},
 ) {
   const config = agentSqlConfig(fallback);
   const freshAfter = freshness.freshAfter ?? configuredQueryFreshAfter();
+  const individualReads = freshness.individualReads === true;
   const transport: ConfiguredExecution =
     execute ??
     (async (request, options) => {
@@ -122,7 +124,11 @@ export function createAgentQueries(
       );
     });
   const run: ConfiguredExecution = async (request, options) => {
-    if (config.agentId !== 'inventory-qll') return transport(request, options);
+    if (
+      config.agentId !== 'inventory-qll' ||
+      options.queryId === config.dailySummary?.bundle?.queryId
+    )
+      return transport(request, options);
     const generation = identityGeneration;
     const refreshGeneration = configuredQueryFreshAfter();
     try {
@@ -140,19 +146,22 @@ export function createAgentQueries(
     return transport(request, options);
   };
   let selectedSnapshot: DailySummarySnapshot | undefined;
+  let useIndividualReads = individualReads;
   let selectedIdentity = identityGeneration;
   let preloaded: SummaryRead['preloaded'];
   const readBundle = (request: any, options: Parameters<ConfiguredExecution>[1], dispatch = run) =>
-    executeDailyBundle(
-      config,
-      selectedSnapshot,
-      dispatch,
-      execute,
-      request,
-      options,
-      freshAfter,
-      preloaded,
-    );
+    useIndividualReads
+      ? dispatch(request, options)
+      : executeDailyBundle(
+          config,
+          selectedSnapshot,
+          dispatch,
+          execute,
+          request,
+          options,
+          freshAfter,
+          preloaded,
+        );
   const client =
     config.agentId === 'inventory-qll' && config.dailySummary?.bundle
       ? createQueryClient(config, run, readBundle)
@@ -181,11 +190,15 @@ export function createAgentQueries(
     if (selectedIdentity !== identityGeneration) {
       selectedSnapshot = undefined;
       preloaded = undefined;
+      useIndividualReads = individualReads;
       selectedIdentity = identityGeneration;
     }
     if (!scopeSnapshotId && selectedSnapshot?.kind === 'ready') return selectedSnapshot;
     if (!config.dailySummary) return { kind: 'unavailable' };
-    const bootstrapId = scopeSnapshotId ? undefined : config.dailySummary.bundle?.bootstrapQueryId;
+    const bootstrapId =
+      scopeSnapshotId || useIndividualReads
+        ? undefined
+        : config.dailySummary.bundle?.bootstrapQueryId;
     const snapshotId = scopeSnapshotId ?? bootstrapId ?? config.dailySummary.snapshotQueryId;
     if (typeof snapshotId !== 'string' || !config.queries[snapshotId])
       throw Error('SUMMARY_SNAPSHOT_NOT_CONFIGURED');
@@ -234,6 +247,7 @@ export function createAgentQueries(
           return {
             snapshot: parseDailySummarySnapshot({
               rows: rows.length ? [metadata(rows[0])] : [],
+              configVersion: response.configVersion,
             }),
             preloaded: {
               at: Date.now(),
@@ -244,6 +258,17 @@ export function createAgentQueries(
               },
             },
           };
+        })
+        .catch(async (error) => {
+          if (!bootstrapId || !isInventoryTransportFailure(error)) throw error;
+          const result = await client.read(
+            config.dailySummary!.snapshotQueryId,
+            {},
+            {
+              requiredColumns: metadataColumns,
+            },
+          );
+          return { snapshot: parseDailySummarySnapshot(result), useIndividualReads: true };
         });
       snapshot = {
         expiresAt: ['inventory-fc', 'inventory-qll'].includes(config.agentId)
@@ -291,6 +316,7 @@ export function createAgentQueries(
       }
       selectedSnapshot = selectedRead.snapshot;
       preloaded = selectedRead.preloaded;
+      useIndividualReads ||= selectedRead.useIndividualReads === true;
     }
     return selectedRead.snapshot;
   };
@@ -344,6 +370,7 @@ export function createAgentQueries(
         id,
         config.queries[id],
         freshness.businessDate,
+        individualReads,
         values,
         options.requiredColumns,
         freshAfter,
