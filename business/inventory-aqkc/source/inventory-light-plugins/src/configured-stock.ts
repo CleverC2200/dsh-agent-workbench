@@ -512,17 +512,21 @@ export async function readConfiguredHealthSummary(
   };
 }
 
+type DashboardStockSummary = {
+  groups: Record<string, unknown>[];
+  scope: Awaited<ReturnType<typeof resolveStockContext>>['scope'];
+  day: string;
+  reviewReadError?: string;
+};
+
 export async function readConfiguredStockSummary(
   selectedBases?: string[],
   options: {
     signal?: AbortSignal;
     execute?: any;
     now?: Date;
-    onInventory?: (value: {
-      groups: Record<string, unknown>[];
-      scope: Awaited<ReturnType<typeof resolveStockContext>>['scope'];
-      day: string;
-    }) => void;
+    onInventory?: (value: DashboardStockSummary) => void;
+    onSummary?: (value: DashboardStockSummary) => void;
     structure?: { groupBy: 'base' | 'category'; category?: string; stockOnly?: boolean };
   } = {},
 ) {
@@ -593,6 +597,7 @@ export async function readConfiguredStockSummary(
       fullReady = true;
       return result;
     });
+  let over60Pending = !options.structure && !!config.dailySummary;
   const over60 = (async () => {
     if (options.structure || !config.dailySummary) return null;
     const snapshot = await client.snapshot({ signal: options.signal });
@@ -620,13 +625,17 @@ export async function readConfiguredStockSummary(
     if (count.configVersion !== context.configVersion)
       throw Object.assign(Error('配置已变化，请刷新重读'), { code: 'QUERY_CONFIG_CHANGED' });
     return knownNumber(count.rows[0]?.over60_sku_count);
-  })().then(
-    (over60Skus) => ({ over60Skus }),
-    (error: unknown) => ({
-      over60Skus: null,
-      over60ReadError: error instanceof Error ? error.message : '读取超龄 SKU 失败',
-    }),
-  );
+  })()
+    .then(
+      (over60Skus) => ({ over60Skus }),
+      (error: unknown) => ({
+        over60Skus: null,
+        over60ReadError: error instanceof Error ? error.message : '读取超龄 SKU 失败',
+      }),
+    )
+    .finally(() => {
+      over60Pending = false;
+    });
   const result = await complete.catch(async (error) => {
     options.signal?.throwIfAborted();
     await inventorySettled;
@@ -684,9 +693,8 @@ export async function readConfiguredStockSummary(
       reviewReadError = error instanceof Error ? error.message : '读取实际发货失败';
     }
   }
-  const over60Result = await over60;
   options.signal?.throwIfAborted();
-  return {
+  const summary: DashboardStockSummary = {
     groups: groups.map((r) =>
       Object.fromEntries(
         Object.entries(r).map(([k, v]) => [
@@ -698,8 +706,11 @@ export async function readConfiguredStockSummary(
     scope,
     day,
     reviewReadError,
-    ...over60Result,
   };
+  if (over60Pending) options.onSummary?.(summary);
+  const over60Result = await over60;
+  options.signal?.throwIfAborted();
+  return { ...summary, ...over60Result };
 }
 
 export async function readTurnoverCandidates(bases: string[], signal: AbortSignal) {

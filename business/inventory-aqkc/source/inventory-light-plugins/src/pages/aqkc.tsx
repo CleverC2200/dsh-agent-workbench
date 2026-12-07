@@ -9,6 +9,7 @@ import { useDashboardInsight } from '../../../../../shared/use-dashboard-insight
 import { usesConfiguredSql } from '../../../../../shared/sql-config';
 import { FreezeProducts } from './freeze-products';
 import { stockPageSortFields } from '../configured-stock';
+import type { DashboardPendingRead } from '../../../aqkc/web/src/lib/cube-dashboard.ts';
 import { currentOrderMetricScopes } from '../../../aqkc/web/src/lib/workbench-current-order.ts';
 import { createPageViewState } from '../../../../../shared/view-state.js';
 const aqkcView = createPageViewState('inventory-aqkc');
@@ -222,8 +223,11 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
   const [refreshWarning, setRefreshWarning] = useState('');
   const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [dashboardLoading, setDashboardLoading] = useState(true);
-  const [dashboardReadPending, setDashboardReadPending] = useState(true);
-  const [scopedPendingKey, setScopedPendingKey] = useState<string | null>(null);
+  const [dashboardPending, setDashboardPending] = useState<DashboardPendingRead | null>('overview');
+  const [scopedPending, setScopedPending] = useState<{
+    key: string;
+    read: DashboardPendingRead;
+  } | null>(null);
   const [dashboardTabs, setDashboardTabs] = useState<Partial<DashboardTabs> | null>(null);
   const [dashboardTabsError, setDashboardTabsError] = useState<string | null>(null);
   const [dashboardTabsLoading, setDashboardTabsLoading] = useState<DashboardTabName | null>(null);
@@ -331,7 +335,7 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
     const controller = new AbortController();
     const previous = dashboardWorkspace;
     setDashboardLoading(previous === null);
-    setDashboardReadPending(true);
+    setDashboardPending('overview');
     setDashboardError(null);
     setRefreshWarning('');
     dashboardTabControllersRef.current.forEach((tabController) => tabController.abort());
@@ -340,11 +344,13 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
     setDashboardTabs(null);
     const progress = (event: Event) => {
       if (!active || controller.signal.aborted || !(event instanceof CustomEvent)) return;
-      if (previous || event.detail?.bases !== undefined) return;
+      const onlyOver60 = event.detail?.pending === 'over60-skus';
+      if (event.detail?.bases !== undefined || (previous && !onlyOver60)) return;
       const workspace = normalizeWorkspaceState(event.detail?.workspace);
       if (workspace) {
         setDashboardWorkspaceState(workspace);
         setDashboardLoading(false);
+        if (onlyOver60) setDashboardPending('over60-skus');
       }
     };
     window.addEventListener('aqkc-dashboard-progress', progress);
@@ -377,7 +383,7 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
       .finally(() => {
         if (active) {
           setDashboardLoading(false);
-          setDashboardReadPending(false);
+          setDashboardPending(null);
         }
       });
     return () => {
@@ -850,9 +856,15 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
   const overviewError =
     !allBasesSelected && scopedOverview?.key === overviewKey ? scopedOverview.error : null;
   const overviewLoading = paths.length > 0 && !overviewWorkspace && !overviewError;
-  const overviewPending = allBasesSelected
-    ? dashboardReadPending
-    : scopedPendingKey === overviewKey;
+  const pendingOverviewRead = allBasesSelected
+    ? dashboardPending
+    : scopedPending?.key === overviewKey
+      ? scopedPending.read
+      : null;
+  const overviewPending = pendingOverviewRead !== null;
+  const overviewMetricsPending = pendingOverviewRead === 'overview';
+  const over60Pending = pendingOverviewRead === 'over60-skus';
+  const baseStructurePending = dashboardPending === 'overview';
   const overviewReadErrors = overviewWorkspace?.workbench?.readErrors;
   const overviewReadFailure = overviewReadErrors?.length
     ? `${[...new Set(overviewReadErrors.map((error) => error.split('：', 1)[0]))].join('、')}读取失败，请点击「刷新数据」重试。`
@@ -969,7 +981,7 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
     if (!hasDashboardWorkspace || allBasesSelected || !overviewKey) return;
     const controller = new AbortController();
     const previous = scopedOverview?.key === overviewKey ? scopedOverview.workspace : null;
-    setScopedPendingKey(overviewKey);
+    setScopedPending({ key: overviewKey, read: 'overview' });
     const selectedPaths = overviewKey.split(',');
     const selectedBases = selectedPaths.map((path) => path.replace(/基地$/u, '')).sort();
     let active = true;
@@ -981,8 +993,12 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
         JSON.stringify([...bases].sort()) !== JSON.stringify(selectedBases)
       )
         return;
+      const onlyOver60 = event.detail?.pending === 'over60-skus';
       const workspace = normalizeWorkspaceState(event.detail?.workspace);
-      if (workspace && !previous) setScopedOverview({ key: overviewKey, workspace, error: null });
+      if (workspace && (!previous || onlyOver60)) {
+        setScopedOverview({ key: overviewKey, workspace, error: null });
+        if (onlyOver60) setScopedPending({ key: overviewKey, read: 'over60-skus' });
+      }
     };
     window.addEventListener('aqkc-dashboard-progress', progress);
     loadSelectedDashboardPayload(selectedPaths, controller.signal)
@@ -1007,12 +1023,12 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
         });
       })
       .finally(() => {
-        if (active) setScopedPendingKey((key) => (key === overviewKey ? null : key));
+        if (active) setScopedPending((pending) => (pending?.key === overviewKey ? null : pending));
       });
     return () => {
       active = false;
       controller.abort();
-      setScopedPendingKey((key) => (key === overviewKey ? null : key));
+      setScopedPending((pending) => (pending?.key === overviewKey ? null : pending));
       window.removeEventListener('aqkc-dashboard-progress', progress);
     };
   }, [allBasesSelected, hasDashboardWorkspace, overviewKey, readRevision]);
@@ -1144,7 +1160,7 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
               </DataState>
             ) : overviewWorkspace ? (
               <>
-                {overviewPending ? (
+                {overviewMetricsPending ? (
                   <div className={styles.loadingStatus}>
                     <progress aria-label="正在加载基地库存指标" />
                     <span>正在加载基地库存指标…</span>
@@ -1153,7 +1169,7 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
                 <div
                   className={styles.kpiGrid}
                   data-overview-cards="aqkc"
-                  aria-busy={overviewPending}
+                  aria-busy={overviewMetricsPending}
                 >
                   {(
                     overviewWorkspace.workbench?.cards ??
@@ -1167,11 +1183,15 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
                     <Kpi
                       key={card.title}
                       title={card.title}
-                      value={overviewPending && card.value === '-' ? '加载中' : card.value}
+                      value={overviewMetricsPending && card.value === '-' ? '加载中' : card.value}
                       tone={card.tone}
                       helpers={card.helpers.map((item) => ({
                         ...item,
-                        value: overviewPending && item.value === '-' ? '加载中' : item.value,
+                        value:
+                          item.value === '-' &&
+                          (overviewMetricsPending || (over60Pending && item.label === '超龄SKU'))
+                            ? '加载中'
+                            : item.value,
                       }))}
                       coverage={
                         (card.title === '当前库存' || card.title === '周转天数') &&
@@ -1267,14 +1287,14 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
               role="tabpanel"
               aria-labelledby={`inventory-tab-${activeBoardTab}`}
               aria-busy={
-                activeTabLoading || (activeBoardTab === '基地结构' && dashboardReadPending)
+                activeTabLoading || (activeBoardTab === '基地结构' && baseStructurePending)
               }
             >
               {activeBoardTab === '周转天数冻结产品' ? (
                 <FreezeProducts
                   key={JSON.stringify(paths)}
                   bases={paths}
-                  scopeLoading={dashboardReadPending}
+                  scopeLoading={baseStructurePending}
                   scopeError={dashboardError}
                 />
               ) : (
@@ -1314,7 +1334,7 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
                               <Fragment key={row.id}>
                                 <BoardRow
                                   row={
-                                    activeBoardTab === '基地结构' && dashboardReadPending
+                                    activeBoardTab === '基地结构' && baseStructurePending
                                       ? row.cells.map((value) => (value === '-' ? '加载中' : value))
                                       : row.cells
                                   }
@@ -1490,6 +1510,7 @@ function Kpi({
           <div key={item.label}>
             <dt>{item.label}</dt>
             <dd
+              aria-busy={item.value === '加载中' || undefined}
               title={
                 title === '当前订单'
                   ? item.label.includes('占用')

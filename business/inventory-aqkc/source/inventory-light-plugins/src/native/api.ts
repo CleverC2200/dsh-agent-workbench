@@ -27,17 +27,17 @@ async function dispatch(url: URL, method: string, body: any, signal?: AbortSigna
     if (path === '/api/inventory/dashboard') {
       const base = p.get('base');
       return {
-        workspace: await engine.load(
+        workspace: await engines.load(
           undefined,
           undefined,
           signal,
           base ? base.split(',') : undefined,
           false,
-          (workspace: unknown) => {
+          (workspace, pending) => {
             signal?.throwIfAborted();
             window.dispatchEvent(
               new CustomEvent('aqkc-dashboard-progress', {
-                detail: { workspace, bases: base ? base.split(',') : undefined },
+                detail: { workspace, pending, bases: base ? base.split(',') : undefined },
               }),
             );
           },

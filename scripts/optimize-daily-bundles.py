@@ -9,6 +9,30 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.simplify import simplify
 from sqlglot.optimizer.eliminate_ctes import eliminate_ctes
+def join_aqkc_snapshot(tree):
+    aliases = {
+        'q1': 'health_batch',
+        'b3_c0': 'inventory_batch',
+        'b4_c0': 'dashboard_batch',
+        'b5_c0': 'age_batch',
+    }
+    for cte in tree.ctes:
+        batch_alias = aliases.get(cte.alias)
+        if batch_alias is None:
+            continue
+        where = cte.this.args['where']
+        references = []
+        for ref in where.find_all(exp.Subquery):
+            source = ref.this.args.get('from')
+            if source is not None and source.this.name == 'selected_daily_batch':
+                references.append(ref)
+        if not references:
+            continue
+        for ref in references:
+            ref.replace(exp.column(ref.this.expressions[0].alias, table=batch_alias))
+        cte.this.join(f'selected_daily_batch AS {batch_alias}', join_type='CROSS', copy=False)
+
+
 repo = Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--agents',nargs='+',choices=['fc','qll','aqkc'],default=['fc','qll','aqkc'])
@@ -56,6 +80,8 @@ for agent in parser.parse_args().agents:
   sql=re.sub(':'+param+r'\b',replacement,sql)
  bootstrap_tree=sqlglot.parse_one(sql)
  bootstrap_tree.args.get('with_', bootstrap_tree.args.get('with')).set('expressions',[exp.CTE(this=selected,alias=exp.TableAlias(this=exp.to_identifier('selected_daily_batch'))),*bootstrap_tree.ctes])
+ if agent == 'aqkc':
+  join_aqkc_snapshot(bootstrap_tree)
  bootstrap_tree.join('selected_daily_batch AS selected_batch',join_type='CROSS',copy=False)
  for column in cfg['queries']['summary.snapshot']['resultColumns']:
   bootstrap_tree.select('selected_batch.'+column+' AS '+column,copy=False)

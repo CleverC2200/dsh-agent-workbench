@@ -22,6 +22,37 @@ class BaseInventoryTurnoverQueryTests(unittest.TestCase):
                 query = sqlglot.parse_one(config['queries'][query_id]['request']['sql'], read='postgres')
                 qualify(query, dialect='postgres')
 
+    def test_bootstrap_reads_inventory_and_age_from_the_same_ready_batch(self):
+        config = config_for('aqkc')
+        sql = config['queries']['summary.bootstrap']['request']['sql']
+        tree = sqlglot.parse_one(sql, read='postgres')
+        parts = {cte.alias: cte.this.sql(dialect='sqlite') for cte in tree.ctes}
+        with sqlite3.connect(':memory:') as db:
+            db.execute('''CREATE TABLE agents_inv_base_sku_day (
+                inv_batch_id TEXT, inv_variant_id TEXT, month TEXT, stock_date TEXT,
+                belong_base TEXT, category TEXT, inventory REAL, max_age REAL,
+                weighted_age REAL, age_weight_qty REAL, unknown_age_qty REAL
+            )''')
+            db.executemany('INSERT INTO agents_inv_base_sku_day VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+                ('active', 'BASE_STOCK:纠偏', '2026-12-01', '2026-12-06', '华东', '汤圆', 120, None, None, None, None),
+                ('active', 'BASE_STOCK:月初', '2026-12-01', '2026-12-06', '华东', '汤圆', 660, None, None, None, None),
+                ('active', 'BASE_STOCK:纠偏', '2026-12-01', '2026-12-05', '华东', '汤圆', 550, None, None, None, None),
+                ('other', 'BASE_STOCK:纠偏', '2026-12-01', '2026-12-06', '华东', '汤圆', 990, None, None, None, None),
+                ('active', 'BASE_AGE', '2026-12-01', '2026-12-06', '华东', '汤圆', None, 70, 140, 2, 0),
+                ('active', 'BASE_AGE', '2026-12-01', '2026-12-08', '华东', '汤圆', None, 85, 170, 2, 0),
+                ('other', 'BASE_AGE', '2026-12-01', '2026-12-06', '华东', '汤圆', None, 99, 198, 2, 0),
+            ])
+            db.execute('''CREATE TABLE selected_daily_batch (
+                batch_id TEXT, business_date TEXT, stock_date TEXT,
+                target_month TEXT, default_inventory_version TEXT
+            )''')
+            self.assertEqual(db.execute(parts['b3_c0']).fetchall(), [])
+            self.assertEqual(db.execute(parts['b5_c0']).fetchall(), [])
+            db.execute("INSERT INTO selected_daily_batch VALUES ('active', '2026-12-07', '2026-12-06', '2026-12-01', '纠偏')")
+            self.assertEqual(db.execute(parts['b3_c0']).fetchall(), [('华东', '汤圆', 120)])
+            self.assertEqual(db.execute(parts['q1']).fetchone(), ('2026-12-06',))
+            self.assertEqual(db.execute(parts['b5_c0']).fetchall(), [('华东', 70, 140, 2, 0)])
+
     def test_current_orders_use_published_base_sku_facts_at_each_grain(self):
         config = config_for('aqkc')
         query_id = 'snapshot.page.current-orders'

@@ -85,7 +85,7 @@ test('base changes and closed details cannot retain or publish obsolete query re
       stockRangeTest.overviewCalls.push({ bases, signal, onProgress });
       if (bases?.[0] === stockRangeTest.overviewHold)
         return new Promise((resolve) =>
-          stockRangeTest.overviewWaiters.push(() => resolve(workspace(bases))),
+          stockRangeTest.overviewWaiters.push((value = workspace(bases)) => resolve(value)),
         );
       return workspace(bases);
     },
@@ -378,12 +378,19 @@ test('base changes and closed details cannot retain or publish obsolete query re
     assert.equal(cards.getAttribute('aria-busy'), 'true');
     assert.match(cards.textContent, /100件/);
     assert.equal(page.pageContext().parts.stockOverview.rows, undefined);
+    await React.act(async () => scoped.onProgress(workspace(['华东']), 'over60-skus'));
+    await settle();
+    assert.equal(cards.getAttribute('aria-busy'), 'false');
+    assert.match(cards.textContent, /100件/);
+    assert.equal(page.pageContext().parts.queryState.state, 'loading');
+    assert.equal(page.pageContext().parts.stockOverview.rows, undefined);
+    assert.equal(stockRangeTest.insightCalls.length, insightCount);
     await filter({ bases: ['华南基地'], tab: '基地结构' });
     assert.equal(scoped.signal.aborted, true);
     await React.act(async () => {
       window.dispatchEvent(
         new CustomEvent('aqkc-dashboard-progress', {
-          detail: { workspace: workspace(['华东']), bases: ['华东'] },
+          detail: { workspace: workspace(['华东']), pending: 'over60-skus', bases: ['华东'] },
         }),
       );
       stockRangeTest.overviewWaiters.shift()();
@@ -391,5 +398,29 @@ test('base changes and closed details cannot retain or publish obsolete query re
     await settle();
     assert.equal(page.pageContext().parts.stockOverview.rows[0].level, '华南');
     assert.equal(page.pageContext().parts.queryState.scope, '华南基地');
+
+    stockRangeTest.overviewHold = '华南';
+    const beforeRefresh = stockRangeTest.overviewCalls.length;
+    await React.act(async () =>
+      root.render(React.createElement(page.InventoryOperationsWorkbench, { readRevision: 1 })),
+    );
+    await settle();
+    const refreshing = stockRangeTest.overviewCalls
+      .slice(beforeRefresh)
+      .find(({ bases }) => bases?.[0] === '华南');
+    assert.ok(refreshing);
+    const updated = workspace(['华南']);
+    const refreshedCards = () => container.querySelector('[data-overview-cards="aqkc"]');
+    updated.kpis[0].value = '300';
+    await React.act(async () => refreshing.onProgress(updated, 'overview'));
+    assert.match(refreshedCards().textContent, /200件/);
+    assert.equal(refreshedCards().getAttribute('aria-busy'), 'true');
+    await React.act(async () => refreshing.onProgress(updated, 'over60-skus'));
+    assert.match(refreshedCards().textContent, /300件/);
+    assert.equal(refreshedCards().getAttribute('aria-busy'), 'false');
+    assert.equal(page.pageContext().parts.queryState.state, 'loading');
+    await React.act(async () => stockRangeTest.overviewWaiters.shift()(updated));
+    await settle();
+    assert.equal(page.pageContext().parts.queryState.state, 'ready');
   }
 });

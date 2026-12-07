@@ -1489,13 +1489,15 @@ export function selectWorkbenchTargetRows(allRows: CubeRow[], now = new Date()) 
   return { scope, ...selectBaseTargetRows(selected) };
 }
 
+export type DashboardPendingRead = 'overview' | 'over60-skus';
+
 export async function loadInitialDashboard(
   gatewayContextRef?: string,
   operation?: GatewayOperationContext,
   signal?: AbortSignal,
   selectedBases?: string[],
   geaOnly = false,
-  onProgress?: (workspace: WorkspaceState) => void,
+  onProgress?: (workspace: WorkspaceState, pending: DashboardPendingRead) => void,
 ): Promise<WorkspaceState> {
   if (
     selectedBases !== undefined &&
@@ -2449,21 +2451,25 @@ async function loadConfiguredSummaryDashboard(
   operation?: GatewayOperationContext,
   signal?: AbortSignal,
   selectedBases?: string[],
-  onProgress?: (workspace: WorkspaceState) => void,
+  onProgress?: (workspace: WorkspaceState, pending: DashboardPendingRead) => void,
 ): Promise<WorkspaceState> {
   let stock: Parameters<typeof configuredSummaryWorkspace>[0];
   let support: CubeRow[] | undefined;
   let health: any = { rows: [], summary: null };
   let current: { rows?: Record<string, unknown>[]; error?: string } = {};
   const readErrors: string[] = [];
+  const pendingOverview = new Set(['stock', 'support', 'health', 'orders']);
+  let over60Pending = false;
   const snapshot = () => {
     const value = configuredSummaryWorkspace(stock, support, health, current, selectedBases);
     if (value.workbench) value.workbench.readErrors = [...readErrors];
     return value;
   };
-  const publish = () => {
+  const publish = (completed?: 'stock' | 'support' | 'health' | 'orders') => {
     signal?.throwIfAborted();
-    onProgress?.(snapshot());
+    if (completed) pendingOverview.delete(completed);
+    const pending = !pendingOverview.size && over60Pending ? 'over60-skus' : 'overview';
+    onProgress?.(snapshot(), pending);
   };
   await Promise.all([
     readConfiguredStockSummary(selectedBases, {
@@ -2472,9 +2478,15 @@ async function loadConfiguredSummaryDashboard(
         stock = value;
         publish();
       },
+      onSummary: (value) => {
+        stock = value;
+        over60Pending = true;
+        publish('stock');
+      },
     })
       .then((value) => {
         stock = value;
+        over60Pending = false;
         if (value.reviewReadError) readErrors.push(`回顾周转和日均动销：${value.reviewReadError}`);
         if ('over60ReadError' in value && value.over60ReadError)
           readErrors.push(`超龄 SKU：${value.over60ReadError}`);
@@ -2483,7 +2495,7 @@ async function loadConfiguredSummaryDashboard(
         if (signal?.aborted) throw e;
         readErrors.push(`库存与目标：${e.code || ''} ${e.message}`);
       })
-      .then(publish),
+      .then(() => publish('stock')),
     loadWorkbenchSqlQuery(
       context,
       workbenchSql.supportByBase(WORKBENCH_OVER_AGE_DAYS),
@@ -2497,7 +2509,7 @@ async function loadConfiguredSummaryDashboard(
         if (signal?.aborted) throw e;
         readErrors.push(`当月履约：${e.code || ''} ${e.message}`);
       })
-      .then(publish),
+      .then(() => publish('support')),
     readConfiguredHealthSummary(selectedBases, signal)
       .then((value) => {
         health = value;
@@ -2507,7 +2519,7 @@ async function loadConfiguredSummaryDashboard(
         health = { error: e.message };
         readErrors.push(`批次货龄：${e.code || ''} ${e.message}`);
       })
-      .then(publish),
+      .then(() => publish('health')),
     readConfiguredCurrentOrders(false, signal)
       .then((value) => {
         current = value;
@@ -2517,7 +2529,7 @@ async function loadConfiguredSummaryDashboard(
         current = { rows: undefined, error: e.message };
         readErrors.push(`当前订单：${e.code || ''} ${e.message}`);
       })
-      .then(publish),
+      .then(() => publish('orders')),
   ]);
   signal?.throwIfAborted();
   return snapshot();
