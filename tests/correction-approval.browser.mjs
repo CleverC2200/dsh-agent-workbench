@@ -27,7 +27,7 @@ if(scenario==='original-fields'||scenario==='zero-adjustment')for(const key of [
 const second={...plan,planId:'p2',versionId:'v2',dealerCode:'d2',dealerName:'华北客户',orgCode:'o2',orgName:'华北销售组',provinceCode:'pr2',provinceName:'华北省区',areaCode:'a2',areaName:'华北大区',currentQty:'50',currentAmount:'400',mPlanQty:'50',mPlanAmount:'400',shipAmount:'200',shipQty:'20',prevAdjAddQty:'0',prevAdjCutQty:'3',corrPlanAmount:'376',corrPlanQty:'47',amountProgress:'20.0',correctionProgress:'37.6'};
 if(scenario==='duplicate')plan.planId='p-jxs-2026-10-00001';
 if(scenario==='display-baseline'){delete plan.mPlanQty;delete plan.mPlanAmount;}
-const plans=['display-baseline','correction-integer'].includes(scenario)?[plan,{...plan,planId:'p2',versionId:'v2',dealerCode:'d2',dealerName:'同组客户'}]:scenario==='duplicate'?[plan,{...plan,planId:'p-jxs-2026-10-00002',versionId:'v3',periodId:'20261002',planTypeCode:'DC'}]:scenario==='batch'||scenario==='filters'?[plan,second]:[plan];
+const plans=['display-baseline','correction-integer','correction-zero-skus','correction-sku-order'].includes(scenario)?[plan,{...plan,planId:'p2',versionId:'v2',dealerCode:'d2',dealerName:'同组客户'}]:scenario==='duplicate'?[plan,{...plan,planId:'p-jxs-2026-10-00002',versionId:'v3',periodId:'20261002',planTypeCode:'DC'}]:scenario==='batch'||scenario==='filters'?[plan,second]:[plan];
 if(scenario==='m-source')plan.orderType='M';
 if(scenario==='zero'){plan.targetAmount='0';plan.amountProgress=null;plan.correctionProgress=null;}
 if(scenario==='shipment-unknown'){plan.shipAmount=null;plan.amountProgress=null;plan.shipmentError='发货金额来源待确认';}
@@ -36,6 +36,14 @@ if(scenario==='actual-progress')Object.assign(plan,{currentQty:'15160',currentAm
 const details=new Map(plans.map(p=>[p.planId,{currentVersion:{...p,id:p.versionId,effective:true},skus:[{id:'s-'+p.planId,skuCode:'1001',versionId:p.versionId,productCategName:'水饺',skuName:'猪肉白菜水饺',qty:p.currentQty,baseQty:p.currentQty,price:'8',amt:p.currentAmount,amtBase:p.currentAmount,adjAddQty:p.planId==='p2'||scenario==='zero-adjustment'?'0':'2',adjCutQty:p.planId==='p2'?'3':'0'}],versions:[],logs:[]}]));
 if(scenario==='display-baseline')for(const detail of details.values())Object.assign(detail.skus[0],{baseQty:'-4',amtBase:'114800',corrBaseQty:'100',qty:'100',amt:'800'});
 if(scenario==='correction-integer')for(const detail of details.values())Object.assign(detail.skus[0],{qty:'100.000',corrBaseQty:'90.000',amt:'720.00',adjAddQty:'0',adjCutQty:'0'});
+if(scenario==='correction-zero-skus'||scenario==='correction-sku-order'){
+ const detail=details.get(plan.planId);
+ const [source]=detail.skus;
+ for(const [skuCode,qty,corrBaseQty] of [['1002','0','0.000'],['1003','7','7'],['1004','0','4'],['1005','8','0']])
+   detail.skus.push({...source,id:'s-'+skuCode,skuCode,qty,baseQty:corrBaseQty,corrBaseQty,amt:'0',amtBase:'0',adjAddQty:'0',adjCutQty:'0'});
+ if(scenario==='correction-sku-order')detail.skus.at(-1).productCategName='汤圆';
+ plan.skuCount=detail.currentVersion.skuCount=detail.skus.length;
+}
 const drafts=new Map();
 const client={
  periods:{invoke:async()=>({records:[{periodId:'20261001',periodMonth:'2026-10',planTypeCode:'Y',status:'OPEN'}],total:1,size:100,current:1,pages:1})},
@@ -169,6 +177,90 @@ test('纠偏六列与月初四列共用表格，保留发货和节点进度', { 
   await expect(row).toContainText('60 件');
   await expect(row.locator('[title="60.000件"]')).toHaveText('60 件');
   await expect(row).toContainText('+2 / −0');
+});
+
+test('纠偏明细过滤双零 SKU，并允许按编码定位后追加', { timeout: 30000 }, async (t) => {
+  const page = await openWorkbench(t, 'correction-zero-skus');
+  const switchTo = (name) => page.getByRole('tab', { name, exact: true }).click();
+  const sku = (parent, code) => parent.getByText(code, { exact: true });
+  const customer = page.getByRole('button', { name: '打开 华南经销客户 调整明细', exact: true });
+  await switchTo('按客户');
+  await customer.click();
+  await expect(sku(page, '1002')).toBeVisible();
+
+  await switchTo('纠偏');
+  await switchTo('按区域');
+  await page
+    .getByRole('button', { name: /宝阳销售组/ })
+    .first()
+    .click();
+  const group = page.getByTestId('regional-approval-group-sku-summary');
+  await expect(group.getByText('水饺 · 4 SKU', { exact: true })).toBeVisible();
+  for (const code of ['1003', '1004', '1005']) await expect(sku(group, code)).toBeVisible();
+  await expect(sku(group, '1002')).toHaveCount(0);
+
+  await switchTo('按客户');
+  await customer.click();
+  await expect(page.getByText('水饺 · 4 SKU', { exact: true })).toBeVisible();
+  for (const code of ['1003', '1004', '1005']) await expect(sku(page, code)).toBeVisible();
+  await expect(sku(page, '1002')).toHaveCount(0);
+  const editor = page.getByRole('region', { name: '新增 SKU', exact: true });
+  await editor.getByLabel('SKU 编码', { exact: true }).fill('1002');
+  await editor.getByLabel('确认数量', { exact: true }).fill('8');
+  await editor.getByRole('button', { name: '新增 SKU', exact: true }).click();
+  const input = page.getByRole('spinbutton', { name: '确认计划量 1002', exact: true });
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('0');
+  await input.fill('8');
+  await input.blur();
+  await expect(input).toHaveValue('8');
+  await input.fill('0');
+  await expect(input).toBeFocused();
+  await input.blur();
+  await expect(sku(page, '1002')).toHaveCount(0);
+});
+
+test('纠偏 SKU 跨品类按确认计划量降序，编辑结束后更新顺序', { timeout: 30000 }, async (t) => {
+  const page = await openWorkbench(t, 'correction-sku-order');
+  const switchTo = (name) => page.getByRole('tab', { name, exact: true }).click();
+  const inputLabel = (code) => `确认计划量 ${code}`;
+  const initialOrder = ['1001', '1005', '1003', '1004'].map(inputLabel);
+  await switchTo('纠偏');
+  await switchTo('按客户');
+  await page.getByRole('button', { name: '打开 华南经销客户 调整明细', exact: true }).click();
+  const inputs = page.getByRole('spinbutton', { name: /^确认计划量 / });
+  const labels = (fields) =>
+    fields.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')));
+  await expect.poll(() => labels(inputs)).toEqual(initialOrder);
+  const input = page.getByRole('spinbutton', { name: inputLabel('1003'), exact: true });
+  await input.fill('105');
+  await expect(input).toBeFocused();
+  await expect.poll(() => labels(inputs)).toEqual(initialOrder);
+  await input.blur();
+  await expect.poll(() => labels(inputs)).toEqual(['1003', '1001', '1005', '1004'].map(inputLabel));
+  await expect(page.getByText('汤圆', { exact: true })).toBeVisible();
+
+  await switchTo('按区域');
+  await page
+    .getByRole('button', { name: /宝阳销售组/ })
+    .first()
+    .click();
+  const group = page.getByTestId('regional-approval-group-sku-summary');
+  const groupInputs = group.getByRole('spinbutton', { name: /^确认计划量 / });
+  const afterCustomerEdit = ['1001', '1003', '1005', '1004'].map(inputLabel);
+  await expect.poll(() => labels(groupInputs)).toEqual(afterCustomerEdit);
+  await expect(group.getByText('汤圆', { exact: true })).toBeVisible();
+  await expect(
+    group.getByRole('columnheader', { name: '确认计划量', exact: true }),
+  ).toHaveAttribute('aria-sort', 'descending');
+  const groupInput = group.getByRole('spinbutton', { name: inputLabel('1005'), exact: true });
+  await groupInput.fill('250');
+  await expect(groupInput).toBeFocused();
+  await expect.poll(() => labels(groupInputs)).toEqual(afterCustomerEdit);
+  await groupInput.blur();
+  await expect
+    .poll(() => labels(groupInputs))
+    .toEqual(['1005', '1001', '1003', '1004'].map(inputLabel));
 });
 
 test('月初提报达成使用确认数量乘单价，纠偏保留发货达成口径', { timeout: 30000 }, async (t) => {
