@@ -46,6 +46,7 @@ export function createAgentQueries(
 ) {
   const config = agentSqlConfig(fallback);
   const freshAfter = freshness.freshAfter ?? configuredQueryFreshAfter();
+  const individualReads = freshness.individualReads === true;
   const transport: ConfiguredExecution =
     execute ??
     (async (request, options) => {
@@ -145,7 +146,7 @@ export function createAgentQueries(
     return transport(request, options);
   };
   let selectedSnapshot: DailySummarySnapshot | undefined;
-  let useIndividualReads = freshness.individualReads === true;
+  let useIndividualReads = individualReads;
   let selectedIdentity = identityGeneration;
   let preloaded: SummaryRead['preloaded'];
   const readBundle = (request: any, options: Parameters<ConfiguredExecution>[1], dispatch = run) =>
@@ -189,7 +190,7 @@ export function createAgentQueries(
     if (selectedIdentity !== identityGeneration) {
       selectedSnapshot = undefined;
       preloaded = undefined;
-      useIndividualReads = freshness.individualReads === true;
+      useIndividualReads = individualReads;
       selectedIdentity = identityGeneration;
     }
     if (!scopeSnapshotId && selectedSnapshot?.kind === 'ready') return selectedSnapshot;
@@ -369,7 +370,7 @@ export function createAgentQueries(
         id,
         config.queries[id],
         freshness.businessDate,
-        freshness.individualReads,
+        individualReads,
         values,
         options.requiredColumns,
         freshAfter,
