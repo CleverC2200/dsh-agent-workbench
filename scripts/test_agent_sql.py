@@ -14,10 +14,49 @@ from unittest.mock import patch
 from agent_sql import ContractError, bind, inspect, validate_parameters, Executor, direct_preview_document, config_for
 
 class BaseInventoryTurnoverQueryTests(unittest.TestCase):
+    def test_target_turnover_pairs_stock_with_native_plan(self):
+        config = config_for('aqkc')
+        paired_fields = {'planned_target_stock', 'planned_target_quantity'}
+        query_ids = ('snapshot.page.dashboard-groups', 'snapshot.page.structure-groups',
+                     'summary.first-screen', 'summary.bootstrap')
+        for query_id in query_ids:
+            with self.subTest(query=query_id), sqlite3.connect(':memory:') as db:
+                tree = sqlglot.parse_one(config['queries'][query_id]['request']['sql'], read='postgres')
+                source_projection = next(
+                    expression for selection in tree.find_all(sqlglot.exp.Select)
+                    for expression in selection.expressions
+                    if expression.alias == 'native_target_plan_qty'
+                    and any(column.table == 'm' for column in expression.find_all(sqlglot.exp.Column))
+                )
+                aggregate = next(selection for selection in tree.find_all(sqlglot.exp.Select)
+                                 if paired_fields.issubset(selection.named_selects)
+                                 and any(isinstance(expr.this, sqlglot.exp.Sum)
+                                         for expr in selection.expressions
+                                         if expr.alias in paired_fields))
+                aggregates = [expr.sql(dialect='sqlite') for expr in aggregate.expressions
+                              if expr.alias in paired_fields]
+                db.execute('''CREATE TABLE facts (
+                    target REAL, target_source_rows INTEGER, sales_plan_qty REAL,
+                    transfer_out_plan_qty REAL, forecast_sales REAL
+                )''')
+                db.executemany('INSERT INTO facts VALUES (?, ?, ?, ?, ?)', [
+                    (100, 1, 900, 200, 900),
+                    (500, 1, None, None, 3000),
+                    (0, 1, 500, 0, 500),
+                    (900, 0, 1000, 0, 1000),
+                ])
+                source = source_projection.sql(dialect='sqlite')
+                self.assertEqual(db.execute(
+                    f"SELECT {', '.join(aggregates)} FROM ("
+                    f"SELECT m.target, m.forecast_sales AS sales_plan_qty, {source} FROM facts AS m"
+                    ") AS g"
+                ).fetchone(), (100, 1500))
+
     def test_first_screen_and_filtered_lists_resolve_plan_fields(self):
         config = config_for('aqkc')
         for query_id in ('summary.bootstrap', 'summary.first-screen',
-                         'snapshot.page.dashboard-groups', 'snapshot.page.structure-groups'):
+                         'snapshot.page.dashboard-groups', 'snapshot.page.structure-groups',
+                         'snapshot.page.sku-detail', 'snapshot.page.sku-detail.atomic'):
             with self.subTest(query=query_id):
                 query = sqlglot.parse_one(config['queries'][query_id]['request']['sql'], read='postgres')
                 qualify(query, dialect='postgres')
