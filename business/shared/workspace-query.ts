@@ -23,7 +23,7 @@ export async function readWorkspaceQuery(
     allowPreviousStock?: boolean;
     stockSnapshot?: Promise<{ rows: Record<string, unknown>[]; configVersion: unknown }>;
   } = {},
-) {
+): Promise<Record<string, unknown>[]> {
   const config = agentSqlConfig(fallback);
   const client = createAgentQueries(config, options.execute, {
     retryHeadlineTransport: input.headline === 'production' || input.headline === 'sales',
@@ -37,7 +37,6 @@ export async function readWorkspaceQuery(
     return current;
   };
   if (options.onInventory && input.summary && config.workspaceQuickBindings?.[name]) {
-    let fullReady = false;
     const stockSnapshot = readSnapshot(end.slice(0, 7) + '-01');
     const readOptions = {
       signal: options.signal,
@@ -45,13 +44,29 @@ export async function readWorkspaceQuery(
       allowPreviousStock: options.allowPreviousStock,
       stockSnapshot,
     };
-    const quick = readWorkspaceQuery(fallback, name, { ...input, inventoryOnly: true }, readOptions)
+    const readFull = () => readWorkspaceQuery(fallback, name, input, readOptions);
+    const readQuick = () =>
+      readWorkspaceQuery(fallback, name, { ...input, inventoryOnly: true }, readOptions);
+    if (input.headline === 'production') {
+      try {
+        return await readFull();
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        const rows = await readQuick().catch(() => undefined);
+        options.signal?.throwIfAborted();
+        if (rows) options.onInventory(rows);
+        throw error;
+      }
+    }
+
+    let fullReady = false;
+    const quick = readQuick()
       .then((rows) => {
         options.signal?.throwIfAborted();
         if (!fullReady) options.onInventory?.(rows);
       })
       .catch(() => undefined);
-    const full = readWorkspaceQuery(fallback, name, input, readOptions).then((rows) => {
+    const full = readFull().then((rows) => {
       fullReady = true;
       return rows;
     });
@@ -150,6 +165,8 @@ export async function readWorkspaceQuery(
     keyFields: binding.keyFields,
     requiredColumns: query.resultColumns,
     maxRows: 100000,
+    priority:
+      input.headline === 'production' && name === 'stock' && !input.inventoryOnly ? 20 : undefined,
     atomicPages: expandedProductStock,
     singlePageFirst:
       !expandedProductStock &&

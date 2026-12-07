@@ -593,3 +593,46 @@ test('a headline read retries one time on transient gateway errors and never ret
     }
   }
 });
+
+test('production headline uses one complete stock read and falls back to the same snapshot on failure', async () => {
+  const input = {
+    start: '2026-10-01',
+    end: '2026-10-23',
+    version: '滚动',
+    order_type: 'M',
+    summary: true,
+    headline: 'production',
+  };
+  for (const fullRejected of [false, true]) {
+    const calls = [],
+      progress = [];
+    const execute = async (_, { queryId, values }) => {
+      calls.push(queryId);
+      if (queryId === 'source.stock-date')
+        return { configVersion: 'v1', rows: [{ day: '2026-10-22' }] };
+      assert.equal(values.stock_date, '2026-10-22');
+      if (queryId === 'overview.stock' && fullRejected)
+        throw Object.assign(Error('target field unavailable'), { code: 'FIELD_NOT_PUBLISHED' });
+      const row = Object.fromEntries(
+        config.queries[queryId].resultColumns.map((field) => [field, 0]),
+      );
+      return {
+        configVersion: 'v1',
+        rows: [{ ...row, base: '郑州', category: '汤圆', inventory: 100 }],
+      };
+    };
+    const result = readWorkspaceQuery(config, 'stock', input, {
+      execute,
+      onInventory: (rows) => progress.push(rows),
+    });
+    if (fullRejected) {
+      await assert.rejects(result, { code: 'FIELD_NOT_PUBLISHED' });
+      assert.equal(progress[0][0].inventory, 100);
+      assert.deepEqual(calls, ['source.stock-date', 'overview.stock', 'overview.inventory']);
+    } else {
+      assert.equal((await result)[0].inventory, 100);
+      assert.deepEqual(calls, ['source.stock-date', 'overview.stock']);
+      assert.deepEqual(progress, []);
+    }
+  }
+});

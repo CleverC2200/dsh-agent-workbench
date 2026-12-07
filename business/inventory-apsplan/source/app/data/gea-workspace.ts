@@ -208,6 +208,7 @@ export function createGeaWorkspace(transport: SqlTransport) {
       : primarySources;
     const values: Row = {
       summary: input.summary,
+      headline: input.headline,
       detailMode: input.detailMode,
       productScope: input.productScope,
       start,

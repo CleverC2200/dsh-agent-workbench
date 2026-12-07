@@ -413,8 +413,9 @@ test('production and sales headlines request only the sources required by their 
   });
   globalThis.document = { getElementById: (id) => (id === 'agent-sql-direct' ? {} : null) };
   const calls = [];
-  globalThis.__apsSourceRead = async (name) => {
-    calls.push(name);
+  const allSources = [];
+  globalThis.__apsSourceRead = async (name, values) => {
+    calls.push({ name, headline: values.headline });
     return [];
   };
   const input = {
@@ -435,9 +436,13 @@ test('production and sales headlines request only the sources required by their 
       sections,
     );
     await run({ ...input, headline, comparison: true, fullCalendarMonth: true });
+    assert.ok(calls.every((call) => call.headline === headline));
+    allSources.push(...calls.splice(0).map((call) => call.name));
   }
   assert.equal(
-    calls.some((name) => /plans-source|orders-month-products|branch|operations|pending/.test(name)),
+    allSources.some((name) =>
+      /plans-source|orders-month-products|branch|operations|pending/.test(name),
+    ),
     false,
   );
 });
