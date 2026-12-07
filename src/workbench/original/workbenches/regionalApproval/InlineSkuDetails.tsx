@@ -1,9 +1,13 @@
 import { roundPlanQuantity, salesPlanConfirmedQuantity } from './models/salesPlanQuantityModel.ts';
-import { correctionConfirmedQuantity } from './models/salesPlanCorrectionModel.ts';
+import {
+  correctionConfirmedQuantity,
+  isZeroCorrectionSku,
+} from './models/salesPlanCorrectionModel.ts';
 import { SkuQuantityAmount } from './SkuQuantityAmount.tsx';
 import { SalesPlanSkuAdditionEditor } from './SalesPlanSkuAdditionEditor.tsx';
 import styles from './InlineSkuDetails.module.css';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Alert, Input, Spin } from '@arco-design/web-react';
 import type { TFunction } from 'i18next';
 import {
@@ -26,6 +30,7 @@ import {
   type SalesPlanLocalDraft,
 } from './models/salesPlanLocalDraftModel.ts';
 import { salesPlanEditableQuantity } from './models/salesPlanAccessModel.ts';
+import { salesPlanSkuDetailSections } from './models/salesPlanSkuDetailSections.ts';
 import type { ApprovalStageId } from './salesPlanDomain.ts';
 import type { SalesPlanQuotedAddition } from './models/salesPlanSubmitModel.ts';
 
@@ -91,6 +96,7 @@ export function InlineSkuDetails({
   const skuRows = useRef(new Map<string, HTMLTableRowElement>());
   const [skus, setSkus] = useState<GeaSalesPlanSku[]>();
   const [failed, setFailed] = useState(false);
+  const [editingSku, setEditingSku] = useState<{ code: string; quantity: string }>();
   const displayedSkus = useMemo(() => {
     return skus?.filter(
       (sku) =>
@@ -490,12 +496,24 @@ export function InlineSkuDetails({
     }
   }, [savedDraft]);
   const text = (key: string) => t(`common.assistantSurface.regionalApproval.skuDetails.${key}`);
-  const columns = orderType === 'Z' ? ['plan', 'confirmed', 'adjustment'] : ['plan', 'confirmed'];
-  const groups = new Map<string, GeaSalesPlanSku[]>();
-  for (const sku of displayedSkus ?? []) {
-    const category = sku.productCategName.trim() || '其他';
-    groups.set(category, [...(groups.get(category) ?? []), sku]);
-  }
+  const correction = orderType === 'Z';
+  const columns = correction ? ['plan', 'confirmed', 'adjustment'] : ['plan', 'confirmed'];
+  const rows = (displayedSkus ?? []).flatMap((sku) => {
+    const code = String(sku.skuCode);
+    const confirmed = effectiveValues[code] ?? editableQuantityText(baselineFor(sku));
+    const adjustment = subtractExactDecimals(confirmed, String(sku.corrBaseQty ?? sku.qty));
+    if (correction && code !== editingSku?.code && isZeroCorrectionSku(confirmed, adjustment))
+      return [];
+    const categoryName = sku.productCategName.trim() || '其他';
+    return [{ sku, code, confirmed, adjustment, categoryName }];
+  });
+  const sections = salesPlanSkuDetailSections(
+    rows,
+    (row) => row.categoryName,
+    correction
+      ? (row) => (editingSku?.code === row.code ? editingSku.quantity : row.confirmed)
+      : undefined,
+  );
 
   return (
     <section className={styles.root} aria-label={tr('columns.sku')}>
@@ -513,6 +531,8 @@ export function InlineSkuDetails({
           focusRequest={additionFocusRequest}
           existing={new Set(skus.map((sku) => String(sku.skuCode)))}
           onLocateExisting={(code) => {
+            if (correction && !skuRows.current.has(code))
+              flushSync(() => setEditingSku({ code, quantity: '0' }));
             const row = skuRows.current.get(code);
             row?.scrollIntoView({ block: 'nearest' });
             row?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
@@ -534,6 +554,8 @@ export function InlineSkuDetails({
         <Alert type="error" content={tr('loadError')} />
       ) : !skus ? (
         <Spin />
+      ) : correction && rows.length === 0 ? (
+        <p>{tr('empty')}</p>
       ) : (
         <div className={styles.viewport} tabIndex={0} role="region" aria-label={tr('columns.sku')}>
           <table
@@ -552,37 +574,37 @@ export function InlineSkuDetails({
               <tr>
                 <th scope="col">{tr('columns.sku')}</th>
                 {columns.map((key) => (
-                  <th scope="col" key={key}>
+                  <th
+                    scope="col"
+                    key={key}
+                    aria-sort={correction && key === 'confirmed' ? 'descending' : undefined}
+                  >
                     {key === 'adjustment' ? t('common.correction.adjustment') : text(key)}
                   </th>
                 ))}
                 <th aria-hidden="true" />
               </tr>
             </thead>
-            {[...groups].map(([category, items]) => (
-              <tbody key={category}>
-                <tr className={styles.group}>
-                  <th colSpan={columns.length + 2} scope="rowgroup">
-                    {category} · {items.length} SKU
-                  </th>
-                </tr>
-                {items.map((sku, index) => {
+            {sections.map(({ category, items }) => (
+              <tbody key={correction ? 'correction' : category}>
+                {category !== undefined && (
+                  <tr className={styles.group}>
+                    <th colSpan={columns.length + 2} scope="rowgroup">
+                      {category} · {items.length} SKU
+                    </th>
+                  </tr>
+                )}
+                {items.map(({ sku, code, confirmed, adjustment, categoryName }) => {
                   const changed =
                     formatExactDecimal(
                       row.orderType === 'Z' ? (sku.corrBaseQty ?? sku.qty) : sku.baseQty,
                     ) !== formatExactDecimal(sku.qty) ||
                     formatExactDecimal(row.orderType === 'Z' ? sku.amt : sku.amtBase) !==
                       formatExactDecimal(sku.amt);
-                  const code = String(sku.skuCode),
-                    confirmed = effectiveValues[code] ?? editableQuantityText(baselineFor(sku));
-                  const adjustment = subtractExactDecimals(
-                    confirmed,
-                    String(sku.corrBaseQty ?? sku.qty),
-                  );
                   const confirmedAmount = multiplyExactDecimals(confirmed, String(sku.price));
                   return (
                     <tr
-                      key={code + ':' + index}
+                      key={`${sku.id}:${code}`}
                       ref={(element) => {
                         if (element) skuRows.current.set(code, element);
                         else skuRows.current.delete(code);
@@ -590,7 +612,12 @@ export function InlineSkuDetails({
                       className={changed ? styles.changed : undefined}
                     >
                       <td>
-                        <span className={styles.sku}>{code}</span>
+                        <div className={styles.sku}>
+                          <span>{code}</span>
+                          {category === undefined && (
+                            <span className={styles.skuCategory}>{categoryName}</span>
+                          )}
+                        </div>
                         <span className={styles.description}>
                           {sku.materialDescription || sku.skuName || tr('missingDescription')}
                         </span>
@@ -613,7 +640,11 @@ export function InlineSkuDetails({
                                 step={1}
                                 size="small"
                                 value={confirmedValues[code] ?? confirmed}
+                                onFocus={() => {
+                                  if (correction) setEditingSku({ code, quantity: confirmed });
+                                }}
                                 onBlur={() => {
+                                  if (correction) setEditingSku(undefined);
                                   if (confirmedValues[code] !== undefined) {
                                     const rounded = roundPlanQuantity(confirmedValues[code]);
                                     setConfirmedValues((current) => ({

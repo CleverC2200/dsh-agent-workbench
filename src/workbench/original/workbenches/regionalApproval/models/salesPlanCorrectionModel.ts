@@ -17,6 +17,11 @@ export { salesPlanZeroBaselineSku } from './salesPlanQuantityModel.ts';
 
 const Exact = Decimal.clone({ precision: 60, rounding: Decimal.ROUND_HALF_UP });
 
+const zeroQuantity = /^[+-]?0+(?:\.0+)?$/;
+
+export const isZeroCorrectionSku = (confirmed: string, adjustment: string): boolean =>
+  zeroQuantity.test(confirmed) && zeroQuantity.test(adjustment);
+
 export type CorrectionNode = Exclude<SalesPlanRole, 'customer'>;
 export type CorrectionFields = Partial<
   Record<
