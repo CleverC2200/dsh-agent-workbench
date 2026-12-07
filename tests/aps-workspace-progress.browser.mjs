@@ -99,7 +99,7 @@ test('current and comparison reads overlap; late current progress preserves comp
   assert.match(result.error, /comparison unavailable/);
 });
 
-test('dashboard drill waits until overview and comparisons are ready', async (t) => {
+test('dashboard drill waits for current headline cards without waiting on historical comparisons', async (t) => {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -125,17 +125,6 @@ test('dashboard drill waits until overview and comparisons are ready', async (t)
   await page.evaluate(() => {
     const reads = window.reads.filter((r) => r.input.date === '2026-10-28');
     reads[0].resolve({ sections: [], limitations: [], readAt: 'headline' });
-  });
-  await page.waitForFunction(
-    () => JSON.parse(document.querySelector('pre').textContent).data?.readAt === 'headline',
-  );
-  assert.equal(
-    await page.evaluate(() => window.reads.filter((r) => r.input.date === '2026-10-28').length),
-    2,
-  );
-  await page.evaluate(() => {
-    const reads = window.reads.filter((r) => r.input.date === '2026-10-28');
-    reads[1].resolve({ previous: null, annual: null });
   });
   await page.waitForFunction(
     () => window.reads.filter((r) => r.input.date === '2026-10-28').length === 4,

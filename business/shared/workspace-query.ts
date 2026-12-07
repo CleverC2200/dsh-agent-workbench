@@ -25,7 +25,9 @@ export async function readWorkspaceQuery(
   } = {},
 ) {
   const config = agentSqlConfig(fallback);
-  const client = createAgentQueries(config, options.execute);
+  const client = createAgentQueries(config, options.execute, {
+    retryHeadlineTransport: input.headline === 'production' || input.headline === 'sales',
+  });
   const end = input.end;
   const snapshotOptions = { signal: options.signal, requiredColumns: ['day'] };
   const readSnapshot = async (month: unknown) => {

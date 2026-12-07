@@ -71,15 +71,15 @@ export function useWorkspace(
     requested.current = { periodKey, categories: new Set(), items: new Set() };
   for (const category of productScope?.categories ?? []) requested.current.categories.add(category);
   for (const item of productScope?.items ?? []) requested.current.items.add(item);
-  const requestedScope =
-    !compact && productScope
-      ? {
-          mode: productScope.mode,
-          categories: [...requested.current.categories].sort(),
-          items: [...requested.current.items].sort(),
-        }
-      : undefined;
-  const key = JSON.stringify([periodKey, compact, requestedScope]);
+  const requestedScope = productScope
+    ? {
+        mode: productScope.mode,
+        categories: [...requested.current.categories].sort(),
+        items: [...requested.current.items].sort(),
+      }
+    : undefined;
+  const inputScope = compact ? undefined : requestedScope;
+  const key = JSON.stringify([periodKey, compact, inputScope]);
   const samePeriod = (otherKey: string) => !!otherKey && JSON.parse(otherKey)[0] === periodKey;
   const [result, setResult] = useState<Result>({
     key: '',
@@ -126,7 +126,7 @@ export function useWorkspace(
       summary: summary || compact,
       headline: compact ? headline : undefined,
       detailMode,
-      productScope: requestedScope,
+      productScope: inputScope,
       version: '滚动',
       orderType: 'M',
     };
@@ -304,11 +304,9 @@ export function useWorkspace(
         const data: Data = await dataRead;
         if (!current()) return;
         publish(data, false);
+        if (compact) setHeadlineReady(periodKey);
         await comparisonRead;
-        if (current()) {
-          setResult((r) => ({ ...r, loadedScope: requestedScope }));
-          if (compact) setHeadlineReady(periodKey);
-        }
+        if (current()) setResult((r) => ({ ...r, loadedScope: inputScope }));
       } catch (error) {
         if (signal.aborted && active && id === generation.current) {
           setResult({

@@ -46,7 +46,12 @@ if (typeof window !== 'undefined')
 export function createAgentQueries(
   fallback: AgentSqlConfig,
   execute?: ConfiguredExecution,
-  freshness: { freshAfter?: number; businessDate?: string; individualReads?: boolean } = {},
+  freshness: {
+    freshAfter?: number;
+    businessDate?: string;
+    individualReads?: boolean;
+    retryHeadlineTransport?: boolean;
+  } = {},
 ) {
   const config = agentSqlConfig(fallback);
   const isBranchPage =
@@ -129,9 +134,17 @@ export function createAgentQueries(
         },
       );
     });
+  const retryHeadline = freshness.retryHeadlineTransport === true;
+  const canRetry = (error: unknown) =>
+    isInventoryTransportFailure(error) ||
+    (retryHeadline &&
+      error !== null &&
+      typeof error === 'object' &&
+      'code' in error &&
+      error.code === 'GEA_SQL_CONNECTION_BUSY');
   const run: ConfiguredExecution = async (request, options) => {
     if (
-      config.agentId !== 'inventory-qll' ||
+      (!retryHeadline && config.agentId !== 'inventory-qll') ||
       options.queryId === config.dailySummary?.bundle?.queryId
     )
       return transport(request, options);
@@ -142,10 +155,11 @@ export function createAgentQueries(
         ...options,
         deferTransportWarning: true,
       });
-      if (!isInventoryTransportFailure(result)) return result;
+      if (!canRetry(result)) return result;
     } catch (error) {
-      if (!isInventoryTransportFailure(error)) throw error;
+      if (!canRetry(error)) throw error;
     }
+    if (retryHeadline) await new Promise((resolve) => setTimeout(resolve, 300));
     options.signal?.throwIfAborted();
     if (generation !== identityGeneration || refreshGeneration !== configuredQueryFreshAfter())
       throw new DOMException('读取已被替换', 'AbortError');

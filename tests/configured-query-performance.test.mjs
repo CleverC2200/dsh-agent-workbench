@@ -557,3 +557,39 @@ test('optional inventory rejection cannot fail the independently authorized full
     'denied optional reads must not retry',
   );
 });
+
+test('a headline read retries one time on transient gateway errors and never retries permission denial', async () => {
+  const input = {
+    start: '2026-10-01',
+    end: '2026-10-19',
+    version: '滚动',
+    order_type: 'M',
+    summary: true,
+    headline: 'sales',
+  };
+  for (const code of [
+    'GEA_SQL_CONNECTION_BUSY',
+    'GEA_SQL_QUERY_TIMEOUT',
+    'DATA_PERMISSION_DENIED',
+  ]) {
+    let calls = 0;
+    const read = readWorkspaceQuery(config, 'sales-accuracy', input, {
+      execute: async (_, { queryId }) => {
+        calls++;
+        if (calls === 1) throw Object.assign(Error(code), { code });
+        const columns = config.queries[queryId].resultColumns;
+        return {
+          configVersion: 'v1',
+          rows: [Object.fromEntries(columns.map((field) => [field, 1]))],
+        };
+      },
+    });
+    if (code === 'DATA_PERMISSION_DENIED') {
+      await assert.rejects(read, { code });
+      assert.equal(calls, 1);
+    } else {
+      assert.equal((await read).length, 1);
+      assert.equal(calls, 2);
+    }
+  }
+});
