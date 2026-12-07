@@ -5,6 +5,7 @@ import {
   chainFulfillmentMetrics,
 } from '../../../../../shared/qll-dashboard-insight';
 import { inventoryAverageAge, companyAverageAge } from '../../../../../shared/inventory-age';
+import { InventorySnapshotTime } from '../../../../../shared/inventory-snapshot-time';
 import { BusinessToolbar } from '../../../../../shared/business-toolbar';
 import { LocalQueryForm } from '../../../../../shared/local-query-form';
 import { sqlQueryError } from '../../../../../shared/query-error.js';
@@ -84,6 +85,17 @@ export default function ConfiguredWorkbench() {
       }),
     ),
   ].join('。');
+  const baseStockDate: string | undefined = parts.health?.snapshotDate;
+  const branchStockDate: string | undefined = parts['branch-stock']?.snapshotDate;
+  const stockSnapshots =
+    baseStockDate && baseStockDate === branchStockDate
+      ? [{ label: '库存快照', day: baseStockDate }]
+      : [
+          { label: '基地库存快照', day: baseStockDate },
+          { label: '分仓库存快照', day: branchStockDate },
+        ];
+  const stockReadDate = parts.health?.readDate ?? parts['branch-stock']?.readDate;
+  const usingPreviousBatch = typeof stockReadDate === 'string' && stockReadDate < date;
   const branch = parts['branch-stock']?.summary;
   const customer = parts['channel-overview']?.summary;
   const baseQty = knownNumber(parts.health?.summary?.total_qty),
@@ -218,6 +230,20 @@ export default function ConfiguredWorkbench() {
                 />
                 <button>查询 / 刷新</button>
               </LocalQueryForm>
+            }
+            navigation={
+              (baseStockDate || branchStockDate) && (
+                <div role="status" title="库存快照取每日 09:00（北京时间）数据">
+                  {stockSnapshots.map(({ label, day }) =>
+                    day ? (
+                      <span key={label}>
+                        {label}：<InventorySnapshotTime day={day} />{' '}
+                      </span>
+                    ) : null,
+                  )}
+                  {usingPreviousBatch ? '（沿用最近完整批次）' : null}
+                </div>
+              )
             }
           />
           <div className={styles.boardScroll}>

@@ -2,6 +2,7 @@ import { InventoryListHeading } from '../../../../../shared/inventory-list-headi
 import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import { formatInventoryMetricTextParts } from '../../../../../shared/full-chain-display';
 import { QueryErrors } from '../../../../../shared/query-errors';
+import { InventorySnapshotTime } from '../../../../../shared/inventory-snapshot-time';
 import { BusinessToolbar } from '../../../../../shared/business-toolbar';
 import { useDashboardInsight } from '../../../../../shared/use-dashboard-insight';
 import { usesConfiguredSql } from '../../../../../shared/sql-config';
@@ -994,6 +995,8 @@ export function InventoryOperationsWorkbench() {
       window.removeEventListener('aqkc-dashboard-progress', progress);
     };
   }, [allBasesSelected, hasDashboardWorkspace, overviewKey]);
+  const stockSnapshots =
+    overviewWorkspace?.workbench?.inventoryInsight?.sources?.inventorySnapshots ?? [];
   return (
     <div className={styles.shell}>
       <section ref={boardRef} className={styles.boardPanel} aria-label="业务看板">
@@ -1011,11 +1014,16 @@ export function InventoryOperationsWorkbench() {
               >
                 <span>目标月份：{overviewWorkspace.versionSummary.targetMonth}</span>
                 <span>版本：{overviewWorkspace.versionSummary.currentVersion}</span>
-                <span>
+                <span title="库存快照取每日 09:00（北京时间）数据">
                   库存快照：
-                  {overviewWorkspace.workbench?.inventoryInsight?.sources?.inventorySnapshots.join(
-                    '、',
-                  ) || '未返回'}
+                  {stockSnapshots.length
+                    ? stockSnapshots.map((day, index) => (
+                        <Fragment key={day}>
+                          {index > 0 && '、'}
+                          <InventorySnapshotTime day={day} />
+                        </Fragment>
+                      ))
+                    : '未返回'}
                 </span>
               </div>
             ) : undefined

@@ -1,4 +1,5 @@
 import { createAgentQueries, type ConfiguredExecution } from './agent-query';
+import { businessDay } from './business-day';
 import type { AgentSqlConfig } from './sql-config';
 
 export async function qllPublishedDate(
@@ -15,7 +16,7 @@ export async function qllPublishedDate(
   }).snapshot({ signal: options.signal });
   return snapshot.kind === 'ready' &&
     snapshot.businessDate <= requested &&
-    snapshot.businessDate.slice(0, 7) === requested.slice(0, 7)
+    (requested === businessDay() || snapshot.businessDate.slice(0, 7) === requested.slice(0, 7))
     ? snapshot.businessDate
     : requested;
 }

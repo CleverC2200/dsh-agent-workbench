@@ -88,6 +88,17 @@ test('latest publication stays within the requested month; historical reads cann
     '2026-11-09',
   );
 });
+test('the current view uses the latest complete batch at the start of a new month', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-30T17:00:00Z') });
+  const execute = async (_, options) =>
+    snapshotReply(options, {
+      ...metadata,
+      business_date: '2026-11-30',
+      stock_date: '2026-11-30',
+    });
+  assert.equal(await qllPublishedDate(config, '2026-12-01', { execute }), '2026-11-30');
+  assert.equal(await qllPublishedDate(config, '2026-10-31', { execute }), '2026-10-31');
+});
 test('a denied publication is never retried through original resources or replaced with zero', async () => {
   const calls = [];
   const execute = async (_, o) => {

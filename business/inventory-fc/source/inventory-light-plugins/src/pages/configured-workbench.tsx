@@ -2,7 +2,8 @@ import { FcWarehouseTabs } from './fc-warehouse-tabs';
 import './fc-navigation.css';
 import { mergeFcSummaries } from '../../../../../shared/fc-overview-merge';
 import { inventoryCacheTtl } from '../../../../../shared/inventory-cache-policy';
-import { resolveFcDataDay } from '../../../../../shared/fc-data-day';
+import { resolveFcDataSnapshot } from '../../../../../shared/fc-data-day';
+import { InventorySnapshotTime } from '../../../../../shared/inventory-snapshot-time';
 import { useQueryIdentity } from '../../../../../shared/use-query-identity';
 import { DashboardOverviewSkeleton, WorkbenchLoading } from '../dsh-ui/workbench-loading';
 import { agentSqlConfig } from '../../../../../shared/sql-config';
@@ -37,6 +38,7 @@ import { WarehouseSelect } from './fc/components/warehouse-select';
 import { WorkbenchSearch } from '../../../../../shared/workbench-search';
 import { BusinessToolbar } from '../../../../../shared/business-toolbar';
 import { LocalQueryForm } from '../../../../../shared/local-query-form';
+import { isInventoryTransportFailure } from '../../../../../shared/query-error.js';
 import { QueryErrors } from '../../../../../shared/query-errors';
 import { useState, useEffect, useRef, useMemo, useId } from 'react';
 import config from '../../../../sql.config.json';
@@ -89,7 +91,14 @@ function DailyWorkbench() {
   const [reload, setReload] = useState(0);
   const [state, setState] = useState<
     | { kind: 'loading'; identity: number }
-    | { kind: 'ready'; identity: number; date: string }
+    | {
+        kind: 'ready';
+        identity: number;
+        businessDate: string;
+        stockDate: string | null;
+        revision: number;
+        refreshError?: string;
+      }
     | { kind: 'failed'; identity: number; message: string }
   >({ kind: 'loading', identity });
   const activeConfig = agentSqlConfig(config);
@@ -105,17 +114,25 @@ function DailyWorkbench() {
   useEffect(() => {
     if (!activeConfig.dailySummary) return;
     const controller = new AbortController();
-    void resolveFcDataDay(activeConfig, calendarDay, { signal: controller.signal }).then(
-      (date) => {
-        if (!controller.signal.aborted) setState({ kind: 'ready', identity, date });
+    void resolveFcDataSnapshot(activeConfig, calendarDay, { signal: controller.signal }).then(
+      (snapshot) => {
+        if (!controller.signal.aborted)
+          setState({ kind: 'ready', identity, ...snapshot, revision: reload });
       },
       (error: unknown) => {
-        if (!controller.signal.aborted)
-          setState({
-            kind: 'failed',
-            identity,
-            message: error instanceof Error ? error.message : '汇总日期读取失败',
-          });
+        if (controller.signal.aborted) return;
+        setState((previous) =>
+          previous.identity === identity &&
+          previous.kind === 'ready' &&
+          previous.stockDate &&
+          isInventoryTransportFailure(error)
+            ? { ...previous, refreshError: '刷新暂未成功，继续显示最近一次读取的库存快照。' }
+            : {
+                kind: 'failed',
+                identity,
+                message: error instanceof Error ? error.message : '汇总日期读取失败',
+              },
+        );
       },
     );
     return () => controller.abort();
@@ -125,7 +142,7 @@ function DailyWorkbench() {
     setReload((n) => n + 1);
   };
   if (!activeConfig.dailySummary)
-    return <WorkbenchBody dataDay={calendarDay} onDataRefresh={() => setReload((n) => n + 1)} />;
+    return <WorkbenchBody date={calendarDay} revision={reload} onDataRefresh={retry} />;
   if (state.identity !== identity || state.kind === 'loading') return <WorkbenchLoading compact />;
   if (state.kind === 'failed')
     return (
@@ -136,9 +153,32 @@ function DailyWorkbench() {
         </button>
       </div>
     );
-  return <WorkbenchBody dataDay={state.date} onDataRefresh={() => setReload((n) => n + 1)} />;
+  return (
+    <WorkbenchBody
+      date={state.businessDate}
+      stockDate={state.stockDate}
+      revision={state.revision}
+      refreshError={state.refreshError}
+      usingPreviousBatch={state.stockDate !== null && state.businessDate < calendarDay}
+      onDataRefresh={retry}
+    />
+  );
 }
-function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefresh: () => void }) {
+function WorkbenchBody({
+  date,
+  stockDate,
+  revision,
+  refreshError,
+  usingPreviousBatch,
+  onDataRefresh,
+}: {
+  date: string;
+  stockDate?: string | null;
+  revision: number;
+  refreshError?: string;
+  usingPreviousBatch?: boolean;
+  onDataRefresh: () => void;
+}) {
   const {
     trial,
     setTrial,
@@ -190,8 +230,6 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
   const [warehouseRevision, reloadWarehouses] = useState(0);
   const [warehouseError, setWarehouseError] = useState('');
   const [tab, setTab] = useState('replenishment'),
-    [date, setDate] = useState(dataDay),
-    [revision, refresh] = useState(0),
     [cycleDays, setCycleDays] = useState(
       () => configuredCycleState.read() ?? config.replenishmentPolicy.defaultCycleDays,
     ),
@@ -202,7 +240,6 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
     [ruleDraft, setRuleDraft] = useState<FcCycleRule[]>([]),
     [cycleError, setCycleError] = useState(''),
     [planningError, setPlanningError] = useState('');
-  useEffect(() => setDate(dataDay), [dataDay]);
   useEffect(() => {
     const plans = planningPlans;
     setTrial(null);
@@ -546,11 +583,14 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
               onSubmit={(e) => {
                 e.preventDefault();
                 onDataRefresh();
-                refresh((n) => n + 1);
               }}
             >
-              {date !== businessDay() && (
-                <span title="按最新完整汇总批次计算">汇总日期：{date}</span>
+              {stockDate && (
+                <span title="库存快照取每日 09:00（北京时间）数据">
+                  库存快照：
+                  <InventorySnapshotTime day={stockDate} />
+                  {usingPreviousBatch ? '（沿用最近完整批次）' : null}
+                </span>
               )}
               <button className="secondary-button">刷新</button>
             </LocalQueryForm>
@@ -576,6 +616,7 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
         >
           <section className="workspace">
             <QueryErrors errors={[...errors, ...(planningError ? [planningError] : [])]} />
+            {refreshError && <div role="status">{refreshError}</div>}
             <FcPersistencePanel
               showControls={false}
               plans={planningPlans}
