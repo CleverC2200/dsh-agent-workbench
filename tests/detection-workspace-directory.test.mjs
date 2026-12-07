@@ -29,15 +29,19 @@ test('GEA warning startup uses each workspace home and preserves explicit warnin
     [testing, '', join(testing, 'warning')],
     [production, explicit, explicit],
   ]) {
-    const result = spawnSync(process.execPath, ['--input-type=module', '-e', install, module.href], {
-      encoding: 'utf8',
-      env: {
-        HOME: officialHome,
-        USERPROFILE: officialHome,
-        DSH_HOME: workspace,
-        GEA_WARNING_HOME: override,
+    const result = spawnSync(
+      process.execPath,
+      ['--input-type=module', '-e', install, module.href],
+      {
+        encoding: 'utf8',
+        env: {
+          HOME: officialHome,
+          USERPROFILE: officialHome,
+          DSH_HOME: workspace,
+          GEA_WARNING_HOME: override,
+        },
       },
-    });
+    );
     assert.equal(result.status, 0, result.stderr);
     assert.ok((await stat(expected)).isDirectory());
     await assert.rejects(stat(join(officialHome, '.dsh')), { code: 'ENOENT' });
