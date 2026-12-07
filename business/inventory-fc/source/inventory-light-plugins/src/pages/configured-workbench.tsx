@@ -392,6 +392,7 @@ function WorkbenchBody({
     overviewWarehouse,
     cycleWarehouse,
     multiWarehouseCodes,
+    management === 'overview',
   );
   const order = parts.orders?.summary,
     plan = parts.replenishment?.summary;

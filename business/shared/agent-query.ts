@@ -27,8 +27,6 @@ export type ConfiguredExecution = (
 
 const pageReads = inFlightQueries<any>();
 let identityGeneration = 0;
-if (typeof window !== 'undefined')
-  window.addEventListener('gea-identity-changed', () => identityGeneration++);
 const suppliedReads = new WeakMap<ConfiguredExecution, ReturnType<typeof inFlightQueries<any>>>();
 type SummaryRead = {
   snapshot: DailySummarySnapshot;
@@ -38,6 +36,14 @@ type SummaryRead = {
 type SummaryReads = Map<string, { expiresAt: number; result: Promise<SummaryRead> }>;
 const pageSummaries: SummaryReads = new Map();
 const suppliedSummaries = new WeakMap<ConfiguredExecution, SummaryReads>();
+let branchPageSnapshot:
+  | { identity: number; snapshot: Extract<DailySummarySnapshot, { kind: 'ready' }> }
+  | undefined;
+if (typeof window !== 'undefined')
+  window.addEventListener('gea-identity-changed', () => {
+    identityGeneration++;
+    branchPageSnapshot = undefined;
+  });
 
 export function createAgentQueries(
   fallback: AgentSqlConfig,
@@ -45,8 +51,10 @@ export function createAgentQueries(
   freshness: { freshAfter?: number; businessDate?: string; individualReads?: boolean } = {},
 ) {
   const config = agentSqlConfig(fallback);
+  const isBranchPage =
+    config.agentId === 'inventory-fc' && !execute && typeof window !== 'undefined';
   const freshAfter = freshness.freshAfter ?? configuredQueryFreshAfter();
-  const individualReads = freshness.individualReads === true;
+  const individualReads = config.agentId === 'inventory-fc' || freshness.individualReads === true;
   const transport: ConfiguredExecution =
     execute ??
     (async (request, options) => {
@@ -185,6 +193,7 @@ export function createAgentQueries(
   const readSnapshot = async (
     scopeSnapshotId?: string,
     businessDate?: string,
+    refreshBranchPage = false,
   ): Promise<DailySummarySnapshot> => {
     const readIdentity = identityGeneration;
     if (selectedIdentity !== identityGeneration) {
@@ -193,7 +202,17 @@ export function createAgentQueries(
       useIndividualReads = individualReads;
       selectedIdentity = identityGeneration;
     }
-    if (!scopeSnapshotId && selectedSnapshot?.kind === 'ready') return selectedSnapshot;
+    if (
+      isBranchPage &&
+      !scopeSnapshotId &&
+      !refreshBranchPage &&
+      branchPageSnapshot?.identity === readIdentity
+    ) {
+      selectedSnapshot = branchPageSnapshot.snapshot;
+      return selectedSnapshot;
+    }
+    if (!scopeSnapshotId && !refreshBranchPage && selectedSnapshot?.kind === 'ready')
+      return selectedSnapshot;
     if (!config.dailySummary) return { kind: 'unavailable' };
     const bootstrapId =
       scopeSnapshotId || useIndividualReads
@@ -320,7 +339,11 @@ export function createAgentQueries(
     }
     return selectedRead.snapshot;
   };
-  const selectRead = async (id: string, values: Record<string, unknown>) => {
+  const selectRead = async (
+    id: string,
+    values: Record<string, unknown>,
+    pageSnapshot?: DailySummarySnapshot,
+  ) => {
     const scoped = config.scopedQueryRoutes?.find((route) => {
       const value = values[route.parameter];
       return (
@@ -336,7 +359,9 @@ export function createAgentQueries(
     }
     if (!config.dailySummary || !config.queries[id]?.summaryRoute) return { id, values };
     const scopeSnapshotId = config.queries[id].summaryRoute.snapshotQueryId;
-    const snapshot = await readSnapshot(scopeSnapshotId);
+    const snapshot = scopeSnapshotId
+      ? await readSnapshot(scopeSnapshotId)
+      : (pageSnapshot ?? (await readSnapshot()));
     if (scopeSnapshotId && snapshot.kind === 'unavailable')
       throw Object.assign(Error('当前范围的汇总数据尚未就绪'), {
         code: 'SUMMARY_NOT_AVAILABLE',
@@ -351,19 +376,29 @@ export function createAgentQueries(
   };
   return {
     config,
-    async snapshot(options: { signal?: AbortSignal } = {}) {
+    async snapshot(options: { signal?: AbortSignal; branchPageDay?: string } = {}) {
       const generation = identityGeneration;
       options.signal?.throwIfAborted();
-      const snapshot = await readSnapshot();
+      const branchPageDay = options.branchPageDay;
+      const snapshot = await readSnapshot(undefined, undefined, Boolean(branchPageDay));
       options.signal?.throwIfAborted();
       if (generation !== identityGeneration)
         throw Object.assign(Error('身份已变化，请重新读取当前账号的数据'), {
           code: 'IDENTITY_CHANGED',
         });
+      if (branchPageDay && snapshot.kind === 'ready' && snapshot.businessDate > branchPageDay)
+        throw Error('汇总日期晚于当前日期，请核对同步任务');
+      if (isBranchPage && branchPageDay)
+        branchPageSnapshot =
+          snapshot.kind === 'ready' ? { identity: generation, snapshot } : undefined;
       return structuredClone(snapshot);
     },
     read(id: string, values: Record<string, unknown>, options: any = {}) {
       const generation = identityGeneration;
+      const pageSnapshot =
+        isBranchPage && branchPageSnapshot?.identity === generation
+          ? branchPageSnapshot.snapshot
+          : undefined;
       const key = JSON.stringify([
         identityGeneration,
         config.agentId,
@@ -374,11 +409,12 @@ export function createAgentQueries(
         values,
         options.requiredColumns,
         freshAfter,
+        pageSnapshot?.batchId,
       ]);
       return shared(
         key,
         async (signal) => {
-          const selected = await selectRead(id, values);
+          const selected = await selectRead(id, values, pageSnapshot);
           signal?.throwIfAborted();
           if (
             config.agentId === 'inventory-qll' &&

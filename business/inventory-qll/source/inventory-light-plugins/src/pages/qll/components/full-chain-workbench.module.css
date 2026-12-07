@@ -1518,6 +1518,14 @@
 .headerActions {
   margin-left: auto;
 }
+.stockSnapshots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.stockSnapshots time {
+  white-space: nowrap;
+}
 .channelSwitch {
   display: inline-flex;
   align-items: center;

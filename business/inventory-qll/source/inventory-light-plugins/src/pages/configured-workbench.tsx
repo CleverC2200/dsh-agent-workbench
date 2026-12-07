@@ -198,19 +198,37 @@ export default function ConfiguredWorkbench() {
         <section className={styles.workbench}>
           <BusinessToolbar
             filters={
-              <label className={styles.channelSwitch}>
-                <input
-                  type="checkbox"
-                  aria-label="含渠道"
-                  checked={channel}
-                  onChange={(e) => {
-                    setChannel(e.target.checked);
-                  }}
-                  title="含渠道时库存纳入客户在仓；客户使用所选日期之前最近快照，快照日期单独列示"
-                />
-                <span aria-hidden="true" />
-                含渠道
-              </label>
+              <>
+                <label className={styles.channelSwitch}>
+                  <input
+                    type="checkbox"
+                    aria-label="含渠道"
+                    checked={channel}
+                    onChange={(e) => {
+                      setChannel(e.target.checked);
+                    }}
+                    title="含渠道时库存纳入客户在仓；客户使用所选日期之前最近快照，快照日期单独列示"
+                  />
+                  <span aria-hidden="true" />
+                  含渠道
+                </label>
+                {(baseStockDate || branchStockDate) && (
+                  <div
+                    className={styles.stockSnapshots}
+                    role="status"
+                    title="库存快照取每日 09:00（北京时间）数据"
+                  >
+                    {stockSnapshots.map(({ label, day }) =>
+                      day ? (
+                        <span key={label}>
+                          {label}：<InventorySnapshotTime day={day} />
+                        </span>
+                      ) : null,
+                    )}
+                    {usingPreviousBatch && <span>（沿用最近完整批次）</span>}
+                  </div>
+                )}
+              </>
             }
             actions={
               <LocalQueryForm
@@ -231,26 +249,10 @@ export default function ConfiguredWorkbench() {
                 <button>查询 / 刷新</button>
               </LocalQueryForm>
             }
-            navigation={
-              (baseStockDate || branchStockDate) && (
-                <div role="status" title="库存快照取每日 09:00（北京时间）数据">
-                  {stockSnapshots.map(({ label, day }) =>
-                    day ? (
-                      <span key={label}>
-                        {label}：<InventorySnapshotTime day={day} />{' '}
-                      </span>
-                    ) : null,
-                  )}
-                  {usingPreviousBatch ? '（沿用最近完整批次）' : null}
-                </div>
-              )
-            }
           />
           <div className={styles.boardScroll}>
             <QueryErrors errors={errors} />
-            <div role="status">
-              {[readStatus, parts.base?.turnoverNote].filter(Boolean).join('。')}
-            </div>
+            {readStatus && <div role="status">{readStatus}</div>}
             {busy && Object.keys(parts).length === 0 ? (
               <DashboardOverviewSkeleton compact />
             ) : (

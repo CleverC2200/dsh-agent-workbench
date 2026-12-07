@@ -1605,16 +1605,20 @@ test('warehouse type tabs separate three base warehouses and preserve branch sel
   ]);
   await page.locator('[role=option][data-value="N436"]').click();
   await expect
-    .poll(() => requests.filter((row) => row.id === 'health.cards').at(-1)?.values.warehouse_code)
-    .toBe('N436');
-  await expect
     .poll(
       () =>
         requests.filter((row) => row.id === 'replenishment.detail.atomic').at(-1)?.values
           .warehouse_code,
     )
     .toBe('N436');
+  assert.equal(
+    requests.some((row) => row.id === 'health.cards' && row.values.warehouse_code === 'N436'),
+    false,
+  );
   await page.getByRole('button', { name: '运营管理', exact: true }).click();
+  await expect
+    .poll(() => requests.filter((row) => row.id === 'health.cards').at(-1)?.values.warehouse_code)
+    .toBe('N436');
   await expect(
     page.locator('.kpi-card').filter({ hasText: '当前库存' }).locator('.kpi-value'),
   ).toContainText('6.35');

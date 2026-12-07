@@ -11,8 +11,7 @@ export async function resolveFcDataSnapshot(
   if (!config.dailySummary) return { businessDate: calendarDay, stockDate: null };
   const snapshot = await createAgentQueries(config, options.execute, {
     individualReads: true,
-  }).snapshot(options);
+  }).snapshot({ signal: options.signal, branchPageDay: calendarDay });
   if (snapshot.kind === 'unavailable') return { businessDate: calendarDay, stockDate: null };
-  if (snapshot.businessDate > calendarDay) throw Error('汇总日期晚于当前日期，请核对同步任务');
   return { businessDate: snapshot.businessDate, stockDate: snapshot.stockDate };
 }
