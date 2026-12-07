@@ -45,15 +45,17 @@ test('production FC config keeps an unavailable summary unknown without substitu
   });
   for (let entry = 0; entry < 2; entry++) {
     await page.goto('http://summary-consistency.test/');
-    await expect
-      .poll(() => calls.filter((id) => id === 'summary.bootstrap').length)
-      .toBe(entry + 1);
+    await expect.poll(() => calls.filter((id) => id === 'summary.snapshot').length).toBe(entry + 1);
     const card = page.locator('.kpi-card').filter({ hasText: '待补货量' });
     await expect(card.locator('.kpi-value')).toHaveText('-');
     await expect(page.locator('body')).not.toContainText('当前范围的汇总数据尚未就绪');
   }
   assert.equal(
-    calls.some((id) => id.startsWith('replenishment') || id === 'source.branch-stock-date'),
+    calls.some(
+      (id) =>
+        id.startsWith('replenishment') ||
+        ['summary.bootstrap', 'summary.first-screen', 'source.branch-stock-date'].includes(id),
+    ),
     false,
   );
 });

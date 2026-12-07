@@ -41,9 +41,19 @@ export function useConfiguredOverview(
     fcCycleWarehouse,
   ]);
   const [state, setState] = useState<any>({ key: scopeKey, parts: {}, busy: true, errors: [] });
-  const completed = useRef<{ key: string; parts: Record<string, any> } | null>(null);
+  const completed = useRef<{ key: string; revision: number; parts: Record<string, any> } | null>(
+    null,
+  );
   useEffect(() => {
     if (!enabled) return;
+    if (
+      config.agentId === 'inventory-fc' &&
+      state.key === scopeKey &&
+      !state.busy &&
+      completed.current?.key === scopeKey &&
+      completed.current.revision === revision
+    )
+      return;
     const controller = new AbortController();
     let previous =
       retainsDuringRefresh && completed.current?.key === scopeKey ? completed.current : null;
@@ -92,7 +102,7 @@ export function useConfiguredOverview(
           !errors.length &&
           Object.values(parts).some((part) => part.snapshotDate && part.summary)
         )
-          completed.current = { key: scopeKey, parts };
+          completed.current = { key: scopeKey, revision, parts };
         setState({
           key: scopeKey,
           parts: visible,

@@ -132,6 +132,7 @@ test('current FC page stays populated on an older complete batch and refresh adv
       '库存快照：2026-11-04 09:00',
     );
     await expect(page.locator('[data-business-toolbar]')).toContainText('沿用最近完整批次');
+    await expect(page.locator('[data-overview-cards="fc"]')).toHaveAttribute('aria-busy', 'false');
     await actions.click();
     await expect(replenishment.locator('table')).toContainText('测试产品');
   }
@@ -153,12 +154,19 @@ test('current FC page stays populated on an older complete batch and refresh adv
   businessDate = '2026-11-06';
   stockDate = '2026-11-05';
   await page.getByRole('button', { name: '运营管理', exact: true }).click();
+  await expect(page.locator('[data-overview-cards="fc"]')).toHaveAttribute('aria-busy', 'false');
+  assert.equal(
+    calls.slice(beforeCacheExpiry).some((call) => call.id === 'snapshot.current-shortage.overview'),
+    false,
+  );
+  await actions.click();
+  await page.getByRole('button', { name: '当前订单', exact: true }).click();
   await expect
     .poll(
       () =>
         calls
           .slice(beforeCacheExpiry)
-          .find((call) => call.id === 'snapshot.current-shortage.overview')?.parameters
+          .find((call) => call.id === 'snapshot.branch-current-orders.page')?.parameters
           .summary_batch_id,
     )
     .toBe('batch-2026-11-05');
@@ -167,7 +175,7 @@ test('current FC page stays populated on an older complete batch and refresh adv
     calls.slice(beforeCacheExpiry).filter((call) => call.id === 'summary.snapshot').length,
     0,
   );
-  await actions.click();
+  await page.getByRole('button', { name: '补货确认', exact: true }).click();
   await expect(replenishment.locator('table')).toContainText('测试产品');
   const publicationPending = new Promise((resolve) => {
     metadataStarted = resolve;
