@@ -143,7 +143,8 @@ import { randomUUID } from 'node:crypto';
 import { readFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-const ROOT = process.env.GEA_WARNING_HOME || join(homedir(), '.dsh', 'warning');
+const ROOT =
+  process.env.GEA_WARNING_HOME || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'warning');
 const DETECTION_TIMEOUT_MS = 9 * 60_000;
 
 const scopes = ['品类', '基地', '品类*基地', '大区', '省区'];
