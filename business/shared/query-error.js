@@ -2,7 +2,7 @@ export function isInventoryTransportFailure(error) {
   const failure = error?.failure ?? error?.error;
   const cause = error?.code === 'GEA_SQL_DISPLAY_ERROR' ? error.cause : error;
   const code = failure?.reasonCode ?? failure?.code ?? cause?.errorCode ?? cause?.code;
-  if (code) return code === 'GEA_SQL_QUERY_TIMEOUT' || code === 'GEA_SQL_UNAVAILABLE';
+  if (code) return ['GEA_SQL_QUERY_TIMEOUT', 'QUERY_TIMEOUT', 'GEA_SQL_UNAVAILABLE'].includes(code);
   return /^(?:GEA_SQL_QUERY_TIMEOUT|GEA_SQL_UNAVAILABLE|GEA SQL 查询超时|GEA SQL 查询服务暂时不可用)$/.test(
     cause?.message ?? '',
   );

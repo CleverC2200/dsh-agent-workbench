@@ -339,10 +339,10 @@ function turnoverReply(options) {
 
 test('a delayed shared first-screen query leaves capacity for base turnover in the same batch', async () => {
   const scoped = structuredClone(config);
-  delete scoped.queries['current-shortage.summary'];
   const calls = [];
   const blocked = Promise.withResolvers();
   const turnoverStarted = Promise.withResolvers();
+  const stockStarted = Promise.withResolvers();
   const execute = async (_, options) => {
     calls.push(options.queryId);
     if (options.queryId === 'summary.snapshot') return snapshotReply(options);
@@ -350,6 +350,26 @@ test('a delayed shared first-screen query leaves capacity for base turnover in t
       await blocked.promise;
       throw Object.assign(Error('timeout'), { code: 'GEA_SQL_QUERY_TIMEOUT' });
     }
+    if (options.queryId === 'snapshot.overview.quick-stock') {
+      stockStarted.resolve();
+      return {
+        ...snapshotReply(options),
+        rows: ['基地', '分仓'].map((location_type) => ({
+          location_type,
+          snapshot_date: metadata.stock_date,
+          row_count: 1,
+          total_qty: 5100,
+          available_qty: 4500,
+          pack_unit_qty: 5100,
+          freeze_qty: 0,
+        })),
+      };
+    }
+    if (
+      options.queryId.startsWith('snapshot.') &&
+      options.queryId !== 'snapshot.overview.quick-stock'
+    )
+      return { ...snapshotReply(options), rows: [] };
     if (options.queryId === 'summary.base-turnover') {
       turnoverStarted.resolve();
       return turnoverReply(options);
@@ -363,7 +383,7 @@ test('a delayed shared first-screen query leaves capacity for base turnover in t
   let timer;
   try {
     await Promise.race([
-      turnoverStarted.promise,
+      Promise.all([turnoverStarted.promise, stockStarted.promise]),
       new Promise((_, reject) => {
         timer = setTimeout(
           () => reject(Error('independent query was queued behind shared read')),
@@ -377,8 +397,10 @@ test('a delayed shared first-screen query leaves capacity for base turnover in t
   }
   const parts = await loading;
   assert.equal(parts.base.snapshotDate, metadata.stock_date);
-  assert.equal(parts.health.errorCode, 'GEA_SQL_QUERY_TIMEOUT');
-  assert.equal(calls.filter((id) => id === 'summary.first-screen').length, 2);
+  assert.equal(parts.health.snapshotDate, metadata.stock_date);
+  assert.equal(parts['current-shortage'].error, undefined);
+  assert.equal(calls.filter((id) => id === 'summary.first-screen').length, 1);
+  assert.ok(calls.includes('snapshot.current-shortage.summary'));
   assert.ok(!calls.includes('source.branch-stock-date'));
 });
 

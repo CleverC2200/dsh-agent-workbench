@@ -206,14 +206,20 @@ export async function readConfiguredFacts(
       value.length > 100
     )
       return fail('INVALID_FILTER', '筛选字段或值无效');
+  const replenishmentList =
+    config.agentId === 'inventory-fc' &&
+    Boolean(config.dailySummary?.bundle) &&
+    options.detailsOnly === true &&
+    ['replenishment', 'replenishment-confirmation'].includes(viewId);
   const client = createAgentQueries(config, options.execute, {
       freshAfter: options.freshAfter,
       businessDate: config.agentId === 'inventory-qll' ? input.asOf : undefined,
       individualReads:
-        Boolean(config.dailySummary?.bundle) &&
-        config.agentId === 'inventory-fc' &&
-        viewId === 'branch-stock' &&
-        options.inventoryOnly,
+        replenishmentList ||
+        (Boolean(config.dailySummary?.bundle) &&
+          config.agentId === 'inventory-fc' &&
+          viewId === 'branch-stock' &&
+          options.inventoryOnly),
     }),
     q = config.queries[view.queryId];
   const requestedAsOf = input.asOf;
@@ -298,6 +304,7 @@ export async function readConfiguredFacts(
     if (!job) {
       job = client.read(id, values, {
         signal: options.signal,
+        priority: replenishmentList && id === q.pagination?.atomicQuery ? 100 : undefined,
         requiredColumns: (snapshot
           ? (config.queries[id].snapshotRequiredColumns ?? config.queries[id].resultColumns)
           : config.queries[id].resultColumns
@@ -362,6 +369,13 @@ export async function readConfiguredFacts(
       snapshotReadAt = previous.readAt ?? Date.now();
       version = previous.configVersion;
       versionSeen = true;
+    } else if (replenishmentList && q.summaryRoute?.required) {
+      const batch = await client.snapshot({ signal: options.signal });
+      if (batch.kind !== 'ready' || batch.businessDate !== input.asOf)
+        return fail('SUMMARY_NOT_AVAILABLE', '所选日期的补货汇总尚未就绪');
+      snapshotDate = batch.stockDate;
+      version = batch.configVersion;
+      versionSeen = Boolean(version);
     } else {
       const snapshotId = view.snapshotQuery ?? (stock ? 'source.stock-date' : 'source.health-date');
       const snapshotValues = Object.fromEntries(

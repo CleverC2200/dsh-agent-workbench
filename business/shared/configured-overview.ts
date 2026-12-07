@@ -165,6 +165,7 @@ export async function readConfiguredOverview(
       try {
         const result = await createAgentQueries(config, options.execute, {
           businessDate: config.agentId === 'inventory-qll' ? asOf : undefined,
+          individualReads: true,
         }).read(
           config.overviewQuickStock,
           { as_of: asOf },

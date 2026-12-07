@@ -123,7 +123,11 @@ export function createAgentQueries(
       );
     });
   const run: ConfiguredExecution = async (request, options) => {
-    if (config.agentId !== 'inventory-qll') return transport(request, options);
+    if (
+      config.agentId !== 'inventory-qll' ||
+      options.queryId === config.dailySummary?.bundle?.queryId
+    )
+      return transport(request, options);
     const generation = identityGeneration;
     const refreshGeneration = configuredQueryFreshAfter();
     try {
