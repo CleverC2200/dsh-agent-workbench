@@ -36,13 +36,11 @@ type SummaryRead = {
 type SummaryReads = Map<string, { expiresAt: number; result: Promise<SummaryRead> }>;
 const pageSummaries: SummaryReads = new Map();
 const suppliedSummaries = new WeakMap<ConfiguredExecution, SummaryReads>();
-let branchPageSnapshot:
-  | { identity: number; snapshot: Extract<DailySummarySnapshot, { kind: 'ready' }> }
-  | undefined;
+const branchPageSnapshots = new Map<string | undefined, DailySummarySnapshot>();
 if (typeof window !== 'undefined')
   window.addEventListener('gea-identity-changed', () => {
     identityGeneration++;
-    branchPageSnapshot = undefined;
+    branchPageSnapshots.clear();
   });
 
 export function createAgentQueries(
@@ -202,14 +200,12 @@ export function createAgentQueries(
       useIndividualReads = individualReads;
       selectedIdentity = identityGeneration;
     }
-    if (
-      isBranchPage &&
-      !scopeSnapshotId &&
-      !refreshBranchPage &&
-      branchPageSnapshot?.identity === readIdentity
-    ) {
-      selectedSnapshot = branchPageSnapshot.snapshot;
-      return selectedSnapshot;
+    if (isBranchPage && !refreshBranchPage) {
+      const pinned = branchPageSnapshots.get(scopeSnapshotId);
+      if (pinned) {
+        if (!scopeSnapshotId) selectedSnapshot = pinned;
+        return pinned;
+      }
     }
     if (!scopeSnapshotId && !refreshBranchPage && selectedSnapshot?.kind === 'ready')
       return selectedSnapshot;
@@ -342,7 +338,7 @@ export function createAgentQueries(
   const selectRead = async (
     id: string,
     values: Record<string, unknown>,
-    pageSnapshot?: DailySummarySnapshot,
+    pageSnapshots?: ReadonlyMap<string | undefined, DailySummarySnapshot>,
   ) => {
     const scoped = config.scopedQueryRoutes?.find((route) => {
       const value = values[route.parameter];
@@ -359,9 +355,7 @@ export function createAgentQueries(
     }
     if (!config.dailySummary || !config.queries[id]?.summaryRoute) return { id, values };
     const scopeSnapshotId = config.queries[id].summaryRoute.snapshotQueryId;
-    const snapshot = scopeSnapshotId
-      ? await readSnapshot(scopeSnapshotId)
-      : (pageSnapshot ?? (await readSnapshot()));
+    const snapshot = pageSnapshots?.get(scopeSnapshotId) ?? (await readSnapshot(scopeSnapshotId));
     if (scopeSnapshotId && snapshot.kind === 'unavailable')
       throw Object.assign(Error('当前范围的汇总数据尚未就绪'), {
         code: 'SUMMARY_NOT_AVAILABLE',
@@ -376,11 +370,17 @@ export function createAgentQueries(
   };
   return {
     config,
-    async snapshot(options: { signal?: AbortSignal; branchPageDay?: string } = {}) {
+    async snapshot(
+      options: {
+        signal?: AbortSignal;
+        branchPageDay?: string;
+        branchScopeSnapshotId?: string;
+      } = {},
+    ) {
       const generation = identityGeneration;
       options.signal?.throwIfAborted();
-      const branchPageDay = options.branchPageDay;
-      const snapshot = await readSnapshot(undefined, undefined, Boolean(branchPageDay));
+      const { branchPageDay, branchScopeSnapshotId } = options;
+      const snapshot = await readSnapshot(branchScopeSnapshotId, undefined, Boolean(branchPageDay));
       options.signal?.throwIfAborted();
       if (generation !== identityGeneration)
         throw Object.assign(Error('身份已变化，请重新读取当前账号的数据'), {
@@ -388,17 +388,12 @@ export function createAgentQueries(
         });
       if (branchPageDay && snapshot.kind === 'ready' && snapshot.businessDate > branchPageDay)
         throw Error('汇总日期晚于当前日期，请核对同步任务');
-      if (isBranchPage && branchPageDay)
-        branchPageSnapshot =
-          snapshot.kind === 'ready' ? { identity: generation, snapshot } : undefined;
+      if (isBranchPage && branchPageDay) branchPageSnapshots.set(branchScopeSnapshotId, snapshot);
       return structuredClone(snapshot);
     },
     read(id: string, values: Record<string, unknown>, options: any = {}) {
       const generation = identityGeneration;
-      const pageSnapshot =
-        isBranchPage && branchPageSnapshot?.identity === generation
-          ? branchPageSnapshot.snapshot
-          : undefined;
+      const pageSnapshots = isBranchPage ? new Map(branchPageSnapshots) : undefined;
       const key = JSON.stringify([
         identityGeneration,
         config.agentId,
@@ -409,12 +404,16 @@ export function createAgentQueries(
         values,
         options.requiredColumns,
         freshAfter,
-        pageSnapshot?.batchId,
+        pageSnapshots &&
+          Array.from(pageSnapshots, ([scope, snapshot]) => [
+            scope,
+            snapshot.kind === 'ready' ? snapshot.batchId : null,
+          ]),
       ]);
       return shared(
         key,
         async (signal) => {
-          const selected = await selectRead(id, values, pageSnapshot);
+          const selected = await selectRead(id, values, pageSnapshots);
           signal?.throwIfAborted();
           if (
             config.agentId === 'inventory-qll' &&
@@ -457,7 +456,11 @@ export function createAgentQueries(
     },
     async readAll(id: string, values: Record<string, unknown>, options: any) {
       const generation = identityGeneration;
-      const selected = await selectRead(id, values);
+      const selected = await selectRead(
+        id,
+        values,
+        isBranchPage ? new Map(branchPageSnapshots) : undefined,
+      );
       options?.signal?.throwIfAborted();
       const result = await client.readAll(selected.id, selected.values, options);
       if (generation !== identityGeneration)

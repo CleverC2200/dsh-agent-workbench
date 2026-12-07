@@ -5,6 +5,7 @@ import { readWorkspaceQuery } from '../../../../shared/workspace-query';
 const registry = agentSqlConfig(sqlConfiguration).workspace;
 import { readGovernedSql, GeaQueryError, type SqlTransport } from './gea-sql';
 type Row = Record<string, any>;
+export type DashboardHeadline = 'production' | 'sales';
 type Input = {
   date: string;
   granularity: string;
@@ -14,6 +15,7 @@ type Input = {
   comparison?: boolean;
   fullCalendarMonth?: boolean;
   summary?: boolean;
+  headline?: DashboardHeadline;
   detailMode?: 'organization' | 'product';
   productScope?: {
     mode: 'category' | 'base';
@@ -31,6 +33,10 @@ const paths = registry.paths as (string | null)[][];
 const queries = registry.queries as Record<string, { sql: string; parameters: string[] }>;
 
 const primarySources = ['stock', 'orders', 'finance', 'sales-budget'];
+const headlineSources: Record<DashboardHeadline, string[]> = {
+  production: ['stock', 'orders', 'production', 'shippable', 'demand-accuracy'],
+  sales: ['finance', 'sales-accuracy', 'sales-budget'],
+};
 
 const comparisonKeys = [
   'demand-accuracy',
@@ -514,6 +520,7 @@ export function createGeaWorkspace(transport: SqlTransport) {
       : [];
     const keys =
       selected ??
+      (input.headline && usesConfiguredSql() ? headlineSources[input.headline] : undefined) ??
       (input.stage === 'details'
         ? deferred
         : input.stage === 'primary'
@@ -656,9 +663,16 @@ export function createGeaWorkspace(transport: SqlTransport) {
       }
     }
 
-    const keys = usesConfiguredSql()
-      ? [...comparisonKeys.filter((key) => key !== 'shippable'), 'plans', 'production', 'shippable']
-      : comparisonKeys;
+    const keys = !usesConfiguredSql()
+      ? comparisonKeys
+      : input.headline
+        ? headlineSources[input.headline]
+        : [
+            ...comparisonKeys.filter((key) => key !== 'shippable'),
+            'plans',
+            'production',
+            'shippable',
+          ];
     const previousRead = run(
       {
         ...input,

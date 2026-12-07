@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { calendarDay } from 'dsh-agent-manage/aps-compute/period';
 import { request, setLiveContext, onRefresh } from './host-bridge';
-import { createGeaWorkspace } from './gea-workspace';
+import { createGeaWorkspace, type DashboardHeadline } from './gea-workspace';
 import { readMockWorkspace } from './mock-workspace';
 import { deriveMetrics, type MetricData } from 'dsh-agent-manage/aps-compute/metrics';
 type Data = MetricData & { readAt: string; limitations: string[] };
@@ -45,9 +45,22 @@ export function useWorkspace(
   summary = false,
   detailMode?: 'organization' | 'product',
   productScope?: ProductScope,
-  { paused = false }: { paused?: boolean } = {},
+  {
+    paused = false,
+    headline,
+    drillRequested = false,
+  }: { paused?: boolean; headline?: DashboardHeadline; drillRequested?: boolean } = {},
 ) {
-  const periodKey = JSON.stringify([date, granularity, summary, detailMode, productScope?.mode]);
+  const periodKey = JSON.stringify([
+    date,
+    granularity,
+    summary,
+    detailMode,
+    productScope?.mode,
+    headline,
+  ]);
+  const [headlineReady, setHeadlineReady] = useState('');
+  const compact = !!headline && (!drillRequested || headlineReady !== periodKey);
 
   const requested = useRef({
     periodKey,
@@ -58,12 +71,15 @@ export function useWorkspace(
     requested.current = { periodKey, categories: new Set(), items: new Set() };
   for (const category of productScope?.categories ?? []) requested.current.categories.add(category);
   for (const item of productScope?.items ?? []) requested.current.items.add(item);
-  const requestedScope = productScope && {
-    mode: productScope.mode,
-    categories: [...requested.current.categories].sort(),
-    items: [...requested.current.items].sort(),
-  };
-  const key = JSON.stringify([periodKey, requestedScope]);
+  const requestedScope =
+    !compact && productScope
+      ? {
+          mode: productScope.mode,
+          categories: [...requested.current.categories].sort(),
+          items: [...requested.current.items].sort(),
+        }
+      : undefined;
+  const key = JSON.stringify([periodKey, compact, requestedScope]);
   const samePeriod = (otherKey: string) => !!otherKey && JSON.parse(otherKey)[0] === periodKey;
   const [result, setResult] = useState<Result>({
     key: '',
@@ -107,7 +123,8 @@ export function useWorkspace(
       date,
       granularity,
       fullCalendarMonth: !!monthDay && monthDay.day === monthDay.daysInMonth,
-      summary,
+      summary: summary || compact,
+      headline: compact ? headline : undefined,
       detailMode,
       productScope: requestedScope,
       version: '滚动',
@@ -223,37 +240,41 @@ export function useWorkspace(
             if (current()) publish(data, true);
           },
         });
-        const comparisonRead = workspace({
-          ...input,
-          comparison: true,
-          refresh,
-          signal,
-          onComparison: (comparison: any) => {
-            if (current())
-              setResult((r) => ({
-                ...r,
-                sourcePending: {
-                  ...r.sourcePending,
+        const readComparison = () => {
+          signal.throwIfAborted();
+          return workspace({
+            ...input,
+            comparison: true,
+            refresh,
+            signal,
+            onComparison: (comparison: any) => {
+              if (current())
+                setResult((r) => ({
+                  ...r,
+                  sourcePending: {
+                    ...r.sourcePending,
+                    ...(comparison.previous && {
+                      previous: comparison.previous.sections
+                        .filter((section: any) => section.status === 'loading')
+                        .map((section: any) => section.id),
+                    }),
+                    ...(comparison.annual && {
+                      annual: comparison.annual.sections
+                        .filter((section: any) => section.status === 'loading')
+                        .map((section: any) => section.id),
+                    }),
+                  },
                   ...(comparison.previous && {
-                    previous: comparison.previous.sections
-                      .filter((section: any) => section.status === 'loading')
-                      .map((section: any) => section.id),
+                    previous: retainLoadingSections(comparison.previous, r.previous),
                   }),
                   ...(comparison.annual && {
-                    annual: comparison.annual.sections
-                      .filter((section: any) => section.status === 'loading')
-                      .map((section: any) => section.id),
+                    annual: retainLoadingSections(comparison.annual, r.annual),
                   }),
-                },
-                ...(comparison.previous && {
-                  previous: retainLoadingSections(comparison.previous, r.previous),
-                }),
-                ...(comparison.annual && {
-                  annual: retainLoadingSections(comparison.annual, r.annual),
-                }),
-              }));
-          },
-        })
+                }));
+            },
+          });
+        };
+        const comparisonRead = (compact ? dataRead.then(readComparison) : readComparison())
           .then(
             (comparison) => {
               if (current())
@@ -284,7 +305,10 @@ export function useWorkspace(
         if (!current()) return;
         publish(data, false);
         await comparisonRead;
-        if (current()) setResult((r) => ({ ...r, loadedScope: requestedScope }));
+        if (current()) {
+          setResult((r) => ({ ...r, loadedScope: requestedScope }));
+          if (compact) setHeadlineReady(periodKey);
+        }
       } catch (error) {
         if (signal.aborted && active && id === generation.current) {
           setResult({
@@ -322,6 +346,7 @@ export function useWorkspace(
     }
     const logout = () => {
       reader.current = null;
+      setHeadlineReady('');
       lastData.current = { key: '', data: null };
       controller?.abort();
       ++generation.current;
@@ -343,7 +368,7 @@ export function useWorkspace(
     window.addEventListener('aps-identity-changed', logout);
     const sessionChanged = () => {
       logout();
-      void load();
+      if (!headline || compact) void load();
     };
     window.addEventListener('gea-session-changing', logout);
     window.addEventListener('gea-session-changed', sessionChanged);
@@ -358,7 +383,7 @@ export function useWorkspace(
       window.removeEventListener('gea-session-changing', logout);
       window.removeEventListener('gea-session-changed', sessionChanged);
     };
-  }, [enabled, key, date, granularity, summary, detailMode, paused]);
+  }, [enabled, key, date, granularity, summary, detailMode, paused, compact, headline]);
   const visible =
     result.key === key
       ? result

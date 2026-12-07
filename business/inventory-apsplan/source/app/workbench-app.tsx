@@ -5370,6 +5370,28 @@ export default function Home({
     currentDate: liveDate,
     onDate: applyDefaultDate,
   });
+  const dashboardHeadline =
+    !APS_MOCK && activeWorkspace === 'plan' && analysisScope !== 'overview'
+      ? analysisScope
+      : undefined;
+  const drillPeriod = JSON.stringify([analysisScope, liveDate, timeGranularity]);
+  const [drillSection, setDrillSection] = React.useState<HTMLDivElement | null>(null);
+  const [requestedDrill, setRequestedDrill] = React.useState('');
+  React.useEffect(() => {
+    if (!dashboardHeadline || !drillSection || requestedDrill === drillPeriod) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setRequestedDrill(drillPeriod);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some(({ isIntersecting }) => isIntersecting)) {
+        setRequestedDrill(drillPeriod);
+        observer.disconnect();
+      }
+    });
+    observer.observe(drillSection);
+    return () => observer.disconnect();
+  }, [dashboardHeadline, drillSection, drillPeriod, requestedDrill]);
   const periodLive = useWorkspace(
     liveData && ['intelligent', 'plan'].includes(activeWorkspace),
     liveDate,
@@ -5392,7 +5414,11 @@ export default function Home({
             categories: productionDimension === 'category' ? expandedCategoryListCategories : [],
             items: productionDimension === 'category' ? expandedCategoryListItems : [],
           },
-    { paused: defaultProductionDate.pending },
+    {
+      paused: defaultProductionDate.pending,
+      headline: dashboardHeadline,
+      drillRequested: requestedDrill === drillPeriod,
+    },
   );
   const live = {
     ...periodLive,
@@ -8389,6 +8415,7 @@ export default function Home({
               {analysisScope === 'production' && (
                 <div
                   className="production-dimension-tabs"
+                  ref={setDrillSection}
                   role="tablist"
                   aria-label="生产视角分析维度"
                 >
@@ -8424,7 +8451,7 @@ export default function Home({
 
               {analysisScope === 'sales' && (
                 <section id="sales-region-dashboard" aria-labelledby="sales-region-title">
-                  <div className="section-heading">
+                  <div className="section-heading" ref={setDrillSection}>
                     <div>
                       <span>{'销售组织维度'}</span>
                       <h2 id="sales-region-title">{'大区 / 省区 / 销售组指标下钻'}</h2>
