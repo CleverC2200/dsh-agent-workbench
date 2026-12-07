@@ -487,10 +487,17 @@ export async function readLanternFacts({
             ['base', 'region', 'province', 'kind'],
           ),
         );
-      case 'openOrders':
+      case 'openOrders': {
+        const today = businessDay();
+        const [snapshot] = await query('lantern.open-orders-stock-date', {
+          snapshot_start: compact(shiftDay(today, -7)),
+          snapshot_end: compact(today),
+        });
+        const date = sourceDate(snapshot?.day);
+        if (!date) throw Error('最近 7 天未取得可用的库存快照');
         return ready(
           await enrich(
-            query('lantern.open-orders', productDimensions, [
+            query('lantern.open-orders', { ...productDimensions, stock_snapshot: compact(date) }, [
               'source_date',
               'base',
               'category',
@@ -499,7 +506,9 @@ export async function readLanternFacts({
               'sku',
             ]),
           ),
+          date,
         );
+      }
       case 'planning':
         return ready(
           await enrich(

@@ -295,6 +295,7 @@ test('national base turnover uses the released plan and its covered sales and st
   const row = {
     month: '2026-12-01',
     inventory_version: '滚动',
+    month_start_plan_count: 0,
     forecast_stock_qty: 9000,
     forecast_stock_count: 3,
     forecast_plan_count: 3,

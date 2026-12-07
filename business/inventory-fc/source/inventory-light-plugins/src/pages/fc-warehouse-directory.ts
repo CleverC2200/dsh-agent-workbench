@@ -39,7 +39,7 @@ export async function readFcWarehouseDirectory(
   group: FcWarehouseGroup = 'branch',
 ): Promise<FcWarehouse[]> {
   const read = () =>
-    createAgentQueries(config, execute).readAll(
+    createAgentQueries(config, execute, { individualReads: true }).readAll(
       group === 'base' ? 'base-warehouse.directory' : 'branch-warehouse.directory',
       { as_of: date, page_size: 200, offset: 0 },
       {

@@ -255,12 +255,14 @@ export async function readConfiguredOverview(
               },
               snapshotDate: batch.stockDate,
               turnoverNote:
-                turnover.turn === null &&
-                turnover.covered > 0 &&
-                knownNumber(row.sales_plan_qty) === 0 &&
-                knownNumber(row.sales_plan_covered) === 0
-                  ? `${row.month.slice(0, 7)} ${row.inventory_version}版已匹配的销售计划量为 0，基地和全链周转天数暂无法计算。`
-                  : undefined,
+                (knownNumber(row.month_start_plan_count) ?? 0) > 0
+                  ? '基地周转包含沿用月初日均需求的 SKU，按同口径月初销售计划计算。'
+                  : turnover.turn === null &&
+                      turnover.covered > 0 &&
+                      knownNumber(row.sales_plan_qty) === 0 &&
+                      knownNumber(row.sales_plan_covered) === 0
+                    ? `${row.month.slice(0, 7)} ${row.inventory_version}版已匹配的销售计划量为 0，基地和全链周转天数暂无法计算。`
+                    : undefined,
               inventoryVersion: row.inventory_version,
               configVersion: result.configVersion,
               queryId,

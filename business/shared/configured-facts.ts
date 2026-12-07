@@ -209,6 +209,11 @@ export async function readConfiguredFacts(
   const client = createAgentQueries(config, options.execute, {
       freshAfter: options.freshAfter,
       businessDate: config.agentId === 'inventory-qll' ? input.asOf : undefined,
+      individualReads:
+        Boolean(config.dailySummary?.bundle) &&
+        config.agentId === 'inventory-fc' &&
+        viewId === 'branch-stock' &&
+        options.inventoryOnly,
     }),
     q = config.queries[view.queryId];
   const requestedAsOf = input.asOf;

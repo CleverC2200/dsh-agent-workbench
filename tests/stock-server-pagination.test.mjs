@@ -301,10 +301,28 @@ test('base cards and structure use actual shipments from the same stock day when
 
 test('published base plan scope keeps the same-month alternative for cards and structure', async () => {
   const calls = [];
+  let bootstrapUnavailable = false;
   const execute = async (_request, call) => {
     const { queryId, values } = call;
     calls.push(queryId);
     const columns = config.queries[queryId].resultColumns;
+    if (queryId === 'summary.bootstrap' && bootstrapUnavailable)
+      throw Object.assign(Error('汇总查询超时'), { code: 'GEA_SQL_QUERY_TIMEOUT' });
+    if (queryId === 'summary.snapshot')
+      return {
+        configVersion: 'v1',
+        returnedColumns: columns,
+        rows: [
+          {
+            batch_id: 'batch-selected-plan',
+            business_date: '2026-11-26',
+            stock_date: '2026-11-25',
+            target_month: '2026-12-01',
+            default_inventory_version: '纠偏',
+            plan_scope_locked: 1,
+          },
+        ],
+      };
     if (queryId === 'summary.bootstrap') {
       return {
         configVersion: 'v1',
@@ -365,6 +383,16 @@ test('published base plan scope keeps the same-month alternative for cards and s
   assert.ok(!calls.includes('calendar.target_plan_versions'));
   assert.ok(calls.includes('snapshot.page.dashboard-groups'));
   assert.ok(calls.includes('snapshot.page.structure-groups'));
+  assert.ok(!calls.includes('snapshot.source.health-date'));
+  bootstrapUnavailable = true;
+  calls.length = 0;
+  const result = await readConfiguredStockSummary(['郑州'], {
+    execute: (...args) => execute(...args),
+    now: new Date('2026-11-26T07:00:00Z'),
+  });
+  assert.equal(result.groups[0].inventory, 100);
+  assert.ok(calls.includes('summary.snapshot'));
+  assert.ok(!calls.includes('summary.first-screen'));
 });
 
 test('base cards, structure and SKU rows share the available rolling plan when month-start demand is missing', async () => {

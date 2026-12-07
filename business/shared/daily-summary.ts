@@ -8,6 +8,7 @@ export type DailySummarySnapshot =
       targetMonth: string;
       defaultInventoryVersion?: string | null;
       planScopeLocked?: true;
+      configVersion?: string;
     };
 
 const date = (value: unknown): value is string => {
@@ -57,6 +58,9 @@ export function parseDailySummarySnapshot(result: unknown): DailySummarySnapshot
     stockDate,
     targetMonth,
     defaultInventoryVersion: inventoryVersion ?? null,
+    ...('configVersion' in result && typeof result.configVersion === 'string'
+      ? { configVersion: result.configVersion }
+      : {}),
     ...(['1', 'true'].includes(String(Reflect.get(row, 'plan_scope_locked')))
       ? { planScopeLocked: true }
       : {}),

@@ -9,7 +9,9 @@ export async function resolveFcDataDay(
   const config = agentSqlConfig(fallback);
   if (config.agentId !== 'inventory-fc') throw Error('仅分仓当前工作台可使用汇总业务日期');
   if (!config.dailySummary) return calendarDay;
-  const snapshot = await createAgentQueries(config, options.execute).snapshot(options);
+  const snapshot = await createAgentQueries(config, options.execute, {
+    individualReads: true,
+  }).snapshot(options);
   if (snapshot.kind === 'unavailable') return calendarDay;
   if (snapshot.businessDate > calendarDay) throw Error('汇总日期晚于当前日期，请核对同步任务');
   return snapshot.businessDate;
