@@ -11,10 +11,20 @@ export function createWhitelistStore(ctx) {
       }),
     );
     const result = await response.json();
-    if (!response.ok || result.ok !== true)
-      throw Object.assign(Error(result.error?.message || '预警白名单接口不可用'), {
-        code: result.error?.code || 'WARNING_STORAGE_FAILED',
+    if (!response.ok || result.ok !== true) {
+      const error = result.error;
+      const details = error?.details;
+      const reason = details?.failure?.reasonCode || details?.upstreamCode;
+      const requestId = details?.requestId || details?.traceId;
+      const message = (error?.message || '').replace(/^GEA_HTTP_200\s*[：:]?\s*/, '');
+      const diagnostic = [
+        /^[A-Z][A-Z_0-9]{2,60}$/.test(reason ?? '') ? reason : '',
+        /^[A-Za-z0-9-]{8,100}$/.test(requestId ?? '') ? '请求编号 ' + requestId : '',
+      ].filter(Boolean);
+      throw Object.assign(Error([message || '预警白名单接口不可用', ...diagnostic].join(' · ')), {
+        code: error?.code || 'WARNING_STORAGE_FAILED',
       });
+    }
     return result.value;
   };
   return {

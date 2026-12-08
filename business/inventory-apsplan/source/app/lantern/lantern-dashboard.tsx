@@ -2724,9 +2724,16 @@ function SalesOrgList({
   const hasProductDimension = listMetric !== undefined && !useProductOnly && !mergedDimensions;
   const showProductList = useProductOnly || (hasProductDimension && dimension === 1);
   const showOrganization = mergedDimensions || !showProductList;
+  const orders = primaryFacts.openOrders;
+  const overviewReady =
+    !loading ||
+    !supportsLanternSource('openOrders', period) ||
+    orders?.status === 'failed' ||
+    (orders?.status === 'ready' && !orders.stale) ||
+    Boolean(primaryFacts.budget && primaryFacts.accuracy);
   const orgData = useLanternFacts('sales', period, {
     orgPath: allSalesOrganizations,
-    enabled: showOrganization,
+    enabled: showOrganization && (!isOverview || overviewReady),
   });
   const facts = { ...primaryFacts, ...orgData.facts };
   const groupNames = useMemo(

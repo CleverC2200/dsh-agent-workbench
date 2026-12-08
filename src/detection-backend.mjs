@@ -487,7 +487,19 @@ export async function installDetection(ctx) {
     };
     if (edit) body.id = String(t.jobId);
     const id = await xxl(edit ? '/jobinfo/update' : '/jobinfo/add', body);
-    if (!edit) t.jobId = Number(id);
+    if (!edit) {
+      const jobId = Number(id);
+      if (!Number.isSafeInteger(jobId) || jobId <= 0) throw Error('未取得有效的调度任务编号');
+      t.jobId = jobId;
+    }
+  }
+  async function setTaskEnabled(task, enabled) {
+    await xxl(enabled ? '/jobinfo/start' : '/jobinfo/stop', { id: String(task.jobId) });
+    const updated = { ...task, enabled };
+    const tasks = state.tasks.map((entry) => (entry.id === task.id ? updated : entry));
+    await save({ ...state, tasks });
+    state.tasks = tasks;
+    return updated;
   }
   const DEFAULT_AGENT = 'gea-html-inventory-apsplan';
   async function availableAgents() {
@@ -961,7 +973,7 @@ export async function installDetection(ctx) {
             old?.definedBy || (typeof v.definedBy === 'string' ? v.definedBy.trim() : '');
           if (!definedBy || definedBy.length > 120)
             throw Error('无法记录预警设置人，请重新登录后保存');
-          const t = {
+          let t = {
             ...old,
             ...(!old && { createdAt: new Date().toISOString() }),
             id: old?.id || createdId || 'monitor-' + randomUUID(),
@@ -978,7 +990,7 @@ export async function installDetection(ctx) {
             owner: old?.owner || v.owner,
             schedule: v.schedule,
             frequency: v.frequency,
-            enabled: old?.enabled ?? true,
+            enabled: old?.enabled ?? false,
           };
           if (
             state.tasks.some(
@@ -991,13 +1003,31 @@ export async function installDetection(ctx) {
             )
           )
             throw Error('已有相同指标与检测范围的启用任务');
-          await configure(t, Boolean(old));
+          try {
+            await configure(t, Boolean(old));
+          } catch (error) {
+            throw Error('检测调度配置失败：' + error.message, { cause: error });
+          }
           const tasks = old
             ? state.tasks.map((entry) => (entry === old ? t : entry))
             : [t, ...state.tasks];
-          await save({ ...state, tasks });
+          try {
+            await save({ ...state, tasks });
+          } catch (error) {
+            if (error.code === 'WARNING_WRITE_CONFLICT') throw error;
+            throw Error('检测任务写入失败：' + error.message, { cause: error });
+          }
           state.tasks = tasks;
-          if (!old) await xxl('/jobinfo/start', { id: String(t.jobId) });
+          if (!old) {
+            try {
+              t = await setTaskEnabled(t, true);
+            } catch (error) {
+              return {
+                task: { ...t, scheduleActivationError: error.message },
+                runImmediately: false,
+              };
+            }
+          }
           return { task: t, runImmediately: !old && v.runImmediately === true };
         });
         if (!runImmediately) return task;
@@ -1021,10 +1051,7 @@ export async function installDetection(ctx) {
         return locked(async () => {
           const t = state.tasks.find((t) => t.id === input.id);
           if (!t || t.deletedAt) throw Error('任务不存在或已删除');
-          await xxl(t.enabled ? '/jobinfo/stop' : '/jobinfo/start', { id: String(t.jobId) });
-          t.enabled = !t.enabled;
-          await save();
-          return t;
+          return setTaskEnabled(t, !t.enabled);
         });
       case 'run':
         return { accepted: true, run: await startManualRun(input.id) };

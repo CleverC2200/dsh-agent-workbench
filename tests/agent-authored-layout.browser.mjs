@@ -2968,9 +2968,11 @@ test('APS 汤圆未开订单暂时超时会重试，刷新失败保留同范围�
   let dateReads = 0;
   let orderReads = 0;
   const budgetReady = Promise.withResolvers();
+  const snapshotReady = Promise.withResolvers();
   t.after(budgetReady.resolve);
+  t.after(snapshotReady.resolve);
   const { page, frame, calls, errors } = await mount(t, 'apsplan', 1280, ({ queryId }, result) => {
-    if (queryId === 'lantern.budget' && response === 'retry')
+    if ((queryId === 'lantern.budget' || queryId === 'lantern.accuracy') && response === 'retry')
       return budgetReady.promise.then(() => result);
     if (queryId === 'lantern.open-orders-stock-date') {
       dateReads++;
@@ -2979,6 +2981,7 @@ test('APS 汤圆未开订单暂时超时会重试，刷新失败保留同范围�
       if (response === 'unavailable' || (response === 'retry' && dateReads === 1))
         return { failure: { code: 'GEA_SQL_QUERY_TIMEOUT', message: 'GEA SQL 查询超时' } };
       Object.assign(result.rows[0], { day: '20261020' });
+      if (response === 'retry') return snapshotReady.promise.then(() => result);
     }
     if (queryId === 'lantern.open-orders') {
       orderReads++;
@@ -2998,6 +3001,9 @@ test('APS 汤圆未开订单暂时超时会重试，刷新失败保留同范围�
   const quantity = dashboard.locator('[data-metric="未开订单量"]');
   const shortage = dashboard.locator('[data-metric="未开订单缺货量"]');
   const refresh = dashboard.getByRole('button', { name: '刷新', exact: true });
+  await expect.poll(() => dateReads).toBe(2);
+  assert.ok(calls.every(({ queryId }) => !queryId.startsWith('lantern.sales-org-')));
+  snapshotReady.resolve();
   await expect(quantity).toContainText('1.20');
   await expect(shortage).toContainText('0.20');
   await expect(dashboard.locator('[data-metric="销售预算达成率"]')).toContainText('读取中');

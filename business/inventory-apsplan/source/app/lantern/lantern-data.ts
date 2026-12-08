@@ -687,7 +687,8 @@ export async function readLanternFacts({
       onSource?.(next, result);
     }
   }
-  await Promise.all(Array.from({ length: Math.min(3, names.length) }, queue));
+  const concurrentSources = names.includes('openOrders') ? 2 : 3;
+  await Promise.all(Array.from({ length: Math.min(concurrentSources, names.length) }, queue));
   return results;
 }
 

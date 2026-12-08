@@ -1246,14 +1246,18 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       if (f.isConnected) discard();
       if (showSaved) {
         tab = 'monitors';
-        if (m.runImmediately && !saved.immediateRunError) showNewRun(saved.immediateRun);
+        if (saved.immediateRun) showNewRun(saved.immediateRun);
         runNotice = edit
           ? '检测任务已更新。'
-          : saved.immediateRunError
-            ? '检测任务已保存，本次立即执行未启动：' + saved.immediateRunError
-            : m.runImmediately
-              ? '检测任务已保存，本次检测已启动。'
-              : '检测任务已保存，将按设定时间执行。';
+          : saved.scheduleActivationError
+            ? '检测任务已保存，调度启用未确认，请在列表重试启用：' + saved.scheduleActivationError
+            : saved.immediateRunError
+              ? '检测任务已保存，本次立即执行未启动：' + saved.immediateRunError
+              : saved.immediateRun
+                ? '检测任务已保存，本次检测已启动。'
+                : m.runImmediately
+                  ? '检测任务已保存，立即执行状态请查看执行记录。'
+                  : '检测任务已保存，将按设定时间执行。';
         render();
         main.querySelector('[data-new]')?.focus();
       }

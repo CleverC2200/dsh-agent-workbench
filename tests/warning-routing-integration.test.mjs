@@ -24,6 +24,7 @@ async function setup(
     runs = [],
     beforeSave,
     approvalDenied = false,
+    failScheduleStart = () => false,
     metric = '订单满足率',
     answerRows = (rows) => rows,
   } = {},
@@ -185,9 +186,12 @@ async function setup(
               },
             });
           if (path.endsWith('/warning/scheduler') && body.operation === 'xxl') {
+            if (body.path === '/jobinfo/add') return Response.json({ ok: true, value: 43 });
             if (body.path === '/jobinfo/update') return Response.json({ ok: true, value: null });
             if (body.path === '/jobinfo/start')
-              return Response.json({ ok: false, error: { message: '调度任务已启动' } });
+              return failScheduleStart()
+                ? Response.json({ ok: false, error: { message: '调度服务暂不可用' } })
+                : Response.json({ ok: true, value: null });
           }
           throw Error('Unexpected request ' + path + ' ' + body.operation);
         },
@@ -332,6 +336,31 @@ test('an overdue run with no final receipt is shown as pending verification with
   assert.match(runs[0].result, /超过9分钟.*最终回执/);
   assert.equal(f.state().runs[0].status, '执行中');
   assert.ok(!f.calls.some((call) => call.body.operation === 'save'));
+});
+
+test('a failed scheduler activation keeps the saved task disabled and does not start detection', async (t) => {
+  let starts = 0;
+  const f = await setup(t, { failScheduleStart: () => starts++ === 0 });
+  const { id: _id, jobId: _jobId, ...template } = f.state().tasks[0];
+  const task = await f.service.api({
+    op: 'save',
+    task: {
+      ...template,
+      scope: '基地',
+      definedBy: '测试设置人',
+      runImmediately: true,
+    },
+  });
+  assert.match(task.scheduleActivationError, /调度服务暂不可用/);
+  assert.equal(task.enabled, false);
+  assert.equal(f.state().tasks.find(({ id }) => id === task.id).enabled, false);
+  assert.equal(f.state().runs.length, 0);
+  const activated = await f.service.api({ op: 'toggle', id: task.id });
+  assert.equal(activated.enabled, true);
+  assert.equal(activated.jobId, task.jobId);
+  assert.equal(starts, 2);
+  assert.equal(f.calls.filter((call) => call.body.path === '/jobinfo/add').length, 1);
+  assert.equal(f.state().runs.length, 0);
 });
 
 test('editing an enabled scheduled task saves its new schedule without restarting the job', async (t) => {
