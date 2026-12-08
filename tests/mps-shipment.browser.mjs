@@ -728,7 +728,7 @@ test('MPS shipment loads every warehouse input from the stock table and derives 
   await expect(frame.getByRole('dialog', { name: /计算过程/ })).toContainText('200 ÷ 21 × 8');
   await frame.getByRole('button', { name: '关闭弹窗', exact: true }).click();
   const csv = await exported(page, frame);
-  assert.match(csv, /100,0,0,200,,220,10,10,10,12.5/);
+  assert.match(csv, /100,0,0,200,0,220,10,10,10,12.5/);
   assert.match(csv, /近 30 天日均发货/);
   assert.match(csv, /12.5/);
   assert.match(csv, /ai_db.agents_scm_stock_detail_d/);
@@ -1700,7 +1700,7 @@ test('V6 发货偏差正负边界、零系统、待补系统与部分导入共�
   ).toHaveText('130');
 });
 
-test('V6 同版月下单量显示零与待补，月末结存采用人工值且同步保留手调', async (t) => {
+test('V6 同版月下单量缺值按零，月末结存采用人工值且同步保留手调', async (t) => {
   let monthOrder = 0;
   const { frame, table } = await businessShipment(t, (query) => {
     const result = shipmentFacts(query);
@@ -1725,7 +1725,7 @@ test('V6 同版月下单量显示零与待补，月末结存采用人工值且�
   await frame.getByRole('button', { name: '同步实际发货', exact: true }).click();
   await expect(
     table.getByRole('button', { name: '郑州 A 月下单量 计算过程', exact: true }),
-  ).toHaveText('待补');
+  ).toHaveText('0');
   await expectShipment(table, '郑州 A 整月预估发货', '220');
   await expectShipment(table, '郑州 A 预计月末结存', '156');
   await expect(

@@ -30,7 +30,7 @@ export async function workbookBytes(tables) {
     });
     XLSX.utils.book_append_sheet(book, sheet, name);
   }
-  const zip = XLSX.CFB.read(new Uint8Array(XLSX.write(book, { type: 'array', bookType: 'xlsx' })), {
+  const zip = XLSX.CFB.read(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }), {
     type: 'array',
   });
   for (const path of zip.FullPaths.filter((path) => /\/worksheets\/sheet\d+\.xml$/.test(path))) {

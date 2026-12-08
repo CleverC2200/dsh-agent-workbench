@@ -568,8 +568,16 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         !selectedCategories.length ||
         matchesCategories(matchProduct(row['产品编码'], row['基地']).category, selectedCategories),
     );
-    const monthlyAmount = sumSourceAmounts(amountRows, '月初计划金额');
-    const finalAmount = sumSourceAmounts(amountRows, '最终计划金额');
+    const monthlyAmount = sumSourceAmounts(
+      amountRows,
+      '月初计划金额',
+      amountRead?.status === 'ready',
+    );
+    const finalAmount = sumSourceAmounts(
+      amountRows,
+      '最终计划金额',
+      amountRead?.status === 'ready',
+    );
     const amountText = `月初计划总金额：${monthlyAmount.amount === null ? '待补' : monthlyAmount.amount + '元'}；最终计划总金额：${finalAmount.amount === null ? '待补' : finalAmount.amount + '元'}`;
     const amountStatus =
       type === 'report' &&
@@ -577,6 +585,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         react.Fragment,
         null,
         amountRead?.status === 'loading' && h('p', { role: 'status' }, '正在读取金额…'),
+        (monthlyAmount.missing > 0 || finalAmount.missing > 0) &&
+          h('p', { className: 'dc-muted' }, '源金额缺项按0计入提报金额试算。'),
         amountRows.some((row) => row['缺项原因']) &&
           h(
             'p',
@@ -2513,8 +2523,16 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                       sourceTable:
                         amountRead?.sourceTable ?? 'ai_db.agents_scm_dws_scm_cust_plan_exe_di',
                       rowCount: amountRows.length,
-                      initialPlan: sumSourceAmounts(amountRows, '月初计划金额'),
-                      finalPlan: sumSourceAmounts(amountRows, '最终计划金额'),
+                      initialPlan: sumSourceAmounts(
+                        amountRows,
+                        '月初计划金额',
+                        amountRead?.status === 'ready',
+                      ),
+                      finalPlan: sumSourceAmounts(
+                        amountRows,
+                        '最终计划金额',
+                        amountRead?.status === 'ready',
+                      ),
                       missingDimensions: amountRows.filter((row) => row['缺项原因']).length,
                       error: amountRead?.error ?? null,
                     }

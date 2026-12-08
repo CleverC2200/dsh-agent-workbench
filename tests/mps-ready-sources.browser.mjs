@@ -726,8 +726,7 @@ test('大类测算展示同环比异常及替代值，基地发货源异常仅�
   const anomalyReport = frame.locator('details[aria-label="同比环比异常报告"]:visible');
   await expect(anomalyReport.locator('summary')).toContainText('同比环比异常报告');
   await anomalyReport.locator('summary').click();
-  await expect(anomalyReport).toContainText('使用前三个月有效环比均值');
-  await expect(anomalyReport).toContainText('2025-10、2025-09、2025-08');
+  await expect(anomalyReport).toContainText('试算倍率用1');
   const download = anomalyReport.getByRole('button', { name: '下载同比环比异常报告' });
   await expect(download).toHaveClass(/mps-download/);
   await expect(
@@ -745,7 +744,7 @@ test('大类测算展示同环比异常及替代值，基地发货源异常仅�
   await expect(anomalyReport).toHaveAttribute('open', '');
   const csv = await mpsDownloadText(await (await waiting).path());
   assert.match(csv, /原增长率.*采用增长率.*计算倍率.*采用月份/);
-  assert.match(csv, /2025-11.*历史环比.*99.*2025-10、2025-09、2025-08/);
+  assert.match(csv, /2025-11.*历史环比.*99,0,1,,/);
   const delivery = frame.getByRole('region', { name: '基地多维发货指标', exact: true });
   await delivery.locator('details > summary').click();
   await expect(

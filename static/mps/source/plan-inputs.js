@@ -230,8 +230,9 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
     );
     if (resource) candidates.push({ base, code, resourceId: resource.id });
   }
-  const allCandidates = [...new Map(candidates.map((row) => [JSON.stringify(row), row])).values()];
-  const uniqueCandidates = allCandidates.filter((row) => !odmCodes.has(row.code));
+  const uniqueCandidates = [
+    ...new Map(candidates.map((row) => [JSON.stringify(row), row])).values(),
+  ];
   const odmSupplies = [
     ...new Map(
       transferSnapshot.rows
@@ -253,23 +254,18 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
   ];
   const odmConflicts = [];
   for (const code of odmCodes) {
-    const self = transferSnapshot.rows.filter(
-      (row) => text(row.material_code) === code && text(row.transfer_tag) === '自产品',
-    );
-    const internal = allCandidates.filter((row) => row.code === code);
-    if (self.length || internal.length)
+    const regular = uniqueCandidates.filter((row) => row.code === code);
+    const receiving = odmSupplies.filter((row) => row.code === code);
+    if (
+      !regular.length &&
+      !receiving.length &&
+      transferSnapshot.rows.some(
+        (row) => text(row.material_code) === code && text(row.transfer_tag) === '自产品',
+      )
+    )
       odmConflicts.push({
         code,
-        reason: `SKU ${code}已有ODM来源，同时${[
-          ...(self.length
-            ? [
-                `${[...new Set(self.map((row) => canonicalBaseName(row.target_base)))].join('、')}标注自产品`,
-              ]
-            : []),
-          ...(internal.length
-            ? [`${[...new Set(internal.map((row) => row.base))].join('、')}存在内部产线承接`]
-            : []),
-        ].join('；')}；需确认来源和收货关系`,
+        reason: `SKU ${code}的ODM产能来源与自产品标签冲突，缺匹配产线和ODM收货关系`,
       });
     const mixed = odmSupplies.filter(
       (row) =>
@@ -279,7 +275,7 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
             text(label.material_code) === code &&
             canonicalBaseName(label.target_base) === row.base &&
             text(label.transfer_tag) &&
-            text(label.transfer_tag) !== 'ODM代工品',
+            !['ODM代工品', '自产品'].includes(text(label.transfer_tag)),
         ),
     );
     if (mixed.length)
@@ -287,6 +283,8 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
         code,
         reason: `${mixed.map((row) => row.base).join('、')}同一SKU同时存在ODM与其他供给标签，需确认收货关系`,
       });
+    if (regular.length && !receiving.length)
+      issues.push(`SKU ${code}有常规产线，缺有效ODM收货关系`);
   }
   const bases = [
     ...new Set([

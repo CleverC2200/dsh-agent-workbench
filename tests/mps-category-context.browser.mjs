@@ -85,7 +85,7 @@ test('category context bounds source issues while the page and CSV retain all re
   assert.equal(category.readIssues.historical.length, 10);
   assert.match(
     category.readIssues.historical[0],
-    /历史发货 2025-05 源汇总00000 缺可追溯的基地SKU明细/,
+    /历史发货 2025-05 源汇总00000 无可匹配基地SKU，仅保留来源量/,
   );
   assert.equal(category.month, '2026-12');
   assert.equal(category.rows[0].systemQuantity, null);
@@ -101,7 +101,7 @@ test('category context bounds source issues while the page and CSV retain all re
   const records = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: '' });
   assert.equal(records.length, count);
   assert.equal(records[0]['原始来源数量'], '100');
-  assert.match(records.at(-1)['缺项原因'], /源汇总11999.*缺可追溯的基地SKU明细/);
+  assert.match(records.at(-1)['缺项原因'], /源汇总11999.*无可匹配基地SKU，仅保留来源量/);
   await openCategoryCalculation(frame);
   const calculation = frame.getByRole('region', { name: '逐月测算', exact: true });
   const pageReasons = await matrix

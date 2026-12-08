@@ -1945,8 +1945,8 @@ export function createShipment(
                   `(${calculation.hold ?? '待定'} ÷ (${passed} + ${calculation.shipDays ?? '待定'})) × ${calculation.shipmentFactor} × max(0, ${totalDays} − ${passed} − ${calculation.shipDays ?? '待定'}) + ${calculation.hold ?? '待定'}；预测日均${raw('forecastAverage')}，中间值不舍入。${fallback}`,
                 ],
           monthOrder: [
-            '月下单量 = 同发货基月、截止日、基地和SKU库存日报的 month_order_qty；0保留，空值或缺截止日记录待补',
-            `${cutoff}；表内取值 ${raw('monthOrder')}`,
+            '月下单量取同发货基月、截止日、基地和SKU库存日报的 month_order_qty。来源读取成功但缺值时用0。',
+            `${cutoff}；表内取值 ${raw('monthOrder')}${row.monthOrderMissing ? '（来源缺项，按0计算）' : ''}`,
           ],
           shipped: [
             sourceKind === 'business'
