@@ -260,7 +260,37 @@ test('monthly report merges customer SKU rows and preserves the confirmed 24 col
   assert.deepEqual(rows[0].slice(0, 3), ['工厂级', '郑州', '郑州总库存组织']);
 });
 
-test('approved correction-only reductions retain negative corrected quantity and effective version amount', () => {
+test('a correction awaiting category approval uses the frozen monthly baseline when the monthly SKU is not readable', () => {
+  const correction = plan('Z', '1', 4);
+  for (const corrBaseQty of ['600.000', null]) {
+    const [row] = m.salesPlanMonthlyReportRows(
+      '2026-12',
+      [
+        {
+          plan: correction,
+          skus: [
+            sku(correction, {
+              skuCode: '10002576',
+              baseQty: '-73.000',
+              qty: '600.000',
+              corrBaseQty,
+              amt: '35574.00',
+              price: '59.2900',
+              adjAddQty: '0.000',
+              adjCutQty: '73.000',
+              areaConfirmedQty: '527.000',
+            }),
+          ],
+        },
+      ],
+      () => dimensions,
+      () => '大区已审批',
+    );
+    assert.deepEqual(row.slice(18).map(Number), [600, -73, 0, 600, 35574, 35574]);
+  }
+});
+
+test('approved correction-only reductions apply to the frozen monthly quantity and amount', () => {
   for (const status of [5, 10]) {
     const correction = sources()[1];
     correction.plan.status = status;
@@ -271,8 +301,20 @@ test('approved correction-only reductions retain negative corrected quantity and
       () => dimensions,
       () => '审批完成',
     );
-    assert.deepEqual(row.slice(18), ['0', '-200', '-150', '-150', '0', '-18000.00']);
+    assert.deepEqual(row.slice(18).map(Number), [300, -200, -150, 150, 34512, 18000]);
   }
+});
+
+test('derived totals can still be negative when the readable monthly plan and correction differ', () => {
+  const input = sources();
+  Object.assign(input[0].skus[0], { qty: '0', amt: '0' });
+  const [row] = m.salesPlanMonthlyReportRows(
+    '2026-11',
+    input,
+    () => dimensions,
+    () => '',
+  );
+  assert.deepEqual(row.slice(18).map(Number), [0, -200, -150, -150, 0, -17256]);
 });
 
 test('monthly report uses the existing whole-piece confirmation before computing line amounts', () => {
@@ -465,6 +507,7 @@ test('new SKUs with two empty predecessor fields use the saved confirmation and 
             qty: '0',
             baseQty: '0',
             corrBaseQty: '0',
+            amt: '0.00',
             price: '295.00',
             regionConfirmedQty: '12',
             categoryConfirmedQty: '12',

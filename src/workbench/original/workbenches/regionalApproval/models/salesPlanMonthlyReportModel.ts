@@ -429,7 +429,9 @@ export function salesPlanMonthlyReportRows(
           '物料组编码',
           '物料组名称',
         ]);
-      const monthlyQty = monthly ? quantity(monthly.sku) : '0';
+      const monthlyQty = monthly
+        ? quantity(monthly.sku)
+        : roundPlanQuantity(numeric(sku.corrBaseQty ?? sku.qty, '月初计划'));
       const correctionQty = correction
         ? adjustment(correction.sku.adjAddQty, correction.sku.adjCutQty, '纠偏计划（客户）')
         : '0';
@@ -464,7 +466,7 @@ export function salesPlanMonthlyReportRows(
         correctionQty,
         consensusQty,
         correctedQty,
-        monthly ? amount(monthlyQty, monthly.sku) : '0',
+        monthly ? amount(monthlyQty, monthly.sku) : numeric(sku.amt, '月初计划额'),
         amount(correctedQty, correction?.sku ?? sku),
       ];
     })
