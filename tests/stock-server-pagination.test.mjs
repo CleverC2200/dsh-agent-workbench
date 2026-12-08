@@ -16,6 +16,7 @@ const bundle = await build({
 });
 const {
   readConfiguredStockPage,
+  readTurnoverCandidates,
   turnoverCandidate,
   readConfiguredStockSummary,
   readConfiguredHealthSummary,
@@ -665,6 +666,81 @@ test('a selected base retains its final scope while remaining eligible for the d
     values,
   );
   assert.equal(routed?.queryId, 'snapshot.page.sku-detail.atomic');
+});
+
+test('基地冻结候选跟随基地库存的发布批次和月初回退版本', async () => {
+  const batch = {
+    batch_id: 'inventory_20261208094516000000',
+    business_date: '2026-12-08',
+    stock_date: '2026-12-08',
+    target_month: '2026-12-01',
+    default_inventory_version: '月初',
+    plan_scope_locked: 1,
+  };
+  const options = {
+    now: new Date('2026-12-08T06:00:00Z'),
+    execute: async (_request, call) => {
+      const { queryId, values } = call;
+      const columns = config.queries[queryId].resultColumns;
+      const response = (rows) => ({ rows, returnedColumns: columns, configVersion: 'v1' });
+      if (queryId === 'summary.bootstrap') {
+        const members = config.dailySummary.bundle.members;
+        return response(
+          members.map((member) => ({
+            ...batch,
+            bundle_part: member.part,
+            bundle_scope_total: members.length,
+            bundle_total: member.part === 'scalar' ? 1 : 0,
+            bundle_present: member.part === 'scalar' ? 1 : null,
+            [member.columns.day ?? 'v6']: batch.stock_date,
+          })),
+        );
+      }
+      assert.equal(values.summary_batch_id, batch.batch_id);
+      assert.equal(values.stock_date, batch.stock_date);
+      assert.equal(values.month, batch.target_month);
+      assert.equal(values.inventory_version, batch.default_inventory_version);
+      assert.deepEqual(values.bases, ['华东']);
+      if (queryId === 'snapshot.page.base-stock.count') return response([{ total: 1 }]);
+      assert.ok(
+        ['snapshot.page.base-stock', 'snapshot.page.sku-detail.atomic'].includes(queryId),
+        queryId,
+      );
+      return response([
+        {
+          ...Object.fromEntries(columns.map((key) => [key, null])),
+          base: '华东',
+          sku: '10000055',
+          effective_version: '月初',
+          inventory: 31964,
+          daily_demand: 1290.32,
+          target: 15483.87,
+          final_target: 15483.87,
+          target_source_rows: 1,
+          stock_source_rows: 1,
+          page_scope_total: 1,
+          page_row_present: 1,
+        },
+      ]);
+    },
+  };
+  const signal = new AbortController().signal;
+  startConfiguredStockReadCycle(signal);
+  try {
+    const page = await readConfiguredStockPage(
+      { base: '华东', exactSku: '10000055' },
+      { ...options, signal },
+    );
+    const candidates = await readTurnoverCandidates(['华东基地'], signal, options);
+    assert.equal(candidates.date, batch.stock_date);
+    assert.equal(candidates.rows.length, 1);
+    assert.equal(candidates.rows[0].target, 15483.87);
+    assert.equal(candidates.rows[0].targetDays.toFixed(2), '12.00');
+    assert.equal(candidates.rows[0].gap.toFixed(2), '16480.13');
+    assert.equal(page.rows[0]['safety_stock.final_target_inventory'], candidates.rows[0].target);
+  } finally {
+    startConfiguredStockReadCycle();
+  }
 });
 
 test('基地冻结候选按未舍入的14天门槛取数，只接受纠偏或月初计划', () => {

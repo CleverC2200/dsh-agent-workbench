@@ -1299,6 +1299,7 @@ export function InventoryOperationsWorkbench({
                   bases={paths}
                   scopeLoading={baseStructurePending}
                   scopeError={dashboardError}
+                  readRevision={readRevision}
                   operations={freezeOperations}
                 />
               ) : (

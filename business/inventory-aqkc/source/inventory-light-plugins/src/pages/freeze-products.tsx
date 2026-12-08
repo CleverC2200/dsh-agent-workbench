@@ -68,11 +68,13 @@ export function FreezeProducts({
   bases,
   scopeLoading,
   scopeError,
+  readRevision,
   operations,
 }: {
   bases: string[];
   scopeLoading: boolean;
   scopeError: string | null;
+  readRevision: number;
   operations?: FreezeOperations;
 }) {
   const [snapshot, setSnapshot] = useState<ReadySnapshot | FreezeSnapshot>();
@@ -106,6 +108,10 @@ export function FreezeProducts({
     if (pending && !dialog.current?.open) dialog.current?.showModal();
   }, [pending]);
   useEffect(() => {
+    setSnapshot(undefined);
+    setError('');
+  }, [readRevision]);
+  useEffect(() => {
     if (!bases.length || writing) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -127,7 +133,7 @@ export function FreezeProducts({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [bases, attempt, operations, writing]);
+  }, [bases, attempt, operations, readRevision, writing]);
   const exactSkus = useMemo(
     () =>
       new Set(
