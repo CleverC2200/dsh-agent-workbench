@@ -1107,7 +1107,7 @@ test('MPS explicit leaf quantities and share history drive the same inventory an
         stat_period: '2026-11',
         target_base: '郑州',
         material_code: 'A',
-        transfer_tag: '下市品',
+        transfer_tag: '自产品',
       },
     ],
   });
@@ -1209,7 +1209,6 @@ test('MPS explicit leaf quantities and share history drive the same inventory an
     physicalLines.getByRole('table', { name: '物理隧道产能明细', exact: true }),
   ).toContainText('隧道吨位（规格）');
   const sourceProblems = capacity.getByRole('region', { name: '问题分类与补充清单', exact: true });
-  await expect(sourceProblems).toContainText('下市品人工正需求');
   await expect(sourceProblems).toContainText('缺产线产能');
   const issueDetail = sourceProblems.locator('details');
   await issueDetail.locator('summary').click();
@@ -1227,24 +1226,6 @@ test('MPS explicit leaf quantities and share history drive the same inventory an
   await expect(evidence).toHaveCount(0);
   const classifiedCsv = await download(page, sourceProblems, '导出分类问题清单');
   assert.match(classifiedCsv, /问题分类,来源标签,标签所属月,需求数量,源表,字段/);
-  const classifiedBook = XLSX.read(classifiedCsv, { type: 'string', raw: true });
-  const classified = XLSX.utils.sheet_to_json(classifiedBook.Sheets[classifiedBook.SheetNames[0]]);
-  const manualDelisted = classified.filter((row) => row['问题分类'] === '下市品人工正需求');
-  assert.deepEqual(
-    manualDelisted.map((row) => [
-      row['需求月份'],
-      row['基地'],
-      row['产品编码'],
-      row['来源标签'],
-      row['标签所属月'],
-      Number(row['需求数量']),
-    ]),
-    [
-      ['2026-12', '郑州', 'A', '下市品', '2026-11', 75],
-      ['2027-01', '郑州', 'A', '下市品', '2026-11', 120],
-      ['2027-02', '郑州', 'A', '下市品', '2026-11', 180],
-    ],
-  );
   const solvedBook = XLSX.read(solvedCsv, { type: 'string', raw: true });
   const solved = XLSX.utils.sheet_to_json(solvedBook.Sheets[solvedBook.SheetNames[0]]);
   const firstMonth = solved.filter((row) => row['月份'] === '2026-12');
@@ -1281,7 +1262,7 @@ test('MPS explicit leaf quantities and share history drive the same inventory an
     .toBe(reportScroll);
   await expect(
     report.getByRole('region', { name: '问题分类与补充清单', exact: true }),
-  ).toContainText('下市品人工正需求');
+  ).toContainText('缺产线产能');
   const actualReportCsv = await download(page, report, '导出产销存结果');
   assert.equal(actualReportCsv, solvedCsv);
   const layeredCsv = await download(page, report, '下载产销存分层汇总及明细');

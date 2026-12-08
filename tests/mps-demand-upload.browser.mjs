@@ -456,7 +456,7 @@ test('取消上传不写入，版本切换及恢复保留各自修正并丢弃�
   assert.deepEqual(await page.evaluate(() => window.readView().localDrafts), saved.localDrafts);
 });
 
-test('下市品上传正需求保持有效，其他基地及兄弟SKU不重摊并按筛选下载异常', async (t) => {
+test('下市品上传正需求只保留原值，其他基地及兄弟SKU继续计算', async (t) => {
   const { page, frame, month } = await setup(t, true);
   const view = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
   const report = frame.getByRole('region', { name: '下市品需求与库存报告', exact: true });
@@ -470,8 +470,8 @@ test('下市品上传正需求保持有效，其他基地及兄弟SKU不重摊�
   const before = await workflowExportRows(frame);
   await upload(frame, '选择需求修正CSV', `${columns}\n郑州,A,${month},88,库存调整,人工保留`);
   await frame.getByRole('button', { name: '确认应用修正', exact: true }).click();
-  await expect(report).toContainText('下市品人工正需求');
-  await expect(report).toContainText('保留人工原值');
+  await expect(report).toContainText('下市品人工修正按0');
+  await expect(report).toContainText('人工修正原值');
   await expect
     .poll(async () => {
       const saved = await draft(page);
@@ -485,8 +485,8 @@ test('下市品上传正需求保持有效，其他基地及兄弟SKU不重摊�
   const leaf = after.find(
     (row) => row['基地'] === '郑州' && row['产品编码'] === 'A' && row['月份'] === month,
   );
-  assert.equal(Number(leaf['需求数量']), 88);
-  assert.equal(leaf['下市品处理'], '有效人工正需求继续计算');
+  assert.equal(Number(leaf['需求数量']), 0);
+  assert.equal(leaf['下市品处理'], '需求、发货和补货按0');
   const unaffected = (rows) =>
     rows
       .filter((row) => row['产品编码'] && (row['基地'] !== '郑州' || row['产品编码'] !== 'A'))
@@ -494,7 +494,7 @@ test('下市品上传正需求保持有效，其他基地及兄弟SKU不重摊�
   assert.deepEqual(unaffected(after), unaffected(before));
   await expect(
     view.getByRole('table', { name: '加工后的需求明细', exact: true }).locator('tbody tr').first(),
-  ).toContainText('148');
+  ).toContainText('60');
   await view.getByLabel('基地筛选', { exact: true }).selectOption('郑州');
   await view.getByLabel('月份筛选', { exact: true }).selectOption(month);
   const downloading = page.waitForEvent('download');
@@ -506,7 +506,12 @@ test('下市品上传正需求保持有效，其他基地及兄弟SKU不重摊�
     rows.length > 0 && rows.every((row) => row['基地'] === '郑州' && row['月份'] === month),
   );
   assert.ok(
-    rows.some((row) => row['异常类别'] === '下市品人工正需求' && Number(row['计算用值']) === 88),
+    rows.some(
+      (row) =>
+        row['异常类别'] === '下市品人工修正按0' &&
+        Number(row['原始值']) === 88 &&
+        Number(row['计算用值']) === 0,
+    ),
     JSON.stringify(rows),
   );
 });

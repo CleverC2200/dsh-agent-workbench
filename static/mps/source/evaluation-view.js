@@ -28,11 +28,13 @@ const reportStatus = (row) => {
   const missing = reportMissing(row).join('；');
   const status = missing || (row.unfulfilled > 0 ? '供应受限，未满足量已单列' : '已评估');
   const result =
-    row.reportIssueKinds?.includes('下市品人工正需求') && !status.includes('下市品人工正需求')
-      ? `${status}；下市品产生需求`
+    row.reportIssueKinds?.includes('下市品人工修正按0') && !status.includes('下市品人工修正按0')
+      ? `${status}；下市品人工修正按0`
       : status;
   const supply =
-    row.supplyMode === 'odm' ? `${result}；ODM按净缺口默认估算，供方能力及实际到货未验证` : result;
+    row.supplyMode === 'odm' || row.odmArrival > 0
+      ? `${result}；ODM按常规产能后的剩余需求估算，供方能力及实际到货未验证`
+      : result;
   return row.safetyDaysSource === 'missing-turnover-days-zero'
     ? `${supply}；源周转天数待补，默认按0天`
     : supply;
@@ -336,7 +338,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
     );
     const issueKinds = [
       ...new Set([
-        '下市品人工正需求',
+        '下市品人工修正按0',
         '缺产线产能',
         '缺调拨关系',
         '缺件吨系数',
@@ -369,12 +371,13 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         base: '全国',
         rows,
       })),
-      ...[...Map.groupBy(reportRows, (row) => row.base).values()].flatMap((baseRows) =>
-        [...Map.groupBy(baseRows, (row) => row.month).values()].map((rows) => ({
-          month: rows[0].month,
-          base: rows[0].base,
-          rows,
-        })),
+      ...[...Map.groupBy(reportRows, (row) => (row.base === '濮阳' ? '郑州' : row.base))].flatMap(
+        ([base, baseRows]) =>
+          [...Map.groupBy(baseRows, (row) => row.month).values()].map((rows) => ({
+            month: rows[0].month,
+            base: rows.some((row) => row.base === '濮阳') ? '郑州（含濮阳）' : base,
+            rows,
+          })),
       ),
     ];
     const detailLevels = (inputRows, national) => {
@@ -1205,7 +1208,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                               ? '自动新增需求及补货已停止，库存继续滚动'
                               : row.kind === '下市品日均缺失'
                                 ? '仅日均计算补0，来源状态保留'
-                                : '有效人工正需求保留，由人决定是否停用',
+                                : '保留人工修正原值，试算按0',
                   })),
                   ...causeGroups.map((group) => ({
                     评估版本: draft.name,

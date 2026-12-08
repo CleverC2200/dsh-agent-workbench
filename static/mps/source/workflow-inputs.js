@@ -6,7 +6,7 @@ import {
   createSourceProductMatcher,
   createHistoryDependentLookup,
 } from './source-projections.js';
-import { buildCategoryDemand } from './category-demand.js';
+import { buildCategoryDemand, demandShipmentQuantity } from './category-demand.js';
 import { mpsPoolExceptions } from 'dsh-agent-manage/mps-compute/pool-exceptions';
 import { buildDemandDiagnostics } from './demand-diagnostics.js';
 import { computeMpsWorkflow, previousFiscalYear } from 'dsh-agent-manage/mps-compute/workflow';
@@ -84,7 +84,9 @@ function productHistoryMappings(products, raw) {
       byBase.set(base, [...(byBase.get(base) ?? []), row]);
     }
     const specific = [...byBase].map(([base, rows]) => {
-      const factors = rows.map((row) => number(row.replace_num));
+      const factors = rows.map((row) =>
+        row.replace_num == null || row.replace_num === '' ? 1 : number(row.replace_num),
+      );
       const unique = new Set(factors);
       return {
         ...product,
@@ -513,11 +515,20 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
       const published = matches.length === 1 ? matches[0] : undefined;
       const arrivals = transitInventory.get(key) ?? [];
       const transit = arrivals.length === 1 ? arrivals[0] : null;
+      const unavailableFields = inventoryMovementFields.flatMap(([field]) => {
+        const inTransit = field === 'inTransitInbound';
+        const source = inTransit ? evaluation?.inventory?.transit : evaluation?.inventory?.monthly;
+        const candidates = inTransit ? arrivals : matches;
+        return candidates.length > 1 || source?.error || source?.metadata?.partial ? [field] : [];
+      });
       const sourceValues = {};
       const fieldSources = {};
       for (const [field] of inventoryMovementFields) {
-        sourceValues[field] =
-          field === 'inTransitInbound' ? number(transit?.quantity) : number(published?.[field]);
+        sourceValues[field] = unavailableFields.includes(field)
+          ? null
+          : field === 'inTransitInbound'
+            ? number(transit?.quantity)
+            : number(published?.[field]);
         fieldSources[field] =
           field === 'productionInbound'
             ? `库存日报截至 ${published?.sourceDate} 实际生产入库`
@@ -532,6 +543,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
           fieldSources,
           future,
           defaultMissingToZero: Boolean(evaluation),
+          unavailableFields,
         },
         confirmedMovements.get(key),
       );
@@ -573,7 +585,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
     })),
     report,
     poolEvidence: { report: poolReport, history: annualHistory },
-    reportRatios: excludedShipments.length ? [] : reportRatios,
+    reportRatios,
     history,
     historySourceIssues: annualIssues(),
     historySourceStatus: ['ready', 'partial'].includes(draft.historyAnnualRead?.status)
@@ -712,18 +724,21 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
     ? sourceDimensions(
         (shipmentSnapshot.rows ?? []).map((row) => ({
           ...row,
-          fin: isClosedBusinessMonth(shipmentMonth) ? number(row.shipped) : row.fin,
+          fin: demandShipmentQuantity(row, isClosedBusinessMonth(shipmentMonth)),
           基地: row.base,
           产品编码: row.code,
         })),
         draft.products ?? [],
       )
     : [];
-  const summarize = (rows, field, issues = []) => {
+  const summarize = (rows, field, issues = [], missingAsZero = false) => {
     const known = rows.map((row) => number(row[field])).filter((value) => value !== null);
     const total = known.reduce((sum, value) => sum + value, 0);
     return {
-      quantity: !issues.length && rows.length && known.length === rows.length ? total : null,
+      quantity:
+        !issues.length && (missingAsZero || (rows.length && known.length === rows.length))
+          ? total
+          : null,
       knownQuantity: !issues.length && known.length ? total : null,
       missingCount: issues.length ? Math.max(1, rows.length) : rows.length - known.length,
       count: rows.length,
@@ -767,6 +782,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
             ),
             '数量',
             sourceIssues(draft, 'forecast', month),
+            (draft.forecastRead?.periods?.[month] ?? draft.forecastRead)?.status === 'ready',
           ),
         ]),
       ),

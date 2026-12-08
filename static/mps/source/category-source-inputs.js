@@ -29,50 +29,36 @@ export function categorySourceInputs(draft) {
       [...new Set(rows.map((row) => row['大类']))],
     ]),
   );
-  const productCategories = [...new Set(products.map((row) => row['大类']))];
+  const productCategories = new Set(products.map((row) => row['大类']).filter(Boolean));
   const scope = (rows, source, history = false) =>
-    rows.flatMap((row) => {
+    rows.map((row) => {
       const base = canonicalBaseName(row['基地']);
       const code = history ? row['维度值'] : row['产品编码'];
       const product = match(code, base);
-      if (base && base !== '全国' && code && (!history || row['维度类型'] === '基地+产品'))
-        return product.category
-          ? [
-              {
-                ...row,
-                基地: base,
-                大类: product.category,
-                原始来源数量: history ? row['月发货数量'] : row['数量'],
-              },
-            ]
-          : [];
-      const categories =
-        code && (!history || row['维度类型'] === '基地+产品')
-          ? (categoriesByCode.get(code) ?? [])
-          : productCategories.filter((category, _index, categories) => {
-              const sourceCategory = history ? row['维度值'] : row['大类'];
-              return (
-                sourceCategory !== '粽子' &&
-                (category === sourceCategory || !categories.includes(sourceCategory))
-              );
-            });
-      return categories.map((category) => {
-        const reason = `${source} ${row['月份']} ${code || category} 缺可追溯的基地SKU明细，无法确定产品范围归属`;
-        issues.push(reason);
-        return {
-          ...row,
-          基地: '',
-          大类: category,
-          原始来源数量: history ? row['月发货数量'] : row['数量'],
-          数量: null,
-          月发货数量: null,
-          上年同期发货数量: null,
-          上月发货数量: null,
-          基地维度财年发货数量: null,
-          粒度状态: '关键维度缺失',
-          缺项原因: reason,
-        };
-      });
+      const skuGrain = Boolean(code) && (!history || row['维度类型'] === '基地+产品');
+      const assigned = skuGrain && base && base !== '全国' && product.category;
+      const candidates = skuGrain ? categoriesByCode.get(code) : null;
+      const sourceCategory = row['大类'] || (skuGrain ? '' : code);
+      const category =
+        assigned ||
+        (candidates?.length === 1
+          ? candidates[0]
+          : productCategories.has(sourceCategory)
+            ? sourceCategory
+            : '');
+      const reason = assigned
+        ? ''
+        : `${source} ${row['月份']} ${code || category} 无可匹配基地SKU，${category ? '仅保留来源与大类归属' : '仅保留来源量'}`;
+      if (reason) issues.push(reason);
+      return {
+        ...row,
+        基地: assigned ? base : '',
+        源基地: row['基地'],
+        大类: category,
+        源大类: row['大类'],
+        原始来源数量: history ? row['月发货数量'] : row['数量'],
+        缺项原因: reason || row['缺项原因'],
+      };
     });
   const input = draft.historicalIndicators;
   const ready =
@@ -138,17 +124,23 @@ export function categorySourceInputs(draft) {
     (observations) => observations.find(({ complete }) => complete)?.rows ?? [],
   );
   const scoped = scope(calculationRows, '历史发货', true);
-  const assigned = scoped.filter((row) => row['基地']);
-  const baseMonthly = Map.groupBy(assigned, (row) =>
+  const categoryInputs = scoped.filter(
+    (row) =>
+      row['大类'] &&
+      row['维度类型'] === '基地+产品' &&
+      row['维度值'] &&
+      (row['基地'] || (row['粒度状态'] === '唯一' && number(row['月发货数量']) !== null)),
+  );
+  const baseMonthly = Map.groupBy(categoryInputs, (row) =>
     JSON.stringify([row['月份'], row['大类'], row['基地']]),
   );
-  const monthly = Map.groupBy(assigned, (row) => JSON.stringify([row['月份'], row['大类']]));
+  const monthly = Map.groupBy(categoryInputs, (row) => JSON.stringify([row['月份'], row['大类']]));
   const unassigned = new Set(
     scoped.filter((row) => !row['基地']).map((row) => JSON.stringify([row['月份'], row['大类']])),
   );
   const validRows = (rows) =>
     rows.every((row) => row['粒度状态'] === '唯一') &&
-    new Set(rows.map((row) => JSON.stringify([row['月份'], row['基地'], row['维度值']]))).size ===
+    new Set(rows.map((row) => JSON.stringify([row['月份'], row['源基地'], row['维度值']]))).size ===
       rows.length;
   const sum = (rows) => (validRows(rows) ? (rows.length ? total(rows, '月发货数量') : 0) : null);
   const categoryBases = [
@@ -158,6 +150,11 @@ export function categorySourceInputs(draft) {
   ]
     .map(([row]) => ({ base: canonicalBaseName(row['基地']), category: row['大类'] }))
     .filter(({ base, category }) => base && base !== '全国' && category);
+  for (const category of new Set(
+    categoryInputs.filter((row) => !row['基地']).map((row) => row['大类']),
+  )) {
+    categoryBases.push({ base: '', category });
+  }
   const quantities = new Map();
   for (const month of sourceMonths.keys()) {
     for (const { base, category } of categoryBases) {
@@ -233,12 +230,9 @@ export function categorySourceInputs(draft) {
     });
   });
   const annualDetails = ready ? scope(input.annual?.rows ?? [], '年度计划') : [];
-  const annualInputs = [
-    ...Map.groupBy(annualDetails, (row) => JSON.stringify([row['月份'], row['大类']])).values(),
-  ].flatMap((rows) => {
-    const assigned = rows.filter((row) => row['基地']);
-    return assigned.length ? assigned : rows;
-  });
+  const annualInputs = annualDetails.filter(
+    (row) => row['大类'] && row['产品编码'] && (row['基地'] || number(row['数量']) !== null),
+  );
   const annual = [
     ...Map.groupBy(annualInputs, (row) =>
       JSON.stringify([row['月份'], row['基地'], row['大类']]),
@@ -251,7 +245,9 @@ export function categorySourceInputs(draft) {
       new Set(rows.map((row) => row['产品编码'])).size === rows.length ? total(rows, '数量') : null,
     源记录数: rows.reduce((sum, row) => sum + Number(row['源记录数'] || 0), 0),
   }));
-  const sourceCategories = new Set([...details, ...annualDetails].map((row) => row['大类']));
+  const sourceCategories = new Set(
+    [...details, ...annualDetails].map((row) => row['大类']).filter(Boolean),
+  );
   const readSourceRows = () => {
     const rows = [
       ...details.map((row) => {
@@ -260,8 +256,10 @@ export function categorySourceInputs(draft) {
           来源: '历史发货',
           月份: row['月份'],
           基地: row['基地'],
+          源基地: row['源基地'],
           产品编码: row['维度值'],
           大类: row['大类'],
+          源大类: row['源大类'],
           数量: row['月发货数量'],
           原始来源数量: row['原始来源数量'],
           财年: row['财年'],
@@ -288,8 +286,10 @@ export function categorySourceInputs(draft) {
         来源: '年度计划',
         月份: row['月份'],
         基地: row['基地'],
+        源基地: row['源基地'],
         产品编码: row['产品编码'],
         大类: row['大类'],
+        源大类: row['源大类'],
         数量: row['数量'],
         原始来源数量: row['原始来源数量'],
         取数依据: '年度需求基地SKU源记录',

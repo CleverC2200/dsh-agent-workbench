@@ -23,25 +23,24 @@ export function delistedReportIssues(rows, context) {
           calculationValue: 0,
           reason:
             row.month === context.month
-              ? `当月原系统拆分需求${row.shipmentReference ?? '待补'}保留为发货参考；自动新增需求及补货为0，预计发货${row.expectedShipment ?? '待补'}`
-              : `日均${row.dailyShipmentCalculation}×该月自然天数，按有效可用库存封顶；预计发货${row.expectedShipment ?? '待补'}，期末库存${row.projectedClosing ?? '待补'}`,
+              ? `当月原系统拆分需求${row.shipmentReference ?? '待补'}保留为发货参考，自动新增需求、补货和预计发货均按0计算`
+              : `预计发货和库存消耗均按0计算，期末库存${row.projectedClosing ?? '待补'}`,
           sourceTable:
             'ai_db.agents_dim_transfer_direction_mi / ai_db.agents_scm_stock_detail_d / 原需求拆分',
           sourceFields: 'transfer_tag / avg_30d_send / 原系统拆分需求',
           action:
             '停止自动新增需求和补货。第二步已含生产及在途入库通过期初承接，本地已确认的后续生产入库、在途和调拨按月份入账；缺确认保留待补，明确0才表示无计划',
         });
-      else if (row.quantityAdjusted && row.demand > 0)
+      if (row.delistedDemandAdjustment > 0)
         issues.push({
           ...common,
-          kind: '下市品人工正需求',
-          rawValue: row.demand,
-          calculationValue: row.demand,
-          reason: `下市品已有有效人工正需求${row.demand}，按当前有效状态继续需求和后续计算`,
+          kind: '下市品人工修正按0',
+          rawValue: row.delistedDemandAdjustment,
+          calculationValue: 0,
+          reason: `人工修正原值${row.delistedDemandAdjustment}件，因已下市，试算需求和发货按0计算`,
           sourceTable: '当前评估版本人工基地SKU修正 / ai_db.agents_dim_transfer_direction_mi',
           sourceFields: 'adjustments.quantities / transfer_tag',
-          action:
-            '保留人工原值、修正历史及当前有效状态；是否停止生效由人决定，系统不自动停用、归档或清零',
+          action: '查看人工修正原值和历史。',
         });
       if (row.month > context.month && row.automaticDemandStopped && row.dailyShipmentIssue)
         issues.push({
@@ -53,7 +52,7 @@ export function delistedReportIssues(rows, context) {
           sourceTable: 'ai_db.agents_scm_stock_detail_d',
           sourceFields: 'avg_30d_send / 截止日 / 来源读取状态',
           action:
-            '仅日均发货计算用值补0，来源原始状态与原因保留；有效库存变动继续入账，其他库存缺项仍待补',
+            '下市品日均发货计算用值为0，保留原始来源状态和原因。有效库存变动继续入账，库存缺项仍待补',
         });
       return issues;
     });
@@ -62,6 +61,7 @@ export function delistedReportIssues(rows, context) {
 export const delistedDownloadColumns = [
   '下市品处理',
   '当月发货参考',
+  '下市品人工修正原值',
   '原始近30天日均发货',
   '计算用近30天日均发货',
   '日均来源异常',
@@ -76,9 +76,10 @@ export function delistedDownloadFields(row) {
     下市品处理: !row.delisted
       ? ''
       : row.automaticDemandStopped
-        ? '停止自动新增需求及补货'
-        : '有效人工正需求继续计算',
+        ? '需求、发货和补货按0'
+        : '原评估采用人工修正',
     当月发货参考: row.delisted ? row.shipmentReference : '',
+    下市品人工修正原值: row.delisted ? row.delistedDemandAdjustment : '',
     原始近30天日均发货: row.delisted ? row.dailyShipment : '',
     计算用近30天日均发货: row.delisted ? row.dailyShipmentCalculation : '',
     日均来源异常: row.dailyShipmentIssue ?? '',

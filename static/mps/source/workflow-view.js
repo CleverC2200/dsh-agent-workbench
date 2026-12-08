@@ -712,7 +712,9 @@ export function createWorkflow(
         expression =
           row.splitBasis === 'history-only-zero-report'
             ? `整类提报合计为0，采用历史占比${percent(row.historyShare)}拆分，系统占比${percent(row.systemShare)}`
-            : `提报占比${percent(row.reportShare)}与历史占比${percent(row.historyShare)}各占一半，系统占比${percent(row.systemShare)}`;
+            : row.splitBasis === 'scope-source-fallback'
+              ? `提报或历史有缺项，按受影响拆分组的有效来源计算，系统占比${percent(row.systemShare)}`
+              : `提报占比${percent(row.reportShare)}与历史占比${percent(row.historyShare)}各占一半，系统占比${percent(row.systemShare)}`;
       if (field === 'share')
         expression = `系统占比 ${percent(row.systemShare)}；有效占比 ${percent(row.share)}。${row.fallback ? 'Top1承接剩余占比，人工调整与系统基线分别保留。' : ''}`;
       if (field === 'demand') {
@@ -729,7 +731,9 @@ export function createWorkflow(
         expression +=
           row.splitBasis === 'history-only-zero-report'
             ? '整类提报合计为0，本类完全按历史占比拆分。'
-            : '系统拆分以销售提报占比和上一财年发货占比各占一半。';
+            : row.splitBasis === 'scope-source-fallback'
+              ? '提报或历史有缺项，按受影响拆分组的有效来源计算。'
+              : '系统拆分以销售提报占比和上一财年发货占比各占一半。';
         expression += `数量来源：评估月份${draft.month}销售提报，${history.start.slice(0, 7)}至${history.end.slice(0, 7)}实际发货。`;
         if (row.historyCode)
           expression += `历史发货含替换品 ${row.historyCode}，折算倍率${row.historyFactor === null ? '待补' : percent(row.historyFactor ?? 1)}。`;
@@ -895,6 +899,7 @@ export function createWorkflow(
           '调整原因',
           '调整时间',
           '系统大类需求',
+          '大类未分配需求',
           '系统SKU需求',
           '数量调整状态',
           '固定数量调整',
@@ -1005,7 +1010,9 @@ export function createWorkflow(
           需求拆分口径:
             row.splitBasis === 'history-only-zero-report'
               ? '整类提报为0，历史占比100%'
-              : '提报占比50%＋历史占比50%',
+              : row.splitBasis === 'scope-source-fallback'
+                ? '按受影响拆分组的有效来源计算'
+                : '提报占比50%＋历史占比50%',
           拆分系数所属月: draft.month,
           系数托底说明: row.coefficientFallback?.join('；'),
           调整原因: adjustment?.reason,
@@ -1044,6 +1051,7 @@ export function createWorkflow(
             大类: row.category,
             需求数量: row.quantity,
             系统大类需求: row.systemQuantity,
+            大类未分配需求: row.unallocatedQuantity,
             大类调整状态: row.adjusted ? '基地SKU修正汇总' : '系统值',
             本月预估发货: compare?.shipment.quantity,
             本月预估发货已知小计: compare?.shipment.knownQuantity,
