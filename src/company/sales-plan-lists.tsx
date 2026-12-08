@@ -103,7 +103,7 @@ const batchColumns = [
   ['可用库存（件）', 'available_qty', 'quantity'],
 ] satisfies readonly Column[];
 
-function textCell(row: SalesPlanRow, [_, key, format]: Column) {
+function textCell(row: SalesPlanRow, [, key, format]: Column) {
   const value = row[key];
   if (format === 'quantity') return salesDisplay(value);
   return value == null || value === '' ? '-' : String(value);
