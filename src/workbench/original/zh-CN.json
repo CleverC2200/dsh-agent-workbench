@@ -709,6 +709,7 @@
         "title": "组织 SKU 汇总明细",
         "scope": "{{plans}} 份计划 · {{skus}} 种 SKU，按当前版本汇总",
         "loadError": "组织内有计划的 SKU 明细缺失或读取失败，未显示不完整的汇总。",
+        "valueError": "SKU {{skuCode}} 的数量或金额数据有误，无法汇总。请重试读取。",
         "retry": "重试读取",
         "empty": "当前组织没有 SKU 明细。"
       },

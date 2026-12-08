@@ -705,6 +705,7 @@
         "title": "Organization SKU summary",
         "scope": "{{plans}} plans · {{skus}} SKUs, summarized from current versions",
         "loadError": "Some plan SKU details are missing or could not be loaded. No partial summary is shown.",
+        "valueError": "SKU {{skuCode}} has an invalid quantity or amount. Retry loading the details to summarize.",
         "retry": "Retry",
         "empty": "This organization has no SKU details."
       },

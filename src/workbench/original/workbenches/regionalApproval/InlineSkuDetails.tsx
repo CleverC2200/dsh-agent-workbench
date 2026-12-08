@@ -1,4 +1,8 @@
-import { roundPlanQuantity, salesPlanConfirmedQuantity } from './models/salesPlanQuantityModel.ts';
+import {
+  isPlanQuantityInput,
+  roundPlanQuantity,
+  salesPlanConfirmedQuantity,
+} from './models/salesPlanQuantityModel.ts';
 import {
   correctionConfirmedQuantity,
   isZeroCorrectionSku,
@@ -21,6 +25,7 @@ import {
   addExactDecimals,
   formatExactDecimal,
   multiplyExactDecimals,
+  salesPlanSkuCategoryName,
   subtractExactDecimals,
   type RegionalApprovalLiveRow,
 } from './regionalApprovalQueryModel.ts';
@@ -96,19 +101,23 @@ export function InlineSkuDetails({
   const skuRows = useRef(new Map<string, HTMLTableRowElement>());
   const [skus, setSkus] = useState<GeaSalesPlanSku[]>();
   const [failed, setFailed] = useState(false);
-  const [editingSku, setEditingSku] = useState<{ code: string; quantity: string }>();
+  const [editingSku, setEditingSku] = useState<{
+    code: string;
+    quantity: string;
+    input?: string;
+  }>();
   const displayedSkus = useMemo(() => {
     return skus?.filter(
       (sku) =>
-        categoryName === undefined || (sku.productCategName.trim() || '其他') === categoryName,
+        categoryName === undefined ||
+        salesPlanSkuCategoryName(sku.productCategName) === categoryName,
     );
   }, [skus, categoryName]);
   const [confirmedValues, setConfirmedValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(
-      Object.entries(initialInputValues ?? {}).map(([code, value]) => [
-        code,
-        roundPlanQuantity(value),
-      ]),
+      Object.entries(initialInputValues ?? {})
+        .filter(([, value]) => orderType !== 'Z' || isPlanQuantityInput(value))
+        .map(([code, value]) => [code, roundPlanQuantity(value)]),
     ),
   );
   const userEdited = useRef(false);
@@ -149,6 +158,7 @@ export function InlineSkuDetails({
 
   useEffect(() => {
     if (!draftPatch || !canEdit || !skus || skus.length === 0) return;
+    if (orderType === 'Z' && !isPlanQuantityInput(draftPatch.quantity)) return;
     if (appliedPatch.current === draftPatch.at) return;
     appliedPatch.current = draftPatch.at;
     const target = draftPatch.skuCodes?.length
@@ -639,7 +649,12 @@ export function InlineSkuDetails({
                                 type="number"
                                 step={1}
                                 size="small"
-                                value={confirmedValues[code] ?? confirmed}
+                                value={
+                                  (editingSku?.code === code ? editingSku.input : undefined) ??
+                                  confirmedValues[code] ??
+                                  confirmed
+                                }
+                                min={correction ? 0 : undefined}
                                 onFocus={() => {
                                   if (correction) setEditingSku({ code, quantity: confirmed });
                                 }}
@@ -656,6 +671,15 @@ export function InlineSkuDetails({
                                 }}
                                 aria-label={`${tr('columns.qty')} ${code}`}
                                 onChange={(value) => {
+                                  if (correction) {
+                                    setEditingSku((current) => ({
+                                      code,
+                                      quantity:
+                                        current?.code === code ? current.quantity : confirmed,
+                                      input: value,
+                                    }));
+                                    if (!isPlanQuantityInput(value)) return;
+                                  }
                                   userEdited.current = true;
                                   setConfirmedValues((current) => ({
                                     ...current,
