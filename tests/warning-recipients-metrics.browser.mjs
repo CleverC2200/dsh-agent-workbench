@@ -438,3 +438,50 @@ test('warning tasks and paginated runs stay newest first after a refresh', async
   await page.getByRole('tab', { name: '检测任务' }).click();
   await expect(taskNames).toHaveText([/^已执行/, /^新建任务/, /^旧任务/]);
 });
+
+test('changing the selected metric shows its detection dimensions and saves only the current scope', async (t) => {
+  const page = await warningPage(t, [], { sandboxed: true });
+  await page.evaluate(() => window.openWarning());
+  const scope = page.getByRole('button', { name: '检测范围' });
+  const selectMetric = async (name) => {
+    await page.getByRole('button', { name: '选择指标', exact: true }).click();
+    await page.getByRole('searchbox', { name: '搜索指标' }).fill(name);
+    await page.getByRole('option', { name, exact: true }).press('Enter');
+  };
+  await expect(scope).toBeDisabled();
+  await selectMetric('订单满足率（基地库存）');
+  await scope.press('ArrowDown');
+  await expect(page.getByRole('option', { name: '分仓', exact: true })).toHaveCount(0);
+  await page.getByRole('option', { name: '基地', exact: true }).press('Enter');
+  await expect(scope).toHaveText('基地');
+
+  await selectMetric('订单满足率（分仓库存）');
+  await expect(scope).toHaveText('分仓');
+  await scope.press('ArrowDown');
+  const branchOption = page.getByRole('listbox', { name: '检测范围' }).getByRole('option');
+  await expect(branchOption).toHaveCount(1);
+  await expect(branchOption).toHaveText('分仓');
+  await branchOption.press('Escape');
+  await expect(scope).toBeFocused();
+  await expect(page.getByText('按当前账号可查询的分仓逐仓检测。')).toBeVisible();
+
+  await selectMetric('订单满足率（基地库存）');
+  await expect(scope).toHaveText('请选择范围');
+  await expect(page.getByText('原范围与此指标不匹配，请重新选择。')).toBeVisible();
+  await selectMetric('生产规划达成率');
+  await expect(scope).toBeDisabled();
+  await expect(page.getByText('此指标暂无可配置的检测范围，请选择其他指标')).toBeVisible();
+
+  await selectMetric('订单满足率（分仓库存）');
+  await page.getByLabel('指定接收人').uncheck();
+  await page.getByLabel('任务说明').fill('逐仓检查订单满足率');
+  const save = page.getByRole('button', { name: '保存检测任务', exact: true });
+  await save.click();
+  await expect(page.getByRole('button', { name: '正在保存…' })).toBeDisabled();
+  const saved = await page.evaluate(
+    () => window.calls.find(({ input }) => input.op === 'save').input.task,
+  );
+  assert.equal(saved.scope, '分仓');
+  assert.equal(saved.metric, '订单满足率（分仓库存）');
+  await page.evaluate(() => window.finishSave());
+});

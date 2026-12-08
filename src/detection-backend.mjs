@@ -1,4 +1,9 @@
-import { warningMetricInfo, warningMetricContext } from '../business/shared/warning-metrics.mjs';
+import {
+  automaticWarningScopes,
+  warningMetricContext,
+  warningMetricInfo,
+  warningScopeError,
+} from '../business/shared/warning-metrics.mjs';
 import { validateTaskRule, displayRule, displayValue } from './task-rules.mjs';
 import { warningOwner, ownsWarningTask, createOwnerScopedApi } from './warning-ownership.mjs';
 import { deleteDetectionTask } from './task-management.mjs';
@@ -148,8 +153,6 @@ const ROOT =
   process.env.GEA_WARNING_HOME || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'warning');
 const DETECTION_TIMEOUT_MS = 9 * 60_000;
 
-const automaticRoutingScopes = ['品类', '基地', '品类*基地', '分仓'];
-const scopes = [...automaticRoutingScopes, '大区', '省区'];
 export function cron(s) {
   const [h, m] = (s.time || '09:00').split(':').map(Number);
   if (!Number.isInteger(h) || h < 0 || h > 23 || !Number.isInteger(m) || m < 0 || m > 59)
@@ -499,6 +502,10 @@ export async function installDetection(ctx) {
   }
 
   async function ai(t, run, signal) {
+    const metric = warningMetricInfo(t.metric);
+    const scopeError = warningScopeError(metric, t.scope);
+    if (scopeError) throw Error(scopeError + '，请在检测任务中修改后重新执行');
+
     const requestedAgent = t.agentPreset || DEFAULT_AGENT;
     const agents = await availableAgents();
     const chosen = agents.find((x) => x.id === requestedAgent);
@@ -522,17 +529,13 @@ export async function installDetection(ctx) {
         name: agents.find((x) => x.id === created.agentPreset)?.name || created.agentPreset,
       };
     await locked(save);
-    const metric = await metricInfo(t.metric);
-
-    if (metric.status !== 'available')
-      run.metricLibraryIssue = metric.message || '指标库口径需通过授权工具核对';
     const metricContext = warningMetricContext(metric);
     run.context = { metricContext, scope: t.scope, description: t.description };
     const prompt = `指标：${t.metric}
 检测范围：${t.scope}
 任务说明：${t.description}
 已固定的V0.6指标口径：${JSON.stringify(metricContext)}
-以上定义、公式、排除项、统计期间与单位须在取数和汇总中一致执行，不得另查其他版本覆盖。阈值未维护时不能自行推断健康线。实际数据仍使用当前授权工具查询。
+以上定义、公式、排除项、统计期间与单位须在取数和汇总中一致执行，不得另查其他版本覆盖。阈值未维护时不能自行推断健康线。实际数据仍使用当前授权工具查询。${t.scope === '分仓' ? '\n分仓检测按有权限查询的分仓逐仓分组，以分仓编码或仓名识别；不能用实际发货基地、大区或省区替代。' : ''}
 当前上海时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}
 空值处理补充：${detectionNullPolicy(t)}
 
@@ -898,8 +901,16 @@ export async function installDetection(ctx) {
       case 'save': {
         const { task, runImmediately } = await locked(async () => {
           const v = input.task;
-          if (!v || !scopes.includes(v.scope) || !v.metric?.trim() || !v.description?.trim())
-            throw Error('指标、范围或任务说明无效');
+          if (
+            typeof v?.metric !== 'string' ||
+            !v.metric.trim() ||
+            typeof v.description !== 'string' ||
+            !v.description.trim()
+          )
+            throw Error('指标或任务说明无效');
+          const metric = warningMetricInfo(v.metric);
+          const scopeError = warningScopeError(metric, v.scope);
+          if (scopeError) throw Error(scopeError);
           cron(v.schedule);
           const selectedAgent = v.agentPreset || DEFAULT_AGENT;
           const eligibleAgents = await availableAgents();
@@ -918,7 +929,7 @@ export async function installDetection(ctx) {
             throw Error('请选择有效的接收人策略');
           if (
             ['automatic', 'combined'].includes(notifyStrategy) &&
-            !automaticRoutingScopes.includes(v.scope)
+            !automaticWarningScopes.includes(v.scope)
           )
             throw Error('自动匹配仅支持品类、基地、品类×基地和分仓');
           const recipients = !['specified', 'combined'].includes(notifyStrategy)

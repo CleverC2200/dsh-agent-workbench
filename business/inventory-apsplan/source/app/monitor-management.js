@@ -1,6 +1,11 @@
 import { mountPagination } from './mount-pagination';
 import { renderOwnerDirectory } from './warning-owner-directory.js';
-import { warningMetricNames, warningMetricInfo } from '../../../shared/warning-metrics.mjs';
+import {
+  warningDetectionScopes,
+  warningMetricInfo,
+  warningMetricNames,
+  warningScopeError,
+} from '../../../shared/warning-metrics.mjs';
 import { describeRunResult, showRunContext, showRunResult } from './detection-record-view.js';
 import { call } from '../../../shared/channel.js';
 function timestamp(value) {
@@ -619,6 +624,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     const sync = () => {
       trigger.textContent = select.selectedOptions[0]?.textContent || '请选择';
       trigger.classList.toggle('is-placeholder', !select.value);
+      trigger.disabled = select.disabled;
     };
     const close = () => {
       menu.hidden = true;
@@ -700,6 +706,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       }, 0),
     );
     sync();
+    return { trigger, sync };
   }
 
   async function bindAgentSelect(form, api, savedAgent) {
@@ -946,7 +953,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       formCatalog.map((n) => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('') +
       '</select><small>共 ' +
       catalog.length +
-      ' 项固定口径（V0.6）；选择后直接展示，执行沿用相同定义。</small></label><section class="am-metric-info" data-metric-info aria-live="polite" style="grid-column:1/-1"><p>选择指标后展示 V0.6 固定的定义、规则与排除逻辑。</p></section><label>检测范围<select name="scope" required><option value="">请选择范围</option><option>品类</option><option>基地</option><option>品类*基地</option><option>分仓</option><option>大区</option><option>省区</option></select></label><label>执行频次<select name="frequency"><option value="daily">每天</option><option value="workdays">工作日（周一至周五）</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="interval">间隔执行</option></select></label><div class="am-schedule"><div data-time class="am-time-row"><span class="am-field-label">执行时间</span><input name="time" type="hidden" value="09:00"><div class="am-time-fields"><label>小时<select name="timeHour">' +
+      ' 项固定口径（V0.6）；选择后直接展示，执行沿用相同定义。</small></label><section class="am-metric-info" data-metric-info aria-live="polite" style="grid-column:1/-1"><p>选择指标后展示 V0.6 固定的定义、规则与排除逻辑。</p></section><label>检测范围<select name="scope" required disabled><option value="">请先选择指标</option></select><small id="am-scope-status" aria-live="polite"></small></label><label>执行频次<select name="frequency"><option value="daily">每天</option><option value="workdays">工作日（周一至周五）</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="interval">间隔执行</option></select></label><div class="am-schedule"><div data-time class="am-time-row"><span class="am-field-label">执行时间</span><input name="time" type="hidden" value="09:00"><div class="am-time-fields"><label>小时<select name="timeHour">' +
       Array.from(
         { length: 24 },
         (_, i) =>
@@ -983,7 +990,6 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       f.elements.notifyMode.value = edit.notifyMode || 'repeat';
       const v = edit.schedule || { frequency: 'daily', time: '09:00' };
       f.elements.metric.value = edit.metric;
-      f.elements.scope.value = edit.scope;
       f.elements.description.value = edit.description;
       for (const k of ['frequency', 'time', 'monthday', 'interval'])
         if (v[k] != null) f.elements[k].value = v[k];
@@ -994,9 +1000,34 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     const savedTime = (edit?.schedule?.time || '09:00').split(':');
     f.elements.timeHour.value = savedTime[0];
     f.elements.timeMinute.value = savedTime[1];
-    f.querySelectorAll('select[name]:not([name=agentPreset])').forEach((select) =>
+    f.querySelectorAll('select[name]:not([name=agentPreset],[name=scope])').forEach((select) =>
       enhanceSelect(select, select.name === 'metric'),
     );
+    const scope = f.elements.scope;
+    const scopeStatus = f.querySelector('#am-scope-status');
+    const scopePicker = enhanceSelect(scope, false);
+    scopePicker.trigger.setAttribute('aria-describedby', scopeStatus.id);
+    const updateScopeStatus = (message = '') => {
+      scopePicker.trigger.removeAttribute('aria-invalid');
+      scopeStatus.textContent =
+        message || (scope.value === '分仓' ? '按当前账号可查询的分仓逐仓检测。' : '');
+    };
+    scope.addEventListener('change', () => updateScopeStatus());
+    const loadScopes = (metric, previous) => {
+      const choices = warningDetectionScopes(metric);
+      scope.replaceChildren(new Option(metric.name ? '请选择范围' : '请先选择指标', ''));
+      for (const value of choices) scope.add(new Option(value.replace('*', '×'), value));
+      scope.disabled = choices.length === 0;
+      scope.value = choices.includes(previous) ? previous : choices.length === 1 ? choices[0] : '';
+      scopePicker.sync();
+      updateScopeStatus(
+        scope.disabled && metric.name
+          ? warningScopeError(metric, '')
+          : !scope.value && previous
+            ? '原范围与此指标不匹配，请重新选择。'
+            : '',
+      );
+    };
     bindPersonnelSearch(f, api, edit);
     const syncRouting = () => {
       const picker = f.querySelector('[data-recipient-picker]');
@@ -1030,15 +1061,16 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     };
     f.addEventListener('change', updateSchedule);
     updateSchedule();
-    const loadMetric = () => {
-      const metric = f.elements.metric.value;
+    const loadMetric = (previousScope) => {
+      const metric = warningMetricInfo(f.elements.metric.value);
+      loadScopes(metric, previousScope);
       const box = f.querySelector('[data-metric-info]');
-      if (!metric) {
+      if (!metric.name) {
         box.innerHTML = '<p>选择指标后展示 V0.6 固定的定义、规则与排除逻辑。</p>';
         return;
       }
       try {
-        const m = warningMetricInfo(metric);
+        const m = metric;
         if (!editor.contains(f)) return;
         if (m.status !== 'available') {
           box.innerHTML = '<h4>V0.6 未登记此指标</h4><p>' + esc(m.message) + '</p>';
@@ -1074,8 +1106,8 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         box.innerHTML = '<p>指标口径显示失败：' + esc(error.message) + '</p>';
       }
     };
-    f.elements.metric.addEventListener('change', loadMetric);
-    loadMetric();
+    f.elements.metric.addEventListener('change', () => loadMetric(scope.value));
+    loadMetric(edit?.scope);
     editor.querySelector('[data-cancel]').onclick = () => {
       discard();
       render();
@@ -1116,9 +1148,12 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         return showError('请添加指定接收人，或只勾选对应责任人');
       m.runImmediately = !edit && f.elements.runImmediately.checked;
       if (!formCatalog.includes(m.metric)) return showError('请从指标清单选择有效指标');
-      if (!m.scope || !m.description) {
-        return showError('请选择检测范围并填写任务说明');
+      const scopeError = warningScopeError(warningMetricInfo(m.metric), m.scope);
+      if (scopeError) {
+        scopePicker.trigger.setAttribute('aria-invalid', 'true');
+        return showError(scopeError);
       }
+      if (!m.description) return showError('请填写任务说明');
       if (m.frequency === 'weekly' && !m.days) {
         return showError('请至少选择一个执行星期');
       }
