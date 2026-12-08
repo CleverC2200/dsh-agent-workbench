@@ -140,6 +140,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     deleteDialog.returnValue = '';
     if (confirmed && mask.isConnected) void removeTask(target);
   };
+  const drafts = new Map();
   let draftPanel;
   let poll;
   let loading = false;
@@ -303,7 +304,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     );
     const showDraft = tab === 'monitors' && !!draftPanel && !locatedTaskId;
     main.hidden = showDraft;
-    if (draftPanel) draftPanel.hidden = !showDraft;
+    for (const editor of drafts.values()) editor.hidden = !showDraft || editor !== draftPanel;
     if (showDraft) return;
     if (tab === 'owners') {
       void renderOwnerDirectory(main, api, { canWrite, writeReason });
@@ -328,7 +329,9 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         : tab === 'events'
           ? '同一指标、范围和周期持续异常时更新原事件。'
           : '每次执行单独留痕，包括持续异常的重复检查。') +
-      '</span><button data-new class="am-primary">＋ 新增检测</button></div><div class="am-table"></div>';
+      '</span><button data-new class="am-primary">' +
+      (drafts.has(null) ? '继续新增' : '＋ 新增检测') +
+      '</button></div><div class="am-table"></div>';
     let html = '';
     if (tab === 'monitors') {
       const lastRunByTask = new Map();
@@ -548,7 +551,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     main.querySelector('[data-new]').onclick = () => form();
     main
       .querySelectorAll('[data-edit]')
-      .forEach((b) => (b.onclick = () => form(monitors.find((m) => m.id === b.dataset.edit))));
+      .forEach((b) => (b.onclick = () => editTask(b.dataset.edit)));
     main
       .querySelectorAll('[data-run]')
       .forEach((b) => (b.onclick = () => run(monitors.find((m) => m.id === b.dataset.run))));
@@ -741,6 +744,8 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   function bindPersonnelSearch(form, api, task) {
     const picker = form.querySelector('[data-recipient-picker]');
     const keyword = picker.querySelector('[data-people-keyword]');
+    keyword.id = form.getAttribute('aria-labelledby') + '-recipient-search';
+    picker.querySelector('label').htmlFor = keyword.id;
     const status = picker.querySelector('[data-people-status]');
     const results = picker.querySelector('[data-people-results]');
     const menu = picker.querySelector('[data-people-menu]');
@@ -923,37 +928,54 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     );
   }
 
+  function editTask(id) {
+    const task = monitors.find((entry) => entry.id === id);
+    if (task && canWrite) form(task);
+  }
+
+  function showEditor(editor) {
+    tab = 'monitors';
+    locatedTaskId = undefined;
+    draftPanel = editor;
+    render();
+    editor.querySelector('h3').focus();
+  }
+
   function form(edit = null) {
+    const draftKey = edit?.id ?? null;
+    const existingDraft = drafts.get(draftKey);
+    if (existingDraft) return showEditor(existingDraft);
+
     const requestKey = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) =>
       x.toString(16).padStart(2, '0'),
     ).join('');
     const formCatalog =
       edit?.metric && !catalog.includes(edit.metric) ? [...catalog, edit.metric] : catalog;
-    tab = 'monitors';
-    locatedTaskId = undefined;
-    if (draftPanel) {
-      render();
-      return;
-    }
+    const titleId = 'am-editor-' + requestKey;
     const editor = document.createElement('main');
     editor.className = 'am-editing';
     editor.setAttribute('role', 'tabpanel');
     editor.setAttribute('aria-label', '检测任务');
+    editor.hidden = true;
     main.after(editor);
-    draftPanel = editor;
+    drafts.set(draftKey, editor);
     const discard = () => {
       editor.remove();
-      draftPanel = undefined;
+      drafts.delete(draftKey);
+      if (draftPanel === editor) draftPanel = undefined;
     };
-    render();
     editor.innerHTML =
-      '<h3>' +
+      '<h3 tabindex="-1" id="' +
+      titleId +
+      '">' +
       (edit ? '修改检测任务' : '新增检测任务') +
-      '</h3><p class="am-mode-note">指标口径已按 V0.6 固定，展示和执行使用同一份配置。新建后按设定时间检测，可勾选保存后立即执行一次；修改仅更新配置，保留原启用状态。</p><form class="am-form"><label style="grid-column:1/-1">选择指标<select name="metric"><option value="">请选择检测指标</option>' +
+      '</h3><p class="am-mode-note">指标口径已按 V0.6 固定，展示和执行使用同一份配置。新建后按设定时间检测，可勾选保存后立即执行一次；修改仅更新配置，保留原启用状态。</p><form class="am-form" aria-labelledby="' +
+      titleId +
+      '"><label style="grid-column:1/-1">选择指标<select name="metric"><option value="">请选择检测指标</option>' +
       formCatalog.map((n) => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('') +
       '</select><small>共 ' +
       catalog.length +
-      ' 项固定口径（V0.6）；选择后直接展示，执行沿用相同定义。</small></label><section class="am-metric-info" data-metric-info aria-live="polite" style="grid-column:1/-1"><p>选择指标后展示 V0.6 固定的定义、规则与排除逻辑。</p></section><label>检测范围<select name="scope" required disabled><option value="">请先选择指标</option></select><small id="am-scope-status" aria-live="polite"></small></label><label>执行频次<select name="frequency"><option value="daily">每天</option><option value="workdays">工作日（周一至周五）</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="interval">间隔执行</option></select></label><div class="am-schedule"><div data-time class="am-time-row"><span class="am-field-label">执行时间</span><input name="time" type="hidden" value="09:00"><div class="am-time-fields"><label>小时<select name="timeHour">' +
+      ' 项固定口径（V0.6）；选择后直接展示，执行沿用相同定义。</small></label><section class="am-metric-info" data-metric-info aria-live="polite" style="grid-column:1/-1"><p>选择指标后展示 V0.6 固定的定义、规则与排除逻辑。</p></section><label>检测范围<select name="scope" required disabled><option value="">请先选择指标</option></select><small data-scope-status aria-live="polite"></small></label><label>执行频次<select name="frequency"><option value="daily">每天</option><option value="workdays">工作日（周一至周五）</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="interval">间隔执行</option></select></label><div class="am-schedule"><div data-time class="am-time-row"><span class="am-field-label">执行时间</span><input name="time" type="hidden" value="09:00"><div class="am-time-fields"><label>小时<select name="timeHour">' +
       Array.from(
         { length: 24 },
         (_, i) =>
@@ -973,11 +995,11 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           String(i).padStart(2, '0') +
           '</option>',
       ).join('') +
-      '</select></label><small>上海时间</small></div></div><fieldset data-week hidden><legend>执行星期（可多选）</legend><label><input type="checkbox" name="days" value="1" checked>周一</label><label><input type="checkbox" name="days" value="2" >周二</label><label><input type="checkbox" name="days" value="3" >周三</label><label><input type="checkbox" name="days" value="4" >周四</label><label><input type="checkbox" name="days" value="5" >周五</label><label><input type="checkbox" name="days" value="6" >周六</label><label><input type="checkbox" name="days" value="7" >周日</label></fieldset><label data-month hidden>每月日期<select name="monthday"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option><option>17</option><option>18</option><option>19</option><option>20</option><option>21</option><option>22</option><option>23</option><option>24</option><option>25</option><option>26</option><option>27</option><option>28</option></select><small>仅支持 1—28 日，避免部分月份跳过。</small></label><label data-interval hidden>每隔小时数<input name="interval" type="number" min="1" max="23" step="1" value="2"></label><p data-preview aria-live="polite"></p></div><label style="grid-column:1/-1">任务说明<textarea name="description" required placeholder="描述关注的问题和期望的分析" style="min-height:90px"></textarea></label><label style="grid-column:1/-1">执行数字人<select name="agentPreset" required disabled><option value="">正在读取数字人…</option></select><small data-agent-status aria-live="polite"></small></label><fieldset style="grid-column:1/-1" class="am-people"><legend>消息通知</legend><fieldset class="am-routing"><legend>推送给（可多选）</legend><label><input type="checkbox" name="automaticRecipients">对应责任人</label><label><input type="checkbox" name="specifiedRecipients">指定接收人</label><small>两项都不选时不发送通知。</small></fieldset><p data-routing-help role="status" hidden>负责人按“通知负责人”清单匹配。分仓按仓名匹配，品类与基地交叉范围优先使用专属负责人。同一任务同次检测向每人发送一条汇总。</p><div class="am-recipient-picker" data-recipient-picker><label for="am-recipient-search">飞书接收人</label><div class="am-recipient-control"><div class="am-recipient-chips" data-people-selected></div><input id="am-recipient-search" data-people-keyword type="search" maxlength="80" placeholder="输入姓名或 GEA 账号，搜索添加"></div><div class="am-recipient-menu" data-people-menu hidden><p data-people-status role="status"></p><div data-people-results></div><button type="button" data-people-more hidden>加载更多</button></div><small>可搜索并添加多位指定接收人。</small></div><label>通知频率<select name="notifyMode"><option value="repeat">重复通知</option><option value="once">通知一次</option></select><small>通知一次：首次异常发送。重复通知：异常触发后，每次检测都发送，恢复后也继续，直到手动关闭预警。</small></label></fieldset><p class="am-mode-note">时间按上海时区。指标定义、公式、排除规则和统计期间按 V0.6 固定配置执行。</p>' +
+      '</select></label><small>上海时间</small></div></div><fieldset data-week hidden><legend>执行星期（可多选）</legend><label><input type="checkbox" name="days" value="1" checked>周一</label><label><input type="checkbox" name="days" value="2" >周二</label><label><input type="checkbox" name="days" value="3" >周三</label><label><input type="checkbox" name="days" value="4" >周四</label><label><input type="checkbox" name="days" value="5" >周五</label><label><input type="checkbox" name="days" value="6" >周六</label><label><input type="checkbox" name="days" value="7" >周日</label></fieldset><label data-month hidden>每月日期<select name="monthday"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option><option>17</option><option>18</option><option>19</option><option>20</option><option>21</option><option>22</option><option>23</option><option>24</option><option>25</option><option>26</option><option>27</option><option>28</option></select><small>仅支持 1—28 日，避免部分月份跳过。</small></label><label data-interval hidden>每隔小时数<input name="interval" type="number" min="1" max="23" step="1" value="2"></label><p data-preview aria-live="polite"></p></div><label style="grid-column:1/-1">任务说明<textarea name="description" required placeholder="描述关注的问题和期望的分析" style="min-height:90px"></textarea></label><label style="grid-column:1/-1">执行数字人<select name="agentPreset" required disabled><option value="">正在读取数字人…</option></select><small data-agent-status aria-live="polite"></small></label><fieldset style="grid-column:1/-1" class="am-people"><legend>消息通知</legend><fieldset class="am-routing"><legend>推送给（可多选）</legend><label><input type="checkbox" name="automaticRecipients">对应责任人</label><label><input type="checkbox" name="specifiedRecipients">指定接收人</label><small>两项都不选时不发送通知。</small></fieldset><p data-routing-help role="status" hidden>负责人按“通知负责人”清单匹配。分仓按仓名匹配，品类与基地交叉范围优先使用专属负责人。同一任务同次检测向每人发送一条汇总。</p><div class="am-recipient-picker" data-recipient-picker><label>飞书接收人</label><div class="am-recipient-control"><div class="am-recipient-chips" data-people-selected></div><input data-people-keyword type="search" maxlength="80" placeholder="输入姓名或 GEA 账号，搜索添加"></div><div class="am-recipient-menu" data-people-menu hidden><p data-people-status role="status"></p><div data-people-results></div><button type="button" data-people-more hidden>加载更多</button></div><small>可搜索并添加多位指定接收人。</small></div><label>通知频率<select name="notifyMode"><option value="repeat">重复通知</option><option value="once">通知一次</option></select><small>通知一次：首次异常发送。重复通知：异常触发后，每次检测都发送，恢复后也继续，直到手动关闭预警。</small></label></fieldset><p class="am-mode-note">时间按上海时区。指标定义、公式、排除规则和统计期间按 V0.6 固定配置执行。</p>' +
       (!edit
         ? '<label style="grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-direction:row"><input type="checkbox" name="runImmediately" style="width:16px;height:16px;margin:0;flex:none">保存后立即执行一次</label>'
         : '') +
-      '<p class="am-validation" role="alert"></p><footer><button type="button" data-cancel>取消</button><button type="submit" class="am-primary">' +
+      '<p class="am-validation" role="alert"></p><footer><button type="button" data-edit-duplicate hidden>修改已有任务</button><button type="button" data-cancel>取消</button><button type="submit" class="am-primary">' +
       (edit ? '保存修改' : '保存检测任务') +
       '</button></footer></form>';
     const f = editor.querySelector('form');
@@ -1004,7 +1026,8 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       enhanceSelect(select, select.name === 'metric'),
     );
     const scope = f.elements.scope;
-    const scopeStatus = f.querySelector('#am-scope-status');
+    const scopeStatus = f.querySelector('[data-scope-status]');
+    scopeStatus.id = titleId + '-scope-status';
     const scopePicker = enhanceSelect(scope, false);
     scopePicker.trigger.setAttribute('aria-describedby', scopeStatus.id);
     const updateScopeStatus = (message = '') => {
@@ -1116,11 +1139,32 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     f.noValidate = true;
     const submit = f.querySelector('button[type=submit]');
     const feedback = f.querySelector('.am-validation');
+    const editDuplicate = f.querySelector('[data-edit-duplicate]');
     feedback.tabIndex = -1;
-    const showError = (message) => {
+    const showError = (message, duplicate) => {
       feedback.textContent = message;
+      editDuplicate.hidden = !duplicate;
+      editDuplicate.dataset.taskId = duplicate?.id ?? '';
       if (!editor.hidden) feedback.focus();
     };
+    const findDuplicate = (metric, scope) =>
+      monitors.find(
+        (task) =>
+          task.id !== edit?.id && task.metric === metric && task.scope === scope && task.enabled,
+      );
+    const showDuplicate = (duplicate) =>
+      showError('此指标和范围已有启用的检测任务，可以直接修改已有任务。', duplicate);
+    editDuplicate.onclick = () => {
+      const task = findDuplicate(f.elements.metric.value, scope.value);
+      if (task?.id === editDuplicate.dataset.taskId) editTask(task.id);
+      else showError('已有任务已变更，请重新尝试保存。');
+    };
+    f.addEventListener('change', (event) => {
+      if (!editDuplicate.hidden && [f.elements.metric, scope].includes(event.target)) {
+        feedback.textContent = '';
+        editDuplicate.hidden = true;
+      }
+    });
     const saveTask = async (e) => {
       e.preventDefault();
       if (submit.disabled) return;
@@ -1169,25 +1213,27 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         timezone: 'Asia/Shanghai',
       };
       m.frequency = monitorScheduleLabel(m.schedule);
-      if (
-        monitors.some(
-          (x) => x.id !== edit?.id && x.metric === m.metric && x.scope === m.scope && x.enabled,
-        )
-      ) {
-        return showError('此指标和范围已有启用的检测任务，请在列表查看，避免重复检测。');
-      }
+      const duplicate = findDuplicate(m.metric, m.scope);
+      if (duplicate) return showDuplicate(duplicate);
       const label = submit.textContent;
       feedback.textContent = '';
+      editDuplicate.hidden = true;
       submit.disabled = true;
       submit.textContent = '正在保存…';
       let saved;
       try {
         saved = await api({ op: 'save', task: { ...m, id: edit?.id, requestKey } });
       } catch (error) {
+        let conflict;
+        if (error.message === '已有相同指标与检测范围的启用任务') {
+          await refresh().catch(() => {});
+          conflict = findDuplicate(f.elements.metric.value, scope.value);
+        }
         if (f.isConnected) {
           submit.disabled = false;
           submit.textContent = label;
-          showError(error.message);
+          if (conflict) showDuplicate(conflict);
+          else showError(error.message);
         }
         return;
       }
@@ -1222,7 +1268,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         submit.click();
       }
     });
-    f.querySelector('.am-select-trigger').focus();
+    showEditor(editor);
   }
   function close() {
     clearTimeout(poll);
