@@ -19,7 +19,7 @@ const { outputFiles } = await build({
   platform: 'browser',
 });
 const baseline = '312adf90f1abcc05d9421083b2386939634d8796';
-async function fixture(t, includedAssets) {
+async function fixture(t, includedAssets, mpsConfig) {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
@@ -72,6 +72,15 @@ async function fixture(t, includedAssets) {
       ]),
     ),
   );
+  if (mpsConfig) {
+    assets.mps = assets.mps.replace(
+      '<head>',
+      () =>
+        '<head><script type="application/json" id="agent-sql-config">' +
+        JSON.stringify(mpsConfig).replaceAll('<', '\\u003c') +
+        '</script>',
+    );
+  }
   if (process.env.MPS_CONTEXT_BASELINE)
     assets.mps = execFileSync(
       'git',
@@ -1311,7 +1320,8 @@ test('received MPS keeps saved versions and local files in new Sessions and reje
 });
 
 test('MPS restores evaluation tables by version across Sessions without starting the solver', async (t) => {
-  const page = await fixture(t, ['mps']);
+  const sqlConfig = JSON.parse(await readFile('lib/static/mps/sql.config.json', 'utf8'));
+  const page = await fixture(t, ['mps'], sqlConfig);
   await page.evaluate(() => window.openPage('plan-category-production', 'mps'));
   const frame = page.frameLocator('iframe');
   await seedMpsProductScope(frame, '郑州', 'P1');
@@ -1325,7 +1335,7 @@ test('MPS restores evaluation tables by version across Sessions without starting
   await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
     '数量合计8件',
   );
-  const sqlConfig = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
+
   await page.evaluate((config) => {
     const port = window.mockChannels['plan-category-production'];
     const receive = port.onmessage;
@@ -1349,12 +1359,7 @@ test('MPS restores evaluation tables by version across Sessions without starting
       });
     };
   }, sqlConfig);
-  await frame.locator('body').evaluate((_body, config) => {
-    const element = document.createElement('script');
-    element.id = 'agent-sql-config';
-    element.type = 'application/json';
-    element.textContent = JSON.stringify(config);
-    document.head.append(element);
+  await frame.locator('body').evaluate(() => {
     window.evaluationStarts = 0;
     window.Worker = new Proxy(window.Worker, {
       construct(Worker, args, owner) {
@@ -1362,7 +1367,7 @@ test('MPS restores evaluation tables by version across Sessions without starting
         return Reflect.construct(Worker, args, owner);
       },
     });
-  }, sqlConfig);
+  });
   const step = (label) => frame.locator('.ap-page-tab').filter({ hasText: label }).click();
   const status = frame.locator('.wf-plan-status:visible');
   const run = frame.getByRole('button', { name: '执行评估', exact: true });
