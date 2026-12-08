@@ -75,7 +75,13 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
         return { owners: window.owners, revision: window.revision, defaults: window.packageOwners };
       }
       if (input.op === 'agents')
-        return [{ id: 'gea-html-inventory-apsplan', name: '产销协同Agent' }];
+        return [
+          { id: 'gea-html-inventory-apsplan', name: '产销协同Agent' },
+          { id: 'gea-html-inventory-qll', name: '全链库存Agent' },
+          { id: 'gea-html-inventory-aqkc', name: '基地库存Agent' },
+          { id: 'gea-html-inventory-fc', name: '分仓库存Agent' },
+          { id: 'gea-html-inventory-orderworkbench', name: '订单工作台 Agent' },
+        ];
       if (input.op === 'feishu-status') return { enabled: true };
       if (input.op === 'people')
         return { people: [{ username: '10008732', realname: '张慧丽' }], hasMore: false };
@@ -103,16 +109,23 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
   await page.evaluate(() => window.openManagement());
   return page;
 }
+async function choose(page, label, name) {
+  await page.getByRole('button', { name: label, exact: true }).click();
+  await page
+    .getByRole('listbox', { name: label, exact: true })
+    .getByRole('option', { name, exact: true })
+    .press('Enter');
+}
 test('分仓负责人表单显示并保存对应仓名', async (t) => {
   const page = await setup(t, 1280, { sandboxed: true });
   await page.getByRole('tab', { name: '通知负责人' }).click();
   await page.getByRole('button', { name: '新增责任人' }).click();
-  await page.getByLabel('责任类型', { exact: true }).selectOption('分仓');
-  await expect(page.getByLabel('基地', { exact: true })).toBeHidden();
-  await expect(page.getByLabel('品类', { exact: true })).toBeHidden();
-  const branch = page.getByLabel('分仓', { exact: true });
+  await choose(page, '责任类型', '分仓');
+  await expect(page.getByRole('button', { name: '基地', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: '品类', exact: true })).toBeHidden();
+  const branch = page.getByRole('button', { name: '分仓', exact: true });
   await expect(branch).toBeVisible();
-  await branch.selectOption('重庆前置仓');
+  await choose(page, '分仓', '重庆前置仓');
   await page.getByLabel('责任人姓名').fill('测试负责人');
   await page.getByLabel('工号').fill('10000001');
   await page.getByRole('button', { name: '保存责任关系' }).click();
@@ -134,9 +147,9 @@ test('owner directory CRUD retains form on server error, validates fields and re
       .length,
     0,
   );
-  await page.getByLabel('责任类型', { exact: true }).selectOption('基地×品类');
-  await page.getByLabel('基地', { exact: true }).selectOption('遂平');
-  await page.getByLabel('品类', { exact: true }).selectOption('饺子');
+  await choose(page, '责任类型', '基地×品类');
+  await choose(page, '基地', '遂平');
+  await choose(page, '品类', '饺子');
   await page.getByLabel('责任人姓名').fill('测试负责人');
   await page.getByLabel('工号').fill('10000001');
   await page.evaluate(() => (window.saveError = '工号与飞书姓名不匹配'));
@@ -149,8 +162,8 @@ test('owner directory CRUD retains form on server error, validates fields and re
   await page.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(page.locator('tbody')).toContainText('测试负责人');
   await page.getByRole('button', { name: '修改', exact: true }).click();
-  await page.getByLabel('责任类型', { exact: true }).selectOption('品类');
-  await expect(page.getByLabel('基地', { exact: true })).toBeHidden();
+  await choose(page, '责任类型', '品类');
+  await expect(page.getByRole('button', { name: '基地', exact: true })).toBeHidden();
   await page.getByRole('button', { name: '保存责任关系' }).click();
   assert.equal((await page.evaluate(() => window.owners))[0].type, '品类');
   page.on('dialog', (dialog) => dialog.accept());
@@ -258,10 +271,9 @@ test('supplementing built-in owners preserves existing assignments and supports 
   await page.getByRole('button', { name: '补充内置负责人' }).click();
   await expect(page.locator('[data-count]')).toContainText('共 44 条');
   await page.getByRole('button', { name: '刷新', exact: true }).click();
-  const typeFilter = page.locator('[data-filter]');
-  await typeFilter.selectOption('分仓');
+  await choose(page, '责任类型', '分仓');
   await expect(page.locator('tbody tr')).toHaveCount(28);
-  await typeFilter.selectOption('基地');
+  await choose(page, '责任类型', '基地');
   await page.getByRole('searchbox').fill('郑州');
   await expect(page.locator('tbody tr')).toHaveCount(3);
   await expect(page.locator('tbody')).toContainText('张慧丽');

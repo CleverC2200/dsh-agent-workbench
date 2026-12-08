@@ -2,16 +2,14 @@ import { mountPagination } from './mount-pagination';
 import { renderOwnerDirectory } from './warning-owner-directory.js';
 import {
   warningDetectionScopes,
+  warningMetricAgent,
   warningMetricInfo,
   warningMetricNames,
   warningScopeError,
 } from '../../../shared/warning-metrics.mjs';
 import { describeRunResult, showRunContext, showRunResult } from './detection-record-view.js';
 import { call } from '../../../shared/channel.js';
-function timestamp(value) {
-  const time = Date.parse(value);
-  return Number.isFinite(time) ? time : -Infinity;
-}
+import { warningTime, warningTimestamp as timestamp } from './warning-time.js';
 
 function newestFirst(rows, timeOf) {
   return rows
@@ -20,11 +18,7 @@ function newestFirst(rows, timeOf) {
     .map(({ row }) => row);
 }
 
-function displayTime(time) {
-  return Number.isFinite(time)
-    ? new Date(time).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
-    : '时间未记录';
-}
+const displayTime = warningTime;
 
 const monitorScheduleLabel = function (v) {
   const t = v.time || '09:00';
@@ -307,7 +301,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     for (const editor of drafts.values()) editor.hidden = !showDraft || editor !== draftPanel;
     if (showDraft) return;
     if (tab === 'owners') {
-      void renderOwnerDirectory(main, api, { canWrite, writeReason });
+      void renderOwnerDirectory(main, api, { canWrite, writeReason, enhanceSelect });
       return;
     }
     const actionNotice = deletePending ? '正在删除检测任务…' : runNotice;
@@ -603,7 +597,9 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         notifyRecipient: '飞书接收人',
         notifyMode: '通知频率',
         agentPreset: '执行数字人',
-      }[select.name],
+      }[select.name] ||
+        select.labels?.[0]?.textContent?.replace(select.textContent, '').trim() ||
+        '选择范围',
     );
     wrap.append(trigger);
     const menu = document.createElement('div');
@@ -637,7 +633,11 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       list.replaceChildren();
       const q = (search?.value || '').trim().toLowerCase();
       Array.from(select.options)
-        .filter((o) => o.value && o.textContent.toLowerCase().includes(q))
+        .filter(
+          (o) =>
+            (o.value || select.hasAttribute('data-filter')) &&
+            (o.textContent + ' ' + (o.dataset.classification || '')).toLowerCase().includes(q),
+        )
         .forEach((o) => {
           const b = document.createElement('button');
           b.type = 'button';
@@ -646,6 +646,14 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           b.setAttribute('role', 'option');
           b.setAttribute('aria-selected', String(o.value === select.value));
           b.textContent = o.textContent;
+          if (o.dataset.classification) {
+            b.setAttribute('aria-label', o.textContent);
+            b.setAttribute('aria-description', o.dataset.classification);
+            const classification = document.createElement('small');
+            classification.className = 'am-option-classification';
+            classification.textContent = o.dataset.classification;
+            b.append(classification);
+          }
           b.onclick = (e) => {
             e.preventDefault();
             select.value = o.value;
@@ -666,8 +674,8 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     trigger.onclick = (e) => {
       e.preventDefault();
       const opening = menu.hidden;
-      select.form.querySelectorAll('.am-select-menu').forEach((n) => (n.hidden = true));
-      select.form
+      mask.querySelectorAll('.am-select-menu').forEach((n) => (n.hidden = true));
+      mask
         .querySelectorAll('.am-select-trigger')
         .forEach((n) => n.setAttribute('aria-expanded', 'false'));
       if (opening) {
@@ -712,33 +720,36 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     return { trigger, sync };
   }
 
-  async function bindAgentSelect(form, api, savedAgent) {
-    const select = form.elements.agentPreset;
+  function bindMetricAgent(form, api) {
+    const input = form.elements.agentPreset;
+    const display = form.querySelector('[data-agent-name]');
     const status = form.querySelector('[data-agent-status]');
-    const defaultAgent = 'gea-html-inventory-apsplan';
-    try {
-      const agents = await api({ op: 'agents' });
-      if (!form.isConnected) return;
-      select.replaceChildren(new Option('请选择执行数字人', ''));
-      for (const agent of agents) {
-        const option = new Option(agent.name + (agent.broken ? '（不可用）' : ''), agent.id);
-        option.disabled = Boolean(agent.broken);
-        select.add(option);
-      }
-      const requested = savedAgent || defaultAgent;
-      const available = agents.some((agent) => agent.id === requested && !agent.broken);
-      select.value = available ? requested : '';
-      select.disabled = false;
-      enhanceSelect(select, false);
-      status.textContent = available
-        ? '默认使用产销协同 Agent，也可选择其他可用数字人。'
-        : '原选项或默认数字人暂不可用，请选择其他可用数字人。';
-      select.addEventListener('change', () => {
-        if (select.value) status.textContent = '后续检测将使用所选数字人。';
-      });
-    } catch {
-      if (form.isConnected) status.textContent = '数字人列表读取失败，请重新打开此表单后重试。';
-    }
+    let agents;
+    let failed = false;
+    const sync = () => {
+      const selected = warningMetricAgent(warningMetricInfo(form.elements.metric.value));
+      const available = agents?.find((agent) => agent.id === selected?.id && !agent.broken);
+      input.value = available?.id || '';
+      display.value = available?.name || selected?.name || '';
+      status.textContent = failed
+        ? '数字人列表读取失败，请重新打开此表单后重试。'
+        : selected && !agents
+          ? '正在核验关联数字人…'
+          : selected && !available
+            ? '该指标关联的执行数字人暂不可用。'
+            : '';
+    };
+    void api({ op: 'agents' }).then(
+      (rows) => {
+        agents = rows;
+        if (form.isConnected) sync();
+      },
+      () => {
+        failed = true;
+        if (form.isConnected) sync();
+      },
+    );
+    return sync;
   }
 
   function bindPersonnelSearch(form, api, task) {
@@ -972,10 +983,28 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       '</h3><p class="am-mode-note">指标口径已按 V0.6 固定，展示和执行使用同一份配置。新建后按设定时间检测，可勾选保存后立即执行一次；修改仅更新配置，保留原启用状态。</p><form class="am-form" aria-labelledby="' +
       titleId +
       '"><label style="grid-column:1/-1">选择指标<select name="metric"><option value="">请选择检测指标</option>' +
-      formCatalog.map((n) => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('') +
+      formCatalog
+        .map((n) => {
+          const info = warningMetricInfo(n);
+          const classification = [
+            info.primaryModule || '一级分类未登记',
+            info.module || '二级分类未登记',
+            warningMetricAgent(info)?.name || '关联数字人未登记',
+          ].join(' · ');
+          return (
+            '<option value="' +
+            esc(n) +
+            '" data-classification="' +
+            esc(classification) +
+            '">' +
+            esc(n) +
+            '</option>'
+          );
+        })
+        .join('') +
       '</select><small>共 ' +
       catalog.length +
-      ' 项固定口径（V0.6）；选择后直接展示，执行沿用相同定义。</small></label><section class="am-metric-info" data-metric-info aria-live="polite" style="grid-column:1/-1"><p>选择指标后展示 V0.6 固定的定义、规则与排除逻辑。</p></section><label>检测范围<select name="scope" required disabled><option value="">请先选择指标</option></select><small data-scope-status aria-live="polite"></small></label><label>执行频次<select name="frequency"><option value="daily">每天</option><option value="workdays">工作日（周一至周五）</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="interval">间隔执行</option></select></label><div class="am-schedule"><div data-time class="am-time-row"><span class="am-field-label">执行时间</span><input name="time" type="hidden" value="09:00"><div class="am-time-fields"><label>小时<select name="timeHour">' +
+      ' 项固定口径（V0.6）；选择后直接展示，执行沿用相同定义。</small></label><label style="grid-column:1/-1">执行数字人<input data-agent-name readonly placeholder="选择指标后自动匹配"><input type="hidden" name="agentPreset"><small data-agent-status aria-live="polite"></small></label><section class="am-metric-info" data-metric-info aria-live="polite" style="grid-column:1/-1"><p>选择指标后展示 V0.6 固定的定义、规则与排除逻辑。</p></section><label>检测范围<select name="scope" required disabled><option value="">请先选择指标</option></select><small data-scope-status aria-live="polite"></small></label><label>执行频次<select name="frequency"><option value="daily">每天</option><option value="workdays">工作日（周一至周五）</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="interval">间隔执行</option></select></label><div class="am-schedule"><div data-time class="am-time-row"><span class="am-field-label">执行时间</span><input name="time" type="hidden" value="09:00"><div class="am-time-fields"><label>小时<select name="timeHour">' +
       Array.from(
         { length: 24 },
         (_, i) =>
@@ -995,7 +1024,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           String(i).padStart(2, '0') +
           '</option>',
       ).join('') +
-      '</select></label><small>上海时间</small></div></div><fieldset data-week hidden><legend>执行星期（可多选）</legend><label><input type="checkbox" name="days" value="1" checked>周一</label><label><input type="checkbox" name="days" value="2" >周二</label><label><input type="checkbox" name="days" value="3" >周三</label><label><input type="checkbox" name="days" value="4" >周四</label><label><input type="checkbox" name="days" value="5" >周五</label><label><input type="checkbox" name="days" value="6" >周六</label><label><input type="checkbox" name="days" value="7" >周日</label></fieldset><label data-month hidden>每月日期<select name="monthday"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option><option>17</option><option>18</option><option>19</option><option>20</option><option>21</option><option>22</option><option>23</option><option>24</option><option>25</option><option>26</option><option>27</option><option>28</option></select><small>仅支持 1—28 日，避免部分月份跳过。</small></label><label data-interval hidden>每隔小时数<input name="interval" type="number" min="1" max="23" step="1" value="2"></label><p data-preview aria-live="polite"></p></div><label style="grid-column:1/-1">任务说明<textarea name="description" required placeholder="描述关注的问题和期望的分析" style="min-height:90px"></textarea></label><label style="grid-column:1/-1">执行数字人<select name="agentPreset" required disabled><option value="">正在读取数字人…</option></select><small data-agent-status aria-live="polite"></small></label><fieldset style="grid-column:1/-1" class="am-people"><legend>消息通知</legend><fieldset class="am-routing"><legend>推送给（可多选）</legend><label><input type="checkbox" name="automaticRecipients">对应责任人</label><label><input type="checkbox" name="specifiedRecipients">指定接收人</label><small>两项都不选时不发送通知。</small></fieldset><p data-routing-help role="status" hidden>负责人按“通知负责人”清单匹配。分仓按仓名匹配，品类与基地交叉范围优先使用专属负责人。同一任务同次检测向每人发送一条汇总。</p><div class="am-recipient-picker" data-recipient-picker><label>飞书接收人</label><div class="am-recipient-control"><div class="am-recipient-chips" data-people-selected></div><input data-people-keyword type="search" maxlength="80" placeholder="输入姓名或 GEA 账号，搜索添加"></div><div class="am-recipient-menu" data-people-menu hidden><p data-people-status role="status"></p><div data-people-results></div><button type="button" data-people-more hidden>加载更多</button></div><small>可搜索并添加多位指定接收人。</small></div><label>通知频率<select name="notifyMode"><option value="repeat">重复通知</option><option value="once">通知一次</option></select><small>通知一次：首次异常发送。重复通知：异常触发后，每次检测都发送，恢复后也继续，直到手动关闭预警。</small></label></fieldset><p class="am-mode-note">时间按上海时区。指标定义、公式、排除规则和统计期间按 V0.6 固定配置执行。</p>' +
+      '</select></label><small>上海时间</small></div></div><fieldset data-week hidden><legend>执行星期（可多选）</legend><label><input type="checkbox" name="days" value="1" checked>周一</label><label><input type="checkbox" name="days" value="2" >周二</label><label><input type="checkbox" name="days" value="3" >周三</label><label><input type="checkbox" name="days" value="4" >周四</label><label><input type="checkbox" name="days" value="5" >周五</label><label><input type="checkbox" name="days" value="6" >周六</label><label><input type="checkbox" name="days" value="7" >周日</label></fieldset><label data-month hidden>每月日期<select name="monthday"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option><option>17</option><option>18</option><option>19</option><option>20</option><option>21</option><option>22</option><option>23</option><option>24</option><option>25</option><option>26</option><option>27</option><option>28</option></select><small>仅支持 1—28 日，避免部分月份跳过。</small></label><label data-interval hidden>每隔小时数<input name="interval" type="number" min="1" max="23" step="1" value="2"></label><p data-preview aria-live="polite"></p></div><label style="grid-column:1/-1">任务说明<textarea name="description" required placeholder="描述关注的问题和期望的分析" style="min-height:90px"></textarea></label><fieldset style="grid-column:1/-1" class="am-people"><legend>消息通知</legend><fieldset class="am-routing"><legend>推送给（可多选）</legend><label><input type="checkbox" name="automaticRecipients">对应责任人</label><label><input type="checkbox" name="specifiedRecipients">指定接收人</label><small>两项都不选时不发送通知。</small></fieldset><p data-routing-help role="status" hidden>负责人按“通知负责人”清单匹配。分仓按仓名匹配，品类与基地交叉范围优先使用专属负责人。同一任务同次检测向每人发送一条汇总。</p><div class="am-recipient-picker" data-recipient-picker><label>飞书接收人</label><div class="am-recipient-control"><div class="am-recipient-chips" data-people-selected></div><input data-people-keyword type="search" maxlength="80" placeholder="输入姓名或 GEA 账号，搜索添加"></div><div class="am-recipient-menu" data-people-menu hidden><p data-people-status role="status"></p><div data-people-results></div><button type="button" data-people-more hidden>加载更多</button></div><small>可搜索并添加多位指定接收人。</small></div><label>通知频率<select name="notifyMode"><option value="repeat">重复通知</option><option value="once">通知一次</option></select><small>通知一次：首次异常发送。重复通知：异常触发后，每次检测都发送，恢复后也继续，直到手动关闭预警。</small></label></fieldset><p class="am-mode-note">时间按上海时区。指标定义、公式、排除规则和统计期间按 V0.6 固定配置执行。</p>' +
       (!edit
         ? '<label style="grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-direction:row"><input type="checkbox" name="runImmediately" style="width:16px;height:16px;margin:0;flex:none">保存后立即执行一次</label>'
         : '') +
@@ -1063,7 +1092,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     automatic.addEventListener('change', syncRouting);
     specified.addEventListener('change', syncRouting);
     syncRouting();
-    void bindAgentSelect(f, api, edit?.agentPreset);
+    const syncAgent = bindMetricAgent(f, api);
     const updateSchedule = () => {
       f.elements.time.value = f.elements.timeHour.value + ':' + f.elements.timeMinute.value;
       const v = f.elements.frequency.value;
@@ -1087,6 +1116,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     const loadMetric = (previousScope) => {
       const metric = warningMetricInfo(f.elements.metric.value);
       loadScopes(metric, previousScope);
+      syncAgent();
       const box = f.querySelector('[data-metric-info]');
       if (!metric.name) {
         box.innerHTML = '<p>选择指标后展示 V0.6 固定的定义、规则与排除逻辑。</p>';
@@ -1174,7 +1204,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       const data = new FormData(f);
       let m = Object.fromEntries(data);
       if (!m.agentPreset) {
-        return showError('请选择可用的执行数字人');
+        return showError('请先选择有可用执行数字人的指标');
       }
       m.days = [...f.querySelectorAll('[name=days]:checked')].map((x) => x.value).join(',');
       Object.keys(m).forEach((k) => (m[k] = m[k].trim()));

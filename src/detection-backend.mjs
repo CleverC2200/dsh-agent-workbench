@@ -1,5 +1,6 @@
 import {
   automaticWarningScopes,
+  warningMetricAgent,
   warningMetricContext,
   warningMetricInfo,
   warningScopeError,
@@ -411,6 +412,20 @@ export async function installDetection(ctx) {
     serial = p.catch(() => {});
     return p;
   };
+  async function updateLatestState(update) {
+    for (let attempt = 0; ; attempt++) {
+      const latest = await store.load();
+      const { value, changed } = update(latest);
+      try {
+        if (changed) await save(latest);
+      } catch (error) {
+        if (attempt < 2 && error.code === 'WARNING_WRITE_CONFLICT') continue;
+        throw error;
+      }
+      Object.assign(state, latest);
+      return value;
+    }
+  }
   async function currentOwner() {
     const response = await ctx.connection
       .createSharedFetchHandler('/api')
@@ -506,7 +521,7 @@ export async function installDetection(ctx) {
     const registry = ctx.get('agentPresets');
     if (!registry) throw Error('Agent列表暂不可用');
     return (await registry.list())
-      .filter((x) => x.id.startsWith('gea-html-inventory-'))
+      .filter((x) => x.id.startsWith('gea-html-inventory-') || x.id === 'gea-readonly')
       .map((x) => ({ id: x.id, name: x.name || x.id, broken: x.broken || null }));
   }
   async function metricInfo(name) {
@@ -662,36 +677,35 @@ export async function installDetection(ctx) {
   async function startTask(id, runKey) {
     const owner = await currentOwner();
     return locked(async () => {
-      const t = state.tasks.find((t) => t.id === id);
-      if (!t || !t.enabled || t.deletedAt) throw Error('检测任务不存在或已停用');
-      if (!ownsWarningTask(t, owner)) throw Error('请使用预警设置人的账号执行检测');
-      const previous = state.runs.find((r) => r.runKey === runKey);
-      if (previous) {
-        if (previous.status === '执行中') throw Error('上次执行状态仍待核实，请勿重复执行');
-        return { run: previous, completion: Promise.resolve(previous) };
-      }
-      if (running.has(id)) throw Error('上一次检测仍在执行');
+      const { task, run, started } = await updateLatestState((latest) => {
+        const task = latest.tasks.find((entry) => entry.id === id);
+        if (!task || !task.enabled || task.deletedAt) throw Error('检测任务不存在或已停用');
+        if (!ownsWarningTask(task, owner)) throw Error('请使用预警设置人的账号执行检测');
+        const previous = latest.runs.find(
+          (entry) => entry.runKey === runKey && entry.taskId === id,
+        );
+        if (previous) {
+          if (previous.status === '执行中') throw Error('上次执行状态仍待核实，请勿重复执行');
+          return { value: { task, run: previous, started: false }, changed: false };
+        }
+        if (running.has(id)) throw Error('上一次检测仍在执行');
+        const run = {
+          id: 'run-' + randomUUID(),
+          runKey,
+          taskId: id,
+          name: task.name,
+          at: new Date().toISOString(),
+          status: '执行中',
+          created: 0,
+          updated: 0,
+          recovered: 0,
+        };
+        latest.runs.unshift(run);
+        return { value: { task, run, started: true }, changed: true };
+      });
+      if (!started) return { run, completion: Promise.resolve(run) };
       running.add(id);
-      const run = {
-        id: 'run-' + randomUUID(),
-        runKey,
-        taskId: id,
-        name: t.name,
-        at: new Date().toISOString(),
-        status: '执行中',
-        created: 0,
-        updated: 0,
-        recovered: 0,
-      };
-      state.runs.unshift(run);
-      try {
-        await save();
-      } catch (error) {
-        state.runs = state.runs.filter((entry) => entry !== run);
-        running.delete(id);
-        throw error;
-      }
-      return { run, completion: executeTask(t, run) };
+      return { run, completion: executeTask(task, run) };
     });
   }
 
@@ -705,10 +719,8 @@ export async function installDetection(ctx) {
     return run;
   }
 
-  async function persistFailedRun(task, run, result) {
-    const completedAt = new Date().toISOString();
-    for (let attempt = 0; ; attempt++) {
-      const latest = await store.load();
+  function completeRun(task, run, complete) {
+    return updateLatestState((latest) => {
       if (
         !ownsWarningTask(
           latest.tasks.find((entry) => entry.id === task.id),
@@ -718,39 +730,20 @@ export async function installDetection(ctx) {
         throw Error('登录身份已变化，检测回执待核实');
       const stored = latest.runs.find((entry) => entry.id === run.id && entry.taskId === task.id);
       if (!stored) throw Error('无法核对原执行记录');
-      const failed = { ...stored, ...run, status: '失败', completedAt, result };
-      try {
-        if (stored.status === '执行中') {
-          latest.runs = latest.runs.map((entry) => (entry === stored ? failed : entry));
-          await save(latest);
-        }
-      } catch (error) {
-        if (attempt === 0 && error.code === 'WARNING_WRITE_CONFLICT') continue;
-        throw error;
-      }
-      const active = new Map(
-        state.runs
-          .filter(
-            (entry) =>
-              entry.id !== run.id && running.has(entry.taskId) && entry.status === '执行中',
-          )
-          .map((entry) => [entry.id, entry]),
-      );
-      latest.runs = latest.runs.map((entry) =>
-        entry.status === '执行中' ? (active.get(entry.id) ?? entry) : entry,
-      );
-      Object.assign(state, latest);
-      return stored.status === '执行中' ? failed : stored;
-    }
+      if (stored.status !== '执行中') return { value: stored, changed: false };
+      Object.assign(stored, run, { completedAt: new Date().toISOString() });
+      complete(latest, stored);
+      return { value: stored, changed: true };
+    });
   }
 
-  async function executeTask(t, run) {
+  async function executeTask(t, started) {
+    const run = { ...started };
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), DETECTION_TIMEOUT_MS);
     try {
       const result = await ai(t, run, ac.signal);
       run.response = result;
-      await locked(save);
       const rows = validate(result, t);
       const automatic = t.notifyStrategy === 'automatic' || t.notifyStrategy === 'combined';
       const recipients =
@@ -796,33 +789,43 @@ export async function installDetection(ctx) {
           account: person.receiveId,
         }));
       }
-      await locked(async () => {
-        const previous = new Map(
-          state.events.map((e) => [e.id, { level: e.level, eventStatus: e.eventStatus }]),
-        );
-        merge(state, t, rows, run);
-        if (routing) enqueueChanges(state, previous, run, routing.routes, t);
-        if (deliveryConfig.length) enqueueChanges(state, previous, run, deliveryConfig, t);
-        run.status = '成功';
-        run.completedAt = new Date().toISOString();
-        run.result = `新增${run.created}，更新${run.updated}，恢复${run.recovered}，数据未更新${run.unchanged || 0}`;
-        if (run.notificationIssue) run.result += '；通知待处理：' + run.notificationIssue;
-        const task = state.tasks.find((entry) => entry.id === t.id);
-        if (task) task.lastRun = run.at;
-        await save();
-      });
+      return await locked(() =>
+        completeRun(t, run, (latest, receipt) => {
+          const previous = new Map(
+            latest.events.map((e) => [e.id, { level: e.level, eventStatus: e.eventStatus }]),
+          );
+          merge(
+            latest,
+            t,
+            rows.map((row) => ({ ...row })),
+            receipt,
+          );
+          if (routing) enqueueChanges(latest, previous, receipt, routing.routes, t);
+          if (deliveryConfig.length) enqueueChanges(latest, previous, receipt, deliveryConfig, t);
+          receipt.status = '成功';
+          receipt.result = `新增${receipt.created}，更新${receipt.updated}，恢复${receipt.recovered}，数据未更新${receipt.unchanged || 0}`;
+          if (receipt.notificationIssue)
+            receipt.result += '；通知待处理：' + receipt.notificationIssue;
+          const task = latest.tasks.find((entry) => entry.id === t.id);
+          if (!task.lastRun || task.lastRun < receipt.at) task.lastRun = receipt.at;
+        }),
+      );
     } catch (e) {
       const result = ac.signal.aborted
         ? '检测超过9分钟未完成，请检查问数及工具授权状态'
         : e.message;
-      const receipt = await locked(() => persistFailedRun(t, run, result));
+      const receipt = await locked(() =>
+        completeRun(t, run, (_latest, failed) => {
+          failed.status = '失败';
+          failed.result = result;
+        }),
+      );
       if (receipt.status === '成功') return receipt;
       throw Error(receipt.result || result, { cause: e });
     } finally {
       clearTimeout(timer);
       running.delete(t.id);
     }
-    return run;
   }
   async function api(input) {
     switch (input.op) {
@@ -883,22 +886,32 @@ export async function installDetection(ctx) {
           return { status: '待发送' };
         });
       case 'close-event':
-        return locked(async () => {
-          const e = state.events.find((x) => x.id === input.id);
-          if (
-            !e ||
-            !['活跃', '已恢复'].includes(e.eventStatus) ||
-            (e.eventStatus === '已恢复' && !e.pendingClose)
-          )
-            throw Error('预警不存在或已关闭');
-          e.closedRisk = e.eventStatus;
-          e.eventStatus = '已关闭';
-          e.pendingClose = false;
-          e.closedAt = new Date().toISOString();
-          e.closedBy = null;
-          await save();
-          return { id: e.id, status: e.eventStatus };
-        });
+        return locked(() =>
+          updateLatestState((latest) => {
+            const e = latest.events.find((x) => x.id === input.id);
+            if (
+              !e ||
+              !ownsWarningTask(
+                latest.tasks.find((task) => task.id === e.monitorId),
+                input.owner,
+              )
+            )
+              throw Error('预警不存在或不属于当前用户');
+            if (e.eventStatus === '已关闭')
+              return { value: { id: e.id, status: e.eventStatus }, changed: false };
+            if (
+              !['活跃', '已恢复'].includes(e.eventStatus) ||
+              (e.eventStatus === '已恢复' && !e.pendingClose)
+            )
+              throw Error('预警不存在或已关闭');
+            e.closedRisk = e.eventStatus;
+            e.eventStatus = '已关闭';
+            e.pendingClose = false;
+            e.closedAt = new Date().toISOString();
+            e.closedBy = null;
+            return { value: { id: e.id, status: e.eventStatus }, changed: true };
+          }),
+        );
       case 'metric':
         return metricInfo(String(input.metric || ''));
       case 'list':
@@ -924,10 +937,10 @@ export async function installDetection(ctx) {
           const scopeError = warningScopeError(metric, v.scope);
           if (scopeError) throw Error(scopeError);
           cron(v.schedule);
-          const selectedAgent = v.agentPreset || DEFAULT_AGENT;
+          const selectedAgent = warningMetricAgent(metric)?.id;
           const eligibleAgents = await availableAgents();
           if (!eligibleAgents.some((x) => x.id === selectedAgent && !x.broken))
-            throw Error('所选Agent不可用，请重新选择');
+            throw Error('该指标关联的执行数字人暂不可用');
           v.agentPreset = selectedAgent;
           const createdId =
             typeof v.requestKey === 'string' && /^[a-f0-9]{32}$/.test(v.requestKey)

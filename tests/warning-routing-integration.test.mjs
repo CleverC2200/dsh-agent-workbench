@@ -79,7 +79,12 @@ async function setup(
   }));
   const service = await installDetection({
     get: () => ({
-      list: async () => [{ id: 'gea-html-inventory-apsplan', name: '产销协同Agent' }],
+      list: async () => [
+        { id: 'gea-html-inventory-apsplan', name: '产销协同Agent' },
+        { id: 'gea-html-inventory-qll', name: '全链库存Agent' },
+        { id: 'gea-html-inventory-fc', name: '分仓库存Agent' },
+        { id: 'gea-html-inventory-aqkc', name: '基地库存Agent' },
+      ],
     }),
     effect(fn) {
       const cleanup = fn();
@@ -319,6 +324,51 @@ test('a saved terminal receipt is authoritative if the client loses the save ack
   assert.ok(!f.calls.some((call) => call.body.state?.runs[0]?.status === '失败'));
 });
 
+test('a concurrent settings save does not fail a completed detection or duplicate notifications', async (t) => {
+  const conflicts = new Set();
+  const f = await setup(t, {
+    beforeSave(current, incoming) {
+      const status = incoming.runs[0]?.status;
+      if (!['执行中', '成功'].includes(status) || conflicts.has(status)) return false;
+      conflicts.add(status);
+      current.tasks[0].description = '低于95预警 · 其他客户端保存于' + status;
+      return true;
+    },
+  });
+  const receipt = await f.service.runTask('task', 'success-with-conflict');
+  assert.deepEqual([...conflicts], ['执行中', '成功']);
+  assert.equal(receipt.status, '成功');
+  assert.equal(receipt.created, 2);
+  assert.equal(f.state().tasks[0].description, '低于95预警 · 其他客户端保存于成功');
+  assert.equal(f.state().runs.length, 1);
+  assert.equal(f.state().events.length, 2);
+  assert.ok(f.state().events.every((event) => event.notifications?.length === 1));
+});
+
+test('closing a warning preserves concurrent writes and can be repeated with the original receipt', async (t) => {
+  let conflict = false;
+  const f = await setup(t, {
+    beforeSave(current, incoming) {
+      if (conflict || !incoming.events.some((event) => event.eventStatus === '已关闭'))
+        return false;
+      conflict = true;
+      current.tasks[0].description = '其他客户端保存的设置';
+      return true;
+    },
+  });
+  await f.service.runTask('task', 'close-with-conflict');
+  const id = f.state().events[0].id;
+  const close = () => f.service.api({ op: 'close-event', id });
+  assert.deepEqual(await close(), { id, status: '已关闭' });
+  const closedAt = f.state().events[0].closedAt;
+  assert.deepEqual(await close(), { id, status: '已关闭' });
+  assert.equal(conflict, true);
+  assert.ok(closedAt);
+  assert.equal(f.state().events[0].closedAt, closedAt);
+  assert.equal(f.state().events[1].eventStatus, '活跃');
+  assert.equal(f.state().tasks[0].description, '其他客户端保存的设置');
+});
+
 test('an overdue run with no final receipt is shown as pending verification without rewriting history', async (t) => {
   const started = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
   const f = await setup(t, {
@@ -554,7 +604,11 @@ test('branch fill-rate scope is enforced at save and used for each warehouse dur
   await assert.rejects(f.service.runTask(task.id, 'old-task'), /请在检测任务中修改后重新执行/);
   assert.ok(f.calls.every((call) => call.path !== 'detection-prompt'));
 
-  const saved = await f.service.api({ op: 'save', task: { ...task, scope: '分仓' } });
+  const saved = await f.service.api({
+    op: 'save',
+    task: { ...task, scope: '分仓', agentPreset: 'gea-html-inventory-apsplan' },
+  });
+  assert.equal(saved.agentPreset, 'gea-html-inventory-fc');
   assert.equal(saved.scope, '分仓');
   await assert.rejects(f.service.runTask(task.id, 'wrong-result-scope'), /检测颗粒度/);
   const prompt = f.calls.find((call) => call.path === 'detection-prompt').body.text;

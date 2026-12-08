@@ -46,6 +46,7 @@ export async function readConfiguredOverview(
     warehouseCode?: string;
     warehouseCodes?: string[];
     fcCycleWarehouse?: string;
+    branchOrdersAsOf?: string;
     execute?: any;
     onProgress?: (parts: Record<string, any>) => void;
   } = {},
@@ -81,9 +82,12 @@ export async function readConfiguredOverview(
     publicationError = error;
   }
   const readDateFor = (id: string) =>
-    id.startsWith('channel-') || (config.agentId === 'inventory-qll' && id === 'factory-overview')
-      ? requestedAsOf
-      : asOf;
+    config.agentId === 'inventory-fc' && id === 'orders'
+      ? (options.branchOrdersAsOf ?? asOf)
+      : id.startsWith('channel-') ||
+          (config.agentId === 'inventory-qll' && id === 'factory-overview')
+        ? requestedAsOf
+        : asOf;
   const ids: string[] = [
     ...(options.viewIds ??
       config.overviewViewIds ??
@@ -154,6 +158,7 @@ export async function readConfiguredOverview(
           summary: result.summary,
           total: result.total,
           snapshotDate: result.snapshotDate,
+          period: result.period,
           inventoryVersion: result.parameters?.inventory_version,
           configVersion: result.configVersion,
           queryId: result.queryId,

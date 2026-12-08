@@ -17,12 +17,12 @@ const pending = {
   urgent: {
     name: '紧急补货预警',
     definition: '展示需优先跟进的补货 SKU 及补货指导量。',
-    formula: '分仓建议补货量有登记公式。紧急 SKU 分级和指导量口径待核对。',
+    formula: '读取分仓补货清单标记为紧急的 SKU 及其建议补货量。',
   },
   overstock: {
     name: '滞库风险预警',
     definition: '展示需跟进的滞库 SKU 及相关库存量。',
-    formula: '看板数值为演示样例。正式滞库阈值及库存认定范围待核对。',
+    formula: '按分仓货龄结构中识别为滞库的 SKU 统计。',
   },
 } satisfies Record<string, LocalMetric>;
 
@@ -118,7 +118,6 @@ export function SalesPlanMetricHelpProvider({ children }: { children: React.Reac
                 );
               })}
               <footer className="sales-plan-metric-sources">
-                <span>看板数值为演示样例，统计说明以已核对的口径为准。</span>
                 <a href={feishuUrl} target="_blank" rel="noreferrer">
                   打开飞书指标表
                 </a>
