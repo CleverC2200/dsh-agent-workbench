@@ -12,6 +12,8 @@ import {
   type ReadyNavigation,
 } from './client/desktop-navigation.tsx';
 import { ApiLogCenter } from './workbench/api-log-center.tsx';
+import { SalesPlanDashboard } from './company/sales-plan-dashboard.tsx';
+import { SALES_PLAN_DASHBOARD_ID } from './company/navigation.ts';
 import nativeCss from './client/native-pages.css';
 import apiLogCss from './workbench/api-log.css';
 const PANEL = 'gea-proof' as MainPanelId,
@@ -22,6 +24,20 @@ export function mountBusinessViews(ctx: Context) {
   const t = ctx.locale.bind('geaProof');
   ctx.inject(['businessAccount'], (scope) => {
     const ctx = scope;
+    ctx.slots.inject('main', () =>
+      ctx.agentWorkbench.registerFrame({
+        id: SALES_PLAN_DASHBOARD_ID as MainPanelId,
+        label: () => ctx.locale.bind('companyWorkbench')('menuSalesDashboard'),
+        kind: 'local',
+        body: ({ toolbarHost }) => (
+          <SalesPlanDashboard
+            toolbarHost={toolbarHost}
+            openSalesPlan={() => void ctx.agentWorkbench.open(PANEL)}
+          />
+        ),
+        chromeToolbar: true,
+      }),
+    );
     const identity = scope.businessAccount;
     const incoming = createNavigationSelection();
     const navigationObservation = createNavigationObservation();

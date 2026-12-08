@@ -51,7 +51,8 @@ const nativeUi = await build({
   write: false,
   platform: 'browser',
   format: 'iife',
-  loader: { '.css': 'text' },
+  outfile: 'business-view.js',
+  loader: { '.css': 'text', '.module.css': 'local-css' },
 });
 
 async function open(t, options = {}) {

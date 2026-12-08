@@ -16,7 +16,8 @@ const bundle = await build({
   format: 'cjs',
   platform: 'node',
   external: ['react', 'react/jsx-runtime', 'react-dom'],
-  loader: { '.css': 'text' },
+  outfile: 'business-view.js',
+  loader: { '.css': 'text', '.module.css': 'local-css' },
 });
 const module = { exports: {} };
 new Function('module', 'exports', 'require', bundle.outputFiles[0].text)(

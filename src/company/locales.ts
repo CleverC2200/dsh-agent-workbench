@@ -62,6 +62,7 @@ const copy = {
   menuOrders: ['订单管理', 'Orders'],
   menuSupplyPage: ['产销协同工作台', 'Supply collaboration workbench'],
   menuCategoryPage: ['计划管理工作台', 'Planning management workbench'],
+  menuSalesDashboard: ['销售计划工作台', 'Sales planning dashboard'],
   menuSalesPage: ['销售计划', 'Sales plan'],
   menuMpsPage: ['主生产计划(MPS)(开发中)', 'Master production schedule (in development)'],
   menuFullInventoryPage: ['全链库存工作台', 'Full-chain inventory workbench'],

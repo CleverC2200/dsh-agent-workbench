@@ -2,6 +2,8 @@ import type { BusinessEnvironment } from './account.ts';
 import type { BusinessNavigationCatalog } from './business-navigation.ts';
 import type { CopyKey } from './locales.ts';
 
+export const SALES_PLAN_DASHBOARD_ID = 'sales-plan-dashboard';
+
 const DESKTOP_GROUPS = [
   { key: 'supply', title: 'menuSupply', icon: 'synergy' },
   { key: 'plan', title: 'menuPlan', icon: 'calendar' },
@@ -127,6 +129,19 @@ export function resolveBusinessMenu(
       disabled: reason !== undefined,
       reason,
     });
+    if (
+      environment === 'test' &&
+      pageId === 'gea-proof' &&
+      !reason &&
+      available.has(SALES_PLAN_DASHBOARD_ID)
+    ) {
+      group.entries.push({
+        id: SALES_PLAN_DASHBOARD_ID,
+        pageId: SALES_PLAN_DASHBOARD_ID,
+        title: t('menuSalesDashboard'),
+        disabled: false,
+      });
+    }
   }
   return [...groups, ...byDomain.values(), other].filter((group) => group.entries.length > 0);
 }
