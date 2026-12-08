@@ -143,6 +143,11 @@
   justify-content: flex-end;
   gap: 8px;
 }
+.freeze-confirm-items {
+  max-block-size: min(200px, 30vh);
+  overflow: auto;
+  padding-inline-start: 20px;
+}
 .freeze-products dialog form button:last-child:not(:disabled) {
   background: #df1732;
   color: white;

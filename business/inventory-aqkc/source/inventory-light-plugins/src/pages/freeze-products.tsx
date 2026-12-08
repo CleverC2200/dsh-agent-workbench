@@ -12,7 +12,10 @@ type FreezeRow = Candidate & {
   sapState?: FreezeState;
   frozenAt?: string;
 };
-type FreezeSnapshot = { date: string; rows: FreezeRow[] };
+type ReadySnapshot = { date: string; rows: FreezeRow[] };
+type FreezeSnapshot =
+  | (ReadySnapshot & { kind: 'ready'; batchDay: string; issueCount: number })
+  | { kind: 'updating' };
 type FreezeItem = { plant: string; sku: string };
 type FreezeReceipt = FreezeItem &
   (
@@ -23,7 +26,7 @@ type FreezeReceipt = FreezeItem &
 export type FreezeOperations = {
   load(bases: string[], signal: AbortSignal): Promise<FreezeSnapshot>;
   change(input: {
-    date: string;
+    batchDay: string;
     action: FreezeAction;
     items: FreezeItem[];
   }): Promise<FreezeReceipt[]>;
@@ -33,7 +36,20 @@ type Filters = { base: string; skus: string[]; state: FreezeState | '' };
 const emptyFilters: Filters = { base: '', skus: [], state: '' };
 const format = (value: number | null) =>
   value == null ? '—' : value.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
-const tokens = (value: string) => value.split(/[、，,\s]+/u).filter(Boolean);
+const tokens = (value: string) =>
+  value
+    .toUpperCase()
+    .split(/[、，,\s]+/u)
+    .filter(Boolean);
+const snapshotPollMs = 30_000;
+const timeFormat = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
 const stateLabel: Record<FreezeState, string> = {
   frozen: '已冻结',
   unfrozen: '已解冻',
@@ -59,7 +75,10 @@ export function FreezeProducts({
   scopeError: string | null;
   operations?: FreezeOperations;
 }) {
-  const [data, setData] = useState<FreezeSnapshot>();
+  const [snapshot, setSnapshot] = useState<ReadySnapshot | FreezeSnapshot>();
+  const data =
+    snapshot && (!('kind' in snapshot) || snapshot.kind === 'ready') ? snapshot : undefined;
+  const batch = data && 'batchDay' in data ? data : undefined;
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [base, setBase] = useState('');
@@ -72,40 +91,64 @@ export function FreezeProducts({
   const [pending, setPending] = useState<{
     action: FreezeAction;
     items: FreezeItem[];
+    batchDay: string;
   }>();
   const [writing, setWriting] = useState(false);
+  const writingRef = useRef(false);
   const [notice, setNotice] = useState('');
   const [failures, setFailures] = useState<string[]>([]);
   const dialog = useRef<HTMLDialogElement>(null);
   const dialogTitle = useId();
+  const dialogDescription = useId();
   const suggestionsId = useId();
   const queryId = useId();
   useEffect(() => {
     if (pending && !dialog.current?.open) dialog.current?.showModal();
   }, [pending]);
   useEffect(() => {
-    if (!bases.length) return;
+    if (!bases.length || writing) return;
     const controller = new AbortController();
-    setError('');
-    setData(undefined);
-    (operations?.load ?? readTurnoverCandidates)(bases, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) setData(result);
-      })
-      .catch((reason) => {
-        if (!controller.signal.aborted) setError(String(reason?.message ?? '库存明细读取失败'));
-      });
-    return () => controller.abort();
-  }, [bases, attempt, operations]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      try {
+        const next = await (operations?.load ?? readTurnoverCandidates)(bases, controller.signal);
+        if (controller.signal.aborted) return;
+        setSnapshot(next);
+        setError('');
+      } catch (reason) {
+        if (controller.signal.aborted) return;
+        setSnapshot(undefined);
+        setError(reason instanceof Error ? reason.message : '库存明细读取失败');
+      }
+      if (operations) timer = setTimeout(() => void load(), snapshotPollMs);
+    };
+    void load();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [bases, attempt, operations, writing]);
+  const exactSkus = useMemo(
+    () =>
+      new Set(
+        data?.rows
+          .filter((row) => !filters.base || row.base === filters.base)
+          .map(({ sku }) => sku),
+      ),
+    [data, filters.base],
+  );
   const rows = useMemo(
     () =>
       (data?.rows ?? []).filter(
         (row) =>
           (!filters.base || row.base === filters.base) &&
-          (!filters.skus.length || filters.skus.some((sku) => row.sku.includes(sku))) &&
+          (!filters.skus.length ||
+            filters.skus.some((sku) =>
+              exactSkus.has(sku) ? row.sku === sku : row.sku.includes(sku),
+            )) &&
           (!filters.state || row.sapState === filters.state),
       ),
-    [data, filters],
+    [data, exactSkus, filters],
   );
   const suggestions = useMemo(
     () =>
@@ -115,7 +158,7 @@ export function FreezeProducts({
             .filter(
               (row) =>
                 (!base || row.base === base) &&
-                row.sku.includes(query.trim()) &&
+                row.sku.includes(query.trim().toUpperCase()) &&
                 !selected.includes(row.sku),
             )
             .map((row) => row.sku),
@@ -130,9 +173,13 @@ export function FreezeProducts({
     return next;
   };
   const loading = bases.length ? !data && !error : scopeLoading;
-  const batchItems = rows
-    .filter((row) => selected.includes(row.sku) && row.sapState === 'frozen')
+  const batchItems = (batch?.rows ?? [])
+    .filter(
+      (row) =>
+        (!base || row.base === base) && selected.includes(row.sku) && row.sapState === 'frozen',
+    )
     .flatMap((row) => item(row) ?? []);
+  const pageNumber = Math.min(page, Math.max(1, Math.ceil(rows.length / size)));
   const reset = () => {
     setBase('');
     setQuery('');
@@ -142,19 +189,21 @@ export function FreezeProducts({
     setPage(1);
   };
   const confirm = (action: FreezeAction, items: FreezeItem[]) => {
-    if (!operations || !data || writing || !items.length) return;
-    setPending({ action, items });
+    if (!operations || !batch || writingRef.current || !items.length) return;
+    setPending({ action, items, batchDay: batch.batchDay });
   };
-  const apply = async () => {
-    if (!pending || !operations || !data || writing) return;
-    const { action, items } = pending;
-    const date = data.date;
+  const apply = async ({ action, items, batchDay }: NonNullable<typeof pending>) => {
+    if (!operations || writingRef.current) return;
+    if (batch?.batchDay !== batchDay) {
+      setFailures(['冻结清单已换批，请按当前清单重新选择。']);
+      return;
+    }
+    writingRef.current = true;
     setWriting(true);
     setNotice('');
     setFailures([]);
-    dialog.current?.close();
     try {
-      const receipts = await operations.change({ date, action, items });
+      const receipts = await operations.change({ batchDay, action, items });
       const byItem = new Map(receipts.map((receipt) => [keyOf(receipt), receipt]));
       const nextFailures = items.flatMap((entry) => {
         const receipt = byItem.get(keyOf(entry));
@@ -171,8 +220,8 @@ export function FreezeProducts({
       setNotice(
         `${actionLabel[action]}成功 ${items.length - nextFailures.length} 条，失败 ${nextFailures.length} 条。`,
       );
-      setData((current) =>
-        current?.date !== date
+      setSnapshot((current) =>
+        !current || !('batchDay' in current) || current.batchDay !== batchDay
           ? current
           : {
               ...current,
@@ -196,91 +245,92 @@ export function FreezeProducts({
     } catch (reason) {
       setFailures([reason instanceof Error ? reason.message : 'SAP 暂未返回更新结果']);
     } finally {
+      writingRef.current = false;
       setWriting(false);
     }
   };
   return (
     <section className="freeze-products" aria-label="周转天数冻结产品清单">
-      <search>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            setFilters({ base, skus: choose(tokens(query)), state });
-            setPage(1);
-          }}
-        >
-          <label>
-            基地
-            <select name="base" value={base} onChange={(e) => setBase(e.target.value)}>
-              <option value="">全部基地</option>
-              {bases.map((b) => (
-                <option key={b} value={b.replace(/基地$/u, '')}>
-                  {b}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="freeze-sku-search">
-            <label htmlFor={queryId}>产品编码</label>
-            <input
-              id={queryId}
-              name="sku"
-              autoCapitalize="none"
-              spellCheck={false}
-              list={suggestionsId}
-              value={query}
-              placeholder="支持输入多个sku或以、隔开输入"
-              onChange={(e) => {
-                const value = e.target.value;
-                if (suggestions.includes(value) || /[、，,\s]$/u.test(value)) choose(tokens(value));
-                else setQuery(value);
-              }}
-            />
-          </div>
-          <datalist id={suggestionsId}>
-            {suggestions.map((sku) => (
-              <option key={sku} value={sku} />
+      <form
+        role="search"
+        aria-label="冻结产品筛选"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setFilters({ base, skus: choose(tokens(query)), state });
+          setPage(1);
+        }}
+      >
+        <label>
+          基地
+          <select name="base" value={base} onChange={(e) => setBase(e.target.value)}>
+            <option value="">全部基地</option>
+            {bases.map((b) => (
+              <option key={b} value={b.replace(/基地$/u, '')}>
+                {b}
+              </option>
             ))}
-          </datalist>
-          <label>
-            状态
-            <select
-              name="status"
-              value={state}
-              onChange={(event) => {
-                const value = event.target.value;
-                if (
-                  value === '' ||
-                  value === 'frozen' ||
-                  value === 'unfrozen' ||
-                  value === 'restricted'
-                )
-                  setState(value);
-              }}
-            >
-              <option value="">全部状态</option>
-              {Object.entries(stateLabel).map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="submit">查询</button>
-          <button type="button" onClick={reset}>
-            重置
+          </select>
+        </label>
+        <div className="freeze-sku-search">
+          <label htmlFor={queryId}>产品编码</label>
+          <input
+            id={queryId}
+            name="sku"
+            autoCapitalize="none"
+            spellCheck={false}
+            list={suggestionsId}
+            value={query}
+            placeholder="支持输入多个sku或以、隔开输入"
+            onChange={(e) => {
+              const value = e.target.value;
+              if (suggestions.includes(value) || /[、，,\s]$/u.test(value)) choose(tokens(value));
+              else setQuery(value);
+            }}
+          />
+        </div>
+        <datalist id={suggestionsId}>
+          {suggestions.map((sku) => (
+            <option key={sku} value={sku} />
+          ))}
+        </datalist>
+        <label>
+          状态
+          <select
+            name="status"
+            value={state}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (
+                value === '' ||
+                value === 'frozen' ||
+                value === 'unfrozen' ||
+                value === 'restricted'
+              )
+                setState(value);
+            }}
+          >
+            <option value="">全部状态</option>
+            {Object.entries(stateLabel).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="submit">查询</button>
+        <button type="button" onClick={reset}>
+          重置
+        </button>
+        {selected.length > 1 && (
+          <button
+            type="button"
+            disabled={!operations || !batchItems.length || writing}
+            onClick={() => confirm('unfreeze', batchItems)}
+          >
+            批量解冻
           </button>
-          {selected.length > 1 && (
-            <button
-              type="button"
-              disabled={!operations || !batchItems.length || writing}
-              onClick={() => confirm('unfreeze', batchItems)}
-            >
-              批量解冻
-            </button>
-          )}
-        </form>
-      </search>
+        )}
+      </form>
       {selected.length > 0 && (
         <div className="freeze-chips">
           {selected.map((sku) => (
@@ -298,8 +348,9 @@ export function FreezeProducts({
       <p>
         {data && <>库存快照 {data.date} · </>}
         {operations ? 'SAP 冻结和解冻记录' : '展望周转 ≥ 14 天的候选产品。SAP 状态待接入。'}
+        {!!batch?.issueCount && ` · ${batch.issueCount} 条候选物料处理失败`}
       </p>
-      {notice && <p role="status">{notice}</p>}
+      <div role="status">{notice && <p>{notice}</p>}</div>
       {failures.length > 0 && (
         <div role="alert">
           <p>状态更新失败</p>
@@ -344,8 +395,8 @@ export function FreezeProducts({
             {loading ? (
               <TableLoadingRows columns={12} label="数据更新中，请稍作等待" />
             ) : (
-              rows.slice((page - 1) * size, page * size).map((row) => (
-                <tr key={JSON.stringify([row.base, row.sku])}>
+              rows.slice((pageNumber - 1) * size, pageNumber * size).map((row) => (
+                <tr key={row.plant ? keyOf(row) : JSON.stringify([row.base, row.sku])}>
                   <th scope="row">{row.base}</th>
                   <td>{row.sku}</td>
                   <td>{row.name || '—'}</td>
@@ -373,7 +424,7 @@ export function FreezeProducts({
                       </td>
                     ),
                   )}
-                  <td>{row.frozenAt ?? '—'}</td>
+                  <td>{row.frozenAt ? timeFormat.format(new Date(row.frozenAt)) : '—'}</td>
                   <td>{row.sapState ? stateLabel[row.sapState] : '待核实'}</td>
                   <td>
                     <button
@@ -403,7 +454,16 @@ export function FreezeProducts({
       {!loading &&
         (error ? (
           <p role="alert">
-            {error} <button onClick={() => setAttempt(attempt + 1)}>重新读取</button>
+            {error}{' '}
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setAttempt((current) => current + 1);
+              }}
+            >
+              重新读取
+            </button>
           </p>
         ) : (
           !rows.length && (
@@ -417,7 +477,7 @@ export function FreezeProducts({
       {data && (
         <DataPagination
           ariaLabel="周转产品分页"
-          pageNumber={page}
+          pageNumber={pageNumber}
           pageSize={size}
           totalCount={rows.length}
           pageSizeOptions={[10, 20, 50]}
@@ -428,18 +488,37 @@ export function FreezeProducts({
           }}
         />
       )}
-      <dialog ref={dialog} aria-labelledby={dialogTitle} onClose={() => setPending(undefined)}>
+      <dialog
+        ref={dialog}
+        aria-labelledby={dialogTitle}
+        aria-describedby={dialogDescription}
+        onClose={(event) => {
+          const confirmed = event.currentTarget.returnValue === 'confirm';
+          event.currentTarget.returnValue = '';
+          setPending(undefined);
+          if (confirmed && pending) void apply(pending);
+        }}
+      >
         <h1 id={dialogTitle}>确认{pending && actionLabel[pending.action]}</h1>
         {pending && (
-          <p>
-            {actionLabel[pending.action]} {pending.items.length} 条工厂物料记录。
-          </p>
+          <>
+            <p id={dialogDescription}>
+              {actionLabel[pending.action]} {pending.items.length} 条工厂物料记录。
+            </p>
+            <ul className="freeze-confirm-items">
+              {pending.items.map((entry) => (
+                <li key={keyOf(entry)}>
+                  {entry.plant} / {entry.sku}
+                </li>
+              ))}
+            </ul>
+          </>
         )}
         <form method="dialog">
-          <button autoFocus>取消</button>
-          <button type="button" onClick={() => void apply()}>
-            确认
+          <button autoFocus value="cancel">
+            取消
           </button>
+          <button value="confirm">确认</button>
         </form>
       </dialog>
     </section>
