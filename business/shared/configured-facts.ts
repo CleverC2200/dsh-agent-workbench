@@ -1,5 +1,6 @@
 import { categoryTreeReader, treeRatio, type TreeRow } from './qll-category-tree';
 export { readBaseInventoryMetrics } from './base-inventory-metrics';
+export { readSalesPlanDashboard } from './sales-plan-dashboard-data';
 import { fcCycleParameters, type FcCycleRule } from './fc-cycle-rules';
 import { unpackAtomicPage } from './atomic-page';
 import { configuredQueryFreshAfter, configuredQueryIdentity } from './query-cache';

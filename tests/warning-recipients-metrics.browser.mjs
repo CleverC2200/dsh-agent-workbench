@@ -7,7 +7,7 @@ import { chromium, expect } from '@playwright/test';
 const output = await build({
   stdin: {
     contents:
-      "import {openAlertManagement} from './business/inventory-apsplan/source/app/monitor-management.js';import './business/inventory-apsplan/source/app/monitor-management.css';window.openWarning=(startNew=true)=>openAlertManagement([],()=>{},startNew);",
+      "import {openAlertManagement} from './business/inventory-apsplan/source/app/monitor-management.js';import {openWarningDetail} from './business/inventory-apsplan/source/app/warning-detail.js';import './business/inventory-apsplan/source/app/monitor-management.css';window.openWarning=(startNew=true)=>openAlertManagement([],()=>{},startNew);window.openWarningDetail=openWarningDetail;",
     resolveDir: process.cwd(),
     loader: 'js',
   },
@@ -60,7 +60,7 @@ const output = await build({
           window.warningRuns.unshift(run);
           return{accepted:true,run};
         }
-        if(input.op==='agents')return[{id:'gea-html-inventory-apsplan',name:'产销协同Agent'}];
+        if(input.op==='agents')return[{id:'gea-html-inventory-apsplan',name:'产销协同Agent'},{id:'gea-html-inventory-qll',name:'全链库存Agent'},{id:'gea-html-inventory-aqkc',name:'基地库存Agent'},{id:'gea-html-inventory-fc',name:'分仓库存Agent'}];
         if(input.op==='metric')throw Error('Fixed metric definitions must not require a backend request');
         if(input.op==='people')return{people:[{username:'10008447',realname:'刘壮壮',orgCodeTxt:'产品生成数智化组'}],hasMore:false};
         if(input.op==='recipient-check')return{mapped:true};
@@ -102,6 +102,57 @@ async function warningPage(t, tasks = [], { sandboxed = false } = {}) {
   });
   return page;
 }
+
+test('closing a warning announces the saved outcome and leaves the drawer open for a retry', async (t) => {
+  const page = await warningPage(t);
+  await page.evaluate(() => {
+    window.openWarningDetail(
+      { scope: '遂平', metric: '生产计划达成率', eventStatus: '活跃' },
+      { period: '2026-12', cutoff: '2026-12-08' },
+      () => {},
+      () =>
+        new Promise((resolve, reject) => {
+          window.finishClosing = (message) => (message ? reject(new Error(message)) : resolve());
+        }),
+    );
+  });
+  const drawer = page.getByRole('dialog', { name: '预警详情' });
+  const close = drawer.getByRole('button', { name: '关闭预警', exact: true });
+  await close.click();
+  await expect(drawer.getByRole('status')).toHaveText('正在关闭预警…');
+  await expect(close).toBeDisabled();
+  await page.evaluate(() => window.finishClosing('预警已经更新，请重试'));
+  await expect(drawer.getByRole('status')).toHaveText('预警已经更新，请重试');
+  await expect(close).toBeEnabled();
+  await close.click();
+  await page.evaluate(() => window.finishClosing());
+  await expect(drawer).toHaveCount(0);
+});
+
+test('the trend shows the five newest checks in order with Shanghai timestamps and reveals earlier checks', async (t) => {
+  const page = await warningPage(t);
+  await page.evaluate(() => {
+    const history = [6, 1, 5, 2, 7, 3, 4].map((day) => ({
+      at: '2026-12-0' + day + 'T02:03:04.123Z',
+      cutoff: '2026-12-0' + day,
+      value: day + '%',
+      status: '预警',
+    }));
+    window.openWarningDetail(
+      { scope: '遂平', metric: '生产计划达成率', eventStatus: '活跃', history },
+      { period: '2026-12', cutoff: '2026-12-07' },
+      () => {},
+    );
+  });
+  const trends = page.locator('.wd-trend > div:visible');
+  await expect(trends).toHaveCount(5);
+  await expect(trends.first()).toContainText('2026-12-03 10:03:04');
+  await expect(trends.last()).toContainText('2026-12-07 10:03:04');
+  await page.getByText('查看更早的 2 条趋势').click();
+  await expect(trends).toHaveCount(7);
+  await expect(page.locator('.wd-old-trend .wd-trend')).toContainText('2026-12-01 10:03:04');
+  await expect(page.locator('.wd-table tbody tr').last()).toContainText('2026-12-07 10:03:04');
+});
 
 test('sandboxed task deletion confirms safely and reports the backend outcome', async (t) => {
   const frame = await warningPage(
@@ -200,7 +251,7 @@ test('scheduled task edits report progress, retain inputs on error, and acknowle
   );
   await page.evaluate(() => window.openWarning(false));
   await page.getByRole('button', { name: '修改', exact: true }).click();
-  await expect(page.getByRole('button', { name: '执行数字人' })).toHaveText('产销协同Agent');
+  await expect(page.getByRole('textbox', { name: '执行数字人' })).toHaveValue('全链库存Agent');
   await page.getByLabel('任务说明').fill('核实库存超标');
   await page.getByRole('button', { name: '执行小时' }).click();
   await page.getByRole('option', { name: '10', exact: true }).press('Enter');
@@ -483,6 +534,8 @@ test('changing the selected metric shows its detection dimensions and saves only
   );
   assert.equal(saved.scope, '分仓');
   assert.equal(saved.metric, '订单满足率（分仓库存）');
+  assert.equal(saved.agentPreset, 'gea-html-inventory-fc');
+  await expect(page.locator('[data-agent-name]')).toHaveAttribute('readonly', '');
   await page.evaluate(() => window.finishSave());
 });
 

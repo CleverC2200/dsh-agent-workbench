@@ -469,7 +469,13 @@ export async function drainNotifications({ state, save, locked, send = sendPerso
       };
     }
     await locked(async () => {
-      for (const { job } of batch.entries) Object.assign(job, outcome);
+      for (const { event, job } of batch.entries) {
+        const current = state.events
+          .find((entry) => entry.id === event.id)
+          ?.notifications?.find((entry) => entry.id === job.id);
+        if (current?.status === '发送中' && current.batchId === batch.delivery.uuid)
+          Object.assign(current, outcome);
+      }
       await save();
     });
   }

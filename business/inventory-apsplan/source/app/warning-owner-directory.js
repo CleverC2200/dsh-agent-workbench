@@ -6,7 +6,11 @@ const escape = (value) =>
 const bases = ['华东', '华南', '西南', '遂平', '郑州'];
 const categories = ['汤圆', '饺子', '调理肉制品', '面点', '休闲', '馄饨', '饼类', '火锅', '其余'];
 
-export async function renderOwnerDirectory(main, api, { canWrite = true, writeReason = '' } = {}) {
+export async function renderOwnerDirectory(
+  main,
+  api,
+  { canWrite = true, writeReason = '', enhanceSelect } = {},
+) {
   main.classList.remove('am-editing');
   main.classList.add('am-owner-page');
   const view = document.createElement('section');
@@ -60,6 +64,7 @@ export async function renderOwnerDirectory(main, api, { canWrite = true, writeRe
       (writeReason ? '<p role="status">' + escape(writeReason) + '</p>' : '') +
       '<div class="am-toolbar"><div><h3>责任人清单</h3><p>用于当前账号的自动预警推送，修改后从下次检测生效。</p></div><button class="am-primary" data-add>＋ 新增责任人</button></div><div class="am-owner-guide">组合专属负责人优先；未配置时匹配基地及品类负责人。同次检测中，同一人收到一条汇总消息。</div><search class="am-owner-filters"><label for="am-owner-filter">责任类型<select id="am-owner-filter" name="ownerFilter" data-filter><option value="">全部类型</option><option>基地</option><option>品类</option><option>基地×品类</option><option>分仓</option></select></label><label for="am-owner-search">搜索<input id="am-owner-search" name="ownerSearch" data-search type="search" placeholder="范围、姓名或工号"></label><button type="button" data-refresh>刷新</button><button type="button" data-add-defaults hidden>补充内置负责人</button></search><p data-status role="status"></p><div class="am-table am-owner-table"><table><thead><tr><th>责任类型</th><th>责任范围</th><th>责任人</th><th>工号</th><th>操作</th></tr></thead><tbody></tbody></table></div><p data-count class="am-owner-count"></p>';
     view.querySelector('[data-filter]').value = filter;
+    enhanceSelect?.(view.querySelector('[data-filter]'), false);
     view.querySelector('[data-search]').value = keyword;
     const rows = () => {
       const selected = owners
@@ -164,12 +169,16 @@ export async function renderOwnerDirectory(main, api, { canWrite = true, writeRe
         form.elements.category.value = parts[1];
       }
     }
+    const selects = [...form.querySelectorAll('select')].map((select) =>
+      enhanceSelect?.(select, false),
+    );
     const sync = () => {
       const type = form.elements.type.value;
       view.querySelector('[data-base]').hidden = type === '品类' || type === '分仓';
       view.querySelector('[data-category]').hidden = type === '基地' || type === '分仓';
       view.querySelector('[data-branch]').hidden = type !== '分仓';
       form.elements.branch.disabled = type !== '分仓';
+      selects.forEach((picker) => picker?.sync());
     };
     form.elements.type.onchange = sync;
     sync();
@@ -191,6 +200,11 @@ export async function renderOwnerDirectory(main, api, { canWrite = true, writeRe
       event.preventDefault();
       if (busy || !form.reportValidity()) return;
       const type = form.elements.type.value;
+      if (type === '分仓' && !form.elements.branch.value) {
+        view.querySelector('[data-status]').textContent = '请选择分仓。';
+        selects.at(-1)?.trigger.focus();
+        return;
+      }
       const value = {
         type,
         scope:

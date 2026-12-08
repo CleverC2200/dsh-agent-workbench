@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { build } from 'esbuild';
+import { chromium, expect } from '@playwright/test';
+
+const bundle = await build({
+  stdin: {
+    resolveDir: process.cwd(),
+    loader: 'tsx',
+    contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { SalesPlanDashboard } from './src/company/sales-plan-dashboard.tsx';
+      createRoot(document.querySelector('#app')).render(<SalesPlanDashboard />);
+    `,
+  },
+  loader: { '.css': 'text' },
+  outfile: 'sales-dashboard.js',
+  format: 'iife',
+  platform: 'browser',
+  bundle: true,
+  write: false,
+});
+
+test('sales dashboard uses the selected warehouse and live pages without showing another warehouse or demo values', async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const calls = [];
+  await page.route('http://sales-dashboard.test/**', async (route) => {
+    if (new URL(route.request().url()).pathname === '/')
+      return route.fulfill({
+        contentType: 'text/html',
+        body: '<meta charset="utf-8"><div id="app"></div>',
+      });
+    const input = route.request().postDataJSON();
+    calls.push(input);
+    const rows =
+      input.section === 'warehouses'
+        ? [
+            { warehouse_code: 'A030', warehouse_name: '南昌分仓' },
+            { warehouse_code: 'A190', warehouse_name: '贵阳分仓' },
+          ]
+        : input.section === 'current-orders'
+          ? [
+              {
+                order_no: input.warehouse + '-订单-' + input.page,
+                customer_code: 'C52',
+                customer_name: '当前客户',
+                allocated: 0,
+              },
+            ]
+          : input.section === 'current-lines'
+            ? [{ sku: 'A1', material_name: '订单产品', demand: 77 }]
+            : [];
+    const summary =
+      input.section === 'branch-stock'
+        ? {
+            total_qty: input.warehouse === 'A030' ? 4256 : 1155,
+            available_qty: 848,
+            average_age: 17,
+          }
+        : input.section === 'operations'
+          ? { jfjsl: 0.78, kwfhl: 0 }
+          : null;
+    return route.fulfill({
+      json:
+        input.section === 'plan'
+          ? { ok: false, message: '当前角色无月度计划读取权限' }
+          : {
+              ok: true,
+              value: {
+                rows,
+                summary,
+                total: input.section === 'current-orders' ? 25 : rows.length,
+                snapshotDate: input.asOf,
+              },
+            },
+    });
+  });
+  await page.goto('http://sales-dashboard.test/');
+  await page.addStyleTag({
+    content: bundle.outputFiles.find((file) => file.path.endsWith('.css')).text,
+  });
+  await page.addScriptTag({
+    content: bundle.outputFiles.find((file) => file.path.endsWith('.js')).text,
+  });
+  await expect(page.getByText('4,256件', { exact: true })).toBeVisible();
+  await expect(page.getByText('78%', { exact: true })).toBeVisible();
+  await expect(page.getByText('0%', { exact: true })).toBeVisible();
+  await expect(page.getByText(/当前角色无月度计划读取权限/)).toBeVisible();
+  await page.getByRole('button', { name: '分仓 南昌分仓', exact: true }).click();
+  await page.getByRole('option', { name: '贵阳分仓' }).click();
+  await expect(page.getByText('1,155件', { exact: true })).toBeVisible();
+  await expect(page.getByText('4,256件', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('A190-订单-1', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '下一页', exact: true }).click();
+  await expect(page.getByText('A190-订单-2', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '展开', exact: true }).click();
+  await expect(page.getByText('订单产品', { exact: true })).toBeVisible();
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.section === 'current-lines' &&
+        call.warehouse === 'A190' &&
+        call.orderNo === 'A190-订单-2' &&
+        call.customerCode === 'C52',
+    ),
+  );
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect
+    .poll(() =>
+      calls.some(
+        (call) =>
+          call.section === 'branch-stock' &&
+          call.warehouse === 'A190' &&
+          typeof call.freshAfter === 'number',
+      ),
+    )
+    .toBe(true);
+  await expect(page.getByText(/示例客户|演示快照/)).toHaveCount(0);
+  await page.setViewportSize({ width: 500, height: 850 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
