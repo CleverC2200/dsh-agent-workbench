@@ -27,3 +27,18 @@ test('清单维护校验与组合专属优先', () => {
   assert.throws(() => validateOwnerDirectory([{ ...owners[0], employeeNo: 'bad' }]), /有效/);
   assert.throws(() => validateOwnerDirectory([{ ...owners[0], scope: '未知' }]), /有效/);
 });
+
+test('分仓负责人按对应仓匹配并保留同仓多位负责人', () => {
+  const defaults = validateOwnerDirectory(warningOwnerDirectory());
+  const branches = defaults.filter((row) => row.type === '分仓');
+  assert.equal(branches.length, 28);
+  assert.equal(new Set(branches.map((row) => row.scope)).size, 16);
+  assert.deepEqual(matchWarningOwners('分仓', '沈阳分仓（A020）', defaults), [
+    'gea:10000419',
+    'gea:10000274',
+  ]);
+  assert.deepEqual(matchWarningOwners('分仓', 'Y204', defaults), ['gea:10000280', 'gea:10000430']);
+  assert.deepEqual(matchWarningOwners('分仓', '郑州dc仓', defaults), ['gea:10003107']);
+  assert.deepEqual(matchWarningOwners('分仓', '郑州', defaults), []);
+  assert.throws(() => validateOwnerDirectory([{ ...branches[0], scope: '未知分仓' }]), /有效/);
+});

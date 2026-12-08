@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { warningOwnerDirectory } from '../src/warning-recipient-routing.mjs';
+import { branchOwners, warningOwnerDirectory } from '../src/warning-recipient-routing.mjs';
 import { chromium, expect } from '@playwright/test';
 const bundle = await build({
   stdin: {
@@ -61,7 +61,12 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
           capabilities: { write: window.allowWrite, reason: window.allowWrite ? '' : '仅可读取' },
         };
       if (input.op === 'owner-directory')
-        return { owners: window.owners, revision: window.revision, defaults: window.packageOwners };
+        return {
+          owners: window.owners,
+          revision: window.revision,
+          defaults: window.packageOwners,
+          branches: window.branches,
+        };
       if (input.op === 'owner-directory-save') {
         if (window.saveError) throw Error(window.saveError);
         if (input.revision !== window.revision) throw Error('已被其他窗口修改');
@@ -87,6 +92,7 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
       throw Error('unhandled ' + input.op);
     };
   });
+  await page.evaluate((branches) => (window.branches = branches), Object.keys(branchOwners));
   if (bundle.outputFiles.find((file) => file.path.endsWith('.css')))
     await page.addStyleTag({
       content: bundle.outputFiles.find((file) => file.path.endsWith('.css')).text,
@@ -97,6 +103,26 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
   await page.evaluate(() => window.openManagement());
   return page;
 }
+test('分仓负责人表单显示并保存对应仓名', async (t) => {
+  const page = await setup(t, 1280, { sandboxed: true });
+  await page.getByRole('tab', { name: '通知负责人' }).click();
+  await page.getByRole('button', { name: '新增责任人' }).click();
+  await page.getByLabel('责任类型', { exact: true }).selectOption('分仓');
+  await expect(page.getByLabel('基地', { exact: true })).toBeHidden();
+  await expect(page.getByLabel('品类', { exact: true })).toBeHidden();
+  const branch = page.getByLabel('分仓', { exact: true });
+  await expect(branch).toBeVisible();
+  await branch.selectOption('重庆前置仓');
+  await page.getByLabel('责任人姓名').fill('测试负责人');
+  await page.getByLabel('工号').fill('10000001');
+  await page.getByRole('button', { name: '保存责任关系' }).click();
+  await expect(page.locator('tbody')).toContainText('重庆前置仓');
+  const owners = await page.evaluate(() => window.owners);
+  assert.deepEqual(owners, [
+    { type: '分仓', scope: '重庆前置仓', name: '测试负责人', employeeNo: '10000001' },
+  ]);
+});
+
 test('owner directory CRUD retains form on server error, validates fields and reloads persisted cross scope', async (t) => {
   const page = await setup(t);
   await page.getByRole('tab', { name: '通知负责人' }).click();
@@ -230,8 +256,12 @@ test('supplementing built-in owners preserves existing assignments and supports 
   }, warningOwnerDirectory());
   await page.getByRole('tab', { name: '通知负责人' }).click();
   await page.getByRole('button', { name: '补充内置负责人' }).click();
-  await expect(page.locator('[data-count]')).toContainText('共 16 条');
+  await expect(page.locator('[data-count]')).toContainText('共 44 条');
   await page.getByRole('button', { name: '刷新', exact: true }).click();
+  const typeFilter = page.locator('[data-filter]');
+  await typeFilter.selectOption('分仓');
+  await expect(page.locator('tbody tr')).toHaveCount(28);
+  await typeFilter.selectOption('基地');
   await page.getByRole('searchbox').fill('郑州');
   await expect(page.locator('tbody tr')).toHaveCount(3);
   await expect(page.locator('tbody')).toContainText('张慧丽');

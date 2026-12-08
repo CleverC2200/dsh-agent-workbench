@@ -438,3 +438,156 @@ test('warning tasks and paginated runs stay newest first after a refresh', async
   await page.getByRole('tab', { name: '检测任务' }).click();
   await expect(taskNames).toHaveText([/^已执行/, /^新建任务/, /^旧任务/]);
 });
+
+test('changing the selected metric shows its detection dimensions and saves only the current scope', async (t) => {
+  const page = await warningPage(t, [], { sandboxed: true });
+  await page.evaluate(() => window.openWarning());
+  const scope = page.getByRole('button', { name: '检测范围' });
+  const selectMetric = async (name) => {
+    await page.getByRole('button', { name: '选择指标', exact: true }).click();
+    await page.getByRole('searchbox', { name: '搜索指标' }).fill(name);
+    await page.getByRole('option', { name, exact: true }).press('Enter');
+  };
+  await expect(scope).toBeDisabled();
+  await selectMetric('订单满足率（基地库存）');
+  await scope.press('ArrowDown');
+  await expect(page.getByRole('option', { name: '分仓', exact: true })).toHaveCount(0);
+  await page.getByRole('option', { name: '基地', exact: true }).press('Enter');
+  await expect(scope).toHaveText('基地');
+
+  await selectMetric('订单满足率（分仓库存）');
+  await expect(scope).toHaveText('分仓');
+  await scope.press('ArrowDown');
+  const branchOption = page.getByRole('listbox', { name: '检测范围' }).getByRole('option');
+  await expect(branchOption).toHaveCount(1);
+  await expect(branchOption).toHaveText('分仓');
+  await branchOption.press('Escape');
+  await expect(scope).toBeFocused();
+  await expect(page.getByText('按当前账号可查询的分仓逐仓检测。')).toBeVisible();
+
+  await selectMetric('订单满足率（基地库存）');
+  await expect(scope).toHaveText('请选择范围');
+  await expect(page.getByText('原范围与此指标不匹配，请重新选择。')).toBeVisible();
+  await selectMetric('生产规划达成率');
+  await expect(scope).toBeDisabled();
+  await expect(page.getByText('此指标暂无可配置的检测范围，请选择其他指标')).toBeVisible();
+
+  await selectMetric('订单满足率（分仓库存）');
+  await page.getByLabel('指定接收人').uncheck();
+  await page.getByLabel('任务说明').fill('逐仓检查订单满足率');
+  const save = page.getByRole('button', { name: '保存检测任务', exact: true });
+  await save.click();
+  await expect(page.getByRole('button', { name: '正在保存…' })).toBeDisabled();
+  const saved = await page.evaluate(
+    () => window.calls.find(({ input }) => input.op === 'save').input.task,
+  );
+  assert.equal(saved.scope, '分仓');
+  assert.equal(saved.metric, '订单满足率（分仓库存）');
+  await page.evaluate(() => window.finishSave());
+});
+
+test('a duplicate new-task draft does not intercept editing the task linked from an execution record', async (t) => {
+  const page = await warningPage(
+    t,
+    [
+      {
+        id: 'target-turnover',
+        metric: '基地目标周转天数',
+        scope: '品类*基地',
+        description: '既有检测规则',
+        schedule: { frequency: 'daily', time: '09:00' },
+        notifyStrategy: 'off',
+        enabled: true,
+        agentPreset: 'gea-html-inventory-apsplan',
+      },
+    ],
+    { sandboxed: true },
+  );
+  await page.evaluate(() => {
+    window.warningRuns = [
+      {
+        id: 'run-turnover',
+        taskId: 'target-turnover',
+        name: '基地目标周转天数检测',
+        at: '2026-12-08T01:00:00Z',
+        status: '成功',
+      },
+    ];
+    return window.openWarning();
+  });
+  const editors = page.getByRole('tabpanel', { name: '检测任务' });
+  const description = editors.getByLabel('任务说明');
+  await editors.getByRole('button', { name: '选择指标' }).click();
+  await editors.getByRole('searchbox', { name: '搜索指标' }).fill('基地目标周转天数');
+  await editors.getByRole('option', { name: '基地目标周转天数', exact: true }).click();
+  await editors.getByRole('button', { name: '检测范围' }).click();
+  await editors.getByRole('option', { name: '品类×基地', exact: true }).click();
+  await description.fill('尚未保存的新增草稿');
+  await editors.getByLabel('保存后立即执行一次').check();
+  await editors.getByRole('button', { name: '保存检测任务', exact: true }).click();
+  await expect(editors.getByRole('alert')).toContainText('已有启用的检测任务');
+
+  await page.getByRole('tab', { name: '执行记录' }).click();
+  await page.getByRole('button', { name: '基地目标周转天数检测' }).press('Enter');
+  await page
+    .getByRole('row', { name: /既有检测规则/ })
+    .getByRole('button', { name: '修改', exact: true })
+    .press('Enter');
+  const heading = editors.getByRole('heading', { name: '修改检测任务' });
+  await expect(heading).toBeFocused({ timeout: 2000 });
+  await expect(description).toHaveValue('既有检测规则');
+  await expect(editors.getByLabel('保存后立即执行一次')).toHaveCount(0);
+  await description.fill('更新后的检测规则');
+  await editors.getByRole('button', { name: '保存修改', exact: true }).click();
+  await expect(editors.getByRole('button', { name: '正在保存…' })).toBeDisabled();
+  const saves = await page.evaluate(() =>
+    window.calls.filter(({ input }) => input.op === 'save').map(({ input }) => input.task),
+  );
+  assert.deepEqual(
+    saves.map(({ id, runImmediately, description }) => [id, runImmediately, description]),
+    [['target-turnover', false, '更新后的检测规则']],
+  );
+  await page.evaluate(() => window.finishSave());
+  await expect(page.getByRole('status')).toContainText('检测任务已更新');
+
+  await page.getByRole('button', { name: '继续新增' }).click();
+  await expect(description).toHaveValue('尚未保存的新增草稿');
+  await expect(editors.getByLabel('保存后立即执行一次')).toBeChecked();
+  await editors.getByRole('button', { name: '修改已有任务' }).press('Enter');
+  await expect(heading).toBeFocused();
+  await expect(description).toHaveValue('更新后的检测规则');
+  assert.equal(
+    await page.evaluate(() => window.calls.filter(({ input }) => input.op === 'save').length),
+    1,
+  );
+});
+
+test('a duplicate first reported by the server leads to the newly listed task', async (t) => {
+  const page = await warningPage(t);
+  await page.setViewportSize({ width: 540, height: 900 });
+  await page.evaluate(() => window.openWarning());
+  await page.getByRole('button', { name: '选择指标' }).click();
+  await page.getByRole('searchbox', { name: '搜索指标' }).fill('分仓仓储费');
+  await page.getByRole('option', { name: '分仓仓储费', exact: true }).click();
+  await page.getByLabel('任务说明').fill('新增时还没有此任务');
+  await page.getByRole('button', { name: '保存检测任务', exact: true }).click();
+  await expect(page.getByRole('button', { name: '正在保存…' })).toBeDisabled();
+  await page.evaluate(() => {
+    window.warningTasks.push({
+      id: 'saved-by-another-window',
+      metric: '分仓仓储费',
+      scope: '分仓',
+      description: '另一窗口已保存的任务',
+      enabled: true,
+      agentPreset: 'gea-html-inventory-apsplan',
+    });
+    window.saveError = '已有相同指标与检测范围的启用任务';
+    window.finishSave();
+  });
+  await expect(page.getByRole('alert')).toBeFocused();
+  await page.getByRole('button', { name: '修改已有任务' }).click();
+  await expect(page.getByRole('heading', { name: '修改检测任务' })).toBeFocused();
+  await expect(page.getByRole('form', { name: '修改检测任务' }).getByLabel('任务说明')).toHaveValue(
+    '另一窗口已保存的任务',
+  );
+});

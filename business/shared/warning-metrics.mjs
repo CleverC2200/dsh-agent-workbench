@@ -37,6 +37,31 @@ export function warningMetricInfo(name) {
       : 'V0.6 未维护健康、预警、严重阈值；未提供明确任务规则时不判定风险等级。',
   };
 }
+export const automaticWarningScopes = ['品类', '基地', '品类*基地', '分仓'];
+const supportedWarningScopes = [...automaticWarningScopes, '大区', '省区'];
+
+export function warningDetectionScopes(metric) {
+  if (metric.status !== 'available') return [];
+  if (metric.selectionName === '订单满足率（分仓库存）') return ['分仓'];
+
+  const dimensions = new Set(
+    metric.dimensions
+      .split(/[/、-]/)
+      .map((dimension) => dimension.trim().replace(/[（(].*$/, ''))
+      .map((dimension) => (dimension === '大类' ? '品类' : dimension)),
+  );
+  if (dimensions.has('品类') && dimensions.has('基地')) dimensions.add('品类*基地');
+  return supportedWarningScopes.filter((scope) => dimensions.has(scope));
+}
+
+export function warningScopeError(metric, scope) {
+  const scopes = warningDetectionScopes(metric);
+  if (!scopes.length) return '此指标暂无可配置的检测范围，请选择其他指标';
+  if (!scopes.includes(scope))
+    return '此指标的检测范围可选 ' + scopes.map((name) => name.replace('*', '×')).join('、');
+  return '';
+}
+
 export function warningMetricContext(metric) {
   return Object.fromEntries(
     [

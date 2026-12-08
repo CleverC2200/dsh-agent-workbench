@@ -24,6 +24,8 @@ async function setup(
     runs = [],
     beforeSave,
     approvalDenied = false,
+    metric = '订单满足率',
+    answerRows = (rows) => rows,
   } = {},
 ) {
   let state = {
@@ -31,7 +33,7 @@ async function setup(
       {
         id: 'task',
         owner: warningOwner(status),
-        metric: '订单满足率',
+        metric,
         scope: '品类',
         description: '低于95预警',
         enabled,
@@ -96,7 +98,7 @@ async function setup(
                 content: [
                   {
                     type: 'text',
-                    text: answer ?? JSON.stringify({ complete: true, results: rows }),
+                    text: answer ?? JSON.stringify({ complete: true, results: answerRows(rows) }),
                   },
                 ],
               },
@@ -500,4 +502,45 @@ test('combined routing retains explicit recipients when the owner directory is u
           event.notifications.length === 1 && event.notifications[0].receiveId === '10000002',
       ),
   );
+});
+
+test('branch fill-rate scope is enforced at save and used for each warehouse during detection', async (t) => {
+  let validScope = false;
+  const metric = '订单满足率（分仓库存）';
+  const f = await setup(t, {
+    metric,
+    notifyStrategy: 'off',
+    answerRows: (rows) =>
+      validScope
+        ? rows.map((row, index) => {
+            const warehouse = ['济南分仓', '沈阳分仓'][index];
+            return { ...row, scope: '分仓', objectKey: warehouse, objectName: warehouse };
+          })
+        : rows,
+  });
+  const task = f.state().tasks[0];
+  await assert.rejects(f.service.api({ op: 'save', task }), /检测范围可选 分仓/);
+  assert.equal(f.calls.filter((call) => call.body?.operation === 'xxl').length, 0);
+
+  await assert.rejects(f.service.runTask(task.id, 'old-task'), /请在检测任务中修改后重新执行/);
+  assert.ok(f.calls.every((call) => call.path !== 'detection-prompt'));
+
+  const saved = await f.service.api({ op: 'save', task: { ...task, scope: '分仓' } });
+  assert.equal(saved.scope, '分仓');
+  await assert.rejects(f.service.runTask(task.id, 'wrong-result-scope'), /检测颗粒度/);
+  const prompt = f.calls.find((call) => call.path === 'detection-prompt').body.text;
+  assert.match(prompt, /检测范围：分仓\n/);
+  assert.match(prompt, /按有权限查询的分仓逐仓分组/);
+  assert.equal(f.state().events.length, 0);
+
+  validScope = true;
+  assert.equal((await f.service.runTask(task.id, 'warehouse-results')).status, '成功');
+  assert.deepEqual(
+    f
+      .state()
+      .events.map((event) => event.scope)
+      .sort(),
+    ['沈阳分仓', '济南分仓'],
+  );
+  assert.ok(f.state().events.every((event) => event.scopeType === '分仓'));
 });

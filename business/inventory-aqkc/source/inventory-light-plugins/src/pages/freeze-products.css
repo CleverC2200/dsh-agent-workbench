@@ -4,6 +4,7 @@
 }
 .freeze-products form,
 .freeze-products label,
+.freeze-sku-search,
 .freeze-chips {
   display: flex;
   gap: 10px;
@@ -116,4 +117,39 @@
 }
 .freeze-days span:first-child i {
   background: #dc123b;
+}
+.freeze-products dialog {
+  max-inline-size: min(360px, calc(100vw - 32px));
+  border: 1px solid #e3e6ea;
+  border-radius: 10px;
+  padding: 20px;
+  color: #20232a;
+  background: #fff;
+}
+.freeze-products dialog:modal {
+  overscroll-behavior: contain;
+}
+.freeze-products dialog::backdrop {
+  background: #20232a55;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.freeze-products dialog h1 {
+  margin: 0;
+  font-size: 18px;
+}
+.freeze-products dialog form {
+  margin-block-start: 16px;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.freeze-confirm-items {
+  max-block-size: min(200px, 30vh);
+  overflow: auto;
+  padding-inline-start: 20px;
+}
+.freeze-products dialog form button:last-child:not(:disabled) {
+  background: #df1732;
+  color: white;
+  border-color: #df1732;
 }

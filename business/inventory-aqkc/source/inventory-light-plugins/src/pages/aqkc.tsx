@@ -7,7 +7,7 @@ import { InventorySnapshotTime } from '../../../../../shared/inventory-snapshot-
 import { BusinessToolbar } from '../../../../../shared/business-toolbar';
 import { useDashboardInsight } from '../../../../../shared/use-dashboard-insight';
 import { usesConfiguredSql } from '../../../../../shared/sql-config';
-import { FreezeProducts } from './freeze-products';
+import { FreezeProducts, type FreezeOperations } from './freeze-products';
 import { stockPageSortFields } from '../configured-stock';
 import type { DashboardPendingRead } from '../../../aqkc/web/src/lib/cube-dashboard.ts';
 import { currentOrderMetricScopes } from '../../../aqkc/web/src/lib/workbench-current-order.ts';
@@ -204,7 +204,10 @@ const roleConfig: Record<RoleKey, { name: string; quick: string[] }> = {
   },
 };
 
-export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevision?: number } = {}) {
+export function InventoryOperationsWorkbench({
+  readRevision = 0,
+  freezeOperations,
+}: { readRevision?: number; freezeOperations?: FreezeOperations } = {}) {
   const restoredView = useRef<Record<string, unknown> | null>(null);
   const restorePhase = useRef(0);
   const [activeBoardTab, setActiveBoardTab] = useState<BoardTabName>('基地结构');
@@ -1296,6 +1299,7 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
                   bases={paths}
                   scopeLoading={baseStructurePending}
                   scopeError={dashboardError}
+                  operations={freezeOperations}
                 />
               ) : (
                 <>
