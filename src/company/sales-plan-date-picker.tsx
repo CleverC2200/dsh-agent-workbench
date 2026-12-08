@@ -59,7 +59,8 @@ export function SalesPlanDatePicker({
       : null;
     const bounds = workspace?.getBoundingClientRect();
     const left = Math.max(0, bounds?.left ?? 0) + (toolbar ? 6 : 12);
-    const right = Math.min(window.innerWidth, bounds?.right ?? window.innerWidth) - (toolbar ? 6 : 12);
+    const right =
+      Math.min(window.innerWidth, bounds?.right ?? window.innerWidth) - (toolbar ? 6 : 12);
     const width = Math.min(360, right - left);
     if (width <= 0) return;
     const topSpace = box.top - 19;
@@ -142,7 +143,10 @@ export function SalesPlanDatePicker({
         }
       }}
     >
-      <span id={id + '-label'}>{label}{toolbar ? '' : ' *'}</span>
+      <span id={id + '-label'}>
+        {label}
+        {toolbar ? '' : ' *'}
+      </span>
       <button
         type="button"
         className="sales-plan-field sales-plan-calendar-trigger"
@@ -166,67 +170,69 @@ export function SalesPlanDatePicker({
           请选择截止日期。
         </span>
       )}
-      {open && first && createPortal(
-        <div
-          id={id + '-calendar'}
-          className="sales-plan-calendar-popup"
-          role="dialog"
-          aria-label={actionLabel}
-          style={position}
-          ref={popup}
-        >
-          <div className="sales-plan-calendar-month">
-            <button type="button" aria-label="上个月" onClick={() => advanceMonth(-1)}>
-              ‹
-            </button>
-            <strong aria-live="polite">
-              {first.getUTCFullYear()}年{first.getUTCMonth() + 1}月
-            </strong>
-            <button type="button" aria-label="下个月" onClick={() => advanceMonth(1)}>
-              ›
-            </button>
-          </div>
-          <div className="sales-plan-calendar-grid">
-            {weekdays.map((day) => (
-              <span key={day} aria-hidden="true">
-                {day}
-              </span>
-            ))}
-            {Array.from({ length: 42 }, (_, index) => {
-              const date = dateKey(start + index * dayInMilliseconds);
-              return (
-                <button
-                  type="button"
-                  key={date}
-                  data-date={date}
-                  data-adjacent={date.slice(0, 7) !== month}
-                  aria-label={date}
-                  aria-pressed={date === value}
-                  aria-current={date === today ? 'date' : undefined}
-                  tabIndex={date === focused ? 0 : -1}
-                  onFocus={() => setFocused(date)}
-                  onClick={() => {
-                    onChange(date);
-                    close(true);
-                  }}
-                  onKeyDown={(event) => {
-                    const offset = offsets[event.key as keyof typeof offsets];
-                    if (!offset) return;
-                    event.preventDefault();
-                    const next = dateKey(Date.parse(date) + offset * dayInMilliseconds);
-                    focusDate.current = true;
-                    setFocused(next);
-                    setMonth(next.slice(0, 7));
-                  }}
-                >
-                  {Number(date.slice(-2))}
-                </button>
-              );
-            })}
-          </div>
-        </div>,
-        toolbar ? document.body : root.current!,
-      )}
+      {open &&
+        first &&
+        createPortal(
+          <div
+            id={id + '-calendar'}
+            className="sales-plan-calendar-popup"
+            role="dialog"
+            aria-label={actionLabel}
+            style={position}
+            ref={popup}
+          >
+            <div className="sales-plan-calendar-month">
+              <button type="button" aria-label="上个月" onClick={() => advanceMonth(-1)}>
+                ‹
+              </button>
+              <strong aria-live="polite">
+                {first.getUTCFullYear()}年{first.getUTCMonth() + 1}月
+              </strong>
+              <button type="button" aria-label="下个月" onClick={() => advanceMonth(1)}>
+                ›
+              </button>
+            </div>
+            <div className="sales-plan-calendar-grid">
+              {weekdays.map((day) => (
+                <span key={day} aria-hidden="true">
+                  {day}
+                </span>
+              ))}
+              {Array.from({ length: 42 }, (_, index) => {
+                const date = dateKey(start + index * dayInMilliseconds);
+                return (
+                  <button
+                    type="button"
+                    key={date}
+                    data-date={date}
+                    data-adjacent={date.slice(0, 7) !== month}
+                    aria-label={date}
+                    aria-pressed={date === value}
+                    aria-current={date === today ? 'date' : undefined}
+                    tabIndex={date === focused ? 0 : -1}
+                    onFocus={() => setFocused(date)}
+                    onClick={() => {
+                      onChange(date);
+                      close(true);
+                    }}
+                    onKeyDown={(event) => {
+                      const offset = offsets[event.key as keyof typeof offsets];
+                      if (!offset) return;
+                      event.preventDefault();
+                      const next = dateKey(Date.parse(date) + offset * dayInMilliseconds);
+                      focusDate.current = true;
+                      setFocused(next);
+                      setMonth(next.slice(0, 7));
+                    }}
+                  >
+                    {Number(date.slice(-2))}
+                  </button>
+                );
+              })}
+            </div>
+          </div>,
+          toolbar ? document.body : root.current!,
+        )}
     </div>
   );
 }

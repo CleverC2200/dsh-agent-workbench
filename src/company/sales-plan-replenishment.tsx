@@ -258,7 +258,16 @@ export function SalesPlanReplenishment({
     .sort((a, b) => compare(cell(a, sort.column), cell(b, sort.column), sort.direction));
   const { pageRows, pagination } = useSalesPlanPage(
     rows,
-    JSON.stringify([activeQuery, warehouse, filter.warehouse.trim(), query, preset, needsOnly, activeOnly, sort]),
+    JSON.stringify([
+      activeQuery,
+      warehouse,
+      filter.warehouse.trim(),
+      query,
+      preset,
+      needsOnly,
+      activeOnly,
+      sort,
+    ]),
   );
   const hasRows = rows.length > 0;
   useLayoutEffect(() => {

@@ -338,7 +338,10 @@ function OrdersList({ detail, clearDetail }: { detail: DetailFilter; clearDetail
       ),
   );
   const selectedRows = rows.filter((order) => selected.has(order.id));
-  const { pageRows, pagination } = useSalesPlanPage(rows, JSON.stringify([detail, query, shortageOnly]));
+  const { pageRows, pagination } = useSalesPlanPage(
+    rows,
+    JSON.stringify([detail, query, shortageOnly]),
+  );
   const allSelected = rows.length > 0 && selectedRows.length === rows.length;
   const reset = () => {
     setDraft('');

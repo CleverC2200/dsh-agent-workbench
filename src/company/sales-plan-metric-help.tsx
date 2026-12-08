@@ -109,7 +109,11 @@ export function SalesPlanMetricHelpProvider({ children }: { children: React.Reac
                         )}
                       </dl>
                     )}
-                    <small>{id in reference.records ? '飞书 · ' + reference.source : '预警分级规则待对应'}</small>
+                    <small>
+                      {id in reference.records
+                        ? '飞书 · ' + reference.source
+                        : '预警分级规则待对应'}
+                    </small>
                   </section>
                 );
               })}

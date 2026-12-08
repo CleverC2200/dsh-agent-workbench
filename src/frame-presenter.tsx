@@ -880,7 +880,9 @@ export function mountFramePresentation(
       >
         {customToolbar ? (
           <div className="agent-workbench-document-custom-toolbar" ref={setToolbarHost} />
-        ) : !titleless && <span className="agent-workbench-document-title">{title}</span>}
+        ) : (
+          !titleless && <span className="agent-workbench-document-title">{title}</span>
+        )}
         {toolbar}
       </header>
     );

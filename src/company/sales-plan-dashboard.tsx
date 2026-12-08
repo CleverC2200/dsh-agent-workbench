@@ -118,7 +118,9 @@ function MonthlyPlanMetric({ title, id }: { title: string; id: MetricId }) {
         {title}
         <SalesPlanMetricHelp title={title} ids={[id]} />
       </dt>
-      <dd aria-label="暂无计划数据" title="暂无计划数据">—</dd>
+      <dd aria-label="暂无计划数据" title="暂无计划数据">
+        —
+      </dd>
     </dl>
   );
 }
@@ -265,7 +267,9 @@ export function SalesPlanDashboard({
                   </p>
                   <MonthlyPlanMetric title="分仓月度出货计划" id="63" />
                   <progress value="20.15" max="100" aria-label="出库进度" />
-                  <p className="sales-plan-note">出库进度 20.15% <SalesPlanMetricHelp title="出库进度" ids={['outProgress']} /></p>
+                  <p className="sales-plan-note">
+                    出库进度 20.15% <SalesPlanMetricHelp title="出库进度" ids={['outProgress']} />
+                  </p>
                 </article>
                 <article className="sales-plan-metric">
                   <h3 className="sales-plan-metric-caption">
@@ -276,7 +280,9 @@ export function SalesPlanDashboard({
                   </p>
                   <MonthlyPlanMetric title="分仓月度调拨计划" id="64" />
                   <progress value="19.96" max="100" aria-label="入库进度" />
-                  <p className="sales-plan-note">入库进度 19.96% <SalesPlanMetricHelp title="入库进度" ids={['inProgress']} /></p>
+                  <p className="sales-plan-note">
+                    入库进度 19.96% <SalesPlanMetricHelp title="入库进度" ids={['inProgress']} />
+                  </p>
                 </article>
                 <article className="sales-plan-metric">
                   <h3 className="sales-plan-metric-caption">
@@ -378,7 +384,11 @@ export function SalesPlanDashboard({
                     {item.title}
                     <SalesPlanMetricHelp
                       title={item.title}
-                      ids={item.tone === 'brand' ? ['8', 'openedDemand', 'openedShip', 'openedGap'] : ['unopenedOrder', 'unopenedGap']}
+                      ids={
+                        item.tone === 'brand'
+                          ? ['8', 'openedDemand', 'openedShip', 'openedGap']
+                          : ['unopenedOrder', 'unopenedGap']
+                      }
                     />
                   </h3>
                   <div className="sales-plan-order-body">
