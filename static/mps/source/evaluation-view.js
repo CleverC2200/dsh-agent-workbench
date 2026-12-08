@@ -566,7 +566,12 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         替换品历史源记录数: row.historyReferenceRows,
         历史合计数量: row.historyQuantity,
         替换系数: row.historyCode ? (row.historyFactor === undefined ? 1 : row.historyFactor) : '',
-        ...Object.fromEntries(plannedFields.map((field, index) => [labels[index], row[field]])),
+        ...Object.fromEntries(
+          plannedFields.map((field, index) => [
+            labels[index],
+            step === 'report' ? displayValue(row, field) : row[field],
+          ]),
+        ),
         ...delistedDownloadFields(row),
         期初库存来源: row.openingInventorySource,
         既有库存变动来源: row.inventoryMovementSource,
