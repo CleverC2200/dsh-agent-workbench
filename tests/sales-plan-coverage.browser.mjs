@@ -50,7 +50,10 @@ function App(){
   draft:{invoke:async(query)=>{window.coverageCalls.draft++;if(query.draft){window.coverageCalls.draftWrite++;window.localDrafts[query.versionId]=query.draft;}return {draft:window.localDrafts[query.versionId]??null}}},
   versions:{invoke:async()=>[]},logs:{invoke:async()=>[]},compare:{invoke:async()=>[]},
   skuQuotes:{invoke:async({skuCodes})=>skuCodes.filter(code=>code==='10004778').map(skuCode=>({skuCode,skuName:'新增测试商品',productCategName:'汤圆',price:localStorage.getItem('coverage-latest-price')??'295.00'}))},
-  reportFacts:{invoke:async({planId,versionId,resolveAreaName})=>({planId,versionId,month:'2026-10',...(resolveAreaName?{fallbackAreaName:'补查大区'}:{}),rows:window.exportBehavior==='unread-facts'?[]:[sku(versionId).skuCode,...(window.exportBehavior==='added-at-province'?['10004778']:[])].map(skuCode=>({skuCode,grading:'FACTORY_WH',inventoryOrganization:versionId==='v1'?'补查库存组织':'总部库存',customerType:'经销商',customerGroup:'组',materialGroupCode:'0001',materialGroupName:'组'}))})},
+  reportFacts:{invoke:async({planId,versionId,resolveAreaName})=>{
+    if(window.exportBehavior==='restricted'&&versionId==='v2')throw Object.assign(Error('ROW_SCOPE_DENIED'),{name:'BackendHttpError',status:502,code:'ROW_SCOPE_DENIED'});
+    return {planId,versionId,month:'2026-10',...(resolveAreaName?{fallbackAreaName:'补查大区'}:{}),rows:window.exportBehavior==='unread-facts'?[]:[sku(versionId).skuCode,...(window.exportBehavior==='added-at-province'?['10004778']:[])].map(skuCode=>({skuCode,grading:'FACTORY_WH',inventoryOrganization:versionId==='v1'?'补查库存组织':'总部库存',customerType:'经销商',customerGroup:'组',materialGroupCode:'0001',materialGroupName:'组'}))};
+  }},
   versionSkus:{invoke:async({versionId,signal})=>{
    signal?.throwIfAborted();window.coverageCalls.sku.push({versionId,mode});
    const behavior=window.exportBehavior;
@@ -61,6 +64,7 @@ function App(){
     if(behavior==='partial'&&versionId==='v3')return [];
     if(behavior==='foreign'&&versionId==='v3')return [sku('foreign-version')];
     if(behavior==='failed'&&versionId==='v3')throw Error('fixture detail request failed');
+    if(behavior==='all-denied'||(behavior==='restricted'&&versionId==='v3'))throw Object.assign(Error('SALES_PLAN_FORBIDDEN'),{name:'BackendHttpError',status:403,code:'SALES_PLAN_FORBIDDEN'});
     if(behavior==='added-at-province')return [{...sku(versionId),regionConfirmedQty:'20',regionConfirmedAmount:'200',provinceConfirmedQty:'20',provinceConfirmedAmount:'200'},{...sku(versionId),id:'added-'+versionId,skuCode:'10004778',baseQty:'0',corrBaseQty:null,qty:'0',amtBase:'0',amt:'0',price:'295.00',provinceConfirmedQty:'12',provinceConfirmedAmount:'3540.00'}];
     if(behavior==='precise')return [{...sku(versionId),qty:'9007199254740993.125',amt:'123456789012345.6789'}];
    }
@@ -378,6 +382,69 @@ test(
     assert.deepEqual(pageErrors, []);
     assert.equal(externalRequests(), 0);
     assert.equal(await page.evaluate(() => window.coverageCalls.write), 0);
+  },
+);
+
+test(
+  'monthly export downloads authorized rows, reports omissions and recovers from a stalled read',
+  { timeout: 30000 },
+  async (t) => {
+    const { page } = await openWorkbench(t);
+    await page.getByRole('button', { name: '切换到完整读取的测试上下文' }).click();
+    await expect(
+      page.locator('[data-testid^="regional-approval-month-plan-"]').first(),
+    ).toContainText('¥200');
+    const downloadButton = page.getByRole('button', { name: '导出月度计划报表', exact: true });
+    await page.evaluate(() => {
+      window.exportBehavior = 'restricted';
+    });
+    const pending = page.waitForEvent('download');
+    await downloadButton.click();
+    const download = await pending;
+    const workbook = XLSX.read(await readFile(await download.path()), { type: 'buffer' });
+    const rows = XLSX.utils
+      .sheet_to_json(workbook.Sheets['月度计划'], {
+        header: 1,
+        defval: null,
+      })
+      .slice(1);
+    assert.deepEqual(
+      rows.map((row) => row[8]),
+      ['d1', 'd2'],
+    );
+    assert.equal(rows[0][11], '0001');
+    for (const column of [0, 2, 6, 7, 11, 12]) assert.equal(rows[1][column], null);
+    assert.equal(rows[1][13], 'skuv2');
+    assert.equal(rows[1][18], 20);
+    await expect(
+      page.getByRole('alert').filter({ hasText: '已跳过无权读取的计划或明细' }),
+    ).toBeVisible();
+    await expect(page.getByText(/对应单元格已留空/)).toBeVisible();
+
+    const extraDownloads = [];
+    page.on('download', (file) => extraDownloads.push(file.suggestedFilename()));
+    await page.evaluate(() => {
+      window.exportBehavior = 'all-denied';
+    });
+    await downloadButton.click();
+    await expect(
+      page.getByRole('alert').filter({ hasText: '当前权限范围内没有可导出的月度计划' }),
+    ).toBeVisible();
+    await expect(downloadButton).toBeEnabled();
+
+    await page.evaluate(() => {
+      window.exportBehavior = 'held';
+      const timeout = AbortSignal.timeout;
+      AbortSignal.timeout = (millis) =>
+        timeout.call(AbortSignal, millis === 120_000 ? 150 : millis);
+    });
+    await downloadButton.click();
+    await expect(
+      page.getByRole('alert').filter({ hasText: '报表读取超时，未生成文件' }),
+    ).toBeVisible();
+    await expect(downloadButton).toBeEnabled();
+    assert.deepEqual(extraDownloads, []);
+    await page.evaluate(() => window.exportReleases.forEach((release) => release()));
   },
 );
 

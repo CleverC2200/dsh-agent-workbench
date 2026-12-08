@@ -143,11 +143,13 @@ function reportClient(readFacts) {
 test('unified report reads authorized version facts before final scope verification and prefers monthly dimensions', async () => {
   const calls = [];
   const client = reportClient(async (query) => calls.push(query));
-  const rows = await m.readAllSalesPlanMonthlyReport(client, {
+  const { rows, skippedScope, omittedFacts } = await m.readAllSalesPlanMonthlyReport(client, {
     signal: new AbortController().signal,
     statusText: () => '审批完成',
   });
   assert.equal(calls.length, 2);
+  assert.equal(skippedScope, false);
+  assert.equal(omittedFacts, false);
   assert.equal(rows[0][0], '工厂级');
   assert.deepEqual(rows[0].slice(18).map(Number), [300, -200, -150, 150, 34512, 17256]);
   assert(calls.every((query) => query.signal instanceof AbortSignal && !('dealerCode' in query)));
@@ -166,14 +168,14 @@ test('unified report requests a fallback area only for an unnamed plan and prese
       signal: new AbortController().signal,
       statusText: () => '审批完成',
     });
-  assert.equal((await read())[0][3], '大区');
+  assert.equal((await read()).rows[0][3], '大区');
   assert.equal(
     calls.some((query) => query.resolveAreaName),
     false,
   );
   calls.length = 0;
   client.inputs[0].plan.areaName = ' ';
-  assert.equal((await read())[0][3], '华南经销大区');
+  assert.equal((await read()).rows[0][3], '华南经销大区');
   assert.deepEqual(
     calls.filter((query) => query.resolveAreaName).map((query) => query.planId),
     [client.inputs[0].plan.planId],
@@ -181,6 +183,73 @@ test('unified report requests a fallback area only for an unnamed plan and prese
   assert(calls.every((query) => !('dealerCode' in query) && !('provinceCode' in query)));
   client.reportFacts.invoke = readFacts;
   await assert.rejects(read(), { code: 'INCOMPLETE_REPORT_FACTS' });
+});
+
+const backendFailure = (status, code) =>
+  Object.assign(new Error(code), { name: 'BackendHttpError', status, code });
+
+const readReport = (client) =>
+  m.readAllSalesPlanMonthlyReport(client, {
+    signal: new AbortController().signal,
+    statusText: () => '审批完成',
+  });
+
+test('authorized plans still export when other plans or supplemental facts are denied', async () => {
+  const client = reportClient(async ({ planId }) => {
+    if (planId.startsWith('Z')) throw backendFailure(502, 'ROW_SCOPE_DENIED');
+  });
+  const readSkus = client.versionSkus.invoke;
+  client.versionSkus.invoke = async (query) => {
+    if (query.versionId.startsWith('v-M')) throw backendFailure(403, 'SALES_PLAN_FORBIDDEN');
+    return readSkus(query);
+  };
+
+  const { rows, skippedScope, omittedFacts } = await readReport(client);
+  assert.equal(rows.length, 1);
+  assert.equal(skippedScope, true);
+  assert.equal(omittedFacts, true);
+  for (const index of [0, 2, 6, 7, 11, 12]) assert.equal(rows[0][index], '');
+  assert.equal(rows[0][13], '10006285');
+  assert.deepEqual(rows[0].slice(18).map(Number), [300, -200, -150, 150, 34512, 17256]);
+});
+
+test('successful facts from another readable version fill the same month customer and SKU', async () => {
+  const client = reportClient(async ({ planId }) => {
+    if (planId.startsWith('Z')) throw backendFailure(403, 'ROW_SCOPE_DENIED');
+  });
+
+  const { rows, skippedScope, omittedFacts } = await readReport(client);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0][0], '工厂级');
+  assert.deepEqual(rows[0].slice(18).map(Number), [300, -200, -150, 150, 34512, 17256]);
+  assert.equal(skippedScope, false);
+  assert.equal(omittedFacts, false);
+});
+
+test('denied list scopes and SKU details yield an empty result without exposing rows', async () => {
+  const client = reportClient();
+  const list = client.list.invoke;
+  client.list.invoke = async (query) => {
+    if (query.orderType === 'M') throw backendFailure(403, 'SALES_PLAN_FORBIDDEN');
+    return list(query);
+  };
+  client.versionSkus.invoke = async () => {
+    throw backendFailure(403, 'SALES_PLAN_FORBIDDEN');
+  };
+  client.reportFacts.invoke = async () => assert.fail('Must not read facts for a denied plan');
+
+  assert.deepEqual(await readReport(client), { rows: [], skippedScope: true, omittedFacts: false });
+});
+
+test('a revoked plan permission during supplemental reads excludes the plan', async () => {
+  const client = reportClient(async ({ planId }) => {
+    if (planId.startsWith('Z')) throw backendFailure(403, 'SALES_PLAN_FORBIDDEN');
+  });
+  const { rows, skippedScope, omittedFacts } = await readReport(client);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].slice(18).map(Number), [300, 0, 0, 300, 34512, 34512]);
+  assert.equal(skippedScope, true);
+  assert.equal(omittedFacts, false);
 });
 
 test('version changes during report enrichment fail the final scope check', async () => {

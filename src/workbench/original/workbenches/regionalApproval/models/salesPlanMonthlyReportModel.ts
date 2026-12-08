@@ -5,6 +5,7 @@ import type {
   GeaSalesPlanReportFacts,
 } from '../../../contracts.ts';
 import type { WorkbenchHost } from '../../../bridge.ts';
+import { isBackendHttpError } from '../../../http-error.ts';
 import {
   addExactDecimals,
   multiplyExactDecimals,
@@ -124,28 +125,92 @@ const planSnapshot = (plan: GeaSalesPlanListItem | undefined) =>
 
 type ReportClient = Pick<WorkbenchHost['salesPlan'], 'periods' | 'list' | 'versionSkus'>;
 
+export function salesPlanReportScopeDenied(error: unknown): boolean {
+  return (
+    isBackendHttpError(error) && (error.status === 403 || error.code === 'SALES_PLAN_FORBIDDEN')
+  );
+}
+
+const reportFactPermissionCodes = new Set([
+  'ROW_SCOPE_DENIED',
+  'RETURN_SCOPE_INCOMPATIBLE',
+  'NO_RETURN_COLUMN_ALLOWED',
+]);
+
+const unavailableReportFacts: SalesPlanMonthlyReportFacts = {
+  grading: null,
+  inventoryOrganization: null,
+  customerType: null,
+  customerGroup: null,
+  materialGroupCode: null,
+  materialGroupName: null,
+};
+
+const skippedReportScope = Symbol('skippedReportScope');
+
+async function readReportScope<T>(
+  read: () => Promise<T>,
+  signal: AbortSignal,
+  onDenied?: () => void,
+): Promise<T | typeof skippedReportScope> {
+  try {
+    return await read();
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!onDenied || !salesPlanReportScopeDenied(error)) throw error;
+    onDenied();
+    return skippedReportScope;
+  }
+}
+
 export async function readAllSalesPlanMonthlyReport(
   client: ReportClient & Pick<WorkbenchHost['salesPlan'], 'reportFacts'>,
   {
     signal,
     statusText,
   }: { signal: AbortSignal; statusText: (plan: GeaSalesPlanListItem) => string },
-): Promise<SalesPlanMonthlyReportRow[]> {
+): Promise<{
+  rows: SalesPlanMonthlyReportRow[];
+  skippedScope: boolean;
+  omittedFacts: boolean;
+}> {
   const reader = client.reportFacts;
   if (!reader) throw new SalesPlanMonthlyReportError('REPORT_HOST_UPDATE_REQUIRED');
   const facts = new Map<string, { monthly: boolean; value: SalesPlanMonthlyReportFacts }>();
+  const restrictedFactKeys = new Set<string>();
+  let skippedScope = false;
+  const onScopeDenied = () => {
+    skippedScope = true;
+  };
   const sources = await readSalesPlanReportSources(client, {
     signal,
+    onScopeDenied,
     collectFacts: async (source, active) => {
       const resolveAreaName = !source.plan.areaName?.trim();
-      const result = await reader.invoke({
-        planId: source.plan.planId,
-        versionId: source.plan.versionId,
-        ...(resolveAreaName ? { resolveAreaName: true } : {}),
-        signal: active,
-      });
+      let result: GeaSalesPlanReportFacts;
+      try {
+        result = await reader.invoke({
+          planId: source.plan.planId,
+          versionId: source.plan.versionId,
+          ...(resolveAreaName ? { resolveAreaName: true } : {}),
+          signal: active,
+        });
+      } catch (error) {
+        active.throwIfAborted();
+        if (isBackendHttpError(error) && reportFactPermissionCodes.has(error.code)) {
+          for (const sku of source.skus)
+            restrictedFactKeys.add(
+              JSON.stringify([source.month, source.plan.dealerCode, sku.skuCode]),
+            );
+          return;
+        }
+        if (!salesPlanReportScopeDenied(error)) throw error;
+        onScopeDenied();
+        return false;
+      }
       active.throwIfAborted();
       if (
+        !result ||
         result.planId !== source.plan.planId ||
         result.versionId !== source.plan.versionId ||
         result.month !== source.month ||
@@ -166,11 +231,21 @@ export async function readAllSalesPlanMonthlyReport(
       }
     },
   });
-  return salesPlanAllMonthlyReportRows(
+  const rows = salesPlanAllMonthlyReportRows(
     sources,
-    (month, customer, sku) => facts.get(JSON.stringify([month, customer, sku]))?.value,
+    (month, customer, sku) => {
+      const key = JSON.stringify([month, customer, sku]);
+      return (
+        facts.get(key)?.value ?? (restrictedFactKeys.has(key) ? unavailableReportFacts : undefined)
+      );
+    },
     statusText,
   );
+  return {
+    rows,
+    skippedScope,
+    omittedFacts: [...restrictedFactKeys].some((key) => !facts.has(key)),
+  };
 }
 
 export async function readSalesPlanMonthlyReportSources(
@@ -195,10 +270,15 @@ async function readSalesPlanReportSources(
     month,
     signal,
     collectFacts,
+    onScopeDenied,
   }: {
     month?: string;
     signal: AbortSignal;
-    collectFacts?: (source: SalesPlanReportMonthSource, signal: AbortSignal) => Promise<void>;
+    collectFacts?: (
+      source: SalesPlanReportMonthSource,
+      signal: AbortSignal,
+    ) => Promise<false | void>;
+    onScopeDenied?: () => void;
   },
 ): Promise<SalesPlanReportMonthSource[]> {
   const cancellation = new AbortController();
@@ -227,13 +307,24 @@ async function readSalesPlanReportSources(
     }
     const plans = new Map<string, GeaSalesPlanListItem>();
     const versions = new Set<string>();
+    const deniedScopes: string[] = [];
     for (const periodId of periodMonths.keys()) {
       for (const orderType of ['M', 'Z'] as const) {
-        const page = await readPages(
-          (pageNo) =>
-            client.list.invoke({ periodId, orderType, pageNo, pageSize: 200, signal: active }),
+        const page = await readReportScope(
+          () =>
+            readPages(
+              (pageNo) =>
+                client.list.invoke({ periodId, orderType, pageNo, pageSize: 200, signal: active }),
+              active,
+            ),
           active,
+          onScopeDenied &&
+            (() => {
+              deniedScopes.push(JSON.stringify([periodId, orderType]));
+              onScopeDenied();
+            }),
         );
+        if (page === skippedReportScope) continue;
         for (const plan of page) {
           if (
             !plan.planId ||
@@ -250,7 +341,7 @@ async function readSalesPlanReportSources(
         }
       }
     }
-    return { periodMonths, plans };
+    return { periodMonths, plans, deniedScopes };
   };
   const before = await scan();
   const plans = [...before.plans.values()];
@@ -261,8 +352,13 @@ async function readSalesPlanReportSources(
       active.throwIfAborted();
       const index = next++;
       const plan = plans[index];
-      const skus = await client.versionSkus.invoke({ versionId: plan.versionId, signal: active });
+      const skus = await readReportScope(
+        () => client.versionSkus.invoke({ versionId: plan.versionId, signal: active }),
+        active,
+        onScopeDenied,
+      );
       active.throwIfAborted();
+      if (skus === skippedReportScope) continue;
       if (
         !Array.isArray(skus) ||
         !Number.isSafeInteger(plan.skuCount) ||
@@ -275,26 +371,26 @@ async function readSalesPlanReportSources(
         throw new SalesPlanMonthlyReportError('INCOMPLETE_REPORT_SKUS');
       const sourceMonth = before.periodMonths.get(plan.periodId);
       if (!sourceMonth) throw new SalesPlanMonthlyReportError('INVALID_REPORT_PERIOD');
-      sources[index] = { month: sourceMonth, plan, skus: skus.map((sku) => ({ ...sku })) };
-      await collectFacts?.(sources[index], active);
+      const source = { month: sourceMonth, plan, skus: skus.map((sku) => ({ ...sku })) };
+      if ((await collectFacts?.(source, active)) !== false) sources[index] = source;
     }
   });
   try {
     await Promise.all(workers);
   } catch (error) {
     cancellation.abort(error);
-    await Promise.allSettled(workers);
     throw error;
   }
   const after = await scan();
   if (
     JSON.stringify([...before.periodMonths].sort()) !==
       JSON.stringify([...after.periodMonths].sort()) ||
+    JSON.stringify(before.deniedScopes.sort()) !== JSON.stringify(after.deniedScopes.sort()) ||
     before.plans.size !== after.plans.size ||
     [...before.plans].some(([id, plan]) => planSnapshot(plan) !== planSnapshot(after.plans.get(id)))
   )
     throw new SalesPlanMonthlyReportError('REPORT_VERSION_CHANGED');
-  return sources;
+  return sources.filter(Boolean);
 }
 
 export function salesPlanAllMonthlyReportRows(
@@ -443,6 +539,7 @@ export function salesPlanMonthlyReportRows(
             )
           : '0';
       const correctedQty = addExactDecimals([monthlyQty, consensusQty]);
+      const emptyFact = facts === unavailableReportFacts ? '' : 0;
       return [
         gradingLabel(facts.grading),
         text(plan.baseName, '所属基地'),
@@ -450,13 +547,13 @@ export function salesPlanMonthlyReportRows(
         text(plan.areaName ?? null, '大区') || text(facts.fallbackAreaName ?? null, '大区'),
         text(plan.provinceName, '省区'),
         text(plan.orgName, '区域名称'),
-        text(facts.customerType, '客户类型') || 0,
-        text(facts.customerGroup, '客户组名称') || 0,
+        text(facts.customerType, '客户类型') || emptyFact,
+        text(facts.customerGroup, '客户组名称') || emptyFact,
         plan.dealerCode!,
         text(plan.dealerName, '客户名称') || 0,
         text(sku.productCategName, '产品大类') || 0,
-        text(facts.materialGroupCode, '物料组编码') || 0,
-        text(facts.materialGroupName, '物料组名称') || 0,
+        text(facts.materialGroupCode, '物料组编码') || emptyFact,
+        text(facts.materialGroupName, '物料组名称') || emptyFact,
         sku.skuCode,
         text(sku.materialDescription ?? sku.skuName, '产品名称') || 0,
         monthly ? statusText(monthly.plan) : 0,
