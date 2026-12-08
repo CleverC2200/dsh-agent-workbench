@@ -296,6 +296,11 @@ test('fast CLI keeps development tests and performs only checks when CI owns the
       ...commands.slice(0, -2),
       'check:official-input',
     ]);
+    assert.deepEqual(call('--checks-only', '--knowledge-verified'), commands.slice(1, -1));
+    assert.deepEqual(call('--checks-only', '--knowledge-verified', '--declarations-in-build'), [
+      ...commands.slice(1, -2),
+      'check:official-input',
+    ]);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }

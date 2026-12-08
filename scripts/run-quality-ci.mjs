@@ -204,6 +204,7 @@ try {
               '.',
               '--config',
               'agent-knowledge.json',
+              '--source-only',
             ]),
         },
         {
@@ -330,6 +331,7 @@ try {
             'quality:fast',
             '--',
             '--checks-only',
+            '--knowledge-verified',
             ...(plan.build ? ['--declarations-in-build'] : []),
           ]),
       },
