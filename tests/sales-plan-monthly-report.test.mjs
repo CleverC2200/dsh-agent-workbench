@@ -143,11 +143,13 @@ function reportClient(readFacts) {
 test('unified report reads authorized version facts before final scope verification and prefers monthly dimensions', async () => {
   const calls = [];
   const client = reportClient(async (query) => calls.push(query));
-  const rows = await m.readAllSalesPlanMonthlyReport(client, {
+  const { rows, skippedScope, omittedFacts } = await m.readAllSalesPlanMonthlyReport(client, {
     signal: new AbortController().signal,
     statusText: () => '审批完成',
   });
   assert.equal(calls.length, 2);
+  assert.equal(skippedScope, false);
+  assert.equal(omittedFacts, false);
   assert.equal(rows[0][0], '工厂级');
   assert.deepEqual(rows[0].slice(18).map(Number), [300, -200, -150, 150, 34512, 17256]);
   assert(calls.every((query) => query.signal instanceof AbortSignal && !('dealerCode' in query)));
@@ -166,14 +168,14 @@ test('unified report requests a fallback area only for an unnamed plan and prese
       signal: new AbortController().signal,
       statusText: () => '审批完成',
     });
-  assert.equal((await read())[0][3], '大区');
+  assert.equal((await read()).rows[0][3], '大区');
   assert.equal(
     calls.some((query) => query.resolveAreaName),
     false,
   );
   calls.length = 0;
   client.inputs[0].plan.areaName = ' ';
-  assert.equal((await read())[0][3], '华南经销大区');
+  assert.equal((await read()).rows[0][3], '华南经销大区');
   assert.deepEqual(
     calls.filter((query) => query.resolveAreaName).map((query) => query.planId),
     [client.inputs[0].plan.planId],
@@ -181,6 +183,73 @@ test('unified report requests a fallback area only for an unnamed plan and prese
   assert(calls.every((query) => !('dealerCode' in query) && !('provinceCode' in query)));
   client.reportFacts.invoke = readFacts;
   await assert.rejects(read(), { code: 'INCOMPLETE_REPORT_FACTS' });
+});
+
+const backendFailure = (status, code) =>
+  Object.assign(new Error(code), { name: 'BackendHttpError', status, code });
+
+const readReport = (client) =>
+  m.readAllSalesPlanMonthlyReport(client, {
+    signal: new AbortController().signal,
+    statusText: () => '审批完成',
+  });
+
+test('authorized plans still export when other plans or supplemental facts are denied', async () => {
+  const client = reportClient(async ({ planId }) => {
+    if (planId.startsWith('Z')) throw backendFailure(502, 'ROW_SCOPE_DENIED');
+  });
+  const readSkus = client.versionSkus.invoke;
+  client.versionSkus.invoke = async (query) => {
+    if (query.versionId.startsWith('v-M')) throw backendFailure(403, 'SALES_PLAN_FORBIDDEN');
+    return readSkus(query);
+  };
+
+  const { rows, skippedScope, omittedFacts } = await readReport(client);
+  assert.equal(rows.length, 1);
+  assert.equal(skippedScope, true);
+  assert.equal(omittedFacts, true);
+  for (const index of [0, 2, 6, 7, 11, 12]) assert.equal(rows[0][index], '');
+  assert.equal(rows[0][13], '10006285');
+  assert.deepEqual(rows[0].slice(18).map(Number), [300, -200, -150, 150, 34512, 17256]);
+});
+
+test('successful facts from another readable version fill the same month customer and SKU', async () => {
+  const client = reportClient(async ({ planId }) => {
+    if (planId.startsWith('Z')) throw backendFailure(403, 'ROW_SCOPE_DENIED');
+  });
+
+  const { rows, skippedScope, omittedFacts } = await readReport(client);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0][0], '工厂级');
+  assert.deepEqual(rows[0].slice(18).map(Number), [300, -200, -150, 150, 34512, 17256]);
+  assert.equal(skippedScope, false);
+  assert.equal(omittedFacts, false);
+});
+
+test('denied list scopes and SKU details yield an empty result without exposing rows', async () => {
+  const client = reportClient();
+  const list = client.list.invoke;
+  client.list.invoke = async (query) => {
+    if (query.orderType === 'M') throw backendFailure(403, 'SALES_PLAN_FORBIDDEN');
+    return list(query);
+  };
+  client.versionSkus.invoke = async () => {
+    throw backendFailure(403, 'SALES_PLAN_FORBIDDEN');
+  };
+  client.reportFacts.invoke = async () => assert.fail('Must not read facts for a denied plan');
+
+  assert.deepEqual(await readReport(client), { rows: [], skippedScope: true, omittedFacts: false });
+});
+
+test('a revoked plan permission during supplemental reads excludes the plan', async () => {
+  const client = reportClient(async ({ planId }) => {
+    if (planId.startsWith('Z')) throw backendFailure(403, 'SALES_PLAN_FORBIDDEN');
+  });
+  const { rows, skippedScope, omittedFacts } = await readReport(client);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].slice(18).map(Number), [300, 0, 0, 300, 34512, 34512]);
+  assert.equal(skippedScope, true);
+  assert.equal(omittedFacts, false);
 });
 
 test('version changes during report enrichment fail the final scope check', async () => {
@@ -260,7 +329,37 @@ test('monthly report merges customer SKU rows and preserves the confirmed 24 col
   assert.deepEqual(rows[0].slice(0, 3), ['工厂级', '郑州', '郑州总库存组织']);
 });
 
-test('approved correction-only reductions retain negative corrected quantity and effective version amount', () => {
+test('a correction awaiting category approval uses the frozen monthly baseline when the monthly SKU is not readable', () => {
+  const correction = plan('Z', '1', 4);
+  for (const corrBaseQty of ['600.000', null]) {
+    const [row] = m.salesPlanMonthlyReportRows(
+      '2026-12',
+      [
+        {
+          plan: correction,
+          skus: [
+            sku(correction, {
+              skuCode: '10002576',
+              baseQty: '-73.000',
+              qty: '600.000',
+              corrBaseQty,
+              amt: '35574.00',
+              price: '59.2900',
+              adjAddQty: '0.000',
+              adjCutQty: '73.000',
+              areaConfirmedQty: '527.000',
+            }),
+          ],
+        },
+      ],
+      () => dimensions,
+      () => '大区已审批',
+    );
+    assert.deepEqual(row.slice(18).map(Number), [600, -73, 0, 600, 35574, 35574]);
+  }
+});
+
+test('approved correction-only reductions apply to the frozen monthly quantity and amount', () => {
   for (const status of [5, 10]) {
     const correction = sources()[1];
     correction.plan.status = status;
@@ -271,8 +370,20 @@ test('approved correction-only reductions retain negative corrected quantity and
       () => dimensions,
       () => '审批完成',
     );
-    assert.deepEqual(row.slice(18), ['0', '-200', '-150', '-150', '0', '-18000.00']);
+    assert.deepEqual(row.slice(18).map(Number), [300, -200, -150, 150, 34512, 18000]);
   }
+});
+
+test('derived totals can still be negative when the readable monthly plan and correction differ', () => {
+  const input = sources();
+  Object.assign(input[0].skus[0], { qty: '0', amt: '0' });
+  const [row] = m.salesPlanMonthlyReportRows(
+    '2026-11',
+    input,
+    () => dimensions,
+    () => '',
+  );
+  assert.deepEqual(row.slice(18).map(Number), [0, -200, -150, -150, 0, -17256]);
 });
 
 test('monthly report uses the existing whole-piece confirmation before computing line amounts', () => {
@@ -465,6 +576,7 @@ test('new SKUs with two empty predecessor fields use the saved confirmation and 
             qty: '0',
             baseQty: '0',
             corrBaseQty: '0',
+            amt: '0.00',
             price: '295.00',
             regionConfirmedQty: '12',
             categoryConfirmedQty: '12',

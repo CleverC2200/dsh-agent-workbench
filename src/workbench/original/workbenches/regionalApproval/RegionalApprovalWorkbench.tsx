@@ -18,7 +18,11 @@ import type {
 
 import { salesPlanQueueStatusText, salesPlanStatusText } from './regionalApprovalQueryModel.ts';
 import { SALES_PLAN_RETURN_CODES } from '../../salesPlanWorkflow.ts';
-import { readAllSalesPlanMonthlyReport } from './models/salesPlanMonthlyReportModel.ts';
+import {
+  readAllSalesPlanMonthlyReport,
+  salesPlanReportScopeDenied,
+} from './models/salesPlanMonthlyReportModel.ts';
+import { isBackendHttpError } from '../../http-error.ts';
 import { downloadSalesPlanMonthlyReport } from './models/salesPlanMonthlyReportDownload.ts';
 import { useSalesPlanAccess } from './hooks/useSalesPlanAccess.ts';
 import {
@@ -2335,46 +2339,68 @@ const RegionalApprovalWorkbench: React.FC<{
   const exportQueue = async () => {
     if (exportRequestRef.current) return;
     const request = new AbortController();
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(120_000)]);
+    const timeout = AbortSignal.timeout(120_000);
+    const signal = AbortSignal.any([request.signal, timeout]);
     exportRequestRef.current = request;
     setExporting(true);
     setExportFeedback(undefined);
+    const cancelled = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
     try {
-      const rows = await readAllSalesPlanMonthlyReport(reportClient ?? salesPlan, {
-        signal,
-        statusText: (plan) => salesPlanStatusText(plan.status, plan.planTypeCode, t),
-      });
+      const { rows, skippedScope, omittedFacts } = await Promise.race([
+        readAllSalesPlanMonthlyReport(reportClient ?? salesPlan, {
+          signal,
+          statusText: (plan) => salesPlanStatusText(plan.status, plan.planTypeCode, t),
+        }),
+        cancelled,
+      ]);
       signal.throwIfAborted();
       if (!rows.length) {
         setExportFeedback({
           type: 'warning',
-          message: t('common.assistantSurface.regionalApproval.exportFeedback.emptyAll'),
+          message: t(
+            skippedScope
+              ? 'common.assistantSurface.regionalApproval.exportFeedback.emptyRestricted'
+              : 'common.assistantSurface.regionalApproval.exportFeedback.emptyAll',
+          ),
         });
         return;
       }
-      await downloadSalesPlanMonthlyReport(rows, { signal });
-      setExportFeedback({
-        type: 'success',
-        message: t('common.assistantSurface.regionalApproval.exportFeedback.successAll', {
+      await Promise.race([downloadSalesPlanMonthlyReport(rows, { signal }), cancelled]);
+      const messages = [
+        t('common.assistantSurface.regionalApproval.exportFeedback.successAll', {
           count: rows.length,
         }),
+      ];
+      if (skippedScope)
+        messages.push(t('common.assistantSurface.regionalApproval.exportFeedback.skippedScope'));
+      if (omittedFacts)
+        messages.push(t('common.assistantSurface.regionalApproval.exportFeedback.omittedFacts'));
+      setExportFeedback({
+        type: skippedScope || omittedFacts ? 'warning' : 'success',
+        message: messages.join(' '),
       });
     } catch (error) {
       if (!request.signal.aborted) {
-        const message = error instanceof Error ? error.message : '';
-        const unpublished =
-          /FIELD_NOT_PUBLISHED|RESOURCE_NOT_PUBLISHED|NO_RETURN_COLUMN_ALLOWED/.test(message);
+        const code = isBackendHttpError(error)
+          ? error.code
+          : error instanceof Error
+            ? error.message
+            : '';
+        let feedback = 'failedAll';
+        if (timeout.aborted) feedback = 'timeout';
+        else if (isBackendHttpError(error) && error.status === 401) feedback = 'sessionExpired';
+        else if (salesPlanReportScopeDenied(error)) feedback = 'permissionDenied';
+        else if (['FIELD_NOT_PUBLISHED', 'RESOURCE_NOT_PUBLISHED'].includes(code))
+          feedback = 'unpublished';
         setExportFeedback({
           type: 'error',
-          message: t(
-            unpublished
-              ? 'common.assistantSurface.regionalApproval.exportFeedback.unpublished'
-              : 'common.assistantSurface.regionalApproval.exportFeedback.failedAll',
-          ),
+          message: t(`common.assistantSurface.regionalApproval.exportFeedback.${feedback}`),
         });
       }
-      request.abort();
     } finally {
+      request.abort();
       if (exportRequestRef.current === request) {
         exportRequestRef.current = null;
         if (exportMountedRef.current) setExporting(false);

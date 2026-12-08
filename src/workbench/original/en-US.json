@@ -496,6 +496,12 @@
         "missingData": "The current page has missing identifiers or invalid quantities or amounts. Refresh and retry.",
         "emptyAll": "No readable monthly plans are available for this account.",
         "successAll": "Exported {{count}} customer-product rows across all readable months.",
+        "emptyRestricted": "No monthly plans are available within your access scope. No file was created.",
+        "skippedScope": "Plans or details outside your access scope were skipped.",
+        "omittedFacts": "Some supplementary report data is outside your access scope. Those cells were left blank.",
+        "permissionDenied": "You do not have permission to read this report. Contact your data administrator.",
+        "timeout": "The report request timed out. No file was created. Try again later.",
+        "sessionExpired": "Your session expired. Sign in again to export the report.",
         "unpublished": "Required report fields are not available. Ask the data administrator to publish them and retry; no file was created.",
         "failedAll": "Report data could not be read completely or the plan version changed. Retry; no file was created."
       },
