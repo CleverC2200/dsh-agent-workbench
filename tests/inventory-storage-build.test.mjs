@@ -82,6 +82,7 @@ test('the opaque inventory build keeps memory storage after repository formattin
   await cp('scripts/build-inventory.mjs', join(workbench, 'scripts/build-inventory.mjs'));
   await cp('scripts/build-output.mjs', join(workbench, 'scripts/build-output.mjs'));
   await cp('scripts/sql-config-build.mjs', join(workbench, 'scripts/sql-config-build.mjs'));
+  await cp('src/shared', join(workbench, 'src/shared'), { recursive: true });
   await cp('business/shared', join(workbench, 'business/shared'), {
     recursive: true,
   });
