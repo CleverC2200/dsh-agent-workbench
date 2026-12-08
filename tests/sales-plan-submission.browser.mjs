@@ -25,7 +25,7 @@ const period={periodId:'20261001',periodMonth:'2026-10',planTypeCode:'Y',status:
 const planId=(id)=>'p-jxs-2026-10-0000'+id;
 const version=(id,status)=>({id:'v'+id,planId:planId(id),periodId:period.periodId,planTypeCode:'Y',orderType:'M',status,effective:true,seq:1,dealerCode:'456',targetQty:'1.000',targetAmount:'12.34',submitter:'user'});
 const versions=Object.fromEntries([['1',1],['2',7],['3',1]].map(([id,status])=>[planId(id),version(id,status)]));
-const sku=(v)=>({id:'s'+v.id,versionId:v.id,skuCode:'789',productCategName:'Category',baseQty:'1.000',qty:'2.000',amt:'24.68',adjAddQty:'0',adjCutQty:'0',price:'12.3400',regionConfirmedQty:v.status===7?'1.250':null,regionConfirmedAmount:v.status===7?'15.43':null});
+const sku=(v)=>({id:'s'+v.id,versionId:v.id,skuCode:'789',productCategName:'Category',baseQty:v.orderType==='Z'?'-4.125':'1.000',qty:'2.000',amt:'24.68',adjAddQty:'0',adjCutQty:'0',price:'12.3400',regionConfirmedQty:v.status===7?'1.250':null,regionConfirmedAmount:v.status===7?'15.43':null});
 const access=(v)=>({versionId:v.id,status:v.status,policy:'role-visible-v1',allowedActions:['APPROVE','REJECT'],roleActions:[{role:v.status===4?'category':'region',allowedActions:['APPROVE','REJECT']}],snapshotHash:'a'.repeat(64),approvalRole:'region',roleContractSupported:true});
 const item=(id,kind)=>({kind,planId:planId(id),versionId:'v'+id,label:'组织'+id,period,row:{...versions[planId(id)],versionId:'v'+id,dealerName:'客户'+id},approvalRole:'region',...(kind==='approve'?{row:{...versions[planId(id)],versionId:'v'+id},access:access(versions[planId(id)])}:{})});
 const scenario=new URL(location.href).searchParams.get('scenario');
@@ -204,6 +204,7 @@ for (const scenario of ['stored', 'correction'])
       const changed = request.items.find((row) => row.skuCode === '789');
       if (scenario === 'correction') {
         assert.equal(request.adjustmentMode, 'ABSOLUTE_NET');
+        assert.equal(changed.baseQty, '-4.125');
         assert.equal(changed.qty, '2.000');
         assert.equal(changed.adjAddQty, '3');
         assert.equal(changed.adjCutQty, '0');

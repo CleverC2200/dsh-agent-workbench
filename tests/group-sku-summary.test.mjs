@@ -66,6 +66,32 @@ test('任一版本 SKU 不完整或串入其他版本时拒绝显示部分合计
   );
 });
 
+test('只计算当前纠偏品类，但仍要求完整的来源版本和唯一的 SKU', () => {
+  const wonton = { ...sku('v1', '5', '10'), productCategName: '馄饨', amt: '50' };
+  const outside = { ...sku('v1', '2', '10'), skuCode: '1002', amt: '20' };
+  const source = { plan: { ...plan('p1', 'v1', 2), orderType: 'Z' }, skus: [wonton, outside] };
+  const pending = { p1: { 1002: '' } };
+  const summary = summarizeGroupSkus([source], undefined, pending, '馄饨');
+  assert.deepEqual(
+    summary.map(({ skuCode, qty }) => [skuCode, qty]),
+    [['1001', '5']],
+  );
+  assert.throws(() => summarizeGroupSkus([source], undefined, pending, '汤圆'), {
+    skuCode: '1002',
+  });
+  assert.throws(() => summarizeGroupSkus([source], undefined, pending), { skuCode: '1002' });
+  for (const skus of [
+    [wonton],
+    [wonton, { ...outside, versionId: 'v2' }],
+    [wonton, { ...outside, skuCode: wonton.skuCode }],
+  ]) {
+    assert.throws(
+      () => summarizeGroupSkus([{ ...source, skus }], undefined, pending, '馄饨'),
+      /INCOMPLETE_GROUP_SKUS/,
+    );
+  }
+});
+
 test('按原确认数量比例分摊，同 SKU 的金额按各计划自己的单价计算', () => {
   const sources = [
     { plan: plan('p1', 'v1'), skus: [sku('v1', '2', '10')] },

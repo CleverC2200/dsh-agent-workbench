@@ -239,6 +239,10 @@ test('纠偏 SKU 跨品类按确认计划量降序，编辑结束后更新顺序
   await input.blur();
   await expect.poll(() => labels(inputs)).toEqual(['1003', '1001', '1005', '1004'].map(inputLabel));
   await expect(page.getByText('汤圆', { exact: true })).toBeVisible();
+  await input.fill('');
+  await expect(input).toHaveValue('');
+  await input.blur();
+  await expect(input).toHaveValue('105');
 
   await switchTo('按区域');
   await page
@@ -254,6 +258,10 @@ test('纠偏 SKU 跨品类按确认计划量降序，编辑结束后更新顺序
     group.getByRole('columnheader', { name: '确认计划量', exact: true }),
   ).toHaveAttribute('aria-sort', 'descending');
   const groupInput = group.getByRole('spinbutton', { name: inputLabel('1005'), exact: true });
+  await groupInput.fill('');
+  await expect(groupInput).toHaveValue('');
+  await groupInput.blur();
+  await expect(groupInput).toHaveValue('8');
   await groupInput.fill('250');
   await expect(groupInput).toBeFocused();
   await expect.poll(() => labels(groupInputs)).toEqual(afterCustomerEdit);

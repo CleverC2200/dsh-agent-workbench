@@ -225,6 +225,8 @@ test('Z resubmit keeps the fixed baseline and carries submission corrections rat
   };
   z.skus[0] = {
     ...z.skus[0],
+    baseQty: '-4.125',
+    corrBaseQty: '30',
     qty: '30',
     amt: '370.20',
     adjAddQty: '2',
@@ -233,11 +235,19 @@ test('Z resubmit keeps the fixed baseline and carries submission corrections rat
     regionAdjCutQty: '0',
   };
   const input = prepareSalesPlanResubmit(z);
+  assert.equal(input.request.items[0].baseQty, '-4.125');
   assert.equal(input.request.items[0].qty, '30.000');
   assert.equal(input.request.items[0].adjAddQty, '2');
   assert.equal(input.request.items[0].adjCutQty, '0');
   assert.equal(input.request.items[0].regionAdjAddQty, undefined);
   assert.equal(input.sourceSummary.submittedQty, '32.000');
+  assert.throws(() =>
+    prepareSalesPlanResubmit({ ...z, skus: [{ ...z.skus[0], baseQty: '-4.1251' }] }),
+  );
+  assert.throws(() => prepareSalesPlanResubmit({ ...z, skus: [{ ...z.skus[0], qty: '-1' }] }));
+  const monthly = source(6);
+  monthly.skus[0].baseQty = '-4.125';
+  assert.throws(() => prepareSalesPlanResubmit(monthly));
 });
 
 test('returned submission requires its responsible role or original submitter and current source', () => {

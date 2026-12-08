@@ -146,23 +146,25 @@ const validatePositiveLong = (value: string | null | undefined): string => {
   return value;
 };
 
-const parseUnsignedDecimal = (
+const parseSubmitDecimal = (
   value: string,
   maxInteger: number,
   maxFraction: number,
   targetScale: number,
+  signed = false,
 ): { scaled: bigint; canonical: string } => {
-  const match = value.trim().match(/^(\d+)(?:\.(\d+))?$/);
-  if (!match) return fail();
-  const integerDigits = match[1].replace(/^0+/, '').length || 1;
-  const fraction = match[2] ?? '';
+  const match = value.trim().match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
+  if (!match || (!signed && match[1])) return fail();
+  const [, sign, whole, fraction = ''] = match;
+  const integerDigits = whole.replace(/^0+/, '').length || 1;
   if (integerDigits > maxInteger || fraction.length > maxFraction) return fail();
-  const integer = BigInt(match[1]);
+  const integer = BigInt(whole);
   const paddedFraction = fraction.padEnd(targetScale, '0');
-  const scaled = integer * BigInt(`1${'0'.repeat(targetScale)}`) + BigInt(paddedFraction || '0');
+  const magnitude = integer * BigInt(`1${'0'.repeat(targetScale)}`) + BigInt(paddedFraction || '0');
+  const negative = sign === '-' && magnitude !== 0n;
   return {
-    scaled,
-    canonical: `${integer.toString()}${targetScale > 0 ? `.${paddedFraction}` : ''}`,
+    scaled: negative ? -magnitude : magnitude,
+    canonical: `${negative ? '-' : ''}${integer}${targetScale > 0 ? `.${paddedFraction}` : ''}`,
   };
 };
 
@@ -182,14 +184,14 @@ export const salesPlanChannelCodeForPlanId = (
   return match?.[2] === periodMonth ? match[1] : undefined;
 };
 
-const validateSku = (sku: GeaSalesPlanSku) => {
-  const qty = parseUnsignedDecimal(sku.qty, 15, 3, 3);
-  const price = parseUnsignedDecimal(sku.price, 14, 4, 4);
+const validateSku = (sku: GeaSalesPlanSku, correction: boolean) => {
+  const qty = parseSubmitDecimal(sku.qty, 15, 3, 3);
+  const price = parseSubmitDecimal(sku.price, 14, 4, 4);
   return {
     item: {
       skuCode: validatePositiveLong(sku.skuCode),
       productCategName: validateText(sku.productCategName, 128),
-      baseQty: parseUnsignedDecimal(sku.baseQty, 15, 3, 3).canonical,
+      baseQty: parseSubmitDecimal(sku.baseQty, 15, 3, 3, correction).canonical,
       qty: qty.canonical,
       price: price.canonical,
     },
@@ -247,7 +249,7 @@ export const prepareSalesPlanResubmit = (
   const items: GeaSalesPlanSubmitItem[] = source.skus.map((sku) => {
     if (sku.versionId !== version.id || skuCodes.has(sku.skuCode)) return fail('sourceMismatch');
     skuCodes.add(sku.skuCode);
-    const validated = validateSku(sku);
+    const validated = validateSku(sku, correction);
     if (correction) {
       const line = correctionLine(
         sku,
@@ -255,7 +257,7 @@ export const prepareSalesPlanResubmit = (
       );
       const confirmed = source.confirmedQuantities?.[sku.skuCode];
       const confirmedQty =
-        confirmed === undefined ? undefined : parseUnsignedDecimal(confirmed, 15, 3, 3).canonical;
+        confirmed === undefined ? undefined : parseSubmitDecimal(confirmed, 15, 3, 3).canonical;
       if (confirmed !== undefined && (version.status === 6 || !salesPlanZeroBaselineSku(sku)))
         return fail();
       const quantity =
@@ -263,8 +265,8 @@ export const prepareSalesPlanResubmit = (
         (salesPlanZeroBaselineSku(sku) && version.status > 6
           ? correctionConfirmedQuantity(sku, version.status, version.planTypeCode)
           : line.qty);
-      totalQty += parseUnsignedDecimal(quantity, 15, 3, 3).scaled;
-      totalAmount += parseUnsignedDecimal(
+      totalQty += parseSubmitDecimal(quantity, 15, 3, 3).scaled;
+      totalAmount += parseSubmitDecimal(
         correctionDecimal(quantity).mul(sku.price).toFixed(2),
         16,
         2,
@@ -286,8 +288,8 @@ export const prepareSalesPlanResubmit = (
     const skuCode = validatePositiveLong(addition.skuCode);
     if (skuCodes.has(skuCode)) return fail('sourceMismatch');
     skuCodes.add(skuCode);
-    const qty = parseUnsignedDecimal(addition.qty, 15, 3, 3);
-    const price = parseUnsignedDecimal(addition.price, 14, 4, 4);
+    const qty = parseSubmitDecimal(addition.qty, 15, 3, 3);
+    const price = parseSubmitDecimal(addition.price, 14, 4, 4);
     if (price.scaled <= 0) return fail();
     items.push({
       skuCode,
@@ -305,8 +307,8 @@ export const prepareSalesPlanResubmit = (
     totalQty += qty.scaled;
     totalAmount += (qty.scaled * price.scaled + 50_000n) / 100_000n;
   }
-  const versionQty = parseUnsignedDecimal(version.targetQty, 15, 3, 3).canonical;
-  const versionAmount = parseUnsignedDecimal(version.targetAmount, 16, 2, 2).canonical;
+  const versionQty = parseSubmitDecimal(version.targetQty, 15, 3, 3).canonical;
+  const versionAmount = parseSubmitDecimal(version.targetAmount, 16, 2, 2).canonical;
 
   return {
     request: {
