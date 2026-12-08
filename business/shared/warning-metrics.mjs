@@ -5,6 +5,28 @@ const normalized = (value) =>
     .trim()
     .normalize('NFC');
 export const warningMetricNames = catalog.records.map((r) => r.selectionName);
+const warningModuleAgents = new Map([
+  ['产销协同工作台', ['gea-html-inventory-apsplan', '产销协同 Agent']],
+  ['主生产计划', ['gea-html-inventory-apsplan', '产销协同 Agent']],
+  ['计划模块', ['gea-html-inventory-apsplan', '产销协同 Agent']],
+  ['销售模块', ['gea-readonly', '销售计划 Agent']],
+  ['销售计划', ['gea-readonly', '销售计划 Agent']],
+  ['全链路库存工作台', ['gea-html-inventory-qll', '全链路库存 Agent']],
+  ['分仓库存', ['gea-html-inventory-fc', '分仓库存 Agent']],
+  ['基地库存', ['gea-html-inventory-aqkc', '基地库存 Agent']],
+  ['客户库存', ['gea-html-inventory-customer', '客户库存 Agent']],
+  ['经销商库存', ['gea-html-inventory-dealer', '经销商库存 Agent']],
+  ['经销商补货', ['gea-html-inventory-dealer', '经销商库存 Agent']],
+  ['订单模块', ['gea-html-inventory-orderworkbench', '订单工作台 Agent']],
+  ['订单工作台', ['gea-html-inventory-orderworkbench', '订单工作台 Agent']],
+  ['订单履约', ['gea-html-inventory-orderfulfillment', '订单履约 Agent']],
+]);
+
+export function warningMetricAgent(metric) {
+  const modules = metric.module?.split(/[,，、]/).map((value) => value.trim()) ?? [];
+  const [id, name] = modules.map((module) => warningModuleAgents.get(module)).find(Boolean) ?? [];
+  return id ? { id, name } : undefined;
+}
 export function warningMetricInfo(name) {
   const key = normalized(name);
   let metric = catalog.records.find((r) => normalized(r.selectionName) === key);
@@ -67,6 +89,7 @@ export function warningMetricContext(metric) {
     [
       'name',
       'selectionName',
+      'primaryModule',
       'module',
       'status',
       'message',

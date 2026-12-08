@@ -1,13 +1,13 @@
 import { mountPagination } from './mount-pagination';
 import { call, ask } from '../../../shared/channel.js';
 import { openWarningDetail } from './warning-detail.js';
+import { warningTime } from './warning-time.js';
 const esc = (v) =>
   String(v ?? '—').replace(
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
-const date = (v) =>
-  v ? new Date(v).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '—';
+const date = (v) => warningTime(v, '—');
 function modal(title, note, onClose) {
   const previous = document.activeElement,
     mask = document.createElement('div');

@@ -160,6 +160,7 @@ function DailyWorkbench() {
   return (
     <WorkbenchBody
       date={ready?.businessDate ?? calendarDay}
+      ordersAsOf={calendarDay}
       stockDate={ready?.stockDate}
       batchId={ready?.batchId}
       revision={ready?.revision ?? reload}
@@ -175,6 +176,7 @@ function DailyWorkbench() {
 }
 function WorkbenchBody({
   date,
+  ordersAsOf,
   stockDate,
   revision,
   refreshError,
@@ -187,6 +189,7 @@ function WorkbenchBody({
   onDataRefresh,
 }: {
   date: string;
+  ordersAsOf: string;
   stockDate?: string | null;
   revision: number;
   refreshError?: string;
@@ -420,9 +423,11 @@ function WorkbenchBody({
     multiWarehouseCodes,
     showOverview,
     batchId,
+    ordersAsOf,
   );
   const order = parts.orders?.summary,
     plan = parts.replenishment?.summary;
+  const orderPeriod = parts.orders?.period;
   const trialActive =
     !!overviewWarehouse && trial?.scope === fcTrialScope(date, cycleDays, overviewWarehouse);
   const recommended = trialActive
@@ -736,6 +741,14 @@ function WorkbenchBody({
                                 <dd>{show(value as number | null, String(unit))}</dd>
                               </div>
                             ))}
+                            {c.title === '订单满足率' && order && orderPeriod?.end && (
+                              <div>
+                                <dt>统计截止</dt>
+                                <dd>
+                                  <time dateTime={orderPeriod.end}>{orderPeriod.end}</time>
+                                </dd>
+                              </div>
+                            )}
                           </dl>
                         </details>
                       </article>

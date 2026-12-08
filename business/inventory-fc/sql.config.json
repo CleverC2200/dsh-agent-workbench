@@ -90465,6 +90465,11 @@
             "label": "SKU／产品名称"
           },
           {
+            "name": "category",
+            "label": "产品大类",
+            "hidden": true
+          },
+          {
             "name": "list_mode",
             "label": "补货筛选",
             "options": [

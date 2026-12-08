@@ -55,6 +55,29 @@ test('selected branch overview retains weighted average age through its summary 
   assert.equal(inventoryAverageAge(result['branch-stock'].summary), 50, JSON.stringify(calls));
 });
 
+test('branch order assessment keeps its own period while inventory shows the previous snapshot', async () => {
+  const calls = [];
+  const parts = await readConfiguredOverview(config, '2026-10-29', '', {
+    viewIds: ['branch-stock', 'orders'],
+    warehouseCode: 'A030',
+    branchOrdersAsOf: '2026-10-30',
+    execute: async (_, { queryId, values }) => {
+      calls.push({ queryId, values });
+      return response(queryId);
+    },
+  });
+  assert.equal(parts['branch-stock'].snapshotDate, '2026-10-29');
+  assert.deepEqual(parts.orders.period, { start: '2026-10-01', end: '2026-10-30' });
+  assert.equal(
+    calls.find(({ queryId }) => queryId === 'orders.summary').values.end_exclusive,
+    '2026-10-31',
+  );
+  assert.equal(
+    calls.find(({ queryId }) => queryId === 'orders.summary').values.warehouse_code,
+    'A030',
+  );
+});
+
 test('all branches and a selected branch both use compact summaries and one shared snapshot read', async () => {
   for (const warehouseCode of ['', 'A020']) {
     const calls = [];
