@@ -14,6 +14,7 @@ export async function renderOwnerDirectory(main, api, { canWrite = true, writeRe
   main.replaceChildren(view);
   let owners = [],
     defaults = [],
+    branches = [],
     revision = 0,
     filter = '',
     keyword = '',
@@ -26,6 +27,7 @@ export async function renderOwnerDirectory(main, api, { canWrite = true, writeRe
       if (!active()) return;
       owners = result.owners;
       defaults = result.defaults ?? [];
+      branches = result.branches ?? [];
       revision = result.revision;
       render();
     } catch (error) {
@@ -56,7 +58,7 @@ export async function renderOwnerDirectory(main, api, { canWrite = true, writeRe
   function render() {
     view.innerHTML =
       (writeReason ? '<p role="status">' + escape(writeReason) + '</p>' : '') +
-      '<div class="am-toolbar"><div><h3>责任人清单</h3><p>用于当前账号的自动预警推送，修改后从下次检测生效。</p></div><button class="am-primary" data-add>＋ 新增责任人</button></div><div class="am-owner-guide">组合专属负责人优先；未配置时匹配基地及品类负责人。同次检测中，同一人收到一条汇总消息。</div><search class="am-owner-filters"><label for="am-owner-filter">责任类型<select id="am-owner-filter" name="ownerFilter" data-filter><option value="">全部类型</option><option>基地</option><option>品类</option><option>基地×品类</option></select></label><label for="am-owner-search">搜索<input id="am-owner-search" name="ownerSearch" data-search type="search" placeholder="范围、姓名或工号"></label><button type="button" data-refresh>刷新</button><button type="button" data-add-defaults hidden>补充内置负责人</button></search><p data-status role="status"></p><div class="am-table am-owner-table"><table><thead><tr><th>责任类型</th><th>责任范围</th><th>责任人</th><th>工号</th><th>操作</th></tr></thead><tbody></tbody></table></div><p data-count class="am-owner-count"></p>';
+      '<div class="am-toolbar"><div><h3>责任人清单</h3><p>用于当前账号的自动预警推送，修改后从下次检测生效。</p></div><button class="am-primary" data-add>＋ 新增责任人</button></div><div class="am-owner-guide">组合专属负责人优先；未配置时匹配基地及品类负责人。同次检测中，同一人收到一条汇总消息。</div><search class="am-owner-filters"><label for="am-owner-filter">责任类型<select id="am-owner-filter" name="ownerFilter" data-filter><option value="">全部类型</option><option>基地</option><option>品类</option><option>基地×品类</option><option>分仓</option></select></label><label for="am-owner-search">搜索<input id="am-owner-search" name="ownerSearch" data-search type="search" placeholder="范围、姓名或工号"></label><button type="button" data-refresh>刷新</button><button type="button" data-add-defaults hidden>补充内置负责人</button></search><p data-status role="status"></p><div class="am-table am-owner-table"><table><thead><tr><th>责任类型</th><th>责任范围</th><th>责任人</th><th>工号</th><th>操作</th></tr></thead><tbody></tbody></table></div><p data-count class="am-owner-count"></p>';
     view.querySelector('[data-filter]').value = filter;
     view.querySelector('[data-search]').value = keyword;
     const rows = () => {
@@ -141,10 +143,12 @@ export async function renderOwnerDirectory(main, api, { canWrite = true, writeRe
     view.innerHTML =
       '<div class="am-toolbar"><h3 id="am-owner-heading" tabindex="-1">' +
       (row ? '修改责任关系' : '新增责任关系') +
-      '</h3></div><form class="am-owner-form" method="post" aria-labelledby="am-owner-heading"><div><label for="am-owner-type">责任类型</label><select id="am-owner-type" name="type"><option>基地</option><option>品类</option><option>基地×品类</option></select></div><div data-base><label for="am-owner-base">基地</label><select id="am-owner-base" name="base">' +
+      '</h3></div><form class="am-owner-form" method="post" aria-labelledby="am-owner-heading"><div><label for="am-owner-type">责任类型</label><select id="am-owner-type" name="type"><option>基地</option><option>品类</option><option>基地×品类</option><option>分仓</option></select></div><div data-base><label for="am-owner-base">基地</label><select id="am-owner-base" name="base">' +
       bases.map((value) => '<option>' + value + '</option>').join('') +
       '</select></div><div data-category><label for="am-owner-category">品类</label><select id="am-owner-category" name="category">' +
       categories.map((value) => '<option>' + value + '</option>').join('') +
+      '</select></div><div data-branch hidden><label for="am-owner-branch">分仓</label><select id="am-owner-branch" name="branch" required disabled><option value="" disabled selected>请选择分仓</option>' +
+      branches.map((value) => '<option>' + escape(value) + '</option>').join('') +
       '</select></div><label for="am-owner-name">责任人姓名（必填）<input id="am-owner-name" name="name" aria-describedby="am-owner-hint am-owner-status" maxlength="80" required placeholder="与飞书登记姓名一致"></label><label for="am-owner-employee">工号（必填，5—20位数字）<input id="am-owner-employee" name="employeeNo" aria-describedby="am-owner-hint am-owner-status" autocapitalize="off" spellcheck="false" inputmode="numeric" pattern="[0-9]{5,20}" maxlength="20" required placeholder="输入员工工号"></label><p id="am-owner-hint" class="am-owner-hint">保存时核验工号与飞书姓名。相同范围可以配置多位责任人。</p><p id="am-owner-status" data-status role="status" aria-live="polite"></p><footer><button type="button" data-cancel>取消</button><button class="am-primary" type="submit">保存责任关系</button></footer></form>';
     const form = view.querySelector('form');
     if (row) {
@@ -153,6 +157,7 @@ export async function renderOwnerDirectory(main, api, { canWrite = true, writeRe
       form.elements.employeeNo.value = row.employeeNo;
       if (row.type === '基地') form.elements.base.value = row.scope;
       else if (row.type === '品类') form.elements.category.value = row.scope;
+      else if (row.type === '分仓') form.elements.branch.value = row.scope;
       else {
         const parts = row.scope.split(' × ');
         form.elements.base.value = parts[0];
@@ -160,8 +165,11 @@ export async function renderOwnerDirectory(main, api, { canWrite = true, writeRe
       }
     }
     const sync = () => {
-      view.querySelector('[data-base]').hidden = form.elements.type.value === '品类';
-      view.querySelector('[data-category]').hidden = form.elements.type.value === '基地';
+      const type = form.elements.type.value;
+      view.querySelector('[data-base]').hidden = type === '品类' || type === '分仓';
+      view.querySelector('[data-category]').hidden = type === '基地' || type === '分仓';
+      view.querySelector('[data-branch]').hidden = type !== '分仓';
+      form.elements.branch.disabled = type !== '分仓';
     };
     form.elements.type.onchange = sync;
     sync();
@@ -190,7 +198,9 @@ export async function renderOwnerDirectory(main, api, { canWrite = true, writeRe
             ? form.elements.base.value
             : type === '品类'
               ? form.elements.category.value
-              : form.elements.base.value + ' × ' + form.elements.category.value,
+              : type === '分仓'
+                ? form.elements.branch.value
+                : form.elements.base.value + ' × ' + form.elements.category.value,
         name: form.elements.name.value.trim(),
         employeeNo: form.elements.employeeNo.value.trim(),
       };

@@ -17,6 +17,34 @@ export const categoryOwners = Object.freeze({
   其余: true,
 });
 
+const branchOwnerGroups = [
+  ['成变桃', '10000419', ['北京五环分仓', '沈阳分仓', '哈尔滨分仓', '济南分仓', '乌鲁木齐分仓']],
+  ['徐珂', '10000274', ['沈阳分仓', '哈尔滨分仓']],
+  ['邓荣超', '10000377', ['乌鲁木齐分仓']],
+  ['任娟', '10004612', ['北京五环分仓']],
+  ['吕浩强', '10003107', ['济南分仓', '郑州DC仓']],
+  ['薛奎', '10000902', ['武汉分仓', '长沙分仓', '南昌分仓']],
+  ['刘贤', '10002931', ['长沙分仓', '南昌分仓']],
+  ['张鑫', '10000280', ['南京分仓', '上海分仓', '杭州分仓']],
+  ['司平', '10000430', ['上海分仓']],
+  ['何莉英', '10000633', ['杭州分仓']],
+  ['刘苏醇', '10003901', ['广东分仓']],
+  ['彭红', '10000322', ['昆明分仓', '贵阳分仓', '重庆前置仓']],
+  ['陈世超', '10005980', ['重庆前置仓']],
+  ['张华洪', '10001165', ['昆明分仓', '贵阳分仓']],
+];
+
+export const branchOwners = Object.freeze(
+  Object.fromEntries(
+    branchOwnerGroups.flatMap(([, , scopes]) => scopes.map((scope) => [scope, true])),
+  ),
+);
+const baseWarehouseAliases = Object.freeze({
+  Y204: '上海分仓',
+  N436: '郑州DC仓',
+  A221: '重庆前置仓',
+});
+
 export function warningOwnerDirectory() {
   return [
     ['基地', '华东', '费惠琴', '10000292'],
@@ -34,15 +62,18 @@ export function warningOwnerDirectory() {
     ['品类', '饼类', '王娅琳', '10007257'],
     ['品类', '火锅', '王娅琳', '10007257'],
     ['品类', '其余', '宫双丽', '10000620'],
+    ...branchOwnerGroups.flatMap(([name, employeeNo, scopes]) =>
+      scopes.map((scope) => ['分仓', scope, name, employeeNo]),
+    ),
   ].map(([type, scope, name, employeeNo]) => ({ type, scope, name, employeeNo }));
 }
 
 export function matchWarningOwners(scope, objectName, directory = []) {
-  const parts = String(objectName ?? '')
+  const normalizedName = String(objectName ?? '')
     .normalize('NFKC')
     .replace(/\([A-Za-z0-9]+\)/g, '')
-    .split(/[×*|/·｜-]/)
-    .map((part) => part.trim());
+    .trim();
+  const parts = normalizedName.split(/[×*|/·｜-]/).map((part) => part.trim());
   const bases = parts
     .map((part) => part.replace(/基地$/, ''))
     .filter((part) => Object.hasOwn(baseOwners, part));
@@ -54,6 +85,17 @@ export function matchWarningOwners(scope, objectName, directory = []) {
     matches = directory.filter((row) => row.type === '基地' && row.scope === bases[0]);
   if (scope === '品类' && parts.length === 1 && categories.length === 1)
     matches = directory.filter((row) => row.type === '品类' && row.scope === categories[0]);
+  if (scope === '分仓') {
+    const warehouseName = normalizedName.toUpperCase();
+    const branch = Object.hasOwn(baseWarehouseAliases, warehouseName)
+      ? baseWarehouseAliases[warehouseName]
+      : Object.keys(branchOwners).find(
+          (name) =>
+            name.toUpperCase() === warehouseName ||
+            name.replace(/分仓$/, '').toUpperCase() === warehouseName,
+        );
+    matches = directory.filter((row) => row.type === '分仓' && row.scope === branch);
+  }
   if (
     /^(品类[×*]基地|基地[×*]品类)$/.test(scope) &&
     parts.length === 2 &&

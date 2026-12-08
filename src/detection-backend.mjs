@@ -11,6 +11,7 @@ import {
 } from './feishu-warning-transport.mjs';
 import {
   baseOwners,
+  branchOwners,
   categoryOwners,
   resolveWarningRoutes,
   warningOwnerDirectory,
@@ -147,7 +148,8 @@ const ROOT =
   process.env.GEA_WARNING_HOME || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'warning');
 const DETECTION_TIMEOUT_MS = 9 * 60_000;
 
-const scopes = ['品类', '基地', '品类*基地', '大区', '省区'];
+const automaticRoutingScopes = ['品类', '基地', '品类*基地', '分仓'];
+const scopes = [...automaticRoutingScopes, '大区', '省区'];
 export function cron(s) {
   const [h, m] = (s.time || '09:00').split(':').map(Number);
   if (!Number.isInteger(h) || h < 0 || h > 23 || !Number.isInteger(m) || m < 0 || m > 59)
@@ -377,7 +379,7 @@ export function merge(state, task, results, run) {
         enabled: task.enabled,
       },
       confidence: null,
-      dimension: task.scope === '基地' ? 'base' : 'category',
+      dimension: task.scope === '基地' ? 'base' : task.scope === '分仓' ? 'warehouse' : 'category',
     };
     if (old) Object.assign(old, event);
     else state.events.unshift(event);
@@ -815,6 +817,7 @@ export async function installDetection(ctx) {
           defaults: warningOwnerDirectory(),
           bases: Object.keys(baseOwners),
           categories: Object.keys(categoryOwners),
+          branches: Object.keys(branchOwners),
         };
       case 'owner-directory-save': {
         const owners = validateOwnerDirectory(input.owners);
@@ -915,9 +918,9 @@ export async function installDetection(ctx) {
             throw Error('请选择有效的接收人策略');
           if (
             ['automatic', 'combined'].includes(notifyStrategy) &&
-            !['品类', '基地', '品类*基地'].includes(v.scope)
+            !automaticRoutingScopes.includes(v.scope)
           )
-            throw Error('自动匹配仅支持品类、基地及品类×基地');
+            throw Error('自动匹配仅支持品类、基地、品类×基地和分仓');
           const recipients = !['specified', 'combined'].includes(notifyStrategy)
             ? []
             : (v.notifyRecipients ??
