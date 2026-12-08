@@ -107,3 +107,36 @@ test('production hides unconnected entries and empty groups while retaining unav
     ],
   );
 });
+
+test('production sales planning dashboard is reachable with both authorized workbenches', () => {
+  const salesAgent = {
+    id: 'sales',
+    agentCode: 'sales_forecast',
+    agentName: '销售计划',
+    businessDomain: null,
+  };
+  const branchAgent = {
+    id: 'branch',
+    agentCode: 'branch-inventory',
+    agentName: '分仓库存',
+    businessDomain: null,
+  };
+  const pages = new Map([
+    ['gea-proof', '销售计划'],
+    ['sales-plan-dashboard', '销售计划工作台'],
+    ['inventory-fc', '分仓库存'],
+  ]);
+  const planPages = (agents) =>
+    resolveBusinessMenu(
+      { domains: { kind: 'unavailable', message: '' }, agents },
+      pages,
+      (key) => zh[key],
+      'production',
+    )
+      .find((group) => group.key === 'plan')
+      ?.entries.map((entry) => entry.pageId);
+
+  assert.deepEqual(planPages([salesAgent, branchAgent]), ['gea-proof', 'sales-plan-dashboard']);
+  assert.deepEqual(planPages([salesAgent]), ['gea-proof']);
+  assert.equal(planPages([branchAgent]), undefined);
+});
