@@ -428,12 +428,14 @@ type SalesPlanCategoryLine = Pick<
   'productCategName' | 'qty' | 'amt' | 'baseQty' | 'amtBase'
 >;
 
+export const salesPlanSkuCategoryName = (name: string): string => name.trim() || '其他';
+
 export const aggregateRegionalApprovalLiveCategories = (
   skus: readonly SalesPlanCategoryLine[],
 ): RegionalApprovalLiveCategorySummary[] => {
   const categorySkus = new Map<string, SalesPlanCategoryLine[]>();
   skus.forEach((sku) => {
-    const categoryName = sku.productCategName.trim() || '其他';
+    const categoryName = salesPlanSkuCategoryName(sku.productCategName);
     const current = categorySkus.get(categoryName) ?? [];
     current.push(sku);
     categorySkus.set(categoryName, current);

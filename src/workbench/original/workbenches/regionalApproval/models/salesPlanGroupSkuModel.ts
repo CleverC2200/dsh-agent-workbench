@@ -5,6 +5,7 @@ import type { RegionalApprovalLiveRow } from '../regionalApprovalQueryModel.ts';
 import {
   addExactDecimals,
   multiplyExactDecimals,
+  salesPlanSkuCategoryName,
   subtractExactDecimals,
 } from '../regionalApprovalQueryModel.ts';
 import { salesPlanConfirmedQuantity, roundPlanQuantity } from './salesPlanQuantityModel.ts';
@@ -28,10 +29,58 @@ export type GroupSkuSummaryRow = {
 
 const decimal = (value: string) => /^\d+(?:\.\d+)?$/.test(value);
 
+export class SalesPlanGroupSkuValueError extends Error {
+  constructor(
+    readonly skuCode: string,
+    options?: ErrorOptions,
+  ) {
+    super('INVALID_GROUP_SKU_VALUE', options);
+  }
+}
+
+const groupSkuQuantities = (
+  plan: RegionalApprovalLiveRow,
+  sku: GeaSalesPlanSku,
+  code: string,
+  approvalRole: ApprovalStageId | undefined,
+  pending: string | undefined,
+) => {
+  try {
+    const correction = plan.orderType === 'Z';
+    const qty = correction
+      ? roundPlanQuantity(
+          pending ??
+            correctionConfirmedQuantity(
+              sku,
+              plan.status,
+              plan.planTypeCode,
+              approvalRole === 'customer' ? undefined : approvalRole,
+            ),
+        )
+      : salesPlanConfirmedQuantity(sku, plan.status, plan.planTypeCode, approvalRole, pending);
+    const baseQty = String(correction ? (sku.corrBaseQty ?? sku.qty) : sku.baseQty);
+    const baseAmount = String(correction ? sku.amt : sku.amtBase);
+    const price = String(sku.price);
+    const amount = multiplyExactDecimals(qty, price);
+    const adjustment = subtractExactDecimals(qty, baseQty);
+    const adjustmentAmount = multiplyExactDecimals(adjustment, price);
+    if (
+      ![qty, baseQty, baseAmount, price].every(decimal) ||
+      amount === undefined ||
+      adjustmentAmount === undefined
+    )
+      throw new Error('INVALID_GROUP_SKU_DECIMAL');
+    return { qty, baseQty, baseAmount, amount, adjustment, adjustmentAmount };
+  } catch (cause) {
+    throw new SalesPlanGroupSkuValueError(code, { cause });
+  }
+};
+
 export const summarizeGroupSkus = (
   sources: readonly GroupSkuSource[],
   approvalRole?: ApprovalStageId,
   pendingValues: Readonly<Record<string, Readonly<Record<string, string>>>> = {},
+  categoryName?: string,
 ): GroupSkuSummaryRow[] => {
   const grouped = new Map<
     string,
@@ -47,36 +96,25 @@ export const summarizeGroupSkus = (
     }
   >();
   for (const { plan, skus } of sources) {
-    if (skus.length !== plan.skuCount || skus.some((sku) => sku.versionId !== plan.versionId))
+    const codes = skus.map((sku) => String(sku.skuCode ?? '').trim());
+    if (
+      skus.length !== plan.skuCount ||
+      skus.some((sku) => sku.versionId !== plan.versionId) ||
+      codes.includes('') ||
+      new Set(codes).size !== codes.length
+    )
       throw new Error('INCOMPLETE_GROUP_SKUS');
-    const codes = new Set<string>();
-    for (const sku of skus) {
-      const code = String(sku.skuCode).trim();
-      if (!code || codes.has(code)) throw new Error('INCOMPLETE_GROUP_SKUS');
-      codes.add(code);
-      const qty =
-        plan.orderType === 'Z'
-          ? roundPlanQuantity(
-              pendingValues[plan.planId]?.[code] ??
-                correctionConfirmedQuantity(
-                  sku,
-                  plan.status,
-                  plan.planTypeCode,
-                  approvalRole === 'customer' ? undefined : approvalRole,
-                ),
-            )
-          : salesPlanConfirmedQuantity(
-              sku,
-              plan.status,
-              plan.planTypeCode,
-              approvalRole,
-              pendingValues[plan.planId]?.[code],
-            );
-      const baseQty = String(plan.orderType === 'Z' ? (sku.corrBaseQty ?? sku.qty) : sku.baseQty);
-      const baseAmount = String(plan.orderType === 'Z' ? sku.amt : sku.amtBase);
-      const amount = multiplyExactDecimals(qty, String(sku.price));
-      if (![qty, baseQty, baseAmount].every(decimal) || amount === undefined)
-        throw new Error('INCOMPLETE_GROUP_SKUS');
+    for (const [index, sku] of skus.entries()) {
+      const category = salesPlanSkuCategoryName(sku.productCategName);
+      if (categoryName !== undefined && category !== categoryName) continue;
+      const code = codes[index];
+      const { qty, baseQty, baseAmount, amount, adjustment, adjustmentAmount } = groupSkuQuantities(
+        plan,
+        sku,
+        code,
+        approvalRole,
+        pendingValues[plan.planId]?.[code],
+      );
       const item = grouped.get(code) ?? {
         categories: new Set<string>(),
         descriptions: new Set<string>(),
@@ -87,17 +125,14 @@ export const summarizeGroupSkus = (
         adjustmentQty: [],
         adjustmentAmount: [],
       };
-      item.categories.add(sku.productCategName.trim() || '其他');
+      item.categories.add(category);
       const description = sku.materialDescription?.trim() || sku.skuName?.trim();
       if (description) item.descriptions.add(description);
       item.baseQty.push(baseQty);
       item.qty.push(qty);
       item.baseAmount.push(baseAmount);
       item.amount.push(amount);
-      const adjustment = subtractExactDecimals(qty, baseQty);
       item.adjustmentQty.push(adjustment);
-      const adjustmentAmount = multiplyExactDecimals(adjustment, String(sku.price));
-      if (adjustmentAmount === undefined) throw new Error('INCOMPLETE_GROUP_SKUS');
       item.adjustmentAmount.push(adjustmentAmount);
       grouped.set(code, item);
     }

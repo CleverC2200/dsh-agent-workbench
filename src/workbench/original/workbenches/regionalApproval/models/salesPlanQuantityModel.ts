@@ -44,6 +44,9 @@ export const salesPlanEditableQuantity = (
   return undefined;
 };
 
+export const isPlanQuantityInput = (value: string): boolean =>
+  /^\d{1,15}(?:\.\d{1,3})?$/.test(value);
+
 export const roundPlanQuantity = (value: string): string => {
   const match = value.trim().match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
   if (!match) return value;
