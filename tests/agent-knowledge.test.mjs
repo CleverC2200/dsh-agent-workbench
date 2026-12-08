@@ -393,6 +393,12 @@ test('cold source admission defers generated exports while prepared admission st
   writeFileSync(resolve(root, 'lib/new-api.mjs'), 'export const value = 1;\n');
   assert.notEqual(run(['--exports-only']).status, 0);
   writeFileSync(resolve(root, 'lib/new-api.d.mts'), 'export declare const value: 1;\n');
+  config.paths = ['src/missing-path.ts'];
+  config.scripts = ['missing-command'];
+  assert.match(run(['--source-only']).stderr, /AGENT_REFERENCE_MISSING.*missing-path/);
+  config.paths = [];
+  assert.match(run(['--source-only']).stderr, /AGENT_COMMAND_MISSING.*missing-command/);
+  config.paths = ['src/missing-path.ts'];
   assert.equal(run(['--exports-only']).status, 0);
   assert.notEqual(run(['--source-only', '--exports-only']).status, 0);
 });

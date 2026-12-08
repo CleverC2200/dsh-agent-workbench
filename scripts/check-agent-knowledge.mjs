@@ -197,11 +197,13 @@ if (values['exports-only'] && values['source-only']) throw Error('AGENT_PHASE_CO
 const root = resolve(values.root);
 const config = JSON.parse(readFileSync(resolve(values.config), 'utf8'));
 const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
-for (const path of config.paths ?? []) {
-  if (!existsSync(resolve(root, path))) throw Error(`AGENT_REFERENCE_MISSING: ${path}`);
-}
-for (const command of config.scripts ?? []) {
-  if (!pkg.scripts?.[command]) throw Error(`AGENT_COMMAND_MISSING: ${command}`);
+if (!values['exports-only']) {
+  for (const path of config.paths ?? []) {
+    if (!existsSync(resolve(root, path))) throw Error(`AGENT_REFERENCE_MISSING: ${path}`);
+  }
+  for (const command of config.scripts ?? []) {
+    if (!pkg.scripts?.[command]) throw Error(`AGENT_COMMAND_MISSING: ${command}`);
+  }
 }
 if (config.exports) {
   const targets = (value) =>

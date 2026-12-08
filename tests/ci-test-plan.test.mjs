@@ -1502,7 +1502,15 @@ test('the public docs lane validates the real frozen source without SDK or depen
     '@cleverc2200/gea-dsh-prototype',
   ];
   for (const [index, entry] of f.repositories.entries()) {
-    f.put(entry.path, 'package.json', JSON.stringify({ name: names[index], type: 'module' }));
+    f.put(
+      entry.path,
+      'package.json',
+      JSON.stringify({
+        name: names[index],
+        type: 'module',
+        exports: index === 0 ? { '.': './lib/index.mjs' } : undefined,
+      }),
+    );
     f.put(entry.path, index === 0 ? 'package-lock.json' : 'pnpm-lock.yaml', 'frozen lock\n');
   }
   for (const name of [
@@ -1551,7 +1559,7 @@ test('the public docs lane validates the real frozen source without SDK or depen
   f.put(
     f.root,
     'agent-knowledge.json',
-    JSON.stringify({ entries: ['README.md'], paths: [], scripts: [] }),
+    JSON.stringify({ entries: ['README.md'], paths: [], scripts: [], exports: true }),
   );
   for (const entry of f.repositories.slice(1)) entry.head = f.commit(entry.path);
   f.put(
