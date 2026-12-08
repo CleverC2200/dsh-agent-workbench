@@ -1,6 +1,7 @@
 import { businessDay } from '../../../../shared/business-day';
 import { createAgentQueries } from '../../../../shared/agent-query';
 import { inFlightQueries } from '../../../../shared/in-flight-query';
+import { isInventoryTransportFailure } from '../../../../shared/query-error.js';
 import {
   configuredQueryFreshAfter,
   configuredQueryIdentity,
@@ -47,8 +48,8 @@ type Source =
 
 type Row = Record<string, unknown>;
 type SourceResult =
-  | { status: 'ready'; rows: Row[]; date?: string }
-  | { status: 'failed'; reason: string; restricted: boolean };
+  | { status: 'ready'; rows: Row[]; date?: string; stale?: true }
+  | { status: 'failed'; reason: string; restricted: boolean; transient?: true };
 
 export type LanternFacts = Partial<Record<Source, SourceResult>>;
 export type Scope = {
@@ -75,12 +76,13 @@ export type Observation = {
   details?: readonly (readonly [string, number | null])[];
   note?: string;
   failed?: boolean;
+  stale?: true;
   progress?: number;
 };
 
 const config = agentSqlConfig(configuredSql);
 const sources = {
-  sales: ['accuracy', 'budget', 'amendment', 'openOrders', 'budgetProvince'],
+  sales: ['openOrders', 'accuracy', 'budget', 'amendment', 'budgetProvince'],
   production: ['production', 'fulfillment', 'planning'],
   inventory: ['base', 'branch', 'customer'],
 } satisfies Record<DashboardModule, readonly Source[]>;
@@ -101,6 +103,7 @@ export const sourceLabels: Record<Source, string> = {
 export const lanternCategory = '汤圆';
 export const customerPageSize = 50;
 const durationDay = 86_400_000;
+const openOrdersReadDeadlineMs = 65_000;
 const compact = (day: string) => day.replaceAll('-', '');
 const monthStart = (day: string) => day.slice(0, 7) + '-01';
 export function shiftDay(day: string, count: number) {
@@ -178,7 +181,12 @@ async function read(
   const requiredColumns = resultColumns.filter(
     (column: string) => !['material_name', 'customer_name', 'warehouse_name'].includes(column),
   );
-  const priority = background ? -1 : categoryView ? 1 : undefined;
+  const foregroundPriority = id.startsWith('lantern.open-orders')
+    ? 2
+    : categoryView
+      ? 1
+      : undefined;
+  const priority = background ? -1 : foregroundPriority;
   const loadOnce = async (requestSignal: AbortSignal) => {
     if (!keyFields)
       return (
@@ -225,7 +233,7 @@ async function read(
   );
 }
 
-function supported(source: Source, period: DashboardPeriod) {
+export function supportsLanternSource(source: Source, period: DashboardPeriod) {
   if (source === 'budget' || source === 'budgetProvince')
     return period.view === 'month' || period.view === 'year';
   if (source === 'planning') return period.view === 'month';
@@ -249,7 +257,8 @@ export function trendUnavailableReason(
     return '该库存范围暂无已确认的库存价值口径。';
   if (metric === 'salesPlan' || metric === 'planning')
     return period.view === 'month' ? undefined : '该指标按月统计，可切换到月度视角查看趋势。';
-  if (!supported(sourceForMetric(metric), period)) return '当前时间粒度暂无同口径的趋势数据。';
+  if (!supportsLanternSource(sourceForMetric(metric), period))
+    return '当前时间粒度暂无同口径的趋势数据。';
 }
 
 function loadProductDirectory(
@@ -489,25 +498,48 @@ export async function readLanternFacts({
         );
       case 'openOrders': {
         const today = businessDay();
-        const [snapshot] = await query('lantern.open-orders-stock-date', {
-          snapshot_start: compact(shiftDay(today, -7)),
-          snapshot_end: compact(today),
+        const orderClient = createAgentQueries(config, execute, {
+          freshAfter: freshness,
+          retryHeadlineTransport: true,
         });
-        const date = sourceDate(snapshot?.day);
-        if (!date) throw Error('最近 7 天未取得可用的库存快照');
-        return ready(
-          await enrich(
-            query('lantern.open-orders', { ...productDimensions, stock_snapshot: compact(date) }, [
-              'source_date',
-              'base',
-              'category',
-              'item',
-              'material',
-              'sku',
-            ]),
-          ),
-          date,
-        );
+        const deadline = AbortSignal.timeout(openOrdersReadDeadlineMs);
+        const orderSignal = AbortSignal.any([signal, deadline]);
+        const readOrders = (id: string, overrides: Record<string, unknown>, keyFields?: string[]) =>
+          read(
+            orderClient,
+            id,
+            overrides,
+            orderSignal,
+            keyFields,
+            cacheScope,
+            background,
+            categoryView,
+          );
+        try {
+          const [snapshot] = await readOrders('lantern.open-orders-stock-date', {
+            snapshot_start: compact(shiftDay(today, -7)),
+            snapshot_end: compact(today),
+          });
+          const date = sourceDate(snapshot?.day);
+          if (!date) throw Error('最近 7 天未取得可用的库存快照');
+          return ready(
+            await enrich(
+              readOrders(
+                'lantern.open-orders',
+                { ...productDimensions, stock_snapshot: compact(date) },
+                ['source_date', 'base', 'category', 'item', 'material', 'sku'],
+              ),
+            ),
+            date,
+          );
+        } catch (error) {
+          signal.throwIfAborted();
+          if (deadline.aborted)
+            throw Object.assign(Error('业务请求超时', { cause: error }), {
+              code: 'GEA_SQL_QUERY_TIMEOUT',
+            });
+          throw error;
+        }
       }
       case 'planning':
         return ready(
@@ -618,7 +650,7 @@ export async function readLanternFacts({
   const metricSource = only ? sourceForMetric(only, organization) : undefined;
   const names = sources[module].filter(
     (source) =>
-      supported(source, period) &&
+      supportsLanternSource(source, period) &&
       (!orgPath || source === 'budget' || source === 'accuracy') &&
       (organization ? source === 'budgetProvince' : source !== 'budgetProvince') &&
       (!only || source === metricSource || inventorySources.includes(source)) &&
@@ -638,12 +670,15 @@ export async function readLanternFacts({
         signal.throwIfAborted();
         const failure = queryFailureText(error);
         const restricted = restrictedQuery.test(failure);
+        const timedOut = queryTimeout.test(failure);
+        const transient = !restricted && (timedOut || isInventoryTransportFailure(error));
         result = {
           status: 'failed',
           restricted,
+          ...(transient ? { transient: true } : {}),
           reason: restricted
             ? '当前账号或指标来源未开放所需数据'
-            : queryTimeout.test(failure)
+            : timedOut
               ? '查询超时，可刷新重试'
               : '查询失败',
         };
@@ -755,7 +790,7 @@ export function observe(
       ],
       note:
         (facts.budget?.status === 'ready' ? budget?.detail : undefined) ??
-        (supported('budget', period) ? '汤圆未税收入与月度预算' : '预算按月发布'),
+        (supportsLanternSource('budget', period) ? '汤圆未税收入与月度预算' : '预算按月发布'),
     };
   }
   if (key === 'salesPlan') {
@@ -803,17 +838,25 @@ export function observe(
     };
   }
   if (key === 'openQuantity' || key === 'openShortage') {
+    const orderSource = facts.openOrders;
+    if (orderSource?.status === 'failed')
+      return { value: null, failed: true, note: orderSource.reason };
     const rows = pick('openOrders');
     const value = key === 'openQuantity' ? known(rows, 'open_qty') : known(rows, 'shortage_qty');
+    const coverage =
+      key === 'openShortage' && (known(rows, 'invalid') ?? 0) > 0
+        ? '仅含可判定的交付范围'
+        : undefined;
     return {
       value,
-      date: cut(rows),
+      date: source('openOrders') ?? cut(rows),
+      stale: orderSource?.stale,
       note:
         period.range.to !== latestBusinessDate()
           ? '当前未开订单来源未提供历史快照'
-          : key === 'openShortage' && (known(rows, 'invalid') ?? 0) > 0
-            ? '仅含可判定的交付范围'
-            : undefined,
+          : orderSource?.stale
+            ? ['暂显示上次成功读取的数据', coverage].filter(Boolean).join('，')
+            : coverage,
     };
   }
   if (key === 'production') {

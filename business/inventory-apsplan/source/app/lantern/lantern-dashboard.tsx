@@ -36,6 +36,7 @@ import {
   sourceLabels,
   sourceForMetric,
   shiftDay,
+  supportsLanternSource,
   trendUnavailableReason,
   type DashboardModule,
   type DashboardPeriod,
@@ -71,6 +72,7 @@ type Metric = {
   target?: { operator: '>' | '<'; value: number };
   amount?: number | null;
   comparisons?: readonly Comparison[];
+  loading?: true;
 };
 
 type MetricDefinition = Pick<Metric, 'key' | 'name' | 'target' | 'period' | 'detailUnit'> & {
@@ -167,7 +169,7 @@ function displayValue(value: number | null, unit: string) {
   return value === null ? '-' : displayNumber(value / valueScale(unit)) + unit;
 }
 function metricValue(definition: MetricDefinition, observation: Observation): Metric {
-  const { value, date, details, note, failed, progress } = observation;
+  const { value, date, details, note, failed, stale, progress } = observation;
   const met =
     value !== null &&
     definition.target &&
@@ -204,9 +206,11 @@ function metricValue(definition: MetricDefinition, observation: Observation): Me
               details?.some(([label, amount]) => label === '纠偏生产计划量' && amount === 0)
             ? ['纠偏计划为零', 'neutral']
             : ['无数据', 'neutral']
-        : definition.target
-          ? [met ? '达标' : '未达', met ? 'success' : 'warning']
-          : undefined),
+        : stale
+          ? ['上次快照', 'warning']
+          : definition.target
+            ? [met ? '达标' : '未达', met ? 'success' : 'warning']
+            : undefined),
     valueDetails:
       definition.detailUnit && details
         ? details.map(([label, amount]) => [
@@ -277,7 +281,7 @@ function useLanternFacts(
     group = product?.group,
     sku = product?.sku,
     level = product?.level;
-  const key = JSON.stringify([
+  const scopeKey = JSON.stringify([
     module,
     view,
     from,
@@ -300,15 +304,26 @@ function useLanternFacts(
     customerPageSize,
     customerKeyword,
     customerSkus,
-    revision,
     queryIdentity,
-    freshness,
   ]);
-  const [state, setState] = useState<{ key: string; facts: LanternFacts; busy: boolean }>();
+  const key = JSON.stringify([scopeKey, revision, freshness]);
+  const [state, setState] = useState<{
+    scopeKey: string;
+    key: string;
+    facts: LanternFacts;
+    busy: boolean;
+  }>();
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    setState({ key, facts: {}, busy: true });
+    setState((current) => {
+      const previous = current?.scopeKey === scopeKey ? current.facts.openOrders : undefined;
+      const facts: LanternFacts =
+        previous?.status === 'ready' && previous.rows.length
+          ? { openOrders: { ...previous, stale: true } }
+          : {};
+      return { key, scopeKey, facts, busy: true };
+    });
     const load = () =>
       void readLanternFacts({
         module,
@@ -338,24 +353,25 @@ function useLanternFacts(
                 level: level ?? 0,
               },
         onSource: (source, result) => {
-          setState((current) =>
-            current?.key === key
-              ? {
-                  ...current,
-                  facts: { ...current.facts, [source]: result },
-                }
-              : current,
-          );
+          setState((current) => {
+            if (controller.signal.aborted || current?.key !== key) return current;
+            const retained = current.facts.openOrders;
+            if (
+              source === 'openOrders' &&
+              result.status === 'failed' &&
+              result.transient &&
+              retained?.status === 'ready'
+            )
+              return current;
+            return { ...current, facts: { ...current.facts, [source]: result } };
+          });
         },
-      }).then(
-        (facts) => {
-          if (!controller.signal.aborted) setState({ key, facts, busy: false });
-        },
-        () => {
+      })
+        .finally(() => {
           if (!controller.signal.aborted)
             setState((current) => (current?.key === key ? { ...current, busy: false } : current));
-        },
-      );
+        })
+        .catch(() => {});
     const timer = sku || group || customerKeyword ? window.setTimeout(load, 220) : undefined;
     if (timer === undefined) load();
     return () => {
@@ -368,6 +384,7 @@ function useLanternFacts(
     from,
     to,
     key,
+    scopeKey,
     orgPath,
     inventoryScope,
     only,
@@ -464,7 +481,7 @@ function MetricCard({
   const gap =
     difference === undefined ? '-' : `${difference > 0 ? '+' : ''}${difference.toFixed(2)}pp`;
   return (
-    <article className="lantern-metric">
+    <article className="lantern-metric" aria-busy={metric.loading}>
       {onToggle && (
         <button
           type="button"
@@ -477,7 +494,11 @@ function MetricCard({
       )}
       <div className="lantern-metric-heading">
         <h3>{metric.name}</h3>
-        {metric.status && <span data-tone={metric.status[1]}>{metric.status[0]}</span>}
+        {metric.loading ? (
+          <span data-tone="neutral">读取中</span>
+        ) : (
+          metric.status && <span data-tone={metric.status[1]}>{metric.status[0]}</span>
+        )}
       </div>
       <p className="lantern-period" data-period={period}>
         <span>
@@ -1102,6 +1123,7 @@ function MetricCards({
   onSelect,
   inventoryScope = 'all',
   externalHistory,
+  deferHistory = false,
 }: {
   metrics: readonly Metric[];
   period: SelectedPeriod;
@@ -1110,6 +1132,7 @@ function MetricCards({
   onSelect: (name: string | null) => void;
   inventoryScope?: InventoryScope;
   externalHistory?: History;
+  deferHistory?: boolean;
 }) {
   const [side, setSide] = useState<'left' | 'right'>('left');
   const [expandedHeight, setExpandedHeight] = useState<number>();
@@ -1122,7 +1145,7 @@ function MetricCards({
   const history = useHistoricalFacts(
     period,
     module,
-    externalHistory ? undefined : module === 'sales' ? 'salesCards' : active?.key,
+    externalHistory || deferHistory ? undefined : module === 'sales' ? 'salesCards' : active?.key,
     inventoryScope,
   );
   const trend = externalHistory ?? history;
@@ -1367,18 +1390,28 @@ function MetricResults({
   loading: boolean;
 }) {
   const [metric, setMetric] = useState<string | null>(null);
+  const partial = loading && module === 'sales' && Object.keys(facts).length > 0;
+  const displayedMetrics: readonly Metric[] = partial
+    ? metrics.map((entry) => {
+        const source = sourceForMetric(entry.key);
+        return !facts[source] && supportsLanternSource(source, period)
+          ? { ...entry, loading: true }
+          : entry;
+      })
+    : metrics;
   return (
     <>
-      {loading && !metric ? (
+      {loading && !metric && !partial ? (
         <DashboardOverviewSkeleton cards={metrics.length} compact />
       ) : (
         <>
           <MetricCards
-            metrics={metrics}
+            metrics={displayedMetrics}
             period={period}
             module={module}
             selected={metric}
             onSelect={setMetric}
+            deferHistory={partial && !metric}
           />
           <LanternInsight module={module} period={period} facts={facts} loading={loading} />
         </>

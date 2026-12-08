@@ -2963,6 +2963,80 @@ test('汤圆看板沿用经营简报底色，按实际分仓和客户逐级下�
   assert.deepEqual(errors, []);
 });
 
+test('APS 汤圆未开订单暂时超时会重试，刷新失败保留同范围快照，权限拒绝清除结果', async (t) => {
+  let response = 'retry';
+  let dateReads = 0;
+  let orderReads = 0;
+  const budgetReady = Promise.withResolvers();
+  t.after(budgetReady.resolve);
+  const { page, frame, calls, errors } = await mount(t, 'apsplan', 1280, ({ queryId }, result) => {
+    if (queryId === 'lantern.budget' && response === 'retry')
+      return budgetReady.promise.then(() => result);
+    if (queryId === 'lantern.open-orders-stock-date') {
+      dateReads++;
+      if (response === 'denied')
+        return { failure: { code: 'GEA_SQL_PERMISSION_DENIED', message: '当前账号暂无数据权限' } };
+      if (response === 'unavailable' || (response === 'retry' && dateReads === 1))
+        return { failure: { code: 'GEA_SQL_QUERY_TIMEOUT', message: 'GEA SQL 查询超时' } };
+      Object.assign(result.rows[0], { day: '20261020' });
+    }
+    if (queryId === 'lantern.open-orders') {
+      orderReads++;
+      if (response === 'retry' && orderReads === 1)
+        return { failure: { code: 'GEA_SQL_QUERY_TIMEOUT', message: 'GEA SQL 查询超时' } };
+      Object.assign(result.rows[0], {
+        source_date: '2026-10-20',
+        open_qty: response === 'updated' ? 35000 : 12000,
+        shortage_qty: response === 'updated' ? 4000 : 2000,
+        invalid: 0,
+      });
+    }
+    return result;
+  });
+  await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
+  const dashboard = frame.locator('.lantern-dashboard');
+  const quantity = dashboard.locator('[data-metric="未开订单量"]');
+  const shortage = dashboard.locator('[data-metric="未开订单缺货量"]');
+  const refresh = dashboard.getByRole('button', { name: '刷新', exact: true });
+  await expect(quantity).toContainText('1.20');
+  await expect(shortage).toContainText('0.20');
+  await expect(dashboard.locator('[data-metric="销售预算达成率"]')).toContainText('读取中');
+  budgetReady.resolve();
+  assert.equal(dateReads, 2);
+  assert.equal(orderReads, 2);
+  assert.equal(
+    calls.find(({ queryId }) => queryId === 'lantern.open-orders').parameters.stock_snapshot,
+    '20261020',
+  );
+
+  response = 'unavailable';
+  await page.clock.setFixedTime(new Date('2026-10-20T04:00:01Z'));
+  await refresh.click();
+  await expect.poll(() => dateReads).toBe(4);
+  await expect(dashboard.locator('.lantern-content')).toHaveAttribute('aria-busy', 'false');
+  await expect(quantity).toContainText('上次快照');
+  await expect(quantity).toContainText('1.20');
+  await expect(shortage).toContainText('0.20');
+  assert.equal(orderReads, 2);
+
+  response = 'updated';
+  await page.clock.setFixedTime(new Date('2026-10-20T04:00:02Z'));
+  await refresh.click();
+  await expect(quantity).toContainText('3.50');
+  await expect(shortage).toContainText('0.40');
+  await expect(quantity).not.toContainText('上次快照');
+
+  response = 'denied';
+  await page.clock.setFixedTime(new Date('2026-10-20T04:00:03Z'));
+  await refresh.click();
+  await expect(quantity).toContainText('查询失败');
+  await expect(shortage).toContainText('查询失败');
+  await expect(quantity).not.toContainText('3.50');
+  assert.equal(dateReads, 6);
+  assert.equal(orderReads, 3);
+  assert.deepEqual(errors, []);
+});
+
 test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块', async (t) => {
   const { frame, calls, errors } = await mount(
     t,
