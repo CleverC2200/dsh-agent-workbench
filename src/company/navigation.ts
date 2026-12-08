@@ -107,6 +107,10 @@ export function resolveBusinessMenu(
     const bOrder = b.agentCode ? order.indexOf(b.agentCode) : -1;
     return (aOrder < 0 ? order.length : aOrder) - (bOrder < 0 ? order.length : bOrder);
   });
+  const canOpenSalesDashboard =
+    available.has(SALES_PLAN_DASHBOARD_ID) &&
+    available.has('inventory-fc') &&
+    agents.some((agent) => agent.agentCode === 'branch-inventory');
   for (const agent of agents) {
     if (['workbench', 'area_plan', '02'].includes(agent.agentCode ?? '')) continue;
     const desktop = agent.agentCode ? DESKTOP_AGENTS.get(agent.agentCode) : undefined;
@@ -129,12 +133,7 @@ export function resolveBusinessMenu(
       disabled: reason !== undefined,
       reason,
     });
-    if (
-      environment === 'test' &&
-      pageId === 'gea-proof' &&
-      !reason &&
-      available.has(SALES_PLAN_DASHBOARD_ID)
-    ) {
+    if (pageId === 'gea-proof' && !reason && canOpenSalesDashboard) {
       group.entries.push({
         id: SALES_PLAN_DASHBOARD_ID,
         pageId: SALES_PLAN_DASHBOARD_ID,
