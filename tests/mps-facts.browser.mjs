@@ -754,6 +754,7 @@ test('history diagnostics retain complete quantity coverage when only income is 
         [shipment + 'act_dl_qty_total']: null,
       },
     ]);
+    response.dataStatus = 'partial';
     response.warnings = [
       ...Array.from({ length: 13 }, () => ({
         code: 'METRIC_VALUE_UNAVAILABLE',
