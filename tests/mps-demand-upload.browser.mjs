@@ -487,6 +487,7 @@ test('下市品上传正需求只保留原值，其他基地及兄弟SKU继续�
   );
   assert.equal(Number(leaf['需求数量']), 0);
   assert.equal(leaf['下市品处理'], '需求、发货和补货按0');
+  assert.equal(Number(leaf['下市品人工修正原值']), 88);
   const unaffected = (rows) =>
     rows
       .filter((row) => row['产品编码'] && (row['基地'] !== '郑州' || row['产品编码'] !== 'A'))

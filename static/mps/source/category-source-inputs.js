@@ -230,9 +230,7 @@ export function categorySourceInputs(draft) {
     });
   });
   const annualDetails = ready ? scope(input.annual?.rows ?? [], '年度计划') : [];
-  const annualInputs = annualDetails.filter(
-    (row) => row['大类'] && row['产品编码'] && (row['基地'] || number(row['数量']) !== null),
-  );
+  const annualInputs = annualDetails.filter((row) => row['基地'] && row['大类'] && row['产品编码']);
   const annual = [
     ...Map.groupBy(annualInputs, (row) =>
       JSON.stringify([row['月份'], row['基地'], row['大类']]),
@@ -245,9 +243,7 @@ export function categorySourceInputs(draft) {
       new Set(rows.map((row) => row['产品编码'])).size === rows.length ? total(rows, '数量') : null,
     源记录数: rows.reduce((sum, row) => sum + Number(row['源记录数'] || 0), 0),
   }));
-  const sourceCategories = new Set(
-    [...details, ...annualDetails].map((row) => row['大类']).filter(Boolean),
-  );
+  const sourceCategories = new Set([...details, ...annualDetails].map((row) => row['大类']));
   const readSourceRows = () => {
     const rows = [
       ...details.map((row) => {

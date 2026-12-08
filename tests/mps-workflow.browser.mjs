@@ -2311,7 +2311,7 @@ test(
     const missingForecast = summaryTable.getByRole('row').filter({ hasText: '乙类' });
     await expect(
       await columnCell(summaryTable, missingForecast, 'M+1 2026-12 模型预测'),
-    ).toBeEmpty();
+    ).toHaveText('0');
     await expect(thirdMonthTotal).toContainText('待补');
     const [reportBounds, systemBounds, demandBounds] = await Promise.all(
       [reportTotal, systemTotal, demandTotal].map((cell) =>

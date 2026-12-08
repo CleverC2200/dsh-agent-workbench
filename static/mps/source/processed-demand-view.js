@@ -323,7 +323,7 @@ export function createProcessedDemand(
       const candidateRows = [...candidate.rows, ...(candidate.referenceRows ?? [])];
       const adjustedLeaves = new Set(
         candidateRows
-          .filter((row) => row.quantityAdjusted)
+          .filter((row) => row.quantityAdjusted || row.delistedDemandAdjustment != null)
           .map((row) => quantityAdjustmentKey({ ...row, kind: 'base-sku' })),
       );
       for (const entry of quantities) {

@@ -199,7 +199,22 @@ test('V5同一12月版本从同步产品到第7步，源明细、页面和实际
   await frame.getByRole('button', { name: '读取去年发运占比源值', exact: true }).click();
   await expect(frame.getByText('全年历史读取中…')).toHaveCount(0);
   const sources = await download(page, frame, '下载大类池内源明细', '01-sources');
-  assert.doesNotMatch(sources.text, /华东|粽子|9000|8000/);
+  assert.doesNotMatch(sources.text, /华东|粽子/);
+  assert.ok(
+    sources.rows.some(
+      (row) =>
+        row['原始来源数量'] === '9000' && row['基地'] === '' && /大类归属/.test(row['缺项原因']),
+    ),
+  );
+  assert.ok(
+    sources.rows.some(
+      (row) =>
+        row['原始来源数量'] === '8000' &&
+        row['基地'] === '' &&
+        row['大类'] === '' &&
+        /仅保留来源量/.test(row['缺项原因']),
+    ),
+  );
   assert.match(sources.text, /999999/);
   await workflowStep(frame, '本月预估发货');
   await frame.getByLabel('数据截止日', { exact: true }).fill('2026-11-23');

@@ -117,7 +117,7 @@ for (const scenario of [
                     ? 101
                     : scenario === 'excluded-overlap' &&
                         parameters.months.at(-1) === '202606' &&
-                        (belong_base !== '郑州' || dimension_value === 'Z')
+                        (!belong_base || dimension_value === 'Z')
                       ? quantity + 1
                       : quantity,
               last_year_stat_month: stat_month === '202512' ? '2024-12' : null,
@@ -247,8 +247,8 @@ for (const scenario of [
       assert(
         records.every(
           (row) =>
-            Number(row['分子数量']) === 200 &&
-            Number(row['分母数量']) === 200 &&
+            Number(row['分子数量']) === 9200 &&
+            Number(row['分母数量']) === 9200 &&
             row['参与平均'] === '是',
         ),
         text,
@@ -268,7 +268,7 @@ for (const scenario of [
     const matrix = frame.getByRole('region', { name: '大类预估需求数量', exact: true });
     await expect(
       matrix.getByRole('row').filter({ hasText: '水饺' }).locator('.dc-demand-amount').first(),
-    ).toHaveText(complete ? '150' : '待补');
+    ).toHaveText(complete ? '101' : scenario === 'aggregate-only' ? '100' : '待补');
     if (scenario === 'independent')
       assert(
         !calls.some(({ queryId }) =>
@@ -287,11 +287,29 @@ for (const scenario of [
       assert.match(sourceCsv, /7001/);
       assert.match(sourceCsv, /999998/);
     }
-    assert.doesNotMatch(sourceCsv, /华东|粽子|9000|8000/);
+    assert.doesNotMatch(sourceCsv, /华东|粽子/);
     const sourceBook = XLSX.read(sourceCsv, { type: 'string', raw: true });
     const sourceRecords = XLSX.utils.sheet_to_json(sourceBook.Sheets[sourceBook.SheetNames[0]], {
       defval: '',
     });
+    assert.ok(
+      sourceRecords.some(
+        (row) =>
+          row['原始来源数量'] === '9000' &&
+          row['大类'] === '水饺' &&
+          row['基地'] === '' &&
+          /大类归属/.test(row['缺项原因']),
+      ),
+    );
+    assert.ok(
+      sourceRecords.some(
+        (row) =>
+          row['原始来源数量'] === '8000' &&
+          row['大类'] === '' &&
+          row['基地'] === '' &&
+          /仅保留来源量/.test(row['缺项原因']),
+      ),
+    );
     assert.ok(
       sourceRecords
         .filter((row) => row['基地'] === '郑州' && row['产品编码'] === 'A')
@@ -318,7 +336,7 @@ for (const scenario of [
       assert.equal(missingComparison['上年同期月份'], '');
       assert.equal(missingComparison['上月月份'], '');
     }
-    if (complete) assert.equal(Number(december['池内大类财年量']), 1300);
+    if (complete) assert.equal(Number(december['池内大类财年量']), 109300);
     if (scenario === 'independent') {
       assert.equal(
         sourceRecords.find((row) => row['来源'] === '年度计划' && row['月份'] === '2027-06')[
@@ -350,17 +368,19 @@ for (const scenario of [
         `${process.env.MPS02_EVIDENCE_DIR}/category-calculation-${scenario}.csv`,
         csv,
       );
-    assert.doesNotMatch(csv, /9000|8000|999999|粽子|旧分类/);
+    assert.doesNotMatch(csv, /8000|999999|粽子|旧分类/);
     const book = XLSX.read(csv, { type: 'string', raw: true });
     const records = XLSX.utils
       .sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: '' })
       .filter((row) => row['大类'] === '水饺');
     assert.equal(records.length, 4);
-    assert.equal(records[0]['系统需求数量'], complete ? '150' : '', csv);
     if (complete) {
-      assert.equal(records[0]['历史平均环比'], '200.00%');
-      assert.equal(Number(records[0]['① 环比法']), 200);
-      assert.equal(Number(records[0]['② 占比法']), 200);
+      const expected = (100 * 9200) / 9100;
+      assert.equal(records[0]['历史平均环比'], '101.10%');
+      assert.ok(Math.abs(Number(records[0]['① 环比法']) - expected) < 1e-6, csv);
+      assert.ok(Math.abs(Number(records[0]['② 占比法']) - expected) < 1e-6, csv);
+      assert.ok(Math.abs(Number(records[0]['系统需求数量']) - (100 + expected) / 2) < 1e-6, csv);
       assert.equal(Number(records[2]['系统需求数量']), 100);
-    }
+    } else
+      assert.equal(records[0]['系统需求数量'], scenario === 'aggregate-only' ? '100' : '', csv);
   });

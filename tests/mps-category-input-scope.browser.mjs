@@ -158,7 +158,29 @@ for (const aggregateAnnual of [false, true])
     assert.match(sourceCsv, /原始全国SKU财年量/);
     assert.match(sourceCsv, /999999/);
     assert.match(sourceCsv, /1200,12,12/);
-    assert.doesNotMatch(sourceCsv, /华东|粽子|9000|8000/);
+    assert.doesNotMatch(sourceCsv, /华东|粽子/);
+    const sourceFile = XLSX.read(sourceCsv, { type: 'string', raw: true });
+    const sourceRows = XLSX.utils.sheet_to_json(sourceFile.Sheets[sourceFile.SheetNames[0]], {
+      defval: '',
+    });
+    assert.ok(
+      sourceRows.some(
+        (row) =>
+          row['原始来源数量'] === '9000' &&
+          row['大类'] === '水饺' &&
+          row['基地'] === '' &&
+          /大类归属/.test(row['缺项原因']),
+      ),
+    );
+    assert.ok(
+      sourceRows.some(
+        (row) =>
+          row['原始来源数量'] === '8000' &&
+          row['大类'] === '' &&
+          row['基地'] === '' &&
+          /仅保留来源量/.test(row['缺项原因']),
+      ),
+    );
     await openCategoryCalculation(frame);
     const calculation = frame.getByRole('region', { name: '逐月测算', exact: true });
     const downloading = page.waitForEvent('download');
@@ -177,5 +199,5 @@ for (const aggregateAnnual of [false, true])
       records.slice(0, aggregateAnnual ? 2 : 4).every((row) => Number(row['系统需求数量']) === 100),
       csv,
     );
-    if (aggregateAnnual) assert.match(csv, /缺可追溯的基地SKU明细/);
+    if (aggregateAnnual) assert.match(csv, /无可匹配基地SKU/);
   });

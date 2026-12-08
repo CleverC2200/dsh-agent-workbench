@@ -200,8 +200,9 @@ function fixture({ queryId, parameters }, records, productCodes = ['001']) {
     totalRowCount: rows.length,
     offset: parameters.offset,
     hasMorePages: parameters.offset + parameters.page_size < rows.length,
-    dataStatus: report ? 'ok' : 'partial',
-    warnings: report ? [] : [{ code: 'METRIC_VALUE_UNAVAILABLE' }],
+    dataStatus: report || queryId === 'facts.history-annual' ? 'ok' : 'partial',
+    warnings:
+      report || queryId === 'facts.history-annual' ? [] : [{ code: 'METRIC_VALUE_UNAVAILABLE' }],
   };
 }
 test('confirmed monthly versions and shipment measures populate independently while forecast source reads an empty published collection', async (t) => {

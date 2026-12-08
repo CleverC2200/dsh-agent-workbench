@@ -728,7 +728,7 @@ test('MPS shipment loads every warehouse input from the stock table and derives 
   await expect(frame.getByRole('dialog', { name: /计算过程/ })).toContainText('200 ÷ 21 × 8');
   await frame.getByRole('button', { name: '关闭弹窗', exact: true }).click();
   const csv = await exported(page, frame);
-  assert.match(csv, /100,0,0,200,,220,10,10,10,12.5/);
+  assert.match(csv, /100,0,0,200,0,220,10,10,10,12.5/);
   assert.match(csv, /近 30 天日均发货/);
   assert.match(csv, /12.5/);
   assert.match(csv, /ai_db.agents_scm_stock_detail_d/);
