@@ -24,6 +24,7 @@ async function setup(
     runs = [],
     beforeSave,
     afterSessionCreated,
+    beforeModelHeader,
     approvalDenied = false,
     failScheduleStart = () => false,
     metric = '订单满足率',
@@ -102,6 +103,17 @@ async function setup(
       prompt: async ({ content }) => calls.push({ path: 'detection-prompt', body: content[0] }),
       async *follow() {
         await answerGate;
+        if (beforeModelHeader) {
+          beforeModelHeader(state);
+          revision++;
+          yield {
+            type: 'event',
+            event: {
+              type: 'request/header',
+              data: { header: { config: { provider: 'fixture', model: 'test-model' } } },
+            },
+          };
+        }
         yield {
           type: 'event',
           event: {
@@ -346,6 +358,24 @@ test('a concurrent settings save during Agent session creation does not stop a s
   assert.equal(f.calls.filter((call) => call.path === 'detection-prompt').length, 1);
   assert.equal(f.state().runs.length, 1);
   assert.equal(f.state().tasks[0].description, '其他客户端保存的新设置');
+  assert.ok(f.state().events.every((event) => event.notifications?.length === 1));
+});
+
+test('a concurrent settings save while reading the model header does not interrupt detection', async (t) => {
+  const f = await setup(t, {
+    beforeModelHeader(current) {
+      current.tasks[0].description = '另一会话在问数发出后保存';
+    },
+  });
+
+  const receipt = await f.service.runTask('task', 'scheduled-model-header');
+
+  assert.equal(receipt.status, '成功');
+  assert.deepEqual(receipt.actualModel, { provider: 'fixture', model: 'test-model' });
+  assert.equal(f.calls.filter((call) => call.path === 'detection-prompt').length, 1);
+  assert.equal(f.state().runs.length, 1);
+  assert.equal(f.state().tasks[0].description, '另一会话在问数发出后保存');
+  assert.equal(f.state().events.length, 2);
   assert.ok(f.state().events.every((event) => event.notifications?.length === 1));
 });
 

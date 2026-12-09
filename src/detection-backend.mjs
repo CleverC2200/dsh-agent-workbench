@@ -631,7 +631,6 @@ export async function installDetection(ctx) {
                   ? { reasoningEffort: String(config.reasoningEffort) }
                   : {}),
               };
-              await locked(save);
             }
           }
           if (e.type === 'assistant/message') {
