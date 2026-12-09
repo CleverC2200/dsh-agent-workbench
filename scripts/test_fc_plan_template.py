@@ -88,5 +88,20 @@ class PlanTemplate(unittest.TestCase):
         self.assertIsNone(empty[0]['page_row_present'])
         self.assertEqual([r['sku'] for r in self.read(gea_p8=2,gea_p9=2)],['3','1'])
 
+    def test_dashboard_monthly_totals_keep_zero_and_unknown_distinct(self):
+        self.db.execute('ALTER TABLE agents_scm_warehouse_transfer_plan_data_d ADD COLUMN last_month_actual_qty REAL')
+        self.db.execute('ALTER TABLE agents_scm_warehouse_transfer_plan_data_d ADD COLUMN current_day_avg_qty REAL')
+        self.read()
+        self.db.execute("UPDATE agents_scm_warehouse_transfer_plan_data_d SET warehouse_month_transfer_plan=25 WHERE warehouseid='A' AND material_code='1'")
+        for warehouse, expected in [('A', (3, 310, 25)), ('B', (1, None, None)), ('missing', (0, 0, 0))]:
+            with self.subTest(warehouse=warehouse):
+                self.query = self.config['queries']['branch-plan.detail.atomic']
+                original = self.read(gea_p1='equal', gea_p2=warehouse)[0]
+                self.query = self.config['queries']['sales-plan.monthly-plan']
+                summary = self.read(gea_p2=warehouse)[0]
+                self.assertEqual(tuple(summary.values()), expected)
+                self.assertEqual((original['page_scope_total'], original['scope_period_current_out'],
+                                  original['scope_period_current_transfer']), expected)
+
 if __name__ == '__main__':
     unittest.main()

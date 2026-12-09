@@ -199,26 +199,80 @@ export function SalesPlanDashboard({
     options[0];
   const scope: SalesPlanScope = { asOf: day, cycleDays, warehouse: selected?.[0], freshAfter };
 
-  const stockRead = useSalesPlanData('branch-stock', scope);
-  const movementRead = useSalesPlanData('warehouse-outbound', scope);
-  const stockPlanRead = useSalesPlanData('stock-plan', scope);
+  const stockRead = useSalesPlanData('stock-overview', scope);
   const planRead = useSalesPlanData('plan', scope);
-  const costsRead = useSalesPlanData('operations', scope);
-  const priorRead = useSalesPlanData('prior-operations', scope);
-  const ordersRead = useSalesPlanData('orders', scope);
-  const currentRead = useSalesPlanData('current-orders', scope);
-  const ageRead = useSalesPlanData('age', scope, { filter: 'aging' });
-  const overstockRead = useSalesPlanData('age', scope, { filter: 'overstock' });
-  const urgentRead = useSalesPlanData('replenishment', scope, { filter: 'shortage' });
-
   const stock = dataOf(stockRead);
-  const movement = dataOf(movementRead)?.summary;
-  const stockPlan = dataOf(stockPlanRead)?.summary;
-  const plan = dataOf(planRead)?.tableSummary;
-  const costs = dataOf(costsRead)?.summary;
-  const prior = dataOf(priorRead)?.summary;
-  const orders = dataOf(ordersRead);
-  const current = dataOf(currentRead)?.summary;
+  const hasTurnover = (salesNumber(stock?.summary?.turnover_row_count) ?? 0) > 0;
+  const stockPlanRead = useSalesPlanData(
+    'stock-plan',
+    scope,
+    {},
+    Boolean(
+      selected &&
+      !hasTurnover &&
+      (cycleDays !== 7 ||
+        day !== salesPlanToday() ||
+        stockRead.kind === 'failed' ||
+        stockRead.kind === 'ready'),
+    ),
+  );
+  const planData = dataOf(planRead);
+  const hasMovement = planData?.movementSummary !== undefined;
+  const movementRead = useSalesPlanData(
+    'warehouse-outbound',
+    scope,
+    {},
+    Boolean(
+      selected &&
+      !hasMovement &&
+      (day !== salesPlanToday() || planRead.kind === 'ready' || planRead.kind === 'failed'),
+    ),
+  );
+  const hasOperations = planData?.priorSummary !== undefined;
+  const costsRead = useSalesPlanData(
+    'operations',
+    scope,
+    {},
+    Boolean(
+      selected && !hasOperations && (planRead.kind === 'ready' || planRead.kind === 'failed'),
+    ),
+  );
+  const currentRead = useSalesPlanData('current-orders', scope);
+  const currentData = dataOf(currentRead);
+  const hasPeriodOrders = currentData?.periodOrderSummary !== undefined;
+  const ordersRead = useSalesPlanData(
+    'orders',
+    scope,
+    {},
+    Boolean(
+      selected &&
+      !hasPeriodOrders &&
+      (day !== salesPlanToday() || currentRead.kind === 'ready' || currentRead.kind === 'failed'),
+    ),
+  );
+  const stockPlan = hasTurnover ? stock?.summary : dataOf(stockPlanRead)?.summary;
+  const urgentCount = salesNumber(stockPlan?.urgent_replenishment_count);
+  const urgentRead = useSalesPlanData(
+    'urgent-overview',
+    scope,
+    {},
+    Boolean(
+      selected &&
+      (cycleDays !== 7 ||
+        stockPlanRead.kind === 'failed' ||
+        (stockPlanRead.kind === 'ready' && urgentCount === null)),
+    ),
+  );
+
+  const movement = hasMovement ? planData?.movementSummary : dataOf(movementRead)?.summary;
+  const plan = planData?.tableSummary;
+  const operations = hasOperations ? planData : dataOf(costsRead);
+  const costs = operations?.summary;
+  const prior = operations?.priorSummary;
+  const orders = hasPeriodOrders
+    ? { summary: currentData?.periodOrderSummary, period: currentData?.period }
+    : dataOf(ordersRead);
+  const current = currentData?.summary;
   const demand = salesNumber(orders?.summary?.fulfillment_order_quantity);
   const filled = salesNumber(orders?.summary?.fulfillment_shipped_quantity);
   const fulfillment = [
@@ -251,22 +305,25 @@ export function SalesPlanDashboard({
       id: 'shortage',
       title: '紧急补货预警',
       detail: '建议补货量',
-      total: dataOf(urgentRead)?.total,
-      quantity: dataOf(urgentRead)?.tableSummary?.recommended_qty,
+      total: urgentCount ?? dataOf(urgentRead)?.total,
+      quantity:
+        urgentCount === null
+          ? dataOf(urgentRead)?.tableSummary?.recommended_qty
+          : stockPlan?.urgent_replenishment_qty,
     },
     {
       id: 'overstock',
       title: '滞库风险预警',
       detail: '滞库 SKU 库存量',
-      total: dataOf(overstockRead)?.total,
-      quantity: dataOf(overstockRead)?.tableSummary?.total_qty,
+      total: stock?.summary?.overstock_count,
+      quantity: stock?.summary?.overstock_qty,
     },
     {
       id: 'aging',
       title: '大日期产品追踪',
       detail: '90 天及以上库存量',
-      total: dataOf(ageRead)?.total,
-      quantity: dataOf(ageRead)?.tableSummary?.age90_plus,
+      total: stock?.summary?.aging_count,
+      quantity: stock?.summary?.aging_qty,
     },
   ] as const;
   const reads = [
@@ -276,11 +333,8 @@ export function SalesPlanDashboard({
     ['周转', stockPlanRead],
     ['月度计划', planRead],
     ['运营考核', costsRead],
-    ['同期运营', priorRead],
     ['考核订单', ordersRead],
     ['当前订单', currentRead],
-    ['大日期', ageRead],
-    ['滞库', overstockRead],
     ['紧急补货', urgentRead],
   ] as const;
   const busy = reads.some(([, result]) => result.kind === 'loading');
@@ -335,6 +389,10 @@ export function SalesPlanDashboard({
     </div>
   );
   const snapshotLabel = stock?.snapshotDate ? '库存快照 ' + stock.snapshotDate : '库存快照待查询';
+  const detailScope =
+    stock?.snapshotDate && (detail === 'aging' || detail === 'overstock')
+      ? { ...scope, asOf: stock.snapshotDate }
+      : scope;
   return (
     <main className="sales-plan-dashboard" aria-label="销售计划工作台">
       <style>{styles}</style>
@@ -529,6 +587,7 @@ export function SalesPlanDashboard({
               detail={snapshotLabel}
               help={['urgent', '66', 'overstock', '117', '119']}
             />
+            {stock?.message && <p className="sales-plan-note">{stock.message}</p>}
             <div className="sales-plan-risks">
               {risks.map((item) => (
                 <button
@@ -549,7 +608,12 @@ export function SalesPlanDashboard({
             </div>
           </section>
         </div>
-        <SalesPlanLists detail={detail} onDetailChange={setDetail} scope={scope} />
+        <SalesPlanLists
+          detail={detail}
+          onDetailChange={setDetail}
+          scope={detailScope}
+          currentOrders={currentRead}
+        />
       </SalesPlanMetricHelpProvider>
     </main>
   );

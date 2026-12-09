@@ -137,6 +137,45 @@ class AgingTableScope(unittest.TestCase):
         self.assertEqual(row['scope_total_qty'], 0)
         self.assertIsNone(row['scope_average_age'])
 
+    def test_sales_plan_risk_overview_uses_only_complete_batches_before_selected_day(self):
+        config = json.loads((fixtures.ROOT / 'business/inventory-fc/sql.config.json').read_text())
+        query = config['queries']['sales-plan.stock-overview']['request']['sql']
+        sql = re.sub(r'CAST\((m\.stock_date|:gea_p1) AS DATE\)', r'\1', query)
+        db = self.f.db
+        db.execute('''CREATE TABLE agents_inv_branch_sku_day (
+            inv_batch_id TEXT, inv_variant_id TEXT, inv_rule_version TEXT,
+            inv_business_date TEXT, stock_date TEXT, stat_month TEXT,
+            warehouseid TEXT, sku TEXT, age90_plus REAL, stagnant_qty REAL, inventory_qty REAL,
+            available_qty REAL, weighted_age REAL, age_weight_qty REAL)''')
+        rows = [
+            ('001', '__BRANCH_READY__', 'inventory-daily-v5-20261103', '2026-10-21', '2026-10-21', '202610',
+             'A030', None, None, None, None),
+            ('002', '__BRANCH_READY__', 'inventory-daily-v5-20261103', '2026-10-22', '2026-10-22', None,
+             'A030', None, None, None, None),
+            ('003', '__BRANCH_READY__', 'inventory-daily-v5-20261103', '2026-10-23', '2026-10-23', '202610',
+             'A030', None, None, None, None),
+            ('001', 'BRANCH_AGE:90+', None, None, '2026-10-21', None, 'A030', 'A', 2, 0, 2),
+            ('001', 'BRANCH_AGE:90+', None, None, '2026-10-21', None, 'A030', 'A', 4, 1, 4),
+            ('001', 'BRANCH_AGE', None, None, '2026-10-21', None, 'A030', 'A', 6, 1, 12),
+            ('001', 'BRANCH_AGE', None, None, '2026-10-21', None, 'A030', 'B', 0, 0, 70),
+            ('001', 'BRANCH_AGE', None, None, '2026-10-21', None, 'A020', 'C', 30, 3, 80),
+        ]
+        db.executemany('''INSERT INTO agents_inv_branch_sku_day
+            (inv_batch_id, inv_variant_id, inv_rule_version, inv_business_date, stock_date,
+             stat_month, warehouseid, sku, age90_plus, stagnant_qty, inventory_qty)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)''', rows)
+        db.execute('''UPDATE agents_inv_branch_sku_day
+            SET available_qty = 8, weighted_age = 1200, age_weight_qty = 12
+            WHERE inv_batch_id = '001' AND inv_variant_id = 'BRANCH_AGE' AND sku = 'A' ''')
+        result = db.execute(sql, {'gea_p1': '2026-10-22', 'gea_p2': 'A030'}).fetchone()
+        self.assertEqual(dict(result), {
+            'snapshot_date': '2026-10-21', 'aging_count': 1, 'aging_qty': 6,
+            'overstock_count': 1, 'overstock_qty': 12,
+            'total_qty': 82, 'available_qty': 8, 'average_age': 100,
+        })
+        unavailable = db.execute(sql, {'gea_p1': '2026-10-20', 'gea_p2': 'A030'}).fetchone()
+        self.assertIsNone(unavailable)
+
     def test_summary_table_and_source_paths_use_identical_filters_and_totals(self):
         for age, qty, sku in [(10, 10, 'MATCH-1'), (70, 30, 'MATCH-2'), (20, 100, 'OTHER'), (90, 5, 'OTHER'), (10, 0, 'ZERO')]:
             self.f.batch(age, qty, sku=sku, kind='20')

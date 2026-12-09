@@ -5,6 +5,7 @@ import { downloadSalesPlanCsv } from './sales-plan-csv.ts';
 import {
   salesDisplay,
   useSalesPlanData,
+  type SalesPlanReadState,
   type SalesPlanRow,
   type SalesPlanScope,
 } from './sales-plan-data.ts';
@@ -177,10 +178,12 @@ export function SalesPlanLists({
   detail,
   onDetailChange,
   scope,
+  currentOrders,
 }: {
   detail: DetailFilter;
   onDetailChange: (detail: DetailFilter) => void;
   scope: SalesPlanScope;
+  currentOrders: SalesPlanReadState;
 }) {
   const [manualTab, setManualTab] = useState<ListTab>('current-orders');
   const defaultTab =
@@ -228,6 +231,7 @@ export function SalesPlanLists({
           tab={defaultTab}
           detail={detail}
           scope={scope}
+          currentOrders={currentOrders}
         />
       </div>
     </section>
@@ -238,10 +242,12 @@ function SalesPlanTable({
   tab,
   detail,
   scope,
+  currentOrders,
 }: {
   tab: ListTab;
   detail: DetailFilter;
   scope: SalesPlanScope;
+  currentOrders: SalesPlanReadState;
 }) {
   const [draft, setDraft] = useState('');
   const [search, setSearch] = useState('');
@@ -260,12 +266,20 @@ function SalesPlanTable({
   const columns = tabsColumns[section].filter(([, key]) => !hidden.includes(key));
   const canExpand = section === 'current-orders' || section === 'age';
   const showAge = section === 'age';
-  const result = useSalesPlanData(section, scope, {
-    page,
-    pageSize: size,
-    search,
-    filter: ['month-shortage', 'month-shortage-sku'].includes(detail) ? '' : detail,
-  });
+  const useCurrentOrders =
+    section === 'current-orders' && !detail && page === 1 && size === 10 && !search;
+  const read = useSalesPlanData(
+    section,
+    scope,
+    {
+      page,
+      pageSize: size,
+      search,
+      filter: ['month-shortage', 'month-shortage-sku'].includes(detail) ? '' : detail,
+    },
+    Boolean(scope.warehouse && !useCurrentOrders),
+  );
+  const result = useCurrentOrders ? currentOrders : read;
   const data = result.kind === 'ready' ? result.value : undefined;
   const rows = data?.rows ?? [];
   return (
