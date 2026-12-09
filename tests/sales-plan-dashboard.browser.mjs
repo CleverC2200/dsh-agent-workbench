@@ -44,7 +44,7 @@ test('sales dashboard uses the selected warehouse and live pages without showing
         : input.section === 'current-orders'
           ? [
               {
-                order_no: input.warehouse + '-订单-' + input.page,
+                order_no: input.warehouse + '-订单-' + (input.page ?? 1),
                 customer_code: 'C52',
                 customer_name: '当前客户',
                 allocated: 0,
@@ -54,26 +54,59 @@ test('sales dashboard uses the selected warehouse and live pages without showing
             ? [{ sku: 'A1', material_name: '订单产品', demand: 77 }]
             : [];
     const summary =
-      input.section === 'branch-stock'
+      input.section === 'stock-overview'
         ? {
             total_qty: input.warehouse === 'A030' ? 4256 : 1155,
             available_qty: 848,
             average_age: 17,
+            aging_count: 7,
+            aging_qty: 26,
+            overstock_count: 5,
+            overstock_qty: 31,
+            ...(input.warehouse === 'A190' && input.cycleDays === 7
+              ? {
+                  turnover_row_count: 14,
+                  forecast_turnover_days: 12,
+                  urgent_replenishment_count: 1,
+                  urgent_replenishment_qty: 22,
+                }
+              : {}),
           }
         : input.section === 'operations'
           ? { jfjsl: 0.78, kwfhl: 0 }
-          : null;
+          : input.section === 'stock-plan' && input.cycleDays === 7
+            ? { urgent_replenishment_count: 3, urgent_replenishment_qty: 44 }
+            : null;
     return route.fulfill({
       json:
-        input.section === 'plan'
+        input.section === 'plan' && input.warehouse === 'A030'
           ? { ok: false, message: '当前角色无月度计划读取权限' }
           : {
               ok: true,
               value: {
                 rows,
                 summary,
-                total: input.section === 'current-orders' ? 25 : rows.length,
-                snapshotDate: input.asOf,
+                priorSummary:
+                  input.section === 'operations'
+                    ? { fc_act_dl_qty: 54321 }
+                    : input.section === 'plan'
+                      ? { fc_act_dl_qty: 67890 }
+                      : undefined,
+                movementSummary:
+                  input.section === 'plan' ? { outgoing_qty: 205, incoming_qty: 190 } : undefined,
+                periodOrderSummary:
+                  input.section === 'current-orders' && input.warehouse === 'A190'
+                    ? { fulfillment_rate: 0.92 }
+                    : undefined,
+                total:
+                  input.section === 'current-orders'
+                    ? 25
+                    : input.section === 'urgent-overview'
+                      ? 2
+                      : rows.length,
+                tableSummary:
+                  input.section === 'urgent-overview' ? { recommended_qty: 11 } : undefined,
+                snapshotDate: input.section === 'stock-overview' ? '2026-12-07' : input.asOf,
               },
             },
     });
@@ -88,11 +121,37 @@ test('sales dashboard uses the selected warehouse and live pages without showing
   await expect(page.getByText('4,256件', { exact: true })).toBeVisible();
   await expect(page.getByText('78%', { exact: true })).toBeVisible();
   await expect(page.getByText('0%', { exact: true })).toBeVisible();
+  await expect(page.getByText('54,321 件', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /紧急补货预警.*3.*SKU.*44.*件/ })).toBeVisible();
   await expect(page.getByText(/当前角色无月度计划读取权限/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /大日期产品追踪.*7.*SKU.*26.*件/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /滞库风险预警.*5.*SKU.*31.*件/ })).toBeVisible();
+  assert.equal(calls.filter((call) => call.section === 'stock-overview').length, 1);
+  assert.equal(calls.filter((call) => call.section === 'operations').length, 1);
+  assert.ok(calls.every((call) => !['prior-operations', 'urgent-overview'].includes(call.section)));
+  assert.ok(calls.every((call) => call.section !== 'age'));
+  await page.getByRole('button', { name: /大日期产品追踪/ }).click();
+  await expect
+    .poll(() =>
+      calls.some(
+        (call) => call.section === 'age' && call.filter === 'aging' && call.asOf === '2026-12-07',
+      ),
+    )
+    .toBe(true);
   await page.getByRole('button', { name: '分仓 南昌分仓', exact: true }).click();
   await page.getByRole('option', { name: '贵阳分仓' }).click();
   await expect(page.getByText('1,155件', { exact: true })).toBeVisible();
   await expect(page.getByText('4,256件', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('67,890 件', { exact: true })).toBeVisible();
+  await expect(page.getByText('92%', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /紧急补货预警.*1.*SKU.*22.*件/ })).toBeVisible();
+  assert.deepEqual(
+    calls
+      .filter((call) => call.warehouse === 'A190')
+      .map((call) => call.section)
+      .sort(),
+    ['current-orders', 'plan', 'stock-overview'],
+  );
   await expect(page.getByText('A190-订单-1', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '下一页', exact: true }).click();
   await expect(page.getByText('A190-订单-2', { exact: true })).toBeVisible();
@@ -112,13 +171,23 @@ test('sales dashboard uses the selected warehouse and live pages without showing
     .poll(() =>
       calls.some(
         (call) =>
-          call.section === 'branch-stock' &&
+          call.section === 'stock-overview' &&
           call.warehouse === 'A190' &&
           typeof call.freshAfter === 'number',
       ),
     )
     .toBe(true);
   await expect(page.getByText(/示例客户|演示快照/)).toHaveCount(0);
+  await page.getByRole('button', { name: '补货周期 7天', exact: true }).click();
+  await page.getByRole('option', { name: '14天' }).click();
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(page.getByRole('button', { name: /紧急补货预警.*2.*SKU.*11.*件/ })).toBeVisible();
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.section === 'urgent-overview' && call.cycleDays === 14 && call.warehouse === 'A190',
+    ),
+  );
   await page.setViewportSize({ width: 500, height: 850 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });

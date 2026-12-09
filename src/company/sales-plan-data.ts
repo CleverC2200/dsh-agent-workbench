@@ -8,6 +8,9 @@ const data = z.object({
   rows: z.array(row).default([]),
   total: z.number().int().nonnegative().nullish(),
   summary: row.nullish(),
+  priorSummary: row.nullish(),
+  periodOrderSummary: row.nullish(),
+  movementSummary: row.nullish(),
   tableSummary: row.nullish(),
   snapshotDate: z.string().nullish(),
   period: z.object({ start: z.string().optional(), end: z.string().optional() }).nullish(),
@@ -29,7 +32,7 @@ export type SalesPlanScope = {
   cycleDays: number;
   freshAfter?: number;
 };
-type ReadState =
+export type SalesPlanReadState =
   | { kind: 'idle' | 'loading' }
   | { kind: 'ready'; value: z.infer<typeof data> }
   | { kind: 'failed'; message: string };
@@ -47,9 +50,9 @@ export function useSalesPlanData(
   scope: SalesPlanScope,
   params: ListParams = {},
   enabled = Boolean(scope.warehouse),
-): ReadState {
+): SalesPlanReadState {
   const key = enabled ? JSON.stringify({ section, ...scope, ...params }) : '';
-  const [state, setState] = useState<{ key: string; result: ReadState }>();
+  const [state, setState] = useState<{ key: string; result: SalesPlanReadState }>();
   useEffect(() => {
     if (!key) return;
     const controller = new AbortController();
@@ -59,6 +62,7 @@ export function useSalesPlanData(
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
+          priority: section === 'urgent-overview' ? 'low' : 'auto',
           signal: controller.signal,
           body: key,
         });

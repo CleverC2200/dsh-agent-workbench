@@ -11,6 +11,7 @@ import { agentSqlConfig, type AgentSqlConfig } from './sql-config';
 import { readConfiguredTargetScope } from './configured-target-scope';
 import type { ConfiguredExecution } from './agent-query';
 import { qllPublishedDate } from './qll-published-date';
+import type { DailySummarySnapshot } from './daily-summary';
 
 export async function readBaseCurrentShortage(
   config: AgentSqlConfig,
@@ -155,6 +156,8 @@ export async function readConfiguredFacts(
     snapshotReads?: Map<string, Promise<any>>;
     scopeReads?: Map<string, Promise<any>>;
     freshAfter?: number;
+    priority?: number;
+    fcStockSnapshot?: DailySummarySnapshot;
   } = {},
 ): Promise<any> {
   const config = agentSqlConfig(fallback);
@@ -305,7 +308,9 @@ export async function readConfiguredFacts(
     if (!job) {
       job = client.read(id, values, {
         signal: options.signal,
-        priority: replenishmentList && id === q.pagination?.atomicQuery ? 100 : undefined,
+        priority:
+          options.priority ??
+          (replenishmentList && id === q.pagination?.atomicQuery ? 100 : undefined),
         requiredColumns: (snapshot
           ? (config.queries[id].snapshotRequiredColumns ?? config.queries[id].resultColumns)
           : config.queries[id].resultColumns
@@ -370,6 +375,14 @@ export async function readConfiguredFacts(
       snapshotReadAt = previous.readAt ?? Date.now();
       version = previous.configVersion;
       versionSeen = true;
+    } else if (
+      fcSnapshot &&
+      options.fcStockSnapshot?.kind === 'ready' &&
+      options.fcStockSnapshot.businessDate === input.asOf
+    ) {
+      snapshotDate = options.fcStockSnapshot.stockDate;
+      version = options.fcStockSnapshot.configVersion ?? version;
+      versionSeen = Boolean(version);
     } else if (replenishmentList && q.summaryRoute?.required) {
       const batch = await client.snapshot({ signal: options.signal });
       if (batch.kind !== 'ready' || batch.businessDate !== input.asOf)
