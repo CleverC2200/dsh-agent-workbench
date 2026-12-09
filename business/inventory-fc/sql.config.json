@@ -22449,11 +22449,7 @@
       ]
     },
     "sales-plan.warehouse-directory": {
-      "resultColumns": [
-        "warehouse_code",
-        "warehouse_name",
-        "base"
-      ],
+      "resultColumns": ["warehouse_code", "warehouse_name", "base"],
       "title": "销售计划工作台可见分仓",
       "request": {
         "sql": "WITH ready AS (\n  SELECT m.inv_batch_id AS batch_id, MAX(m.stock_date) AS stock_date, MAX(m.inv_business_date) AS business_date\n  FROM agents_inv_branch_sku_day AS m\n  WHERE m.inv_variant_id = '__BRANCH_READY__'\n    AND m.inv_rule_version = 'inventory-daily-v5-20261103'\n    AND m.warehouseid NOT IN ('N436', 'Y204', 'A221', 'A540')\n  GROUP BY m.inv_batch_id\n  HAVING COUNT(m.stock_date) = COUNT(*) AND MIN(m.stock_date) = MAX(m.stock_date)\n    AND COUNT(m.inv_business_date) = COUNT(*) AND MIN(m.inv_business_date) = MAX(m.inv_business_date)\n    AND COUNT(m.stat_month) = COUNT(*) AND MIN(m.stat_month) = MAX(m.stat_month)\n    AND MAX(m.inv_business_date) <= CAST(:gea_p1 AS DATE)\n    AND MAX(m.stock_date) <= CAST(:gea_p1 AS DATE)\n  ORDER BY m.inv_batch_id DESC LIMIT 1\n\n)\nSELECT m.warehouseid AS warehouse_code, m.warehouse_name AS warehouse_name, m.belong_base AS base\nFROM agents_inv_branch_sku_day AS m INNER JOIN ready AS r ON m.inv_batch_id = r.batch_id\nWHERE m.inv_variant_id = 'BRANCH_WAREHOUSE_DIRECTORY'\n  AND (m.warehouseid IS NULL OR NOT m.warehouseid IN ('N436', 'Y204', 'A221', 'A540'))\nORDER BY m.warehouseid LIMIT :gea_p2",
@@ -22673,7 +22669,6 @@
         "incoming_qty"
       ],
       "notes": "当月分仓出库、调拨计划和本月、去年同月运营各按原口径独立汇总。"
-
     },
     "sales-plan.monthly-plan": {
       "title": "销售计划工作台当月出库与调拨汇总",
@@ -22702,11 +22697,7 @@
           "example": "2026-10-01"
         }
       },
-      "resultColumns": [
-        "row_count",
-        "period_current_out",
-        "period_current_transfer"
-      ],
+      "resultColumns": ["row_count", "period_current_out", "period_current_transfer"],
       "notes": "只汇总所选分仓当月的分仓同步计划；先按 SKU 检查源记录唯一性，重复或缺失保留未知，无记录合计为零。"
     },
     "sales-plan.operations-comparison": {
