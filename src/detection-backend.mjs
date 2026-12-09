@@ -555,7 +555,6 @@ export async function installDetection(ctx) {
         id: created.agentPreset,
         name: agents.find((x) => x.id === created.agentPreset)?.name || created.agentPreset,
       };
-    await locked(save);
     const metricContext = warningMetricContext(metric);
     run.context = { metricContext, scope: t.scope, description: t.description };
     const prompt = `指标：${t.metric}
@@ -574,7 +573,6 @@ export async function installDetection(ctx) {
 {"complete":true,"results":[{"scope":"检测范围","objectKey":"稳定对象编码或名称","objectName":"对象名称","value":0,"unit":"单位","period":"统计期间","cutoff":"业务数据截止时间","status":"健康或预警或严重","evidence":"取数及规则依据","analysis":"事实及待核查原因","rule":{"id":"规则编号或未登记","version":"规则版本或未登记","source":"规则来源","direction":"higher或lower","healthy":0,"healthyOperator":"gt或gte或lt或lte","severe":0}}]}
 无法完整可靠检测时返回 {"complete":false,"error":"具体原因"}。`;
     run.prompt = prompt;
-    await locked(save);
     await ctx.sessionController.prompt(
       {
         requestId: 'request-' + randomUUID(),
