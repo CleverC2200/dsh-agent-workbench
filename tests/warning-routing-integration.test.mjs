@@ -23,6 +23,7 @@ async function setup(
     enabled = true,
     runs = [],
     beforeSave,
+    afterSessionCreated,
     approvalDenied = false,
     failScheduleStart = () => false,
     metric = '订单满足率',
@@ -91,7 +92,13 @@ async function setup(
       if (cleanup) cleanups.push(cleanup);
     },
     sessionController: {
-      create: async () => ({ sessionId: 'fixture-session' }),
+      create: async () => {
+        if (afterSessionCreated) {
+          afterSessionCreated(state);
+          revision++;
+        }
+        return { sessionId: 'fixture-session' };
+      },
       prompt: async ({ content }) => calls.push({ path: 'detection-prompt', body: content[0] }),
       async *follow() {
         await answerGate;
@@ -322,6 +329,24 @@ test('a saved terminal receipt is authoritative if the client loses the save ack
   assert.equal(f.state().runs[0].status, '成功');
   assert.ok(f.state().events.every((event) => event.notifications?.length === 1));
   assert.ok(!f.calls.some((call) => call.body.state?.runs[0]?.status === '失败'));
+});
+
+test('a concurrent settings save during Agent session creation does not stop a scheduled detection', async (t) => {
+  const f = await setup(t, {
+    afterSessionCreated(current) {
+      current.tasks[0].description = '其他客户端保存的新设置';
+    },
+  });
+
+  const receipt = await f.service.runTask('task', 'scheduled-0900');
+
+  assert.equal(receipt.status, '成功');
+  assert.equal(receipt.sessionId, 'fixture-session');
+  assert.match(receipt.prompt, /低于95预警/);
+  assert.equal(f.calls.filter((call) => call.path === 'detection-prompt').length, 1);
+  assert.equal(f.state().runs.length, 1);
+  assert.equal(f.state().tasks[0].description, '其他客户端保存的新设置');
+  assert.ok(f.state().events.every((event) => event.notifications?.length === 1));
 });
 
 test('a concurrent settings save does not fail a completed detection or duplicate notifications', async (t) => {
