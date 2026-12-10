@@ -36,13 +36,22 @@ const branchOwnerGroups = [
 
 export const branchOwners = Object.freeze(
   Object.fromEntries(
-    branchOwnerGroups.flatMap(([, , scopes]) => scopes.map((scope) => [scope, true])),
+    [...branchOwnerGroups.flatMap(([, , scopes]) => scopes), '成都分仓', '郑州配送中心'].map(
+      (scope) => [scope, true],
+    ),
   ),
 );
-const baseWarehouseAliases = Object.freeze({
+const warehouseCodes = Object.freeze({
   Y204: '上海分仓',
+  N416: '武汉分仓',
+  N417: '郑州配送中心',
   N436: '郑州DC仓',
   A221: '重庆前置仓',
+  A170: '成都分仓',
+});
+const warehouseNames = Object.freeze({
+  上海配送中心: '上海分仓',
+  武汉配送中心: '武汉分仓',
 });
 
 export function warningOwnerDirectory() {
@@ -68,7 +77,7 @@ export function warningOwnerDirectory() {
   ].map(([type, scope, name, employeeNo]) => ({ type, scope, name, employeeNo }));
 }
 
-export function matchWarningOwners(scope, objectName, directory = []) {
+export function matchWarningOwners(scope, objectName, directory = [], objectKey) {
   const normalizedName = String(objectName ?? '')
     .normalize('NFKC')
     .replace(/\([A-Za-z0-9]+\)/g, '')
@@ -87,13 +96,19 @@ export function matchWarningOwners(scope, objectName, directory = []) {
     matches = directory.filter((row) => row.type === '品类' && row.scope === categories[0]);
   if (scope === '分仓') {
     const warehouseName = normalizedName.toUpperCase();
-    const branch = Object.hasOwn(baseWarehouseAliases, warehouseName)
-      ? baseWarehouseAliases[warehouseName]
-      : Object.keys(branchOwners).find(
-          (name) =>
-            name.toUpperCase() === warehouseName ||
-            name.replace(/分仓$/, '').toUpperCase() === warehouseName,
-        );
+    const warehouseCode = String(objectKey ?? '')
+      .trim()
+      .toUpperCase();
+    if (warehouseCode === 'ALL-BRANCH-SUM') return [];
+    const branch =
+      (Object.hasOwn(warehouseCodes, warehouseCode) && warehouseCodes[warehouseCode]) ||
+      (Object.hasOwn(warehouseCodes, warehouseName) && warehouseCodes[warehouseName]) ||
+      (Object.hasOwn(warehouseNames, warehouseName) && warehouseNames[warehouseName]) ||
+      Object.keys(branchOwners).find(
+        (name) =>
+          name.toUpperCase() === warehouseName ||
+          name.replace(/分仓$/, '').toUpperCase() === warehouseName,
+      );
     matches = directory.filter((row) => row.type === '分仓' && row.scope === branch);
   }
   if (
@@ -118,7 +133,7 @@ export function matchWarningOwners(scope, objectName, directory = []) {
 export async function resolveWarningRoutes(rows, scope, lookup, directory = []) {
   const matched = rows.map((row) => ({
     row,
-    accounts: matchWarningOwners(scope, row.objectName, directory),
+    accounts: matchWarningOwners(scope, row.objectName, directory, row.objectKey),
   }));
   const accounts = [...new Set(matched.flatMap((item) => item.accounts))];
   const identities = new Map();

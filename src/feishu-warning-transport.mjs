@@ -99,7 +99,22 @@ const notificationNumber = new Intl.NumberFormat('zh-CN', {
   maximumFractionDigits: 1,
   useGrouping: false,
 });
-export function warningCard(e, kind, senderName = '未记录', runNote = '') {
+function notificationText(value, length) {
+  const content = String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!content || content === '—') return '';
+  return text(content.length > length ? content.slice(0, length - 1) + '…' : content);
+}
+export function warningCard(e, kind, senderName = '未记录', runNote = '', taskDescription = '') {
+  const details = [
+    runNote && text(runNote),
+    taskDescription && `**任务要求**\n${notificationText(taskDescription, 400)}`,
+    `**触发规则**\n${text(e.range)}`,
+    `**变化趋势**\n${text(e.trend)}${e.history?.at(-1)?.result?.includes('数据截止未变化') ? '（数据尚未更新）' : ''}`,
+    e.evidence && `**数据依据**\n${notificationText(e.evidence, 500)}`,
+    `**分析与处置建议 · 待核实**\n${text(String(e.diagnosis || '暂无分析').slice(0, 1800))}`,
+  ].filter(Boolean);
   const metric =
     e.metricName && Number.isFinite(e.value)
       ? `${e.metricName} ${notificationNumber.format(e.value)}${e.unit ?? ''}`
@@ -138,7 +153,7 @@ export function warningCard(e, kind, senderName = '未记录', runNote = '') {
         tag: 'div',
         text: {
           tag: 'lark_md',
-          content: `${runNote ? text(runNote) + '\n\n' : ''}**触发规则**\n${text(e.range)}\n\n**变化趋势**\n${text(e.trend)}${e.history?.at(-1)?.result?.includes('数据截止未变化') ? '（数据尚未更新）' : ''}\n\n**分析线索 · 待核实**\n${text(String(e.diagnosis || '暂无分析').slice(0, 1800))}`,
+          content: details.join('\n\n'),
         },
       },
       {
@@ -182,7 +197,15 @@ export function enqueueNotification(event, kind, runId, config) {
     recipientName: config.recipientName,
     receiveId: config.receiveId,
     receiveIdType: config.receiveIdType,
-    card: warningCard(event, kind, config.senderName, config.runNote),
+    card: warningCard(event, kind, config.senderName, config.runNote, config.taskDescription),
+    digestDetail: {
+      task: notificationText(config.taskDescription, 400),
+      rule: notificationText(event.range, 200),
+      cutoff: notificationText(event.cutoff, 64),
+      evidence: notificationText(event.evidence, 320),
+      analysis: notificationText(event.diagnosis, 520),
+      runNote: notificationText(config.runNote, 120),
+    },
   };
   event.notifications.push(job);
   return job;
@@ -192,6 +215,7 @@ export function enqueueChanges(state, before, run, config, task) {
   const routes = config instanceof Map ? config : null;
   const specified = Array.isArray(config) ? config : [config];
   const senderName = task?.definedBy || '未记录';
+  const taskDescription = typeof task?.description === 'string' ? task.description.trim() : '';
   for (const event of state.events) {
     if (run.taskId && event.monitorId !== run.taskId) continue;
     const active = event.eventStatus === '活跃';
@@ -213,7 +237,8 @@ export function enqueueChanges(state, before, run, config, task) {
             job.receiveIdType === recipient.receiveIdType &&
             (job.credentialProfile || 'default') === (recipient.credentialProfile || 'default'),
         );
-        if (!notified) enqueueNotification(event, 'new', run.id, { ...recipient, senderName });
+        if (!notified)
+          enqueueNotification(event, 'new', run.id, { ...recipient, senderName, taskDescription });
       }
       continue;
     }
@@ -232,7 +257,12 @@ export function enqueueChanges(state, before, run, config, task) {
         ? '指标已恢复，预警待关闭。'
         : '';
     for (const recipient of recipients) {
-      enqueueNotification(event, kind, run.id, { ...recipient, senderName, runNote });
+      enqueueNotification(event, kind, run.id, {
+        ...recipient,
+        senderName,
+        runNote,
+        taskDescription,
+      });
     }
   }
 }
@@ -336,6 +366,8 @@ export function notificationDigest(entries) {
     counts[template === 'green' ? 'recovered' : template === 'red' ? 'severe' : 'warning']++;
     return {
       title: String(job.card.header?.title?.content || '指标预警'),
+      template,
+      detail: job.digestDetail ?? {},
       fields: (job.card.elements?.[0]?.fields || [])
         .slice(0, 5)
         .map((field) => String(field.text?.content || '')),
@@ -355,6 +387,15 @@ export function notificationDigest(entries) {
       ({ title, fields }) =>
         title.endsWith(metricSuffix) && fields.some((field) => field.startsWith(metricPrefix)),
     );
+  const extraFields = [
+    ['task', '任务要求'],
+    ['rule', '触发规则'],
+    ['cutoff', '数据截止'],
+  ];
+  const sharedExtras = extraFields.filter(([key]) => {
+    const value = rows[0].detail[key];
+    return value && rows.every(({ detail }) => detail[key] === value);
+  });
   const lines = rows.map(({ title, fields }, index) => {
     const objectTitle = sharedMetric ? title.slice(0, -metricSuffix.length) : title;
     const details = fields
@@ -392,22 +433,45 @@ export function notificationDigest(entries) {
     `严重 ${counts.severe} 项 · 预警 ${counts.warning} 项 · 已恢复 ${counts.recovered} 项`,
     ...(sharedMetric ? [`**指标** ${text(metricName).slice(0, 180)}`] : []),
     ...commonFields.map((field) => field.slice(0, 200).replaceAll('\n', ' ')),
+    ...sharedExtras.map(([key, label]) => `**${label}** ${rows[0].detail[key]}`),
   ].join('\n');
   const shown = [];
+  const apply = (content) => {
+    card.elements[0].text.content =
+      summary +
+      '\n\n' +
+      content.join('\n\n') +
+      (content.length < entries.length
+        ? `\n\n其余 ${entries.length - content.length} 项请在 GEA 查看本次执行记录。`
+        : '');
+    return Buffer.byteLength(JSON.stringify({ content: JSON.stringify(card) })) <= 22000;
+  };
   for (const line of lines) {
-    if (shown.length >= 30) break;
-    const candidate = summary + '\n\n' + [...shown, line].join('\n\n');
-    card.elements[0].text.content = candidate;
-    if (Buffer.byteLength(JSON.stringify({ content: JSON.stringify(card) })) > 22000) break;
+    if (shown.length >= 30 || !apply([...shown, line])) break;
     shown.push(line);
   }
-  card.elements[0].text.content =
-    summary +
-    '\n\n' +
-    shown.join('\n\n') +
-    (shown.length < entries.length
-      ? `\n\n其余 ${entries.length - shown.length} 项请在 GEA 查看本次执行记录。`
-      : '');
+  const priority = rows
+    .slice(0, shown.length)
+    .map(({ template }, index) => ({ urgent: template === 'red', index }))
+    .sort((a, b) => Number(b.urgent) - Number(a.urgent));
+  const shared = new Set(sharedExtras.map(([key]) => key));
+  for (const { index } of priority) {
+    const { detail } = rows[index];
+    const additions = [
+      ...(detail.runNote ? [detail.runNote] : []),
+      ...extraFields
+        .filter(([key]) => !shared.has(key) && detail[key])
+        .map(([key, label]) => `**${label}** ${detail[key]}`),
+      ...(detail.evidence ? [`**数据依据** ${detail.evidence}`] : []),
+      ...(detail.analysis ? [`**分析与处置建议 · 待核实** ${detail.analysis}`] : []),
+    ];
+    for (const addition of additions) {
+      const next = shown.slice();
+      next[index] += '\n' + addition;
+      if (apply(next)) shown[index] = next[index];
+    }
+  }
+  apply(shown);
   return card;
 }
 export async function drainNotifications({ state, save, locked, send = sendPersonalNotification }) {

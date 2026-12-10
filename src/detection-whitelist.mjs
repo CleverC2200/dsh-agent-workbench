@@ -36,9 +36,14 @@ export function createWhitelistStore(ctx) {
           ? { ...value, owners: warningOwnerDirectory() }
           : value;
       },
-      save: (revision, owners) => {
-        if (!directoryId) throw Error('请先读取责任人配置');
-        return invoke({ operation: 'directory-save', directoryId, revision, owners });
+      save: (revision, owners, expectedDirectoryId = directoryId) => {
+        if (!expectedDirectoryId) throw Error('请先读取责任人配置');
+        return invoke({
+          operation: 'directory-save',
+          directoryId: expectedDirectoryId,
+          revision,
+          owners,
+        });
       },
     },
     async load() {

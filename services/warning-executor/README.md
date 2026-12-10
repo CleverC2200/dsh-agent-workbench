@@ -2,6 +2,8 @@
 
 XXL-JOB 负责定时调度，已登录的 GEA 客户端执行原有 Agent 检测逻辑。关闭客户端后不执行 Agent；超过等待时限向调度中心返回失败，不伪造成功。
 
+同一账号的任务可以排队等待。客户端持续在线时，单条任务最多排队 60 分钟；客户端未连接满 10 分钟时返回领取超时。检测执行的 10 分钟回执时限从客户端领取时起算。调度中心分别记录领取超时、排队超时和执行超时。
+
 `server.mjs` 使用 Node.js 22 或更新版本的标准库，无数据库驱动。任务、执行记录、预警及观测的读写统一由 GEA Host 调用 `PG-Warning` 数据源的 `/ai/sql/execute` 白名单接口。服务只保存调度队列及回执；业务状态不在此服务另建一份。
 
 服务配置通过 `GEA_WARNING_EXECUTOR_CONFIG` 指向服务器上的私有 JSON 文件，包含 `adminUrl`、`username`、`password`、`accessToken`、`geaBase`、`appName`、`executorUrl`、`host`、`port`、`statePath`。配置及运行队列不能进入插件包、Git 或日志。`statePath` 用于重启后恢复调度交接记录，稳定 `runKey` 防止重复检测。

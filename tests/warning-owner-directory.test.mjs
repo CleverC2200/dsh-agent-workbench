@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateOwnerDirectory } from '../src/warning-owner-directory.mjs';
-import { matchWarningOwners, warningOwnerDirectory } from '../src/warning-recipient-routing.mjs';
+import {
+  matchWarningOwners,
+  resolveWarningRoutes,
+  warningOwnerDirectory,
+} from '../src/warning-recipient-routing.mjs';
 
 test('清单维护校验与组合专属优先', () => {
   const defaults = validateOwnerDirectory(warningOwnerDirectory());
@@ -26,6 +30,45 @@ test('清单维护校验与组合专属优先', () => {
   assert.throws(() => validateOwnerDirectory([...owners, owners[0]]), /重复/);
   assert.throws(() => validateOwnerDirectory([{ ...owners[0], employeeNo: 'bad' }]), /有效/);
   assert.throws(() => validateOwnerDirectory([{ ...owners[0], scope: '未知' }]), /有效/);
+});
+
+test('routes warehouse results by known warehouse identity and permits owner setup for uncovered branches', async () => {
+  const defaults = warningOwnerDirectory();
+  const names = [
+    ['N416', '武汉配送中心'],
+    ['N417', '郑州配送中心'],
+    ['N436', '郑州DC仓'],
+    ['A170', '成都分仓'],
+    ['ALL-BRANCH-SUM', '分仓整体（15个分仓合计）'],
+  ];
+  const rows = names.map(([objectKey, objectName]) => ({ objectKey, objectName, status: '预警' }));
+  const route = (directory) =>
+    resolveWarningRoutes(rows, '分仓', async (account) => ({ receiveId: account }), directory);
+  const baseline = await route(defaults);
+  assert.deepEqual(
+    baseline.routes.get('N416')?.map((x) => x.receiveId),
+    ['gea:10000902'],
+  );
+  assert.deepEqual(
+    baseline.routes.get('N436')?.map((x) => x.receiveId),
+    ['gea:10003107'],
+  );
+  assert.equal(baseline.routes.has('N417'), false);
+  const extended = validateOwnerDirectory([
+    ...defaults,
+    { type: '分仓', scope: '郑州配送中心', name: '测试负责人一', employeeNo: '10000001' },
+    { type: '分仓', scope: '成都分仓', name: '测试负责人二', employeeNo: '10000002' },
+  ]);
+  const { routes } = await route(extended);
+  assert.deepEqual(
+    routes.get('N417')?.map((x) => x.receiveId),
+    ['gea:10000001'],
+  );
+  assert.deepEqual(
+    routes.get('A170')?.map((x) => x.receiveId),
+    ['gea:10000002'],
+  );
+  assert.equal(routes.has('ALL-BRANCH-SUM'), false);
 });
 
 test('分仓负责人按对应仓匹配并保留同仓多位负责人', () => {
