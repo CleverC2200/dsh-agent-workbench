@@ -25,3 +25,34 @@ XXL-JOB 负责定时调度，已登录的 GEA 客户端执行原有 Agent 检测
 发送前还校验调度任务属于当前用户。稳定通知 UUID、服务端发送意图及消息回执共同防重：成功回读原回执；发送超时或回执损坏时保留待核实状态，不自动重发。选择人员的验证不发送消息。历史通知记录继续保留原发送方式，不将其他应用下的 Open ID 当成本应用接收人。
 
 部署更新应备份原服务代码和配置，保留状态目录，更新源码后只重启该执行器。校验 `/health`、当前账号授权、接收人查询与调度注册；不得重启 GEA、XXL-JOB 或其他业务服务。
+
+## 个人计划日报试点
+
+计划日报使用独立的 `geaPlanningDailyReportHandler`。在相同执行器分组登记专用 XXL-JOB 任务，选择 BEAN，任务参数使用私有配置的 `reportId`。维护人预先以本人登录 GEA，用 `feishu-recipient` 的 `self` 核验本人映射。服务根据私有配置的任务编号、报告标识、工号和飞书任务 GUID 执行，触发请求不能指定收件人或任务数据。试点安排一次有效触发，验收后停用 XXL-JOB 任务。超过配置期限时执行失败。
+
+私有配置增加 `planningDailyReport`，含 `jobId`（XXL-JOB 数字编号）、`reportId`、`recipient`（GEA 的 `username`、`workNo`、`realname`）、`taskGuid`、带时区的 `expiresAt`、`warning`（`object`、`metric`、`detectedAt`、`dataAsOf`、`observedPct`、`recoveryAbovePct`、`unfilledUnits`）。试点的预警项取已核对的 GEA 历史快照，并在日报标明数据截点。未配置时报表 Handler 拒绝执行，原检测任务保留原有配置。
+
+发送应用需有指定飞书任务的访问权及任务和评论读取权限。运行时查询同工号的收件人，只接收本人为唯一执行人的任务和本人以「【个人联调进度】」开头的评论。飞书完成状态不推断业务风险已解除。收件人或任务关系不匹配、权限不足、读取回执不完整时结束执行并回报失败。同一报告、同一上海业务日期复用通知键，发送结果不明时不自动重发。XXL-JOB 回执记录真实消息编号或失败原因，送达另在本人私聊核对。
+
+任务建为停用状态后，在执行器部署目录使用同一份私有配置执行只读检查。检查读取实际飞书任务及评论，仅输出核验结果，不输出任务内容或凭据，也不发送消息。
+
+```sh
+node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises';
+import { createFeishuWarningApp } from './feishu-app.mjs';
+import { createPlanningDailyReport } from './planning-daily.mjs';
+
+const config = JSON.parse(await readFile(process.env.GEA_WARNING_EXECUTOR_CONFIG || '/run/warning/config.json', 'utf8'));
+const report = createPlanningDailyReport(config.planningDailyReport, createFeishuWarningApp(config.feishu));
+if (!report) throw new Error('个人日报未配置');
+console.log(JSON.stringify(await report.preflight()));
+JS
+```
+
+## 试点预警入账与任务进度
+
+`planningSync` 为可选私有配置。启用前先部署支持 `planningCapture` 的 Workbench Host，再在执行器配置试点多维表格的 `baseToken` 和 `riskTableId`。不配置时，原来预警、回执和推送流程按既有逻辑运行。
+
+- `capture` 仅配置已核对的 GEA 任务归属 `ownerKey` 和试点任务编号数组 `taskIds`。GEA 定时检测落库成功后，客户端把本轮首次产生的预警实例放入既有 XXL-JOB 回执。执行器把副本保存在现有持久队列中，向指定风险表写入。写入失败时记录独立报错并重试，不重跑检测或原通知。同一实例按源编号与飞书幂等键去重，已存在的风险单不自动覆盖。失败积压当前最多保留七天，已同步或无积压的执行记录沿用一天保留。
+- `progress` 可配置一个已核验的个人台账任务。字段为 `tableId`、`recordId`、`taskNumber`、原生飞书 `taskGuid` 和 `recipient`（GEA `username`、`workNo`、`realname`）。执行器每分钟核对飞书目录、原生任务唯一执行人与台账记录。本人进度评论同步到台账，任务完成后进入待复核，业务恢复仍需单独确认。
+- 飞书应用必须能读写指定多维表格，并能读取绑定的原生任务和评论。生产验收需用服务的应用身份核验权限。个人授权读写仅用于试点联调。入账与进度同步不发送 IM 消息；催办由飞书工作流基于试点记录和明确的个人接收人执行。

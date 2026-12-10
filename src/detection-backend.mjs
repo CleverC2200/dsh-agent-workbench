@@ -25,6 +25,7 @@ import {
 import { validateOwnerDirectory } from './warning-owner-directory.mjs';
 import { normalizeDetectionScope, parseDetectionOutput } from './detection-output.mjs';
 import { detectionNullPolicy } from './detection-null-policy.mjs';
+import { planningWarningEvents } from './planning-warning-events.mjs';
 export const normalizeCutoff = (value) =>
   String(value || '')
     .trim()
@@ -1171,6 +1172,9 @@ export async function installDetection(ctx) {
                 logId: job.logId,
                 code: result.status === '成功' ? 200 : 500,
                 message: result.result || '检测状态待核实',
+                ...(job.planningCapture === true
+                  ? { planningWarnings: planningWarningEvents(state.events, job.taskId, result) }
+                  : {}),
               }),
             (error) =>
               scheduler({
