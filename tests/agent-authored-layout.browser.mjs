@@ -4,6 +4,52 @@ import { readFile, mkdir } from './helpers/prepared-assets.mjs';
 import { chromium, expect } from '@playwright/test';
 import { configuredPageHtml, configuredWire } from './fixtures/configured-page.mjs';
 
+const orderStockQuery = 'workbench.stock.summary.packets';
+
+async function orderStockPacket(facts) {
+  const config = JSON.parse(
+    await readFile('lib/business/inventory-apsplan/sql.config.json', 'utf8'),
+  );
+  const columns = config.queries['workbench.stock.summary'].resultColumns;
+  const scalar = (value) => {
+    if (value == null) return 'N';
+    const text = String(value);
+    return `V${Buffer.byteLength(text)}:${text}`;
+  };
+  const members = facts.map(({ base, category, quantity, demand }, index) => {
+    const row = {
+      base,
+      category,
+      item: category,
+      sku: String(index + 1),
+      stock_date: '2026-10-19',
+      plan_month_offset: 0,
+      source_rows: 1,
+      inventory: quantity,
+      sales_plan: demand * 31,
+      transfer_plan: 0,
+      invalid: 0,
+      national_inventory: quantity,
+      national_sales_plan: demand * 31,
+      national_stock_records: 1,
+      national_plan_records: 1,
+      national_stock_invalid: 0,
+      national_plan_invalid: 0,
+      base_transfer_plan: 0,
+      base_plan_invalid: 0,
+    };
+    return [index + 1, ...columns.map((field) => row[field])].map(scalar).join('');
+  });
+  return [
+    {
+      packet_index: 0,
+      packet_count: members.length,
+      packet_scope_total: members.length,
+      packet_rows: members,
+    },
+  ];
+}
+
 async function selectProductionDimension(frame, name) {
   await expect(frame.locator('main.main-content')).toHaveAttribute('aria-busy', 'false');
   const tab = frame.getByRole('tab', { name, exact: true });
@@ -232,7 +278,18 @@ test('APS mounts only the selected analysis cards and detail lists', async (t) =
 for (const width of [1280, 900, 760]) {
   test(`APS cross matrices retain returned groups, quantity formulas and heatmap layout at ${width}px`, async (t) => {
     const categories = ['汤圆', '面点', '饺子', '馄饨', '休闲', '饼类', '粽子', '调理肉制品'];
-    const { frame, errors } = await mount(t, 'apsplan', width, (query, result) => {
+    const { frame, errors } = await mount(t, 'apsplan', width, async (query, result) => {
+      if (query.queryId === orderStockQuery) {
+        const facts = ['华东', '华南', '西南'].flatMap((base) =>
+          categories.map((category) => ({
+            base,
+            category,
+            quantity: base === '华东' && category === '面点' ? 200 : 100,
+            demand: base === '华南' && category === '粽子' ? 0 : 10,
+          })),
+        );
+        return { ...result, rows: await orderStockPacket(facts) };
+      }
       if (
         [
           'overview.stock',
@@ -1053,12 +1110,17 @@ for (const [actual, valid, expected] of [
     assert.deepEqual(errors, []);
   });
 for (const [quantity, demand, expected] of [
-  [100, 10, '10.00'],
-  [0, 10, '0.00'],
+  [100, 10, '10.0'],
+  [0, 10, '0.0'],
   [100, 0, '-'],
 ])
-  test(`APS production shippable card uses full totals and preserves zero denominator: ${expected}`, async (t) => {
-    const { frame, errors } = await mount(t, 'apsplan', 1280, (query, result) => {
+  test(`APS production shippable card uses order stock and preserves zero denominator: ${expected}`, async (t) => {
+    const { frame, errors } = await mount(t, 'apsplan', 1280, async (query, result) => {
+      if (query.queryId === orderStockQuery)
+        return {
+          ...result,
+          rows: await orderStockPacket([{ base: '华东', category: '汤圆', quantity, demand }]),
+        };
       if (
         [
           'overview.stock',
