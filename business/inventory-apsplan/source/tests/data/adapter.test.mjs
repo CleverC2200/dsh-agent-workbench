@@ -159,3 +159,41 @@ test('品类卡片绑定与品类明细使用同一入口', async () => {
     /scopedLiveValues\(\s*\{\s*\.\.\.liveScope\s*,\s*item\s*:\s*item\.name\s*\}\s*\)/,
   );
 });
+
+test('可发货天数 uses order stock and switches transfer demand only for base scope', () => {
+  const december = {
+    start: '2026-12-01',
+    end: '2026-12-08',
+    granularity: 'month',
+    shippableBasis: 'order-workbench',
+    sections: [
+      {
+        id: 'shippable',
+        status: 'ready',
+        rows: [
+          {
+            base: '华东',
+            inventory: 2900000,
+            demand: 237075.9032258064,
+            base_demand: 260000,
+            stock_records: 1,
+            plan_records: 1,
+          },
+          {
+            base: '郑州',
+            inventory: 1450496,
+            demand: 100000,
+            base_demand: 120000,
+            stock_records: 1,
+            plan_records: 1,
+          },
+        ],
+      },
+    ],
+  };
+  assert.equal(formatNumber(metricValues(december)['可发货天数'], 1), '12.9');
+  assert.equal(metricValues(december, { base: '郑州' })['可发货天数'], 1450496 / 120000);
+  const incomplete = structuredClone(december);
+  incomplete.sections[0].rows[1].demand = null;
+  assert.ok(Number.isNaN(metricValues(incomplete)['可发货天数']));
+});

@@ -3,6 +3,7 @@ import sqlConfiguration from '../../../sql.config.json';
 import { agentSqlConfig, usesConfiguredSql } from '../../../../shared/sql-config';
 import { readWorkspaceQuery } from '../../../../shared/workspace-query';
 const registry = agentSqlConfig(sqlConfiguration).workspace;
+import { readOrderStockShippable } from './order-stock-shippable';
 import { readGovernedSql, GeaQueryError, type SqlTransport } from './gea-sql';
 type Row = Record<string, any>;
 export type DashboardHeadline = 'production' | 'sales';
@@ -192,6 +193,8 @@ export function createGeaWorkspace(transport: SqlTransport) {
     const [start, end] = bounds,
       kind = input.granularity;
     const allowPreviousStock = !input.comparison;
+    const orderStockShippable =
+      usesConfiguredSql() && agentSqlConfig(sqlConfiguration).orderStockShippable === true;
 
     const directReads = new Map<string, Promise<Row[]>>();
     const primary = usesConfiguredSql()
@@ -271,13 +274,18 @@ export function createGeaWorkspace(transport: SqlTransport) {
             ? config.workspaceSummaryBindings?.[name]
             : input.detailMode && config.workspaceDrillBindings?.[input.detailMode]?.[name]) ??
           config.workspaceBindings?.[name];
-        const key = binding ? JSON.stringify(binding) : name;
+        const useOrderStock = orderStockShippable && name === 'shippable';
+        const key = useOrderStock
+          ? 'workbench.stock.summary.packets'
+          : binding
+            ? JSON.stringify(binding)
+            : name;
         const query = binding && config.queries[binding.queryId];
         const grouped = Object.values(query?.parameterSpec ?? {}).some(
           (spec: any) => spec.name === 'product_group_mode',
         );
         const completedKey = JSON.stringify([
-          binding,
+          key,
           query,
           values.start,
           values.end,
@@ -295,14 +303,16 @@ export function createGeaWorkspace(transport: SqlTransport) {
             if (unavailable.has(permissionKey)) throw unavailable.get(permissionKey);
             const completed = !grouped ? configuredReads.get(completedKey) : undefined;
             if (completed) return completed;
-            const rows = await readWorkspaceQuery(sqlConfiguration, name, values, {
-              signal: input.signal,
-              allowPreviousStock,
-              onInventory:
-                name === 'stock' && input.summary && !selected
-                  ? (rows) => publishInventory?.(normalize(rows))
-                  : undefined,
-            });
+            const rows = useOrderStock
+              ? await readOrderStockShippable(config, start, shiftDays(end, 1), input.signal)
+              : await readWorkspaceQuery(sqlConfiguration, name, values, {
+                  signal: input.signal,
+                  allowPreviousStock,
+                  onInventory:
+                    name === 'stock' && input.summary && !selected
+                      ? (rows) => publishInventory?.(normalize(rows))
+                      : undefined,
+                });
             input.signal?.throwIfAborted();
             if (!grouped) configuredReads.set(completedKey, rows);
             return rows;
@@ -543,6 +553,7 @@ export function createGeaWorkspace(transport: SqlTransport) {
         : undefined,
       realData: true,
       readOnly: true,
+      shippableBasis: orderStockShippable ? 'order-workbench' : undefined,
       readAt: new Date().toISOString(),
       start,
       end,

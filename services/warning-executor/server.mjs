@@ -4,6 +4,10 @@ import { createHash, timingSafeEqual, randomUUID } from 'node:crypto';
 import { readFile, writeFile, rename } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
+const RECEIPT_TIMEOUT_MS = 10 * 60_000;
+const CLIENT_OFFLINE_TIMEOUT_MS = 10 * 60_000;
+const QUEUE_TIMEOUT_MS = 60 * 60_000;
+
 const digest = (value) => createHash('sha256').update(String(value)).digest();
 const same = (a, b) => timingSafeEqual(digest(a), digest(b));
 const decode = (value) => {
@@ -42,8 +46,19 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
     groupId = config.groupId;
   const identities = new Map(),
     work = new Map(),
-    clients = new Map();
+    clients = new Map(),
+    finishing = new Map();
   const now = () => Date.now();
+  function expiration(job, at) {
+    if (job.claimed) {
+      return at - (job.claimedAt ?? job.received) >= RECEIPT_TIMEOUT_MS
+        ? '检测领取后执行超时'
+        : null;
+    }
+    if (at - Math.max(job.received, clients.get(job.ownerKey) ?? 0) >= CLIENT_OFFLINE_TIMEOUT_MS)
+      return '预警设置人的 GEA 客户端未连接，等待领取超时';
+    return at - job.received >= QUEUE_TIMEOUT_MS ? '检测任务排队超时，客户端未领取' : null;
+  }
   let diskWrites = Promise.resolve();
   function persist() {
     if (!config.statePath) return Promise.resolve();
@@ -237,23 +252,34 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
     return (list.data || []).filter((job) => decode(job.executorParam)?.ownerKey === owner.key);
   }
   async function finish(job, code, message) {
+    const pending = finishing.get(job.logId);
+    if (pending) await pending;
+    message = String(message).slice(0, 2000);
     if (job.finished) {
       if (job.code !== code || job.message !== message) invalid('执行回执已确认，不能覆盖', 409);
       return;
     }
-    await rpc('callback', [
-      {
-        logId: job.logId,
-        logDateTim: job.logDateTime,
-        handleCode: code,
-        handleMsg: String(message).slice(0, 2000),
-      },
-    ]);
-    job.finished = true;
-    job.code = code;
-    job.message = String(message).slice(0, 2000);
-    job.finishedAt = now();
-    await persist();
+    const result = (async () => {
+      await rpc('callback', [
+        {
+          logId: job.logId,
+          logDateTim: job.logDateTime,
+          handleCode: code,
+          handleMsg: message,
+        },
+      ]);
+      job.finished = true;
+      job.code = code;
+      job.message = message;
+      job.finishedAt = now();
+      await persist();
+    })();
+    finishing.set(job.logId, result);
+    try {
+      await result;
+    } finally {
+      finishing.delete(job.logId);
+    }
   }
   async function recipient(req, username) {
     if (!id(username)) invalid('飞书接收人账号无效');
@@ -322,13 +348,20 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
       }
     }
     if (input.operation === 'poll') {
-      clients.set(owner.key, now());
+      const at = now();
+      clients.set(owner.key, at);
       if (input.busy) return { job: null };
       const job = [...work.values()].find(
-        (x) => x.ownerKey === owner.key && !x.claimed && !x.finished,
+        (x) =>
+          x.ownerKey === owner.key &&
+          !x.claimed &&
+          !x.finished &&
+          !finishing.has(x.logId) &&
+          !expiration(x, at),
       );
       if (!job) return { job: null };
       job.claimed = true;
+      job.claimedAt = at;
       await persist();
       return { job: { logId: job.logId, taskId: job.taskId, runKey: 'xxl-' + job.logId } };
     }
@@ -507,8 +540,10 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
     sweeping = true;
     try {
       for (const [key, job] of work) {
-        if (!job.finished && now() - job.received > 600000)
-          await finish(job, 500, 'GEA客户端未连接或检测执行超时');
+        if (!job.finished && !finishing.has(job.logId)) {
+          const message = expiration(job, now());
+          if (message) await finish(job, 500, message);
+        }
         if (job.finished && now() - job.finishedAt > 86400000) work.delete(key);
       }
     } finally {

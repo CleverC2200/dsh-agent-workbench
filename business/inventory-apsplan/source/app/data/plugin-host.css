@@ -731,7 +731,12 @@ html.aps-plugin-host dialog.frozen-metric-help {
   display: flex;
   flex-direction: column;
 }
+.frozen-metric-help:modal {
+  overscroll-behavior: contain;
+}
 .frozen-metric-help::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
   background: rgb(24 30 42 / 28%);
 }
 .frozen-metric-help .metric-help-heading {

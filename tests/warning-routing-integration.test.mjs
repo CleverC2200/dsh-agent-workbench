@@ -16,6 +16,7 @@ async function setup(
   t,
   {
     directoryError = false,
+    unavailableEmployee,
     notifyStrategy = 'automatic',
     notifyRecipients = ['self'],
     answerGate,
@@ -198,7 +199,12 @@ async function setup(
                 value: { directoryId: 'fixture-dir', revision: 4, owners: body.owners },
               });
           }
-          if (path.endsWith('/warning/scheduler') && body.operation === 'feishu-recipient')
+          if (path.endsWith('/warning/scheduler') && body.operation === 'feishu-recipient') {
+            if (body.username === unavailableEmployee)
+              return Response.json(
+                { ok: false, error: { message: '所选GEA账号不存在、未启用或当前无权查询' } },
+                { status: 403 },
+              );
             return Response.json({
               ok: true,
               value: {
@@ -209,6 +215,7 @@ async function setup(
                 recipientName: '测试负责人',
               },
             });
+          }
           if (path.endsWith('/warning/scheduler') && body.operation === 'xxl') {
             if (body.path === '/jobinfo/add') return Response.json({ ok: true, value: 43 });
             if (body.path === '/jobinfo/update') return Response.json({ ok: true, value: null });
@@ -586,6 +593,37 @@ test('saving owners verifies the employee and name through the shared service be
   const saves = f.calls.filter((call) => call.body.operation === 'directory-save');
   assert.equal(saves.length, 1);
   assert.equal(saves[0].body.directoryId, 'fixture-dir');
+});
+
+test('saving a new owner does not revalidate unchanged unavailable accounts', async (t) => {
+  const f = await setup(t, { unavailableEmployee: '10000001' });
+  await f.service.api({ op: 'owner-directory' });
+  const newOwner = {
+    type: '分仓',
+    scope: '北京五环分仓',
+    name: '测试负责人',
+    employeeNo: '10000002',
+  };
+  const result = await f.service.api({
+    op: 'owner-directory-save',
+    revision: 3,
+    owners: [...owners, newOwner],
+  });
+  assert.deepEqual(result.owners, [...owners, newOwner]);
+  assert.deepEqual(
+    f.calls
+      .filter((call) => call.body.operation === 'feishu-recipient')
+      .map((x) => x.body.username),
+    ['10000002'],
+  );
+  await assert.rejects(
+    f.service.api({
+      op: 'owner-directory-save',
+      revision: 3,
+      owners: [...owners, { ...newOwner, employeeNo: '10000001' }],
+    }),
+    /北京五环分仓.*10000001.*所选GEA账号/,
+  );
 });
 
 test('combined routing delivers to owners and named recipients, with one digest per recipient', async (t) => {

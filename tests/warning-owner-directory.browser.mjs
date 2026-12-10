@@ -125,14 +125,18 @@ test('分仓负责人表单显示并保存对应仓名', async (t) => {
   await expect(page.getByRole('button', { name: '品类', exact: true })).toBeHidden();
   const branch = page.getByRole('button', { name: '分仓', exact: true });
   await expect(branch).toBeVisible();
-  await choose(page, '分仓', '重庆前置仓');
+  await branch.click();
+  const options = page.getByRole('listbox', { name: '分仓', exact: true });
+  await expect(options.getByRole('option', { name: '成都分仓', exact: true })).toBeVisible();
+  await expect(options.getByRole('option', { name: '郑州DC仓', exact: true })).toBeVisible();
+  await options.getByRole('option', { name: '郑州配送中心', exact: true }).press('Enter');
   await page.getByLabel('责任人姓名').fill('测试负责人');
   await page.getByLabel('工号').fill('10000001');
   await page.getByRole('button', { name: '保存责任关系' }).click();
-  await expect(page.locator('tbody')).toContainText('重庆前置仓');
+  await expect(page.locator('tbody')).toContainText('郑州配送中心');
   const owners = await page.evaluate(() => window.owners);
   assert.deepEqual(owners, [
-    { type: '分仓', scope: '重庆前置仓', name: '测试负责人', employeeNo: '10000001' },
+    { type: '分仓', scope: '郑州配送中心', name: '测试负责人', employeeNo: '10000001' },
   ]);
 });
 

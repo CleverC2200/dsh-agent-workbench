@@ -7,7 +7,7 @@ const recipient = {
   receiveIdType: 'gea',
   recipientName: '测试负责人',
 };
-function fixture(count = 40, taskId = 'task', runId = 'run', overrides = []) {
+function fixture(count = 40, taskId = 'task', runId = 'run', overrides = [], description = '') {
   const state = {
     events: Array.from({ length: count }, (_, i) => ({
       id: taskId + '-' + i,
@@ -29,6 +29,7 @@ function fixture(count = 40, taskId = 'task', runId = 'run', overrides = []) {
   enqueueChanges(state, new Map(), { id: runId, taskId }, recipient, {
     notifyMode: 'repeat',
     definedBy: '测试设置人',
+    description,
   });
   let serial = Promise.resolve();
   const locked = (fn) => {
@@ -165,4 +166,47 @@ test('automatic routing skips missing observations and deduplicates recipient id
   enqueueChanges(state, new Map(), { id: 'run', taskId: 'task' }, routes, {});
   assert.equal(state.events[0].notifications.length, 0);
   assert.equal(state.events[1].notifications.length, 1);
+});
+
+test('merged warehouse warning carries task requirements and the analysis captured for that run', async () => {
+  const options = fixture(
+    2,
+    'task',
+    'run',
+    [
+      {
+        scope: '济南分仓',
+        evidence: '最终需求 1,972 件，缺货 493 件。',
+        diagnosis: '补货已全部签收。核查缺货 SKU 的可用库存和订单时点。',
+        cutoff: '2026-12-09',
+        range: '健康 ≥95%，严重 <90%',
+      },
+      {
+        scope: '昆明分仓',
+        evidence: '最终需求 910 件，缺货 119 件。',
+        diagnosis: '调拨明细暂不可用。核对在途到货是否能覆盖缺口。',
+        cutoff: '2026-12-09',
+        range: '健康 ≥95%，严重 <90%',
+      },
+    ],
+    '满足率低于95%，关于调拨进度及库存管控结构。',
+  );
+  options.state.events[0].diagnosis = '另一轮检测的分析';
+  const cards = [];
+  options.send = async ({ card }) => {
+    cards.push(card);
+    return { messageId: 'om_digest' };
+  };
+  await drainNotifications(options);
+  assert.equal(cards.length, 1);
+  const content = cards[0].elements[0].text.content;
+  const [summary, jinan, kunming] = content.split('\n\n');
+  assert.match(summary, /满足率低于95%，关于调拨进度及库存管控结构/);
+  assert.match(summary, /健康 ≥95%，严重 &lt;90%/);
+  assert.match(summary, /数据截止.*2026-12-09/);
+  assert.match(jinan, /缺货 493 件/);
+  assert.match(jinan, /核查缺货 SKU 的可用库存和订单时点/);
+  assert.match(kunming, /缺货 119 件/);
+  assert.match(kunming, /调拨明细暂不可用/);
+  assert.doesNotMatch(content, /另一轮检测的分析/);
 });

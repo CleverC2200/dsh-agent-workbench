@@ -824,27 +824,47 @@ export async function installDetection(ctx) {
       running.delete(t.id);
     }
   }
+  let editingDirectoryId;
   async function api(input) {
     switch (input.op) {
-      case 'owner-directory':
+      case 'owner-directory': {
+        const directory = await store.ownerDirectory.load();
+        editingDirectoryId = directory.directoryId;
         return {
-          ...(await store.ownerDirectory.load()),
+          ...directory,
           defaults: warningOwnerDirectory(),
           bases: Object.keys(baseOwners),
           categories: Object.keys(categoryOwners),
           branches: Object.keys(branchOwners),
         };
+      }
       case 'owner-directory-save': {
         const owners = validateOwnerDirectory(input.owners);
+        const prior = await store.ownerDirectory.load();
+        if (prior.directoryId !== editingDirectoryId || prior.revision !== input.revision)
+          throw Error('负责人配置或登录账号已变化，请刷新后重试');
+        const existing = new Set(
+          prior.owners.map(({ type, scope, name, employeeNo }) =>
+            JSON.stringify([type, scope, name, employeeNo]),
+          ),
+        );
         const identities = new Map();
         for (const row of owners) {
-          if (!identities.has(row.employeeNo))
-            identities.set(row.employeeNo, await notificationConfig('gea:' + row.employeeNo));
+          if (existing.has(JSON.stringify([row.type, row.scope, row.name, row.employeeNo])))
+            continue;
+          const label = row.scope + ' · ' + row.name + '（' + row.employeeNo + '）';
+          if (!identities.has(row.employeeNo)) {
+            try {
+              identities.set(row.employeeNo, await notificationConfig('gea:' + row.employeeNo));
+            } catch (error) {
+              throw Error(label + ' 校验失败：' + error.message, { cause: error });
+            }
+          }
           const identity = identities.get(row.employeeNo);
           if (!identity || identity.mapped === false || identity.recipientName !== row.name)
-            throw Error('工号 ' + row.employeeNo + ' 与飞书姓名不匹配或账号不可用，请核对后保存');
+            throw Error(label + ' 与飞书姓名不匹配或账号不可用，请核对后保存');
         }
-        return store.ownerDirectory.save(input.revision, owners);
+        return store.ownerDirectory.save(input.revision, owners, prior.directoryId);
       }
       case 'agents':
         return await availableAgents();
