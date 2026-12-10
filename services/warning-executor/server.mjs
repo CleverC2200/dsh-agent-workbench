@@ -1,4 +1,6 @@
 import { createFeishuWarningApp } from './feishu-app.mjs';
+import { createPlanningDailyReport, planningDailyHandler } from './planning-daily.mjs';
+import { createPlanningSync, validatePlanningEvents } from './planning-sync.mjs';
 import { createServer } from 'node:http';
 import { createHash, timingSafeEqual, randomUUID } from 'node:crypto';
 import { readFile, writeFile, rename } from 'node:fs/promises';
@@ -38,6 +40,10 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
   )
     throw Error('WARNING_DEPLOYMENT_ENVIRONMENT_MISMATCH');
   const feishu = createFeishuWarningApp(config.feishu, fetchImpl);
+  const planningDaily = createPlanningDailyReport(config.planningDailyReport, feishu);
+  if (config.planningSync?.capture && !config.statePath)
+    throw Error('GEA 预警入账需要持久执行队列');
+  const planningSync = createPlanningSync(config.planningSync, feishu);
   let cookie = '',
     groupId = config.groupId;
   const identities = new Map(),
@@ -159,7 +165,7 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
       jobGroup: String(groupId),
       triggerStatus: '-1',
       jobDesc: '',
-      executorHandler: 'geaDetectionHandler',
+      executorHandler: input.executorHandler,
       author: '',
     });
     const task = definitions.data?.find((item) => item.id === input.jobId);
@@ -325,18 +331,38 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
       clients.set(owner.key, now());
       if (input.busy) return { job: null };
       const job = [...work.values()].find(
-        (x) => x.ownerKey === owner.key && !x.claimed && !x.finished,
+        (x) =>
+          x.executorHandler !== planningDailyHandler &&
+          x.ownerKey === owner.key &&
+          !x.claimed &&
+          !x.finished,
       );
       if (!job) return { job: null };
       job.claimed = true;
       await persist();
-      return { job: { logId: job.logId, taskId: job.taskId, runKey: 'xxl-' + job.logId } };
+      return {
+        job: {
+          logId: job.logId,
+          taskId: job.taskId,
+          runKey: 'xxl-' + job.logId,
+          ...(planningSync?.accepts(job) ? { planningCapture: true } : {}),
+        },
+      };
     }
     if (input.operation === 'complete') {
       const job = work.get(String(input.logId));
       if (!job || job.ownerKey !== owner.key) invalid('执行记录不属于当前用户', 403);
       if (![200, 500].includes(input.code) || typeof input.message !== 'string')
         invalid('执行回执无效');
+      if (input.code === 200 && !job.finished && !job.planning && planningSync?.accepts(job)) {
+        try {
+          const events = validatePlanningEvents(input.planningWarnings);
+          job.planning = { events, position: 0, nextAt: now() };
+        } catch (error) {
+          job.planning = { events: [], position: 0, nextAt: now(), error: error.message };
+        }
+        await persist();
+      }
       await finish(job, input.code, input.message);
       return { accepted: true };
     }
@@ -433,14 +459,19 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
           msg: '任务正在执行',
         });
       if (req.url === '/run') {
+        const isPlanningDaily = input.executorHandler === planningDailyHandler;
         if (
-          input.executorHandler !== 'geaDetectionHandler' ||
+          (!isPlanningDaily && input.executorHandler !== 'geaDetectionHandler') ||
           input.glueType !== 'BEAN' ||
           !Number.isSafeInteger(input.logId) ||
           !Number.isSafeInteger(input.logDateTime)
         )
           invalid('执行请求无效');
-        const param = decode(input.executorParams);
+        if (isPlanningDaily && !planningDaily?.matches(input))
+          invalid('GEA 个人日报未注册或配置不一致', 403);
+        const param = isPlanningDaily
+          ? { taskId: input.executorParams, ownerKey: planningDaily.binding }
+          : decode(input.executorParams);
         if (!id(param?.taskId) || typeof param.ownerKey !== 'string' || param.ownerKey.length > 512)
           invalid('执行参数无效');
         const key = String(input.logId);
@@ -450,7 +481,10 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
             (x) => x.taskId === param.taskId && x.ownerKey === param.ownerKey && !x.finished,
           )
         )
-          return reply(res, { code: 500, msg: '上次检测尚未结束' });
+          return reply(res, {
+            code: 500,
+            msg: isPlanningDaily ? '上次日报尚未结束' : '上次检测尚未结束',
+          });
         work.set(key, {
           ...input,
           taskId: param.taskId,
@@ -475,8 +509,14 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
             fromLineNum: 1,
             toLineNum: 1,
             logContent:
-              job?.message ||
-              (job?.claimed ? 'GEA客户端正在执行检测' : '等待预警设置人的GEA客户端连接'),
+              (job?.message
+                ? job.message + (job.planning?.error ? '；台账同步：' + job.planning.error : '')
+                : '') ||
+              (job?.executorHandler === planningDailyHandler
+                ? 'GEA 日报正在处理'
+                : job?.claimed
+                  ? 'GEA客户端正在执行检测'
+                  : '等待预警设置人的GEA客户端连接'),
             isEnd: Boolean(job?.finished),
           },
         });
@@ -501,19 +541,66 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
       registering = false;
     }
   }
-  let sweeping = false;
-  async function sweep() {
-    if (sweeping) return;
-    sweeping = true;
-    try {
+  let sweeping;
+  let nextProgressAt = 0;
+  let progressError;
+  function sweep() {
+    sweeping ??= (async () => {
       for (const [key, job] of work) {
-        if (!job.finished && now() - job.received > 600000)
-          await finish(job, 500, 'GEA客户端未连接或检测执行超时');
-        if (job.finished && now() - job.finishedAt > 86400000) work.delete(key);
+        if (!job.finished) {
+          if (job.executorHandler === planningDailyHandler) {
+            if (!job.dailyResult) {
+              try {
+                if (!planningDaily?.matches(job) || job.ownerKey !== planningDaily.binding)
+                  invalid('GEA 日报绑定已失效');
+                const receipt = await planningDaily.run(job.logDateTime);
+                job.dailyResult = { code: 200, message: 'GEA 个人日报已发送 ' + receipt.messageId };
+              } catch (error) {
+                job.dailyResult = { code: 500, message: String(error.message).slice(0, 500) };
+              }
+              await persist();
+            }
+            await finish(job, job.dailyResult.code, job.dailyResult.message);
+          } else if (now() - job.received > 600000) {
+            await finish(job, 500, 'GEA客户端未连接或检测执行超时');
+          }
+        }
+        const batch = job.planning;
+        if (
+          job.finished &&
+          job.code === 200 &&
+          batch?.position < batch?.events.length &&
+          batch.nextAt <= now() &&
+          planningSync?.accepts(job)
+        ) {
+          try {
+            await planningSync.ingest(batch.events[batch.position]);
+            batch.position++;
+            delete batch.error;
+          } catch (error) {
+            batch.error = String(error.message).slice(0, 180);
+            batch.nextAt = now() + 60000;
+          }
+          await persist();
+        }
+        const retention = batch?.position < batch?.events.length ? 604800000 : 86400000;
+        if (job.finished && now() - job.finishedAt > retention) work.delete(key);
       }
-    } finally {
-      sweeping = false;
-    }
+      if (planningSync && now() >= nextProgressAt) {
+        nextProgressAt = now() + 60000;
+        try {
+          await planningSync.syncProgress();
+          progressError = undefined;
+        } catch (error) {
+          const message = String(error.message).slice(0, 180);
+          if (message !== progressError) console.warn('GEA 台账任务同步：' + message);
+          progressError = message;
+        }
+      }
+    })().finally(() => {
+      sweeping = undefined;
+    });
+    return sweeping;
   }
   const intervals = [];
   return {
@@ -546,6 +633,7 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
     },
     async close() {
       intervals.forEach(clearInterval);
+      await sweeping?.catch(() => {});
       await diskWrites;
       await new Promise((resolve) => server.close(resolve));
     },

@@ -114,9 +114,84 @@ export function createFeishuWarningApp(config, fetchImpl = fetch) {
     }
     fail('飞书通讯录查询超出分页上限，未选择接收人');
   }
-  async function send({ ownerKey, person, uuid, card }) {
+  async function taskRead(path, params) {
+    const response = await fetchImpl(
+      'https://open.feishu.cn/open-apis/task/v2/' + path + '?' + new URLSearchParams(params),
+      {
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+        headers: { Authorization: 'Bearer ' + (await token()) },
+      },
+    );
+    const body = await response.json();
+    if (!response.ok || body.code !== 0)
+      fail('GEA 应用无法读取受限飞书任务（' + String(body.code ?? response.status) + '）');
+    return body.data;
+  }
+  async function readPlanningTask(taskGuid, openId, progressPrefix) {
+    const { task } = await taskRead('tasks/' + taskGuid, { user_id_type: 'open_id' });
+    const assignees = task?.members?.filter((member) => member.role === 'assignee');
+    if (
+      task?.guid !== taskGuid ||
+      assignees?.length !== 1 ||
+      assignees[0].type !== 'user' ||
+      assignees[0].id !== openId ||
+      !/^\d{1,13}$/.test(task.completed_at)
+    )
+      fail('飞书任务与个人日报收件人不一致');
+    const visited = new Set();
+    let pageToken = '';
+    for (let page = 0; page < 10; page++) {
+      const data = await taskRead('comments', {
+        resource_type: 'task',
+        resource_id: taskGuid,
+        direction: 'desc',
+        user_id_type: 'open_id',
+        page_size: '50',
+        ...(pageToken ? { page_token: pageToken } : {}),
+      });
+      if (!Array.isArray(data?.items) || typeof data.has_more !== 'boolean')
+        fail('飞书任务进度回执不完整');
+      const latest = data.items.find(
+        (comment) =>
+          comment.resource_type === 'task' &&
+          comment.resource_id === taskGuid &&
+          comment.creator?.type === 'user' &&
+          comment.creator.id === openId &&
+          !comment.reply_to_comment_id &&
+          typeof comment.content === 'string' &&
+          comment.content.startsWith(progressPrefix) &&
+          /^\d{1,13}$/.test(comment.updated_at),
+      );
+      if (latest || !data.has_more) return { task, latest };
+      pageToken = data.page_token;
+      if (typeof pageToken !== 'string' || !pageToken || visited.has(pageToken))
+        fail('飞书任务进度分页不完整');
+      visited.add(pageToken);
+    }
+    fail('飞书任务进度超过读取上限');
+  }
+  async function planningBaseRequest(method, path, body) {
+    const response = await fetchImpl('https://open.feishu.cn/open-apis/bitable/v1/' + path, {
+      method,
+      redirect: 'error',
+      signal: AbortSignal.timeout(12000),
+      headers: {
+        Authorization: 'Bearer ' + (await token()),
+        'Content-Type': 'application/json',
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const result = await response.json();
+    if (!response.ok || result.code !== 0)
+      fail('GEA 应用无法访问试点台账（' + String(result.code ?? response.status) + '）');
+    return result.data;
+  }
+  async function send({ ownerKey, person, uuid, card, expectedOpenId }) {
     if (!config.receiptDirectory) fail('飞书预警服务未配置回执目录');
     const recipient = await resolveEmployee(person);
+    if (expectedOpenId !== undefined && recipient.openId !== expectedOpenId)
+      fail('收件人身份在生成报告后发生变化，发送已终止');
     const key = createHash('sha256')
       .update(JSON.stringify([ownerKey, config.appId, uuid]))
       .digest('hex');
@@ -179,5 +254,12 @@ export function createFeishuWarningApp(config, fetchImpl = fetch) {
       fail(error.unknown ? error.message : '飞书发送结果待核实，不自动重发', true);
     }
   }
-  return { configured, resolveEmployee, send, appId: applicationId };
+  return {
+    configured,
+    resolveEmployee,
+    readPlanningTask,
+    planningBaseRequest,
+    send,
+    appId: applicationId,
+  };
 }
