@@ -721,7 +721,11 @@ export async function readConfiguredStockSummary(
 export async function readTurnoverCandidates(
   bases: string[],
   signal: AbortSignal,
-  options: { execute?: Parameters<typeof createAgentQueries>[1]; now?: Date } = {},
+  options: {
+    execute?: Parameters<typeof createAgentQueries>[1];
+    now?: Date;
+    includeBelowThreshold?: boolean;
+  } = {},
 ) {
   if (!bases.length) throw Error('缺少可查询的基地');
   const config = agentSqlConfig(sqlConfiguration);
@@ -761,7 +765,9 @@ export async function readTurnoverCandidates(
     businessDate: context.asOf,
     threshold,
     plan: { month: context.targetMonth, version: context.version },
-    rows: result.rows.flatMap((row) => turnoverCandidate(row, threshold)),
+    rows: result.rows.flatMap((row) =>
+      turnoverCandidate(row, options.includeBelowThreshold ? null : threshold),
+    ),
   };
 }
 
@@ -771,7 +777,7 @@ export function freezeThreshold(businessDate: string) {
   return [22, 21, 20, 19, 25, 24, 23][weekday];
 }
 
-export function turnoverCandidate(row: Record<string, unknown>, threshold: number) {
+export function turnoverCandidate(row: Record<string, unknown>, threshold: number | null) {
   const sku = String(row.sku ?? '').trim();
   if (!sku) return [];
   const inventory = Number(row.stock_source_rows) === 0 ? null : knownNumber(row.inventory);
@@ -780,7 +786,7 @@ export function turnoverCandidate(row: Record<string, unknown>, threshold: numbe
   const target = Number(row.target_source_rows) === 0 ? null : knownNumber(row.target);
   const days = inventory == null || demand == null ? null : inventory / demand;
   const targetDays = target == null || demand == null ? null : target / demand;
-  if (days != null && targetDays != null && days < threshold) return [];
+  if (threshold != null && days != null && targetDays != null && days < threshold) return [];
   return [
     {
       base: String(row.base)
