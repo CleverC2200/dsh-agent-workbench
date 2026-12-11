@@ -99,6 +99,26 @@ const notificationNumber = new Intl.NumberFormat('zh-CN', {
   maximumFractionDigits: 1,
   useGrouping: false,
 });
+const groupedNotificationNumber = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+function formatNotificationDecimals(content, evidence = false) {
+  const decimals =
+    /`+[^`\n]+`+|(?:版本|SKU(?:编码)?|产品编码|工号|编号|模型(?:ID)?)\s*[:：]?\s*[A-Z0-9_.-]+|(?<![\w.])(?<relation>(?<![<>=!])(?<!&lt;)(?<!&gt;)[=＝]\s*(?:\*\*)?)?(?<value>[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d+)(?!\d|\.\d|(?!(?:pp|kg|km)\b)[A-Z_])/giu;
+  return content.replace(decimals, (original, relation, value) => {
+    if (value === undefined) return original;
+    const number = Number(value.replaceAll(',', ''));
+    if (!Number.isFinite(number)) return original;
+    const formatted = notificationNumber.format(number);
+    const prefix =
+      evidence && relation && Number(formatted) !== number
+        ? relation.replace(/^[=＝]/, '≈')
+        : (relation ?? '');
+    const display = value.includes(',') ? groupedNotificationNumber.format(number) : formatted;
+    return `${prefix}${value.startsWith('+') ? '+' : ''}${display}`;
+  });
+}
 function notificationText(value, length) {
   const content = String(value ?? '')
     .replace(/\s+/g, ' ')
@@ -106,19 +126,22 @@ function notificationText(value, length) {
   if (!content || content === '—') return '';
   return text(content.length > length ? content.slice(0, length - 1) + '…' : content);
 }
+function notificationDetail(value, length, evidence = false) {
+  return notificationText(formatNotificationDecimals(String(value ?? ''), evidence), length);
+}
 export function warningCard(e, kind, senderName = '未记录', runNote = '', taskDescription = '') {
   const details = [
-    runNote && text(runNote),
-    taskDescription && `**任务要求**\n${notificationText(taskDescription, 400)}`,
-    `**触发规则**\n${text(e.range)}`,
-    `**变化趋势**\n${text(e.trend)}${e.history?.at(-1)?.result?.includes('数据截止未变化') ? '（数据尚未更新）' : ''}`,
-    e.evidence && `**数据依据**\n${notificationText(e.evidence, 500)}`,
-    `**分析与处置建议 · 待核实**\n${text(String(e.diagnosis || '暂无分析').slice(0, 1800))}`,
+    runNote && text(formatNotificationDecimals(runNote)),
+    taskDescription && `**任务要求**\n${notificationDetail(taskDescription, 400)}`,
+    `**触发规则**\n${text(formatNotificationDecimals(String(e.range ?? '—')))}`,
+    `**变化趋势**\n${text(formatNotificationDecimals(String(e.trend ?? '—')))}${e.history?.at(-1)?.result?.includes('数据截止未变化') ? '（数据尚未更新）' : ''}`,
+    e.evidence && `**数据依据**\n${notificationDetail(e.evidence, 500, true)}`,
+    `**分析与处置建议 · 待核实**\n${text(formatNotificationDecimals(String(e.diagnosis || '暂无分析')).slice(0, 1800))}`,
   ].filter(Boolean);
   const metric =
     e.metricName && Number.isFinite(e.value)
       ? `${e.metricName} ${notificationNumber.format(e.value)}${e.unit ?? ''}`
-      : e.metric;
+      : formatNotificationDecimals(String(e.metric ?? '—'));
   return {
     config: { wide_screen_mode: true },
     header: {
@@ -199,12 +222,12 @@ export function enqueueNotification(event, kind, runId, config) {
     receiveIdType: config.receiveIdType,
     card: warningCard(event, kind, config.senderName, config.runNote, config.taskDescription),
     digestDetail: {
-      task: notificationText(config.taskDescription, 400),
-      rule: notificationText(event.range, 200),
+      task: notificationDetail(config.taskDescription, 400),
+      rule: notificationDetail(event.range, 200),
       cutoff: notificationText(event.cutoff, 64),
-      evidence: notificationText(event.evidence, 320),
-      analysis: notificationText(event.diagnosis, 520),
-      runNote: notificationText(config.runNote, 120),
+      evidence: notificationDetail(event.evidence, 320, true),
+      analysis: notificationDetail(event.diagnosis, 520),
+      runNote: notificationDetail(config.runNote, 120),
     },
   };
   event.notifications.push(job);
@@ -359,6 +382,9 @@ export function requeueFailedNotification(state, taskId, runId, batchId) {
       : event,
   );
 }
+function formatNotificationField(content) {
+  return content.startsWith('**当前指标**\n') ? formatNotificationDecimals(content) : content;
+}
 export function notificationDigest(entries) {
   const counts = { severe: 0, warning: 0, recovered: 0 };
   const rows = entries.map(({ job }) => {
@@ -367,10 +393,17 @@ export function notificationDigest(entries) {
     return {
       title: String(job.card.header?.title?.content || '指标预警'),
       template,
-      detail: job.digestDetail ?? {},
+      detail: Object.fromEntries(
+        Object.entries(job.digestDetail ?? {}).map(([key, value]) => [
+          key,
+          key === 'cutoff' || typeof value !== 'string'
+            ? value
+            : formatNotificationDecimals(value, key === 'evidence'),
+        ]),
+      ),
       fields: (job.card.elements?.[0]?.fields || [])
         .slice(0, 5)
-        .map((field) => String(field.text?.content || '')),
+        .map((field) => formatNotificationField(String(field.text?.content || ''))),
     };
   });
   const commonFields = rows[0].fields.filter(
@@ -474,6 +507,35 @@ export function notificationDigest(entries) {
   apply(shown);
   return card;
 }
+function singleNotificationCard(card) {
+  if (!Array.isArray(card.elements)) return card;
+  const elements = card.elements.map((element) => {
+    if (Array.isArray(element.fields))
+      return {
+        ...element,
+        fields: element.fields.map((field) => {
+          const content = field.text?.content;
+          const formatted =
+            typeof content === 'string' ? formatNotificationField(content) : content;
+          return formatted === content
+            ? field
+            : { ...field, text: { ...field.text, content: formatted } };
+        }),
+      };
+    const content = element.text?.content;
+    if (element.tag !== 'div' || typeof content !== 'string') return element;
+    const formatted = formatNotificationDecimals(
+      content.replace(
+        /^(\*\*数据依据\*\*\n)([^\n]+)/gm,
+        (_, label, evidence) => label + formatNotificationDecimals(evidence, true),
+      ),
+    );
+    return formatted === content
+      ? element
+      : { ...element, text: { ...element.text, content: formatted } };
+  });
+  return { ...card, elements };
+}
 export async function drainNotifications({ state, save, locked, send = sendPersonalNotification }) {
   const groups = new Set();
   for (const event of state.events)
@@ -503,7 +565,8 @@ export async function drainNotifications({ state, save, locked, send = sendPerso
       const delivery = {
         ...first,
         uuid: first.kind === 'test' ? first.uuid : uuid,
-        card: entries.length === 1 ? first.card : notificationDigest(entries),
+        card:
+          entries.length === 1 ? singleNotificationCard(first.card) : notificationDigest(entries),
       };
       for (const { job } of entries)
         Object.assign(job, {
