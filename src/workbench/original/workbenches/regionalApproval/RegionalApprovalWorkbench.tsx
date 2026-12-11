@@ -3369,7 +3369,11 @@ const RegionalApprovalWorkbench: React.FC<{
                     dropdownMenuClassName={styles.brandSelectMenu}
                     value={liveQuery.selectedPeriodMonth}
                     aria-label={t('common.assistantSurface.regionalApproval.query.periodSelect')}
-                    placeholder={t('common.assistantSurface.regionalApproval.query.noPeriod')}
+                    placeholder={t(
+                      liveQuery.periodsState.status === 'loading'
+                        ? 'common.loading'
+                        : 'common.assistantSurface.regionalApproval.query.noPeriodPlaceholder',
+                    )}
                     renderFormat={(_option, value) =>
                       value == null ? '' : formatPlanMonthLabel(String(value))
                     }
