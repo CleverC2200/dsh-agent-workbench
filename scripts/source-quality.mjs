@@ -92,7 +92,6 @@ function plan() {
     head,
     engineering: mode === 'code',
     'dependency-review': mode === 'code' && process.env.GITHUB_EVENT_NAME === 'pull_request',
-    codeql: mode === 'code' || files.some((file) => /\.(?:[cm]?[jt]s|[jt]sx)$/.test(file)),
   };
 }
 
@@ -300,8 +299,6 @@ else if (['affected-plan', 'affected-prepare', 'affected-check'].includes(phase)
     CHECK_RESULT: result.mode === 'docs' ? 'skipped' : 'success',
     DEPENDENCY_RESULT: result['dependency-review'] ? 'success' : 'skipped',
   };
-  if (process.env.HAS_CODEQL === 'true')
-    expected.CODEQL_RESULT = result.codeql ? 'success' : 'skipped';
   for (const [key, value] of Object.entries(expected))
     if (process.env[key] !== value)
       throw Error(

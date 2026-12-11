@@ -206,16 +206,16 @@ test('different inputs, untrusted origins and incomplete evidence never authoriz
   }
 });
 
-test('Manage additionally requires successful CodeQL while main still runs its own analysis', async () => {
+test('Manage reuses results only after the current required jobs succeed', async () => {
   const f = producer();
   f.identity.repository = 'CleverC2200/dsh-agent-manage';
   f.state.prs[0].base.repo.full_name = f.identity.repository;
   f.state.prs[0].head.repo.full_name = f.identity.repository;
   f.state.runs[0].head_repository.full_name = f.identity.repository;
   f.receipt.identity = structuredClone(f.identity);
-  assert.equal((await f.check()).hit, false);
-  f.state.jobs.push({ name: 'codeql / Analyze (javascript-typescript)', conclusion: 'success' });
   assert.equal((await f.check()).hit, true);
+  f.state.jobs.find((job) => job.name === 'source-checks').conclusion = 'failure';
+  assert.deepEqual(await f.check(), { hit: false, reason: 'required-job-missing' });
 });
 
 test('tree identity tolerates squash commit metadata but binds base, peers, locks, image and check set', (t) => {

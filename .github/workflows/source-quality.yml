@@ -26,7 +26,6 @@ jobs:
       engineering: ${{ steps.plan.outputs.engineering }}
       workflows: ${{ steps.plan.outputs.workflows }}
       dependency-review: ${{ steps.plan.outputs.dependency-review }}
-      codeql: ${{ steps.plan.outputs.codeql }}
     steps:
       - uses: actions/checkout@v7
         with:

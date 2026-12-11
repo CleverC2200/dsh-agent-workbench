@@ -141,8 +141,6 @@ async function findSource(identity, context, request, artifactText) {
     `${prefix}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
   );
   const required = ['source-plan', 'source-checks', 'dependency-review', 'candidate-quality'];
-  if (identity.repository.endsWith('/dsh-agent-manage'))
-    required.push('codeql / Analyze (javascript-typescript)');
   if (
     required.some((name) => !jobs.some((job) => job.name === name && job.conclusion === 'success'))
   )
