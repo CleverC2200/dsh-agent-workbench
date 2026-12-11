@@ -12,7 +12,12 @@ import {
 } from '../regionalApprovalQueryModel.ts';
 import { salesPlanEditableQuantity } from './salesPlanAccessModel.ts';
 import { salesPlanAddedSkusValid } from './salesPlanActionModel.ts';
-import { roundPlanQuantity, salesPlanDecimalValue } from './salesPlanQuantityModel.ts';
+import { correctionConfirmedQuantity } from './salesPlanCorrectionModel.ts';
+import {
+  roundPlanQuantity,
+  salesPlanDecimalValue,
+  salesPlanSubmittedQuantity,
+} from './salesPlanQuantityModel.ts';
 import { salesPlanSkusMatchVersion } from './salesPlanDetailModel.ts';
 import { SubmissionSourceError } from './salesPlanPreflightModel.ts';
 import type { ApprovalStageId } from '../salesPlanDomain.ts';
@@ -31,6 +36,13 @@ export type SalesPlanLocalDraft = {
 
 export type SalesPlanLocalDraftStore = Record<string, SalesPlanLocalDraft>;
 const DECIMAL = /^[+-]?\d{1,15}(?:\.\d{1,3})?$/;
+const ZERO_DECIMAL = /^[+-]?0+(?:\.0{1,3})?$/;
+
+type ApprovalDraftRow = Pick<GeaSalesPlanListItem, 'status' | 'planTypeCode'> &
+  Partial<Pick<GeaSalesPlanListItem, 'orderType'>>;
+
+const cityCorrectionDefault = (sku: GeaSalesPlanSku, row: ApprovalDraftRow) =>
+  roundPlanQuantity(correctionConfirmedQuantity(sku, row.status, row.planTypeCode, 'region'));
 
 export const salesPlanDraftInputValues = (
   skus: readonly GeaSalesPlanSku[],
@@ -53,13 +65,13 @@ export const salesPlanDraftInputValues = (
 
 export const salesPlanApprovalDraftValues = (
   detail: GeaSalesPlanDetail | undefined,
-  row: Pick<GeaSalesPlanListItem, 'status' | 'planTypeCode'> &
-    Partial<Pick<GeaSalesPlanListItem, 'orderType'>>,
+  row: ApprovalDraftRow,
   role: ApprovalStageId | undefined,
   stored: readonly GeaSalesPlanSkuAdjustment[],
   pendingValues: Record<string, string> = {},
   roundConfirmed = true,
 ): Record<string, string> => {
+  const orderType = row.orderType ?? detail?.currentVersion.orderType;
   const values = Object.fromEntries(stored.map((item) => [item.skuCode, item.adjustQty]));
   for (const [skuCode, value] of Object.entries(pendingValues)) {
     const sku = detail?.skus.find((item) => String(item.skuCode) === skuCode);
@@ -75,25 +87,46 @@ export const salesPlanApprovalDraftValues = (
     if (!DECIMAL.test(adjustQty)) throw new SubmissionSourceError('quantityInvalid');
     values[skuCode] = adjustQty;
   }
-  if (
-    roundConfirmed &&
-    ['M', 'Z'].includes(row.orderType ?? detail?.currentVersion.orderType ?? '') &&
-    role
-  ) {
+  if (roundConfirmed && (orderType === 'M' || orderType === 'Z') && role) {
     for (const sku of detail?.skus ?? []) {
       const code = String(sku.skuCode);
       const baseline = salesPlanEditableQuantity(sku, row.status, row.planTypeCode, role);
       if (baseline === undefined) continue;
-      const confirmed = addExactDecimals([baseline, values[code] ?? '0']);
-      const rounded = roundPlanQuantity(confirmed);
+      const rounded =
+        orderType === 'Z' && role === 'region' && values[code] === undefined
+          ? cityCorrectionDefault(sku, row)
+          : roundPlanQuantity(addExactDecimals([baseline, values[code] ?? '0']));
       if (!DECIMAL.test(rounded) || rounded.startsWith('-'))
         throw new SubmissionSourceError('quantityInvalid');
       const adjustment = subtractExactDecimals(rounded, baseline);
-      if (values[code] !== undefined || !/^[+-]?0+(?:\.0+)?$/.test(adjustment))
-        values[code] = adjustment;
+      if (values[code] !== undefined || !ZERO_DECIMAL.test(adjustment)) values[code] = adjustment;
     }
   }
   return values;
+};
+
+export const salesPlanApprovalRequestAdjustments = (
+  detail: GeaSalesPlanDetail,
+  row: ApprovalDraftRow,
+  role: ApprovalStageId | undefined,
+  values: Record<string, string>,
+): GeaSalesPlanSkuAdjustment[] => {
+  if ((row.orderType ?? detail.currentVersion.orderType) !== 'Z' || role !== 'region')
+    return Object.entries(values)
+      .filter(([, delta]) => !ZERO_DECIMAL.test(delta))
+      .map(([skuCode, adjustQty]) => ({ skuCode, adjustQty }));
+
+  return detail.skus.flatMap((sku) => {
+    const skuCode = String(sku.skuCode);
+    const delta = values[skuCode];
+    if (delta === undefined) return [];
+    const baseline = salesPlanEditableQuantity(sku, row.status, row.planTypeCode, role) ?? sku.qty;
+    const confirmed = roundPlanQuantity(addExactDecimals([baseline, delta]));
+    if (confirmed === cityCorrectionDefault(sku, row)) return [];
+    return [
+      { skuCode, adjustQty: subtractExactDecimals(confirmed, salesPlanSubmittedQuantity(sku)) },
+    ];
+  });
 };
 
 export const salesPlanDraftSnapshot = (

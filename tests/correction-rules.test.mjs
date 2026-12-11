@@ -53,6 +53,10 @@ test('纠偏确认量继承上游追加追减，但本节点显式确认量和�
   const sku = { qty: '100', price: '8', adjAddQty: '2', adjCutQty: '0' };
   assert.equal(correctionConfirmedQuantity(sku, 1, 'Y', 'region'), '102');
   assert.equal(
+    correctionConfirmedQuantity({ ...sku, regionAdjAddQty: '0' }, 1, 'Y', 'region'),
+    '102',
+  );
+  assert.equal(
     correctionConfirmedQuantity({ ...sku, regionConfirmedQty: '0.000' }, 1, 'Y', 'region'),
     '0',
   );

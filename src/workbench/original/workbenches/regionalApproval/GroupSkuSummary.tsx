@@ -149,7 +149,8 @@ export function GroupSkuSummary(props: {
               salesPlanEditableQuantity(sku, plan.status, plan.planTypeCode, approvalRole) ??
               String(sku.qty);
             const adjustQty = subtractExactDecimals(value, baseline);
-            return /^-?0(?:\.0+)?$/.test(adjustQty)
+            const keepManualZero = plan.orderType === 'Z' && approvalRole === 'region';
+            return !keepManualZero && /^-?0(?:\.0+)?$/.test(adjustQty)
               ? []
               : [{ skuCode: String(sku.skuCode), adjustQty }];
           });

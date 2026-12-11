@@ -50,6 +50,7 @@ import {
 import { addExactDecimals, approvalStageForSalesPlanStatus } from './regionalApprovalQueryModel.ts';
 import {
   salesPlanApprovalDraftValues,
+  salesPlanApprovalRequestAdjustments,
   salesPlanDraftMatches,
   type SalesPlanLocalDraft,
 } from './models/salesPlanLocalDraftModel.ts';
@@ -326,6 +327,12 @@ export function RegionalApprovalResubmitDialog({
             }
             if (item.kind === 'approve') {
               const access = approvalAccessForSubmission(item, detail);
+              const requestAdjustments = salesPlanApprovalRequestAdjustments(
+                { ...detail, skus },
+                item.row,
+                role,
+                adjustments,
+              );
               state.actionInput = {
                 planId: item.planId,
                 versionId: item.versionId,
@@ -339,14 +346,7 @@ export function RegionalApprovalResubmitDialog({
                   ...(access.roleContractSupported ? { approvalPolicy: 'role-visible-v1' } : {}),
                   ...(access.snapshotHash ? { expectedSnapshot: access.snapshotHash } : {}),
                   ...(additions.length ? { addedSkus: additions } : {}),
-                  ...(Object.keys(adjustments).length
-                    ? {
-                        adjustments: Object.entries(adjustments).map(([skuCode, adjustQty]) => ({
-                          skuCode,
-                          adjustQty,
-                        })),
-                      }
-                    : {}),
+                  ...(requestAdjustments.length ? { adjustments: requestAdjustments } : {}),
                 },
               };
             }
@@ -647,14 +647,10 @@ export function RegionalApprovalResubmitDialog({
             row.item.row.planTypeCode,
             row.item.access.approvalRole,
           );
-          quantity = correctionDecimal(before ?? sku.qty);
-          if (!original)
-            quantity = quantity.plus(
-              correctionDecimal(
-                row.actionInput?.request.adjustments?.find((value) => value.skuCode === sku.skuCode)
-                  ?.adjustQty ?? '0',
-              ),
-            );
+          const after = original
+            ? undefined
+            : row.changes.find((change) => change.sku.skuCode === sku.skuCode)?.after;
+          quantity = correctionDecimal(after ?? before ?? sku.qty);
         } else if (row.source.detail.currentVersion.orderType === 'Z') {
           const role = submissionRole(row.item);
           if (role && role !== 'customer' && salesPlanZeroBaselineSku(sku)) {

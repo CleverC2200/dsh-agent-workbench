@@ -241,6 +241,7 @@ export function InlineSkuDetails({
   }, [draftState]);
   const baselineFor = (sku: GeaSalesPlanSku) =>
     salesPlanEditableQuantity(sku, row.status, row.planTypeCode, approvalRole) ?? String(sku.qty);
+  const cityCorrection = orderType === 'Z' && approvalRole === 'region';
   const effectiveValues = useMemo(
     () =>
       Object.fromEntries(
@@ -302,18 +303,28 @@ export function InlineSkuDetails({
         .map((sku) => {
           const code = String(sku.skuCode),
             value = effectiveValues[code];
+          if (cityCorrection && confirmedValues[code] === undefined) return undefined;
           if (value === undefined || value.trim() === '') return undefined;
           const adjustQty = subtractExactDecimals(value, baselineFor(sku));
-          return DECIMAL.test(adjustQty) && !/^[-+]?0(?:\.0{1,3})?$/.test(adjustQty)
+          return DECIMAL.test(adjustQty) &&
+            (cityCorrection || !/^[-+]?0(?:\.0{1,3})?$/.test(adjustQty))
             ? { skuCode: code, adjustQty }
             : undefined;
         })
         .filter((item): item is { skuCode: string; adjustQty: string } => Boolean(item)),
-    [effectiveValues, skus, row.status, row.planTypeCode, approvalRole],
+    [
+      effectiveValues,
+      skus,
+      row.status,
+      row.planTypeCode,
+      approvalRole,
+      cityCorrection,
+      confirmedValues,
+    ],
   );
   useEffect(() => {
-    onPendingValuesChange?.(effectiveValues);
-  }, [effectiveValues, onPendingValuesChange]);
+    onPendingValuesChange?.(cityCorrection ? confirmedValues : effectiveValues);
+  }, [cityCorrection, confirmedValues, effectiveValues, onPendingValuesChange]);
 
   useEffect(() => {
     if (!onElementsChange) return;
