@@ -252,7 +252,7 @@ export function GroupSkuSummary(props: {
     draftsReady &&
     Boolean(sources);
   const columns = correction
-    ? ['plan', 'confirmed', 'confirmationDelta', 'previousAdjustment']
+    ? ['plan', 'confirmed', 'confirmationDelta', 'adjustmentSummary']
     : ['plan', 'confirmed'];
   return (
     <section
@@ -337,7 +337,7 @@ export function GroupSkuSummary(props: {
                     key={key}
                     aria-sort={correction && key === 'confirmed' ? 'descending' : undefined}
                   >
-                    {key === 'confirmationDelta' || key === 'previousAdjustment'
+                    {key === 'confirmationDelta' || key === 'adjustmentSummary'
                       ? t(`common.correction.${key}`)
                       : text(key)}
                   </th>

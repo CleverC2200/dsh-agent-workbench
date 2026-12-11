@@ -477,6 +477,24 @@
   font-size: 11px;
 }
 
+.adjustmentSummary {
+  display: grid;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.adjustmentSummary > div {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+}
+
+.adjustmentSummary small {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
 .categoryProgressCell :global(.arco-progress-line) {
   width: 100%;
   margin: 0;

@@ -196,12 +196,20 @@ test(
     const open = page.getByRole('button', { name: '打开 华南经销客户 调整明细', exact: true });
     await open.click();
     const input = page.getByRole('spinbutton', { name: '确认计划量 1001', exact: true });
+    const adjustmentSummary = page
+      .getByRole('row')
+      .filter({ hasText: '华南经销客户' })
+      .first()
+      .getByRole('cell')
+      .filter({ hasText: '上节点期初' });
     await expect(input).toBeEnabled();
     await expect(input).toHaveValue('102');
+    await expect(adjustmentSummary).toHaveText(/上节点期初\+2 \/ −0明细汇总\+2 \/ −0/);
     await expect(input.locator('xpath=ancestor::tr[1]').getByRole('cell').nth(3)).toContainText(
       '+2',
     );
     await input.fill('97');
+    await expect(adjustmentSummary).toHaveText(/上节点期初\+2 \/ −0明细汇总\+0 \/ −3/);
     await page.clock.runFor(700);
     await expect
       .poll(() => page.evaluate(() => window.draftRequests.filter((q) => q.draft).length))
@@ -223,14 +231,10 @@ test(
 
 test('纠偏六列与月初四列共用表格，保留发货和节点进度', { timeout: 30000 }, async (t) => {
   const page = await openWorkbench(t, 'original-fields');
-  await expect(page.getByRole('columnheader', { name: '上节点调整汇总', exact: true })).toHaveCount(
-    0,
-  );
+  await expect(page.getByRole('columnheader', { name: '调整汇总', exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: '纠偏', exact: true }).click();
   await page.getByRole('tab', { name: '按客户', exact: true }).click();
-  await expect(
-    page.getByRole('columnheader', { name: '上节点调整汇总', exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: '调整汇总', exact: true })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: '纠偏后进度', exact: true })).toBeVisible();
   const row = page.getByRole('row').filter({ hasText: '华南经销客户' }).first();
   await expect(row).toContainText('60.0%');
@@ -241,17 +245,17 @@ test('纠偏六列与月初四列共用表格，保留发货和节点进度', { 
 });
 
 test(
-  '上节点调整汇总按实际经过的节点取完整明细，并与品类筛选一致',
+  '调整汇总分别展示实际上一节点和当前展开明细，并与品类筛选一致',
   { timeout: 30000 },
   async (t) => {
     const page = await openWorkbench(t, 'previous-adjustments');
     await page.getByRole('tab', { name: '纠偏', exact: true }).click();
     await page.getByRole('tab', { name: '按客户', exact: true }).click();
     const customer = page.getByRole('row').filter({ hasText: '华南经销客户' }).first();
-    await expect(customer).toContainText('+15 / −8');
+    await expect(customer).toContainText(/上节点期初\+15 \/ −8明细汇总\+20 \/ −0/);
     await page.getByRole('button', { name: '打开 华南经销客户 调整明细', exact: true }).click();
     const details = page.getByRole('region', { name: 'SKU 编码 / 物料描述', exact: true });
-    const column = details.getByRole('columnheader', { name: '上节点调整', exact: true });
+    const column = details.getByRole('columnheader', { name: '调整汇总', exact: true });
     await expect(column).toBeVisible();
     const index = await column.evaluate((cell) => cell.cellIndex);
     const observed = [];
@@ -266,10 +270,10 @@ test(
     await expect(customer).toContainText(`+${add} / −${cut}`);
     await page.getByRole('switch', { name: '品类维度', exact: true }).click();
     await expect(page.getByRole('row').filter({ hasText: '水饺' }).first()).toContainText(
-      '+11 / −8',
+      /上节点期初\+11 \/ −8明细汇总\+20 \/ −0/,
     );
     await expect(page.getByRole('row').filter({ hasText: '汤圆' }).first()).toContainText(
-      '+4 / −0',
+      /上节点期初\+4 \/ −0明细汇总\+0 \/ −0/,
     );
     await page.getByTestId('regional-approval-category-row-p1-水饺').getByRole('button').click();
     const group = page.getByTestId('regional-approval-group-sku-summary');
@@ -759,7 +763,7 @@ test('品类页已回写版本的 387 条大区确认量逐条为零差额', { t
   await page.getByRole('button', { name: '打开 华南经销客户 调整明细', exact: true }).click();
   const details = page.getByRole('region', { name: 'SKU 编码 / 物料描述', exact: true });
   const index = await details
-    .getByRole('columnheader', { name: '上节点调整', exact: true })
+    .getByRole('columnheader', { name: '调整汇总', exact: true })
     .evaluate((cell) => cell.cellIndex);
   const quantities = await details
     .locator('tbody tr')
