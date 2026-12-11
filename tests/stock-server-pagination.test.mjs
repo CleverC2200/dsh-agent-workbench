@@ -17,6 +17,7 @@ const bundle = await build({
 const {
   readConfiguredStockPage,
   readTurnoverCandidates,
+  freezeThreshold,
   turnoverCandidate,
   readConfiguredStockSummary,
   readConfiguredHealthSummary,
@@ -733,6 +734,8 @@ test('基地冻结候选跟随基地库存的发布批次和月初回退版本',
     );
     const candidates = await readTurnoverCandidates(['华东基地'], signal, options);
     assert.equal(candidates.date, batch.stock_date);
+    assert.equal(candidates.threshold, 20);
+    assert.deepEqual(candidates.plan, { month: '2026-12-01', version: '月初' });
     assert.equal(candidates.rows.length, 1);
     assert.equal(candidates.rows[0].target, 15483.87);
     assert.equal(candidates.rows[0].targetDays.toFixed(2), '12.00');
@@ -743,26 +746,52 @@ test('基地冻结候选跟随基地库存的发布批次和月初回退版本',
   }
 });
 
-test('基地冻结候选按未舍入的14天门槛取数，只接受纠偏或月初计划', () => {
+test('冻结清单使用上海业务日期的星期门槛，保留周转缺值且区分目标零值', () => {
+  assert.deepEqual(
+    ['07', '08', '09', '10', '11', '12', '13'].map((day) => freezeThreshold('2026-12-' + day)),
+    [21, 20, 19, 25, 24, 23, 22],
+  );
   const fact = {
     base: '华东',
     sku: '0012',
-    inventory: 140,
+    inventory: 240,
     daily_demand: 10,
-    target: null,
-    effective_version: '月初',
+    target: 300,
+    effective_version: '滚动',
   };
-  const [row] = turnoverCandidate(fact);
-  assert.equal(row.days, 14);
-  assert.equal(row.gap, null);
-  assert.equal(row.targetDays, null);
+  const threshold = freezeThreshold('2026-12-11');
+  const [row] = turnoverCandidate(fact, threshold);
+  assert.equal(row.days, 24);
+  assert.equal(row.targetDays, 30);
   assert.equal(row.sku, '0012');
-  assert.equal(turnoverCandidate({ ...fact, inventory: 139.999 }).length, 0);
+  assert.equal(turnoverCandidate({ ...fact, inventory: 239.999, target: 20 }, threshold).length, 0);
+  assert.equal(
+    turnoverCandidate(
+      {
+        ...fact,
+        category: '调理肉制品',
+        inventory: 200,
+        target: 20,
+      },
+      threshold,
+    ).length,
+    0,
+  );
   for (const daily_demand of [null, '', 0, -1]) {
-    assert.equal(turnoverCandidate({ ...fact, daily_demand }).length, 0);
+    const [missing] = turnoverCandidate({ ...fact, daily_demand }, threshold);
+    assert.equal(missing.days, null);
+    assert.equal(missing.targetDays, null);
   }
-  assert.equal(turnoverCandidate({ ...fact, effective_version: '滚动' }).length, 0);
-  const [corrected] = turnoverCandidate({ ...fact, effective_version: '纠偏', target: 0 });
+  assert.equal(
+    turnoverCandidate({ ...fact, inventory: 0, stock_source_rows: 0 }, threshold)[0].days,
+    null,
+  );
+  assert.equal(
+    turnoverCandidate({ ...fact, inventory: 100, target: 0, target_source_rows: 0 }, threshold)[0]
+      .targetDays,
+    null,
+  );
+  const [corrected] = turnoverCandidate({ ...fact, target: 0, target_source_rows: 1 }, threshold);
   assert.equal(corrected.targetDays, 0);
-  assert.equal(corrected.gap, 140);
+  assert.equal(corrected.gap, 240);
 });

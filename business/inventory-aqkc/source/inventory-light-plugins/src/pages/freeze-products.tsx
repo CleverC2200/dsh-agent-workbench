@@ -12,7 +12,19 @@ type FreezeRow = Candidate & {
   sapState?: FreezeState;
   frozenAt?: string;
 };
-type ReadySnapshot = { date: string; rows: FreezeRow[] };
+type ReadySnapshot = {
+  date: string;
+  rows: FreezeRow[];
+  businessDate?: string;
+  threshold?: number;
+  plan?: { month: string; version: string };
+};
+type StockItem = { base: string; sku: string };
+type PlantStatus =
+  | { plant: string; kind: 'confirmed'; code: string }
+  | { plant: string; kind: 'unavailable' | 'failed' };
+type StatusRow = StockItem & { plants: PlantStatus[] };
+export type ReadSapStatus = (items: StockItem[], signal: AbortSignal) => Promise<StatusRow[]>;
 type FreezeSnapshot =
   | (ReadySnapshot & { kind: 'ready'; batchDay: string; issueCount: number })
   | { kind: 'updating' };
@@ -42,6 +54,7 @@ const tokens = (value: string) =>
     .split(/[、，,\s]+/u)
     .filter(Boolean);
 const snapshotPollMs = 30_000;
+const maxStatusFilterRows = 20;
 const timeFormat = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai',
   month: '2-digit',
@@ -52,7 +65,7 @@ const timeFormat = new Intl.DateTimeFormat('zh-CN', {
 });
 const stateLabel: Record<FreezeState, string> = {
   frozen: '已冻结',
-  unfrozen: '已解冻',
+  unfrozen: '未冻结',
   restricted: '其他状态',
 };
 const actionLabel: Record<FreezeAction, string> = {
@@ -61,8 +74,28 @@ const actionLabel: Record<FreezeAction, string> = {
 };
 const item = (row: FreezeRow) => (row.plant ? { plant: row.plant, sku: row.sku } : undefined);
 const keyOf = (value: { plant?: string; sku: string }) => JSON.stringify([value.plant, value.sku]);
+const stockKey = ({ base, sku }: StockItem) => JSON.stringify([base, sku]);
+const sapState = (code: string): FreezeState =>
+  code === '04' ? 'frozen' : code === '' ? 'unfrozen' : 'restricted';
 const futureDays = (row: FreezeRow, offset: number) =>
-  offset === 0 ? row.days : (row.inventory - row.demand * offset) / row.demand;
+  row.days == null ? null : row.days - offset;
+
+function SapStatusCell({ status, failed }: { status?: StatusRow; failed?: boolean }) {
+  if (!status) return failed ? '查询失败' : '查询中';
+  if (!status.plants.length) return '无可核实工厂';
+  return status.plants.map((plant) => (
+    <div key={plant.plant}>
+      {plant.plant}{' '}
+      {plant.kind === 'confirmed'
+        ? plant.code && plant.code !== '04'
+          ? `其他状态（${plant.code}）`
+          : stateLabel[sapState(plant.code)]
+        : plant.kind === 'unavailable'
+          ? '查询服务未配置'
+          : '查询失败'}
+    </div>
+  ));
+}
 
 export function FreezeProducts({
   bases,
@@ -70,18 +103,25 @@ export function FreezeProducts({
   scopeError,
   readRevision,
   operations,
+  readSapStatus,
 }: {
   bases: string[];
   scopeLoading: boolean;
   scopeError: string | null;
   readRevision: number;
   operations?: FreezeOperations;
+  readSapStatus?: ReadSapStatus;
 }) {
   const [snapshot, setSnapshot] = useState<ReadySnapshot | FreezeSnapshot>();
   const data =
     snapshot && (!('kind' in snapshot) || snapshot.kind === 'ready') ? snapshot : undefined;
   const batch = data && 'batchDay' in data ? data : undefined;
   const [error, setError] = useState('');
+  const [sapRead, setSapRead] = useState<{
+    data: ReadySnapshot;
+    rows: ReadonlyMap<string, StatusRow>;
+    failed?: boolean;
+  }>();
   const [attempt, setAttempt] = useState(0);
   const [base, setBase] = useState('');
   const [state, setState] = useState<FreezeState | ''>('');
@@ -143,7 +183,7 @@ export function FreezeProducts({
       ),
     [data, filters.base],
   );
-  const rows = useMemo(
+  const matchingRows = useMemo(
     () =>
       (data?.rows ?? []).filter(
         (row) =>
@@ -151,11 +191,78 @@ export function FreezeProducts({
           (!filters.skus.length ||
             filters.skus.some((sku) =>
               exactSkus.has(sku) ? row.sku === sku : row.sku.includes(sku),
-            )) &&
-          (!filters.state || row.sapState === filters.state),
+            )),
       ),
     [data, exactSkus, filters],
   );
+  const useLiveStatus = !!readSapStatus && !operations;
+  const statuses = sapRead?.data === data ? sapRead : undefined;
+  const statusScopeTooBroad =
+    useLiveStatus && !!filters.state && matchingRows.length > maxStatusFilterRows;
+  const rows = useMemo(
+    () =>
+      !filters.state || statusScopeTooBroad
+        ? matchingRows
+        : matchingRows.filter((row) =>
+            useLiveStatus
+              ? statuses?.rows
+                  .get(stockKey(row))
+                  ?.plants.some(
+                    (plant) => plant.kind === 'confirmed' && sapState(plant.code) === filters.state,
+                  )
+              : row.sapState === filters.state,
+          ),
+    [matchingRows, filters.state, useLiveStatus, statuses, statusScopeTooBroad],
+  );
+  const pageNumber = Math.min(page, Math.max(1, Math.ceil(rows.length / size)));
+  const visibleRows = useMemo(
+    () => rows.slice((pageNumber - 1) * size, pageNumber * size),
+    [rows, pageNumber, size],
+  );
+  const requestedStatuses = filters.state && !statusScopeTooBroad ? matchingRows : visibleRows;
+  const statusPending =
+    useLiveStatus &&
+    !statuses?.failed &&
+    requestedStatuses.some((row) => !statuses?.rows.has(stockKey(row)));
+  const latestStatus = useRef(sapRead);
+  useEffect(() => {
+    latestStatus.current = sapRead;
+  }, [sapRead]);
+  useEffect(() => {
+    if (!data || !readSapStatus || operations || !requestedStatuses.length) return;
+    const snapshot = data;
+    const query = readSapStatus;
+    const controller = new AbortController();
+    const cache = latestStatus.current;
+    const cached = cache?.data === snapshot ? cache.rows : undefined;
+    const missing = requestedStatuses.filter((row) => !cached?.has(stockKey(row)));
+    setSapRead((current) => ({ data, rows: current?.data === data ? current.rows : new Map() }));
+    async function read() {
+      try {
+        for (let offset = 0; offset < missing.length; offset += 10) {
+          const items = missing.slice(offset, offset + 10).map(({ base, sku }) => ({ base, sku }));
+          const results = await query(items, controller.signal);
+          controller.signal.throwIfAborted();
+          setSapRead((current) => ({
+            data: snapshot,
+            rows: new Map([
+              ...(current?.data === snapshot ? current.rows : []),
+              ...results.map((row) => [stockKey(row), row] as const),
+            ]),
+          }));
+        }
+      } catch {
+        if (!controller.signal.aborted)
+          setSapRead((current) => ({
+            data: snapshot,
+            rows: current?.data === snapshot ? current.rows : new Map(),
+            failed: true,
+          }));
+      }
+    }
+    void read();
+    return () => controller.abort();
+  }, [data, readSapStatus, operations, requestedStatuses]);
   const suggestions = useMemo(
     () =>
       [
@@ -185,7 +292,6 @@ export function FreezeProducts({
         (!base || row.base === base) && selected.includes(row.sku) && row.sapState === 'frozen',
     )
     .flatMap((row) => item(row) ?? []);
-  const pageNumber = Math.min(page, Math.max(1, Math.ceil(rows.length / size)));
   const reset = () => {
     setBase('');
     setQuery('');
@@ -262,6 +368,7 @@ export function FreezeProducts({
         aria-label="冻结产品筛选"
         onSubmit={(event) => {
           event.preventDefault();
+          setSapRead(undefined);
           setFilters({ base, skus: choose(tokens(query)), state });
           setPage(1);
         }}
@@ -353,10 +460,39 @@ export function FreezeProducts({
       )}
       <p>
         {data && <>库存快照 {data.date} · </>}
-        {operations ? 'SAP 冻结和解冻记录' : '展望周转 ≥ 14 天的候选产品。SAP 状态待接入。'}
+        {data?.plan && (
+          <>
+            计划 {data.plan.month.slice(0, 7)} {data.plan.version} ·{' '}
+          </>
+        )}
+        {data?.threshold != null && (
+          <>
+            {data.businessDate} 展望周转 ≥ {data.threshold} 天，含周转缺失项。{' '}
+          </>
+        )}
+        {operations ? 'SAP 冻结和解冻记录' : 'SAP 状态只读查询。'}
         {!!batch?.issueCount && ` · ${batch.issueCount} 条候选物料处理失败`}
       </p>
-      <div role="status">{notice && <p>{notice}</p>}</div>
+      <div role="status">
+        {notice && <p>{notice}</p>}
+        {statusScopeTooBroad && (
+          <p>请缩小范围至 {maxStatusFilterRows} 条以内，再按 SAP 状态筛选。</p>
+        )}
+        {statusPending && (
+          <p>
+            <progress aria-label="正在查询 SAP 状态" /> 正在查询 SAP 状态
+          </p>
+        )}
+        {statuses?.failed && <p>SAP 状态查询失败，可重新点击查询。</p>}
+        {filters.state &&
+          !statusScopeTooBroad &&
+          !statusPending &&
+          requestedStatuses.some((row) => {
+            const plants = statuses?.rows.get(stockKey(row))?.plants;
+            return !plants?.length || plants.some((plant) => plant.kind !== 'confirmed');
+          }) &&
+          useLiveStatus && <p>部分 SAP 状态无法确认，筛选结果仅含已确认的匹配项。</p>}
+      </div>
       {failures.length > 0 && (
         <div role="alert">
           <p>状态更新失败</p>
@@ -401,7 +537,7 @@ export function FreezeProducts({
             {loading ? (
               <TableLoadingRows columns={12} label="数据更新中，请稍作等待" />
             ) : (
-              rows.slice((pageNumber - 1) * size, pageNumber * size).map((row) => (
+              visibleRows.map((row) => (
                 <tr key={row.plant ? keyOf(row) : JSON.stringify([row.base, row.sku])}>
                   <th scope="row">{row.base}</th>
                   <td>{row.sku}</td>
@@ -414,7 +550,10 @@ export function FreezeProducts({
                           <i
                             aria-hidden="true"
                             style={{
-                              height: Math.max(0, (22 * futureDays(row, i)) / row.days) + 'px',
+                              height:
+                                row.days && row.days > 0
+                                  ? Math.max(0, (22 * (futureDays(row, i) ?? 0)) / row.days)
+                                  : 0,
                             }}
                           />
                           {label}
@@ -431,7 +570,21 @@ export function FreezeProducts({
                     ),
                   )}
                   <td>{row.frozenAt ? timeFormat.format(new Date(row.frozenAt)) : '—'}</td>
-                  <td>{row.sapState ? stateLabel[row.sapState] : '待核实'}</td>
+                  <td>
+                    {row.days == null || row.targetDays == null ? (
+                      <div>周转天数缺失 · 按规则不可下单</div>
+                    ) : null}
+                    {useLiveStatus ? (
+                      <SapStatusCell
+                        status={statuses?.rows.get(stockKey(row))}
+                        failed={statuses?.failed}
+                      />
+                    ) : row.sapState ? (
+                      stateLabel[row.sapState]
+                    ) : (
+                      '待核实'
+                    )}
+                  </td>
                   <td>
                     <button
                       type="button"
@@ -472,7 +625,8 @@ export function FreezeProducts({
             </button>
           </p>
         ) : (
-          !rows.length && (
+          !rows.length &&
+          !statusPending && (
             <p role="status">
               {!bases.length
                 ? scopeError || '当前没有已选的可见基地。'
