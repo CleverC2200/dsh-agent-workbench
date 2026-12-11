@@ -119,13 +119,10 @@ export const salesPlanApprovalRequestAdjustments = (
   return detail.skus.flatMap((sku) => {
     const skuCode = String(sku.skuCode);
     const delta = values[skuCode];
-    if (delta === undefined) return [];
     const baseline = salesPlanEditableQuantity(sku, row.status, row.planTypeCode, role) ?? sku.qty;
-    const confirmed = roundPlanQuantity(addExactDecimals([baseline, delta]));
-    if (confirmed === cityCorrectionDefault(sku, row)) return [];
-    return [
-      { skuCode, adjustQty: subtractExactDecimals(confirmed, salesPlanSubmittedQuantity(sku)) },
-    ];
+    const confirmed = addExactDecimals([baseline, delta ?? '0']);
+    const adjustQty = subtractExactDecimals(confirmed, salesPlanSubmittedQuantity(sku));
+    return delta === undefined && ZERO_DECIMAL.test(adjustQty) ? [] : [{ skuCode, adjustQty }];
   });
 };
 

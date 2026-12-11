@@ -104,9 +104,7 @@ const client={
        const submitted=!previousRole&&[sku.qty,sku.baseQty,sku.corrBaseQty].every(qty=>qty==='0')
          ? Number(sku.adjAddQty)-Number(sku.adjCutQty)
          : base;
-       sku[role+'ConfirmedQty']=String(!previousRole&&!adjustments.has(sku.skuCode)
-         ? Math.round(Number(sku.qty)+Number(sku.adjAddQty)-Number(sku.adjCutQty))
-         : submitted+(adjustments.get(sku.skuCode)??0));
+       sku[role+'ConfirmedQty']=String(submitted+(adjustments.get(sku.skuCode)??0));
      }
      (window.confirmedSkus??={})[p.planId]=structuredClone(source.skus);
    }
@@ -512,7 +510,9 @@ test('纠偏暂存后批量通过携带草稿，批量退回复用原原因和�
       assert.deepEqual(actions.find((p) => p.planId === 'p1').request.adjustments, [
         { skuCode: '1001', adjustQty: '8' },
       ]);
-      assert.deepEqual(actions.find((p) => p.planId === 'p2').request.adjustments ?? [], []);
+      assert.deepEqual(actions.find((p) => p.planId === 'p2').request.adjustments, [
+        { skuCode: '1001', adjustQty: '-3' },
+      ]);
       assert.equal(await page.evaluate(() => window.confirmedSkus.p2[0].regionConfirmedQty), '47');
     } else
       assert.ok(
@@ -625,6 +625,11 @@ test(
     await page.getByRole('button', { name: '展开审批流程图', exact: true }).click();
     const roles = ['region', 'province', 'area', 'category'];
     const confirmed = { 1001: '102', 1002: '12', 1003: '9', 1004: '25' };
+    const customerAdjustments = [
+      { skuCode: '1001', adjustQty: '2' },
+      { skuCode: '1002', adjustQty: '12' },
+      { skuCode: '1004', adjustQty: '-15' },
+    ];
     for (const [index, role] of roles.entries()) {
       if (index > 0) await page.getByTestId(`regional-approval-stage-${role}`).click();
       await page.getByRole('tab', { name: '按客户', exact: true }).click();
@@ -651,7 +656,7 @@ test(
       await expect.poll(() => page.evaluate(() => window.actions.length)).toBe(index + 1);
       const request = await page.evaluate((index) => window.actions[index].request, index);
       assert.equal(request.approvalRole, role);
-      assert.deepEqual(request.adjustments ?? [], []);
+      assert.deepEqual(request.adjustments ?? [], index === 0 ? customerAdjustments : []);
       assert.deepEqual(
         await page.evaluate(
           (role) =>
@@ -676,13 +681,23 @@ test('城市经理手动改回月计划的量在暂存和重开后仍用于审�
   await expect(input).toHaveValue('102');
   await input.fill('100');
   await input.blur();
+  const zeroMonthlyInput = page.getByRole('spinbutton', {
+    name: '确认计划量 1003',
+    exact: true,
+  });
+  await expect(zeroMonthlyInput).toHaveValue('9');
+  await zeroMonthlyInput.fill('0');
+  await zeroMonthlyInput.blur();
   await page.clock.runFor(700);
   await expect
     .poll(() => page.evaluate(() => window.draftRequests.filter((q) => q.draft).length))
     .toBe(1);
   assert.deepEqual(
     await page.evaluate(() => window.draftRequests.find((q) => q.draft).draft.adjustments),
-    [{ skuCode: '1001', adjustQty: '0' }],
+    [
+      { skuCode: '1001', adjustQty: '0' },
+      { skuCode: '1003', adjustQty: '-9' },
+    ],
   );
   await open.click();
   await open.click();
@@ -692,8 +707,17 @@ test('城市经理手动改回月计划的量在暂存和重开后仍用于审�
   await expect.poll(() => page.evaluate(() => window.actions.length)).toBe(1);
   assert.deepEqual(await page.evaluate(() => window.actions[0].request.adjustments), [
     { skuCode: '1001', adjustQty: '0' },
+    { skuCode: '1002', adjustQty: '12' },
+    { skuCode: '1003', adjustQty: '-9' },
+    { skuCode: '1004', adjustQty: '-15' },
   ]);
   assert.equal(await page.evaluate(() => window.confirmedSkus.p1[0].regionConfirmedQty), '100');
+  assert.equal(
+    await page.evaluate(
+      () => window.confirmedSkus.p1.find((sku) => sku.skuCode === '1003').regionConfirmedQty,
+    ),
+    '0',
+  );
 });
 
 test('两个视图明确异类来源只读，不能串用本地草稿或发起审批', { timeout: 30000 }, async (t) => {
