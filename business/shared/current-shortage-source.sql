@@ -3,7 +3,7 @@ WITH latest_inventory AS (
     MAX(agents_scm_inventory_sku_data_d.month_date) AS month_date
   FROM agents_scm_inventory_sku_data_d AS agents_scm_inventory_sku_data_d
   WHERE
-    agents_scm_inventory_sku_data_d.warehouse_classify IN ('01', '02', '20')
+    (agents_scm_inventory_sku_data_d.warehouse_classify IN ('01', '02', '20')) AND agents_scm_inventory_sku_data_d.month_date >= REPLACE(CAST(CAST(:gea_p90300 AS DATE) - INTERVAL '6' DAY AS VARCHAR(10)), '-', '') AND agents_scm_inventory_sku_data_d.month_date <= REPLACE(CAST(:gea_p90300 AS VARCHAR(10)), '-', '')
 ), warehouse_points AS (
   SELECT
     agents_scm_material_in_out_summary_d.warehouseid AS warehouseid,
@@ -35,7 +35,7 @@ WITH latest_inventory AS (
     CASE WHEN i.warehouse_classify = '20' THEN i.warehouse_name ELSE i.belong_base END AS location_name
   FROM agents_scm_inventory_sku_data_d AS i
   INNER JOIN latest_inventory AS s
-    ON i.month_date = s.month_date
+    ON i.month_date = s.month_date AND i.month_date >= REPLACE(CAST(CAST(:gea_p90300 AS DATE) - INTERVAL '6' DAY AS VARCHAR(10)), '-', '') AND i.month_date <= REPLACE(CAST(:gea_p90300 AS VARCHAR(10)), '-', '')
   LEFT JOIN warehouse_points AS w
     ON i.warehouseid = w.warehouseid
   WHERE

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
-import { createQueryClient } from '../business/shared/configured-query-client.mjs';
+import { createQueryClient, makeRequest } from '../business/shared/configured-query-client.mjs';
 
 async function load(entry, plugins = []) {
   const output = await build({
@@ -36,6 +36,24 @@ test('all five Agents have a single adjacent SQL config with no credentials', as
       if (query.pagination?.countQuery) assert.ok(config.queries[query.pagination.countQuery]);
     }
   }
+});
+
+test('stock cutoff is bound from Shanghai time and cannot be passed as a business parameter', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-10T15:59:59Z') });
+  const config = JSON.parse(await readFile('business/inventory-apsplan/sql.config.json', 'utf8'));
+  const id = 'current-shortage.locations';
+  const query = config.queries[id];
+  const anchor = query.stockSnapshotAsOfParameter;
+  const values = Object.fromEntries(
+    Object.entries(query.parameterSpec).map(([key, spec]) => [spec.name, query.request.parameters[key]]),
+  );
+  assert.ok(anchor);
+  assert.equal(makeRequest(config, id, values).parameters[anchor], '2026-12-10');
+  t.mock.timers.setTime(Date.parse('2026-12-10T16:00:00Z'));
+  assert.equal(makeRequest(config, id, values).parameters[anchor], '2026-12-11');
+  assert.throws(() => makeRequest(config, id, { ...values, [anchor]: '2020-01-01' }), {
+    code: 'PARAMETER_MISMATCH',
+  });
 });
 
 test('configuration is inserted before author code and cannot close its data script', () => {

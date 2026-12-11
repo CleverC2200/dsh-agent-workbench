@@ -4,6 +4,7 @@ import sqlite3
 import re
 import sqlglot
 from sqlglot.optimizer.qualify import qualify
+from sqlite_test_dates import sqlite_snapshot_dates
 from test_current_shortage_source import SourceFormula
 from test_fc_aging_source import BranchAgingSource
 from test_fc_import_query_depth import FcImportQueryShape
@@ -67,6 +68,7 @@ class BaseInventoryTurnoverQueryTests(unittest.TestCase):
         tree = sqlglot.parse_one(sql, read='postgres')
         parts = {cte.alias: cte.this.sql(dialect='sqlite') for cte in tree.ctes}
         with sqlite3.connect(':memory:') as db:
+            db.create_function('CONCAT', -1, lambda *values: ''.join(values) if None not in values else None)
             db.execute('''CREATE TABLE agents_inv_base_sku_day (
                 inv_batch_id TEXT, inv_variant_id TEXT, month TEXT, stock_date TEXT,
                 belong_base TEXT, category TEXT, inventory REAL, max_age REAL,
@@ -691,9 +693,11 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
         values.update(overrides)
         values = {s['name']:values[s['name']] for s in query['parameterSpec'].values()}
         params = validate_parameters(query,values,name)
+        if anchor := query.get('stockSnapshotAsOfParameter'):
+            params[anchor] = values.get('as_of', '2026-10-20')
         schema={r[0]: {c[1] for c in self.db.execute('PRAGMA table_info('+r[0]+')')} for r in self.db.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
         inspect(query['request']['sql'],params,schema)
-        tree = sqlglot.parse_one(query['request']['sql'],read='postgres')
+        tree = sqlglot.parse_one(sqlite_snapshot_dates(query['request']['sql']),read='postgres')
         for cast in list(tree.find_all(sqlglot.exp.Cast)):
             if cast.args['to'].this == sqlglot.exp.DataType.Type.DATE:
                 cast.replace(cast.this.copy())

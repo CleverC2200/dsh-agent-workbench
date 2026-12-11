@@ -97,6 +97,8 @@ def update(config):
 
     for name in ['page.sku-detail', 'page.sku-detail.count', 'page.sku-detail.atomic']:
         query = config['queries'][name]
+        if ':gea_p90300' in source:
+            query['stockSnapshotAsOfParameter'] = 'gea_p90300'
         tree = parse(query['request']['sql'])
         age_statistics(tree)
 

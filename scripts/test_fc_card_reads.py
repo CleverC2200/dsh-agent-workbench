@@ -2,6 +2,7 @@
 import json
 import unittest
 from pathlib import Path
+from sqlite_test_dates import sqlite_snapshot_dates
 import test_fc_current_orders
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +21,7 @@ class CardReads(unittest.TestCase):
     def read(self, query_id, **values):
         query = self.config['queries'][query_id]
         params = {key: values.get(spec['name'], query['request']['parameters'][key]) for key, spec in query['parameterSpec'].items()}
-        return [dict(row) for row in self.db.execute(query['request']['sql'], params)]
+        return [dict(row) for row in self.db.execute(sqlite_snapshot_dates(query['request']['sql']), dict(params, gea_p90300='2026-11-02'))]
 
     def assert_orders_equal(self):
         for warehouse in [None, 'BR1', 'BR2', 'missing']:

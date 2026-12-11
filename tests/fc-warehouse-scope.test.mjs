@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 const config = JSON.parse(await readFile('business/inventory-fc/sql.config.json', 'utf8'));
+const sqliteWarehouseDirectory = (sql) =>
+  sql.replace(/CAST\((:gea_p\d+) AS DATE\) - INTERVAL '(\d+)' DAY/g, "DATE($1, '-$2 days')");
 test('N436, Y204, A221 and A540 are excluded while closed branches remain available', () => {
   const db = new DatabaseSync(':memory:');
   try {
@@ -22,7 +24,7 @@ test('N436, Y204, A221 and A540 are excluded while closed branches remain availa
     ])
       insert.run(...row);
     const q = config.queries['branch-warehouse.directory'];
-    const rows = db.prepare(q.request.sql).all({ gea_p1: '2026-10-30', gea_p2: 200, gea_p3: 0 });
+    const rows = db.prepare(sqliteWarehouseDirectory(q.request.sql)).all({ gea_p1: '2026-10-30', gea_p2: 200, gea_p3: 0 });
     assert.deepEqual(
       rows.map((x) => x.warehouse_code),
       ['A020', 'A052'],
@@ -137,7 +139,7 @@ test('base directory returns exactly the three confirmed warehouses using each w
     ])
       insert.run(...row);
     const q = config.queries['base-warehouse.directory'];
-    const rows = db.prepare(q.request.sql).all({ gea_p1: '2026-11-17', gea_p2: 200, gea_p3: 0 });
+    const rows = db.prepare(sqliteWarehouseDirectory(q.request.sql)).all({ gea_p1: '2026-11-17', gea_p2: 200, gea_p3: 0 });
     assert.deepEqual(
       rows.map((row) => [row.warehouse_code, row.warehouse_name]),
       [

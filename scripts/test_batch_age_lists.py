@@ -1,6 +1,7 @@
 """Execute the delivered aggregates on batch, FIFO and pagination boundaries."""
 import datetime,json,math,pathlib,re,sqlite3,unittest
 import sqlglot
+from sqlite_test_dates import sqlite_snapshot_dates
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 class BatchAgeLists(unittest.TestCase):
  def setUp(self):
@@ -21,7 +22,7 @@ class BatchAgeLists(unittest.TestCase):
   q=json.loads((ROOT/f'business/inventory-{agent}/sql.config.json').read_text())['queries'][query_id]
   vals=q['request']['parameters'].copy();names={v['name']:k for k,v in q['parameterSpec'].items()}
   vals.update({names[k]:v for k,v in overrides.items()})
-  tree=sqlglot.parse_one(q['request']['sql'],read='postgres')
+  tree=sqlglot.parse_one(sqlite_snapshot_dates(q['request']['sql']),read='postgres')
   for cast in list(tree.find_all(sqlglot.exp.Cast)):
    if cast.args['to'].this==sqlglot.exp.DataType.Type.DATE:cast.replace(cast.this.copy())
   sql=tree.sql(dialect='sqlite')

@@ -55,7 +55,10 @@ def optimize(query):
     for substring in list(tree.find_all(exp.Substring)):
         substring.replace(exp.Anonymous(this='SUBSTRING', expressions=[substring.this.copy(), substring.args['start'].copy(), substring.args['length'].copy()]))
     sql = re.sub(r'%\((gea_p\d+)\)s', r':\1', tree.sql(dialect='postgres'))
-    assert set(re.findall(r':(gea_p\d+)', sql)) == set(query['parameterSpec'])
+    expected_parameters = set(query['parameterSpec'])
+    if anchor := query.get('stockSnapshotAsOfParameter'):
+        expected_parameters.add(anchor)
+    assert set(re.findall(r':(gea_p\d+)', sql)) == expected_parameters
     return sql
 
 
