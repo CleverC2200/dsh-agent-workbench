@@ -4,7 +4,11 @@ import type { TFunction } from 'i18next';
 import { useWorkbenchHost, type GeaSalesPlanDetail, type GeaSalesPlanSku } from '../../bridge.ts';
 import type { ApprovalStageId } from './salesPlanDomain.ts';
 import type { RegionalApprovalLiveRow } from './regionalApprovalQueryModel.ts';
-import { addExactDecimals, subtractExactDecimals } from './regionalApprovalQueryModel.ts';
+import {
+  addExactDecimals,
+  formatExactDecimal,
+  subtractExactDecimals,
+} from './regionalApprovalQueryModel.ts';
 import {
   SalesPlanGroupSkuValueError,
   summarizeGroupSkus,
@@ -23,6 +27,10 @@ import {
   type SalesPlanLocalDraft,
 } from './models/salesPlanLocalDraftModel.ts';
 import { SkuQuantityAmount } from './SkuQuantityAmount.tsx';
+import {
+  previousAdjustmentTotals,
+  type PreviousSkuAdjustments,
+} from './models/salesPlanPreviousAdjustmentModel.ts';
 import styles from './InlineSkuDetails.module.css';
 
 type PendingValues = Record<string, Record<string, string>>;
@@ -33,6 +41,9 @@ export function GroupSkuSummary(props: {
   approvalRole?: ApprovalStageId;
   pendingValues?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   skusByPlan: Readonly<Record<string, GeaSalesPlanSku[]>>;
+  previousAdjustmentsByPlan?: Readonly<
+    Record<string, { previousAdjustments?: PreviousSkuAdjustments }>
+  >;
   loading: boolean;
   failed: boolean;
   onRetry: () => void;
@@ -203,13 +214,32 @@ export function GroupSkuSummary(props: {
     }
   }, [sources, approvalRole, pendingValues, correctionCategory]);
   const summary = result?.rows;
-  const rows = (summary ?? []).filter(
-    (row) =>
-      (props.categoryName === undefined || row.categoryName === props.categoryName) &&
-      (!correction ||
-        row.skuCode === editingSku?.code ||
-        !isZeroCorrectionSku(row.qty, row.adjustmentQty)),
+  const previousAdjustments = members.map(
+    (plan) => props.previousAdjustmentsByPlan?.[plan.planId]?.previousAdjustments,
   );
+  const previousAdjustmentsReady = correction && previousAdjustments.every(Boolean);
+  const rows = (summary ?? [])
+    .map((row) => ({
+      ...row,
+      previous: previousAdjustmentsReady
+        ? previousAdjustmentTotals(
+            previousAdjustments.map((adjustments) => {
+              const sku = adjustments?.get(row.skuCode);
+              return props.categoryName === undefined || sku?.categoryName === props.categoryName
+                ? sku?.delta
+                : undefined;
+            }),
+          )
+        : undefined,
+    }))
+    .filter(
+      (row) =>
+        (props.categoryName === undefined || row.categoryName === props.categoryName) &&
+        (!correction ||
+          row.skuCode === editingSku?.code ||
+          !isZeroCorrectionSku(row.qty, row.adjustmentQty) ||
+          (row.previous && !isZeroCorrectionSku(row.previous.add, row.previous.cut))),
+    );
   const sections = salesPlanSkuDetailSections(
     rows,
     (row) => row.categoryName,
@@ -221,7 +251,9 @@ export function GroupSkuSummary(props: {
     members.every((plan) => props.editablePlans.has(plan.planId)) &&
     draftsReady &&
     Boolean(sources);
-  const columns = correction ? ['plan', 'confirmed', 'adjustment'] : ['plan', 'confirmed'];
+  const columns = correction
+    ? ['plan', 'confirmed', 'confirmationDelta', 'previousAdjustment']
+    : ['plan', 'confirmed'];
   return (
     <section
       className={styles.root}
@@ -305,7 +337,9 @@ export function GroupSkuSummary(props: {
                     key={key}
                     aria-sort={correction && key === 'confirmed' ? 'descending' : undefined}
                   >
-                    {key === 'adjustment' ? t('common.correction.adjustment') : text(key)}
+                    {key === 'confirmationDelta' || key === 'previousAdjustment'
+                      ? t(`common.correction.${key}`)
+                      : text(key)}
                   </th>
                 ))}
                 <th aria-hidden="true" />
@@ -402,6 +436,13 @@ export function GroupSkuSummary(props: {
                             amount={row.adjustmentAmount}
                             signed
                           />
+                        </td>
+                      )}
+                      {correction && (
+                        <td>
+                          {row.previous
+                            ? `+${formatExactDecimal(row.previous.add)} / −${formatExactDecimal(row.previous.cut)}`
+                            : '—'}
                         </td>
                       )}
                       <td aria-hidden="true" />

@@ -45,6 +45,32 @@ if(scenario==='correction-zero-skus'||scenario==='correction-sku-order'){
  plan.skuCount=detail.currentVersion.skuCount=detail.skus.length;
 }
 const correctionRoles=['region','province','area','category'];
+if(scenario==='previous-adjustments-zero'){
+ const detail=details.get(plan.planId);
+ const [source]=detail.skus;
+ plan.status=detail.currentVersion.status=10;
+ Object.assign(source,{corrBaseQty:source.qty,areaConfirmedQty:source.qty,areaAdjAddQty:null,categoryConfirmedQty:source.qty});
+ for(let code=1002;code<=1387;code++){
+   detail.skus.push({...source,id:'s-'+code,skuCode:String(code)});
+ }
+ plan.skuCount=detail.currentVersion.skuCount=detail.skus.length;
+ detail.logs=[{planId:plan.planId,versionId:plan.versionId,actionCode:'APPROVE',fromStatus:4,toStatus:5}];
+}
+if(scenario==='previous-adjustments'){
+ const detail=details.get(plan.planId);
+ const [source]=detail.skus;
+ plan.status=detail.currentVersion.status=10;
+ Object.assign(source,{corrBaseQty:'100',provinceConfirmedQty:'111',areaConfirmedQty:'400',categoryConfirmedQty:'120'});
+ for(const [skuCode,qty,confirmed,category] of [['1002','40','32','水饺'],['1003','0','4','汤圆'],['1004','9',null,'汤圆']]){
+   detail.skus.push({...source,id:'s-'+skuCode,skuCode,qty,baseQty:qty,corrBaseQty:qty,amt:String(Number(qty)*8),amtBase:String(Number(qty)*8),provinceConfirmedQty:confirmed,categoryConfirmedQty:qty,productCategName:category});
+ }
+ plan.skuCount=detail.currentVersion.skuCount=detail.skus.length;
+ detail.logs=[
+   {planId:plan.planId,versionId:plan.versionId,actionCode:'APPROVE',fromStatus:2,toStatus:3},
+   {planId:plan.planId,versionId:plan.versionId,actionCode:'APPROVE',fromStatus:3,toStatus:5},
+   {planId:plan.planId,versionId:plan.versionId,actionCode:'DMS_SYNC',fromStatus:5,toStatus:10},
+ ];
+}
 if(scenario==='correction-confirmation-flow'){
  const detail=details.get(plan.planId);
  const [source]=detail.skus;
@@ -89,7 +115,7 @@ const client={
    return {planId:p.planId,versionId:p.versionId,fromStatus,toStatus,replayed:false,requestId:p.requestId,traceId:'trace-'+p.planId,auditId:'audit-'+p.planId};
  }},
 };
-createRoot(document.getElementById('root')).render(<WorkbenchHostProvider value={{salesPlan:client}}><div className="gea-original-workbench"><Workbench stateScope="correction-approval" t={i18n.t.bind(i18n)} onContextChange={()=>{}} approvalStages={scenario==='correction-confirmation-flow'?correctionRoles:['region']} liveActionsEnabled/></div></WorkbenchHostProvider>);
+createRoot(document.getElementById('root')).render(<WorkbenchHostProvider value={{salesPlan:client}}><div className="gea-original-workbench"><Workbench stateScope="correction-approval" t={i18n.t.bind(i18n)} onContextChange={()=>{}} approvalStages={scenario.startsWith('previous-adjustments')?['category']:scenario==='correction-confirmation-flow'?correctionRoles:['region']} liveActionsEnabled/></div></WorkbenchHostProvider>);
 `,
   },
   outfile: '/fixture/app.js',
@@ -199,10 +225,14 @@ test(
 
 test('纠偏六列与月初四列共用表格，保留发货和节点进度', { timeout: 30000 }, async (t) => {
   const page = await openWorkbench(t, 'original-fields');
-  await expect(page.getByRole('columnheader', { name: '追加/追减', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('columnheader', { name: '上节点调整汇总', exact: true })).toHaveCount(
+    0,
+  );
   await page.getByRole('tab', { name: '纠偏', exact: true }).click();
   await page.getByRole('tab', { name: '按客户', exact: true }).click();
-  await expect(page.getByRole('columnheader', { name: '追加/追减', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('columnheader', { name: '上节点调整汇总', exact: true }),
+  ).toBeVisible();
   await expect(page.getByRole('columnheader', { name: '纠偏后进度', exact: true })).toBeVisible();
   const row = page.getByRole('row').filter({ hasText: '华南经销客户' }).first();
   await expect(row).toContainText('60.0%');
@@ -211,6 +241,46 @@ test('纠偏六列与月初四列共用表格，保留发货和节点进度', { 
   await expect(row.locator('[title="60.000件"]')).toHaveText('60 件');
   await expect(row).toContainText('+2 / −0');
 });
+
+test(
+  '上节点调整汇总按实际经过的节点取完整明细，并与品类筛选一致',
+  { timeout: 30000 },
+  async (t) => {
+    const page = await openWorkbench(t, 'previous-adjustments');
+    await page.getByRole('tab', { name: '纠偏', exact: true }).click();
+    await page.getByRole('tab', { name: '按客户', exact: true }).click();
+    const customer = page.getByRole('row').filter({ hasText: '华南经销客户' }).first();
+    await expect(customer).toContainText('+15 / −8');
+    await page.getByRole('button', { name: '打开 华南经销客户 调整明细', exact: true }).click();
+    const details = page.getByRole('region', { name: 'SKU 编码 / 物料描述', exact: true });
+    const column = details.getByRole('columnheader', { name: '上节点调整', exact: true });
+    await expect(column).toBeVisible();
+    const index = await column.evaluate((cell) => cell.cellIndex);
+    const observed = [];
+    for (const code of ['1001', '1002', '1003', '1004']) {
+      const row = details.getByRole('row').filter({ has: page.getByText(code, { exact: true }) });
+      observed.push(await row.getByRole('cell').nth(index).innerText());
+    }
+    assert.deepEqual(observed, ['11', '-8', '4', '—']);
+    const deltas = observed.filter((value) => value !== '—').map(Number);
+    const add = deltas.filter((value) => value > 0).reduce((sum, value) => sum + value, 0);
+    const cut = deltas.filter((value) => value < 0).reduce((sum, value) => sum - value, 0);
+    await expect(customer).toContainText(`+${add} / −${cut}`);
+    await page.getByRole('switch', { name: '品类维度', exact: true }).click();
+    await expect(page.getByRole('row').filter({ hasText: '水饺' }).first()).toContainText(
+      '+11 / −8',
+    );
+    await expect(page.getByRole('row').filter({ hasText: '汤圆' }).first()).toContainText(
+      '+4 / −0',
+    );
+    await page.getByTestId('regional-approval-category-row-p1-水饺').getByRole('button').click();
+    const group = page.getByTestId('regional-approval-group-sku-summary');
+    await expect(group.getByRole('row').filter({ hasText: '1001' })).toContainText('+11 / −0');
+    await expect(group.getByRole('row').filter({ hasText: '1002' })).toContainText('+0 / −8');
+    await expect(group.getByText('1003', { exact: true })).toHaveCount(0);
+    assert.deepEqual(await page.evaluate(() => window.actions), []);
+  },
+);
 
 test('纠偏明细过滤双零 SKU，并允许按编码定位后追加', { timeout: 30000 }, async (t) => {
   const page = await openWorkbench(t, 'correction-zero-skus');
@@ -655,6 +725,29 @@ test('真实零追加追减显示零值而非缺失', { timeout: 30000 }, async 
   );
 });
 
+test('品类页已回写版本的 387 条大区确认量逐条为零差额', { timeout: 30000 }, async (t) => {
+  const page = await openWorkbench(t, 'previous-adjustments-zero');
+  await page.getByRole('tab', { name: '纠偏', exact: true }).click();
+  await page.getByRole('tab', { name: '按客户', exact: true }).click();
+  await expect(page.getByRole('row').filter({ hasText: '华南经销客户' }).first()).toContainText(
+    '+0 / −0',
+  );
+  await page.getByRole('button', { name: '打开 华南经销客户 调整明细', exact: true }).click();
+  const details = page.getByRole('region', { name: 'SKU 编码 / 物料描述', exact: true });
+  const index = await details
+    .getByRole('columnheader', { name: '上节点调整', exact: true })
+    .evaluate((cell) => cell.cellIndex);
+  const quantities = await details
+    .locator('tbody tr')
+    .evaluateAll(
+      (rows, index) =>
+        rows.flatMap((row) => (row.cells[index] ? [row.cells[index].textContent] : [])),
+      index,
+    );
+  assert.deepEqual(quantities, Array(387).fill('0'));
+  assert.deepEqual(await page.evaluate(() => window.actions), []);
+});
+
 test('月初汇总取确认量，纠偏和SKU展开基准保留原来源字段', { timeout: 30000 }, async (t) => {
   for (const order of ['Z', 'M']) {
     const page = await openWorkbench(t, 'display-baseline');
@@ -666,7 +759,7 @@ test('月初汇总取确认量，纠偏和SKU展开基准保留原来源字段',
     await page.getByRole('button', { name: '打开 华南经销客户 调整明细', exact: true }).click();
     const sku = page.getByRole('row').filter({ hasText: '猪肉白菜水饺' }).last();
     await expect(sku.getByRole('cell').nth(1)).toHaveText(order === 'Z' ? '100¥800' : '-4¥114,800');
-    await expect(sku.getByRole('cell')).toHaveCount(order === 'Z' ? 4 : 3);
+    await expect(sku.getByRole('cell')).toHaveCount(order === 'Z' ? 5 : 3);
     if (order === 'Z') {
       await page.getByRole('tab', { name: '按区域', exact: true }).click();
       await page
@@ -676,7 +769,7 @@ test('月初汇总取确认量，纠偏和SKU展开基准保留原来源字段',
       const grouped = page.getByTestId('regional-approval-group-sku-summary');
       const groupedSku = grouped.getByRole('row').filter({ hasText: '猪肉白菜水饺' });
       await expect(groupedSku.getByRole('cell').nth(1)).toHaveText('200¥1,600');
-      await expect(groupedSku.getByRole('cell')).toHaveCount(order === 'Z' ? 4 : 3);
+      await expect(groupedSku.getByRole('cell')).toHaveCount(5);
     }
   }
 });

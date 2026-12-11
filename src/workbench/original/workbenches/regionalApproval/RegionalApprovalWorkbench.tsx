@@ -34,6 +34,12 @@ import {
 } from './models/salesPlanAccessModel.ts';
 import { salesPlanProgressBarColor } from './models/salesPlanProgressModel.ts';
 import { salesPlanConfirmedQuantity } from './models/salesPlanQuantityModel.ts';
+import {
+  previousAdjustmentRole,
+  previousAdjustmentTotals,
+  previousSkuAdjustments,
+  type PreviousSkuAdjustments,
+} from './models/salesPlanPreviousAdjustmentModel.ts';
 import { salesPlanDraftInputValues } from './models/salesPlanLocalDraftModel.ts';
 import { salesPlanVarianceClass } from './models/salesPlanVarianceModel.ts';
 import {
@@ -472,13 +478,10 @@ const RegionalApprovalWorkbench: React.FC<{
         versionId?: string;
         status?: number;
         returnReason?: string | null;
+        previousAdjustments?: PreviousSkuAdjustments;
         correction?: Pick<
           GeaSalesPlanListItem,
-          | 'prevAdjAddQty'
-          | 'prevAdjCutQty'
-          | 'corrPlanAmount'
-          | 'corrPlanQty'
-          | 'correctionProgress'
+          'corrPlanAmount' | 'corrPlanQty' | 'correctionProgress'
         >;
         qty: string;
         amount: string;
@@ -1323,6 +1326,20 @@ const RegionalApprovalWorkbench: React.FC<{
           targetAmount: String(row.targetAmount),
         };
         if (orderType === 'Z' && row.orderType === 'Z') {
+          if (skus.length === row.skuCount && liveStageFilter && liveStageFilter !== 'customer') {
+            let previousRole = previousAdjustmentRole(row, liveStageFilter);
+            if (!previousRole && row.status >= 2) {
+              const logs = await detailClient.logs
+                .invoke({ planId: row.planId, orderType, signal: controller.signal })
+                .catch(() => {
+                  controller.signal.throwIfAborted();
+                  return [];
+                });
+              previousRole = previousAdjustmentRole(row, liveStageFilter, logs);
+            }
+            if (previousRole)
+              metrics[row.planId].previousAdjustments = previousSkuAdjustments(skus, previousRole);
+          }
           const lines = skus.map((sku) => {
             const adjustment = correctionNodeQuantities(
               sku,
@@ -1348,8 +1365,6 @@ const RegionalApprovalWorkbench: React.FC<{
             lines.reduce((value, line) => value.plus(line[field]), correctionDecimal('0'));
           const amount = sum('amount');
           metrics[row.planId].correction = {
-            prevAdjAddQty: sum('add').toFixed(),
-            prevAdjCutQty: sum('cut').toFixed(),
             corrPlanQty: sum('qty').toFixed(),
             corrPlanAmount: amount.toFixed(2),
             correctionProgress:
@@ -1404,6 +1419,8 @@ const RegionalApprovalWorkbench: React.FC<{
     detailLoadId,
     skuReviewLoading,
   ]);
+  const currentPreviousAdjustmentMetrics =
+    completedListDetails.current?.loadId === detailLoadId ? versionMetrics : {};
   const scopeSummary = liveQuery.analysisSummary;
   const liveAccess = useSalesPlanAccess(
     liveRows,
@@ -2795,25 +2812,32 @@ const RegionalApprovalWorkbench: React.FC<{
   if (orderType === 'Z')
     liveColumns.push(
       {
-        title: t('common.correction.adjustment'),
+        title: t('common.correction.previousAdjustmentSummary'),
         width: liveColumnWidths[4],
-        render: (_, tableRow) =>
-          tableRow.kind === 'category' ||
-          sourceTypeReadOnly(tableRow.plan) ||
-          tableRow.plan.prevAdjAddQty == null ||
-          tableRow.plan.prevAdjCutQty == null ? (
-            '—'
-          ) : (
+        render: (_, tableRow) => {
+          const category =
+            tableRow.kind === 'category' ? tableRow.category.categoryName : undefined;
+          const adjustments = (tableRow.members ?? [tableRow.plan]).map((plan) =>
+            currentPreviousAdjustmentMetrics[plan.planId]?.versionId === plan.versionId
+              ? currentPreviousAdjustmentMetrics[plan.planId].previousAdjustments
+              : undefined,
+          );
+          if (sourceTypeReadOnly(tableRow.plan) || adjustments.some((value) => !value)) return '—';
+          const totals = previousAdjustmentTotals(
+            adjustments.flatMap((bySku) =>
+              [...bySku!.values()].flatMap(({ categoryName, delta }) =>
+                category === undefined || categoryName === category ? [delta] : [],
+              ),
+            ),
+          );
+          if (!totals) return '—';
+          return (
             <span>
-              <span className={styles.variancePositive}>
-                +{quantityText(tableRow.plan.prevAdjAddQty)}
-              </span>{' '}
-              /{' '}
-              <span className={styles.varianceNegative}>
-                −{quantityText(tableRow.plan.prevAdjCutQty)}
-              </span>
+              <span className={styles.variancePositive}>+{formatExactDecimal(totals.add)}</span> /{' '}
+              <span className={styles.varianceNegative}>−{formatExactDecimal(totals.cut)}</span>
             </span>
-          ),
+          );
+        },
       },
       {
         title: t('common.correction.correctedProgress'),
@@ -3937,6 +3961,7 @@ const RegionalApprovalWorkbench: React.FC<{
                                     : undefined
                                 }
                                 skusByPlan={currentSkusByPlan}
+                                previousAdjustmentsByPlan={currentPreviousAdjustmentMetrics}
                                 loading={liveCategoriesLoading}
                                 failed={liveCategoriesError}
                                 onRetry={refreshLiveAuthority}
@@ -4009,6 +4034,10 @@ const RegionalApprovalWorkbench: React.FC<{
                                 !liveCategoriesLoading && !currentSkusByPlan[record.plan.planId]
                               }
                               selectedSkus={currentSkusByPlan[record.plan.planId]}
+                              previousAdjustments={
+                                currentPreviousAdjustmentMetrics[record.plan.planId]
+                                  ?.previousAdjustments
+                              }
                               key={
                                 conversationId
                                   ? liveInputKey(
