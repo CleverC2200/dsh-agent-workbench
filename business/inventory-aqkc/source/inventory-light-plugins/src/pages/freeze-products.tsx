@@ -18,17 +18,28 @@ type ReadySnapshot = {
   businessDate?: string;
   threshold?: number;
   plan?: { month: string; version: string };
+  catalogMode?: true;
 };
 type StockItem = { base: string; sku: string };
 type PlantStatus =
-  | { plant: string; kind: 'confirmed'; code: string }
+  | { plant: string; kind: 'confirmed'; code: string; canChange?: true }
   | { plant: string; kind: 'unavailable' | 'failed' };
 type StatusRow = StockItem & { plants: PlantStatus[] };
 export type ReadSapStatus = (items: StockItem[], signal: AbortSignal) => Promise<StatusRow[]>;
+export type SapCatalog = (
+  signal: AbortSignal,
+) => Promise<
+  { mode: 'turnover' } | { mode: 'catalog'; products: (StockItem & { name: string })[] }
+>;
+export type ChangeSapStatus = (
+  action: FreezeAction,
+  item: FreezeItem & { base: string },
+  signal: AbortSignal,
+) => Promise<FreezeReceipt>;
 type FreezeSnapshot =
   | (ReadySnapshot & { kind: 'ready'; batchDay: string; issueCount: number })
   | { kind: 'updating' };
-type FreezeItem = { plant: string; sku: string };
+type FreezeItem = { plant: string; sku: string; base?: string };
 type FreezeReceipt = FreezeItem &
   (
     | { kind: 'updated' | 'unchanged'; code: '' | '04'; frozenAt?: string }
@@ -104,6 +115,8 @@ export function FreezeProducts({
   readRevision,
   operations,
   readSapStatus,
+  sapCatalog,
+  changeSapStatus,
 }: {
   bases: string[];
   scopeLoading: boolean;
@@ -111,6 +124,8 @@ export function FreezeProducts({
   readRevision: number;
   operations?: FreezeOperations;
   readSapStatus?: ReadSapStatus;
+  sapCatalog?: SapCatalog;
+  changeSapStatus?: ChangeSapStatus;
 }) {
   const [snapshot, setSnapshot] = useState<ReadySnapshot | FreezeSnapshot>();
   const data =
@@ -157,7 +172,29 @@ export function FreezeProducts({
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
       try {
-        const next = await (operations?.load ?? readTurnoverCandidates)(bases, controller.signal);
+        let next: ReadySnapshot | FreezeSnapshot;
+        if (operations) next = await operations.load(bases, controller.signal);
+        else {
+          const settings = sapCatalog && (await sapCatalog(controller.signal));
+          const stock = await readTurnoverCandidates(bases, controller.signal, {
+            includeBelowThreshold: settings?.mode === 'catalog',
+          });
+          const catalog =
+            settings?.mode === 'catalog' && sapCatalog
+              ? await sapCatalog(controller.signal)
+              : undefined;
+          if (catalog?.mode === 'catalog') {
+            const stockByProduct = new Map(stock.rows.map((row) => [stockKey(row), row]));
+            next = {
+              ...stock,
+              catalogMode: true,
+              rows: catalog.products.flatMap((product) => {
+                const row = stockByProduct.get(stockKey(product));
+                return row ? [{ ...row, name: product.name }] : [];
+              }),
+            };
+          } else next = stock;
+        }
         if (controller.signal.aborted) return;
         setSnapshot(next);
         setError('');
@@ -173,7 +210,7 @@ export function FreezeProducts({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [bases, attempt, operations, readRevision, writing]);
+  }, [bases, attempt, operations, readRevision, sapCatalog, writing]);
   const exactSkus = useMemo(
     () =>
       new Set(
@@ -301,12 +338,13 @@ export function FreezeProducts({
     setPage(1);
   };
   const confirm = (action: FreezeAction, items: FreezeItem[]) => {
-    if (!operations || !batch || writingRef.current || !items.length) return;
-    setPending({ action, items, batchDay: batch.batchDay });
+    if (writingRef.current || !items.length) return;
+    const batchDay = batch?.batchDay ?? (changeSapStatus && data?.date);
+    if (batchDay) setPending({ action, items, batchDay });
   };
   const apply = async ({ action, items, batchDay }: NonNullable<typeof pending>) => {
-    if (!operations || writingRef.current) return;
-    if (batch?.batchDay !== batchDay) {
+    if ((!operations && !changeSapStatus) || writingRef.current) return;
+    if ((batch?.batchDay ?? data?.date) !== batchDay) {
       setFailures(['冻结清单已换批，请按当前清单重新选择。']);
       return;
     }
@@ -315,7 +353,28 @@ export function FreezeProducts({
     setNotice('');
     setFailures([]);
     try {
-      const receipts = await operations.change({ batchDay, action, items });
+      const receipts = operations
+        ? await operations.change({ batchDay, action, items })
+        : await Promise.all(
+            items.map(async ({ base, plant, sku }): Promise<FreezeReceipt> => {
+              try {
+                if (!base || !changeSapStatus) throw Error('缺少 SAP 工厂授权');
+                return await changeSapStatus(
+                  action,
+                  { base, plant, sku },
+                  AbortSignal.timeout(20000),
+                );
+              } catch (error) {
+                return {
+                  kind: 'failed',
+                  plant,
+                  sku,
+                  message: error instanceof Error ? error.message : 'SAP 未返回结果',
+                };
+              }
+            }),
+          );
+      if (!operations) setSapRead(undefined);
       const byItem = new Map(receipts.map((receipt) => [keyOf(receipt), receipt]));
       const nextFailures = items.flatMap((entry) => {
         const receipt = byItem.get(keyOf(entry));
@@ -434,7 +493,7 @@ export function FreezeProducts({
         <button type="button" onClick={reset}>
           重置
         </button>
-        {selected.length > 1 && (
+        {selected.length > 1 && !data?.catalogMode && (
           <button
             type="button"
             disabled={!operations || !batchItems.length || writing}
@@ -465,12 +524,16 @@ export function FreezeProducts({
             计划 {data.plan.month.slice(0, 7)} {data.plan.version} ·{' '}
           </>
         )}
-        {data?.threshold != null && (
+        {data?.threshold != null && !data.catalogMode && (
           <>
             {data.businessDate} 展望周转 ≥ {data.threshold} 天，含周转缺失项。{' '}
           </>
         )}
-        {operations ? 'SAP 冻结和解冻记录' : 'SAP 状态只读查询。'}
+        {data?.catalogMode
+          ? '显示当前账号可查询的 SAP 产品清单。'
+          : operations
+            ? 'SAP 冻结和解冻记录'
+            : 'SAP 状态只读查询。'}
         {!!batch?.issueCount && ` · ${batch.issueCount} 条候选物料处理失败`}
       </p>
       <div role="status">
@@ -586,23 +649,45 @@ export function FreezeProducts({
                     )}
                   </td>
                   <td>
-                    <button
-                      type="button"
-                      disabled={
-                        !operations ||
-                        !row.plant ||
-                        !row.sapState ||
-                        row.sapState === 'restricted' ||
-                        writing
-                      }
-                      onClick={() => {
-                        const target = item(row);
-                        if (target)
-                          confirm(row.sapState === 'frozen' ? 'unfreeze' : 'freeze', [target]);
-                      }}
-                    >
-                      {row.sapState === 'frozen' ? '解冻' : '冻结'}
-                    </button>
+                    {data?.catalogMode ? (
+                      (statuses?.rows.get(stockKey(row))?.plants ?? []).map((plant) => {
+                        if (plant.kind !== 'confirmed' || !plant.canChange || !changeSapStatus)
+                          return null;
+                        const action = plant.code === '04' ? 'unfreeze' : 'freeze';
+                        return (
+                          <button
+                            key={plant.plant}
+                            type="button"
+                            disabled={writing}
+                            onClick={() =>
+                              confirm(action, [
+                                { base: row.base, sku: row.sku, plant: plant.plant },
+                              ])
+                            }
+                          >
+                            {actionLabel[action]} {plant.plant}
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={
+                          !operations ||
+                          !row.plant ||
+                          !row.sapState ||
+                          row.sapState === 'restricted' ||
+                          writing
+                        }
+                        onClick={() => {
+                          const target = item(row);
+                          if (target)
+                            confirm(row.sapState === 'frozen' ? 'unfreeze' : 'freeze', [target]);
+                        }}
+                      >
+                        {row.sapState === 'frozen' ? '解冻' : '冻结'}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))
@@ -630,7 +715,9 @@ export function FreezeProducts({
             <p role="status">
               {!bases.length
                 ? scopeError || '当前没有已选的可见基地。'
-                : '当前范围内没有符合条件的高周转产品。'}
+                : data?.catalogMode
+                  ? '当前范围内没有可查询的 SAP 产品。'
+                  : '当前范围内没有符合条件的高周转产品。'}
             </p>
           )
         ))}

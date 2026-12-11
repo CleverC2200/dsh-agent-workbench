@@ -7,7 +7,13 @@ import { InventorySnapshotTime } from '../../../../../shared/inventory-snapshot-
 import { BusinessToolbar } from '../../../../../shared/business-toolbar';
 import { useDashboardInsight } from '../../../../../shared/use-dashboard-insight';
 import { usesConfiguredSql } from '../../../../../shared/sql-config';
-import { FreezeProducts, type FreezeOperations, type ReadSapStatus } from './freeze-products';
+import {
+  FreezeProducts,
+  type ChangeSapStatus,
+  type FreezeOperations,
+  type ReadSapStatus,
+  type SapCatalog,
+} from './freeze-products';
 import { stockPageSortFields } from '../configured-stock';
 import type { DashboardPendingRead } from '../../../aqkc/web/src/lib/cube-dashboard.ts';
 import { currentOrderMetricScopes } from '../../../aqkc/web/src/lib/workbench-current-order.ts';
@@ -208,10 +214,14 @@ export function InventoryOperationsWorkbench({
   readRevision = 0,
   freezeOperations,
   readSapStatus,
+  sapCatalog,
+  changeSapStatus,
 }: {
   readRevision?: number;
   freezeOperations?: FreezeOperations;
   readSapStatus?: ReadSapStatus;
+  sapCatalog?: SapCatalog;
+  changeSapStatus?: ChangeSapStatus;
 } = {}) {
   const restoredView = useRef<Record<string, unknown> | null>(null);
   const restorePhase = useRef(0);
@@ -1307,6 +1317,8 @@ export function InventoryOperationsWorkbench({
                   readRevision={readRevision}
                   operations={freezeOperations}
                   readSapStatus={readSapStatus}
+                  sapCatalog={sapCatalog}
+                  changeSapStatus={changeSapStatus}
                 />
               ) : (
                 <>
