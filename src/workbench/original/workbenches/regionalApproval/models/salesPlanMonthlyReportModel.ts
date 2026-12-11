@@ -556,7 +556,7 @@ export function salesPlanMonthlyReportRows(
         text(facts.materialGroupName, '物料组名称') || emptyFact,
         sku.skuCode,
         text(sku.materialDescription ?? sku.skuName, '产品名称') || 0,
-        monthly ? statusText(monthly.plan) : 0,
+        monthly ? statusText(monthly.plan) : '期初未提报',
         correction ? statusText(correction.plan) : 0,
         month,
         monthlyQty,
