@@ -45,7 +45,10 @@ test('stock cutoff is bound from Shanghai time and cannot be passed as a busines
   const query = config.queries[id];
   const anchor = query.stockSnapshotAsOfParameter;
   const values = Object.fromEntries(
-    Object.entries(query.parameterSpec).map(([key, spec]) => [spec.name, query.request.parameters[key]]),
+    Object.entries(query.parameterSpec).map(([key, spec]) => [
+      spec.name,
+      query.request.parameters[key],
+    ]),
   );
   assert.ok(anchor);
   assert.equal(makeRequest(config, id, values).parameters[anchor], '2026-12-10');

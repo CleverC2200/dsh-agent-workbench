@@ -12858,10 +12858,7 @@
     "page.sku-detail": {
       "title": "基地SKU服务端分页",
       "activation": "explicit_local_read_only_pending_gea",
-      "grain": [
-        "base",
-        "sku"
-      ],
+      "grain": ["base", "sku"],
       "parameterSpec": {
         "gea_p1": {
           "name": "month",
@@ -12877,11 +12874,7 @@
           "example": "滚动",
           "required": true,
           "nullable": false,
-          "enum": [
-            "月初",
-            "滚动",
-            "纠偏"
-          ]
+          "enum": ["月初", "滚动", "纠偏"]
         },
         "gea_p3": {
           "name": "stock_date",
@@ -12901,9 +12894,7 @@
         "gea_p5": {
           "name": "bases",
           "type": "array",
-          "example": [
-            "郑州"
-          ],
+          "example": ["郑州"],
           "required": true,
           "nullable": false,
           "items": "string",
@@ -12915,11 +12906,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p7": {
           "name": "sku",
@@ -12934,11 +12921,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p9": {
           "name": "category",
@@ -12953,11 +12936,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p11": {
           "name": "item",
@@ -12972,11 +12951,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p13": {
           "name": "series",
@@ -12991,11 +12966,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p15": {
           "name": "channel",
@@ -13010,11 +12981,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p17": {
           "name": "risk",
@@ -13066,10 +13033,7 @@
           "example": "order_month",
           "required": true,
           "nullable": false,
-          "enum": [
-            "order_month",
-            "created"
-          ]
+          "enum": ["order_month", "created"]
         },
         "gea_p2003": {
           "name": "order_exp_flag",
@@ -13095,9 +13059,7 @@
         "gea_p2006": {
           "name": "order_bases",
           "type": "array",
-          "example": [
-            "郑州"
-          ],
+          "example": ["郑州"],
           "required": true,
           "nullable": false,
           "items": "string",
@@ -13109,11 +13071,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2008": {
           "name": "order_pickup_type",
@@ -13128,11 +13086,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2010": {
           "name": "order_pickup_code",
@@ -13147,11 +13101,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2012": {
           "name": "order_customer",
@@ -13166,11 +13116,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2014": {
           "name": "order_sku",
@@ -13185,11 +13131,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2016": {
           "name": "order_category",
@@ -13204,11 +13146,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2018": {
           "name": "order_item",
@@ -13223,11 +13161,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2020": {
           "name": "order_series",
@@ -13242,11 +13176,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2022": {
           "name": "order_region",
@@ -13261,11 +13191,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2024": {
           "name": "order_province",
@@ -13280,11 +13206,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2026": {
           "name": "order_sales_group",
@@ -13348,10 +13270,7 @@
           "name": "sort_direction",
           "type": "string",
           "nullable": false,
-          "enum": [
-            "asc",
-            "desc"
-          ]
+          "enum": ["asc", "desc"]
         },
         "gea_p3005": {
           "name": "page_size",
@@ -13388,9 +13307,7 @@
           "gea_p2": "滚动",
           "gea_p3": "2026-10-13",
           "gea_p4": false,
-          "gea_p5": [
-            "郑州"
-          ],
+          "gea_p5": ["郑州"],
           "gea_p6": "all",
           "gea_p7": null,
           "gea_p8": "all",
@@ -13412,9 +13329,7 @@
           "gea_p2003": "否",
           "gea_p2004": true,
           "gea_p2005": false,
-          "gea_p2006": [
-            "郑州"
-          ],
+          "gea_p2006": ["郑州"],
           "gea_p2007": "equal",
           "gea_p2008": "工厂",
           "gea_p2009": "all",
@@ -13438,9 +13353,7 @@
           "gea_p2027": null,
           "gea_p2028": "饺鲜说",
           "gea_p3000": false,
-          "gea_p3001": [
-            "库存偏低"
-          ],
+          "gea_p3001": ["库存偏低"],
           "gea_p3002": false,
           "gea_p3003": "sku",
           "gea_p3004": "asc",
@@ -13496,10 +13409,7 @@
       ],
       "pagination": {
         "countQuery": "page.sku-detail.count",
-        "keyFields": [
-          "base",
-          "sku"
-        ],
+        "keyFields": ["base", "sku"],
         "atomicQuery": "page.sku-detail.atomic"
       },
       "notes": "；商品资料仅按唯一SKU匹配产品清单补空名称/物料组；同SKU字段冲突保留空，数量与日期范围不变。 订单需求、占用按业务单位转换率逐行换算为件；换算缺失或无效保持未知。 D96业务确认：既有唯一版本聚合后的目标为空且同范围日均需求非负时，按日均需求×9派生展示目标；真实0不替换，日均需求缺失或重复版本保持未知；不回写上游。 D101：唯一基地/月/版本/SKU日均为空时，按同版本销售计划+调拨出库计划×0.5除该计划月自然天数补齐；缺任一要素或重复则保留未知；有效0保留。 D101/D114：同一基地与月份整体选版，纠偏→月初、月初→滚动；已选版本缺SKU、NULL、0或重复均不借用另一版本字段。 D120：同仓库/SKU/生产日期/快照先按有符号数量汇总，再对净正批次计算货龄、分段及风险；不跨SKU、仓库或生产日期冲抵。 同月/版本/基地/SKU的重复目标逐字段核一致性；全非空且唯一值才取一次，冲突或空值混合保留未知，不累加重复目标。",
@@ -13541,10 +13451,7 @@
     "page.sku-detail.count": {
       "title": "基地SKU筛选计数",
       "activation": "explicit_local_read_only_pending_gea",
-      "grain": [
-        "base",
-        "sku"
-      ],
+      "grain": ["base", "sku"],
       "parameterSpec": {
         "gea_p1": {
           "name": "month",
@@ -13560,11 +13467,7 @@
           "example": "滚动",
           "required": true,
           "nullable": false,
-          "enum": [
-            "月初",
-            "滚动",
-            "纠偏"
-          ]
+          "enum": ["月初", "滚动", "纠偏"]
         },
         "gea_p3": {
           "name": "stock_date",
@@ -13584,9 +13487,7 @@
         "gea_p5": {
           "name": "bases",
           "type": "array",
-          "example": [
-            "郑州"
-          ],
+          "example": ["郑州"],
           "required": true,
           "nullable": false,
           "items": "string",
@@ -13598,11 +13499,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p7": {
           "name": "sku",
@@ -13617,11 +13514,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p9": {
           "name": "category",
@@ -13636,11 +13529,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p11": {
           "name": "item",
@@ -13655,11 +13544,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p13": {
           "name": "series",
@@ -13674,11 +13559,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p15": {
           "name": "channel",
@@ -13693,11 +13574,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p17": {
           "name": "risk",
@@ -13752,9 +13629,7 @@
           "gea_p2": "滚动",
           "gea_p3": "2026-10-13",
           "gea_p4": false,
-          "gea_p5": [
-            "郑州"
-          ],
+          "gea_p5": ["郑州"],
           "gea_p6": "all",
           "gea_p7": null,
           "gea_p8": "all",
@@ -13771,16 +13646,12 @@
           "gea_p19": null,
           "gea_p90": "2026-10-01",
           "gea_p3000": false,
-          "gea_p3001": [
-            "库存偏低"
-          ],
+          "gea_p3001": ["库存偏低"],
           "gea_p3002": false
         },
         "includeTotal": false
       },
-      "resultColumns": [
-        "total"
-      ],
+      "resultColumns": ["total"],
       "notes": "；商品资料仅按唯一SKU匹配产品清单补空名称/物料组；同SKU字段冲突保留空，数量与日期范围不变。 订单需求、占用按业务单位转换率逐行换算为件；换算缺失或无效保持未知。 D96业务确认：既有唯一版本聚合后的目标为空且同范围日均需求非负时，按日均需求×9派生展示目标；真实0不替换，日均需求缺失或重复版本保持未知；不回写上游。 D101：唯一基地/月/版本/SKU日均为空时，按同版本销售计划+调拨出库计划×0.5除该计划月自然天数补齐；缺任一要素或重复则保留未知；有效0保留。 D101/D114：同一基地与月份整体选版，纠偏→月初、月初→滚动；已选版本缺SKU、NULL、0或重复均不借用另一版本字段。 D120：同仓库/SKU/生产日期/快照先按有符号数量汇总，再对净正批次计算货龄、分段及风险；不跨SKU、仓库或生产日期冲抵。 同月/版本/基地/SKU的重复目标逐字段核一致性；全非空且唯一值才取一次，冲突或空值混合保留未知，不累加重复目标。",
       "summaryRoute": {
         "queryId": "snapshot.page.sku-detail.count",
@@ -14854,10 +14725,7 @@
     "page.sku-detail.atomic": {
       "title": "基地SKU服务端分页",
       "activation": "explicit_local_read_only_pending_gea",
-      "grain": [
-        "base",
-        "sku"
-      ],
+      "grain": ["base", "sku"],
       "parameterSpec": {
         "gea_p1": {
           "name": "month",
@@ -14873,11 +14741,7 @@
           "example": "滚动",
           "required": true,
           "nullable": false,
-          "enum": [
-            "月初",
-            "滚动",
-            "纠偏"
-          ]
+          "enum": ["月初", "滚动", "纠偏"]
         },
         "gea_p3": {
           "name": "stock_date",
@@ -14897,9 +14761,7 @@
         "gea_p5": {
           "name": "bases",
           "type": "array",
-          "example": [
-            "郑州"
-          ],
+          "example": ["郑州"],
           "required": true,
           "nullable": false,
           "items": "string",
@@ -14911,11 +14773,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p7": {
           "name": "sku",
@@ -14930,11 +14788,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p9": {
           "name": "category",
@@ -14949,11 +14803,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p11": {
           "name": "item",
@@ -14968,11 +14818,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p13": {
           "name": "series",
@@ -14987,11 +14833,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p15": {
           "name": "channel",
@@ -15006,11 +14848,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p17": {
           "name": "risk",
@@ -15062,10 +14900,7 @@
           "example": "order_month",
           "required": true,
           "nullable": false,
-          "enum": [
-            "order_month",
-            "created"
-          ]
+          "enum": ["order_month", "created"]
         },
         "gea_p2003": {
           "name": "order_exp_flag",
@@ -15091,9 +14926,7 @@
         "gea_p2006": {
           "name": "order_bases",
           "type": "array",
-          "example": [
-            "郑州"
-          ],
+          "example": ["郑州"],
           "required": true,
           "nullable": false,
           "items": "string",
@@ -15105,11 +14938,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2008": {
           "name": "order_pickup_type",
@@ -15124,11 +14953,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2010": {
           "name": "order_pickup_code",
@@ -15143,11 +14968,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2012": {
           "name": "order_customer",
@@ -15162,11 +14983,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2014": {
           "name": "order_sku",
@@ -15181,11 +14998,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2016": {
           "name": "order_category",
@@ -15200,11 +15013,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2018": {
           "name": "order_item",
@@ -15219,11 +15028,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2020": {
           "name": "order_series",
@@ -15238,11 +15043,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2022": {
           "name": "order_region",
@@ -15257,11 +15058,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2024": {
           "name": "order_province",
@@ -15276,11 +15073,7 @@
           "example": "all",
           "required": true,
           "nullable": false,
-          "enum": [
-            "all",
-            "equal",
-            "missing"
-          ]
+          "enum": ["all", "equal", "missing"]
         },
         "gea_p2026": {
           "name": "order_sales_group",
@@ -15344,10 +15137,7 @@
           "name": "sort_direction",
           "type": "string",
           "nullable": false,
-          "enum": [
-            "asc",
-            "desc"
-          ]
+          "enum": ["asc", "desc"]
         },
         "gea_p3005": {
           "name": "page_size",
@@ -15384,9 +15174,7 @@
           "gea_p2": "滚动",
           "gea_p3": "2026-10-13",
           "gea_p4": false,
-          "gea_p5": [
-            "郑州"
-          ],
+          "gea_p5": ["郑州"],
           "gea_p6": "all",
           "gea_p7": null,
           "gea_p8": "all",
@@ -15408,9 +15196,7 @@
           "gea_p2003": "否",
           "gea_p2004": true,
           "gea_p2005": false,
-          "gea_p2006": [
-            "郑州"
-          ],
+          "gea_p2006": ["郑州"],
           "gea_p2007": "equal",
           "gea_p2008": "工厂",
           "gea_p2009": "all",
@@ -15434,9 +15220,7 @@
           "gea_p2027": null,
           "gea_p2028": "饺鲜说",
           "gea_p3000": false,
-          "gea_p3001": [
-            "库存偏低"
-          ],
+          "gea_p3001": ["库存偏低"],
           "gea_p3002": false,
           "gea_p3003": "sku",
           "gea_p3004": "asc",
