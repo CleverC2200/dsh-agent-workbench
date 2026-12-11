@@ -593,7 +593,7 @@ test('new SKUs with two empty predecessor fields use the saved confirmation and 
   );
   assert.deepEqual(rows[0].slice(18).map(Number), [12, 0, 0, 12, 3540, 3540]);
   assert.deepEqual(rows[1].slice(18).map(Number), [0, 12, 12, 12, 0, 3540]);
-  assert.equal(rows[1][15], 0);
+  assert.equal(rows[1][15], '期初未提报');
   assert.equal(rows[0][16], 0);
 });
 

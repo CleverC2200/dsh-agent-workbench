@@ -132,6 +132,7 @@ test('complete verified report facts download one XLSX across months with the co
   assert.deepEqual(rows[2].slice(18), [300, -200, -150, 150, 34512, 18000]);
   assert.deepEqual(rows[3].slice(18), [12, 0, 0, 12, 3540, 3540]);
   assert.deepEqual(rows[4].slice(18), [0, 12, 0, 0, 0, 0]);
+  assert.deepEqual(rows[4].slice(15, 17), ['期初未提报', '审批完成']);
   assert.deepEqual(rows[5].slice(18), [0, 12, 12, 12, 0, 3540]);
   assert.deepEqual(rows[6].slice(18), [
     '9007199254740993',
