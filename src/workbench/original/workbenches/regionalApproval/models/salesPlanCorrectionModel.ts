@@ -107,7 +107,9 @@ export function correctionConfirmedQuantity(
     if (confirmed != null) return correctionDecimal(confirmed).toFixed();
   }
   return correctionDecimal(sku.qty)
-    .plus(correctionDecision(sku, status, typeCode, true, undefined, selectedRole))
+    .plus(
+      correctionDecision(sku, status, typeCode, selectedRole !== 'region', undefined, selectedRole),
+    )
     .toFixed();
 }
 export function verifySalesPlanAddedSkus(

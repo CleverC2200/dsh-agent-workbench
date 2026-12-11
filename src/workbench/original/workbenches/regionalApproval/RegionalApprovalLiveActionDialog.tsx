@@ -46,6 +46,7 @@ import {
 } from './models/salesPlanPreflightModel.ts';
 import {
   salesPlanApprovalDraftValues,
+  salesPlanApprovalRequestAdjustments,
   salesPlanDraftMatches,
 } from './models/salesPlanLocalDraftModel.ts';
 import styles from './RegionalApprovalActionDialog.module.css';
@@ -631,7 +632,10 @@ const RegionalApprovalLiveActionDialog: React.FC<{
             )
           : kind === 'SAVE'
             ? adjustments
-            : Object.entries(
+            : salesPlanApprovalRequestAdjustments(
+                fresh,
+                row,
+                selectedRole,
                 salesPlanApprovalDraftValues(
                   fresh,
                   row,
@@ -641,9 +645,7 @@ const RegionalApprovalLiveActionDialog: React.FC<{
                     : (stored.draft?.adjustments ?? []),
                   selectedRole === approvalStage ? pendingValues : undefined,
                 ),
-              )
-                .filter(([, value]) => !ZERO_DECIMAL_PATTERN.test(value))
-                .map(([skuCode, adjustQty]) => ({ skuCode, adjustQty }));
+              );
       const request: GeaSalesPlanActionRequest = {
         approvalRole: freshAccess.approvalRole,
         ...(freshAccess.roleContractSupported

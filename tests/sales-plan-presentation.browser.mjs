@@ -1063,7 +1063,7 @@ for (const orderType of ['M', 'Z']) {
           'SKU 编码 / 物料描述',
           '月计划',
           '确认计划量',
-          ...(orderType === 'Z' ? ['追加/追减'] : []),
+          ...(orderType === 'Z' ? ['确认量差额', '上节点调整'] : []),
         ]);
         assert.ok(
           (await page.evaluate(() => window.readCalls)).every(

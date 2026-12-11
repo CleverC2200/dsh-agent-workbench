@@ -10,7 +10,10 @@ import {
   salesPlanReturnDestination,
   salesPlanReturnAdjustments,
 } from './models/salesPlanReturnModel.ts';
-import { salesPlanApprovalDraftValues } from './models/salesPlanLocalDraftModel.ts';
+import {
+  salesPlanApprovalDraftValues,
+  salesPlanApprovalRequestAdjustments,
+} from './models/salesPlanLocalDraftModel.ts';
 import {
   DEFAULT_SALES_PLAN_APPROVAL_REMARK,
   SalesPlanActionAttempt,
@@ -273,7 +276,10 @@ const RegionalApprovalBatchActionDialog: React.FC<{
           );
           request.expectedReturnTargetStage = context.targetStage;
         } else {
-          const adjustments = Object.entries(
+          const adjustments = salesPlanApprovalRequestAdjustments(
+            fresh,
+            item.row,
+            item.access.approvalRole,
             salesPlanApprovalDraftValues(
               fresh,
               item.row,
@@ -283,9 +289,7 @@ const RegionalApprovalBatchActionDialog: React.FC<{
                 : (stored?.draft?.adjustments ?? []),
               item.pendingValues,
             ),
-          )
-            .filter(([, value]) => value.trim() && !/^[+-]?0+(?:\.0{1,3})?$/.test(value.trim()))
-            .map(([skuCode, adjustQty]) => ({ skuCode, adjustQty: adjustQty.trim() }));
+          );
           if (adjustments.length) request.adjustments = adjustments;
         }
         actionSubmitted = true;

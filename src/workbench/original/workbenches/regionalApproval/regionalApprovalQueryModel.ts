@@ -306,13 +306,7 @@ export const groupRegionalApprovalLiveRows = (
     ];
     const sum = (
       rows: readonly RegionalApprovalLiveRow[],
-      field:
-        | 'shipQty'
-        | 'shipAmount'
-        | 'prevAdjAddQty'
-        | 'prevAdjCutQty'
-        | 'corrPlanQty'
-        | 'corrPlanAmount',
+      field: 'shipQty' | 'shipAmount' | 'corrPlanQty' | 'corrPlanAmount',
     ) =>
       rows.every((row) => /^-?\d+(?:\.\d+)?$/.test(row[field] ?? ''))
         ? addExactDecimals(rows.map((row) => row[field]!))
@@ -340,8 +334,6 @@ export const groupRegionalApprovalLiveRows = (
               shipQty,
               shipmentPending: members.some((row) => row.shipmentPending),
               shipmentError: members.find((row) => row.shipmentError)?.shipmentError,
-              prevAdjAddQty: sum(members, 'prevAdjAddQty'),
-              prevAdjCutQty: sum(members, 'prevAdjCutQty'),
               corrPlanQty: sum(members, 'corrPlanQty'),
               corrPlanAmount,
               correctionProgress:
