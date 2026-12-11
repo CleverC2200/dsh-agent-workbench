@@ -60,6 +60,57 @@ test('digest shows shared fields above the list and keeps each value and risk wi
   assert.match(objects[2], /西南基地\n\*\*当前值\*\* 19\.2天/);
   assert.doesNotMatch(objects.join('\n'), /预警设置人|检测范围|统计期间| · 指标/);
 });
+test('single and merged alerts round business decimals in new and queued notices', async () => {
+  const longDays = '11.5381113890';
+  const evidence = `基地当前库存 119134 件 ÷ 基地月度需求计划日均需求量 10325.26 件/天 = ${longDays} 天（2026-12、当月月初版）；任务阈值 11 天。`;
+  const description = '缺货率达到 5.256% 时核对，口径 V0.6，版本 12.123。';
+  const warning = {
+    metricName: '基地展望周转天数',
+    value: Number(longDays),
+    unit: '天',
+    evidence,
+    range: '正常 ≤ 11.255 天，严重 ≥ 18 天。',
+    trend: '11.234 天 → 11.5381113890 天',
+    diagnosis: '差额 -1,234.56 件，变化 +1.278pp。日期 2026.12.11，SKU 1000.123。',
+  };
+  for (const count of [1, 2]) {
+    const options = fixture(count, 'task', 'run', Array(count).fill(warning), description);
+    const [first] = options.state.events;
+    const stored = first.notifications[0];
+    const details = stored.card.elements[1].text;
+    assert.match(details.content, /10325\.3 件\/天 ≈ 11\.5 天/);
+    assert.match(details.content, /11\.2 天 → 11\.5 天/);
+    assert.match(details.content, /达到 5\.3%/);
+    details.content = details.content
+      .replace(/10325\.3 件\/天 ≈ 11\.5 天/, `10325.26 件/天 = ${longDays} 天`)
+      .replace('达到 5.3%', '达到 5.256%')
+      .replace('≤ 11.3 天', '≤ 11.255 天')
+      .replace('-1,234.6 件', '-1,234.56 件');
+    stored.digestDetail.evidence = evidence;
+    stored.digestDetail.task = description;
+    stored.digestDetail.rule = warning.range;
+    stored.digestDetail.analysis = warning.diagnosis;
+    const cards = [];
+    options.send = async ({ card }) => {
+      cards.push(JSON.stringify(card));
+      return { messageId: 'om_turnover' };
+    };
+    await drainNotifications(options);
+    assert.equal(cards.length, 1);
+    assert.match(
+      cards[0],
+      /119134 件 ÷ 基地月度需求计划日均需求量 10325\.3 件\/天 ≈ 11\.5 天（2026-12、当月月初版）；任务阈值 11 天/,
+    );
+    assert.match(cards[0], /5\.3% 时核对，口径 V0\.6，版本 12\.123/);
+    assert.match(cards[0], /≤ 11\.3 天，严重 ≥ 18 天/);
+    assert.match(cards[0], /-1,234\.6 件，变化 \+1\.3pp。日期 2026\.12\.11，SKU 1000\.123/);
+    assert.match(cards[0], /11\.5天/);
+    assert.doesNotMatch(cards[0], /11\.5381113890/);
+    assert.equal(first.evidence, evidence);
+    assert.equal(first.value, Number(longDays));
+    assert.equal(first.diagnosis, warning.diagnosis);
+  }
+});
 test('values and periods that differ remain with their own object, even if a subset matches', async () => {
   const options = fixture(3, 'task', 'run', [
     {},
