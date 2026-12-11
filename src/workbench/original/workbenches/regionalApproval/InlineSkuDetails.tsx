@@ -4,7 +4,7 @@ import {
   salesPlanConfirmedQuantity,
 } from './models/salesPlanQuantityModel.ts';
 import {
-  correctionConfirmedQuantity,
+  correctionDisplayedQuantity,
   isZeroCorrectionSku,
 } from './models/salesPlanCorrectionModel.ts';
 import { SkuQuantityAmount } from './SkuQuantityAmount.tsx';
@@ -253,14 +253,12 @@ export function InlineSkuDetails({
           return [
             code,
             orderType === 'Z'
-              ? roundPlanQuantity(
-                  confirmedValues[code] ??
-                    correctionConfirmedQuantity(
-                      sku,
-                      row.status,
-                      row.planTypeCode,
-                      approvalRole === 'customer' ? undefined : approvalRole,
-                    ),
+              ? correctionDisplayedQuantity(
+                  sku,
+                  row.status,
+                  row.planTypeCode,
+                  approvalRole,
+                  confirmedValues[code],
                 )
               : salesPlanConfirmedQuantity(
                   sku,
@@ -522,7 +520,7 @@ export function InlineSkuDetails({
   const text = (key: string) => t(`common.assistantSurface.regionalApproval.skuDetails.${key}`);
   const correction = orderType === 'Z';
   const columns = correction
-    ? ['plan', 'confirmed', 'confirmationDelta', 'previousAdjustment']
+    ? ['plan', 'confirmed', 'confirmationDelta', 'adjustmentSummary']
     : ['plan', 'confirmed'];
   const rows = (displayedSkus ?? []).flatMap((sku) => {
     const code = String(sku.skuCode);
@@ -611,7 +609,7 @@ export function InlineSkuDetails({
                     key={key}
                     aria-sort={correction && key === 'confirmed' ? 'descending' : undefined}
                   >
-                    {key === 'confirmationDelta' || key === 'previousAdjustment'
+                    {key === 'confirmationDelta' || key === 'adjustmentSummary'
                       ? t(`common.correction.${key}`)
                       : text(key)}
                   </th>

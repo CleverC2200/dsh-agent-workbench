@@ -8,6 +8,7 @@ import {
 } from './models/salesPlanSubmitModel.ts';
 import { InlineSkuDetails } from './InlineSkuDetails.tsx';
 import { GroupSkuSummary } from './GroupSkuSummary.tsx';
+import { summarizeGroupSkus } from './models/salesPlanGroupSkuModel.ts';
 import { RegionalSkuReview, type SkuReviewSnapshot } from './RegionalSkuReview.tsx';
 import { DashboardTableSkeleton } from './workbench-loading.tsx';
 import type {
@@ -119,6 +120,7 @@ import {
 import {
   correctionDisplay,
   correctionDecimal,
+  correctionDisplayedQuantity,
   correctionNodeQuantities,
 } from './models/salesPlanCorrectionModel.ts';
 import {
@@ -2429,7 +2431,7 @@ const RegionalApprovalWorkbench: React.FC<{
     (authorizedStages as readonly ApprovalStageId[]).includes(id);
 
   const liveMinimumWidths =
-    orderType === 'Z' ? [220, 112, 136, 136, 120, 136] : [220, 112, 136, 136];
+    orderType === 'Z' ? [220, 112, 136, 136, 180, 136] : [220, 112, 136, 136];
 
   const liveMinimumWidth = liveMinimumWidths.reduce((total, width) => total + width, 260);
   const liveTableWidth = Math.max(
@@ -2809,12 +2811,56 @@ const RegionalApprovalWorkbench: React.FC<{
     },
   ];
 
+  const detailAdjustmentTotals = (tableRow: RegionalApprovalLiveTableRow) => {
+    const sources = (tableRow.members ?? [tableRow.plan]).map((plan) => ({
+      plan,
+      skus: currentSkusByPlan[plan.planId],
+    }));
+    if (
+      sources.some(
+        ({ plan, skus }) =>
+          plan.orderType !== 'Z' ||
+          !skus ||
+          skus.length !== plan.skuCount ||
+          currentPreviousAdjustmentMetrics[plan.planId]?.versionId !== plan.versionId,
+      )
+    )
+      return undefined;
+
+    try {
+      if (tableRow.members) {
+        const category = tableRow.kind === 'category' ? tableRow.category.categoryName : undefined;
+        const rows = summarizeGroupSkus(sources, liveStageFilter, livePendingValues, category);
+        return previousAdjustmentTotals(rows.map((row) => row.adjustmentQty));
+      }
+      const [{ plan, skus }] = sources;
+      const { role } = inlineSkuAccess(plan);
+      return previousAdjustmentTotals(
+        skus.map((sku) =>
+          subtractExactDecimals(
+            correctionDisplayedQuantity(
+              sku,
+              plan.status,
+              plan.planTypeCode,
+              role,
+              livePendingValues[plan.planId]?.[String(sku.skuCode)],
+            ),
+            String(sku.corrBaseQty ?? sku.qty),
+          ),
+        ),
+      );
+    } catch {
+      return undefined;
+    }
+  };
+
   if (orderType === 'Z')
     liveColumns.push(
       {
-        title: t('common.correction.previousAdjustmentSummary'),
+        title: t('common.correction.adjustmentSummary'),
         width: liveColumnWidths[4],
         render: (_, tableRow) => {
+          if (sourceTypeReadOnly(tableRow.plan)) return '—';
           const category =
             tableRow.kind === 'category' ? tableRow.category.categoryName : undefined;
           const adjustments = (tableRow.members ?? [tableRow.plan]).map((plan) =>
@@ -2822,20 +2868,32 @@ const RegionalApprovalWorkbench: React.FC<{
               ? currentPreviousAdjustmentMetrics[plan.planId].previousAdjustments
               : undefined,
           );
-          if (sourceTypeReadOnly(tableRow.plan) || adjustments.some((value) => !value)) return '—';
-          const totals = previousAdjustmentTotals(
-            adjustments.flatMap((bySku) =>
-              [...bySku!.values()].flatMap(({ categoryName, delta }) =>
-                category === undefined || categoryName === category ? [delta] : [],
-              ),
-            ),
-          );
-          if (!totals) return '—';
+          const opening = adjustments.every((value) => value !== undefined)
+            ? previousAdjustmentTotals(
+                adjustments.flatMap((bySku) =>
+                  [...bySku.values()].flatMap(({ categoryName, delta }) =>
+                    category === undefined || categoryName === category ? [delta] : [],
+                  ),
+                ),
+              )
+            : undefined;
+          const lines = [
+            ['openingAdjustment', opening],
+            ['detailAdjustment', detailAdjustmentTotals(tableRow)],
+          ] as const;
           return (
-            <span>
-              <span className={styles.variancePositive}>+{formatExactDecimal(totals.add)}</span> /{' '}
-              <span className={styles.varianceNegative}>−{formatExactDecimal(totals.cut)}</span>
-            </span>
+            <div className={styles.adjustmentSummary}>
+              {lines.map(([label, totals]) => (
+                <div key={label}>
+                  <small>{t(`common.correction.${label}`)}</small>
+                  <span>
+                    {totals
+                      ? `+${formatExactDecimal(totals.add)} / −${formatExactDecimal(totals.cut)}`
+                      : '—'}
+                  </span>
+                </div>
+              ))}
+            </div>
           );
         },
       },
