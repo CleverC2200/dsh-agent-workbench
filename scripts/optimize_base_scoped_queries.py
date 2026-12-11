@@ -58,6 +58,8 @@ def optimize(query):
     expected_parameters = set(query['parameterSpec'])
     if anchor := query.get('stockSnapshotAsOfParameter'):
         expected_parameters.add(anchor)
+        date_expression = f"CAST(:{anchor} AS DATE) - INTERVAL"
+        sql = sql.replace(f"{date_expression} '6 DAY'", f"{date_expression} '6' DAY")
     assert set(re.findall(r':(gea_p\d+)', sql)) == expected_parameters
     return sql
 

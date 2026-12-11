@@ -16,6 +16,8 @@ class BaseScopedQueries(unittest.TestCase):
                 parameters = set(query['parameterSpec'])
                 if anchor := query.get('stockSnapshotAsOfParameter'):
                     parameters.add(anchor)
+                    self.assertIn(f"CAST(:{anchor} AS DATE) - INTERVAL '6' DAY", query['request']['sql'])
+                    self.assertNotIn("INTERVAL '6 DAY'", query['request']['sql'])
                 self.assertEqual(set(re.findall(r':(gea_p\d+)', query['request']['sql'])), parameters)
                 tree = sqlglot.parse_one(query['request']['sql'], read='postgres')
                 self.assertEqual(tree.named_selects, query['resultColumns'])
