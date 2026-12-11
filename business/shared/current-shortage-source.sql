@@ -3,12 +3,13 @@ WITH latest_inventory AS (
     MAX(agents_scm_inventory_sku_data_d.month_date) AS month_date
   FROM agents_scm_inventory_sku_data_d AS agents_scm_inventory_sku_data_d
   WHERE
-    agents_scm_inventory_sku_data_d.warehouse_classify IN ('01', '02', '20')
+    (agents_scm_inventory_sku_data_d.warehouse_classify IN ('01', '02', '20')) AND agents_scm_inventory_sku_data_d.month_date >= REPLACE(CAST(CAST(:gea_p90300 AS DATE) - INTERVAL '6' DAY AS VARCHAR(10)), '-', '') AND agents_scm_inventory_sku_data_d.month_date <= REPLACE(CAST(:gea_p90300 AS VARCHAR(10)), '-', '')
 ), warehouse_points AS (
   SELECT
     agents_scm_material_in_out_summary_d.warehouseid AS warehouseid,
     CASE
-      WHEN COUNT(DISTINCT NULLIF(TRIM(agents_scm_material_in_out_summary_d.pickup_point), '')) = 1
+      WHEN MIN(NULLIF(TRIM(agents_scm_material_in_out_summary_d.pickup_point), ''))
+        = MAX(NULLIF(TRIM(agents_scm_material_in_out_summary_d.pickup_point), ''))
       THEN MAX(NULLIF(TRIM(agents_scm_material_in_out_summary_d.pickup_point), ''))
     END AS pickup_point
   FROM agents_scm_material_in_out_summary_d AS agents_scm_material_in_out_summary_d
@@ -35,7 +36,7 @@ WITH latest_inventory AS (
     CASE WHEN i.warehouse_classify = '20' THEN i.warehouse_name ELSE i.belong_base END AS location_name
   FROM agents_scm_inventory_sku_data_d AS i
   INNER JOIN latest_inventory AS s
-    ON i.month_date = s.month_date
+    ON i.month_date = s.month_date AND i.month_date >= REPLACE(CAST(CAST(:gea_p90300 AS DATE) - INTERVAL '6' DAY AS VARCHAR(10)), '-', '') AND i.month_date <= REPLACE(CAST(:gea_p90300 AS VARCHAR(10)), '-', '')
   LEFT JOIN warehouse_points AS w
     ON i.warehouseid = w.warehouseid
   WHERE
@@ -233,6 +234,10 @@ WITH latest_inventory AS (
       ELSE 0
     END AS duplicate_batch
   FROM inventory_rows AS inventory_rows
+  INNER JOIN location_sku_demand AS d
+    ON inventory_rows.location_type = d.location_type
+    AND inventory_rows.location_code = d.location_code
+    AND inventory_rows.material_code = d.material_code
   GROUP BY
     inventory_rows.location_type,
     inventory_rows.location_code,

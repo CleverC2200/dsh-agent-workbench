@@ -5,6 +5,7 @@ import sqlite3
 import unittest
 import sqlglot
 from sqlglot import exp
+from sqlite_test_dates import sqlite_snapshot_dates
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,7 +30,7 @@ class BaseCurrentOrders(unittest.TestCase):
   for name,value in values.items():p[next(k for k,v in q['parameterSpec'].items() if v['name']==name)]=value
   p={k:(v[0] if isinstance(v,list) else v) for k,v in p.items()}
   sql=sqlglot.parse_one(q['request']['sql'],read='postgres').sql(dialect='sqlite')
-  return [dict(r) for r in self.db.execute(sql,p)]
+  return [dict(r) for r in self.db.execute(sqlite_snapshot_dates(sql),dict(p,gea_p90300='2026-10-28'))]
  def base(self,**values):return next(r for r in self.read(**values) if r['base']=='郑州')
  def test_same_piece_cohort_includes_prepared_and_partial_orders_excludes_finished_cancelled_closed(self):
   self.add('OPEN');self.add('PREPARED',bizflowstatus='OCP已下发',qtyallocated=100,prapare_order_status='备单完成')
@@ -100,7 +101,7 @@ class BaseCurrentOrders(unittest.TestCase):
      select=sqlglot.parse_one("SELECT d.base AS base,d.sku AS sku,d.demand AS demand,d.allocated AS allocated,d.shortage AS shortage FROM detail_pending AS d WHERE d.base='郑州' AND d.sku='SKU1'",read='postgres')
      with_key='with_' if 'with_' in exp.Select.arg_types else 'with'
      select.set(with_key,cte.this.args[with_key].copy())
-     row=dict(self.db.execute(select.sql(dialect='sqlite')).fetchone())
+     row=dict(self.db.execute(sqlite_snapshot_dates(select.sql(dialect='sqlite')),{'gea_p90300':'2026-10-28'}).fetchone())
      self.assertEqual((row['demand'],row['allocated']),(100,20));self.assertIsNone(row['shortage'])
  def test_category_rollup_has_no_hidden_category_exclusion(self):
   tree=sqlglot.parse_one(self.config['queries']['page.structure-groups']['request']['sql'],read='postgres')

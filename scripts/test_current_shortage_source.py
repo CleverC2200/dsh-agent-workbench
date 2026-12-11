@@ -1,8 +1,9 @@
 """Execute the shipped source SQL on isolated fixtures; adapted from the verified three-stage model tests."""
 import sqlite3,pathlib,unittest,json
+from sqlite_test_dates import sqlite_snapshot_dates
 SQL=(pathlib.Path(__file__).resolve().parents[1]/'business/shared/current-shortage-source.sql').read_text()
 class SourceFormula(unittest.TestCase):
- def run_case(self,orders,stock,mapping,statement=SQL):
+ def run_case(self,orders,stock,mapping,statement=SQL,as_of='2026-10-21'):
   c=sqlite3.connect(':memory:');c.row_factory=sqlite3.Row;None
   c.create_function('CONCAT',-1,lambda *x:''.join(str(a) for a in x));c.create_function('SUBSTRING',3,lambda x,a,b: None if x is None else x[a-1:a-1+b])
   c.execute('CREATE TABLE agents_scm_execute_detail_d (cust_order_no TEXT,material_code TEXT,material_name TEXT,pickup_point TEXT,pickup_point_name TEXT,belong_base TEXT,bizflowstatus TEXT,adjust_order_qty REAL,qtyallocated REAL,qtyordered REAL,bizunitconvertrate REAL)')
@@ -24,7 +25,8 @@ class SourceFormula(unittest.TestCase):
   for column,kind in [('cust_name','TEXT'),('executeorderno','TEXT'),('executeorderlineno','TEXT'),('fromorderno','TEXT'),('load_time','TEXT'),('order_type','TEXT'),('receive_wh','TEXT'),('warehouseid','TEXT'),('header_addtime','TEXT'),('requireddeliverytime','TEXT'),('plant_flag','TEXT'),('cust_code',"TEXT DEFAULT 'FIXTURE'"),('qtyshipped','REAL DEFAULT 0'),('delivery_qty','REAL DEFAULT 0'),('detailstatus','INTEGER DEFAULT 10'),('order_close_time','TEXT'),('wms_close_time','TEXT'),('canceltime','TEXT'),('dmscanceltime','TEXT'),('bdwctime','TEXT'),('prapare_order_status','TEXT')]:
    c.execute('ALTER TABLE agents_scm_execute_detail_d ADD COLUMN '+column+' '+kind)
   c.execute("UPDATE agents_scm_execute_detail_d SET canceltime='2026-10-01' WHERE bizflowstatus='作废'")
-  return [dict(r) for r in c.execute(statement,{'gea_p1':None,'gea_p2':None,'gea_p3':None,'gea_p6':None})]
+  params={'gea_p1':None,'gea_p2':None,'gea_p3':None,'gea_p6':None,'gea_p90300':as_of}
+  return [dict(r) for r in c.execute(sqlite_snapshot_dates(statement),params)]
  def total(self,rows):return sum(r['shortage_qty'] for r in rows if r['shortage_qty'] is not None)
  def test_order_rows_accumulate_before_clip(self):
   self.assertEqual(self.total(self.run_case([('o','s','p',3,5),('o','s','p',5,0)],[('w','s',1)],[('w','p')])),2)
@@ -49,6 +51,13 @@ class SourceFormula(unittest.TestCase):
   r=self.run_case([('o','s','p',10,0)],[('w','s',3),('w','s',3)],[('w','p')]);self.assertEqual(r[0]['invalid_sku'],1);self.assertIsNone(r[0]['shortage_qty'])
  def test_latest_inventory_only(self):
   r=self.run_case([('o','s','p',10,0)],[('w','s',3,'01','a','20261021'),('w','s',100,'01','a','20261020')],[('w','p')]);self.assertEqual(self.total(r),7)
+ def test_current_shortage_falls_back_without_using_future_or_stale_stock(self):
+  orders=[('o','s','p',10,0)]
+  stock=[('w','s',3,'01','a','20261020'),('w','s',100,'01','a','20261022'),('w','s',90,'01','a','20261014')]
+  self.assertEqual(self.total(self.run_case(orders,stock,[('w','p')])),7)
+  rows=self.run_case(orders,stock[1:],[('w','p')])
+  self.assertIsNone(rows[0]['shortage_qty'])
+  self.assertEqual(rows[0]['invalid_sku'],1)
  def test_no_orders_yields_zero_location(self):
   r=self.run_case([],[('w','s',3,'20')],[('w','p')]);self.assertEqual(r[0]['shortage_qty'],0);self.assertEqual(r[0]['absent_inventory_sku'],0)
  def test_missing_inventory_snapshot_blocks(self):

@@ -1,4 +1,5 @@
 import sqlite3,json,unittest
+from sqlite_test_dates import sqlite_snapshot_dates
 from pathlib import Path
 W=Path(__file__).resolve().parents[1]
 class UpstreamOrders(unittest.TestCase):
@@ -24,13 +25,13 @@ CREATE TABLE agents_scm_material_in_out_summary_d(material_code TEXT,product_cat
   self.db.execute('INSERT INTO agents_scm_asn_detail_d VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
    (wh,'分仓'+wh,'20',row['warehouseid'],order,'ASN-'+order,row['executeorderlineno'],'SKU',date+' 00:00:00',None,None,'00',None,'2026-10-30',demand,0,'TT'))
   self.db.execute('INSERT INTO agents_scm_execute_detail_hourly_d ('+','.join(row)+') VALUES ('+','.join('?' for _ in row)+')',list(row.values()))
- def rows(self):
+ def rows(self,as_of='2026-10-30'):
   import sqlglot
   tree=sqlglot.parse_one((W/'business/inventory-fc/upstream-orders-source.sql').read_text(),read='postgres')
   result=sqlglot.parse_one("SELECT l.warehouse_code AS warehouse_code,l.order_no AS order_no,l.demand AS demand,l.preparing_allocated AS preparing_allocated,l.remaining AS remaining,l.available AS available,l.shortage AS shortage,l.invalid AS invalid FROM upstream_current AS l ORDER BY l.order_no",read='postgres')
   with_key = 'with_' if 'with_' in sqlglot.exp.Select.arg_types else 'with'
-  result.set(with_key,tree.args[with_key]);sql=result.sql(dialect='sqlite')
-  return {r['order_no']:dict(r) for r in self.db.execute(sql)}
+  result.set(with_key,tree.args[with_key]);sql=sqlite_snapshot_dates(result.sql(dialect='sqlite'))
+  return {r['order_no']:dict(r) for r in self.db.execute(sql,{'gea_p90300':as_of})}
  def test_incoming_direction_and_status(self):
   self.add('BR1','DEALER','2026-10-01',9000,0,order_type='ZO10')
   self.db.execute("DELETE FROM agents_scm_asn_detail_d WHERE asnreference1='DEALER'")
@@ -40,6 +41,10 @@ CREATE TABLE agents_scm_material_in_out_summary_d(material_code TEXT,product_cat
   self.add('BR1','CANCELLED','2026-10-01',9000,0,canceltime='2026-10-02')
   self.db.execute("UPDATE agents_scm_asn_detail_d SET asnstatus='90' WHERE asnreference1='CANCELLED'")
   self.assertEqual(set(self.rows()),{'O1','O2','O3'})
+ def test_latest_inventory_can_fall_back_to_yesterday(self):
+  self.db.execute("INSERT INTO agents_scm_inventory_sku_data_d SELECT '20261101',warehouseid,warehouse_name,warehouse_classify,belong_base,material_code,999,prod_date,sap_warehouseid,plant,quality_batch,is_good_prod FROM agents_scm_inventory_sku_data_d")
+  self.assertEqual(self.rows(as_of='2026-10-31')['O2']['shortage'],40)
+  self.assertTrue(all(row['shortage'] is None for row in self.rows(as_of='2026-11-08').values()))
  def test_units_stages_and_fifo(self):
   r=self.rows();self.assertEqual(r['O1']['demand'],70);self.assertEqual(r['O1']['shortage'],0)
   self.assertEqual(r['O2']['shortage'],40);self.assertEqual(r['O2']['available'],10)
@@ -102,8 +107,12 @@ CREATE TABLE agents_scm_material_in_out_summary_d(material_code TEXT,product_cat
   self.assertEqual(self.rows()['O2']['shortage'],40)
  def test_newer_hourly_line_replaces_daily_line_without_double_counting(self):
   self.db.execute('INSERT INTO agents_scm_execute_detail_d SELECT * FROM agents_scm_execute_detail_hourly_d')
+  self.db.execute("UPDATE agents_scm_execute_detail_d SET executeorderlineno=NULL WHERE executeorderno='O1'")
+  self.db.execute("UPDATE agents_scm_execute_detail_hourly_d SET executeorderlineno=NULL WHERE executeorderno='O1'")
   self.db.execute("UPDATE agents_scm_execute_detail_hourly_d SET load_time='2026-10-30 14:00:00',qtyallocated=400 WHERE executeorderno='O1'")
   self.assertEqual(self.rows()['O1']['preparing_allocated'],40)
+  self.db.execute("UPDATE agents_scm_execute_detail_d SET executeorderlineno=0 WHERE executeorderno='O1'")
+  self.assertEqual(self.rows()['O1']['preparing_allocated'],60)
  def test_company_sale_uses_zo14_execution_and_units(self):
   self.db.execute("UPDATE agents_scm_asn_detail_d SET asntype='COMPANY_SALE' WHERE asnreference1='O1'")
   self.db.execute("UPDATE agents_scm_execute_detail_hourly_d SET order_type='ZO14' WHERE executeorderno='O1'")

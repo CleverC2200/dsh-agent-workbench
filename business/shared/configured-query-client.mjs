@@ -1,4 +1,6 @@
 import { scheduledQuery } from './query-scheduler.js';
+const shanghaiCalendar = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' });
+export const businessDay = () => shanghaiCalendar.format(new Date());
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const immutableRegistries = new WeakSet();
 export function immutableQueryConfig(config) {
@@ -146,6 +148,7 @@ export function makeRequest(config, id, values) {
     };
     return { cube: bind(q.request.cube) };
   }
+  if (q.stockSnapshotAsOfParameter) parameters[q.stockSnapshotAsOfParameter] = businessDay();
   return { sql: q.request.sql, parameters, includeTotal: false };
 }
 
