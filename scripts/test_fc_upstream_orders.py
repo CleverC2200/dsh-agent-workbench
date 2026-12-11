@@ -107,8 +107,12 @@ CREATE TABLE agents_scm_material_in_out_summary_d(material_code TEXT,product_cat
   self.assertEqual(self.rows()['O2']['shortage'],40)
  def test_newer_hourly_line_replaces_daily_line_without_double_counting(self):
   self.db.execute('INSERT INTO agents_scm_execute_detail_d SELECT * FROM agents_scm_execute_detail_hourly_d')
+  self.db.execute("UPDATE agents_scm_execute_detail_d SET executeorderlineno=NULL WHERE executeorderno='O1'")
+  self.db.execute("UPDATE agents_scm_execute_detail_hourly_d SET executeorderlineno=NULL WHERE executeorderno='O1'")
   self.db.execute("UPDATE agents_scm_execute_detail_hourly_d SET load_time='2026-10-30 14:00:00',qtyallocated=400 WHERE executeorderno='O1'")
   self.assertEqual(self.rows()['O1']['preparing_allocated'],40)
+  self.db.execute("UPDATE agents_scm_execute_detail_d SET executeorderlineno=0 WHERE executeorderno='O1'")
+  self.assertEqual(self.rows()['O1']['preparing_allocated'],60)
  def test_company_sale_uses_zo14_execution_and_units(self):
   self.db.execute("UPDATE agents_scm_asn_detail_d SET asntype='COMPANY_SALE' WHERE asnreference1='O1'")
   self.db.execute("UPDATE agents_scm_execute_detail_hourly_d SET order_type='ZO14' WHERE executeorderno='O1'")

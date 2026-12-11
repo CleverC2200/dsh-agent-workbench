@@ -270,22 +270,12 @@ upstream_snapshot AS (
     e.load_time AS load_time
   FROM asn_execution_union AS e
   INNER JOIN asn_execution_latest AS k
-    ON (
-      e.executeorderno = k.executeorderno
-      OR (
-        e.executeorderno IS NULL AND k.executeorderno IS NULL
-      )
-    )
+    ON COALESCE(e.executeorderno, '') = COALESCE(k.executeorderno, '')
+    AND (e.executeorderno IS NULL) = (k.executeorderno IS NULL)
+    AND COALESCE(e.executeorderlineno, 0) = COALESCE(k.executeorderlineno, 0)
+    AND (e.executeorderlineno IS NULL) = (k.executeorderlineno IS NULL)
     AND (
-      e.executeorderlineno = k.executeorderlineno
-      OR (
-        e.executeorderlineno IS NULL AND k.executeorderlineno IS NULL
-      )
-    )
-    AND (
-      e.load_time = k.load_time OR (
-        e.load_time IS NULL AND k.load_time IS NULL
-      )
+      e.load_time = k.load_time OR (e.load_time IS NULL AND k.load_time IS NULL)
     )
 ), asn_execution_lines AS (
   SELECT

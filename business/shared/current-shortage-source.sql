@@ -8,7 +8,8 @@ WITH latest_inventory AS (
   SELECT
     agents_scm_material_in_out_summary_d.warehouseid AS warehouseid,
     CASE
-      WHEN COUNT(DISTINCT NULLIF(TRIM(agents_scm_material_in_out_summary_d.pickup_point), '')) = 1
+      WHEN MIN(NULLIF(TRIM(agents_scm_material_in_out_summary_d.pickup_point), ''))
+        = MAX(NULLIF(TRIM(agents_scm_material_in_out_summary_d.pickup_point), ''))
       THEN MAX(NULLIF(TRIM(agents_scm_material_in_out_summary_d.pickup_point), ''))
     END AS pickup_point
   FROM agents_scm_material_in_out_summary_d AS agents_scm_material_in_out_summary_d
@@ -233,6 +234,10 @@ WITH latest_inventory AS (
       ELSE 0
     END AS duplicate_batch
   FROM inventory_rows AS inventory_rows
+  INNER JOIN location_sku_demand AS d
+    ON inventory_rows.location_type = d.location_type
+    AND inventory_rows.location_code = d.location_code
+    AND inventory_rows.material_code = d.material_code
   GROUP BY
     inventory_rows.location_type,
     inventory_rows.location_code,
