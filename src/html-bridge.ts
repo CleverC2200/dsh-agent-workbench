@@ -222,6 +222,7 @@ export function connectHtmlFrame(
             'access',
             'context',
             'branch-dms',
+            'sap-freeze-status',
             'insight',
             'branch-storage',
           ].includes(message.method)

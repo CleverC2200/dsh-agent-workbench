@@ -755,32 +755,45 @@ export async function readTurnoverCandidates(
   });
   if (result.configVersion !== context.configVersion)
     throw Object.assign(Error('配置已变化，请刷新重读'), { code: 'QUERY_CONFIG_CHANGED' });
-  return { date: context.stockDate, rows: result.rows.flatMap(turnoverCandidate) };
+  const threshold = freezeThreshold(context.asOf);
+  return {
+    date: context.stockDate,
+    businessDate: context.asOf,
+    threshold,
+    plan: { month: context.targetMonth, version: context.version },
+    rows: result.rows.flatMap((row) => turnoverCandidate(row, threshold)),
+  };
 }
 
-export function turnoverCandidate(row: Record<string, unknown>) {
-  const inventory = knownNumber(row.inventory),
-    demand = knownNumber(row.daily_demand);
-  if (
-    inventory == null ||
-    demand == null ||
-    demand <= 0 ||
-    inventory / demand < 14 ||
-    !['纠偏', '月初'].includes(String(row.effective_version))
-  )
-    return [];
-  const target = knownNumber(row.target);
+export function freezeThreshold(businessDate: string) {
+  const [year, month, day] = businessDate.split('-').map(Number);
+  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  return [22, 21, 20, 19, 25, 24, 23][weekday];
+}
+
+export function turnoverCandidate(row: Record<string, unknown>, threshold: number) {
+  const sku = String(row.sku ?? '').trim();
+  if (!sku) return [];
+  const inventory = Number(row.stock_source_rows) === 0 ? null : knownNumber(row.inventory);
+  const dailyDemand = knownNumber(row.daily_demand);
+  const demand = dailyDemand != null && dailyDemand > 0 ? dailyDemand : null;
+  const target = Number(row.target_source_rows) === 0 ? null : knownNumber(row.target);
+  const days = inventory == null || demand == null ? null : inventory / demand;
+  const targetDays = target == null || demand == null ? null : target / demand;
+  if (days != null && targetDays != null && days < threshold) return [];
   return [
     {
-      base: String(row.base),
-      sku: String(row.sku),
+      base: String(row.base)
+        .trim()
+        .replace(/基地$/u, ''),
+      sku,
       name: String(row.material_name ?? ''),
       inventory,
       demand,
-      days: inventory / demand,
+      days,
       target,
-      targetDays: target == null ? null : target / demand,
-      gap: target == null ? null : inventory - target,
+      targetDays,
+      gap: target == null || inventory == null ? null : inventory - target,
     },
   ];
 }
