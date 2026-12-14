@@ -1,7 +1,0 @@
-{
-  "surface": "gea-html-inventory-customer",
-  "protocol": "self-report",
-  "pageIds": ["inventory-customer"],
-  "consumerCode": "customer_inventory",
-  "maxEffect": "view"
-}

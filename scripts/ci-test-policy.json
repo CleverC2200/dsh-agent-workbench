@@ -51,6 +51,11 @@
   "rules": [
     {
       "repo": "dsh-agent-workbench",
+      "pattern": "^lib/",
+      "tests": ["tests/plugin-resource-build.test.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
       "pattern": "^(?:src/(?:detection-(?:backend|postgres|whitelist|null-policy|output)|task-rules|warning-ownership|warning-owner-directory|warning-recipient-routing|feishu-warning-transport|task-management)\\.|services/warning-executor/|docs/alert-module-local/)",
       "tests": [
         "tests/alert-lifecycle.test.mjs",

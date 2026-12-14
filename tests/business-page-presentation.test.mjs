@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile } from './helpers/prepared-assets.mjs';
 import { JSDOM } from 'jsdom';
 const pause = () => new Promise((resolve) => setTimeout(resolve, 25));
 async function until(check) {
@@ -23,8 +23,6 @@ async function mount(page, t) {
   });
   t.after(() => dom.window.close());
   Object.assign(dom.window, {
-    AbortController,
-    AbortSignal,
     Response,
     Request,
     Headers,
@@ -44,7 +42,7 @@ async function mount(page, t) {
   dom.window.addEventListener('error', (event) => errors.push(event.error));
   dom.window.addEventListener('unhandledrejection', (event) => errors.push(event.reason));
   const sqlConfig = JSON.parse(
-    await readFile(`business/${`inventory-${page}`}/sql.config.json`, 'utf8'),
+    await readFile(`lib/business/inventory-${page}/sql.config.json`, 'utf8'),
   );
   const configNode = dom.window.document.createElement('script');
   configNode.id = 'agent-sql-config';
@@ -68,7 +66,9 @@ function navigation(page, root) {
 for (const page of ['fc', 'aqkc'])
   test(`the ${page} native page waits for its Host connection before mounting business reads`, async (t) => {
     const { root, errors, external } = await mount(page, t);
-    await until(() => /正在连接/.test(root.textContent));
+    await until(() =>
+      root.querySelector('[aria-busy="true"] [role="status"][aria-label="工作台加载中"]'),
+    );
     assert.ok(root.querySelector('[role="status"]'));
     assert.equal(root.querySelectorAll('.kpi-card').length, 0);
     assert.equal(navigation(page, root).length, 0);
@@ -79,7 +79,9 @@ for (const page of ['fc', 'aqkc'])
 for (const page of ['fc', 'aqkc'])
   test(`the existing ${page} page retries its original read after connection and clears presentation on identity change`, async (t) => {
     const { dom, root, errors, external } = await mount(page, t);
-    await until(() => /登录|连接/.test(root.textContent));
+    await until(() =>
+      root.querySelector('[aria-busy="true"] [role="status"][aria-label="工作台加载中"]'),
+    );
     const requests = [];
     let closed = false;
 

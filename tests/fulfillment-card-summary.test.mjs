@@ -1,7 +1,10 @@
+import { assetUrl } from './helpers/prepared-assets.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { salesConfirmationCard } from '../prototypes/inventory-orderfulfillment/sales-confirmation-card.mjs';
-import { salesConfirmationCard as packagedCard } from '../lib/business/inventory-orderfulfillment/sales-window/card.mjs';
+const { salesConfirmationCard: packagedCard } = await import(
+  assetUrl('business/inventory-orderfulfillment/sales-window/card.mjs')
+);
 
 test('confirmed submissions are marked and expose no processing or deferral buttons', () => {
   const input = {
@@ -15,8 +18,11 @@ test('confirmed submissions are marked and expose no processing or deferral butt
     entryUrl: 'https://fixture.invalid/entry?reference=one',
   });
   const text = JSON.stringify(card);
-  assert.match(text, /已提交/);
-  assert.match(text, /请勿重复提交/);
+  assert.match(text, /已处理/);
+  assert.deepEqual(
+    packagedCard(input, { entryUrl: 'https://fixture.invalid/entry?reference=one' }),
+    card,
+  );
   const buttons = [];
   const visit = (node) => {
     if (!node || typeof node !== 'object') return;
@@ -32,7 +38,7 @@ test('confirmed submissions are marked and expose no processing or deferral butt
         { entryUrl: 'https://fixture.invalid/entry?reference=one' },
       ),
     );
-    assert.doesNotMatch(pending, /本次提交已完成/);
+    assert.doesNotMatch(pending, /已处理|本次提交已完成/);
   }
 });
 

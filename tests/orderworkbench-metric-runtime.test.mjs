@@ -1,14 +1,14 @@
+import { assetUrl } from './helpers/prepared-assets.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile } from './helpers/prepared-assets.mjs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { build } from 'esbuild';
 import { orderWorkbenchSourceConfig } from '../business/inventory-orderworkbench/source-config.mjs';
-import {
-  readOrderMetric,
-  metricCalculationVersion,
-} from '../lib/business/inventory-orderworkbench/metric-runtime.mjs';
+const { readOrderMetric, metricCalculationVersion } = await import(
+  assetUrl('business/inventory-orderworkbench/metric-runtime.mjs')
+);
 const root = 'lib/business/inventory-orderworkbench/';
 const config = JSON.parse(await readFile(root + 'sql.config.json', 'utf8'));
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');

@@ -51,21 +51,6 @@
       "source": "static/mps/source/SOURCE.json"
     },
     {
-      "path": "static/category/index.html",
-      "kind": "generated",
-      "source": "scripts/build-static-authors.mjs"
-    },
-    {
-      "path": "static/mps/index.html",
-      "kind": "generated",
-      "source": "scripts/build-static-authors.mjs"
-    },
-    {
-      "path": "static/regional/index.html",
-      "kind": "generated",
-      "source": "scripts/build-static-authors.mjs"
-    },
-    {
       "path": "prototypes/inventory-orderworkbench/source.html",
       "kind": "received-prototype",
       "source": "prototypes/inventory-orderworkbench/SOURCE.json"

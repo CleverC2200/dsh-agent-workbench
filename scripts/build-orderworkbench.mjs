@@ -1,3 +1,4 @@
+import { outputPath } from './build-output.mjs';
 import { build } from 'esbuild';
 import { readFile, writeFile, mkdir, cp } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -6,7 +7,7 @@ import { orderWorkbenchSourceConfig } from '../business/inventory-orderworkbench
 
 const root = resolve(import.meta.dirname, '..');
 const source = resolve(root, 'prototypes/inventory-orderworkbench');
-const out = resolve(root, 'lib/business/inventory-orderworkbench');
+const out = outputPath('business/inventory-orderworkbench');
 const theme = (await readFile(resolve(root, 'theme/tokens.css'), 'utf8')).replace(/\r\n/g, '\n');
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const apsConfig = JSON.parse(
