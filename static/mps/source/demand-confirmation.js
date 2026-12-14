@@ -1500,7 +1500,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           { annual: true, signal, valid },
         );
       } catch (failure) {
-        if (valid()) setErrors((state) => ({ ...state, annualExport: failure.message }));
+        if (valid() && failure.name !== 'AbortError')
+          setErrors((state) => ({ ...state, annualExport: failure.message }));
       } finally {
         if (valid()) setBusy((state) => ({ ...state, annualExport: false }));
       }
@@ -1894,7 +1895,10 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const workflowActive =
       active && ['process', 'constraints', 'capacity', 'report'].includes(step);
     if (workflowActive) workflowStep.current.step = step;
-    react.useEffect(() => cancelWorkbookDownloads, [draft.id, draft.month, scopeGeneration, active]);
+    react.useEffect(
+      () => cancelWorkbookDownloads,
+      [draft.id, draft.month, scopeGeneration, active],
+    );
     const demandReadScope = react.useRef(null);
     const checkActive = active && step === 'check';
     if (businessReadsReady && (view.get().tab ?? step) === step && (checkActive || workflowActive))

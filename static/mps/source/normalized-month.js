@@ -1,4 +1,17 @@
-export const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+export const months = [
+  'jan',
+  'feb',
+  'mar',
+  'apr',
+  'may',
+  'jun',
+  'jul',
+  'aug',
+  'sep',
+  'oct',
+  'nov',
+  'dec',
+];
 export function normalizedMonth(value) {
   if (typeof value !== 'string') return null;
   const numeric = /^(\d{4})-(0?[1-9]|1[0-2])$/.exec(value);

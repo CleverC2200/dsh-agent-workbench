@@ -64,7 +64,8 @@ async function exportWorkbook(name, tables, options) {
     downloadFile(name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes);
     message.textContent = `${name}：已生成，已交给浏览器下载`;
   } catch (error) {
-    message.textContent = error.name === 'AbortError' ? `${name}：已取消导出` : `${name}：导出失败，${error.message}`;
+    message.textContent =
+      error.name === 'AbortError' ? `${name}：已取消导出` : `${name}：导出失败，${error.message}`;
     if (error.name !== 'AbortError') panel.setAttribute('role', 'alert');
     throw error;
   } finally {

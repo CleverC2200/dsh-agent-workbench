@@ -77,9 +77,12 @@ test('Excel export can be cancelled while writing without a late download', asyn
       Object.fromEntries(columns.map((column) => [column, `${index}-${column}`])),
     );
     document.querySelector('#export').onclick = () => {
-      globalThis.exportResult = globalThis.mpsWorkbook.downloadWorkbook('结果.xlsx', [
-        { name: '全部结果', columns, rows },
-      ]).then(() => 'finished', (error) => error.name);
+      globalThis.exportResult = globalThis.mpsWorkbook
+        .downloadWorkbook('结果.xlsx', [{ name: '全部结果', columns, rows }])
+        .then(
+          () => 'finished',
+          (error) => error.name,
+        );
     };
   });
   await page.getByRole('button', { name: '导出', exact: true }).click();
@@ -97,7 +100,11 @@ test('5770 SKU Excel export keeps the page responsive and preserves every row an
   const bundle = await build({
     entryPoints: ['static/mps/source/workbook.js'],
     plugins: [await mpsComputePlugin()],
-    bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'mpsWorkbook',
+    bundle: true,
+    write: false,
+    platform: 'browser',
+    format: 'iife',
+    globalName: 'mpsWorkbook',
   });
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -105,9 +112,17 @@ test('5770 SKU Excel export keeps the page responsive and preserves every row an
   await page.setContent('<button>导出大样本</button><input aria-label="导出时输入">');
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.evaluate(() => {
-    const columns = ['产品编码', '产品名称', '数量', '环比', ...Array.from({ length: 44 }, (_, i) => `月份${i}`)];
+    const columns = [
+      '产品编码',
+      '产品名称',
+      '数量',
+      '环比',
+      ...Array.from({ length: 44 }, (_, i) => `月份${i}`),
+    ];
     const rows = Array.from({ length: 5770 }, (_, index) => ({
-      产品编码: String(index).padStart(6, '0'), 产品名称: '=产品', 数量: index === 0 ? 0 : index,
+      产品编码: String(index).padStart(6, '0'),
+      产品名称: '=产品',
+      数量: index === 0 ? 0 : index,
       环比: index === 0 ? '' : 0.125,
       ...Object.fromEntries(columns.slice(4).map((column, i) => [column, index + i])),
     }));
@@ -121,10 +136,14 @@ test('5770 SKU Excel export keeps the page responsive and preserves every row an
         previous = now;
       }, 10);
       try {
-        await globalThis.mpsWorkbook.downloadWorkbook('全部结果.xlsx', [
-          { name: '全部结果', columns, rows },
-        ], { onProgress: (stage) => globalThis.exportStages.push(stage) });
-      } finally { clearInterval(timer); }
+        await globalThis.mpsWorkbook.downloadWorkbook(
+          '全部结果.xlsx',
+          [{ name: '全部结果', columns, rows }],
+          { onProgress: (stage) => globalThis.exportStages.push(stage) },
+        );
+      } finally {
+        clearInterval(timer);
+      }
     };
   });
   const file = page.waitForEvent('download');
@@ -146,8 +165,13 @@ test('5770 SKU Excel export keeps the page responsive and preserves every row an
 test('Excel export reports the original failure and a newer export suppresses the previous download', async (t) => {
   const { mpsComputePlugin } = await import('../scripts/mps-compute-build.mjs');
   const bundle = await build({
-    entryPoints: ['static/mps/source/workbook.js'], plugins: [await mpsComputePlugin()],
-    bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'mpsWorkbook',
+    entryPoints: ['static/mps/source/workbook.js'],
+    plugins: [await mpsComputePlugin()],
+    bundle: true,
+    write: false,
+    platform: 'browser',
+    format: 'iife',
+    globalName: 'mpsWorkbook',
   });
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -156,20 +180,29 @@ test('Excel export reports the original failure and a newer export suppresses th
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   const error = await page.evaluate(async () => {
     try {
-      await mpsWorkbook.downloadWorkbook('失败.xlsx', [{ name: '不合法/表名', columns: ['数量'], rows: [] }]);
-    } catch (error) { return error.message; }
+      await mpsWorkbook.downloadWorkbook('失败.xlsx', [
+        { name: '不合法/表名', columns: ['数量'], rows: [] },
+      ]);
+    } catch (error) {
+      return error.message;
+    }
   });
   assert.match(error, /Sheet name cannot contain/);
   assert.match(await page.getByRole('alert').innerText(), /导出失败/);
   const downloads = [];
   page.on('download', (download) => downloads.push(download.suggestedFilename()));
   const file = page.waitForEvent('download');
-  assert.deepEqual(await page.evaluate(async () => {
-    const tables = [{ name: '结果', columns: ['数量'], rows: [{ 数量: 0 }] }];
-    const first = mpsWorkbook.downloadWorkbook('旧结果.xlsx', tables).catch((error) => error.name);
-    await mpsWorkbook.downloadWorkbook('新结果.xlsx', tables);
-    return first;
-  }), 'AbortError');
+  assert.deepEqual(
+    await page.evaluate(async () => {
+      const tables = [{ name: '结果', columns: ['数量'], rows: [{ 数量: 0 }] }];
+      const first = mpsWorkbook
+        .downloadWorkbook('旧结果.xlsx', tables)
+        .catch((error) => error.name);
+      await mpsWorkbook.downloadWorkbook('新结果.xlsx', tables);
+      return first;
+    }),
+    'AbortError',
+  );
   await file;
   await page.waitForTimeout(100);
   assert.deepEqual(downloads, ['新结果.xlsx']);
@@ -178,9 +211,16 @@ test('Excel export reports the original failure and a newer export suppresses th
 test('annual Excel uses the same background path and product imports preserve Excel identifiers', async (t) => {
   const { mpsComputePlugin } = await import('../scripts/mps-compute-build.mjs');
   const bundle = await build({
-    stdin: { resolveDir: process.cwd(), contents: `export {workbookBytes} from './static/mps/source/workbook.js'; export {productFileText} from './static/mps/source/product-file.js';` },
-    plugins: [await mpsComputePlugin()], bundle: true, write: false,
-    platform: 'browser', format: 'iife', globalName: 'mpsWorkbook',
+    stdin: {
+      resolveDir: process.cwd(),
+      contents: `export {workbookBytes} from './static/mps/source/workbook.js'; export {productFileText} from './static/mps/source/product-file.js';`,
+    },
+    plugins: [await mpsComputePlugin()],
+    bundle: true,
+    write: false,
+    platform: 'browser',
+    format: 'iife',
+    globalName: 'mpsWorkbook',
   });
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -188,12 +228,26 @@ test('annual Excel uses the same background path and product imports preserve Ex
   await page.setContent('<main></main>');
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   const actual = await page.evaluate(async () => {
-    const source = [{ belong_base: '甲', material_code: '00001234', material_name: '=产品', sub_category: '水饺', stat_month: '2026-12', demand_qty: 0 }];
+    const source = [
+      {
+        belong_base: '甲',
+        material_code: '00001234',
+        material_name: '=产品',
+        sub_category: '水饺',
+        stat_month: '2026-12',
+        demand_qty: 0,
+      },
+    ];
     const bytes = await mpsWorkbook.workbookBytes([source, ['2026-12'], '甲'], { annual: true });
-    const csv = await mpsWorkbook.productFileText({ name: '年度.xlsx', arrayBuffer: async () => bytes.buffer });
+    const csv = await mpsWorkbook.productFileText({
+      name: '年度.xlsx',
+      arrayBuffer: async () => bytes.buffer,
+    });
     try {
       await mpsWorkbook.workbookBytes([source, ['2026-12'], '乙'], { annual: true });
-    } catch (error) { return { csv, error: error.message }; }
+    } catch (error) {
+      return { csv, error: error.message };
+    }
   });
   assert.match(actual.csv, /00001234,=产品,0,0/);
   assert.equal(actual.error, '年度明细超出当前基地或月份范围，请重新下载');
@@ -202,23 +256,32 @@ test('annual Excel uses the same background path and product imports preserve Ex
 test('exports started in a native dialog remain cancellable after the dialog closes', async (t) => {
   const { mpsComputePlugin } = await import('../scripts/mps-compute-build.mjs');
   const bundle = await build({
-    entryPoints: ['static/mps/source/workbook.js'], plugins: [await mpsComputePlugin()],
-    bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'mpsWorkbook',
+    entryPoints: ['static/mps/source/workbook.js'],
+    plugins: [await mpsComputePlugin()],
+    bundle: true,
+    write: false,
+    platform: 'browser',
+    format: 'iife',
+    globalName: 'mpsWorkbook',
   });
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
-  await page.setContent('<dialog><button>弹窗导出</button><button id="close">关闭原弹窗</button></dialog>');
+  await page.setContent(
+    '<dialog><button>弹窗导出</button><button id="close">关闭原弹窗</button></dialog>',
+  );
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.evaluate(() => {
     const dialog = document.querySelector('dialog');
     dialog.showModal();
     document.querySelector('#close').onclick = () => dialog.close();
     dialog.querySelector('button').onclick = () => {
-      globalThis.exportResult = mpsWorkbook.downloadWorkbook('弹窗结果.xlsx', async ({ signal }) => {
-        while (!signal.aborted) await new Promise((resolve) => setTimeout(resolve, 10));
-        signal.throwIfAborted();
-      }).catch((error) => error.name);
+      globalThis.exportResult = mpsWorkbook
+        .downloadWorkbook('弹窗结果.xlsx', async ({ signal }) => {
+          while (!signal.aborted) await new Promise((resolve) => setTimeout(resolve, 10));
+          signal.throwIfAborted();
+        })
+        .catch((error) => error.name);
     };
   });
   await page.getByRole('button', { name: '弹窗导出' }).click();

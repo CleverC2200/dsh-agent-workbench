@@ -12,7 +12,8 @@ export function runWorkbookTask(operation, payload, { signal, onProgress = () =>
       reject(error);
       return;
     }
-    let pending, stopped = false;
+    let pending,
+      stopped = false;
     const finish = (error, result) => {
       if (stopped) return;
       stopped = true;
@@ -38,30 +39,34 @@ export function runWorkbookTask(operation, payload, { signal, onProgress = () =>
         waiting?.resolve();
       } else finish(null, data.result);
     };
-    const send = (data, transfer = []) => new Promise((resolve, reject) => {
-      if (stopped) return reject(signal?.reason ?? new DOMException('已取消导出', 'AbortError'));
-      pending = { resolve, reject };
-      worker.postMessage(data, transfer);
-    });
+    const send = (data, transfer = []) =>
+      new Promise((resolve, reject) => {
+        if (stopped) return reject(signal?.reason ?? new DOMException('已取消导出', 'AbortError'));
+        pending = { resolve, reject };
+        worker.postMessage(data, transfer);
+      });
     const prepare = async () => {
       if (operation === 'product') {
         await send({ type: 'init', operation, payload }, [payload]);
       } else {
-        const tables = operation === 'annual'
-          ? [{ rows: payload[0] }]
-          : payload;
-        const header = operation === 'annual'
-          ? [[], ...payload.slice(1)]
-          : tables.map(({ name, columns }) => ({ name, columns, rows: [] }));
+        const tables = operation === 'annual' ? [{ rows: payload[0] }] : payload;
+        const header =
+          operation === 'annual'
+            ? [[], ...payload.slice(1)]
+            : tables.map(({ name, columns }) => ({ name, columns, rows: [] }));
         await send({ type: 'init', operation, payload: header });
         const total = tables.reduce((sum, table) => sum + table.rows.length, 0);
         let completed = 0;
         for (let table = 0; table < tables.length; table++) {
           const { rows, columns } = tables[table];
           for (let start = 0; start < rows.length; start += 128) {
-            const chunk = rows.slice(start, start + 128).map((row) => columns
-              ? Object.fromEntries(columns.map((column) => [column, row[column] ?? '']))
-              : row);
+            const chunk = rows
+              .slice(start, start + 128)
+              .map((row) =>
+                columns
+                  ? Object.fromEntries(columns.map((column) => [column, row[column] ?? '']))
+                  : row,
+              );
             await send({ type: 'rows', table, rows: chunk });
             completed += chunk.length;
             onProgress(`准备数据 ${completed}/${total} 行`);

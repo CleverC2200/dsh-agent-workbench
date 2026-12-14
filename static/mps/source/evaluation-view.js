@@ -602,121 +602,132 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                       : plan.summary.totalRows
                         ? '暂无单品月份满足排产条件，缺项待补'
                         : '缺需求单品范围，尚未生成排产';
-    const exportPlan = () => downloadWorkbook(
-      `${draft.month}-${step === 'report' ? '产销存结果' : '求解结果'}.xlsx`,
-      async ({ signal, onProgress }) => {
-      const inputRows = active ? reportRows : [];
-      const rows = [];
-      for (let start = 0; start < inputRows.length; start += 128) {
-      signal.throwIfAborted();
-      rows.push(...inputRows.slice(start, start + 128).map((row) => ({
-        评估版本: draft.name,
-        计算范围: plan.partial ? '部分可计算，待定单品已排除' : '当前参与范围',
-        排除单品记录数: plan.excludedShipments?.length ?? 0,
-        结果时间: stamp,
-        月份: row.month,
-        ...(festival ? { 推算口径: demandBasisLabel(festival, row.month, row.category) } : {}),
-        基地: row.base,
-        大类: row.category,
-        系列: row.series,
-        物料组: row.group,
-        产品编码: row.code,
-        产品名称: row.name,
-        历史参考物料编码: row.historyCode || row.code,
-        历史参考物料名称: referenceName(row.historyCode || row.code),
-        历史源数量: row.historyReferenceQuantity,
-        自身历史源数量: row.historyOwnQuantity,
-        自身历史源记录数: row.historyOwnRows,
-        替换品历史源记录数: row.historyReferenceRows,
-        历史合计数量: row.historyQuantity,
-        替换系数: row.historyCode ? (row.historyFactor === undefined ? 1 : row.historyFactor) : '',
-        ...Object.fromEntries(
-          plannedFields.map((field, index) => [
-            labels[index],
-            step === 'report' ? displayValue(row, field) : row[field],
-          ]),
-        ),
-        ...delistedDownloadFields(row),
-        期初库存来源: row.openingInventorySource,
-        既有库存变动来源: row.inventoryMovementSource,
-        既有库存变动状态: row.inventoryMovementState,
-        需求已满足量: row.fulfilledDemand,
-        ODM默认计划到货吨数: row.odmArrivalTons,
-        ODM估算说明: row.odmBasis,
-        供应满足率: row.fulfillment,
-        有效目标周转天数: row.safetyDays,
-        周转天数口径: turnoverDaysSources[row.safetyDaysSource],
-        源目标周转天数: row.turnoverPolicy?.sourceDays,
-        ...inventoryDependencyFields(row),
-        状态: reportStatus(row),
-        问题分类: row.reportIssueKinds?.join('；'),
-        来源标签: row.supplyTags,
-        标签所属月: row.supplySourceMonth,
-        异常说明: (issuesByRow.get(JSON.stringify([row.month, row.base, row.code])) ?? [])
-          .map((issue) => issue.reason)
-          .join('；'),
-        需人工补齐: [
-          ...new Set(
-            (issuesByRow.get(JSON.stringify([row.month, row.base, row.code])) ?? []).map(
-              (issue) => issue.action,
-            ),
-          ),
-        ].join('；'),
-      })));
-      onProgress(`整理导出字段 ${Math.min(start + 128, inputRows.length)}/${inputRows.length} 行`);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-      signal.throwIfAborted();
-      const sheets = [];
-      if (rows.length)
-        sheets.push({
-          name: step === 'report' ? '产销存结果' : '求解结果',
-          columns: [
-            '评估版本',
-            '计算范围',
-            '排除单品记录数',
-            '结果时间',
-            '月份',
-            ...(festival ? ['推算口径'] : []),
-            '基地',
-            '大类',
-            '系列',
-            '物料组',
-            '产品编码',
-            '产品名称',
-            '历史参考物料编码',
-            '历史参考物料名称',
-            '历史源数量',
-            '自身历史源数量',
-            '自身历史源记录数',
-            '替换品历史源记录数',
-            '历史合计数量',
-            '替换系数',
-            ...labels,
-            ...delistedDownloadColumns,
-            '期初库存来源',
-            '既有库存变动来源',
-            '需求已满足量',
-            'ODM默认计划到货吨数',
-            'ODM估算说明',
-            '供应满足率',
-            '有效目标周转天数',
-            '周转天数口径',
-            '源目标周转天数',
-            ...inventoryDependencyColumns,
-            '状态',
-            '问题分类',
-            '来源标签',
-            '标签所属月',
-            '异常说明',
-            '需人工补齐',
-          ],
-          rows,
-        });
-      if (getReferenceSheet) sheets.push(getReferenceSheet());
-      return sheets;
-      },
-    );
+    const exportPlan = () =>
+      downloadWorkbook(
+        `${draft.month}-${step === 'report' ? '产销存结果' : '求解结果'}.xlsx`,
+        async ({ signal, onProgress }) => {
+          const inputRows = active ? reportRows : [];
+          const rows = [];
+          for (let start = 0; start < inputRows.length; start += 128) {
+            signal.throwIfAborted();
+            rows.push(
+              ...inputRows.slice(start, start + 128).map((row) => ({
+                评估版本: draft.name,
+                计算范围: plan.partial ? '部分可计算，待定单品已排除' : '当前参与范围',
+                排除单品记录数: plan.excludedShipments?.length ?? 0,
+                结果时间: stamp,
+                月份: row.month,
+                ...(festival
+                  ? { 推算口径: demandBasisLabel(festival, row.month, row.category) }
+                  : {}),
+                基地: row.base,
+                大类: row.category,
+                系列: row.series,
+                物料组: row.group,
+                产品编码: row.code,
+                产品名称: row.name,
+                历史参考物料编码: row.historyCode || row.code,
+                历史参考物料名称: referenceName(row.historyCode || row.code),
+                历史源数量: row.historyReferenceQuantity,
+                自身历史源数量: row.historyOwnQuantity,
+                自身历史源记录数: row.historyOwnRows,
+                替换品历史源记录数: row.historyReferenceRows,
+                历史合计数量: row.historyQuantity,
+                替换系数: row.historyCode
+                  ? row.historyFactor === undefined
+                    ? 1
+                    : row.historyFactor
+                  : '',
+                ...Object.fromEntries(
+                  plannedFields.map((field, index) => [
+                    labels[index],
+                    step === 'report' ? displayValue(row, field) : row[field],
+                  ]),
+                ),
+                ...delistedDownloadFields(row),
+                期初库存来源: row.openingInventorySource,
+                既有库存变动来源: row.inventoryMovementSource,
+                既有库存变动状态: row.inventoryMovementState,
+                需求已满足量: row.fulfilledDemand,
+                ODM默认计划到货吨数: row.odmArrivalTons,
+                ODM估算说明: row.odmBasis,
+                供应满足率: row.fulfillment,
+                有效目标周转天数: row.safetyDays,
+                周转天数口径: turnoverDaysSources[row.safetyDaysSource],
+                源目标周转天数: row.turnoverPolicy?.sourceDays,
+                ...inventoryDependencyFields(row),
+                状态: reportStatus(row),
+                问题分类: row.reportIssueKinds?.join('；'),
+                来源标签: row.supplyTags,
+                标签所属月: row.supplySourceMonth,
+                异常说明: (issuesByRow.get(JSON.stringify([row.month, row.base, row.code])) ?? [])
+                  .map((issue) => issue.reason)
+                  .join('；'),
+                需人工补齐: [
+                  ...new Set(
+                    (issuesByRow.get(JSON.stringify([row.month, row.base, row.code])) ?? []).map(
+                      (issue) => issue.action,
+                    ),
+                  ),
+                ].join('；'),
+              })),
+            );
+            onProgress(
+              `整理导出字段 ${Math.min(start + 128, inputRows.length)}/${inputRows.length} 行`,
+            );
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+          signal.throwIfAborted();
+          const sheets = [];
+          if (rows.length)
+            sheets.push({
+              name: step === 'report' ? '产销存结果' : '求解结果',
+              columns: [
+                '评估版本',
+                '计算范围',
+                '排除单品记录数',
+                '结果时间',
+                '月份',
+                ...(festival ? ['推算口径'] : []),
+                '基地',
+                '大类',
+                '系列',
+                '物料组',
+                '产品编码',
+                '产品名称',
+                '历史参考物料编码',
+                '历史参考物料名称',
+                '历史源数量',
+                '自身历史源数量',
+                '自身历史源记录数',
+                '替换品历史源记录数',
+                '历史合计数量',
+                '替换系数',
+                ...labels,
+                ...delistedDownloadColumns,
+                '期初库存来源',
+                '既有库存变动来源',
+                '需求已满足量',
+                'ODM默认计划到货吨数',
+                'ODM估算说明',
+                '供应满足率',
+                '有效目标周转天数',
+                '周转天数口径',
+                '源目标周转天数',
+                ...inventoryDependencyColumns,
+                '状态',
+                '问题分类',
+                '来源标签',
+                '标签所属月',
+                '异常说明',
+                '需人工补齐',
+              ],
+              rows,
+            });
+          if (getReferenceSheet) sheets.push(getReferenceSheet());
+          return sheets;
+        },
+      );
     const formula = (row, field) => {
       const value = (item) => (item == null ? '未提供' : String(item));
       const missing = reportMissing(row).join('；');
