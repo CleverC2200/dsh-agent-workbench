@@ -742,7 +742,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
               ],
               rows,
             });
-          if (getReferenceSheet) sheets.push(getReferenceSheet());
+          if (getReferenceSheet) sheets.push(await getReferenceSheet({ signal, onProgress }));
           return sheets;
         },
       );

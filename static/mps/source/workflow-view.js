@@ -910,7 +910,7 @@ export function createWorkflow(
       row.gapTons,
       resourceStatus[row.status] ?? '未评估',
     ];
-    const workflowExport = (exportFields, includeCategory = false) => {
+    const workflowExport = (exportFields, includeCategory = false, options) => {
       const shipmentByProduct = new Map(
         (result.comparisonSources?.shipment ?? []).map((row) => [
           JSON.stringify([row['基地'], row['产品编码']]),
@@ -989,7 +989,7 @@ export function createWorkflow(
           '未评估原因',
         ]),
       ];
-      const rows = filtered.map((row) => {
+      const projectRow = (row) => {
         const shipment = shipmentByProduct.get(JSON.stringify([row.base, row.code]));
         const forecast = forecastByMonth.get(JSON.stringify([row.month, row.base, row.code]));
         const adjustment = row.quantityAdjusted
@@ -1097,114 +1097,133 @@ export function createWorkflow(
           )?.source?.readAt,
           未评估原因: status(row, exportFields),
         };
-      });
-      rows.unshift(
-        ...categoryRows.map((row) => {
-          const compare = result.categoryComparisons?.find(
-            (item) => item.category === row.category,
-          );
-          return {
-            评估版本: draft.name,
-            评估月份: draft.month,
-            计算范围: result.partial ? '部分可计算，待定单品已排除' : '当前参与范围',
-            相对月份: `M+${result.months.indexOf(row.month) + 1}`,
-            粒度: row.month === result.months[3] ? 'M+4大类，仅供库存参考' : '大类',
-            月份: row.month,
-            大类: row.category,
-            需求数量: row.quantity,
-            系统大类需求: row.systemQuantity,
-            大类未分配需求: row.unallocatedQuantity,
-            大类调整状态: row.adjusted ? '基地SKU修正汇总' : '系统值',
-            本月预估发货: compare?.shipment.quantity,
-            本月预估发货已知小计: compare?.shipment.knownQuantity,
-            本月预估发货完整性: compare?.shipment.excluded
-              ? '当前参与范围，另有单品已排除'
-              : compare?.shipment.quantity != null
-                ? '完整'
-                : compare?.shipment.knownQuantity != null
-                  ? '已知小计'
-                  : '缺项',
-            本月预估发货缺项数: compare?.shipment.missingCount,
-            本月预估发货缺项原因: compare?.shipment.issues.join('；'),
-            模型预测数量: compare?.forecast[row.month]?.quantity,
-            模型已知小计: compare?.forecast[row.month]?.knownQuantity,
-            来源: '①大类需求',
-            未评估原因: row.missing.join('、') || '已计算',
-          };
-        }),
-      );
-      if (
-        includeCategory &&
-        (draft.adjustments?.history?.length || draft.adjustments?.quantities?.length)
-      )
-        rows.push({
-          评估版本: draft.name,
-          评估月份: draft.month,
-          粒度: '全部调整记录',
-          全部调整记录: JSON.stringify(draft.adjustments?.history ?? []),
-          固定数量调整: JSON.stringify(draft.adjustments?.quantities ?? []),
-        });
-      if (!includeCategory) {
-        rows.push(
-          ...resourceLoads.map((row) => ({
-            评估版本: draft.name,
-            评估月份: draft.month,
-            粒度: '资源负荷与缺口',
-            月份: row.month,
-            基地: row.base,
-            ...Object.fromEntries(
-              resourceColumns.map((key, index) => [key, resourceValues(row)[index]]),
-            ),
-            来源: sourceText,
-            未评估原因: row.missing.join('、') || '已评估',
-          })),
+      };
+      const finish = (rows) => {
+        rows.unshift(
+          ...categoryRows.map((row) => {
+            const compare = result.categoryComparisons?.find(
+              (item) => item.category === row.category,
+            );
+            return {
+              评估版本: draft.name,
+              评估月份: draft.month,
+              计算范围: result.partial ? '部分可计算，待定单品已排除' : '当前参与范围',
+              相对月份: `M+${result.months.indexOf(row.month) + 1}`,
+              粒度: row.month === result.months[3] ? 'M+4大类，仅供库存参考' : '大类',
+              月份: row.month,
+              大类: row.category,
+              需求数量: row.quantity,
+              系统大类需求: row.systemQuantity,
+              大类未分配需求: row.unallocatedQuantity,
+              大类调整状态: row.adjusted ? '基地SKU修正汇总' : '系统值',
+              本月预估发货: compare?.shipment.quantity,
+              本月预估发货已知小计: compare?.shipment.knownQuantity,
+              本月预估发货完整性: compare?.shipment.excluded
+                ? '当前参与范围，另有单品已排除'
+                : compare?.shipment.quantity != null
+                  ? '完整'
+                  : compare?.shipment.knownQuantity != null
+                    ? '已知小计'
+                    : '缺项',
+              本月预估发货缺项数: compare?.shipment.missingCount,
+              本月预估发货缺项原因: compare?.shipment.issues.join('；'),
+              模型预测数量: compare?.forecast[row.month]?.quantity,
+              模型已知小计: compare?.forecast[row.month]?.knownQuantity,
+              来源: '①大类需求',
+              未评估原因: row.missing.join('、') || '已计算',
+            };
+          }),
         );
-        if (result.summary)
+        if (
+          includeCategory &&
+          (draft.adjustments?.history?.length || draft.adjustments?.quantities?.length)
+        )
           rows.push({
             评估版本: draft.name,
             评估月份: draft.month,
-            粒度: '全版本汇总，需求推导参考',
-            计算范围: result.partial ? '部分可计算，完整范围总量未知' : '当前参与范围',
-            已知生产吨数小计: result.summary.knownRequiredProductionTons,
-            完整生产吨数: result.summary.requiredProductionTons,
-            已评估行数: result.summary.evaluatedRows,
-            总行数: result.summary.totalRows,
-            未评估原因: result.summary.missing.join('、') || '完整',
+            粒度: '全部调整记录',
+            全部调整记录: JSON.stringify(draft.adjustments?.history ?? []),
+            固定数量调整: JSON.stringify(draft.adjustments?.quantities ?? []),
           });
-      }
-      if (includeCategory)
-        rows.push(
-          ...(result.excludedCategoryDemand ?? []).map((row) => ({
-            评估版本: draft.name,
-            评估月份: draft.month,
-            粒度: '池外大类需求，未参与计算',
-            月份: row.month,
-            大类: row.category,
-            需求数量: row.quantity,
-            系统大类需求: row.systemQuantity,
-            未评估原因: row.reason,
-          })),
-        );
-      if (!rows.length)
-        rows.push({
-          评估版本: draft.name,
-          评估月份: draft.month,
-          来源: sourceText,
-          未评估原因: result.missing.join('、') || '暂无输入，未评估',
-        });
-      if (!includeCategory)
-        rows.push(
-          ...inputGaps
-            .filter(([, , period]) => !period || !month || period === month)
-            .map(([item, reason]) => ({
+        if (!includeCategory) {
+          rows.push(
+            ...resourceLoads.map((row) => ({
               评估版本: draft.name,
               评估月份: draft.month,
-              粒度: '实际输入缺项',
-              来源: item,
-              未评估原因: reason,
+              粒度: '资源负荷与缺口',
+              月份: row.month,
+              基地: row.base,
+              ...Object.fromEntries(
+                resourceColumns.map((key, index) => [key, resourceValues(row)[index]]),
+              ),
+              来源: sourceText,
+              未评估原因: row.missing.join('、') || '已评估',
             })),
-        );
-      return { columns, rows };
+          );
+          if (result.summary)
+            rows.push({
+              评估版本: draft.name,
+              评估月份: draft.month,
+              粒度: '全版本汇总，需求推导参考',
+              计算范围: result.partial ? '部分可计算，完整范围总量未知' : '当前参与范围',
+              已知生产吨数小计: result.summary.knownRequiredProductionTons,
+              完整生产吨数: result.summary.requiredProductionTons,
+              已评估行数: result.summary.evaluatedRows,
+              总行数: result.summary.totalRows,
+              未评估原因: result.summary.missing.join('、') || '完整',
+            });
+        }
+        if (includeCategory)
+          rows.push(
+            ...(result.excludedCategoryDemand ?? []).map((row) => ({
+              评估版本: draft.name,
+              评估月份: draft.month,
+              粒度: '池外大类需求，未参与计算',
+              月份: row.month,
+              大类: row.category,
+              需求数量: row.quantity,
+              系统大类需求: row.systemQuantity,
+              未评估原因: row.reason,
+            })),
+          );
+        if (!rows.length)
+          rows.push({
+            评估版本: draft.name,
+            评估月份: draft.month,
+            来源: sourceText,
+            未评估原因: result.missing.join('、') || '暂无输入，未评估',
+          });
+        if (!includeCategory)
+          rows.push(
+            ...inputGaps
+              .filter(([, , period]) => !period || !month || period === month)
+              .map(([item, reason]) => ({
+                评估版本: draft.name,
+                评估月份: draft.month,
+                粒度: '实际输入缺项',
+                来源: item,
+                未评估原因: reason,
+              })),
+          );
+        return { columns, rows };
+      };
+      if (!options) return finish(filtered.map(projectRow));
+      return (async () => {
+        const rows = [];
+        for (let start = 0; start < filtered.length; start += 128) {
+          options.signal?.throwIfAborted();
+          for (const row of filtered.slice(start, start + 128)) {
+            const values = projectRow(row);
+            rows.push(columns.map((column) => values[column] ?? ''));
+          }
+          options.onProgress?.(
+            `整理需求推导参考 ${Math.min(start + 128, filtered.length)}/${filtered.length} 行`,
+          );
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        options.signal?.throwIfAborted();
+        return finish(rows);
+      })();
     };
     const filterBar = h(
       'div',
@@ -1831,7 +1850,10 @@ export function createWorkflow(
                 preparingInputs,
                 error: evaluationError,
                 onExecute: executeEvaluation,
-                getReferenceSheet: () => ({ name: '需求推导参考', ...workflowExport(planFields) }),
+                getReferenceSheet: async (options) => ({
+                  name: '需求推导参考',
+                  ...(await workflowExport(planFields, false, options)),
+                }),
                 filters: { base, month, category, categories: viewCategories, search, onlyMissing },
                 table,
                 card,
