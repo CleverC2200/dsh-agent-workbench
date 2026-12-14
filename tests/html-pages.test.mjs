@@ -52,7 +52,7 @@ function context(t) {
 }
 test('the existing regional menu declares its original interpreter resource without a second page', async (t) => {
   const pages = new HtmlPages(context(t), '', async () => '<picker-fixture>');
-  await pages.registerHtml([resolve('static/regional')]);
+  await pages.registerHtml([assetPath('static/regional')]);
   assert.deepEqual(
     pages.list().map(({ id, pluginId, resourceId }) => ({ id, pluginId, resourceId })),
     [
@@ -164,7 +164,7 @@ test('the received category artifact exposes one original page and its original 
 
 test('the received MPS keeps one original menu entry with its original selectable resource identity', async (t) => {
   const pages = new HtmlPages(context(t), '', async () => '<picker-fixture>');
-  await pages.registerHtml([resolve('static/mps')]);
+  await pages.registerHtml([assetPath('static/mps')]);
   assert.deepEqual(
     pages.list().map((page) => ({ id: page.id, resourceId: page.resourceId })),
     [{ id: 'plan-category-production', resourceId: 'gea-html-inventory-mps' }],

@@ -1,7 +1,7 @@
 import { syncAgentResources, outputPath, reuseInventoryPages } from './build-output.mjs';
 
 import { build } from 'esbuild';
-import { readFile, writeFile, mkdir, cp, glob } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, cp, glob, realpath } from 'node:fs/promises';
 import { resolve, relative } from 'node:path';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
@@ -24,6 +24,8 @@ async function pageKey(id) {
       root,
       [
         'package-lock.json',
+        'tsconfig.json',
+        'scripts/build-output.mjs',
         'scripts/build-inventory*.mjs',
         'scripts/sql-config-build.mjs',
         'theme/tokens.css',
@@ -52,7 +54,22 @@ async function reusePage(id, key, out) {
   try {
     const receipt = await readFile(resolve(previous, 'build-inputs.json'), 'utf8');
     const record = JSON.parse(receipt);
-    if (record?.pageKey !== key) return false;
+    if (
+      record?.pageKey !== key ||
+      !record.inputs ||
+      record.inputsSha256 !== digest(JSON.stringify(record.inputs))
+    )
+      return false;
+    for (const [input, hash] of Object.entries(record.inputs ?? {})) {
+      if (!input.startsWith('../inventory-')) continue;
+      const path = resolve(root, 'business/inventory-' + id, input);
+      if (
+        !relative(resolve(root, 'business'), path).startsWith('inventory-') ||
+        (await realpath(path)) !== path ||
+        digest(await readFile(path)) !== hash
+      )
+        return false;
+    }
     const html = await readFile(resolve(previous, 'index.html'));
     if (record.htmlSha256 !== digest(html)) return false;
     await mkdir(out, { recursive: true });
@@ -283,7 +300,11 @@ export async function buildInventory(id, sourceCommit) {
       {
         sourceCommit,
         ...(key
-          ? { pageKey: key, htmlSha256: digest(await readFile(resolve(out, 'index.html'))) }
+          ? {
+              pageKey: key,
+              inputsSha256: digest(JSON.stringify(inputs)),
+              htmlSha256: digest(await readFile(resolve(out, 'index.html'))),
+            }
           : {}),
         ...(computeExport
           ? {

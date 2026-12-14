@@ -18,8 +18,11 @@ test('confirmed submissions are marked and expose no processing or deferral butt
     entryUrl: 'https://fixture.invalid/entry?reference=one',
   });
   const text = JSON.stringify(card);
-  assert.match(text, /已提交/);
-  assert.match(text, /请勿重复提交/);
+  assert.match(text, /已处理/);
+  assert.deepEqual(
+    packagedCard(input, { entryUrl: 'https://fixture.invalid/entry?reference=one' }),
+    card,
+  );
   const buttons = [];
   const visit = (node) => {
     if (!node || typeof node !== 'object') return;
@@ -35,7 +38,7 @@ test('confirmed submissions are marked and expose no processing or deferral butt
         { entryUrl: 'https://fixture.invalid/entry?reference=one' },
       ),
     );
-    assert.doesNotMatch(pending, /本次提交已完成/);
+    assert.doesNotMatch(pending, /已处理|本次提交已完成/);
   }
 });
 
