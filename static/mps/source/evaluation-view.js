@@ -231,6 +231,14 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
       'EvaluationOverview.expanded',
       {},
     );
+    const disclosureNodes = react.useRef(new Map());
+    const problemOrigin = react.useRef(null);
+    const [anomalyKind, setAnomalyKind] = useStepViewField(
+      react,
+      view,
+      'EvaluationOverview.anomalyKind',
+      '',
+    );
     const [reportOpen, setReportOpen] = react.useState(null);
     const [detailSelection, setDetailSelection] = useStepViewField(
       react,
@@ -492,6 +500,10 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         'details',
         {
           className: 'wf-plan-disclosure mps-report-details',
+          ref: (node) => {
+            if (node) disclosureNodes.current.set(name, node);
+            else disclosureNodes.current.delete(name);
+          },
           open: Boolean(expanded[name]),
           onToggle: (event) => {
             if (event.target === event.currentTarget)
@@ -500,7 +512,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         },
         h(
           'summary',
-          null,
+          { tabIndex: 0 },
           name,
           count === null ? null : h('span', { className: 'dc-count' }, `${count}条`),
         ),
@@ -975,6 +987,27 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         h(
           'div',
           { className: 'mps-report-actions' },
+          plan &&
+            h(
+              'span',
+              { className: 'wf-result-scope' },
+              `整轮 ${plan.summary.totalRows} · 筛选 ${reportRows.length} 条`,
+            ),
+          plan &&
+            h(
+              CalculationHelp,
+              { label: '范围说明', title: '结果与下载范围' },
+              h(
+                'p',
+                null,
+                `整轮按需求单品月份统计。当前筛选含 ${demandRows.length} 个需求单品月份及调拨承接生产记录。`,
+              ),
+              h(
+                'p',
+                null,
+                '结果明细与分层汇总下载包含当前筛选的全部记录，不限当前页。分类问题下载另受问题分类筛选；各分类可重叠。',
+              ),
+            ),
           h(
             'span',
             { className: 'dc-card-note' },
@@ -1013,6 +1046,67 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         table,
         numberText,
       });
+    const defaultedTurnoverRows = react.useMemo(
+      () => plan?.rows.filter((row) => row.safetyDaysSource === 'missing-turnover-days-zero') ?? [],
+      [plan],
+    );
+    const anomalyIndex = react.useMemo(() => {
+      const byKey = new Map();
+      for (const row of demandRows) {
+        if (!row.planMissing.length && !(row.unfulfilled > 0) && !row.reportIssueKinds?.length)
+          continue;
+        const key = JSON.stringify([row.month, row.base, row.code]);
+        const previous = byKey.get(key);
+        byKey.set(
+          key,
+          previous
+            ? {
+                ...row,
+                planMissing: [...new Set([...previous.planMissing, ...row.planMissing])],
+                unfulfilled: Math.max(previous.unfulfilled ?? 0, row.unfulfilled ?? 0),
+                reportIssueKinds: [
+                  ...new Set([
+                    ...(previous.reportIssueKinds ?? []),
+                    ...(row.reportIssueKinds ?? []),
+                  ]),
+                ],
+              }
+            : row,
+        );
+      }
+      const rows = [...byKey.values()];
+      const groups = { 未评估: [], 供应不足: [], 报表问题: [] };
+      for (const row of rows) {
+        if (row.planMissing.length) groups['未评估'].push(row);
+        if (row.unfulfilled > 0) groups['供应不足'].push(row);
+        if (row.reportIssueKinds?.length) groups['报表问题'].push(row);
+      }
+      return { rows, groups };
+    }, [demandRows]);
+    const anomalyRows = anomalyIndex.rows;
+    const selectedAnomalies = anomalyIndex.groups[anomalyKind] ?? anomalyRows;
+    const openProblem = (event, name) => {
+      problemOrigin.current = event.currentTarget;
+      setExpanded((value) => ({ ...value, [name]: true }));
+      requestAnimationFrame(() => {
+        const summary = disclosureNodes.current.get(name)?.querySelector('summary');
+        summary?.focus({ preventScroll: true });
+        summary?.scrollIntoView({ block: 'nearest' });
+      });
+    };
+    const returnToProblems = () =>
+      problemOrigin.current &&
+      h(
+        'button',
+        {
+          type: 'button',
+          onClick: () => {
+            problemOrigin.current?.focus({ preventScroll: true });
+            problemOrigin.current?.scrollIntoView({ block: 'nearest' });
+          },
+        },
+        '返回异常分类',
+      );
     const issueCounts = Map.groupBy(issues, (row) => row.kind);
     const problems = () =>
       card(
@@ -1020,6 +1114,56 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         h(
           react.Fragment,
           null,
+          h(
+            'div',
+            {
+              className: 'wf-anomaly-summary',
+              role: 'group',
+              'aria-label': '当前筛选的异常单品月份',
+            },
+            h('strong', null, `异常合计 ${anomalyRows.length} 个单品月份`),
+            Object.entries(anomalyIndex.groups).map(([kind, rows]) =>
+              h(
+                'button',
+                {
+                  key: kind,
+                  type: 'button',
+                  disabled: !rows.length,
+                  onClick: (event) => {
+                    setAnomalyKind(kind);
+                    setDetailPages((value) => ({ ...value, anomalyRows: 0 }));
+                    openProblem(event, '查看异常单品明细');
+                  },
+                },
+                `${kind} ${rows.length}`,
+              ),
+            ),
+            h(
+              CalculationHelp,
+              { label: '异常统计说明', title: '异常统计说明' },
+              h(
+                'p',
+                null,
+                '分类可重叠。合计按月份、基地、产品去重。数量打开当前月份、基地与产品范围内的明细。',
+              ),
+            ),
+          ),
+          anomalyKind &&
+            disclosure('查看异常单品明细', selectedAnomalies.length, () =>
+              h(
+                react.Fragment,
+                null,
+                h('strong', null, anomalyKind || '全部异常'),
+                paginate(
+                  '异常单品明细',
+                  ['月份', '基地', '产品编码', '产品名称', '状态'],
+                  selectedAnomalies,
+                  'anomalyRows',
+                  (row) => [row.month, row.base, row.code, row.name, reportStatus(row)],
+                ),
+                returnToProblems(),
+              ),
+            ),
           issueCounts.size
             ? h(
                 'ul',
@@ -1030,8 +1174,18 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                     h(
                       'li',
                       { key: kind },
-                      h('span', null, kind),
-                      h('strong', null, numberText(issueCounts.get(kind).length)),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          onClick: (event) => {
+                            setIssueKind(kind);
+                            setDetailPages((value) => ({ ...value, classifiedIssues: 0 }));
+                            openProblem(event, '查看分类问题明细');
+                          },
+                        },
+                        `${kind} ${numberText(issueCounts.get(kind).length)}`,
+                      ),
                     ),
                   ),
               )
@@ -1082,43 +1236,48 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
             '查看分类问题明细',
             issues.length,
             () =>
-              paginate(
-                '分类问题明细',
-                ['需求月份', '问题分类', '基地', '产品编码', '源值与证据', '产品名称'],
-                selectedIssues,
-                'classifiedIssues',
-                (row) => [
-                  row.month,
-                  row.kind,
-                  row.base,
-                  row.code,
-                  h(
-                    react.Fragment,
-                    null,
-                    h('span', { className: 'wf-evidence-preview' }, row.reason),
+              h(
+                react.Fragment,
+                null,
+                paginate(
+                  '分类问题明细',
+                  ['需求月份', '问题分类', '基地', '产品编码', '源值与证据', '产品名称'],
+                  selectedIssues,
+                  'classifiedIssues',
+                  (row) => [
+                    row.month,
+                    row.kind,
+                    row.base,
+                    row.code,
                     h(
-                      CalculationHelp,
-                      {
-                        label: '查看证据',
-                        title: `${row.month} ${row.base} ${row.code} · ${row.kind}`,
-                      },
-                      h('p', { className: 'wf-evidence-text' }, row.reason),
-                      row.causeGroupId && h('p', null, `上游原因组 ${row.causeGroupId}`),
+                      react.Fragment,
+                      null,
+                      h('span', { className: 'wf-evidence-preview' }, row.reason),
                       h(
-                        'p',
-                        null,
-                        `来源标签 / 所属月 · ${row.tags || '未提供'} / ${row.sourceMonth || '未提供'}`,
+                        CalculationHelp,
+                        {
+                          label: '查看证据',
+                          title: `${row.month} ${row.base} ${row.code} · ${row.kind}`,
+                        },
+                        h('p', { className: 'wf-evidence-text' }, row.reason),
+                        row.causeGroupId && h('p', null, `上游原因组 ${row.causeGroupId}`),
+                        h(
+                          'p',
+                          null,
+                          `来源标签 / 所属月 · ${row.tags || '未提供'} / ${row.sourceMonth || '未提供'}`,
+                        ),
+                        h(
+                          'p',
+                          { className: 'wf-evidence-text' },
+                          `源表 / 字段 · ${row.sourceTable} / ${row.sourceFields}`,
+                        ),
+                        h('p', { className: 'wf-evidence-text' }, `核对处理 · ${row.action}`),
                       ),
-                      h(
-                        'p',
-                        { className: 'wf-evidence-text' },
-                        `源表 / 字段 · ${row.sourceTable} / ${row.sourceFields}`,
-                      ),
-                      h('p', { className: 'wf-evidence-text' }, `核对处理 · ${row.action}`),
                     ),
-                  ),
-                  row.name,
-                ],
+                    row.name,
+                  ],
+                ),
+                returnToProblems(),
               ),
             h(
               'label',
@@ -1291,6 +1450,27 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         h(
           'div',
           { className: 'mps-report-actions' },
+          plan &&
+            h(
+              'span',
+              { className: 'wf-result-scope' },
+              `整轮 ${plan.summary.totalRows} · 筛选 ${reportRows.length} 条`,
+            ),
+          plan &&
+            h(
+              CalculationHelp,
+              { label: '范围说明', title: '结果与下载范围' },
+              h(
+                'p',
+                null,
+                `整轮按需求单品月份统计。当前筛选含 ${demandRows.length} 个需求单品月份及调拨承接生产记录。`,
+              ),
+              h(
+                'p',
+                null,
+                '结果明细与分层汇总下载包含当前筛选的全部记录，不限当前页。分类问题下载另受问题分类筛选；各分类可重叠。',
+              ),
+            ),
           h(
             'button',
             {
@@ -1308,15 +1488,32 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
       ),
       error ? h('p', { role: 'alert' }, error) : null,
       storageError ? h('p', { role: 'alert' }, storageError) : null,
-      plan?.rows.some((row) => row.safetyDaysSource === 'missing-turnover-days-zero')
-        ? h(
+      defaultedTurnoverRows.length > 0 &&
+        h(
+          CalculationHelp,
+          {
+            label: `周转待补 ${defaultedTurnoverRows.length} 项，暂按 0 天`,
+            title: '周转天数待补记录',
+          },
+          h(
             'p',
-            { className: 'wf-note', role: 'status' },
-            `本轮${plan.rows.filter((row) => row.safetyDaysSource === 'missing-turnover-days-zero').length}个单品月份暂按 0 天计算目标库存，可在第 5 步补齐。`,
-          )
-        : null,
+            null,
+            '本轮缺少源目标周转天数的记录暂按 0 天计算，与明确填写 0 天的记录分开统计。请在第 5 步补齐后重新评估。',
+          ),
+          paginate(
+            '周转天数待补记录',
+            ['月份', '基地', '产品编码', '产品名称'],
+            defaultedTurnoverRows,
+            'defaultedTurnover',
+            (row) => [row.month, row.base, row.code, row.name],
+          ),
+        ),
       !plan
-        ? step === 'report' && h('p', { className: 'wf-note' }, '请先在第 6 步执行评估。')
+        ? step === 'report' &&
+            !loadingSavedResult &&
+            !preparingInputs &&
+            !executing &&
+            h('p', { className: 'wf-note' }, '请先在第 6 步执行评估。')
         : step === 'report'
           ? h(
               react.Fragment,

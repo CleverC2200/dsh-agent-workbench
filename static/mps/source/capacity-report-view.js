@@ -397,6 +397,15 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
         { className: 'dc-card-head mps-report-heading' },
         h('h3', null, '产能评估报告'),
         h('span', null, `${month} · 吨`),
+        h(
+          CalculationHelp,
+          { label: '下载范围', title: '产能报告下载范围' },
+          h(
+            'p',
+            null,
+            '产能评估报告导出全部月份，按基地与大类筛选。需求与折吨缺项下载当前月份的全部筛选记录，不限当前页。',
+          ),
+        ),
         h('button', { onClick: () => setRulesOpen(true) }, '口径与规则'),
         h(
           'button',
@@ -425,6 +434,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
           '导出产能评估报告',
         ),
       ),
+
       card(
         '需求与月总产能',
         table(
@@ -600,7 +610,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
               'details',
               disclosure('issues'),
               h('summary', null, `查看${month}缺项明细 ${shownIssues.length}项`),
-              shownIssues.length
+              disclosures.issues
                 ? table(
                     '需求与折吨缺项',
                     [
@@ -625,7 +635,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                       ]),
                   )
                 : null,
-              shownIssues.length > 25
+              disclosures.issues && shownIssues.length > 25
                 ? renderTablePagination(h, {
                     label: '需求与折吨缺项',
                     page: issueIndex,

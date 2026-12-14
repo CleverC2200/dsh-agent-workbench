@@ -8,7 +8,17 @@ const monthValue = (year, month) =>
 export function createMonthPicker(react) {
   const h = react.createElement;
   const supportsPopover = 'popover' in HTMLElement.prototype;
-  return function MonthPicker({ label, name, value, onChange, min, max, disabled }) {
+  return function MonthPicker({
+    label,
+    name,
+    value,
+    onChange,
+    min,
+    max,
+    disabled,
+    placeholder = 'YYYY-MM',
+    allowEmpty = false,
+  }) {
     const id = react.useId();
     const panelId = `${id}-months`;
     const anchor = `--mps-month-${id.replace(/[^\w-]/g, '')}`;
@@ -24,7 +34,7 @@ export function createMonthPicker(react) {
     const allowed = (month) =>
       monthPattern.test(month) && (!min || month >= min) && (!max || month <= max);
     const change = (month) => {
-      if (monthPattern.test(month)) {
+      if (monthPattern.test(month) || (allowEmpty && month === '')) {
         setEditing(null);
         if (month !== value) onChange(month);
       } else {
@@ -46,10 +56,11 @@ export function createMonthPicker(react) {
             { className: 'mps-month-input', style: { anchorName: anchor } },
             h('input', {
               id,
+              type: 'text',
               name,
               value: editing ?? value,
               disabled,
-              placeholder: 'YYYY-MM',
+              placeholder,
               'aria-invalid': Boolean(value && !allowed(value)) || undefined,
               autoComplete: 'off',
               spellCheck: false,
