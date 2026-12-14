@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { syncAgentResources } from '../scripts/build-output.mjs';
 const names = [
   'plan-operations-weekly-report',
+  'plan-operations-daily-report',
   'answer-visualization',
   'order-satisfaction-analysis',
 ];
