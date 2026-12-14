@@ -30,3 +30,23 @@ test('empty and oversized Excel ranges fail before replacing inputs, and unknown
   await assert.rejects(productFileText(excel(sheet)), /10000条上限/);
   await assert.rejects(productFileText({ name: '产品.xls' }), /只支持/);
 });
+
+test('cancelled product import stops before reading or parsing an obsolete Excel file', async () => {
+  const controller = new AbortController();
+  let reads = 0;
+  controller.abort();
+  await assert.rejects(
+    productFileText(
+      {
+        name: '产品.xlsx',
+        arrayBuffer: async () => {
+          reads++;
+          return new ArrayBuffer(0);
+        },
+      },
+      { signal: controller.signal },
+    ),
+    { name: 'AbortError' },
+  );
+  assert.equal(reads, 0);
+});

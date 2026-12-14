@@ -57,6 +57,7 @@ export function createConstraintPanel(react, { Dialog }) {
     );
     const [editor, setEditor] = react.useState(null);
     const [error, setError] = react.useState('');
+    const [invalidMonths, setInvalidMonths] = react.useState({});
     const [proposal, setProposal] = react.useState(null);
     const [historyOpen, setHistoryOpen] = useStepViewField(
       react,
@@ -116,6 +117,7 @@ export function createConstraintPanel(react, { Dialog }) {
       });
     const edit = (rule, index) => {
       setError('');
+      setInvalidMonths({});
       setEditor({
         index,
         rule: {
@@ -396,6 +398,7 @@ export function createConstraintPanel(react, { Dialog }) {
               'button',
               {
                 className: 'dc-primary',
+                disabled: Object.values(invalidMonths).some(Boolean),
                 onClick: () => {
                   if (!editor.rule.description.trim()) {
                     setError('请填写约束内容');
@@ -528,6 +531,9 @@ export function createConstraintPanel(react, { Dialog }) {
               h(MonthPicker, {
                 label: '生效月份',
                 value: editor.rule.from ?? '',
+                allowEmpty: true,
+                onValidityChange: (valid) =>
+                  setInvalidMonths((current) => ({ ...current, from: !valid })),
                 onChange: (from) => patch({ from }),
               }),
               h(MonthPicker, {
@@ -536,6 +542,8 @@ export function createConstraintPanel(react, { Dialog }) {
                 value: editor.rule.until ?? '',
                 placeholder: '长期有效',
                 allowEmpty: true,
+                onValidityChange: (valid) =>
+                  setInvalidMonths((current) => ({ ...current, until: !valid })),
                 onChange: (until) => patch({ until }),
               }),
             ),

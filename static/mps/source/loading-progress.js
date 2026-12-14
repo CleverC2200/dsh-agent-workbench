@@ -137,7 +137,7 @@ export function createLoadingProgress(react) {
     return h(
       'section',
       { className: 'dc-card dc-loading', 'aria-label': '数据加载进度' },
-      h('strong', {}, pending ? '数据加载进度' : '数据来源待处理'),
+      h('strong', {}, pending ? '数据加载进度' : issues ? '数据来源待处理' : '数据核对完成'),
       h('span', { role: 'status' }, summary),
       pending > 0 &&
         h('progress', {

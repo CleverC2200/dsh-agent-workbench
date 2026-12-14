@@ -879,16 +879,17 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                 'details',
                 disclosure('unmappedAnnual'),
                 h('summary', null, `年度来源维度待核对 ${report.annualSource.unmappedCount}行`),
-                table(
-                  '年度来源维度待核对',
-                  ['月份', 'SKU', '产品名称', '待补字段'],
-                  report.annualSource.unmappedPreview.map((row) => [
-                    row.month || '无法识别',
-                    row.code,
-                    productName(row),
-                    row.reason,
-                  ]),
-                ),
+                disclosures.unmappedAnnual &&
+                  table(
+                    '年度来源维度待核对',
+                    ['月份', 'SKU', '产品名称', '待补字段'],
+                    report.annualSource.unmappedPreview.map((row) => [
+                      row.month || '无法识别',
+                      row.code,
+                      productName(row),
+                      row.reason,
+                    ]),
+                  ),
               )
             : null,
           h(
@@ -1092,28 +1093,33 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
           react.Fragment,
           null,
           gaps.length
-            ? table(
-                '月产能缺口明细',
-                [
-                  '基地',
-                  '大类',
-                  '计划月',
-                  '需求（吨）',
-                  '月产能上限（吨）',
-                  '缺口（吨）',
-                  ...utilizationColumns(),
-                  '瓶颈类型',
-                ],
-                gaps.map((row) => [
-                  row.base,
-                  row.category,
-                  row.month,
-                  numberText(row.demand.value),
-                  numberText(row.capacity),
-                  numberText(row.gap),
-                  ...capacityCells(row),
-                  '隧道；处置类型待人工确认',
-                ]),
+            ? h(
+                ReportPage,
+                { view, stateKey: 'CapacityReport.gapsPage', label: '月产能缺口明细', rows: gaps },
+                (rows) =>
+                  table(
+                    '月产能缺口明细',
+                    [
+                      '基地',
+                      '大类',
+                      '计划月',
+                      '需求（吨）',
+                      '月产能上限（吨）',
+                      '缺口（吨）',
+                      ...utilizationColumns(),
+                      '瓶颈类型',
+                    ],
+                    rows.map((row) => [
+                      row.base,
+                      row.category,
+                      row.month,
+                      numberText(row.demand.value),
+                      numberText(row.capacity),
+                      numberText(row.gap),
+                      ...capacityCells(row),
+                      '隧道；处置类型待人工确认',
+                    ]),
+                  ),
               )
             : h('p', { className: 'wf-note' }, '已评估范围暂无超产缺口'),
         ),

@@ -84,6 +84,36 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
     await page.addStyleTag({ content: await readFile('static/mps/source/' + name, 'utf8') });
   await page.addScriptTag({ content: output.outputFiles[0].text });
   await page.evaluate(() => window.runCapacity(3));
+  await page.evaluate(() => {
+    const report = window.result.plan.capacityReport;
+    const gap = {
+      base: '甲',
+      category: '点心',
+      month: '2026-12',
+      demand: { value: 150 },
+      capacity: 100,
+      gap: 50,
+      load: 1.5,
+    };
+    report.gaps = Array.from({ length: 31 }, (_, index) => ({ ...gap, category: `大类${index}` }));
+    report.annualSource.unmappedCount = 31;
+    report.annualSource.unmappedPreview = Array.from({ length: 25 }, (_, index) => ({
+      month: '2026-12',
+      code: `待核${index}`,
+      reason: '缺基地',
+    }));
+    window.showStep('capacity');
+  });
+  const largeGaps = page.getByRole('table', { name: '月产能缺口明细', exact: true });
+  await expect(largeGaps.locator('tbody tr')).toHaveCount(25);
+  await page.getByRole('button', { name: '月产能缺口明细下一页', exact: true }).click();
+  await expect(largeGaps.locator('tbody tr')).toHaveCount(6);
+  const unmapped = page.locator('table[aria-label="年度来源维度待核对"]');
+  await expect(unmapped).toHaveCount(0);
+  await page.getByText('年度来源维度待核对 31行', { exact: true }).click();
+  await expect(unmapped.locator('tbody tr')).toHaveCount(25);
+  await page.getByText('年度来源维度待核对 31行', { exact: true }).click();
+  await expect(unmapped).toHaveCount(0);
   const savedDraft = await page.evaluate(() => localStorage.getItem('capacityDraft'));
   await page.reload();
   for (const name of ['vendor.css', 'layout.css', 'demand-confirmation.css', 'workflow.css'])

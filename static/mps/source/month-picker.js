@@ -13,6 +13,7 @@ export function createMonthPicker(react) {
     name,
     value,
     onChange,
+    onValidityChange,
     min,
     max,
     disabled,
@@ -35,6 +36,7 @@ export function createMonthPicker(react) {
     const allowed = (month) =>
       monthPattern.test(month) && (!min || month >= min) && (!max || month <= max);
     const change = (month) => {
+      onValidityChange?.(allowed(month) || (allowEmpty && month === ''));
       if (monthPattern.test(month) || (allowEmpty && month === '')) {
         setEditing(null);
         if (month !== value) onChange(month);
@@ -63,11 +65,14 @@ export function createMonthPicker(react) {
               value: editing ?? value,
               disabled,
               placeholder,
-              'aria-invalid': Boolean(value && !allowed(value)) || undefined,
+              'aria-invalid':
+                Boolean((editing ?? value) && !allowed(editing ?? value)) || undefined,
               autoComplete: 'off',
               spellCheck: false,
               onChange: (event) => change(event.target.value),
-              onBlur: () => setEditing(null),
+              onBlur: () => {
+                if (!onValidityChange || editing === null) setEditing(null);
+              },
               onKeyDown: (event) => {
                 if (event.key === 'ArrowDown' && !panel.current.matches(':popover-open')) {
                   event.preventDefault();

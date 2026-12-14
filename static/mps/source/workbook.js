@@ -12,6 +12,7 @@ export function downloadFile(name, mime, content) {
 let currentExport, currentPanel;
 export function cancelWorkbookDownloads() {
   currentExport?.abort();
+  currentPanel?.remove();
 }
 if (typeof window !== 'undefined') window.addEventListener('pagehide', cancelWorkbookDownloads);
 
@@ -40,15 +41,17 @@ async function exportWorkbook(name, tables, options) {
   cancel.textContent = '取消导出';
   cancel.onclick = () => controller.abort();
   panel.append(message, cancel);
-  const dialog = document.activeElement?.closest('dialog[open]');
-  const moveToPage = () => document.body.append(panel);
+  const dialog = document.querySelector('dialog[open]');
+  const pageHost =
+    document.querySelector('.ap-board') ?? document.querySelector('#root') ?? document.body;
+  const moveToPage = () => pageHost.append(panel);
   const remove = () => {
     panel.remove();
     dialog?.removeEventListener('close', moveToPage);
     if (currentPanel?.element === panel) currentPanel = null;
   };
   currentPanel = { element: panel, remove };
-  (dialog ?? document.body).append(panel);
+  (dialog ?? pageHost).append(panel);
   dialog?.addEventListener('close', moveToPage, { once: true });
   try {
     const bytes = await workbookBytes(tables, {

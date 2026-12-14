@@ -239,10 +239,37 @@ test('annual Excel uses the same background path and product imports preserve Ex
       },
     ];
     const bytes = await mpsWorkbook.workbookBytes([source, ['2026-12'], '甲'], { annual: true });
+    const obsoleteBytes = bytes.buffer.slice(0);
     const csv = await mpsWorkbook.productFileText({
       name: '年度.xlsx',
       arrayBuffer: async () => bytes.buffer,
     });
+    const controller = new AbortController();
+    const NativeWorker = Worker;
+    let terminated = 0;
+    window.Worker = class extends NativeWorker {
+      constructor(...args) {
+        super(...args);
+        queueMicrotask(() => controller.abort());
+      }
+      terminate() {
+        terminated++;
+        return super.terminate();
+      }
+    };
+    let cancelled;
+    try {
+      await mpsWorkbook.productFileText(
+        { name: '已重选.xlsx', arrayBuffer: async () => obsoleteBytes },
+        { signal: controller.signal },
+      );
+    } catch (error) {
+      cancelled = error.name;
+    } finally {
+      window.Worker = NativeWorker;
+    }
+    if (cancelled !== 'AbortError' || terminated !== 1)
+      throw Error(`Obsolete product import was not terminated: ${cancelled}, ${terminated}`);
     try {
       await mpsWorkbook.workbookBytes([source, ['2026-12'], '乙'], { annual: true });
     } catch (error) {

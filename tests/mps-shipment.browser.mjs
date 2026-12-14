@@ -123,15 +123,13 @@ test('MPS shipment totals corrected SKU forecasts and explains the SKU calculati
     const actions = head.getByRole('group', { name: group, exact: true });
     await expect(actions.getByRole('button', { name: uploadLabel, exact: true })).toBeVisible();
     const help = actions.locator('[popover]');
-    if (group === '发货输入') {
-      await expect(help).toBeHidden();
-      await actions.getByRole('button', { name: template, exact: true }).click();
-      await expect(help).toBeVisible();
-    }
-    const pending = page.waitForEvent('download');
-    await (group === '发货输入' ? help : actions)
-      .getByRole('button', { name: '下载模板', exact: true })
+    await expect(help).toBeHidden();
+    await actions
+      .getByRole('button', { name: group === '发货输入' ? template : '示例模板', exact: true })
       .click();
+    await expect(help).toBeVisible();
+    const pending = page.waitForEvent('download');
+    await help.getByRole('button', { name: '下载模板', exact: true }).click();
     const result = await pending;
     assert.equal(result.suggestedFilename(), filename);
     assert.equal((await mpsDownloadText(await result.path())).trim().split(/\r?\n/)[0], header);
@@ -1801,6 +1799,7 @@ test('剩余日均按整月采用量减已发货和截止日后的自然日计�
     }),
   );
   const imports = frame.getByRole('group', { name: '人工预测', exact: true });
+  await imports.getByRole('button', { name: '示例模板', exact: true }).click();
   const pending = page.waitForEvent('download');
   await imports.getByRole('button', { name: '下载模板', exact: true }).click();
   const csv = await mpsDownloadText(await (await pending).path());

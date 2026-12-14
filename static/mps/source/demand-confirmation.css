@@ -1889,10 +1889,13 @@
 }
 
 .mps-export-status {
-  position: fixed;
-  inset: auto 16px 16px auto;
-  z-index: 10000;
-  max-width: min(420px, calc(100vw - 32px));
+  position: relative;
+  flex-shrink: 0;
+  margin: 8px 16px;
+  max-width: 100%;
+  max-height: 30vh;
+  box-sizing: border-box;
+  overflow: auto;
   padding: 12px 16px;
   border: 1px solid var(--workbench-border, #888);
   border-radius: 8px;

@@ -1754,11 +1754,11 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const read = async (type, file) => {
       const id = draft.id;
       const previousRead = draft[type + 'Read'];
-      const { valid } = begin(type);
+      const { signal, valid } = begin(type);
       try {
         if (file.size > 5 * 1024 * 1024) throw Error('文件超过5 MiB上限，未读取任何行。');
         const rows = parseCsv(
-          type === 'products' ? await productFileText(file) : await file.text(),
+          type === 'products' ? await productFileText(file, { signal }) : await file.text(),
           type === 'products'
             ? productColumns
             : type === 'annual'

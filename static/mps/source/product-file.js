@@ -35,8 +35,9 @@ export function productReplacementErrors(rows, references) {
   });
 }
 
-export async function productFileText(file) {
+export async function productFileText(file, options = {}) {
+  options.signal?.throwIfAborted();
   if (/\.csv$/i.test(file.name)) return file.text();
   if (!/\.xlsx$/i.test(file.name)) throw Error('产品关系只支持CSV或Excel（.xlsx）文件。');
-  return runWorkbookTask('product', await file.arrayBuffer());
+  return runWorkbookTask('product', await file.arrayBuffer(), options);
 }
