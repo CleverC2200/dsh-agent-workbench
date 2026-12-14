@@ -91,6 +91,26 @@ const keyOf = (value: { plant?: string; sku: string }) => JSON.stringify([value.
 const stockKey = ({ base, sku }: StockItem) => JSON.stringify([base, sku]);
 const sapState = (code: string): FreezeState =>
   code === '04' ? 'frozen' : code === '' ? 'unfrozen' : 'restricted';
+export function freezeGroups(row: StockItem, plants: PlantStatus[] = []) {
+  const groups = new Map<FreezeAction, FreezeItem[]>();
+  const seen = new Set<string>();
+  for (const plant of plants) {
+    if (
+      plant.kind !== 'confirmed' ||
+      !plant.canChange ||
+      (plant.code !== '' && plant.code !== '04') ||
+      seen.has(plant.plant)
+    )
+      return [];
+    seen.add(plant.plant);
+    const action = plant.code === '04' ? 'unfreeze' : 'freeze';
+    const items = groups.get(action) ?? [];
+    items.push({ base: row.base, sku: row.sku, plant: plant.plant });
+    groups.set(action, items);
+  }
+  return Array.from(groups, ([action, items]) => ({ action, items }));
+}
+
 const futureDays = (row: FreezeRow, offset: number) =>
   row.days == null ? null : row.days - offset;
 
@@ -656,27 +676,24 @@ export function FreezeProducts({
                   </td>
                   <td>
                     {data?.catalogMode ? (
-                      (statuses?.rows.get(stockKey(row))?.plants ?? []).map((plant) => {
-                        if (plant.kind !== 'confirmed' || !plant.canChange || !changeSapStatus)
-                          return null;
-                        const action = plant.code === '04' ? 'unfreeze' : 'freeze';
-                        return (
+                      changeSapStatus &&
+                      freezeGroups(row, statuses?.rows.get(stockKey(row))?.plants).map(
+                        ({ action, items }) => (
                           <button
-                            key={plant.plant}
+                            key={action}
+                            className="freeze-action"
                             type="button"
                             disabled={writing}
-                            onClick={() =>
-                              confirm(action, [
-                                { base: row.base, sku: row.sku, plant: plant.plant },
-                              ])
-                            }
+                            aria-label={actionLabel[action] + ' ' + row.base + ' ' + row.sku}
+                            onClick={() => confirm(action, items)}
                           >
-                            {actionLabel[action]} {plant.plant}
+                            {actionLabel[action]}
                           </button>
-                        );
-                      })
+                        ),
+                      )
                     ) : (
                       <button
+                        className="freeze-action"
                         type="button"
                         disabled={
                           !operations ||

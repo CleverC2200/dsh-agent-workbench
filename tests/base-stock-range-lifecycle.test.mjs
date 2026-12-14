@@ -136,7 +136,7 @@ test('base changes and closed details cannot retain or publish obsolete query re
   const bundle = await build({
     stdin: {
       contents:
-        "export {InventoryOperationsWorkbench} from './business/inventory-aqkc/source/inventory-light-plugins/src/pages/aqkc.tsx';export {mountBusinessFetch} from './business/inventory-aqkc/source/inventory-light-plugins/src/native/api.ts';export * from './business/inventory-aqkc/source/inventory-light-plugins/src/native/context.ts';",
+        "export {freezeGroups} from './business/inventory-aqkc/source/inventory-light-plugins/src/pages/freeze-products.tsx';export {InventoryOperationsWorkbench} from './business/inventory-aqkc/source/inventory-light-plugins/src/pages/aqkc.tsx';export {mountBusinessFetch} from './business/inventory-aqkc/source/inventory-light-plugins/src/native/api.ts';export * from './business/inventory-aqkc/source/inventory-light-plugins/src/native/context.ts';",
       resolveDir: process.cwd(),
     },
     bundle: true,
@@ -186,6 +186,24 @@ test('base changes and closed details cannot retain or publish obsolete query re
         'base64',
       )
   );
+  const row = { base: '示例基地', sku: 'SKU' };
+  const plant = (plant, code = '') => ({ plant, code, kind: 'confirmed', canChange: true });
+  const pair = [
+    { ...row, plant: '3001' },
+    { ...row, plant: 'S101' },
+  ];
+  assert.deepEqual(page.freezeGroups(row, [plant('3001'), plant('S101')]), [
+    { action: 'freeze', items: pair },
+  ]);
+  assert.deepEqual(page.freezeGroups(row, [plant('3001', '04'), plant('S101', '04')]), [
+    { action: 'unfreeze', items: pair },
+  ]);
+  assert.deepEqual(page.freezeGroups(row, [plant('3001'), plant('S101', '04')]), [
+    { action: 'freeze', items: [pair[0]] },
+    { action: 'unfreeze', items: [pair[1]] },
+  ]);
+  assert.deepEqual(page.freezeGroups(row, [plant('3001'), { plant: 'S101', kind: 'failed' }]), []);
+  assert.deepEqual(page.freezeGroups(row, [plant('3001'), plant('S101', 'Z2')]), []);
   root = createRoot(container);
   const settle = () =>
     React.act(async () => {
