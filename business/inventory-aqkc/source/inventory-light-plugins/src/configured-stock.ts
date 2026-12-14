@@ -761,6 +761,7 @@ export async function readTurnoverCandidates(
       { ...scope, skus },
       {
         signal,
+        priority: 80,
         requiredColumns: config.queries[id].resultColumns,
       },
     );
