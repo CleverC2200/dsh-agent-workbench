@@ -51,8 +51,7 @@ import {
 import { createSourceInputs } from './source-input-view.js';
 import { productFileText, productReplacementErrors } from './product-file.js';
 import { sumSourceAmounts } from './source-money.js';
-import { downloadFile, downloadWorkbook, workbookBytes } from './workbook.js';
-import { annualWorkbookTables } from './annual-workbook.js';
+import { downloadFile, downloadWorkbook, cancelWorkbookDownloads } from './workbook.js';
 import { poolSubmissionRows } from './pool-exception-view.js';
 import { readFailureText } from './mps-read.js';
 import {
@@ -1409,6 +1408,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       refreshInProgress.current = null;
       setRefreshingStep(null);
       setRefreshNotice(null);
+      cancelWorkbookDownloads();
       Object.values(controllers.current).forEach((controller) => controller.abort());
       controllers.current = {};
       annualPools.current = {};
@@ -1485,22 +1485,20 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             },
           ];
         });
-        const tables = annualWorkbookTables(
-          projected.filter((row) => matchesCategories(row.sub_category, selectedCategories)),
-          months,
-          base,
-          annualSelection({ ...draft, annual: fullAnnual.rows }).rows.filter((row) =>
-            matchesCategories(row['大类'], selectedCategories),
-          ),
-          bases,
+        if (!valid()) return;
+        await downloadWorkbook(
+          `年度销售计划-${base}-${months[0]}至${months.at(-1)}.xlsx`,
+          [
+            projected.filter((row) => matchesCategories(row.sub_category, selectedCategories)),
+            months,
+            base,
+            annualSelection({ ...draft, annual: fullAnnual.rows }).rows.filter((row) =>
+              matchesCategories(row['大类'], selectedCategories),
+            ),
+            bases,
+          ],
+          { annual: true, signal, valid },
         );
-        const bytes = await workbookBytes(tables);
-        if (valid())
-          downloadFile(
-            `年度销售计划-${base}-${months[0]}至${months.at(-1)}.xlsx`,
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            bytes,
-          );
       } catch (failure) {
         if (valid()) setErrors((state) => ({ ...state, annualExport: failure.message }));
       } finally {
@@ -1896,6 +1894,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const workflowActive =
       active && ['process', 'constraints', 'capacity', 'report'].includes(step);
     if (workflowActive) workflowStep.current.step = step;
+    react.useEffect(() => cancelWorkbookDownloads, [draft.id, draft.month, scopeGeneration, active]);
     const demandReadScope = react.useRef(null);
     const checkActive = active && step === 'check';
     if (businessReadsReady && (view.get().tab ?? step) === step && (checkActive || workflowActive))

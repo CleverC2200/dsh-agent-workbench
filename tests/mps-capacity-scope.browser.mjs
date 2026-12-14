@@ -336,7 +336,9 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   const unassignedIssues = page.getByRole('table', { name: '需求与折吨缺项', exact: true });
   await expect(unassignedIssues.locator('tbody tr')).toHaveCount(1);
   await expect(unassignedIssues.locator('tbody tr td').nth(2)).toHaveText('2 产品A');
+  const unassignedDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出需求与折吨缺项', exact: true }).click();
+  await unassignedDownload;
   const unassignedExport = await page.evaluate(() => window.downloads.at(-1));
   assert.deepEqual(
     unassignedExport.rows.map((row) => row.产品编码),

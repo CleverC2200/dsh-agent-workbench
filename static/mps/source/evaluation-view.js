@@ -590,8 +590,14 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                       : plan.summary.totalRows
                         ? '暂无单品月份满足排产条件，缺项待补'
                         : '缺需求单品范围，尚未生成排产';
-    const exportPlan = () => {
-      const rows = (active ? reportRows : []).map((row) => ({
+    const exportPlan = () => downloadWorkbook(
+      `${draft.month}-${step === 'report' ? '产销存结果' : '求解结果'}.xlsx`,
+      async ({ signal, onProgress }) => {
+      const inputRows = active ? reportRows : [];
+      const rows = [];
+      for (let start = 0; start < inputRows.length; start += 128) {
+      signal.throwIfAborted();
+      rows.push(...inputRows.slice(start, start + 128).map((row) => ({
         评估版本: draft.name,
         计算范围: plan.partial ? '部分可计算，待定单品已排除' : '当前参与范围',
         排除单品记录数: plan.excludedShipments?.length ?? 0,
@@ -644,7 +650,11 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
             ),
           ),
         ].join('；'),
-      }));
+      })));
+      onProgress(`整理导出字段 ${Math.min(start + 128, inputRows.length)}/${inputRows.length} 行`);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      signal.throwIfAborted();
       const sheets = [];
       if (rows.length)
         sheets.push({
@@ -692,11 +702,9 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
           rows,
         });
       if (getReferenceSheet) sheets.push(getReferenceSheet());
-      return downloadWorkbook(
-        `${draft.month}-${step === 'report' ? '产销存结果' : '求解结果'}.xlsx`,
-        sheets,
-      );
-    };
+      return sheets;
+      },
+    );
     const formula = (row, field) => {
       const value = (item) => (item == null ? '未提供' : String(item));
       const missing = reportMissing(row).join('；');
