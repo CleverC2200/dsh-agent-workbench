@@ -226,7 +226,7 @@ export function GroupSkuSummary(props: {
             previousAdjustments.map((adjustments) => {
               const sku = adjustments?.get(row.skuCode);
               return props.categoryName === undefined || sku?.categoryName === props.categoryName
-                ? sku?.delta
+                ? sku
                 : undefined;
             }),
           )
