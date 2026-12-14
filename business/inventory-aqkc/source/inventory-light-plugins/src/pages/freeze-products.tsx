@@ -187,14 +187,14 @@ function ForecastChart({
         </button>
       )}
       <dialog className="forecast-dialog" ref={details} aria-labelledby={title}>
-        <form method="dialog">
+        <div className="forecast-heading">
           <h1 id={title}>
             {row.base} · {row.sku} 周转预测
           </h1>
-          <button autoFocus type="submit">
+          <button autoFocus type="button" onClick={() => details.current?.close()}>
             关闭
           </button>
-        </form>
+        </div>
         <p>
           {row.name} · 当前库存 {format(row.inventory)} 件 · 当前周转 {format(row.days)} 天
         </p>

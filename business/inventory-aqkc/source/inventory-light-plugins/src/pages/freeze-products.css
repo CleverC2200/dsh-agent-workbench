@@ -3,6 +3,7 @@
   padding-block: 12px;
 }
 .freeze-products form,
+.forecast-heading,
 .freeze-products label,
 .freeze-sku-search,
 .freeze-chips {
@@ -142,7 +143,8 @@
   margin: 0;
   font-size: 18px;
 }
-.freeze-products dialog form {
+.freeze-products dialog form,
+.freeze-products .forecast-heading {
   margin-block-start: 16px;
   justify-content: flex-end;
   gap: 8px;
@@ -152,7 +154,7 @@
   overflow: auto;
   padding-inline-start: 20px;
 }
-.freeze-products dialog form button:last-child:not(:disabled) {
+.freeze-products dialog :is(form, .forecast-heading) button:last-child:not(:disabled) {
   background: #df1732;
   color: white;
   border-color: #df1732;
