@@ -1,3 +1,5 @@
+import { readForecast } from '../read-forecast';
+import { productKey } from '../turnover-forecast';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { readTurnoverCandidates, turnoverCandidate } from '../configured-stock';
 import { DataPagination } from '../dsh-ui/controls';
@@ -26,12 +28,14 @@ type PlantStatus =
   | { plant: string; kind: 'unavailable' | 'failed' };
 type StatusRow = StockItem & { plants: PlantStatus[] };
 export type ReadSapStatus = (items: StockItem[], signal: AbortSignal) => Promise<StatusRow[]>;
-export type SapCatalog = (
-  signal: AbortSignal,
-) => Promise<
+export type SapCatalog = (signal: AbortSignal) => Promise<
   { visible?: boolean } & (
     | { mode: 'turnover' }
-    | { mode: 'catalog'; skuFilter?: string[]; products: (StockItem & { name: string })[] }
+    | {
+        mode: 'catalog';
+        skuFilter?: string[];
+        products: (StockItem & { name: string })[];
+      }
   )
 >;
 export type ChangeSapStatus = (
@@ -111,9 +115,146 @@ export function freezeGroups(row: StockItem, plants: PlantStatus[] = []) {
   return Array.from(groups, ([action, items]) => ({ action, items }));
 }
 
-const futureDays = (row: FreezeRow, offset: number) =>
-  row.days == null ? null : row.days - offset;
-
+type Projection = Awaited<ReturnType<typeof readForecast>>;
+function useForecast(data?: ReadySnapshot) {
+  const [state, setState] = useState<{
+    source: ReadySnapshot;
+    result?: Projection;
+    error?: string;
+  }>();
+  const [revision, retry] = useState(0);
+  useEffect(() => {
+    if (!data?.businessDate || !data.rows.length) return;
+    const controller = new AbortController();
+    setState(undefined);
+    const limit = setTimeout(() => {
+      controller.abort();
+      setState({ source: data, error: '预测查询超时' });
+    }, 45000);
+    readForecast(data.rows, data.businessDate, data.date, controller.signal)
+      .then(
+        (result) => {
+          if (!controller.signal.aborted) setState({ source: data, result });
+        },
+        () => {
+          if (!controller.signal.aborted) setState({ source: data, error: '预测数据读取失败' });
+          controller.abort();
+        },
+      )
+      .finally(() => clearTimeout(limit));
+    return () => {
+      controller.abort();
+      clearTimeout(limit);
+    };
+  }, [data, revision]);
+  return {
+    state: state?.source === data ? state : undefined,
+    retry: () => retry((n) => n + 1),
+  };
+}
+function ForecastChart({
+  row,
+  projection,
+}: {
+  row: FreezeRow;
+  projection: ReturnType<typeof useForecast>;
+}) {
+  const details = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const future = projection.state?.result?.get(productKey(row));
+  const values = [row.days, ...(future?.slice(0, 3).map((d) => d.days) ?? [null, null, null])];
+  const max = Math.max(1, ...values.map((v) => v ?? 0));
+  return (
+    <>
+      <button
+        type="button"
+        className="freeze-days"
+        aria-haspopup="dialog"
+        aria-label={row.base + ' ' + row.sku + ' 查看未来10天周转预测'}
+        onClick={() => details.current?.showModal()}
+      >
+        {['当前', '未来1天', '未来2天', '未来3天'].map((label, i) => (
+          <span key={label}>
+            <b>{format(values[i])}</b>
+            <i aria-hidden="true" style={{ height: Math.max(0, (22 * (values[i] ?? 0)) / max) }} />
+            {label}
+          </span>
+        ))}
+      </button>
+      {projection.state?.error && (
+        <button type="button" onClick={projection.retry}>
+          重试预测
+        </button>
+      )}
+      <dialog className="forecast-dialog" ref={details} aria-labelledby={title}>
+        <form method="dialog">
+          <h1 id={title}>
+            {row.base} · {row.sku} 周转预测
+          </h1>
+          <button autoFocus type="submit">
+            关闭
+          </button>
+        </form>
+        <p>
+          {row.name} · 当前库存 {format(row.inventory)} 件 · 当前周转 {format(row.days)} 天
+        </p>
+        {!future ? (
+          projection.state?.error ? (
+            <p role="alert">
+              {projection.state.error}{' '}
+              <button type="button" onClick={projection.retry}>
+                重试
+              </button>
+            </p>
+          ) : (
+            <p role="status">正在读取计划、排产和调拨在途数据…</p>
+          )
+        ) : (
+          <>
+            <p>
+              按 SAP
+              基本完成日计排产，按调入基地预约到货日计一次未收货量。到货日缺失或已逾期时暂停预测。缺少计划、日均计划量为零或净库存为负时不显示周转天数。
+            </p>
+            <div className="forecast-grid">
+              <table aria-label="未来十天预测明细">
+                <thead>
+                  <tr>
+                    {[
+                      '计算日',
+                      '计划版本',
+                      '排产（件）',
+                      '调入（件）',
+                      '日均计划（件）',
+                      '预计结余（件）',
+                      '周转（天）',
+                    ].map((h) => (
+                      <th key={h} scope="col">
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {future.map((d) => (
+                    <tr key={d.date}>
+                      <th scope="row">{d.date}</th>
+                      <td>
+                        {d.month.slice(0, 7)} {d.version ?? '缺计划'}
+                      </td>
+                      {[d.scheduled, d.transit, d.demand, d.balance, d.days].map((x, i) => (
+                        <td key={i}>{format(x)}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </dialog>
+    </>
+  );
+}
 function SapStatusCell({ status, failed }: { status?: StatusRow; failed?: boolean }) {
   if (!status) return failed ? '查询失败' : '查询中';
   if (!status.plants.length) return '无可核实工厂';
@@ -305,6 +446,7 @@ export function FreezeProducts({
     () => rows.slice((pageNumber - 1) * size, pageNumber * size),
     [rows, pageNumber, size],
   );
+  const projection = useForecast(data?.catalogMode ? data : undefined);
   const requestedStatuses = filters.state && !statusScopeTooBroad ? matchingRows : visibleRows;
   const statusPending =
     useLiveStatus &&
@@ -322,7 +464,10 @@ export function FreezeProducts({
     const cache = latestStatus.current;
     const cached = cache?.data === snapshot ? cache.rows : undefined;
     const missing = requestedStatuses.filter((row) => !cached?.has(stockKey(row)));
-    setSapRead((current) => ({ data, rows: current?.data === data ? current.rows : new Map() }));
+    setSapRead((current) => ({
+      data,
+      rows: current?.data === data ? current.rows : new Map(),
+    }));
     const fail = () => {
       if (controller.signal.aborted) return;
       controller.abort();
@@ -673,23 +818,11 @@ export function FreezeProducts({
                   <td>{row.sku}</td>
                   <td>{row.name || '—'}</td>
                   <td>
-                    <div className="freeze-days">
-                      {['当前', '未来1天', '未来2天', '未来3天'].map((label, i) => (
-                        <span key={label}>
-                          <b>{format(futureDays(row, i))}</b>
-                          <i
-                            aria-hidden="true"
-                            style={{
-                              height:
-                                row.days && row.days > 0
-                                  ? Math.max(0, (22 * (futureDays(row, i) ?? 0)) / row.days)
-                                  : 0,
-                            }}
-                          />
-                          {label}
-                        </span>
-                      ))}
-                    </div>
+                    {data?.catalogMode ? (
+                      <ForecastChart row={row} projection={projection} />
+                    ) : (
+                      format(row.days)
+                    )}
                   </td>
                   {[row.targetDays, row.demand, row.inventory, row.target, row.gap].map(
                     (value, i) => (
