@@ -2271,7 +2271,13 @@ test('同步需求预览复用关系读取进度与展示来源更新，真实�
   const pending = preview(loading, relations, null);
   assert.notStrictEqual(pending, first);
   assert.deepEqual(pending, buildMpsWorkflow(loading, relations, null));
-  const refreshed = { ...relations, sources: { ...relations.sources, sku_capacity: [] } };
+  const refreshed = {
+    ...relations,
+    sources: {
+      ...relations.sources,
+      sku_capacity: [{ belong_base: '甲', material_code: 'A', standard_daily_output_pc: 0 }],
+    },
+  };
   assert.notStrictEqual(preview(loading, refreshed, null), pending);
   const failed = { ...loading, historyAnnualRead: { status: 'failed', error: '年度发货失败' } };
   assert.deepEqual(preview(failed, refreshed, null), buildMpsWorkflow(failed, refreshed, null));
@@ -2298,4 +2304,26 @@ test('同步需求预览隔离工作流身份及读取撤销，保留空值与�
     assert.notStrictEqual(result, switched);
     assert.deepEqual(result, buildMpsWorkflow(changed, null, null));
   }
+});
+
+test('同步预览关系来源的空读取和无关关系不重算，能力与下市来源更新立即生效', () => {
+  const source = draft();
+  const preview = createMpsWorkflowPreview();
+  const first = preview(source, { month: source.month }, null);
+  const empty = { month: source.month, sources: { sku_capacity: [], transfers: [], tunnels: [] } };
+  assert.strictEqual(preview(source, empty, null), first);
+  assert.strictEqual(
+    preview(source, { ...empty, sources: { ...empty.sources, tunnels: [{}] } }, null),
+    first,
+  );
+  const changed = {
+    ...empty,
+    sources: {
+      ...empty.sources,
+      transfers: [{ target_base: '甲', material_code: 'A', transfer_tag: '下市品' }],
+    },
+  };
+  const updated = preview(source, changed, null);
+  assert.notStrictEqual(updated, first);
+  assert.deepEqual(updated, buildMpsWorkflow(source, changed, null));
 });
