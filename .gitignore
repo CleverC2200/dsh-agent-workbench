@@ -5,6 +5,7 @@ node_modules/
 .scratch/
 __pycache__/
 
-/lib/configured-facts.mjs
-/lib/configured-facts.d.mts
-/lib/business/inventory-orderworkbench/cube-runtime.mjs
+/lib/
+/static/category/index.html
+/static/mps/index.html
+/static/regional/index.html
