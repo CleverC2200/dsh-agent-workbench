@@ -1819,6 +1819,17 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       }
     };
     const draft = drafts.find((entry) => entry.id === selected) ?? drafts[0];
+    const monthDrafts = drafts.filter((entry) => entry.month === draft.month);
+    const labelCounts = new Map();
+    for (const entry of monthDrafts) {
+      const label = versionLabel(entry.name);
+      labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+    }
+    const monthLabel = (entry) => {
+      const label = versionLabel(entry.name);
+      return labelCounts.get(label) > 1 ? `${label} · ${entry.id}` : label;
+    };
+    const referenceDraft = drafts.find((entry) => entry.id === compareId);
     const {
       evaluation,
       save: setEvaluation,
@@ -2827,7 +2838,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 {
                   'aria-label': '评估版本选择',
                   className: 'dc-version-select',
-                  title: versionLabel(draft.name),
+                  title: monthLabel(draft),
                   disabled: adjusting,
                   value: draft.id,
                   onChange: (event) => {
@@ -2837,11 +2848,9 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                     resetEditor();
                   },
                 },
-                drafts
-                  .filter((entry) => entry.month === draft.month)
-                  .map((entry) =>
-                    h('option', { key: entry.id, value: entry.id }, versionLabel(entry.name)),
-                  ),
+                monthDrafts.map((entry) =>
+                  h('option', { key: entry.id, value: entry.id }, monthLabel(entry)),
+                ),
               ),
             ),
             h(
@@ -3071,7 +3080,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           h(
             'p',
             {},
-            `当前：${draft.name}；参考：${drafts.find((entry) => entry.id === compareId)?.name}`,
+            `当前：${candidateLabel(draft)}；参考：${referenceDraft ? candidateLabel(referenceDraft) : '未选择'}`,
           ),
           table(
             ['项目', '当前版本', '参考版本'],
@@ -3085,10 +3094,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 history: '历史发货记录',
               }[key],
               当前版本: key === 'month' ? draft.month : draft[key].length,
-              参考版本:
-                key === 'month'
-                  ? drafts.find((entry) => entry.id === compareId)?.month
-                  : drafts.find((entry) => entry.id === compareId)?.[key].length,
+              参考版本: key === 'month' ? referenceDraft?.month : referenceDraft?.[key].length,
             })),
           ),
         ),

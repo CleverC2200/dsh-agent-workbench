@@ -541,7 +541,13 @@ test('同月新建版本阻止去空格重名，默认名有效且历史重名�
     window.openAuthor('mps', 1200, seed);
   });
   await frame.getByRole('button', { name: '版本对比', exact: true }).click();
-  const options = frame.getByLabel('对比版本选择', { exact: true }).locator('option');
+  const versions = frame.getByLabel('评估版本选择', { exact: true }).locator('option');
+  const versionLabels = await versions.allTextContents();
+  assert.equal(new Set(versionLabels).size, 4);
+  const compare = frame.getByLabel('对比版本选择', { exact: true });
+  await compare.selectOption('historical-duplicate');
+  await expect(frame.getByText(/^当前：.*参考：/)).toContainText('historical-duplicate');
+  const options = compare.locator('option');
   await expect(options).toHaveCount(4);
   const labels = await options.allTextContents();
   assert.equal(new Set(labels).size, 4);
