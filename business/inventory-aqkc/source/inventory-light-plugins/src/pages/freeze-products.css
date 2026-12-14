@@ -2,7 +2,8 @@
   color: #20242e;
   padding-block: 12px;
 }
-.freeze-products form,
+.freeze-products [role='search'],
+.freeze-dialog-actions,
 .freeze-products label,
 .freeze-sku-search,
 .freeze-chips {
@@ -11,7 +12,7 @@
   align-items: center;
   flex-wrap: wrap;
 }
-.freeze-products form {
+.freeze-products [role='search'] {
   gap: 16px;
 }
 .freeze-products :is(select, input, button) {
@@ -31,7 +32,7 @@
   margin-inline-start: 8px;
 }
 .freeze-products button.freeze-action:not(:disabled),
-.freeze-products button[type='submit'] {
+.freeze-products button.freeze-search {
   background: #dd123c;
   color: white;
   border-color: #dd123c;
@@ -43,14 +44,14 @@
   outline: 2px solid #ac1639;
   outline-offset: 2px;
 }
-.freeze-products form input:is(:focus, :focus-visible) {
+.freeze-products [role='search'] input:is(:focus, :focus-visible) {
   border-color: #c77b89;
   box-shadow: var(--ui-focus, 0 0 0 3px #df173226);
   outline: 2px solid transparent;
   outline-offset: 0;
 }
 @media (forced-colors: active) {
-  .freeze-products form input:focus-visible {
+  .freeze-products [role='search'] input:focus-visible {
     outline-color: Highlight;
     outline-offset: 2px;
   }
@@ -142,7 +143,7 @@
   margin: 0;
   font-size: 18px;
 }
-.freeze-products dialog form {
+.freeze-products .freeze-dialog-actions {
   margin-block-start: 16px;
   justify-content: flex-end;
   gap: 8px;
@@ -152,7 +153,7 @@
   overflow: auto;
   padding-inline-start: 20px;
 }
-.freeze-products dialog form button:last-child:not(:disabled) {
+.freeze-products dialog .freeze-dialog-actions button:last-child:not(:disabled) {
   background: #df1732;
   color: white;
   border-color: #df1732;
