@@ -6,7 +6,7 @@ import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 
-test('冻结清单同范围不重启，超时可重试且旧响应不可覆盖新结果', async (t) => {
+test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认无需提交表单', async (t) => {
   const dom = new JSDOM('<div id="root"></div>');
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
@@ -63,12 +63,27 @@ test('冻结清单同范围不重启，超时可重试且旧响应不可覆盖�
     skuFilter: [product.sku],
     products: [product],
   });
+  const writes = [];
+  let reads = 0;
+  const readSapStatus = async (items) => {
+    reads++;
+    return items.map((row) => ({
+      ...row,
+      plants: [{ plant: '6001', kind: 'confirmed', code: '04', canChange: true }],
+    }));
+  };
+  const changeSapStatus = async (action, row) => {
+    writes.push(action);
+    return { ...row, kind: 'confirmed', code: '' };
+  };
   const render = () =>
     act(async () =>
       root.render(
         React.createElement(mod.exports.FreezeProducts, {
           bases: ['华东'],
           sapCatalog,
+          readSapStatus,
+          changeSapStatus,
           readRevision: 0,
         }),
       ),
@@ -104,4 +119,28 @@ test('冻结清单同范围不重启，超时可重试且旧响应不可覆盖�
   assert.equal(dialog.open, false);
   await act(async () => chart.click());
   assert.equal(dialog.open, true);
+
+  await act(async () => close.click());
+  const before = reads;
+  await act(async () => document.querySelector('button.freeze-search').click());
+  assert.equal(reads, before + 1);
+  const confirm = document.querySelector('dialog:not(.forecast-dialog)');
+  confirm.showModal = () => {
+    confirm.open = true;
+  };
+  confirm.close = (value) => {
+    confirm.returnValue = value;
+    confirm.open = false;
+    confirm.dispatchEvent(new dom.window.Event('close'));
+  };
+  const buttons = confirm.querySelectorAll('button');
+  for (const button of buttons) {
+    await act(async () => document.querySelector('button.freeze-action').click());
+    assert.equal(confirm.open, true);
+    assert.equal(button.type, 'button');
+    assert.deepEqual(writes, []);
+    await act(async () => button.click());
+    assert.equal(confirm.open, false);
+  }
+  assert.deepEqual(writes, ['unfreeze']);
 });
