@@ -153,6 +153,8 @@ export function planContext(plan, visible, { base, month }) {
 
 export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
   const preparedPlans = new WeakMap();
+  const filteredPlans = new WeakMap();
+  const anomalySelections = new WeakMap();
   const CapacityReport = createCapacityReport(react, { downloadCsv, Dialog });
   const CapacityScopeView = createCapacityScopeView(react);
   const CalculationHelp = createCalculationHelp(react);
@@ -308,132 +310,168 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
       setDetailPages({});
       setIssueKind('');
     }, [inputScope, shownInput, setShownInput]);
-    const { physicalRows, orderedDemandRows, searchValues, rowKeys, issueKeys } =
-      react.useMemo(() => {
-        if (!plan)
-          return {
-            physicalRows: [],
-            orderedDemandRows: [],
-            searchValues: new Map(),
-            rowKeys: new Map(),
-            issueKeys: new Map(),
-          };
-        if (preparedPlans.has(plan)) return preparedPlans.get(plan);
-        const rows = [...plan.rows];
-        const rowKey = (row) => JSON.stringify([row.month, row.base, row.code]);
-        const demandKeys = new Set(rows.map(rowKey));
-        const rowsById = new Map();
-        for (const row of rows) if (!rowsById.has(row.id)) rowsById.set(row.id, row);
-        const donorPairs = new Map();
-        for (const item of plan.allocations) {
-          const key = rowKey(item);
-          if (demandKeys.has(key)) continue;
-          const donor = donorPairs.get(key) ?? {
-            ...rowsById.get(item.rowId),
-            id: key,
-            month: item.month,
-            base: item.base,
-            demand: null,
-            openingInventory: null,
-            mainPlan: 0,
-            transferIn: 0,
-            transferOut: 0,
-            targetInventory: null,
-            closingInventory: null,
-            unfulfilled: null,
-            planMissing: ['仅调拨承接生产，未取得本基地需求与库存'],
-          };
-          donor.mainPlan += item.quantity;
-          donor.transferOut += item.quantity;
-          donorPairs.set(key, donor);
-        }
-        const orderedDemandRows = sortBusinessRows(rows);
-        const physicalRows = donorPairs.size
-          ? sortBusinessRows([...rows, ...donorPairs.values()])
-          : orderedDemandRows;
-        const prepared = {
-          physicalRows,
-          orderedDemandRows,
-          searchValues: new Map(
-            physicalRows.map((row) => [
-              row,
-              [row.code, row.name, row.series, row.group].map((value) => String(value ?? '')),
-            ]),
-          ),
-          rowKeys: new Map(rows.map((row) => [row, rowKey(row)])),
-          issueKeys: new Map((plan.reportIssues ?? []).map((row) => [row, rowKey(row)])),
+    const {
+      physicalRows,
+      orderedDemandRows,
+      searchValues,
+      rowKeys,
+      issueKeys,
+      scopedIssues,
+      issuesByKey,
+      issueOrder,
+    } = react.useMemo(() => {
+      if (!plan)
+        return {
+          physicalRows: [],
+          orderedDemandRows: [],
+          searchValues: new Map(),
+          rowKeys: new Map(),
+          issueKeys: new Map(),
+          scopedIssues: [],
+          issuesByKey: new Map(),
+          issueOrder: new Map(),
         };
-        preparedPlans.set(plan, prepared);
-        return prepared;
-      }, [plan]);
-    const { reportRows, demandRows, issues, issueKinds, issuesByRow, reportGroups } =
-      react.useMemo(() => {
-        const matches = (row) =>
-          (!filters.month || row.month === filters.month) &&
-          (!filters.base || row.base === filters.base) &&
-          (!filters.category || row.category === filters.category) &&
-          (!filters.search ||
-            searchValues.get(row).some((value) => value.includes(filters.search))) &&
-          (!filters.onlyMissing ||
-            row.planMissing.length ||
-            row.unfulfilled > 0 ||
-            row.reportIssueKinds?.length);
-        const reportRows = physicalRows.filter(matches);
-        const demandRows =
-          physicalRows === orderedDemandRows ? reportRows : orderedDemandRows.filter(matches);
-        const visibleKeys = new Set(demandRows.map((row) => rowKeys.get(row)));
-        const issues = (plan?.reportIssues ?? []).filter((row) =>
-          visibleKeys.has(issueKeys.get(row)),
-        );
-        const issueKinds = [
-          ...new Set([
-            '下市品人工修正按0',
-            '缺产线产能',
-            '缺调拨关系',
-            '缺件吨系数',
-            ...issues.map((row) => row.kind),
+      if (preparedPlans.has(plan)) return preparedPlans.get(plan);
+      const rows = [...plan.rows];
+      const rowKey = (row) => JSON.stringify([row.month, row.base, row.code]);
+      const demandKeys = new Set(rows.map(rowKey));
+      const rowsById = new Map();
+      for (const row of rows) if (!rowsById.has(row.id)) rowsById.set(row.id, row);
+      const donorPairs = new Map();
+      for (const item of plan.allocations) {
+        const key = rowKey(item);
+        if (demandKeys.has(key)) continue;
+        const donor = donorPairs.get(key) ?? {
+          ...rowsById.get(item.rowId),
+          id: key,
+          month: item.month,
+          base: item.base,
+          demand: null,
+          openingInventory: null,
+          mainPlan: 0,
+          transferIn: 0,
+          transferOut: 0,
+          targetInventory: null,
+          closingInventory: null,
+          unfulfilled: null,
+          planMissing: ['仅调拨承接生产，未取得本基地需求与库存'],
+        };
+        donor.mainPlan += item.quantity;
+        donor.transferOut += item.quantity;
+        donorPairs.set(key, donor);
+      }
+      const orderedDemandRows = sortBusinessRows(rows);
+      const physicalRows = donorPairs.size
+        ? sortBusinessRows([...rows, ...donorPairs.values()])
+        : orderedDemandRows;
+      const scopedIssues = (plan.reportIssues ?? []).filter((row) => demandKeys.has(rowKey(row)));
+      const prepared = {
+        scopedIssues,
+        issuesByKey: Map.groupBy(scopedIssues, rowKey),
+        issueOrder: new Map(scopedIssues.map((row, index) => [row, index])),
+        physicalRows,
+        orderedDemandRows,
+        searchValues: new Map(
+          physicalRows.map((row) => [
+            row,
+            [row.code, row.name, row.series, row.group].map((value) => String(value ?? '')),
           ]),
-        ];
-        const issuesByRow = Map.groupBy(issues, (row) => issueKeys.get(row));
-        const reportGroups = [
-          ...[...Map.groupBy(reportRows, (row) => row.month).values()].map((rows) => ({
-            month: rows[0].month,
-            base: '全国',
-            rows,
-          })),
-          ...[
-            ...Map.groupBy(reportRows, (row) => (row.base === '濮阳' ? '郑州' : row.base)),
-          ].flatMap(([base, baseRows]) =>
+        ),
+        rowKeys: new Map(rows.map((row) => [row, rowKey(row)])),
+        issueKeys: new Map((plan.reportIssues ?? []).map((row) => [row, rowKey(row)])),
+      };
+      preparedPlans.set(plan, prepared);
+      return prepared;
+    }, [plan]);
+    const previousSelection = react.useRef(null);
+    const { reportRows, demandRows } = react.useMemo(() => {
+      const matches = (row) =>
+        (!filters.month || row.month === filters.month) &&
+        (!filters.base || row.base === filters.base) &&
+        (!filters.category || row.category === filters.category) &&
+        (!filters.search ||
+          searchValues.get(row).some((value) => value.includes(filters.search))) &&
+        (!filters.onlyMissing ||
+          row.planMissing.length ||
+          row.unfulfilled > 0 ||
+          row.reportIssueKinds?.length);
+      const select = (rows, previous) => {
+        const selected = rows.filter(matches);
+        if (selected.length === rows.length) return rows;
+        return previous?.length === selected.length &&
+          selected.every((row, index) => row === previous[index])
+          ? previous
+          : selected;
+      };
+      const previous = previousSelection.current?.plan === plan ? previousSelection.current : null;
+      const reportRows = select(physicalRows, previous?.reportRows);
+      const demandRows =
+        physicalRows === orderedDemandRows
+          ? reportRows
+          : select(orderedDemandRows, previous?.demandRows);
+      const selection = { plan, reportRows, demandRows };
+      previousSelection.current = selection;
+      return selection;
+    }, [
+      plan,
+      physicalRows,
+      orderedDemandRows,
+      searchValues,
+      filters.month,
+      filters.base,
+      filters.category,
+      filters.search,
+      filters.onlyMissing,
+    ]);
+    const { issues, issueKinds, issuesByRow, reportGroups } = react.useMemo(() => {
+      if (filteredPlans.has(reportRows)) return filteredPlans.get(reportRows);
+      const visibleKeys = new Set(demandRows.map((row) => rowKeys.get(row)));
+      const issues =
+        demandRows === orderedDemandRows
+          ? scopedIssues
+          : [...visibleKeys]
+              .flatMap((key) => issuesByKey.get(key) ?? [])
+              .sort((left, right) => issueOrder.get(left) - issueOrder.get(right));
+      const issueKinds = [
+        ...new Set([
+          '下市品人工修正按0',
+          '缺产线产能',
+          '缺调拨关系',
+          '缺件吨系数',
+          ...issues.map((row) => row.kind),
+        ]),
+      ];
+      const issuesByRow = Map.groupBy(issues, (row) => issueKeys.get(row));
+      const reportGroups = [
+        ...[...Map.groupBy(reportRows, (row) => row.month).values()].map((rows) => ({
+          month: rows[0].month,
+          base: '全国',
+          rows,
+        })),
+        ...[...Map.groupBy(reportRows, (row) => (row.base === '濮阳' ? '郑州' : row.base))].flatMap(
+          ([base, baseRows]) =>
             [...Map.groupBy(baseRows, (row) => row.month).values()].map((rows) => ({
               month: rows[0].month,
               base: rows.some((row) => row.base === '濮阳') ? '郑州（含濮阳）' : base,
               rows,
             })),
-          ),
-        ];
-        return {
-          reportRows,
-          demandRows,
-          issues,
-          issueKinds,
-          issuesByRow,
-          reportGroups,
-        };
-      }, [
-        plan,
-        physicalRows,
-        orderedDemandRows,
-        searchValues,
-        rowKeys,
-        issueKeys,
-        filters.month,
-        filters.base,
-        filters.category,
-        filters.search,
-        filters.onlyMissing,
-      ]);
+        ),
+      ];
+      const prepared = { issues, issueKinds, issuesByRow, reportGroups };
+      filteredPlans.set(reportRows, prepared);
+      return prepared;
+    }, [
+      reportRows,
+      demandRows,
+      orderedDemandRows,
+      scopedIssues,
+      issuesByKey,
+      issueOrder,
+      rowKeys,
+      issueKeys,
+    ]);
     const { selectedIssues, causeGroups, causeIds, causes, groupsByCause } = react.useMemo(() => {
-      const selectedIssues = issues.filter((row) => !issueKind || row.kind === issueKind);
+      const selectedIssues = issueKind ? issues.filter((row) => row.kind === issueKind) : issues;
       const selectedCauseGroupIds = new Set(selectedIssues.map((row) => row.causeGroupId));
       const causeGroups = (plan?.reportCauseGroups ?? []).filter((group) =>
         selectedCauseGroupIds.has(group.id),
@@ -1113,6 +1151,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
       [plan],
     );
     const anomalyIndex = react.useMemo(() => {
+      if (anomalySelections.has(demandRows)) return anomalySelections.get(demandRows);
       const byKey = new Map();
       for (const row of demandRows) {
         if (!row.planMissing.length && !(row.unfulfilled > 0) && !row.reportIssueKinds?.length)
@@ -1144,7 +1183,9 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         if (row.unfulfilled > 0) groups['供应不足'].push(row);
         if (row.reportIssueKinds?.length) groups['报表问题'].push(row);
       }
-      return { rows, groups };
+      const selection = { rows, groups };
+      anomalySelections.set(demandRows, selection);
+      return selection;
     }, [demandRows]);
     const anomalyRows = anomalyIndex.rows;
     const selectedAnomalies = anomalyIndex.groups[anomalyKind] ?? anomalyRows;

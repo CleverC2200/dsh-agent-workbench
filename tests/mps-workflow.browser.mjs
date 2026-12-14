@@ -891,7 +891,7 @@ test('MPS report and CSV derive all three months from evaluation-month coefficie
 });
 
 async function preparedPlan(t, { partialHistory = false, transfers = [] } = {}) {
-  const { page, frame } = await workflowPage(t, { transfers });
+  const { page, frame, calls } = await workflowPage(t, { transfers });
   await version(frame, '2026-12');
   await upload(
     frame,
@@ -1022,7 +1022,7 @@ async function preparedPlan(t, { partialHistory = false, transfers = [] } = {}) 
   await syncShipmentSource(frame, '2026-11-17');
   await workflowStep(frame, '产能评估与缺口');
   const capacity = frame.getByRole('region', { name: '产能评估与缺口', exact: true });
-  return { page, frame, capacity, constraints };
+  return { page, frame, capacity, constraints, calls };
 }
 
 test('零需求跳过缺失拆分依据，库存缺项逐行导出人工补数，其他SKU继续排产', async (t) => {
@@ -1101,7 +1101,7 @@ test('零需求跳过缺失拆分依据，库存缺项逐行导出人工补数�
 });
 
 test('MPS explicit leaf quantities and share history drive the same inventory and shared-resource report export', async (t) => {
-  const { page, frame, capacity, constraints } = await preparedPlan(t, {
+  const { page, frame, capacity, constraints, calls } = await preparedPlan(t, {
     transfers: [
       {
         stat_period: '2026-11',
@@ -1265,6 +1265,36 @@ test('MPS explicit leaf quantities and share history drive the same inventory an
   ).toContainText('缺产线产能');
   const actualReportCsv = await download(page, report, '导出产销存结果');
   assert.equal(actualReportCsv, solvedCsv);
+  const search = report.getByLabel('搜索当前步骤', { exact: true });
+  const searchCalls = calls.length;
+  for (const [value, count] of [
+    ['产品', 6],
+    ['A', 3],
+    ['无对应产品', 0],
+    ['', 6],
+    ['系列', 6],
+    ['B', 3],
+    ['', 6],
+  ]) {
+    await search.fill(value);
+    await expect(report.locator('.wf-result-scope')).toHaveText(`整轮 6 · 筛选 ${count} 条`);
+    const filtered = report.getByRole('region', { name: '问题分类与补充清单', exact: true });
+    if (!count) {
+      await expect(filtered).toContainText('异常合计 0 个单品月份');
+      await expect(filtered).toContainText('当前筛选没有分类问题。');
+      await expect(report.getByRole('table', { name: '产销存汇总', exact: true })).toContainText(
+        '当前筛选没有计划明细',
+      );
+    }
+    if (value === 'A' || value === 'B') {
+      const csv = await download(page, report, '导出产销存结果');
+      const book = XLSX.read(csv, { type: 'string', raw: true });
+      const rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
+      assert.equal(rows.length, 3);
+      assert.ok(rows.every((row) => row['产品编码'] === value));
+    }
+  }
+  assert.equal(calls.length, searchCalls);
   const layeredCsv = await download(page, report, '下载产销存分层汇总及明细');
   const layeredBook = XLSX.read(layeredCsv, { type: 'string', raw: true });
   const layered = XLSX.utils.sheet_to_json(layeredBook.Sheets[layeredBook.SheetNames[0]]);
