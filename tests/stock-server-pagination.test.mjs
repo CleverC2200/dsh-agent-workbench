@@ -684,6 +684,7 @@ test('基地冻结候选跟随基地库存的发布批次和月初回退版本',
       const { queryId, values } = call;
       const columns = config.queries[queryId].resultColumns;
       const response = (rows) => ({ rows, returnedColumns: columns, configVersion: 'v1' });
+      if (queryId === 'summary.snapshot') return response([batch]);
       if (queryId === 'summary.bootstrap') {
         const members = config.dailySummary.bundle.members;
         return response(
@@ -750,11 +751,18 @@ test('基地冻结候选跟随基地库存的发布批次和月初回退版本',
       { ...options, signal },
     );
     const candidates = await readTurnoverCandidates(['华东基地'], signal, options);
+    startConfiguredStockReadCycle(signal);
+    const calls = [];
     const catalog = await readTurnoverCandidates(['华东基地'], signal, {
       ...options,
+      execute: (request, call) => {
+        calls.push(call.queryId);
+        return options.execute(request, call);
+      },
       skuFilter: ['10000055'],
       includeBelowThreshold: true,
     });
+    assert.deepEqual(calls, ['summary.snapshot', 'snapshot.freeze-stock']);
     assert.deepEqual(
       catalog.rows.map((row) => [row.sku, row.days]),
       [['10000055', 5]],

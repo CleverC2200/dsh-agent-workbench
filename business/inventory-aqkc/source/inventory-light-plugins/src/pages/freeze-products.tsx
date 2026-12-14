@@ -195,26 +195,32 @@ export function FreezeProducts({
     if (!scope.length || writing) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = operations
-      ? undefined
-      : setTimeout(() => {
-          controller.abort();
-          setSnapshot(undefined);
-          setError('冻结产品清单读取超时，请重新读取');
-        }, 35000);
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const startStage = (label: string) => {
+      clearTimeout(deadline);
+      deadline = setTimeout(() => {
+        controller.abort();
+        setSnapshot(undefined);
+        setError(label + '读取超时，请重新读取');
+      }, 35000);
+    };
     const load = async () => {
       try {
         let next: ReadySnapshot | FreezeSnapshot;
         if (operations) next = await operations.load(scope, controller.signal);
         else {
+          startStage('清单权限');
           const settings = sapCatalog && (await sapCatalog(controller.signal));
           controller.signal.throwIfAborted();
           if (!settings?.visible) throw Error('当前账号无权查看周转天数冻结产品');
+          startStage('库存汇总批次');
           const stock = await readTurnoverCandidates(scope, controller.signal, {
+            onStockRead: () => startStage('冻结产品明细'),
             includeBelowThreshold: settings.mode === 'catalog',
             skuFilter: settings.mode === 'catalog' ? settings.skuFilter : undefined,
           });
           controller.signal.throwIfAborted();
+          startStage('授权产品清单');
           const catalog =
             settings?.mode === 'catalog' && sapCatalog
               ? await sapCatalog(controller.signal)

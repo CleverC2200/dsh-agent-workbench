@@ -730,11 +730,14 @@ export async function readTurnoverCandidates(
     now?: Date;
     includeBelowThreshold?: boolean;
     skuFilter?: string[];
+    onStockRead?: () => void;
   } = {},
 ) {
   if (!bases.length) throw Error('缺少可查询的基地');
   const config = agentSqlConfig(sqlConfiguration);
-  const client = createAgentQueries(config, options.execute);
+  const client = createAgentQueries(config, options.execute, {
+    individualReads: !!options.skuFilter,
+  });
   const { context } = await resolveStockContext(client, options.now ?? new Date(), signal);
   if (!context.summaryBatchId) throw Error('当前库存快照和目标月份暂无对应的汇总批次');
   const scope = {
@@ -745,6 +748,8 @@ export async function readTurnoverCandidates(
     stock_month: context.stockMonth,
     bases: bases.map((base) => base.replace(/基地$/u, '')),
   };
+  signal.throwIfAborted();
+  options.onStockRead?.();
   const skus = options.skuFilter;
   let result;
   if (skus) {
