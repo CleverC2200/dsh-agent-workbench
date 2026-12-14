@@ -88,7 +88,6 @@ test('冻结清单同范围不重启，超时可重试且旧响应不可覆盖�
   assert.match(document.body.textContent, /汤圆/);
   assert.doesNotMatch(document.body.textContent, /数据更新中|2026-12-09|超时/);
 
-  // 插件沙箱禁止表单提交，关闭预测必须直接调用 dialog.close()。
   const chart = document.querySelector('button.freeze-days');
   const dialog = document.querySelector('dialog.forecast-dialog');
   dialog.showModal = () => {
