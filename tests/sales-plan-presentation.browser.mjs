@@ -1782,7 +1782,8 @@ for (const [scenario, reason] of [
       await expect(
         dialog.locator('textarea,input,[role=combobox],label.arco-checkbox'),
       ).toHaveCount(0);
-      await expect(dialog).toContainText('p1');
+      await expect(dialog.getByText('客户1', { exact: true })).toBeVisible();
+      await expect(dialog).not.toContainText('p1');
       await expect(dialog.locator('.arco-alert-error')).toHaveCount(1);
       assert.equal(await page.evaluate(() => window.sentDirect.length), 1);
       if (scenario === 'single-dms' && process.env.GEA_RESULT_EVIDENCE) {
@@ -1839,7 +1840,8 @@ test('single uncertain approval keeps its original intent and does not create an
   await dialog.getByRole('button', { name: '核对提交结果', exact: true }).click();
   await expect(dialog.getByText(/尚未查到/)).toBeVisible();
   assert.equal(await page.evaluate(() => window.sentDirect.length), 1);
-  await expect(dialog).toContainText('客户1：');
+  await expect(dialog.getByText('客户1', { exact: true })).toBeVisible();
+  await expect(dialog).not.toContainText('p1');
   await page.evaluate(() => window.completePlan());
   await dialog.getByRole('button', { name: '核对提交结果', exact: true }).click();
   await expect(dialog).toContainText('提交成功');
@@ -1944,6 +1946,10 @@ test('batch return retains an unknown attempt while successful plans are not sen
   await dialog.getByLabel('批量审批备注').fill('请核对');
   await dialog.getByRole('button', { name: '确认批量退回', exact: true }).click();
   await expect(dialog).toContainText('待核对 1 笔');
+  const result = dialog.getByTestId('regional-approval-batch-result');
+  await expect(result).toContainText('客户1');
+  await expect(result).toContainText('客户2');
+  await expect(result).not.toContainText(/p1|p2/);
   await expect(dialog.locator('textarea,input,[role=combobox]')).toHaveCount(0);
   if (process.env.GEA_RESULT_EVIDENCE) {
     await expect.poll(() => dialog.evaluate((el) => getComputedStyle(el).transform)).toBe('none');
