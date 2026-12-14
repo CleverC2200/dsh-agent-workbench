@@ -201,6 +201,7 @@ export function createWorkflow(
     const [configuration, setConfiguration] = react.useState({});
     const configurationBatch = useBatchEdit({
       scope: `${savedDraft.id}:${savedDraft.month}:${step}:${scopeGeneration}`,
+      hasChanges: Object.keys(configuration).length > 0,
       onEditingChange: step === 'process' ? undefined : onEditingChange,
       requireReason: step === 'process',
       onStart: () => setConfiguration({}),

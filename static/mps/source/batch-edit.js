@@ -1,6 +1,29 @@
 import { useStepViewField } from './step-view-state.js';
 import { adjustmentReasons } from './local-draft.js';
 
+function focusBatchField(field) {
+  if (!field) return;
+  field.focus({ preventScroll: true });
+  const scroll = field.closest('.wf-table-scroll, .sp-scroll, .dc-table-scroll');
+  if (!scroll) return;
+  const bounds = field.getBoundingClientRect();
+  const viewport = scroll.getBoundingClientRect();
+  const identity = field.closest('tr')?.querySelector('th:first-child, td:first-child');
+  const identityWidth =
+    identity && getComputedStyle(identity).position === 'sticky'
+      ? identity.getBoundingClientRect().width
+      : 0;
+  const left = viewport.left + identityWidth + 12;
+  const right = viewport.right - 12;
+  if (bounds.right > right) scroll.scrollLeft += bounds.right - right;
+  else if (bounds.left < left) scroll.scrollLeft -= left - bounds.left;
+  const headerHeight = scroll.querySelector('thead')?.getBoundingClientRect().height ?? 0;
+  if (bounds.top < viewport.top + headerHeight + 8)
+    scroll.scrollTop -= viewport.top + headerHeight + 8 - bounds.top;
+  else if (bounds.bottom > viewport.bottom - 8)
+    scroll.scrollTop += bounds.bottom - viewport.bottom + 8;
+}
+
 export function createBatchEdit(react, createPortal) {
   const h = react.createElement;
   const reasons = adjustmentReasons;
@@ -11,6 +34,7 @@ export function createBatchEdit(react, createPortal) {
     requireReason = false,
     onStart,
     onCancel,
+    hasChanges = false,
   }) {
     const [active, setActive] = useStepViewField(react, view, 'BatchEdit.active', () => false);
     const [pending, setPending] = useStepViewField(react, view, 'BatchEdit.pending', () => ({}));
@@ -29,12 +53,19 @@ export function createBatchEdit(react, createPortal) {
     const fields = react.useRef(new Map());
     const trigger = react.useRef(null);
     const reasonRef = react.useRef(null);
+    const resumeField = react.useRef(null);
+    const continueRef = react.useRef(null);
+    const [cancelPending, setCancelPending] = react.useState(false);
+    const pendingCount = Object.values(pending).filter(
+      (entry) => entry.text !== entry.originalText,
+    ).length;
     const reset = () => {
       setActive(false);
       setPending({});
       setReason('');
       setReasonDetail('');
       setError('');
+      setCancelPending(false);
     };
     react.useEffect(() => {
       if (!view) {
@@ -47,8 +78,14 @@ export function createBatchEdit(react, createPortal) {
       return () => onEditingChange?.(false);
     }, [active, onEditingChange]);
     react.useEffect(() => {
-      if (active) fields.current.values().next().value?.focus({ preventScroll: true });
+      if (active)
+        focusBatchField(
+          [...fields.current.values()].find((field) => field.getClientRects().length),
+        );
     }, [active]);
+    react.useEffect(() => {
+      if (cancelPending) continueRef.current?.focus({ preventScroll: true });
+    }, [cancelPending]);
     const finish = () => {
       reset();
       requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
@@ -77,7 +114,7 @@ export function createBatchEdit(react, createPortal) {
                 fold.open = true;
                 fold = fold.parentElement?.closest('details');
               }
-              field?.focus();
+              focusBatchField(field);
               throw Error(
                 `${entry.label}：请输入${entry.integer ? '安全范围内的整数' : '有效数值'}${entry.min === 0 ? '，且不能小于0' : ''}。`,
               );
@@ -117,6 +154,14 @@ export function createBatchEdit(react, createPortal) {
       fields,
       trigger,
       reasonRef,
+      cancelPending,
+      continueRef,
+      pendingCount,
+      hasChanges,
+      resume: () => {
+        setCancelPending(false);
+        focusBatchField(resumeField.current);
+      },
       save,
       cancel,
       start: () => {
@@ -151,7 +196,10 @@ export function createBatchEdit(react, createPortal) {
           return;
         if (event.key === 'Escape') {
           event.preventDefault();
-          cancel();
+          if (pendingCount || hasChanges) {
+            resumeField.current = event.target;
+            setCancelPending(true);
+          } else cancel();
         } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
           event.preventDefault();
           save();
@@ -213,8 +261,39 @@ export function createBatchEdit(react, createPortal) {
                 }),
               ),
             hint && h('span', { className: 'dc-card-note' }, hint),
+            (batch.pendingCount > 0 || batch.hasChanges) &&
+              h(
+                'span',
+                { className: 'mps-edit-notice', role: 'status' },
+                batch.pendingCount ? `待保存 ${batch.pendingCount} 项` : '有未保存调整',
+              ),
             h('button', { className: 'dc-primary', onClick: batch.save }, '保存调整'),
-            h('button', { onClick: batch.cancel }, '取消'),
+            h('button', { onClick: batch.cancel, title: '放弃本次调整，恢复已保存值' }, '取消'),
+            batch.cancelPending &&
+              h(
+                'div',
+                {
+                  role: 'alertdialog',
+                  'aria-label': '取消本次调整',
+                  className: 'mps-cancel-confirmation',
+                  onKeyDown: (event) => {
+                    if (event.key === 'Escape') {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      batch.resume();
+                    }
+                  },
+                },
+                h(
+                  'span',
+                  null,
+                  batch.pendingCount
+                    ? `本次 ${batch.pendingCount} 项调整尚未保存，放弃后恢复已保存值。`
+                    : '本次调整尚未保存，放弃后恢复已保存值。',
+                ),
+                h('button', { ref: batch.continueRef, onClick: batch.resume }, '继续调整'),
+                h('button', { onClick: batch.cancel }, '放弃调整'),
+              ),
           )
         : h(
             'button',
@@ -289,6 +368,7 @@ export function createBatchEdit(react, createPortal) {
         } else
           batch.stage(id, {
             text: event.target.value,
+            originalText: text,
             label,
             meta,
             min,

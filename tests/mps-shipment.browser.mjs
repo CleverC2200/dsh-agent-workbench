@@ -371,13 +371,25 @@ test('MPS shipment distinguishes missing input from zero, uses the recent30 fall
   await expect(frame.getByRole('alert')).toContainText('非零目标的分摊口径待确认');
   await expect(table.getByLabel('西南 整月预估发货', { exact: true })).toHaveValue('1');
   await table.getByLabel('西南 整月预估发货', { exact: true }).press('Escape');
+  await frame
+    .getByRole('alertdialog', { name: '取消本次调整', exact: true })
+    .getByRole('button', { name: '放弃调整', exact: true })
+    .click();
   await expectShipment(table, '西南 整月预估发货', '0');
   await edit(table, '西南 剩余天数入库', 1);
   await expect(frame.getByRole('alert')).toContainText('非零目标的分摊口径待确认');
   await table.getByLabel('西南 剩余天数入库', { exact: true }).press('Escape');
+  await frame
+    .getByRole('alertdialog', { name: '取消本次调整', exact: true })
+    .getByRole('button', { name: '放弃调整', exact: true })
+    .click();
   await edit(table, '郑州 剩余天数入库', -1);
   await expect(frame.getByRole('alert')).toContainText('不能小于0');
   await table.getByLabel('郑州 剩余天数入库', { exact: true }).press('Escape');
+  await frame
+    .getByRole('alertdialog', { name: '取消本次调整', exact: true })
+    .getByRole('button', { name: '放弃调整', exact: true })
+    .click();
   await table
     .getByRole('button', { name: '郑州 F 已备未备预估发运天数 计算过程', exact: true })
     .click();
@@ -1174,6 +1186,10 @@ test('shipment requires an explicit save and expands all category SKUs without c
   await expect(table.getByLabel('全国合计 整月预估发货', { exact: true })).toHaveValue('15900');
   await expect(frame.getByRole('button', { name: '保存调整', exact: true })).toBeVisible();
   await input.press('Escape');
+  await frame
+    .getByRole('alertdialog', { name: '取消本次调整', exact: true })
+    .getByRole('button', { name: '放弃调整', exact: true })
+    .click();
   await expectShipment(table, '郑州 P52 整月预估发货', '300');
   await beginAdjustment(frame);
   await input.fill('400');
@@ -1791,6 +1807,10 @@ test('剩余日均按整月采用量减已发货和截止日后的自然日计�
   assert.equal(csv.trim().split(/\r?\n/).length, 4);
   assert.match(csv, /月份,基地,产品编码,人工预测/);
   await expect(imports).toContainText('导入前替换或删除');
+  const blankPending = page.waitForEvent('download');
+  await imports.getByRole('button', { name: '下载空白模板', exact: true }).click();
+  const blank = await mpsDownloadText(await (await blankPending).path());
+  assert.equal(blank.trim(), '月份,基地,产品编码,人工预测');
   await frame.getByLabel('数据截止日').fill('2026-11-30');
   await upload(frame, ['2026-11,郑州,A,产品A,汤圆,系列,组,100,0,0,10,1000,0,0,10']);
   await expandShipmentBase(frame, '郑州');
