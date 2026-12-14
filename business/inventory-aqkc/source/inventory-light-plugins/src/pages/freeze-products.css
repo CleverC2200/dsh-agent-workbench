@@ -27,6 +27,10 @@
   min-height: 36px;
   border-radius: 8px;
 }
+.freeze-products .freeze-action + .freeze-action {
+  margin-inline-start: 8px;
+}
+.freeze-products button.freeze-action:not(:disabled),
 .freeze-products button[type='submit'] {
   background: #dd123c;
   color: white;
