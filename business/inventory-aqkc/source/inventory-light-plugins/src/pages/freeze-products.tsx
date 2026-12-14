@@ -29,7 +29,10 @@ export type ReadSapStatus = (items: StockItem[], signal: AbortSignal) => Promise
 export type SapCatalog = (
   signal: AbortSignal,
 ) => Promise<
-  { mode: 'turnover' } | { mode: 'catalog'; products: (StockItem & { name: string })[] }
+  { visible?: boolean } & (
+    | { mode: 'turnover' }
+    | { mode: 'catalog'; products: (StockItem & { name: string })[] }
+  )
 >;
 export type ChangeSapStatus = (
   action: FreezeAction,
@@ -176,6 +179,7 @@ export function FreezeProducts({
         if (operations) next = await operations.load(bases, controller.signal);
         else {
           const settings = sapCatalog && (await sapCatalog(controller.signal));
+          if (!settings?.visible) throw Error('当前账号无权查看周转天数冻结产品');
           const stock = await readTurnoverCandidates(bases, controller.signal, {
             includeBelowThreshold: settings?.mode === 'catalog',
           });
@@ -183,6 +187,8 @@ export function FreezeProducts({
             settings?.mode === 'catalog' && sapCatalog
               ? await sapCatalog(controller.signal)
               : undefined;
+          if (settings.mode === 'catalog' && (!catalog?.visible || catalog.mode !== 'catalog'))
+            throw Error('未取得授权产品清单，请重新查询');
           if (catalog?.mode === 'catalog') {
             const stockByProduct = new Map(stock.rows.map((row) => [stockKey(row), row]));
             next = {
