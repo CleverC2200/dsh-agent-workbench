@@ -175,6 +175,7 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   await expect(rccp.locator('tbody > tr')).toHaveCount(1);
   await expect(rccp).not.toContainText('速冻菜肴');
   await expect(rccp.locator('tbody tr td').nth(8)).toHaveText('0');
+  await page.locator('summary').filter({ hasText: '无设备关联需求' }).click();
   await expect(page.getByRole('table', { name: '无设备关联需求', exact: true })).toContainText(
     '速冻菜肴',
   );
@@ -324,6 +325,11 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   }
 
   await page.evaluate(() => window.runCapacity(4, false, 'delisted'));
+  const unassignedDisclosure = page
+    .locator('details')
+    .filter({ has: page.locator('summary').filter({ hasText: '无设备关联需求' }) });
+  if (!(await unassignedDisclosure.evaluate((node) => node.open)))
+    await unassignedDisclosure.locator('summary').click();
   const unassigned = page.getByRole('table', { name: '无设备关联需求', exact: true });
   await expect(unassigned.locator('tbody tr')).toHaveCount(1);
   await expect(unassigned.locator('tbody tr td').nth(3)).toHaveText('2');

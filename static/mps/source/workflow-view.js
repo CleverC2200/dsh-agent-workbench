@@ -1233,7 +1233,7 @@ export function createWorkflow(
             setPage(0);
           },
         }),
-        '仅未评估',
+        planning ? '仅看异常' : '仅未评估',
       ),
       h(
         CalculationHelp,

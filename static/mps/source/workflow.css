@@ -290,28 +290,105 @@
 .wf-plan-toolbar[data-state='error'] .wf-plan-status strong {
   color: var(--workbench-selected-text);
 }
-.wf-rule-form {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-.wf-rule-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
+.wf-rule-editor {
+  container-type: inline-size;
   min-width: 0;
 }
-.wf-rule-form input,
-.wf-rule-form select {
+.wf-rule-section {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 0;
+  border: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+.wf-rule-section + .wf-rule-section {
+  border-top: 1px solid var(--dc-border);
+}
+.wf-rule-section legend {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 0 0 4px;
+}
+.wf-rule-section label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--workbench-body);
+}
+.wf-rule-section input,
+.wf-rule-section select {
   width: 100%;
+  min-width: 0;
   box-sizing: border-box;
+  font-size: 14px;
+  min-height: 35px;
 }
-.wf-rule-form p {
+.wf-rule-description {
+  grid-column: span 2;
+}
+.wf-rule-number {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wf-rule-number input {
+  flex: 1;
+}
+.wf-rule-number > span {
+  flex: none;
+}
+.wf-rule-period {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.wf-rule-evidence-scroll {
   grid-column: 1 / -1;
+  overflow-x: auto;
 }
-@media (max-width: 680px) {
-  .wf-rule-form {
-    grid-template-columns: minmax(0, 1fr);
+.wf-rule-evidence table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.wf-rule-evidence th,
+.wf-rule-evidence td {
+  text-align: left;
+  padding: 6px 5px;
+  font-size: 13px;
+}
+.wf-rule-evidence th:first-child {
+  width: 74px;
+}
+.wf-rule-evidence th:nth-child(2) {
+  width: 90px;
+}
+.wf-rule-error {
+  color: #b21830;
+  font-size: 14px;
+}
+@container (max-width: 540px) {
+  .wf-rule-section {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .wf-rule-settings > label:first-of-type {
+    grid-column: 1 / -1;
+  }
+  .wf-rule-description,
+  .wf-rule-settings > label:last-child {
+    grid-column: 1 / -1;
+  }
+  .wf-rule-scope > label:last-child {
+    grid-column: 1 / -1;
+  }
+  .wf-rule-evidence th:first-child {
+    width: 64px;
+  }
+  .wf-rule-evidence th:nth-child(2) {
+    width: 74px;
   }
 }
 .wf-rule-strength,
@@ -339,15 +416,6 @@
 .wf-rule-status[data-status='met'] {
   background: #eaf7ef;
   color: #126c43;
-}
-.wf-rule-evidence {
-  grid-column: 1 / -1;
-  border: 1px solid #e3e6ea;
-  padding: 12px;
-  border-radius: 8px;
-}
-.wf-rule-evidence .wf-rule-form {
-  margin-top: 10px;
 }
 .wf-rule-notice {
   max-width: none;
@@ -433,7 +501,7 @@
 .wf-summary-value sup {
   margin-left: 3px;
   color: #956900;
-  font-size: 11px;
+  font-size: 12px;
 }
 .wf-plan-balances {
   max-height: 580px;
@@ -528,7 +596,7 @@
 }
 .wf-capacity-partial small {
   display: block;
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.4;
 }
 .wf-capacity-load[data-band='warning'],
@@ -838,7 +906,7 @@
 .wf-source-value small,
 .wf-demand-reference {
   color: #858c96;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
 }
 .wf-demand-reference {
@@ -898,4 +966,64 @@
 .wf-capacity-partial[data-warning='true'] {
   color: #c8112a;
   background: #ffe9ec;
+}
+
+.wf-anomaly-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 8px 0 14px;
+  font-size: 14px;
+}
+.wf-anomaly-summary .wf-note {
+  width: 100%;
+  margin: 0;
+}
+.wf-issue-summary button {
+  white-space: normal;
+  text-align: left;
+}
+.wf-result-scope {
+  font-size: 13px;
+  color: var(--workbench-body);
+  line-height: 1.65;
+  margin: 10px 0;
+}
+
+.dc-dialog.wf-constraint-dialog {
+  width: 640px;
+}
+.dc-dialog.wf-constraint-dialog table {
+  min-width: 0;
+}
+
+.wf-constraint-dialog .dc-dialog-content {
+  padding: 12px 20px;
+}
+.wf-rule-period .mps-month-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+.wf-rule-period .mps-month-input {
+  inline-size: 100%;
+}
+.wf-rule-period .mps-month-input > input {
+  min-height: 33px;
+}
+.dc-dialog.wf-constraint-dialog .wf-rule-evidence td {
+  padding: 4px;
+}
+.dc-dialog.wf-constraint-dialog .wf-rule-evidence td:nth-child(2) {
+  padding-left: 8px;
+}
+.dc-dialog.wf-constraint-dialog .wf-rule-evidence td input {
+  display: block;
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
 }
