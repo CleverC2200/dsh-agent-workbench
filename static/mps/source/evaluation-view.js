@@ -4,7 +4,7 @@ import { downloadWorkbook } from './workbook.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { renderTablePagination } from './report-page.js';
 import {
-  compareBusinessRows,
+  sortBusinessRows,
   compareBusinessValues,
   createTablePresentation,
 } from './table-presentation.js';
@@ -152,6 +152,7 @@ export function planContext(plan, visible, { base, month }) {
 }
 
 export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
+  const preparedPlans = new WeakMap();
   const CapacityReport = createCapacityReport(react, { downloadCsv, Dialog });
   const CapacityScopeView = createCapacityScopeView(react);
   const CalculationHelp = createCalculationHelp(react);
@@ -197,6 +198,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
     loadingSavedResult,
     stale,
     executing,
+    saving = false,
     preparingInputs = false,
     error,
     onExecute,
@@ -291,68 +293,130 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
       setDetailPages({});
       setIssueKind('');
     }, [inputScope, shownInput, setShownInput]);
-    const physicalRows = react.useMemo(() => {
-      if (!plan) return [];
-      const rows = [...plan.rows];
-      const donorPairs = new Map();
-      for (const item of plan.allocations) {
-        if (
-          rows.some(
-            (row) => row.month === item.month && row.base === item.base && row.code === item.code,
-          )
-        )
-          continue;
-        const key = JSON.stringify([item.month, item.base, item.code]);
-        const donor = donorPairs.get(key) ?? {
-          ...plan.rows.find((row) => row.id === item.rowId),
-          id: key,
-          month: item.month,
-          base: item.base,
-          demand: null,
-          openingInventory: null,
-          mainPlan: 0,
-          transferIn: 0,
-          transferOut: 0,
-          targetInventory: null,
-          closingInventory: null,
-          unfulfilled: null,
-          planMissing: ['仅调拨承接生产，未取得本基地需求与库存'],
+    const { physicalRows, orderedDemandRows, searchValues, rowKeys, issueKeys } =
+      react.useMemo(() => {
+        if (!plan)
+          return {
+            physicalRows: [],
+            orderedDemandRows: [],
+            searchValues: new Map(),
+            rowKeys: new Map(),
+            issueKeys: new Map(),
+          };
+        if (preparedPlans.has(plan)) return preparedPlans.get(plan);
+        const rows = [...plan.rows];
+        const rowKey = (row) => JSON.stringify([row.month, row.base, row.code]);
+        const demandKeys = new Set(rows.map(rowKey));
+        const rowsById = new Map();
+        for (const row of rows) if (!rowsById.has(row.id)) rowsById.set(row.id, row);
+        const donorPairs = new Map();
+        for (const item of plan.allocations) {
+          const key = rowKey(item);
+          if (demandKeys.has(key)) continue;
+          const donor = donorPairs.get(key) ?? {
+            ...rowsById.get(item.rowId),
+            id: key,
+            month: item.month,
+            base: item.base,
+            demand: null,
+            openingInventory: null,
+            mainPlan: 0,
+            transferIn: 0,
+            transferOut: 0,
+            targetInventory: null,
+            closingInventory: null,
+            unfulfilled: null,
+            planMissing: ['仅调拨承接生产，未取得本基地需求与库存'],
+          };
+          donor.mainPlan += item.quantity;
+          donor.transferOut += item.quantity;
+          donorPairs.set(key, donor);
+        }
+        const orderedDemandRows = sortBusinessRows(rows);
+        const physicalRows = donorPairs.size
+          ? sortBusinessRows([...rows, ...donorPairs.values()])
+          : orderedDemandRows;
+        const prepared = {
+          physicalRows,
+          orderedDemandRows,
+          searchValues: new Map(
+            physicalRows.map((row) => [
+              row,
+              [row.code, row.name, row.series, row.group].map((value) => String(value ?? '')),
+            ]),
+          ),
+          rowKeys: new Map(rows.map((row) => [row, rowKey(row)])),
+          issueKeys: new Map((plan.reportIssues ?? []).map((row) => [row, rowKey(row)])),
         };
-        donor.mainPlan += item.quantity;
-        donor.transferOut += item.quantity;
-        donorPairs.set(key, donor);
-      }
-      return [...rows, ...donorPairs.values()];
-    }, [plan]);
-    const matches = (row) =>
-      (!filters.month || row.month === filters.month) &&
-      (!filters.base || row.base === filters.base) &&
-      (!filters.category || row.category === filters.category) &&
-      (!filters.search ||
-        [row.code, row.name, row.series, row.group].some((value) =>
-          String(value ?? '').includes(filters.search),
-        )) &&
-      (!filters.onlyMissing ||
-        row.planMissing.length ||
-        row.unfulfilled > 0 ||
-        row.reportIssueKinds?.length);
-    const reportRows = physicalRows.filter(matches).sort(compareBusinessRows);
-    const demandRows = (plan?.rows ?? []).filter(matches).sort(compareBusinessRows);
-    const visibleKeys = new Set(
-      demandRows.map((row) => JSON.stringify([row.month, row.base, row.code])),
-    );
-    const issues = (plan?.reportIssues ?? []).filter((row) =>
-      visibleKeys.has(JSON.stringify([row.month, row.base, row.code])),
-    );
-    const issueKinds = [
-      ...new Set([
-        '下市品人工修正按0',
-        '缺产线产能',
-        '缺调拨关系',
-        '缺件吨系数',
-        ...issues.map((row) => row.kind),
-      ]),
-    ];
+        preparedPlans.set(plan, prepared);
+        return prepared;
+      }, [plan]);
+    const { reportRows, demandRows, issues, issueKinds, issuesByRow, reportGroups } =
+      react.useMemo(() => {
+        const matches = (row) =>
+          (!filters.month || row.month === filters.month) &&
+          (!filters.base || row.base === filters.base) &&
+          (!filters.category || row.category === filters.category) &&
+          (!filters.search ||
+            searchValues.get(row).some((value) => value.includes(filters.search))) &&
+          (!filters.onlyMissing ||
+            row.planMissing.length ||
+            row.unfulfilled > 0 ||
+            row.reportIssueKinds?.length);
+        const reportRows = physicalRows.filter(matches);
+        const demandRows =
+          physicalRows === orderedDemandRows ? reportRows : orderedDemandRows.filter(matches);
+        const visibleKeys = new Set(demandRows.map((row) => rowKeys.get(row)));
+        const issues = (plan?.reportIssues ?? []).filter((row) =>
+          visibleKeys.has(issueKeys.get(row)),
+        );
+        const issueKinds = [
+          ...new Set([
+            '下市品人工修正按0',
+            '缺产线产能',
+            '缺调拨关系',
+            '缺件吨系数',
+            ...issues.map((row) => row.kind),
+          ]),
+        ];
+        const issuesByRow = Map.groupBy(issues, (row) => issueKeys.get(row));
+        const reportGroups = [
+          ...[...Map.groupBy(reportRows, (row) => row.month).values()].map((rows) => ({
+            month: rows[0].month,
+            base: '全国',
+            rows,
+          })),
+          ...[
+            ...Map.groupBy(reportRows, (row) => (row.base === '濮阳' ? '郑州' : row.base)),
+          ].flatMap(([base, baseRows]) =>
+            [...Map.groupBy(baseRows, (row) => row.month).values()].map((rows) => ({
+              month: rows[0].month,
+              base: rows.some((row) => row.base === '濮阳') ? '郑州（含濮阳）' : base,
+              rows,
+            })),
+          ),
+        ];
+        return {
+          reportRows,
+          demandRows,
+          issues,
+          issueKinds,
+          issuesByRow,
+          reportGroups,
+        };
+      }, [
+        plan,
+        physicalRows,
+        orderedDemandRows,
+        searchValues,
+        rowKeys,
+        issueKeys,
+        filters.month,
+        filters.base,
+        filters.category,
+        filters.search,
+        filters.onlyMissing,
+      ]);
     const selectedIssues = issues.filter((row) => !issueKind || row.kind === issueKind);
     const selectedCauseGroupIds = new Set(selectedIssues.map((row) => row.causeGroupId));
     const causeGroups = (plan?.reportCauseGroups ?? []).filter((group) =>
@@ -370,28 +434,8 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
     const selectedCauseGroup = causeGroups.find((group) => group.id === causeGroupId);
     const displayedCauseIds = selectedCauseGroup ? new Set(selectedCauseGroup.causeIds) : causeIds;
     const displayedCauses = causes.filter((cause) => displayedCauseIds.has(cause.id));
-    const issuesByRow = Map.groupBy(issues, (row) =>
-      JSON.stringify([row.month, row.base, row.code]),
-    );
-    const reportGroups = [
-      ...[...Map.groupBy(reportRows, (row) => row.month).values()].map((rows) => ({
-        month: rows[0].month,
-        base: '全国',
-        rows,
-      })),
-      ...[...Map.groupBy(reportRows, (row) => (row.base === '濮阳' ? '郑州' : row.base))].flatMap(
-        ([base, baseRows]) =>
-          [...Map.groupBy(baseRows, (row) => row.month).values()].map((rows) => ({
-            month: rows[0].month,
-            base: rows.some((row) => row.base === '濮阳') ? '郑州（含濮阳）' : base,
-            rows,
-          })),
-      ),
-    ];
     const detailLevels = (inputRows, national) => {
-      const rows = inputRows.toSorted((left, right) =>
-        compareBusinessRows(left, right, ['category', 'group', 'code', 'base', 'month']),
-      );
+      const rows = sortBusinessRows(inputRows, ['category', 'group', 'code', 'base', 'month']);
       return [
         ...[...Map.groupBy(rows, (row) => row.category).values()].map((items) => ({
           level: '大类',
@@ -536,7 +580,9 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
       : waitingForFirstResult
         ? '正在准备需求、发货与库存输入'
         : executing
-          ? '正在评估当前版本'
+          ? saving
+            ? '计算已完成，正在保存到本机'
+            : '正在评估当前版本'
           : error
             ? error.includes('已取消')
               ? '本轮评估已取消，请重新评估'
@@ -1440,7 +1486,9 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                 preparingInputs
                   ? '输入准备中…'
                   : executing
-                    ? '评估中…'
+                    ? saving
+                      ? '保存中…'
+                      : '评估中…'
                     : plan
                       ? '重新评估'
                       : '执行评估',
