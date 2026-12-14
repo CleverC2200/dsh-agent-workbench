@@ -175,6 +175,10 @@ test('V5同一12月版本从同步产品到第7步，源明细、页面和实际
   await frame.getByRole('dialog').getByLabel('评估月份', { exact: true }).fill('2026-12');
   await frame.getByRole('button', { name: '创建本地版本', exact: true }).click();
   const selected = await frame.getByLabel('评估版本选择').inputValue();
+  assert.notEqual(selected, original.selected);
+  await expect
+    .poll(() => page.evaluate(() => window.readView()?.localDrafts?.selected))
+    .toBe(selected);
   await seedNoExistingMovements(
     frame,
     codes.flatMap((code) => months.map((month) => ({ month, base: '郑州', code }))),

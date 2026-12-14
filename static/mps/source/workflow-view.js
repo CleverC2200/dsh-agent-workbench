@@ -713,7 +713,7 @@ export function createWorkflow(
           row.splitBasis === 'history-only-zero-report'
             ? `整类提报合计为0，采用历史占比${percent(row.historyShare)}拆分，系统占比${percent(row.systemShare)}`
             : row.splitBasis === 'scope-source-fallback'
-              ? `提报或历史有缺项，按受影响拆分组的有效来源计算，系统占比${percent(row.systemShare)}`
+              ? `${row.coefficientFallback.join('，')}，系统占比${percent(row.systemShare)}`
               : `提报占比${percent(row.reportShare)}与历史占比${percent(row.historyShare)}各占一半，系统占比${percent(row.systemShare)}`;
       if (field === 'share')
         expression = `系统占比 ${percent(row.systemShare)}；有效占比 ${percent(row.share)}。${row.fallback ? 'Top1承接剩余占比，人工调整与系统基线分别保留。' : ''}`;
@@ -732,7 +732,7 @@ export function createWorkflow(
           row.splitBasis === 'history-only-zero-report'
             ? '整类提报合计为0，本类完全按历史占比拆分。'
             : row.splitBasis === 'scope-source-fallback'
-              ? '提报或历史有缺项，按受影响拆分组的有效来源计算。'
+              ? row.coefficientFallback.join('，') + '。'
               : '系统拆分以销售提报占比和上一财年发货占比各占一半。';
         expression += `数量来源：评估月份${draft.month}销售提报，${history.start.slice(0, 7)}至${history.end.slice(0, 7)}实际发货。`;
         if (row.historyCode)
@@ -757,7 +757,11 @@ export function createWorkflow(
             : '有效占比含历史占比调整。';
         if (row.quantityAdjusted) expression += '当前SKU需求已采用人工调整。';
       }
-      if (row.coefficientFallback?.length) expression += `；${row.coefficientFallback.join('；')}`;
+      if (
+        row.coefficientFallback?.length &&
+        !(row.splitBasis === 'scope-source-fallback' && ['systemShare', 'demand'].includes(field))
+      )
+        expression += `；${row.coefficientFallback.join('；')}`;
       if (field === 'openingInventory')
         expression =
           row.month === result.months[0]
@@ -1011,7 +1015,7 @@ export function createWorkflow(
             row.splitBasis === 'history-only-zero-report'
               ? '整类提报为0，历史占比100%'
               : row.splitBasis === 'scope-source-fallback'
-                ? '按受影响拆分组的有效来源计算'
+                ? row.coefficientFallback.join('，')
                 : '提报占比50%＋历史占比50%',
           拆分系数所属月: draft.month,
           系数托底说明: row.coefficientFallback?.join('；'),

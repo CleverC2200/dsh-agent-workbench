@@ -301,9 +301,9 @@ test('发货和入库累计日度计划明细，库存日报提供月初库存�
       ],
     ),
     [
-      ['A', 0, 10, 30, 40 / 3, 7.25, 100, null, 0],
-      ['B', 0, 0, 0, 0, 0, 0, null, 0],
-      ['C', 0, null, null, null, null, 10, null, 1],
+      ['A', 0, 10, 30, 40 / 3, 7.25, 100, 0, 0],
+      ['B', 0, 0, 0, 0, 0, 0, 0, 0],
+      ['C', 0, null, null, null, null, 10, 0, 1],
     ],
   );
   assert.equal(rows[2].material_name, null);
@@ -319,10 +319,10 @@ test('发货和入库累计日度计划明细，库存日报提供月初库存�
   assert.equal(missingAverage.raw_average, null);
   const early = query.all({ ...parameters, cutoff: '2026-09-02', recent_start: '2026-09-01' });
   assert.equal(early[0].daily3, 20 / 3);
-  assert.equal(early[0].inbound, null);
-  assert.equal(early[1].inbound, null);
+  assert.equal(early[0].inbound, 0);
+  assert.equal(early[1].inbound, 0);
   db.exec("UPDATE agents_scm_stock_detail_d SET produce_in_qty = 0 WHERE material_code = 'B'");
-  assert.equal(query.all(parameters)[1].inbound, null);
+  assert.equal(query.all(parameters)[1].inbound, 0);
   const daily = db.prepare(
     'INSERT INTO agents_ads_scm_base_sku_daily_plan_detail_d (belong_base, material_code, the_date, in_qty, ship_qty) VALUES (?,?,?,?,?)',
   );
@@ -343,14 +343,14 @@ test('发货和入库累计日度计划明细，库存日报提供月初库存�
   );
   assert.equal(query.all(parameters)[0].inbound, 250);
   assert.equal(query.all(parameters)[0].shipped, 93);
-  assert.equal(query.all(parameters)[1].inbound, null);
+  assert.equal(query.all(parameters)[1].inbound, 210);
   assert.equal(query.all(parameters)[1].shipped, null);
   const [duplicateStock, withoutStock] = query.all({ ...parameters, gea_p99: 2 });
   assert.equal(duplicateStock.inbound, 10);
   assert.equal(duplicateStock.shipped, 15);
   assert.equal(withoutStock.shipped, 450);
   assert.equal(withoutStock.source_days, 0);
-  assert.equal(withoutStock.inbound, null);
+  assert.equal(withoutStock.inbound, 999);
   assert.equal(withoutStock.transfer_in_date, null);
   assert.equal(withoutStock.transfer_out_date, null);
   assert.equal(query.all({ ...parameters, gea_p99: 4 }).length, 0);
@@ -542,7 +542,7 @@ test('月初库存取截止日前同月最近有效日，只有一天、真实�
   assert.deepEqual(read('西南', 'A'), [80, '2026-11-25']);
 });
 
-test('月下单量读取同月同基地SKU截止快照，0保留且空值和缺记录待补', (t) => {
+test('月下单量读取同月同基地SKU截止快照，区分来源零值和空值', (t) => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   db.exec(dailyPlanTable);

@@ -804,7 +804,7 @@ test('业务销售提报按基地物料allnum重分当前物料组，旧系列�
   assert.equal(buildMpsWorkflow(source).rows[0].reportShare, 0.3);
 });
 
-test('完整读取后未提报的基地SKU按零计算，读取失败与已有空值不转零', () => {
+test('未提报数量补零仅供核对，占比按完整历史拆分，读取失败与已有空值不转零', () => {
   const source = draft();
   source.reportSource = 'business';
   source.planRatesRead = { status: 'ready', metadata: { partial: false } };
@@ -813,9 +813,9 @@ test('完整读取后未提报的基地SKU按零计算，读取失败与已有�
   ];
   const atB = () => buildMpsWorkflow(source).rows.find((row) => row.code === 'B');
   assert.equal(atB().reportQuantity, 0);
-  assert.equal(atB().reportShare, 0);
+  assert.equal(atB().reportShare, null);
   assert.equal(atB().historyShare, 0.4);
-  assert.equal(atB().demand, 24);
+  assert.equal(atB().demand, 48);
   assert.equal(atB().reportMissingAsZero, true);
   assert.equal(source.planRates.length, 1);
   for (const status of ['loading', 'failed', 'unread']) {
@@ -1200,6 +1200,7 @@ test('调拨装配识别源表的从某基地调拨文本，并用目标基地�
       material_code: 'A',
       stat_period: '2026-12',
       transfer_direction: '从甲调拨',
+      transfer_tag: '调拨品',
       target_base: '乙',
     },
     {
@@ -1219,6 +1220,7 @@ test('调拨装配识别源表的从某基地调拨文本，并用目标基地�
     { from: '甲', to: '乙', code: 'A', sourceMonth: '2026-12' },
     { from: '甲', to: '乙', code: 'B', sourceMonth: '2026-12' },
   ]);
+  assert.deepEqual(result.transferProducts, [{ base: '乙', code: 'A' }]);
   assert.equal(result.metadata.pendingRoutes, 3);
 });
 
@@ -1840,7 +1842,7 @@ test('历史占比使用同基地的当前或替换编码，池外编码仅保�
     [
       ['A', 60, 0.6],
       ['B', 40, 0.4],
-      ['NEW', 0, 0],
+      ['NEW', 0, null],
     ],
   );
   assert.ok(currentRows.every((row) => row.demand !== null));

@@ -148,7 +148,7 @@ test('MPS shipment totals corrected SKU forecasts and explains the SKU calculati
   await expect(help).toBeHidden();
   await frame.getByRole('button', { name: '口径说明', exact: true }).click();
   await expect(help).toBeVisible();
-  await expect(help).toContainText('2026-09调拨计划取库存日报截止日前最新适用快照');
+  await expect(help).toContainText('2026-09调拨计划取日度计划明细截至统计日最近有效值');
   await frame.getByRole('heading', { name: '本月预估发货', level: 3, exact: true }).click();
   await expect(help).toBeHidden();
   await expect(
@@ -896,7 +896,7 @@ test('MPS cutoff snapshots keep zero and missing averages distinct and do not in
   await expandShipmentBase(frame, '郑州');
   await expectShipment(table, '郑州 A 近 30 天日均发货', '0');
   await expectShipment(table, '郑州 A 本月生产入库', '210');
-  await expectShipment(table, '郑州 A 剩余天数入库', '');
+  await expectShipment(table, '郑州 A 剩余天数入库', '0');
   await table.getByRole('button', { name: '郑州 A 剩余天数入库 计算过程', exact: true }).click();
   await expect(frame.getByRole('dialog', { name: /计算过程/ })).toContainText('截止日日号减1为0');
   await frame.getByRole('button', { name: '关闭弹窗', exact: true }).click();
@@ -1492,7 +1492,7 @@ test('无有效调拨量按0计算结存，报告保留冲突日和读取失败'
   await expandShipmentBase(frame, '郑州');
   await expectShipment(table, '郑州 C 调入计划', '0');
   await expectShipment(table, '郑州 C 调出计划', '0');
-  await expectShipment(table, '郑州 E 本月生产入库', '');
+  await expectShipment(table, '郑州 E 本月生产入库', '0');
   await expectShipment(table, '郑州 E 调入计划', '0');
   await expectShipment(table, '郑州 E 调出计划', '0');
   await expectShipment(table, '郑州 E 预计月末结存', '0');
