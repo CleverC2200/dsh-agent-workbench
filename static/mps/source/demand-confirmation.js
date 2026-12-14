@@ -11,7 +11,7 @@ import {
 import { categorySourceInputs } from './category-source-inputs.js';
 import { createCategoryFilter, matchesCategories } from './category-filter.js';
 import { canonicalBaseName } from './relations.js';
-import { buildMpsWorkflow, submittedPoolExceptions } from './workflow-inputs.js';
+import { createMpsWorkflowPreview, submittedPoolExceptions } from './workflow-inputs.js';
 import { buildCategoryDemand } from './category-demand.js';
 import { readFestivalHistory } from './festival-history.js';
 import { encodeLocalDrafts, decodeLocalDrafts, changeAdjustment } from './local-draft.js';
@@ -2321,37 +2321,18 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const needsWorkflow =
       step !== 'ship' &&
       (Boolean(workflowStep.current.step) || step === 'masterdata' || hasBaseSkuAdjustment);
-    const calculationDraftRef = react.useRef(draft);
-    const previousCalculationDraft = calculationDraftRef.current;
-    if (
-      previousCalculationDraft !== draft &&
-      Object.keys({ ...previousCalculationDraft, ...draft }).some(
-        (key) =>
-          key !== 'reportAmounts' &&
-          key !== 'productPrices' &&
-          previousCalculationDraft[key] !== draft[key],
-      )
-    )
-      calculationDraftRef.current = draft;
-    const calculationDraft = calculationDraftRef.current;
+    const calculationDraft = draft;
     const lastWorkflowResult = react.useRef(null);
+    const workflowPreview = react.useRef(null);
+    if (!workflowPreview.current) workflowPreview.current = createMpsWorkflowPreview();
     const workflowResult = react.useMemo(() => {
       if (!needsWorkflow) return null;
-      const previous = lastWorkflowResult.current;
-      if (
-        previous?.scope === workflowScope &&
-        previous.draft === calculationDraft &&
-        previous.relations === currentRelations &&
-        previous.shipment === currentShipment &&
-        previous.categorySources === categorySources
-      )
-        return previous.result;
-      return buildMpsWorkflow(
+      return workflowPreview.current(
         calculationDraft,
         currentRelations,
         currentShipment,
-        undefined,
         categorySources,
+        workflowScope,
       );
     }, [
       needsWorkflow,
@@ -2364,10 +2345,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     if (workflowResult)
       lastWorkflowResult.current = {
         scope: workflowScope,
-        draft: calculationDraft,
-        relations: currentRelations,
-        shipment: currentShipment,
-        categorySources,
         result: workflowResult,
       };
     const retainedWorkflowResult =
