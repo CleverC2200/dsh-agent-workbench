@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { replayPoolProjection } from './helpers/mps-pool-replay.mjs';
 import {
   productProjections,
   sourceCheckRows,
@@ -394,6 +395,7 @@ test(
   async () => {
     const { draft } = JSON.parse(await readFile(process.env.MPS_POOL_REPLAY_INPUT, 'utf8'));
     const before = JSON.stringify(draft.sourceChecks);
+    const expected = replayPoolProjection(draft);
     const result = sourceCheckRows(draft.sourceChecks, draft.products);
     assert.equal(result.excluded.length, 216);
     assert.equal(result.excluded.filter((row) => row['来源'] === 'BI').length, 8);
@@ -403,6 +405,28 @@ test(
     assert.equal(result.details.length, 16488);
     assert.equal(17163 - result.details.length, 675);
     assert.equal(JSON.stringify(draft.sourceChecks), before);
+    const quantities = (rows) =>
+      rows
+        .map((row) =>
+          JSON.stringify([
+            row['月份'],
+            row['来源'],
+            row['基地'],
+            row['产品编码'],
+            row['当前产品编码'],
+            row['数量'] ?? '',
+            row['计划数量'] ?? '',
+            row['源计划数量'] ?? '',
+          ]),
+        )
+        .sort();
+    assert.deepEqual(quantities(result.excluded), quantities(expected.excluded));
+    assert.deepEqual(quantities(result.details), quantities(expected.details));
+    assert(
+      result.excluded
+        .filter((row) => row['来源'] === '计划量')
+        .every((row) => row['计划数量'] !== '' && Number(row['计划数量']) !== 0),
+    );
   },
 );
 
