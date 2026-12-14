@@ -1,7 +1,7 @@
 import { categoryHistoryComparisons } from './category-history-periods.js';
 import { createCalculationHelp } from './calculation-help.js';
 import {
-  compareBusinessRows,
+  sortBusinessRows,
   compareBusinessValues,
   orderedTableEntries,
   createTablePresentation,
@@ -53,6 +53,7 @@ import {
   productionCalendarRule,
 } from './production-calendar.js';
 
+const noCategories = [];
 const titles = {
   process: '需求加工与收敛',
   constraints: '约束与配置',
@@ -197,6 +198,18 @@ export function createWorkflow(
     stepViews ??= fallbackViews.current.views;
     if (!stepViews.has(step)) stepViews.set(step, createStepViewState());
     const view = stepViews.get(step);
+    const tableRefs = react.useRef({ view, callbacks: new Map() });
+    if (tableRefs.current.view !== view) tableRefs.current = { view, callbacks: new Map() };
+    const tableRef = (name) => {
+      const callbacks = tableRefs.current.callbacks;
+      if (!callbacks.has(name))
+        callbacks.set(name, (element) => {
+          if (!element) return;
+          element.scrollLeft = view.get()[`${name}.scrollLeft`] ?? 0;
+          element.scrollTop = view.get()[`${name}.scrollTop`] ?? 0;
+        });
+      return callbacks.get(name);
+    };
     const [search, setSearch] = useStepViewField(react, view, 'search', '');
     const [configuration, setConfiguration] = react.useState({});
     const configurationBatch = useBatchEdit({
@@ -226,6 +239,7 @@ export function createWorkflow(
     const [formula, setFormula] = react.useState(null);
     const [shareError, setShareError] = react.useState('');
     const [executing, setExecuting] = react.useState(false);
+    const [savingEvaluation, setSavingEvaluation] = react.useState(false);
     const [evaluationError, setEvaluationError] = react.useState('');
     const executionGeneration = react.useRef(0);
     const executionController = react.useRef(null);
@@ -246,6 +260,7 @@ export function createWorkflow(
     react.useEffect(() => {
       executionGeneration.current++;
       setExecuting(false);
+      setSavingEvaluation(false);
       if (executingRef.current)
         setEvaluationError('输入或数据来源已更新，本轮评估已取消。请重新评估。');
       executingRef.current = false;
@@ -446,6 +461,7 @@ export function createWorkflow(
           controller.signal,
         );
         if (ticket !== executionGeneration.current) return;
+        setSavingEvaluation(true);
         await setEvaluation({
           draft: evaluationDraft,
           relations,
@@ -460,71 +476,115 @@ export function createWorkflow(
       } finally {
         if (ticket === executionGeneration.current) {
           setExecuting(false);
+          setSavingEvaluation(false);
           executingRef.current = false;
         }
       }
     };
-    const viewCategories = ['process', 'constraints'].includes(step) ? selectedCategories : [];
+    const viewCategories = ['process', 'constraints'].includes(step)
+      ? selectedCategories
+      : noCategories;
     const fields = step === 'process' ? processFields : planFields;
-    const scopedRows = (
-      step === 'process'
-        ? [...result.rows, ...(result.referenceRows ?? [])].filter((row) => row.base !== 'ODM')
-        : result.rows
-    ).toSorted(compareBusinessRows);
+    const scopedRows = react.useMemo(
+      () =>
+        sortBusinessRows(
+          step === 'process'
+            ? [...result.rows, ...(result.referenceRows ?? [])].filter((row) => row.base !== 'ODM')
+            : result.rows,
+        ),
+      [result, step],
+    );
     const scopedCategories = result.categoryRows;
-    const products = sourceProductMappings(draft.products, draft.productRaw);
-    const inScope = createProductScopeMatcher(products);
-    const admittedBases = new Set(products.map((row) => row['基地']).filter(Boolean));
-    const configurationPairs = [
-      ...new Map(
-        [
-          ...result.rows,
-          ...products
-            .filter((row) => row['基地'] && row['产品编码'])
-            .map((row) => ({
-              base: row['基地'],
-              code: row['产品编码'],
-              name: row['产品名称'],
-              category: row['大类'],
-            })),
-        ].map((row) => [JSON.stringify([row.base, row.code]), row]),
-      ).values(),
-    ].sort(compareBusinessRows);
-    const bases = [
-      ...new Set(
-        [
-          ...scopedRows.map((row) => row.base),
-          ...(step === 'process'
-            ? []
-            : [
-                ...configurationPairs.map((row) => row.base),
-                ...(draft.resources ?? []).map((row) => row.base),
-                ...(draft.productionDays ?? []).map((row) => row.base),
-                ...result.constraints.safetyDays.map((row) => row.base),
-              ]),
-        ].filter((base) => admittedBases.has(base)),
-      ),
-    ].sort((left, right) => compareBusinessValues('base', left, right));
-    const categories = [...new Set(scopedCategories.map((row) => row.category))].sort(
-      (left, right) => compareBusinessValues('category', left, right),
+    const products = react.useMemo(
+      () => sourceProductMappings(draft.products, draft.productRaw),
+      [draft.products, draft.productRaw],
     );
-    const filtered = scopedRows.filter(
-      (row) =>
-        (!base || row.base === base) &&
-        (!category || row.category === category) &&
-        matchesCategories(row.category, viewCategories) &&
-        (!month || row.month === month) &&
-        (!onlyMissing || reasons(row, fields).length) &&
-        (!search || identityColumns.some(([key]) => display(row[key]).includes(search))),
+    const inScope = react.useMemo(() => createProductScopeMatcher(products), [products]);
+    const admittedBases = react.useMemo(
+      () => new Set(products.map((row) => row['基地']).filter(Boolean)),
+      [products],
     );
-    const categoryRows = scopedCategories.filter(
-      (row) =>
-        (!category || row.category === category) &&
-        matchesCategories(row.category, viewCategories) &&
-        (!month || row.month === month),
+    const configurationPairs = react.useMemo(
+      () =>
+        sortBusinessRows([
+          ...new Map(
+            [
+              ...result.rows,
+              ...products
+                .filter((row) => row['基地'] && row['产品编码'])
+                .map((row) => ({
+                  base: row['基地'],
+                  code: row['产品编码'],
+                  name: row['产品名称'],
+                  category: row['大类'],
+                })),
+            ].map((row) => [JSON.stringify([row.base, row.code]), row]),
+          ).values(),
+        ]),
+      [result.rows, products],
+    );
+    const bases = react.useMemo(
+      () =>
+        [
+          ...new Set(
+            [
+              ...scopedRows.map((row) => row.base),
+              ...(step === 'process'
+                ? []
+                : [
+                    ...configurationPairs.map((row) => row.base),
+                    ...(draft.resources ?? []).map((row) => row.base),
+                    ...(draft.productionDays ?? []).map((row) => row.base),
+                    ...result.constraints.safetyDays.map((row) => row.base),
+                  ]),
+            ].filter((base) => admittedBases.has(base)),
+          ),
+        ].sort((left, right) => compareBusinessValues('base', left, right)),
+      [
+        scopedRows,
+        step,
+        configurationPairs,
+        draft.resources,
+        draft.productionDays,
+        result.constraints.safetyDays,
+        admittedBases,
+      ],
+    );
+    const categories = react.useMemo(
+      () =>
+        [...new Set(scopedCategories.map((row) => row.category))].sort((left, right) =>
+          compareBusinessValues('category', left, right),
+        ),
+      [scopedCategories],
+    );
+    const filtered = react.useMemo(
+      () =>
+        scopedRows.filter(
+          (row) =>
+            (!base || row.base === base) &&
+            (!category || row.category === category) &&
+            matchesCategories(row.category, viewCategories) &&
+            (!month || row.month === month) &&
+            (!onlyMissing || reasons(row, fields).length) &&
+            (!search || identityColumns.some(([key]) => display(row[key]).includes(search))),
+        ),
+      [scopedRows, base, category, viewCategories, month, onlyMissing, fields, search],
+    );
+    const categoryRows = react.useMemo(
+      () =>
+        scopedCategories.filter(
+          (row) =>
+            (!category || row.category === category) &&
+            matchesCategories(row.category, viewCategories) &&
+            (!month || row.month === month),
+        ),
+      [scopedCategories, category, viewCategories, month],
     );
     const pageIndex = Math.min(page, Math.max(0, Math.ceil(filtered.length / 25) - 1));
-    const visible = filtered.slice(pageIndex * 25, (pageIndex + 1) * 25);
+    const visible = react.useMemo(
+      () => filtered.slice(pageIndex * 25, (pageIndex + 1) * 25),
+      [filtered, pageIndex],
+    );
     const scopeKey = JSON.stringify([draft.id, draft.month, scopeGeneration]);
     const [shownScope, setShownScope] = react.useState(scopeKey);
     if (shownScope !== scopeKey) {
@@ -581,12 +641,7 @@ export function createWorkflow(
           tabIndex: 0,
           role: 'region',
           'aria-label': `${name}滚动区`,
-          ref: (element) => {
-            if (element) {
-              element.scrollLeft = view.get()[`${name}.scrollLeft`] ?? 0;
-              element.scrollTop = view.get()[`${name}.scrollTop`] ?? 0;
-            }
-          },
+          ref: tableRef(name),
           onScroll: (event) =>
             view.update({
               [`${name}.scrollLeft`]: event.currentTarget.scrollLeft,
@@ -1765,6 +1820,7 @@ export function createWorkflow(
                 loadingSavedResult: evaluationLoading,
                 stale: evaluationStale,
                 executing,
+                saving: savingEvaluation,
                 preparingInputs,
                 error: evaluationError,
                 onExecute: executeEvaluation,
