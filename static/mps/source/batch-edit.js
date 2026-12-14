@@ -87,8 +87,12 @@ export function createBatchEdit(react, createPortal) {
       if (cancelPending) continueRef.current?.focus({ preventScroll: true });
     }, [cancelPending]);
     const finish = () => {
+      const previousFocus = document.activeElement;
       reset();
-      requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+      requestAnimationFrame(() => {
+        if (document.activeElement === previousFocus || document.activeElement === document.body)
+          trigger.current?.focus({ preventScroll: true });
+      });
     };
     const cancel = () => {
       onCancel?.();

@@ -559,3 +559,37 @@ test('主数据缺名称时第三步和结果下载补显同编码销售提报�
     '产品甲（来源：销售提报）',
   );
 });
+
+test('保存后的下一帧保留用户已选择的搜索和树焦点，未移焦时恢复调整按钮', async (t) => {
+  const { frame } = await setup(t);
+  const view = await step(frame, '需求加工与收敛');
+  await view.getByLabel('需求层级视角').selectOption('base');
+  for (const target of ['search', 'tree', 'unchanged']) {
+    await begin(frame);
+    const retained = await view.evaluate(async (element, target) => {
+      const actions = element.querySelector('.dc-adjustment-actions');
+      const save = [...actions.querySelectorAll('button')].find(
+        (button) => button.textContent.trim() === '保存调整',
+      );
+      save.click();
+      const next =
+        target === 'search'
+          ? element.querySelector('input[aria-label="搜索当前步骤"]')
+          : target === 'tree'
+            ? [...element.querySelectorAll('button')].find(
+                (button) => button.textContent.trim() === '基地 · 郑州',
+              )
+            : null;
+      if (target !== 'unchanged' && !next) throw Error('缺少用户要聚焦的控件');
+      next?.focus();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const expected =
+        next ??
+        [...actions.querySelectorAll('button')].find(
+          (button) => button.textContent.trim() === '调整',
+        );
+      return document.activeElement === expected;
+    }, target);
+    assert.equal(retained, true, target);
+  }
+});
