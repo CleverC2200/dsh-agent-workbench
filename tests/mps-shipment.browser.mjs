@@ -1018,7 +1018,7 @@ test('MPS stock inputs preserve paging, zero, NULL and incomplete source status'
   const region = frame.getByRole('region', { name: '发货本地核对' });
   await region.getByText('发货与库存异常报告', { exact: true }).click();
   await expect(region).toContainText('源数据1条缺基地或产品编码');
-  await expect(region).toContainText('1个单品存在缺值或日记录不齐');
+  await expect(region).toContainText('源数据1个单品的来源记录不完整');
   await expandShipmentBase(frame, '郑州');
   for (const [code, value] of [
     ['00000', '0'],
