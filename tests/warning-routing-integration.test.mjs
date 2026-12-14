@@ -738,7 +738,7 @@ test('branch fill-rate scope is enforced at save and used for each warehouse dur
 });
 
 test('后台暂停跳过通知，主动恢复只启动一次领取并带原会话回执', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
   let paused = true;
   let claimed = false;
   const requests = [];
@@ -776,34 +776,38 @@ test('后台暂停跳过通知，主动恢复只启动一次领取并带原会�
   await service.api({ op: 'recheck-warning-access' });
   await tick(0);
   await tick(1000);
-  assert.equal(requests.filter((x) => x.operation === 'poll').length, 2);
+  assert.equal(requests.filter((x) => x.operation === 'poll').length, 3);
   const receipts = requests.filter((x) => x.operation === 'complete');
   assert.equal(receipts.length, 1);
   assert.equal(receipts[0].receiptSession, 'first-login');
   assert.equal(receipts[0].logId, 123);
   assert.equal(receipts[0].code, 200);
-  await tick(2000);
+  await tick(20 * 60_000 - 1001);
   assert.equal(requests.filter((x) => x.operation === 'poll').length, 3);
+  await tick(1);
+  assert.equal(requests.filter((x) => x.operation === 'poll').length, 4);
 });
 
 test('空队列不查询飞书，有待发送时继续检查，暂停时不发送', async (t) => {
-  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const requests = [];
   const f = await setup(t, {
     schedulerReply(input) {
       requests.push(input.operation);
-      return { paused: true };
+      return input.operation === 'poll' ? { job: null } : { paused: true };
     },
   });
-  const tick = async () => {
-    t.mock.timers.tick(15000);
+  const tick = async (ms) => {
+    t.mock.timers.tick(ms);
     await new Promise((resolve) => setImmediate(resolve));
   };
-  await tick();
-  assert.deepEqual(requests, []);
+  await tick(1000);
+  assert.deepEqual(requests, ['poll']);
   await f.service.runTask('task', 'one');
-  await tick();
-  assert.deepEqual(requests, ['feishu-status']);
+  await tick(20 * 60_000 - 1);
+  assert.deepEqual(requests, ['poll']);
+  await tick(1);
+  assert.deepEqual(requests, ['poll', 'poll', 'feishu-status']);
   assert.ok(f.state().events.every((e) => e.notifications[0].status === '待发送'));
   assert.equal(f.calls.filter((c) => c.body.operation === 'feishu-send').length, 0);
 });

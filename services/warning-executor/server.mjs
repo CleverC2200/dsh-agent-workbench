@@ -8,7 +8,7 @@ import { readFile, writeFile, rename } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 const RECEIPT_TIMEOUT_MS = 10 * 60_000;
-const CLIENT_OFFLINE_TIMEOUT_MS = 10 * 60_000;
+const CLIENT_OFFLINE_TIMEOUT_MS = 30 * 60_000;
 const QUEUE_TIMEOUT_MS = 60 * 60_000;
 
 const digest = (value) => createHash('sha256').update(String(value)).digest();
