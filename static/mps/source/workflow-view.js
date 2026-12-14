@@ -293,10 +293,15 @@ export function createWorkflow(
     const [weightRead, setWeightRead] = react.useState(null);
     const weightController = react.useRef(null);
     const weightGeneration = react.useRef(0);
-    const weightCodes = [
-      ...new Set((draft.products ?? []).map((row) => row['产品编码']).filter(Boolean)),
-    ].sort();
-    const weightScope = JSON.stringify([draft.id, draft.month, weightCodes, scopeGeneration]);
+    const weightCodes = react.useMemo(
+      () =>
+        [...new Set((draft.products ?? []).map((row) => row['产品编码']).filter(Boolean))].sort(),
+      [draft.products],
+    );
+    const weightScope = react.useMemo(
+      () => JSON.stringify([draft.id, draft.month, weightCodes, scopeGeneration]),
+      [draft.id, draft.month, weightCodes, scopeGeneration],
+    );
     react.useEffect(() => {
       const invalidate = () => {
         weightGeneration.current++;
@@ -485,14 +490,15 @@ export function createWorkflow(
       ? selectedCategories
       : noCategories;
     const fields = step === 'process' ? processFields : planFields;
+    const processView = step === 'process';
     const scopedRows = react.useMemo(
       () =>
         sortBusinessRows(
-          step === 'process'
+          processView
             ? [...result.rows, ...(result.referenceRows ?? [])].filter((row) => row.base !== 'ODM')
             : result.rows,
         ),
-      [result, step],
+      [result, processView],
     );
     const scopedCategories = result.categoryRows;
     const products = react.useMemo(

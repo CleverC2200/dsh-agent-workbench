@@ -2317,24 +2317,50 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const needsWorkflow =
       step !== 'ship' &&
       (Boolean(workflowStep.current.step) || step === 'masterdata' || hasBaseSkuAdjustment);
+    const calculationDraftRef = react.useRef(draft);
+    const previousCalculationDraft = calculationDraftRef.current;
+    if (
+      previousCalculationDraft !== draft &&
+      Object.keys({ ...previousCalculationDraft, ...draft }).some(
+        (key) =>
+          key !== 'reportAmounts' &&
+          key !== 'productPrices' &&
+          previousCalculationDraft[key] !== draft[key],
+      )
+    )
+      calculationDraftRef.current = draft;
+    const calculationDraft = calculationDraftRef.current;
     const lastWorkflowResult = react.useRef(null);
     const workflowResult = react.useMemo(() => {
       if (!needsWorkflow) return null;
       const previous = lastWorkflowResult.current;
       if (
         previous?.scope === workflowScope &&
-        previous.draft === draft &&
+        previous.draft === calculationDraft &&
         previous.relations === currentRelations &&
         previous.shipment === currentShipment &&
         previous.categorySources === categorySources
       )
         return previous.result;
-      return buildMpsWorkflow(draft, currentRelations, currentShipment, undefined, categorySources);
-    }, [needsWorkflow, workflowScope, draft, currentRelations, currentShipment, categorySources]);
+      return buildMpsWorkflow(
+        calculationDraft,
+        currentRelations,
+        currentShipment,
+        undefined,
+        categorySources,
+      );
+    }, [
+      needsWorkflow,
+      workflowScope,
+      calculationDraft,
+      currentRelations,
+      currentShipment,
+      categorySources,
+    ]);
     if (workflowResult)
       lastWorkflowResult.current = {
         scope: workflowScope,
-        draft,
+        draft: calculationDraft,
         relations: currentRelations,
         shipment: currentShipment,
         categorySources,
@@ -2358,7 +2384,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const categoryComputation = react.useMemo(() => {
       const result =
         workflowResult?.categoryComputation ??
-        buildCategoryDemand(draft, currentShipment, undefined, categorySources);
+        buildCategoryDemand(calculationDraft, currentShipment, undefined, categorySources);
       if (!hasBaseSkuAdjustment || !workflowResult) return result;
       return {
         ...result,
@@ -2371,7 +2397,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             : row;
         }),
       };
-    }, [draft, currentShipment, categorySources, hasBaseSkuAdjustment, workflowResult]);
+    }, [calculationDraft, currentShipment, categorySources, hasBaseSkuAdjustment, workflowResult]);
     const calculatedRows = categoryComputation.rows.filter((row) => row.quantity !== null).length;
     const demandBlocked =
       governedCheck &&

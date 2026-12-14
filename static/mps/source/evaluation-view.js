@@ -183,11 +183,26 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
   const balancePriority = ['demand', 'closingInventory', 'unfulfilled'];
   const balanceRemaining = plannedFields.filter((field) => !balancePriority.includes(field));
   const known = (rows, read) => {
-    const values = rows.map(read).filter(valid);
-    return {
-      value: values.length ? values.reduce((sum, value) => sum + value, 0) : null,
-      missing: rows.length - values.length,
-    };
+    let sum = 0;
+    let count = 0;
+    for (const row of rows) {
+      const value = read(row);
+      if (!valid(value)) continue;
+      sum += value;
+      count++;
+    }
+    return { value: count ? sum : null, missing: rows.length - count };
+  };
+  const balanceSummaries = new WeakMap();
+  const balanceSummary = (rows, field) => {
+    if (!balanceSummaries.has(rows)) balanceSummaries.set(rows, new Map());
+    const fields = balanceSummaries.get(rows);
+    if (!fields.has(field))
+      fields.set(
+        field,
+        known(rows, (row) => displayValue(row, field)),
+      );
+    return fields.get(field);
   };
   return function EvaluationOverview({
     view,
@@ -417,20 +432,23 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         filters.search,
         filters.onlyMissing,
       ]);
-    const selectedIssues = issues.filter((row) => !issueKind || row.kind === issueKind);
-    const selectedCauseGroupIds = new Set(selectedIssues.map((row) => row.causeGroupId));
-    const causeGroups = (plan?.reportCauseGroups ?? []).filter((group) =>
-      selectedCauseGroupIds.has(group.id),
-    );
-    const causeIds = new Set(causeGroups.flatMap((group) => group.causeIds));
-    const causes = (plan?.reportCauses ?? []).filter((cause) => causeIds.has(cause.id));
-    const groupsByCause = new Map();
-    for (const group of causeGroups)
-      for (const id of group.causeIds) {
-        const groups = groupsByCause.get(id) ?? [];
-        groups.push(group.id);
-        groupsByCause.set(id, groups);
-      }
+    const { selectedIssues, causeGroups, causeIds, causes, groupsByCause } = react.useMemo(() => {
+      const selectedIssues = issues.filter((row) => !issueKind || row.kind === issueKind);
+      const selectedCauseGroupIds = new Set(selectedIssues.map((row) => row.causeGroupId));
+      const causeGroups = (plan?.reportCauseGroups ?? []).filter((group) =>
+        selectedCauseGroupIds.has(group.id),
+      );
+      const causeIds = new Set(causeGroups.flatMap((group) => group.causeIds));
+      const causes = (plan?.reportCauses ?? []).filter((cause) => causeIds.has(cause.id));
+      const groupsByCause = new Map();
+      for (const group of causeGroups)
+        for (const id of group.causeIds) {
+          const groups = groupsByCause.get(id) ?? [];
+          groups.push(group.id);
+          groupsByCause.set(id, groups);
+        }
+      return { selectedIssues, causeGroups, causeIds, causes, groupsByCause };
+    }, [issues, issueKind, plan]);
     const selectedCauseGroup = causeGroups.find((group) => group.id === causeGroupId);
     const displayedCauseIds = selectedCauseGroup ? new Set(selectedCauseGroup.causeIds) : causeIds;
     const displayedCauses = causes.filter((cause) => displayedCauseIds.has(cause.id));
@@ -508,7 +526,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         ),
       );
     const metric = (rows, field) => {
-      const data = known(rows, (row) => displayValue(row, field));
+      const data = balanceSummary(rows, field);
       if (field === 'mainPlan' && data.value === null)
         return h('span', { className: 'wf-result-pending' }, '待评估');
       return h(
@@ -1038,7 +1056,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
             { className: 'dc-card-note' },
             reportGroups.some(({ rows }) =>
               plannedFields.some((field) => {
-                const summary = known(rows, (row) => displayValue(row, field));
+                const summary = balanceSummary(rows, field);
                 return summary.missing > 0 && summary.value !== null;
               }),
             )
@@ -1133,7 +1151,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         },
         '返回异常分类',
       );
-    const issueCounts = Map.groupBy(issues, (row) => row.kind);
+    const issueCounts = react.useMemo(() => Map.groupBy(issues, (row) => row.kind), [issues]);
     const problems = () =>
       card(
         '问题分类与补充清单',
