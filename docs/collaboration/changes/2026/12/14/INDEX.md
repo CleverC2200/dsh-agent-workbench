@@ -4,3 +4,4 @@
 | 编号 | 模块 | 状态 | 详情 |
 |---|---|---|---|
 | CHANGE-20261214-warning-turnover | 产销协同预警与基地库存 | 已验证 | [修复预警操作和基地库存周转预测](CHANGE-20261214-warning-turnover.md) |
+| CHANGE-20261214-warning-poll | 产销协同预警 | 已验证 | [暂停无权账号预警轮询并支持补权恢复](CHANGE-20261214-warning-poll.md) |

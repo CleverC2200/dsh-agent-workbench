@@ -3553,3 +3553,20 @@
   outline: 2px solid currentColor !important;
   outline-offset: 2px;
 }
+
+.am-notice [data-access-refresh] {
+  margin-inline: 8px;
+  color: #be123c;
+  border: 1px solid #e4b0bc;
+  background: white;
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.am-notice [data-access-refresh]:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+.am-notice [data-access-status] {
+  color: #84243a;
+}

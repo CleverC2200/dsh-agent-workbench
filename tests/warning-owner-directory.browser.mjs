@@ -53,6 +53,7 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
     window.allowWrite = true;
     window.detection = async (input) => {
       window.calls.push(input);
+      if (input.op === 'recheck-warning-access') return { paused: !window.granted };
       if (input.op === 'list')
         return {
           tasks: window.savedTask ? [window.savedTask] : [],
@@ -327,4 +328,20 @@ test('沙箱内筛选后删除责任关系，取消和 Esc 不写入，失败可
   await expect(frame.locator('[data-count]')).toContainText('共 1 条');
   assert.deepEqual(await frame.evaluate(() => window.owners), owners.slice(0, 1));
   assert.equal(await frame.evaluate(() => window.revision), 1);
+});
+
+test('预警管理只在打开和主动刷新时核验，普通切换不核验', async (t) => {
+  const page = await setup(t, 1280, { sandboxed: true });
+  const status = page.locator('[data-access-status]');
+  await expect(status).toContainText('已暂停');
+  await page.getByRole('tab', { name: '执行记录' }).click();
+  const count = () =>
+    page.evaluate(() => window.calls.filter((x) => x.op === 'recheck-warning-access').length);
+  assert.equal(await count(), 1);
+  await page.evaluate(() => {
+    window.granted = true;
+  });
+  await page.getByRole('button', { name: '刷新预警' }).click();
+  await expect(status).toHaveText('已刷新');
+  assert.equal(await count(), 2);
 });

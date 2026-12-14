@@ -35,6 +35,7 @@ const output = await build({
       export const ask=async()=>{};
       export async function call(method,input){
         window.calls.push({method,input});
+        if(input.op==='recheck-warning-access') return {paused:false};
         if(input.op==='list'){
           if(window.failRefresh)throw Error('暂时无法刷新列表');
           return{tasks:window.warningTasks,runs:window.warningRuns,events:[]};

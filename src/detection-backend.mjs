@@ -883,7 +883,7 @@ export async function installDetection(ctx) {
           job = enqueueNotification(event, 'test', 'manual-personal-test-v1', config);
           await save();
         });
-        await deliver();
+        await deliver(true);
         return {
           id: job.id,
           status: job.status,
@@ -1098,6 +1098,7 @@ export async function installDetection(ctx) {
     });
   let requests = Promise.resolve();
   const scopedApi = (input) => {
+    if (input.op === 'recheck-warning-access') return recheckAccess();
     const pending = requests.then(async () => {
       await reloadIdleState();
       const result = await ownedApi(input);
@@ -1131,11 +1132,15 @@ export async function installDetection(ctx) {
       },
     }),
   );
-  async function deliver() {
+  async function deliver(manual = false) {
     if (delivering) return;
     delivering = true;
     try {
-      if ((await scheduler({ operation: 'feishu-status' })).enabled === true)
+      const status = await scheduler({
+        operation: 'feishu-status',
+        ...(manual ? { manual: true } : {}),
+      });
+      if (!status.paused && status.enabled === true)
         await drainNotifications({ state, save, locked, send: sendNotification });
     } finally {
       delivering = false;
@@ -1155,12 +1160,28 @@ export async function installDetection(ctx) {
   let pollTimer;
   let disposed = false;
   let polling = false;
+  async function recheckAccess() {
+    const status = await scheduler({ operation: 'feishu-status', recheck: true });
+    if (status.resumed && !disposed) {
+      clearTimeout(pollTimer);
+      void pollExecutor();
+      void deliver().catch(() => {});
+    }
+    return { paused: status.paused === true };
+  }
   async function pollExecutor() {
     if (disposed || polling) return;
     polling = true;
     let delay = 3000;
     try {
-      const { job } = await scheduler({ operation: 'poll', busy: running.size > 0 });
+      const { job, paused, receiptSession } = await scheduler({
+        operation: 'poll',
+        busy: running.size > 0,
+      });
+      if (paused) {
+        delay = 15000;
+        return;
+      }
       if (job && !disposed) {
         await requests;
         await reloadIdleState();
@@ -1169,6 +1190,7 @@ export async function installDetection(ctx) {
             (result) =>
               scheduler({
                 operation: 'complete',
+                receiptSession,
                 logId: job.logId,
                 code: result.status === '成功' ? 200 : 500,
                 message: result.result || '检测状态待核实',
@@ -1179,6 +1201,7 @@ export async function installDetection(ctx) {
             (error) =>
               scheduler({
                 operation: 'complete',
+                receiptSession,
                 logId: job.logId,
                 code: 500,
                 message: error.message,
