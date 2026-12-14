@@ -2320,7 +2320,9 @@ test('同步预览关系来源的空读取和无关关系不重算，能力与�
     ...empty,
     sources: {
       ...empty.sources,
-      transfers: [{ target_base: '甲', material_code: 'A', transfer_tag: '下市品' }],
+      transfers: [
+        { stat_period: '2026-12', target_base: '甲', material_code: 'A', transfer_tag: '下市品' },
+      ],
     },
   };
   const updated = preview(source, changed, null);
