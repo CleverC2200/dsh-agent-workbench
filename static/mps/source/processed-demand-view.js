@@ -1,4 +1,5 @@
 import { createProductNameLookup } from './source-projections.js';
+import { createCalculationHelp } from './calculation-help.js';
 import { isClosedBusinessMonth } from './business-date.js';
 import { budgetGroupKey, monthlyBudgetBreakdown, useMonthlyBudget } from './monthly-budget.js';
 import { compareBusinessRows, createTablePresentation } from './table-presentation.js';
@@ -50,6 +51,7 @@ export function createProcessedDemand(
       ? h(react.Fragment, null, h('span', { className: 'wf-column-period' }, parts[1]), parts[2])
       : column;
   };
+  const CalculationHelp = createCalculationHelp(react);
   const { Field } = createBatchEdit(react);
   const DemandAdjustmentUpload = createDemandAdjustmentUpload(react, {
     Upload,
@@ -203,16 +205,6 @@ export function createProcessedDemand(
       ),
       (budget?.status === 'error' || budgetDetails?.status === 'error') &&
         h('button', { onClick: retryBudget }, '重试销售预算'),
-      h(
-        'details',
-        { className: 'mps-budget-explanation' },
-        h('summary', null, '预算口径与来源'),
-        h(
-          'p',
-          null,
-          `${result.shipmentMonth}销售月度预算采用产销协同的全公司本币汇总金额，达成率为对应范围的未税实绩除以预算。全国树按大类、物料组和SKU展示。`,
-        ),
-      ),
     );
     const [expanded, setExpanded] = useStepViewField(
       react,
@@ -1260,6 +1252,15 @@ export function createProcessedDemand(
           { className: 'wf-card-actions' },
           h('span', { className: 'dc-card-note' }, '需求数量单位：件；预算金额单位：万元'),
           h('button', { className: 'mps-download', onClick: exportSummary }, '下载大类需求总表'),
+        ),
+        h(
+          CalculationHelp,
+          { title: '预算口径与来源', label: '预算口径与来源', icon: true },
+          h(
+            'p',
+            null,
+            `${result.shipmentMonth}销售月度预算采用产销协同的全公司本币汇总金额，达成率为对应范围的未税实绩除以预算。全国树按大类、物料组和SKU展示。`,
+          ),
         ),
       ),
       h(DemandDiagnostics, { view, draft, result, rows, filters, table }),

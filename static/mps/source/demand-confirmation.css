@@ -1048,18 +1048,8 @@
   align-items: center;
   gap: 6px 12px;
 }
-.mps-budget-status > [role='status']:empty {
+.mps-budget-status:has(> [role='status']:only-child:empty) {
   display: none;
-}
-.mps-budget-explanation summary {
-  cursor: pointer;
-  color: var(--workbench-body);
-}
-.mps-budget-explanation[open] {
-  flex-basis: 100%;
-}
-.mps-budget-explanation p {
-  margin-top: 8px;
 }
 .dc-page table[aria-label='大类需求总表'] > :is(thead, tbody) > tr > :first-child {
   position: sticky;
