@@ -490,6 +490,12 @@
   align-items: baseline;
 }
 
+.adjustmentAmount {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+
 .adjustmentSummary small {
   color: var(--text-secondary);
   font-size: 10px;
