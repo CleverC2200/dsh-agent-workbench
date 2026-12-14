@@ -422,5 +422,27 @@ test('base changes and closed details cannot retain or publish obsolete query re
     await React.act(async () => stockRangeTest.overviewWaiters.shift()(updated));
     await settle();
     assert.equal(page.pageContext().parts.queryState.state, 'ready');
+    const freezeTab = () => container.querySelector('[id="inventory-tab-周转天数冻结产品"]');
+    const checkVisibility = async (sapCatalog) => {
+      await React.act(async () =>
+        root.render(
+          React.createElement(page.InventoryOperationsWorkbench, { readRevision: 1, sapCatalog }),
+        ),
+      );
+      await settle();
+    };
+    assert.equal(freezeTab(), null);
+    await checkVisibility(async () => ({ mode: 'turnover' }));
+    assert.equal(freezeTab(), null);
+    await checkVisibility(async () => ({ mode: 'catalog', products: [], visible: true }));
+    assert.equal(freezeTab()?.getAttribute('role'), 'tab');
+    await checkVisibility(async () => {
+      throw Error('无权限');
+    });
+    assert.equal(freezeTab(), null);
+    assert.equal(
+      container.querySelector('[role="tab"][aria-selected="true"]').textContent,
+      '基地结构',
+    );
   }
 });
