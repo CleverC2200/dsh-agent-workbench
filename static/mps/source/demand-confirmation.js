@@ -1821,13 +1821,19 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const draft = drafts.find((entry) => entry.id === selected) ?? drafts[0];
     const monthDrafts = drafts.filter((entry) => entry.month === draft.month);
     const labelCounts = new Map();
-    for (const entry of monthDrafts) {
-      const label = versionLabel(entry.name);
+    const labelForMonth = (entry) =>
+      entry.month === draft.month
+        ? versionLabel(entry.name)
+        : `${entry.month} · ${versionLabel(entry.name)}`;
+    for (const entry of drafts) {
+      const label = labelForMonth(entry);
       labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
     }
     const monthLabel = (entry) => {
-      const label = versionLabel(entry.name);
-      return labelCounts.get(label) > 1 ? `${label} · ${entry.id}` : label;
+      const label = labelForMonth(entry);
+      return labelCounts.get(label) > 1
+        ? `${label} · ${entry.id.replace(/^local-(\d+)$/, '#$1')}`
+        : label;
     };
     const referenceDraft = drafts.find((entry) => entry.id === compareId);
     const {
@@ -3058,44 +3064,41 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           Dialog,
           {
             title: '版本对比',
+            className: 'dc-version-compare',
             close: () => setCompareOpen(false),
           },
-          h('p', {}, '仅对比本地草稿输入，不代表业务版本快照或已确认计划。'),
-          h(
-            'label',
-            {},
-            '对比版本',
-            h(
-              'select',
-              {
-                'aria-label': '对比版本选择',
-                value: compareId,
-                onChange: (event) => setCompareId(event.target.value),
-              },
-              drafts.map((entry) =>
-                h('option', { key: entry.id, value: entry.id }, candidateLabel(entry)),
-              ),
-            ),
-          ),
-          h(
-            'p',
-            {},
-            `当前：${candidateLabel(draft)}；参考：${referenceDraft ? candidateLabel(referenceDraft) : '未选择'}`,
-          ),
           table(
             ['项目', '当前版本', '参考版本'],
-            ['month', 'products', 'annual', 'report', 'forecast', 'history'].map((key) => ({
-              项目: {
-                month: '评估月份',
-                products: '产品关系数量',
-                annual: '年度计划记录',
-                report: '计划提报记录',
-                forecast: '模型预测记录',
-                history: '历史发货记录',
-              }[key],
-              当前版本: key === 'month' ? draft.month : draft[key].length,
-              参考版本: key === 'month' ? referenceDraft?.month : referenceDraft?.[key].length,
-            })),
+            [
+              {
+                项目: '本地草稿',
+                当前版本: monthLabel(draft),
+                参考版本: h(
+                  'select',
+                  {
+                    'aria-label': '对比版本选择',
+                    value: compareId,
+                    title: referenceDraft && monthLabel(referenceDraft),
+                    onChange: (event) => setCompareId(event.target.value),
+                  },
+                  drafts.map((entry) =>
+                    h('option', { key: entry.id, value: entry.id }, monthLabel(entry)),
+                  ),
+                ),
+              },
+              { 项目: '评估月份', 当前版本: draft.month, 参考版本: referenceDraft?.month },
+              ...[
+                ['产品关系数量', 'products'],
+                ['年度计划记录', 'annual'],
+                ['计划提报记录', 'report'],
+                ['模型预测记录', 'forecast'],
+                ['历史发货记录', 'history'],
+              ].map(([项目, key]) => ({
+                项目,
+                当前版本: draft[key].length,
+                参考版本: referenceDraft?.[key].length,
+              })),
+            ],
           ),
         ),
       masterOpen &&

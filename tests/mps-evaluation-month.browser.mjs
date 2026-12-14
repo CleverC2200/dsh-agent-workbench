@@ -546,15 +546,16 @@ test('同月新建版本阻止去空格重名，默认名有效且历史重名�
   assert.equal(new Set(versionLabels).size, 4);
   const compare = frame.getByLabel('对比版本选择', { exact: true });
   await compare.selectOption('historical-duplicate');
-  await expect(frame.getByText(/^当前：.*参考：/)).toContainText('historical-duplicate');
+  const row = frame.getByRole('row').filter({ has: frame.getByRole('cell', { name: '本地草稿' }) });
+  await expect(row.getByLabel('对比版本选择').locator('option:checked')).toHaveText(
+    '业务评估 · historical-duplicate',
+  );
   const options = compare.locator('option');
   await expect(options).toHaveCount(4);
   const labels = await options.allTextContents();
   assert.equal(new Set(labels).size, 4);
-  assert.equal(
-    labels.filter((label) => label.includes('业务评估') && label.includes('2026-11')).length,
-    2,
-  );
+  assert.ok(labels.includes('业务评估 · #2'));
+  assert.ok(labels.includes('第1版'));
   await frame
     .getByRole('dialog', { name: '版本对比', exact: true })
     .getByRole('button', { name: '关闭弹窗', exact: true })
