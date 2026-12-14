@@ -1492,6 +1492,26 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                 `${stale || error ? '上次生成' : '生成时间'} ${stamp} · 已评估 ${plan.summary.evaluatedRows}/${plan.summary.totalRows} 个单品月份`,
               ),
           ),
+          defaultedTurnoverRows.length > 0 &&
+            h(
+              CalculationHelp,
+              {
+                label: `周转待补 ${defaultedTurnoverRows.length} 项，暂按 0 天`,
+                title: '周转天数待补记录',
+              },
+              h(
+                'p',
+                null,
+                '本轮缺少源目标周转天数的记录暂按 0 天计算，与明确填写 0 天的记录分开统计。请在第 5 步补齐后重新评估。',
+              ),
+              paginate(
+                '周转天数待补记录',
+                ['月份', '基地', '产品编码', '产品名称'],
+                defaultedTurnoverRows,
+                'defaultedTurnover',
+                (row) => [row.month, row.base, row.code, row.name],
+              ),
+            ),
           step === 'capacity'
             ? h(
                 'button',
@@ -1553,26 +1573,6 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
       ),
       error ? h('p', { role: 'alert' }, error) : null,
       storageError ? h('p', { role: 'alert' }, storageError) : null,
-      defaultedTurnoverRows.length > 0 &&
-        h(
-          CalculationHelp,
-          {
-            label: `周转待补 ${defaultedTurnoverRows.length} 项，暂按 0 天`,
-            title: '周转天数待补记录',
-          },
-          h(
-            'p',
-            null,
-            '本轮缺少源目标周转天数的记录暂按 0 天计算，与明确填写 0 天的记录分开统计。请在第 5 步补齐后重新评估。',
-          ),
-          paginate(
-            '周转天数待补记录',
-            ['月份', '基地', '产品编码', '产品名称'],
-            defaultedTurnoverRows,
-            'defaultedTurnover',
-            (row) => [row.month, row.base, row.code, row.name],
-          ),
-        ),
       !plan
         ? step === 'report' &&
             !loadingSavedResult &&

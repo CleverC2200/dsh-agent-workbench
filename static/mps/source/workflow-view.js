@@ -1209,10 +1209,10 @@ export function createWorkflow(
     const filterBar = h(
       'div',
       { className: 'wf-filters wf-step-filters', role: 'group', 'aria-label': '当前步骤筛选' },
-      select('月份筛选', month, result.months, setMonth, step === 'process' ? '月份' : '月份筛选'),
-      select('基地筛选', base, bases, setBase, step === 'process' ? '基地' : '基地筛选'),
+      select('月份筛选', month, result.months, setMonth, '月份'),
+      select('基地筛选', base, bases, setBase, '基地'),
       ['capacity', 'report'].includes(step) &&
-        select('大类筛选', category, categories, setCategory),
+        select('大类筛选', category, categories, setCategory, '大类'),
       h(
         'label',
         null,

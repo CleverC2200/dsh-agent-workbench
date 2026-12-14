@@ -480,14 +480,12 @@
   gap: 6px 8px;
   list-style: none;
   margin: 0;
-  padding: 12px 16px;
+  padding: 8px 16px;
 }
 .wf-issue-summary li {
   display: flex;
   gap: 6px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: var(--workbench-muted-surface);
+  padding: 0;
   color: var(--workbench-body);
 }
 .wf-issue-summary strong {
@@ -974,6 +972,7 @@
   flex-wrap: wrap;
   gap: 8px 12px;
   margin: 8px 0 14px;
+  padding-inline: 16px;
   font-size: 14px;
 }
 .wf-anomaly-summary .wf-note {
@@ -1026,4 +1025,32 @@
   min-width: 0;
   width: 100%;
   max-width: 100%;
+}
+
+.wf-target-reason {
+  max-inline-size: 28em;
+  white-space: normal;
+}
+.wf-target-reason summary {
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wf-target-reason p {
+  margin: 6px 0;
+}
+
+@media (max-width: 700px) {
+  .ap-app:is([data-step='capacity'], [data-step='report']) .wf-step-filters {
+    gap: 6px 10px;
+  }
+  .ap-app:is([data-step='capacity'], [data-step='report']) .wf-step-filters label {
+    flex: 0 1 auto;
+  }
+  .ap-app:is([data-step='capacity'], [data-step='report']) .wf-step-filters > .dc-help {
+    margin-inline-start: 0;
+  }
+}
+.wf-plan-toolbar > .dc-link {
+  flex-basis: 100%;
+  text-align: left;
 }

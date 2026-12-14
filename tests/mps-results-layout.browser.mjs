@@ -30,6 +30,7 @@ const output = await build({
     window.showEvaluation=()=>{
       result.plan.rows.forEach(row=>{row.planMissing=[];row.reportIssueKinds=[];row.unfulfilled=0});
       const rows=result.plan.rows.filter(row=>row.month==='2026-12');
+      rows[0].safetyDaysSource='missing-turnover-days-zero';
       rows[0].planMissing=['缺来源'];rows[0].reportMissing=['缺来源'];rows[0].unfulfilled=2;rows[1].unfulfilled=3;
       rows[0].reportIssueKinds=['缺产线产能'];rows[2].reportIssueKinds=['缺产线产能'];
       result.plan.rows.push({...rows[0],id:'duplicate',planMissing:[],reportMissing:[],unfulfilled:0,reportIssueKinds:['非阻断提示']});
@@ -184,4 +185,11 @@ test('异常分类总数去重，数量可打开对应明细并保留月份范�
   await expect(
     page.getByRole('table', { name: '分类问题明细', exact: true }).locator('tbody tr'),
   ).toHaveCount(2);
+});
+
+test('周转待补说明位于结果状态内，与整轮结果相邻', async (t) => {
+  const page = await pageFor(t);
+  await page.evaluate(() => window.showEvaluation());
+  const status = page.getByRole('region', { name: '产销存报告 · 结果状态', exact: true });
+  await expect(status.getByRole('button', { name: /周转待补/ })).toBeVisible();
 });
