@@ -1157,7 +1157,8 @@
 .mps-import-action {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 .sp-scroll {
   container-type: inline-size;
