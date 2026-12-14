@@ -19,7 +19,7 @@ test('跨21日按基地选版，排产与调入仅计算一次，逐日结转', 
   assert.equal(result.length, 10);
   assert.deepEqual(
     result.slice(0, 3).map((x) => x.days),
-    [12, 5.5, 4.5],
+    [13, 5.5, 4.5],
   );
   assert.equal(result.at(-1).days, null);
   assert.equal(forecastCalendar('2028-01-21')[0].divisor, 29);
@@ -43,11 +43,23 @@ test('纠偏版本在其他商品时不混用，真实零不换版，缺数不�
   }
   assert.equal(forecast(item, calendar, [plan, plan], [], [])[0].days, null);
   assert.equal(
-    forecast(item, calendar, [plan], [], [{ ...item, arrival_day: null, qty: 8 }])[0].days,
+    forecast(item, calendar, [plan], [], [{ ...item, arrival_day: null, qty: null }])[0].days,
     null,
   );
   assert.equal(
     forecast(item, calendar, [plan, { ...next, version_name: '滚动' }], [], [])[1].days,
     3.5,
   );
+});
+
+test('全部调入在途仅在首日计入，不依赖预约日期，不串基地或商品', () => {
+  const result = forecast(item, calendar, [plan, next], [], [
+    { ...item, qty: 3 },
+    { ...item, arrival_day: '2027-01-10', qty: 7 },
+    { ...item, base: '西南', qty: 20 },
+    { ...item, sku: '10000056', qty: 30 },
+  ]);
+  assert.deepEqual(result.map((day) => day.transit), [10, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(result[0].balance, 100);
+  assert.equal(result[1].balance, 80);
 });

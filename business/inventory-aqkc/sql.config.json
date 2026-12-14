@@ -13875,8 +13875,7 @@
       ],
       "grain": [
         "base",
-        "sku",
-        "arrival_day"
+        "sku"
       ],
       "parameterSpec": {
         "gea_p1": {
@@ -13912,7 +13911,7 @@
         }
       },
       "request": {
-        "sql": "WITH locations AS (\n SELECT i.warehouseid AS wh,MAX(i.belong_base) AS base\n FROM agents_scm_inventory_sku_data_d AS i\n WHERE i.month_date=:gea_p1 AND i.warehouse_classify IN ('01','02')\n GROUP BY i.warehouseid HAVING COUNT(DISTINCT i.belong_base)=1\n), lines AS (\n SELECT l.base AS base,a.material_code AS sku,a.warehouseid AS wh,a.asnno AS asn_no,a.asnlineno AS line_no,\n MAX(SUBSTRING(CAST(a.actualarrivetime AS VARCHAR(30)),1,10)) AS arrival_day,\n CASE WHEN COUNT(*)=1 AND MIN(a.expectedqty)>=MIN(a.receivedqty) AND MIN(a.receivedqty)>=0 THEN MAX(a.expectedqty)-MAX(a.receivedqty) END AS qty\n FROM agents_scm_asn_detail_d AS a INNER JOIN locations AS l ON a.warehouseid=l.wh\n WHERE a.warehouse_classify IN ('01','02') AND a.asntype IN ('TT','COMPANY_SALE') AND a.asnstatus='00' AND a.order_close_time IS NULL\n AND a.material_code IN (:gea_p2) AND CONCAT(l.base,':',a.material_code) IN (:gea_p3)\n GROUP BY l.base,a.material_code,a.warehouseid,a.asnno,a.asnlineno\n)\nSELECT t.base AS base,t.sku AS sku,t.arrival_day AS arrival_day,CASE WHEN COUNT(t.qty)=COUNT(*) THEN SUM(t.qty) END AS qty\nFROM lines AS t GROUP BY t.base,t.sku,t.arrival_day ORDER BY t.base,t.sku,t.arrival_day LIMIT 200",
+        "sql": "WITH locations AS (\n SELECT i.warehouseid AS wh,MAX(i.belong_base) AS base\n FROM agents_scm_inventory_sku_data_d AS i\n WHERE i.month_date=:gea_p1 AND i.warehouse_classify IN ('01','02')\n GROUP BY i.warehouseid HAVING COUNT(DISTINCT i.belong_base)=1\n), lines AS (\n SELECT l.base AS base,a.material_code AS sku,a.warehouseid AS wh,a.asnno AS asn_no,a.asnlineno AS line_no,\n CASE WHEN COUNT(*)=1 AND MIN(a.expectedqty)>=MIN(a.receivedqty) AND MIN(a.receivedqty)>=0 THEN MAX(a.expectedqty)-MAX(a.receivedqty) END AS qty\n FROM agents_scm_asn_detail_d AS a INNER JOIN locations AS l ON a.warehouseid=l.wh\n WHERE a.warehouse_classify IN ('01','02') AND a.asntype IN ('TT','COMPANY_SALE') AND a.asnstatus='00' AND a.order_close_time IS NULL\n AND a.material_code IN (:gea_p2) AND CONCAT(l.base,':',a.material_code) IN (:gea_p3)\n GROUP BY l.base,a.material_code,a.warehouseid,a.asnno,a.asnlineno\n)\nSELECT t.base AS base,t.sku AS sku,CASE WHEN COUNT(t.qty)=COUNT(*) THEN SUM(t.qty) END AS qty\nFROM lines AS t GROUP BY t.base,t.sku ORDER BY t.base,t.sku LIMIT 200",
         "includeTotal": false,
         "parameters": {
           "gea_p1": "20261211",
@@ -13927,7 +13926,6 @@
       "resultColumns": [
         "base",
         "sku",
-        "arrival_day",
         "qty"
       ]
     },

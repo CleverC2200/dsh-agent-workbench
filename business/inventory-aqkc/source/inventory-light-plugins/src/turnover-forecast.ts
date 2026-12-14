@@ -30,17 +30,11 @@ export function forecast(
   const matches = (r: RecordRow) => r.base === item.base && r.sku === item.sku;
   const arrivals = inbound.filter(matches);
   let balance = quantity(item.inventory);
-  const uncertainArrival = arrivals.some((r) => {
-    const day = String(r.arrival_day);
-    const ms = Date.parse(day + 'T00:00:00Z');
-    return (
-      !Number.isFinite(ms) ||
-      new Date(ms).toISOString().slice(0, 10) !== day ||
-      day < calendar[0].date
-    );
-  });
-  if (uncertainArrival) balance = null;
-  return calendar.map(({ date, month, divisor, versions }) => {
+  const inboundTotal = arrivals.reduce<number | null>((total, row) => {
+    const qty = quantity(row.qty);
+    return total === null || qty === null ? null : total + qty;
+  }, 0);
+  return calendar.map(({ date, month, divisor, versions }, index) => {
     const available = plans.filter((r) => r.base === item.base && r.plan_month === month);
     const version = versions.find((v) => available.some((r) => r.version_name === v));
     const rows = available.filter((r) => matches(r) && version && r.version_name === version);
@@ -54,13 +48,7 @@ export function forecast(
       (r) => matches(r) && r.production_day === date.replaceAll('-', ''),
     );
     const scheduled = orders.length > 1 ? null : orders.length ? quantity(orders[0].qty) : 0;
-    const incoming = arrivals.filter((r) => r.arrival_day === date);
-    const transit = uncertainArrival
-      ? null
-      : incoming.reduce<number | null>((total, r) => {
-          const qty = quantity(r.qty);
-          return total === null || qty === null ? null : total + qty;
-        }, 0);
+    const transit = index === 0 ? inboundTotal : 0;
     balance =
       balance === null || scheduled === null || transit === null || demand === null
         ? null
