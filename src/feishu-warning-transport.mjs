@@ -248,6 +248,12 @@ export function enqueueChanges(state, before, run, config, task) {
     if (routes && !observation) continue;
     const recipients = routes ? routes.get(event.objectKey) || [] : specified;
     const old = before.get(event.id);
+    const retainedNote =
+      observation?.retainedCutoff === 'older'
+        ? '本轮数据截止时间早于已有记录，沿用上次结果。'
+        : observation?.retainedCutoff === 'same'
+          ? '本轮数据截止时间未变化，沿用上次结果。'
+          : '';
     if (task?.notifyMode === 'once') {
       if (!active || !observation || observation.status === '健康') continue;
 
@@ -261,7 +267,12 @@ export function enqueueChanges(state, before, run, config, task) {
             (job.credentialProfile || 'default') === (recipient.credentialProfile || 'default'),
         );
         if (!notified)
-          enqueueNotification(event, 'new', run.id, { ...recipient, senderName, taskDescription });
+          enqueueNotification(event, 'new', run.id, {
+            ...recipient,
+            senderName,
+            taskDescription,
+            runNote: retainedNote,
+          });
       }
       continue;
     }
@@ -283,7 +294,7 @@ export function enqueueChanges(state, before, run, config, task) {
       enqueueNotification(event, kind, run.id, {
         ...recipient,
         senderName,
-        runNote,
+        runNote: retainedNote + runNote,
         taskDescription,
       });
     }
@@ -429,7 +440,7 @@ export function notificationDigest(entries) {
     const value = rows[0].detail[key];
     return value && rows.every(({ detail }) => detail[key] === value);
   });
-  const lines = rows.map(({ title, fields }, index) => {
+  const lines = rows.map(({ title, fields, detail }, index) => {
     const objectTitle = sharedMetric ? title.slice(0, -metricSuffix.length) : title;
     const details = fields
       .filter((field) => !commonFields.includes(field))
@@ -441,7 +452,7 @@ export function notificationDigest(entries) {
       )
       .join('；')
       .replaceAll('\n', ' ');
-    return `${index + 1}. ${objectTitle.slice(0, 180)}\n${details}`;
+    return `${index + 1}. ${objectTitle.slice(0, 180)}\n${detail.runNote ? detail.runNote + '\n' : ''}${details}`;
   });
   const card = {
     config: { wide_screen_mode: true },
@@ -491,7 +502,6 @@ export function notificationDigest(entries) {
   for (const { index } of priority) {
     const { detail } = rows[index];
     const additions = [
-      ...(detail.runNote ? [detail.runNote] : []),
       ...extraFields
         .filter(([key]) => !shared.has(key) && detail[key])
         .map(([key, label]) => `**${label}** ${detail[key]}`),

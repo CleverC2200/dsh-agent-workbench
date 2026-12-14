@@ -31,7 +31,8 @@ const plans=['display-baseline','correction-integer','correction-zero-skus','cor
 if(scenario==='m-source')plan.orderType='M';
 if(scenario==='zero'){plan.targetAmount='0';plan.amountProgress=null;plan.correctionProgress=null;}
 if(scenario==='shipment-unknown'){plan.shipAmount=null;plan.amountProgress=null;plan.shipmentError='发货金额来源待确认';}
-if(scenario==='returned-no-channel')plan.status=7;
+if(scenario==='returned-no-channel'||scenario==='returned-opening')plan.status=7;
+if(scenario==='quantity-failed')Object.assign(plan,{shipQty:null,shipmentError:'发货数量读取失败',shipmentQueryFailed:true});
 if(scenario==='actual-progress')Object.assign(plan,{currentQty:'15160',currentAmount:'1623958.90',mPlanQty:'16755',mPlanAmount:'1635925.16',targetAmount:'2008135.97',shipAmount:null,shipQty:null,amountProgress:null,shipmentError:'未取得该客户当月发货数据'});
 const details=new Map(plans.map(p=>[p.planId,{currentVersion:{...p,id:p.versionId,effective:true},skus:[{id:'s-'+p.planId,skuCode:'1001',versionId:p.versionId,productCategName:'水饺',skuName:'猪肉白菜水饺',qty:p.currentQty,baseQty:p.currentQty,price:'8',amt:p.currentAmount,amtBase:p.currentAmount,adjAddQty:p.planId==='p2'||scenario==='zero-adjustment'?'0':'2',adjCutQty:p.planId==='p2'?'3':'0'}],versions:[],logs:[]}]));
 if(scenario==='display-baseline')for(const detail of details.values())Object.assign(detail.skus[0],{baseQty:'-4',amtBase:'114800',corrBaseQty:'100',qty:'100',amt:'800'});
@@ -80,6 +81,8 @@ if(scenario==='correction-confirmation-flow'){
  }
  plan.skuCount=detail.currentVersion.skuCount=detail.skus.length;
 }
+if(scenario==='returned-opening')Object.assign(details.get(plan.planId).skus[0],{corrBaseQty:'100',regionConfirmedQty:'103'});
+if(scenario==='missing-confirmation')Object.assign(details.get(plan.planId).skus[0],{adjAddQty:null,adjCutQty:null});
 const drafts=new Map();
 const client={
  periods:{invoke:async()=>({records:[{periodId:'20261001',periodMonth:'2026-10',planTypeCode:'Y',status:'OPEN'}],total:1,size:100,current:1,pages:1})},
@@ -204,12 +207,20 @@ test(
       .filter({ hasText: '上节点期初' });
     await expect(input).toBeEnabled();
     await expect(input).toHaveValue('102');
-    await expect(adjustmentSummary).toHaveText(/上节点期初\+2 \/ −0明细汇总\+2 \/ −0/);
+    await expect(adjustmentSummary).toHaveText(
+      /上节点期初\+2 \/ −0\+¥16 \/ −¥0明细汇总\+2 \/ −0\+¥16 \/ −¥0/,
+    );
     await expect(input.locator('xpath=ancestor::tr[1]').getByRole('cell').nth(3)).toContainText(
       '+2',
     );
     await input.fill('97');
-    await expect(adjustmentSummary).toHaveText(/上节点期初\+2 \/ −0明细汇总\+0 \/ −3/);
+    const edited = page.getByRole('row').filter({ hasText: '华南经销客户' }).first();
+    await expect(edited).toContainText('预览');
+    await expect(edited).toContainText('77.3%');
+    await expect(edited).toContainText('¥600 / ¥776');
+    await expect(adjustmentSummary).toHaveText(
+      /上节点期初\+2 \/ −0\+¥16 \/ −¥0明细汇总\+0 \/ −3\+¥0 \/ −¥24/,
+    );
     await page.clock.runFor(700);
     await expect
       .poll(() => page.evaluate(() => window.draftRequests.filter((q) => q.draft).length))
@@ -238,7 +249,10 @@ test('纠偏六列与月初四列共用表格，保留发货和节点进度', { 
   await expect(page.getByRole('columnheader', { name: '纠偏后进度', exact: true })).toBeVisible();
   const row = page.getByRole('row').filter({ hasText: '华南经销客户' }).first();
   await expect(row).toContainText('60.0%');
-  await expect(row).toContainText('81.6%');
+  await expect(row).toContainText('73.5%');
+  await expect(row).toContainText('¥600 / ¥816');
+  await expect(row).toContainText('¥600 / ¥1,000');
+  await expect(row).not.toContainText('预览');
   await expect(row).toContainText('60 件');
   await expect(row.locator('[title="60.000件"]')).toHaveText('60 件');
   await expect(row).toContainText('+2 / −0');
@@ -252,7 +266,9 @@ test(
     await page.getByRole('tab', { name: '纠偏', exact: true }).click();
     await page.getByRole('tab', { name: '按客户', exact: true }).click();
     const customer = page.getByRole('row').filter({ hasText: '华南经销客户' }).first();
-    await expect(customer).toContainText(/上节点期初\+15 \/ −8明细汇总\+20 \/ −0/);
+    await expect(customer).toContainText(
+      /上节点期初\+15 \/ −8\+¥120 \/ −¥64明细汇总\+20 \/ −0\+¥160 \/ −¥0/,
+    );
     await page.getByRole('button', { name: '打开 华南经销客户 调整明细', exact: true }).click();
     const details = page.getByRole('region', { name: 'SKU 编码 / 物料描述', exact: true });
     const column = details.getByRole('columnheader', { name: '调整汇总', exact: true });
@@ -270,10 +286,10 @@ test(
     await expect(customer).toContainText(`+${add} / −${cut}`);
     await page.getByRole('switch', { name: '品类维度', exact: true }).click();
     await expect(page.getByRole('row').filter({ hasText: '水饺' }).first()).toContainText(
-      /上节点期初\+11 \/ −8明细汇总\+20 \/ −0/,
+      /上节点期初\+11 \/ −8\+¥88 \/ −¥64明细汇总\+20 \/ −0\+¥160 \/ −¥0/,
     );
     await expect(page.getByRole('row').filter({ hasText: '汤圆' }).first()).toContainText(
-      /上节点期初\+4 \/ −0明细汇总\+0 \/ −0/,
+      /上节点期初\+4 \/ −0\+¥32 \/ −¥0明细汇总\+0 \/ −0\+¥0 \/ −¥0/,
     );
     await page.getByTestId('regional-approval-category-row-p1-水饺').getByRole('button').click();
     const group = page.getByTestId('regional-approval-group-sku-summary');
@@ -394,7 +410,8 @@ test('月初提报达成使用确认数量乘单价，纠偏保留发货达成�
       await expect(cell.locator('[data-sales-plan-shipment]')).toHaveCount(0);
       await expect(cell.getByText('发货实绩未取得', { exact: true })).toHaveCount(0);
     } else {
-      await expect(cell).toContainText('发货实绩未取得');
+      await expect(cell).toContainText('发货数量未取得');
+      await expect(cell).toContainText('发货金额未取得');
     }
     await expect(row).not.toContainText('81.5%');
     if (process.env.GEA_PROGRESS_EVIDENCE)
@@ -407,6 +424,27 @@ test('月初提报达成使用确认数量乘单价，纠偏保留发货达成�
   const zero = await openWorkbench(t, 'zero');
   const row = zero.getByRole('row').filter({ hasText: '宝阳销售组' }).first();
   await expect(row.locator('strong[title]')).toHaveText('—');
+});
+
+test('退回和缺失确认值不显示纠偏比例，发货数量失败不影响金额', { timeout: 30000 }, async (t) => {
+  for (const scenario of ['returned-opening', 'missing-confirmation', 'quantity-failed']) {
+    const page = await openWorkbench(t, scenario);
+    await page.getByRole('tab', { name: '纠偏', exact: true }).click();
+    await page.getByRole('tab', { name: '按客户', exact: true }).click();
+    const row = page.getByRole('row').filter({ hasText: '华南经销客户' }).first();
+    await expect(row).toContainText('60.0%');
+    if (scenario === 'quantity-failed') {
+      await expect(row).toContainText('发货数量未取得');
+      await expect(row).toContainText('发货数据查询失败');
+      await expect(row).toContainText('73.5%');
+      continue;
+    }
+    await expect(row).toContainText(
+      scenario === 'returned-opening' ? '-退回单暂不计算' : '-缺少上节点确认值',
+    );
+    if (scenario === 'returned-opening')
+      await expect(row).toContainText('上节点期初+3 / −0+¥24 / −¥0');
+  }
 });
 
 test('未接入重提入口时明确说明原因，避免误报身份或版本问题', { timeout: 30000 }, async (t) => {
@@ -576,6 +614,7 @@ test('同月Y/DC不同周期的发货按客户月份去重，金额未确认保�
   const row = grouped.getByRole('row').filter({ hasText: '宝阳销售组' }).first();
   await expect(row).toContainText('60 件');
   await expect(row).toContainText('30.0%');
+  await expect(row).toContainText('36.8%');
   await expect(row).not.toContainText('120');
   const unknown = await openWorkbench(t, 'shipment-unknown');
   await unknown.getByRole('tab', { name: '纠偏', exact: true }).click();
@@ -583,9 +622,10 @@ test('同月Y/DC不同周期的发货按客户月份去重，金额未确认保�
     .getByRole('row')
     .filter({ hasText: '宝阳销售组' })
     .first()
-    .getByText('— / 60 件', { exact: true });
+    .locator('[data-sales-plan-shipment]');
   await expect(shipment).toHaveAttribute('title', '发货金额来源待确认');
-  await expect(shipment).toContainText('— / 60 件');
+  await expect(shipment).toContainText('— / ¥1,000');
+  await expect(shipment.locator('..')).toContainText('60 件');
   await expect(shipment).not.toContainText('¥0');
   await expect(
     unknown.getByRole('row').filter({ hasText: '宝阳销售组' }).first(),
@@ -607,7 +647,7 @@ test('月初和纠偏单笔通过都带入即时编辑，纠偏输入不改月�
     if (order === 'Z') {
       await expect(page.getByTestId('regional-approval-month-plan-p1')).toContainText('100');
       await expect(page.getByRole('row').filter({ hasText: '华南经销客户' }).first()).toContainText(
-        '86.4%',
+        '69.4%',
       );
     }
     await page.getByRole('checkbox').first().locator('..').click();
@@ -986,6 +1026,8 @@ for (const batch of [false, true])
         await editor.getByLabel('确认数量', { exact: true }).fill('12');
         await editor.getByRole('button', { name: '新增 SKU', exact: true }).click();
         await expect(editor.getByRole('listitem')).toHaveCount(1);
+        await expect(customer).toContainText('明细汇总+14 / −0+¥3,556 / −¥0');
+        await expect(customer).toContainText('¥600 / ¥4,356');
         await page.clock.runFor(700);
         for (const name of batch ? ['华南经销客户', '华北客户'] : ['华南经销客户'])
           await page

@@ -88,9 +88,11 @@ export function historyExportRows(
         ].join('；'),
         来源状态: `${statusText(row.historyAudit.sourceStatus)}${row.historyAudit.zeroFilled ? '，缺失数量补0' : ''}`,
         实际处理:
-          row.historyQuantity === null
-            ? '数量或替换依据待补'
-            : '保留独立有效数量，缺失数量补0；零分母占比仍待补',
+          row.splitBasis === 'scope-source-fallback'
+            ? row.coefficientFallback.join('，')
+            : row.historyQuantity === null
+              ? '数量或替换依据待补'
+              : '只用有效数量计算占比，缺失数量补0仅供核对',
         来源: 'ai_db.agents_scm_cust_deliv_daily_di.act_dl_qty_total',
         原因: reason(row),
       },

@@ -1052,7 +1052,7 @@ test(
       '验证环比独立',
     );
     await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
-    await expect(result.locator('td').nth(2).locator('.dc-demand-amount')).toHaveText('1117');
+    await expect(result.locator('td').nth(2).locator('.dc-demand-amount')).toHaveText('1234');
     await expect(result.locator('td').nth(3).locator('.dc-demand-amount')).toHaveText('695');
     const updatedDownload = page.waitForEvent('download');
     await frame.getByRole('button', { name: '下载测算明细', exact: true }).click();
@@ -1062,7 +1062,7 @@ test(
     assert.equal(updated[0]['本月有效预估发货'], 900);
     assert.equal(updated[0]['销售提报量'], 80);
     assert.equal(updated[0]['加权'], 275);
-    assert.equal(updated[1]['大类预估需求数量'], 1116.5);
+    assert.equal(updated[1]['大类预估需求数量'], 999 + 470 / 2);
     assert.equal(updated[1]['系统需求数量'], 470);
     assert.equal(updated[2]['① 环比法'], 1350);
     if (process.env.MPS05_EVIDENCE_DIR)
@@ -1173,7 +1173,7 @@ test(
     const [summaryRow] = XLSX.utils.sheet_to_json(summaryBook.Sheets[summaryBook.SheetNames[0]]);
     assert.equal(summaryRow['M+1 2026-10 有效需求'], 275);
     assert.equal(summaryRow['M+2 2026-11 有效需求'], 470);
-    assert.equal(summaryRow['M+2 2026-11 最终预测（可调整）'], 1116.5);
+    assert.equal(summaryRow['M+2 2026-11 最终预测（可调整）'], 999 + 470 / 2);
     assert.equal(summaryRow['M+3 2026-12 需求'], 695);
     if (process.env.MPS05_EVIDENCE_DIR)
       await copyFile(summaryPath, `${process.env.MPS05_EVIDENCE_DIR}/processed-demand.csv`);

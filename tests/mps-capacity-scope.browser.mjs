@@ -144,12 +144,7 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
       '100.0%',
       '-50',
     ],
-    [
-      page.getByRole('table', { name: '设备范围明细', exact: true }),
-      '隧道利用率',
-      '100.0%',
-      '-100',
-    ],
+    [page.getByRole('table', { name: '设备范围明细', exact: true }), '隧道利用率', '100.0%', '-25'],
   ]) {
     await expect(
       table.getByRole('columnheader', { name: targetColumn, exact: true }),
@@ -261,13 +256,13 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   const saved = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
   assert.equal(saved.length, 2);
   assert.equal(
-    saved.reduce((sum, row) => sum + row.关联需求吨数, 0),
+    saved.reduce((sum, row) => sum + row.总需求吨数, 0),
     100,
   );
   assert.ok(saved.every((row) => row.范围月产能吨数 === 100));
   assert.ok(Math.abs(saved.reduce((sum, row) => sum + row.实际占用吨数, 0) - 100) < 1e-6);
-  assert.ok(saved.every((row) => row.隧道利用率 === 0.5));
-  assert.ok(saved.every((row) => row.产能结余吨数 === 50));
+  assert.ok(saved.every((row) => row.隧道利用率 === 1));
+  assert.ok(saved.every((row) => row.产能结余吨数 === 0));
   assert.deepEqual(workbook.SheetNames.slice(0, 2), ['产品占用', '设备范围']);
   const downloadSheet = async (label, name) => {
     const pending = page.waitForEvent('download');
@@ -286,8 +281,8 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   exported = await downloadSheet('下载设备范围与产品占用', '产品占用');
   assert.ok(exported.rows.every((row) => row.范围月产能吨数 === 50));
   assert.equal(
-    exported.rows.reduce((sum, row) => sum + row.关联需求吨数, 0),
-    100,
+    exported.rows.reduce((sum, row) => sum + row.总需求吨数, 0),
+    50,
   );
   await page.getByLabel('设备车间', { exact: true }).selectOption(JSON.stringify('二车间'));
   const equipment = page.getByRole('table', { name: '设备范围明细', exact: true });
@@ -310,9 +305,9 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   exported = await downloadSheet('下载设备范围与产品占用', '设备范围');
   assert.equal(exported.rows.length, 1);
   assert.equal(exported.rows[0].隧道号, 'T2');
-  assert.equal(exported.rows[0].关联需求吨数, 100);
+  assert.equal(exported.rows[0].总需求吨数, 50);
   assert.equal(exported.rows[0].隧道利用率, 1);
-  assert.equal(exported.rows[0].产能结余吨数, -50);
+  assert.equal(exported.rows[0].产能结余吨数, 0);
   assert.equal(exported.rows[0].月产能吨数, 50);
   assert.ok(!('产线' in exported.rows[0]) && !('物理资源ID' in exported.rows[0]));
   await page.evaluate(() => window.runCapacity(26));
@@ -341,7 +336,7 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   exported = await downloadSheet('下载设备范围与产品占用', '产品占用');
   assert.ok(exported.rows.every((row) => row.隧道利用率 === '' || row.隧道利用率 === null));
   assert.ok(exported.rows.every((row) => row.产能结余吨数 === '' || row.产能结余吨数 === null));
-  assert.ok(exported.rows.every((row) => row.关联需求吨数 === '' || row.关联需求吨数 === null));
+  assert.ok(exported.rows.every((row) => row.总需求吨数 === '' || row.总需求吨数 === null));
   assert.ok(exported.rows.every((row) => row.范围月产能吨数 === 100));
   assert.ok(exported.rows.every((row) => row.待补需求项数 === 2));
   await page.evaluate(() => window.showStep('capacity', { month: '2026-12', base: '无符合基地' }));

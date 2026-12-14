@@ -64,6 +64,7 @@ export type GeaSalesPlanListItem = {
   mPlanQty?: string | null;
   shipmentError?: string | null;
   shipmentPending?: boolean;
+  shipmentQueryFailed?: boolean;
   shipAmount?: string | null;
   shipQty?: string | null;
   corrPlanAmount?: string | null;

@@ -23,7 +23,6 @@ import {
   type GeaSalesPlanSkuQuote,
 } from '../../bridge.ts';
 import {
-  addExactDecimals,
   formatExactDecimal,
   multiplyExactDecimals,
   salesPlanSkuCategoryName,
@@ -56,7 +55,6 @@ export function InlineSkuDetails({
   additionFocusRequest,
   approvalRole,
   categoryName,
-  onMetricsChange,
   onPendingValuesChange,
   draftPatch,
   onElementsChange,
@@ -83,7 +81,6 @@ export function InlineSkuDetails({
   additionFocusRequest?: number;
   approvalRole?: ApprovalStageId;
   categoryName?: string;
-  onMetricsChange?: (metrics?: { quantity: string; amount: string }) => void;
 
   onPendingValuesChange?: (values: Record<string, string>) => void;
   initialInputValues?: Record<string, string>;
@@ -91,7 +88,7 @@ export function InlineSkuDetails({
   onInputChange?: (changes: Record<string, string>) => void;
   initialAdditions?: GeaSalesPlanAddedSku[];
   onAdditionsChange?: (items: GeaSalesPlanAddedSku[]) => void;
-  onPricedAdditionsChange?: (items: SalesPlanQuotedAddition[]) => void;
+  onPricedAdditionsChange?: (items: SalesPlanQuotedAddition[] | null) => void;
 
   draftPatch?: { at: number; quantity: string; skuCodes?: string[] };
 
@@ -283,21 +280,10 @@ export function InlineSkuDetails({
     [addedSkus, quotes],
   );
   useEffect(() => {
-    onPricedAdditionsChange?.(pricedAdditions);
-  }, [pricedAdditions, onPricedAdditionsChange]);
-  const confirmedMetrics = useMemo(() => {
-    if (!skus || skus.length === 0) return undefined;
-    const quantities = skus.map((sku) => effectiveValues[String(sku.skuCode)]);
-    const amounts = skus.map((sku) =>
-      multiplyExactDecimals(effectiveValues[String(sku.skuCode)], String(sku.price)),
+    onPricedAdditionsChange?.(
+      orderType === 'Z' && pricedAdditions.length !== addedSkus.length ? null : pricedAdditions,
     );
-    return amounts.every((amount): amount is string => amount !== undefined)
-      ? { quantity: addExactDecimals(quantities), amount: addExactDecimals(amounts) }
-      : undefined;
-  }, [effectiveValues, skus]);
-  useEffect(() => {
-    onMetricsChange?.(confirmedMetrics);
-  }, [confirmedMetrics, onMetricsChange]);
+  }, [pricedAdditions, addedSkus.length, orderType, onPricedAdditionsChange]);
   const draftAdjustments = useMemo(
     () =>
       (skus ?? [])

@@ -191,14 +191,16 @@ test('XXL-JOB registration, ownership, duplicate triggers and client receipts', 
         200,
       );
     }
-    now += 9 * 60_000;
+    now += 20 * 60_000;
+    await service.sweep();
+    assert.equal(callbacks.length, 1);
     assert.equal((await client({ operation: 'poll', busy: false })).body.value.job?.logId, 101);
     now += 2 * 60_000;
     await client({ operation: 'poll', busy: true });
     await service.sweep();
     assert.deepEqual(
       callbacks.slice(1).map((x) => [x.logId, x.handleCode]),
-      [[103, 500]],
+      [],
     );
     await client({ operation: 'complete', logId: 101, code: 200, message: '同批首项完成' });
     assert.equal((await client({ operation: 'poll', busy: false })).body.value.job?.logId, 102);
@@ -212,8 +214,8 @@ test('XXL-JOB registration, ownership, duplicate triggers and client receipts', 
     assert.deepEqual(
       callbacks.slice(1).map((x) => [x.logId, x.handleCode]),
       [
-        [103, 500],
         [101, 200],
+        [103, 500],
         [102, 200],
       ],
     );

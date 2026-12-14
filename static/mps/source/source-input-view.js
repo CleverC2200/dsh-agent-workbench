@@ -118,15 +118,15 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     react.useEffect(() => {
       if (!active) {
         controller.current?.abort();
-        if (state?.status === 'loading')
+        const pendingAnnual =
+          kind === 'parameters' && draft.historyAnnualRead?.status === 'loading';
+        if (state?.status === 'loading' || pendingAnnual) {
+          const unread = { status: 'unread', month: draft.month };
           update({
-            [type + 'Read']: { status: 'unread', month: draft.month },
-            ...(kind === 'parameters'
-              ? {
-                  historyAnnualRead: { status: 'unread', month: draft.month },
-                }
-              : {}),
+            ...(state?.status === 'loading' ? { [type + 'Read']: unread } : {}),
+            ...(pendingAnnual ? { historyAnnualRead: unread } : {}),
           });
+        }
       }
       return cancelOnSourceReset(() => controller.current?.abort());
     }, [active]);
@@ -136,8 +136,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       controller.current = stop;
       const previous = retryFailed && state?.month === draft.month ? draft[type] : null;
       const readAnnual =
-        kind === 'parameters' &&
-        (!previous || ['failed', 'partial'].includes(draft.historyAnnualRead?.status));
+        kind === 'parameters' && (!previous || draft.historyAnnualRead?.status !== 'ready');
       const progressTotal = kind === 'parameters' ? 4 : calculated.recent.length * 2;
       let progressDone = 0;
       onProgress?.({ total: progressTotal, done: progressDone });

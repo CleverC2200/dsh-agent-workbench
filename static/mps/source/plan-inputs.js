@@ -329,11 +329,15 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
     ).values(),
   ];
   const transferRoutes = [];
+  const transferProducts = [];
   let pendingRoutes = 0;
   const canonical = (name) => {
     return bases.find((base) => base === name || base === canonicalBaseName(name));
   };
   for (const row of transferSnapshot.rows) {
+    const target = canonical(text(row.target_base));
+    if (text(row.transfer_tag) === '调拨品' && target && text(row.material_code))
+      transferProducts.push({ base: target, code: text(row.material_code) });
     const direction = text(row.transfer_direction);
     const incoming = /^从\s*(.+?)\s*调拨$/.exec(direction);
     const parts = incoming
@@ -376,6 +380,7 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
     productionDays,
     unitWeights,
     unitWeightIssues,
+    transferProducts,
     transferRoutes: [...new Map(transferRoutes.map((row) => [JSON.stringify(row), row])).values()],
     planSourceIssues: [...new Set(issues)],
     metadata: {

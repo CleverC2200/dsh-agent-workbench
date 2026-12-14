@@ -1305,7 +1305,7 @@ test('月初隐藏发货实绩，纠偏保留缺失状态及期间原因', { tim
   await expect(page.locator('[data-sales-plan-shipment]')).toHaveCount(0);
   await expect(page.getByText('发货实绩未取得', { exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: '纠偏', exact: true }).click();
-  const status = page.getByText('发货实绩未取得', { exact: true });
+  const status = page.getByText('发货数量未取得', { exact: true }).first();
   await expect(status).toBeVisible();
   await expect(status).toHaveAttribute('title', '未取得该客户 2026-10 的发货数据');
 });

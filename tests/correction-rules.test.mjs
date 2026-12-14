@@ -4,6 +4,7 @@ import { build } from 'esbuild';
 const { outputFiles } = await build({
   stdin: {
     contents: `
+      export { correctedProgress } from './src/workbench/original/workbenches/regionalApproval/regionalApprovalQueryModel.ts';
       export * from './src/workbench/original/workbenches/regionalApproval/models/salesPlanCorrectionModel.ts';
       export * from './src/workbench/original/workbenches/regionalApproval/models/salesPlanPreviousAdjustmentModel.ts';`,
     resolveDir: process.cwd(),
@@ -14,6 +15,8 @@ const { outputFiles } = await build({
   format: 'esm',
 });
 const {
+  correctedProgress,
+  currentCorrectionPlan,
   correctionDecision,
   correctionLine,
   correctionConfirmedQuantity,
@@ -93,8 +96,102 @@ test('重提版本使用承接的审批路径，只计算该版本上一节点�
   const customer = previousSkuAdjustments([sku], 'customer');
   assert.equal(customer.get('a').delta, '4');
   assert.equal(previousSkuAdjustments([sku], 'province').get('a').delta, undefined);
-  assert.deepEqual(previousAdjustmentTotals(['5.125', '-2.25', '0', undefined]), {
-    add: '5.125',
-    cut: '2.25',
+  assert.deepEqual(
+    previousAdjustmentTotals(
+      ['5.125', '-2.25', '0', undefined].map((delta) => ({ delta, price: '1' })),
+    ),
+    {
+      addAmount: '5.13',
+      cutAmount: '2.25',
+      add: '5.125',
+      cut: '2.25',
+    },
+  );
+});
+
+test('纠偏按发货金额除以实时计划，退回和无确认值均不取兜底金额', () => {
+  const row = { shipAmount: '527300', corrPlanAmount: '1323500' };
+  const calculate = (changes = {}) => correctedProgress({ ...row, ...changes }, false, true);
+  assert.equal(calculate().percent.toFixed(1), '39.8');
+  assert.equal(calculate({ shipAmount: '0' }).percent, 0);
+  assert.equal(calculate({ shipAmount: null }).reason, 'missingShipAmount');
+  assert.equal(calculate({ corrPlanAmount: null }).reason, 'missingPlanAmount');
+  assert.equal(calculate({ corrPlanAmount: '0.00' }).reason, 'zeroPlanAmount');
+  assert.equal(correctedProgress(row, true, true).reason, 'returnedPlan');
+  assert.equal(correctedProgress(row, false, false).reason, 'missingConfirmation');
+});
+
+test('退回到各审批节点按当前版本接收量固定期初，零和空值分开', () => {
+  for (const [status, role] of [
+    [7, 'region'],
+    [8, 'province'],
+    [9, 'area'],
+  ]) {
+    const row = { planId: 'p', versionId: 'v', status, skuCount: 1, planTypeCode: 'Y' };
+    const logs = [{ ...row, actionCode: 'REJECT', toStatus: status }];
+    const receiver = previousAdjustmentRole(row, role, logs);
+    assert.equal(receiver, role);
+    const sku = {
+      skuCode: 'a',
+      versionId: 'v',
+      qty: '100',
+      corrBaseQty: '10',
+      price: '2.345',
+      productCategName: '水饺',
+      [role + 'ConfirmedQty']: '0',
+    };
+    const opening = previousSkuAdjustments([sku], receiver, true);
+    const edited = currentCorrectionPlan(row, [sku], role, { a: '11' });
+    assert.equal(edited.preview, true);
+    assert.equal(edited.amount, '25.80');
+    assert.deepEqual(previousAdjustmentTotals(edited.lines), {
+      add: '1',
+      cut: '0',
+      addAmount: '2.35',
+      cutAmount: '0.00',
+    });
+    assert.deepEqual(previousAdjustmentTotals(opening.values()), {
+      add: '0',
+      cut: '10',
+      addAmount: '0.00',
+      cutAmount: '23.45',
+    });
+    for (const value of [null, undefined, '']) {
+      const missing = previousSkuAdjustments(
+        [{ ...sku, [role + 'ConfirmedQty']: value }],
+        receiver,
+        true,
+      );
+      assert.equal(previousAdjustmentTotals(missing.values()), undefined);
+    }
+    assert.equal(currentCorrectionPlan(row, [{ ...sku, versionId: 'old' }], role), undefined);
+  }
+});
+
+test('保存价和新增核价逐项到分，跨客户同编码不冲抵，未编辑无预览', () => {
+  const row = { versionId: 'v', status: 2, skuCount: 1, planTypeCode: 'Y' };
+  const sku = {
+    skuCode: 'a',
+    versionId: 'v',
+    qty: '10',
+    corrBaseQty: '10',
+    regionConfirmedQty: '11',
+    price: '1.005',
+    regionAdjAddAmount: '999',
+    productCategName: '水饺',
+  };
+  const saved = currentCorrectionPlan(row, [sku], 'province');
+  assert.equal(saved.preview, false);
+  assert.equal(currentCorrectionPlan(row, [sku], 'province', {}, null), undefined);
+  const edited = currentCorrectionPlan(row, [sku], 'province', { a: '9' }, [
+    { skuCode: 'b', qty: '1', price: '1.005', productCategName: '水饺' },
+  ]);
+  assert.equal(edited.preview, true);
+  assert.equal(edited.amount, '10.06');
+  assert.deepEqual(previousAdjustmentTotals([...saved.lines, ...edited.lines]), {
+    add: '2',
+    cut: '1',
+    addAmount: '2.02',
+    cutAmount: '1.01',
   });
 });
