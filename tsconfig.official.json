@@ -1690,8 +1690,6 @@
       "@deepseek-ai/dsh-session-persistence": [
         "../../official-latest-standard/packages/session/session-persistence/lib/types/index.d.ts"
       ],
-      "@cleverc2200/dsh-agent-workbench": ["../dsh-agent-workbench/lib/types/host.d.ts"],
-      "@cleverc2200/dsh-agent-workbench/client": ["../dsh-agent-workbench/lib/types/client.d.ts"],
       "@deepseek-ai/cordis": ["../../official-latest-standard/vendor/cordis/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-client-ui-chat/src/client/contract/slots.ts": [
         "../../official-latest-standard/packages/client/ui-chat/lib/types/client/contract/slots.d.ts"

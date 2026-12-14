@@ -1,4 +1,4 @@
-import { syncAgentResources } from './build-output.mjs';
+import { syncAgentResources, outputPath } from './build-output.mjs';
 import { build } from 'esbuild';
 import { readFile, writeFile, mkdir, cp, readdir } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -8,7 +8,7 @@ import { withOrderStockQueries } from '../business/inventory-orderworkbench/sour
 const root = resolve(import.meta.dirname, '..'),
   resource = join(root, 'business/inventory-apsplan'),
   ui = join(resource, 'source'),
-  out = join(root, 'lib/business/inventory-apsplan');
+  out = outputPath('business/inventory-apsplan');
 const manage = join(root, '../dsh-agent-manage');
 const computeExport = JSON.parse(await readFile(join(manage, 'package.json'), 'utf8')).exports[
   './aps-compute/*'

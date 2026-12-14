@@ -193,6 +193,16 @@ function checkResources(result) {
 
 function check(result) {
   if (workingTree) checkWorkflows(result.files);
+  const tracked = listed(
+    'ls-files',
+    '-z',
+    '--',
+    'lib',
+    'static/category/index.html',
+    'static/mps/index.html',
+    'static/regional/index.html',
+  );
+  if (tracked.length) throw Error('GENERATED_OUTPUT_TRACKED: ' + tracked.join(', '));
   if (result.mode === 'docs') return console.log(JSON.stringify({ mode: 'docs', checked: 0 }));
   checkResources(result);
   if (result.mode !== 'code') return;

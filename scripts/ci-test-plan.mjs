@@ -395,6 +395,13 @@ function references(file, roots, known, importsOnly = false) {
     for (const name of pathNames(start, endOf(start))) names.push([name, recursive]);
   }
   const owner = roots.find((root) => file.startsWith(root + '/'));
+  if (
+    owner &&
+    ['tests/fixtures/workbench-output.mjs', 'tests/helpers/prepared-assets.mjs'].some(
+      (entry) => file === resolve(owner, entry),
+    )
+  )
+    result.set(workbenchBuildDependency, true);
   const upstreamRoots = owner
     ? [
         '../../upstream-inputs',
@@ -422,13 +429,7 @@ function references(file, roots, known, importsOnly = false) {
       if (upstreamRoots.some((path) => target === path || target.startsWith(path + '/')))
         result.set(upstreamDependency, true);
       const workbench = roots.find((root) => root.endsWith('/dsh-agent-workbench'));
-      if (
-        workbench &&
-        (target.startsWith(workbench + '/lib/') ||
-          ['category', 'mps', 'regional'].some(
-            (page) => target === resolve(workbench, 'static', page, 'index.html'),
-          ))
-      )
+      if (workbench && target.startsWith(workbench + '/lib/'))
         result.set(workbenchBuildDependency, true);
       if (name.includes('${')) continue;
       for (const candidate of [

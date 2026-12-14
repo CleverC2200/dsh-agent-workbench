@@ -1,6 +1,7 @@
+import { assetPath } from './helpers/prepared-assets.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile } from './helpers/prepared-assets.mjs';
 import { resolve } from 'node:path';
 import { registerHtmlPlugins } from '../../dsh-gea-plugin/src/html-plugins.ts';
 
@@ -51,7 +52,7 @@ test('the delivered hidden personal package registers the real declaration and r
       assert.fail('personal reception must not read SQL');
     },
   };
-  const directory = resolve('lib/business/inventory-personal');
+  const directory = assetPath('business/inventory-personal');
   const manifest = JSON.parse(await readFile(resolve(directory, 'plugin.json'), 'utf8'));
   t.after(async () => {
     for (const off of cleanups.reverse()) await off();

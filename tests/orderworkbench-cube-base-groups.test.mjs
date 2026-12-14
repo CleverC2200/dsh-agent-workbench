@@ -1,15 +1,15 @@
+import { assetUrl, assetPath } from './helpers/prepared-assets.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createCubeMetricExecutor } from '../business/inventory-orderworkbench/cube-source.mjs';
-import {
-  readOrderMetric,
-  metricCalculationVersion,
-} from '../lib/business/inventory-orderworkbench/metric-runtime.mjs';
+const { readOrderMetric, metricCalculationVersion } = await import(
+  assetUrl('business/inventory-orderworkbench/metric-runtime.mjs')
+);
 
 test('base-only groups retain quantities and pending without global director attribution reads', async () => {
   const config = JSON.parse(
-    readFileSync('lib/business/inventory-orderworkbench/sql.config.json', 'utf8'),
+    readFileSync(assetPath('business/inventory-orderworkbench/sql.config.json'), 'utf8'),
   );
   config.metricRuntime = { version: metricCalculationVersion, revision: 'base-fixture' };
   const rows = [

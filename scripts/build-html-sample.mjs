@@ -1,7 +1,8 @@
+import { outputPath } from './build-output.mjs';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { compileHtmlAuthor } from './html-author.mjs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const resource = await readFile(new URL('../theme/tokens.css', import.meta.url), 'utf8');
 const sha256 = createHash('sha256').update(resource.replace(/\r\n/g, '\n')).digest('hex');
@@ -13,7 +14,7 @@ const html = await compileHtmlAuthor(
   source.replace('__SHARED_THEME_RESOURCE__', resource),
   fileURLToPath(new URL('../samples/', import.meta.url)),
 );
-const directory = new URL('../lib/samples/', import.meta.url);
+const directory = pathToFileURL(outputPath('samples') + '/');
 await mkdir(directory, { recursive: true });
 await writeFile(new URL('html-table.html', directory), html);
 
