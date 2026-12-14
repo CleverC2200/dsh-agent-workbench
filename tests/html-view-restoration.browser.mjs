@@ -1108,7 +1108,17 @@ const mpsProductPairs = (page) =>
     return (draft?.inputs.products?.rows ?? []).map((row) => [row['基地'], row['产品编码']]);
   });
 
+async function waitForMpsDemandConfirmation(page) {
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.mockContexts['plan-category-production']?.parts?.navigation?.tab),
+    )
+    .toBe('check');
+}
+
 async function seedMpsProductScope(frame, base, code) {
+  const page = frame.locator('body').page();
+  await waitForMpsDemandConfirmation(page);
   await frame.getByLabel('选择产品关系CSV或Excel', { exact: true }).setInputFiles({
     name: '恢复测试产品范围.csv',
     mimeType: 'text/csv',
@@ -1117,7 +1127,7 @@ async function seedMpsProductScope(frame, base, code) {
         [base, code, '产品', '汤圆', '系列', '组', '', '', ''].join(','),
     ),
   });
-  await expect.poll(() => mpsProductPairs(frame.locator('body').page())).toEqual([[base, code]]);
+  await expect.poll(() => mpsProductPairs(page)).toEqual([[base, code]]);
 }
 
 test('MPS Host context keeps the latest edited shipment input when an earlier value arrives late', async (t) => {
@@ -1391,6 +1401,7 @@ test('MPS restores evaluation tables by version across Sessions without starting
   await page.evaluate(() =>
     window.switchViewSession('session-22222222-2222-4222-8222-222222222222'),
   );
+  await waitForMpsDemandConfirmation(page);
   await step('产能评估与缺口');
   await expect.poll(() => status.innerText()).toBe(lastStatus);
   await expect.poll(() => capacity.innerText()).toBe(capacityBefore);
@@ -1435,6 +1446,7 @@ test('MPS restores evaluation tables by version across Sessions without starting
       ),
     )
     .toEqual(['local-2', 'local-1']);
+  await waitForMpsDemandConfirmation(page);
   await expect(frame.getByLabel('评估月份选择', { exact: true })).toHaveValue('2026-11');
   await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2026-10');
   await step('产销存报告');
@@ -1444,6 +1456,7 @@ test('MPS restores evaluation tables by version across Sessions without starting
   await page.evaluate(() =>
     window.switchViewSession('session-33333333-3333-4333-8333-333333333333', 'fixture-account-B'),
   );
+  await waitForMpsDemandConfirmation(page);
   await step('产销存报告');
   await expect(status).toHaveText('尚未评估');
   await expect(supply).toHaveCount(0);

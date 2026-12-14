@@ -366,6 +366,8 @@ test('base changes and closed details cannot retain or publish obsolete query re
     await settle();
     const cards = container.querySelector('[data-overview-cards="aqkc"]');
     assert.equal(cards.getAttribute('aria-busy'), 'true');
+    assert.equal(container.querySelectorAll('progress').length, 0);
+    assert.doesNotMatch(container.textContent, /正在加载基地库存指标/);
     assert.match(cards.textContent, /100件/);
     assert.equal(page.pageContext().parts.queryState.state, 'loading');
     assert.equal(page.pageContext().parts.stockOverview.rows, undefined);
@@ -433,6 +435,8 @@ test('base changes and closed details cannot retain or publish obsolete query re
     await React.act(async () => refreshing.onProgress(updated, 'overview'));
     assert.match(refreshedCards().textContent, /200件/);
     assert.equal(refreshedCards().getAttribute('aria-busy'), 'true');
+    assert.equal(container.querySelectorAll('progress').length, 0);
+    assert.doesNotMatch(container.textContent, /正在加载基地库存指标/);
     await React.act(async () => refreshing.onProgress(updated, 'over60-skus'));
     assert.match(refreshedCards().textContent, /300件/);
     assert.equal(refreshedCards().getAttribute('aria-busy'), 'false');

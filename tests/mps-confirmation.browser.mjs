@@ -420,8 +420,9 @@ test('MPS creates and compares local evaluation versions in dialogs without disp
   assert.ok((await versions.boundingBox()).width <= 136);
   await frame.getByRole('button', { name: '版本对比', exact: true }).click();
   const compare = frame.getByRole('dialog', { name: '版本对比', exact: true });
-  await expect(compare).toContainText('仅对比本地草稿输入');
-  await expect(compare).toContainText(versionName);
+  const localDrafts = compare.getByRole('row').filter({ hasText: '本地草稿' });
+  await expect(localDrafts.locator('td').nth(1)).toHaveText(versionName);
+  await expect(localDrafts.getByRole('combobox')).toBeVisible();
   const count = compare.getByRole('row').filter({ hasText: '产品关系数量' });
   await expect(count.locator('td').nth(1)).toHaveText('0');
   await expect(count.locator('td').nth(2)).toHaveText('0');

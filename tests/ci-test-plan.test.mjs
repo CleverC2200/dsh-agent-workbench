@@ -289,7 +289,7 @@ test('dependency, export, stamp logic and Host changes retain their real consume
 test('published named-query declarations select SQL and MPS Cube regressions', (t) => {
   const policy = JSON.parse(readFileSync('scripts/ci-test-policy.json', 'utf8'));
   const rule = policy.rules.find((rule) =>
-    new RegExp(rule.pattern).test('lib/configured-query-client.d.mts'),
+    new RegExp(rule.pattern).test('business/shared/configured-query-client.d.mts'),
   );
   assert(rule);
   for (const file of [
@@ -1454,7 +1454,7 @@ test('only selected actual Workbench artifact consumers request the build', asyn
   for (const [body, expected] of [
     ["import '../src/value.js';", false],
     ["readFileSync('lib/client.js');", true],
-    ["readFileSync('static/mps/index.html');", true],
+    ["readFileSync('lib/static/mps/index.html');", true],
     ["const text = 'lib/client.js';", false],
   ])
     await t.test(body, (t) => {

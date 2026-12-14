@@ -47,7 +47,11 @@ import {
   salesPlanEditableQuantity,
   type SalesPlanAccess,
 } from './models/salesPlanAccessModel.ts';
-import { addExactDecimals, approvalStageForSalesPlanStatus } from './regionalApprovalQueryModel.ts';
+import {
+  addExactDecimals,
+  approvalCustomerName,
+  approvalStageForSalesPlanStatus,
+} from './regionalApprovalQueryModel.ts';
 import {
   salesPlanApprovalDraftValues,
   salesPlanApprovalRequestAdjustments,
@@ -61,7 +65,6 @@ import styles from './RegionalApprovalActionDialog.module.css';
 export type SalesPlanSubmissionItem = {
   planId: string;
   versionId: string;
-  label: string;
   period: GeaSalesPlanPeriod;
   pendingValues?: Record<string, string>;
   pendingAddedSkus?: GeaSalesPlanAddedSku[];
@@ -201,12 +204,13 @@ export function RegionalApprovalResubmitDialog({
     (rows
       ? rows.some((row) => row.item.kind === 'resubmit' && row.status === 'ready')
       : needsService);
+  const customerName = (row: SubmissionRow) => approvalCustomerName(row.item.row, t);
   const pendingMessage =
     rows
       ?.filter((row) => ['unknown', 'readback', 'unresolved'].includes(row.status))
       .map((row) =>
         tr('pendingNotice', {
-          plan: row.item.row.dealerName || row.item.label || row.item.planId,
+          plan: customerName(row),
           reason: tr(`errors.${row.error ?? 'resultUnconfirmed'}`),
         }),
       )
@@ -631,7 +635,6 @@ export function RegionalApprovalResubmitDialog({
       if (mounted.current) setBusy(false);
     }
   };
-  const label = (row: SubmissionRow) => row.item.label || tr('plan');
   const totals = (row: SubmissionRow, original: boolean) => {
     if (!row.source) return '—';
     try {
@@ -783,15 +786,10 @@ export function RegionalApprovalResubmitDialog({
           <section
             key={row.item.versionId}
             className={styles.submissionItem}
-            aria-label={label(row)}
+            aria-label={customerName(row)}
           >
             <div className={styles.adjustmentHeader}>
-              <strong>
-                {row.item.row.dealerName || label(row)}
-                {row.item.row.dealerName && row.item.row.dealerName !== label(row)
-                  ? ` · ${label(row)}`
-                  : ''}
-              </strong>
+              <strong>{customerName(row)}</strong>
               <span>
                 {tr(
                   attempted
@@ -804,7 +802,6 @@ export function RegionalApprovalResubmitDialog({
                 )}
               </span>
             </div>
-            <span>{row.item.planId}</span>
             {row.source && !attempted && (
               <div className={styles.submissionComparison}>
                 <span>
@@ -861,10 +858,7 @@ export function RegionalApprovalResubmitDialog({
                 }
                 content={
                   ['readback', 'unknown', 'unresolved'].includes(row.status)
-                    ? tr('pendingNotice', {
-                        plan: row.item.row.dealerName || label(row),
-                        reason: tr(`errors.${row.error}`),
-                      })
+                    ? tr(`errors.${row.error}`)
                     : row.rejection ||
                       tr(
                         `errors.${row.error}`,

@@ -105,7 +105,8 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     runPage = 0;
   let pageSize = 10,
     unmountPager;
-  let deleteTarget = null;
+  const toggling = new Set();
+  let onDelete = null;
   let deletePending = null;
   let deleteError = '';
   let locatedTaskId;
@@ -114,7 +115,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   const mask = document.createElement('div');
   mask.className = 'am-mask';
   mask.innerHTML =
-    '<section class="am-panel" role="dialog" aria-modal="true" aria-label="预警管理"><header><div><small>工作台运营</small><h2>预警管理</h2></div><button data-close>×</button></header><div class="am-notice">通过 XXL-JOB 定时执行 GEA 问数；风险规则沿用指标库。缺少规则或数据时记录失败。</div><nav role="tablist" aria-label="预警管理内容"><button role="tab" data-tab="monitors">检测任务</button><button role="tab" data-tab="logs">执行记录</button><button role="tab" data-tab="owners">通知负责人</button></nav><main role="tabpanel"></main></section>';
+    '<section class="am-panel" role="dialog" aria-modal="true" aria-label="预警管理"><header><div><small>工作台运营</small><h2>预警管理</h2></div><button data-close>×</button></header><div class="am-notice">通过 XXL-JOB 定时执行 GEA 问数；风险规则沿用指标库。缺少规则或数据时记录失败。<button type="button" data-access-refresh>刷新预警</button><span aria-live="polite" data-access-status></span></div><nav role="tablist" aria-label="预警管理内容"><button role="tab" data-tab="monitors">检测任务</button><button role="tab" data-tab="logs">执行记录</button><button role="tab" data-tab="owners">通知负责人</button></nav><main role="tabpanel"></main></section>';
   document.body.append(mask);
   const main = mask.querySelector('main');
   const nav = mask.querySelector('nav');
@@ -123,16 +124,23 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   deleteDialog.setAttribute('aria-labelledby', 'am-delete-title');
   deleteDialog.setAttribute('aria-describedby', 'am-delete-detail');
   deleteDialog.innerHTML =
-    '<h2 id="am-delete-title">删除检测任务</h2><p id="am-delete-detail">确认删除“<strong data-delete-name></strong>”？删除后停止后续检测，保留历史预警和执行记录。</p><footer><button type="button" data-delete-cancel autofocus>取消</button><button type="button" data-delete-confirm class="am-primary">确认删除</button></footer>';
+    '<h2 id="am-delete-title"></h2><p id="am-delete-detail"></p><footer><button type="button" data-delete-cancel autofocus>取消</button><button type="button" data-delete-confirm class="am-primary">确认删除</button></footer>';
   main.after(deleteDialog);
+  function confirmDelete(title, detail, action) {
+    if (onDelete || !canWrite) return;
+    onDelete = action;
+    deleteDialog.querySelector('#am-delete-title').textContent = title;
+    deleteDialog.querySelector('#am-delete-detail').textContent = detail;
+    deleteDialog.showModal();
+  }
   deleteDialog.querySelector('[data-delete-cancel]').onclick = () => deleteDialog.close();
   deleteDialog.querySelector('[data-delete-confirm]').onclick = () => deleteDialog.close('delete');
   deleteDialog.onclose = () => {
-    const target = deleteTarget;
+    const action = onDelete;
     const confirmed = deleteDialog.returnValue === 'delete';
-    deleteTarget = null;
+    onDelete = null;
     deleteDialog.returnValue = '';
-    if (confirmed && mask.isConnected) void removeTask(target);
+    if (confirmed && mask.isConnected) void action?.();
   };
   const drafts = new Map();
   let draftPanel;
@@ -140,6 +148,28 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   let loading = false;
   let canWrite = false;
   let writeReason = '';
+  const accessRefresh = mask.querySelector('[data-access-refresh]');
+  const accessStatus = mask.querySelector('[data-access-status]');
+  async function checkAccess(manual) {
+    if (accessRefresh.disabled) return;
+    accessRefresh.disabled = true;
+    if (manual) accessStatus.textContent = '正在核验预警权限…';
+    try {
+      const result = await api({ op: 'recheck-warning-access' });
+      if (!mask.isConnected) return;
+      if (result.paused) {
+        accessStatus.textContent = '当前账号无产销协同权限，后台预警已暂停。补权后请刷新预警。';
+        return;
+      }
+      if (manual) await refresh();
+      accessStatus.textContent = manual ? '已刷新' : '';
+    } catch {
+      accessStatus.textContent = '预警状态核验失败，请稍后刷新。';
+    } finally {
+      accessRefresh.disabled = false;
+    }
+  }
+  accessRefresh.onclick = () => void checkAccess(true);
   async function load() {
     if (loading || !mask.isConnected) return;
     loading = true;
@@ -158,6 +188,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       if (startNew && canWrite) form();
       else render();
       scheduleRefresh();
+      void checkAccess(false);
     } catch (error) {
       if (!mask.isConnected) return;
       main.innerHTML =
@@ -301,7 +332,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     for (const editor of drafts.values()) editor.hidden = !showDraft || editor !== draftPanel;
     if (showDraft) return;
     if (tab === 'owners') {
-      void renderOwnerDirectory(main, api, { canWrite, writeReason, enhanceSelect });
+      void renderOwnerDirectory(main, api, { canWrite, writeReason, enhanceSelect, confirmDelete });
       return;
     }
     const actionNotice = deletePending ? '正在删除检测任务…' : runNotice;
@@ -553,24 +584,52 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       (b) =>
         (b.onclick = () => {
           const task = monitors.find((m) => m.id === b.dataset.delete);
-          if (!task || deletePending || deleteTarget || !canWrite) return;
-          deleteTarget = task;
-          deleteDialog.querySelector('[data-delete-name]').textContent =
-            task.metric + ' · ' + task.scope;
-          deleteDialog.showModal();
+          if (!task || deletePending) return;
+          confirmDelete(
+            '删除检测任务',
+            '确认删除“' +
+              task.metric +
+              ' · ' +
+              task.scope +
+              '”？删除后停止后续检测，保留历史预警和执行记录。',
+            () => removeTask(task),
+          );
         }),
     );
-    main.querySelectorAll('[data-toggle]').forEach(
-      (b) =>
-        (b.onclick = async () => {
-          try {
-            await api({ op: 'toggle', id: b.dataset.toggle });
-            await refresh();
-          } catch (e) {
-            alert(e.message);
-          }
-        }),
-    );
+    main.querySelectorAll('[data-toggle]').forEach((button) => {
+      const id = button.dataset.toggle;
+      if (toggling.has(id)) button.disabled = true;
+      button.onclick = async () => {
+        if (!canWrite || toggling.has(id)) return;
+        toggling.add(id);
+        button.disabled = true;
+        button.parentElement.querySelector('[data-toggle-error]')?.remove();
+        try {
+          const updated = await api({ op: 'toggle', id });
+          stateVersion++;
+          if (updated?.id === id && typeof updated.enabled === 'boolean') {
+            monitors = monitors.map((task) =>
+              task.id === id ? { ...task, enabled: updated.enabled } : task,
+            );
+            if (mask.isConnected && tab === 'monitors' && !main.hidden) render();
+            window.dispatchEvent(new Event('gea-detection-updated'));
+          } else await refresh();
+        } catch (error) {
+          if (!button.isConnected) return;
+          const message = document.createElement('p');
+          message.dataset.toggleError = '';
+          message.setAttribute('role', 'alert');
+          message.textContent = button.textContent + '失败。' + error.message;
+          button.after(message);
+        } finally {
+          toggling.delete(id);
+          const current = [...main.querySelectorAll('[data-toggle]')].find(
+            (b) => b.dataset.toggle === id,
+          );
+          if (current) current.disabled = !canWrite;
+        }
+      };
+    });
   }
 
   function enhanceSelect(select, searchable) {

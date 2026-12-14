@@ -1,3 +1,4 @@
+import { createSapProxy } from './sap-proxy.mjs';
 import { createFeishuWarningApp } from './feishu-app.mjs';
 import { createPlanningDailyReport, planningDailyHandler } from './planning-daily.mjs';
 import { createPlanningSync, validatePlanningEvents } from './planning-sync.mjs';
@@ -234,7 +235,15 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
       redirect: 'error',
     });
     const access = await session.json();
-    if (!session.ok || access.result?.accessDecision?.allowed !== true)
+    const decision = access?.result?.accessDecision;
+    if (
+      session.ok &&
+      access?.success !== false &&
+      decision?.allowed === false &&
+      decision.code === 'AGENT_ACCESS_DENIED'
+    )
+      throw Object.assign(Error('无权访问产销协同Agent'), { status: 403, apsDenied: true });
+    if (!session.ok || access?.success === false || decision?.allowed !== true)
       invalid('无权访问产销协同Agent', 403);
     const owner = {
       key: JSON.stringify([environment, tenant, String(user.id)]),
@@ -311,7 +320,10 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
     if (people.length !== 1) invalid('所选GEA账号不存在、未启用或当前无权查询', 403);
     return people[0];
   }
+  const sapProxy = createSapProxy({ environment, geaBase, sap: config.sap }, fetchImpl);
   async function client(req, input) {
+    if (input.operation === 'sap-status' || input.operation === 'sap-change')
+      return sapProxy(req, input);
     const owner = await identity(req);
     if (input.operation === 'feishu-status')
       return { enabled: feishu.configured(), appId: feishu.appId };
@@ -553,7 +565,16 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
       }
       invalid('接口不存在', 404);
     } catch (error) {
-      reply(res, { ok: false, code: 500, error: error.message }, error.status || 503);
+      reply(
+        res,
+        {
+          ok: false,
+          code: 500,
+          error: error.message,
+          ...(error.apsDenied === true ? { reason: 'AGENT_ACCESS_DENIED' } : {}),
+        },
+        error.status || 503,
+      );
     }
   });
   let registering = false;

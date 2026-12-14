@@ -1,3 +1,4 @@
+import { assetUrl } from './helpers/prepared-assets.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -6,10 +7,9 @@ import { build } from 'esbuild';
 import { orderWorkbenchSourceConfig } from '../business/inventory-orderworkbench/source-config.mjs';
 import { addPeriodSummaryQuery } from '../business/inventory-orderworkbench/period-summary-queries.mjs';
 import { reportPeriods } from '../prototypes/inventory-orderworkbench/metric-model.mjs';
-import {
-  readOrderMetric,
-  metricCalculationVersion,
-} from '../lib/business/inventory-orderworkbench/metric-runtime.mjs';
+const { readOrderMetric, metricCalculationVersion } = await import(
+  assetUrl('business/inventory-orderworkbench/metric-runtime.mjs')
+);
 
 function fixture() {
   const db = new DatabaseSync(':memory:');

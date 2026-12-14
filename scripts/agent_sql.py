@@ -5,6 +5,7 @@ import datetime as dt
 import decimal
 import hashlib
 import json
+import os
 import pathlib
 import re
 import secrets
@@ -317,7 +318,7 @@ def serve(executor, port):
                 self.respond(404, {'pages': ['/agents/' + agent for agent in AGENTS]})
                 return
             agent = match[1]
-            path = ROOT / 'lib' / 'business' / ('inventory-' + agent) / 'index.html'
+            path = pathlib.Path(os.environ.get('WORKBENCH_BROWSER_ASSET_ROOT', ROOT)) / 'lib' / 'business' / ('inventory-' + agent) / 'index.html'
             if not path.is_file():
                 self.respond(503, {'code': 'PAGE_NOT_BUILT', 'message': '先构建该 Agent 页面'})
                 return

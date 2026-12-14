@@ -13687,6 +13687,261 @@
         "kind": "dates"
       }
     },
+    "forecast.plan": {
+      "title": "基地整版月度计划",
+      "plugins": ["aqkc"],
+      "grain": ["base", "sku", "plan_month", "version_name"],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "months",
+          "type": "array",
+          "example": ["2026-12-01"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1,
+          "maxItems": 17
+        },
+        "gea_p2": {
+          "name": "bases",
+          "type": "array",
+          "example": ["华东"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1,
+          "maxItems": 17
+        },
+        "gea_p3": {
+          "name": "as_of",
+          "type": "string",
+          "example": "20261214",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p4": {
+          "name": "skus",
+          "type": "array",
+          "example": ["10000055"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1,
+          "maxItems": 17
+        },
+        "gea_p5": {
+          "name": "pairs",
+          "type": "array",
+          "example": ["华东:10000055"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1,
+          "maxItems": 17
+        }
+      },
+      "request": {
+        "sql": "WITH revisions AS (\n SELECT t.belong_base AS base, t.year_month AS plan_month, t.inventory_version AS version_name, MAX(t.start_date) AS revision\n FROM agents_scm_goods_inventory_turnover_data_m AS t\n WHERE t.year_month IN (:gea_p1) AND t.belong_base IN (:gea_p2)\n AND t.start_date <> '' AND t.start_date <= :gea_p3 AND NULLIF(TRIM(t.material_code), '') IS NOT NULL\n AND t.inventory_version IN ('月初','纠偏','滚动')\n GROUP BY t.belong_base,t.year_month,t.inventory_version\n), inputs AS (\n SELECT r.base AS base,r.plan_month AS plan_month,r.version_name AS version_name,t.material_code AS sku,\n t.avg_daily_planned_demand AS daily_demand\n FROM revisions AS r LEFT JOIN agents_scm_goods_inventory_turnover_data_m AS t\n ON t.year_month=r.plan_month AND t.year_month IN (:gea_p1) AND t.belong_base=r.base AND t.inventory_version=r.version_name AND t.start_date=r.revision\n AND t.material_code IN (:gea_p4) AND CONCAT(t.belong_base, ':', t.material_code) IN (:gea_p5)\n)\nSELECT i.base AS base,i.plan_month AS plan_month,i.version_name AS version_name,i.sku AS sku,\n CASE WHEN COUNT(i.daily_demand)=COUNT(*) AND MIN(i.daily_demand)=MAX(i.daily_demand) THEN MIN(i.daily_demand) END AS daily_demand\nFROM inputs AS i GROUP BY i.base,i.plan_month,i.version_name,i.sku\nORDER BY i.base,i.plan_month,i.version_name,i.sku LIMIT 200",
+        "includeTotal": false,
+        "parameters": {
+          "gea_p1": ["2026-12-01"],
+          "gea_p2": ["华东"],
+          "gea_p3": "20261214",
+          "gea_p4": ["10000055"],
+          "gea_p5": ["华东:10000055"]
+        }
+      },
+      "resultColumns": ["base", "sku", "plan_month", "version_name", "daily_demand"]
+    },
+    "forecast.production": {
+      "title": "基地预计完工排产",
+      "plugins": ["aqkc"],
+      "grain": ["base", "sku", "production_day"],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "days",
+          "type": "array",
+          "example": ["20261214"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1,
+          "maxItems": 17
+        },
+        "gea_p2": {
+          "name": "plants",
+          "type": "array",
+          "example": ["6001"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1,
+          "maxItems": 17
+        },
+        "gea_p3": {
+          "name": "skus",
+          "type": "array",
+          "example": ["10000055"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1,
+          "maxItems": 17
+        },
+        "gea_p4": {
+          "name": "pairs",
+          "type": "array",
+          "example": ["华东:10000055"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1,
+          "maxItems": 17
+        }
+      },
+      "request": {
+        "sql": "WITH orders AS (\n SELECT CASE p.factory_code WHEN '3001' THEN '郑州' WHEN '6001' THEN '华东' WHEN '7001' THEN '华南' WHEN '8001' THEN '西南' ELSE '遂平' END AS base,\n p.material_code AS sku,p.base_finish_day AS production_day,p.order_no AS order_id,\n CASE WHEN COUNT(*)=1 AND MIN(p.measure_unit)='ST' AND MIN(p.order_qty)>=0 AND NULLIF(TRIM(p.order_no),'') IS NOT NULL THEN MIN(p.order_qty) END AS qty\n FROM agents_prod_schedule_detail_d AS p\n WHERE p.base_finish_day IN (:gea_p1) AND p.factory_code IN (:gea_p2) AND p.material_code IN (:gea_p3)\n GROUP BY p.factory_code,p.material_code,p.base_finish_day,p.order_no\n)\nSELECT o.base AS base,o.sku AS sku,o.production_day AS production_day,CASE WHEN COUNT(o.qty)=COUNT(*) THEN SUM(o.qty) END AS qty\nFROM orders AS o WHERE CONCAT(o.base,':',o.sku) IN (:gea_p4)\nGROUP BY o.base,o.sku,o.production_day ORDER BY o.base,o.sku,o.production_day LIMIT 200",
+        "includeTotal": false,
+        "parameters": {
+          "gea_p1": ["20261214"],
+          "gea_p2": ["6001"],
+          "gea_p3": ["10000055"],
+          "gea_p4": ["华东:10000055"]
+        }
+      },
+      "resultColumns": ["base", "sku", "production_day", "qty"]
+    },
+    "forecast.inbound": {
+      "title": "调入基地的未收货调拨",
+      "plugins": ["aqkc"],
+      "grain": ["base", "sku"],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "stock_day",
+          "type": "string",
+          "example": "20261211",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p2": {
+          "name": "skus",
+          "type": "array",
+          "example": ["10000055"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1,
+          "maxItems": 17
+        },
+        "gea_p3": {
+          "name": "pairs",
+          "type": "array",
+          "example": ["华东:10000055"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1,
+          "maxItems": 17
+        }
+      },
+      "request": {
+        "sql": "WITH locations AS (\n SELECT i.warehouseid AS wh,MAX(i.belong_base) AS base\n FROM agents_scm_inventory_sku_data_d AS i\n WHERE i.month_date=:gea_p1 AND i.warehouse_classify IN ('01','02')\n GROUP BY i.warehouseid HAVING COUNT(DISTINCT i.belong_base)=1\n), lines AS (\n SELECT l.base AS base,a.material_code AS sku,a.warehouseid AS wh,a.asnno AS asn_no,a.asnlineno AS line_no,\n CASE WHEN COUNT(*)=1 AND MIN(a.expectedqty)>=MIN(a.receivedqty) AND MIN(a.receivedqty)>=0 THEN MAX(a.expectedqty)-MAX(a.receivedqty) END AS qty\n FROM agents_scm_asn_detail_d AS a INNER JOIN locations AS l ON a.warehouseid=l.wh\n WHERE a.warehouse_classify IN ('01','02') AND a.asntype IN ('TT','COMPANY_SALE') AND a.asnstatus='00' AND a.order_close_time IS NULL\n AND a.material_code IN (:gea_p2) AND CONCAT(l.base,':',a.material_code) IN (:gea_p3)\n GROUP BY l.base,a.material_code,a.warehouseid,a.asnno,a.asnlineno\n)\nSELECT t.base AS base,t.sku AS sku,CASE WHEN COUNT(t.qty)=COUNT(*) THEN SUM(t.qty) END AS qty\nFROM lines AS t GROUP BY t.base,t.sku ORDER BY t.base,t.sku LIMIT 200",
+        "includeTotal": false,
+        "parameters": {
+          "gea_p1": "20261211",
+          "gea_p2": ["10000055"],
+          "gea_p3": ["华东:10000055"]
+        }
+      },
+      "resultColumns": ["base", "sku", "qty"]
+    },
+    "snapshot.freeze-stock": {
+      "title": "冻结产品清单库存明细",
+      "plugins": ["aqkc"],
+      "grain": ["base", "sku"],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "month",
+          "type": "string",
+          "example": "2026-10-01",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p2": {
+          "name": "inventory_version",
+          "type": "string",
+          "example": "滚动",
+          "required": true,
+          "nullable": false,
+          "enum": ["月初", "滚动", "纠偏"]
+        },
+        "gea_p3": {
+          "name": "stock_date",
+          "type": "string",
+          "example": "2026-10-13",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p5": {
+          "name": "bases",
+          "type": "array",
+          "example": ["郑州"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1
+        },
+        "gea_p6": {
+          "name": "stock_month",
+          "type": "string",
+          "example": "2026-10-01",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p90001": {
+          "name": "summary_batch_id",
+          "type": "string",
+          "nullable": false
+        },
+        "gea_p7": {
+          "name": "skus",
+          "type": "array",
+          "example": ["10000055"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1,
+          "maxItems": 17
+        }
+      },
+      "request": {
+        "sql": "SELECT m.belong_base AS base, m.sku AS sku, m.material_name AS material_name, m.category AS category,\n       CAST(m.inventory AS DECIMAL(38, 1)) AS inventory, CAST(m.daily_demand AS DECIMAL(30, 11)) AS daily_demand,\n       CAST(m.target AS DECIMAL(33, 11)) AS target, m.target_source_rows AS target_source_rows, m.stock_source_rows AS stock_source_rows\nFROM agents_inv_base_sku_day AS m\nWHERE m.inv_batch_id = :gea_p90001 AND m.inv_variant_id = CONCAT('BASE_STOCK:', :gea_p2)\n  AND m.month = :gea_p1 AND m.stock_date = :gea_p3 AND m.stock_date >= :gea_p6\n  AND m.belong_base IN (:gea_p5) AND m.sku IN (:gea_p7)\n  AND (m.stock_source_rows > 0 OR m.target_source_rows > 0)\nORDER BY m.belong_base, m.sku LIMIT 200",
+        "includeTotal": false,
+        "parameters": {
+          "gea_p1": "2026-10-01",
+          "gea_p2": "滚动",
+          "gea_p3": "2026-10-13",
+          "gea_p5": ["郑州"],
+          "gea_p6": "2026-10-01",
+          "gea_p90001": "UNPUBLISHED_BATCH",
+          "gea_p7": ["10000055"]
+        }
+      },
+      "resultColumns": [
+        "base",
+        "sku",
+        "material_name",
+        "category",
+        "inventory",
+        "daily_demand",
+        "target",
+        "target_source_rows",
+        "stock_source_rows"
+      ]
+    },
     "snapshot.base-over60-sku-count": {
       "title": "基地超60天库存SKU按所选范围去重",
       "plugins": ["aqkc", "fc", "qll", "aps"],

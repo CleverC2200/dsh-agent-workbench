@@ -144,6 +144,9 @@ export type RegionalApprovalLiveRow = GeaSalesPlanListItem & {
   approvalState: 'pending' | 'approved' | 'returned';
 };
 
+export const approvalCustomerName = (row: RegionalApprovalLiveRow, t: TFunction): string =>
+  row.dealerName?.trim() || t('common.assistantSurface.regionalApproval.missingCustomerName');
+
 const normalizeSalesPlanDecimal = (value: unknown): string => {
   if (typeof value === 'string') return value;
   return typeof value === 'number' && Number.isFinite(value) ? String(value) : '';

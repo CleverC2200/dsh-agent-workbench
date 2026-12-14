@@ -26,6 +26,7 @@ import {
 } from './models/salesPlanDetailModel.ts';
 import {
   addExactDecimals,
+  approvalCustomerName,
   multiplyExactDecimals,
   subtractExactDecimals,
   formatExactDecimal,
@@ -181,6 +182,7 @@ const RegionalApprovalLiveActionDialog: React.FC<{
   submitRequest,
 }) => {
   const { salesPlan } = useWorkbenchHost();
+  const customerName = approvalCustomerName(row, t);
   const [snapshot] = useState(evidence);
   const Container = embedded ? InlineAction : Modal;
   const availableRoles = SALES_PLAN_ROLES.filter(
@@ -296,21 +298,24 @@ const RegionalApprovalLiveActionDialog: React.FC<{
   const canClose = !loading;
   const pending =
     !resultConfirmed && action.state.status === 'error' && action.state.error.retrySameIntent;
-  const pendingMessage =
+  const pendingReason =
     pending || refreshFailed
-      ? t('common.assistantSurface.regionalApproval.liveSubmit.pendingNotice', {
-          plan: row.dealerName || row.orgName || row.planId,
-          reason: verificationReason
-            ? t(`common.assistantSurface.regionalApproval.liveSubmit.errors.${verificationReason}`)
-            : kind === 'SAVE' && pending
-              ? t('common.assistantSurface.regionalApproval.liveAction.saveUnconfirmed')
-              : refreshFailed
-                ? t('common.assistantSurface.regionalApproval.liveAction.refreshFailed')
-                : action.state.status === 'error'
-                  ? actionErrorText(t, action.state.error)
-                  : '',
-        })
+      ? verificationReason
+        ? t(`common.assistantSurface.regionalApproval.liveSubmit.errors.${verificationReason}`)
+        : kind === 'SAVE' && pending
+          ? t('common.assistantSurface.regionalApproval.liveAction.saveUnconfirmed')
+          : refreshFailed
+            ? t('common.assistantSurface.regionalApproval.liveAction.refreshFailed')
+            : action.state.status === 'error'
+              ? actionErrorText(t, action.state.error)
+              : ''
       : '';
+  const pendingMessage = pendingReason
+    ? t('common.assistantSurface.regionalApproval.liveSubmit.pendingNotice', {
+        plan: customerName,
+        reason: pendingReason,
+      })
+    : '';
   useEffect(
     () => onPendingChange?.(pending || refreshFailed, pendingMessage),
     [pending, refreshFailed, pendingMessage, onPendingChange],
@@ -865,15 +870,14 @@ const RegionalApprovalLiveActionDialog: React.FC<{
         }
       >
         <div className={styles.compactRejectBody}>
-          <strong>{row.dealerName || row.orgName || row.planId}</strong>
-          <span>{row.planId}</span>
+          <strong>{customerName}</strong>
           <Alert
             type={resultConfirmed ? 'success' : pending || refreshFailed ? 'warning' : 'error'}
             content={
               (resultConfirmed
                 ? t('common.assistantSurface.regionalApproval.liveSubmit.itemSuccess')
                 : '') ||
-              pendingMessage ||
+              pendingReason ||
               preflightError ||
               directBlock ||
               (draftError
@@ -1438,15 +1442,6 @@ const RegionalApprovalLiveActionDialog: React.FC<{
                 kind === 'SAVE'
                   ? 'common.assistantSurface.regionalApproval.liveAction.saveReceipt'
                   : 'common.assistantSurface.regionalApproval.liveAction.success',
-                {
-                  from: action.state.receipt.fromStatus,
-                  to: action.state.receipt.toStatus,
-                  auditReference: action.state.receipt.auditId
-                    ? t('common.assistantSurface.regionalApproval.liveAction.auditReference', {
-                        id: action.state.receipt.auditId,
-                      })
-                    : '',
-                },
               )}
             />
           ) : null}

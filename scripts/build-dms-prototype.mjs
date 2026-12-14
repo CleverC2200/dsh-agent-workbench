@@ -2,11 +2,11 @@ import { build } from 'esbuild';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, relative } from 'node:path';
 import { createHash } from 'node:crypto';
-import { syncAgentResources } from './build-output.mjs';
+import { syncAgentResources, outputPath } from './build-output.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const source = resolve(root, 'prototypes/dms');
-const output = resolve(root, 'lib/prototypes/dms');
+const output = outputPath('prototypes/dms');
 const agent = resolve(root, '../dsh-agent-manage/business-resources/inventory-dms');
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const theme = await readFile(resolve(root, 'theme/tokens.css'), 'utf8');

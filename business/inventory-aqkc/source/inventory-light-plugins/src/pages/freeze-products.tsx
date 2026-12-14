@@ -1,3 +1,5 @@
+import { readForecast } from '../read-forecast';
+import { productKey } from '../turnover-forecast';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { readTurnoverCandidates, turnoverCandidate } from '../configured-stock';
 import { DataPagination } from '../dsh-ui/controls';
@@ -26,12 +28,14 @@ type PlantStatus =
   | { plant: string; kind: 'unavailable' | 'failed' };
 type StatusRow = StockItem & { plants: PlantStatus[] };
 export type ReadSapStatus = (items: StockItem[], signal: AbortSignal) => Promise<StatusRow[]>;
-export type SapCatalog = (
-  signal: AbortSignal,
-) => Promise<
+export type SapCatalog = (signal: AbortSignal) => Promise<
   { visible?: boolean } & (
     | { mode: 'turnover' }
-    | { mode: 'catalog'; products: (StockItem & { name: string })[] }
+    | {
+        mode: 'catalog';
+        skuFilter?: string[];
+        products: (StockItem & { name: string })[];
+      }
   )
 >;
 export type ChangeSapStatus = (
@@ -111,9 +115,147 @@ export function freezeGroups(row: StockItem, plants: PlantStatus[] = []) {
   return Array.from(groups, ([action, items]) => ({ action, items }));
 }
 
-const futureDays = (row: FreezeRow, offset: number) =>
-  row.days == null ? null : row.days - offset;
-
+type Projection = Awaited<ReturnType<typeof readForecast>>;
+function useForecast(data?: ReadySnapshot) {
+  const [state, setState] = useState<{
+    source: ReadySnapshot;
+    result?: Projection;
+    error?: string;
+  }>();
+  const [revision, retry] = useState(0);
+  useEffect(() => {
+    if (!data?.businessDate || !data.rows.length) return;
+    const controller = new AbortController();
+    setState(undefined);
+    const limit = setTimeout(() => {
+      controller.abort();
+      setState({ source: data, error: '预测查询超时' });
+    }, 45000);
+    readForecast(data.rows, data.businessDate, data.date, controller.signal)
+      .then(
+        (result) => {
+          if (!controller.signal.aborted) setState({ source: data, result });
+        },
+        () => {
+          if (!controller.signal.aborted) setState({ source: data, error: '预测数据读取失败' });
+          controller.abort();
+        },
+      )
+      .finally(() => clearTimeout(limit));
+    return () => {
+      controller.abort();
+      clearTimeout(limit);
+    };
+  }, [data, revision]);
+  return {
+    state: state?.source === data ? state : undefined,
+    retry: () => retry((n) => n + 1),
+  };
+}
+function ForecastChart({
+  row,
+  projection,
+}: {
+  row: FreezeRow;
+  projection: ReturnType<typeof useForecast>;
+}) {
+  const details = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const future = projection.state?.result?.get(productKey(row));
+  const values = [row.days, ...(future?.slice(0, 3).map((d) => d.days) ?? [null, null, null])];
+  const max = Math.max(1, ...values.map((v) => v ?? 0));
+  return (
+    <>
+      <button
+        type="button"
+        className="freeze-days"
+        aria-haspopup="dialog"
+        aria-label={row.base + ' ' + row.sku + ' 查看未来10天周转预测'}
+        onClick={() => details.current?.showModal()}
+      >
+        {['当前', '未来1天', '未来2天', '未来3天'].map((label, i) => (
+          <span key={label}>
+            <b>{format(values[i])}</b>
+            <i aria-hidden="true" style={{ height: Math.max(0, (22 * (values[i] ?? 0)) / max) }} />
+            {label}
+          </span>
+        ))}
+      </button>
+      {projection.state?.error && (
+        <button type="button" onClick={projection.retry}>
+          重试预测
+        </button>
+      )}
+      <dialog className="forecast-dialog" ref={details} aria-labelledby={title}>
+        <div className="freeze-dialog-actions">
+          <h1 id={title}>
+            {row.base} · {row.sku} 周转预测
+          </h1>
+          <button autoFocus type="button" onClick={() => details.current?.close()}>
+            关闭
+          </button>
+        </div>
+        <p>
+          {row.name} · 当前库存 {format(row.inventory)} 件 · 当前周转 {format(row.days)} 天
+        </p>
+        {!future ? (
+          projection.state?.error ? (
+            <p role="alert">
+              {projection.state.error}{' '}
+              <button type="button" onClick={projection.retry}>
+                重试
+              </button>
+            </p>
+          ) : (
+            <p role="status">正在读取计划、排产和调拨在途数据…</p>
+          )
+        ) : (
+          <>
+            <p>
+              当前和预测均使用对应计划版本的日均计划量。按 SAP
+              基本完成日计排产，现有调入基地的在途总量仅在第 1
+              天计入，后续逐日结转。缺少计划、日均计划量为零或净库存为负时不显示周转天数。
+            </p>
+            <div className="forecast-grid">
+              <table aria-label="未来十天预测明细">
+                <thead>
+                  <tr>
+                    {[
+                      '计算日',
+                      '计划版本',
+                      '排产（件）',
+                      '调入（件）',
+                      '日均计划（件）',
+                      '预计结余（件）',
+                      '周转（天）',
+                    ].map((h) => (
+                      <th key={h} scope="col">
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {future.map((d) => (
+                    <tr key={d.date}>
+                      <th scope="row">{d.date}</th>
+                      <td>
+                        {d.month.slice(0, 7)} {d.version ?? '缺计划'}
+                      </td>
+                      {[d.scheduled, d.transit, d.demand, d.balance, d.days].map((x, i) => (
+                        <td key={i}>{format(x)}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </dialog>
+    </>
+  );
+}
 function SapStatusCell({ status, failed }: { status?: StatusRow; failed?: boolean }) {
   if (!status) return failed ? '查询失败' : '查询中';
   if (!status.plants.length) return '无可核实工厂';
@@ -189,20 +331,38 @@ export function FreezeProducts({
     setSnapshot(undefined);
     setError('');
   }, [readRevision]);
+  const baseKey = JSON.stringify(bases);
   useEffect(() => {
-    if (!bases.length || writing) return;
+    const scope: string[] = JSON.parse(baseKey);
+    if (!scope.length || writing) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const startStage = (label: string) => {
+      clearTimeout(deadline);
+      deadline = setTimeout(() => {
+        controller.abort();
+        setSnapshot(undefined);
+        setError(label + '读取超时，请重新读取');
+      }, 35000);
+    };
     const load = async () => {
       try {
         let next: ReadySnapshot | FreezeSnapshot;
-        if (operations) next = await operations.load(bases, controller.signal);
+        if (operations) next = await operations.load(scope, controller.signal);
         else {
+          startStage('清单权限');
           const settings = sapCatalog && (await sapCatalog(controller.signal));
+          controller.signal.throwIfAborted();
           if (!settings?.visible) throw Error('当前账号无权查看周转天数冻结产品');
-          const stock = await readTurnoverCandidates(bases, controller.signal, {
-            includeBelowThreshold: settings?.mode === 'catalog',
+          startStage('库存汇总批次');
+          const stock = await readTurnoverCandidates(scope, controller.signal, {
+            onStockRead: () => startStage('冻结产品明细'),
+            includeBelowThreshold: settings.mode === 'catalog',
+            skuFilter: settings.mode === 'catalog' ? settings.skuFilter : undefined,
           });
+          controller.signal.throwIfAborted();
+          startStage('授权产品清单');
           const catalog =
             settings?.mode === 'catalog' && sapCatalog
               ? await sapCatalog(controller.signal)
@@ -227,16 +387,21 @@ export function FreezeProducts({
       } catch (reason) {
         if (controller.signal.aborted) return;
         setSnapshot(undefined);
-        setError(reason instanceof Error ? reason.message : '库存明细读取失败');
+        setError(
+          reason instanceof Error && reason.message.trim() ? reason.message : '库存明细读取失败',
+        );
+      } finally {
+        clearTimeout(deadline);
       }
       if (operations) timer = setTimeout(() => void load(), snapshotPollMs);
     };
     void load();
     return () => {
       controller.abort();
+      clearTimeout(deadline);
       clearTimeout(timer);
     };
-  }, [bases, attempt, operations, readRevision, sapCatalog, writing]);
+  }, [baseKey, attempt, operations, readRevision, sapCatalog, writing]);
   const exactSkus = useMemo(
     () =>
       new Set(
@@ -282,6 +447,7 @@ export function FreezeProducts({
     () => rows.slice((pageNumber - 1) * size, pageNumber * size),
     [rows, pageNumber, size],
   );
+  const projection = useForecast(data?.catalogMode ? data : undefined);
   const requestedStatuses = filters.state && !statusScopeTooBroad ? matchingRows : visibleRows;
   const statusPending =
     useLiveStatus &&
@@ -299,12 +465,29 @@ export function FreezeProducts({
     const cache = latestStatus.current;
     const cached = cache?.data === snapshot ? cache.rows : undefined;
     const missing = requestedStatuses.filter((row) => !cached?.has(stockKey(row)));
-    setSapRead((current) => ({ data, rows: current?.data === data ? current.rows : new Map() }));
+    setSapRead((current) => ({
+      data,
+      rows: current?.data === data ? current.rows : new Map(),
+    }));
+    const fail = () => {
+      if (controller.signal.aborted) return;
+      controller.abort();
+      setSapRead((current) => ({
+        data: snapshot,
+        rows: current?.data === snapshot ? current.rows : new Map(),
+        failed: true,
+      }));
+    };
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     async function read() {
       try {
         for (let offset = 0; offset < missing.length; offset += 10) {
           const items = missing.slice(offset, offset + 10).map(({ base, sku }) => ({ base, sku }));
+          timeout = setTimeout(fail, 30000);
           const results = await query(items, controller.signal);
+          clearTimeout(timeout);
+          if (!items.every((item) => results.some((row) => stockKey(row) === stockKey(item))))
+            throw Error('SAP 状态返回不完整');
           controller.signal.throwIfAborted();
           setSapRead((current) => ({
             data: snapshot,
@@ -315,16 +498,16 @@ export function FreezeProducts({
           }));
         }
       } catch {
-        if (!controller.signal.aborted)
-          setSapRead((current) => ({
-            data: snapshot,
-            rows: current?.data === snapshot ? current.rows : new Map(),
-            failed: true,
-          }));
+        fail();
+      } finally {
+        clearTimeout(timeout);
       }
     }
     void read();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      clearTimeout(timeout);
+    };
   }, [data, readSapStatus, operations, requestedStatuses]);
   const suggestions = useMemo(
     () =>
@@ -446,18 +629,18 @@ export function FreezeProducts({
       setWriting(false);
     }
   };
+  const search = () => {
+    if (!data && !operations) {
+      setError('');
+      setAttempt((current) => current + 1);
+    }
+    setSapRead(undefined);
+    setFilters({ base, skus: choose(tokens(query)), state });
+    setPage(1);
+  };
   return (
     <section className="freeze-products" aria-label="周转天数冻结产品清单">
-      <form
-        role="search"
-        aria-label="冻结产品筛选"
-        onSubmit={(event) => {
-          event.preventDefault();
-          setSapRead(undefined);
-          setFilters({ base, skus: choose(tokens(query)), state });
-          setPage(1);
-        }}
-      >
+      <div role="search" aria-label="冻结产品筛选">
         <label>
           基地
           <select name="base" value={base} onChange={(e) => setBase(e.target.value)}>
@@ -474,6 +657,12 @@ export function FreezeProducts({
           <input
             id={queryId}
             name="sku"
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                search();
+              }
+            }}
             autoCapitalize="none"
             spellCheck={false}
             list={suggestionsId}
@@ -515,7 +704,9 @@ export function FreezeProducts({
             ))}
           </select>
         </label>
-        <button type="submit">查询</button>
+        <button className="freeze-search" type="button" onClick={search}>
+          查询
+        </button>
         <button type="button" onClick={reset}>
           重置
         </button>
@@ -528,7 +719,7 @@ export function FreezeProducts({
             批量解冻
           </button>
         )}
-      </form>
+      </div>
       {selected.length > 0 && (
         <div className="freeze-chips">
           {selected.map((sku) => (
@@ -632,23 +823,11 @@ export function FreezeProducts({
                   <td>{row.sku}</td>
                   <td>{row.name || '—'}</td>
                   <td>
-                    <div className="freeze-days">
-                      {['当前', '未来1天', '未来2天', '未来3天'].map((label, i) => (
-                        <span key={label}>
-                          <b>{format(futureDays(row, i))}</b>
-                          <i
-                            aria-hidden="true"
-                            style={{
-                              height:
-                                row.days && row.days > 0
-                                  ? Math.max(0, (22 * (futureDays(row, i) ?? 0)) / row.days)
-                                  : 0,
-                            }}
-                          />
-                          {label}
-                        </span>
-                      ))}
-                    </div>
+                    {data?.catalogMode ? (
+                      <ForecastChart row={row} projection={projection} />
+                    ) : (
+                      format(row.days)
+                    )}
                   </td>
                   {[row.targetDays, row.demand, row.inventory, row.target, row.gap].map(
                     (value, i) => (
@@ -784,12 +963,14 @@ export function FreezeProducts({
             </ul>
           </>
         )}
-        <form method="dialog">
-          <button autoFocus value="cancel">
+        <div className="freeze-dialog-actions">
+          <button autoFocus type="button" onClick={() => dialog.current?.close('cancel')}>
             取消
           </button>
-          <button value="confirm">确认</button>
-        </form>
+          <button type="button" onClick={() => dialog.current?.close('confirm')}>
+            确认
+          </button>
+        </div>
       </dialog>
     </section>
   );

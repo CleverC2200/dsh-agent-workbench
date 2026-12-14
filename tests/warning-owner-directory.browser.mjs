@@ -53,6 +53,7 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
     window.allowWrite = true;
     window.detection = async (input) => {
       window.calls.push(input);
+      if (input.op === 'recheck-warning-access') return { paused: !window.granted };
       if (input.op === 'list')
         return {
           tasks: window.savedTask ? [window.savedTask] : [],
@@ -170,8 +171,8 @@ test('owner directory CRUD retains form on server error, validates fields and re
   await expect(page.getByRole('button', { name: '基地', exact: true })).toBeHidden();
   await page.getByRole('button', { name: '保存责任关系' }).click();
   assert.equal((await page.evaluate(() => window.owners))[0].type, '品类');
-  page.on('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: '删除', exact: true }).click();
+  await page.getByRole('button', { name: '确认删除' }).click();
   await expect(page.locator('[data-count]')).toContainText('共 0 条');
 });
 test('read only directory cannot mutate and narrow layout remains within the panel', async (t) => {
@@ -282,4 +283,65 @@ test('supplementing built-in owners preserves existing assignments and supports 
   await expect(page.locator('tbody tr')).toHaveCount(3);
   await expect(page.locator('tbody')).toContainText('张慧丽');
   await expect(page.getByRole('button', { name: '补充内置负责人' })).toBeHidden();
+});
+
+test('沙箱内筛选后删除责任关系，取消和 Esc 不写入，失败可重试', async (t) => {
+  const frame = await setup(t, 640, { sandboxed: true });
+  const owners = [
+    { type: '基地', scope: '郑州', name: '测试甲', employeeNo: '12345' },
+    { type: '基地', scope: '遂平', name: '测试乙', employeeNo: '23456' },
+  ];
+  await frame.evaluate((rows) => {
+    window.owners = rows;
+  }, owners);
+  await frame.getByRole('tab', { name: '通知负责人' }).click();
+  await frame.locator('[data-search]').fill('遂平');
+  const remove = frame.getByRole('button', { name: '删除', exact: true });
+  const modal = frame.getByRole('dialog', { name: '删除责任关系' });
+  const confirm = modal.getByRole('button', { name: '确认删除' });
+  await remove.click();
+  await expect(modal).toContainText('遂平 · 测试乙', { timeout: 2000 });
+  const cancel = modal.getByRole('button', { name: '取消' });
+  await expect(cancel).toBeFocused();
+  await cancel.click();
+  await expect(remove).toBeFocused();
+  await remove.click();
+  await cancel.press('Escape');
+  await expect(modal).toBeHidden();
+  await expect(remove).toBeVisible();
+  assert.equal(
+    await frame.evaluate(() => window.calls.filter((c) => c.op === 'owner-directory-save').length),
+    0,
+  );
+  await frame.evaluate(() => {
+    window.saveError = '版本冲突，请刷新';
+  });
+  await remove.click();
+  await confirm.click();
+  await expect(frame.locator('[data-status]')).toContainText('版本冲突');
+  assert.deepEqual(await frame.evaluate(() => window.owners), owners);
+  await frame.evaluate(() => {
+    window.saveError = '';
+  });
+  await remove.click();
+  await confirm.click();
+  await expect(frame.locator('[data-count]')).toContainText('共 1 条');
+  assert.deepEqual(await frame.evaluate(() => window.owners), owners.slice(0, 1));
+  assert.equal(await frame.evaluate(() => window.revision), 1);
+});
+
+test('预警管理只在打开和主动刷新时核验，普通切换不核验', async (t) => {
+  const page = await setup(t, 1280, { sandboxed: true });
+  const status = page.locator('[data-access-status]');
+  await expect(status).toContainText('已暂停');
+  await page.getByRole('tab', { name: '执行记录' }).click();
+  const count = () =>
+    page.evaluate(() => window.calls.filter((x) => x.op === 'recheck-warning-access').length);
+  assert.equal(await count(), 1);
+  await page.evaluate(() => {
+    window.granted = true;
+  });
+  await page.getByRole('button', { name: '刷新预警' }).click();
+  await expect(status).toHaveText('已刷新');
+  assert.equal(await count(), 2);
 });

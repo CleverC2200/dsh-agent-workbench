@@ -20,8 +20,24 @@ test('XXL-JOB registration, ownership, duplicate triggers and client receipts', 
         result: { userInfo: { id: options.headers['X-Access-Token'], username: 'test' } },
       });
     }
-    if (path === '/ai/gateway/agent/session')
+    if (path === '/ai/gateway/agent/session') {
+      const who = options.headers['X-Access-Token'];
+      if (who === 'missing') return json({});
+      if (['denied', 'failure', 'other-denial'].includes(who))
+        return Response.json(
+          {
+            success: true,
+            result: {
+              accessDecision: {
+                allowed: false,
+                code: who === 'other-denial' ? 'OTHER' : 'AGENT_ACCESS_DENIED',
+              },
+            },
+          },
+          { status: who === 'failure' ? 503 : 200 },
+        );
       return json({ result: { accessDecision: { allowed: true } } });
+    }
     if (path === '/login')
       return json({ code: 200 }, { 'set-cookie': 'XXL_JOB_LOGIN_IDENTITY=test; HttpOnly' });
     if (path === '/jobgroup/pageList')
@@ -88,6 +104,12 @@ test('XXL-JOB registration, ownership, duplicate triggers and client receipts', 
       403,
     );
     assert.equal(identityChecks, 0);
+    for (const who of ['denied', 'missing', 'failure', 'other-denial']) {
+      const rejected = await client({ operation: 'poll' }, who);
+      assert.equal(rejected.status, 403);
+      assert.equal(rejected.body.ok, false);
+      assert.equal(rejected.body.reason, who === 'denied' ? 'AGENT_ACCESS_DENIED' : undefined);
+    }
     assert.equal(jobs.length, 0);
     assert.equal(registrations[0].registryKey, 'gea-warning-executor');
     const data = {

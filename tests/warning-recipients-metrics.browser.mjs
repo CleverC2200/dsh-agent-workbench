@@ -35,6 +35,7 @@ const output = await build({
       export const ask=async()=>{};
       export async function call(method,input){
         window.calls.push({method,input});
+        if(input.op==='recheck-warning-access') return {paused:false};
         if(input.op==='list'){
           if(window.failRefresh)throw Error('暂时无法刷新列表');
           return{tasks:window.warningTasks,runs:window.warningRuns,events:[]};
@@ -46,6 +47,12 @@ const output = await build({
           const saved={...existing,...input.task};
           window.warningTasks=[saved];
           return saved;
+        }
+        if(input.op==='toggle'){
+          if(window.toggleError)throw Error(window.toggleError);
+          const task=window.warningTasks.find(task=>task.id===input.id);
+          task.enabled=!task.enabled;
+          return task;
         }
         if(input.op==='delete'){
           await new Promise(resolve=>window.finishDelete=resolve);
@@ -643,4 +650,35 @@ test('a duplicate first reported by the server leads to the newly listed task', 
   await expect(page.getByRole('form', { name: '修改检测任务' }).getByLabel('任务说明')).toHaveValue(
     '另一窗口已保存的任务',
   );
+});
+
+test('沙箱内启停失败可见，重试后状态可往返切换', async (t) => {
+  const frame = await warningPage(
+    t,
+    [
+      {
+        id: 'toggle-test',
+        metric: '当前库存',
+        scope: '品类',
+        description: '检查库存',
+        enabled: true,
+        frequency: '每天 09:00',
+      },
+    ],
+    { sandboxed: true },
+  );
+  await frame.evaluate(() => {
+    window.toggleError = '未能更新任务';
+    return window.openWarning(false);
+  });
+  const stop = frame.getByRole('button', { name: '停用', exact: true });
+  await stop.click();
+  await expect(frame.getByRole('alert')).toContainText('未能更新任务', { timeout: 2000 });
+  await frame.evaluate(() => {
+    window.toggleError = '';
+  });
+  await stop.click();
+  await frame.getByRole('button', { name: '启用', exact: true }).click();
+  await expect(stop).toBeEnabled();
+  await expect(frame.getByRole('alert')).toHaveCount(0);
 });

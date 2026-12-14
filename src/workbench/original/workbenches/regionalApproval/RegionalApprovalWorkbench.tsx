@@ -2930,8 +2930,6 @@ const RegionalApprovalWorkbench: React.FC<{
   const hasReturnedSelection = selectedLiveRows.some((row) => row.status >= 6 && row.status <= 9);
   const submissionItems = (): SalesPlanSubmissionItem[] =>
     selectedLiveRows.flatMap((row): SalesPlanSubmissionItem[] => {
-      const label =
-        projectRegionalApprovalLiveDimension(row, dimension).name ?? row.dealerName ?? row.planId;
       const period = liveQuery.periods.find(
         (period) => period.periodId === row.periodId && period.planTypeCode === row.planTypeCode,
       );
@@ -2943,7 +2941,6 @@ const RegionalApprovalWorkbench: React.FC<{
             planId: row.planId,
             versionId: row.versionId,
             row,
-            label,
             period,
             reason: t('common.assistantSurface.regionalApproval.liveSubmit.terminalSkipped'),
           },
@@ -2955,7 +2952,6 @@ const RegionalApprovalWorkbench: React.FC<{
                 kind: 'resubmit',
                 planId: row.planId,
                 versionId: row.versionId,
-                label,
                 period,
                 row,
                 approvalRole: liveStageFilter,
@@ -2973,7 +2969,6 @@ const RegionalApprovalWorkbench: React.FC<{
             planId: row.planId,
             versionId: row.versionId,
             row,
-            label,
             period,
             reason: t('common.assistantSurface.regionalApproval.liveSubmit.permissionSkipped', {
               stage: t(stageLabelKey(approval.deniedRole)),
@@ -2986,7 +2981,6 @@ const RegionalApprovalWorkbench: React.FC<{
               kind: 'approve',
               planId: row.planId,
               versionId: row.versionId,
-              label,
               row,
               period,
               access: approval.access,

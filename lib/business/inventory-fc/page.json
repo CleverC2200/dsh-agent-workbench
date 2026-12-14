@@ -1,7 +1,0 @@
-{
-  "surface": "gea-html-inventory-fc",
-  "protocol": "self-report",
-  "pageIds": ["inventory-fc"],
-  "consumerCode": "branch-inventory",
-  "maxEffect": "view"
-}

@@ -15,6 +15,7 @@ const owners = [
 async function setup(
   t,
   {
+    schedulerReply,
     directoryError = false,
     unavailableEmployee,
     notifyStrategy = 'automatic',
@@ -162,6 +163,12 @@ async function setup(
           }
           const body = await request.json();
           calls.push({ path, body });
+          if (
+            path.endsWith('/warning/scheduler') &&
+            schedulerReply &&
+            ['poll', 'complete', 'feishu-status'].includes(body.operation)
+          )
+            return Response.json({ ok: true, value: schedulerReply(body) });
           if (path.endsWith('/warning/storage')) {
             if (body.operation === 'load')
               return Response.json({
@@ -719,4 +726,53 @@ test('branch fill-rate scope is enforced at save and used for each warehouse dur
     ['沈阳分仓', '济南分仓'],
   );
   assert.ok(f.state().events.every((event) => event.scopeType === '分仓'));
+});
+
+test('后台暂停跳过通知，主动恢复只启动一次领取并带原会话回执', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  let paused = true;
+  let claimed = false;
+  const requests = [];
+  const { service } = await setup(t, {
+    notifyRecipients: [],
+    schedulerReply(input) {
+      requests.push(input);
+      if (input.recheck) {
+        paused = false;
+        return { resumed: true };
+      }
+      if (paused) return { paused: true };
+      if (input.operation === 'poll' && !claimed) {
+        claimed = true;
+        return {
+          job: { taskId: 'task', logId: 123, runKey: 'xxl-123' },
+          receiptSession: 'first-login',
+        };
+      }
+      return { enabled: false, job: null };
+    },
+  });
+  const tick = async (ms) => {
+    t.mock.timers.tick(ms);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await tick(1000);
+  await tick(14000);
+  assert.deepEqual(
+    requests.map((x) => x.operation),
+    ['poll', 'feishu-status'],
+  );
+  await service.api({ op: 'list' });
+  assert.equal(requests.length, 2);
+  await service.api({ op: 'recheck-warning-access' });
+  await tick(0);
+  await tick(1000);
+  assert.equal(requests.filter((x) => x.operation === 'poll').length, 2);
+  const receipts = requests.filter((x) => x.operation === 'complete');
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].receiptSession, 'first-login');
+  assert.equal(receipts[0].logId, 123);
+  assert.equal(receipts[0].code, 200);
+  await tick(2000);
+  assert.equal(requests.filter((x) => x.operation === 'poll').length, 3);
 });

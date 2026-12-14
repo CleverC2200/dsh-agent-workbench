@@ -9,7 +9,7 @@ const categories = ['汤圆', '饺子', '调理肉制品', '面点', '休闲', '
 export async function renderOwnerDirectory(
   main,
   api,
-  { canWrite = true, writeReason = '', enhanceSelect } = {},
+  { canWrite = true, writeReason = '', enhanceSelect, confirmDelete } = {},
 ) {
   main.classList.remove('am-editing');
   main.classList.add('am-owner-page');
@@ -100,18 +100,35 @@ export async function renderOwnerDirectory(
         button.disabled = !canWrite;
         button.onclick = () => edit(Number(button.dataset.edit));
       });
-      view.querySelectorAll('[data-remove]').forEach((button) => {
+      view.querySelectorAll('[data-remove]').forEach((button, position) => {
         button.disabled = !canWrite;
-        button.onclick = async () => {
-          const index = Number(button.dataset.remove),
-            row = owners[index];
-          if (
-            !confirm(
-              '删除“' + row.scope + ' · ' + row.name + '”责任关系？后续检测将重新匹配接收人。',
-            )
-          )
-            return;
-          if (await save(owners.filter((_, i) => i !== index))) render();
+        button.onclick = () => {
+          if (busy || !canWrite) return;
+          const index = Number(button.dataset.remove);
+          const row = owners[index];
+          confirmDelete(
+            '删除责任关系',
+            '确认删除“' +
+              row.scope +
+              ' · ' +
+              row.name +
+              '（工号 ' +
+              row.employeeNo +
+              '）”的责任关系？后续检测将重新匹配接收人。',
+            async () => {
+              if (!active() || !button.isConnected || owners[index] !== row) return;
+              view.querySelector('[data-status]').textContent = '正在删除责任关系…';
+              if (await save(owners.filter((_, i) => i !== index))) {
+                render();
+                view.querySelector('[data-status]').textContent = '责任关系已删除。';
+                const remaining = view.querySelectorAll('[data-remove]');
+                (
+                  remaining[Math.min(position, remaining.length - 1)] ??
+                  view.querySelector('[data-search]')
+                ).focus();
+              } else if (button.isConnected) button.focus();
+            },
+          );
         };
       });
     };
