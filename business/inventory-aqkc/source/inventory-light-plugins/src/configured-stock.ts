@@ -271,7 +271,11 @@ async function resolveStockContext(
   };
   if (cycle && (cycle.day !== end || !cycle.pending)) {
     cycle.day = end;
-    cycle.pending = load();
+    const pending = load();
+    cycle.pending = pending;
+    pending.catch(() => {
+      if (cycle.pending === pending) cycle.pending = undefined;
+    });
   }
   const result = await (cycle?.pending ?? load());
   cycle?.signal.throwIfAborted();
@@ -725,38 +729,70 @@ export async function readTurnoverCandidates(
     execute?: Parameters<typeof createAgentQueries>[1];
     now?: Date;
     includeBelowThreshold?: boolean;
+    skuFilter?: string[];
+    onStockRead?: () => void;
   } = {},
 ) {
   if (!bases.length) throw Error('缺少可查询的基地');
   const config = agentSqlConfig(sqlConfiguration);
-  const client = createAgentQueries(config, options.execute);
+  const client = createAgentQueries(config, options.execute, {
+    individualReads: !!options.skuFilter,
+  });
   const { context } = await resolveStockContext(client, options.now ?? new Date(), signal);
   if (!context.summaryBatchId) throw Error('当前库存快照和目标月份暂无对应的汇总批次');
-  const queryId = 'snapshot.page.base-stock';
-  const query = config.queries[queryId];
-  const values = Object.fromEntries(
-    Object.entries(query.parameterSpec).map(([key, spec]: any) => [
-      spec.name,
-      structuredClone(query.request.parameters[key]),
-    ]),
-  );
-  Object.assign(values, {
+  const scope = {
     summary_batch_id: context.summaryBatchId,
     month: context.targetMonth,
     inventory_version: context.version,
     stock_date: context.stockDate,
     stock_month: context.stockMonth,
-    bases_enabled: true,
     bases: bases.map((base) => base.replace(/基地$/u, '')),
-    offset: 0,
-    page_size: 200,
-  });
-  const result = await client.readAll(queryId, values, {
-    keyFields: ['base', 'sku'],
-    requiredColumns: query.resultColumns,
-    signal,
-    maxRows: 50000,
-  });
+  };
+  signal.throwIfAborted();
+  options.onStockRead?.();
+  const skus = options.skuFilter;
+  let result;
+  if (skus) {
+    const id = 'snapshot.freeze-stock';
+    if (!skus.length || scope.bases.length * skus.length >= 200)
+      throw Error('冻结产品查询范围异常，请重新读取');
+    result = await client.read(
+      id,
+      { ...scope, skus },
+      {
+        signal,
+        priority: 80,
+        requiredColumns: config.queries[id].resultColumns,
+      },
+    );
+    const keys = new Set(result.rows.map((row) => JSON.stringify([row.base, row.sku])));
+    if (
+      keys.size !== result.rows.length ||
+      result.rows.some((row) => !scope.bases.includes(row.base) || !skus.includes(row.sku))
+    )
+      throw Error('冻结产品明细重复或超出查询范围，请重新读取');
+  } else {
+    const queryId = 'snapshot.page.base-stock';
+    const query = config.queries[queryId];
+    const values = Object.fromEntries(
+      Object.entries(query.parameterSpec).map(([key, spec]: any) => [
+        spec.name,
+        structuredClone(query.request.parameters[key]),
+      ]),
+    );
+    Object.assign(values, {
+      ...scope,
+      bases_enabled: true,
+      offset: 0,
+      page_size: 200,
+    });
+    result = await client.readAll(queryId, values, {
+      keyFields: ['base', 'sku'],
+      requiredColumns: query.resultColumns,
+      signal,
+      maxRows: 50000,
+    });
+  }
   if (result.configVersion !== context.configVersion)
     throw Object.assign(Error('配置已变化，请刷新重读'), { code: 'QUERY_CONFIG_CHANGED' });
   const threshold = freezeThreshold(context.asOf);

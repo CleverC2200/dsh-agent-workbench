@@ -31,7 +31,7 @@ export type SapCatalog = (
 ) => Promise<
   { visible?: boolean } & (
     | { mode: 'turnover' }
-    | { mode: 'catalog'; products: (StockItem & { name: string })[] }
+    | { mode: 'catalog'; skuFilter?: string[]; products: (StockItem & { name: string })[] }
   )
 >;
 export type ChangeSapStatus = (
@@ -189,20 +189,38 @@ export function FreezeProducts({
     setSnapshot(undefined);
     setError('');
   }, [readRevision]);
+  const baseKey = JSON.stringify(bases);
   useEffect(() => {
-    if (!bases.length || writing) return;
+    const scope: string[] = JSON.parse(baseKey);
+    if (!scope.length || writing) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const startStage = (label: string) => {
+      clearTimeout(deadline);
+      deadline = setTimeout(() => {
+        controller.abort();
+        setSnapshot(undefined);
+        setError(label + '读取超时，请重新读取');
+      }, 35000);
+    };
     const load = async () => {
       try {
         let next: ReadySnapshot | FreezeSnapshot;
-        if (operations) next = await operations.load(bases, controller.signal);
+        if (operations) next = await operations.load(scope, controller.signal);
         else {
+          startStage('清单权限');
           const settings = sapCatalog && (await sapCatalog(controller.signal));
+          controller.signal.throwIfAborted();
           if (!settings?.visible) throw Error('当前账号无权查看周转天数冻结产品');
-          const stock = await readTurnoverCandidates(bases, controller.signal, {
-            includeBelowThreshold: settings?.mode === 'catalog',
+          startStage('库存汇总批次');
+          const stock = await readTurnoverCandidates(scope, controller.signal, {
+            onStockRead: () => startStage('冻结产品明细'),
+            includeBelowThreshold: settings.mode === 'catalog',
+            skuFilter: settings.mode === 'catalog' ? settings.skuFilter : undefined,
           });
+          controller.signal.throwIfAborted();
+          startStage('授权产品清单');
           const catalog =
             settings?.mode === 'catalog' && sapCatalog
               ? await sapCatalog(controller.signal)
@@ -227,16 +245,21 @@ export function FreezeProducts({
       } catch (reason) {
         if (controller.signal.aborted) return;
         setSnapshot(undefined);
-        setError(reason instanceof Error ? reason.message : '库存明细读取失败');
+        setError(
+          reason instanceof Error && reason.message.trim() ? reason.message : '库存明细读取失败',
+        );
+      } finally {
+        clearTimeout(deadline);
       }
       if (operations) timer = setTimeout(() => void load(), snapshotPollMs);
     };
     void load();
     return () => {
       controller.abort();
+      clearTimeout(deadline);
       clearTimeout(timer);
     };
-  }, [bases, attempt, operations, readRevision, sapCatalog, writing]);
+  }, [baseKey, attempt, operations, readRevision, sapCatalog, writing]);
   const exactSkus = useMemo(
     () =>
       new Set(
@@ -300,11 +323,25 @@ export function FreezeProducts({
     const cached = cache?.data === snapshot ? cache.rows : undefined;
     const missing = requestedStatuses.filter((row) => !cached?.has(stockKey(row)));
     setSapRead((current) => ({ data, rows: current?.data === data ? current.rows : new Map() }));
+    const fail = () => {
+      if (controller.signal.aborted) return;
+      controller.abort();
+      setSapRead((current) => ({
+        data: snapshot,
+        rows: current?.data === snapshot ? current.rows : new Map(),
+        failed: true,
+      }));
+    };
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     async function read() {
       try {
         for (let offset = 0; offset < missing.length; offset += 10) {
           const items = missing.slice(offset, offset + 10).map(({ base, sku }) => ({ base, sku }));
+          timeout = setTimeout(fail, 30000);
           const results = await query(items, controller.signal);
+          clearTimeout(timeout);
+          if (!items.every((item) => results.some((row) => stockKey(row) === stockKey(item))))
+            throw Error('SAP 状态返回不完整');
           controller.signal.throwIfAborted();
           setSapRead((current) => ({
             data: snapshot,
@@ -315,16 +352,16 @@ export function FreezeProducts({
           }));
         }
       } catch {
-        if (!controller.signal.aborted)
-          setSapRead((current) => ({
-            data: snapshot,
-            rows: current?.data === snapshot ? current.rows : new Map(),
-            failed: true,
-          }));
+        fail();
+      } finally {
+        clearTimeout(timeout);
       }
     }
     void read();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      clearTimeout(timeout);
+    };
   }, [data, readSapStatus, operations, requestedStatuses]);
   const suggestions = useMemo(
     () =>
@@ -453,6 +490,10 @@ export function FreezeProducts({
         aria-label="冻结产品筛选"
         onSubmit={(event) => {
           event.preventDefault();
+          if (!data && !operations) {
+            setError('');
+            setAttempt((current) => current + 1);
+          }
           setSapRead(undefined);
           setFilters({ base, skus: choose(tokens(query)), state });
           setPage(1);
