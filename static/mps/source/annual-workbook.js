@@ -1,4 +1,4 @@
-import { normalizedMonth } from './master-data.js';
+import { normalizedMonth } from './normalized-month.js';
 
 export function annualWorkbookTables(source, months, base, projectedSummary, sourceBases = [base]) {
   const dimensions = ['基地', '大类', '老大类', '物料组编码', '物料组名称', '物料编码', '物料名称'];

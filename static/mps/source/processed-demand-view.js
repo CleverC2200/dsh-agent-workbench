@@ -178,17 +178,41 @@ export function createProcessedDemand(
       .map(([value, name]) => `${name}${formatBudget(value)}元`)
       .join('、');
     const budgetNotice = h(
-      'p',
-      { role: 'status', className: 'wf-note' },
-      `${result.shipmentMonth}销售月度预算采用产销协同的全公司本币汇总金额，达成率为对应范围的未税实绩除以预算。全国树按大类、物料组和SKU展示。${budget?.status === 'error' ? budget.error : budget?.status !== 'ready' ? '读取全国合计中…' : budget.budget === null ? '预算缺失，达成率不可算。' : budget.budget === 0 ? '预算为0，达成率不可算。' : budget.rate === null ? '实绩缺失，达成率不可算。' : ''}`,
-      budget?.issues && `${budget.issues}。`,
-      budgetDetails?.status === 'loading' && '读取预算明细中…',
-      budgetDetails?.status === 'error' &&
-        budgetDetails.error !== budget?.error &&
-        `预算明细：${budgetDetails.error}`,
-      unclassified && `未归类的${unclassified}计入全国合计。`,
+      'div',
+      { className: 'wf-note mps-budget-status' },
+      h(
+        'span',
+        { role: 'status' },
+        budget?.status === 'error'
+          ? `${result.shipmentMonth} 预算读取失败，暂无法计算达成率。${budget.error}`
+          : budget?.status !== 'ready'
+            ? `${result.shipmentMonth} 预算读取中…`
+            : budget.budget === null
+              ? '预算缺失，达成率不可算。'
+              : budget.budget === 0
+                ? '预算为0，达成率不可算。'
+                : budget.rate === null
+                  ? '实绩缺失，达成率不可算。'
+                  : null,
+        budget?.issues && `${budget.issues}；当前达成率采用产销协同的全公司本币汇总金额。`,
+        budgetDetails?.status === 'loading' && '读取预算明细中…',
+        budgetDetails?.status === 'error' &&
+          budgetDetails.error !== budget?.error &&
+          `预算明细：${budgetDetails.error}`,
+        unclassified && `未归类的${unclassified}计入全国合计。`,
+      ),
       (budget?.status === 'error' || budgetDetails?.status === 'error') &&
         h('button', { onClick: retryBudget }, '重试销售预算'),
+      h(
+        'details',
+        { className: 'mps-budget-explanation' },
+        h('summary', null, '预算口径与来源'),
+        h(
+          'p',
+          null,
+          `${result.shipmentMonth}销售月度预算采用产销协同的全公司本币汇总金额，达成率为对应范围的未税实绩除以预算。全国树按大类、物料组和SKU展示。`,
+        ),
+      ),
     );
     const [expanded, setExpanded] = useStepViewField(
       react,

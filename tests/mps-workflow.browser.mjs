@@ -2189,6 +2189,10 @@ test('Tab5 uses one source final turnover day per base-SKU and persists manual s
   });
   assert.equal(untouched?.length ?? 0, 0);
   await field.press('Escape');
+  await frame
+    .getByRole('alertdialog', { name: '取消本次调整', exact: true })
+    .getByRole('button', { name: '放弃调整', exact: true })
+    .click();
   await expectNumber(field, '');
   await commitNumber(field, '25');
   await expect

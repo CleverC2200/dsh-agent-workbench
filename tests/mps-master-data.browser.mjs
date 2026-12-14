@@ -81,6 +81,23 @@ test('MPS reads governed products and annual demand, preserves missing dimension
     await expect.poll(() => calls.some((call) => call.queryId === kind + '.detail')).toBe(true);
   }
   await dialog.getByRole('button', { name: '关闭弹窗', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await frame.getByRole('button', { name: '查看源表', exact: true }).click();
+  await expect(dialog).toBeVisible();
+  const productsTab = dialog.getByRole('tab', { name: '产品清单', exact: true });
+  await productsTab.focus();
+  await productsTab.press('ArrowRight');
+  await expect(dialog.getByRole('tab', { name: '年度需求', exact: true })).toBeFocused();
+  await expect(dialog.getByRole('tab', { name: '年度需求', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await dialog.getByRole('tab', { name: '年度需求', exact: true }).press('End');
+  await expect(dialog.getByRole('tab', { name: '调拨方向', exact: true })).toBeFocused();
+  await dialog.getByRole('tab', { name: '调拨方向', exact: true }).press('Home');
+  await expect(productsTab).toBeFocused();
+  await dialog.press('Escape');
+  await expect(dialog).toHaveCount(0);
 });
 test('MPS product sync restores a locally deleted product and keeps edits when the source fails', async (t) => {
   const records = [
@@ -101,6 +118,11 @@ test('MPS product sync restores a locally deleted product and keeps edits when t
     return fixture(query);
   });
   const section = await openMpsProductDetails(frame);
+  await expect(section.getByRole('button', { name: '删除 001', exact: true })).toBeVisible();
+  await section.getByRole('button', { name: '删除 001', exact: true }).click();
+  await expect(section.locator('tbody tr')).toHaveCount(1);
+  await section.getByRole('button', { name: '撤销删除', exact: true }).click();
+  await expect(section.locator('tbody tr')).toHaveCount(2);
   await expect(section.getByRole('button', { name: '删除 001', exact: true })).toBeVisible();
   await section.getByRole('button', { name: '删除 001', exact: true }).click();
   await expect(section.locator('tbody tr')).toHaveCount(1);
@@ -296,6 +318,10 @@ test('MPS product details start collapsed, open with the keyboard and keep pagin
   await expect(section.getByRole('button', { name: '下载产品明细', exact: true })).toBeHidden();
   await toggle.press('Enter');
   await expect(section.locator('table')).toBeVisible();
+  await expect(section.locator('tbody tr')).toHaveCount(10);
+  await expect
+    .poll(() => frame.locator('html').evaluate((element) => element.clientWidth))
+    .toBe(1200);
   assert.equal(
     await section.evaluate((card) => {
       const title = card.querySelector('summary').getBoundingClientRect();
@@ -305,7 +331,6 @@ test('MPS product details start collapsed, open with the keyboard and keep pagin
     }),
     true,
   );
-  await expect(section.locator('tbody tr')).toHaveCount(10);
   await expect(section.getByLabel('每页产品条数')).toHaveValue('10');
   const pager = section.getByRole('navigation', { name: '产品明细分页' });
   await expect(pager).toContainText('第1/6页 · 共56条');
