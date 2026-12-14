@@ -143,11 +143,16 @@ test('分屏批量编辑让焦点字段可见，Esc 先确认并保留未保存�
         .closest('tr')
         .querySelector('th:first-child, td:first-child')
         .getBoundingClientRect();
+      const heading = input
+        .closest('table')
+        .querySelector('thead th:first-child')
+        .getBoundingClientRect();
       return (
         bounds.left >= scroll.left &&
         bounds.right <= scroll.right &&
         identity.left >= scroll.left - 1 &&
-        identity.right < bounds.left
+        identity.right < bounds.left &&
+        heading.left >= scroll.left - 1
       );
     }),
     '首次编辑的字段完整显示在表格滚动范围内',
