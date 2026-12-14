@@ -644,7 +644,16 @@ test('combined routing delivers to owners and named recipients, with one digest 
       notifyRecipients: ['gea:10000001', 'gea:10000002'],
     },
   });
+  const start = f.calls.length;
   const result = await f.service.runTask('task', 'combined');
+  assert.deepEqual(
+    f.calls
+      .slice(start)
+      .filter(({ body }) => body.operation === 'feishu-recipient')
+      .map(({ body }) => body.username)
+      .sort(),
+    ['10000001', '10000002'],
+  );
   assert.equal(result.notificationRouting.strategy, 'combined');
   const state = f.state();
   for (const event of state.events)
@@ -760,10 +769,10 @@ test('后台暂停跳过通知，主动恢复只启动一次领取并带原会�
   await tick(14000);
   assert.deepEqual(
     requests.map((x) => x.operation),
-    ['poll', 'feishu-status'],
+    ['poll'],
   );
   await service.api({ op: 'list' });
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 1);
   await service.api({ op: 'recheck-warning-access' });
   await tick(0);
   await tick(1000);
@@ -775,4 +784,51 @@ test('后台暂停跳过通知，主动恢复只启动一次领取并带原会�
   assert.equal(receipts[0].code, 200);
   await tick(2000);
   assert.equal(requests.filter((x) => x.operation === 'poll').length, 3);
+});
+
+test('空队列不查询飞书，有待发送时继续检查，暂停时不发送', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const requests = [];
+  const f = await setup(t, {
+    schedulerReply(input) {
+      requests.push(input.operation);
+      return { paused: true };
+    },
+  });
+  const tick = async () => {
+    t.mock.timers.tick(15000);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await tick();
+  assert.deepEqual(requests, []);
+  await f.service.runTask('task', 'one');
+  await tick();
+  assert.deepEqual(requests, ['feishu-status']);
+  assert.ok(f.state().events.every((e) => e.notifications[0].status === '待发送'));
+  assert.equal(f.calls.filter((c) => c.body.operation === 'feishu-send').length, 0);
+});
+
+test('重复通知保留旧值并在合并卡片说明截止时间未更新或回退', async (t) => {
+  let cutoff = '2026-11-16';
+  const f = await setup(t, { answerRows: (rows) => rows.map((row) => ({ ...row, cutoff })) });
+  await f.service.runTask('task', 'first');
+  await f.service.runTask('task', 'same');
+  cutoff = '2026-11-15';
+  await f.service.runTask('task', 'older');
+  const state = f.state();
+  const sent = [];
+  await drainNotifications({
+    state,
+    save: async () => {},
+    locked: (fn) => fn(),
+    send: async (job) => {
+      sent.push(JSON.stringify(job.card));
+      return { messageId: 'om_test' };
+    },
+  });
+  assert.equal(sent.length, 3);
+  assert.doesNotMatch(sent[0], /沿用上次/);
+  assert.match(sent[1], /数据截止时间未变化，沿用上次/);
+  assert.match(sent[2], /数据截止时间早于已有记录，沿用上次/);
+  assert.ok(state.events.every((e) => e.cutoff.startsWith('2026-11-16')));
 });

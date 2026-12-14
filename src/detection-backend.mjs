@@ -313,6 +313,7 @@ export function merge(state, task, results, run) {
       old.checkCount = (old.checkCount || old.history.length) + 1;
       old.history.push({
         ...h,
+        retainedCutoff: earlierCutoff ? 'older' : 'same',
         result: earlierCutoff ? '数据截止早于当前记录，保留原预警' : '数据截止未变化，保留原预警',
       });
       run.unchanged = (run.unchanged || 0) + 1;
@@ -743,6 +744,13 @@ export async function installDetection(ctx) {
       const result = await ai(t, run, ac.signal);
       run.response = result;
       const rows = validate(result, t);
+      const resolvedAccounts = new Map();
+      async function resolveRecipient(account) {
+        if (resolvedAccounts.has(account)) return resolvedAccounts.get(account);
+        const config = await notificationConfig(account);
+        if (config) resolvedAccounts.set(account, config);
+        return config;
+      }
       const automatic = t.notifyStrategy === 'automatic' || t.notifyStrategy === 'combined';
       const recipients =
         t.notifyStrategy === 'automatic' || t.notifyStrategy === 'off' ? [] : taskRecipients(t);
@@ -750,7 +758,7 @@ export async function installDetection(ctx) {
       if (automatic) {
         try {
           const directory = await store.ownerDirectory.load();
-          routing = await resolveWarningRoutes(rows, t.scope, notificationConfig, directory.owners);
+          routing = await resolveWarningRoutes(rows, t.scope, resolveRecipient, directory.owners);
           run.notificationRouting = {
             strategy: t.notifyStrategy,
             directoryRevision: directory.revision,
@@ -770,9 +778,7 @@ export async function installDetection(ctx) {
           };
         }
       }
-      const resolved = await Promise.allSettled(
-        recipients.map((recipient) => notificationConfig(recipient)),
-      );
+      const resolved = await Promise.allSettled(recipients.map(resolveRecipient));
       const deliveryConfig = resolved.flatMap((result) =>
         result.status === 'fulfilled' && result.value ? [result.value] : [],
       );
@@ -1134,6 +1140,11 @@ export async function installDetection(ctx) {
   );
   async function deliver(manual = false) {
     if (delivering) return;
+    if (
+      !manual &&
+      !state.events.some((event) => event.notifications?.some((job) => job.status === '待发送'))
+    )
+      return;
     delivering = true;
     try {
       const status = await scheduler({
