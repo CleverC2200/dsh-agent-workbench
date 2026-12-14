@@ -82,6 +82,9 @@ test('郑州同版预测使用库存日均计划量，未排产且无在途时�
     const rows = [{ ...plan, ...product, daily_demand }];
     const days = forecast(product, forecastCalendar('2026-12-14'), rows, [], []);
     const values = [inventory / daily_demand, ...days.slice(0, 3).map((d) => d.days)];
-    assert.deepEqual(values.map((v) => Number(v.toFixed(2))), expected);
+    assert.deepEqual(
+      values.map((v) => Number(v.toFixed(2))),
+      expected,
+    );
   }
 });
