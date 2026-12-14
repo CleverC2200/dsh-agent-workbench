@@ -14,10 +14,8 @@ import {
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const name = '@cleverc2200/dsh-agent-workbench';
 const json = (object) => Buffer.from(JSON.stringify(object));
-const directory = new URL(
-  '../lib/business/inventory-orderfulfillment/sales-window/',
-  import.meta.url,
-);
+import { buildFulfillmentSalesWindow } from '../scripts/build-fulfillment-sales-window.mjs';
+import { pathToFileURL } from 'node:url';
 
 export function archive(files) {
   const blocks = [];
@@ -48,19 +46,26 @@ export function archive(files) {
 }
 
 export async function presentationFiles(marker = '') {
-  const manifest = JSON.parse(await readFile(new URL('manifest.json', directory)));
-  const files = new Map();
-  for (const asset of Object.keys(manifest.assets)) {
-    let bytes = await readFile(new URL(asset, directory));
-    if (marker && asset === 'window.js')
-      bytes = Buffer.concat([bytes, Buffer.from(`\n// local fixture ${marker}\n`)]);
-    if (marker && asset === 'card-template.json')
-      bytes = Buffer.from(bytes.toString().replaceAll('订单待确认', `订单待确认（${marker}）`));
-    files.set(asset, bytes);
-    manifest.assets[asset] = digest(bytes);
+  const folder = await mkdtemp(join(tmpdir(), 'sales-window-'));
+  try {
+    await buildFulfillmentSalesWindow({ output: folder });
+    const directory = pathToFileURL(folder + '/');
+    const manifest = JSON.parse(await readFile(new URL('manifest.json', directory)));
+    const files = new Map();
+    for (const asset of Object.keys(manifest.assets)) {
+      let bytes = await readFile(new URL(asset, directory));
+      if (marker && asset === 'window.js')
+        bytes = Buffer.concat([bytes, Buffer.from(`\n// local fixture ${marker}\n`)]);
+      if (marker && asset === 'card-template.json')
+        bytes = Buffer.from(bytes.toString().replaceAll('订单待确认', `订单待确认（${marker}）`));
+      files.set(asset, bytes);
+      manifest.assets[asset] = digest(bytes);
+    }
+    files.set('manifest.json', json(manifest));
+    return files;
+  } finally {
+    await rm(folder, { recursive: true, force: true });
   }
-  files.set('manifest.json', json(manifest));
-  return files;
 }
 
 export async function fixture() {

@@ -1,18 +1,68 @@
-import { syncAgentResources } from './build-output.mjs';
+import { syncAgentResources, outputPath, reuseInventoryPages } from './build-output.mjs';
 
 import { build } from 'esbuild';
-import { readFile, writeFile, mkdir, cp } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, cp, glob } from 'node:fs/promises';
 import { resolve, relative } from 'node:path';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { sqlConfigPlugin } from './sql-config-build.mjs';
 const root = resolve(import.meta.dirname, '..');
 
-export async function assembleInventoryAgentResources(id) {
+async function assembleInventoryAgentResources(id) {
   const author = resolve(root, `../dsh-agent-manage/business-resources/inventory-${id}`);
-  const output = resolve(root, `lib/business/inventory-${id}`);
+  const output = outputPath(`business/inventory-${id}`);
   await mkdir(output, { recursive: true });
   await syncAgentResources(author, output);
+}
+
+const digest = (value) => createHash('sha256').update(value).digest('hex');
+
+async function pageKey(id) {
+  const hashes = [];
+  for (const [cwd, paths] of [
+    [
+      root,
+      [
+        'package-lock.json',
+        'scripts/build-inventory*.mjs',
+        'scripts/sql-config-build.mjs',
+        'theme/tokens.css',
+        'business/shared/**/*',
+        'src/shared/**/*',
+        'business/inventory-' + id + '/**/*',
+      ],
+    ],
+    [resolve(root, '../dsh-agent-manage'), ['package.json', 'src/inventory-compute/**/*']],
+  ]) {
+    for await (const file of glob(paths, {
+      cwd,
+      withFileTypes: true,
+      exclude: ['**/node_modules/**'],
+    })) {
+      if (!file.isFile()) continue;
+      const path = resolve(file.parentPath, file.name);
+      hashes.push([relative(root, path), digest(await readFile(path))]);
+    }
+  }
+  return digest(JSON.stringify([process.version, process.env.NODE_ENV, hashes.sort()]));
+}
+
+async function reusePage(id, key, out) {
+  const previous = resolve(root, 'lib/business/inventory-' + id);
+  try {
+    const receipt = await readFile(resolve(previous, 'build-inputs.json'), 'utf8');
+    const record = JSON.parse(receipt);
+    if (record?.pageKey !== key) return false;
+    const html = await readFile(resolve(previous, 'index.html'));
+    if (record.htmlSha256 !== digest(html)) return false;
+    await mkdir(out, { recursive: true });
+    await writeFile(resolve(out, 'index.html'), html);
+    await writeFile(resolve(out, 'build-inputs.json'), receipt);
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return false;
+    throw error;
+  }
 }
 
 export async function buildInventory(id, sourceCommit) {
@@ -21,8 +71,31 @@ export async function buildInventory(id, sourceCommit) {
   const ui = resolve(source, 'inventory-light-plugins');
   const manifest = JSON.parse(await readFile(resolve(resource, 'plugin.json'), 'utf8'));
   const computeRoot = resolve(root, '../dsh-agent-manage');
+  const out = outputPath(`business/inventory-${id}`);
+  async function copyResources() {
+    await mkdir(out, { recursive: true });
+    for (const file of [
+      'plugin.json',
+      'page.json',
+      ...(manifest.sqlConfig ? [manifest.sqlConfig] : []),
+      ...(['aqkc', 'fc'].includes(id) ? ['insight-prompt.md'] : []),
+    ])
+      await cp(resolve(resource, file), resolve(out, file));
+    await assembleInventoryAgentResources(id);
+    if (id === 'qll')
+      await cp(
+        resolve(computeRoot, 'business-resources/inventory-qll/skills/qll/insight-rules.md'),
+        resolve(out, 'insight-prompt.md'),
+      );
+  }
+  const key = ['fc', 'aqkc'].includes(id) ? await pageKey(id) : null;
+  if (key && reuseInventoryPages && (await reusePage(id, key, out))) {
+    await copyResources();
+    console.log('Reused verified inventory-' + id + ' page');
+    return;
+  }
   let computeExport;
-  const resolver = createRequire(resolve(id === 'personal' ? root : ui, 'package.json'));
+  const resolver = createRequire(resolve(root, 'package.json'));
   const result = await build({
     entryPoints: [
       resolve(ui, id === 'personal' ? 'src/personal/entry.tsx' : 'src/native/entry.tsx'),
@@ -79,15 +152,7 @@ export async function buildInventory(id, sourceCommit) {
           api.onResolve(
             { filter: /^react(?:\/|$)|^react-dom(?:\/|$)|^clsx$|^zod(?:\/|$)/ },
             (a) => ({
-              path:
-                id === 'personal' && /^zod(?:\/|$)/.test(a.path)
-                  ? createRequire(
-                      resolve(
-                        root,
-                        'business/inventory-fc/source/inventory-light-plugins/package.json',
-                      ),
-                    ).resolve(a.path)
-                  : resolver.resolve(a.path),
+              path: resolver.resolve(a.path),
             }),
           );
           api.onResolve({ filter: /^@business-page$/ }, () => ({
@@ -159,8 +224,7 @@ export async function buildInventory(id, sourceCommit) {
     .join('\n');
   const theme = await readFile(resolve(root, 'theme/tokens.css'), 'utf8');
   const adapter = await readFile(resolve(resource, 'theme.css'), 'utf8');
-  const out = resolve(root, `lib/business/inventory-${id}`);
-  await mkdir(out, { recursive: true });
+  await copyResources();
   await writeFile(
     resolve(out, 'index.html'),
     '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
@@ -177,19 +241,6 @@ export async function buildInventory(id, sourceCommit) {
       code.replace(/<\/script/gi, '<\\/script') +
       '</script></body></html>',
   );
-  for (const file of [
-    'plugin.json',
-    'page.json',
-    ...(manifest.sqlConfig ? [manifest.sqlConfig] : []),
-    ...(['aqkc', 'fc'].includes(id) ? ['insight-prompt.md'] : []),
-  ])
-    await cp(resolve(resource, file), resolve(out, file));
-  await assembleInventoryAgentResources(id);
-  if (id === 'qll')
-    await cp(
-      resolve(computeRoot, 'business-resources/inventory-qll/skills/qll/insight-rules.md'),
-      resolve(out, 'insight-prompt.md'),
-    );
   const inputs = {};
   for (const input of Object.keys(result.metafile.inputs)) {
     if (input.includes('node_modules/')) continue;
@@ -231,6 +282,9 @@ export async function buildInventory(id, sourceCommit) {
     JSON.stringify(
       {
         sourceCommit,
+        ...(key
+          ? { pageKey: key, htmlSha256: digest(await readFile(resolve(out, 'index.html'))) }
+          : {}),
         ...(computeExport
           ? {
               computeOwner: 'dsh-agent-manage',

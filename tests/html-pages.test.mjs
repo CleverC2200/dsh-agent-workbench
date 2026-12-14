@@ -1,6 +1,7 @@
+import { assetPath } from './helpers/prepared-assets.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm, symlink, copyFile } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm, symlink, copyFile } from './helpers/prepared-assets.mjs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -141,7 +142,7 @@ test('package HTML symlinks escaping the registered root are rejected', async (t
 });
 test('the received category artifact exposes one original page and its original resource identity', async (t) => {
   const pages = new HtmlPages(context(t), '', async () => '<picker-fixture>');
-  const root = resolve('lib/static/category');
+  const root = assetPath('static/category');
   await pages.registerHtml([root]);
   await pages.registerHtml([root]);
   assert.deepEqual(

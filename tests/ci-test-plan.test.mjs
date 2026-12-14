@@ -1454,7 +1454,7 @@ test('only selected actual Workbench artifact consumers request the build', asyn
   for (const [body, expected] of [
     ["import '../src/value.js';", false],
     ["readFileSync('lib/client.js');", true],
-    ["readFileSync('static/mps/index.html');", true],
+    ["readFileSync('lib/static/mps/index.html');", true],
     ["const text = 'lib/client.js';", false],
   ])
     await t.test(body, (t) => {

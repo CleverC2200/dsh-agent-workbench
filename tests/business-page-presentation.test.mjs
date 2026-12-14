@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile } from './helpers/prepared-assets.mjs';
 import { JSDOM } from 'jsdom';
 const pause = () => new Promise((resolve) => setTimeout(resolve, 25));
 async function until(check) {

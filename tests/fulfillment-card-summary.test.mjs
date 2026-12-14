@@ -1,7 +1,10 @@
+import { assetUrl } from './helpers/prepared-assets.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { salesConfirmationCard } from '../prototypes/inventory-orderfulfillment/sales-confirmation-card.mjs';
-import { salesConfirmationCard as packagedCard } from '../lib/business/inventory-orderfulfillment/sales-window/card.mjs';
+const { salesConfirmationCard: packagedCard } = await import(
+  assetUrl('business/inventory-orderfulfillment/sales-window/card.mjs')
+);
 
 test('confirmed submissions are marked and expose no processing or deferral buttons', () => {
   const input = {

@@ -11,6 +11,7 @@ test('HTML sample assembly refuses a missing or changed fixed theme resource', a
   for (const directory of ['scripts', 'samples', 'theme']) await mkdir(join(root, directory));
   for (const file of [
     'scripts/build-html-sample.mjs',
+    'scripts/build-output.mjs',
     'scripts/html-author.mjs',
     'business/shared/view-state.js',
     'samples/html-table.html',

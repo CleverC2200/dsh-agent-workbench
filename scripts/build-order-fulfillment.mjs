@@ -1,4 +1,4 @@
-import { syncAgentResources } from './build-output.mjs';
+import { syncAgentResources, outputPath } from './build-output.mjs';
 
 import { build } from 'esbuild';
 import { readFile, writeFile, mkdir, cp } from 'node:fs/promises';
@@ -13,7 +13,7 @@ import { addOperationsQueries } from '../business/inventory-orderfulfillment/ope
 const root = resolve(import.meta.dirname, '..');
 const source = resolve(root, 'prototypes/inventory-orderfulfillment');
 const agent = resolve(root, '../dsh-agent-manage/business-resources/inventory-orderfulfillment');
-const out = resolve(root, 'lib/business/inventory-orderfulfillment');
+const out = outputPath('business/inventory-orderfulfillment');
 const digest = (text) => createHash('sha256').update(text).digest('hex');
 const provenance = JSON.parse(await readFile(resolve(source, 'SOURCE.json'), 'utf8'));
 const operationsProvenance = JSON.parse(
@@ -105,4 +105,4 @@ await writeFile(
   ) + '\n',
 );
 console.log('Built inventory-orderfulfillment governed page from Workbench and Manage');
-await buildFulfillmentSalesWindow();
+await buildFulfillmentSalesWindow({ output: resolve(out, 'sales-window') });
