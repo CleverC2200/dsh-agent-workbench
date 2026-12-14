@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 import { build } from 'esbuild';
+import { readFile } from 'node:fs/promises';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
 
 test('browser downloads the MPS workbook without allocating a character array for the archive', async (t) => {
@@ -295,10 +296,16 @@ test('exports started in a native dialog remain cancellable after the dialog clo
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.setContent(
-    '<dialog><button>弹窗导出</button><button id="close">关闭原弹窗</button></dialog>',
+    '<div class="ap-board"><header class="ap-board-head"><button id="page-action">页面动作</button></header><main class="ap-board-body"><div style="height:2400px">页面内容</div></main></div><dialog class="dc-dialog"><div class="dc-dialog-head"><button>弹窗导出</button><button id="close">关闭原弹窗</button></div><div class="dc-dialog-body">弹窗内容</div></dialog>',
   );
+  for (const name of ['layout.css', 'demand-confirmation.css'])
+    await page.addStyleTag({ content: await readFile('static/mps/source/' + name, 'utf8') });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.evaluate(() => {
+    document.querySelector('.ap-board-body').scrollTop = 600;
+    document.querySelector('#page-action').onclick = () => {
+      window.pageActionRan = true;
+    };
     const dialog = document.querySelector('dialog');
     dialog.showModal();
     document.querySelector('#close').onclick = () => dialog.close();
@@ -314,6 +321,10 @@ test('exports started in a native dialog remain cancellable after the dialog clo
   await page.getByRole('button', { name: '弹窗导出' }).click();
   assert.equal(await page.locator('dialog').getByRole('button', { name: '取消导出' }).count(), 1);
   await page.getByRole('button', { name: '关闭原弹窗' }).click();
+  assert.equal(await page.locator('.ap-board-body').evaluate((element) => element.scrollTop), 600);
+  await expect(page.locator('.ap-board > .mps-export-status')).toHaveCount(1);
+  await page.getByRole('button', { name: '页面动作' }).click();
+  assert.equal(await page.evaluate(() => window.pageActionRan), true);
   await page.getByRole('button', { name: '取消导出' }).click();
   assert.equal(await page.evaluate(() => exportResult), 'AbortError');
   await page.getByRole('button', { name: '关闭导出提示' }).click();
