@@ -405,7 +405,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
     const reported = new Set(report.map(rowKey));
     for (const product of productMonths.values()) {
       if (reported.has(rowKey(product))) continue;
-      report.push({ ...product, quantity: 0 });
+      report.push({ ...product, quantity: 0, missingAsZero: true });
       reportMissingAsZero.add(rowKey(product));
     }
   }
@@ -865,7 +865,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
     row.reportMissingAsZero = reportMissingAsZero.has(rowKey(row));
     for (const source of ['report', 'history']) {
       const issues = source === 'report' ? reportIssues : annualIssues();
-      for (const field of [source + 'Quantity', source + 'Share', 'share', 'demand'])
+      for (const field of [source + 'Quantity', source + 'Share'])
         row.missing[field] = [...new Set([...row.missing[field], ...issues])];
     }
   }
@@ -878,7 +878,9 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
   result.summary.missing.push(...readIssues);
   result.missing.push(...readIssues);
   result.missing.push(...productIssues);
-  result.missing.push('占比按当前产品明细的物料编码、物料组编码计算；池外记录单列，缺行不补零');
+  result.missing.push(
+    '占比按当前产品明细的物料编码、物料组编码和基地逐层计算。缺一侧时整组用另一侧，两侧都不可用时拆分为0，未分配量单列。池外记录单列。',
+  );
   if (demo(draft.productSource)) result.missing.push('原型产品清单未接入后续计算');
   if (validShipment && openingInventory.some((row) => !knownProducts.has(rowKey(row))))
     result.missing.push('部分发货结存尚无本版本产品对应');

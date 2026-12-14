@@ -92,7 +92,7 @@ test('第6步各产能表与下载把ODM需求单独汇总于表尾，收货与�
   ]) {
     const summary = XLSX.utils.sheet_to_json(scopeBook.Sheets[sheet], { defval: '' }).at(-1);
     assert.equal(summary[label], 'ODM外部供应');
-    assert.equal(summary.关联需求吨数, 200);
+    assert.equal(summary.总需求吨数, 200);
     assert.equal(summary.隧道利用率, '');
     assert.equal(summary.月产能吨数 ?? summary.范围月产能吨数, '');
   }
