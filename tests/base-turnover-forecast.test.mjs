@@ -53,13 +53,22 @@ test('纠偏版本在其他商品时不混用，真实零不换版，缺数不�
 });
 
 test('全部调入在途仅在首日计入，不依赖预约日期，不串基地或商品', () => {
-  const result = forecast(item, calendar, [plan, next], [], [
-    { ...item, qty: 3 },
-    { ...item, arrival_day: '2027-01-10', qty: 7 },
-    { ...item, base: '西南', qty: 20 },
-    { ...item, sku: '10000056', qty: 30 },
-  ]);
-  assert.deepEqual(result.map((day) => day.transit), [10, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const result = forecast(
+    item,
+    calendar,
+    [plan, next],
+    [],
+    [
+      { ...item, qty: 3 },
+      { ...item, arrival_day: '2027-01-10', qty: 7 },
+      { ...item, base: '西南', qty: 20 },
+      { ...item, sku: '10000056', qty: 30 },
+    ],
+  );
+  assert.deepEqual(
+    result.map((day) => day.transit),
+    [10, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  );
   assert.equal(result[0].balance, 100);
   assert.equal(result[1].balance, 80);
 });

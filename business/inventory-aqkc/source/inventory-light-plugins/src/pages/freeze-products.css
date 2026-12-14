@@ -31,7 +31,7 @@
   margin-inline-start: 8px;
 }
 .freeze-products button.freeze-action:not(:disabled),
-.freeze-products button[type="submit"] {
+.freeze-products button[type='submit'] {
   background: #dd123c;
   color: white;
   border-color: #dd123c;
