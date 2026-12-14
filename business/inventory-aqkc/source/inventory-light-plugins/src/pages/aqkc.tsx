@@ -1207,12 +1207,6 @@ export function InventoryOperationsWorkbench({
               </DataState>
             ) : overviewWorkspace ? (
               <>
-                {overviewMetricsPending ? (
-                  <div className={styles.loadingStatus}>
-                    <progress aria-label="正在加载基地库存指标" />
-                    <span>正在加载基地库存指标…</span>
-                  </div>
-                ) : null}
                 <div
                   className={styles.kpiGrid}
                   data-overview-cards="aqkc"
