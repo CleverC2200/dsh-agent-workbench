@@ -1033,27 +1033,6 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         h(
           'div',
           { className: 'mps-report-actions' },
-          plan &&
-            h(
-              'span',
-              { className: 'wf-result-scope' },
-              `整轮 ${plan.summary.totalRows} · 筛选 ${reportRows.length} 条`,
-            ),
-          plan &&
-            h(
-              CalculationHelp,
-              { label: '范围说明', title: '结果与下载范围' },
-              h(
-                'p',
-                null,
-                `整轮按需求单品月份统计。当前筛选含 ${demandRows.length} 个需求单品月份及调拨承接生产记录。`,
-              ),
-              h(
-                'p',
-                null,
-                '结果明细与分层汇总下载包含当前筛选的全部记录，不限当前页。分类问题下载另受问题分类筛选；各分类可重叠。',
-              ),
-            ),
           h(
             'span',
             { className: 'dc-card-note' },

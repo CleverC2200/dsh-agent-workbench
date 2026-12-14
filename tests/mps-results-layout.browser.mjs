@@ -139,7 +139,7 @@ test('约束按规则、适用范围和时间组织，核对值按月并列，�
   assert.equal(saved.effect.value, 0);
   assert.equal(saved.strength, '硬');
   assert.equal(saved.until, '');
-  assert.equal(saved.observations[0].value, 0);
+  assert.equal(saved.observations.find((row) => row.month === '2026-12').value, 0);
 });
 test('无设备关联需求折叠时不挂载，展开后每页25条并保留总量', async (t) => {
   const page = await pageFor(t);
