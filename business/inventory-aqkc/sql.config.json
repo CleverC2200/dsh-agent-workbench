@@ -13687,6 +13687,93 @@
         "kind": "dates"
       }
     },
+    "snapshot.freeze-stock": {
+      "title": "冻结产品清单库存明细",
+      "plugins": ["aqkc"],
+      "grain": ["base", "sku"],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "month",
+          "type": "string",
+          "example": "2026-10-01",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p2": {
+          "name": "inventory_version",
+          "type": "string",
+          "example": "滚动",
+          "required": true,
+          "nullable": false,
+          "enum": ["月初", "滚动", "纠偏"]
+        },
+        "gea_p3": {
+          "name": "stock_date",
+          "type": "string",
+          "example": "2026-10-13",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p5": {
+          "name": "bases",
+          "type": "array",
+          "example": ["郑州"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1
+        },
+        "gea_p6": {
+          "name": "stock_month",
+          "type": "string",
+          "example": "2026-10-01",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p90001": {
+          "name": "summary_batch_id",
+          "type": "string",
+          "nullable": false
+        },
+        "gea_p7": {
+          "name": "skus",
+          "type": "array",
+          "example": ["10000055"],
+          "required": true,
+          "nullable": false,
+          "items": "string",
+          "minItems": 1,
+          "maxItems": 17
+        }
+      },
+      "request": {
+        "sql": "SELECT m.belong_base AS base, m.sku AS sku, m.material_name AS material_name, m.category AS category,\n       CAST(m.inventory AS DECIMAL(38, 1)) AS inventory, CAST(m.daily_demand AS DECIMAL(30, 11)) AS daily_demand,\n       CAST(m.target AS DECIMAL(33, 11)) AS target, m.target_source_rows AS target_source_rows, m.stock_source_rows AS stock_source_rows\nFROM agents_inv_base_sku_day AS m\nWHERE m.inv_batch_id = :gea_p90001 AND m.inv_variant_id = CONCAT('BASE_STOCK:', :gea_p2)\n  AND m.month = :gea_p1 AND m.stock_date = :gea_p3 AND m.stock_date >= :gea_p6\n  AND m.belong_base IN (:gea_p5) AND m.sku IN (:gea_p7)\n  AND (m.stock_source_rows > 0 OR m.target_source_rows > 0)\nORDER BY m.belong_base, m.sku LIMIT 200",
+        "includeTotal": false,
+        "parameters": {
+          "gea_p1": "2026-10-01",
+          "gea_p2": "滚动",
+          "gea_p3": "2026-10-13",
+          "gea_p5": ["郑州"],
+          "gea_p6": "2026-10-01",
+          "gea_p90001": "UNPUBLISHED_BATCH",
+          "gea_p7": ["10000055"]
+        }
+      },
+      "resultColumns": [
+        "base",
+        "sku",
+        "material_name",
+        "category",
+        "inventory",
+        "daily_demand",
+        "target",
+        "target_source_rows",
+        "stock_source_rows"
+      ]
+    },
     "snapshot.base-over60-sku-count": {
       "title": "基地超60天库存SKU按所选范围去重",
       "plugins": ["aqkc", "fc", "qll", "aps"],

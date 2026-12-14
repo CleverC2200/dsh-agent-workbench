@@ -702,6 +702,23 @@ test('基地冻结候选跟随基地库存的发布批次和月初回退版本',
       assert.equal(values.month, batch.target_month);
       assert.equal(values.inventory_version, batch.default_inventory_version);
       assert.deepEqual(values.bases, ['华东']);
+      if (queryId === 'snapshot.freeze-stock') {
+        assert.deepEqual(values.skus, ['10000055']);
+        assert.match(_request.sql, /m.sku IN \(:gea_p7\)/);
+        assert.match(_request.sql, /LIMIT 200$/);
+        return response([
+          {
+            ...Object.fromEntries(columns.map((key) => [key, null])),
+            base: '华东',
+            sku: '10000055',
+            inventory: 10,
+            daily_demand: 2,
+            target: 20,
+            target_source_rows: 1,
+            stock_source_rows: 1,
+          },
+        ]);
+      }
       if (queryId === 'snapshot.page.base-stock.count') return response([{ total: 1 }]);
       assert.ok(
         ['snapshot.page.base-stock', 'snapshot.page.sku-detail.atomic'].includes(queryId),
@@ -733,6 +750,15 @@ test('基地冻结候选跟随基地库存的发布批次和月初回退版本',
       { ...options, signal },
     );
     const candidates = await readTurnoverCandidates(['华东基地'], signal, options);
+    const catalog = await readTurnoverCandidates(['华东基地'], signal, {
+      ...options,
+      skuFilter: ['10000055'],
+      includeBelowThreshold: true,
+    });
+    assert.deepEqual(
+      catalog.rows.map((row) => [row.sku, row.days]),
+      [['10000055', 5]],
+    );
     assert.equal(candidates.date, batch.stock_date);
     assert.equal(candidates.threshold, 20);
     assert.deepEqual(candidates.plan, { month: '2026-12-01', version: '月初' });
