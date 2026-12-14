@@ -1078,7 +1078,7 @@
 }
 .dc-version-compare table {
   table-layout: fixed;
-  min-width: 480px;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 .dc-version-compare th:first-child {

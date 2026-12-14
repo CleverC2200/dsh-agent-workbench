@@ -303,3 +303,37 @@ test('产品与版本表单在全宽和分屏按字段关系并排，正文与�
   await expect(version.getByLabel('参考版本', { exact: true })).toBeVisible();
   await version.press('Escape');
 });
+
+test('版本对比在宽窗和520分屏保留正文留白与完整选择框', async (t) => {
+  const { page, frame } = await fixture(t);
+  for (const width of [1280, 680, 520]) {
+    await page.setViewportSize({ width: width + 300, height: 800 });
+    await page.evaluate((contentWidth) => {
+      document.querySelector('#root').style.cssText = 'width:100%;height:100%;margin-left:0';
+      document.querySelector('iframe').style.width = `${contentWidth}px`;
+    }, width);
+    await frame.getByRole('button', { name: '版本对比', exact: true }).click();
+    const dialog = frame.getByRole('dialog', { name: '版本对比', exact: true });
+    const bounds = await dialog.locator('.dc-dialog-body').evaluate((body) => {
+      const content = body.firstElementChild;
+      const select = body.querySelector('select');
+      const rect = select.getBoundingClientRect();
+      const contentRect = content.getBoundingClientRect();
+      const style = getComputedStyle(content);
+      return {
+        clientWidth: body.clientWidth,
+        scrollWidth: body.scrollWidth,
+        selectRight: rect.right,
+        contentRight: contentRect.right - parseFloat(style.paddingRight),
+        selectLeft: rect.left,
+        contentLeft: contentRect.left + parseFloat(style.paddingLeft),
+      };
+    });
+    assert.ok(bounds.scrollWidth <= bounds.clientWidth, `${width}px: ${JSON.stringify(bounds)}`);
+    assert.ok(bounds.selectRight <= bounds.contentRight + 1, `${width}px: select clips padding`);
+    assert.ok(bounds.selectLeft >= bounds.contentLeft - 1, `${width}px: select clips padding`);
+    await expect(dialog.getByLabel('对比版本选择', { exact: true })).toBeVisible();
+    await capture(page, `version-compare-${width}`);
+    await dialog.press('Escape');
+  }
+});

@@ -56,3 +56,30 @@ test('约束月份保留合法修改与清空保存，无效编辑不会保存�
   await expect(dialog.getByRole('button', { name: '保存约束', exact: true })).toBeDisabled();
   assert.equal(await page.evaluate(() => window.saved.constraints.rules.local[0].from), '2027-03');
 });
+
+test('所有来源核对完成时收起进度且不显示待处理标题', async (t) => {
+  const bundle = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      contents: `import React from 'react';import {createRoot} from 'react-dom/client';
+        import {createLoadingProgress} from './static/mps/source/loading-progress.js';
+        const Progress=createLoadingProgress(React);
+        createRoot(document.getElementById('root')).render(React.createElement(Progress,{connected:true,primary:[{name:'产品清单',pending:false,status:'已读取'},{name:'发货快照',pending:false,status:'已读取'}]}));`,
+    },
+    bundle: true,
+    write: false,
+    platform: 'browser',
+    format: 'iife',
+  });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<main id="root"></main>');
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  const progress = page.getByRole('region', { name: '数据加载进度' });
+  await expect(progress.getByText('数据核对完成', { exact: true })).toBeVisible();
+  await expect(progress.getByRole('status')).toHaveText('数据已核对');
+  await expect(progress.getByRole('progressbar')).toHaveCount(0);
+  await expect(progress.getByText('数据来源待处理', { exact: true })).toHaveCount(0);
+  await expect(progress.getByRole('listitem')).toHaveCount(0);
+});
