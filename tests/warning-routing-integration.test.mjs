@@ -774,7 +774,8 @@ test('后台暂停跳过通知，主动恢复只启动一次领取并带原会�
   await service.api({ op: 'list' });
   assert.equal(requests.length, 1);
   await service.api({ op: 'recheck-warning-access' });
-  await tick(0);
+  for (let i = 0; i < 50 && requests.filter((x) => x.operation === 'poll').length < 3; i++)
+    await tick(0);
   await tick(1000);
   assert.equal(requests.filter((x) => x.operation === 'poll').length, 3);
   const receipts = requests.filter((x) => x.operation === 'complete');
@@ -846,7 +847,11 @@ test('预警轮询网络失败后等满20分钟再重试', async (t) => {
       throw Error('offline');
     },
   });
-  for (const [ms, expected] of [[1000, 1], [20 * 60_000 - 1, 1], [1, 2]]) {
+  for (const [ms, expected] of [
+    [1000, 1],
+    [20 * 60_000 - 1, 1],
+    [1, 2],
+  ]) {
     t.mock.timers.tick(ms);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(polls, expected);
