@@ -2,7 +2,7 @@ import { renderTablePagination } from './report-page.js';
 import { createBatchEdit } from './batch-edit.js';
 import { createStepViewState, useStepViewField } from './step-view-state.js';
 import {
-  compareBusinessRows,
+  sortBusinessRows,
   compareBusinessValues,
   orderedTableEntries,
   createTablePresentation,
@@ -2318,16 +2318,29 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const needsWorkflow =
       step !== 'ship' &&
       (Boolean(workflowStep.current.step) || step === 'masterdata' || hasBaseSkuAdjustment);
-    const workflowResult = react.useMemo(
-      () =>
-        needsWorkflow
-          ? buildMpsWorkflow(draft, currentRelations, currentShipment, undefined, categorySources)
-          : null,
-      [needsWorkflow, draft, currentRelations, currentShipment, categorySources],
-    );
     const lastWorkflowResult = react.useRef(null);
+    const workflowResult = react.useMemo(() => {
+      if (!needsWorkflow) return null;
+      const previous = lastWorkflowResult.current;
+      if (
+        previous?.scope === workflowScope &&
+        previous.draft === draft &&
+        previous.relations === currentRelations &&
+        previous.shipment === currentShipment &&
+        previous.categorySources === categorySources
+      )
+        return previous.result;
+      return buildMpsWorkflow(draft, currentRelations, currentShipment, undefined, categorySources);
+    }, [needsWorkflow, workflowScope, draft, currentRelations, currentShipment, categorySources]);
     if (workflowResult)
-      lastWorkflowResult.current = { scope: workflowScope, result: workflowResult };
+      lastWorkflowResult.current = {
+        scope: workflowScope,
+        draft,
+        relations: currentRelations,
+        shipment: currentShipment,
+        categorySources,
+        result: workflowResult,
+      };
     const retainedWorkflowResult =
       lastWorkflowResult.current?.scope === workflowScope
         ? lastWorkflowResult.current.result
@@ -2413,10 +2426,18 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         draft.month,
       ],
     );
-    const categoryProducts = productViews.filter(
-      ({ display }) =>
-        canonicalBaseName(display['基地']) !== 'ODM' &&
-        matchesCategories(display['大类'], selectedCategories),
+    const categoryProducts = react.useMemo(
+      () =>
+        sortBusinessRows(
+          productViews.filter(
+            ({ display }) =>
+              canonicalBaseName(display['基地']) !== 'ODM' &&
+              matchesCategories(display['大类'], selectedCategories),
+          ),
+          undefined,
+          (entry) => entry.display,
+        ),
+      [productViews, selectedCategories],
     );
     const exportedProductSourceRows = react.useMemo(
       () =>
@@ -2425,17 +2446,20 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         ),
       [draft.productRaw, selectedCategories],
     );
-    const filteredProducts = [...categoryProducts]
-      .sort((left, right) => compareBusinessRows(left.display, right.display))
-      .filter(({ display, labels, replacementCodes, targetBases, sourcePeriods }) =>
-        [
-          ...Object.values(display),
-          ...labels,
-          ...replacementCodes,
-          ...targetBases,
-          ...sourcePeriods,
-        ].some((value) => value.includes(search)),
-      );
+    const filteredProducts = react.useMemo(
+      () =>
+        categoryProducts.filter(
+          ({ display, labels, replacementCodes, targetBases, sourcePeriods }) =>
+            [
+              ...Object.values(display),
+              ...labels,
+              ...replacementCodes,
+              ...targetBases,
+              ...sourcePeriods,
+            ].some((value) => value.includes(search)),
+        ),
+      [categoryProducts, search],
+    );
     const selectedProduct = productDetails === null ? null : productViews[productDetails];
     react.useEffect(
       () => setProductPage(0),
