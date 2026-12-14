@@ -27,7 +27,10 @@ import {
   SubmissionSourceError,
 } from './models/salesPlanPreflightModel.ts';
 import { salesPlanAccessForRow, type SalesPlanAccess } from './models/salesPlanAccessModel.ts';
-import type { RegionalApprovalLiveRow } from './regionalApprovalQueryModel.ts';
+import {
+  approvalCustomerName,
+  type RegionalApprovalLiveRow,
+} from './regionalApprovalQueryModel.ts';
 import { actionErrorText } from './RegionalApprovalLiveActionDialog.tsx';
 import styles from './RegionalApprovalActionDialog.module.css';
 
@@ -50,14 +53,10 @@ export type BatchActionOutcome = {
   planId: string;
   label: string;
 
-  context?: string;
   status: 'success' | 'failed' | 'skipped' | 'pending';
 
   detail?: string;
 };
-
-const planLabel = (row: RegionalApprovalLiveRow) =>
-  row.dealerName?.trim() || row.orgName?.trim() || row.planId;
 
 const planContext = (row: RegionalApprovalLiveRow) =>
   [row.areaName, row.provinceName, row.orgName]
@@ -134,7 +133,12 @@ const RegionalApprovalBatchActionDialog: React.FC<{
   const pendingMessage =
     outcomes
       ?.filter((outcome) => outcome.status === 'pending')
-      .map((outcome) => outcome.detail)
+      .map((outcome) =>
+        t('common.assistantSurface.regionalApproval.liveSubmit.pendingNotice', {
+          plan: outcome.label,
+          reason: outcome.detail,
+        }),
+      )
       .join('；') ?? '';
   useEffect(
     () => onPendingChange?.(pending, pendingMessage),
@@ -152,7 +156,7 @@ const RegionalApprovalBatchActionDialog: React.FC<{
     item: BatchActionItem,
     attempt?: SalesPlanActionAttempt,
   ): Promise<BatchActionOutcome> => {
-    const label = planLabel(item.row);
+    const label = approvalCustomerName(item.row, t);
     let reason = 'resultUnconfirmed';
     try {
       const detail = await salesPlan.detail.invoke({ planId: item.row.planId });
@@ -160,7 +164,6 @@ const RegionalApprovalBatchActionDialog: React.FC<{
         return {
           planId: item.row.planId,
           label,
-          context: planContext(item.row),
           status: 'success',
         };
       if (detail.currentVersion.id !== item.row.versionId) reason = 'resultVersionChanged';
@@ -170,12 +173,8 @@ const RegionalApprovalBatchActionDialog: React.FC<{
     return {
       planId: item.row.planId,
       label,
-      context: planContext(item.row),
       status: 'pending',
-      detail: t('common.assistantSurface.regionalApproval.liveSubmit.pendingNotice', {
-        plan: label,
-        reason: t(`common.assistantSurface.regionalApproval.liveSubmit.errors.${reason}`),
-      }),
+      detail: t(`common.assistantSurface.regionalApproval.liveSubmit.errors.${reason}`),
     };
   };
 
@@ -199,13 +198,11 @@ const RegionalApprovalBatchActionDialog: React.FC<{
         collected.push(await checkResult(item, attempts.current.get(item.row.planId)));
         continue;
       }
-      const label = planLabel(item.row);
-      const context = planContext(item.row) || undefined;
+      const label = approvalCustomerName(item.row, t);
       if (!item.access?.allowedActions.includes(kind)) {
         collected.push({
           planId: item.row.planId,
           label,
-          ...(context ? { context } : {}),
           status: 'skipped',
           detail: skipText(item),
         });
@@ -306,7 +303,6 @@ const RegionalApprovalBatchActionDialog: React.FC<{
         collected.push({
           planId: item.row.planId,
           label,
-          ...(context ? { context } : {}),
           status: 'success',
         });
       } catch (error) {
@@ -319,7 +315,6 @@ const RegionalApprovalBatchActionDialog: React.FC<{
         collected.push({
           planId: item.row.planId,
           label,
-          ...(context ? { context } : {}),
           status: actionSubmitted && classified.retrySameIntent ? 'pending' : 'failed',
           detail:
             error instanceof SubmissionSourceError
@@ -409,7 +404,7 @@ const RegionalApprovalBatchActionDialog: React.FC<{
             <ul className={styles.businessChecksum} data-testid="regional-approval-batch-items">
               {items.map((item) => (
                 <li key={item.row.planId}>
-                  <strong>{planLabel(item.row)}</strong>
+                  <strong>{approvalCustomerName(item.row, t)}</strong>
                   {planContext(item.row) ? <span> · {planContext(item.row)}</span> : null}
                   {item.access?.allowedActions.includes(kind) ? (
                     mixedReject ? (
@@ -494,12 +489,11 @@ const RegionalApprovalBatchActionDialog: React.FC<{
                     <strong>{outcome.label}</strong>
                     <span>
                       {' '}
-                      · {outcome.planId} ·{' '}
+                      ·{' '}
                       {t(
                         `common.assistantSurface.regionalApproval.liveBatch.status.${outcome.status}`,
                       )}
                     </span>
-                    {outcome.context ? <span> · {outcome.context}</span> : null}
                     {outcome.detail && <span> · {outcome.detail}</span>}
                   </li>
                 ))}

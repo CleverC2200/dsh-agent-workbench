@@ -571,7 +571,7 @@ test(
     await page.getByRole('button', { name: '通过', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await expect(
-      dialog.getByText('计划版本已变化：选中版本 v1，当前版本 v1-new', { exact: false }),
+      dialog.getByText('计划版本已变化，请刷新列表后重新选择', { exact: false }),
     ).toBeVisible();
     await dialog.getByRole('button', { name: '刷新列表并重新选择', exact: true }).click();
     await expect(dialog).toHaveCount(0);

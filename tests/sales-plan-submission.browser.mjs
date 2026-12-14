@@ -27,11 +27,12 @@ const version=(id,status)=>({id:'v'+id,planId:planId(id),periodId:period.periodI
 const versions=Object.fromEntries([['1',1],['2',7],['3',1]].map(([id,status])=>[planId(id),version(id,status)]));
 const sku=(v)=>({id:'s'+v.id,versionId:v.id,skuCode:'789',productCategName:'Category',baseQty:v.orderType==='Z'?'-4.125':'1.000',qty:'2.000',amt:'24.68',adjAddQty:'0',adjCutQty:'0',price:'12.3400',regionConfirmedQty:v.status===7?'1.250':null,regionConfirmedAmount:v.status===7?'15.43':null});
 const access=(v)=>({versionId:v.id,status:v.status,policy:'role-visible-v1',allowedActions:['APPROVE','REJECT'],roleActions:[{role:v.status===4?'category':'region',allowedActions:['APPROVE','REJECT']}],snapshotHash:'a'.repeat(64),approvalRole:'region',roleContractSupported:true});
-const item=(id,kind)=>({kind,planId:planId(id),versionId:'v'+id,label:'组织'+id,period,row:{...versions[planId(id)],versionId:'v'+id,dealerName:'客户'+id},approvalRole:'region',...(kind==='approve'?{row:{...versions[planId(id)],versionId:'v'+id},access:access(versions[planId(id)])}:{})});
+const item=(id,kind)=>({kind,planId:planId(id),versionId:'v'+id,period,row:{...versions[planId(id)],versionId:'v'+id,dealerName:'客户'+id,orgName:'组织'+id},approvalRole:'region',...(kind==='approve'?{access:access(versions[planId(id)])}:{})});
 const scenario=new URL(location.href).searchParams.get('scenario');
 const dmsRejection='DMS回写失败: SKU 10003581 确认数量必须为整数，且数量及合计不能超出Integer范围。请核对 payload.confirmQty、当前销售计划的各 SKU 确认数量，以及汇总数量后重新提交。';
 const items=['approve','dms','unknown','readback-mixed'].includes(scenario)?[item('1','approve'),item('3','approve')]:['resubmit','resubmit-unknown','channel','signed-out-source'].includes(scenario)?[item('2','resubmit')]:[item('1','approve'),item('2','resubmit')];
 if(scenario==='with-skip')items.splice(0,items.length,item('1','approve'),{...item('3','skip'),reason:'计划已完成审批，本次跳过。'});
+if(scenario==='with-skip')items[0].row.dealerName=' ';
 if(scenario==='readback')items.splice(0,items.length,item('1','approve'));
 const completionScenarios=['dms-complete','dms-progressed','dms-unknown-complete','pending-check','pending-version'];
 if(completionScenarios.includes(scenario)) { versions[planId('1')].status=4; const current=item('1','approve');current.row.dealerName='西藏鸿歌';current.access={...current.access,approvalRole:'category'};items.splice(0,items.length,current); }
@@ -175,7 +176,8 @@ test(
   async (t) => {
     const { page, dialog } = await openConfirmation(t, 'confirmation');
     await expect(dialog.locator('input')).toHaveCount(0);
-    await expect(dialog).toContainText('客户2');
+    await expect(dialog.getByText('客户2', { exact: true })).toBeVisible();
+    await expect(dialog).not.toContainText(/p-jxs-|组织2/);
     await expect(dialog).toContainText('789');
     await expect(dialog).not.toContainText('790');
     await expect(dialog.locator('strong').filter({ hasText: /¥37\.02/ })).toHaveText(
@@ -336,11 +338,11 @@ for (const scenario of ['dms', 'unknown'])
   });
 
 for (const [scenario, message] of [
-  ['old-version', '计划版本已变化：选中版本 v1，当前版本 v1-new'],
-  ['status-changed', '审批状态已变化：选中状态 1，当前状态 2'],
+  ['old-version', '计划版本已变化，请刷新列表后重新选择'],
+  ['status-changed', '审批状态已变化，请刷新列表后重新选择'],
   ['inactive-version', '选中的计划版本已失效'],
-  ['period-changed', '计划周期不一致：所选周期 20261001，当前周期 20261101'],
-  ['sku-version', 'SKU 789 的所属版本不一致：应为 v1，实际为 other-version'],
+  ['period-changed', '计划周期不一致，请刷新列表并核对计划月份'],
+  ['sku-version', 'SKU 789 的所属版本不一致，请刷新列表后重新核对'],
   ['sku-price', 'SKU 789 的单价已变化：原值 12.3400，当前值 13.00'],
   ['access-changed', '当前审批节点已不能通过这笔计划'],
   ['stale-draft', '本地草稿已过期，与当前计划明细不一致'],
@@ -348,6 +350,7 @@ for (const [scenario, message] of [
   test('submission preflight identifies ' + scenario, async (t) => {
     const { page, dialog } = await openConfirmation(t, scenario, { blocked: true });
     await expect(dialog.getByText(message, { exact: false }).first()).toBeVisible();
+    await expect(dialog).not.toContainText(/p-jxs-|v1-new|other-version/);
     await expect(dialog.getByText(/样例数据/)).toHaveCount(0);
     await expect(dialog.getByRole('button', { name: '确认提交', exact: true })).toBeDisabled();
     assert.equal(await page.evaluate(() => window.actions.length + window.submissions.length), 0);
@@ -384,9 +387,12 @@ test('expired draft recovery keeps storage and drops stale local adjustments bef
 test('version change after preview names the conflict and does not send an action', async (t) => {
   const { page, dialog } = await openConfirmation(t, 'late-version');
   await dialog.getByRole('button', { name: '确认提交', exact: true }).click();
-  await expect(
-    dialog.getByText('计划版本已变化：选中版本 v1，当前版本 v1-new', { exact: false }),
-  ).toBeVisible();
+  for (const name of ['客户1', '客户2']) {
+    await expect(dialog.getByRole('region', { name, exact: true })).toContainText(
+      '计划版本已变化，请刷新列表后重新选择',
+    );
+  }
+  await expect(dialog).not.toContainText(/p-jxs-|v1-new|v2-new/);
   assert.equal(await page.evaluate(() => window.actions.length + window.submissions.length), 0);
 });
 
@@ -440,6 +446,8 @@ test('mixed selection reports terminal plans as skipped without sending them', a
   assert.equal(await page.evaluate(() => window.actions.length), 1);
   assert.equal(await page.evaluate(() => window.submissions.length), 0);
   await expect(dialog.getByText('跳过', { exact: true })).toBeVisible();
+  await expect(dialog).toContainText('未提供客户名称');
+  await expect(dialog).not.toContainText('p-jxs-');
   await expect(dialog).toContainText('计划已完成审批，本次跳过。');
 });
 
@@ -457,7 +465,8 @@ test('pending check identifies the customer and only reads until the matching ve
   const { page, dialog } = await openConfirmation(t, 'pending-check');
   await dialog.getByRole('button', { name: '确认提交', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.pending)).toBe(true);
-  await expect(dialog).toContainText('西藏鸿歌：');
+  await expect(dialog.getByText('西藏鸿歌', { exact: true })).toBeVisible();
+  await expect(dialog).not.toContainText(/p-jxs-|组织1/);
   await expect(dialog).toContainText('尚未查到');
   await dialog.getByRole('button', { name: '核对提交结果', exact: true }).click();
   assert.equal(await page.evaluate(() => window.actions.length), 1);
