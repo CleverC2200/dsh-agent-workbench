@@ -30,9 +30,9 @@ const output = await build({
     window.showEvaluation=()=>{
       result.plan.rows.forEach(row=>{row.planMissing=[];row.reportIssueKinds=[];row.unfulfilled=0});
       const rows=result.plan.rows.filter(row=>row.month==='2026-12');
-      rows[0].planMissing=['缺来源'];rows[0].unfulfilled=2;rows[1].unfulfilled=3;
+      rows[0].planMissing=['缺来源'];rows[0].reportMissing=['缺来源'];rows[0].unfulfilled=2;rows[1].unfulfilled=3;
       rows[0].reportIssueKinds=['缺产线产能'];rows[2].reportIssueKinds=['缺产线产能'];
-      result.plan.rows.push({...rows[0],id:'duplicate',planMissing:[],unfulfilled:0,reportIssueKinds:['非阻断提示']});
+      result.plan.rows.push({...rows[0],id:'duplicate',planMissing:[],reportMissing:[],unfulfilled:0,reportIssueKinds:['非阻断提示']});
       result.plan.reportIssues=[rows[0],rows[2]].map(row=>({...row,kind:'缺产线产能',reason:'待补产能',sourceTable:'离线样本',sourceFields:'产能'}));
       root.render(h(Provider,{draft:sample.draft},h(Evaluation,{step:'report',draft:sample.draft,currentEvaluation:{at:'验收',result},filters:{month:'2026-12',onlyMissing:true},table,card,numberText:v=>v??'待补'})));
     };
@@ -169,6 +169,10 @@ test('异常分类总数去重，数量可打开对应明细并保留月份范�
   await expect(summary).toContainText('异常合计 3');
   await expect(summary.getByRole('button', { name: '未评估 1', exact: true })).toBeVisible();
   await expect(summary.getByRole('button', { name: '报表问题 2', exact: true })).toBeVisible();
+  await summary.getByRole('button', { name: '未评估 1', exact: true }).click();
+  await expect(page.getByRole('table', { name: '异常单品明细', exact: true })).toContainText(
+    '缺来源',
+  );
   await summary.getByRole('button', { name: '供应不足 2', exact: true }).click();
   const details = page.getByRole('table', { name: '异常单品明细', exact: true });
   await expect(details.locator('tbody tr')).toHaveCount(2);

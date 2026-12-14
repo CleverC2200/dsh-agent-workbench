@@ -1088,6 +1088,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
             ? {
                 ...row,
                 planMissing: [...new Set([...previous.planMissing, ...row.planMissing])],
+                reportMissing: [...new Set([...reportMissing(previous), ...reportMissing(row)])],
                 unfulfilled: Math.max(previous.unfulfilled ?? 0, row.unfulfilled ?? 0),
                 reportIssueKinds: [
                   ...new Set([
