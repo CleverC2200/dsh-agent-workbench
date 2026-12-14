@@ -10,7 +10,6 @@ export function forecastCalendar(start: string) {
     return {
       date: date.toISOString().slice(0, 10),
       month: end.toISOString().slice(0, 7) + '-01',
-      divisor: end.getUTCDate(),
       versions: next ? ['月初', '滚动'] : ['纠偏', '月初'],
     };
   });
@@ -34,16 +33,11 @@ export function forecast(
     const qty = quantity(row.qty);
     return total === null || qty === null ? null : total + qty;
   }, 0);
-  return calendar.map(({ date, month, divisor, versions }, index) => {
+  return calendar.map(({ date, month, versions }, index) => {
     const available = plans.filter((r) => r.base === item.base && r.plan_month === month);
     const version = versions.find((v) => available.some((r) => r.version_name === v));
     const rows = available.filter((r) => matches(r) && version && r.version_name === version);
-    const sales = quantity(rows[0]?.sales),
-      transfers = quantity(rows[0]?.transfers);
-    const demand =
-      rows.length === 1 && sales !== null && transfers !== null
-        ? (sales + transfers * 0.5) / divisor
-        : null;
+    const demand = rows.length === 1 ? quantity(rows[0].daily_demand) : null;
     const orders = production.filter(
       (r) => matches(r) && r.production_day === date.replaceAll('-', ''),
     );

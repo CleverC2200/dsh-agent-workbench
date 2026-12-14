@@ -13741,7 +13741,7 @@
         }
       },
       "request": {
-        "sql": "WITH revisions AS (\n SELECT t.belong_base AS base, t.year_month AS plan_month, t.inventory_version AS version_name, MAX(t.start_date) AS revision\n FROM agents_scm_goods_inventory_turnover_data_m AS t\n WHERE t.year_month IN (:gea_p1) AND t.belong_base IN (:gea_p2)\n AND t.start_date <> '' AND t.start_date <= :gea_p3 AND NULLIF(TRIM(t.material_code), '') IS NOT NULL\n AND t.inventory_version IN ('月初','纠偏','滚动')\n GROUP BY t.belong_base,t.year_month,t.inventory_version\n), inputs AS (\n SELECT r.base AS base,r.plan_month AS plan_month,r.version_name AS version_name,t.material_code AS sku,\n CASE WHEN t.inventory_version='月初' THEN t.main_sales_plan_v1 WHEN t.inventory_version='纠偏' THEN t.main_sales_plan_adj ELSE t.roll_sales_plan END AS sales,\n CASE WHEN t.inventory_version='月初' THEN t.transfer_out_plan_v1 WHEN t.inventory_version='纠偏' THEN t.transfer_out_plan_adj ELSE t.transfer_out_plan_roll END AS transfers\n FROM revisions AS r LEFT JOIN agents_scm_goods_inventory_turnover_data_m AS t\n ON t.year_month=r.plan_month AND t.year_month IN (:gea_p1) AND t.belong_base=r.base AND t.inventory_version=r.version_name AND t.start_date=r.revision\n AND t.material_code IN (:gea_p4) AND CONCAT(t.belong_base, ':', t.material_code) IN (:gea_p5)\n)\nSELECT i.base AS base,i.plan_month AS plan_month,i.version_name AS version_name,i.sku AS sku,\n CASE WHEN COUNT(i.sales)=COUNT(*) AND MIN(i.sales)=MAX(i.sales) THEN MIN(i.sales) END AS sales,\n CASE WHEN COUNT(i.transfers)=COUNT(*) AND MIN(i.transfers)=MAX(i.transfers) THEN MIN(i.transfers) END AS transfers\nFROM inputs AS i GROUP BY i.base,i.plan_month,i.version_name,i.sku\nORDER BY i.base,i.plan_month,i.version_name,i.sku LIMIT 200",
+        "sql": "WITH revisions AS (\n SELECT t.belong_base AS base, t.year_month AS plan_month, t.inventory_version AS version_name, MAX(t.start_date) AS revision\n FROM agents_scm_goods_inventory_turnover_data_m AS t\n WHERE t.year_month IN (:gea_p1) AND t.belong_base IN (:gea_p2)\n AND t.start_date <> '' AND t.start_date <= :gea_p3 AND NULLIF(TRIM(t.material_code), '') IS NOT NULL\n AND t.inventory_version IN ('月初','纠偏','滚动')\n GROUP BY t.belong_base,t.year_month,t.inventory_version\n), inputs AS (\n SELECT r.base AS base,r.plan_month AS plan_month,r.version_name AS version_name,t.material_code AS sku,\n t.avg_daily_planned_demand AS daily_demand\n FROM revisions AS r LEFT JOIN agents_scm_goods_inventory_turnover_data_m AS t\n ON t.year_month=r.plan_month AND t.year_month IN (:gea_p1) AND t.belong_base=r.base AND t.inventory_version=r.version_name AND t.start_date=r.revision\n AND t.material_code IN (:gea_p4) AND CONCAT(t.belong_base, ':', t.material_code) IN (:gea_p5)\n)\nSELECT i.base AS base,i.plan_month AS plan_month,i.version_name AS version_name,i.sku AS sku,\n CASE WHEN COUNT(i.daily_demand)=COUNT(*) AND MIN(i.daily_demand)=MAX(i.daily_demand) THEN MIN(i.daily_demand) END AS daily_demand\nFROM inputs AS i GROUP BY i.base,i.plan_month,i.version_name,i.sku\nORDER BY i.base,i.plan_month,i.version_name,i.sku LIMIT 200",
         "includeTotal": false,
         "parameters": {
           "gea_p1": ["2026-12-01"],
@@ -13751,7 +13751,7 @@
           "gea_p5": ["华东:10000055"]
         }
       },
-      "resultColumns": ["base", "sku", "plan_month", "version_name", "sales", "transfers"]
+      "resultColumns": ["base", "sku", "plan_month", "version_name", "daily_demand"]
     },
     "forecast.production": {
       "title": "基地预计完工排产",
