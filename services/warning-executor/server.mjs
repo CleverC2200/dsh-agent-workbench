@@ -1,3 +1,4 @@
+import { createSapProxy } from './sap-proxy.mjs';
 import { createFeishuWarningApp } from './feishu-app.mjs';
 import { createPlanningDailyReport, planningDailyHandler } from './planning-daily.mjs';
 import { createPlanningSync, validatePlanningEvents } from './planning-sync.mjs';
@@ -311,7 +312,10 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
     if (people.length !== 1) invalid('所选GEA账号不存在、未启用或当前无权查询', 403);
     return people[0];
   }
+  const sapProxy = createSapProxy({ environment, geaBase, sap: config.sap }, fetchImpl);
   async function client(req, input) {
+    if (input.operation === 'sap-status' || input.operation === 'sap-change')
+      return sapProxy(req, input);
     const owner = await identity(req);
     if (input.operation === 'feishu-status')
       return { enabled: feishu.configured(), appId: feishu.appId };
