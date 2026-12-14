@@ -93,7 +93,7 @@ body {
 }
 .ap-rail-brand span {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ap-ink-3);
   margin-top: 1px;
 }
@@ -157,7 +157,7 @@ body {
   font-weight: 600;
 }
 .ap-rail-group {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ap-ink-3);
   letter-spacing: 0.5px;
   font-weight: 600;
@@ -187,7 +187,7 @@ body {
   display: block;
 }
 .ap-rail-foot span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ap-ink-3);
   display: block;
   margin-top: 1px;
@@ -270,7 +270,7 @@ body {
   border-radius: 6px;
   background: #eff1f5;
   color: var(--ap-ink-3);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1;
   transition:
@@ -367,7 +367,7 @@ body {
   gap: 12px 16px;
 }
 .ap-stat-k {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ap-ink-3);
   margin-bottom: 3px;
 }
@@ -406,7 +406,7 @@ body {
   width: 54px;
 }
 .ap-pull-hint {
-  font-size: 11.3px;
+  font-size: 12px;
   color: var(--ap-ink-3);
   line-height: 1.6;
 }
@@ -436,7 +436,7 @@ body {
   border: 1px solid #e8ebf2;
 }
 .ap-periods-title {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ap-ink-3);
   margin-bottom: 9px;
@@ -479,7 +479,7 @@ body {
   box-shadow: 0 0 0 3px #c8352f1a;
 }
 .ap-period-tag {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ap-ink-3);
 }
 .ap-period-val {
@@ -492,7 +492,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 10.8px;
+  font-size: 12px;
   color: var(--workbench-selected-text);
 }
 .ap-period-eye svg {
@@ -547,7 +547,7 @@ body {
   border: 1.4px solid #d3d8e1;
   display: grid;
   place-items: center;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--ap-ink-3);
   flex: none;
 }
@@ -561,7 +561,7 @@ body {
   font-weight: 600;
 }
 .ap-step-txt {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ap-ink-3);
   margin-top: 4px;
   padding-left: 24px;
@@ -711,7 +711,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ap-ink-2);
   background: #f3f4f7;
   border: 1px solid var(--ap-line);
@@ -830,7 +830,7 @@ body {
 }
 .ap-sku {
   color: var(--ap-ink-3);
-  font-size: 11.8px;
+  font-size: 12px;
 }
 .ap-caret:after {
   content: '';
@@ -1025,7 +1025,7 @@ body {
   color: var(--ap-ink-2);
   display: grid;
   place-items: center;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 650;
 }
 .ap-skill-name {
@@ -1057,7 +1057,7 @@ body {
   gap: 10px;
 }
 .ap-road-phase {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.5px;
   color: var(--ap-ink-3);
@@ -1191,7 +1191,7 @@ body {
 
 .mps-relations {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
 }
 .mps-relations-scope,
@@ -1231,23 +1231,48 @@ body {
 .mps-relations button:hover:not(:disabled) {
   border-color: var(--workbench-brand);
 }
-.mps-relation-groups > button {
+.mps-relation-groups {
+  display: flex;
+  gap: 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--ap-line);
+  background: var(--workbench-surface);
+}
+.dc-page .mps-relation-groups > button {
+  flex: 1;
+  min-inline-size: 180px;
+  margin: 0;
   padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
   text-align: left;
   color: var(--ap-ink);
 }
 .mps-relation-groups > button[aria-selected='true'] {
   border-color: var(--workbench-brand);
+  background: var(--workbench-brand-soft);
+  color: var(--workbench-selected-text);
+}
+.mps-relation-groups > button:focus-visible {
+  outline-offset: -3px;
 }
 .mps-relation-groups .ap-card-head,
 .mps-relation-groups .ap-card-body {
   display: flex;
   justify-content: space-between;
   gap: 8px;
+  padding: 10px 12px 6px;
+  border: 0;
+  background: transparent;
 }
 .mps-relation-groups .ap-card-body {
   flex-wrap: wrap;
+  padding-block: 0 10px;
   color: var(--ap-ink-2);
+  font-size: 12px;
 }
 .mps-relations-tools input[type='search'] {
   flex: 1;
@@ -1268,12 +1293,6 @@ body {
   white-space: nowrap;
   text-align: left;
 }
-@container mps-board (max-width:700px) {
-  .mps-relation-groups {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 html[data-shared-workbench-toolbar] .ap-board-head {
   display: flex;
   align-items: center;
@@ -1322,6 +1341,6 @@ html[data-shared-workbench-toolbar] .ap-page-tabs {
   .ap-page-tab-step {
     width: 14px;
     height: 16px;
-    font-size: 10px;
+    font-size: 12px;
   }
 }

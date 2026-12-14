@@ -270,3 +270,36 @@ test('弹窗卸载不抢走父窗口或后来打开弹窗的焦点', async (t) =
   await compare.press('Escape');
   await expect(compare).toHaveCount(0);
 });
+
+test('产品与版本表单在全宽和分屏按字段关系并排，正文与底部操作可独立滚动', async (t) => {
+  const { page, frame } = await fixture(t);
+  await frame.getByRole('region', { name: '产品明细', exact: true }).locator('summary').click();
+  await frame.getByRole('button', { name: '新增产品', exact: true }).click();
+  const product = frame.getByRole('dialog', { name: '新增产品', exact: true });
+  for (const width of [1280, 680, 520]) {
+    await page.locator('#root').evaluate((root, width) => {
+      root.style.width = `${width + 300}px`;
+    }, width);
+    for (const [left, right] of [
+      ['产品编码', '产品名称'],
+      ['大类', '系列'],
+      ['物料组', '物料组名称'],
+      ['替换物料编码', '替换品名称'],
+    ]) {
+      const a = await product.getByLabel(left, { exact: true }).boundingBox();
+      const b = await product.getByLabel(right, { exact: true }).boundingBox();
+      assert.ok(
+        Math.abs(a.y - b.y) <= 1 && a.x + a.width < b.x,
+        `${width}px ${left}与${right}同行`,
+      );
+    }
+    await expect(product.getByRole('button', { name: '新增', exact: true })).toBeVisible();
+    await capture(page, `product-related-fields-${width}`);
+  }
+  await product.press('Escape');
+  await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
+  const version = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
+  await capture(page, 'version-related-fields-520');
+  await expect(version.getByLabel('参考版本', { exact: true })).toBeVisible();
+  await version.press('Escape');
+});

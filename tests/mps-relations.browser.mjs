@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdir } from 'node:fs/promises';
 import { expect } from '@playwright/test';
 import * as XLSX from 'xlsx-republish';
 import { authorPage } from './helpers/author-page.mjs';
@@ -169,6 +169,41 @@ async function version(frame, month) {
 test('fourth MPS step uses exact-code source relations, paginates the full set and keeps unconfirmed source labels', async (t) => {
   const { page, frame, view, contexts } = await relations(t);
   await expect(view).toContainText('共27条');
+  const firstTab = view.getByRole('tab', { name: /单品与候选隧道/ });
+  await firstTab.focus();
+  await firstTab.press('ArrowRight');
+  await expect(view.getByRole('tab', { name: /隧道与源系列/ })).toBeFocused();
+  await expect(view.getByRole('tab', { name: /隧道与源系列/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await view.getByRole('tab', { name: /隧道与源系列/ }).press('End');
+  await expect(view.getByRole('tab', { name: /基地与调拨/ })).toBeFocused();
+  await view.getByRole('tab', { name: /基地与调拨/ }).press('Home');
+  await expect(firstTab).toBeFocused();
+  if (process.env.MPS_RELATIONS_EVIDENCE) {
+    await mkdir(process.env.MPS_RELATIONS_EVIDENCE, { recursive: true });
+    for (const width of [1280, 680, 520]) {
+      await page.locator('#root').evaluate((root, width) => {
+        root.style.width = `${width + 300}px`;
+      }, width);
+      await expect
+        .poll(() => frame.locator('html').evaluate((element) => element.clientWidth))
+        .toBe(width);
+      await frame.locator('.ap-board-body').evaluate((element) => element.scrollTo(0, 0));
+      await page.screenshot({
+        path: `${process.env.MPS_RELATIONS_EVIDENCE}/relations-${width}.png`,
+      });
+      await frame.getByRole('button', { name: '页面说明', exact: true }).click();
+      await page.screenshot({
+        path: `${process.env.MPS_RELATIONS_EVIDENCE}/relations-help-${width}.png`,
+      });
+      await frame.getByRole('button', { name: '页面说明', exact: true }).click();
+    }
+    await page.locator('#root').evaluate((root) => {
+      root.style.width = '1500px';
+    });
+  }
   await expect(view.locator('tbody tr')).toHaveCount(25);
   await expect(view.locator('tbody tr').nth(0)).toContainText('产线候选甲');
   await expect(view.locator('tbody tr').nth(1)).toContainText('产线候选乙');

@@ -1945,7 +1945,7 @@ export function createShipment(
                   `(${calculation.hold ?? '待定'} ÷ (${passed} + ${calculation.shipDays ?? '待定'})) × ${calculation.shipmentFactor} × max(0, ${totalDays} − ${passed} − ${calculation.shipDays ?? '待定'}) + ${calculation.hold ?? '待定'}；预测日均${raw('forecastAverage')}，中间值不舍入。${fallback}`,
                 ],
           monthOrder: [
-            '月下单量取同发货基月、截止日、基地和SKU库存日报的 month_order_qty。来源读取成功但缺值时用0。',
+            '月下单量取同发货基月、截止日、基地和SKU的库存日报。来源读取成功但缺值时用0。',
             `${cutoff}；表内取值 ${raw('monthOrder')}${row.monthOrderMissing ? '（来源缺项，按0计算）' : ''}`,
           ],
           shipped: [
@@ -2229,7 +2229,7 @@ export function createShipment(
               h(
                 'p',
                 {},
-                '近30天日均发货直接读取截止日avg_30d_send。累计生产入库为月初至截止日produce_in_qty逐日合计，保留负数冲销；重复日或缺值时待定；入库日均=累计生产入库÷(截止日日号−1)，剩余自然天数保持原算法。',
+                '近30天日均发货直接读取截止日的近30天日均发货量。本月生产入库为月初至截止日逐日合计，保留负数冲销；重复日或缺值时待定；入库日均=累计生产入库÷(截止日日号−1)，剩余自然天数保持原算法。',
               ),
             ),
           ),
@@ -2339,6 +2339,19 @@ export function createShipment(
                   text: '导入人工预测',
                   read: readForecast,
                 }),
+              h(
+                'button',
+                {
+                  className: 'mps-download',
+                  onClick: () =>
+                    downloadCsv(
+                      `发货人工预测-${calculationMonth}-空白模板.csv`,
+                      forecastColumns,
+                      [],
+                    ),
+                },
+                '下载空白模板',
+              ),
               h(
                 'button',
                 {

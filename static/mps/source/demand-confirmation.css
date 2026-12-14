@@ -14,7 +14,7 @@
   color: var(--dc-text);
   background: var(--workbench-page);
   font:
-    12.5px/1.7 'Microsoft YaHei UI',
+    13px/1.65 'Microsoft YaHei UI',
     'PingFang SC',
     'Noto Sans CJK SC',
     Arial,
@@ -57,7 +57,7 @@
   display: inline-flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
 }
 .dc-page button,
 .dc-page input,
@@ -66,7 +66,7 @@
   max-width: 100%;
   padding: 4px 12px;
   border: 1px solid var(--dc-border);
-  border-radius: 3px;
+  border-radius: 6px;
   background: var(--workbench-surface);
   color: var(--workbench-body);
   font: inherit;
@@ -130,7 +130,7 @@
   border: 0;
   background: transparent;
   color: var(--workbench-selected-text);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .dc-page .dc-link.dc-danger {
   color: #e8334a;
@@ -149,7 +149,7 @@
 .dc-muted,
 .dc-card-note {
   color: var(--dc-muted);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .dc-page-head {
   position: sticky;
@@ -159,6 +159,9 @@
   padding: 0 24px;
   border-bottom: 1px solid var(--dc-border);
   background: var(--workbench-surface);
+}
+.dc-page-head:has(.dc-page-help:not([hidden])) {
+  position: relative;
 }
 .ap-app .ap-board-body {
   scroll-padding-top: 120px;
@@ -458,7 +461,7 @@
   border: 1px solid var(--dc-border);
   background: var(--workbench-muted-surface);
   color: var(--workbench-body);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 18px;
   white-space: nowrap;
   font-weight: 400;
@@ -473,7 +476,7 @@
   border-radius: 3px;
   background: var(--workbench-muted-surface);
   color: var(--workbench-muted);
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
 }
 .dc-card-foot {
@@ -484,7 +487,7 @@
   padding: 10px 18px;
   border-top: 1px solid var(--dc-border);
   color: var(--dc-muted);
-  font-size: 11.8px;
+  font-size: 12px;
 }
 .dc-page .dc-card-head > button {
   min-height: 28px;
@@ -611,7 +614,7 @@
   padding: 0;
   background: transparent;
   color: var(--dc-muted);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .dc-products > .dc-empty {
   margin: 12px 18px;
@@ -668,7 +671,7 @@
   font-size: 12px;
   white-space: nowrap;
 }
-.dc-product-form > .mps-month-field {
+.dc-version-form > .mps-month-field {
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
@@ -810,14 +813,14 @@
 .dc-period label {
   flex-direction: row;
   align-items: center;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 400;
 }
 .dc-page .dc-period select {
   min-height: 28px;
   height: 28px;
   padding: 0 8px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .dc-coverage {
   display: grid;
@@ -871,7 +874,7 @@
   display: block;
   margin-top: 3px;
   color: #7c8799;
-  font-size: 10.5px;
+  font-size: 12px;
 }
 .dc-page .dc-annual small details {
   display: inline;
@@ -960,14 +963,112 @@
   padding: 12px 20px;
   border-top: 1px solid var(--dc-border);
 }
-.dc-product-form {
+.dc-product-form,
+.dc-version-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
-.dc-product-form label:nth-child(3),
-.dc-product-form label:nth-child(8) {
-  grid-column: 1 / 3;
+.dc-product-form {
+  container-type: inline-size;
+}
+.dc-product-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0 0 16px;
+  border: 0;
+  border-bottom: 1px solid var(--dc-border);
+}
+.dc-product-fields:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.dc-product-fields legend {
+  padding: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.dc-product-form label,
+.dc-version-form label {
+  min-inline-size: 0;
+}
+.dc-product-form input,
+.dc-version-form :is(input, select) {
+  inline-size: 100%;
+}
+.dc-product-fields [data-product-field='基地'],
+.dc-version-form > :is(p, label:last-child) {
+  grid-column: 1 / -1;
+}
+.dc-product-fields [aria-invalid='true'] {
+  border-color: var(--workbench-danger, #b42335);
+}
+.dc-product-rule {
+  margin-top: 16px;
+  color: var(--dc-muted);
+}
+.dc-page .dc-product-rule summary {
+  cursor: pointer;
+  color: var(--workbench-body);
+}
+.dc-product-rule p {
+  margin-top: 8px;
+}
+.dc-product-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  color: var(--workbench-body);
+  background: var(--workbench-muted-surface);
+}
+.mps-cancel-confirmation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex-basis: 100%;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, #a57119 55%, var(--workbench-surface));
+  border-radius: 6px;
+  background: color-mix(in srgb, #a57119 8%, var(--workbench-surface));
+  color: var(--workbench-text);
+}
+.mps-cancel-confirmation > span {
+  flex: 1 1 240px;
+}
+.mps-budget-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.mps-budget-status > [role='status']:empty {
+  display: none;
+}
+.mps-budget-explanation summary {
+  cursor: pointer;
+  color: var(--workbench-body);
+}
+.mps-budget-explanation[open] {
+  flex-basis: 100%;
+}
+.mps-budget-explanation p {
+  margin-top: 8px;
+}
+.dc-page table[aria-label='大类需求总表'] > :is(thead, tbody) > tr > :first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background: var(--workbench-surface);
+}
+.dc-page table[aria-label='大类需求总表'] > thead > tr > :first-child {
+  background: var(--workbench-muted-surface);
 }
 .dc-dialog:has(table) {
   width: 880px;
@@ -1013,12 +1114,11 @@
     padding-left: 16px;
     padding-right: 16px;
   }
-  .dc-product-form {
+}
+@media (max-width: 440px) {
+  .dc-product-fields,
+  .dc-version-form {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .dc-product-form label:nth-child(3),
-  .dc-product-form label:nth-child(8) {
-    grid-column: auto;
   }
 }
 
@@ -1139,7 +1239,7 @@
 .sp-table th small {
   display: block;
   color: var(--workbench-muted);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 400;
 }
 .dc-page .sp-table td {
@@ -1197,7 +1297,7 @@
 .sp-count {
   margin-left: 6px;
   color: #878f9d;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 400;
 }
 .sp-code {
@@ -1373,7 +1473,7 @@
 }
 .dc-adjusted-mark {
   color: var(--dc-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 @media (max-width: 700px) {
   .dc-batch-actions {
@@ -1538,7 +1638,7 @@
   border-radius: 3px;
   background: #f2f3f5;
   color: #4e5969;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   line-height: 1.5;
   white-space: nowrap;
@@ -1569,6 +1669,7 @@
 .ap-app .wf-page .wf-table-scroll > table > thead th {
   position: static;
 }
+.ap-app .wf-page table[aria-label='大类需求总表'] > thead th:first-child,
 .ap-app .wf-page .wf-processed-table > thead th:first-child,
 .ap-app .wf-page .wf-plan-balances > table > thead th:is(:first-child, :nth-child(2), :last-child) {
   position: sticky;
@@ -1686,9 +1787,9 @@
 .dc-page .mps-report-details > summary {
   box-sizing: border-box;
   align-content: center;
-  min-block-size: 44px;
+  min-block-size: 48px;
   margin: 0;
-  padding: 10px 16px;
+  padding: 12px 16px;
   color: var(--dc-text);
   font-size: 13px;
   font-weight: 600;
