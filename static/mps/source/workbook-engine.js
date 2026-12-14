@@ -18,15 +18,20 @@ export async function runWorkbookTask(operation, payload, { onProgress = () => {
 function writeWorkbook(tables, onProgress) {
   const book = XLSX.utils.book_new();
   for (const { name, columns, rows } of tables) {
-    const sheet = XLSX.utils.aoa_to_sheet([
-      columns,
-      ...rows.map((row) => columns.map((column) => row[column] ?? '')),
-    ]);
+    const sheet = XLSX.utils.aoa_to_sheet(
+      [
+        columns,
+        ...rows.map((row) =>
+          columns.map((column, index) => (Array.isArray(row) ? row[index] : row[column]) ?? ''),
+        ),
+      ],
+      { dense: true },
+    );
     sheet['!cols'] = columns.map((column) => ({ wch: column.includes('名称') ? 36 : 18 }));
     columns.forEach((column, index) => {
       if (!column.endsWith('环比')) return;
       rows.forEach((_row, row) => {
-        const cell = sheet[XLSX.utils.encode_cell({ r: row + 1, c: index })];
+        const cell = sheet['!data'][row + 1]?.[index];
         if (cell?.t === 'n') cell.z = '0.00%';
       });
     });

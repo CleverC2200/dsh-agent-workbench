@@ -64,7 +64,9 @@ export function runWorkbookTask(operation, payload, { signal, onProgress = () =>
               .slice(start, start + 128)
               .map((row) =>
                 columns
-                  ? Object.fromEntries(columns.map((column) => [column, row[column] ?? '']))
+                  ? Array.isArray(row)
+                    ? row
+                    : columns.map((column) => row[column] ?? '')
                   : row,
               );
             await send({ type: 'rows', table, rows: chunk });
