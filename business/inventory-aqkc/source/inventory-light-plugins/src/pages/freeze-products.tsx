@@ -187,14 +187,14 @@ function ForecastChart({
         </button>
       )}
       <dialog className="forecast-dialog" ref={details} aria-labelledby={title}>
-        <form method="dialog">
+        <div className="freeze-dialog-actions">
           <h1 id={title}>
             {row.base} · {row.sku} 周转预测
           </h1>
-          <button autoFocus type="submit">
+          <button autoFocus type="button" onClick={() => details.current?.close()}>
             关闭
           </button>
-        </form>
+        </div>
         <p>
           {row.name} · 当前库存 {format(row.inventory)} 件 · 当前周转 {format(row.days)} 天
         </p>
@@ -628,22 +628,18 @@ export function FreezeProducts({
       setWriting(false);
     }
   };
+  const search = () => {
+    if (!data && !operations) {
+      setError('');
+      setAttempt((current) => current + 1);
+    }
+    setSapRead(undefined);
+    setFilters({ base, skus: choose(tokens(query)), state });
+    setPage(1);
+  };
   return (
     <section className="freeze-products" aria-label="周转天数冻结产品清单">
-      <form
-        role="search"
-        aria-label="冻结产品筛选"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!data && !operations) {
-            setError('');
-            setAttempt((current) => current + 1);
-          }
-          setSapRead(undefined);
-          setFilters({ base, skus: choose(tokens(query)), state });
-          setPage(1);
-        }}
-      >
+      <div role="search" aria-label="冻结产品筛选">
         <label>
           基地
           <select name="base" value={base} onChange={(e) => setBase(e.target.value)}>
@@ -660,6 +656,12 @@ export function FreezeProducts({
           <input
             id={queryId}
             name="sku"
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                search();
+              }
+            }}
             autoCapitalize="none"
             spellCheck={false}
             list={suggestionsId}
@@ -701,7 +703,9 @@ export function FreezeProducts({
             ))}
           </select>
         </label>
-        <button type="submit">查询</button>
+        <button className="freeze-search" type="button" onClick={search}>
+          查询
+        </button>
         <button type="button" onClick={reset}>
           重置
         </button>
@@ -714,7 +718,7 @@ export function FreezeProducts({
             批量解冻
           </button>
         )}
-      </form>
+      </div>
       {selected.length > 0 && (
         <div className="freeze-chips">
           {selected.map((sku) => (
@@ -958,12 +962,14 @@ export function FreezeProducts({
             </ul>
           </>
         )}
-        <form method="dialog">
-          <button autoFocus value="cancel">
+        <div className="freeze-dialog-actions">
+          <button autoFocus type="button" onClick={() => dialog.current?.close('cancel')}>
             取消
           </button>
-          <button value="confirm">确认</button>
-        </form>
+          <button type="button" onClick={() => dialog.current?.close('confirm')}>
+            确认
+          </button>
+        </div>
       </dialog>
     </section>
   );
