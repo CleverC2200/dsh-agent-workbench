@@ -153,6 +153,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 const ROOT =
   process.env.GEA_WARNING_HOME || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'warning');
+const WARNING_POLL_MS = 20 * 60_000;
 const DETECTION_TIMEOUT_MS = 9 * 60_000;
 
 export function cron(s) {
@@ -313,6 +314,7 @@ export function merge(state, task, results, run) {
       old.checkCount = (old.checkCount || old.history.length) + 1;
       old.history.push({
         ...h,
+        retainedCutoff: earlierCutoff ? 'older' : 'same',
         result: earlierCutoff ? '数据截止早于当前记录，保留原预警' : '数据截止未变化，保留原预警',
       });
       run.unchanged = (run.unchanged || 0) + 1;
@@ -713,7 +715,7 @@ export async function installDetection(ctx) {
 
   async function startManualRun(id) {
     const { run, completion } = await startTask(id, 'manual-' + randomUUID());
-    void completion.catch(() => {});
+    void completion.then(() => deliver()).catch(() => {});
     return run;
   }
 
@@ -743,6 +745,13 @@ export async function installDetection(ctx) {
       const result = await ai(t, run, ac.signal);
       run.response = result;
       const rows = validate(result, t);
+      const resolvedAccounts = new Map();
+      async function resolveRecipient(account) {
+        if (resolvedAccounts.has(account)) return resolvedAccounts.get(account);
+        const config = await notificationConfig(account);
+        if (config) resolvedAccounts.set(account, config);
+        return config;
+      }
       const automatic = t.notifyStrategy === 'automatic' || t.notifyStrategy === 'combined';
       const recipients =
         t.notifyStrategy === 'automatic' || t.notifyStrategy === 'off' ? [] : taskRecipients(t);
@@ -750,7 +759,7 @@ export async function installDetection(ctx) {
       if (automatic) {
         try {
           const directory = await store.ownerDirectory.load();
-          routing = await resolveWarningRoutes(rows, t.scope, notificationConfig, directory.owners);
+          routing = await resolveWarningRoutes(rows, t.scope, resolveRecipient, directory.owners);
           run.notificationRouting = {
             strategy: t.notifyStrategy,
             directoryRevision: directory.revision,
@@ -770,9 +779,7 @@ export async function installDetection(ctx) {
           };
         }
       }
-      const resolved = await Promise.allSettled(
-        recipients.map((recipient) => notificationConfig(recipient)),
-      );
+      const resolved = await Promise.allSettled(recipients.map(resolveRecipient));
       const deliveryConfig = resolved.flatMap((result) =>
         result.status === 'fulfilled' && result.value ? [result.value] : [],
       );
@@ -1133,7 +1140,12 @@ export async function installDetection(ctx) {
     }),
   );
   async function deliver(manual = false) {
-    if (delivering) return;
+    if (disposed || delivering) return;
+    if (
+      !manual &&
+      !state.events.some((event) => event.notifications?.some((job) => job.status === '待发送'))
+    )
+      return;
     delivering = true;
     try {
       const status = await scheduler({
@@ -1152,40 +1164,38 @@ export async function installDetection(ctx) {
         n.status = '待核实';
         n.error = '宿主重启，发送结果需核实，不自动重发';
       }
-  const deliveryTimer = setInterval(() => {
-    void deliver().catch(() => {});
-  }, 15000);
-  deliveryTimer.unref();
-  ctx.effect(() => () => clearInterval(deliveryTimer));
   let pollTimer;
   let disposed = false;
   let polling = false;
   async function recheckAccess() {
-    const status = await scheduler({ operation: 'feishu-status', recheck: true });
+    const status = await scheduler({
+      operation: 'feishu-status',
+      recheck: true,
+    });
     if (status.resumed && !disposed) {
       clearTimeout(pollTimer);
       void pollExecutor();
-      void deliver().catch(() => {});
     }
     return { paused: status.paused === true };
   }
   async function pollExecutor() {
     if (disposed || polling) return;
     polling = true;
-    let delay = 3000;
+    const nextPoll = Date.now() + WARNING_POLL_MS;
     try {
-      const { job, paused, receiptSession } = await scheduler({
-        operation: 'poll',
-        busy: running.size > 0,
-      });
-      if (paused) {
-        delay = 15000;
-        return;
-      }
-      if (job && !disposed) {
+      while (!disposed) {
+        const { job, paused, receiptSession } = await scheduler({
+          operation: 'poll',
+          busy: running.size > 0,
+        });
+        if (paused || disposed) return;
+        if (!job) {
+          await deliver();
+          return;
+        }
         await requests;
         await reloadIdleState();
-        void runTask(job.taskId, job.runKey)
+        await runTask(job.taskId, job.runKey)
           .then(
             (result) =>
               scheduler({
@@ -1195,7 +1205,9 @@ export async function installDetection(ctx) {
                 code: result.status === '成功' ? 200 : 500,
                 message: result.result || '检测状态待核实',
                 ...(job.planningCapture === true
-                  ? { planningWarnings: planningWarningEvents(state.events, job.taskId, result) }
+                  ? {
+                      planningWarnings: planningWarningEvents(state.events, job.taskId, result),
+                    }
                   : {}),
               }),
             (error) =>
@@ -1208,13 +1220,14 @@ export async function installDetection(ctx) {
               }),
           )
           .catch(() => {});
+        if (!disposed) await deliver().catch(() => {});
       }
     } catch {
-      delay = 15000;
+      return;
     } finally {
       polling = false;
       if (!disposed) {
-        pollTimer = setTimeout(() => void pollExecutor(), delay);
+        pollTimer = setTimeout(() => void pollExecutor(), Math.max(0, nextPoll - Date.now()));
         pollTimer.unref();
       }
     }
