@@ -323,7 +323,13 @@ test('Tab1 is read only and leaf edits cancel or save atomically at either width
     await expect(actions.getByLabel('批量调整原因', { exact: true })).toBeFocused();
     if (width === 600)
       await actions.getByRole('button', { name: '取消', exact: true }).press('Enter');
-    else await actions.getByLabel('批量调整原因', { exact: true }).press('Escape');
+    else {
+      await actions.getByLabel('批量调整原因', { exact: true }).press('Escape');
+      await frame
+        .getByRole('alertdialog', { name: '取消本次调整', exact: true })
+        .getByRole('button', { name: '放弃调整', exact: true })
+        .click();
+    }
     await expect(leafView.locator('tbody input')).toHaveCount(0);
     await expect(actions.getByRole('button', { name: '调整', exact: true })).toBeFocused();
     await expect(frame.getByLabel('评估版本选择')).toBeEnabled();

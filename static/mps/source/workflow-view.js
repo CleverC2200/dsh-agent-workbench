@@ -1,7 +1,7 @@
 import { categoryHistoryComparisons } from './category-history-periods.js';
 import { createCalculationHelp } from './calculation-help.js';
 import {
-  compareBusinessRows,
+  sortBusinessRows,
   compareBusinessValues,
   orderedTableEntries,
   createTablePresentation,
@@ -53,6 +53,7 @@ import {
   productionCalendarRule,
 } from './production-calendar.js';
 
+const noCategories = [];
 const titles = {
   process: '需求加工与收敛',
   constraints: '约束与配置',
@@ -197,10 +198,23 @@ export function createWorkflow(
     stepViews ??= fallbackViews.current.views;
     if (!stepViews.has(step)) stepViews.set(step, createStepViewState());
     const view = stepViews.get(step);
+    const tableRefs = react.useRef({ view, callbacks: new Map() });
+    if (tableRefs.current.view !== view) tableRefs.current = { view, callbacks: new Map() };
+    const tableRef = (name) => {
+      const callbacks = tableRefs.current.callbacks;
+      if (!callbacks.has(name))
+        callbacks.set(name, (element) => {
+          if (!element) return;
+          element.scrollLeft = view.get()[`${name}.scrollLeft`] ?? 0;
+          element.scrollTop = view.get()[`${name}.scrollTop`] ?? 0;
+        });
+      return callbacks.get(name);
+    };
     const [search, setSearch] = useStepViewField(react, view, 'search', '');
     const [configuration, setConfiguration] = react.useState({});
     const configurationBatch = useBatchEdit({
       scope: `${savedDraft.id}:${savedDraft.month}:${step}:${scopeGeneration}`,
+      hasChanges: Object.keys(configuration).length > 0,
       onEditingChange: step === 'process' ? undefined : onEditingChange,
       requireReason: step === 'process',
       onStart: () => setConfiguration({}),
@@ -226,6 +240,7 @@ export function createWorkflow(
     const [formula, setFormula] = react.useState(null);
     const [shareError, setShareError] = react.useState('');
     const [executing, setExecuting] = react.useState(false);
+    const [savingEvaluation, setSavingEvaluation] = react.useState(false);
     const [evaluationError, setEvaluationError] = react.useState('');
     const executionGeneration = react.useRef(0);
     const executionController = react.useRef(null);
@@ -246,6 +261,7 @@ export function createWorkflow(
     react.useEffect(() => {
       executionGeneration.current++;
       setExecuting(false);
+      setSavingEvaluation(false);
       if (executingRef.current)
         setEvaluationError('输入或数据来源已更新，本轮评估已取消。请重新评估。');
       executingRef.current = false;
@@ -278,10 +294,15 @@ export function createWorkflow(
     const [weightRead, setWeightRead] = react.useState(null);
     const weightController = react.useRef(null);
     const weightGeneration = react.useRef(0);
-    const weightCodes = [
-      ...new Set((draft.products ?? []).map((row) => row['产品编码']).filter(Boolean)),
-    ].sort();
-    const weightScope = JSON.stringify([draft.id, draft.month, weightCodes, scopeGeneration]);
+    const weightCodes = react.useMemo(
+      () =>
+        [...new Set((draft.products ?? []).map((row) => row['产品编码']).filter(Boolean))].sort(),
+      [draft.products],
+    );
+    const weightScope = react.useMemo(
+      () => JSON.stringify([draft.id, draft.month, weightCodes, scopeGeneration]),
+      [draft.id, draft.month, weightCodes, scopeGeneration],
+    );
     react.useEffect(() => {
       const invalidate = () => {
         weightGeneration.current++;
@@ -446,6 +467,7 @@ export function createWorkflow(
           controller.signal,
         );
         if (ticket !== executionGeneration.current) return;
+        setSavingEvaluation(true);
         await setEvaluation({
           draft: evaluationDraft,
           relations,
@@ -460,71 +482,116 @@ export function createWorkflow(
       } finally {
         if (ticket === executionGeneration.current) {
           setExecuting(false);
+          setSavingEvaluation(false);
           executingRef.current = false;
         }
       }
     };
-    const viewCategories = ['process', 'constraints'].includes(step) ? selectedCategories : [];
+    const viewCategories = ['process', 'constraints'].includes(step)
+      ? selectedCategories
+      : noCategories;
     const fields = step === 'process' ? processFields : planFields;
-    const scopedRows = (
-      step === 'process'
-        ? [...result.rows, ...(result.referenceRows ?? [])].filter((row) => row.base !== 'ODM')
-        : result.rows
-    ).toSorted(compareBusinessRows);
+    const processView = step === 'process';
+    const scopedRows = react.useMemo(
+      () =>
+        sortBusinessRows(
+          processView
+            ? [...result.rows, ...(result.referenceRows ?? [])].filter((row) => row.base !== 'ODM')
+            : result.rows,
+        ),
+      [result, processView],
+    );
     const scopedCategories = result.categoryRows;
-    const products = sourceProductMappings(draft.products, draft.productRaw);
-    const inScope = createProductScopeMatcher(products);
-    const admittedBases = new Set(products.map((row) => row['基地']).filter(Boolean));
-    const configurationPairs = [
-      ...new Map(
-        [
-          ...result.rows,
-          ...products
-            .filter((row) => row['基地'] && row['产品编码'])
-            .map((row) => ({
-              base: row['基地'],
-              code: row['产品编码'],
-              name: row['产品名称'],
-              category: row['大类'],
-            })),
-        ].map((row) => [JSON.stringify([row.base, row.code]), row]),
-      ).values(),
-    ].sort(compareBusinessRows);
-    const bases = [
-      ...new Set(
-        [
-          ...scopedRows.map((row) => row.base),
-          ...(step === 'process'
-            ? []
-            : [
-                ...configurationPairs.map((row) => row.base),
-                ...(draft.resources ?? []).map((row) => row.base),
-                ...(draft.productionDays ?? []).map((row) => row.base),
-                ...result.constraints.safetyDays.map((row) => row.base),
-              ]),
-        ].filter((base) => admittedBases.has(base)),
-      ),
-    ].sort((left, right) => compareBusinessValues('base', left, right));
-    const categories = [...new Set(scopedCategories.map((row) => row.category))].sort(
-      (left, right) => compareBusinessValues('category', left, right),
+    const products = react.useMemo(
+      () => sourceProductMappings(draft.products, draft.productRaw),
+      [draft.products, draft.productRaw],
     );
-    const filtered = scopedRows.filter(
-      (row) =>
-        (!base || row.base === base) &&
-        (!category || row.category === category) &&
-        matchesCategories(row.category, viewCategories) &&
-        (!month || row.month === month) &&
-        (!onlyMissing || reasons(row, fields).length) &&
-        (!search || identityColumns.some(([key]) => display(row[key]).includes(search))),
+    const inScope = react.useMemo(() => createProductScopeMatcher(products), [products]);
+    const admittedBases = react.useMemo(
+      () => new Set(products.map((row) => row['基地']).filter(Boolean)),
+      [products],
     );
-    const categoryRows = scopedCategories.filter(
-      (row) =>
-        (!category || row.category === category) &&
-        matchesCategories(row.category, viewCategories) &&
-        (!month || row.month === month),
+    const configurationPairs = react.useMemo(
+      () =>
+        sortBusinessRows([
+          ...new Map(
+            [
+              ...result.rows,
+              ...products
+                .filter((row) => row['基地'] && row['产品编码'])
+                .map((row) => ({
+                  base: row['基地'],
+                  code: row['产品编码'],
+                  name: row['产品名称'],
+                  category: row['大类'],
+                })),
+            ].map((row) => [JSON.stringify([row.base, row.code]), row]),
+          ).values(),
+        ]),
+      [result.rows, products],
+    );
+    const bases = react.useMemo(
+      () =>
+        [
+          ...new Set(
+            [
+              ...scopedRows.map((row) => row.base),
+              ...(step === 'process'
+                ? []
+                : [
+                    ...configurationPairs.map((row) => row.base),
+                    ...(draft.resources ?? []).map((row) => row.base),
+                    ...(draft.productionDays ?? []).map((row) => row.base),
+                    ...result.constraints.safetyDays.map((row) => row.base),
+                  ]),
+            ].filter((base) => admittedBases.has(base)),
+          ),
+        ].sort((left, right) => compareBusinessValues('base', left, right)),
+      [
+        scopedRows,
+        step,
+        configurationPairs,
+        draft.resources,
+        draft.productionDays,
+        result.constraints.safetyDays,
+        admittedBases,
+      ],
+    );
+    const categories = react.useMemo(
+      () =>
+        [...new Set(scopedCategories.map((row) => row.category))].sort((left, right) =>
+          compareBusinessValues('category', left, right),
+        ),
+      [scopedCategories],
+    );
+    const filtered = react.useMemo(
+      () =>
+        scopedRows.filter(
+          (row) =>
+            (!base || row.base === base) &&
+            (!category || row.category === category) &&
+            matchesCategories(row.category, viewCategories) &&
+            (!month || row.month === month) &&
+            (!onlyMissing || reasons(row, fields).length) &&
+            (!search || identityColumns.some(([key]) => display(row[key]).includes(search))),
+        ),
+      [scopedRows, base, category, viewCategories, month, onlyMissing, fields, search],
+    );
+    const categoryRows = react.useMemo(
+      () =>
+        scopedCategories.filter(
+          (row) =>
+            (!category || row.category === category) &&
+            matchesCategories(row.category, viewCategories) &&
+            (!month || row.month === month),
+        ),
+      [scopedCategories, category, viewCategories, month],
     );
     const pageIndex = Math.min(page, Math.max(0, Math.ceil(filtered.length / 25) - 1));
-    const visible = filtered.slice(pageIndex * 25, (pageIndex + 1) * 25);
+    const visible = react.useMemo(
+      () => filtered.slice(pageIndex * 25, (pageIndex + 1) * 25),
+      [filtered, pageIndex],
+    );
     const scopeKey = JSON.stringify([draft.id, draft.month, scopeGeneration]);
     const [shownScope, setShownScope] = react.useState(scopeKey);
     if (shownScope !== scopeKey) {
@@ -581,12 +648,7 @@ export function createWorkflow(
           tabIndex: 0,
           role: 'region',
           'aria-label': `${name}滚动区`,
-          ref: (element) => {
-            if (element) {
-              element.scrollLeft = view.get()[`${name}.scrollLeft`] ?? 0;
-              element.scrollTop = view.get()[`${name}.scrollTop`] ?? 0;
-            }
-          },
+          ref: tableRef(name),
           onScroll: (event) =>
             view.update({
               [`${name}.scrollLeft`]: event.currentTarget.scrollLeft,
@@ -852,7 +914,7 @@ export function createWorkflow(
       row.gapTons,
       resourceStatus[row.status] ?? '未评估',
     ];
-    const workflowExport = (exportFields, includeCategory = false) => {
+    const workflowExport = (exportFields, includeCategory = false, options) => {
       const shipmentByProduct = new Map(
         (result.comparisonSources?.shipment ?? []).map((row) => [
           JSON.stringify([row['基地'], row['产品编码']]),
@@ -931,7 +993,7 @@ export function createWorkflow(
           '未评估原因',
         ]),
       ];
-      const rows = filtered.map((row) => {
+      const projectRow = (row) => {
         const shipment = shipmentByProduct.get(JSON.stringify([row.base, row.code]));
         const forecast = forecastByMonth.get(JSON.stringify([row.month, row.base, row.code]));
         const adjustment = row.quantityAdjusted
@@ -1039,122 +1101,141 @@ export function createWorkflow(
           )?.source?.readAt,
           未评估原因: status(row, exportFields),
         };
-      });
-      rows.unshift(
-        ...categoryRows.map((row) => {
-          const compare = result.categoryComparisons?.find(
-            (item) => item.category === row.category,
-          );
-          return {
-            评估版本: draft.name,
-            评估月份: draft.month,
-            计算范围: result.partial ? '部分可计算，待定单品已排除' : '当前参与范围',
-            相对月份: `M+${result.months.indexOf(row.month) + 1}`,
-            粒度: row.month === result.months[3] ? 'M+4大类，仅供库存参考' : '大类',
-            月份: row.month,
-            大类: row.category,
-            需求数量: row.quantity,
-            系统大类需求: row.systemQuantity,
-            大类未分配需求: row.unallocatedQuantity,
-            大类调整状态: row.adjusted ? '基地SKU修正汇总' : '系统值',
-            本月预估发货: compare?.shipment.quantity,
-            本月预估发货已知小计: compare?.shipment.knownQuantity,
-            本月预估发货完整性: compare?.shipment.excluded
-              ? '当前参与范围，另有单品已排除'
-              : compare?.shipment.quantity != null
-                ? '完整'
-                : compare?.shipment.knownQuantity != null
-                  ? '已知小计'
-                  : '缺项',
-            本月预估发货缺项数: compare?.shipment.missingCount,
-            本月预估发货缺项原因: compare?.shipment.issues.join('；'),
-            模型预测数量: compare?.forecast[row.month]?.quantity,
-            模型已知小计: compare?.forecast[row.month]?.knownQuantity,
-            来源: '①大类需求',
-            未评估原因: row.missing.join('、') || '已计算',
-          };
-        }),
-      );
-      if (
-        includeCategory &&
-        (draft.adjustments?.history?.length || draft.adjustments?.quantities?.length)
-      )
-        rows.push({
-          评估版本: draft.name,
-          评估月份: draft.month,
-          粒度: '全部调整记录',
-          全部调整记录: JSON.stringify(draft.adjustments?.history ?? []),
-          固定数量调整: JSON.stringify(draft.adjustments?.quantities ?? []),
-        });
-      if (!includeCategory) {
-        rows.push(
-          ...resourceLoads.map((row) => ({
-            评估版本: draft.name,
-            评估月份: draft.month,
-            粒度: '资源负荷与缺口',
-            月份: row.month,
-            基地: row.base,
-            ...Object.fromEntries(
-              resourceColumns.map((key, index) => [key, resourceValues(row)[index]]),
-            ),
-            来源: sourceText,
-            未评估原因: row.missing.join('、') || '已评估',
-          })),
+      };
+      const finish = (rows) => {
+        rows.unshift(
+          ...categoryRows.map((row) => {
+            const compare = result.categoryComparisons?.find(
+              (item) => item.category === row.category,
+            );
+            return {
+              评估版本: draft.name,
+              评估月份: draft.month,
+              计算范围: result.partial ? '部分可计算，待定单品已排除' : '当前参与范围',
+              相对月份: `M+${result.months.indexOf(row.month) + 1}`,
+              粒度: row.month === result.months[3] ? 'M+4大类，仅供库存参考' : '大类',
+              月份: row.month,
+              大类: row.category,
+              需求数量: row.quantity,
+              系统大类需求: row.systemQuantity,
+              大类未分配需求: row.unallocatedQuantity,
+              大类调整状态: row.adjusted ? '基地SKU修正汇总' : '系统值',
+              本月预估发货: compare?.shipment.quantity,
+              本月预估发货已知小计: compare?.shipment.knownQuantity,
+              本月预估发货完整性: compare?.shipment.excluded
+                ? '当前参与范围，另有单品已排除'
+                : compare?.shipment.quantity != null
+                  ? '完整'
+                  : compare?.shipment.knownQuantity != null
+                    ? '已知小计'
+                    : '缺项',
+              本月预估发货缺项数: compare?.shipment.missingCount,
+              本月预估发货缺项原因: compare?.shipment.issues.join('；'),
+              模型预测数量: compare?.forecast[row.month]?.quantity,
+              模型已知小计: compare?.forecast[row.month]?.knownQuantity,
+              来源: '①大类需求',
+              未评估原因: row.missing.join('、') || '已计算',
+            };
+          }),
         );
-        if (result.summary)
+        if (
+          includeCategory &&
+          (draft.adjustments?.history?.length || draft.adjustments?.quantities?.length)
+        )
           rows.push({
             评估版本: draft.name,
             评估月份: draft.month,
-            粒度: '全版本汇总，需求推导参考',
-            计算范围: result.partial ? '部分可计算，完整范围总量未知' : '当前参与范围',
-            已知生产吨数小计: result.summary.knownRequiredProductionTons,
-            完整生产吨数: result.summary.requiredProductionTons,
-            已评估行数: result.summary.evaluatedRows,
-            总行数: result.summary.totalRows,
-            未评估原因: result.summary.missing.join('、') || '完整',
+            粒度: '全部调整记录',
+            全部调整记录: JSON.stringify(draft.adjustments?.history ?? []),
+            固定数量调整: JSON.stringify(draft.adjustments?.quantities ?? []),
           });
-      }
-      if (includeCategory)
-        rows.push(
-          ...(result.excludedCategoryDemand ?? []).map((row) => ({
-            评估版本: draft.name,
-            评估月份: draft.month,
-            粒度: '池外大类需求，未参与计算',
-            月份: row.month,
-            大类: row.category,
-            需求数量: row.quantity,
-            系统大类需求: row.systemQuantity,
-            未评估原因: row.reason,
-          })),
-        );
-      if (!rows.length)
-        rows.push({
-          评估版本: draft.name,
-          评估月份: draft.month,
-          来源: sourceText,
-          未评估原因: result.missing.join('、') || '暂无输入，未评估',
-        });
-      if (!includeCategory)
-        rows.push(
-          ...inputGaps
-            .filter(([, , period]) => !period || !month || period === month)
-            .map(([item, reason]) => ({
+        if (!includeCategory) {
+          rows.push(
+            ...resourceLoads.map((row) => ({
               评估版本: draft.name,
               评估月份: draft.month,
-              粒度: '实际输入缺项',
-              来源: item,
-              未评估原因: reason,
+              粒度: '资源负荷与缺口',
+              月份: row.month,
+              基地: row.base,
+              ...Object.fromEntries(
+                resourceColumns.map((key, index) => [key, resourceValues(row)[index]]),
+              ),
+              来源: sourceText,
+              未评估原因: row.missing.join('、') || '已评估',
             })),
-        );
-      return { columns, rows };
+          );
+          if (result.summary)
+            rows.push({
+              评估版本: draft.name,
+              评估月份: draft.month,
+              粒度: '全版本汇总，需求推导参考',
+              计算范围: result.partial ? '部分可计算，完整范围总量未知' : '当前参与范围',
+              已知生产吨数小计: result.summary.knownRequiredProductionTons,
+              完整生产吨数: result.summary.requiredProductionTons,
+              已评估行数: result.summary.evaluatedRows,
+              总行数: result.summary.totalRows,
+              未评估原因: result.summary.missing.join('、') || '完整',
+            });
+        }
+        if (includeCategory)
+          rows.push(
+            ...(result.excludedCategoryDemand ?? []).map((row) => ({
+              评估版本: draft.name,
+              评估月份: draft.month,
+              粒度: '池外大类需求，未参与计算',
+              月份: row.month,
+              大类: row.category,
+              需求数量: row.quantity,
+              系统大类需求: row.systemQuantity,
+              未评估原因: row.reason,
+            })),
+          );
+        if (!rows.length)
+          rows.push({
+            评估版本: draft.name,
+            评估月份: draft.month,
+            来源: sourceText,
+            未评估原因: result.missing.join('、') || '暂无输入，未评估',
+          });
+        if (!includeCategory)
+          rows.push(
+            ...inputGaps
+              .filter(([, , period]) => !period || !month || period === month)
+              .map(([item, reason]) => ({
+                评估版本: draft.name,
+                评估月份: draft.month,
+                粒度: '实际输入缺项',
+                来源: item,
+                未评估原因: reason,
+              })),
+          );
+        return { columns, rows };
+      };
+      if (!options) return finish(filtered.map(projectRow));
+      return (async () => {
+        const rows = [];
+        for (let start = 0; start < filtered.length; start += 128) {
+          options.signal?.throwIfAborted();
+          for (const row of filtered.slice(start, start + 128)) {
+            const values = projectRow(row);
+            rows.push(columns.map((column) => values[column] ?? ''));
+          }
+          options.onProgress?.(
+            `整理需求推导参考 ${Math.min(start + 128, filtered.length)}/${filtered.length} 行`,
+          );
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        options.signal?.throwIfAborted();
+        return finish(rows);
+      })();
     };
     const filterBar = h(
       'div',
       { className: 'wf-filters wf-step-filters', role: 'group', 'aria-label': '当前步骤筛选' },
-      select('月份筛选', month, result.months, setMonth, step === 'process' ? '月份' : '月份筛选'),
-      select('基地筛选', base, bases, setBase, step === 'process' ? '基地' : '基地筛选'),
+      select('月份筛选', month, result.months, setMonth, '月份'),
+      select('基地筛选', base, bases, setBase, '基地'),
       ['capacity', 'report'].includes(step) &&
-        select('大类筛选', category, categories, setCategory),
+        select('大类筛选', category, categories, setCategory, '大类'),
       h(
         'label',
         null,
@@ -1182,7 +1263,7 @@ export function createWorkflow(
             setPage(0);
           },
         }),
-        '仅未评估',
+        planning ? '仅看异常' : '仅未评估',
       ),
       h(
         CalculationHelp,
@@ -1769,10 +1850,14 @@ export function createWorkflow(
                 loadingSavedResult: evaluationLoading,
                 stale: evaluationStale,
                 executing,
+                saving: savingEvaluation,
                 preparingInputs,
                 error: evaluationError,
                 onExecute: executeEvaluation,
-                getReferenceSheet: () => ({ name: '需求推导参考', ...workflowExport(planFields) }),
+                getReferenceSheet: async (options) => ({
+                  name: '需求推导参考',
+                  ...(await workflowExport(planFields, false, options)),
+                }),
                 filters: { base, month, category, categories: viewCategories, search, onlyMissing },
                 table,
                 card,

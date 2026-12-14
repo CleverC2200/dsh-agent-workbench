@@ -31,6 +31,18 @@ export function createCapacityScopeView(react) {
     const [selection, setSelection] = useStepViewField(react, view, 'CapacityScope.selection', {});
     const [level, setLevel] = useStepViewField(react, view, 'CapacityScope.level', 'category');
     const [page, setPage] = useStepViewField(react, view, 'CapacityScope.page', 0);
+    const [disclosures, setDisclosures] = useStepViewField(
+      react,
+      view,
+      'CapacityScope.disclosures',
+      {},
+    );
+    const [problemPages, setProblemPages] = useStepViewField(
+      react,
+      view,
+      'CapacityScope.problemPages',
+      {},
+    );
     const report = plan.capacityReport;
     if (!report?.productDetails) return null;
     const lines = report.lines.filter(
@@ -85,6 +97,42 @@ export function createCapacityScopeView(react) {
         'aria-label': `${name}滚动区`,
         tabIndex: 0,
       });
+    const problemTable = (name, columns, rows, render) => {
+      const key = JSON.stringify([name, month, base, filters.category, filters.search]);
+      const currentPage = Math.min(
+        problemPages[key] ?? 0,
+        Math.max(0, Math.ceil(rows.length / 25) - 1),
+      );
+      return h(
+        'details',
+        {
+          className: 'wf-plan-disclosure mps-report-details',
+          open: Boolean(disclosures[name]),
+          onToggle: (event) => {
+            if (event.target === event.currentTarget)
+              setDisclosures((value) => ({ ...value, [name]: event.currentTarget.open }));
+          },
+        },
+        h('summary', null, `${name} · ${rows.length}条`),
+        disclosures[name] &&
+          h(
+            react.Fragment,
+            null,
+            scopeTable(
+              name,
+              columns,
+              rows.slice(currentPage * 25, (currentPage + 1) * 25).map(render),
+            ),
+            renderTablePagination(h, {
+              label: name,
+              page: currentPage,
+              total: rows.length,
+              buttonLabels: [`${name}上一页`, `${name}下一页`],
+              onPageChange: (next) => setProblemPages((value) => ({ ...value, [key]: next })),
+            }),
+          ),
+      );
+    };
     const selector = (name, value, options, onChange) =>
       h(
         'label',
@@ -411,29 +459,26 @@ export function createCapacityScopeView(react) {
           odmDemandFooter(odmDemand, 6, numberText),
         ),
         issues.length
-          ? h(
-              react.Fragment,
-              null,
-              h('h3', { className: 'wf-target-heading' }, '设备归属问题'),
-              scopeTable(
-                '设备归属问题',
-                ['基地', '资源', '问题', '来源'],
-                issues.map((row) => [row.base, row.name, row.reason, row.sourceTable]),
-              ),
-            )
+          ? problemTable('设备归属问题', ['基地', '资源', '问题', '来源'], issues, (row) => [
+              row.base,
+              row.name,
+              row.reason,
+              row.sourceTable,
+            ])
           : null,
         unassignedProducts.length
-          ? scopeTable(
+          ? problemTable(
               '无设备关联需求',
               ['基地', '大类', '物料组', 'SKU', '名称', '需求（吨）'],
-              unassignedProducts.map((row) => [
+              unassignedProducts,
+              (row) => [
                 row.base,
                 row.category,
                 row.group,
                 row.code,
                 row.name,
                 numberText(row.demandTons),
-              ]),
+              ],
             )
           : null,
       ),

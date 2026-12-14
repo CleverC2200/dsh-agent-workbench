@@ -159,10 +159,11 @@ test('需求确认等待真实来源，网络波动时只自动重试失败的�
   await expect.poll(() => productAttempts).toBe(2);
   recoveredProduct.resolve();
   await expect(progress.getByRole('status').first()).toContainText('数据已核对');
-  await expect(progress.getByRole('progressbar')).toHaveAttribute(
-    'value',
-    await progress.getByRole('progressbar').getAttribute('max'),
-  );
+  await expect(progress.getByRole('progressbar')).toHaveCount(0);
+  await expect(progress.getByRole('status').first()).toHaveText('数据已核对，1 项来源需要处理');
+  await expect(progress.getByText('数据来源待处理', { exact: true })).toBeVisible();
+  await expect(progress.getByRole('listitem')).toHaveCount(1);
+  await expect(progress.getByRole('listitem')).toContainText('发货快照');
   await expect(
     (await openMpsProductDetails(frame)).getByText('0 个产品', { exact: true }),
   ).toBeVisible();

@@ -69,3 +69,28 @@ test('xlsx output freezes every header and preserves textual identifiers and lit
     );
   }
 });
+
+test('dense workbook rows preserve column order, literal values and percentage formats', async () => {
+  const bytes = await workbookBytes([
+    {
+      name: '结果',
+      columns: ['产品编码', '产品名称', '数量', '月环比'],
+      rows: [
+        ['00001234', '=产品', 0, 0.125],
+        ['00005678', '另一产品', null, ''],
+      ],
+    },
+  ]);
+  const book = XLSX.read(bytes, { type: 'array', cellStyles: true });
+  assert.deepEqual(XLSX.utils.sheet_to_json(book.Sheets['结果'], { header: 1, defval: null }), [
+    ['产品编码', '产品名称', '数量', '月环比'],
+    ['00001234', '=产品', 0, 0.125],
+    ['00005678', '另一产品', '', ''],
+  ]);
+  assert.equal(book.Sheets['结果'].B2.f, undefined);
+  assert.equal(book.Sheets['结果'].D2.z, '0.00%');
+  assert.deepEqual(
+    book.Sheets['结果']['!cols'].map(({ wch }) => wch),
+    [18, 36, 18, 18],
+  );
+});

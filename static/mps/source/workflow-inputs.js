@@ -269,7 +269,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
   );
   const annualSourceIssues = sourceIssues(draft, 'historyAnnual');
   const annualReady = ['ready', 'partial'].includes(draft.historyAnnualRead?.status);
-  const annualIssues = () => [
+  const annualIssues = [
     ...annualSourceIssues,
     ...(annualData?.metadata?.partial ? ['上一完整财年发货读取不完整'] : []),
     ...historyWarningMessages(annualData?.metadata?.warnings),
@@ -587,7 +587,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
     poolEvidence: { report: poolReport, history: annualHistory },
     reportRatios,
     history,
-    historySourceIssues: annualIssues(),
+    historySourceIssues: annualIssues,
     historySourceStatus: ['ready', 'partial'].includes(draft.historyAnnualRead?.status)
       ? draft.historyAnnualRead.status
       : ['failed', 'denied', 'error'].includes(draft.historyAnnualRead?.status)
@@ -720,11 +720,12 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
     result.summary.missing.push('待定单品已排除，仅计算当前参与范围，完整范围总量未知');
   }
   const forecast = sourceDimensions(draft.forecast ?? [], draft.products ?? []);
+  const shipmentClosed = isClosedBusinessMonth(shipmentMonth);
   const shipment = validShipment
     ? sourceDimensions(
         (shipmentSnapshot.rows ?? []).map((row) => ({
           ...row,
-          fin: demandShipmentQuantity(row, isClosedBusinessMonth(shipmentMonth)),
+          fin: demandShipmentQuantity(row, shipmentClosed),
           基地: row.base,
           产品编码: row.code,
         })),
@@ -864,7 +865,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
   for (const row of result.rows) {
     row.reportMissingAsZero = reportMissingAsZero.has(rowKey(row));
     for (const source of ['report', 'history']) {
-      const issues = source === 'report' ? reportIssues : annualIssues();
+      const issues = source === 'report' ? reportIssues : annualIssues;
       for (const field of [source + 'Quantity', source + 'Share'])
         row.missing[field] = [...new Set([...row.missing[field], ...issues])];
     }
@@ -872,7 +873,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
   const knownProducts = new Set(result.rows.filter((row) => row.month === draft.month).map(rowKey));
   const readIssues = months.flatMap((month) => [
     ...reportIssues.map((issue) => `${month} 销售提报占比：${issue}`),
-    ...annualIssues().map((issue) => `${month} 上一财年发货：${issue}`),
+    ...annualIssues.map((issue) => `${month} 上一财年发货：${issue}`),
   ]);
   if (readIssues.length) result.summary.requiredProductionTons = null;
   result.summary.missing.push(...readIssues);
@@ -886,4 +887,59 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
     result.missing.push('部分发货结存尚无本版本产品对应');
   result.demandDiagnostics = buildDemandDiagnostics(result, workflowInput.categoryDemand);
   return result;
+}
+
+const previewDisplayFields = new Set([
+  'reportAmounts',
+  'productPrices',
+  'annual',
+  'annualRead',
+  'annualSource',
+  'history',
+  'historyRead',
+  'historySource',
+  'delivery',
+  'deliveryRead',
+  'deliverySource',
+]);
+
+export function createMpsWorkflowPreview() {
+  let previous;
+  return (draft, relations, shipment, categorySources, scope) => {
+    const fields = Object.keys(draft).filter((key) => !previewDisplayFields.has(key));
+    const capacity =
+      !relations?.month || relations.month === draft.month
+        ? relations?.sources?.sku_capacity
+        : undefined;
+    const transfers = relations?.sources?.transfers;
+    const capacityInput = capacity?.length ? capacity : undefined;
+    const transferInput = transfers?.length ? transfers : undefined;
+    if (
+      previous &&
+      previous.scope === scope &&
+      fields.length === previous.fields.length &&
+      fields.every(
+        (key) => Object.hasOwn(previous.draft, key) && previous.draft[key] === draft[key],
+      ) &&
+      previous.month === relations?.month &&
+      previous.capacity === capacityInput &&
+      previous.transfers === transferInput &&
+      previous.shipment === shipment &&
+      previous.categorySources === categorySources
+    )
+      return previous.result;
+    const result = buildMpsWorkflow(draft, relations, shipment, undefined, categorySources);
+    previous = {
+      draft,
+      fields,
+      scope,
+      month: relations?.month,
+      capacity: capacityInput,
+      transfers: transferInput,
+      shipment,
+      categorySources,
+      result,
+    };
+    return result;
+  };
 }

@@ -10,6 +10,29 @@ export async function mpsComputePlugin(
   return {
     name: 'manage-mps-compute',
     setup(api) {
+      api.onResolve({ filter: /\/workbook-runtime\.js$/ }, () => ({
+        path: resolve(import.meta.dirname, '../static/mps/source/workbook-worker-client.js'),
+      }));
+      api.onResolve({ filter: /^mps-workbook-worker-source$/ }, () => ({
+        path: 'mps-workbook-worker-source',
+        namespace: 'mps-workbook',
+      }));
+      api.onLoad({ filter: /.*/, namespace: 'mps-workbook' }, async () => {
+        const output = await api.esbuild.build({
+          entryPoints: [resolve(import.meta.dirname, '../static/mps/source/workbook-worker.js')],
+          nodePaths: api.initialOptions.nodePaths,
+          bundle: true,
+          write: false,
+          platform: 'browser',
+          format: 'iife',
+          target: 'es2022',
+          minify: true,
+        });
+        return {
+          contents: `export default ${JSON.stringify(output.outputFiles[0].text)}`,
+          loader: 'js',
+        };
+      });
       api.onResolve({ filter: /^mps-workflow-worker-source$/ }, () => ({
         path: 'mps-workflow-worker-source',
         namespace: 'mps-worker',

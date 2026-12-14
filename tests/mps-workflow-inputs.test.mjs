@@ -14,7 +14,7 @@ import { mpsComputePlugin } from '../scripts/mps-compute-build.mjs';
 const compiled = await build({
   stdin: {
     contents:
-      "export {buildMpsWorkflow} from './static/mps/source/workflow-inputs.js'; export {summarizeEvaluation,planContext,workflowContextPreview} from './static/mps/source/evaluation-view.js';",
+      "export {buildMpsWorkflow,createMpsWorkflowPreview} from './static/mps/source/workflow-inputs.js'; export {summarizeEvaluation,planContext,workflowContextPreview} from './static/mps/source/evaluation-view.js';",
     resolveDir: process.cwd(),
   },
   plugins: [await mpsComputePlugin()],
@@ -23,7 +23,13 @@ const compiled = await build({
   platform: 'browser',
   format: 'esm',
 });
-const { buildMpsWorkflow, summarizeEvaluation, planContext, workflowContextPreview } = await import(
+const {
+  buildMpsWorkflow,
+  createMpsWorkflowPreview,
+  summarizeEvaluation,
+  planContext,
+  workflowContextPreview,
+} = await import(
   'data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64')
 );
 
@@ -2243,4 +2249,85 @@ test('闭月仅有部分实绩时，已有实际发货小计进入环比计算�
   assert.equal(result.categoryComparisons[0].shipment.quantity, 50);
   snapshot.rows[0].shipped = null;
   assert.equal(buildMpsWorkflow(source, null, snapshot).categoryComputation.rows[0].shipment, null);
+});
+
+test('同步需求预览复用关系读取进度与展示来源更新，真实读取状态仍立即更新结果', () => {
+  const source = draft();
+  const preview = createMpsWorkflowPreview();
+  const relations = {
+    month: source.month,
+    sources: { sku_capacity: [], transfers: [] },
+    busy: false,
+  };
+  const first = preview(source, relations, null);
+  assert.deepEqual(first, buildMpsWorkflow(source, relations, null));
+  const displayed = {
+    ...source,
+    annualRead: { status: 'loading' },
+    history: [],
+    reportAmounts: {},
+    productPrices: { status: 'ready', rows: [] },
+  };
+  assert.strictEqual(preview(displayed, { ...relations, busy: true }, null), first);
+  const loading = { ...displayed, inventoryTargetsRead: { status: 'loading' } };
+  const pending = preview(loading, relations, null);
+  assert.notStrictEqual(pending, first);
+  assert.deepEqual(pending, buildMpsWorkflow(loading, relations, null));
+  const refreshed = {
+    ...relations,
+    sources: {
+      ...relations.sources,
+      sku_capacity: [{ belong_base: '甲', material_code: 'A', standard_daily_output_pc: 0 }],
+    },
+  };
+  assert.notStrictEqual(preview(loading, refreshed, null), pending);
+  const failed = { ...loading, historyAnnualRead: { status: 'failed', error: '年度发货失败' } };
+  assert.deepEqual(preview(failed, refreshed, null), buildMpsWorkflow(failed, refreshed, null));
+});
+
+test('同步需求预览隔离工作流身份及读取撤销，保留空值与真实零值', () => {
+  const source = draft();
+  const preview = createMpsWorkflowPreview();
+  const first = preview(source, null, null, undefined, 'scope-1');
+  const switched = preview(source, null, null, undefined, 'scope-2');
+  assert.notStrictEqual(switched, first);
+  assert.deepEqual(switched, first);
+  for (const patch of [
+    { reportRead: { status: 'loading' } },
+    { sourceChecksRead: { status: 'failed', error: '读取失败' } },
+    { historicalIndicatorsRead: { status: 'loading' } },
+    { festivalHistoryRead: { status: 'loading' } },
+    { inventoryTargetsRead: { status: 'failed', error: '库存目标失败' } },
+    { report: source.report.map((row) => ({ ...row, 月初数量: 0 })) },
+    { report: source.report.map((row) => ({ ...row, 月初数量: null })) },
+  ]) {
+    const changed = { ...source, ...patch };
+    const result = preview(changed, null, null, undefined, 'scope-2');
+    assert.notStrictEqual(result, switched);
+    assert.deepEqual(result, buildMpsWorkflow(changed, null, null));
+  }
+});
+
+test('同步预览关系来源的空读取和无关关系不重算，能力与下市来源更新立即生效', () => {
+  const source = draft();
+  const preview = createMpsWorkflowPreview();
+  const first = preview(source, { month: source.month }, null);
+  const empty = { month: source.month, sources: { sku_capacity: [], transfers: [], tunnels: [] } };
+  assert.strictEqual(preview(source, empty, null), first);
+  assert.strictEqual(
+    preview(source, { ...empty, sources: { ...empty.sources, tunnels: [{}] } }, null),
+    first,
+  );
+  const changed = {
+    ...empty,
+    sources: {
+      ...empty.sources,
+      transfers: [
+        { stat_period: '2026-12', target_base: '甲', material_code: 'A', transfer_tag: '下市品' },
+      ],
+    },
+  };
+  const updated = preview(source, changed, null);
+  assert.notStrictEqual(updated, first);
+  assert.deepEqual(updated, buildMpsWorkflow(source, changed, null));
 });

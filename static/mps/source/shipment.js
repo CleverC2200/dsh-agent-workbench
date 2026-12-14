@@ -2347,23 +2347,40 @@ export function createShipment(
                   className: 'mps-download',
                   onClick: () =>
                     downloadCsv(
-                      `发货人工预测-${calculationMonth}-模板.csv`,
+                      `发货人工预测-${calculationMonth}-空白模板.csv`,
                       forecastColumns,
-                      [
-                        ['郑州', '示例SKU001', 120],
-                        ['华东', '示例SKU002', 80],
-                        ['遂平', '示例SKU003', 60],
-                      ].map(([base, code, quantity]) => ({
-                        月份: calculationMonth,
-                        基地: base,
-                        产品编码: code,
-                        人工预测: quantity,
-                      })),
+                      [],
                     ),
                 },
-                '下载模板',
+                '下载空白模板',
               ),
-              h('small', null, '模板含虚拟示例，导入前替换或删除。'),
+              h(
+                CalculationHelp,
+                { title: '人工预测模板', label: '示例模板' },
+                h('p', null, '模板含虚拟示例，导入前替换或删除。'),
+                h(
+                  'button',
+                  {
+                    className: 'mps-download',
+                    onClick: () =>
+                      downloadCsv(
+                        `发货人工预测-${calculationMonth}-模板.csv`,
+                        forecastColumns,
+                        [
+                          ['郑州', '示例SKU001', 120],
+                          ['华东', '示例SKU002', 80],
+                          ['遂平', '示例SKU003', 60],
+                        ].map(([base, code, quantity]) => ({
+                          月份: calculationMonth,
+                          基地: base,
+                          产品编码: code,
+                          人工预测: quantity,
+                        })),
+                      ),
+                  },
+                  '下载模板',
+                ),
+              ),
             ),
             h(
               'button',

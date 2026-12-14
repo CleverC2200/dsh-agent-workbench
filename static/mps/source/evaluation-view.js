@@ -4,7 +4,7 @@ import { downloadWorkbook } from './workbook.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { renderTablePagination } from './report-page.js';
 import {
-  compareBusinessRows,
+  sortBusinessRows,
   compareBusinessValues,
   createTablePresentation,
 } from './table-presentation.js';
@@ -152,6 +152,9 @@ export function planContext(plan, visible, { base, month }) {
 }
 
 export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
+  const preparedPlans = new WeakMap();
+  const filteredPlans = new WeakMap();
+  const anomalySelections = new WeakMap();
   const CapacityReport = createCapacityReport(react, { downloadCsv, Dialog });
   const CapacityScopeView = createCapacityScopeView(react);
   const CalculationHelp = createCalculationHelp(react);
@@ -182,11 +185,26 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
   const balancePriority = ['demand', 'closingInventory', 'unfulfilled'];
   const balanceRemaining = plannedFields.filter((field) => !balancePriority.includes(field));
   const known = (rows, read) => {
-    const values = rows.map(read).filter(valid);
-    return {
-      value: values.length ? values.reduce((sum, value) => sum + value, 0) : null,
-      missing: rows.length - values.length,
-    };
+    let sum = 0;
+    let count = 0;
+    for (const row of rows) {
+      const value = read(row);
+      if (!valid(value)) continue;
+      sum += value;
+      count++;
+    }
+    return { value: count ? sum : null, missing: rows.length - count };
+  };
+  const balanceSummaries = new WeakMap();
+  const balanceSummary = (rows, field) => {
+    if (!balanceSummaries.has(rows)) balanceSummaries.set(rows, new Map());
+    const fields = balanceSummaries.get(rows);
+    if (!fields.has(field))
+      fields.set(
+        field,
+        known(rows, (row) => displayValue(row, field)),
+      );
+    return fields.get(field);
   };
   return function EvaluationOverview({
     view,
@@ -197,6 +215,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
     loadingSavedResult,
     stale,
     executing,
+    saving = false,
     preparingInputs = false,
     error,
     onExecute,
@@ -230,6 +249,14 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
       view,
       'EvaluationOverview.expanded',
       {},
+    );
+    const disclosureNodes = react.useRef(new Map());
+    const problemOrigin = react.useRef(null);
+    const [anomalyKind, setAnomalyKind] = useStepViewField(
+      react,
+      view,
+      'EvaluationOverview.anomalyKind',
+      '',
     );
     const [reportOpen, setReportOpen] = react.useState(null);
     const [detailSelection, setDetailSelection] = useStepViewField(
@@ -283,20 +310,39 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
       setDetailPages({});
       setIssueKind('');
     }, [inputScope, shownInput, setShownInput]);
-    const physicalRows = react.useMemo(() => {
-      if (!plan) return [];
+    const {
+      physicalRows,
+      orderedDemandRows,
+      searchValues,
+      rowKeys,
+      issueKeys,
+      scopedIssues,
+      issuesByKey,
+      issueOrder,
+    } = react.useMemo(() => {
+      if (!plan)
+        return {
+          physicalRows: [],
+          orderedDemandRows: [],
+          searchValues: new Map(),
+          rowKeys: new Map(),
+          issueKeys: new Map(),
+          scopedIssues: [],
+          issuesByKey: new Map(),
+          issueOrder: new Map(),
+        };
+      if (preparedPlans.has(plan)) return preparedPlans.get(plan);
       const rows = [...plan.rows];
+      const rowKey = (row) => JSON.stringify([row.month, row.base, row.code]);
+      const demandKeys = new Set(rows.map(rowKey));
+      const rowsById = new Map();
+      for (const row of rows) if (!rowsById.has(row.id)) rowsById.set(row.id, row);
       const donorPairs = new Map();
       for (const item of plan.allocations) {
-        if (
-          rows.some(
-            (row) => row.month === item.month && row.base === item.base && row.code === item.code,
-          )
-        )
-          continue;
-        const key = JSON.stringify([item.month, item.base, item.code]);
+        const key = rowKey(item);
+        if (demandKeys.has(key)) continue;
         const donor = donorPairs.get(key) ?? {
-          ...plan.rows.find((row) => row.id === item.rowId),
+          ...rowsById.get(item.rowId),
           id: key,
           month: item.month,
           base: item.base,
@@ -314,76 +360,138 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         donor.transferOut += item.quantity;
         donorPairs.set(key, donor);
       }
-      return [...rows, ...donorPairs.values()];
+      const orderedDemandRows = sortBusinessRows(rows);
+      const physicalRows = donorPairs.size
+        ? sortBusinessRows([...rows, ...donorPairs.values()])
+        : orderedDemandRows;
+      const scopedIssues = (plan.reportIssues ?? []).filter((row) => demandKeys.has(rowKey(row)));
+      const prepared = {
+        scopedIssues,
+        issuesByKey: Map.groupBy(scopedIssues, rowKey),
+        issueOrder: new Map(scopedIssues.map((row, index) => [row, index])),
+        physicalRows,
+        orderedDemandRows,
+        searchValues: new Map(
+          physicalRows.map((row) => [
+            row,
+            [row.code, row.name, row.series, row.group].map((value) => String(value ?? '')),
+          ]),
+        ),
+        rowKeys: new Map(rows.map((row) => [row, rowKey(row)])),
+        issueKeys: new Map((plan.reportIssues ?? []).map((row) => [row, rowKey(row)])),
+      };
+      preparedPlans.set(plan, prepared);
+      return prepared;
     }, [plan]);
-    const matches = (row) =>
-      (!filters.month || row.month === filters.month) &&
-      (!filters.base || row.base === filters.base) &&
-      (!filters.category || row.category === filters.category) &&
-      (!filters.search ||
-        [row.code, row.name, row.series, row.group].some((value) =>
-          String(value ?? '').includes(filters.search),
-        )) &&
-      (!filters.onlyMissing ||
-        row.planMissing.length ||
-        row.unfulfilled > 0 ||
-        row.reportIssueKinds?.length);
-    const reportRows = physicalRows.filter(matches).sort(compareBusinessRows);
-    const demandRows = (plan?.rows ?? []).filter(matches).sort(compareBusinessRows);
-    const visibleKeys = new Set(
-      demandRows.map((row) => JSON.stringify([row.month, row.base, row.code])),
-    );
-    const issues = (plan?.reportIssues ?? []).filter((row) =>
-      visibleKeys.has(JSON.stringify([row.month, row.base, row.code])),
-    );
-    const issueKinds = [
-      ...new Set([
-        '下市品人工修正按0',
-        '缺产线产能',
-        '缺调拨关系',
-        '缺件吨系数',
-        ...issues.map((row) => row.kind),
-      ]),
-    ];
-    const selectedIssues = issues.filter((row) => !issueKind || row.kind === issueKind);
-    const selectedCauseGroupIds = new Set(selectedIssues.map((row) => row.causeGroupId));
-    const causeGroups = (plan?.reportCauseGroups ?? []).filter((group) =>
-      selectedCauseGroupIds.has(group.id),
-    );
-    const causeIds = new Set(causeGroups.flatMap((group) => group.causeIds));
-    const causes = (plan?.reportCauses ?? []).filter((cause) => causeIds.has(cause.id));
-    const groupsByCause = new Map();
-    for (const group of causeGroups)
-      for (const id of group.causeIds) {
-        const groups = groupsByCause.get(id) ?? [];
-        groups.push(group.id);
-        groupsByCause.set(id, groups);
-      }
+    const previousSelection = react.useRef(null);
+    const { reportRows, demandRows } = react.useMemo(() => {
+      const matches = (row) =>
+        (!filters.month || row.month === filters.month) &&
+        (!filters.base || row.base === filters.base) &&
+        (!filters.category || row.category === filters.category) &&
+        (!filters.search ||
+          searchValues.get(row).some((value) => value.includes(filters.search))) &&
+        (!filters.onlyMissing ||
+          row.planMissing.length ||
+          row.unfulfilled > 0 ||
+          row.reportIssueKinds?.length);
+      const select = (rows, previous) => {
+        const selected = rows.filter(matches);
+        if (selected.length === rows.length) return rows;
+        return previous?.length === selected.length &&
+          selected.every((row, index) => row === previous[index])
+          ? previous
+          : selected;
+      };
+      const previous = previousSelection.current?.plan === plan ? previousSelection.current : null;
+      const reportRows = select(physicalRows, previous?.reportRows);
+      const demandRows =
+        physicalRows === orderedDemandRows
+          ? reportRows
+          : select(orderedDemandRows, previous?.demandRows);
+      const selection = { plan, reportRows, demandRows };
+      previousSelection.current = selection;
+      return selection;
+    }, [
+      plan,
+      physicalRows,
+      orderedDemandRows,
+      searchValues,
+      filters.month,
+      filters.base,
+      filters.category,
+      filters.search,
+      filters.onlyMissing,
+    ]);
+    const { issues, issueKinds, issuesByRow, reportGroups } = react.useMemo(() => {
+      if (filteredPlans.has(reportRows)) return filteredPlans.get(reportRows);
+      const visibleKeys = new Set(demandRows.map((row) => rowKeys.get(row)));
+      const issues =
+        demandRows === orderedDemandRows
+          ? scopedIssues
+          : [...visibleKeys]
+              .flatMap((key) => issuesByKey.get(key) ?? [])
+              .sort((left, right) => issueOrder.get(left) - issueOrder.get(right));
+      const issueKinds = [
+        ...new Set([
+          '下市品人工修正按0',
+          '缺产线产能',
+          '缺调拨关系',
+          '缺件吨系数',
+          ...issues.map((row) => row.kind),
+        ]),
+      ];
+      const issuesByRow = Map.groupBy(issues, (row) => issueKeys.get(row));
+      const reportGroups = [
+        ...[...Map.groupBy(reportRows, (row) => row.month).values()].map((rows) => ({
+          month: rows[0].month,
+          base: '全国',
+          rows,
+        })),
+        ...[...Map.groupBy(reportRows, (row) => (row.base === '濮阳' ? '郑州' : row.base))].flatMap(
+          ([base, baseRows]) =>
+            [...Map.groupBy(baseRows, (row) => row.month).values()].map((rows) => ({
+              month: rows[0].month,
+              base: rows.some((row) => row.base === '濮阳') ? '郑州（含濮阳）' : base,
+              rows,
+            })),
+        ),
+      ];
+      const prepared = { issues, issueKinds, issuesByRow, reportGroups };
+      filteredPlans.set(reportRows, prepared);
+      return prepared;
+    }, [
+      reportRows,
+      demandRows,
+      orderedDemandRows,
+      scopedIssues,
+      issuesByKey,
+      issueOrder,
+      rowKeys,
+      issueKeys,
+    ]);
+    const { selectedIssues, causeGroups, causeIds, causes, groupsByCause } = react.useMemo(() => {
+      const selectedIssues = issueKind ? issues.filter((row) => row.kind === issueKind) : issues;
+      const selectedCauseGroupIds = new Set(selectedIssues.map((row) => row.causeGroupId));
+      const causeGroups = (plan?.reportCauseGroups ?? []).filter((group) =>
+        selectedCauseGroupIds.has(group.id),
+      );
+      const causeIds = new Set(causeGroups.flatMap((group) => group.causeIds));
+      const causes = (plan?.reportCauses ?? []).filter((cause) => causeIds.has(cause.id));
+      const groupsByCause = new Map();
+      for (const group of causeGroups)
+        for (const id of group.causeIds) {
+          const groups = groupsByCause.get(id) ?? [];
+          groups.push(group.id);
+          groupsByCause.set(id, groups);
+        }
+      return { selectedIssues, causeGroups, causeIds, causes, groupsByCause };
+    }, [issues, issueKind, plan]);
     const selectedCauseGroup = causeGroups.find((group) => group.id === causeGroupId);
     const displayedCauseIds = selectedCauseGroup ? new Set(selectedCauseGroup.causeIds) : causeIds;
     const displayedCauses = causes.filter((cause) => displayedCauseIds.has(cause.id));
-    const issuesByRow = Map.groupBy(issues, (row) =>
-      JSON.stringify([row.month, row.base, row.code]),
-    );
-    const reportGroups = [
-      ...[...Map.groupBy(reportRows, (row) => row.month).values()].map((rows) => ({
-        month: rows[0].month,
-        base: '全国',
-        rows,
-      })),
-      ...[...Map.groupBy(reportRows, (row) => (row.base === '濮阳' ? '郑州' : row.base))].flatMap(
-        ([base, baseRows]) =>
-          [...Map.groupBy(baseRows, (row) => row.month).values()].map((rows) => ({
-            month: rows[0].month,
-            base: rows.some((row) => row.base === '濮阳') ? '郑州（含濮阳）' : base,
-            rows,
-          })),
-      ),
-    ];
     const detailLevels = (inputRows, national) => {
-      const rows = inputRows.toSorted((left, right) =>
-        compareBusinessRows(left, right, ['category', 'group', 'code', 'base', 'month']),
-      );
+      const rows = sortBusinessRows(inputRows, ['category', 'group', 'code', 'base', 'month']);
       return [
         ...[...Map.groupBy(rows, (row) => row.category).values()].map((items) => ({
           level: '大类',
@@ -456,7 +564,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         ),
       );
     const metric = (rows, field) => {
-      const data = known(rows, (row) => displayValue(row, field));
+      const data = balanceSummary(rows, field);
       if (field === 'mainPlan' && data.value === null)
         return h('span', { className: 'wf-result-pending' }, '待评估');
       return h(
@@ -492,6 +600,10 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         'details',
         {
           className: 'wf-plan-disclosure mps-report-details',
+          ref: (node) => {
+            if (node) disclosureNodes.current.set(name, node);
+            else disclosureNodes.current.delete(name);
+          },
           open: Boolean(expanded[name]),
           onToggle: (event) => {
             if (event.target === event.currentTarget)
@@ -500,7 +612,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         },
         h(
           'summary',
-          null,
+          { tabIndex: 0 },
           name,
           count === null ? null : h('span', { className: 'dc-count' }, `${count}条`),
         ),
@@ -524,7 +636,9 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
       : waitingForFirstResult
         ? '正在准备需求、发货与库存输入'
         : executing
-          ? '正在评估当前版本'
+          ? saving
+            ? '计算已完成，正在保存到本机'
+            : '正在评估当前版本'
           : error
             ? error.includes('已取消')
               ? '本轮评估已取消，请重新评估'
@@ -544,113 +658,132 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                       : plan.summary.totalRows
                         ? '暂无单品月份满足排产条件，缺项待补'
                         : '缺需求单品范围，尚未生成排产';
-    const exportPlan = () => {
-      const rows = (active ? reportRows : []).map((row) => ({
-        评估版本: draft.name,
-        计算范围: plan.partial ? '部分可计算，待定单品已排除' : '当前参与范围',
-        排除单品记录数: plan.excludedShipments?.length ?? 0,
-        结果时间: stamp,
-        月份: row.month,
-        ...(festival ? { 推算口径: demandBasisLabel(festival, row.month, row.category) } : {}),
-        基地: row.base,
-        大类: row.category,
-        系列: row.series,
-        物料组: row.group,
-        产品编码: row.code,
-        产品名称: row.name,
-        历史参考物料编码: row.historyCode || row.code,
-        历史参考物料名称: referenceName(row.historyCode || row.code),
-        历史源数量: row.historyReferenceQuantity,
-        自身历史源数量: row.historyOwnQuantity,
-        自身历史源记录数: row.historyOwnRows,
-        替换品历史源记录数: row.historyReferenceRows,
-        历史合计数量: row.historyQuantity,
-        替换系数: row.historyCode ? (row.historyFactor === undefined ? 1 : row.historyFactor) : '',
-        ...Object.fromEntries(
-          plannedFields.map((field, index) => [
-            labels[index],
-            step === 'report' ? displayValue(row, field) : row[field],
-          ]),
-        ),
-        ...delistedDownloadFields(row),
-        期初库存来源: row.openingInventorySource,
-        既有库存变动来源: row.inventoryMovementSource,
-        既有库存变动状态: row.inventoryMovementState,
-        需求已满足量: row.fulfilledDemand,
-        ODM默认计划到货吨数: row.odmArrivalTons,
-        ODM估算说明: row.odmBasis,
-        供应满足率: row.fulfillment,
-        有效目标周转天数: row.safetyDays,
-        周转天数口径: turnoverDaysSources[row.safetyDaysSource],
-        源目标周转天数: row.turnoverPolicy?.sourceDays,
-        ...inventoryDependencyFields(row),
-        状态: reportStatus(row),
-        问题分类: row.reportIssueKinds?.join('；'),
-        来源标签: row.supplyTags,
-        标签所属月: row.supplySourceMonth,
-        异常说明: (issuesByRow.get(JSON.stringify([row.month, row.base, row.code])) ?? [])
-          .map((issue) => issue.reason)
-          .join('；'),
-        需人工补齐: [
-          ...new Set(
-            (issuesByRow.get(JSON.stringify([row.month, row.base, row.code])) ?? []).map(
-              (issue) => issue.action,
-            ),
-          ),
-        ].join('；'),
-      }));
-      const sheets = [];
-      if (rows.length)
-        sheets.push({
-          name: step === 'report' ? '产销存结果' : '求解结果',
-          columns: [
-            '评估版本',
-            '计算范围',
-            '排除单品记录数',
-            '结果时间',
-            '月份',
-            ...(festival ? ['推算口径'] : []),
-            '基地',
-            '大类',
-            '系列',
-            '物料组',
-            '产品编码',
-            '产品名称',
-            '历史参考物料编码',
-            '历史参考物料名称',
-            '历史源数量',
-            '自身历史源数量',
-            '自身历史源记录数',
-            '替换品历史源记录数',
-            '历史合计数量',
-            '替换系数',
-            ...labels,
-            ...delistedDownloadColumns,
-            '期初库存来源',
-            '既有库存变动来源',
-            '需求已满足量',
-            'ODM默认计划到货吨数',
-            'ODM估算说明',
-            '供应满足率',
-            '有效目标周转天数',
-            '周转天数口径',
-            '源目标周转天数',
-            ...inventoryDependencyColumns,
-            '状态',
-            '问题分类',
-            '来源标签',
-            '标签所属月',
-            '异常说明',
-            '需人工补齐',
-          ],
-          rows,
-        });
-      if (getReferenceSheet) sheets.push(getReferenceSheet());
-      return downloadWorkbook(
+    const exportPlan = () =>
+      downloadWorkbook(
         `${draft.month}-${step === 'report' ? '产销存结果' : '求解结果'}.xlsx`,
-        sheets,
+        async ({ signal, onProgress }) => {
+          const inputRows = active ? reportRows : [];
+          const rows = [];
+          for (let start = 0; start < inputRows.length; start += 128) {
+            signal.throwIfAborted();
+            rows.push(
+              ...inputRows.slice(start, start + 128).map((row) => ({
+                评估版本: draft.name,
+                计算范围: plan.partial ? '部分可计算，待定单品已排除' : '当前参与范围',
+                排除单品记录数: plan.excludedShipments?.length ?? 0,
+                结果时间: stamp,
+                月份: row.month,
+                ...(festival
+                  ? { 推算口径: demandBasisLabel(festival, row.month, row.category) }
+                  : {}),
+                基地: row.base,
+                大类: row.category,
+                系列: row.series,
+                物料组: row.group,
+                产品编码: row.code,
+                产品名称: row.name,
+                历史参考物料编码: row.historyCode || row.code,
+                历史参考物料名称: referenceName(row.historyCode || row.code),
+                历史源数量: row.historyReferenceQuantity,
+                自身历史源数量: row.historyOwnQuantity,
+                自身历史源记录数: row.historyOwnRows,
+                替换品历史源记录数: row.historyReferenceRows,
+                历史合计数量: row.historyQuantity,
+                替换系数: row.historyCode
+                  ? row.historyFactor === undefined
+                    ? 1
+                    : row.historyFactor
+                  : '',
+                ...Object.fromEntries(
+                  plannedFields.map((field, index) => [
+                    labels[index],
+                    step === 'report' ? displayValue(row, field) : row[field],
+                  ]),
+                ),
+                ...delistedDownloadFields(row),
+                期初库存来源: row.openingInventorySource,
+                既有库存变动来源: row.inventoryMovementSource,
+                既有库存变动状态: row.inventoryMovementState,
+                需求已满足量: row.fulfilledDemand,
+                ODM默认计划到货吨数: row.odmArrivalTons,
+                ODM估算说明: row.odmBasis,
+                供应满足率: row.fulfillment,
+                有效目标周转天数: row.safetyDays,
+                周转天数口径: turnoverDaysSources[row.safetyDaysSource],
+                源目标周转天数: row.turnoverPolicy?.sourceDays,
+                ...inventoryDependencyFields(row),
+                状态: reportStatus(row),
+                问题分类: row.reportIssueKinds?.join('；'),
+                来源标签: row.supplyTags,
+                标签所属月: row.supplySourceMonth,
+                异常说明: (issuesByRow.get(JSON.stringify([row.month, row.base, row.code])) ?? [])
+                  .map((issue) => issue.reason)
+                  .join('；'),
+                需人工补齐: [
+                  ...new Set(
+                    (issuesByRow.get(JSON.stringify([row.month, row.base, row.code])) ?? []).map(
+                      (issue) => issue.action,
+                    ),
+                  ),
+                ].join('；'),
+              })),
+            );
+            onProgress(
+              `整理导出字段 ${Math.min(start + 128, inputRows.length)}/${inputRows.length} 行`,
+            );
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+          signal.throwIfAborted();
+          const sheets = [];
+          if (rows.length)
+            sheets.push({
+              name: step === 'report' ? '产销存结果' : '求解结果',
+              columns: [
+                '评估版本',
+                '计算范围',
+                '排除单品记录数',
+                '结果时间',
+                '月份',
+                ...(festival ? ['推算口径'] : []),
+                '基地',
+                '大类',
+                '系列',
+                '物料组',
+                '产品编码',
+                '产品名称',
+                '历史参考物料编码',
+                '历史参考物料名称',
+                '历史源数量',
+                '自身历史源数量',
+                '自身历史源记录数',
+                '替换品历史源记录数',
+                '历史合计数量',
+                '替换系数',
+                ...labels,
+                ...delistedDownloadColumns,
+                '期初库存来源',
+                '既有库存变动来源',
+                '需求已满足量',
+                'ODM默认计划到货吨数',
+                'ODM估算说明',
+                '供应满足率',
+                '有效目标周转天数',
+                '周转天数口径',
+                '源目标周转天数',
+                ...inventoryDependencyColumns,
+                '状态',
+                '问题分类',
+                '来源标签',
+                '标签所属月',
+                '异常说明',
+                '需人工补齐',
+              ],
+              rows,
+            });
+          if (getReferenceSheet) sheets.push(await getReferenceSheet({ signal, onProgress }));
+          return sheets;
+        },
       );
-    };
     const formula = (row, field) => {
       const value = (item) => (item == null ? '未提供' : String(item));
       const missing = reportMissing(row).join('；');
@@ -980,7 +1113,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
             { className: 'dc-card-note' },
             reportGroups.some(({ rows }) =>
               plannedFields.some((field) => {
-                const summary = known(rows, (row) => displayValue(row, field));
+                const summary = balanceSummary(rows, field);
                 return summary.missing > 0 && summary.value !== null;
               }),
             )
@@ -1013,13 +1146,128 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         table,
         numberText,
       });
-    const issueCounts = Map.groupBy(issues, (row) => row.kind);
+    const defaultedTurnoverRows = react.useMemo(
+      () => plan?.rows.filter((row) => row.safetyDaysSource === 'missing-turnover-days-zero') ?? [],
+      [plan],
+    );
+    const anomalyIndex = react.useMemo(() => {
+      if (anomalySelections.has(demandRows)) return anomalySelections.get(demandRows);
+      const byKey = new Map();
+      for (const row of demandRows) {
+        if (!row.planMissing.length && !(row.unfulfilled > 0) && !row.reportIssueKinds?.length)
+          continue;
+        const key = JSON.stringify([row.month, row.base, row.code]);
+        const previous = byKey.get(key);
+        byKey.set(
+          key,
+          previous
+            ? {
+                ...row,
+                planMissing: [...new Set([...previous.planMissing, ...row.planMissing])],
+                reportMissing: [...new Set([...reportMissing(previous), ...reportMissing(row)])],
+                unfulfilled: Math.max(previous.unfulfilled ?? 0, row.unfulfilled ?? 0),
+                reportIssueKinds: [
+                  ...new Set([
+                    ...(previous.reportIssueKinds ?? []),
+                    ...(row.reportIssueKinds ?? []),
+                  ]),
+                ],
+              }
+            : row,
+        );
+      }
+      const rows = [...byKey.values()];
+      const groups = { 未评估: [], 供应不足: [], 报表问题: [] };
+      for (const row of rows) {
+        if (row.planMissing.length) groups['未评估'].push(row);
+        if (row.unfulfilled > 0) groups['供应不足'].push(row);
+        if (row.reportIssueKinds?.length) groups['报表问题'].push(row);
+      }
+      const selection = { rows, groups };
+      anomalySelections.set(demandRows, selection);
+      return selection;
+    }, [demandRows]);
+    const anomalyRows = anomalyIndex.rows;
+    const selectedAnomalies = anomalyIndex.groups[anomalyKind] ?? anomalyRows;
+    const openProblem = (event, name) => {
+      problemOrigin.current = event.currentTarget;
+      setExpanded((value) => ({ ...value, [name]: true }));
+      requestAnimationFrame(() => {
+        const summary = disclosureNodes.current.get(name)?.querySelector('summary');
+        summary?.focus({ preventScroll: true });
+        summary?.scrollIntoView({ block: 'nearest' });
+      });
+    };
+    const returnToProblems = () =>
+      problemOrigin.current &&
+      h(
+        'button',
+        {
+          type: 'button',
+          onClick: () => {
+            problemOrigin.current?.focus({ preventScroll: true });
+            problemOrigin.current?.scrollIntoView({ block: 'nearest' });
+          },
+        },
+        '返回异常分类',
+      );
+    const issueCounts = react.useMemo(() => Map.groupBy(issues, (row) => row.kind), [issues]);
     const problems = () =>
       card(
         '问题分类与补充清单',
         h(
           react.Fragment,
           null,
+          h(
+            'div',
+            {
+              className: 'wf-anomaly-summary',
+              role: 'group',
+              'aria-label': '当前筛选的异常单品月份',
+            },
+            h('strong', null, `异常合计 ${anomalyRows.length} 个单品月份`),
+            Object.entries(anomalyIndex.groups).map(([kind, rows]) =>
+              h(
+                'button',
+                {
+                  key: kind,
+                  type: 'button',
+                  disabled: !rows.length,
+                  onClick: (event) => {
+                    setAnomalyKind(kind);
+                    setDetailPages((value) => ({ ...value, anomalyRows: 0 }));
+                    openProblem(event, '查看异常单品明细');
+                  },
+                },
+                `${kind} ${rows.length}`,
+              ),
+            ),
+            h(
+              CalculationHelp,
+              { label: '异常统计说明', title: '异常统计说明' },
+              h(
+                'p',
+                null,
+                '分类可重叠。合计按月份、基地、产品去重。数量打开当前月份、基地与产品范围内的明细。',
+              ),
+            ),
+          ),
+          anomalyKind &&
+            disclosure('查看异常单品明细', selectedAnomalies.length, () =>
+              h(
+                react.Fragment,
+                null,
+                h('strong', null, anomalyKind || '全部异常'),
+                paginate(
+                  '异常单品明细',
+                  ['月份', '基地', '产品编码', '产品名称', '状态'],
+                  selectedAnomalies,
+                  'anomalyRows',
+                  (row) => [row.month, row.base, row.code, row.name, reportStatus(row)],
+                ),
+                returnToProblems(),
+              ),
+            ),
           issueCounts.size
             ? h(
                 'ul',
@@ -1030,8 +1278,18 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                     h(
                       'li',
                       { key: kind },
-                      h('span', null, kind),
-                      h('strong', null, numberText(issueCounts.get(kind).length)),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          onClick: (event) => {
+                            setIssueKind(kind);
+                            setDetailPages((value) => ({ ...value, classifiedIssues: 0 }));
+                            openProblem(event, '查看分类问题明细');
+                          },
+                        },
+                        `${kind} ${numberText(issueCounts.get(kind).length)}`,
+                      ),
                     ),
                   ),
               )
@@ -1082,43 +1340,48 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
             '查看分类问题明细',
             issues.length,
             () =>
-              paginate(
-                '分类问题明细',
-                ['需求月份', '问题分类', '基地', '产品编码', '源值与证据', '产品名称'],
-                selectedIssues,
-                'classifiedIssues',
-                (row) => [
-                  row.month,
-                  row.kind,
-                  row.base,
-                  row.code,
-                  h(
-                    react.Fragment,
-                    null,
-                    h('span', { className: 'wf-evidence-preview' }, row.reason),
+              h(
+                react.Fragment,
+                null,
+                paginate(
+                  '分类问题明细',
+                  ['需求月份', '问题分类', '基地', '产品编码', '源值与证据', '产品名称'],
+                  selectedIssues,
+                  'classifiedIssues',
+                  (row) => [
+                    row.month,
+                    row.kind,
+                    row.base,
+                    row.code,
                     h(
-                      CalculationHelp,
-                      {
-                        label: '查看证据',
-                        title: `${row.month} ${row.base} ${row.code} · ${row.kind}`,
-                      },
-                      h('p', { className: 'wf-evidence-text' }, row.reason),
-                      row.causeGroupId && h('p', null, `上游原因组 ${row.causeGroupId}`),
+                      react.Fragment,
+                      null,
+                      h('span', { className: 'wf-evidence-preview' }, row.reason),
                       h(
-                        'p',
-                        null,
-                        `来源标签 / 所属月 · ${row.tags || '未提供'} / ${row.sourceMonth || '未提供'}`,
+                        CalculationHelp,
+                        {
+                          label: '查看证据',
+                          title: `${row.month} ${row.base} ${row.code} · ${row.kind}`,
+                        },
+                        h('p', { className: 'wf-evidence-text' }, row.reason),
+                        row.causeGroupId && h('p', null, `上游原因组 ${row.causeGroupId}`),
+                        h(
+                          'p',
+                          null,
+                          `来源标签 / 所属月 · ${row.tags || '未提供'} / ${row.sourceMonth || '未提供'}`,
+                        ),
+                        h(
+                          'p',
+                          { className: 'wf-evidence-text' },
+                          `源表 / 字段 · ${row.sourceTable} / ${row.sourceFields}`,
+                        ),
+                        h('p', { className: 'wf-evidence-text' }, `核对处理 · ${row.action}`),
                       ),
-                      h(
-                        'p',
-                        { className: 'wf-evidence-text' },
-                        `源表 / 字段 · ${row.sourceTable} / ${row.sourceFields}`,
-                      ),
-                      h('p', { className: 'wf-evidence-text' }, `核对处理 · ${row.action}`),
                     ),
-                  ),
-                  row.name,
-                ],
+                    row.name,
+                  ],
+                ),
+                returnToProblems(),
               ),
             h(
               'label',
@@ -1270,6 +1533,26 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                 `${stale || error ? '上次生成' : '生成时间'} ${stamp} · 已评估 ${plan.summary.evaluatedRows}/${plan.summary.totalRows} 个单品月份`,
               ),
           ),
+          defaultedTurnoverRows.length > 0 &&
+            h(
+              CalculationHelp,
+              {
+                label: `周转待补 ${defaultedTurnoverRows.length} 项，暂按 0 天`,
+                title: '周转天数待补记录',
+              },
+              h(
+                'p',
+                null,
+                '本轮缺少源目标周转天数的记录暂按 0 天计算，与明确填写 0 天的记录分开统计。请在第 5 步补齐后重新评估。',
+              ),
+              paginate(
+                '周转天数待补记录',
+                ['月份', '基地', '产品编码', '产品名称'],
+                defaultedTurnoverRows,
+                'defaultedTurnover',
+                (row) => [row.month, row.base, row.code, row.name],
+              ),
+            ),
           step === 'capacity'
             ? h(
                 'button',
@@ -1281,7 +1564,9 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                 preparingInputs
                   ? '输入准备中…'
                   : executing
-                    ? '评估中…'
+                    ? saving
+                      ? '保存中…'
+                      : '评估中…'
                     : plan
                       ? '重新评估'
                       : '执行评估',
@@ -1291,6 +1576,27 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         h(
           'div',
           { className: 'mps-report-actions' },
+          plan &&
+            h(
+              'span',
+              { className: 'wf-result-scope' },
+              `整轮 ${plan.summary.totalRows} · 筛选 ${reportRows.length} 条`,
+            ),
+          plan &&
+            h(
+              CalculationHelp,
+              { label: '范围说明', title: '结果与下载范围' },
+              h(
+                'p',
+                null,
+                `整轮按需求单品月份统计。当前筛选含 ${demandRows.length} 个需求单品月份及调拨承接生产记录。`,
+              ),
+              h(
+                'p',
+                null,
+                '结果明细与分层汇总下载包含当前筛选的全部记录，不限当前页。分类问题下载另受问题分类筛选；各分类可重叠。',
+              ),
+            ),
           h(
             'button',
             {
@@ -1308,15 +1614,12 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
       ),
       error ? h('p', { role: 'alert' }, error) : null,
       storageError ? h('p', { role: 'alert' }, storageError) : null,
-      plan?.rows.some((row) => row.safetyDaysSource === 'missing-turnover-days-zero')
-        ? h(
-            'p',
-            { className: 'wf-note', role: 'status' },
-            `本轮${plan.rows.filter((row) => row.safetyDaysSource === 'missing-turnover-days-zero').length}个单品月份暂按 0 天计算目标库存，可在第 5 步补齐。`,
-          )
-        : null,
       !plan
-        ? step === 'report' && h('p', { className: 'wf-note' }, '请先在第 6 步执行评估。')
+        ? step === 'report' &&
+            !loadingSavedResult &&
+            !preparingInputs &&
+            !executing &&
+            h('p', { className: 'wf-note' }, '请先在第 6 步执行评估。')
         : step === 'report'
           ? h(
               react.Fragment,

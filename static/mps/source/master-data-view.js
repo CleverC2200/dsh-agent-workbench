@@ -1,6 +1,7 @@
 import { renderTablePagination } from './report-page.js';
 import { readMasterPage, resolveProductPeriod, sourceNames } from './master-data.js';
 import { canonicalBaseName } from './relations.js';
+import { navigateTabs } from './tab-navigation.js';
 const labels = {
   belong_base: '基地',
   sub_category: '大类',
@@ -156,7 +157,12 @@ export function createMasterData(react, { Dialog, table, downloadCsv, useMpsPart
       },
       h(
         'div',
-        { className: 'dc-master-tabs', role: 'tablist', 'aria-label': '主数据表' },
+        {
+          className: 'dc-master-tabs',
+          role: 'tablist',
+          'aria-label': '主数据表',
+          onKeyDown: navigateTabs,
+        },
         Object.entries(sourceNames)
           .filter(([key]) => !demandOnly || ['products', 'annual'].includes(key))
           .map(([key, name]) =>
@@ -165,6 +171,7 @@ export function createMasterData(react, { Dialog, table, downloadCsv, useMpsPart
               {
                 key,
                 role: 'tab',
+                tabIndex: key === kind ? 0 : -1,
                 'aria-selected': key === kind,
                 onClick: () => {
                   setKind(key);

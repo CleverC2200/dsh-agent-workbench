@@ -181,11 +181,8 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
       .slice(supplementIndex * 25, (supplementIndex + 1) * 25)
       .map((row) => [
         row.base,
-        row.category,
-        row.group,
         row.code,
         row.name,
-        row.turnoverPolicy.missing.join('；'),
         h(NumberInput, {
           batch,
           key: `${draft.id}-${supplementKey(row)}`,
@@ -208,6 +205,14 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
         }),
         number(row.safetyDays),
         turnoverDaysSources[row.safetyDaysSource],
+        row.category,
+        row.group,
+        h(
+          'details',
+          { className: 'wf-target-reason' },
+          h('summary', null, '来源待补'),
+          h('p', null, row.turnoverPolicy.missing.join('；')),
+        ),
       ]);
     const detailColumns = [
       '评估版本',
@@ -363,14 +368,14 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
           '目标周转天数待补',
           [
             '基地',
-            '大类',
-            '物料组',
             '产品编码',
             '产品名称',
-            '待补原因',
             '人工补充天数',
             '有效天数',
             '天数来源',
+            '大类',
+            '物料组',
+            '待补原因',
           ],
           supplementRows,
         ),

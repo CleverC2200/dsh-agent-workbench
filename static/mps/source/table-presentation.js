@@ -23,24 +23,56 @@ const fields = {
 };
 export const isSkuColumn = (column) => fields.code.includes(column);
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
-const value = (row, field) => fields[field].map((name) => text(row?.[name])).find(Boolean) ?? '';
+const value = (row, field) => {
+  for (const name of fields[field]) {
+    const result = text(row?.[name]);
+    if (result) return result;
+  }
+  return '';
+};
+const collator = new Intl.Collator('zh-CN');
+const defaultDimensions = ['base', 'category', 'group', 'code', 'month'];
+const ranks = {
+  base: new Map(businessBases.map((name, index) => [name, index])),
+  category: new Map(businessCategories.map((name, index) => [name, index])),
+};
+const rank = (field, item) => ranks[field]?.get(item) ?? ranks[field]?.size ?? 0;
 export function compareBusinessValues(field, left, right) {
-  const order = field === 'base' ? businessBases : field === 'category' ? businessCategories : [];
   const a = field === 'base' ? canonicalBaseName(left) : left;
   const b = field === 'base' ? canonicalBaseName(right) : right;
-  const rank = (item) => (order.includes(item) ? order.indexOf(item) : order.length);
-  return rank(a) - rank(b) || a.localeCompare(b, 'zh-CN');
+  if (a === b) return 0;
+  return rank(field, a) - rank(field, b) || collator.compare(a, b);
 }
-export function compareBusinessRows(
-  left,
-  right,
-  dimensions = ['base', 'category', 'group', 'code', 'month'],
-) {
+export function compareBusinessRows(left, right, dimensions = defaultDimensions) {
   for (const field of dimensions) {
     const result = compareBusinessValues(field, value(left, field), value(right, field));
     if (result) return result;
   }
   return 0;
+}
+export function sortBusinessRows(rows, dimensions = defaultDimensions, identity = (row) => row) {
+  const entries = rows.map((row) => {
+    const source = identity(row);
+    return {
+      row,
+      values: dimensions.map((field) => {
+        const item = value(source, field);
+        const normalized = field === 'base' ? canonicalBaseName(item) : item;
+        return { text: normalized, rank: rank(field, normalized) };
+      }),
+    };
+  });
+  entries.sort((left, right) => {
+    for (let index = 0; index < dimensions.length; index++) {
+      const a = left.values[index];
+      const b = right.values[index];
+      if (a.text === b.text) continue;
+      const result = a.rank - b.rank || collator.compare(a.text, b.text);
+      if (result) return result;
+    }
+    return 0;
+  });
+  return entries.map((entry) => entry.row);
 }
 export function orderedTableEntries(columns, rows) {
   const entries = rows.map((row, index) => ({ row, index }));
@@ -49,14 +81,12 @@ export function orderedTableEntries(columns, rows) {
     Array.isArray(row)
       ? Object.fromEntries(columns.map((column, index) => [column, row[index]]))
       : row;
-  return entries.sort((left, right) => {
-    const a = normalized(left.row);
-    const b = normalized(right.row);
-    return (
-      Number(value(b, 'category') === '全国') - Number(value(a, 'category') === '全国') ||
-      compareBusinessRows(a, b)
-    );
-  });
+  const ordered = sortBusinessRows(entries, defaultDimensions, (entry) => normalized(entry.row));
+  const national = [];
+  const others = [];
+  for (const entry of ordered)
+    (value(normalized(entry.row), 'category') === '全国' ? national : others).push(entry);
+  return [...national, ...others];
 }
 const contexts = new WeakMap();
 export function createTablePresentation(react) {

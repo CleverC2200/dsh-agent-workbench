@@ -228,7 +228,8 @@ for (const saveData of [false, true]) {
       .poll(() => calls.some((call) => call.queryId === 'category-history.detail'))
       .toBe(true);
     history.resolve();
-    await expect(progress.getByRole('progressbar')).toHaveJSProperty('value', 7);
+    await expect(progress.getByRole('status').first()).toContainText('数据已核对');
+    await expect(progress.getByRole('progressbar')).toHaveCount(0);
     assert.deepEqual(reportMonths(), ['2026-11-01']);
     assert.equal(longHistory(), false);
     assert.equal(attempts(), 0);
