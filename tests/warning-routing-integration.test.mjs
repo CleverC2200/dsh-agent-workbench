@@ -836,3 +836,19 @@ test('重复通知保留旧值并在合并卡片说明截止时间未更新或�
   assert.match(sent[2], /数据截止时间早于已有记录，沿用上次/);
   assert.ok(state.events.every((e) => e.cutoff.startsWith('2026-11-16')));
 });
+
+test('预警轮询网络失败后等满20分钟再重试', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let polls = 0;
+  await setup(t, {
+    schedulerReply(input) {
+      if (input.operation === 'poll') polls++;
+      throw Error('offline');
+    },
+  });
+  for (const [ms, expected] of [[1000, 1], [20 * 60_000 - 1, 1], [1, 2]]) {
+    t.mock.timers.tick(ms);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(polls, expected);
+  }
+});

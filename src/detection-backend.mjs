@@ -1223,7 +1223,7 @@ export async function installDetection(ctx) {
         if (!disposed) await deliver().catch(() => {});
       }
     } catch {
-      // Retry on the regular cycle, including after transient transport failures.
+      return;
     } finally {
       polling = false;
       if (!disposed) {
