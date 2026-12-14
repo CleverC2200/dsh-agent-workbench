@@ -364,7 +364,9 @@ test('执行记录按任务 ID 切换并定位到正确的检测任务行', asyn
   await expect(indicator).toBeInViewport();
   await expect(indicator).toBeFocused();
   const calls = await page.evaluate(() => window.calls.map(({ input }) => input?.op));
-  assert.ok(calls.every((op) => op === 'list'));
+  assert.equal(calls.filter((op) => op === 'recheck-warning-access').length, 1);
+  const reads = calls.filter((op) => op !== 'recheck-warning-access');
+  assert.ok(reads.length > 0 && reads.every((op) => op === 'list'));
 });
 
 test('执行记录区分检测与发送，详情仅允许补发明确失败的通知', async (t) => {

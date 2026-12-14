@@ -115,7 +115,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   const mask = document.createElement('div');
   mask.className = 'am-mask';
   mask.innerHTML =
-    '<section class="am-panel" role="dialog" aria-modal="true" aria-label="预警管理"><header><div><small>工作台运营</small><h2>预警管理</h2></div><button data-close>×</button></header><div class="am-notice">通过 XXL-JOB 定时执行 GEA 问数；风险规则沿用指标库。缺少规则或数据时记录失败。</div><nav role="tablist" aria-label="预警管理内容"><button role="tab" data-tab="monitors">检测任务</button><button role="tab" data-tab="logs">执行记录</button><button role="tab" data-tab="owners">通知负责人</button></nav><main role="tabpanel"></main></section>';
+    '<section class="am-panel" role="dialog" aria-modal="true" aria-label="预警管理"><header><div><small>工作台运营</small><h2>预警管理</h2></div><button data-close>×</button></header><div class="am-notice">通过 XXL-JOB 定时执行 GEA 问数；风险规则沿用指标库。缺少规则或数据时记录失败。<button type="button" data-access-refresh>刷新预警</button><span aria-live="polite" data-access-status></span></div><nav role="tablist" aria-label="预警管理内容"><button role="tab" data-tab="monitors">检测任务</button><button role="tab" data-tab="logs">执行记录</button><button role="tab" data-tab="owners">通知负责人</button></nav><main role="tabpanel"></main></section>';
   document.body.append(mask);
   const main = mask.querySelector('main');
   const nav = mask.querySelector('nav');
@@ -148,6 +148,28 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   let loading = false;
   let canWrite = false;
   let writeReason = '';
+  const accessRefresh = mask.querySelector('[data-access-refresh]');
+  const accessStatus = mask.querySelector('[data-access-status]');
+  async function checkAccess(manual) {
+    if (accessRefresh.disabled) return;
+    accessRefresh.disabled = true;
+    if (manual) accessStatus.textContent = '正在核验预警权限…';
+    try {
+      const result = await api({ op: 'recheck-warning-access' });
+      if (!mask.isConnected) return;
+      if (result.paused) {
+        accessStatus.textContent = '当前账号无产销协同权限，后台预警已暂停。补权后请刷新预警。';
+        return;
+      }
+      if (manual) await refresh();
+      accessStatus.textContent = manual ? '已刷新' : '';
+    } catch {
+      accessStatus.textContent = '预警状态核验失败，请稍后刷新。';
+    } finally {
+      accessRefresh.disabled = false;
+    }
+  }
+  accessRefresh.onclick = () => void checkAccess(true);
   async function load() {
     if (loading || !mask.isConnected) return;
     loading = true;
@@ -166,6 +188,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       if (startNew && canWrite) form();
       else render();
       scheduleRefresh();
+      void checkAccess(false);
     } catch (error) {
       if (!mask.isConnected) return;
       main.innerHTML =
