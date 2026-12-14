@@ -71,14 +71,14 @@ test('约束按规则、适用范围和时间组织，核对值按月并列，�
   await expect(dialog.getByRole('group', { name: '适用范围', exact: true })).toBeVisible();
   await expect(dialog.getByRole('group', { name: '生效时间', exact: true })).toBeVisible();
   await expect(dialog.getByLabel('生效月份', { exact: true })).toHaveAttribute('type', 'text');
-  await expect(dialog.getByLabel('生效至', { exact: true })).toHaveAttribute(
+  await expect(dialog.getByLabel('生效至（留空为长期）', { exact: true })).toHaveAttribute(
     'placeholder',
     '长期有效',
   );
-  await dialog.getByLabel('生效至', { exact: true }).fill('2027-02');
-  await dialog.getByLabel('生效至', { exact: true }).fill('');
+  await dialog.getByLabel('生效至（留空为长期）', { exact: true }).fill('2027-02');
+  await dialog.getByLabel('生效至（留空为长期）', { exact: true }).fill('');
   await dialog.getByLabel('约束内容', { exact: true }).focus();
-  await expect(dialog.getByLabel('生效至', { exact: true })).toHaveValue('');
+  await expect(dialog.getByLabel('生效至（留空为长期）', { exact: true })).toHaveValue('');
   const amount = await dialog.getByLabel('规则参数', { exact: true }).boundingBox();
   const strength = await dialog.getByLabel('约束强度', { exact: true }).boundingBox();
   assert.ok(Math.abs(amount.y - strength.y) < 3);

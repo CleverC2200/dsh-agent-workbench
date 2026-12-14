@@ -532,6 +532,7 @@ export function createConstraintPanel(react, { Dialog }) {
               }),
               h(MonthPicker, {
                 label: '生效至',
+                accessibleLabel: '生效至（留空为长期）',
                 value: editor.rule.until ?? '',
                 placeholder: '长期有效',
                 allowEmpty: true,

@@ -18,6 +18,7 @@ export function createMonthPicker(react) {
     disabled,
     placeholder = 'YYYY-MM',
     allowEmpty = false,
+    accessibleLabel = label,
   }) {
     const id = react.useId();
     const panelId = `${id}-months`;
@@ -57,6 +58,7 @@ export function createMonthPicker(react) {
             h('input', {
               id,
               type: 'text',
+              'aria-label': accessibleLabel,
               name,
               value: editing ?? value,
               disabled,
@@ -155,6 +157,7 @@ export function createMonthPicker(react) {
             id,
             name,
             type: 'month',
+            'aria-label': accessibleLabel,
             value,
             min,
             max,
