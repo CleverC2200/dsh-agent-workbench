@@ -1,3 +1,5 @@
+import { historyMonthOffset } from './category-history-periods.js';
+import { excludedCategory } from './relations.js';
 import { completeHistoryMonths } from 'dsh-agent-manage/mps-compute/history';
 import { previousFiscalYear } from 'dsh-agent-manage/mps-compute/workflow';
 import { sourceAmount } from './source-money.js';
@@ -89,6 +91,11 @@ export async function readHistoryWindow(month, signal, recent = []) {
     month,
     `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
   );
+  const current = mpsBusinessDate().slice(0, 7);
+  for (let i = 3; i >= 0; i--) {
+    const period = historyMonthOffset(month, -i);
+    if (period <= current && !months.includes(period)) months.push(period);
+  }
   const periods = [];
   const readMonths = new Map(
     recent.filter((period) => !period.history.error).map(({ month, history }) => [month, history]),
@@ -306,34 +313,36 @@ async function readFacts(id, parameters, signal, type, month, priority, largerPa
     }
   }
   const prefix = 'agents_scm_cust_deliv_daily_di.';
-  const records = rows.map((row) => {
-    const value = (name) => row[prefix + name];
-    const base = text(value('belong_base'));
-    const code = text(value('material_code'));
-    if (type === 'shipmentHistory')
-      return { 基地: base, 产品编码: code, 数量: number(value('act_dl_qty_total')) };
-    return {
-      ...(type === 'historyAnnual'
-        ? { 期间开始: parameters.start, 期间结束: parameters.end }
-        : { 月份: month }),
-      基地: base,
-      产品编码: code,
-      产品名称: text(value('material_name')),
-      大类: text(value('product_categ_name')),
-      系列: '',
-      物料组: text(value('material_group_name')),
-      数量: number(value('act_dl_qty_total')),
-      含赠品数量: number(value('act_dl_qty_all_total')),
-      不含税收入: number(value('income_excl_tax_local_total')),
-    };
-  });
+  const records = rows
+    .filter((row) => !excludedCategory(row))
+    .map((row) => {
+      const value = (name) => row[prefix + name];
+      const base = text(value('belong_base'));
+      const code = text(value('material_code'));
+      if (type === 'shipmentHistory')
+        return { 基地: base, 产品编码: code, 数量: number(value('act_dl_qty_total')) };
+      return {
+        ...(type === 'historyAnnual'
+          ? { 期间开始: parameters.start, 期间结束: parameters.end }
+          : { 月份: month }),
+        基地: base,
+        产品编码: code,
+        产品名称: text(value('material_name')),
+        大类: text(value('product_categ_name')),
+        系列: '',
+        物料组: text(value('material_group_name')),
+        数量: number(value('act_dl_qty_total')),
+        含赠品数量: number(value('act_dl_qty_all_total')),
+        不含税收入: number(value('income_excl_tax_local_total')),
+      };
+    });
   return {
     rows: records,
     metadata: {
       ...(type === 'historyAnnual' ? parameters : { period: month }),
       partial,
       warnings,
-      total,
+      total: records.length,
       configVersion: version,
     },
   };

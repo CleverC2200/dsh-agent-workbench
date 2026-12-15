@@ -59,6 +59,9 @@ async function setup(t, extra = {}) {
         ? { monthamount: parameters.month === '2027-02-01' ? '17.00' : '13.00' }
         : {}),
     }));
+    for (const row of rows)
+      for (const key of ['ycplanamount', 'monthamount', 'cif_price'])
+        if (row[key] != null) row[key] = String(Number(row[key]) * 10000);
     return {
       rows: queryId.endsWith('.count')
         ? [{ total: rows.length }]
@@ -142,6 +145,7 @@ async function setup(t, extra = {}) {
 test('需求金额按SKU有效量计算，调整、筛选和下载使用同一月份及范围', async (t) => {
   const { page, frame, amounts } = await setup(t);
   await expect(amounts).toBeVisible();
+  await expect(amounts).toContainText('单位：万元');
   const total = amounts.getByRole('row').filter({ hasText: '全国' }).first();
   await expect(total).toContainText('280.00');
   await expect(total).toContainText('300.00');
@@ -157,6 +161,7 @@ test('需求金额按SKU有效量计算，调整、筛选和下载使用同一�
     type: 'buffer',
   });
   const monthRow = XLSX.utils.sheet_to_json(monthBook.Sheets[monthBook.SheetNames[0]])[0];
+  assert.equal(monthRow.金额单位, '万元');
   assert.equal(Number(monthRow['月初计划金额']), 280);
   assert.equal(Number(monthRow['最终计划金额']), 300);
   assert.equal(Number(monthRow['生成需求金额']), 240);
@@ -243,13 +248,13 @@ test('完整分页金额包含池外及缺基地，缺价显示已知小计，�
   );
   await frame.getByLabel('基地筛选', { exact: true }).selectOption('郑州');
   await expect(amounts).toContainText('1条源金额无法归属当前筛选范围');
-  await expect(amounts).toContainText('分别为10.00、10.00元');
+  await expect(amounts).toContainText('分别为10.00、10.00万元');
   await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
   const filter = await openMpsCategoryFilter(frame);
   await filter.getByRole('checkbox', { name: '汤圆', exact: true }).check();
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   await expect(amounts).toContainText('199条源金额无法归属当前筛选范围');
-  await expect(amounts).toContainText('分别为208.00、208.00元');
+  await expect(amounts).toContainText('分别为208.00、208.00万元');
   const pending = page.waitForEvent('download');
   await amounts.getByRole('button', { name: '下载金额对比', exact: true }).click();
   const book = XLSX.read(await readFile(await (await pending).path()), { type: 'buffer' });

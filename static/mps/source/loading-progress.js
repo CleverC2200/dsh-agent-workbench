@@ -1,3 +1,6 @@
+import { createCalculationHelp } from './calculation-help.js';
+import { canonicalBaseName } from './relations.js';
+import { previousFiscalYear } from 'dsh-agent-manage/mps-compute/workflow';
 import { readFailure } from './mps-read.js';
 
 const formatCount = (count) => count.toLocaleString('zh-CN') + ' 条';
@@ -119,9 +122,93 @@ const groupDetail = (progress, fallback) =>
     ? `${progress.done}/${progress.total} 项已核对${progress.last ? ` · ${progress.last}` : ''}`
     : fallback;
 
+export function missingSourceRows(draft, shipment, history) {
+  const issues = [];
+  const add = (base, code, reason) =>
+    issues.push([base || '基地待核', code || 'SKU待核', reason].join(' · '));
+  if (!history) {
+    const fields = {
+      shipped: '本月已发货',
+      prepped: '已备',
+      unprepped: '未备',
+      daily3: '近三天日均发货',
+      open: '月初库存',
+      inbound: '本月生产入库',
+      remaining: '剩余天数入库',
+      average: '近30天日均发货',
+      transferIn: '调入',
+      transferOut: '调出',
+    };
+    for (const row of shipment?.rows ?? []) {
+      const reasons = (row.missingFields ?? []).map((field) => fields[field] ?? field);
+      if (row.duplicateDays > 0) reasons.push('日报日期重复');
+      if (row.sourceDateIssue) reasons.push('快照日期异常');
+      if (row.forecastIssue) reasons.push(row.forecastIssue);
+      if (reasons.length) add(row.base, row.code, reasons.join('、'));
+    }
+    for (const row of shipment?.sourceRecords ?? []) {
+      if (!row.base || !row.code || !row.name || !row.series || !row.group)
+        add(row.base, row.code, '来源缺基地、产品编码、名称、系列或物料组');
+    }
+  } else {
+    const fiscal = previousFiscalYear(draft.month);
+    const period = draft.historyAnnual?.periods?.find(
+      (row) => row.start === fiscal.start && row.end === fiscal.end,
+    );
+    const available = new Set();
+    for (const row of period?.rates ?? []) {
+      if (row.历史占比 === '' || row.历史占比 == null) {
+        add(row.基地 || row.大类, row.产品编码 || row.物料组名称, row.维度类型 + '占比缺失');
+      } else if (row.维度类型 === '基地+产品')
+        available.add(JSON.stringify([canonicalBaseName(row.基地), row.产品编码]));
+    }
+    if (!period?.rateError && period?.rates)
+      for (const product of draft.products ?? []) {
+        const base = canonicalBaseName(product.基地);
+        if (base && product.产品编码 && !available.has(JSON.stringify([base, product.产品编码])))
+          add(base, product.产品编码, '未取得有效基地占比');
+      }
+    for (const row of period?.rows ?? [])
+      if (row.数量 === '' || row.数量 == null || !row.基地 || !row.产品编码)
+        add(row.基地, row.产品编码, '财年发货数量或业务键缺失');
+  }
+  return [...new Set(issues)];
+}
 export function createLoadingProgress(react) {
   const h = react.createElement;
-  return function LoadingProgress({ primary: items, retrying, connected }) {
+  const Help = createCalculationHelp(react);
+  function SourceHelp({ item, draft, shipment }) {
+    const history = item.name === '上一财年发运占比';
+    const lines = react.useMemo(
+      () => missingSourceRows(draft, shipment, history),
+      [draft.products, draft.historyAnnual, draft.month, shipment, history],
+    );
+    const [limit, setLimit] = react.useState(25);
+    const title = item.name + '缺失明细与影响';
+    return h(
+      Help,
+      { title, label: title, icon: true, question: true },
+      h(
+        'p',
+        {},
+        history
+          ? '步骤③使用历史占比拆分需求。缺失时优先使用可用的提报占比，两侧都缺的需求无法分配，影响步骤⑥产能和⑦产销存。'
+          : '步骤②发货预估和期末库存可能不完整，影响步骤③大类需求、期初库存及步骤⑥⑦的排产和结存。',
+      ),
+      item.issue?.text && h('p', {}, item.issue.text),
+      h(
+        'p',
+        {},
+        lines.length
+          ? '可定位 ' + lines.length + ' 条问题记录'
+          : '来源未提供可定位的缺失明细，请重试后核对。',
+      ),
+      lines.slice(0, limit).map((line) => h('div', { key: line }, line)),
+      lines.length > limit &&
+        h('button', { type: 'button', onClick: () => setLimit(limit + 25) }, '查看更多'),
+    );
+  }
+  return function LoadingProgress({ primary: items, retrying, connected, draft, shipment }) {
     const pending = items.filter((item) => item.pending).length;
     const unresolved = items.filter(
       (item) => item.issue || ['缺少输入', '部分可用', '读取失败'].includes(item.status),
@@ -161,6 +248,10 @@ export function createLoadingProgress(react) {
                 ` · ${item.status} · ${item.issue?.text || item.detail || '请检查来源完整性'}`,
               ),
               item.retry && h('button', { type: 'button', onClick: item.retry }, item.actionLabel),
+              draft &&
+                item.status === '部分可用' &&
+                ['发货快照', '上一财年发运占比'].includes(item.name) &&
+                h(SourceHelp, { draft, shipment, item }),
             ),
           ),
         ),

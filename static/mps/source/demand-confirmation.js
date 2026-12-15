@@ -39,6 +39,7 @@ import { createDeliveryMetrics } from './delivery-metrics.js';
 import { createMonthPicker } from './month-picker.js';
 import { createWorkflow } from './workflow-view.js';
 import {
+  scopedDraft,
   productProjections,
   createProductNameLookup,
   productSourceColumns,
@@ -1818,7 +1819,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         if (valid()) setBusy((state) => ({ ...state, [type]: false }));
       }
     };
-    const draft = drafts.find((entry) => entry.id === selected) ?? drafts[0];
+    const currentDraft = drafts.find((entry) => entry.id === selected) ?? drafts[0];
+    const draft = react.useMemo(() => scopedDraft(currentDraft), [currentDraft]);
     const monthDrafts = drafts.filter((entry) => entry.month === draft.month);
     const labelCounts = new Map();
     const labelForMonth = (entry) =>
@@ -2362,23 +2364,12 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             selectedCategories,
           )
         : [];
-    const categoryComputation = react.useMemo(() => {
-      const result =
+    const categoryComputation = react.useMemo(
+      () =>
         workflowResult?.categoryComputation ??
-        buildCategoryDemand(calculationDraft, currentShipment, undefined, categorySources);
-      if (!hasBaseSkuAdjustment || !workflowResult) return result;
-      return {
-        ...result,
-        rows: result.rows.map((row) => {
-          const effective = workflowResult.categoryRows.find(
-            (entry) => entry.month === row.month && entry.category === row.category,
-          );
-          return effective?.adjusted
-            ? { ...row, quantity: effective.quantity, adjusted: true }
-            : row;
-        }),
-      };
-    }, [calculationDraft, currentShipment, categorySources, hasBaseSkuAdjustment, workflowResult]);
+        buildCategoryDemand(calculationDraft, currentShipment, undefined, categorySources),
+      [calculationDraft, currentShipment, categorySources, workflowResult],
+    );
     const calculatedRows = categoryComputation.rows.filter((row) => row.quantity !== null).length;
     const demandBlocked =
       governedCheck &&
@@ -3231,6 +3222,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         governedCheck &&
           h(LoadingProgress, {
             key: 'loading-' + workflowScope,
+            draft,
+            shipment: currentShipment,
             primary: [
               ...primaryReads,
               loadingItem(

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mpsComputePlugin } from '../scripts/mps-compute-build.mjs';
 import { build } from 'esbuild';
 import { chromium, expect } from '@playwright/test';
 
@@ -59,12 +60,15 @@ test('约束月份保留合法修改与清空保存，无效编辑不会保存�
 
 test('所有来源核对完成时收起进度且不显示待处理标题', async (t) => {
   const bundle = await build({
+    plugins: [await mpsComputePlugin()],
     stdin: {
       resolveDir: process.cwd(),
       contents: `import React from 'react';import {createRoot} from 'react-dom/client';
         import {createLoadingProgress} from './static/mps/source/loading-progress.js';
         const Progress=createLoadingProgress(React);
-        createRoot(document.getElementById('root')).render(React.createElement(Progress,{connected:true,primary:[{name:'产品清单',pending:false,status:'已读取'},{name:'发货快照',pending:false,status:'已读取'}]}));`,
+        const root = createRoot(document.getElementById('root'));
+window.showPartial = () => root.render(React.createElement(Progress,{connected:true,draft:{month:'2026-12'},shipment:{rows:[{base:'甲',code:'A',missingFields:['shipped']}]},primary:[{name:'发货快照',pending:false,status:'部分可用',retry:()=>{},actionLabel:'重试'}]}));
+root.render(React.createElement(Progress,{connected:true,primary:[{name:'产品清单',pending:false,status:'已读取'},{name:'发货快照',pending:false,status:'已读取'}]}));`,
     },
     bundle: true,
     write: false,
@@ -82,4 +86,13 @@ test('所有来源核对完成时收起进度且不显示待处理标题', async
   await expect(progress.getByRole('progressbar')).toHaveCount(0);
   await expect(progress.getByText('数据来源待处理', { exact: true })).toHaveCount(0);
   await expect(progress.getByRole('listitem')).toHaveCount(0);
+  await page.evaluate(() => window.showPartial());
+  const name = '发货快照缺失明细与影响';
+  await progress.getByRole('button', { name }).click();
+  const details = page.getByRole('region', { name });
+  await expect(details).toContainText('甲 · A · 本月已发货');
+  await expect(details).toContainText('可定位 1 条问题记录');
+  await expect(details).toContainText('步骤②发货预估');
+  await page.keyboard.press('Escape');
+  await expect(details).not.toBeVisible();
 });

@@ -4,6 +4,7 @@ export function createCalculationHelp(react) {
     title,
     label = '口径说明',
     icon = label === '口径说明',
+    question = false,
     children,
   }) {
     const id = react.useId();
@@ -78,7 +79,11 @@ export function createCalculationHelp(react) {
                 'aria-hidden': true,
               },
               h('circle', { cx: 12, cy: 12, r: 9 }),
-              h('path', { d: 'M12 10v7M12 7v1' }),
+              h('path', {
+                d: question
+                  ? 'M8.5 9a3.5 3.5 0 1 1 5.3 3c-1.2.7-1.8 1.3-1.8 3M12 17v1'
+                  : 'M12 10v7M12 7v1',
+              }),
             ),
           )
         : h('button', { type: 'button', className: 'dc-link', popovertarget: id }, label),

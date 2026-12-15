@@ -1,3 +1,4 @@
+import Decimal from 'decimal.js';
 import { reconcileDemandAmounts } from './amount-reconciliation.js';
 
 export function createAmountReconciliation(react, { downloadCsv }) {
@@ -13,14 +14,20 @@ export function createAmountReconciliation(react, { downloadCsv }) {
       '差额',
       '覆盖情况',
     ];
-    const value = (amount, known) => amount ?? (known !== null ? `${known}（已知小计）` : '待补');
+    const money = (amount) =>
+      amount == null
+        ? ''
+        : new Decimal(amount).div(10000).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
+    const value = (amount, known) =>
+      amount != null ? money(amount) : known != null ? money(known) + '（已知小计）' : '待补';
     const exported = amounts.rows.map((row) => ({
       月份: row.month,
+      金额单位: '万元',
       '范围 / 大类': row.category,
-      月初计划金额: row.initial.amount ?? row.initial.knownAmount ?? '',
-      最终计划金额: row.final.amount ?? row.final.knownAmount ?? '',
-      生成需求金额: row.generatedAmount ?? row.generatedKnown ?? '',
-      差额: row.difference ?? '',
+      月初计划金额: money(row.initial.amount ?? row.initial.knownAmount),
+      最终计划金额: money(row.final.amount ?? row.final.knownAmount),
+      生成需求金额: money(row.generatedAmount ?? row.generatedKnown),
+      差额: money(row.difference),
       覆盖情况: row.coverage,
       月初金额完整性: row.initial.amount !== null ? '完整' : '待补或已知小计',
       最终金额完整性: row.final.amount !== null ? '完整' : '待补或已知小计',
@@ -36,22 +43,22 @@ export function createAmountReconciliation(react, { downloadCsv }) {
         }[amounts.status] ?? '未读取',
       来源说明: amounts.sourceError,
       未归属当前范围源金额条数: amounts.excluded.count,
-      未归属月初金额已知小计: amounts.excluded.initial ?? '',
-      未归属最终金额已知小计: amounts.excluded.final ?? '',
+      未归属月初金额已知小计: money(amounts.excluded.initial),
+      未归属最终金额已知小计: money(amounts.excluded.final),
     }));
     return card(
       '需求金额对比',
       h(
         react.Fragment,
         null,
-        h('p', { className: 'wf-note' }, `${amounts.month} · 单位：元。`),
+        h('p', { className: 'wf-note' }, `${amounts.month} · 单位：万元。`),
         amounts.sourceError &&
           h('p', { role: 'status', className: 'wf-note' }, amounts.sourceError),
         amounts.excluded.count > 0 &&
           h(
             'p',
             { className: 'wf-note' },
-            `${amounts.excluded.count}条源金额无法归属当前筛选范围，未计入对比。月初、最终已知小计分别为${amounts.excluded.initial ?? '待补'}、${amounts.excluded.final ?? '待补'}元。`,
+            `${amounts.excluded.count}条源金额无法归属当前筛选范围，未计入对比。月初、最终已知小计分别为${value(amounts.excluded.initial)}、${value(amounts.excluded.final)}万元。`,
           ),
         table(
           '需求金额对比',
@@ -62,7 +69,7 @@ export function createAmountReconciliation(react, { downloadCsv }) {
             value(row.initial.amount, row.initial.knownAmount),
             value(row.final.amount, row.final.knownAmount),
             value(row.generatedAmount, row.generatedKnown),
-            row.difference ?? '待补',
+            money(row.difference) || '待补',
             row.coverage,
           ]),
         ),

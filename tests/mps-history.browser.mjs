@@ -1,3 +1,4 @@
+import { fiscalRates } from './helpers/mps-fixtures.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -95,7 +96,7 @@ test('第三步完整月分类、财年补0与当前范围CSV贯通，并保留�
     new Set(
       calls.filter((call) => call.queryId === 'facts.history').map((call) => call.parameters.month),
     ).size,
-    24,
+    25,
   );
   await view.getByLabel('基地筛选', { exact: true }).selectOption('甲');
   const history = await download(
@@ -149,6 +150,10 @@ test('完整月读取拒绝时导出失败原因，财年有效数量继续保�
     t,
     config,
     ({ queryId, parameters }) => {
+      if (queryId.startsWith('history-rate.'))
+        return fiscalRates(config, { queryId, parameters }, '点心', '甲', [
+          ['包点', 1, [['A', 1]]],
+        ]);
       const partial = queryId === 'facts.history' && parameters.month === '2025-11-01';
       if (queryId === 'facts.history' && !partial) throw Error('历史月查询拒绝');
       const rows = queryId === 'facts.history-annual' ? [raw(queryId, '甲', 'A', 25)] : [];

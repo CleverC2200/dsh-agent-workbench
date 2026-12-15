@@ -9,6 +9,36 @@ const dailyPlanTable = `CREATE TABLE agents_ads_scm_base_sku_daily_plan_detail_d
   transfer_in_plan_v1 REAL, transfer_in_plan_adj REAL, transfer_out_plan_v1 REAL, transfer_out_plan_adj REAL
 )`;
 
+test('财年占比按财年和三种维度筛选，分页保留原始小数、零和空值', (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(
+    'CREATE TABLE agents_scm_dimension_rate_mi (dimension_type TEXT, fiscal_year TEXT, belong_base TEXT, category_name TEXT, material_group_name TEXT, material_code TEXT, product_name TEXT, dimension_act_dl_qty REAL, parent_act_dl_qty REAL, dimension_rate REAL)',
+  );
+  const insert = db.prepare(
+    'INSERT INTO agents_scm_dimension_rate_mi (dimension_type, fiscal_year, dimension_rate) VALUES (?, ?, ?)',
+  );
+  for (const row of [
+    ['基地+产品', '25财年', 0.0319571],
+    ['基地+产品', '25财年', 0.0319571],
+    ['物料组+产品', '25财年', null],
+    ['大类+物料组', '25财年', 0],
+    ['基地+产品', '24财年', 1],
+    ['其他', '25财年', 1],
+  ])
+    insert.run(...row);
+  const params = { fiscal_year: '25财年' };
+  assert.equal(db.prepare(config.queries['history-rate.count'].request.sql).get(params).total, 3);
+  const query = db.prepare(config.queries['history-rate.detail'].request.sql);
+  const rows = [0, 2].flatMap((offset) => query.all({ ...params, gea_p98: 2, gea_p99: offset }));
+  assert.equal(rows.length, 3);
+  const base = rows.find((row) => row.dimension_type === '基地+产品');
+  assert.equal(base.dimension_rate, 0.0319571);
+  assert.equal(base.source_rows, 2);
+  assert.equal(rows.find((row) => row.dimension_type === '大类+物料组').dimension_rate, 0);
+  assert.equal(rows.find((row) => row.dimension_type === '物料组+产品').dimension_rate, null);
+});
+
 test('SKU单价按唯一原价分页，重复日报快照不增加count且真实两价和NULL保留', (t) => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());

@@ -1,3 +1,4 @@
+import { fiscalRates } from './helpers/mps-fixtures.mjs';
 import { expectWorkflowExportValue } from './helpers/mps-workflow-export.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -119,6 +120,10 @@ function fixture({ queryId, parameters }, records, productCodes = ['001']) {
       configVersion: 'v1',
     };
   }
+  if (queryId.startsWith('history-rate.'))
+    return fiscalRates(config, { queryId, parameters }, '汤圆', '基地甲', [
+      ['组甲', 1, [['001', 1]]],
+    ]);
   if (queryId.startsWith('plan-rate.')) {
     const supplied =
       records ??

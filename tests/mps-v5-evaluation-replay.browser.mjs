@@ -1,3 +1,4 @@
+import { fiscalRates } from './helpers/mps-fixtures.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -48,6 +49,18 @@ test('V5同一12月版本从同步产品到第7步，源明细、页面和实际
     t,
     config,
     ({ queryId, parameters }) => {
+      if (queryId.startsWith('history-rate.'))
+        return fiscalRates(config, { queryId, parameters }, '点心', '郑州', [
+          [
+            '包点',
+            0.5,
+            [
+              ['A', 0.6],
+              ['B', 0.4],
+            ],
+          ],
+          ['其他', 0.5, [['STILL', 1]]],
+        ]);
       const sourceId =
         Object.keys(config.queries).find(
           (id) => config.queries[id].pagination?.countQuery === queryId,

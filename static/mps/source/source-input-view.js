@@ -43,6 +43,8 @@ const shareInputs = [
   'planRatesRead',
   'planRatesSource',
   'planRatesError',
+  'historyWindow',
+  'historyWindowRead',
   'historyAnnual',
   'historyAnnualRead',
   'historyAnnualSource',
@@ -99,6 +101,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     const endMonthLabel = endMonth.replace('-', '');
     const recentPeriodLabel = `${calculated.recent[0].replace('-', '')}–${endMonthLabel}`;
     const [preview, setPreview] = react.useState(null);
+    const [historyPreviewMonth, setHistoryPreviewMonth] = react.useState(null);
+    const readWindow = historyWindowActive || historyPreviewMonth === draft.month;
     const [page, setPage] = react.useState(0);
     const [showExcluded, setShowExcluded] = react.useState(false);
     const [showLayers, setShowLayers] = react.useState(false);
@@ -172,13 +176,38 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       };
       if (readAnnual) {
         retryHistoryDetails();
-        void read(() => readHistoryAnnual(draft.month, stop.signal))
-          .then((annual) => {
+        void Promise.all([
+          read(() => readHistoryAnnual(draft.month, stop.signal)),
+          read(() => readSourceTable('history-rate', draft.month, stop.signal, undefined, -1)),
+        ])
+          .then(([annual, rates]) => {
             if (stop.signal.aborted) return;
-            const periods = [{ ...previousFiscalYear(draft.month), ...annual }];
+            const periods = [
+              {
+                ...previousFiscalYear(draft.month),
+                ...annual,
+                rates: rates.rows,
+                rateError: rates.error,
+              },
+            ];
             update({
               historyAnnual: { periods },
-              historyAnnualRead: historyReadState(draft.month, periods),
+              historyAnnualRead:
+                annual.error && !rates.rows.length
+                  ? historyReadState(draft.month, periods)
+                  : annual.error ||
+                      rates.error ||
+                      (!rates.rows.length && annual.rows.length) ||
+                      rates.rows.some((row) => row.历史占比 === '')
+                    ? {
+                        status: 'partial',
+                        month: draft.month,
+                        error:
+                          annual.error ||
+                          rates.error ||
+                          (!rates.rows.length ? '历史占比表未返回记录' : '历史占比表存在空值'),
+                      }
+                    : historyReadState(draft.month, periods),
             });
           })
           .catch((error) => {
@@ -297,7 +326,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     react.useEffect(() => {
       if (
         !active ||
-        !historyWindowActive ||
+        !readWindow ||
         kind !== 'parameters' ||
         !historyReadAttempt ||
         !recentDemandSettled
@@ -321,7 +350,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
             });
         });
       return cancelOnSourceReset(() => stop.abort());
-    }, [active, historyWindowActive, kind, draft.month, historyReadAttempt, recentDemandSettled]);
+    }, [active, readWindow, kind, draft.month, historyReadAttempt, recentDemandSettled]);
     const workflow = react.useMemo(
       () =>
         kind === 'parameters' && contextActive
@@ -594,7 +623,14 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       历史产品占比: percent(row.historyLayers.skuShare),
       历史基地占比: percent(row.historyLayers.baseShare),
       提报占比: percent(row.reportShare),
+      原始历史占比: percent(row.rawHistoryLayers?.product),
+      原始历史基地占比: percent(row.rawHistoryLayers?.baseShare),
       历史占比: percent(row.historyShare),
+      占比处理: row.delisted
+        ? '下市品归零'
+        : row.historyAudit.shareZeroed
+          ? '近三个完整月零发货归零'
+          : row.coefficientFallback.join('；') || '按来源占比',
       核对状态:
         [...new Set([...row.missing.reportShare, ...row.missing.historyShare])].join('；') ||
         '已计算',
@@ -610,7 +646,10 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       '提报数量',
       '上一财年发货数量',
       '提报占比',
+      '原始历史占比',
+      '原始历史基地占比',
       '历史占比',
+      '占比处理',
       '提报大类数量',
       '提报物料组数量',
       '提报全国SKU数量',
@@ -669,7 +708,10 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
               '提报数量',
               '上一财年发货数量',
               '提报占比',
+              '原始历史占比',
+              '原始历史基地占比',
               '历史占比',
+              '占比处理',
               '核对状态',
             ]
       : [
@@ -1017,7 +1059,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                       : index === 1
                         ? '逐年月发货数量÷上月发货数量，对三个完整年份的环比系数等权平均。异常环比按倍率1试算，原始值见异常报告。'
                         : '逐年月发货数量÷同财年入池基地SKU完整月明细合计，对三个完整年份的月占比等权平均。'
-                    : `${previousFiscalYear(draft.month).start}至${previousFiscalYear(draft.month).end}全年发货；按当前物料编码、物料组编码计算物料组占大类、产品占物料组、基地产品占范围内同SKU。`,
+                    : `${previousFiscalYear(draft.month).start}至${previousFiscalYear(draft.month).end}财年占比取自 agents_scm_dimension_rate_mi，按物料组、产品、基地三层连乘。原始发货数量供核对。`,
                 ),
               ),
               h(
@@ -1036,6 +1078,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                   'button',
                   {
                     onClick: () => {
+                      if (name === '去年发运占比') setHistoryPreviewMonth(draft.month);
                       setPreview(name);
                       setShowExcluded(false);
                       setShowLayers(false);
@@ -1078,6 +1121,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                             ? shareRows.map((row, index) => ({
                                 ...row,
                                 提报占比: shares[index].reportShare ?? '',
+                                原始历史占比: shares[index].rawHistoryLayers?.product ?? '',
+                                原始历史基地占比: shares[index].rawHistoryLayers?.baseShare ?? '',
                                 历史占比: shares[index].historyShare ?? '',
                                 提报物料组占比: shares[index].reportLayers.groupShare ?? '',
                                 提报产品占比: shares[index].reportLayers.skuShare ?? '',
@@ -1108,7 +1153,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
             'p',
             { className: 'dc-muted' },
             isShare
-              ? `销售提报期间${draft.month}，取allnum；历史期间${previousFiscalYear(draft.month).start}至${previousFiscalYear(draft.month).end}。与第三步共用计算，以当前物料编码、物料组编码归类，缺行保留为空。`
+              ? `销售提报期间${draft.month}，取allnum；历史期间${previousFiscalYear(draft.month).start}至${previousFiscalYear(draft.month).end}。与第三步共用财年占比表，原始历史占比为三个层级占比的乘积，历史占比为应用归零规则后的结果。`
               : preview === '三年同比'
                 ? '同比系数按最近三年中的有效年份等权平均，实际参与年份逐项列明。'
                 : metric.field === 'mom'

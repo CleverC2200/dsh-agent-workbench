@@ -1112,6 +1112,77 @@
         "sql": "SELECT COUNT(*) AS total FROM (SELECT r.region_name, p.belong_base, p.material_code FROM agents_sales_plan_demand_m p LEFT JOIN (SELECT cust_code, material_code, CASE WHEN COUNT(NULLIF(TRIM(region_name), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(region_name), '')) = 1 THEN MAX(region_name) ELSE NULL END AS region_name FROM agents_dim_cust_sales_material_scope_detail_d GROUP BY cust_code, material_code) r ON p.cust_code = r.cust_code AND p.material_code = r.material_code WHERE p.stat_month = :month AND p.cust_code IS NOT NULL AND p.cust_code <> '' GROUP BY r.region_name, p.belong_base, p.material_code) report_rows"
       }
     },
+    "history-rate.detail": {
+      "title": "上一完整财年层级发运占比",
+      "grain": [
+        "dimension_type",
+        "fiscal_year",
+        "belong_base",
+        "category_name",
+        "material_group_name",
+        "material_code",
+        "product_name",
+        "dimension_act_dl_qty",
+        "parent_act_dl_qty",
+        "dimension_rate"
+      ],
+      "parameterSpec": {
+        "fiscal_year": {
+          "name": "fiscal_year",
+          "type": "string",
+          "nullable": false,
+          "required": true
+        },
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 1,
+          "maximum": 5000
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "request": {
+        "sql": "SELECT dimension_type, fiscal_year, belong_base, category_name, material_group_name, material_code, product_name, dimension_act_dl_qty, parent_act_dl_qty, dimension_rate, COUNT(*) AS source_rows FROM agents_scm_dimension_rate_mi WHERE fiscal_year = :fiscal_year AND dimension_type IN ('大类+物料组', '物料组+产品', '基地+产品') GROUP BY dimension_type, fiscal_year, belong_base, category_name, material_group_name, material_code, product_name, dimension_act_dl_qty, parent_act_dl_qty, dimension_rate ORDER BY dimension_type, category_name, material_group_name, material_code, belong_base, product_name, dimension_act_dl_qty, parent_act_dl_qty, dimension_rate LIMIT :gea_p98 OFFSET :gea_p99"
+      },
+      "pagination": {
+        "countQuery": "history-rate.count"
+      },
+      "columns": [
+        "dimension_type",
+        "fiscal_year",
+        "belong_base",
+        "category_name",
+        "material_group_name",
+        "material_code",
+        "product_name",
+        "dimension_act_dl_qty",
+        "parent_act_dl_qty",
+        "dimension_rate",
+        "source_rows"
+      ]
+    },
+    "history-rate.count": {
+      "parameterSpec": {
+        "fiscal_year": {
+          "name": "fiscal_year",
+          "type": "string",
+          "nullable": false,
+          "required": true
+        }
+      },
+      "request": {
+        "sql": "SELECT COUNT(*) AS total FROM (SELECT dimension_type, fiscal_year, belong_base, category_name, material_group_name, material_code, product_name, dimension_act_dl_qty, parent_act_dl_qty, dimension_rate, COUNT(*) AS source_rows FROM agents_scm_dimension_rate_mi WHERE fiscal_year = :fiscal_year AND dimension_type IN ('大类+物料组', '物料组+产品', '基地+产品') GROUP BY dimension_type, fiscal_year, belong_base, category_name, material_group_name, material_code, product_name, dimension_act_dl_qty, parent_act_dl_qty, dimension_rate) AS mps_rows"
+      }
+    },
     "plan-rate.detail": {
       "title": "销售提报计划占比",
       "grain": [

@@ -639,6 +639,20 @@ export function createProcessedDemand(
     });
     const selectedMonthRows = (category, month) =>
       rows.filter((row) => (category === null || row.category === category) && row.month === month);
+    const confirmedDemand = (category, month, selected) => {
+      if (filters.base || filters.search || filters.onlyMissing)
+        return sourceSummary(selected.map((row) => row.systemDemand));
+      const inputs =
+        draft.categoryDemand && !draft.festivalBasis
+          ? draft.categoryDemand
+          : result.categoryComputation.rows;
+      const matching = inputs.filter(
+        (row) =>
+          row.month === month &&
+          (category === null ? categories.includes(row.category) : row.category === category),
+      );
+      return sourceSummary(matching.map((row) => row.quantity));
+    };
     const summaryRows = categorySummaries.map(({ category, compare, report }) => {
       const demand = (month) => {
         const selected = selectedMonthRows(category, month);
@@ -659,7 +673,7 @@ export function createProcessedDemand(
           const quantity = forecastQuantity(compare?.forecast[month]);
           return [
             ...(index < 2 ? [quantity === null ? '' : number(quantity)] : []),
-            demandCell(selected, 'systemDemand'),
+            sourceCell(confirmedDemand(category, month, selected), demandInputsReading),
             importedCell(selected),
             deviationCell(selected),
             demand(month),
@@ -1179,6 +1193,7 @@ export function createProcessedDemand(
       const columns = [
         '评估版本',
         ...summaryColumns,
+        ...months.slice(0, 3).map((month) => month + ' 大类未分配需求'),
         '本月预估发货完整性',
         'M+1销售提报完整性',
         'M+1模型完整性',
@@ -1196,9 +1211,10 @@ export function createProcessedDemand(
             report.quantity ?? report.knownQuantity,
             ...months.slice(0, 3).flatMap((month, index) => {
               const selected = selectedMonthRows(category, month);
+              const confirmed = confirmedDemand(category, month, selected);
               return [
                 ...(index < 2 ? [forecastQuantity(compare?.forecast[month])] : []),
-                sum(selected, 'systemDemand'),
+                confirmed.quantity ?? confirmed.knownQuantity,
                 prediction(selected).imported,
                 prediction(selected).deviation,
                 sum(selected, 'demand'),
@@ -1219,6 +1235,23 @@ export function createProcessedDemand(
                   `M+${index + 1} ${month} 导入覆盖`,
                   prediction(selectedMonthRows(category, month)).coverage,
                 ]),
+            ),
+            ...Object.fromEntries(
+              months.slice(0, 3).map((month) => [
+                month + ' 大类未分配需求',
+                filters.base || filters.search || filters.onlyMissing
+                  ? null
+                  : sum(
+                      result.categoryRows.filter(
+                        (row) =>
+                          row.month === month &&
+                          (category === null
+                            ? categories.includes(row.category)
+                            : row.category === category),
+                      ),
+                      'unallocatedQuantity',
+                    ),
+              ]),
             ),
             本月预估发货完整性:
               compare?.shipment.quantity != null
@@ -1245,6 +1278,14 @@ export function createProcessedDemand(
           react.Fragment,
           null,
           budgetNotice,
+          result.categoryRows.some(
+            (row) => categories.includes(row.category) && row.unallocatedQuantity > 1e-8,
+          ) &&
+            h(
+              'p',
+              { className: 'wf-note' },
+              '大类有效需求来自需求确认。部分需求尚未分配到单品，未分配量不参与排产，详见有效需求计算核对。',
+            ),
           table('大类需求总表', summaryColumns.map(periodHeader), summaryRows),
         ),
         h(

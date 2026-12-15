@@ -18,7 +18,7 @@ test('业务提报按大类筛选后池外双来源页面与实际下载一致�
     import {downloadCsv} from './static/mps/source/demand-confirmation.js';
     const draft=workflowDraft();draft.reportSource='business';draft.planRatesRead={status:'ready'};
     draft.planRates=[{'维度类型':'基地+产品','月份':draft.month,'基地':'甲','产品编码':'OUT','大类':'点心','当前维度计划量':8}];
-    draft.historyAnnual.periods[0].rows.push({'基地':'甲','产品编码':'OUT','大类':'点心','数量':20});
+    draft.historyWindowRead={status:'ready'};draft.historyWindow={periods:[{month:draft.month,rows:[{'基地':'甲','产品编码':'OUT','大类':'点心','数量':20}]}]};
     const result=buildMpsWorkflow(draft);const View=createPoolExceptionReport(React,{downloadCsv});const h=React.createElement;
     const table=(name,columns,rows)=>h('div',null,h('table',{'aria-label':name},h('thead',null,h('tr',null,columns.map((c,i)=>h('th',{key:i},c)))),h('tbody',null,rows.map((r,i)=>h('tr',{key:i},r.map((v,j)=>h('td',{key:j},v)))))));
     function Page(){const [category,setCategory]=React.useState('');return h(React.Fragment,null,h('label',null,'大类',h('select',{'aria-label':'大类',value:category,onChange:e=>setCategory(e.target.value)},h('option',{value:''},'全部'),h('option',{value:'点心'},'点心'))),h(View,{draft,result,filters:{category},table}));}
