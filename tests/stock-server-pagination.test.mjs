@@ -669,6 +669,61 @@ test('a selected base retains its final scope while remaining eligible for the d
   assert.equal(routed?.queryId, 'snapshot.page.sku-detail.atomic');
 });
 
+test('正式 SAP 清单按实际库存与当日门槛分页，允许新增物料和周转缺失项', async () => {
+  const calls = [];
+  const result = await readTurnoverCandidates(['华东基地', '濮阳'], new AbortController().signal, {
+    managed: true,
+    now: new Date('2026-12-14T17:00:00Z'),
+    execute: async (request, { queryId, values }) => {
+      const reply = (rows) => ({
+        rows,
+        returnedColumns: config.queries[queryId].resultColumns,
+        configVersion: 'v1',
+      });
+      if (queryId === 'summary.snapshot')
+        return reply([
+          {
+            batch_id: 'inventory_20261215094516000000',
+            business_date: '2026-12-15',
+            stock_date: '2026-12-15',
+            target_month: '2026-12-01',
+            default_inventory_version: '月初',
+            plan_scope_locked: 1,
+          },
+        ]);
+      assert.deepEqual(values.bases, ['华东']);
+      assert.equal(values.threshold, 20);
+      assert.equal(values.skus, undefined);
+      assert.match(request.sql, /m.stock_date = :gea_p3/);
+      assert.doesNotMatch(request.sql, /m.sku IN/);
+      if (queryId === 'snapshot.turnover-stock.count') return reply([{ total: 202 }]);
+      assert.equal(queryId, 'snapshot.turnover-stock');
+      calls.push(values.offset);
+      return reply(
+        Array.from({ length: values.offset === 0 ? 200 : 2 }, (_, index) => {
+          const n = values.offset + index;
+          return {
+            base: '华东',
+            sku: String(20000000 + n),
+            material_name: '测试',
+            category: '面点',
+            inventory: n < 200 ? 40 : 30,
+            daily_demand: 2,
+            target: n === 200 ? null : 2,
+            stock_source_rows: 1,
+            target_source_rows: 1,
+          };
+        }),
+      );
+    },
+  });
+  assert.deepEqual(calls, [0, 200]);
+  assert.equal(result.rows.length, 201);
+  assert.equal(result.rows[0].days, 20);
+  assert.equal(result.rows.at(-1).sku, '20000200');
+  assert.equal(result.rows.at(-1).targetDays, null);
+});
+
 test('基地冻结候选跟随基地库存的发布批次和月初回退版本', async () => {
   const batch = {
     batch_id: 'inventory_20261208094516000000',

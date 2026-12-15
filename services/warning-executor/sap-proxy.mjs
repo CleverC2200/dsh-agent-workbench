@@ -6,15 +6,49 @@ const principals = new Set([
   '9523fe80f1ba47c90a5ae7c7ca4d8123bb1f4c10a1df5939b1603c91f69f8622',
   '4c570d362b9d8d7680d7dbecfeaa8e5c6e3eaeb49f443633f48ce6298f32ee25',
 ]);
-const materials = new Map([
-  ['3001', ['10006994', '10006467', '10007158', '10006286', '10005626', '10005604']],
-  ['6001', ['10000055', '10004808', '10007122', '10004807']],
-  ['7001', ['10007061']],
-  ['8001', ['10004431', '10002805', '10004999', '10004157', '10005664']],
-  ['9001', ['10003243']],
-  ['5001', ['10003243']],
-  ['S101', ['10006994', '10007158']],
+const bases = new Map([
+  ['3001', '郑州'],
+  ['6001', '华东'],
+  ['7001', '华南'],
+  ['8001', '西南'],
+  ['9001', '遂平'],
+  ['5001', '遂平'],
+  ['S101', '郑州'],
 ]);
+const candidatesSql = `WITH current_batch AS (
+SELECT m.inv_batch_id AS batch_id,
+  MAX(m.inv_business_date) AS business_date,
+  MAX(m.stock_date) AS stock_date,
+  MAX(m.month) AS target_month,
+  MAX(m.effective_version) AS default_inventory_version, CASE WHEN m.inv_variant_id = '__AQKC_PLAN_READY__' THEN 1 ELSE 0 END AS plan_scope_locked
+FROM agents_inv_base_sku_day AS m
+WHERE m.inv_variant_id IN ('__AQKC_PLAN_READY__', '__BASE_READY__')
+  AND m.inv_rule_version='inventory-daily-v5-20261103'
+  AND m.belong_base IS NOT NULL
+GROUP BY m.inv_batch_id, m.inv_variant_id
+HAVING COUNT(m.stock_date)=COUNT(*)
+  AND MIN(m.stock_date)=MAX(m.stock_date)
+  AND COUNT(m.month)=COUNT(*)
+  AND MIN(m.month)=MAX(m.month)
+  AND COUNT(m.inv_business_date)=COUNT(*)
+  AND MIN(m.inv_business_date)=MAX(m.inv_business_date)
+  AND COUNT(m.effective_version)=COUNT(*)
+  AND MIN(m.effective_version)=MAX(m.effective_version)
+ORDER BY batch_id DESC, plan_scope_locked DESC LIMIT 1
+)
+SELECT m.belong_base AS base, m.sku AS sku, m.category AS category
+FROM agents_inv_base_sku_day AS m
+INNER JOIN current_batch AS b ON m.inv_batch_id = b.batch_id
+  AND m.stock_date = b.stock_date AND m.month = b.target_month
+  AND m.inv_variant_id = CONCAT('BASE_STOCK:', b.default_inventory_version)
+WHERE b.plan_scope_locked = 1 AND b.business_date <= :gea_p3
+  AND m.belong_base IN (:gea_p1) AND m.sku IN (:gea_p2)
+ AND (m.stock_source_rows = 0 OR m.target_source_rows = 0
+    OR m.inventory IS NULL OR m.target IS NULL OR m.daily_demand IS NULL OR m.daily_demand <= 0
+    OR CAST(m.inventory AS DECIMAL(38, 1)) >= CAST(m.daily_demand AS DECIMAL(30, 11)) * :gea_p7)
+  AND (m.stock_source_rows > 0 OR m.target_source_rows > 0)
+ORDER BY m.belong_base, m.sku LIMIT 200`;
+const shanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' });
 function check(ok) {
   if (!ok) throw Error('SAP 请求未通过校验');
 }
@@ -48,7 +82,8 @@ export function createSapProxy({ environment, geaBase, sap }, request = fetch) {
       conversationId: randomUUID(),
     });
     check(session?.accessDecision?.allowed === true);
-    return actor;
+    check(typeof session.delegationToken === 'string' && session.delegationToken.length > 0);
+    return { actor, delegationToken: session.delegationToken };
   }
   async function access(req, write) {
     const token = req.headers['x-access-token'];
@@ -68,6 +103,61 @@ export function createSapProxy({ environment, geaBase, sap }, request = fetch) {
         authenticate(headers).finally(() => checks.delete(token)),
       );
     return checks.get(token);
+  }
+  async function candidates(session, items) {
+    const today = shanghai.format(new Date());
+    const response = await request(geaBase + '/ai/gateway/sql/execute', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Delegation-Token': session.delegationToken,
+        'X-Request-Id': randomUUID(),
+      },
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({
+        sql: candidatesSql,
+        parameters: {
+          gea_p1: [...new Set(items.map((item) => item.base))],
+          gea_p2: [...new Set(items.map((item) => item.sku))],
+          gea_p3: today,
+          gea_p7: [22, 21, 20, 19, 25, 24, 23][new Date(today).getUTCDay()],
+        },
+        includeTotal: false,
+      }),
+    });
+    const { success, result } = await response.json();
+    check(
+      response.ok &&
+        success === true &&
+        result &&
+        !result.failure &&
+        !result.hasMore &&
+        !result.truncated &&
+        result.complete !== false &&
+        Array.isArray(result.rows) &&
+        result.rows.length < 200 &&
+        Array.isArray(result.returnedColumns) &&
+        Array.isArray(result.rejectedColumns) &&
+        ['base', 'sku', 'category'].every(
+          (column) =>
+            result.returnedColumns.includes(column) && !result.rejectedColumns.includes(column),
+        ),
+    );
+    return result.rows;
+  }
+  async function checkProduct(session, plant, sku) {
+    const base = bases.get(plant);
+    if (!session.group || session.group.items.length >= 10) {
+      const items = [];
+      session.group = { items, rows: Promise.resolve().then(() => candidates(session, items)) };
+    }
+    session.group.items.push({ base, sku });
+    const matches = (await session.group.rows).filter(
+      (row) => row.base === base && row.sku === sku,
+    );
+    check(matches.length === 1);
+    if (plant === 'S101') check(['调理肉', '调理肉制品'].includes(matches[0].category?.trim()));
   }
   async function call(plant, sku, target) {
     const sys = plant === 'S101' || plant === '5001' ? 'p99' : 'p01';
@@ -105,13 +195,20 @@ export function createSapProxy({ environment, geaBase, sap }, request = fetch) {
     let actor;
     let outcome = 'unconfirmed';
     try {
-      check(materials.get(plant)?.includes(sku) && Object.keys(input).length === (write ? 4 : 3));
+      check(
+        bases.has(plant) &&
+          typeof sku === 'string' &&
+          /^[A-Z0-9_-]{1,40}$/u.test(sku) &&
+          Object.keys(input).length === (write ? 4 : 3),
+      );
       check(
         write
           ? sap?.changeEnabled === true && ['freeze', 'unfreeze'].includes(action)
           : operation === 'sap-status' && action === undefined,
       );
-      actor = await access(req, write);
+      const session = await access(req, write);
+      actor = session.actor;
+      await checkProduct(session, plant, sku);
       const key = plant + ':' + sku;
       check(!pending.has(key));
       if (write) pending.add(key);

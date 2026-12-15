@@ -728,6 +728,7 @@ export async function readTurnoverCandidates(
   options: {
     execute?: Parameters<typeof createAgentQueries>[1];
     now?: Date;
+    managed?: boolean;
     includeBelowThreshold?: boolean;
     skuFilter?: string[];
     onStockRead?: () => void;
@@ -736,7 +737,7 @@ export async function readTurnoverCandidates(
   if (!bases.length) throw Error('缺少可查询的基地');
   const config = agentSqlConfig(sqlConfiguration);
   const client = createAgentQueries(config, options.execute, {
-    individualReads: !!options.skuFilter,
+    individualReads: !!options.managed || !!options.skuFilter,
   });
   const { context } = await resolveStockContext(client, options.now ?? new Date(), signal);
   if (!context.summaryBatchId) throw Error('当前库存快照和目标月份暂无对应的汇总批次');
@@ -750,9 +751,28 @@ export async function readTurnoverCandidates(
   };
   signal.throwIfAborted();
   options.onStockRead?.();
+  const threshold = freezeThreshold(context.asOf);
   const skus = options.skuFilter;
   let result;
-  if (skus) {
+  if (options.managed) {
+    const id = 'snapshot.turnover-stock';
+    const supported = scope.bases.filter((base) =>
+      ['郑州', '华东', '华南', '西南', '遂平'].includes(base),
+    );
+    if (!supported.length) throw Error('当前没有支持 SAP 查询的基地');
+    result = await client.readAll(
+      id,
+      { ...scope, bases: supported, threshold, offset: 0, page_size: 200 },
+      {
+        keyFields: ['base', 'sku'],
+        requiredColumns: config.queries[id].resultColumns,
+        signal,
+        maxRows: 50000,
+      },
+    );
+    if (result.rows.some((row) => !supported.includes(row.base)))
+      throw Error('周转产品超出查询范围');
+  } else if (skus) {
     const id = 'snapshot.freeze-stock';
     if (!skus.length || scope.bases.length * skus.length >= 200)
       throw Error('冻结产品查询范围异常，请重新读取');
@@ -795,7 +815,6 @@ export async function readTurnoverCandidates(
   }
   if (result.configVersion !== context.configVersion)
     throw Object.assign(Error('配置已变化，请刷新重读'), { code: 'QUERY_CONFIG_CHANGED' });
-  const threshold = freezeThreshold(context.asOf);
   return {
     date: context.stockDate,
     businessDate: context.asOf,
