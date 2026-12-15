@@ -1,3 +1,5 @@
+import { warningTime } from './warning-time.js';
+import { warningMetricValue, warningText } from '../../../shared/warning-format.mjs';
 import { PlanPagination } from '../../../shared/plan-pagination';
 import { useState } from 'react';
 import { ArrowRight, Check, ChevronDown, LayoutGrid, List } from 'lucide-react';
@@ -31,17 +33,6 @@ const statusOptions = [
   ['recovered', '已恢复待关闭'],
   ['closed', '已关闭（含历史恢复）'],
 ] as const;
-
-function metricValue(item: WarningEvent) {
-  if (!item.metricName || typeof item.value !== 'number' || !Number.isFinite(item.value)) {
-    return item.metric;
-  }
-  const value = item.value.toLocaleString('zh-CN', {
-    minimumFractionDigits: item.unit === '%' ? 2 : 0,
-    maximumFractionDigits: 2,
-  });
-  return item.unit ? value + (item.unit === '%' ? '' : ' ') + item.unit : value;
-}
 
 function warningStatus(item: WarningEvent) {
   if (item.eventStatus === '已恢复' && item.pendingClose) return 'recovered';
@@ -119,7 +110,7 @@ export function WarningViews({
       type="button"
       className="warning-view-detail"
       aria-haspopup="dialog"
-      aria-label={`查看预警详情：${item.metricName || item.metric} · ${item.scope}`}
+      aria-label={`查看预警详情：${item.metricName || warningText(item.metric)} · ${item.scope}`}
       onClick={() => onDetail(item)}
     >
       详情 <ArrowRight aria-hidden="true" />
@@ -193,19 +184,23 @@ export function WarningViews({
               className="warning-tile"
               data-context-id={`intelligent-warning-${item.id}`}
               data-context-scope="事件预警"
-              data-context-label={`${item.scope} · ${item.metric}`}
+              data-context-label={`${item.scope} · ${warningText(item.metric)}`}
               data-context-summary={item.gap}
             >
               <div className="warning-tile-heading">
                 <div>
-                  <strong>{item.metricName || item.metric}</strong>
+                  <strong>{item.metricName || warningText(item.metric)}</strong>
                   <small>{item.scope}</small>
                 </div>
                 <WarningBadge item={item} />
               </div>
-              <div className="warning-tile-value">{metricValue(item)}</div>
-              <small>{item.target ? `目标 ${item.target}` : item.gap || '暂无目标值'}</small>
-              {item.first && <small>首次触发 {item.first}</small>}
+              <div className="warning-tile-value">{warningMetricValue(item)}</div>
+              <small>
+                {item.target
+                  ? `目标 ${warningText(item.target)}`
+                  : warningText(item.gap) || '暂无目标值'}
+              </small>
+              {item.first && <small>首次触发 {warningTime(item.first)}</small>}
               <footer>{detail(item)}</footer>
             </article>
           ))}
@@ -225,15 +220,19 @@ export function WarningViews({
               {visibleItems.map((item) => (
                 <tr key={item.id}>
                   <th scope="row">
-                    {item.metricName || item.metric}
+                    {item.metricName || warningText(item.metric)}
                     <small>
                       {item.scope}
-                      {item.first ? ` · ${item.first}` : ''}
+                      {item.first ? ` · ${warningTime(item.first)}` : ''}
                     </small>
                   </th>
                   <td>
-                    <strong>{metricValue(item)}</strong>
-                    <small>{item.target ? `目标 ${item.target}` : item.gap || '—'}</small>
+                    <strong>{warningMetricValue(item)}</strong>
+                    <small>
+                      {item.target
+                        ? `目标 ${warningText(item.target)}`
+                        : warningText(item.gap) || '—'}
+                    </small>
                   </td>
                   <td>
                     <WarningBadge item={item} />

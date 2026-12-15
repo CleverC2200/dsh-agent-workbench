@@ -42,8 +42,16 @@ assert.equal(state.events[0].hits, 1);
 merge(state, t, [{ ...row, cutoff: '2026-11-06 08:00' }], run());
 assert.equal(state.events[0].hits, 2);
 assert.equal(state.events[0].id, id);
-merge(state, t, [{ ...row, value: 97, status: '健康', cutoff: '2026-11-07 08:00' }], run());
+merge(
+  state,
+  t,
+  [{ ...row, value: 97, unit: '百分比', status: '健康', cutoff: '2026-11-07 08:00' }],
+  run(),
+);
 assert.equal(state.events[0].eventStatus, '已恢复');
+assert.equal(state.events[0].trend, '92% → 97%');
+assert.equal(state.events[0].gap, '距健康线 2.00pp');
+assert.equal(state.events[0].metric, '订单满足率 97%');
 merge(state, t, [{ ...row, cutoff: '2026-11-08 08:00' }], run());
 assert.equal(state.events.length, 1);
 assert.equal(state.events[0].id, id);
