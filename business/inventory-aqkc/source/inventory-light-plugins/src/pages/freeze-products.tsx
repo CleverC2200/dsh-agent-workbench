@@ -20,7 +20,7 @@ type ReadySnapshot = {
   businessDate?: string;
   threshold?: number;
   plan?: { month: string; version: string };
-  catalogMode?: true;
+  managed?: true;
 };
 type StockItem = { base: string; sku: string };
 type PlantStatus =
@@ -30,7 +30,7 @@ type StatusRow = StockItem & { plants: PlantStatus[] };
 export type ReadSapStatus = (items: StockItem[], signal: AbortSignal) => Promise<StatusRow[]>;
 export type SapCatalog = (signal: AbortSignal) => Promise<
   { visible?: boolean } & (
-    | { mode: 'turnover' }
+    | { mode: 'turnover'; managed?: true }
     | {
         mode: 'catalog';
         skuFilter?: string[];
@@ -360,6 +360,7 @@ export function FreezeProducts({
           startStage('库存汇总批次');
           const stock = await readTurnoverCandidates(scope, controller.signal, {
             onStockRead: () => startStage('冻结产品明细'),
+            managed: settings.mode === 'turnover' && settings.managed,
             includeBelowThreshold: settings.mode === 'catalog',
             skuFilter: settings.mode === 'catalog' ? settings.skuFilter : undefined,
           });
@@ -375,13 +376,18 @@ export function FreezeProducts({
             const stockByProduct = new Map(stock.rows.map((row) => [stockKey(row), row]));
             next = {
               ...stock,
-              catalogMode: true,
+              managed: true,
+              threshold: undefined,
               rows: catalog.products.flatMap((product) => {
                 const row = stockByProduct.get(stockKey(product));
                 return row ? [{ ...row, name: product.name }] : [];
               }),
             };
-          } else next = stock;
+          } else
+            next =
+              settings.mode === 'turnover' && settings.managed
+                ? { ...stock, managed: true }
+                : stock;
         }
         if (controller.signal.aborted) return;
         setSnapshot(next);
@@ -449,7 +455,11 @@ export function FreezeProducts({
     () => rows.slice((pageNumber - 1) * size, pageNumber * size),
     [rows, pageNumber, size],
   );
-  const projection = useForecast(data?.catalogMode ? data : undefined);
+  const forecastPage = useMemo(
+    () => (data?.managed ? { ...data, rows: visibleRows } : undefined),
+    [data, visibleRows],
+  );
+  const projection = useForecast(forecastPage);
   const requestedStatuses = filters.state && !statusScopeTooBroad ? matchingRows : visibleRows;
   const statusPending =
     useLiveStatus &&
@@ -535,7 +545,7 @@ export function FreezeProducts({
   };
   const loading = bases.length ? !data && !error : scopeLoading;
   const showBatch = Boolean(
-    data?.catalogMode && changeSapStatus && useLiveStatus && filters.skus.length > 1,
+    data?.managed && changeSapStatus && useLiveStatus && filters.skus.length > 1,
   );
   const filtersChanged =
     base !== filters.base ||
@@ -577,7 +587,7 @@ export function FreezeProducts({
     if (writingRef.current || !items.length) return;
     const batchDay = batch?.batchDay ?? (changeSapStatus && data?.date);
     if (batchDay)
-      setPending({ action, items, batchDay, source: data?.catalogMode ? data : undefined });
+      setPending({ action, items, batchDay, source: data?.managed ? data : undefined });
   };
   const apply = async ({ action, items, batchDay, source }: NonNullable<typeof pending>) => {
     if ((!operations && !changeSapStatus) || writingRef.current) return;
@@ -751,7 +761,7 @@ export function FreezeProducts({
             批量解冻
           </button>
         )}
-        {selected.length > 1 && !data?.catalogMode && (
+        {selected.length > 1 && !data?.managed && (
           <button
             type="button"
             disabled={!operations || !batchItems.length || writing}
@@ -782,12 +792,12 @@ export function FreezeProducts({
             计划 {data.plan.month.slice(0, 7)} {data.plan.version} ·{' '}
           </>
         )}
-        {data?.threshold != null && !data.catalogMode && (
+        {data?.threshold != null && (
           <>
             {data.businessDate} 展望周转 ≥ {data.threshold} 天，含周转缺失项。{' '}
           </>
         )}
-        {data?.catalogMode
+        {data?.managed
           ? '显示当前账号可查询的 SAP 产品清单。'
           : operations
             ? 'SAP 冻结和解冻记录'
@@ -884,7 +894,7 @@ export function FreezeProducts({
                   <td>{row.sku}</td>
                   <td>{row.name || '—'}</td>
                   <td>
-                    {data?.catalogMode ? (
+                    {data?.managed ? (
                       <ForecastChart row={row} projection={projection} />
                     ) : (
                       format(row.days)
@@ -915,7 +925,7 @@ export function FreezeProducts({
                     )}
                   </td>
                   <td>
-                    {data?.catalogMode ? (
+                    {data?.managed ? (
                       changeSapStatus &&
                       freezeGroups(row, statuses?.rows.get(stockKey(row))?.plants).map(
                         ({ action, items }) => (
@@ -980,7 +990,7 @@ export function FreezeProducts({
             <p role="status">
               {!bases.length
                 ? scopeError || '当前没有已选的可见基地。'
-                : data?.catalogMode
+                : data?.managed
                   ? '当前范围内没有可查询的 SAP 产品。'
                   : '当前范围内没有符合条件的高周转产品。'}
             </p>
