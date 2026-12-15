@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   ontimeAgentSummarySql,
   ontimeAgentDetailsSql,
+  provinceOntimeSql,
   ontimeSql,
   ontimeSummarySql,
 } from '../business/inventory-orderworkbench/document-queries.mjs';
@@ -210,6 +211,34 @@ test('execution arrival cohort, all exclusions, missing evidence and summary par
     assert.equal(updatedSummary.denominator, currentMetric.counts.total);
     assert.equal(updatedSummary.pending, currentMetric.counts.pending);
     assert.equal(updatedSummary.known, currentMetric.counts.known);
+    add('prev', { gpsisinraildate_to: '2026-08-21 08:00:00' });
+    add('year', { gpsisinraildate_to: '2025-09-21 08:00:00' });
+    add('virtual', {}, 1);
+    product.run('OTHER', 'C', 'S', 'virtual', '郑州', 10, '1', 'item', 0);
+    const grouped = db.prepare(translate(provinceOntimeSql)).all({
+      ...params,
+      gea_p3: '2025-09-21',
+      gea_p4: '2025-09-22',
+      gea_p5: '2026-08-21',
+      gea_p6: '2026-08-22',
+    });
+    assert.deepEqual(
+      grouped
+        .sort((a, b) => a.period_index - b.period_index)
+        .map((r) => [r.period_index, r.region, r.province, r.numerator, r.denominator, r.pending]),
+      [
+        [
+          0,
+          '华东大区',
+          '华东省区',
+          updatedSummary.numerator,
+          updatedSummary.denominator,
+          updatedSummary.pending,
+        ],
+        [1, '华东大区', '华东省区', 1, 1, 0],
+        [2, '华东大区', '华东省区', 1, 1, 0],
+      ],
+    );
   } finally {
     db.close();
   }

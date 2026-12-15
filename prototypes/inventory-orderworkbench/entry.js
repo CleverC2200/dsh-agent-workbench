@@ -9,7 +9,7 @@ import { createPageViewState } from '../../business/shared/view-state.js';
 import { ask, draft, ready, call, currentSessionId } from '../../business/shared/channel.js';
 import { metricDetailsRequest } from './metric-details.mjs';
 import { metricDefinition } from './metric-definitions.mjs';
-import { loadWorkbenchFacts, loadWorkbenchSkuPage, loadWorkbenchProvinceOrderCounts, loadWorkbenchProvinceCancellationReasons } from './live-source.js';
+import { loadWorkbenchFacts, loadWorkbenchSkuPage, loadWorkbenchProvinceOrderCounts, loadWorkbenchProvinceCancellationReasons, loadWorkbenchProvinceMetric } from './live-source.js';
 import { provinceAnalysis, provinceAnalysisContext } from './province-analysis.mjs';
 import { createFrameProgress } from '../../business/shared/frame-progress.js';
 import { startDashboardTiming } from '../../business/shared/dashboard-timing.js';
@@ -2422,6 +2422,7 @@ async function readCurrentPeriod() {
     if (entry.provinceOrders && facts.provinceOrders !== entry.provinceOrders) facts = { ...facts, provinceOrders: entry.provinceOrders };
     entry.provinceReasons ??= facts.provinceReasons;
     if (entry.provinceReasons && facts.provinceReasons !== entry.provinceReasons) facts = { ...facts, provinceReasons: entry.provinceReasons };
+    if (entry.provinceMetrics && facts.provinceMetrics !== entry.provinceMetrics) facts = { ...facts, provinceMetrics: entry.provinceMetrics };
     entry.facts=facts;
     if (entry.loaded) scopedFactsCache.set(entry.persistence.scope(), facts);
     if (liveReadKey!==key) return;
@@ -2441,7 +2442,10 @@ async function readCurrentPeriod() {
       workbenchPerformance[name].weekly.loading=facts.complete===false&&(!facts.periods.week||(name==='director-performance'&&facts.directors?.status==='loading'));
     }
     for(const [name,dimension] of Object.entries(presentation.dimensions)) Object.assign(workbenchDimensions[name],dimension);
-    if (dimensionTab === 'province-performance') queueMicrotask(() => ensureProvinceOrderCounts(entry));
+    if (dimensionTab === 'province-performance') queueMicrotask(() => {
+      void ensureProvinceOrderCounts(entry);
+      void ensureProvinceMetrics(entry);
+    });
     liveSkuDetails=facts.sqlSummary?{}:presentation.skus;
     if(facts.sqlSummary)for(const expanded of expandedSkuCategories){const category=expanded.slice(expanded.indexOf(':')+1);void loadServerSku(category,workbenchSkuPages.get(category)??0);}
     liveSkuPagination=presentation.skuPagination??{};
@@ -2565,7 +2569,11 @@ const resumeWorkbenchConnection = () => {
 };
 const suspendWorkbenchConnection = (clear = false) => {
   closeWorkbenchUnmetDelete();
-  for (const entry of periodReports.values()) { entry.provinceOrderController?.abort(); entry.provinceReasonController?.abort(); }
+  for (const entry of periodReports.values()) {
+    entry.provinceOrderController?.abort();
+    entry.provinceReasonController?.abort();
+    entry.provinceMetricController?.abort();
+  }
   if (clear) scopedFactsCache.clear();
   if (clear) periodCacheLifecycle.clear(); else periodCacheLifecycle.suspend();
   activePeriodReport=null;liveController=undefined;
@@ -2706,7 +2714,7 @@ function renderWorkbenchRegionCustomerDetail(regionIndex) {
   return `<div class="wb-region-customer-detail"><table class="wb-region-customer-table"><thead><tr><th>客户名称（编码）</th><th>销售人员</th><th>锁定期调整商品数量</th><th>有效商品数量</th></tr></thead><tbody>${rows||'<tr><td colspan="4">当前范围暂无客户订单明细</td></tr>'}</tbody></table></div>`;
 }
 function renderWorkbenchPerformanceTable(table, selectedBase, baseColumnIndex, scrollRows = 0) {
-  const frozenCount = dimensionTab === 'director-performance' || dimensionTab === 'province-performance' ? 2 : 1;
+  const frozenCount = table.frozenColumns ?? (dimensionTab === 'director-performance' || dimensionTab === 'province-performance' ? 2 : 1);
   const frozen = index => index < frozenCount ? ` data-frozen-column="${index}" style="left:var(--frozen-left-${index},0px)"` : '';
   const groups = table.groups.map(group => baseColumnIndex === 0 && group.label.startsWith('可发货天数')
     ? { ...group, label: `可发货天数 ${shippableDaysTarget}` } : group);
@@ -2900,7 +2908,13 @@ function renderWorkbenchDimensions() {
   headingMeta.textContent = '当前授权范围 · '+selectedPeriodLabel();
   const dimension = workbenchDimensions[dimensionTab];
   if (dimensionTab === 'province-performance') {
-    panel.innerHTML = dimension.tables.map((table) => `<section class="wb-performance-period"><h3>${escapeHtml(table.title)}</h3>${renderWorkbenchPerformanceTable(table)}</section>`).join('') + renderWorkbenchUnmetCards('省区未达成项：原因分析与改善措施', getWorkbenchUnmetItems('province'), '当前暂无省区未达成事项。') + `<p class="wb-performance-note">${escapeHtml(dimension.periodNote)}。本期为月累计，本周按所选周内已结束日期；环比、同比沿用同长度比较期。件数为商品数量，改单笔数为客户＋原订单去重数。综合排名按本期作废率＋改单率降序排列，两项分母不同时分别注明。${dimension.unrankedCount ? `另有${dimension.unrankedCount}个省区综合值不可计算，保留在末尾显示。` : ''}原因占比以该省区本期已确认作废件数为分母；空白、冲突或未配置分类归入未明确。*表示样本或暂算，详见悬浮说明。${dimension.reasonsStatus === 'error' ? '<button type="button" data-wb-province-reasons-retry>重新读取作废原因</button>' : ''}${dimension.ordersStatus === 'error' ? '<button type="button" data-wb-province-retry>重新读取改单笔数</button>' : ''}</p>`;
+    const loading = dimension.tables.some(table => table.loading);
+    panel.innerHTML = dimension.tables.map((table) => {
+      const retry = table.failedPeriods?.length
+        ? `<p class="wb-performance-note">${escapeHtml(table.failedPeriods.join('、'))}读取失败。<button type="button" data-wb-province-metrics-retry${loading ? ' disabled' : ''}>重新读取失败数据</button></p>`
+        : '';
+      return `<section class="wb-performance-period"><h3>${escapeHtml(table.title)}</h3>${retry}${renderWorkbenchPerformanceTable(table)}</section>`;
+    }).join('') + renderWorkbenchUnmetCards('省区未达成项：原因分析与改善措施', getWorkbenchUnmetItems('province'), '当前暂无省区未达成事项。') + `<p class="wb-performance-note">${escapeHtml(dimension.periodNote)}。本期为月累计，本周按所选周内已结束日期；环比、同比沿用同长度比较期。件数为商品数量，改单笔数为客户＋原订单去重数。订单满足率、准交率按本期从低到高排列，两项比率的同比、环比按本期比率减去比较期比率计算，数量按增长率计算。下单量为调整需求量，缺货量为各原单产品组未满足的件数。订单张数按执行单号去重，待判定执行单计入分母。综合排名按本期作废率＋改单率降序排列，两项分母不同时分别注明。${dimension.unrankedCount ? `另有${dimension.unrankedCount}个省区综合值不可计算，保留在末尾显示。` : ''}原因占比以该省区本期已确认作废件数为分母；空白、冲突或未配置分类归入未明确。*表示样本或暂算，详见悬浮说明。${dimension.reasonsStatus === 'error' ? '<button type="button" data-wb-province-reasons-retry>重新读取作废原因</button>' : ''}${dimension.ordersStatus === 'error' ? '<button type="button" data-wb-province-retry>重新读取改单笔数</button>' : ''}</p>`;
     freezePerformanceColumns(panel);
     for (const wrap of panel.querySelectorAll('[data-scroll-rows]')) {
       const table = wrap.querySelector('table');
@@ -2969,6 +2983,42 @@ function renderWorkbenchDimensions() {
   );
 }
 const wbDimensionTabButtons = [...workbenchView.querySelectorAll('[data-wb-dimension-tab]')];
+async function ensureProvinceMetrics(entry, retry = false) {
+  if (!entry?.facts || entry !== activePeriodReport || entry.controller.signal.aborted || dimensionTab !== 'province-performance') return;
+  const { periods, base = '' } = entry.facts;
+  const months = ['month', 'yearMonth', 'previousMonth'];
+  if (months.some(name => !periods[name])) return;
+  const key = JSON.stringify([base, ...months.map(name => [periods[name].start, periods[name].end])]);
+  const cached = entry.provinceMetrics?.key === key ? entry.provinceMetrics : null;
+  if (cached && !retry && !entry.provinceMetricController?.signal.aborted) return;
+  entry.provinceMetricController?.abort();
+  const controller = entry.provinceMetricController = new AbortController();
+  const signal = AbortSignal.any([entry.controller.signal, controller.signal]);
+  const next = { ...cached, key };
+  const reads = ['orders','ontime'].filter(id => !months.every(name => cached?.[id]?.[name]?.status === 'ready'));
+  if (!reads.length) return;
+  const state = (status, code) => Object.fromEntries(months.map(name => [name, { status, code, rows: [] }]));
+  for (const id of reads) next[id] = state('loading');
+  const redraw = createFrameProgress(() => {
+    if (entry === activePeriodReport && entry.facts && dimensionTab === 'province-performance')
+      entry.apply(entry.facts, undefined, { dimensionOnly: true });
+  }, signal);
+  const publish = () => {
+    entry.provinceMetrics = { ...next };
+    redraw.push();
+  };
+  publish();
+  await Promise.all(reads.map(async id => {
+    try {
+      next[id] = await loadWorkbenchProvinceMetric(id, periods, signal, base);
+      signal.throwIfAborted();
+    } catch (error) {
+      if (signal.aborted) return;
+      next[id] = state('error', error.code || error.message || 'QUERY_FAILED');
+    }
+    publish();
+  }));
+}
 async function ensureProvinceReasons(entry = activePeriodReport) {
   const month = entry?.facts?.periods?.month;
   if (!month || entry !== activePeriodReport || entry.controller.signal.aborted || dimensionTab !== 'province-performance') return;
@@ -3013,6 +3063,7 @@ async function ensureProvinceOrderCounts(entry = activePeriodReport) {
   if (entry === activePeriodReport) entry.apply(entry.facts, undefined, { dimensionOnly: true });
 }
 workbenchView.addEventListener('click', (event) => {
+  if (event.target.closest('[data-wb-province-metrics-retry]')) { void ensureProvinceMetrics(activePeriodReport, true); return; }
   if (event.target.closest('[data-wb-province-reasons-retry]') && activePeriodReport) { activePeriodReport.provinceReasons = undefined; void ensureProvinceReasons(); return; }
   if (!event.target.closest('[data-wb-province-retry]') || !activePeriodReport) return;
   activePeriodReport.provinceOrders = undefined;
@@ -3135,7 +3186,7 @@ function openWorkbenchUnmetAdd(kind, trigger, itemKey = '') {
   const entityLabel = kind === 'province' ? '省区' : kind === 'director' ? '应责总监' : isBase ? '基地' : '品项';
   const entitySelect = document.getElementById('wbUnmetEntity');
   const item = itemKey ? getWorkbenchUnmetItems(kind).find((entry) => entry.key === itemKey) : null;
-  const options = kind === 'province' ? [...new Set(workbenchDimensions['province-performance'].tables[0].rows.map(row => row[0].text))].filter(name => name && name !== '省区待补全') : kind === 'director' ? [...new Set(workbenchPerformance['director-performance'][periodMode === 'week' ? 'weekly' : 'monthly'].rows.map(row => row[0]))].filter(name => typeof name === 'string' && name.trim() && !['合计', '全国合计', '未映射', '归属待补全', '—'].includes(name)) : isBase
+  const options = kind === 'province' ? [...new Set(workbenchDimensions['province-performance'].tables.slice(1).flatMap(table => table.rows.map(row => row[0].text)))].filter(name => name && name !== '省区待补全') : kind === 'director' ? [...new Set(workbenchPerformance['director-performance'][periodMode === 'week' ? 'weekly' : 'monthly'].rows.map(row => row[0]))].filter(name => typeof name === 'string' && name.trim() && !['合计', '全国合计', '未映射', '归属待补全', '—'].includes(name)) : isBase
     ? workbenchPerformance['base-performance'].monthly.rows
         .map((row) => row[0])
         .filter((base) => base !== '合计')

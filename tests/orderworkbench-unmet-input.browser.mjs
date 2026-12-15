@@ -61,6 +61,7 @@ test('unmet form input and lifecycle regression on the complete page', async (t)
                export const loadWorkbenchFacts = unexpectedQuery;
                export const loadWorkbenchSkuPage = unexpectedQuery;
                export const loadWorkbenchProvinceOrderCounts = unexpectedQuery;
+               export const loadWorkbenchProvinceMetric = unexpectedQuery;
                export const loadWorkbenchProvinceCancellationReasons = unexpectedQuery;`,
             loader: 'js',
           }));
