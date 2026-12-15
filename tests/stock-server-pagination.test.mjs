@@ -943,3 +943,49 @@ test('展望按计划月日均计算，目标仍使用独立日均，星期门�
     [],
   );
 });
+
+test('候选清单和总数整基地选最新版，剔除范围外物料，保留计划缺失的正常商品', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const fixture = `WITH agents_inv_base_sku_day AS (
+SELECT '华东' AS belong_base, x.column1 AS sku,x.column2 AS material_name,x.column3 AS category,
+200 AS inventory,7 AS daily_demand,140 AS target,1 AS target_source_rows,1 AS stock_source_rows,
+'batch' AS inv_batch_id,'BASE_STOCK:月初' AS inv_variant_id,'2028-01-01' AS month,'2028-01-20' AS stock_date
+FROM (VALUES ('A','产品A','面点'),('B','产品B','面点'),('C','产品C','面点'),
+('1900','产品','面点'),('D','中试样品','面点'),('E','C出口','面点'),('F','产品','饺鲜说'),('G','满嘴鲜水饺','面点')) AS x
+),agents_scm_goods_inventory_turnover_data_m AS (
+SELECT '华东' AS belong_base,x.column1 AS material_code,x.column2 AS inventory_version,x.column3 AS start_date,
+'2028-01-01' AS year_month,900 AS main_sales_plan_v1,x.column4 AS main_sales_plan_adj,900 AS roll_sales_plan,
+0 AS transfer_out_plan_v1,200 AS transfer_out_plan_adj,0 AS transfer_out_plan_roll
+FROM (VALUES ('A','月初','20271225',0),('B','月初','20271225',0),('B','纠偏','20280116',500),
+('A','纠偏','20280118',210),('A','纠偏','20280118',210),('C','纠偏','20280118',211),('A','纠偏','20280121',900)) AS x
+), `;
+  const run = (suffix) =>
+    db.prepare(
+      config.queries['snapshot.turnover-stock' + suffix].request.sql.replace(/^WITH\s+/i, fixture),
+    );
+  const params = {
+    gea_p1: '2028-01-01',
+    gea_p2: '月初',
+    gea_p3: '2028-01-20',
+    gea_p5: '华东',
+    gea_p6: '2028-01-01',
+    gea_p7: 20,
+    gea_p8: '2028-01-01',
+    gea_p9: '20280120',
+    gea_p10: '纠偏',
+    gea_p11: '月初',
+    gea_p12: 31,
+    gea_p90001: 'batch',
+  };
+  const rows = run('').all({ ...params, gea_p20: 200, gea_p21: 0 });
+  assert.deepEqual(
+    rows.map((r) => [r.sku, r.plan_version, r.monthly_demand]),
+    [
+      ['A', '纠偏', 310],
+      ['B', '纠偏', null],
+    ],
+  );
+  assert.equal(run('.count').get(params).total, rows.length);
+});

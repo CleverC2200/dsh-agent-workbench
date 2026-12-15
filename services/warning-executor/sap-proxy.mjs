@@ -76,6 +76,13 @@ WHERE b.plan_scope_locked = 1 AND b.business_date <= :gea_p3
     OR m.inventory IS NULL OR m.target IS NULL OR m.daily_demand IS NULL OR m.daily_demand <= 0
     OR p.monthly_demand IS NULL OR p.monthly_demand <= 0
     OR CAST(m.inventory AS DECIMAL(38, 1)) * :gea_p12 >= p.monthly_demand * :gea_p7)
+  AND TRIM(m.belong_base) NOT IN ('濮阳','濮阳基地')
+  AND TRIM(m.sku) NOT LIKE '19%'
+  AND TRIM(COALESCE(m.material_name,'')) NOT LIKE 'C%'
+  AND COALESCE(m.material_name,'') NOT LIKE '%中试%'
+  AND COALESCE(m.material_name,'') NOT LIKE '%饺鲜说%'
+  AND COALESCE(m.material_name,'') NOT LIKE '%满嘴鲜%'
+  AND TRIM(COALESCE(m.category,'')) NOT IN ('饺鲜说','满嘴鲜')
   AND (m.stock_source_rows > 0 OR m.target_source_rows > 0)
 ORDER BY m.belong_base, m.sku LIMIT 200`;
 const shanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' });
