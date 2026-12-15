@@ -555,7 +555,6 @@ test('the software update card remains dismissible and offers a later update', a
   await expect(card).toContainText('0.1.61');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await card.getByRole('button', { name: '更新全部', exact: true }).click();
-  // The pinned peer opens the desktop updater directly. Newer hosts first verify the suite.
   await expect
     .poll(() =>
       page.evaluate(() => window.nativeUpdateRequests.length + (window.desktopUpdateClicks ?? 0)),
