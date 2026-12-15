@@ -3,6 +3,13 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>正在加载订单</title>
   <style>
+    .editor-submission-status {
+      display: block;
+      padding: 8px 16px;
+      color: #247338;
+      background: #f0f9eb;
+      border-radius: 6px;
+    }
     [hidden] {
       display: none !important;
     }
@@ -36,6 +43,12 @@
     article p {
       margin: 4px 0;
       color: #666;
+    }
+    .order-list-reason {
+      white-space: pre-line;
+      overflow-wrap: anywhere;
+      font-size: 14px;
+      line-height: 1.5;
     }
     .actions {
       display: flex;
@@ -106,13 +119,35 @@
     <p>正在读取订单信息，请稍候。</p>
   </main>
   <main id="confirmationMain" hidden>
-    <h1 id="title"></h1>
+    <p id="title" hidden></p>
     <p id="summary"></p>
     <section id="items" hidden></section>
-    <label id="defer" hidden
-      >预计交货日期
-      <input id="days" type="date" aria-label="预计交货日期" />
-    </label>
+    <div id="defer" hidden>
+      <span>预计交货日期</span>
+      <input id="days" type="date" aria-label="预计交货日期" hidden />
+      <button
+        id="deferDateTrigger"
+        type="button"
+        aria-label="选择预计交货日期"
+        aria-haspopup="dialog"
+        aria-expanded="false"
+        disabled
+      >
+        <span id="deferDateValue">选择日期</span>
+        <svg
+          viewBox="0 0 24 24"
+          width="20"
+          height="20"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path d="M5 4h14a1 1 0 0 1 1 1v15H4V5a1 1 0 0 1 1-1ZM8 2v5M16 2v5M4 10h16" />
+        </svg>
+      </button>
+    </div>
     <p id="quantity"></p>
     <p id="notice" role="alert"></p>
     <p id="result" role="status" hidden></p>
@@ -125,16 +160,32 @@
       ><button class="primary" id="submit" disabled>确认</button>
     </div>
   </main>
-  <!--update-begin---author:Codex ---date:2026-11-02 for：【订单履约正式确认链路本地联调】避开测试代理静态JS路由----------- -->
+
+  <div id="deferDatePicker" hidden>
+    <section aria-labelledby="deferDateTitle">
+      <h2 id="deferDateTitle">选择预计交货日期</h2>
+      <div class="defer-calendar-header">
+        <button id="deferMonthPrevious" type="button" aria-label="上个月">‹</button>
+        <h3 id="deferCalendarMonth" aria-live="polite"></h3>
+        <button id="deferMonthNext" type="button" aria-label="下个月">›</button>
+      </div>
+      <div class="defer-calendar-week" aria-hidden="true">
+        <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span
+        ><span>六</span>
+      </div>
+      <div id="deferCalendarDays" role="group" aria-label="日期"></div>
+      <button id="deferDateConfirm" class="primary" type="button">确认</button>
+    </section>
+  </div>
+
   <main id="orderEditor" hidden aria-label="订单履约"></main>
   <style>
-    /* update-begin---author:Codex ---date:2026-11-02 for：【订单履约缺货订单处理】仅订单处理窗口布局----------- */
     #orderEditor {
       width: min(760px, calc(100% - 32px));
-      height: calc(100dvh - 32px);
+      height: calc(100dvh - 16px);
       max-height: 1000px;
       max-width: 760px;
-      margin: 16px auto;
+      margin: 8px auto;
       padding: 0;
       display: flex;
       flex-direction: column;
@@ -146,10 +197,10 @@
     }
     #orderEditor header {
       display: grid;
-      grid-template-columns: 110px 1fr 110px;
+      grid-template-columns: 36px minmax(0, 1fr) auto;
       align-items: center;
-      min-height: 56px;
-      padding: 0 20px;
+      min-height: 40px;
+      padding: 0 12px;
       background: #f4f4f5;
       border-bottom: 1px solid #eceef0;
       flex-shrink: 0;
@@ -190,6 +241,31 @@
       text-align: right;
       font-size: 12px;
     }
+    #orderEditor .editor-back {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      padding: 0;
+    }
+    #orderEditor .editor-back svg {
+      width: 18px;
+      height: 18px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    #orderEditor .editor-visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
     #orderEditor .editor-body {
       flex: 1;
       min-height: 0;
@@ -221,6 +297,30 @@
       color: #9c9fa6;
       font-size: 13px;
     }
+    #orderEditor .editor-remove {
+      position: absolute;
+      top: 12px;
+      right: 16px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      padding: 8px;
+      border: 0;
+      background: transparent;
+      color: #858b93;
+      cursor: pointer;
+    }
+    #orderEditor .editor-remove svg {
+      width: 22px;
+      height: 22px;
+    }
+    #orderEditor .editor-remove:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
     #orderEditor .editor-add {
       margin-left: auto;
       align-self: center;
@@ -239,6 +339,7 @@
       min-width: 0;
     }
     #orderEditor article {
+      position: relative;
       display: grid;
       grid-template-columns: 108px minmax(0, 1fr);
       gap: 20px;
@@ -299,6 +400,9 @@
       font-weight: 650;
       overflow-wrap: anywhere;
     }
+    #orderEditor .editor-has-remove .editor-product-name {
+      padding-right: 44px;
+    }
     #orderEditor article .editor-spec {
       margin: 4px 0 0;
       color: #9b9ea5;
@@ -319,7 +423,8 @@
       margin-top: 16px;
     }
     #orderEditor .editor-price {
-      flex-shrink: 0;
+      flex: 1 1 0;
+      min-width: 0;
     }
     #orderEditor .editor-price strong {
       display: block;
@@ -332,8 +437,24 @@
       font-size: 10px;
       color: #a2a5ac;
     }
+    #orderEditor .editor-price .editor-price-warning {
+      color: #ed2232;
+      display: block;
+      min-width: 0;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      font-size: 10px;
+      line-height: 1.5;
+      text-align: left;
+    }
     #orderEditor .editor-quantity {
       display: flex;
+      flex-shrink: 0;
       align-items: center;
       margin-left: auto;
     }
@@ -498,13 +619,41 @@
     }
     #orderEditor .editor-search-bar {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
+      gap: 10px;
       margin: 16px 20px 8px;
+      flex-shrink: 0;
+    }
+    #orderEditor .editor-search-field {
+      display: flex;
+      align-items: center;
+      flex: 1 1 180px;
+      min-width: 0;
       padding: 0 14px;
       border: 1px solid #e9e9ec;
       border-radius: 10px;
       min-height: 42px;
       flex-shrink: 0;
+    }
+    #orderEditor .editor-catalog-action {
+      flex: 0 0 auto;
+      min-height: 42px;
+      padding: 8px 12px;
+      border: 1px solid #ed2232;
+      border-radius: 8px;
+      background: #fff;
+      color: #ed2232;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    #orderEditor .editor-catalog-action:disabled {
+      border-color: #d9dce2;
+      color: #9298a3;
+      cursor: default;
     }
     #orderEditor .editor-search-icon {
       color: #a3a7af;
@@ -564,6 +713,12 @@
       color: #626772;
       overflow-wrap: anywhere;
     }
+    #orderEditor .editor-subcategory-label {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
+    }
     #orderEditor .editor-subcategories button[aria-pressed='true'] {
       background: white;
       color: #ed2232;
@@ -597,9 +752,13 @@
         border-radius: 0;
       }
       #orderEditor header {
-        grid-template-columns: 90px 1fr 90px;
-        padding: 0 14px;
-        min-height: 50px;
+        grid-template-columns: 44px minmax(0, 1fr) auto;
+        padding: 0 8px;
+        min-height: 44px;
+      }
+      #orderEditor .editor-back {
+        width: 44px;
+        height: 44px;
       }
       #orderEditor h1 {
         font-size: 18px;
@@ -631,7 +790,7 @@
         font-size: 14px;
       }
       #orderEditor .editor-product-trading {
-        gap: 7px;
+        gap: 6px;
         margin-top: 12px;
       }
       #orderEditor .editor-quantity button {
@@ -687,6 +846,12 @@
       }
       #orderEditor .editor-search-bar {
         margin: 12px 14px 6px;
+      }
+      #orderEditor .editor-search-field {
+        flex-basis: 100%;
+      }
+      #orderEditor .editor-catalog-action {
+        flex: 1 1 0;
       }
       #orderEditor .editor-category-tabs {
         gap: 20px;
@@ -824,6 +989,109 @@
       background: #ed2232;
       border-color: #ed2232;
     }
+    #confirmationMain #defer {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    #deferDateTrigger,
+    #orderEditor .editor-date-trigger {
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      min-width: 160px;
+      padding: 9px 12px;
+      border: 1px solid #c9cdd4;
+      background: #fff;
+      color: #34383e;
+      font: inherit;
+    }
+    #deferDateTrigger svg {
+      color: #838a96;
+      flex-shrink: 0;
+    }
+    #deferDatePicker {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      background: rgb(0 0 0 / 35%);
+    }
+    #deferDatePicker section {
+      width: min(100%, 360px);
+      box-sizing: border-box;
+      padding: 20px;
+      border-radius: 14px;
+      background: #fff;
+    }
+    #deferDatePicker h2 {
+      margin: 0 0 16px;
+      font-size: 18px;
+    }
+    #deferDatePicker .defer-calendar-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    #deferCalendarMonth {
+      margin: 0;
+      font-size: 16px;
+    }
+    #deferDatePicker .defer-calendar-week,
+    #deferCalendarDays {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 4px;
+      text-align: center;
+    }
+    #deferDatePicker .defer-calendar-week {
+      margin-bottom: 8px;
+      color: #838a96;
+      font-size: 13px;
+    }
+    #deferDatePicker button:not(#deferDateConfirm) {
+      min-width: 0;
+      height: 38px;
+      padding: 0;
+      border: 0;
+      border-radius: 6px;
+      background: #fff;
+    }
+    #deferDatePicker .defer-calendar-header button {
+      width: 38px;
+      font-size: 24px;
+    }
+    #deferDatePicker #deferCalendarDays button[aria-pressed='true'],
+    #deferDateConfirm {
+      background: #ed2232;
+      color: #fff;
+    }
+    #deferDatePicker button:focus-visible,
+    #deferDateTrigger:focus-visible,
+    #orderEditor .editor-date-trigger:focus-visible {
+      outline: 2px solid #ed2232;
+      outline-offset: 2px;
+    }
+    #deferDateConfirm {
+      width: 100%;
+      margin-top: 20px;
+      border-color: #ed2232;
+    }
+    @media (max-width: 500px) {
+      #deferDatePicker {
+        align-items: end;
+        padding: 0;
+      }
+      #deferDatePicker section {
+        width: 100%;
+        padding-bottom: max(20px, env(safe-area-inset-bottom));
+        border-radius: 16px 16px 0 0;
+      }
+    }
     @media (max-width: 500px) {
       #orderEditor .editor-basic-info {
         padding: 12px 14px;
@@ -848,9 +1116,7 @@
         gap: 7px;
       }
     }
-    /* update-end---author:Codex ---date:2026-11-02 for：【订单履约缺货订单处理】仅订单处理窗口布局----------- */
   </style>
   <script defer src="../assets/order-editor"></script>
   <script defer src="../assets/window-script"></script>
 </html>
-<!--update-end---author:Codex ---date:2026-11-02 for：【订单履约正式确认链路本地联调】避开测试代理静态JS路由----------- -->

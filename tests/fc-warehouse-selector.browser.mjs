@@ -89,10 +89,12 @@ test('confirmation keeps the replenishment list order and quantities for the sam
     });
   });
   await page.goto('http://127.0.0.1:19495/');
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
   await expect(page.getByRole('button', { name: '有业务', exact: true })).toHaveCount(0);
   await expect(page.getByRole('checkbox', { name: '有业务', exact: true })).toHaveCount(1);
   await page.getByRole('button', { name: '选择分仓', exact: true }).click();
   await page.locator('[role=option][data-value="A110"]').click();
+  await page.keyboard.press('Escape');
   await page.getByRole('checkbox', { name: '需补货', exact: true }).check();
   const list = page.locator('table.replenishment-table');
   await expect(list.getByRole('spinbutton').first()).toHaveValue('80');
@@ -296,6 +298,7 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
   await expect(replenishmentCard).toContainText('110.36万件');
   await expect(replenishmentCard).not.toContainText('已忽略');
   await expect(replenishmentCard).toHaveAttribute('title', /已忽略 2 项异常或缺失记录/);
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
   const toolbar = page.locator('form[data-business-filters="fc"]');
   for (const width of [1280, 900, 640]) {
     await page.setViewportSize({ width, height: 900 });
@@ -312,7 +315,7 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
     });
     assert.equal(layout.contained, true, `toolbar controls fit at ${width}px`);
     assert.equal(layout.usableFields, true, `filter inputs remain usable at ${width}px`);
-    // The shared toolbar wraps at compact desktop widths while retaining usable controls.
+
     if (width >= 1200)
       assert.equal(layout.sameLine, true, `toolbar stays on one line at ${width}px`);
   }
@@ -320,7 +323,7 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
   await mkdir('.scratch', { recursive: true });
   await toolbar.screenshot({ path: '.scratch/fc-toolbar-inline.png' });
   await page.setViewportSize({ width: 1280, height: 900 });
-  const warehouseSearch = toolbar.getByRole('textbox', { name: '分仓', exact: true });
+  const warehouseSearch = toolbar.getByRole('searchbox', { name: '分仓', exact: true });
   await expect(warehouseSearch).toHaveAttribute('placeholder', '请输入分仓名称或编码');
   for (const term of ['长沙', 'a02']) {
     await warehouseSearch.fill(term);
@@ -331,7 +334,7 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
           (call) =>
             call.id === 'replenishment.detail.atomic' &&
             call.values.warehouse_search_pattern === '%' + term + '%' &&
-            call.values.warehouse_code_mode === 'all',
+            call.values.warehouse_code === 'A170',
         ),
       )
       .toBe(true);
@@ -341,6 +344,9 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
   const freshAfter = await page.evaluate(() => window.queryFreshAfter());
   await picker.click();
   await page.locator('[role=option][data-value="A170"]').click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '运营管理', exact: true }).click();
+
   await expect(firstCard).toContainText('123');
   const ageCard = page
     .locator('[data-overview-cards="fc"] article')
@@ -366,6 +372,7 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
       ),
     )
     .toBe(true);
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
   await page.getByRole('button', { name: '当前订单', exact: true }).click();
   await expect
     .poll(() =>
@@ -378,12 +385,14 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
   await expect(picker).toContainText('A170');
   const orderCalls = calls.filter((c) => c.id === 'branch-current-orders.page');
   assert.ok(orderCalls.every((c) => c.values.warehouse_code === 'A170'));
-  await page.getByRole('button', { name: '运营观察', exact: true }).click();
+  await page.getByRole('button', { name: '运营管理', exact: true }).click();
+
   const outboundCard = page.locator('.resource-card').filter({ hasText: '本月出库' });
   await expect(outboundCard).toContainText('4.47万件');
   assert.ok(
     calls.some((c) => c.id === 'warehouse-outbound.summary' && c.values.warehouse_code === 'A170'),
   );
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
   await page.getByRole('button', { name: '分仓计划', exact: true }).click();
   await expect
     .poll(() =>
@@ -394,6 +403,9 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
   await page.screenshot({ path: '.scratch/fc-warehouse-selector.png' });
   await picker.click();
   await page.locator('[role=option][data-value=""]').click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '运营管理', exact: true }).click();
+
   await expect(firstCard.locator('.kpi-value')).toHaveText('21.08万件');
   assert.equal(
     calls.filter((c) => c.id === 'branch-warehouse.directory').length,
@@ -413,6 +425,7 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
   await expect(picker).toBeVisible();
   await picker.click();
   await page.locator('[role=option][data-value="N417"]').click();
+  await page.keyboard.press('Escape');
   await expect(firstCard).toContainText('123');
   await page.evaluate(() => {
     const now = Date.now();
@@ -429,17 +442,15 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
     .toBe(initialDirectoryReads + 2);
   await expect(picker).toContainText('全部分仓');
   await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: '操作分仓' })
+    .getByRole('button', { name: '郑州配送中心', exact: true })
+    .click();
   await page.getByRole('button', { name: '补货确认', exact: true }).click();
   await page.getByRole('button', { name: '提交', exact: true }).click();
   const confirmation = page.getByRole('dialog');
   await expect(confirmation).toBeVisible();
-  await expect(confirmation).toContainText('请先选择本次补货的分仓');
-  assert.equal(
-    releaseConfirmation,
-    undefined,
-    'opening all-warehouse confirmation must not scan every warehouse',
-  );
-  await confirmation.getByLabel('导出补货分仓').selectOption('N417');
   await expect(confirmation).toContainText('正在读取补货清单，请稍候');
   await expect(confirmation.getByRole('button', { name: '确认暂存至DMS' })).toHaveCount(0);
   await expect.poll(() => typeof releaseConfirmation).toBe('function');
@@ -461,7 +472,8 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
   await expect(confirmation).toContainText('0个SKU');
   await confirmation.screenshot({ path: '.scratch/fc-confirmation-style.png' });
   const pageSizeWidth = await confirmation
-    .getByLabel('每页条数')
+    .getByRole('navigation', { name: '操作预览分页' })
+    .getByText('10 条/页', { exact: true })
     .evaluate((el) => el.getBoundingClientRect().width);
   assert.ok(pageSizeWidth <= 100, `page-size control is oversized: ${pageSizeWidth}px`);
   assert.equal(
@@ -482,7 +494,7 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
   await page.keyboard.press('Escape');
   await confirmation.getByRole('button', { name: '取消', exact: true }).click();
   await expect(confirmation).toHaveCount(0);
-  // A page left open overnight follows the current business day without a date picker.
+
   await page.clock.setFixedTime(new Date('2026-11-03T01:00:00Z'));
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect
@@ -491,28 +503,29 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
     )
     .toBe(true);
 
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
   await page.getByRole('button', { name: '分仓计划', exact: true }).click();
   const planPanel = page.getByRole('region', { name: '分仓计划', exact: true });
-  await planPanel.getByRole('textbox', { name: 'SKU／产品名称', exact: true }).fill('SHARED-SKU');
+  await planPanel.getByRole('searchbox', { name: 'SKU／产品名称', exact: true }).fill('SHARED-SKU');
   await planPanel.getByRole('button', { name: '查询', exact: true }).click();
   await page.getByRole('button', { name: '货龄结构', exact: true }).click();
   const agePanel = page.getByRole('region', { name: '货龄结构', exact: true });
-  await expect(agePanel.getByRole('textbox', { name: 'SKU／产品名称', exact: true })).toHaveValue(
+  await expect(agePanel.getByRole('searchbox', { name: 'SKU／产品名称', exact: true })).toHaveValue(
     'SHARED-SKU',
   );
   await agePanel.getByRole('button', { name: '清空筛选', exact: true }).click();
   await page.getByRole('button', { name: '当前订单', exact: true }).click();
   const orderPanel = page.getByRole('region', { name: '当前订单', exact: true });
   await expect(
-    orderPanel.getByRole('textbox', { name: '客户订单号或下游客户', exact: true }),
+    orderPanel.getByRole('searchbox', { name: '客户订单号或下游客户', exact: true }),
   ).toHaveValue('');
   await orderPanel
-    .getByRole('textbox', { name: '客户订单号或下游客户', exact: true })
+    .getByRole('searchbox', { name: '客户订单号或下游客户', exact: true })
     .fill('CE-SHARED');
   await page.getByRole('button', { name: '补货确认', exact: true }).click();
   const replenishmentPanel = page.getByRole('region', { name: '补货确认', exact: true });
   await expect(
-    replenishmentPanel.getByRole('textbox', { name: 'SKU／产品名称', exact: true }),
+    replenishmentPanel.getByRole('searchbox', { name: 'SKU／产品名称', exact: true }),
   ).toHaveValue('CE-SHARED');
   await replenishmentPanel.getByRole('button', { name: '清空筛选', exact: true }).click();
   await replenishmentPanel.getByLabel('列设置', { exact: true }).click();
@@ -527,8 +540,13 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
   ).toBeChecked();
   await replenishmentPanel.getByRole('button', { name: '恢复默认顺序', exact: true }).click();
 
-  await page.getByRole('button', { name: '运营观察', exact: true }).click();
-  await expect(page.locator('[aria-label="分仓运营考核"] .resource-card')).toHaveCount(6);
+  await page.getByRole('button', { name: '运营管理', exact: true }).click();
+
+  await expect(
+    page.getByRole('status').filter({ hasText: '请选择一个分仓查看运营考核。' }),
+  ).toBeVisible();
+  await expect(page.locator('[aria-label="分仓运营考核"] .resource-card')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: '分仓月度预算' })).toHaveCount(0);
   const operationsDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSV', exact: true }).click();
   const csv = await readFile(await (await operationsDownload).path(), 'utf8');
@@ -544,6 +562,7 @@ test('FC aging exposes immediate risk filters, leading risk column and ten-row s
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const calls = [],
     errors = [];
+  const secondPage = Promise.withResolvers();
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('http://127.0.0.1:19486/**', async (route) => {
     if (route.request().method() !== 'POST')
@@ -552,6 +571,7 @@ test('FC aging exposes immediate risk filters, leading risk column and ten-row s
         body: `<style>${css}</style><main id="app"></main><script id="agent-sql-direct" type="application/json">{"path":"/api/agents/inventory-fc/query","token":"fixture-only"}</script><script>${js}</script>`,
       });
     const { queryId: id, parameters: values } = route.request().postDataJSON();
+    if (id === 'batch-age.atomic' && values.offset === 10) await secondPage.promise;
     if (['summary.snapshot', 'summary.bootstrap'].includes(id))
       return route.fulfill({
         json: {
@@ -570,7 +590,7 @@ test('FC aging exposes immediate risk filters, leading risk column and ten-row s
       rows = Array.from({ length: Math.min(values.page_size, total - values.offset) }, (_, i) => ({
         ...Object.fromEntries(q.resultColumns.map((k) => [k, null])),
         material_code: `TEST-SKU-${values.offset + i}`,
-        warehouseid: 'N436',
+        warehouseid: 'A160',
         stat_date: '2026-10-28',
         material_name: '货龄筛选测试商品',
         warning: values.risk || '正常',
@@ -592,7 +612,8 @@ test('FC aging exposes immediate risk filters, leading risk column and ten-row s
     else if (id.includes('atomic') || id === 'current-shortage.detail')
       rows = [{ page_scope_total: 0, page_row_present: null }];
     else if (id.endsWith('.count') || id.endsWith('_count')) rows = [{ total: 0 }];
-    else if (id === 'branch-warehouse.directory') rows = [];
+    else if (id === 'branch-warehouse.directory')
+      rows = [{ warehouse_code: 'A020', warehouse_name: '遂平分仓', base: '遂平' }];
     else rows = [{ ...Object.fromEntries(q.resultColumns.map((k) => [k, null])), row_count: 0 }];
     await route.fulfill({
       json: {
@@ -604,6 +625,7 @@ test('FC aging exposes immediate risk filters, leading risk column and ten-row s
     });
   });
   await page.goto('http://127.0.0.1:19486/');
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
   await page.getByRole('button', { name: '货龄结构', exact: true }).click();
   const list = page.getByRole('region', { name: '货龄结构', exact: true });
   const quick = list.getByRole('group', { name: '风险快捷查询' });
@@ -624,13 +646,21 @@ test('FC aging exposes immediate risk filters, leading risk column and ten-row s
       .filter((c) => c.id === 'branch-batches.page')
       .map((c) => [c.values.warehouse_code, c.values.sku, c.values.page_size, c.values.offset]),
     [
-      ['N436', 'TEST-SKU-0', 10, 0],
-      ['N436', 'TEST-SKU-0', 10, 10],
+      ['A160', 'TEST-SKU-0', 10, 0],
+      ['A160', 'TEST-SKU-0', 10, 10],
     ],
   );
   await list.getByRole('button', { name: 'TEST-SKU-0', exact: true }).click();
   const pager = list.getByRole('navigation', { name: '货龄结构分页' });
   await pager.getByRole('button', { name: '下一页' }).click();
+  try {
+    await expect(list.getByRole('status', { name: '货龄结构加载中' })).toBeVisible();
+    await expect(list.getByRole('columnheader', { name: '风险状态' })).toBeVisible();
+    await expect(list.getByRole('heading', { name: /货龄结构/ })).toBeVisible();
+    await expect(pager.getByRole('button', { name: '下一页' })).toBeDisabled();
+  } finally {
+    secondPage.resolve();
+  }
   await expect(list.locator('tbody tr').first()).toContainText('TEST-SKU-10');
   const agingReads = calls.filter((c) => c.id === 'batch-age.atomic');
   assert.equal(agingReads.length, 2);
@@ -679,6 +709,7 @@ test('FC shows system plans before import and downloads every authorized row thr
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.clock.setFixedTime(new Date('2026-10-28T01:00:00Z'));
   const calls = [],
     errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -723,7 +754,8 @@ test('FC shows system plans before import and downloads every authorized row thr
     } else if (id.includes('atomic') || id === 'current-shortage.detail')
       rows = [{ page_scope_total: 0, page_row_present: null }];
     else if (id.endsWith('.count') || id.endsWith('_count')) rows = [{ total: 0 }];
-    else if (id === 'branch-warehouse.directory') rows = [];
+    else if (id === 'branch-warehouse.directory')
+      rows = [{ warehouse_code: 'A020', warehouse_name: '遂平分仓', base: '遂平' }];
     else
       rows = [
         { ...Object.fromEntries(query.resultColumns.map((key) => [key, null])), row_count: 0 },
@@ -738,6 +770,7 @@ test('FC shows system plans before import and downloads every authorized row thr
     });
   });
   await page.goto('http://127.0.0.1:19486/');
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
   await page.getByRole('button', { name: '分仓计划', exact: true }).click();
   const list = page.getByRole('region', { name: '分仓计划', exact: true });
   await expect(list.locator('table').first().locator('tbody tr')).toHaveCount(10);
@@ -865,9 +898,13 @@ test('FC downstream customer orders show dealers, exact SKUs and preserve shippi
   await expect(picker).toBeEnabled();
   await picker.click();
   await page.locator('[role=option][data-value="A020"]').click();
+  await page.keyboard.press('Escape');
+  const enteredActions = calls.length;
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
   await page.getByRole('button', { name: '当前订单', exact: true }).click();
   const list = page.getByRole('region', { name: '当前订单', exact: true });
   await expect(list.getByText('遂平', { exact: true })).toBeVisible();
+  assert.ok(!calls.slice(enteredActions).some((call) => call.id === 'replenishment.detail.atomic'));
   await expect(list.locator('thead').first().locator('th')).toHaveText([
     '',
     '订单号',
@@ -882,7 +919,8 @@ test('FC downstream customer orders show dealers, exact SKUs and preserve shippi
     '状态',
   ]);
   await expect(list.getByText('正常', { exact: true })).toBeVisible();
-  await list.getByRole('combobox', { name: '订单状态' }).selectOption('缺口');
+  await list.getByRole('button', { name: '订单状态' }).click();
+  await page.getByRole('option', { name: '缺口', exact: true }).click();
   await expect
     .poll(
       () =>
@@ -892,8 +930,9 @@ test('FC downstream customer orders show dealers, exact SKUs and preserve shippi
     .toBe(true);
   await page.getByRole('button', { name: '货龄结构', exact: true }).click();
   await page.getByRole('button', { name: '当前订单', exact: true }).click();
-  await expect(list.getByRole('combobox', { name: '订单状态' })).toHaveValue('缺口');
-  await list.getByRole('combobox', { name: '订单状态' }).selectOption('全部');
+  await expect(list.getByRole('button', { name: '订单状态' })).toContainText('缺口');
+  await list.getByRole('button', { name: '订单状态' }).click();
+  await page.getByRole('option', { name: '全部', exact: true }).click();
   await expect
     .poll(
       () =>
@@ -913,7 +952,7 @@ test('FC downstream customer orders show dealers, exact SKUs and preserve shippi
   assert.equal(detailCall.values.customer_code, 'C1');
   assert.ok(!calls.some((call) => call.id === 'current-shortage.detail'));
   await list
-    .getByRole('textbox', { name: '客户订单号或下游客户', exact: true })
+    .getByRole('searchbox', { name: '客户订单号或下游客户', exact: true })
     .fill('CE2600000190');
   await list.getByRole('button', { name: '查询', exact: true }).click();
   await expect
@@ -966,7 +1005,7 @@ test('DSH replenishment filters, server sorting and reload recover an unavailabl
       });
     if (id === 'branch-warehouse.directory.count') rows = [{ total: 1 }];
     else if (id === 'branch-warehouse.directory')
-      rows = [{ warehouse_code: 'N436', warehouse_name: '郑州DC仓', base: '郑州' }];
+      rows = [{ warehouse_code: 'A160', warehouse_name: '南京分仓', base: '郑州' }];
     else if (id.startsWith('source.')) rows = [{ day: '2026-10-29' }];
     else if (
       ['replenishment.detail.atomic', 'replenishment-confirmation.detail.atomic'].includes(id)
@@ -989,7 +1028,7 @@ test('DSH replenishment filters, server sorting and reload recover an unavailabl
         rows = [
           {
             ...Object.fromEntries(q.resultColumns.map((k) => [k, null])),
-            warehouse_code: 'N436',
+            warehouse_code: 'A160',
             sku: '10000034',
             material_name: '测试汤圆',
             inventory_qty: 5,
@@ -1023,6 +1062,7 @@ test('DSH replenishment filters, server sorting and reload recover an unavailabl
     });
   });
   await page.goto('http://127.0.0.1:19487/');
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
   await expect(page.getByRole('button', { name: '10000034', exact: true })).toBeVisible();
   const actual = page.getByRole('spinbutton', { name: '10000034实际补货量', exact: true });
   await expect(actual).toBeEnabled();
@@ -1099,7 +1139,8 @@ test('DSH replenishment filters, server sorting and reload recover an unavailabl
   await page.getByRole('button', { name: '重新加载数据', exact: true }).click();
   await expect(page.getByRole('button', { name: '10000034', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '选择分仓', exact: true }).click();
-  await page.locator('[role=option][data-value="N436"]').click();
+  await page.locator('[role=option][data-value="A160"]').click();
+  await page.keyboard.press('Escape');
   await expect(
     page.getByRole('spinbutton', { name: '10000034实际补货量', exact: true }),
   ).toBeEnabled();
@@ -1162,7 +1203,7 @@ test('replenishment quick filters use server scope, product links expand inline 
           configVersion: 'fixture',
         },
       });
-    // Keep the loading panel visible before the resource request reaches the fixture log.
+
     if (id === 'base_resources.detail.atomic')
       await new Promise((resolve) => {
         setTimeout(resolve, 200);
@@ -1239,6 +1280,7 @@ test('replenishment quick filters use server scope, product links expand inline 
     });
   });
   await page.goto('http://127.0.0.1:19488/');
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
   const needed = page.getByRole('checkbox', { name: '需补货', exact: true });
   await expect(needed).not.toBeChecked();
   await expect(page.getByRole('button', { name: '全部', exact: true })).toHaveAttribute(
@@ -1276,6 +1318,11 @@ test('replenishment quick filters use server scope, product links expand inline 
       () => calls.filter((c) => c.id === 'replenishment.detail.atomic').at(-1).values.business_only,
     )
     .toBe(true);
+  await page.getByRole('button', { name: '基地资源', exact: true }).click();
+  const emptyPrompt = page.getByText('请输入 SKU 后查询基地资源。', { exact: true });
+  await expect(emptyPrompt).toBeVisible();
+  await expect(emptyPrompt).toHaveCSS('place-items', 'center');
+  await page.getByRole('button', { name: '补货确认', exact: true }).click();
   await page.getByRole('button', { name: 'SKU1', exact: true }).click();
   const resources = page.getByRole('region', { name: 'SKU1基地资源', exact: true });
   await expect(resources).toContainText('华东');
@@ -1287,12 +1334,34 @@ test('replenishment quick filters use server scope, product links expand inline 
     .locator('.table-scroll')
     .filter({ has: page.locator(':scope > .replenishment-table') })
     .first();
+  const frozenProduct = scroll.locator('.replenishment-table > thead [data-column=material_name]');
+  const productBody = scroll
+    .locator('.replenishment-table > tbody > tr > [data-column=material_name]')
+    .first();
+  const productX = (await frozenProduct.boundingBox()).x;
+  const productBodyX = (await productBody.boundingBox()).x;
   const box = await resources.boundingBox();
   await scroll.evaluate((node) => {
     node.scrollLeft = 800;
   });
+  assert.ok(await scroll.evaluate((node) => node.scrollLeft > 400));
+  for (const field of ['sku', 'material_name']) {
+    const table = scroll.locator(':scope > .replenishment-table');
+    const heading = await table
+      .locator(':scope > thead > tr > [data-column="' + field + '"]')
+      .boundingBox();
+    const value = await table
+      .locator(':scope > tbody > tr:first-child > [data-column="' + field + '"]')
+      .boundingBox();
+    assert.ok(
+      Math.abs(heading.x - value.x) < 1 && Math.abs(heading.width - value.width) < 1,
+      field + ' header lines up with its values',
+    );
+  }
   const after = await resources.boundingBox();
   assert.ok(Math.abs(after.x - box.x) < 3, 'inline resource panel keeps its position');
+  assert.ok(Math.abs((await frozenProduct.boundingBox()).x - productX) < 2);
+  assert.ok(Math.abs((await productBody.boundingBox()).x - productBodyX) < 2);
   const outer = await scroll.boundingBox();
   for (const field of ['sku', 'material_name', 'missing_actualQty']) {
     const cell = scroll.locator(`.replenishment-table > thead > tr > [data-column=${field}]`);
@@ -1342,12 +1411,13 @@ test('identity changes reload cards and lists even when both accounts select all
       rows = [
         { ...row, day: '2026-11-02', row_count: 1, total_qty: identity === 'full' ? 1000 : 10 },
       ];
-      if (identity === 'scoped')
+      if (identity === 'scoped' && !resumeInventory)
         await new Promise((resolve) => {
           resumeInventory = resolve;
         });
     } else if (id.startsWith('source.')) rows = [{ day: '2026-11-02' }];
-    else if (id === 'branch-warehouse.directory') rows = [];
+    else if (id === 'branch-warehouse.directory')
+      rows = [{ warehouse_code: 'A020', warehouse_name: '遂平分仓', base: '遂平' }];
     else if (id.includes('atomic')) {
       rows = [
         {
@@ -1374,7 +1444,7 @@ test('identity changes reload cards and lists even when both accounts select all
           invalid: 0,
         },
       ];
-      if (id === 'health.inventory' && identity === 'scoped')
+      if (id === 'health.inventory' && identity === 'scoped' && !resumeInventory)
         await new Promise((resolve) => {
           resumeInventory = resolve;
         });
@@ -1393,15 +1463,206 @@ test('identity changes reload cards and lists even when both accounts select all
   await page.goto('http://127.0.0.1:19491/');
   const card = page.locator('[data-overview-cards="fc"] article').first();
   await expect(card.locator('.kpi-value')).toHaveText('1,000件');
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
   await expect(page.getByRole('button', { name: 'FULL-SKU', exact: true })).toBeVisible();
   account = 'scoped';
   await page.evaluate(() => window.dispatchEvent(new Event('gea-identity-changed')));
-  await expect(card.locator('.kpi-value')).not.toHaveText('1,000件');
+  await expect(card.locator('.kpi-value')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'FULL-SKU', exact: true })).toHaveCount(0);
   await expect.poll(() => Boolean(resumeInventory)).toBe(true);
   resumeInventory();
+  await page.getByRole('button', { name: '运营管理', exact: true }).click();
   await expect(card.locator('.kpi-value')).toHaveText('10件');
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
+
   await expect(page.getByRole('button', { name: 'SCOPED-SKU', exact: true })).toBeVisible();
   await expect(page.getByText(/当前账号部分展示字段未获返回权限/)).toBeVisible();
   assert.ok(calls.some((c) => c.id === 'source.branch-stock-date' && c.identity === 'scoped'));
+});
+
+test('warehouse type tabs separate three base warehouses and preserve branch selection with manual keyboard activation', async (t) => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [],
+    requests = [];
+  t.after(async () => {
+    await mkdir('.runtime/fc-warehouse-groups', { recursive: true });
+    await import('node:fs/promises').then(({ writeFile }) =>
+      writeFile(
+        '.runtime/fc-warehouse-groups/browser-state.json',
+        JSON.stringify({ errors, requests }, null, 2),
+      ),
+    );
+  });
+  page.on('pageerror', (error) => errors.push(error.message));
+  const directory = [
+    { warehouse_code: 'Y204', warehouse_name: '上海分仓', base: '华东' },
+    { warehouse_code: 'N436', warehouse_name: '郑州DC仓', base: '郑州' },
+    { warehouse_code: 'A221', warehouse_name: '重庆前置仓', base: '西南' },
+  ];
+  await page.route('http://127.0.0.1:19503/**', async (route) => {
+    if (route.request().method() !== 'POST')
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `<style>${css}</style><main id="app"></main><script id="agent-sql-direct" type="application/json">{"path":"/api/agents/inventory-fc/query","token":"fixture-only"}</script><script>${js}</script>`,
+      });
+    const { queryId: id, parameters: values } = route.request().postDataJSON();
+    requests.push({ id: id.replace(/^base-warehouse\.(?!(directory))/u, ''), values });
+    const q = config.queries[id];
+    assert.ok(q, id);
+    let rows = [];
+    const warehouse = values.warehouse_code || 'A160';
+    const inventory = { A160: 1234, Y204: 39447, N436: 63461, A221: 39065 }[warehouse];
+    const sourceId = id.replace(/^base-warehouse\.(?!(directory))/u, '');
+    if (id === 'branch-warehouse.directory')
+      rows = [{ warehouse_code: 'A160', warehouse_name: '南京分仓', base: '郑州' }];
+    else if (id === 'base-warehouse.directory') rows = directory;
+    else if (sourceId.startsWith('source.'))
+      rows = [
+        {
+          ...Object.fromEntries(q.resultColumns.map((key) => [key, 0])),
+          day: '2026-11-17',
+          row_count: 1,
+          total_qty: inventory,
+          available_qty: inventory,
+          pack_unit_qty: 0,
+          freeze_qty: 0,
+        },
+      ];
+    else if (id.endsWith('.count') || id.endsWith('_count')) rows = [{ total: 0 }];
+    else if (sourceId === 'replenishment.detail.atomic')
+      rows = [
+        {
+          ...Object.fromEntries(q.resultColumns.map((key) => [key, null])),
+          warehouse_code: warehouse,
+          warehouse_name:
+            directory.find((row) => row.warehouse_code === warehouse)?.warehouse_name || '南京分仓',
+          sku: '10000034',
+          material_name: '切换范围测试商品',
+          inventory_qty: inventory,
+          available_qty: inventory,
+          recommended_qty: 10,
+          page_row_present: 1,
+          page_scope_total: 1,
+        },
+      ];
+    else if (!['summary.snapshot', 'summary.bootstrap'].includes(id))
+      rows = [
+        {
+          ...Object.fromEntries(q.resultColumns.map((key) => [key, 0])),
+          total_qty: inventory,
+          row_count: 1,
+        },
+      ];
+    return route.fulfill({
+      json: {
+        rows,
+        configVersion: 'fixture',
+        returnedColumns: q.resultColumns,
+        rejectedColumns: [],
+      },
+    });
+  });
+  await page.goto('http://127.0.0.1:19503/');
+  const typeTabs = page.getByRole('tablist', { name: '仓库类型' });
+  const branch = typeTabs.getByRole('tab', { name: '分仓属性', exact: true });
+  const base = typeTabs.getByRole('tab', { name: '基地仓属性', exact: true });
+  await expect(branch).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: '选择分仓', exact: true }).click();
+  await expect(page.getByRole('option')).toHaveText([/全部分仓/, /南京分仓（A160）/]);
+  await page.locator('[role=option][data-value="A160"]').click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
+
+  await expect
+    .poll(
+      () =>
+        requests.filter((row) => row.id === 'replenishment.detail.atomic').at(-1)?.values
+          .warehouse_code,
+    )
+    .toBe('A160');
+  await branch.focus();
+  await branch.press('ArrowRight');
+  await expect(base).toBeFocused();
+  await expect(base).toHaveAttribute('aria-selected', 'false');
+  await base.press('Space');
+  await expect(base).toHaveAttribute('aria-selected', 'true');
+  const picker = page.getByRole('button', { name: '选择基地仓', exact: true });
+  await expect(picker).toContainText('上海分仓');
+  await expect
+    .poll(
+      () =>
+        requests.filter((row) => row.id === 'replenishment.detail.atomic').at(-1)?.values
+          .warehouse_code,
+    )
+    .toBe('Y204');
+  await picker.click();
+  await expect(page.getByRole('option')).toHaveText([
+    /上海分仓（Y204）/,
+    /郑州DC仓（N436）/,
+    /重庆前置仓（A221）/,
+  ]);
+  await page.locator('[role=option][data-value="N436"]').click();
+  await expect
+    .poll(
+      () =>
+        requests.filter((row) => row.id === 'replenishment.detail.atomic').at(-1)?.values
+          .warehouse_code,
+    )
+    .toBe('N436');
+  assert.equal(
+    requests.some((row) => row.id === 'health.cards' && row.values.warehouse_code === 'N436'),
+    false,
+  );
+  await page.getByRole('button', { name: '运营管理', exact: true }).click();
+  await expect
+    .poll(() => requests.filter((row) => row.id === 'health.cards').at(-1)?.values.warehouse_code)
+    .toBe('N436');
+  await expect(
+    page.locator('.kpi-card').filter({ hasText: '当前库存' }).locator('.kpi-value'),
+  ).toContainText('6.35');
+  await page.getByRole('button', { name: '操作管理', exact: true }).click();
+  await page.getByRole('button', { name: '当前订单', exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        requests.filter((row) => row.id === 'branch-current-orders.page').at(-1)?.values
+          .warehouse_code,
+    )
+    .toBe('N436');
+  await page.getByRole('button', { name: '补货确认', exact: true }).click();
+  await branch.click();
+  await expect(page.getByRole('button', { name: '选择分仓', exact: true })).toContainText(
+    '南京分仓',
+  );
+  await expect
+    .poll(
+      () =>
+        requests.filter((row) => row.id === 'replenishment.detail.atomic').at(-1)?.values
+          .warehouse_code,
+    )
+    .toBe('A160');
+  await base.click();
+  await expect(picker).toContainText('郑州DC仓');
+  await picker.click();
+  await page.locator('[role=option][data-value="A221"]').click();
+  await expect
+    .poll(
+      () =>
+        requests.filter((row) => row.id === 'replenishment.detail.atomic').at(-1)?.values
+          .warehouse_code,
+    )
+    .toBe('A221');
+  assert.equal(requests.filter((row) => row.id === 'branch-warehouse.directory').length, 1);
+  assert.equal(requests.filter((row) => row.id === 'base-warehouse.directory').length, 1);
+  await page.setViewportSize({ width: 640, height: 900 });
+  await expect(typeTabs).toBeVisible();
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    true,
+  );
+  await mkdir('.runtime/fc-warehouse-groups', { recursive: true });
+  await page.screenshot({ path: '.runtime/fc-warehouse-groups/base-narrow.png', fullPage: true });
+  assert.deepEqual(errors, []);
 });

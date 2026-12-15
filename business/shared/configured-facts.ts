@@ -1,4 +1,6 @@
+import { categoryTreeReader, treeRatio, type TreeRow } from './qll-category-tree';
 export { readBaseInventoryMetrics } from './base-inventory-metrics';
+export { readSalesPlanDashboard } from './sales-plan-dashboard-data';
 import { fcCycleParameters, type FcCycleRule } from './fc-cycle-rules';
 import { unpackAtomicPage } from './atomic-page';
 import { configuredQueryFreshAfter, configuredQueryIdentity } from './query-cache';
@@ -9,8 +11,8 @@ import { agentSqlConfig, type AgentSqlConfig } from './sql-config';
 import { readConfiguredTargetScope } from './configured-target-scope';
 import type { ConfiguredExecution } from './agent-query';
 import { qllPublishedDate } from './qll-published-date';
+import type { DailySummarySnapshot } from './daily-summary';
 
-/** Independent base shortage views share the page's authorized daily batch. */
 export async function readBaseCurrentShortage(
   config: AgentSqlConfig,
   id: string,
@@ -53,7 +55,6 @@ export async function readBaseCurrentShortage(
   return client.read(id, values, readOptions);
 }
 
-/** Kept for already installed Hosts during the coordinated plugin update. */
 export function readBaseShortageSkuRanking(
   config: AgentSqlConfig,
   values: Record<string, unknown>,
@@ -127,7 +128,6 @@ const errorInfo = (error: any) => ({
   rejectedColumns: error.rejectedColumns,
 });
 
-/** Parent filters apply only to compatible source views; production bases are not warehouse ownership. */
 export function initialFiltersForView(
   config: AgentSqlConfig,
   id: string,
@@ -143,7 +143,6 @@ export function initialFiltersForView(
   );
 }
 
-/** A source page is independent of other domains. Display paging never feeds a full-scope calculation. */
 export async function readConfiguredFacts(
   fallback: AgentSqlConfig,
   viewId: string,
@@ -157,6 +156,8 @@ export async function readConfiguredFacts(
     snapshotReads?: Map<string, Promise<any>>;
     scopeReads?: Map<string, Promise<any>>;
     freshAfter?: number;
+    priority?: number;
+    fcStockSnapshot?: DailySummarySnapshot;
   } = {},
 ): Promise<any> {
   const config = agentSqlConfig(fallback);
@@ -209,8 +210,20 @@ export async function readConfiguredFacts(
       value.length > 100
     )
       return fail('INVALID_FILTER', '筛选字段或值无效');
+  const replenishmentList =
+    config.agentId === 'inventory-fc' &&
+    Boolean(config.dailySummary?.bundle) &&
+    options.detailsOnly === true &&
+    ['replenishment', 'replenishment-confirmation'].includes(viewId);
   const client = createAgentQueries(config, options.execute, {
       freshAfter: options.freshAfter,
+      businessDate: config.agentId === 'inventory-qll' ? input.asOf : undefined,
+      individualReads:
+        replenishmentList ||
+        (Boolean(config.dailySummary?.bundle) &&
+          config.agentId === 'inventory-fc' &&
+          viewId === 'branch-stock' &&
+          options.inventoryOnly),
     }),
     q = config.queries[view.queryId];
   const requestedAsOf = input.asOf;
@@ -219,15 +232,61 @@ export async function readConfiguredFacts(
     (q.summaryRoute || ['stock', 'health', 'shipment'].includes(view.timeMode))
   )
     input = { ...input, asOf: await qllPublishedDate(config, input.asOf, options) };
-  // Display reads fetch only the requested page; full-scope totals and explicit
-  // export/submission reads retain their independent contracts.
+
+  if (config.agentId === 'inventory-qll' && viewId === 'organization' && config.dailySummary) {
+    const read = categoryTreeReader(config, options.execute);
+    const signal = options.signal ?? new AbortController().signal;
+    const filters = input.filters;
+    const groups: TreeRow[] = [];
+    let targetMonth: string | undefined;
+    let targetVersion: string | undefined;
+    let nextPage = true;
+    let snapshot: string | undefined;
+    for (let page = 1; nextPage; page++) {
+      const result = await read(
+        'base',
+        {
+          date: requestedAsOf,
+          level: 'organization',
+          category: filters?.category,
+          organization: filters?.base,
+          search: filters?.search,
+          page,
+          snapshot,
+        },
+        signal,
+      );
+      snapshot = result.snapshot;
+      if ('targetMonth' in result) targetMonth = result.targetMonth;
+      if ('targetVersion' in result) targetVersion = result.targetVersion;
+      groups.push(...result.rows);
+      nextPage = result.hasNext;
+    }
+    return {
+      status: groups.length ? 'available' : 'empty',
+      viewId,
+      total: groups.length,
+      snapshotDate: snapshot ?? null,
+      rows: groups.slice((page - 1) * pageSize, page * pageSize).map((row) => ({
+        base: row.node_name,
+        known_inventory: row.inventory,
+        matched_target_gap: row.gap,
+        matched_stock_days: treeRatio(row.turnover_qty, row.daily),
+        matched_target_days: treeRatio(row.target_turnover_qty, row.target_daily),
+        average_age: treeRatio(row.age_sum, row.age_qty),
+        known_over60: row.overaged,
+        stock_date: row.source_date ?? snapshot,
+        target_scope: [targetMonth?.slice(0, 7), targetVersion].filter(Boolean).join(' · '),
+      })),
+    };
+  }
+
   const readSize = pageSize;
   const displayOffset = (page - 1) * pageSize;
   const readOffset = displayOffset;
   let version: any,
     versionSeen = false;
-  // Only non-calculating labels may be absent on a display page. Quantity,
-  // scope, sorting and pagination columns keep their complete read contract.
+
   const optionalLabels =
     config.agentId === 'inventory-fc' &&
     ['replenishment', 'replenishment-confirmation'].includes(viewId) &&
@@ -243,14 +302,15 @@ export async function readConfiguredFacts(
         ? new Set(['product_tag'])
         : new Set<string>();
   const read = async (id: string, values: Record<string, any>, snapshot = false) => {
-    // Owned by one overview load, never reused across refreshes or identities.
-    // Keep rejected promises too: a denied snapshot must not trigger a retry.
     const key = JSON.stringify([config.agentId, id, values]);
     const shared = snapshot ? options.snapshotReads : options.scopeReads;
     let job = shared?.get(key);
     if (!job) {
       job = client.read(id, values, {
         signal: options.signal,
+        priority:
+          options.priority ??
+          (replenishmentList && id === q.pagination?.atomicQuery ? 100 : undefined),
         requiredColumns: (snapshot
           ? (config.queries[id].snapshotRequiredColumns ?? config.queries[id].resultColumns)
           : config.queries[id].resultColumns
@@ -315,6 +375,21 @@ export async function readConfiguredFacts(
       snapshotReadAt = previous.readAt ?? Date.now();
       version = previous.configVersion;
       versionSeen = true;
+    } else if (
+      fcSnapshot &&
+      options.fcStockSnapshot?.kind === 'ready' &&
+      options.fcStockSnapshot.businessDate === input.asOf
+    ) {
+      snapshotDate = options.fcStockSnapshot.stockDate;
+      version = options.fcStockSnapshot.configVersion ?? version;
+      versionSeen = Boolean(version);
+    } else if (replenishmentList && q.summaryRoute?.required) {
+      const batch = await client.snapshot({ signal: options.signal });
+      if (batch.kind !== 'ready' || batch.businessDate !== input.asOf)
+        return fail('SUMMARY_NOT_AVAILABLE', '所选日期的补货汇总尚未就绪');
+      snapshotDate = batch.stockDate;
+      version = batch.configVersion;
+      versionSeen = Boolean(version);
     } else {
       const snapshotId = view.snapshotQuery ?? (stock ? 'source.stock-date' : 'source.health-date');
       const snapshotValues = Object.fromEntries(
@@ -456,9 +531,7 @@ export async function readConfiguredFacts(
     Object.fromEntries(
       Object.values(config.queries[id].parameterSpec).map((s: any) => [s.name, values[s.name]]),
     );
-  // A single aggregate already computes its own scope count in the same SQL
-  // statement. Extra counts neither improve that snapshot nor validate details
-  // (none are requested). Keep the paired counts for displayed detail pages.
+
   if (
     options.summaryOnly &&
     view.summaryId &&
@@ -470,9 +543,10 @@ export async function readConfiguredFacts(
       ? snapshotResult
       : await read(view.summaryId, subset(view.summaryId));
     if (useSnapshot) requireColumns(aggregate, config.queries[view.summaryId].resultColumns);
-    const total = totalOf({
-      rows: aggregate.rows.map((row: any) => ({ total: row.row_count })),
-    });
+    const total =
+      aggregate.rows.length === 0
+        ? 0
+        : totalOf({ rows: aggregate.rows.map((row: any) => ({ total: row.row_count })) });
     return {
       status: total ? 'available' : 'empty',
       rows: [],
@@ -481,7 +555,7 @@ export async function readConfiguredFacts(
       pageSize,
       viewId,
       summary:
-        total || view.preserveEmptySummary
+        aggregate.rows.length > 0 && (total || view.preserveEmptySummary)
           ? useSnapshot
             ? Object.fromEntries(
                 config.queries[view.summaryId].resultColumns.map((column: string) => [
@@ -513,7 +587,7 @@ export async function readConfiguredFacts(
   }
   const countId = q.pagination?.countQuery;
   if (!countId) return fail('INVALID_COLLECTION_CONTRACT', '分页缺少配对计数');
-  // The aggregate reads the full filter scope independently of the ten-row page.
+
   const readSummary = async () => {
     if (!view.summaryId || options.detailsOnly) return { summary: null, summaryError: null };
     try {
@@ -525,7 +599,7 @@ export async function readConfiguredFacts(
       return { summary: null, summaryError: errorInfo(error) };
     }
   };
-  // This auxiliary source cannot remove independently authorized stock rows.
+
   const readProduction = async () => {
     if (!view.productionQueryId) return { rows: [], error: null, configVersion: undefined };
     const productionValues: Record<string, unknown> = {
@@ -645,9 +719,7 @@ export async function readConfiguredFacts(
   }
   const before = await read(countId, subset(countId)),
     total = totalOf(before);
-  // An empty scope needs no detail/aggregate scan. Keep the second count and
-  // config check; zero rows must not conceal a source change or imply permission
-  // to return detail columns that were never requested.
+
   const [result, { summary, summaryError }] =
     total === 0
       ? [
@@ -693,7 +765,7 @@ export async function readConfiguredFacts(
     source: result.source,
     authorization: result.authorization,
     consistency: 'count_checked_not_atomic_snapshot',
-    // Dates do not filter undated current master/plan facts.
+
     period:
       view.timeMode === 'current'
         ? null

@@ -16,7 +16,6 @@ export function ownsWarningTask(task, owner) {
   return Boolean(owner?.key && task?.owner?.key === owner.key);
 }
 
-// Only a reviewed, local migration file may assign legacy records; never a page field.
 export function migrateWarningOwners(state, mappings) {
   for (const task of state.tasks) {
     const owner = mappings[task.id];
@@ -46,7 +45,10 @@ export function createOwnerScopedApi({ state, currentOwner, api }) {
     let taskId;
     if (['delete', 'toggle', 'run'].includes(input.op)) taskId = input.id;
     else if (input.op === 'save' && input.task?.id) taskId = input.task.id;
-    else if (['close-event', 'notify-test'].includes(input.op)) {
+    else if (input.op === 'retry-notification') {
+      taskId = state.runs.find((run) => run.id === input.runId)?.taskId;
+      if (!taskId) throw Error('执行记录不存在或不属于当前用户');
+    } else if (['close-event', 'notify-test'].includes(input.op)) {
       const event = state.events.find(
         (e) => e.id === (input.op === 'notify-test' ? input.eventId : input.id),
       );
@@ -62,11 +64,13 @@ export function createOwnerScopedApi({ state, currentOwner, api }) {
       )
         throw Error('预警不存在或不属于当前用户');
     }
-    // Page-provided owner and display-name fields never grant ownership.
+
     const request =
       input.op === 'save'
         ? { ...input, task: { ...input.task, owner, definedBy: owner.name } }
-        : input;
+        : input.op === 'close-event'
+          ? { ...input, owner }
+          : input;
     return api(request);
   };
 }

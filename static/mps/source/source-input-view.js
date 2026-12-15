@@ -1,18 +1,65 @@
+import { downloadWorkbook } from './workbook.js';
+import { renderTablePagination } from './report-page.js';
+import { categoryHistoryMonths, historyComparisonMonths } from './category-history-periods.js';
+import { matchesCategories, createDimensionCategoryMatcher } from './category-filter.js';
 import { previousFiscalYear } from 'dsh-agent-manage/mps-compute/workflow';
 import { buildCategoryDemand } from './category-demand.js';
+import { festivalDemandBasis } from './festival-demand.js';
 import { ready } from '../../../business/shared/channel.js';
 import { createPlanRates } from './plan-rate-view.js';
 import { hasMpsSource } from './master-data.js';
-import { readFactMonth, readHistoryAnnual } from './facts.js';
+import { readFactMonth, readHistoryAnnual, readHistoryWindow } from './facts.js';
 import { readSourceTable } from './source-tables.js';
 import { buildMpsWorkflow } from './workflow-inputs.js';
-import { sourceCheckRows, sourceProductMappings } from './source-projections.js';
+import {
+  createProductNameLookup,
+  sourceCheckRows,
+  sourceProductMappings,
+} from './source-projections.js';
+import { createGrowthAnomalyReport, growthSourceAnomalies } from './growth-anomaly-report.js';
+import { cancelOnSourceReset, readFailureText } from './mps-read.js';
 
 const monthOffset = (month, offset) => {
   const date = new Date(month + '-01T00:00:00Z');
   date.setUTCMonth(date.getUTCMonth() + offset);
   return date.toISOString().slice(0, 7);
 };
+const demandSourcePriority = 3;
+const shareInputs = [
+  'id',
+  'name',
+  'month',
+  'pull',
+  'products',
+  'productsRead',
+  'productsError',
+  'productSource',
+  'productRaw',
+  'report',
+  'reportRead',
+  'reportSource',
+  'reportError',
+  'planRates',
+  'planRatesRead',
+  'planRatesSource',
+  'planRatesError',
+  'historyAnnual',
+  'historyAnnualRead',
+  'historyAnnualSource',
+  'historyAnnualError',
+];
+const historyReadState = (month, entries) => ({
+  status: entries.some((entry) => entry.error)
+    ? 'failed'
+    : entries.some((entry) => entry.metadata?.partial)
+      ? 'partial'
+      : 'ready',
+  month,
+  error: entries
+    .filter((entry) => entry.error)
+    .map((entry) => `${entry.month || `${entry.start}至${entry.end}`}：${entry.error}`)
+    .join('；'),
+});
 const number = (value) =>
   value == null || value === ''
     ? '-'
@@ -26,10 +73,31 @@ const percent = (value) =>
 
 export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPart }) {
   const h = react.createElement;
+  const periodHeader = (period, label) => h(react.Fragment, null, period, h('br'), label);
   const PlanRates = createPlanRates(react, { Dialog, table, downloadCsv });
-  return function SourceInputs({ kind, draft, update, relations, active, contextActive = active }) {
-    const calculated = react.useMemo(() => buildCategoryDemand(draft), [draft]);
+  const GrowthAnomalyReport = createGrowthAnomalyReport(react, { table, downloadCsv });
+  return function SourceInputs({
+    kind,
+    draft,
+    update,
+    relations,
+    categorySources,
+    readAnnualPool,
+    active,
+    historyWindowActive = false,
+    planRatesNeeded = false,
+    contextActive = active,
+    onProgress,
+    retry = 0,
+    selectedCategories = [],
+  }) {
+    const calculated = react.useMemo(
+      () => buildCategoryDemand(draft, undefined, undefined, categorySources),
+      [draft, categorySources],
+    );
     const endMonth = calculated.endMonth;
+    const endMonthLabel = endMonth.replace('-', '');
+    const recentPeriodLabel = `${calculated.recent[0].replace('-', '')}–${endMonthLabel}`;
     const [preview, setPreview] = react.useState(null);
     const [page, setPage] = react.useState(0);
     const [showExcluded, setShowExcluded] = react.useState(false);
@@ -37,6 +105,12 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     const [dimension, setDimension] = react.useState('基地+大类');
     const [base, setBase] = react.useState('');
     const controller = react.useRef(null);
+    const appliedRetry = react.useRef(retry);
+    const [historyReadAttempt, retryHistoryDetails] = react.useReducer((attempt) => attempt + 1, 0);
+    const recentDemandRead = draft.sourceChecksRead;
+    const recentDemandSettled =
+      recentDemandRead?.month === draft.month &&
+      ['ready', 'failed'].includes(recentDemandRead.status);
     const type = kind === 'parameters' ? 'historicalIndicators' : 'sourceChecks';
     const state = draft[type + 'Read'];
     const busy = state?.status === 'loading';
@@ -44,24 +118,34 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     react.useEffect(() => {
       if (!active) {
         controller.current?.abort();
-        if (state?.status === 'loading')
+        const pendingAnnual =
+          kind === 'parameters' && draft.historyAnnualRead?.status === 'loading';
+        if (state?.status === 'loading' || pendingAnnual) {
+          const unread = { status: 'unread', month: draft.month };
           update({
-            [type + 'Read']: { status: 'unread', month: draft.month },
-            ...(kind === 'parameters'
-              ? { historyAnnualRead: { status: 'unread', month: draft.month } }
-              : {}),
+            ...(state?.status === 'loading' ? { [type + 'Read']: unread } : {}),
+            ...(pendingAnnual ? { historyAnnualRead: unread } : {}),
           });
+        }
       }
-      return () => controller.current?.abort();
+      return cancelOnSourceReset(() => controller.current?.abort());
     }, [active]);
-    const load = async () => {
+    const load = async (refresh = false, retryFailed = false) => {
       controller.current?.abort();
       const stop = new AbortController();
       controller.current = stop;
+      const previous = retryFailed && state?.month === draft.month ? draft[type] : null;
+      const readAnnual =
+        kind === 'parameters' && (!previous || draft.historyAnnualRead?.status !== 'ready');
+      const progressTotal = kind === 'parameters' ? 4 : calculated.recent.length * 2;
+      let progressDone = 0;
+      onProgress?.({ total: progressTotal, done: progressDone });
       update({
         [type + 'Read']: { status: 'loading', month: draft.month },
-        ...(kind === 'parameters'
-          ? { historyAnnualRead: { status: 'loading', month: draft.month } }
+        ...(readAnnual
+          ? {
+              historyAnnualRead: { status: 'loading', month: draft.month },
+            }
           : {}),
       });
       const read = async (operation) => {
@@ -69,60 +153,99 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           return await operation();
         } catch (error) {
           if (stop.signal.aborted) throw error;
-          return { rows: [], error: error.message };
+          return { rows: [], error: readFailureText(error) };
         }
       };
-      if (kind === 'parameters')
-        void (async () => {
-          try {
-            const periods = await Promise.all(
-              [draft.month].map(async (month) => ({
-                ...previousFiscalYear(month),
-                ...(await read(() => readHistoryAnnual(month, stop.signal))),
-              })),
-            );
+      const readPart = async (label, operation, cached) => {
+        const result = cached && !cached.error ? cached : await read(operation);
+        if (!stop.signal.aborted) {
+          const suffix = result.error
+            ? '读取失败'
+            : result.rows.length.toLocaleString('zh-CN') + ' 条';
+          onProgress?.({
+            total: progressTotal,
+            done: ++progressDone,
+            last: `${label} · ${suffix}`,
+          });
+        }
+        return result;
+      };
+      if (readAnnual) {
+        retryHistoryDetails();
+        void read(() => readHistoryAnnual(draft.month, stop.signal))
+          .then((annual) => {
+            if (stop.signal.aborted) return;
+            const periods = [{ ...previousFiscalYear(draft.month), ...annual }];
+            update({
+              historyAnnual: { periods },
+              historyAnnualRead: historyReadState(draft.month, periods),
+            });
+          })
+          .catch((error) => {
             if (!stop.signal.aborted)
               update({
-                historyAnnual: { periods },
                 historyAnnualRead: {
-                  status: 'ready',
+                  status: 'failed',
                   month: draft.month,
-                  error: periods
-                    .filter((period) => period.error)
-                    .map((period) => `${period.start}至${period.end}：${period.error}`)
-                    .join('；'),
+                  error: readFailureText(error),
                 },
               });
-          } catch (error) {
-            if (!stop.signal.aborted)
-              update({
-                historyAnnualRead: { status: 'failed', month: draft.month, error: error.message },
-              });
-          }
-        })();
+          });
+      }
+      const readHistoryPeriod = async (year) => {
+        stop.signal.throwIfAborted();
+        const month = monthOffset(draft.month, -12 * year);
+        const requestedMonths =
+          year === 4 ? historyComparisonMonths(month) : categoryHistoryMonths(month);
+        return {
+          month,
+          metadata: { requestedMonths },
+          ...(await readPart(
+            `${month} 历史窗口`,
+            () =>
+              readSourceTable(
+                'category-history',
+                month,
+                stop.signal,
+                requestedMonths,
+                demandSourcePriority,
+              ),
+            previous?.periods?.find((entry) => entry.month === month),
+          )),
+        };
+      };
+      const readHistoryIndicators = async () => {
+        const [periods, annual] = await Promise.all([
+          Promise.all([1, 2, 3, 4].map(readHistoryPeriod)),
+          previous?.annual && !previous.annual.error
+            ? previous.annual
+            : read(() => readAnnualPool(refresh)),
+        ]);
+        return { periods, annual };
+      };
       try {
         const result =
           kind === 'parameters'
-            ? {
-                periods: await Promise.all(
-                  [1, 2, 3].map(async (year) => {
-                    const month = monthOffset(draft.month, -12 * year);
-                    return {
-                      month,
-                      ...(await read(() =>
-                        readSourceTable('category-history', month, stop.signal),
-                      )),
-                    };
-                  }),
-                ),
-                annual: await read(() => readSourceTable('annual-pool', draft.month, stop.signal)),
-              }
+            ? await readHistoryIndicators()
             : {
                 periods: await Promise.all(
                   calculated.recent.map(async (month) => {
+                    const cached = previous?.periods?.find((entry) => entry.month === month);
                     const [history, report] = await Promise.all([
-                      read(() => readFactMonth('history', month, stop.signal)),
-                      read(() => readFactMonth('plan-quantity', month, stop.signal)),
+                      readPart(
+                        `${month} 实绩`,
+                        () =>
+                          readFactMonth('history', month, stop.signal, demandSourcePriority, {
+                            largerPages: true,
+                          }),
+                        cached?.history,
+                      ),
+                      readPart(
+                        `${month} 计划量`,
+                        () =>
+                          readFactMonth('plan-quantity', month, stop.signal, demandSourcePriority),
+                        cached?.report,
+                      ),
                     ]);
                     return { month, history, report };
                   }),
@@ -148,7 +271,11 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       } catch (error) {
         if (!stop.signal.aborted)
           update({
-            [type + 'Read']: { status: 'failed', month: draft.month, error: error.message },
+            [type + 'Read']: {
+              status: 'failed',
+              month: draft.month,
+              error: readFailureText(error),
+            },
           });
       }
     };
@@ -156,19 +283,64 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       let current = true;
       if (active && hasMpsSource())
         ready.then(() => {
-          if (current) void load();
+          if (current) {
+            const retryFailed = appliedRetry.current !== retry;
+            appliedRetry.current = retry;
+            void load(false, retryFailed);
+          }
         });
       return () => {
         current = false;
         controller.current?.abort();
       };
-    }, [active, draft.month]);
+    }, [active, draft.month, retry]);
+    react.useEffect(() => {
+      if (
+        !active ||
+        !historyWindowActive ||
+        kind !== 'parameters' ||
+        !historyReadAttempt ||
+        !recentDemandSettled
+      )
+        return;
+      const stop = new AbortController();
+      const recent = recentDemandRead.status === 'ready' ? draft.sourceChecks?.periods : [];
+      update({ historyWindowRead: { status: 'loading', month: draft.month } });
+      void readHistoryWindow(draft.month, stop.signal, recent)
+        .then((historyWindow) => {
+          if (!stop.signal.aborted)
+            update({
+              historyWindow,
+              historyWindowRead: historyReadState(draft.month, historyWindow.periods),
+            });
+        })
+        .catch((error) => {
+          if (!stop.signal.aborted)
+            update({
+              historyWindowRead: { status: 'failed', month: draft.month, error: error.message },
+            });
+        });
+      return cancelOnSourceReset(() => stop.abort());
+    }, [active, historyWindowActive, kind, draft.month, historyReadAttempt, recentDemandSettled]);
     const workflow = react.useMemo(
-      () => (kind === 'parameters' ? buildMpsWorkflow(draft, relations, null) : null),
-      [draft, relations, kind],
+      () =>
+        kind === 'parameters' && contextActive
+          ? buildMpsWorkflow(
+              Object.fromEntries(shareInputs.map((field) => [field, draft[field]])),
+              relations,
+              null,
+            )
+          : null,
+      [kind, contextActive, relations, ...shareInputs.map((field) => draft[field])],
     );
-    const shares = workflow?.rows.filter((row) => row.month === draft.month && row.code) ?? [];
-    const checks = react.useMemo(
+    const shares =
+      workflow?.rows.filter(
+        (row) =>
+          row.month === draft.month &&
+          row.code &&
+          matchesCategories(row.category, selectedCategories),
+      ) ?? [];
+    const fullChecks = react.useMemo(
       () =>
         sourceCheckRows(
           current && kind === 'basic' ? draft.sourceChecks : null,
@@ -186,18 +358,64 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         kind,
       ],
     );
+    const checks = {
+      ...fullChecks,
+      rows: fullChecks.rows.filter((row) => matchesCategories(row.category, selectedCategories)),
+      categories: fullChecks.categories.filter((category) =>
+        matchesCategories(category, selectedCategories),
+      ),
+      details: fullChecks.details.filter(
+        (row) =>
+          (!row['产品编码'] && (row['原因'] || '').startsWith('读取失败：')) ||
+          matchesCategories(row['大类'] || row['源分类'] || row['源大类'], selectedCategories),
+      ),
+      excluded: fullChecks.excluded.filter((row) =>
+        matchesCategories(row['大类'] || row['源大类'], selectedCategories),
+      ),
+    };
+    react.useEffect(() => setPage(0), [selectedCategories]);
     const basicAnomalies = checks.details.filter((row) => row['原因'] || row['缺项原因']);
     const basicDetails = [
       ...basicAnomalies,
       ...checks.details.filter((row) => !row['原因'] && !row['缺项原因']),
     ];
+    const calendarHistorical = current && kind === 'parameters' ? categorySources.history : [];
     const historical =
-      current && kind === 'parameters'
-        ? draft.historicalIndicators.periods.flatMap((period) => period.rows)
-        : [];
-    const historicalRows = historical.filter(
-      (row) => (!dimension || row['维度类型'] === dimension) && (!base || row['基地'] === base),
+      kind === 'parameters'
+        ? festivalDemandBasis(draft, calendarHistorical).history
+        : calendarHistorical;
+    const matchesDimension = react.useMemo(
+      () => createDimensionCategoryMatcher(draft.products, selectedCategories),
+      [draft.products, selectedCategories],
     );
+    const comparisonMonths = new Set(
+      calculated.historical.flatMap((row) => row.years.map((year) => year.month)),
+    );
+    const productName = createProductNameLookup(draft.products);
+    const historicalRows = historical
+      .filter(
+        (row) =>
+          comparisonMonths.has(row['月份']) &&
+          (!dimension || row['维度类型'] === dimension) &&
+          (!base || row['基地'] === base) &&
+          matchesDimension(row),
+      )
+      .map((row) => ({
+        ...row,
+        产品名称: row['维度类型']?.endsWith('产品')
+          ? productName(row['维度值']) ||
+            (row['产品名称'] ? `${row['产品名称']}（来源：历史发货）` : '')
+          : '',
+      }));
+    const growthAnomalies =
+      kind === 'parameters'
+        ? [
+            ...calculated.growthAnomalies.filter((row) =>
+              matchesCategories(row.category, selectedCategories),
+            ),
+            ...growthSourceAnomalies(historical.filter(matchesDimension)),
+          ]
+        : [];
     const metric =
       preview === '三年环比'
         ? {
@@ -224,27 +442,21 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     const scoped = react.useMemo(
       () =>
         base || dimension !== '基地+大类'
-          ? buildCategoryDemand({
-              ...draft,
-              historicalIndicators: {
-                ...draft.historicalIndicators,
-                periods: (draft.historicalIndicators?.periods ?? []).map((period) => ({
-                  ...period,
-                  rows: period.rows.filter(
-                    (row) =>
-                      (!dimension || row['维度类型'] === dimension) &&
-                      (!base || row['基地'] === base),
-                  ),
-                })),
-              },
-            })
+          ? buildCategoryDemand(
+              draft,
+              undefined,
+              (row) =>
+                (!dimension || row['维度类型'] === dimension) && (!base || row['基地'] === base),
+              categorySources,
+            )
           : calculated,
-      [draft, calculated, dimension, base],
+      [draft, calculated, dimension, base, categorySources],
     );
     const comparisonColumns = [
       '大类',
       '目标月份',
       '分子年月',
+      ...(draft.festivalBasis ? ['节日对照区间'] : []),
       metric.field === 'share' ? '分母期间' : '分母年月',
       '分子数量',
       '分母数量',
@@ -252,37 +464,53 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       '参与平均',
       '排除原因',
     ];
-    const comparisonRows = scoped.historical.flatMap((row) =>
+    const visibleHistorical = scoped.historical.filter((row) =>
+      matchesCategories(row.category, selectedCategories),
+    );
+    const comparisonRows = visibleHistorical.flatMap((row) =>
       (row.years ?? []).map((year) => {
         const denominator = year[metric.denominator];
         const ratio =
           metric.field === 'yoy'
             ? year.ratio
-            : year.quantity !== null &&
-                denominator !== null &&
-                denominator > 0 &&
-                Number.isFinite(year.quantity / denominator) &&
-                Math.abs(year.quantity / denominator) <= Number.MAX_SAFE_INTEGER
-              ? year.quantity / denominator
-              : null;
+            : metric.field === 'mom'
+              ? year.mom
+              : year.quantity !== null &&
+                  denominator !== null &&
+                  denominator > 0 &&
+                  Number.isFinite(year.quantity / denominator) &&
+                  Math.abs(year.quantity / denominator) <= Number.MAX_SAFE_INTEGER
+                ? year.quantity / denominator
+                : null;
         const reasons =
           metric.field === 'yoy'
             ? year.excludedReasons
-            : [
-                ...(year.quantity === null ? ['分子数量缺失或无效'] : []),
-                ...(denominator === null
-                  ? ['分母数量缺失或无效']
-                  : denominator <= 0
-                    ? ['分母数量为0或负数']
+            : metric.field === 'mom' && ratio !== null && ratio !== year.quantity / denominator
+              ? ['已采用替代值，详见同比环比异常报告']
+              : [
+                  ...(year.quantity === null ? ['分子数量缺失或无效'] : []),
+                  ...(denominator === null
+                    ? ['分母数量缺失或无效']
+                    : denominator <= 0
+                      ? ['分母数量为0或负数']
+                      : []),
+                  ...(ratio === null && year.quantity !== null && denominator > 0
+                    ? ['比值超出有效范围']
                     : []),
-                ...(ratio === null && year.quantity !== null && denominator > 0
-                  ? ['比值超出有效范围']
-                  : []),
-              ];
+                ];
+        const source = historicalRows.find(
+          (entry) =>
+            entry['月份'] === year.month && entry['维度值'] === row.category && entry['对照月份'],
+        );
         return {
           大类: row.category,
           目标月份: row.month,
-          分子年月: year.numeratorMonth,
+          分子年月: source?.['对照月份'] ?? year.numeratorMonth,
+          节日对照区间: source
+            ? `${source['推算口径']} ${source['实际开始日期']}至${source['实际结束日期']}`
+            : draft.festivalBasis
+              ? '自然月'
+              : '',
           [metric.field === 'share' ? '分母期间' : '分母年月']:
             metric.field === 'share'
               ? [
@@ -296,7 +524,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                       .filter(Boolean),
                   ),
                 ].join('、') || '财年缺失'
-              : monthOffset(year.month, metric.period),
+              : source?.[metric.field === 'mom' ? '上月月份' : '上年同期月份'] ||
+                monthOffset(year.month, metric.period),
           分子数量: year.quantity ?? '',
           分母数量: denominator ?? '',
           [metric.label]: ratio ?? '',
@@ -312,7 +541,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       metric.field === 'yoy' ? '同比有效年份' : '有效年份',
       '有效组数',
     ];
-    const summaryRows = scoped.historical.map((row) => {
+    const summaryRows = visibleHistorical.map((row) => {
       const valid = comparisonRows.filter(
         (year) =>
           year.大类 === row.category && year.目标月份 === row.month && year.参与平均 === '是',
@@ -332,6 +561,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       '维度类型',
       '基地',
       '维度值',
+      '产品名称',
       '月发货数量',
       ...(metric.field === 'yoy'
         ? ['上年同期月份', '上年同期发货数量', '同比增长率']
@@ -340,7 +570,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           : ['财年', '全国维度财年发货数量', '月发货占财年比例']),
       '粒度状态',
     ];
-    const shareRows = shares.map((row) => ({
+    const isShare = preview === '去年发运占比' || preview === '销售提报占比';
+    const shareRows = (isShare && !showExcluded ? shares : []).map((row) => ({
       大类: row.category,
       基地: row.base,
       产品编码: row.code,
@@ -394,13 +625,31 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       '历史基地占比',
       '核对状态',
     ];
-    const isShare = preview === '去年发运占比' || preview === '销售提报占比';
-    const excludedRows = (workflow?.excludedSources ?? [])
-      .filter((row) => row.month === draft.month)
+    const excludedRows = (isShare && showExcluded ? (workflow?.excludedSources ?? []) : [])
+      .filter(
+        (row) => row.month === draft.month && matchesCategories(row.category, selectedCategories),
+      )
       .map((row) => ({
         来源: row.source === 'report' ? '销售提报' : '上一财年发货',
         基地: row.base,
         产品编码: row.code,
+        产品名称:
+          row.name ||
+          [
+            ...new Set(
+              [
+                ...(draft.report ?? []),
+                ...(draft.history ?? []),
+                ...(draft.historyAnnual?.periods ?? []).flatMap((period) => period.rows ?? []),
+              ]
+                .filter(
+                  (item) =>
+                    item['产品编码'] === row.code && (!item['基地'] || item['基地'] === row.base),
+                )
+                .map((item) => item['产品名称'])
+                .filter(Boolean),
+            ),
+          ].join('；'),
         数量: row.quantity,
         原分类: row.category ?? '',
         未对应原因: row.reason,
@@ -408,7 +657,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     const previewRows = isShare ? (showExcluded ? excludedRows : shareRows) : historicalRows;
     const previewColumns = isShare
       ? showExcluded
-        ? ['来源', '基地', '产品编码', '数量', '原分类', '未对应原因']
+        ? ['来源', '基地', '产品编码', '产品名称', '数量', '原分类', '未对应原因']
         : showLayers
           ? shareColumns
           : [
@@ -423,7 +672,10 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
               '历史占比',
               '核对状态',
             ]
-      : historicalColumns;
+      : [
+          ...historicalColumns,
+          ...(draft.festivalBasis ? ['推算口径', '对照月份', '实际开始日期', '实际结束日期'] : []),
+        ];
     const pageIndex = Math.min(page, Math.max(0, Math.ceil(previewRows.length / 25) - 1));
     const totals = (category, side) => {
       const rows = checks.rows.filter(
@@ -466,9 +718,36 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         三月占比合计: percent(basis?.recentShare),
         全年预估: number(basis?.annualEstimate),
         达成率: percent(basis?.achievementRate),
-        核对说明: issues.join('；') || (current ? '按当前产品池SKU归类' : '尚未读取核对窗口'),
+        核对说明: issues.join('；'),
       };
     });
+    if (basicRows.length) {
+      const bases = checks.categories.map((category) =>
+        calculated.bases.find((basis) => basis.category === category),
+      );
+      const sum = (field) => {
+        const values = bases.map((basis) => basis?.[field]);
+        if (values.some((value) => value == null)) return null;
+        const total = values.reduce((total, value) => total + value, 0);
+        return Number.isFinite(total) && Math.abs(total) <= Number.MAX_SAFE_INTEGER ? total : null;
+      };
+      const actual = sum('actual');
+      const plan = sum('plan');
+      const annual = sum('annualEstimate');
+      basicRows.unshift({
+        大类或源分类: '全国',
+        基期实绩: number(sum('baseActual')),
+        三月实绩: number(actual),
+        三月计划量: number(plan),
+        三月占比合计: percent(actual !== null && annual > 0 ? actual / annual : null),
+        全年预估: number(annual),
+        达成率: percent(actual !== null && plan > 0 ? actual / plan : null),
+        核对说明: [
+          ...new Set(basicRows.flatMap((row) => (row.核对说明 ? [row.核对说明] : []))),
+        ].join('；'),
+      });
+    }
+    const showCheckIssues = basicRows.some((row) => row.核对说明);
     useMpsPart(
       react,
       'source-inputs-' + kind,
@@ -509,94 +788,18 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           className: 'dc-card dc-results',
           'aria-label': '大类基础指标源值核对',
         },
-        h('div', { className: 'dc-card-head' }, h('h3', {}, '大类基础指标 · 源值核对')),
         h(
           'div',
-          { className: 'dc-source-body' },
+          { className: 'dc-card-head mps-report-heading mps-table-heading' },
+          h('h3', {}, '大类基础指标 · 源值核对'),
+          h('span', { className: 'mps-report-period' }, `${calculated.recent[0]} 至 ${endMonth}`),
           h(
             'div',
-            { className: 'dc-toolbar' },
-            h(
-              'label',
-              {},
-              '核对截止月份',
-              h('input', {
-                type: 'month',
-                'aria-label': '源值核对截止月份',
-                value: endMonth,
-                readOnly: true,
-                title: '由评估月份与提报口径确定，与逐月测算使用同一窗口',
-              }),
-            ),
-            h('span', {}, `${calculated.recent[0]} 至 ${endMonth}`),
+            { className: 'mps-report-actions' },
             h(
               'button',
               { disabled: !active || !hasMpsSource() || busy, onClick: load },
               busy ? '读取中…' : '读取三月源值',
-            ),
-            h(
-              'button',
-              {
-                disabled: !current,
-                onClick: () =>
-                  downloadCsv(
-                    `大类基础源值核对-${calculated.recent[0]}至${endMonth}.csv`,
-                    [
-                      '评估版本',
-                      '评估月份',
-                      '源月份',
-                      '源分类',
-                      '计划量口径',
-                      'BI源数量',
-                      '计划源数量',
-                      'BI已知小计',
-                      '计划已知小计',
-                      '核对比值',
-                      '核对说明',
-                    ],
-                    checks.rows.map((row) => ({
-                      评估版本: draft.name,
-                      评估月份: draft.month,
-                      源月份: row.month,
-                      源分类: row.category,
-                      计划量口径: checks.column,
-                      BI源数量: row.actual.quantity ?? '',
-                      计划源数量: row.plan.quantity ?? '',
-                      BI已知小计: row.actual.knownQuantity ?? '',
-                      计划已知小计: row.plan.knownQuantity ?? '',
-                      核对比值: row.ratio ?? '',
-                      核对说明: row.issues.join('；'),
-                    })),
-                  ),
-              },
-              '下载源值核对',
-            ),
-            h(
-              'button',
-              {
-                disabled: !current || !checks.excluded.length,
-                onClick: () =>
-                  downloadCsv(
-                    '产品池外待补清单.csv',
-                    [
-                      '月份',
-                      '来源',
-                      '基地',
-                      '产品编码',
-                      '当前产品编码',
-                      '产品名称',
-                      '大类',
-                      '数量',
-                      '计划数量',
-                      '已知计划数量',
-                      '源计划数量',
-                      '缺项原因',
-                      '原因',
-                    ],
-                    checks.excluded,
-                  ),
-              },
-              `下载池外待补清单（${checks.excluded.length}条）`,
             ),
             h(
               'button',
@@ -607,54 +810,97 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                   setPage(0);
                 },
               },
-              `查看异常与来源明细（${basicAnomalies.length}条异常，共${checks.details.length}条）`,
+              `查看明细（${basicAnomalies.length}条异常）`,
             ),
             h(
               'button',
               {
-                disabled: !current,
-                onClick: () =>
-                  downloadCsv(
-                    `基础核对完整来源-${calculated.recent[0]}至${endMonth}.csv`,
+                className: 'mps-download',
+                disabled: !current || (!checks.rows.length && !checks.details.length),
+                onClick: () => {
+                  const detailColumns = [
+                    '月份',
+                    '来源',
+                    '基地',
+                    '产品编码',
+                    '当前产品编码',
+                    '产品名称',
+                    '源产品名称',
+                    '大类',
+                    '系列',
+                    '物料组',
+                    '源大类',
+                    '源系列',
+                    '数量',
+                    '计划数量',
+                    '已知计划数量',
+                    '源计划数量',
+                    '源记录数',
+                    '缺数量条数',
+                    '重复键条数',
+                    '源日期开始',
+                    '源日期结束',
+                    '原因',
+                  ];
+                  const withReason = (row) => ({
+                    ...row,
+                    原因: [...new Set([row['原因'], row['缺项原因']].filter(Boolean))].join('；'),
+                  });
+                  return downloadWorkbook(
+                    `大类基础源值核对-${calculated.recent[0]}至${endMonth}.xlsx`,
                     [
-                      '月份',
-                      '来源',
-                      '基地',
-                      '产品编码',
-                      '当前产品编码',
-                      '产品名称',
-                      '大类',
-                      '系列',
-                      '物料组',
-                      '源大类',
-                      '源系列',
-                      '数量',
-                      '计划数量',
-                      '已知计划数量',
-                      '源计划数量',
-                      '源记录数',
-                      '缺数量条数',
-                      '重复键条数',
-                      '源日期开始',
-                      '源日期结束',
-                      '原因',
-                      '缺项原因',
-                    ],
-                    checks.details,
-                  ),
+                      {
+                        name: '月度核对',
+                        columns: [
+                          '评估版本',
+                          '评估月份',
+                          '源月份',
+                          '源分类',
+                          'BI源数量',
+                          '计划源数量',
+                          'BI已知小计',
+                          '计划已知小计',
+                          '核对比值',
+                        ],
+                        rows: checks.rows.map((row) => ({
+                          评估版本: draft.name,
+                          评估月份: draft.month,
+                          源月份: row.month,
+                          源分类: row.category,
+                          BI源数量: row.actual.quantity,
+                          计划源数量: row.plan.quantity,
+                          BI已知小计:
+                            row.actual.quantity === null ? row.actual.knownQuantity : null,
+                          计划已知小计: row.plan.quantity === null ? row.plan.knownQuantity : null,
+                          核对比值: row.ratio,
+                        })),
+                      },
+                      {
+                        name: '来源明细',
+                        columns: detailColumns,
+                        rows: checks.details.map(withReason),
+                      },
+                      {
+                        name: '池外待补',
+                        columns: detailColumns,
+                        rows: checks.excluded.map(withReason),
+                      },
+                    ].filter(({ rows }) => rows.length),
+                  );
+                },
               },
-              '下载完整来源明细',
+              '下载源值核对',
             ),
           ),
-          h(
-            'p',
-            { className: 'dc-muted' },
-            'BI实绩与计划量按所示三个月核对。计划量取ai_db.agents_scm_dws_scm_cust_plan_exe_di.allnum（件），按源日期所属月核对。达成率＝三月BI实绩÷三月计划量。各来源优先按当前编码、再按唯一老品编码归类，保留原始产品编码。池外仅过滤真实源数量为0或空且无源异常的记录，其余含负数另列清单供核对，不自动参与求解，池内缺值不补0。期初使用评估月前4至前2月，纠偏使用前3至前1月。基期取窗口最后一月，全年预估＝三月实绩÷三月历史平均占比之和。',
-          ),
-          state?.error && h('p', { role: 'alert' }, state.error),
-          draft.historyAnnualRead?.error &&
-            h('p', { role: 'alert' }, draft.historyAnnualRead.error),
         ),
+        (state?.error || draft.historyAnnualRead?.error) &&
+          h(
+            'div',
+            { className: 'dc-source-body' },
+            state?.error && h('p', { role: 'alert' }, state.error),
+            draft.historyAnnualRead?.error &&
+              h('p', { role: 'alert' }, draft.historyAnnualRead.error),
+          ),
         table(
           [
             '大类或源分类',
@@ -664,9 +910,15 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
             '三月占比合计',
             '全年预估',
             '达成率',
-            '核对说明',
+            ...(showCheckIssues ? ['核对说明'] : []),
           ],
           basicRows,
+          {
+            基期实绩: periodHeader(endMonthLabel, '发货'),
+            三月实绩: periodHeader(recentPeriodLabel, '发货合计'),
+            三月计划量: periodHeader(recentPeriodLabel, '计划量'),
+            三月占比合计: periodHeader(recentPeriodLabel, '历史发货占比合计'),
+          },
         ),
         preview &&
           h(
@@ -675,12 +927,11 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
               title: preview,
               close: () => setPreview(null),
               className: 'dc-source-detail',
-              footer: h('button', { onClick: () => setPreview(null) }, '关闭'),
             },
             h(
               'p',
               null,
-              `${calculated.recent[0]}至${endMonth}；共${checks.details.length}条，其中异常${basicAnomalies.length}条，异常优先。预览每页25条，完整下载包含全部记录及读取失败。`,
+              `核对期间 ${calculated.recent[0]}至${endMonth} · 异常${basicAnomalies.length}条`,
             ),
             table(
               [
@@ -689,6 +940,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                 '基地',
                 '产品编码',
                 '当前产品编码',
+                '产品名称',
+                '源产品名称',
                 '大类',
                 '数量',
                 '计划数量',
@@ -700,19 +953,13 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
               ],
               basicDetails.slice(page * 25, (page + 1) * 25),
             ),
-            h(
-              'button',
-              { disabled: page === 0, onClick: () => setPage(page - 1) },
-              '上一页来源明细',
-            ),
-            h(
-              'button',
-              {
-                disabled: (page + 1) * 25 >= checks.details.length,
-                onClick: () => setPage(page + 1),
-              },
-              '下一页来源明细',
-            ),
+            renderTablePagination(h, {
+              label: '异常与来源明细',
+              page,
+              total: basicDetails.length,
+              onPageChange: setPage,
+              buttonLabels: ['上一页来源明细', '下一页来源明细'],
+            }),
           ),
       );
     return h(
@@ -723,7 +970,16 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         { className: 'dc-parameter-grid', role: 'region', 'aria-label': '系统派生口径参数' },
         ...['三年同比', '三年环比', '三年该月占比', '去年发运占比', '销售提报占比'].map(
           (name, index) => {
-            if (index === 4) return h(PlanRates, { key: name, draft, update, active, workflow });
+            if (index === 4)
+              return h(PlanRates, {
+                key: name,
+                draft,
+                update,
+                active,
+                needed: planRatesNeeded,
+                workflow,
+                selectedCategories,
+              });
             const field = index === 3 ? 'historyShare' : 'reportShare';
             const available = shares.filter((row) => row[field] !== null).length;
             return h(
@@ -759,8 +1015,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                     ? index === 0
                       ? '最近三年逐年汇总同大类数量后计算同比系数，按有效年份等权平均。缺年、零分母或无效年度跳过；全部不可用时留空，实际年份见预览。'
                       : index === 1
-                        ? '逐年月发货数量÷上月发货数量，对三个完整年份的环比系数等权平均。'
-                        : '逐年月发货数量÷对应财年全国维度发货数量，对三个完整年份的月占比等权平均。'
+                        ? '逐年月发货数量÷上月发货数量，对三个完整年份的环比系数等权平均。异常环比按倍率1试算，原始值见异常报告。'
+                        : '逐年月发货数量÷同财年入池基地SKU完整月明细合计，对三个完整年份的月占比等权平均。'
                     : `${previousFiscalYear(draft.month).start}至${previousFiscalYear(draft.month).end}全年发货；按当前物料编码、物料组编码计算物料组占大类、产品占物料组、基地产品占范围内同SKU。`,
                 ),
               ),
@@ -771,7 +1027,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                   'button',
                   {
                     disabled: !active || !hasMpsSource() || busy,
-                    onClick: load,
+                    onClick: () => load(true, Boolean(state?.error)),
                     'aria-label': `读取${name}源值`,
                   },
                   busy ? '读取中…' : index < 3 ? '同步历史源值' : '同步全年历史占比',
@@ -793,6 +1049,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           },
         ),
       ),
+      h(GrowthAnomalyReport, { draft, anomalies: growthAnomalies }),
       state?.error && h('p', { role: 'alert' }, state.error),
       draft.historyAnnualRead?.error && h('p', { role: 'alert' }, draft.historyAnnualRead.error),
       preview &&
@@ -802,7 +1059,50 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
             title: preview + ' · 源值核对',
             className: !isShare || showLayers || showExcluded ? 'dc-source-detail' : undefined,
             close: () => setPreview(null),
-            footer: h('button', { onClick: () => setPreview(null) }, '关闭'),
+            footer: h(
+              'button',
+              {
+                className: 'mps-download',
+                disabled:
+                  !previewRows.length &&
+                  (isShare || (!summaryRows.length && !comparisonRows.length)),
+                onClick: () =>
+                  downloadWorkbook(
+                    `${preview}-源值核对.xlsx`,
+                    [
+                      {
+                        name: '来源明细',
+                        columns: isShare && !showExcluded ? shareColumns : previewColumns,
+                        rows:
+                          isShare && !showExcluded
+                            ? shareRows.map((row, index) => ({
+                                ...row,
+                                提报占比: shares[index].reportShare ?? '',
+                                历史占比: shares[index].historyShare ?? '',
+                                提报物料组占比: shares[index].reportLayers.groupShare ?? '',
+                                提报产品占比: shares[index].reportLayers.skuShare ?? '',
+                                提报基地占比: shares[index].reportLayers.baseShare ?? '',
+                                历史物料组占比: shares[index].historyLayers.groupShare ?? '',
+                                历史产品占比: shares[index].historyLayers.skuShare ?? '',
+                                历史基地占比: shares[index].historyLayers.baseShare ?? '',
+                              }))
+                            : previewRows,
+                      },
+                      ...(!isShare
+                        ? [
+                            { name: '指标结果', columns: summaryColumns, rows: summaryRows },
+                            {
+                              name: '分子分母',
+                              columns: comparisonColumns,
+                              rows: comparisonRows,
+                            },
+                          ]
+                        : []),
+                    ].filter(({ rows }) => rows.length),
+                  ),
+              },
+              '下载源值',
+            ),
           },
           h(
             'p',
@@ -813,7 +1113,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                 ? '同比系数按最近三年中的有效年份等权平均，实际参与年份逐项列明。'
                 : metric.field === 'mom'
                   ? '三年环比系数为各年月发货数量÷上月发货数量，再对三个完整年份等权平均。分母无效或三年未齐备时留空。'
-                  : '三年月占比为各年月发货数量÷对应财年全国维度发货数量，再对三个完整年份等权平均。分母无效或三年未齐备时留空。',
+                  : '三年月占比为各年月发货数量÷同财年入池基地SKU完整月明细合计，再对三个完整年份等权平均。分母无效或三年未齐备时留空。',
           ),
           isShare &&
             h(
@@ -895,30 +1195,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
               ),
             ),
           !isShare && table(summaryColumns, summaryRows),
-          !isShare &&
-            h(
-              'button',
-              {
-                disabled: !summaryRows.length,
-                onClick: () => downloadCsv(preview + '-指标结果.csv', summaryColumns, summaryRows),
-              },
-              '下载指标结果',
-            ),
           !isShare && table(comparisonColumns, comparisonRows),
-          !isShare &&
-            h(
-              'button',
-              {
-                disabled: !comparisonRows.length,
-                onClick: () =>
-                  downloadCsv(
-                    `${draft.month}-${preview}分子分母.csv`,
-                    comparisonColumns,
-                    comparisonRows,
-                  ),
-              },
-              `下载${metric.field === 'yoy' ? '同比' : metric.field === 'mom' ? '环比' : '月占比'}分子分母`,
-            ),
           table(previewColumns, previewRows.slice(pageIndex * 25, (pageIndex + 1) * 25)),
           !previewRows.length &&
             h(
@@ -930,45 +1207,12 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                   ? '当前筛选没有可用源记录，请查看读取状态或更换筛选。'
                   : '尚未读取当前评估月的三年源记录，请先同步历史源值。',
             ),
-          h(
-            'div',
-            { className: 'dc-pagination' },
-            h('span', {}, `共${previewRows.length}条，第${pageIndex + 1}页`),
-            h('button', { disabled: !pageIndex, onClick: () => setPage(pageIndex - 1) }, '上一页'),
-            h(
-              'button',
-              {
-                disabled: (pageIndex + 1) * 25 >= previewRows.length,
-                onClick: () => setPage(pageIndex + 1),
-              },
-              '下一页',
-            ),
-            h(
-              'button',
-              {
-                disabled: !previewRows.length,
-                onClick: () =>
-                  downloadCsv(
-                    preview + '-源值核对.csv',
-                    isShare && !showExcluded ? shareColumns : previewColumns,
-                    isShare && !showExcluded
-                      ? shareRows.map((row, index) => ({
-                          ...row,
-                          提报占比: shares[index].reportShare ?? '',
-                          历史占比: shares[index].historyShare ?? '',
-                          提报物料组占比: shares[index].reportLayers.groupShare ?? '',
-                          提报产品占比: shares[index].reportLayers.skuShare ?? '',
-                          提报基地占比: shares[index].reportLayers.baseShare ?? '',
-                          历史物料组占比: shares[index].historyLayers.groupShare ?? '',
-                          历史产品占比: shares[index].historyLayers.skuShare ?? '',
-                          历史基地占比: shares[index].historyLayers.baseShare ?? '',
-                        }))
-                      : previewRows,
-                  ),
-              },
-              '下载源值',
-            ),
-          ),
+          renderTablePagination(h, {
+            label: preview,
+            page: pageIndex,
+            total: previewRows.length,
+            onPageChange: setPage,
+          }),
         ),
     );
   };

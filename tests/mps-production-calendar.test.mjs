@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { defaultProductionCalendar } from '../static/mps/source/production-calendar.js';
 import { buildPlanSources } from '../static/mps/source/plan-inputs.js';
 
 const calendar = (month, overrides = []) =>
@@ -14,10 +15,10 @@ const calendar = (month, overrides = []) =>
   ).productionDays;
 const days = (rows, month) => rows.find((row) => row.month === month).days;
 
-test('春节前后各五天按自然日期跨月分摊，普通月默认25天', () => {
+test('春节前五天及正月初一起五天按自然日期跨月分摊，普通月默认25天', () => {
   const rows = calendar('2025-01');
-  assert.equal(days(rows, '2025-01'), 18);
-  assert.equal(days(rows, '2025-02'), 22);
+  assert.equal(days(rows, '2025-01'), 17);
+  assert.equal(days(rows, '2025-02'), 23);
   assert.equal(days(rows, '2025-03'), 25);
   const boundary = calendar('2022-01');
   assert.equal(days(boundary, '2022-01'), 20);
@@ -52,4 +53,19 @@ test('人工生产天数是最终覆盖值，零、留空和重复记录不再�
     ),
     null,
   );
+});
+
+test('2027年春节停产从2月1日至10日，包含正月初一', () => {
+  assert.deepEqual(defaultProductionCalendar('2027-02').holidayDates, [
+    '2027-02-01',
+    '2027-02-02',
+    '2027-02-03',
+    '2027-02-04',
+    '2027-02-05',
+    '2027-02-06',
+    '2027-02-07',
+    '2027-02-08',
+    '2027-02-09',
+    '2027-02-10',
+  ]);
 });

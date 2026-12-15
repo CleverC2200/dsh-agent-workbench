@@ -5,6 +5,7 @@ import sqlite3
 import unittest
 import sqlglot
 from sqlglot import exp
+from sqlite_test_dates import sqlite_snapshot_dates
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,7 +30,7 @@ class BaseCurrentOrders(unittest.TestCase):
   for name,value in values.items():p[next(k for k,v in q['parameterSpec'].items() if v['name']==name)]=value
   p={k:(v[0] if isinstance(v,list) else v) for k,v in p.items()}
   sql=sqlglot.parse_one(q['request']['sql'],read='postgres').sql(dialect='sqlite')
-  return [dict(r) for r in self.db.execute(sql,p)]
+  return [dict(r) for r in self.db.execute(sqlite_snapshot_dates(sql),dict(p,gea_p90300='2026-10-28'))]
  def base(self,**values):return next(r for r in self.read(**values) if r['base']=='郑州')
  def test_same_piece_cohort_includes_prepared_and_partial_orders_excludes_finished_cancelled_closed(self):
   self.add('OPEN');self.add('PREPARED',bizflowstatus='OCP已下发',qtyallocated=100,prapare_order_status='备单完成')
@@ -37,7 +38,7 @@ class BaseCurrentOrders(unittest.TestCase):
   self.add('PART',material_code='S3',qtyordered=40,qtyallocated=20,delivery_qty=10)
   for order,values in [('VOID',dict(detailstatus=20)),('CANCEL',dict(canceltime='2026-10-28')),('CLOSED',dict(order_close_time='2026-10-28')),('WMS',dict(wms_close_time='2026-10-28')),('DONE',dict(delivery_qty=100)),('BRANCH',dict(pickup_point='PF'))]:self.add(order,**values)
   row=self.base();self.assertEqual((row['demand'],row['allocated'],row['remaining'],row['shortage']),(270,170,100,100))
-  # All base/category/SKU query shapes must use the same order source and units.
+
   for key in ['current-shortage.summary','current-shortage.categories','current-shortage.skus']:
    rows=self.read(key,**({'skus':['SKU1']} if key.endswith('skus') else {}))
    self.assertEqual(sum(r['demand'] for r in rows),200 if key.endswith('skus') else 270,key)
@@ -63,7 +64,7 @@ class BaseCurrentOrders(unittest.TestCase):
    tree=sqlglot.parse_one(self.config['queries'][key]['request']['sql'],read='postgres')
    for cte in tree.find_all(exp.CTE):
     if cte.alias=='inventory_keys':
-     # Execute the exact key union with independent stock/target/order inputs.
+
      self.db.executescript('DROP TABLE IF EXISTS targets;DROP TABLE IF EXISTS stock_source;DROP TABLE IF EXISTS detail_pending;CREATE TABLE targets(base TEXT,sku TEXT);CREATE TABLE stock_source(belong_base TEXT,material_code TEXT);CREATE TABLE detail_pending(base TEXT,sku TEXT);INSERT INTO detail_pending VALUES("郑州","ABSENT");')
      keys=list(self.db.execute(cte.this.sql(dialect='sqlite')));self.assertEqual([tuple(x) for x in keys],[('郑州','ABSENT')])
  def test_unknown_quantity_is_local_and_not_coerced_to_zero(self):
@@ -100,7 +101,7 @@ class BaseCurrentOrders(unittest.TestCase):
      select=sqlglot.parse_one("SELECT d.base AS base,d.sku AS sku,d.demand AS demand,d.allocated AS allocated,d.shortage AS shortage FROM detail_pending AS d WHERE d.base='郑州' AND d.sku='SKU1'",read='postgres')
      with_key='with_' if 'with_' in exp.Select.arg_types else 'with'
      select.set(with_key,cte.this.args[with_key].copy())
-     row=dict(self.db.execute(select.sql(dialect='sqlite')).fetchone())
+     row=dict(self.db.execute(sqlite_snapshot_dates(select.sql(dialect='sqlite')),{'gea_p90300':'2026-10-28'}).fetchone())
      self.assertEqual((row['demand'],row['allocated']),(100,20));self.assertIsNone(row['shortage'])
  def test_category_rollup_has_no_hidden_category_exclusion(self):
   tree=sqlglot.parse_one(self.config['queries']['page.structure-groups']['request']['sql'],read='postgres')

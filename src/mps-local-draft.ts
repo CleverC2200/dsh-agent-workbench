@@ -22,7 +22,11 @@ const sourceRow = z.partialRecord(
   ]),
   z.union([text, numeric]),
 );
-const input = z.strictObject({ file: text, rows: z.array(sourceRow).max(10000) });
+export const mpsProductRowLimit = 10000;
+export const mpsDemandImportLimit = mpsProductRowLimit * 3;
+export const mpsQuantityAdjustmentLimit = 10000 + mpsProductRowLimit * 4;
+export const mpsAdjustmentHistoryLimit = 10000 + mpsProductRowLimit * 4 * 2;
+const input = z.strictObject({ file: text, rows: z.array(sourceRow).max(mpsProductRowLimit) });
 const audit = {
   systemValue: numeric.nullable(),
   reason: z.string().trim().min(1).max(1000),
@@ -32,14 +36,27 @@ const categoryAdjustment = z.strictObject({ month, category: text, quantity, ...
 const shareAdjustment = z.strictObject({ rowId: text, share: quantity.max(1), ...audit });
 const quantityIdentity = { month, category: text, group: text, quantity, ...audit };
 const quantityAdjustment = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('category-total'),
+    remark: text.optional(),
+    month,
+    category: text,
+    base: text.optional(),
+    quantity,
+    ...audit,
+  }),
+  z.strictObject({ kind: z.literal('group-total'), ...quantityIdentity, base: text.optional() }),
   z.strictObject({ kind: z.literal('group'), ...quantityIdentity }),
   z.strictObject({ kind: z.literal('sku'), ...quantityIdentity, code: text }),
+  z.strictObject({ kind: z.literal('national-sku'), ...quantityIdentity, code: text }),
   z.strictObject({ kind: z.literal('base-sku'), ...quantityIdentity, code: text, base: text }),
 ]);
 const adjustmentHistory = z.strictObject({
   kind: z.enum(['categoryDemand', 'shares', 'quantities']),
   key: text,
-  action: z.enum(['set', 'undo']),
+  action: z.enum(['set', 'undo', 'archive']),
+  archivedAt: z.iso.datetime().optional(),
+  remark: text.optional(),
   value: numeric.nullable(),
   ...audit,
 });
@@ -60,15 +77,32 @@ const shipmentEdits = z.strictObject({
     .optional(),
   remaining: z.record(text, z.strictObject({ values: keyedNumbers, source: text })).optional(),
 });
+const shipmentSourceEdits = z.strictObject({
+  'local-file': shipmentEdits.optional(),
+  business: shipmentEdits.optional(),
+});
 const shipment = z.strictObject({
-  ...shipmentEdits.shape,
-  sourceEdits: z
-    .strictObject({
-      'local-file': shipmentEdits.optional(),
-      business: shipmentEdits.optional(),
-    })
+  forecasts: z.record(text, quantity.max(Number.MAX_SAFE_INTEGER)).optional(),
+  transferPlans: list(
+    z.strictObject({
+      month,
+      base: z.enum(['西南', '郑州', '遂平', '华东', '华南']),
+      code: text.min(1),
+      inbound: quantity.int().max(Number.MAX_SAFE_INTEGER).nullable(),
+      outbound: quantity.int().max(Number.MAX_SAFE_INTEGER).nullable(),
+    }),
+  )
+    .refine(
+      (plans) =>
+        new Set(plans.map((plan) => JSON.stringify([plan.month, plan.base, plan.code]))).size ===
+        plans.length,
+    )
     .optional(),
+  ...shipmentEdits.shape,
+  sourceEdits: shipmentSourceEdits.optional(),
+  editsByCutoff: z.record(z.iso.date(), shipmentSourceEdits).optional(),
   cutoff: text.optional(),
+  calculationCutoff: z.iso.date().optional(),
   file: text.optional(),
   activeSource: z.enum(['local-file', 'business']).optional(),
   rows: list(
@@ -80,10 +114,12 @@ const shipment = z.strictObject({
       category: text,
       series: text,
       group: text,
+      monthOrder: numeric.nullable().optional(),
       shipped: numeric.nullable(),
       prepped: numeric.nullable(),
       unprepped: numeric.nullable(),
       daily3: numeric.nullable(),
+      average: quantity.nullable().optional(),
       open: numeric.nullable(),
       inbound: numeric.nullable(),
       remaining: numeric.nullable(),
@@ -94,7 +130,16 @@ export const mpsLocalDraftSchema = z.strictObject({
   id: text,
   name: text,
   month,
+  productMonth: month.optional(),
+  productPeriod: z
+    .strictObject({ targetMonth: month, adoptedMonth: month.nullable() })
+    .refine((period) => period.adoptedMonth === null || period.adoptedMonth <= period.targetMonth)
+    .nullable()
+    .optional(),
   pull: z.enum(['monthly', 'adjust', 'correction']),
+  festivalBasis: z
+    .union([z.strictObject({}), z.strictObject({ name: text.min(1), date: z.iso.date() })])
+    .optional(),
   inputs: z.strictObject({
     products: input.optional(),
     annual: input.optional(),
@@ -102,11 +147,25 @@ export const mpsLocalDraftSchema = z.strictObject({
     forecast: input.optional(),
     history: input.optional(),
   }),
+  demandImports: z
+    .array(
+      z.strictObject({
+        month,
+        base: text,
+        code: text,
+        category: text,
+        group: text,
+        quantity,
+        at: z.iso.datetime(),
+      }),
+    )
+    .max(mpsDemandImportLimit)
+    .optional(),
   adjustments: z.strictObject({
     categoryDemand: list(categoryAdjustment),
     shares: list(shareAdjustment),
-    quantities: list(quantityAdjustment).default([]),
-    history: list(adjustmentHistory),
+    quantities: z.array(quantityAdjustment).max(mpsQuantityAdjustmentLimit).default([]),
+    history: z.array(adjustmentHistory).max(mpsAdjustmentHistoryLimit),
   }),
   constraints: z
     .strictObject({
@@ -178,6 +237,9 @@ export const mpsLocalDraftSchema = z.strictObject({
       kind: z.enum(['tunnel', 'forming']),
       name: text,
       dailyTons: quantity.nullable(),
+      workshop: text.optional(),
+      tunnel: text.optional(),
+      productionLines: list(text).optional(),
     }),
   ).optional(),
   resourceAssignments: list(
@@ -189,13 +251,33 @@ export const mpsLocalDraftSchema = z.strictObject({
       share: quantity.nullable(),
     }),
   ).optional(),
+  inventoryMovements: list(
+    z.strictObject({
+      month,
+      base: text.min(1),
+      code: text.min(1),
+      productionInbound: quantity.nullable(),
+      inTransitInbound: quantity.nullable(),
+      transferIn: quantity.nullable(),
+      transferOut: quantity.nullable(),
+      source: text.trim().min(1),
+      reason: text.trim().min(1),
+      at: z.iso.datetime(),
+    }),
+  )
+    .refine(
+      (rows) =>
+        new Set(rows.map((row) => JSON.stringify([row.month, row.base, row.code]))).size ===
+        rows.length,
+    )
+    .optional(),
   shipment: shipment.optional(),
 });
 export const mpsLocalStateSchema = z
   .strictObject({
     format: z.literal(1),
     selected: text,
-    drafts: z.array(mpsLocalDraftSchema).min(1).max(100),
+    drafts: z.array(mpsLocalDraftSchema).min(1),
   })
   .refine(
     (state) =>
@@ -203,3 +285,34 @@ export const mpsLocalStateSchema = z
       state.drafts.some((draft) => draft.id === state.selected),
   );
 export type MpsLocalState = z.infer<typeof mpsLocalStateSchema>;
+
+export function nextMpsDraftId(ids: ReadonlySet<string>): string {
+  let number = ids.size + 1;
+  while (ids.has(`local-${number}`)) number++;
+  return `local-${number}`;
+}
+
+export function mergeMpsSessionDrafts(states: MpsLocalState[]): MpsLocalState | undefined {
+  const [primary, ...others] = states;
+  if (!primary || !others.length) return primary;
+  const reserved = new Set(states.flatMap((state) => state.drafts.map((draft) => draft.id)));
+  const drafts = [...primary.drafts];
+  const versions = new Map(drafts.map((draft) => [draft.id, new Set([JSON.stringify(draft)])]));
+  for (const state of others) {
+    for (const draft of state.drafts) {
+      const saved = versions.get(draft.id);
+      const content = JSON.stringify(draft);
+      if (saved?.has(content)) continue;
+      if (!saved) {
+        versions.set(draft.id, new Set([content]));
+        drafts.push(draft);
+        continue;
+      }
+      saved.add(content);
+      const id = nextMpsDraftId(reserved);
+      reserved.add(id);
+      drafts.push({ ...draft, id });
+    }
+  }
+  return { ...primary, drafts };
+}

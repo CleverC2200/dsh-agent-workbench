@@ -18,10 +18,15 @@ test('relation result keeps every exact-code candidate and never matches by name
           material_code: '001',
           material_name: '同名产品',
           series: '产品系列',
-          sub_category: '汤圆',
+          responsible_item: '汤圆',
         },
-        { material_code: '', material_name: '同名产品', series: null, sub_category: null },
-        { material_code: '1', material_name: '同名产品', series: '系列乙', sub_category: '汤圆' },
+        { material_code: '', material_name: '同名产品', series: null, responsible_item: null },
+        {
+          material_code: '1',
+          material_name: '同名产品',
+          series: '系列乙',
+          responsible_item: '汤圆',
+        },
       ],
       sku_capacity: [
         {
@@ -65,12 +70,17 @@ test('relation result keeps every exact-code candidate and never matches by name
   assert.equal(result.sku[0].capacity.series, '源系列甲');
   assert.equal(result.sku[0].capacity.standard_daily_output_pc, 50);
   assert.equal(result.sku[0].capacity.standard_daily_output_ton, 0);
-  assert.deepEqual(result.sku[2].missing, ['缺产品编码', '缺产品系列', '缺产品分类', '无候选产线']);
+  assert.deepEqual(result.sku[2].missing, [
+    '缺产品编码',
+    '缺产品系列',
+    '缺产品分类',
+    '无候选隧道记录',
+  ]);
   assert.equal(result.sku[2].capacity, null);
   assert.equal(result.sku[3].product.material_code, '1');
   assert.equal(result.sku[3].capacity, null);
   assert.deepEqual(result.sku[4].missing, [
-    '缺产线物料编码',
+    '缺候选隧道物料编码',
     '无产品记录',
     '缺基地、车间或隧道号，未建立产能关系',
   ]);
@@ -114,8 +124,8 @@ test('relationship collection reads named sources completely and rejects incompl
   assert.deepEqual(
     calls.filter((call) => call.queryId === 'products.detail').map((call) => call.values),
     [
-      { page_size: 5000, offset: 0 },
-      { page_size: 5000, offset: 5000 },
+      { month: '2026-10', page_size: 5000, offset: 0 },
+      { month: '2026-10', page_size: 5000, offset: 5000 },
     ],
   );
   assert(
@@ -179,7 +189,7 @@ test('self-produced source labels with empty directions stay unconfirmed', () =>
   };
   const result = relationRecords(
     {
-      products: [{ material_code: '001', series: '系列甲', sub_category: '汤圆' }],
+      products: [{ material_code: '001', series: '系列甲', responsible_item: '汤圆' }],
       sku_capacity: [],
       tunnels: [],
       transfers: [source],
@@ -194,7 +204,7 @@ test('self-produced source labels with empty directions stay unconfirmed', () =>
 test('source series and categories remain missing even when the exact product is complete', () => {
   const result = relationRecords(
     {
-      products: [{ material_code: '001', series: '产品系列', sub_category: '产品分类' }],
+      products: [{ material_code: '001', series: '产品系列', responsible_item: '产品分类' }],
       sku_capacity: [
         {
           material_code: '001',
@@ -221,9 +231,9 @@ test('source series and categories remain missing even when the exact product is
     '2026-10',
   );
   assert.deepEqual(result.sku[0].missing, [
-    '缺产线源系列',
+    '缺候选隧道源系列',
     '缺组合系列',
-    '缺产线生产品类',
+    '缺候选隧道生产品类',
     '缺基地、车间或隧道号，未建立产能关系',
   ]);
   assert.equal(result.sku[0].capacity.standard_daily_output_pc, 0);
@@ -287,7 +297,7 @@ test('求解只读取最新调拨快照，三个需求月共用并拒绝混合�
   await assert.rejects(readPlanRelations(config, execute, months), /配置.*变化|数据源.*版本/);
 });
 
-test('产线只按同基地同生产单位同隧道匹配，未匹配与多匹配保留候选原记录', () => {
+test('候选隧道按同基地同生产单位同隧道匹配，未匹配与多匹配保留候选原记录', () => {
   const tunnel = {
     belong_base: '甲',
     production_unit: '车间一',
@@ -307,7 +317,7 @@ test('产线只按同基地同生产单位同隧道匹配，未匹配与多匹�
   };
   const result = relationRecords(
     {
-      products: [{ material_code: 'A', series: '产品系列', sub_category: '产品大类' }],
+      products: [{ material_code: 'A', series: '产品系列', responsible_item: '产品大类' }],
       tunnels: [tunnel, { ...tunnel, series: '系列乙' }],
       sku_capacity: [sku, { ...sku, workshop: '未知车间' }, { ...sku, workshop: '' }],
       transfers: [],
@@ -320,6 +330,6 @@ test('产线只按同基地同生产单位同隧道匹配，未匹配与多匹�
   assert.equal(result.sku[2].tunnelMatch.status, 'missing-key');
   assert.match(result.sku[1].missing.join('；'), /生产单位.*车间/);
   assert.match(result.lines[0].missing.join('；'), /重复/);
-  assert.equal(result.sku[0].product.sub_category, '产品大类');
+  assert.equal(result.sku[0].product.responsible_item, '产品大类');
   assert.equal(result.sku[0].capacity.production_category, 'SKU品类');
 });

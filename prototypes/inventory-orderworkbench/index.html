@@ -2820,6 +2820,10 @@
         background: #f1f2f4;
         font-weight: 700;
       }
+      .wb-improvement-table th.status {
+        display: table-cell;
+        border-radius: 0;
+      }
       .wb-improvement-table .direction,
       .wb-improvement-table .issue,
       .wb-improvement-table .goal,
@@ -3940,6 +3944,32 @@
         padding: 0 18px;
         border-top: 1px solid #eef0f3;
         border-bottom: 1px solid #eef0f3;
+      }
+      .wb-dimension-toolbar {
+        display: flex;
+        align-items: stretch;
+        border-top: 1px solid #eef0f3;
+        border-bottom: 1px solid #eef0f3;
+      }
+      .wb-dimension-toolbar .wb-dimension-tabs {
+        flex: 1;
+        min-width: 0;
+        border: 0;
+      }
+      .wb-dimension-download {
+        display: grid;
+        place-items: center;
+        flex: 0 0 auto;
+        border: 0;
+        border-left: 1px solid #eef0f3;
+        padding: 0 18px;
+        color: var(--brand);
+        background: #fff;
+        cursor: pointer;
+      }
+      .wb-dimension-download:disabled {
+        color: #858c96;
+        cursor: wait;
       }
       .wb-dimension-tabs button {
         position: relative;
@@ -5148,16 +5178,42 @@
         border-radius: 7px;
         scrollbar-width: thin;
       }
+      .wb-province-scroll {
+        max-height: 414px;
+        overscroll-behavior-y: contain;
+      }
+      .wb-province-scroll .wb-performance-table {
+        border-collapse: separate;
+        border-spacing: 0;
+      }
+      .wb-province-scroll thead th {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+      }
       .wb-performance-table {
         width: 100%;
         min-width: 1120px;
-        border-collapse: collapse;
+        border-collapse: separate;
+        border-spacing: 0;
         table-layout: auto;
         text-align: left;
         font-size: 11px;
       }
       .wb-performance-table.wide {
         min-width: 1320px;
+      }
+      .wb-performance-table [data-frozen-column] {
+        position: sticky;
+        z-index: 1;
+      }
+      .wb-performance-table thead [data-frozen-column] {
+        z-index: 3;
+      }
+      .wb-province-table thead [data-frozen-column] {
+        width: 160px;
+        min-width: 160px;
+        max-width: 160px;
       }
       .wb-performance-table th,
       .wb-performance-table td {
@@ -5549,8 +5605,8 @@
         }
       }
 
-      /* SHARED_THEME_RESOURCE */
-      /* ORDER_THEME */
+      __SHARED_THEME_RESOURCE__
+      __ORDER_THEME__
     </style>
   </head>
   <body>
@@ -5691,6 +5747,7 @@
               </div>
               <span>月度报告 · 截至 2026-09-13</span>
             </div>
+            <div class="wb-dimension-toolbar">
             <div class="wb-dimension-tabs" role="tablist" aria-label="订单工作台多维分析">
               <button
                 class="active"
@@ -5723,7 +5780,23 @@
                 data-wb-dimension-tab="item-performance"
               >
                 品项维度达成分析
+              </button><button
+                id="wbDimensionProvincePerformanceTab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="wbDimensionPanel"
+                tabindex="-1"
+                data-wb-dimension-tab="province-performance"
+              >
+                省区维度达成分析
               </button>
+            </div>
+            <button type="button" class="wb-dimension-download" id="wbDimensionDownload" aria-label="导出当前维度表格为Excel" title="导出 Excel">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <path d="M12 3v12m-4-4 4 4 4-4M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5" />
+              </svg>
+            </button>
             </div>
             <div
               class="wb-dimension-panel"
@@ -5784,8 +5857,8 @@
                 <table class="wb-improvement-table">
                   <colgroup>
                     <col style="width: 10%" />
-                    <col style="width: 62%" />
-                    <col style="width: 18%" />
+                    <col style="width: 42%" />
+                    <col style="width: 38%" />
                     <col style="width: 10%" />
                   </colgroup>
                   <thead>
@@ -6234,7 +6307,7 @@
         <div class="wb-adopt-head">
           <div>
             <h2 id="wbUnmetDeleteTitle">确认删除</h2>
-            <p>删除后该未达成项将从列表中移除。</p>
+            <p>确认后将从当前周期报告中移除。</p>
           </div>
           <button class="wb-adopt-close" id="wbUnmetDeleteClose" type="button" aria-label="关闭">
             ×
@@ -6375,7 +6448,7 @@
     </div>
     <div class="toast" id="toast" role="status" hidden=""></div>
     <script>
-      /* ORDER_ENTRY */
+      __ORDER_ENTRY__
     </script>
   </body>
 </html>

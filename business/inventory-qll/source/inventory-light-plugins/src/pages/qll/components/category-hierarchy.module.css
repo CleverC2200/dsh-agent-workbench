@@ -7,6 +7,11 @@
 .scroll {
   width: 100%;
   overflow-x: auto;
+  scrollbar-width: auto;
+}
+.scroll:focus-visible {
+  outline: 2px solid var(--ui-accent, #df1732);
+  outline-offset: -2px;
 }
 .scroll table {
   width: 100%;
@@ -19,48 +24,62 @@
   padding: 12px;
   background: var(--ui-muted-surface, #f5f6f8);
   color: #747b86;
-  font-size: 11px;
+  font-size: var(--workbench-list-font-size, 12px);
   text-align: left;
   white-space: nowrap;
+  font-weight: 700;
 }
 .scroll td {
   padding: 12px;
   border-bottom: 1px solid #eceef1;
   text-align: right;
+  font-size: var(--workbench-list-font-size, 12px);
+  font-weight: 400;
 }
 .scroll td:first-child {
   min-width: 190px;
   max-width: 300px;
   text-align: left;
 }
+.product {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .scroll td:nth-child(2),
 .scroll td:last-child {
   text-align: left;
   white-space: nowrap;
 }
-.scroll tbody > tr:hover > td:not(.child) {
+.scroll tbody > tr[data-depth]:hover > td {
   background: #fffafb;
 }
-.scroll .child {
-  padding: 16px;
-  background: #fff4d9;
+.scroll tr[data-depth] > td {
+  height: 44px;
+  box-sizing: border-box;
+  padding-block: 8px;
 }
-.child > section,
-.child > .scroll {
-  width: calc(100cqw - 48px);
-  max-width: 100%;
-  border: 1px solid #e3e6ea;
-  border-radius: 10px;
+.scroll tr[data-depth='1'] {
+  background: #fafbfc;
+}
+.scroll .controlsRow > td {
+  padding: 0;
   background: #fff;
-  overflow: hidden;
+  text-align: start;
 }
-.child .child > section,
-.child .child > .scroll {
-  width: calc(100cqw - 88px);
+.controls {
+  position: sticky;
+  inset-inline-start: 0;
+  width: 100%;
+  max-width: 100cqw;
+  box-sizing: border-box;
 }
-.child .child .child > section,
-.child .child .child > .scroll {
-  width: calc(100cqw - 128px);
+.controls header {
+  padding-block: 6px;
+}
+.controls h3 {
+  font-size: 13px;
 }
 .expand {
   border: 0;
@@ -91,7 +110,6 @@
   gap: 8px;
 }
 .filters input,
-.filters select,
 .filters button,
 .pager button {
   height: 36px;

@@ -1,4 +1,3 @@
-/** 改编自 AionUi（Apache-2.0）：已替换为本地导入并使用显式 DSH Host 适配器，见 SOURCE.md。 */
 import { salesPlanWorkflow } from '../../salesPlanWorkflow.ts';
 import { isBackendHttpError } from '../../http-error.ts';
 import {
@@ -28,16 +27,21 @@ import { REGIONAL_PLAN_EVALUATION_STATUSES } from './salesPlanDomain.ts';
 import type { SalesPlanApprovalRole } from './models/salesPlanAccessModel.ts';
 
 const QUERY_TIMEOUT_MS = 15_000;
+const LIST_PAGE_SIZE = 200;
+const listPageKey = (query: GeaSalesPlanPageQuery) =>
+  JSON.stringify([query.periodId, query.planTypeCode, query.status, query.pageNo]);
 
-/** 查询状态按“周期→队列→进度/分析”分层；请求序号和 AbortSignal 防止晚到结果覆盖新选择。 */
 export type SalesPlanQueryClient = {
   periods: {
     invoke: (query?: GeaSalesPlanPeriodQuery) => Promise<GeaSalesPlanPage<GeaSalesPlanPeriod>>;
   };
   list: {
-    invoke: (query?: GeaSalesPlanPageQuery) => Promise<GeaSalesPlanPage<GeaSalesPlanListItem>>;
+    invoke: (
+      query?: GeaSalesPlanPageQuery,
+      onPlanPage?: (page: GeaSalesPlanPage<GeaSalesPlanListItem>) => void,
+    ) => Promise<GeaSalesPlanPage<GeaSalesPlanListItem>>;
   };
-  /** 可选：点刷新时重新解析账号角色，拿到管理员刚改过的节点权限。 */
+
   approvalRoles?: {
     invoke: (input: { signal?: AbortSignal }) => Promise<{ roles: SalesPlanApprovalRole[] }>;
   };
@@ -144,10 +148,14 @@ export const useRegionalApprovalQuery = ({
   const [periodsState, setPeriodsState] = useState<QueryState<GeaSalesPlanPeriod[]>>(idle);
   const [queueState, setQueueState] =
     useState<QueryState<GeaSalesPlanPage<GeaSalesPlanListItem>>>(idle);
+  const [shipments, setShipments] = useState<{
+    page: GeaSalesPlanPage<GeaSalesPlanListItem>;
+    records: Map<string, GeaSalesPlanListItem>;
+  }>();
   const [progressState, setProgressState] = useState<
     QueryState<Record<ApprovalStageId, number>> & {
       statusTotals?: Partial<Record<number, number>>;
-      /** 每个节点的分子/分母，界面悬停百分比时展示；百分比本身就是它算出来的。 */
+
       tallies?: Record<ApprovalStageId, SalesPlanStageTally>;
     }
   >(idle);
@@ -159,6 +167,7 @@ export const useRegionalApprovalQuery = ({
   const periodsRequest = useRef(0);
   const queueRequest = useRef(0);
   const progressRequest = useRef(0);
+  const queuePages = useRef(new Map<string, Promise<GeaSalesPlanPage<GeaSalesPlanListItem>>>());
   const stableScope = useMemo(
     () => ({
       dealerCode: scope?.dealerCode,
@@ -191,7 +200,12 @@ export const useRegionalApprovalQuery = ({
     const request = beginTimedRequest();
     setPeriodsState((current) => ({ status: 'loading', data: current.data }));
     void client.periods
-      .invoke({ pageNo: 1, pageSize: 100, signal: request.signal })
+      .invoke({
+        pageNo: 1,
+        pageSize: 100,
+        signal: request.signal,
+        ...(periodRevision > 0 ? { forceRefresh: true } : {}),
+      })
       .then((response) => {
         if (periodsRequest.current !== requestId || request.signal.aborted) return;
         const records = Array.isArray(response.records) ? response.records : [];
@@ -262,13 +276,23 @@ export const useRegionalApprovalQuery = ({
     }
     const requestId = ++queueRequest.current;
     const request = beginTimedRequest();
+    let active = true;
     setQueueState((current) => ({ status: 'loading', data: current.data }));
     setQueueSettledStageKey(undefined);
     const requestedPage = clampSalesPlanPageNumber(page);
     const requestedSize = clampSalesPlanPageNumber(pageSize, 20);
-    // 列表最终按“外层组织行”分页，必须在客户端拿到筛选范围内的完整计划集合才能分组，
-    // 所以这里不再只取分页前缀，而是把每个分区取全（单页 200 条，按上游 total 循环补齐）。
-    const serverPageSize = 200;
+
+    const pages = new Map<string, Promise<GeaSalesPlanPage<GeaSalesPlanListItem>>>();
+    const shipmentPages: Promise<GeaSalesPlanPage<GeaSalesPlanListItem>>[] = [];
+    queuePages.current = pages;
+    const readPage = (query: GeaSalesPlanPageQuery) => {
+      const initial = Promise.withResolvers<GeaSalesPlanPage<GeaSalesPlanListItem>>();
+      const complete = client.list.invoke({ ...query, signal: request.signal }, initial.resolve);
+      void complete.then(initial.resolve, initial.reject);
+      pages.set(listPageKey(query), initial.promise);
+      shipmentPages.push(complete);
+      return initial.promise;
+    };
     const partitions = periodQueries.flatMap(({ period, statuses }) =>
       (statuses ?? [undefined]).map((status) => ({ period, status })),
     );
@@ -289,20 +313,19 @@ export const useRegionalApprovalQuery = ({
                 planTypeCode: period.planTypeCode,
                 status,
                 pageNo: 1,
-                pageSize: serverPageSize,
-                signal: request.signal,
+                pageSize: LIST_PAGE_SIZE,
               };
-              const first = await client.list.invoke(baseQuery);
+              const first = await readPage(baseQuery);
               const pageSizeOfUpstream = Math.max(
                 1,
-                Math.min(serverPageSize, first.size ?? serverPageSize),
+                Math.min(LIST_PAGE_SIZE, first.size ?? LIST_PAGE_SIZE),
               );
               const pageCount = Math.max(1, Math.ceil(first.total / pageSizeOfUpstream));
               const rest =
                 pageCount > 1
                   ? await Promise.all(
                       Array.from({ length: pageCount - 1 }, (_, index) =>
-                        client.list.invoke({ ...baseQuery, pageNo: index + 2 }),
+                        readPage({ ...baseQuery, pageNo: index + 2 }),
                       ),
                     )
                   : [];
@@ -313,8 +336,6 @@ export const useRegionalApprovalQuery = ({
               };
             }),
           ).then(async (results) => {
-            // 同一计划只会属于一个 (period, status) 分区；这里再去重一次，
-            // 避免上游分页异常重发同一条导致列表出现重复组织行。
             const records = [
               ...new Map(
                 results
@@ -336,8 +357,7 @@ export const useRegionalApprovalQuery = ({
                     signal: request.signal,
                   })
                 : undefined;
-            // records 是完整集合；current / size / pages 只回显调用方请求的分页参数，
-            // 真正的分页由工作台按分组后的外层行完成。
+
             return {
               records,
               total,
@@ -349,11 +369,24 @@ export const useRegionalApprovalQuery = ({
             } satisfies GeaSalesPlanPage<GeaSalesPlanListItem>;
           });
     void queuePromise
-      .then((response) => {
+      .then(async (response) => {
         if (queueRequest.current !== requestId || request.signal.aborted) return;
         setQueueState({ status: 'success', data: response });
         setQueueSettledPage(requestedPage);
         setQueueSettledStageKey(stageStatusesKey);
+        if (!response.records.some((row) => row.shipmentPending)) return;
+        const completed = await Promise.allSettled(shipmentPages);
+        if (!active || queueRequest.current !== requestId) return;
+        setShipments({
+          page: response,
+          records: new Map(
+            completed.flatMap((page) =>
+              page.status === 'fulfilled'
+                ? page.value.records.map((row) => [row.planId, row] as const)
+                : [],
+            ),
+          ),
+        });
       })
       .catch((error: unknown) => {
         if (queueRequest.current !== requestId) return;
@@ -363,7 +396,11 @@ export const useRegionalApprovalQuery = ({
         }
       })
       .finally(request.finish);
-    return request.cancel;
+    return () => {
+      active = false;
+      pages.clear();
+      request.cancel();
+    };
   }, [
     periodsState.status,
     client,
@@ -387,7 +424,7 @@ export const useRegionalApprovalQuery = ({
     const request = beginTimedRequest();
     setProgressState((current) => ({ status: 'loading', data: current.data }));
     const statuses = SALES_PLAN_PROGRESS_STATUSES;
-    // Progress is based on the full period and organization scope, not the active approval node.
+
     void Promise.all(
       selectedPeriods.map(async (period) => {
         const baseQuery = {
@@ -460,6 +497,7 @@ export const useRegionalApprovalQuery = ({
       return;
     }
     const request = beginTimedRequest();
+    const pages = queuePages.current;
     let active = true;
     setAnalysisResult({ status: 'loading' });
     request.signal.addEventListener(
@@ -473,7 +511,7 @@ export const useRegionalApprovalQuery = ({
     const collect = async () => {
       const rows = new Map<string, GeaSalesPlanListItem>();
       let expectedTotal = 0;
-      // 顺序读取页面，避免进入工作台时无界地扩散请求。
+
       for (const { period, statuses } of periodQueries) {
         for (const status of statuses ?? [stableScope.status]) {
           let pageCount = 1;
@@ -481,16 +519,17 @@ export const useRegionalApprovalQuery = ({
           let serverPageSize = 0;
           for (let pageNo = 1; pageNo <= pageCount; pageNo++) {
             request.signal.throwIfAborted();
-            // oxlint-disable-next-line no-await-in-loop -- 下一页依赖服务端页大小，并以此限制请求并发。
-            const response = await client.list.invoke({
+
+            const query = {
               ...stableScope,
               status,
               periodId: period.periodId,
               planTypeCode: period.planTypeCode,
               pageNo,
-              pageSize: 200,
+              pageSize: LIST_PAGE_SIZE,
               signal: request.signal,
-            });
+            };
+            const response = await (pages.get(listPageKey(query)) ?? client.list.invoke(query));
             request.signal.throwIfAborted();
             if (
               response.current !== pageNo ||
@@ -587,6 +626,7 @@ export const useRegionalApprovalQuery = ({
     analysisRecords: analysisResult.status === 'success' ? analysisResult.data.records : undefined,
     periodsState,
     queueState,
+    shipmentRecords: shipments?.page === queueState.data ? shipments?.records : undefined,
     progressState,
     queueSettledPage,
     queueSettledStageKey,

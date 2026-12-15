@@ -1,17 +1,22 @@
 import { salesPlanConflictErrorKind } from './salesPlanActionModel.ts';
 import {
+  correctionConfirmedQuantity,
   correctionDecision,
+  salesPlanZeroBaselineSku,
+  verifySalesPlanAddedSkus,
   correctionLine,
   correctionDecimal,
 } from './salesPlanCorrectionModel.ts';
-/** 改编自 AionUi（Apache-2.0）：已替换为本地导入并使用显式 DSH Host 适配器，见 SOURCE.md。 */
+
 import { salesPlanWorkflow, type SalesPlanWorkflowRow } from '../../../salesPlanWorkflow.ts';
 import type { ApprovalStageId } from '../salesPlanDomain.ts';
 import { isBackendHttpError } from '../../../http-error.ts';
 import type {
+  GeaSalesPlanAddedSku,
   GeaSalesPlanDetail,
   GeaSalesPlanPeriod,
   GeaSalesPlanSku,
+  GeaSalesPlanSubmitItem,
   GeaSalesPlanSubmitParams,
   GeaSalesPlanSubmitReceipt,
   GeaSalesPlanSubmitRequest,
@@ -28,7 +33,14 @@ export type SalesPlanSubmitClient = {
     invoke: (query: { versionId: string; signal?: AbortSignal }) => Promise<GeaSalesPlanSku[]>;
   };
   currentUser: { invoke: () => Promise<SalesPlanCurrentUser> };
-  submit: { invoke: (params: GeaSalesPlanSubmitParams) => Promise<GeaSalesPlanSubmitReceipt> };
+  submit: {
+    invoke: (params: GeaSalesPlanSubmitParams) => Promise<GeaSalesPlanSubmitReceipt>;
+  };
+};
+
+export type SalesPlanQuotedAddition = GeaSalesPlanAddedSku & {
+  productCategName: string;
+  price: string;
 };
 
 export type SalesPlanResubmitSource = {
@@ -39,6 +51,8 @@ export type SalesPlanResubmitSource = {
   skus: GeaSalesPlanSku[];
   currentUser: SalesPlanCurrentUser;
   channelCode?: string;
+  addedSkus?: readonly SalesPlanQuotedAddition[];
+  confirmedQuantities?: Record<string, string>;
 };
 
 export type SalesPlanSubmitInput = {
@@ -132,23 +146,25 @@ const validatePositiveLong = (value: string | null | undefined): string => {
   return value;
 };
 
-const parseUnsignedDecimal = (
+const parseSubmitDecimal = (
   value: string,
   maxInteger: number,
   maxFraction: number,
   targetScale: number,
+  signed = false,
 ): { scaled: bigint; canonical: string } => {
-  const match = value.trim().match(/^(\d+)(?:\.(\d+))?$/);
-  if (!match) return fail();
-  const integerDigits = match[1].replace(/^0+/, '').length || 1;
-  const fraction = match[2] ?? '';
+  const match = value.trim().match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
+  if (!match || (!signed && match[1])) return fail();
+  const [, sign, whole, fraction = ''] = match;
+  const integerDigits = whole.replace(/^0+/, '').length || 1;
   if (integerDigits > maxInteger || fraction.length > maxFraction) return fail();
-  const integer = BigInt(match[1]);
+  const integer = BigInt(whole);
   const paddedFraction = fraction.padEnd(targetScale, '0');
-  const scaled = integer * BigInt(`1${'0'.repeat(targetScale)}`) + BigInt(paddedFraction || '0');
+  const magnitude = integer * BigInt(`1${'0'.repeat(targetScale)}`) + BigInt(paddedFraction || '0');
+  const negative = sign === '-' && magnitude !== 0n;
   return {
-    scaled,
-    canonical: `${integer.toString()}${targetScale > 0 ? `.${paddedFraction}` : ''}`,
+    scaled: negative ? -magnitude : magnitude,
+    canonical: `${negative ? '-' : ''}${integer}${targetScale > 0 ? `.${paddedFraction}` : ''}`,
   };
 };
 
@@ -168,14 +184,14 @@ export const salesPlanChannelCodeForPlanId = (
   return match?.[2] === periodMonth ? match[1] : undefined;
 };
 
-const validateSku = (sku: GeaSalesPlanSku) => {
-  const qty = parseUnsignedDecimal(sku.qty, 15, 3, 3);
-  const price = parseUnsignedDecimal(sku.price, 14, 4, 4);
+const validateSku = (sku: GeaSalesPlanSku, correction: boolean) => {
+  const qty = parseSubmitDecimal(sku.qty, 15, 3, 3);
+  const price = parseSubmitDecimal(sku.price, 14, 4, 4);
   return {
     item: {
       skuCode: validatePositiveLong(sku.skuCode),
       productCategName: validateText(sku.productCategName, 128),
-      baseQty: parseUnsignedDecimal(sku.baseQty, 15, 3, 3).canonical,
+      baseQty: parseSubmitDecimal(sku.baseQty, 15, 3, 3, correction).canonical,
       qty: qty.canonical,
       price: price.canonical,
     },
@@ -184,12 +200,10 @@ const validateSku = (sku: GeaSalesPlanSku) => {
   };
 };
 
-/** 重提请求必须由当前 GEA 来源重建，并用精确整数刻度校验数量、金额和边界。 */
 export const prepareSalesPlanResubmit = (
   source: SalesPlanResubmitSource,
   rows?: readonly SalesPlanWorkflowRow[],
 ): SalesPlanSubmitInput => {
-  // source 中的身份、价格、周期和路由字段均来自已重新读取的 GEA；调用方只能提供数量调整。
   const version: GeaSalesPlanVersion = source.detail.currentVersion;
   const nextStatus = salesPlanWorkflow(version.planTypeCode, rows).resubmit(version.status);
   const correction = version.orderType === 'Z';
@@ -204,7 +218,7 @@ export const prepareSalesPlanResubmit = (
     version.status > 9 ||
     !['M', 'Z'].includes(version.orderType ?? '') ||
     source.skus.length < 1 ||
-    source.skus.length > 5000
+    source.skus.length + (source.addedSkus?.length ?? 0) > 5000
   ) {
     return fail('sourceMismatch');
   }
@@ -232,26 +246,69 @@ export const prepareSalesPlanResubmit = (
   const skuCodes = new Set<string>();
   let totalQty = BigInt(0);
   let totalAmount = BigInt(0);
-  const items = source.skus.map((sku) => {
+  const items: GeaSalesPlanSubmitItem[] = source.skus.map((sku) => {
     if (sku.versionId !== version.id || skuCodes.has(sku.skuCode)) return fail('sourceMismatch');
     skuCodes.add(sku.skuCode);
-    const validated = validateSku(sku);
+    const validated = validateSku(sku, correction);
     if (correction) {
       const line = correctionLine(
         sku,
         correctionDecision(sku, 0, version.planTypeCode, true, rows),
       );
-      totalQty += parseUnsignedDecimal(line.qty, 15, 3, 3).scaled;
-      totalAmount += parseUnsignedDecimal(line.amount, 16, 2, 2).scaled;
-      return { ...validated.item, adjAddQty: line.addQty, adjCutQty: line.cutQty };
+      const confirmed = source.confirmedQuantities?.[sku.skuCode];
+      const confirmedQty =
+        confirmed === undefined ? undefined : parseSubmitDecimal(confirmed, 15, 3, 3).canonical;
+      if (confirmed !== undefined && (version.status === 6 || !salesPlanZeroBaselineSku(sku)))
+        return fail();
+      const quantity =
+        confirmedQty ??
+        (salesPlanZeroBaselineSku(sku) && version.status > 6
+          ? correctionConfirmedQuantity(sku, version.status, version.planTypeCode)
+          : line.qty);
+      totalQty += parseSubmitDecimal(quantity, 15, 3, 3).scaled;
+      totalAmount += parseSubmitDecimal(
+        correctionDecimal(quantity).mul(sku.price).toFixed(2),
+        16,
+        2,
+        2,
+      ).scaled;
+      return {
+        ...validated.item,
+        adjAddQty: line.addQty,
+        adjCutQty: line.cutQty,
+        ...(confirmedQty === undefined ? {} : { confirmedQty }),
+      };
     }
     totalQty += validated.qty;
     totalAmount += validated.roundedAmount;
     return validated.item;
   });
 
-  const versionQty = parseUnsignedDecimal(version.targetQty, 15, 3, 3).canonical;
-  const versionAmount = parseUnsignedDecimal(version.targetAmount, 16, 2, 2).canonical;
+  for (const addition of source.addedSkus ?? []) {
+    const skuCode = validatePositiveLong(addition.skuCode);
+    if (skuCodes.has(skuCode)) return fail('sourceMismatch');
+    skuCodes.add(skuCode);
+    const qty = parseSubmitDecimal(addition.qty, 15, 3, 3);
+    const price = parseSubmitDecimal(addition.price, 14, 4, 4);
+    if (price.scaled <= 0) return fail();
+    items.push({
+      skuCode,
+      productCategName: validateText(addition.productCategName, 128),
+      price: price.canonical,
+      baseQty: '0.000',
+      qty: correction ? '0.000' : qty.canonical,
+      useLatestSkuPrice: true,
+      ...(correction
+        ? version.status === 6
+          ? { adjAddQty: qty.canonical, adjCutQty: '0' }
+          : { adjAddQty: '0', adjCutQty: '0', confirmedQty: qty.canonical }
+        : {}),
+    });
+    totalQty += qty.scaled;
+    totalAmount += (qty.scaled * price.scaled + 50_000n) / 100_000n;
+  }
+  const versionQty = parseSubmitDecimal(version.targetQty, 15, 3, 3).canonical;
+  const versionAmount = parseSubmitDecimal(version.targetAmount, 16, 2, 2).canonical;
 
   return {
     request: {
@@ -444,6 +501,55 @@ export class SalesPlanSubmitAttempt {
     return this.invoke();
   }
 
+  resultConfirmed(detail: GeaSalesPlanDetail, sourceSkus: readonly GeaSalesPlanSku[]): boolean {
+    const input = this.input;
+    const command = this.command;
+    if (!input || !command) return false;
+    const current = detail.currentVersion;
+    if (
+      current.planId !== input.expected.planId ||
+      current.id === input.expected.previousVersionId ||
+      current.seq !== input.expected.nextSeq ||
+      !current.effective ||
+      (this.receipt &&
+        (!validSubmitReceipt(input, command.requestId, this.receipt) ||
+          this.receipt.seq !== input.expected.nextSeq ||
+          ![input.expected.nextStatus, 10].includes(this.receipt.status) ||
+          this.receipt.versionId !== current.id)) ||
+      !detail.versions.some(
+        (version) =>
+          version.id === input.expected.previousVersionId &&
+          version.planId === current.planId &&
+          !version.effective,
+      ) ||
+      !detail.logs.some(
+        (log) =>
+          log.planId === current.planId &&
+          log.versionId === current.id &&
+          log.requestId === command.requestId &&
+          log.actionCode === 'RESUBMIT',
+      )
+    )
+      return false;
+    if (current.status === 10) return true;
+    return (
+      current.status === input.expected.nextStatus &&
+      salesPlanResubmitReadbackMatches(
+        input.expected.previousVersionId,
+        {
+          planId: current.planId,
+          versionId: current.id,
+          seq: current.seq,
+          status: current.status,
+          requestId: command.requestId,
+        },
+        detail,
+        input.request,
+        sourceSkus,
+      )
+    );
+  }
+
   private invoke(): Promise<GeaSalesPlanSubmitReceipt> {
     const command = this.command;
     const input = this.input;
@@ -481,10 +587,9 @@ export class SalesPlanSubmitAttempt {
   }
 }
 
-/** 刷新队列前确认新的生效版本及其重提日志。 */
 export const salesPlanResubmitReadbackMatches = (
   previousVersionId: string,
-  receipt: GeaSalesPlanSubmitReceipt,
+  receipt: Pick<GeaSalesPlanSubmitReceipt, 'planId' | 'versionId' | 'seq' | 'status' | 'requestId'>,
   detail: GeaSalesPlanDetail,
   request?: GeaSalesPlanSubmitRequest,
   sourceSkus?: readonly GeaSalesPlanSku[],
@@ -507,7 +612,9 @@ export const salesPlanResubmitReadbackMatches = (
     const matches = request.items.every((item) => {
       const sku = detail.skus.find((row) => row.skuCode === item.skuCode);
       const source = sourceSkus.find((row) => row.skuCode === item.skuCode);
-      if (!sku || !source || sku.versionId !== receipt.versionId) return false;
+      if (!sku || sku.versionId !== receipt.versionId) return false;
+      if (item.useLatestSkuPrice) return verifySalesPlanAddedSkus(detail, [item], request.status);
+      if (!source) return false;
       try {
         if (
           !(['qty', 'price', 'baseQty'] as const).every((field) =>
@@ -548,6 +655,27 @@ export const salesPlanResubmitReadbackMatches = (
         (s) => s.skuCode === item.skuCode && s.versionId === receipt.versionId,
       );
       if (!sku) return false;
+      const source = sourceSkus?.find((row) => row.skuCode === item.skuCode);
+      if (!item.useLatestSkuPrice && item.confirmedQty !== undefined) {
+        try {
+          if (!source || !correctionDecimal(sku.price).eq(correctionDecimal(source.price)))
+            return false;
+        } catch {
+          return false;
+        }
+      }
+      if (item.useLatestSkuPrice || item.confirmedQty !== undefined) {
+        const qty = request.status === 1 ? item.adjAddQty : item.confirmedQty;
+        return (
+          qty !== undefined &&
+          verifySalesPlanAddedSkus(
+            detail,
+            [{ skuCode: item.skuCode, qty }],
+            request.status,
+            item.useLatestSkuPrice ? 'new' : 'existing',
+          )
+        );
+      }
       try {
         if (
           !['qty', 'price', 'baseQty', 'adjAddQty', 'adjCutQty'].every((field) =>
@@ -560,10 +688,14 @@ export const salesPlanResubmitReadbackMatches = (
       } catch {
         return false;
       }
-      return ['region', 'province', 'area', 'category'].every((role) =>
-        ['AdjAddQty', 'AdjCutQty', 'ConfirmedQty', 'ConfirmedAmount'].every(
-          (suffix) => sku[(role + suffix) as keyof GeaSalesPlanSku] == null,
-        ),
+      return (['region', 'province', 'area', 'category'] as const).every((role, index) =>
+        (['AdjAddQty', 'AdjCutQty', 'ConfirmedQty', 'ConfirmedAmount'] as const).every((suffix) => {
+          const field = `${role}${suffix}` as const;
+          const expected = index < request.status - 1 ? source?.[field] : null;
+          return expected == null
+            ? sku[field] == null
+            : sku[field] != null && correctionDecimal(sku[field]).eq(expected);
+        }),
       );
     });
     if (!matches) return false;

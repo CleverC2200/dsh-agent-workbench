@@ -39,34 +39,33 @@ class BaseDetailMetrics(unittest.TestCase):
     def tree(self, name):
         return sqlglot.parse_one(self.config['queries'][name]['request']['sql'], read='postgres')
 
-    def test_shortage_precedes_inventory_and_missing_target_in_every_page_path(self):
-        self.db.execute('CREATE TABLE stock(inventory REAL,target REAL)')
-        self.db.execute('CREATE TABLE pending(shortage REAL,invalid INTEGER)')
-        self.db.execute('CREATE TABLE presence(source_order_count INTEGER)')
-        for name in ['page.sku-detail', 'page.sku-detail.count', 'page.sku-detail.atomic']:
-            tree = self.tree(name)
-            scopes = [c for c in tree.find_all(exp.CTE) if c.alias == 'stock_rows']
-            for scope in scopes:
-                risk = next(e for e in scope.this.expressions if e.alias == 'risk')
-                sql = 'SELECT ' + risk.sql(dialect='sqlite') + ' FROM stock s CROSS JOIN pending o CROSS JOIN presence p'
-                for inventory, target, shortage, invalid, expected in [
-                    (100, 10, 20, 0, '缺货'), (1, 10, 20, 0, '缺货'),
-                    (100, None, 20, 0, '缺货'), (1, 10, 0, 0, '库存偏低'),
-                    (100, 10, 0, 0, '库存偏高'), (100, None, 0, 0, '无目标'),
-                    (10, 10, 0, 0, '正常'), (None, 10, 0, 0, '-'),
-                    (100, 10, None, 1, '库存偏高'),
-                ]:
-                    for table in ['stock', 'pending', 'presence']:
-                        self.db.execute('DELETE FROM ' + table)
-                    self.db.execute('INSERT INTO stock VALUES (?,?)', (inventory, target))
-                    self.db.execute('INSERT INTO pending VALUES (?,?)', (shortage, invalid))
-                    self.db.execute('INSERT INTO presence VALUES (1)')
-                    self.assertEqual(self.db.execute(sql).fetchone()[0], expected, (name, expected))
-            for select in tree.find_all(exp.Select):
-                where = select.args.get('where')
-                if where and 'gea_p3001' in where.sql():
-                    self.assertIn('s.risk', where.sql())
-                    self.assertNotIn('s.target', where.sql())
+    def test_stock_status_uses_turnover_gap_in_every_page_path(self):
+        self.db.execute('CREATE TABLE stock(inventory REAL,target REAL,daily_demand REAL)')
+        for prefix in ['', 'snapshot.']:
+            source = 'm' if prefix else 's'
+            for suffix in ['page.sku-detail', 'page.sku-detail.count', 'page.sku-detail.atomic']:
+                name = prefix + suffix
+                tree = self.tree(name)
+                scopes = [c for c in tree.find_all(exp.CTE) if c.alias == 'stock_rows']
+                self.assertTrue(scopes)
+                for scope in scopes:
+                    risk = next(e for e in scope.this.expressions if e.alias == 'risk')
+                    sql = 'SELECT ' + risk.sql(dialect='sqlite') + ' FROM stock ' + source
+                    for inventory, target, demand, expected in [
+                        (6, 10, 1, '库存偏低'), (7, 10, 1, '正常'),
+                        (13, 10, 1, '正常'), (14, 10, 1, '库存偏高'),
+                        (100, None, 1, '无目标'), (None, 10, 1, '无目标'),
+                        (10, 0, 1, '无目标'), (10, 10, 0, '无目标'),
+                        (10, 10, None, '无目标'),
+                    ]:
+                        self.db.execute('DELETE FROM stock')
+                        self.db.execute('INSERT INTO stock VALUES (?,?,?)', (inventory, target, demand))
+                        self.assertEqual(self.db.execute(sql).fetchone()[0], expected, (name, expected))
+                for select in tree.find_all(exp.Select):
+                    where = select.args.get('where')
+                    if where and 'gea_p3001' in where.sql():
+                        self.assertIn('s.risk', where.sql())
+                        self.assertNotIn('s.target', where.sql())
 
     def test_child_risk_counts_do_not_cancel_and_age_excludes_invalid_or_nonpositive_batches(self):
         self.db.execute('CREATE TABLE inventory_batch_ages (belong_base TEXT, material_code TEXT, material_name TEXT, live_qty REAL, available_qty REAL, pack_unit_qty REAL, age_days REAL)')
@@ -75,8 +74,8 @@ class BaseDetailMetrics(unittest.TestCase):
             ('郑州','S','商品',100,100,0,None), ('郑州','S','商品',-50,0,0,900),
             ('郑州','S','商品',0,0,0,1000),
         ])
-        self.db.execute('CREATE TABLE fixture(inventory REAL,target REAL,age_weighted_sum REAL,age_qty REAL)')
-        self.db.executemany('INSERT INTO fixture VALUES (?,?,?,?)', [(10,20,200,10),(30,20,2400,30),(100,None,0,0)])
+        self.db.execute('CREATE TABLE fixture(inventory REAL,target REAL,daily_demand REAL,age_weighted_sum REAL,age_qty REAL)')
+        self.db.executemany('INSERT INTO fixture VALUES (?,?,?,?,?)', [(10,20,2,200,10),(30,20,2,2400,30),(100,None,2,0,0),(22,20,2,0,0)])
         for name in ['page.dashboard-groups', 'page.structure-groups']:
             tree = self.tree(name)
             batch = next(c.this for c in tree.find_all(exp.CTE) if c.alias == 'base_batch_stock')

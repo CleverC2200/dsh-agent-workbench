@@ -9,6 +9,8 @@ const quantity = z.union([
 ]);
 const rowSchema = z.object({
   level: z.string().nullable(),
+  product_categ_name: z.string().nullable().optional(),
+  weighted_age: quantity.nullable().optional(),
   material_code: z.string().nullable(),
   material_name: z.string().nullable(),
   total_qty: quantity,
@@ -31,7 +33,6 @@ const rowSchema = z.object({
 });
 export type BatchAgeRow = z.infer<typeof rowSchema>;
 
-/** One snapshot lookup and one atomic aggregate/page; never download all batches. */
 export async function readBatchAge(
   fallback: AgentSqlConfig,
   input: {
@@ -101,7 +102,6 @@ export async function readBatchAge(
   };
 }
 
-/** Ratios use the positive quantity with known batch ages, not the SKU's maximum age. */
 export function batchAgeShare(value: unknown, denominator: unknown): string {
   const qty = quantity.nullable().safeParse(value);
   const total = quantity.nullable().safeParse(denominator);

@@ -2,12 +2,19 @@ import assert from 'node:assert/strict';
 import { readFile } from '../helpers/prepared-assets.mjs';
 import { injectSqlConfig } from '../../src/sql-config-document.ts';
 import { makeRequest } from '../../business/shared/configured-query-client.mjs';
-// These historical layout fixtures exercise direct-source UI behavior. Daily-summary routing
-// is covered separately with the unmodified production config and real batch responses.
+
 export function directSourceFixture(config) {
   const fixture = structuredClone(config);
   delete fixture.dailySummary;
   for (const query of Object.values(fixture.queries)) delete query.summaryRoute;
+  const baseOrders = fixture.queries['snapshot.page.current-orders'];
+  if (baseOrders) {
+    assert.equal(baseOrders.parameterSpec.gea_p90001.name, 'summary_batch_id');
+    assert.ok(baseOrders.request.sql.includes(':gea_p90001'));
+    delete baseOrders.parameterSpec.gea_p90001;
+    delete baseOrders.request.parameters.gea_p90001;
+    baseOrders.request.sql = baseOrders.request.sql.replace(':gea_p90001', "'fixture-batch'");
+  }
   return fixture;
 }
 export async function configuredPageHtml(id) {
@@ -17,9 +24,11 @@ export async function configuredPageHtml(id) {
     directSourceFixture(config),
   );
 }
-/** Synthetic external rows for the current config protocol; never shipped or used for authorization. */
+
 export async function configuredWire(id) {
-  const config = JSON.parse(await readFile(`lib/business/inventory-${id}/sql.config.json`, 'utf8'));
+  const config = directSourceFixture(
+    JSON.parse(await readFile(`lib/business/inventory-${id}/sql.config.json`, 'utf8')),
+  );
   return (payload) => {
     assert.deepEqual(
       Object.keys(payload)
@@ -71,6 +80,7 @@ export async function configuredWire(id) {
             belong_base: '华东',
             stat_date: date,
             stock_date: date,
+            source_date: date,
             health_date: date,
             upload_date: date,
             earliest_upload: date,
@@ -117,6 +127,8 @@ export async function configuredWire(id) {
         { length: Math.max(0, Math.min(p.page_size ?? 10, total - offset)) },
         (_, i) => makeRow(offset + i),
       );
+    if (payload.queryId === 'calendar.target_plan_versions')
+      rows = [{ month: p.plan_months[0], inventory_version: '月初', usable_plan_rows: 1 }];
     if (payload.queryId.startsWith('category-tree.')) {
       const organization = payload.queryId.endsWith('customer')
         ? '河南省区'
@@ -158,6 +170,17 @@ export async function configuredWire(id) {
         available_qty: location_type === '分仓' ? 0 : 5500,
       }));
     }
+    if (id === 'fc' && payload.queryId === 'branch-warehouse.directory')
+      rows = [{ warehouse_code: '001', warehouse_name: '上海分仓', base: '华东' }];
+    if (payload.queryId === 'snapshot.page.current-orders')
+      rows = [
+        {
+          ...makeRow(0),
+          snapshot_date: date,
+          category: p.group_category ? '汤圆' : null,
+          allocated: 0,
+        },
+      ];
     if (payload.queryId.startsWith('current-shortage.')) {
       const types = ['qll', 'apsplan'].includes(id)
         ? ['基地', '分仓']

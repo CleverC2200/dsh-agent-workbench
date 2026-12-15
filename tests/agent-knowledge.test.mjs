@@ -196,30 +196,69 @@ test('Markdown link examples inside code are preserved without becoming active r
   assert.equal(result.status, 0, result.stderr);
 });
 
-test('official core build refuses absent SDK before generating any output', (t) => {
-  const { root } = fixture(t);
-  mkdirSync(resolve(root, 'scripts'));
-  for (const file of ['build.mjs', 'build-output.mjs', 'verify-official-input.mjs']) {
-    writeFileSync(
-      resolve(root, 'scripts', file),
-      readFileSync(resolve(import.meta.dirname, '../scripts', file)),
-    );
-  }
+test('comment-only comparison accepts declaration cleanup and does not treat URLs as protected comments', (t) => {
+  const { root, run } = fixture(t);
+  mkdirSync(resolve(root, 'src'));
+  writeFileSync(resolve(root, 'src/assets.d.ts'), '/** CSS import. */\ndeclare module "*.css";\n');
   writeFileSync(
-    resolve(root, 'tsconfig.official.json'),
-    JSON.stringify({
-      compilerOptions: { paths: { '@deepseek-ai/cordis': ['missing/lib/types/index.d.ts'] } },
-    }),
+    resolve(root, 'src/url.ts'),
+    'export const url = "https://example.invalid/@license"; // explanation\n',
   );
-  const result = spawnSync(process.execPath, ['scripts/build.mjs', '--target', 'core'], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, DSH_TYPECHECK_PROJECT: 'tsconfig.official.json' },
-  });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /OFFICIAL_MATERIAL_REQUIRED/);
-  assert.equal(existsSync(resolve(root, 'lib')), false);
+  writeFileSync(
+    resolve(root, 'src/optional.ts'),
+    'export function optional() { try { return 1; } catch {\n// optional observation\n} }\n',
+  );
+  git(root, 'init', '-q');
+  git(root, 'add', '.');
+  git(
+    root,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '-qm',
+    'declarations and URLs',
+  );
+  const ref = git(root, 'rev-parse', 'HEAD');
+  writeFileSync(resolve(root, 'src/assets.d.ts'), 'declare module "*.css";\n');
+  writeFileSync(
+    resolve(root, 'src/url.ts'),
+    'export const url = "https://example.invalid/@license";\n',
+  );
+  writeFileSync(
+    resolve(root, 'src/optional.ts'),
+    'export function optional() { try { return 1; } catch {} }\n',
+  );
+  const result = run(['--compare-ref', ref]);
+  assert.equal(result.status, 0, result.stderr);
 });
+
+for (const target of ['plugin', 'core'])
+  test(`${target} build refuses absent SDK before generating any output`, (t) => {
+    const { root } = fixture(t);
+    mkdirSync(resolve(root, 'scripts'));
+    for (const file of ['build.mjs', 'build-output.mjs', 'verify-official-input.mjs']) {
+      writeFileSync(
+        resolve(root, 'scripts', file),
+        readFileSync(resolve(import.meta.dirname, '../scripts', file)),
+      );
+    }
+    writeFileSync(
+      resolve(root, 'tsconfig.official.json'),
+      JSON.stringify({
+        compilerOptions: { paths: { '@deepseek-ai/cordis': ['missing/lib/types/index.d.ts'] } },
+      }),
+    );
+    const result = spawnSync(process.execPath, ['scripts/build.mjs', '--target', target], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, DSH_TYPECHECK_PROJECT: 'tsconfig.official.json' },
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /OFFICIAL_MATERIAL_REQUIRED/);
+    assert.equal(existsSync(resolve(root, 'lib')), false);
+  });
 
 test('a compact pnpm command for a removed target is refused', (t) => {
   const { root, run } = fixture(t);
@@ -354,6 +393,12 @@ test('cold source admission defers generated exports while prepared admission st
   writeFileSync(resolve(root, 'lib/new-api.mjs'), 'export const value = 1;\n');
   assert.notEqual(run(['--exports-only']).status, 0);
   writeFileSync(resolve(root, 'lib/new-api.d.mts'), 'export declare const value: 1;\n');
+  config.paths = ['src/missing-path.ts'];
+  config.scripts = ['missing-command'];
+  assert.match(run(['--source-only']).stderr, /AGENT_REFERENCE_MISSING.*missing-path/);
+  config.paths = [];
+  assert.match(run(['--source-only']).stderr, /AGENT_COMMAND_MISSING.*missing-command/);
+  config.paths = ['src/missing-path.ts'];
   assert.equal(run(['--exports-only']).status, 0);
   assert.notEqual(run(['--source-only', '--exports-only']).status, 0);
 });

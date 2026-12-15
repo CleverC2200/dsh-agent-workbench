@@ -1,3 +1,5 @@
+import { renderTablePagination } from './report-page.js';
+import { matchesCategories } from './category-filter.js';
 import { ready } from '../../../business/shared/channel.js';
 import { hasMpsSource } from './master-data.js';
 import { readSourceTable } from './source-tables.js';
@@ -16,14 +18,20 @@ export function createPlanRates(react, { Dialog, table, downloadCsv }) {
     '父级计划量',
     '计划占比',
   ];
-  return function PlanRates({ draft, update, active, workflow }) {
+  return function PlanRates({ draft, update, active, needed, workflow, selectedCategories = [] }) {
     const [preview, setPreview] = react.useState(false);
     const [dimension, setDimension] = react.useState('大类+物料组');
     const [page, setPage] = react.useState(0);
+    const section = react.useRef(null);
+    const [visible, setVisible] = react.useState(false);
     const controller = react.useRef(null);
     const state = draft.planRatesRead;
     const current = state?.status === 'ready' && state.month === draft.month;
-    const rows = current ? planRatePreviewRows(workflow) : [];
+    const rows = current
+      ? planRatePreviewRows(workflow).filter((row) =>
+          matchesCategories(row['大类'], selectedCategories),
+        )
+      : [];
     const selected = rows.filter((row) => row['维度类型'] === dimension);
     const pageIndex = Math.min(page, Math.max(0, Math.ceil(selected.length / 25) - 1));
     const busy = state?.status === 'loading';
@@ -44,17 +52,31 @@ export function createPlanRates(react, { Dialog, table, downloadCsv }) {
           update({ planRatesRead: { status: 'failed', month: draft.month, error: error.message } });
       }
     };
+    const requested = needed || visible;
+    react.useEffect(() => {
+      if (!active || requested || !section.current) return;
+      const observer = new IntersectionObserver(([entry]) => {
+        if (entry.isIntersecting) setVisible(true);
+      });
+      observer.observe(section.current);
+      return () => observer.disconnect();
+    }, [active, requested]);
     react.useEffect(() => {
       let current = true;
-      if (active && hasMpsSource())
+      if (active && requested && hasMpsSource())
         ready.then(() => {
-          if (current) void load();
+          if (
+            current &&
+            (!controller.current || controller.current.signal.aborted) &&
+            (!state || state.month !== draft.month || ['unread', 'loading'].includes(state.status))
+          )
+            void load();
         });
       return () => {
         current = false;
         controller.current?.abort();
       };
-    }, [active, draft.month]);
+    }, [active, requested, draft.month]);
     const display = (row) => ({
       ...row,
       计划占比:
@@ -67,7 +89,7 @@ export function createPlanRates(react, { Dialog, table, downloadCsv }) {
     });
     return h(
       'section',
-      { className: 'dc-card dc-parameter', 'aria-label': '销售提报占比' },
+      { ref: section, className: 'dc-card dc-parameter', 'aria-label': '销售提报占比' },
       h(
         'div',
         { className: 'dc-card-head' },
@@ -122,6 +144,7 @@ export function createPlanRates(react, { Dialog, table, downloadCsv }) {
             footer: h(
               'button',
               {
+                className: 'mps-download',
                 disabled: !rows.length,
                 onClick: () => downloadCsv(`销售提报占比-${draft.month}.csv`, columns, rows),
               },
@@ -149,20 +172,12 @@ export function createPlanRates(react, { Dialog, table, downloadCsv }) {
           ),
           table(columns, selected.slice(pageIndex * 25, (pageIndex + 1) * 25).map(display)),
           !selected.length && h('p', {}, '当前月份和维度没有源记录。'),
-          h(
-            'div',
-            { className: 'dc-pagination' },
-            h('span', {}, `共${selected.length}条，第${pageIndex + 1}页`),
-            h('button', { disabled: !pageIndex, onClick: () => setPage(pageIndex - 1) }, '上一页'),
-            h(
-              'button',
-              {
-                disabled: (pageIndex + 1) * 25 >= selected.length,
-                onClick: () => setPage(pageIndex + 1),
-              },
-              '下一页',
-            ),
-          ),
+          renderTablePagination(h, {
+            label: '销售提报率',
+            page: pageIndex,
+            total: selected.length,
+            onPageChange: setPage,
+          }),
         ),
     );
   };

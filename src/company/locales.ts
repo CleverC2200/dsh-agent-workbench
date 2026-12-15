@@ -47,7 +47,6 @@ export const passwordLoginCopy = {
   ],
 } as const;
 
-/** 独立销售计划页面使用的本地化文案。 */
 const copy = {
   workspaceDirectoryTitle: ['先选择工作文件夹', 'Choose a working folder'],
   workspaceDirectoryDescription: [
@@ -63,6 +62,7 @@ const copy = {
   menuOrders: ['订单管理', 'Orders'],
   menuSupplyPage: ['产销协同工作台', 'Supply collaboration workbench'],
   menuCategoryPage: ['计划管理工作台', 'Planning management workbench'],
+  menuSalesDashboard: ['销售计划工作台', 'Sales planning dashboard'],
   menuSalesPage: ['销售计划', 'Sales plan'],
   menuMpsPage: ['主生产计划(MPS)(开发中)', 'Master production schedule (in development)'],
   menuFullInventoryPage: ['全链库存工作台', 'Full-chain inventory workbench'],
@@ -72,7 +72,7 @@ const copy = {
   menuCustomerInventoryPage: ['客户库存(开发中)', 'Customer inventory (in development)'],
   menuDealerAssistantPage: ['经销商经营助手(开发中)', 'Dealer assistant (in development)'],
   menuDealerReplenishmentPage: ['经销商补货', 'Dealer replenishment'],
-  menuOrderPage: ['订单工作台(开发中)', 'Order workbench (in development)'],
+  menuOrderPage: ['订单工作台', 'Order workbench'],
   menuFulfillmentPage: ['订单履约(开发中)', 'Order fulfillment (in development)'],
   businessCatalogEmpty: [
     '暂未获取到可用应用，可刷新或联系管理员。原因暂无法确定。',
@@ -432,7 +432,11 @@ const copy = {
   mpsPlanWorkbench: ['主生产计划(MPS)', 'MPS workbench'],
   apiLog: ['接口日志', 'API logs'],
   inboxNotConnected: ['消息待办接口尚未接入', 'Message inbox service is not connected'],
-  messageInbox: ['消息待办', 'Message inbox'],
+  messageInbox: ['消息中心', 'Message center'],
+  newInboxMessages: ['有新消息', 'New messages'],
+  sidebarUpdateReminders: ['更新提醒', 'Update reminders'],
+  previousReminder: ['上一条提醒', 'Previous reminder'],
+  nextReminder: ['下一条提醒', 'Next reminder'],
   agentPanel: ['需求预测', 'Demand forecast'],
   agentPanelModel: ['GEA Personal Model · 只读分析', 'GEA Personal Model · read-only analysis'],
   agentPanelHelp: [

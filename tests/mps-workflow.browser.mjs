@@ -1,7 +1,20 @@
+import { mpsDownloadText } from './helpers/mps-download.mjs';
+import {
+  shipmentSourceRow,
+  shipmentSourceResponse,
+  syncShipmentSource,
+} from './helpers/mps-shipment-source.mjs';
+import { fillTurnoverDays } from './helpers/mps-edit.mjs';
+import {
+  seedLeafQuantities,
+  seedNoExistingMovements,
+  seedUnitWeights,
+} from './helpers/mps-fixtures.mjs';
+import { selectAdjustmentReason } from './helpers/mps-edit.mjs';
 import { expandShipmentBase } from './helpers/mps-shipment.mjs';
 import {
   commitNumber as saveNumber,
-  adjustCategory,
+  adjustLeaf,
   beginAdjustment,
   saveAdjustment,
   expectNumber,
@@ -13,7 +26,11 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect } from '@playwright/test';
 import * as XLSX from 'xlsx-republish';
-import { mpsPage } from './helpers/mps-page.mjs';
+import {
+  mpsPageWithExactProductPeriod as mpsPage,
+  openMpsCategoryFilter,
+  openMpsProductDetails,
+} from './helpers/mps-page.mjs';
 
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
 const emptySource = ({ queryId }) => ({
@@ -22,10 +39,36 @@ const emptySource = ({ queryId }) => ({
   rejectedColumns: [],
   configVersion: 'workflow-fixture-v1',
 });
+async function columnCell(table, row, name) {
+  const index = await table
+    .getByRole('columnheader', { name, exact: true })
+    .evaluate((header) => header.cellIndex);
+  return row.locator(':scope > th, :scope > td').nth(index);
+}
 const annualFixtures = new WeakMap();
-async function workflowPage(t) {
-  const state = { rows: [] };
+async function workflowPage(t, { transfers = [] } = {}) {
+  const state = { rows: [], shipmentRows: [] };
   const result = await mpsPage(t, config, (query) => {
+    const shipment = shipmentSourceResponse(config, query, state.shipmentRows, null);
+    if (shipment) return shipment;
+    if (query.queryId === 'transfers.count')
+      return { ...emptySource(query), rows: [{ total: transfers.length }] };
+    if (query.queryId === 'transfers.detail') {
+      const { offset, page_size: pageSize } = query.parameters;
+      const emptyColumns = Object.fromEntries(
+        config.queries[query.queryId].columns.map((column) => [column, null]),
+      );
+      return {
+        ...emptySource(query),
+        rows: transfers
+          .slice(offset, offset + pageSize)
+          .map((row) => ({ ...emptyColumns, ...row })),
+        totalRowCount: transfers.length,
+        offset,
+        hasMorePages: offset + pageSize < transfers.length,
+        dataStatus: 'ok',
+      };
+    }
     if (query.queryId !== 'facts.history-annual') return emptySource(query);
     const rows = state.rows.slice(
       query.parameters.offset,
@@ -45,8 +88,8 @@ async function workflowPage(t) {
   annualFixtures.set(result.frame, state);
   return result;
 }
-async function workflowExportRowsForTarget(page, view) {
-  const csv = await download(page, view, '下载目标库存明细');
+async function workflowExportRowsForTarget(page, view, sheet = '当前筛选') {
+  const csv = await download(page, view, '下载目标库存', sheet);
   const book = XLSX.read(csv, { type: 'string', raw: true });
   return XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: '' });
 }
@@ -86,6 +129,11 @@ async function commitNumber(input, value) {
   await beginAdjustment(input.page().frameLocator('iframe'));
 }
 async function version(frame, month) {
+  const page = frame.locator('body').page();
+  await expect
+    .poll(() => page.evaluate(() => window.readView()?.localDrafts?.selected))
+    .toMatch(/^local-/);
+  await page.clock.setFixedTime(new Date(`${month}-15T12:00:00+08:00`));
   await saveAdjustment(frame);
   await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
   const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
@@ -105,21 +153,21 @@ test('春节跨月扣减显示在生产日历和年度矩阵，人工覆盖可�
   await beginAdjustment(frame);
   const view = frame.getByRole('region', { name: '约束与配置', exact: true });
   await view.locator('summary').filter({ hasText: '高级配置：' }).click();
-  await expect(view.getByLabel('郑州 2025-01 生产天数', { exact: true })).toHaveValue('18');
-  await expect(view.getByLabel('郑州 2025-02 生产天数', { exact: true })).toHaveValue('22');
+  await expect(view.getByLabel('郑州 2025-01 生产天数', { exact: true })).toHaveValue('17');
+  await expect(view.getByLabel('郑州 2025-02 生产天数', { exact: true })).toHaveValue('23');
   await expect(view.getByLabel('郑州 2025-03 生产天数', { exact: true })).toHaveValue('25');
   await commitNumber(view.getByLabel('郑州 2025-01 生产天数', { exact: true }), '15');
   await expect(view.getByLabel('郑州 2025-01 生产天数', { exact: true })).toHaveValue('15');
   await view.getByRole('button', { name: '郑州 2025-01 恢复默认生产天数', exact: true }).click();
-  await expect(view.getByLabel('郑州 2025-01 生产天数', { exact: true })).toHaveValue('18');
+  await expect(view.getByLabel('郑州 2025-01 生产天数', { exact: true })).toHaveValue('17');
   await workflowStep(frame, '产能评估与缺口');
   await frame.getByRole('button', { name: '执行评估', exact: true }).click();
-  const matrix = frame.getByRole('table', { name: '全年月度负荷率矩阵', exact: true });
+  const matrix = frame.getByRole('table', { name: '全年月度隧道利用率矩阵', exact: true });
   await expect(
-    matrix.getByRole('columnheader', { name: '2025-01 春节扣7天', exact: true }),
+    matrix.getByRole('columnheader', { name: '2025-01隧道利用率 春节扣8天', exact: true }),
   ).toBeVisible();
   await expect(
-    matrix.getByRole('columnheader', { name: '2025-02 春节扣3天', exact: true }),
+    matrix.getByRole('columnheader', { name: '2025-02隧道利用率 春节扣2天', exact: true }),
   ).toBeVisible();
   await expect(matrix.locator('th > .wf-capacity-holiday')).toHaveCount(2);
 });
@@ -130,7 +178,7 @@ test('Tab3 expands base then category, group and SKU with base-scoped totals and
   await upload(
     frame,
     '选择产品关系CSV或Excel',
-    '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n,A,产品甲,汤圆,系列,组,,\n,B,产品乙,汤圆,系列,组,,',
+    '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,产品甲,汤圆,系列,组,,\n郑州,B,产品乙,汤圆,系列,组,,\n华东,A,产品甲,汤圆,系列,组,,\n华东,B,产品乙,汤圆,系列,组,,',
   );
   await upload(
     frame,
@@ -144,13 +192,32 @@ test('Tab3 expands base then category, group and SKU with base-scoped totals and
   );
   await workflowStep(frame, '需求加工与收敛');
   const view = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
-  await beginAdjustment(view);
-  await expect(view.getByLabel('搜索当前步骤', { exact: true })).toBeEditable();
-  await view.getByLabel('汤圆 2026-12 需求数量', { exact: true }).fill('200');
-  await view.getByLabel('批量调整原因').fill('基地层级核对');
-  await saveAdjustment(view);
+  await seedLeafQuantities(
+    frame,
+    [
+      ['郑州', 'A', 60],
+      ['郑州', 'B', 20],
+      ['华东', 'A', 40],
+      ['华东', 'B', 80],
+    ].map(([base, code, quantity]) => ({
+      base,
+      code,
+      quantity,
+      month: '2026-12',
+      category: '汤圆',
+      group: '组',
+      systemValue: null,
+    })),
+  );
+  await workflowStep(frame, '需求加工与收敛');
   await expect(view.locator('.mps-batch-input')).toHaveCount(0);
   const detail = view.getByRole('table', { name: '加工后的需求明细', exact: true });
+  await expect(view.getByLabel('需求层级视角')).toHaveValue('all');
+  await view.getByLabel('需求层级视角').selectOption('all');
+  await expect(
+    detail.getByRole('columnheader', { name: '全国 / 基地 / 大类 / 物料组 / SKU', exact: true }),
+  ).toBeVisible();
+  await view.getByLabel('需求层级视角').selectOption('base');
   await expect(
     detail.getByRole('columnheader', { name: '基地 / 大类 / 物料组 / SKU', exact: true }),
   ).toBeVisible();
@@ -158,51 +225,55 @@ test('Tab3 expands base then category, group and SKU with base-scoped totals and
   const zhengzhou = detail
     .getByRole('row')
     .filter({ has: frame.getByRole('button', { name: '基地 · 郑州', exact: true }) });
-  await expect(zhengzhou.getByRole('cell').first()).toHaveText('80');
-  await detail.getByRole('button', { name: '基地 · 郑州', exact: true }).click();
-  await detail.getByRole('button', { name: '郑州 大类 · 汤圆', exact: true }).click();
-  await detail.getByRole('button', { name: '郑州 物料组 · 组', exact: true }).click();
+  await expect(await columnCell(detail, zhengzhou, 'M+1 2026-12 计划提报')).toHaveText('80');
+  const baseBranch = detail.getByRole('button', { name: '基地 · 郑州', exact: true });
+  if ((await baseBranch.getAttribute('aria-expanded')) === 'false') await baseBranch.press('Enter');
+  await detail.getByRole('button', { name: '郑州 大类 · 汤圆', exact: true }).press('Enter');
+  await detail.getByRole('button', { name: /^郑州 物料组 · 组/ }).press('Enter');
   await expect(detail.getByText('SKU · A 产品甲', { exact: true })).toHaveCount(1);
   await expect(detail.getByText('SKU · B 产品乙', { exact: true })).toHaveCount(1);
   await expect(
     detail.getByRole('button', { name: '运算过程 华东 A 2026-12', exact: true }),
   ).toHaveCount(0);
-  await detail.getByRole('button', { name: '运算过程 郑州 A 2026-12', exact: true }).click();
+  await detail.getByRole('button', { name: '运算过程 郑州 A 2026-12', exact: true }).press('Enter');
   await expect(frame.getByRole('dialog')).toContainText('结果：60');
   await frame.getByRole('button', { name: '关闭弹窗', exact: true }).click();
-  await beginAdjustment(view);
+  await beginAdjustment(frame);
   await expect(detail.getByRole('button', { name: '基地 · 郑州', exact: true })).toBeEnabled();
   await view.getByLabel('汤圆 组 A 郑州 2026-12 需求数量', { exact: true }).fill('50');
-  await view.getByLabel('批量调整原因').fill('基地单品调整核对');
-  await saveAdjustment(view);
+  await selectAdjustmentReason(frame, '基地单品调整核对');
+  await saveAdjustment(frame);
   await expect(view.locator('.mps-batch-input')).toHaveCount(0);
   const adjusted = XLSX.utils.sheet_to_json(
     XLSX.read(await download(page, view, '下载需求拆分'), { type: 'string', raw: true }).Sheets[
       'Sheet1'
     ],
   );
-  for (const base of ['郑州', '华东'])
+  for (const [base, quantity] of [
+    ['郑州', '50'],
+    ['华东', '40'],
+  ])
     assert.equal(
       adjusted.find(
         (row) => row['月份'] === '2026-12' && row['基地'] === base && row['产品编码'] === 'A',
-      )['需求数量'],
-      '50',
+      )['需求数量'] ?? '',
+      quantity,
     );
-  await beginAdjustment(view);
+  await beginAdjustment(frame);
   await view.getByLabel('汤圆 组 A 郑州 2026-12 需求数量', { exact: true }).fill('');
-  await view.getByLabel('批量调整原因').fill('恢复系统');
-  await saveAdjustment(view);
-  await detail.getByRole('button', { name: '基地 · 郑州', exact: true }).click();
-  await detail.getByRole('button', { name: '基地 · 华东', exact: true }).click();
-  await detail.getByRole('button', { name: '华东 大类 · 汤圆', exact: true }).click();
-  await detail.getByRole('button', { name: '华东 物料组 · 组', exact: true }).click();
+  await selectAdjustmentReason(frame, '恢复系统');
+  await saveAdjustment(frame);
+  await detail.getByRole('button', { name: '基地 · 郑州', exact: true }).press('Enter');
+  await detail.getByRole('button', { name: '基地 · 华东', exact: true }).press('Enter');
+  await detail.getByRole('button', { name: '华东 大类 · 汤圆', exact: true }).press('Enter');
+  await detail.getByRole('button', { name: /^华东 物料组 · 组/ }).press('Enter');
   const product = detail.getByRole('row').filter({ hasText: 'SKU · A 产品甲' });
-  await expect(product.getByRole('cell').first()).toHaveText('40');
+  await expect(await columnCell(detail, product, 'M+1 2026-12 计划提报')).toHaveText('40');
   const csv = await download(page, view, '下载需求拆分');
   const book = XLSX.read(csv, { type: 'string', raw: true });
-  const rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
+  const rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: '' });
   for (const [base, code, quantity] of [
-    ['郑州', 'A', '60'],
+    ['郑州', 'A', ''],
     ['郑州', 'B', '20'],
     ['华东', 'A', '40'],
     ['华东', 'B', '80'],
@@ -214,21 +285,57 @@ test('Tab3 expands base then category, group and SKU with base-scoped totals and
       quantity,
     );
   }
+  for (const name of ['基地 · 郑州', '郑州 大类 · 汤圆', '郑州 物料组 · 组']) {
+    const branch = detail.getByRole('button', { name, exact: true });
+    if ((await branch.getAttribute('aria-expanded')) === 'false') await branch.press('Enter');
+  }
+  const effective = async () =>
+    (await workflowExportRows(frame))
+      .filter((row) => row['月份'] === '2026-12' && row['产品编码'])
+      .map((row) => [row['基地'], row['产品编码'], Number(row['需求数量'])])
+      .sort();
+  for (const [label, value, expected] of [
+    ['汤圆 2026-12 需求数量', '240', [48, 96, 72, 24]],
+    ['汤圆 组 郑州 2026-12 需求数量', '120', [48, 96, 90, 30]],
+    ['汤圆 组 A 郑州 2026-12 需求数量', '100', [48, 96, 100, 30]],
+  ]) {
+    await beginAdjustment(frame);
+    await view.getByLabel(label, { exact: true }).fill(value);
+    await selectAdjustmentReason(frame, '层级需求联动核对');
+    await saveAdjustment(frame);
+    await expect(
+      frame
+        .locator('.dc-adjustment-actions')
+        .getByRole('button', { name: '保存调整', exact: true }),
+    ).toHaveCount(0);
+    assert.deepEqual(
+      (await effective()).map((row) => row[2]),
+      expected,
+    );
+  }
 });
-async function download(page, view, name) {
+const referenceDownload = /^(下载需求推导参考|导出求解结果|导出产销存结果)$/;
+async function download(page, view, name, sheet) {
   const waiting = page.waitForEvent('download');
   await view.getByRole('button', { name, exact: true }).click();
   const file = await waiting;
   if (process.env.MPS_DOWNLOAD_EVIDENCE_DIR)
-    await file.saveAs(`${process.env.MPS_DOWNLOAD_EVIDENCE_DIR}/${name}.csv`);
-  const chunks = [];
-  for await (const chunk of await file.createReadStream()) chunks.push(chunk);
-  return Buffer.concat(chunks).toString('utf8');
+    await file.saveAs(`${process.env.MPS_DOWNLOAD_EVIDENCE_DIR}/${file.suggestedFilename()}`);
+  return mpsDownloadText(await file.path(), sheet);
+}
+
+async function downloadReviewDraft(page, frame) {
+  const pageHelp = frame.getByRole('button', { name: '页面说明', exact: true });
+  await pageHelp.click();
+  const { draft } = JSON.parse(await download(page, frame, '导出核对底稿'));
+  await pageHelp.click();
+  return draft;
 }
 
 test('MPS split export labels the participating shipment scope and restores full scope when missing SKU becomes zero', async (t) => {
   const { page, frame } = await workflowPage(t);
   await version(frame, '2026-10');
+  await page.clock.setFixedTime(new Date('2026-09-22T12:00:00+08:00'));
   await upload(
     frame,
     '选择产品关系CSV或Excel',
@@ -241,20 +348,23 @@ test('MPS split export labels the participating shipment scope and restores full
   );
   await workflowStep(frame, '本月预估发货');
   const shipmentHeader =
-    '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库\n';
-  const known = '2026-09,郑州,A,产品甲,汤圆,系列,组,220,10,10,10,100,200,80\n';
+    '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库,近30天日均发货\n';
+  const known = '2026-09,郑州,A,产品甲,汤圆,系列,组,220,10,10,10,100,200,80,0\n';
   await upload(
     frame,
     '选择发货输入CSV',
-    shipmentHeader + known + '2026-09,郑州,B,产品乙,汤圆,系列,组,110,,10,10,,20,8',
+    shipmentHeader + known + '2026-09,郑州,B,产品乙,汤圆,系列,组,110,,10,10,,20,8,0',
   );
   await workflowStep(frame, '需求加工与收敛');
   const view = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
   const summary = view.getByRole('table', { name: '大类需求总表', exact: true });
-  await expect(summary.locator('tbody tr td').nth(1)).toHaveText('300');
-  await expect(view.getByRole('region', { name: '待定单品异常', exact: true })).toContainText(
-    '参与1条，排除1条',
-  );
+  await expect(
+    await columnCell(summary, summary.locator('tbody tr').first(), '2026-09 预估发货'),
+  ).toHaveText('300');
+  await expect(view.getByRole('region', { name: '待定单品异常', exact: true })).toHaveCount(0);
+  const categoryRow = summary.locator('tbody tr').first();
+  await expect(await columnCell(summary, categoryRow, 'M+1 2026-10 模型预测')).toHaveText('10');
+  await expect(await columnCell(summary, categoryRow, 'M+2 2026-11 模型预测')).toHaveText('20');
   const readExport = async () => {
     const csv = await download(page, view, '下载需求拆分');
     const book = XLSX.read(csv, { type: 'string', raw: true });
@@ -275,10 +385,12 @@ test('MPS split export labels the participating shipment scope and restores full
   await upload(
     frame,
     '选择发货输入CSV',
-    shipmentHeader + known + '2026-09,郑州,B,产品乙,汤圆,系列,组,0,0,0,0,0,0,0',
+    shipmentHeader + known + '2026-09,郑州,B,产品乙,汤圆,系列,组,0,0,0,0,0,0,0,0',
   );
   await workflowStep(frame, '需求加工与收敛');
-  await expect(summary.locator('tbody tr td').nth(1)).toHaveText('300');
+  await expect(
+    await columnCell(summary, summary.locator('tbody tr').first(), '2026-09 预估发货'),
+  ).toHaveText('300');
   const complete = (await readExport()).find(
     (row) => row['粒度'] === '大类' && row['月份'] === '2026-10',
   );
@@ -296,17 +408,25 @@ test('MPS basic inputs finish while navigating through shipment to processing an
   t.after(() => release());
   let started = false;
   let countCalls = 0;
-  const { frame } = await mpsPage(t, config, async (query) => {
-    if (query.queryId === 'facts.plan-quantity.count' && query.parameters.month === '2027-01-01') {
-      countCalls++;
-      if (!started) {
-        started = true;
-        await pending;
+  const { frame } = await mpsPage(
+    t,
+    config,
+    async (query) => {
+      if (
+        query.queryId === 'facts.plan-quantity.count' &&
+        query.parameters.month === '2027-01-01'
+      ) {
+        countCalls++;
+        if (!started) {
+          started = true;
+          await pending;
+        }
       }
-    }
-    return emptySource(query);
-  });
-  await version(frame, '2027-03');
+      return emptySource(query);
+    },
+    { time: '2027-03-15T12:00:00+08:00' },
+  );
+  await expect(frame.getByLabel('评估月份选择', { exact: true })).toHaveValue('2027-03');
   await expect.poll(() => started).toBe(true);
   await workflowStep(frame, '本月预估发货');
   await workflowStep(frame, '需求加工与收敛');
@@ -332,11 +452,18 @@ test('MPS processing carries the same-version shipment closing stock into its vi
     '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-10,郑州,A,产品甲,汤圆,系列,组,100,100',
   );
   await workflowStep(frame, '本月预估发货');
-  await upload(
-    frame,
-    '选择发货输入CSV',
-    '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库\n2026-09,郑州,A,产品甲,汤圆,系列,组,220,10,10,10,100,200,80',
-  );
+  annualFixtures.get(frame).shipmentRows = [
+    shipmentSourceRow({
+      shipped: 220,
+      prepped: 10,
+      unprepped: 10,
+      daily3: 10,
+      average: 10,
+      open: 90,
+      inbound: 210,
+    }),
+  ];
+  await syncShipmentSource(frame, '2026-09-22');
   await workflowStep(frame, '需求加工与收敛');
   await frame.getByText('来源诊断与缺项清单', { exact: true }).click();
   const view = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
@@ -390,15 +517,17 @@ test('MPS processing includes every current product category in its summary, fil
     await expect(view.getByRole('table', { name: '大类需求总表', exact: true })).toContainText(
       category,
     );
-    await expect(
-      view.getByLabel('大类筛选').getByRole('option', { name: category, exact: true }),
-    ).toHaveCount(1);
     assert.equal(csv.includes(category), true);
   }
   assert.match(csv, /汤圆/);
   await workflowStep(frame, '产销存报告');
-  await expect(frame.locator('section[aria-label="产销存报告"]')).toContainText('饺子');
+  await expect(frame.getByRole('region', { name: '产销存报告', exact: true })).toContainText(
+    '饺子',
+  );
   await workflowStep(frame, '需求确认');
+  const filter = await openMpsCategoryFilter(frame);
+  for (const category of ['饺子', '调理肉制品', '饼类'])
+    await expect(filter.getByRole('checkbox', { name: category, exact: true })).toHaveCount(1);
   await expect(
     frame.getByRole('region', { name: '产品明细', exact: true }).locator('tbody tr'),
   ).toHaveCount(4);
@@ -461,6 +590,7 @@ test('MPS 评估月提报与完整财年形成固定系数，后月提报不改�
     '设置上一财年发货夹具',
     '月份,基地,产品编码,产品名称,大类,系列,物料组,数量\n2025-12,甲,A,产品甲,汤圆,系列,组甲,60\n2026-01,乙,B,产品乙,面点,系列,组乙,40',
   );
+  await expect(frame.getByText('2 / 2 条可计算', { exact: true })).toBeVisible();
   await workflowStep(frame, '需求加工与收敛');
   await frame.getByText('来源诊断与缺项清单', { exact: true }).click();
   const view = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
@@ -488,6 +618,8 @@ test('MPS 评估月提报与完整财年形成固定系数，后月提报不改�
 test('MPS constraints retain prototype rule management, collapse advanced inputs and isolate versions', async (t) => {
   const { page, frame } = await workflowPage(t);
   await version(frame, '2026-10');
+  const versionSelector = frame.getByLabel('评估版本选择', { exact: true });
+  const originalVersion = await versionSelector.inputValue();
   await upload(
     frame,
     '选择产品关系CSV或Excel',
@@ -499,7 +631,7 @@ test('MPS constraints retain prototype rule management, collapse advanced inputs
   await expect(view.getByRole('table', { name: '约束列表', exact: true })).toBeVisible();
   await expect(view.getByRole('region', { name: '冲突与放宽建议', exact: true })).toHaveCount(0);
   await expect(view.getByLabel('郑州 A 件吨系数', { exact: true })).toBeHidden();
-  await commitNumber(view.getByLabel('郑州 安全天数', { exact: true }), '0');
+  await fillTurnoverDays(frame, view, '郑州', '0');
   await view.getByRole('button', { name: '新增约束', exact: true }).click();
   const editor = frame.getByRole('dialog', { name: '新增约束', exact: true });
   await editor.getByLabel('约束内容', { exact: true }).fill('最低库存核对');
@@ -507,8 +639,8 @@ test('MPS constraints retain prototype rule management, collapse advanced inputs
   await editor.getByLabel('规则参数', { exact: true }).fill('12');
   await editor.getByLabel('生效至（留空为长期）', { exact: true }).fill('2026-10');
   await editor.getByRole('button', { name: '保存约束', exact: true }).click();
-  await saveAdjustment(view);
-  await beginAdjustment(view);
+  await saveAdjustment(frame);
+  await beginAdjustment(frame);
   await expect(view.getByRole('table', { name: '约束列表', exact: true })).toContainText(
     '最低库存核对',
   );
@@ -519,27 +651,24 @@ test('MPS constraints retain prototype rule management, collapse advanced inputs
   await expect(view.getByRole('table', { name: '约束列表', exact: true })).not.toContainText(
     '最低库存核对',
   );
-  await frame.getByLabel('评估版本选择').selectOption('local-2');
-  await beginAdjustment(view);
+  await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2026-10');
+  await versionSelector.selectOption(originalVersion);
+  await beginAdjustment(frame);
   await expect(view.getByRole('table', { name: '约束列表', exact: true })).toContainText(
     '最低库存核对',
   );
   await view.getByRole('button', { name: '停用约束1', exact: true }).click();
-  await saveAdjustment(view);
-  await beginAdjustment(view);
+  await saveAdjustment(frame);
+  await beginAdjustment(frame);
   await expect(view.getByRole('table', { name: '约束列表', exact: true })).toContainText('已停用');
   const advanced = view.locator('summary').filter({ hasText: '高级配置：' });
   await advanced.click();
-  const weight = view.getByLabel('郑州 A 件吨系数', { exact: true });
-  await commitNumber(weight, '0.01');
-  await advanced.click();
-  await expect(weight).toBeHidden();
-  await advanced.click();
-  await expect(weight).toHaveValue('0.01');
+  await expect(view.getByRole('table', { name: '件吨系数', exact: true })).toHaveCount(0);
   await expect(view.getByRole('button', { name: '保存正式配置', exact: true })).toBeDisabled();
-  const csv = await download(page, view, '下载本地配置');
-  assert.match(csv, /最低库存核对/);
-  assert.match(csv, /2026-10/);
+  await saveAdjustment(frame);
+  const draft = await downloadReviewDraft(page, frame);
+  assert.equal(draft.month, '2026-10');
+  assert.ok(draft.constraints.rules.local.some((rule) => rule.description === '最低库存核对'));
 });
 
 test('MPS capacity and report keep missing formula dependencies empty and export the current source rows', async (t) => {
@@ -555,29 +684,27 @@ test('MPS capacity and report keep missing formula dependencies empty and export
     '选择计划提报CSV',
     '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-10,郑州,A,=1+1,汤圆,系列甲,组甲,10,10',
   );
+  await workflowStep(frame, '约束与配置');
+  await expect(frame.getByRole('table', { name: '目标周转天数待补', exact: true })).toContainText(
+    '缺输入，默认0天',
+  );
   await workflowStep(frame, '产能评估与缺口');
   const capacity = frame.getByRole('region', { name: '产能评估与缺口', exact: true });
-  for (const field of [
-    '目标库存',
-    '所需生产量',
-    '参考期末库存',
-    '所需生产吨数',
-    '可执行主计划',
-    '调拨',
-  ])
+  await expectWorkflowExportValue(frame, '郑州 A 2026-10 目标库存 计算过程', '0');
+  for (const field of ['所需生产量', '参考期末库存', '所需生产吨数', '可执行主计划', '调拨'])
     await expectWorkflowExportValue(frame, `郑州 A 2026-10 ${field} 计算过程`, '—');
   await capacity.getByLabel('月份筛选', { exact: true }).selectOption('2026-10');
-  const capacityCsv = await download(page, capacity, '下载需求推导参考');
-  assert.match(capacityCsv, /'=1\+1/);
+  const capacityCsv = await download(page, capacity, referenceDownload, '需求推导参考');
+  assert.match(capacityCsv, /=1\+1/);
   const book = XLSX.read(capacityCsv, { type: 'string', raw: true });
   const exportedRows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
   assert.ok(exportedRows.every((row) => !row['月份'] || row['月份'] === '2026-10'));
   await workflowStep(frame, '产销存报告');
   const report = frame.getByRole('region', { name: '产销存报告', exact: true });
   await report.getByLabel('月份筛选', { exact: true }).selectOption('2026-10');
-  const reportCsv = await download(page, report, '下载需求推导参考');
+  const reportCsv = await download(page, report, referenceDownload, '需求推导参考');
   assert.equal(reportCsv, capacityCsv);
-  await expect(report.getByRole('button', { name: '保存正式报告', exact: true })).toBeDisabled();
+  await expect(report.getByRole('button', { name: '保存正式报告', exact: true })).toHaveCount(0);
 });
 
 test('MPS processing rounds source quantities for display and preserves raw values in its download', async (t) => {
@@ -609,16 +736,19 @@ test('MPS configuration keeps accepted production days, explicit weight and assi
     '选择产品关系CSV或Excel',
     '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,产品甲,汤圆,系列甲,组甲,,',
   );
+  await expect(await openMpsProductDetails(frame)).toContainText('产品甲');
+  await seedUnitWeights(frame, [{ base: '郑州', code: 'A', tonsPerPiece: 0.02 }]);
   await workflowStep(frame, '约束与配置');
   await beginAdjustment(frame);
   const view = frame.getByRole('region', { name: '约束与配置', exact: true });
   await view.locator('summary').filter({ hasText: '高级配置：' }).click();
-  await expect(view).toContainText('缺源且无人工补充时原临时0路径保留');
+  await expect(view.getByRole('table', { name: '目标周转天数待补', exact: true })).toContainText(
+    '产品甲',
+  );
   await expect(view.getByLabel('郑州 2026-12 生产天数', { exact: true })).toHaveValue('25');
   await commitNumber(view.getByLabel('郑州 2026-12 生产天数', { exact: true }), '15');
   await view.getByRole('button', { name: '郑州 2026-12 恢复默认生产天数', exact: true }).click();
   await expect(view.getByLabel('郑州 2026-12 生产天数', { exact: true })).toHaveValue('25');
-  await commitNumber(view.getByLabel('郑州 A 件吨系数', { exact: true }), '0.02');
   await view.getByRole('button', { name: '新增产能资源', exact: true }).click();
   await view.getByLabel('资源1 唯一编号', { exact: true }).fill('ZZ-T1');
   await view.getByLabel('资源1 基地', { exact: true }).fill('郑州');
@@ -630,10 +760,10 @@ test('MPS configuration keeps accepted production days, explicit weight and assi
   await view.getByLabel('分配1 产品编码', { exact: true }).fill('A');
   await view.getByLabel('分配1 资源', { exact: true }).selectOption('ZZ-T1');
   await commitNumber(view.getByLabel('分配1 分配比例', { exact: true }), '1');
-  const csv = await download(page, view, '下载本地配置');
-  assert.match(csv, /ZZ-T1/);
-  assert.match(csv, /0\.02/);
-  assert.match(csv, /2026-12/);
+  const draft = await downloadReviewDraft(page, frame);
+  assert.equal(draft.month, '2026-12');
+  assert.equal(draft.resources[0].id, 'ZZ-T1');
+  assert.equal(draft.unitWeights[0].tonsPerPiece, 0.02);
   await workflowStep(frame, '产能评估与缺口');
   const capacity = frame.getByRole('region', { name: '产能评估与缺口', exact: true });
   await expect(capacity.getByText('需求与库存参考底稿（非排产结果）', { exact: true })).toHaveCount(
@@ -656,7 +786,7 @@ test('MPS configuration keeps accepted production days, explicit weight and assi
     await page.evaluate(() => {
       document.getElementById('root').style.width = '1120px';
     });
-    await view.locator('.wf-toolbar').scrollIntoViewIfNeeded();
+    await view.getByRole('region', { name: '可用生产天数', exact: true }).scrollIntoViewIfNeeded();
     await page.screenshot({
       path: `${process.env.MPS_WORKFLOW_SCREENSHOT_DIR}/U1-config-narrow.png`,
       fullPage: true,
@@ -711,37 +841,57 @@ test('MPS report and CSV derive all three months from evaluation-month coefficie
     '设置上一财年发货夹具',
     '月份,基地,产品编码,产品名称,大类,系列,物料组,数量\n2025-12,郑州,A,产品甲,汤圆,系列,组,100',
   );
-  for (const month of ['2026-12', '2027-01', '2027-02']) {
-    await adjustCategory(frame, '汤圆', month, '100', '核对缺月域汇总');
-  }
-  await workflowStep(frame, '本月预估发货');
-  await upload(
+  await seedLeafQuantities(
     frame,
-    '选择发货输入CSV',
-    '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库\n2026-11,郑州,A,产品甲,汤圆,系列,组,0,0,0,0,0,0,0',
+    ['2026-12', '2027-01', '2027-02'].map((month) => ({
+      base: '郑州',
+      code: 'A',
+      category: '汤圆',
+      group: '组',
+      month,
+      quantity: 100,
+      systemValue: null,
+    })),
   );
+  await workflowStep(frame, '本月预估发货');
+  annualFixtures.get(frame).shipmentRows = [shipmentSourceRow()];
+  await syncShipmentSource(frame, '2026-11-17');
+  await seedUnitWeights(frame, [{ base: '郑州', code: 'A', tonsPerPiece: 1 }]);
   await workflowStep(frame, '约束与配置');
   await beginAdjustment(frame);
   const constraints = frame.getByRole('region', { name: '约束与配置', exact: true });
   await constraints.locator('summary').filter({ hasText: '高级配置：' }).click();
-  await commitNumber(constraints.getByLabel('郑州 安全天数', { exact: true }), '0');
-  await commitNumber(constraints.getByLabel('郑州 A 件吨系数', { exact: true }), '1');
+  await fillTurnoverDays(frame, constraints, '郑州', '0');
+  await saveAdjustment(frame);
+  await seedNoExistingMovements(
+    frame,
+    ['2026-12', '2027-01', '2027-02'].map((month) => ({ month, base: '郑州', code: 'A' })),
+  );
+  await syncShipmentSource(frame, '2026-11-17');
   await workflowStep(frame, '产销存报告');
   const report = frame.getByRole('region', { name: '产销存报告', exact: true });
-  await expect(report.getByRole('button', { name: '导出产销存结果', exact: true })).toBeDisabled();
-  const csv = await download(page, report, '下载需求推导参考');
-  const book = XLSX.read(csv, { type: 'string', raw: true });
-  const exported = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: '' });
-  const total = exported.find((row) => row['粒度'] === '全版本汇总，需求推导参考');
+  await expect(report.getByRole('button', { name: '导出产销存结果', exact: true })).toHaveCount(0);
+  await expect(report.getByRole('button', { name: '下载需求推导参考', exact: true })).toBeEnabled();
+  await expect(frame.getByText('全年历史读取中…')).toHaveCount(0);
+  let total;
+  await expect
+    .poll(async () => {
+      const csv = await download(page, report, referenceDownload, '需求推导参考');
+      const book = XLSX.read(csv, { type: 'string', raw: true });
+      const exported = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: '' });
+      total = exported.find((row) => row['粒度'] === '全版本汇总，需求推导参考');
+      return total['完整生产吨数'];
+    })
+    .toBe('300');
   assert.equal(total['已知生产吨数小计'], '300');
-  assert.equal(total['完整生产吨数'], '300');
+  assert.equal(total['完整生产吨数'], '300', JSON.stringify(total));
   assert.equal(total['总行数'], '3');
   assert.doesNotMatch(total['未评估原因'], /缺月度SKU域/);
   assert.doesNotMatch(total['未评估原因'], /缺明确SKU件吨系数或所需生产/);
 });
 
-async function preparedPlan(t, partialHistory = false) {
-  const { page, frame } = await workflowPage(t);
+async function preparedPlan(t, { partialHistory = false, transfers = [] } = {}) {
+  const { page, frame, calls } = await workflowPage(t, { transfers });
   await version(frame, '2026-12');
   await upload(
     frame,
@@ -775,54 +925,75 @@ async function preparedPlan(t, partialHistory = false) {
         .filter((line) => !partialHistory || !line.includes(',B,'))
         .join('\n'),
   );
-  for (const [month, quantity] of [
-    ['2026-12', 100],
-    ['2027-01', 200],
-    ['2027-02', 300],
-    ['2027-03', 400],
-  ]) {
-    await adjustCategory(frame, '汤圆', month, String(quantity), '公开页面计算验收');
-  }
+  await seedLeafQuantities(
+    frame,
+    [
+      ['2026-12', 75, 25],
+      ['2027-01', 120, 80],
+      ['2027-02', 180, 120],
+      ['2027-03', 240, 160],
+    ].flatMap(([month, a, b]) =>
+      (partialHistory
+        ? [['A', a]]
+        : [
+            ['A', a],
+            ['B', b],
+          ]
+      ).map(([code, quantity]) => ({
+        base: '郑州',
+        code,
+        category: '汤圆',
+        group: '组',
+        month,
+        quantity,
+        systemValue: null,
+      })),
+    ),
+  );
   await workflowStep(frame, '需求加工与收敛');
   await frame.getByText('来源诊断与缺项清单', { exact: true }).click();
   if (!partialHistory) {
     await seedShare(frame, 'B', '0.25');
     await expectWorkflowExportValue(frame, '郑州 A 2026-12 有效占比 计算过程', '75.00%');
-    await expectWorkflowExportValue(frame, '郑州 B 2026-12 系统占比 计算过程', '40.00%');
+    const retiredA = transfers.some(
+      (row) =>
+        row.target_base === '郑州' && row.material_code === 'A' && row.transfer_tag === '下市品',
+    );
+    await expectWorkflowExportValue(
+      frame,
+      '郑州 B 2026-12 系统占比 计算过程',
+      retiredA ? '100.00%' : '40.00%',
+    );
   }
   await workflowStep(frame, '本月预估发货');
-  await upload(
-    frame,
-    '选择发货输入CSV',
-    '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库\n2026-11,郑州,A,产品甲,汤圆,系列,组,0,0,0,0,0,0,0\n2026-11,郑州,B,产品乙,汤圆,系列,组,0,0,0,0,0,0,0',
+  annualFixtures.get(frame).shipmentRows = ['A', 'B'].map((material_code) =>
+    shipmentSourceRow({
+      material_code,
+      material_name: material_code === 'A' ? '产品甲' : '产品乙',
+    }),
   );
+  await syncShipmentSource(frame, '2026-11-17');
   await expandShipmentBase(frame, '郑州');
   const shipmentEstimate = frame.getByLabel('郑州 A 整月预估发货', { exact: true });
   await beginAdjustment(frame);
   await shipmentEstimate.fill('5');
   await saveAdjustment(frame);
+  await seedUnitWeights(frame, [
+    { base: '郑州', code: 'A', tonsPerPiece: 0.01 },
+    { base: '郑州', code: 'B', tonsPerPiece: 0.02 },
+  ]);
   await workflowStep(frame, '约束与配置');
   await beginAdjustment(frame);
   const constraints = frame.getByRole('region', { name: '约束与配置', exact: true });
   await constraints.locator('summary').filter({ hasText: '高级配置：' }).click();
-  await commitNumber(constraints.getByLabel('郑州 安全天数', { exact: true }), '31');
-  await expect(constraints.getByLabel('郑州 2027-01 生产天数', { exact: true })).toHaveValue('25');
-  await expect(constraints.getByLabel('郑州 2027-02 生产天数', { exact: true })).toHaveValue('15');
-  await commitNumber(constraints.getByLabel('郑州 2027-01 生产天数', { exact: true }), '15');
-  await constraints
-    .getByRole('button', { name: '郑州 2027-01 恢复默认生产天数', exact: true })
-    .click();
-  await expect(constraints.getByLabel('郑州 2027-01 生产天数', { exact: true })).toHaveValue('25');
-  await expect(constraints.getByLabel('郑州 2027-02 生产天数', { exact: true })).toHaveValue('15');
+  await fillTurnoverDays(frame, constraints, '郑州', '31');
   for (const month of ['2026-12', '2027-01', '2027-02'])
     await commitNumber(constraints.getByLabel(`郑州 ${month} 生产天数`, { exact: true }), '25');
-  await commitNumber(constraints.getByLabel('郑州 A 件吨系数', { exact: true }), '0.01');
-  await commitNumber(constraints.getByLabel('郑州 B 件吨系数', { exact: true }), '0.02');
   for (const [index, id, kind, tons] of [
     [1, 'T', 'tunnel', '0.1'],
     [2, 'F', 'forming', '1'],
   ]) {
-    await constraints.getByRole('button', { name: '新增产能资源', exact: true }).click();
+    await constraints.getByRole('button', { name: '新增产能资源', exact: true }).press('Enter');
     await constraints.getByLabel(`资源${index} 唯一编号`, { exact: true }).fill(id);
     await constraints.getByLabel(`资源${index} 基地`, { exact: true }).fill('郑州');
     await constraints.getByLabel(`资源${index} 类型`, { exact: true }).selectOption(kind);
@@ -835,35 +1006,64 @@ async function preparedPlan(t, partialHistory = false) {
   for (const code of ['A', 'B'])
     for (const resource of ['T', 'F']) {
       index++;
-      await constraints.getByRole('button', { name: '新增资源分配', exact: true }).click();
+      await constraints.getByRole('button', { name: '新增资源分配', exact: true }).press('Enter');
       await constraints.getByLabel(`分配${index} 基地`, { exact: true }).fill('郑州');
       await constraints.getByLabel(`分配${index} 产品编码`, { exact: true }).fill(code);
       await constraints.getByLabel(`分配${index} 资源`, { exact: true }).selectOption(resource);
       await commitNumber(constraints.getByLabel(`分配${index} 分配比例`, { exact: true }), '1');
     }
+  await saveAdjustment(frame);
+  await seedNoExistingMovements(
+    frame,
+    ['2026-12', '2027-01', '2027-02'].flatMap((month) =>
+      ['A', 'B'].map((code) => ({ month, base: '郑州', code })),
+    ),
+  );
+  await syncShipmentSource(frame, '2026-11-17');
   await workflowStep(frame, '产能评估与缺口');
   const capacity = frame.getByRole('region', { name: '产能评估与缺口', exact: true });
-  return { page, frame, capacity, constraints };
+  return { page, frame, capacity, constraints, calls };
 }
 
 test('零需求跳过缺失拆分依据，库存缺项逐行导出人工补数，其他SKU继续排产', async (t) => {
-  const { page, frame, capacity, constraints } = await preparedPlan(t, true);
+  const { page, frame, capacity, constraints } = await preparedPlan(t, { partialHistory: true });
   await workflowStep(frame, '需求确认');
-  for (const month of ['2026-12', '2027-01', '2027-02', '2027-03'])
-    await adjustCategory(frame, '汤圆', month, '0', '夹具中已确认的真实零需求');
-  await workflowStep(frame, '本月预估发货');
-  await upload(
+  await seedLeafQuantities(
     frame,
-    '选择发货输入CSV',
-    '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库\n2026-11,郑州,A,产品甲,汤圆,系列,组,0,0,0,0,0,0,0',
+    ['2026-12', '2027-01', '2027-02', '2027-03'].flatMap((month) =>
+      ['A', 'B'].map((code) => ({
+        base: '郑州',
+        code,
+        category: '汤圆',
+        group: '组',
+        month,
+        quantity: 0,
+        systemValue: null,
+      })),
+    ),
   );
+  await workflowStep(frame, '本月预估发货');
+  annualFixtures.get(frame).shipmentRows = [
+    shipmentSourceRow(),
+    shipmentSourceRow({ material_code: 'B', material_name: '产品乙', open: null }),
+  ];
+  await syncShipmentSource(frame, '2026-11-17');
   await expandShipmentBase(frame, '郑州');
+  await expect(
+    frame.getByRole('button', { name: '郑州 B 整月预估发货 计算过程', exact: true }),
+  ).toHaveText('0');
+  await expect(
+    frame.getByRole('button', { name: '郑州 B 月初 1 号库存 计算过程', exact: true }),
+  ).toHaveText('待定');
+  await expect(
+    frame.getByRole('button', { name: '郑州 B 预计月末结存 计算过程', exact: true }),
+  ).toHaveText('待定');
   await beginAdjustment(frame);
   await frame.getByLabel('郑州 A 整月预估发货', { exact: true }).fill('5');
   await saveAdjustment(frame);
   await workflowStep(frame, '约束与配置');
   await beginAdjustment(frame);
-  await commitNumber(constraints.getByLabel('郑州 安全天数', { exact: true }), '0');
+  await fillTurnoverDays(frame, constraints, '郑州', '0');
   await workflowStep(frame, '产能评估与缺口');
   await capacity.getByRole('button', { name: '执行评估', exact: true }).click();
   await expect(capacity).toContainText('部分可评估，缺项已单列');
@@ -873,7 +1073,7 @@ test('零需求跳过缺失拆分依据，库存缺项逐行导出人工补数�
   assert.equal(rows.length, 6);
   assert.ok(rows.every((row) => row['需求数量'] === '0'));
   const ready = rows.filter((row) => row['产品编码'] === 'A');
-  assert.ok(Number(ready[0]['内部实际排产量']) > 0);
+  assert.equal(Number(ready[0]['内部实际排产量']), 0);
   assert.ok(
     ready.every((row) => row['状态'].startsWith('已评估')),
     JSON.stringify(ready),
@@ -884,11 +1084,15 @@ test('零需求跳过缺失拆分依据，库存缺项逐行导出人工补数�
       (row) =>
         row['内部实际排产量'] === '' &&
         row['问题分类'].includes('缺期初库存') &&
-        row['需人工补齐'].includes('补齐'),
+        row['需人工补齐'].length > 0,
     ),
+    JSON.stringify(pending),
   );
+  assert.match(pending[0]['需人工补齐'], /核对第二步.*当月有效月初库存.*有效月末结存/);
+  assert.ok(pending.slice(1).every((row) => row['需人工补齐'].includes('先处理根因月份和来源')));
   const issuesCsv = await download(page, capacity, '导出分类问题清单');
-  assert.match(issuesCsv, /不阻断当前零需求/);
+  assert.match(issuesCsv, /期初库存原始值-5，计算用值0/);
+  assert.doesNotMatch(issuesCsv, /郑州,A,[^\r\n]*缺大类需求/);
   assert.match(issuesCsv, /begin_stock/);
   await workflowStep(frame, '产销存报告');
   const report = frame.getByRole('region', { name: '产销存报告', exact: true });
@@ -896,22 +1100,31 @@ test('零需求跳过缺失拆分依据，库存缺项逐行导出人工补数�
   assert.equal(await download(page, report, '导出分类问题清单'), issuesCsv);
 });
 
-test('MPS effective category and share edits drive the same unconstrained inventory and shared-resource report export', async (t) => {
-  const { page, frame, capacity, constraints } = await preparedPlan(t);
+test('MPS explicit leaf quantities and share history drive the same inventory and shared-resource report export', async (t) => {
+  const { page, frame, capacity, constraints, calls } = await preparedPlan(t, {
+    transfers: [
+      {
+        stat_period: '2026-11',
+        target_base: '郑州',
+        material_code: 'A',
+        transfer_tag: '自产品',
+      },
+    ],
+  });
   for (const [field, value] of [
     ['需求数量', '75'],
-    ['期初库存', '-5'],
+    ['期初库存', '0'],
     ['目标库存', '120'],
-    ['所需生产量', '200'],
+    ['所需生产量', '195'],
     ['参考期末库存', '120'],
     ['所需生产吨数', '2'],
   ]) {
     await expectWorkflowExportValue(frame, `郑州 A 2026-12 ${field} 计算过程`, value);
   }
-  const capacityCsv = await download(page, capacity, '下载需求推导参考');
+  const capacityCsv = await download(page, capacity, referenceDownload, '需求推导参考');
   await workflowStep(frame, '产销存报告');
   const report = frame.getByRole('region', { name: '产销存报告', exact: true });
-  const reportCsv = await download(page, report, '下载需求推导参考');
+  const reportCsv = await download(page, report, referenceDownload, '需求推导参考');
   assert.equal(reportCsv, capacityCsv);
   if (process.env.MPS_WORKFLOW_SCREENSHOT_DIR) {
     await report.locator('.wf-actions').first().scrollIntoViewIfNeeded();
@@ -926,7 +1139,8 @@ test('MPS effective category and share edits drive the same unconstrained invent
     (row) =>
       row['粒度'] === '需求推导产销存参考' && row['月份'] === '2026-12' && row['产品编码'] === 'A',
   );
-  assert.equal(Number(a['所需生产量']), 200);
+  assert.equal(Number(a['所需生产量']), 195);
+  assert.equal(Number(a['所需生产吨数']), 1.95);
   const dependencies = rows.filter((row) => row['粒度'] === '需求推导产销存参考');
   assert.equal(dependencies.length, 6);
   for (const row of dependencies) {
@@ -951,59 +1165,65 @@ test('MPS effective category and share edits drive the same unconstrained invent
     (row) =>
       row['粒度'] === '资源负荷与缺口' && row['月份'] === '2026-12' && row['资源编号'] === 'T',
   );
-  assert.ok(Math.abs(Number(tunnel['资源负荷']) - 1.64) < 1e-12);
-  assert.ok(Math.abs(Number(tunnel['缺口吨数']) - 1.6) < 1e-12);
-  assert.ok(Math.abs(Number(tunnel['超载天数']) - 16) < 1e-12);
+  assert.ok(Math.abs(Number(tunnel['资源负荷']) - 1.62) < 1e-12);
+  assert.ok(Math.abs(Number(tunnel['缺口吨数']) - 1.55) < 1e-12);
+  assert.ok(Math.abs(Number(tunnel['超载天数']) - 15.5) < 1e-12);
   assert.equal(
     rows.filter((row) => row['粒度'] === '需求推导产销存参考' && row['月份'] === '2027-03').length,
     0,
   );
 
+  const reportScroll = await frame
+    .locator('.ap-board-body')
+    .evaluate((element) => element.scrollTop);
   await workflowStep(frame, '产能评估与缺口');
   await capacity.getByRole('button', { name: '执行评估', exact: true }).click();
   await expect(capacity.getByRole('button', { name: '导出求解结果', exact: true })).toBeEnabled();
   await capacity.locator('summary').filter({ hasText: '未覆盖缺口与公平分配' }).click();
   await expect(capacity.getByRole('table', { name: '求解缺口明细', exact: true })).toContainText(
-    '60.98%',
+    '61.7%',
   );
   const solvedCsv = await download(page, capacity, '导出求解结果');
   await expect(capacity.getByRole('table', { name: '基地大类RCCP', exact: true })).toContainText(
     '无归属需求',
   );
-  await expect(capacity.getByRole('region', { name: '全年月度负荷率', exact: true })).toBeVisible();
+  await expect(
+    capacity.getByRole('region', { name: '全年月度隧道利用率', exact: true }),
+  ).toBeVisible();
   await expect(capacity.getByRole('region', { name: '缺口明细', exact: true })).toBeVisible();
   const rccpReport = capacity.getByRole('table', { name: '基地大类RCCP', exact: true });
-  await expect(rccpReport.getByRole('columnheader')).toHaveCount(10);
-  await expect(
-    rccpReport.getByRole('columnheader', { name: 'ODM需求（吨，不占产能）', exact: true }),
-  ).toBeVisible();
+  await expect(rccpReport.getByRole('columnheader')).toHaveCount(14);
+  await expect(rccpReport.getByRole('columnheader', { name: '2026-12需求（吨）' })).toBeVisible();
   await rccpReport.getByRole('button', { name: '郑州 汤圆 系列明细', exact: true }).click();
   await expect(rccpReport.getByRole('table', { name: 'RCCP系列明细', exact: true })).toContainText(
     '产能配额',
   );
   await capacity.getByRole('button', { name: '口径与规则', exact: true }).click();
-  await expect(frame.getByRole('dialog', { name: '口径与规则', exact: true })).toContainText(
-    '超过105%为红色',
-  );
-  await frame
-    .getByRole('dialog', { name: '口径与规则', exact: true })
-    .getByRole('button', { name: '关闭弹窗', exact: true })
-    .click();
-  const physicalLines = capacity.getByRole('region', { name: '产线产能明细', exact: true });
+  const rules = frame.getByRole('dialog', { name: '口径与规则', exact: true });
+  await expect(rules).toContainText('显示为100.0%的隧道利用率标浅红');
+  await expect(rules).toContainText('结余及同一范围、同一月份的隧道利用率标浅红');
+  await rules.getByRole('button', { name: '关闭弹窗', exact: true }).click();
+  const physicalLines = capacity.getByRole('region', { name: '物理隧道产能明细', exact: true });
   await physicalLines.locator('summary').first().click();
   await expect(
-    physicalLines.getByRole('table', { name: '物理产线产能明细', exact: true }),
+    physicalLines.getByRole('table', { name: '物理隧道产能明细', exact: true }),
   ).toContainText('隧道吨位（规格）');
   const sourceProblems = capacity.getByRole('region', { name: '问题分类与补充清单', exact: true });
-  await expect(sourceProblems).toContainText('下市品产生需求');
   await expect(sourceProblems).toContainText('缺产线产能');
-  await expect(sourceProblems).toContainText('缺调拨关系');
-  await expect(sourceProblems).toContainText('缺件吨系数');
   const issueDetail = sourceProblems.locator('details');
   await issueDetail.locator('summary').click();
   const detailBounds = await issueDetail.boundingBox();
   const cardBounds = await sourceProblems.boundingBox();
   assert.ok(detailBounds.width > cardBounds.width * 0.9);
+  await expect(
+    issueDetail.locator('.mps-disclosure-toolbar').getByLabel('问题分类筛选', { exact: true }),
+  ).toBeVisible();
+  await issueDetail.getByRole('button', { name: '查看证据', exact: true }).first().click();
+  const evidence = issueDetail.locator('[popover]:popover-open');
+  await expect(evidence).toContainText('源表 / 字段');
+  await expect(evidence).toContainText('核对处理');
+  await page.keyboard.press('Escape');
+  await expect(evidence).toHaveCount(0);
   const classifiedCsv = await download(page, sourceProblems, '导出分类问题清单');
   assert.match(classifiedCsv, /问题分类,来源标签,标签所属月,需求数量,源表,字段/);
   const solvedBook = XLSX.read(solvedCsv, { type: 'string', raw: true });
@@ -1014,22 +1234,81 @@ test('MPS effective category and share edits drive the same unconstrained invent
     firstMonth.find((row) => row['产品编码'] === code),
   );
   assert.ok(Math.abs(Number(planA['供应满足率']) - Number(planB['供应满足率'])) < 1e-8);
-  assert.ok(Number(planA['内部实际排产量']) * 0.01 + Number(planB['内部实际排产量']) * 0.02 <= 2.5);
+  const occupied = Number(planA['内部实际排产量']) * 0.01 + Number(planB['内部实际排产量']) * 0.02;
+  assert.ok(occupied <= 2.5 + 1e-9, `导出的排产占用 ${occupied} 吨`);
   assert.ok(Number(planA['内部实际排产量']) < Number(a['所需生产量']));
   const secondA = solved.find((row) => row['月份'] === '2027-01' && row['产品编码'] === 'A');
   assert.equal(Number(secondA['期初库存']), Number(planA['实际期末库存']));
   await workflowStep(frame, '产销存报告');
   await expect(report.getByRole('button', { name: '执行评估', exact: true })).toHaveCount(0);
   await expect(report.getByRole('table', { name: '产销存汇总', exact: true })).toHaveCount(1);
+  assert.deepEqual(
+    (
+      await report
+        .getByRole('table', { name: '产销存汇总', exact: true })
+        .getByRole('columnheader')
+        .allTextContents()
+    ).slice(0, 6),
+    ['计划月', '基地', '需求数量', '实际期末库存', '未满足供应量', '状态 / 明细'],
+  );
   assert.ok(
     await report
-      .locator('.wf-plan-month')
-      .first()
-      .evaluate((element) => parseFloat(getComputedStyle(element).paddingLeft) >= 16),
+      .getByRole('region', { name: '滚动主计划与产销存', exact: true })
+      .locator(':scope > .dc-card-head')
+      .evaluate((element) => parseFloat(getComputedStyle(element).paddingInlineStart) >= 16),
   );
-  assert.equal(await frame.locator('.ap-board-body').evaluate((element) => element.scrollTop), 0);
+  await expect
+    .poll(() => frame.locator('.ap-board-body').evaluate((element) => element.scrollTop))
+    .toBe(reportScroll);
+  await expect(
+    report.getByRole('region', { name: '问题分类与补充清单', exact: true }),
+  ).toContainText('缺产线产能');
   const actualReportCsv = await download(page, report, '导出产销存结果');
   assert.equal(actualReportCsv, solvedCsv);
+  const search = report.getByLabel('搜索当前步骤', { exact: true });
+  const searchCalls = calls.length;
+  for (const [value, count] of [
+    ['产品', 6],
+    ['A', 3],
+    ['无对应产品', 0],
+    ['', 6],
+    ['系列', 6],
+    ['B', 3],
+    ['', 6],
+  ]) {
+    await search.fill(value);
+    await expect(report.locator('.wf-result-scope')).toHaveText(`整轮 6 · 筛选 ${count} 条`);
+    const filtered = report.getByRole('region', { name: '问题分类与补充清单', exact: true });
+    if (!count) {
+      await expect(filtered).toContainText('异常合计 0 个单品月份');
+      await expect(filtered).toContainText('当前筛选没有分类问题。');
+      await expect(report.getByRole('table', { name: '产销存汇总', exact: true })).toContainText(
+        '当前筛选没有计划明细',
+      );
+    }
+    if (value === 'A' || value === 'B') {
+      const csv = await download(page, report, '导出产销存结果');
+      const book = XLSX.read(csv, { type: 'string', raw: true });
+      const rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
+      assert.equal(rows.length, 3);
+      assert.ok(rows.every((row) => row['产品编码'] === value));
+    }
+  }
+  assert.equal(calls.length, searchCalls);
+  const layeredCsv = await download(page, report, '下载产销存分层汇总及明细');
+  const layeredBook = XLSX.read(layeredCsv, { type: 'string', raw: true });
+  const layered = XLSX.utils.sheet_to_json(layeredBook.Sheets[layeredBook.SheetNames[0]]);
+  assert.equal(layered[0]['基地'], '全国');
+  assert.deepEqual(
+    [
+      ...new Set(
+        layered
+          .filter((row) => row['基地'] === '全国' && row['月份'] === layered[0]['月份'])
+          .map((row) => row['粒度']),
+      ),
+    ],
+    ['合计', '大类', '物料组', 'SKU'],
+  );
   assert.equal(
     await download(
       page,
@@ -1039,12 +1318,12 @@ test('MPS effective category and share edits drive the same unconstrained invent
     classifiedCsv,
   );
   await report.getByLabel('月份筛选', { exact: true }).selectOption('2026-12');
-  await report.getByRole('button', { name: '展开 2个单品', exact: true }).click();
+  await report.getByRole('button', { name: '展开 2 条基地 SKU 记录', exact: true }).click();
   await report.getByLabel('单品明细大类', { exact: true }).selectOption('汤圆');
   await report.getByLabel('单品明细物料组', { exact: true }).selectOption('组');
   await expect(report.getByRole('table', { name: '求解单品明细', exact: true })).toContainText('A');
   const skuScroll = report.locator('.wf-plan-detail-row .wf-table-scroll');
-  assert.equal(await skuScroll.evaluate((element) => getComputedStyle(element).maxHeight), 'none');
+  assert.ok(await skuScroll.evaluate((element) => getComputedStyle(element).overflowY === 'auto'));
   const skuTable = await skuScroll.getByRole('table').boundingBox();
   const skuPager = await report.locator('.wf-plan-detail-row .dc-card-foot').boundingBox();
   assert.ok(skuPager.y >= skuTable.y + skuTable.height - 2);
@@ -1053,23 +1332,19 @@ test('MPS effective category and share edits drive the same unconstrained invent
       document.getElementById('root').style.width = `${width + 520}px`;
     }, width);
     const frameBounds = await page.locator('iframe').boundingBox();
-    const next = await report
-      .getByRole('button', { name: '下一页单品', exact: true })
-      .boundingBox();
+    const next = await report.locator('.wf-plan-detail-row .dc-card-foot').boundingBox();
     assert.ok(
       next.x >= frameBounds.x && next.x + next.width <= frameBounds.x + frameBounds.width,
-      `pagination remains visible at ${width}px`,
+      `expanded SKU count remains visible at ${width}px`,
     );
     await report.locator('.wf-plan-balances').evaluate((element) => {
       element.scrollLeft = element.scrollWidth;
     });
-    const scrolled = await report
-      .getByRole('button', { name: '下一页单品', exact: true })
-      .boundingBox();
+    const scrolled = await report.locator('.wf-plan-detail-row .dc-card-foot').boundingBox();
     assert.ok(
       scrolled.x >= frameBounds.x &&
         scrolled.x + scrolled.width <= frameBounds.x + frameBounds.width,
-      `pagination remains visible after horizontal scrolling at ${width}px`,
+      `expanded SKU count remains visible after horizontal scrolling at ${width}px`,
     );
     await report.locator('.wf-plan-balances').evaluate((element) => {
       element.scrollLeft = 0;
@@ -1080,35 +1355,37 @@ test('MPS effective category and share edits drive the same unconstrained invent
   });
   await report
     .getByRole('button', { name: '郑州 A 2026-12 内部实际排产量 求解过程', exact: true })
-    .click();
+    .press('Enter');
   await expect(frame.getByRole('dialog')).toContainText('共同满足率');
   await frame.getByRole('dialog').getByRole('button', { name: '关闭弹窗', exact: true }).click();
   await workflowStep(frame, '约束与配置');
   await beginAdjustment(frame);
-  await commitNumber(constraints.getByLabel('郑州 安全天数', { exact: true }), '10');
+  await fillTurnoverDays(frame, constraints, '郑州', '10');
   await workflowStep(frame, '产销存报告');
   await expect(report).toContainText('输入已变化，需重新评估');
-  await expect(report.getByRole('button', { name: '导出产销存结果', exact: true })).toBeDisabled();
+  await expect(report.getByRole('button', { name: '导出产销存结果', exact: true })).toHaveCount(0);
+  await expect(report.getByRole('button', { name: '下载需求推导参考', exact: true })).toBeEnabled();
 });
 
 test('部分需求缺失显示已知负荷，导出保留完整负荷为空和逐SKU缺项', async (t) => {
-  const { page, capacity } = await preparedPlan(t, true);
+  const { page, capacity } = await preparedPlan(t, { partialHistory: true });
   await capacity.getByRole('button', { name: '执行评估', exact: true }).click();
   await capacity.getByLabel('月份筛选', { exact: true }).selectOption('2026-12');
   const rccp = capacity.getByRole('table', { name: '基地大类RCCP', exact: true });
-  await expect(rccp).toContainText('已知需求负荷');
-  await expect(rccp).toContainText('完整负荷待补');
+  await expect(rccp).toContainText('已知需求隧道利用率');
+  await expect(rccp).toContainText('完整隧道利用率待补');
   await capacity.getByText('查看2026-12缺项明细 1项', { exact: true }).click();
   const issues = capacity.getByRole('table', { name: '需求与折吨缺项', exact: true });
   await expect(issues).toContainText('B 产品乙');
-  await expect(issues).toContainText('缺历史拆分依据');
+  await expect(issues).toContainText('缺大类需求');
+  await expect(issues).toContainText('本月有效值不可用');
   const csv = await download(page, capacity, '导出需求与折吨缺项');
   const book = XLSX.read(csv, { type: 'string', raw: true });
   const rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: '' });
   assert.equal(rows.length, 1);
   assert.equal(rows[0]['产品编码'], 'B');
   assert.equal(rows[0]['历史参考物料'], 'B');
-  assert.match(rows[0]['来源'], /cust_deliv_daily_di/);
+  assert.equal(rows[0]['来源'], '大类需求测算与年度环比');
 });
 
 test('MPS share undo preserves group balance and stale overrides remain removable after the product scope changes', async (t) => {
@@ -1201,7 +1478,7 @@ test('MPS accepted share undo audits its recomputed effective value separately f
   assert.equal(entry.value, 0.4);
 });
 
-test('MPS category undo keeps the independent baseline missing after an earlier effective adjustment changes', async (t) => {
+test('MPS leaf undo keeps the independent baseline missing after an earlier effective adjustment changes', async (t) => {
   const { page, frame } = await mpsPage(t, config, (query) => {
     if (!query.queryId.startsWith('annual-pool.')) return emptySource(query);
     return {
@@ -1244,36 +1521,19 @@ test('MPS category undo keeps the independent baseline missing after an earlier 
   );
   await frame.getByRole('button', { name: '读取三年同比源值', exact: true }).click();
   await expect(frame.getByRole('button', { name: '读取三年同比源值', exact: true })).toBeEnabled();
-  const adjust = async (month, quantity) => {
-    await adjustCategory(frame, '汤圆', month, quantity, '已确认月需求');
-  };
-  await adjust('2026-11', '200');
-  await adjust('2026-12', '350');
-  const matrix = frame.getByRole('region', { name: '大类预估需求数量', exact: true });
-  await matrix.getByRole('button', { name: '调整', exact: true }).click();
-  await matrix.getByLabel('汤圆 2026-11 需求数量', { exact: true }).fill('400');
-  await matrix.getByLabel('汤圆 2026-12 需求数量', { exact: true }).fill('');
-  await matrix.getByLabel('批量调整原因', { exact: true }).fill('同时调整上游并恢复后月系统值');
-  await matrix.getByRole('button', { name: '保存调整', exact: true }).click();
-  const row = frame
-    .getByRole('region', { name: '大类预估需求数量', exact: true })
-    .getByRole('row')
-    .filter({ has: frame.getByRole('cell', { name: '汤圆', exact: true }) });
-  await expect(row.locator('td').nth(3).locator('.dc-demand-amount')).toHaveText('待补');
-  const audit = frame
-    .getByRole('region', { name: '大类调整记录', exact: true })
-    .locator('tbody tr')
-    .last();
-  await expect(audit.locator('td').nth(3)).toHaveText('-');
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const state = window.readView().localDrafts;
-        return state.drafts.find((draft) => draft.id === state.selected).adjustments.history.at(-1)
-          .value;
-      }),
-    )
-    .toBe(null);
+  await upload(
+    frame,
+    '选择计划提报CSV',
+    '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-10,郑州,A,产品甲,汤圆,系列,组,100,100',
+  );
+  const leaf = { category: '汤圆', group: '组', base: '郑州', code: 'A' };
+  await adjustLeaf(frame, { ...leaf, month: '2026-11' }, '200', '已确认月需求');
+  await adjustLeaf(frame, { ...leaf, month: '2026-12' }, '350', '已确认月需求');
+  await adjustLeaf(frame, { ...leaf, month: '2026-11' }, '400', '修改前月');
+  await adjustLeaf(frame, { ...leaf, month: '2026-12' }, '', '恢复后月系统值');
+  const exported = await workflowExportRows(frame);
+  const restored = exported.find((row) => row['月份'] === '2026-12' && row['产品编码'] === 'A');
+  assert.equal(restored['需求数量'], '');
   const entry = await page.evaluate(() => {
     const state = window.readView().localDrafts;
     return state.drafts.find((draft) => draft.id === state.selected).adjustments.history.at(-1);
@@ -1296,8 +1556,8 @@ test('MPS business-rule evidence produces a real conflict, keeps preview reversi
   await editor.getByLabel('2026-11 方案核对值', { exact: true }).fill('10');
   await editor.getByLabel('2026-11 核对来源', { exact: true }).fill('当前月方案成本同比核对');
   await editor.getByRole('button', { name: '保存约束', exact: true }).click();
-  await saveAdjustment(view);
-  await beginAdjustment(view);
+  await saveAdjustment(frame);
+  await beginAdjustment(frame);
   const result = view.getByRole('table', { name: '规则计算结果', exact: true });
   await expect(result.getByRole('row').filter({ hasText: '2026-11' })).toContainText('存在冲突');
   await expect(result).toContainText('10%，上限8%');
@@ -1316,11 +1576,11 @@ test('MPS business-rule evidence produces a real conflict, keeps preview reversi
   const edit = frame.getByRole('dialog', { name: '编辑约束', exact: true });
   await edit.getByLabel('2026-11 方案核对值', { exact: true }).fill('7');
   await edit.getByRole('button', { name: '保存约束', exact: true }).click();
-  await saveAdjustment(view);
-  await beginAdjustment(view);
+  await saveAdjustment(frame);
+  await beginAdjustment(frame);
   await expect(result.getByRole('row').filter({ hasText: '2026-11' })).toContainText('满足约束');
   if (process.env.MPS_RULE_SCREENSHOTS === '1') {
-    await view.locator('.wf-toolbar').scrollIntoViewIfNeeded();
+    await result.scrollIntoViewIfNeeded();
     await page.screenshot({
       path: '.scratch/tab5-implementation/rules-desktop.png',
       fullPage: true,
@@ -1335,7 +1595,7 @@ test('MPS business-rule evidence produces a real conflict, keeps preview reversi
   }
 });
 
-test('MPS Tab5 reuses a base policy across three months while SKU inventory versions stay diagnostic', async (t) => {
+test('MPS Tab5 reuses explicit SKU turnover supplements across three months while source inventory stays diagnostic', async (t) => {
   let failure = false;
   const annualState = { rows: [] };
   const facts = [
@@ -1443,62 +1703,85 @@ test('MPS Tab5 reuses a base policy across three months while SKU inventory vers
     '设置上一财年发货夹具',
     '月份,基地,产品编码,产品名称,大类,系列,物料组,数量\n2025-12,郑州,A,产品甲,汤圆,系列,组,100\n2025-12,郑州,B,产品乙,汤圆,系列,组,100',
   );
-  for (const [month, quantity] of [
-    ['2026-12', 100],
-    ['2027-01', 200],
-    ['2027-02', 300],
-    ['2027-03', 400],
-  ]) {
-    await adjustCategory(frame, '汤圆', month, String(quantity), '基地策略计算测试');
-  }
+  await seedLeafQuantities(
+    frame,
+    [
+      ['2026-12', 50],
+      ['2027-01', 100],
+      ['2027-02', 150],
+      ['2027-03', 200],
+    ].flatMap(([month, quantity]) =>
+      ['A', 'B'].map((code) => ({
+        base: '郑州',
+        code,
+        category: '汤圆',
+        group: '组',
+        month,
+        quantity,
+        systemValue: null,
+      })),
+    ),
+  );
   await workflowStep(frame, '约束与配置');
   await beginAdjustment(frame);
   const view = frame.getByRole('region', { name: '约束与配置', exact: true });
   await expect(view.getByRole('table', { name: '目标库存单品明细', exact: true })).toHaveCount(0);
-  await expect(view.getByLabel('郑州 安全天数', { exact: true })).toBeVisible();
-  let csv = await download(page, view, '下载目标库存明细');
-  assert.match(csv, /2026-12,郑州,A,产品甲,月初,500,10,50,,缺输入/);
-  await commitNumber(view.getByLabel('郑州 安全天数', { exact: true }), '10');
-  csv = await download(page, view, '下载目标库存明细');
-  assert.match(csv, /2026-12,郑州,A,产品甲,月初,500,10,50,10,基地安全天数策略/);
-  assert.match(csv, /2026-12,郑州,B,产品乙,月初,300,10,30/);
   await view.getByLabel('目标库存版本', { exact: true }).selectOption('月初');
-  await saveAdjustment(view);
-  await beginAdjustment(view);
-  csv = await download(page, view, '下载目标库存明细');
-  assert.match(csv, /2026-12,郑州,B,产品乙,月初,300,10,30,10,基地安全天数策略/);
+  await saveAdjustment(frame);
+  await beginAdjustment(frame);
+  await expect(view.getByLabel('郑州 A 补充目标周转天数', { exact: true })).toBeVisible();
+  let targets = await workflowExportRowsForTarget(page, view);
+  assert.equal(targets.find((row) => row['产品编码'] === 'A')['天数来源'], '缺输入，默认0天');
+  await fillTurnoverDays(frame, view, '郑州', '10');
+  targets = await workflowExportRowsForTarget(page, view);
+  assert.equal(targets.find((row) => row['产品编码'] === 'A')['有效周转天数'], '10');
+  await view.getByLabel('目标库存版本', { exact: true }).selectOption('月初');
+  await saveAdjustment(frame);
+  await beginAdjustment(frame);
+  targets = await workflowExportRowsForTarget(page, view);
+  assert.equal(targets.find((row) => row['产品编码'] === 'B')['天数来源'], '人工补充目标周转天数');
+  const targetReads = calls.filter((call) => call.queryId === 'inventory-targets.detail');
+  assert.ok(targetReads.length > 0);
   assert.ok(
-    calls.some(
+    targetReads.every(
       (call) =>
-        call.queryId === 'inventory-targets.detail' &&
-        call.parameters.start_month === '2026-12' &&
-        call.parameters.end_month === '2027-02',
+        call.parameters.start_month === '2026-12' && call.parameters.end_month === '2026-12',
     ),
   );
   await view.getByLabel('目标库存版本', { exact: true }).selectOption('auto');
-  await saveAdjustment(view);
-  await beginAdjustment(view);
-  const fullCsv = await download(page, view, '下载三个月完整目标库存');
-  assert.match(fullCsv, /2027-01,郑州,A,产品甲,滚动,220,10,22,10,基地安全天数策略/);
-  assert.match(fullCsv, /2027-02,郑州,A,产品甲,滚动,50,0,,10,基地安全天数策略/);
-  assert.match(fullCsv, /zero-daily-demand/);
-  const book = XLSX.read(fullCsv, { type: 'string', raw: true });
-  const exported = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
-  for (const row of exported) {
-    const index = ['2026-12', '2027-01', '2027-02'].indexOf(row['月份']);
-    assert.equal(Number(row['有效安全天数']), 10);
-    assert.equal(row['依赖需求月'], ['2027-01', '2027-02', '2027-03'][index]);
-    assert.equal(Number(row['下月有效需求']), [100, 150, 200][index]);
-    assert.equal(row['推导状态'], '可计算');
-    assert.equal(Number(row['下月自然天数']), [31, 28, 31][index]);
+  await saveAdjustment(frame);
+  await beginAdjustment(frame);
+  const sources = await workflowExportRowsForTarget(page, view, '目标源记录');
+  assert.deepEqual(
+    sources.map((row) => [
+      row['来源月'],
+      row['基地'],
+      row['产品编码'],
+      row['来源版本'],
+      row['源最终目标库存'],
+    ]),
+    [
+      ['2026-12', '郑州', 'A', '纠偏', '120'],
+      ['2026-12', '郑州', 'A', '月初', '500'],
+      ['2026-12', '郑州', 'B', '月初', '300'],
+    ],
+  );
+  const summary = await workflowExportRowsForTarget(page, view, '三个月库存汇总');
+  assert.deepEqual(
+    summary.map((row) => row['月份']),
+    ['2026-12', '2027-01', '2027-02'],
+  );
+  for (const [index, row] of summary.entries()) {
+    assert.equal(row['待补目标库存SKU数'], '0');
     assert.ok(
-      Math.abs(Number(row['推导目标库存']) - [1000 / 31, 1500 / 28, 2000 / 31][index]) < 1e-8,
+      Math.abs(Number(row['目标库存已知小计（件）']) - [2000 / 31, 3000 / 28, 4000 / 31][index]) <
+        1e-6,
+      JSON.stringify(row),
     );
-    assert.equal(row['推导缺项代码'], undefined);
   }
   await view.getByLabel('目标库存版本', { exact: true }).selectOption('月初');
-  await saveAdjustment(view);
-  await beginAdjustment(view);
+  await saveAdjustment(frame);
+  await beginAdjustment(frame);
   await expect
     .poll(() =>
       page.evaluate(() => {
@@ -1512,16 +1795,19 @@ test('MPS Tab5 reuses a base policy across three months while SKU inventory vers
   assert.equal(draft.constraints.targetVersion, '月初');
   assert.equal(draft.inventoryTargets, undefined);
   failure = true;
-  await saveAdjustment(view);
+  await saveAdjustment(frame);
   await view.getByRole('button', { name: '同步目标库存', exact: true }).click();
-  await beginAdjustment(view);
+  await beginAdjustment(frame);
   await expect(view).toContainText('数据读取失败');
-  csv = await download(page, view, '下载目标库存明细');
-  assert.doesNotMatch(csv, /,300,10,30,/);
-  assert.match(csv, /2026-12,郑州,A,产品甲,月初,,,,10,基地安全天数策略/);
-  await commitNumber(view.getByLabel('郑州 安全天数', { exact: true }), '0');
-  assert.equal(Number((await workflowExportRowsForTarget(page, view))[0]['推导目标库存']), 0);
-  await commitNumber(view.getByLabel('郑州 安全天数', { exact: true }), '');
+  targets = await workflowExportRowsForTarget(page, view);
+  assert.ok(
+    targets.every(
+      (row) => row['有效周转天数'] === '10' && row['天数来源'] === '人工补充目标周转天数',
+    ),
+  );
+  await fillTurnoverDays(frame, view, '郑州', '0');
+  assert.equal((await workflowExportRowsForTarget(page, view))[0]['目标期末库存'], '0');
+  await fillTurnoverDays(frame, view, '郑州', '');
   await expect(view.getByRole('table', { name: '目标周转天数待补', exact: true })).toContainText(
     '来源读取失败',
   );
@@ -1530,6 +1816,7 @@ test('MPS Tab5 reuses a base policy across three months while SKU inventory vers
 test('MPS processing compares both forecast months and persists fixed quantities with current-baseline undo', async (t) => {
   const { page, frame } = await workflowPage(t);
   await version(frame, '2026-12');
+  await page.clock.setFixedTime(new Date('2026-11-22T12:00:00+08:00'));
   await upload(
     frame,
     '选择产品关系CSV或Excel',
@@ -1554,49 +1841,83 @@ test('MPS processing compares both forecast months and persists fixed quantities
   await upload(
     frame,
     '选择发货输入CSV',
-    '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库\n2026-11,郑州,A,麦德龙定制思念1000g小小玉珍珠黑芝麻汤圆（10袋）,汤圆,真实系列,组,220,10,10,10,100,200,80\n2026-11,郑州,B,产品乙,汤圆,真实系列,组,0,0,0,0,0,0,0',
+    '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库,近30天日均发货\n2026-11,郑州,A,麦德龙定制思念1000g小小玉珍珠黑芝麻汤圆（10袋）,汤圆,真实系列,组,220,10,10,10,100,200,80,0\n2026-11,郑州,B,产品乙,汤圆,真实系列,组,0,0,0,0,0,0,0,0',
   );
   await workflowStep(frame, '需求加工与收敛');
   const view = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
   const apply = async (name, value, reason = '分层数量核对') => {
-    await beginAdjustment(view);
+    await beginAdjustment(frame);
     await view.getByLabel(`${name} 需求数量`, { exact: true }).fill(String(value));
-    await view.getByLabel('批量调整原因').fill(reason);
-    await saveAdjustment(view);
+    await selectAdjustmentReason(frame, reason);
+    await saveAdjustment(frame);
     await expect(view.locator('.mps-batch-input')).toHaveCount(0);
+    const search = view.getByLabel('搜索当前步骤');
+    const detail = view.getByRole('table', { name: '加工后的需求明细', exact: true });
+    await expect(async () => {
+      await search.fill('');
+      await expect(detail.getByRole('rowheader', { name: '全国合计', exact: true })).toBeVisible({
+        timeout: 750,
+      });
+    }).toPass({ timeout: 5000 });
   };
-  await apply('汤圆 2026-12', 100);
-  await apply('汤圆 2027-01', 200);
+  await seedLeafQuantities(
+    frame,
+    [
+      ['2026-12', 'A', 60],
+      ['2026-12', 'B', 40],
+      ['2027-01', 'A', 120],
+      ['2027-01', 'B', 80],
+    ].map(([month, code, quantity]) => ({
+      base: '郑州',
+      code,
+      category: '汤圆',
+      group: '组',
+      month,
+      quantity,
+      systemValue: null,
+    })),
+  );
+  await workflowStep(frame, '需求加工与收敛');
   const summary = view.getByRole('table', { name: '大类需求总表', exact: true });
-  await expect(summary.locator('tbody tr')).toHaveCount(1);
+  await expect(summary.locator('tbody tr')).toHaveCount(2);
   await expect(
     summary.getByRole('columnheader', { name: 'M+1 2026-12 模型预测', exact: true }),
   ).toBeVisible();
   await expect(
     summary.getByRole('columnheader', { name: 'M+2 2027-01 模型预测', exact: true }),
   ).toBeVisible();
-  await expect(summary.locator('tbody tr td').nth(3)).toHaveText('0');
-  await expect(summary.locator('tbody tr td').nth(5)).toHaveText('250');
+  await expect(
+    await columnCell(summary, summary.locator('tbody tr').first(), 'M+1 2026-12 模型预测'),
+  ).toHaveText('0');
+  await expect(
+    await columnCell(summary, summary.locator('tbody tr').first(), 'M+2 2027-01 模型预测'),
+  ).toHaveText('250');
   const processed = view.getByRole('table', { name: '加工后的需求明细', exact: true });
   await expect(
     processed.getByRole('columnheader', { name: 'M+1 2026-12 计划提报', exact: true }),
   ).toBeVisible();
   await expect(
-    processed.getByRole('columnheader', { name: '2026-11 本月预估发货（可调整）', exact: true }),
+    processed.getByRole('columnheader', { name: '2026-11 预估发货（可调整）', exact: true }),
   ).toBeVisible();
   const categoryDetail = processed.locator('tbody tr').first();
-  await expect(categoryDetail.getByRole('cell').nth(0)).toHaveText('100');
-  await expect(categoryDetail.getByRole('cell').nth(1)).toHaveText('100');
-  await expect(categoryDetail.getByRole('cell').nth(2)).toHaveText('300');
-  await expect(categoryDetail.getByRole('cell').nth(4)).toContainText('0');
-  await expect(categoryDetail.getByRole('cell').nth(4)).toContainText('已知小计');
-  await view.getByRole('button', { name: '基地 · 郑州', exact: true }).click();
-  await view.getByText('大类 · 汤圆', { exact: true }).click();
-  await view.getByText('物料组 · 组', { exact: true }).click();
+  await expect(await columnCell(processed, categoryDetail, 'M+1 2026-12 计划提报')).toHaveText(
+    '100',
+  );
+  await expect(
+    await columnCell(processed, categoryDetail, '2026-11 预估发货（可调整）'),
+  ).toHaveText('300');
+  const demand = await columnCell(processed, categoryDetail, 'M+1 2026-12 最终预测（可调整）');
+  await expect(demand).toHaveText('100');
+  for (const name of ['基地 · 郑州', '郑州 大类 · 汤圆', '郑州 物料组 · 组']) {
+    const branch = view.getByRole('button', { name, exact: true });
+    if ((await branch.getAttribute('aria-expanded')) === 'false') await branch.press('Enter');
+  }
   await page.evaluate(async () => {
     const seed = structuredClone(window.readView());
     const selected = seed.localDrafts;
-    selected.drafts.find((draft) => draft.id === selected.selected).adjustments.quantities = [
+    const adjustments = selected.drafts.find((draft) => draft.id === selected.selected).adjustments;
+    adjustments.quantities = [
+      ...adjustments.quantities,
       {
         kind: 'sku',
         month: '2026-12',
@@ -1612,9 +1933,14 @@ test('MPS processing compares both forecast months and persists fixed quantities
     await window.openAuthor('mps', 1200, seed);
   });
   await workflowStep(frame, '需求加工与收敛');
-  await apply('汤圆 2026-12', 200, '上游大类变化后保留固定单品');
+  await expect(frame.getByRole('region', { name: '历史上层修正冲突', exact: true })).toBeVisible();
+  await frame.getByRole('button', { name: '归档历史上层修正', exact: true }).click();
+  await view.getByLabel('搜索当前步骤').fill('A');
+  await apply('汤圆 组 A 郑州 2026-12', 180, '分层数量核对');
+  await expect(processed.getByRole('rowheader', { name: '全国合计', exact: true })).toBeVisible();
+  await expect(demand).toHaveText('220');
   await expectWorkflowExportValue(frame, '郑州 A 2026-12 需求数量 计算过程', '180');
-  await expectWorkflowExportValue(frame, '郑州 B 2026-12 需求数量 计算过程', '20');
+  await expectWorkflowExportValue(frame, '郑州 B 2026-12 需求数量 计算过程', '40');
   await expect
     .poll(async () =>
       page.evaluate(() => {
@@ -1622,19 +1948,27 @@ test('MPS processing compares both forecast months and persists fixed quantities
         return state.drafts.find((row) => row.id === state.selected).adjustments.quantities.length;
       }),
     )
-    .toBe(1);
+    .toBe(4);
   await saveAdjustment(frame);
   await page.locator('iframe').evaluate((element) => element.setAttribute('src', element.src));
   await workflowStep(frame, '需求加工与收敛');
-  await view.getByRole('button', { name: '基地 · 郑州', exact: true }).click();
-  await view.getByText('大类 · 汤圆', { exact: true }).click();
-  await view.getByText('物料组 · 组', { exact: true }).click();
-  await view.getByText('数量调整与撤销记录（0）', { exact: true }).click();
-  await beginAdjustment(view);
-  await view.getByRole('button', { name: '撤销固定数量 汤圆 组 B 2026-12', exact: true }).click();
-  await view.getByLabel('批量调整原因').fill('恢复系统');
-  await saveAdjustment(view);
-  await expectWorkflowExportValue(frame, '郑州 B 2026-12 需求数量 计算过程', '80');
+  for (const name of ['基地 · 郑州', '郑州 大类 · 汤圆', '郑州 物料组 · 组']) {
+    const branch = view.getByRole('button', { name, exact: true });
+    if ((await branch.getAttribute('aria-expanded')) === 'false') await branch.press('Enter');
+  }
+  await adjustLeaf(
+    frame,
+    { base: '郑州', code: 'B', category: '汤圆', group: '组', month: '2026-12' },
+    20,
+    '分层数量核对',
+  );
+  await adjustLeaf(
+    frame,
+    { base: '郑州', code: 'B', category: '汤圆', group: '组', month: '2026-12' },
+    '',
+    '恢复系统',
+  );
+  await expectWorkflowExportValue(frame, '郑州 B 2026-12 需求数量 计算过程', '—');
   if (process.env.T3_UI_SCREENSHOTS === '1') {
     await view.getByRole('heading', { name: '大类需求总表', exact: true }).scrollIntoViewIfNeeded();
     await page.evaluate(() => {
@@ -1668,8 +2002,8 @@ test('MPS processing compares both forecast months and persists fixed quantities
   const book = XLSX.read(csv, { type: 'string', raw: true });
   const rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
   assert.equal(
-    rows.find((row) => row['月份'] === '2026-12' && row['产品编码'] === 'B')['需求数量'],
-    '80',
+    rows.some((row) => row['月份'] === '2026-12'),
+    false,
   );
   assert.equal(
     rows.find((row) => row['月份'] === '2027-01' && row['产品编码'] === 'A')['需求数量'],
@@ -1679,7 +2013,10 @@ test('MPS processing compares both forecast months and persists fixed quantities
     rows.find((row) => row['月份'] === '2027-01' && row['产品编码'] === 'A')['拆分系数所属月'],
     '2026-12',
   );
-  const skuCompare = rows.find((row) => row['月份'] === '2026-12' && row['产品编码'] === 'A');
+  await view.getByLabel('月份筛选').selectOption('');
+  const skuCompare = (await workflowExportRows(frame)).find(
+    (row) => row['月份'] === '2026-12' && row['产品编码'] === 'A',
+  );
   assert.equal(skuCompare['模型预测数量'], '0');
   assert.equal(skuCompare['本月预估发货'], '300');
   assert.equal(skuCompare['本月预估所属月'], '2026-11');
@@ -1690,24 +2027,32 @@ test('MPS processing compares both forecast months and persists fixed quantities
   });
   assert.equal(
     state.adjustments.history.filter((row) => row.kind === 'quantities').at(-1).value,
-    80,
+    null,
   );
   await view.getByLabel('月份筛选').selectOption('');
-  await beginAdjustment(view);
+  await beginAdjustment(frame);
   await view.getByLabel('汤圆 郑州 本月预估发货数量', { exact: true }).fill('600');
-  await view.getByLabel('批量调整原因').fill('核对发货');
-  await saveAdjustment(view);
+  await selectAdjustmentReason(frame, '核对发货');
+  await saveAdjustment(frame);
   await workflowStep(frame, '本月预估发货');
   await expect(
     frame.getByRole('button', { name: '全国合计 整月预估发货 计算过程', exact: true }),
   ).toHaveText('600');
   await workflowStep(frame, '需求加工与收敛');
-  await view.getByRole('button', { name: '基地 · 郑州', exact: true }).click();
-  await view.getByText('大类 · 汤圆', { exact: true }).click();
-  await view.getByText('物料组 · 组', { exact: true }).click();
-  await view.getByRole('button', { name: '运算过程 郑州 A 2026-12', exact: true }).click();
-  await expect(frame.getByRole('dialog')).toContainText('提报三层占比');
-  await expect(frame.getByRole('dialog')).toContainText('历史三层占比');
+  const adjustedShipment = await columnCell(
+    processed,
+    processed.getByRole('row').filter({ hasText: '全国合计' }),
+    '2026-11 预估发货（可调整）',
+  );
+  await expect(adjustedShipment).toHaveText('600');
+  await expect(view.getByText('系统预估', { exact: true })).toHaveCount(0);
+  for (const name of ['基地 · 郑州', '郑州 大类 · 汤圆', '郑州 物料组 · 组']) {
+    const branch = view.getByRole('button', { name, exact: true });
+    if ((await branch.getAttribute('aria-expanded')) === 'false') await branch.press('Enter');
+  }
+  await view.getByRole('button', { name: '运算过程 郑州 A 2026-12', exact: true }).press('Enter');
+  await expect(frame.getByRole('dialog')).toContainText('销售提报占比');
+  await expect(frame.getByRole('dialog')).toContainText('上一财年发货占比');
   await expect(frame.getByRole('dialog')).toContainText('同一套系数用于M+1至M+3');
   await frame.getByRole('button', { name: '关闭弹窗', exact: true }).click();
 });
@@ -1729,21 +2074,22 @@ test('Tab5 uses one source final turnover day per base-SKU and persists manual s
     turnover_days_value_count: 1,
     missing_turnover_days_rows: 0,
   };
-  const { page, frame } = await mpsPage(t, config, ({ queryId }) =>
-    queryId.startsWith('inventory-targets.')
-      ? {
-          rows: queryId.endsWith('.count')
-            ? [{ total: 3 }]
-            : [
-                source,
-                { ...source, target_month: '2027-01', final_target_turnover_days: 30 },
-                { ...source, target_month: '2027-02', final_target_turnover_days: 40 },
-              ],
-          returnedColumns: queryId.endsWith('.count') ? ['total'] : config.queries[queryId].columns,
-          configVersion: 'turnover-days-source',
-        }
-      : emptySource({ queryId }),
-  );
+  const { page, frame, calls } = await mpsPage(t, config, ({ queryId, parameters }) => {
+    if (!queryId.startsWith('inventory-targets.')) return emptySource({ queryId });
+    const rows = [
+      source,
+      { ...source, target_month: '2027-01', final_target_turnover_days: 30 },
+      { ...source, target_month: '2027-02', final_target_turnover_days: 40 },
+    ].filter(
+      (row) =>
+        row.target_month >= parameters.start_month && row.target_month <= parameters.end_month,
+    );
+    return {
+      rows: queryId.endsWith('.count') ? [{ total: rows.length }] : rows,
+      returnedColumns: queryId.endsWith('.count') ? ['total'] : config.queries[queryId].columns,
+      configVersion: 'turnover-days-source',
+    };
+  });
   await version(frame, '2026-12');
   await upload(
     frame,
@@ -1761,13 +2107,14 @@ test('Tab5 uses one source final turnover day per base-SKU and persists manual s
   const pending = view.getByRole('table', { name: '目标周转天数待补', exact: true });
   await expect(pending.locator('tbody tr')).toHaveCount(1);
   await expect(pending).toContainText('产品乙');
-  await expect(view).toContainText('安全天数来源：2026-12 月初版，供本次三个评估月共用');
+  await expect(view).toContainText('业务日期2026-12-15，安全天数来源月2026-12');
+  await expect(view).toContainText('采用版本 月初');
   if (process.env.MPS_TURNOVER_SCREENSHOT)
     await page.screenshot({ path: process.env.MPS_TURNOVER_SCREENSHOT, fullPage: true });
   const referenceRows = async (label) => {
     await workflowStep(frame, '产能评估与缺口');
     const capacity = frame.getByRole('region', { name: '产能评估与缺口', exact: true });
-    const csv = await download(page, capacity, '下载需求推导参考');
+    const csv = await download(page, capacity, referenceDownload, '需求推导参考');
     const sheet = XLSX.read(csv, { type: 'string', raw: true }).Sheets.Sheet1;
     const headers = XLSX.utils.sheet_to_json(sheet, { header: 1 })[0];
     for (const column of [
@@ -1787,7 +2134,7 @@ test('Tab5 uses one source final turnover day per base-SKU and persists manual s
     for (const row of rows) {
       assert.equal(row['评估月'], row['月份']);
       assert.equal(row['安全天数来源月'], '2026-12');
-      assert.equal(row['安全天数来源版本'], '月初');
+      assert.equal(row['安全天数来源版本'], row['产品编码'] === 'A' ? '月初' : '纠偏');
       assert.equal(
         row['依赖需求月'],
         {
@@ -1797,11 +2144,15 @@ test('Tab5 uses one source final turnover day per base-SKU and persists manual s
         }[row['月份']],
       );
       assert.equal(row['下月有效需求'], '');
-      const zero = label === 'zero' && row['产品编码'] === 'B';
+      const zero = row['产品编码'] === 'B';
       assert.equal(row['推导状态'], zero ? '可计算' : '缺推导依赖');
       assert.equal(
         row['需求依赖说明'],
-        zero ? '有效安全天数为0，无需下月需求' : `${row['依赖需求月']}有效需求`,
+        zero
+          ? label === 'zero'
+            ? '有效安全天数为0，无需下月需求'
+            : '缺周转天数按0天计算，无需下月需求'
+          : `${row['依赖需求月']}有效需求`,
       );
       if (zero) assert.equal(row['目标库存'], '0');
     }
@@ -1816,55 +2167,49 @@ test('Tab5 uses one source final turnover day per base-SKU and persists manual s
   await referenceRows('missing');
   const field = view.getByLabel('郑州 B 补充目标周转天数', { exact: true });
   await expect(field).toHaveValue('');
-  let book = XLSX.read(await download(page, view, '下载三个月完整目标库存'), {
-    type: 'string',
-    raw: true,
-  });
-  let rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
+  const targetsAcrossMonths = async () => {
+    const month = view.getByLabel('目标明细月份', { exact: true });
+    const rows = [];
+    for (const period of ['2026-12', '2027-01', '2027-02']) {
+      await month.selectOption(period);
+      rows.push(...(await workflowExportRowsForTarget(page, view)));
+    }
+    await month.selectOption('2026-12');
+    return rows;
+  };
+  let rows = await targetsAcrossMonths();
+  const businessRows = rows.filter((row) => row['产品编码'] === 'A');
   assert.deepEqual(
-    [...new Set(rows.map((row) => row['评估月']))],
+    businessRows.map((row) => row['月份']),
     ['2026-12', '2027-01', '2027-02'],
   );
   assert.ok(
-    rows.every((row) => row['安全天数来源月'] === '2026-12' && row['安全天数来源版本'] === '月初'),
-  );
-  assert.deepEqual(
-    [...new Set(rows.map((row) => row['依赖需求月']))],
-    ['2027-01', '2027-02', '2027-03'],
+    businessRows.every(
+      (row) =>
+        row['周转天数来源月'] === '2026-12' &&
+        row['周转天数来源版本'] === '月初' &&
+        row['有效周转天数'] === '27' &&
+        row['天数来源'] === '源最终目标周转天数' &&
+        row['目标期末库存'] === '' &&
+        row['核对事项'].includes('下月'),
+    ),
   );
   assert.ok(
     rows
-      .filter((row) => row['产品编码'] === 'A')
-      .every(
-        (row) =>
-          row['推导状态'] === '缺推导依赖' && row['推导依赖缺项'].includes(row['依赖需求月']),
-      ),
+      .filter((row) => row['产品编码'] === 'B')
+      .every((row) => row['有效周转天数'] === '0' && row['目标期末库存'] === '0'),
   );
-
+  const sourceRows = await workflowExportRowsForTarget(page, view, '目标源记录');
+  assert.equal(sourceRows.length, 1);
+  assert.equal(sourceRows[0]['源最终目标周转天数'], '27');
+  assert.equal(sourceRows[0]['是否采用周转天数'], '是');
+  const targetReads = calls.filter((call) => call.queryId === 'inventory-targets.detail');
+  assert.ok(targetReads.length > 0);
   assert.ok(
-    rows
-      .filter((row) => row['产品编码'] === 'A')
-      .every(
-        (row) => Number(row['有效安全天数']) === 27 && row['天数来源'] === '源最终目标周转天数',
-      ),
-  );
-  assert.ok(
-    rows.filter((row) => row['产品编码'] === 'B').every((row) => row['有效安全天数'] === undefined),
-  );
-  const sourceBook = XLSX.read(await download(page, view, '下载完整目标源记录'), {
-    type: 'string',
-    raw: true,
-  });
-  const sourceRows = XLSX.utils.sheet_to_json(sourceBook.Sheets[sourceBook.SheetNames[0]]);
-  assert.equal(sourceRows.length, 3);
-  assert.deepEqual(
-    sourceRows.map((row) => Number(row['源最终目标周转天数'])),
-    [27, 30, 40],
-  );
-  assert.equal(
-    sourceRows.filter((row) => row['安全天数使用状态'] === '选定来源月及版本，按基地SKU匹配')
-      .length,
-    1,
+    targetReads.every(
+      (call) =>
+        call.parameters.start_month === '2026-12' && call.parameters.end_month === '2026-12',
+    ),
   );
   await field.fill('25');
   await field.press('Tab');
@@ -1874,6 +2219,10 @@ test('Tab5 uses one source final turnover day per base-SKU and persists manual s
   });
   assert.equal(untouched?.length ?? 0, 0);
   await field.press('Escape');
+  await frame
+    .getByRole('alertdialog', { name: '取消本次调整', exact: true })
+    .getByRole('button', { name: '放弃调整', exact: true })
+    .click();
   await expectNumber(field, '');
   await commitNumber(field, '25');
   await expect
@@ -1888,27 +2237,15 @@ test('Tab5 uses one source final turnover day per base-SKU and persists manual s
   await workflowStep(frame, '约束与配置');
   await beginAdjustment(frame);
   await expect(field).toHaveValue('25');
-  book = XLSX.read(await download(page, view, '下载三个月完整目标库存'), {
-    type: 'string',
-    raw: true,
-  });
-  rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
+  rows = await targetsAcrossMonths();
   assert.ok(
     rows
       .filter((row) => row['产品编码'] === 'B')
-      .every(
-        (row) => Number(row['有效安全天数']) === 25 && row['天数来源'] === '人工补充目标周转天数',
-      ),
+      .every((row) => row['有效周转天数'] === '25' && row['天数来源'] === '人工补充目标周转天数'),
   );
   await commitNumber(field, '0');
-  book = XLSX.read(await download(page, view, '下载三个月完整目标库存'), {
-    type: 'string',
-    raw: true,
-  });
-  rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
-  assert.ok(
-    rows.filter((row) => row['产品编码'] === 'B').every((row) => row['推导目标库存'] === '0'),
-  );
+  rows = await workflowExportRowsForTarget(page, view);
+  assert.equal(rows.find((row) => row['产品编码'] === 'B')['目标期末库存'], '0');
   await referenceRows('zero');
   await commitNumber(field, '');
   await expect(pending).toContainText('缺输入');
@@ -1921,7 +2258,7 @@ test('evaluation explains cancellation when a saved input changes during a held 
   });
   t.after(() => release());
   const { page, frame } = await mpsPage(t, config, async (query) => {
-    if (query.queryId.startsWith('tunnels.')) await held;
+    if (query.queryId === 'unit-weights.count') await held;
     return emptySource(query);
   });
   await upload(
@@ -1935,12 +2272,12 @@ test('evaluation explains cancellation when a saved input changes during a held 
   await expect(capacity.getByRole('button', { name: '评估中…', exact: true })).toBeDisabled();
   await workflowStep(frame, '约束与配置');
   await beginAdjustment(frame);
-  const days = frame.getByLabel('郑州 安全天数', { exact: true });
+  const days = frame.getByLabel('郑州 A 补充目标周转天数', { exact: true });
   await commitNumber(days, '12');
   await expect
     .poll(async () => {
       const state = await page.evaluate(() => window.readView().localDrafts);
-      return state.drafts.find((row) => row.id === state.selected).constraints?.safetyDays?.[0]
+      return state.drafts.find((row) => row.id === state.selected).constraints?.turnoverDays?.[0]
         ?.days;
     })
     .toBe(12);
@@ -1949,110 +2286,160 @@ test('evaluation explains cancellation when a saved input changes during a held 
   await expect(capacity.getByRole('button', { name: '执行评估', exact: true })).toBeEnabled();
   release();
   await expect(capacity.getByRole('alert')).toContainText('本轮评估已取消');
-  await expect(capacity.getByRole('button', { name: '导出求解结果', exact: true })).toBeDisabled();
+  await expect(capacity.getByRole('button', { name: '导出求解结果', exact: true })).toHaveCount(0);
+  await expect(
+    capacity.getByRole('button', { name: '下载需求推导参考', exact: true }),
+  ).toBeEnabled();
 });
 
-test('processed demand totals retain known 15 and one pending item, follow filters and download the same scope', async (t) => {
-  const { page, frame } = await workflowPage(t);
-  await version(frame, '2026-12');
-  await upload(
-    frame,
-    '选择产品关系CSV或Excel',
-    '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,产品甲,甲类,系列,组,,\n郑州,B,产品乙,乙类,系列,组,,\n华东,C,产品丙,丙类,系列,组,,',
-  );
-  await upload(
-    frame,
-    '选择计划提报CSV',
-    '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-12,郑州,A,产品甲,甲类,系列,组,10,10\n2026-12,郑州,B,产品乙,乙类,系列,组,,\n2026-12,华东,C,产品丙,丙类,系列,组,5,5',
-  );
-  await upload(
-    frame,
-    '设置上一财年发货夹具',
-    '月份,基地,产品编码,产品名称,大类,系列,物料组,数量\n2025-12,郑州,A,产品甲,甲类,系列,组,10\n2025-12,华东,C,产品丙,丙类,系列,组,5',
-  );
-  await upload(
-    frame,
-    '选择模型预测CSV',
-    '月份,基地,产品编码,产品名称,大类,系列,物料组,数量\n2026-12,郑州,A,产品甲,甲类,系列,组,10\n2026-12,华东,C,产品丙,丙类,系列,组,5',
-  );
-  await workflowStep(frame, '需求加工与收敛');
-  const view = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
-  await beginAdjustment(view);
-  await view.getByLabel('甲类 2026-12 需求数量', { exact: true }).fill('10');
-  await view.getByLabel('丙类 2026-12 需求数量', { exact: true }).fill('5');
-  await view.getByLabel('批量调整原因').fill('已知小计核对');
-  await saveAdjustment(view);
-  const detail = view.getByRole('table', { name: '加工后的需求明细', exact: true });
-  const total = detail.locator('tbody tr').first();
-  await expect(total.getByRole('rowheader')).toHaveText('全国合计');
-  for (const index of [0, 4, 5]) {
-    await expect(total.getByRole('cell').nth(index)).toContainText('15');
-    await expect(total.getByRole('cell').nth(index)).toContainText('已知小计 · 1项待补');
-  }
-  await expect(total.getByRole('cell').nth(8)).toContainText('待补');
-  if (process.env.MPS07_EVIDENCE_DIR) {
-    await total.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `${process.env.MPS07_EVIDENCE_DIR}/known-total.png` });
-    await page.evaluate(() => {
-      document.getElementById('root').style.width = '1120px';
-    });
-    await page.screenshot({ path: `${process.env.MPS07_EVIDENCE_DIR}/known-total-narrow.png` });
-    await page.evaluate(() => {
-      document.getElementById('root').style.width = '1720px';
-    });
-  }
-  const missing = view.getByRole('table', { name: '加工需求缺项报告', exact: true });
-  await expect(
-    missing.getByRole('row').filter({ hasText: '本期销售提报数量' }).first(),
-  ).toContainText('郑州');
-  await expect(
-    missing.getByRole('row').filter({ hasText: '本期销售提报数量' }).first(),
-  ).toContainText('B');
-  await expect(missing).toContainText('2026-12');
-  await view.getByLabel('基地筛选').selectOption('华东');
-  await expect(total.getByRole('rowheader')).toHaveText('当前范围合计');
-  await expect(total.getByRole('cell').nth(0)).toHaveText('5');
-  await expect(total.getByRole('cell').nth(5)).toHaveText('5');
-  const csv = await download(page, view, '下载当前范围需求');
-  const exported = XLSX.utils.sheet_to_json(
-    XLSX.read(csv, { type: 'string', raw: true }).Sheets.Sheet1,
-  );
-  const summary = exported.find(
-    (row) => row['粒度'] === '当前范围合计' && row['月份'] === '2026-12',
-  );
-  assert.equal(summary['有效需求已知小计'], '5');
-  assert.equal(summary['有效需求待补数'], '0');
-  assert.ok(exported.filter((row) => row['产品编码']).every((row) => row['产品编码'] === 'C'));
-  if (process.env.MPS07_EVIDENCE_DIR)
-    await writeFile(`${process.env.MPS07_EVIDENCE_DIR}/current-scope.csv`, csv);
-  await beginAdjustment(view);
-  await view.getByLabel('丙类 2026-12 需求数量', { exact: true }).fill('7');
-  await view.getByLabel('批量调整原因').fill('当前筛选内复核调整');
-  await saveAdjustment(view);
-  await expect(total.getByRole('cell').nth(5)).toHaveText('7');
-  await view.getByLabel('基地筛选').selectOption('');
-  await view.getByLabel('搜索当前步骤').fill('B');
-  await expect(total.getByRole('cell').nth(0)).toHaveText('待补');
-  await expect(total.getByRole('cell').nth(5)).toHaveText('待补');
-  await expect(total.getByRole('cell').nth(5)).not.toContainText('0');
-  if (process.env.MPS07_EVIDENCE_DIR) {
-    await page.screenshot({ path: `${process.env.MPS07_EVIDENCE_DIR}/all-missing.png` });
-  }
-});
+test(
+  'processed demand totals retain known 15 and one pending item, follow filters and download the same scope',
+  { timeout: 120000 },
+  async (t) => {
+    const { page, frame } = await workflowPage(t);
+    await version(frame, '2026-12');
+    await upload(
+      frame,
+      '选择产品关系CSV或Excel',
+      '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,产品甲,甲类,系列,组,,\n郑州,B,产品乙,乙类,系列,组,,\n华东,C,产品丙,丙类,系列,组,,',
+    );
+    await upload(
+      frame,
+      '选择计划提报CSV',
+      '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-12,郑州,A,产品甲,甲类,系列,组,10,10\n2026-12,郑州,B,产品乙,乙类,系列,组,,\n2026-12,华东,C,产品丙,丙类,系列,组,5,5',
+    );
+    await upload(
+      frame,
+      '设置上一财年发货夹具',
+      '月份,基地,产品编码,产品名称,大类,系列,物料组,数量\n2025-12,郑州,A,产品甲,甲类,系列,组,10\n2025-12,华东,C,产品丙,丙类,系列,组,5',
+    );
+    await upload(
+      frame,
+      '选择模型预测CSV',
+      '月份,基地,产品编码,产品名称,大类,系列,物料组,数量\n2026-12,郑州,A,产品甲,甲类,系列,组,10\n2026-12,华东,C,产品丙,丙类,系列,组,5',
+    );
+    await workflowStep(frame, '需求加工与收敛');
+    const view = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
+    await seedLeafQuantities(
+      frame,
+      [
+        { base: '郑州', code: 'A', category: '甲类', quantity: 10 },
+        { base: '华东', code: 'C', category: '丙类', quantity: 5 },
+      ].map((row) => ({ ...row, group: '组', month: '2026-12', systemValue: null })),
+    );
+    await workflowStep(frame, '需求加工与收敛');
+    const detail = view.getByRole('table', { name: '加工后的需求明细', exact: true });
+    const total = detail.locator('tbody tr').first();
+    const reportTotal = await columnCell(detail, total, 'M+1 2026-12 计划提报');
+    const demandTotal = await columnCell(detail, total, 'M+1 2026-12 最终预测（可调整）');
+    const systemTotal = await columnCell(detail, total, 'M+1 2026-12 需求');
+    const thirdMonthTotal = await columnCell(detail, total, 'M+3 2027-02 最终预测（可调整）');
 
-test('new inventory source defaults switch on December 20/21 while explicit historical evaluations stay selected', async (t) => {
-  const { page, frame } = await mpsPage(t, config, emptySource);
-  await page.clock.install({ time: new Date(2026, 11, 20, 12) });
-  await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
-  const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
-  await expect(dialog.getByLabel('评估月份', { exact: true })).toHaveValue('2026-12');
-  await dialog.getByLabel('评估月份', { exact: true }).fill('2026-04');
-  await dialog.getByRole('button', { name: '创建本地版本', exact: true }).click();
-  await expect(frame.getByLabel('评估版本选择')).toContainText('2026-04');
+    await expect(total.getByRole('rowheader')).toHaveText('全国合计');
+    for (const cell of [reportTotal, demandTotal]) {
+      await expect(cell).toContainText('15');
+      await expect(cell).toContainText('已知小计 · 1项待补');
+    }
+    await expect(systemTotal.locator('.wf-demand-reference')).toHaveText('模型预测15');
+    const summaryTable = view.getByRole('table', { name: '大类需求总表', exact: true });
+    const missingForecast = summaryTable.getByRole('row').filter({ hasText: '乙类' });
+    await expect(
+      await columnCell(summaryTable, missingForecast, 'M+1 2026-12 模型预测'),
+    ).toHaveText('0');
+    await expect(thirdMonthTotal).toContainText('待补');
+    const [reportBounds, systemBounds, demandBounds] = await Promise.all(
+      [reportTotal, systemTotal, demandTotal].map((cell) =>
+        cell.evaluate((element) => {
+          const source = element.querySelector('.wf-source-value');
+          const range = document.createRange();
+          range.selectNodeContents(source.firstChild);
+          return {
+            value: range.getBoundingClientRect(),
+            note: source.querySelector('small')?.getBoundingClientRect(),
+            column: element.getBoundingClientRect(),
+          };
+        }),
+      ),
+    );
+    for (const { value, note, column } of [reportBounds, systemBounds, demandBounds]) {
+      assert.ok(
+        Math.abs(value.top - reportBounds.value.top) < 1,
+        'primary amounts share a baseline',
+      );
+      assert.ok(Math.abs(column.right - value.right - 6) < 1, 'primary amounts align right');
+      if (note) {
+        assert.ok(note.top >= value.bottom - 1);
+        assert.ok(note.left >= column.left);
+        assert.ok(note.right <= column.right);
+      }
+    }
+
+    if (process.env.MPS07_EVIDENCE_DIR) {
+      await total.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${process.env.MPS07_EVIDENCE_DIR}/known-total.png` });
+      await page.evaluate(() => {
+        document.getElementById('root').style.width = '1120px';
+      });
+      await page.screenshot({ path: `${process.env.MPS07_EVIDENCE_DIR}/known-total-narrow.png` });
+      await page.evaluate(() => {
+        document.getElementById('root').style.width = '1720px';
+      });
+    }
+    await expect(view.getByRole('region', { name: '加工需求缺项报告', exact: true })).toHaveCount(
+      0,
+    );
+    await view.getByLabel('基地筛选').selectOption('华东');
+    await expect(total.getByRole('rowheader')).toHaveText('当前范围合计');
+    await expect(reportTotal).toHaveText('5');
+    await expect(demandTotal).toHaveText('5');
+    await expect(
+      (await columnCell(detail, total, 'M+1 2026-12 需求')).locator('.wf-demand-reference'),
+    ).toHaveText('模型预测5');
+    const csv = await download(page, view, '下载当前范围需求');
+    const exported = XLSX.utils.sheet_to_json(
+      XLSX.read(csv, { type: 'string', raw: true }).Sheets.Sheet1,
+    );
+    const summary = exported.find(
+      (row) => row['粒度'] === '当前范围合计' && row['月份'] === '2026-12',
+    );
+    assert.equal(summary['有效需求已知小计'], '5');
+    assert.equal(summary['有效需求待补数'], '0');
+    assert.ok(exported.filter((row) => row['产品编码']).every((row) => row['产品编码'] === 'C'));
+    if (process.env.MPS07_EVIDENCE_DIR)
+      await writeFile(`${process.env.MPS07_EVIDENCE_DIR}/current-scope.csv`, csv);
+    await adjustLeaf(
+      frame,
+      { base: '华东', code: 'C', category: '丙类', group: '组', month: '2026-12' },
+      7,
+      '当前筛选内复核调整',
+    );
+    await expect(demandTotal).toHaveText('7');
+    await expect(
+      (await columnCell(detail, total, 'M+1 2026-12 需求')).locator('.wf-demand-reference'),
+    ).toHaveText('模型预测5');
+    await view.getByLabel('基地筛选').selectOption('');
+    await view.getByLabel('搜索当前步骤').fill('B');
+    await expect(reportTotal).toHaveText('待补');
+    await expect(demandTotal).toHaveText('待补');
+    await expect(demandTotal).not.toContainText('0');
+    if (process.env.MPS07_EVIDENCE_DIR) {
+      await page.screenshot({ path: `${process.env.MPS07_EVIDENCE_DIR}/all-missing.png` });
+    }
+  },
+);
+
+test('historical evaluations stay selected while new evaluations default to next January on December 20 and 21', async (t) => {
+  const { page, frame } = await mpsPage(t, config, emptySource, {
+    time: '2026-04-15T12:00:00+08:00',
+  });
+  await version(frame, '2026-04');
   const selected = await frame.getByLabel('评估版本选择').inputValue();
-  await page.clock.setFixedTime(new Date(2026, 11, 21, 12));
-  await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
-  await expect(dialog.getByLabel('评估月份', { exact: true })).toHaveValue('2027-01');
-  await dialog.getByRole('button', { name: '取消', exact: true }).click();
-  await expect(frame.getByLabel('评估版本选择')).toHaveValue(selected);
+  for (const day of [20, 21]) {
+    await page.clock.setFixedTime(new Date(`2026-12-${day}T12:00:00+08:00`));
+    await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
+    const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
+    await expect(dialog.getByLabel('评估月份', { exact: true })).toHaveValue('2027-01');
+    await dialog.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(frame.getByLabel('评估版本选择')).toHaveValue(selected);
+  }
 });

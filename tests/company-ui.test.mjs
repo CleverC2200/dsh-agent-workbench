@@ -11,7 +11,11 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { verifyOfficialCore } from '../scripts/verify-official-input.mjs';
 const corePath = resolve(process.env.DSH_TEST_CORE ?? '../../official-latest-standard');
-verifyOfficialCore(corePath);
+verifyOfficialCore(
+  corePath,
+  process.env.GEA_TEST_SOURCE &&
+    resolve(process.env.GEA_TEST_SOURCE, 'scripts/supported-cores.json'),
+);
 const { SlotCore } = await import(
   pathToFileURL(resolve(corePath, 'packages/client/ui-slots/lib/index.js')).href
 );
@@ -118,7 +122,13 @@ function fixture(
         Array.isArray(panels) ? () => {} : panels.subscribe(name, listener),
       inject: (_name, fn) => fn(),
       register: (options, component) => {
-        entries.push({ options, component });
+        entries.push({
+          options,
+          component:
+            options.name === 'settings.launcher'
+              ? (props) => React.createElement(component, { renderSlot: () => null, ...props })
+              : component,
+        });
         return slotCore ? slotCore.register(options, component) : () => {};
       },
     },
@@ -357,7 +367,7 @@ test('formal account contribution renders the GEA read-only avatar and pending l
   assert.ok(markup.includes('gea-user-avatar'));
   assert.ok(!markup.includes('workbench-avatar'));
 });
-test('actual owned anchors constrain the bell and keep one workspace heading inside the browser', (t) => {
+test('the sidebar keeps the notification rail by the account and one workspace heading inside the browser', (t) => {
   const { entries, renderSlot } = fixture();
   const entry = entries.find((row) => row.options.name === 'sidebar');
   const markup = renderToStaticMarkup(
@@ -373,15 +383,10 @@ test('actual owned anchors constrain the bell and keep one workspace heading ins
   );
   t.after(() => dom.window.close());
   const document = dom.window.document,
-    row = document.querySelector('.gea-sidebar-brand-row'),
-    bell = document.querySelector('[aria-label="消息待办"]'),
+    reminders = document.querySelector('.gea-sidebar-message-card'),
     browser = document.querySelector('.gea-workspace-owned');
-  assert.equal(bell.parentElement, row);
-  assert.equal(
-    dom.window.getComputedStyle(row).position,
-    'relative',
-    'the original absolute bell anchors to the brand row',
-  );
+  assert.equal(reminders.parentElement, document.querySelector('.gea-sidebar-footer'));
+  assert.equal(reminders.querySelectorAll('.gea-sidebar-reminder').length, 0);
   assert.equal(
     dom.window.getComputedStyle(browser).order,
     '4',
@@ -714,7 +719,8 @@ test('formal account menu preserves keyboard focus and dismissal while ignoring 
   );
   const trigger = document.querySelector('button[aria-label="账户菜单"]');
   await act(async () => trigger.click());
-  assert.equal(document.activeElement.textContent, '⚙设置');
+  assert.equal(document.activeElement.textContent, '设置');
+  assert.equal(document.activeElement.querySelector('svg')?.getAttribute('aria-hidden'), 'true');
   await act(async () =>
     document.activeElement.dispatchEvent(
       new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
@@ -1098,6 +1104,24 @@ test('first main Session adoption leaves a manually opened unbound Document', as
   assert.equal(workbench.getSnapshot().selectedDocument, undefined);
 });
 
+test('late startup Session keeps an opened native business Document visible until a later Session switch', async (t) => {
+  const { workbench, render } = await mountedMainConversation(t);
+  workbench.registerFrame({
+    id: 'gea-proof',
+    kind: 'native',
+    resourceId: 'forecast',
+    src: '/sales-plan',
+  });
+  await render(undefined);
+  await React.act(async () => workbench.open('gea-proof'));
+  await render('session-a');
+  assert.equal(workbench.getSnapshot().selectedDocument?.id, 'gea-proof');
+  assert.equal(workbench.getSnapshot().selection, undefined);
+  assert.ok(!document.querySelector('.gea-workbench-documents').hidden);
+  await render('session-b', 1);
+  assert.equal(workbench.getSnapshot().selectedDocument, undefined);
+});
+
 test('explicit page History binds its Session before the initial presentation allowance', async (t) => {
   const restored = [];
   const { workbench, render } = await mountedMainConversation(t, {
@@ -1350,6 +1374,7 @@ test('public official and third-party panel rows keep order, icons, activation, 
       ),
     );
   await render(false);
+  assert.equal(document.querySelector('.gea-owned-sidebar-toggle [data-actual-badge]'), null);
   assert.deepEqual(
     [...document.querySelectorAll('.gea-plugin-entry')].map((button) =>
       button.getAttribute('aria-label'),
@@ -2160,7 +2185,7 @@ test('desktop groups, original icons and short titles retain all confirmed page 
     [
       'order',
       'inventory-orderworkbench',
-      '订单工作台(开发中)',
+      '订单工作台',
       'prototypes/inventory-orderworkbench/page.json',
     ],
     [

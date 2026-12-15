@@ -4,25 +4,46 @@ import type { TFunction } from 'i18next';
 import { useWorkbenchHost, type GeaSalesPlanDetail, type GeaSalesPlanSku } from '../../bridge.ts';
 import type { ApprovalStageId } from './salesPlanDomain.ts';
 import type { RegionalApprovalLiveRow } from './regionalApprovalQueryModel.ts';
-import { addExactDecimals, subtractExactDecimals } from './regionalApprovalQueryModel.ts';
-import { summarizeGroupSkus, type GroupSkuSummaryRow } from './models/salesPlanGroupSkuModel.ts';
+import {
+  addExactDecimals,
+  formatExactDecimal,
+  subtractExactDecimals,
+} from './regionalApprovalQueryModel.ts';
+import {
+  SalesPlanGroupSkuValueError,
+  summarizeGroupSkus,
+} from './models/salesPlanGroupSkuModel.ts';
+import { salesPlanSkuDetailSections } from './models/salesPlanSkuDetailSections.ts';
+import { isZeroCorrectionSku } from './models/salesPlanCorrectionModel.ts';
 import { allocateGroupSkuQuantity } from './models/salesPlanGroupAllocationModel.ts';
-import { salesPlanEditableQuantity } from './models/salesPlanQuantityModel.ts';
+import {
+  isPlanQuantityInput,
+  salesPlanEditableQuantity,
+  roundPlanQuantity,
+} from './models/salesPlanQuantityModel.ts';
 import {
   salesPlanDraftSnapshot,
   salesPlanDraftMatches,
   type SalesPlanLocalDraft,
 } from './models/salesPlanLocalDraftModel.ts';
 import { SkuQuantityAmount } from './SkuQuantityAmount.tsx';
+import {
+  previousAdjustmentTotals,
+  type PreviousSkuAdjustments,
+} from './models/salesPlanPreviousAdjustmentModel.ts';
 import styles from './InlineSkuDetails.module.css';
 
 type PendingValues = Record<string, Record<string, string>>;
 
 export function GroupSkuSummary(props: {
   members: readonly RegionalApprovalLiveRow[];
+  categoryName?: string;
   approvalRole?: ApprovalStageId;
   pendingValues?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   skusByPlan: Readonly<Record<string, GeaSalesPlanSku[]>>;
+  previousAdjustmentsByPlan?: Readonly<
+    Record<string, { previousAdjustments?: PreviousSkuAdjustments }>
+  >;
   loading: boolean;
   failed: boolean;
   onRetry: () => void;
@@ -40,13 +61,12 @@ export function GroupSkuSummary(props: {
   const [draftsReady, setDraftsReady] = useState(false);
   const [draftReadFailed, setDraftReadFailed] = useState(false);
   const [edits, setEdits] = useState<Record<string, string>>({});
+  const [editingSku, setEditingSku] = useState<{ code: string; quantity: string }>();
   const [save, setSave] = useState<{ values: PendingValues; revision: number }>();
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
-    latest.current.onValidityChange(
-      Object.values(edits).some((value) => !/^\d{1,15}(?:\.\d{1,3})?$/.test(value)),
-    );
+    latest.current.onValidityChange(Object.keys(edits).length > 0);
   }, [edits]);
   useEffect(() => () => latest.current.onValidityChange(false), []);
   const versions = members
@@ -140,7 +160,8 @@ export function GroupSkuSummary(props: {
               salesPlanEditableQuantity(sku, plan.status, plan.planTypeCode, approvalRole) ??
               String(sku.qty);
             const adjustQty = subtractExactDecimals(value, baseline);
-            return /^-?0(?:\.0+)?$/.test(adjustQty)
+            const keepManualZero = plan.orderType === 'Z' && approvalRole === 'region';
+            return !keepManualZero && /^-?0(?:\.0+)?$/.test(adjustQty)
               ? []
               : [{ skuCode: String(sku.skuCode), adjustQty }];
           });
@@ -182,23 +203,57 @@ export function GroupSkuSummary(props: {
         : undefined,
     [members, skusByPlan],
   );
-  const summary = useMemo(() => {
+  const correction = members.every((plan) => plan.orderType === 'Z');
+  const correctionCategory = correction ? props.categoryName : undefined;
+  const result = useMemo(() => {
     if (!sources) return undefined;
     try {
-      return summarizeGroupSkus(sources, approvalRole, pendingValues);
-    } catch {
-      return null;
+      return { rows: summarizeGroupSkus(sources, approvalRole, pendingValues, correctionCategory) };
+    } catch (error) {
+      return { error };
     }
-  }, [sources, approvalRole, pendingValues]);
-  const rows = summary ?? [];
-  const categories = new Map<string, GroupSkuSummaryRow[]>();
-  for (const row of rows)
-    categories.set(row.categoryName, [...(categories.get(row.categoryName) ?? []), row]);
+  }, [sources, approvalRole, pendingValues, correctionCategory]);
+  const summary = result?.rows;
+  const previousAdjustments = members.map(
+    (plan) => props.previousAdjustmentsByPlan?.[plan.planId]?.previousAdjustments,
+  );
+  const previousAdjustmentsReady = correction && previousAdjustments.every(Boolean);
+  const rows = (summary ?? [])
+    .map((row) => ({
+      ...row,
+      previous: previousAdjustmentsReady
+        ? previousAdjustmentTotals(
+            previousAdjustments.map((adjustments) => {
+              const sku = adjustments?.get(row.skuCode);
+              return props.categoryName === undefined || sku?.categoryName === props.categoryName
+                ? sku
+                : undefined;
+            }),
+          )
+        : undefined,
+    }))
+    .filter(
+      (row) =>
+        (props.categoryName === undefined || row.categoryName === props.categoryName) &&
+        (!correction ||
+          row.skuCode === editingSku?.code ||
+          !isZeroCorrectionSku(row.qty, row.adjustmentQty) ||
+          (row.previous && !isZeroCorrectionSku(row.previous.add, row.previous.cut))),
+    );
+  const sections = salesPlanSkuDetailSections(
+    rows,
+    (row) => row.categoryName,
+    correction
+      ? (row) => (editingSku?.code === row.skuCode ? editingSku.quantity : row.qty)
+      : undefined,
+  );
   const editable =
     members.every((plan) => props.editablePlans.has(plan.planId)) &&
     draftsReady &&
     Boolean(sources);
-  const columns = ['plan', 'confirmed'];
+  const columns = correction
+    ? ['plan', 'confirmed', 'confirmationDelta', 'adjustmentSummary']
+    : ['plan', 'confirmed'];
   return (
     <section
       className={styles.root}
@@ -206,7 +261,7 @@ export function GroupSkuSummary(props: {
       aria-label={groupText('title')}
     >
       <div className={styles.groupScope}>
-        {groupText('scope', { plans: members.length, skus: summary?.length ?? '—' })}
+        {groupText('scope', { plans: members.length, skus: summary ? rows.length : '—' })}
       </div>
       {editable && <div className={styles.groupScope}>{text('allocation')}</div>}
       {draftReadFailed && (
@@ -237,10 +292,14 @@ export function GroupSkuSummary(props: {
         />
       )}
       {saveState === 'saving' && <div role="status">{text('allocationSaving')}</div>}
-      {props.failed || summary === null ? (
+      {props.failed || (result && 'error' in result) ? (
         <Alert
           type="error"
-          content={groupText('loadError')}
+          content={
+            !props.failed && result?.error instanceof SalesPlanGroupSkuValueError
+              ? groupText('valueError', { skuCode: result.error.skuCode })
+              : groupText('loadError')
+          }
           action={
             <Button size="small" onClick={props.onRetry}>
               {groupText('retry')}
@@ -255,7 +314,11 @@ export function GroupSkuSummary(props: {
         <p>{groupText('empty')}</p>
       ) : (
         <div className={styles.viewport} tabIndex={0} role="region" aria-label={groupText('title')}>
-          <table className={styles.table}>
+          <table
+            className={[correction ? styles.correctionTable : undefined, styles.table]
+              .filter(Boolean)
+              .join(' ')}
+          >
             <colgroup>
               <col className={styles.skuColumn} />
               {columns.map((key) => (
@@ -269,25 +332,38 @@ export function GroupSkuSummary(props: {
                   {t('common.assistantSurface.regionalApproval.liveAdjustment.columns.sku')}
                 </th>
                 {columns.map((key) => (
-                  <th scope="col" key={key}>
-                    {text(key)}
+                  <th
+                    scope="col"
+                    key={key}
+                    aria-sort={correction && key === 'confirmed' ? 'descending' : undefined}
+                  >
+                    {key === 'confirmationDelta' || key === 'adjustmentSummary'
+                      ? t(`common.correction.${key}`)
+                      : text(key)}
                   </th>
                 ))}
                 <th aria-hidden="true" />
               </tr>
             </thead>
-            {[...categories].map(([category, items]) => (
-              <tbody key={category}>
-                <tr className={styles.group}>
-                  <th colSpan={columns.length + 2} scope="rowgroup">
-                    {category} · {items.length} SKU
-                  </th>
-                </tr>
+            {sections.map(({ category, items }) => (
+              <tbody key={correction ? 'correction' : category}>
+                {category !== undefined && (
+                  <tr className={styles.group}>
+                    <th colSpan={columns.length + 2} scope="rowgroup">
+                      {category} · {items.length} SKU
+                    </th>
+                  </tr>
+                )}
                 {items.map((row) => {
                   return (
                     <tr key={row.skuCode}>
                       <td>
-                        <span className={styles.sku}>{row.skuCode}</span>
+                        <div className={styles.sku}>
+                          <span>{row.skuCode}</span>
+                          {category === undefined && (
+                            <span className={styles.skuCategory}>{row.categoryName}</span>
+                          )}
+                        </div>
                         {row.description && (
                           <span className={styles.description}>{row.description}</span>
                         )}
@@ -300,29 +376,42 @@ export function GroupSkuSummary(props: {
                           {editable ? (
                             <Input
                               type="number"
-                              step={members.every((plan) => plan.orderType === 'M') ? 1 : 0.001}
+                              step={1}
                               size="small"
                               className={styles.quantityInput}
                               aria-label={`${text('confirmed')} ${row.skuCode}`}
                               value={edits[row.skuCode] ?? row.qty}
-                              error={
-                                edits[row.skuCode] !== undefined &&
-                                !/^\d{1,15}(?:\.\d{1,3})?$/.test(edits[row.skuCode])
-                              }
+                              min={correction ? 0 : undefined}
+                              onFocus={() => {
+                                if (correction)
+                                  setEditingSku({ code: row.skuCode, quantity: row.qty });
+                              }}
+                              onBlur={() => {
+                                if (!correction) return;
+                                setEditingSku(undefined);
+                                setEdits((current) => {
+                                  if (current[row.skuCode] === undefined) return current;
+                                  const next = { ...current };
+                                  delete next[row.skuCode];
+                                  return next;
+                                });
+                              }}
+                              error={!correction && edits[row.skuCode] !== undefined}
                               onChange={(value) => {
+                                const valid = isPlanQuantityInput(value);
                                 setEdits((current) => {
                                   const next = { ...current };
-                                  if (/^\d{1,15}(?:\.\d{1,3})?$/.test(value))
-                                    delete next[row.skuCode];
+                                  if (valid) delete next[row.skuCode];
                                   else next[row.skuCode] = value;
                                   return next;
                                 });
-                                if (!sources || !/^\d{1,15}(?:\.\d{1,3})?$/.test(value)) return;
+                                if (!sources || !valid) return;
                                 const changes = allocateGroupSkuQuantity(
                                   sources,
                                   row.skuCode,
-                                  value,
+                                  roundPlanQuantity(value),
                                   approvalRole,
+                                  correctionCategory,
                                 );
                                 const next = Object.fromEntries(
                                   Object.entries(changes).map(([planId, change]) => [
@@ -340,6 +429,22 @@ export function GroupSkuSummary(props: {
                           ) : undefined}
                         </SkuQuantityAmount>
                       </td>
+                      {correction && (
+                        <td>
+                          <SkuQuantityAmount
+                            quantity={row.adjustmentQty}
+                            amount={row.adjustmentAmount}
+                            signed
+                          />
+                        </td>
+                      )}
+                      {correction && (
+                        <td>
+                          {row.previous
+                            ? `+${formatExactDecimal(row.previous.add)} / −${formatExactDecimal(row.previous.cut)}`
+                            : '—'}
+                        </td>
+                      )}
                       <td aria-hidden="true" />
                     </tr>
                   );

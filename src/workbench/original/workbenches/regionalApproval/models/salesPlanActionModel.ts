@@ -1,4 +1,3 @@
-/** 改编自 AionUi（Apache-2.0）：已替换为本地导入并使用显式 DSH Host 适配器，见 SOURCE.md。 */
 import {
   SALES_PLAN_ROLES,
   salesPlanWorkflow,
@@ -7,12 +6,16 @@ import {
 import { isBackendHttpError } from '../../../http-error.ts';
 import type {
   GeaSalesPlanActionParams,
+  GeaSalesPlanAddedSku,
   GeaSalesPlanActionReceipt,
   GeaSalesPlanActionRequest,
+  GeaSalesPlanDetail,
   GeaSalesPlanSku,
   GeaSalesPlanSkuAdjustment,
   GeaSalesPlanVersionSkuQuery,
 } from '../../../bridge.ts';
+
+export const DEFAULT_SALES_PLAN_APPROVAL_REMARK = '同意';
 
 export type SalesPlanActionClient = {
   action: { invoke: (params: GeaSalesPlanActionParams) => Promise<GeaSalesPlanActionReceipt> };
@@ -38,7 +41,6 @@ export type SalesPlanActionErrorKind =
   | 'unavailable'
   | 'failed';
 
-/** 动作模型同时负责输入白名单、状态转换、回执一致性和“是否可重试”分类。 */
 export class SalesPlanActionError extends Error {
   constructor(
     readonly kind: SalesPlanActionErrorKind,
@@ -55,7 +57,6 @@ const DECIMAL_PATTERN = /^[+-]?(\d+)(?:\.(\d{1,3}))?$/;
 const POSITIVE_LONG_PATTERN = /^[1-9]\d*$/;
 const MAX_SIGNED_LONG = BigInt('9223372036854775807');
 
-/** 节点顺序表示角色身份（customer=1、region=2……），绝不是计划状态。 */
 export const salesPlanApprovalNodeForStatus = (
   status: number,
   typeCode = 'Y',
@@ -82,6 +83,34 @@ const isValidAdjustment = (adjustment: GeaSalesPlanSkuAdjustment): boolean => {
     POSITIVE_LONG_PATTERN.test(skuCode) &&
     BigInt(skuCode) <= MAX_SIGNED_LONG,
   );
+};
+
+export const isSalesPlanSkuCode = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length <= 19 &&
+  POSITIVE_LONG_PATTERN.test(value) &&
+  BigInt(value) <= MAX_SIGNED_LONG;
+
+export const isSalesPlanAddedSkuQuantity = (value: unknown): value is string =>
+  typeof value === 'string' && /^\d{1,15}(?:\.\d{1,3})?$/.test(value);
+
+export const salesPlanAddedSkusValid = (value: unknown): value is GeaSalesPlanAddedSku[] => {
+  if (!Array.isArray(value) || value.length > 5000) return false;
+  const codes = new Set<string>();
+  return value.every((item: unknown) => {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      !('skuCode' in item) ||
+      !('qty' in item) ||
+      !isSalesPlanSkuCode(item.skuCode) ||
+      !isSalesPlanAddedSkuQuantity(item.qty) ||
+      codes.has(item.skuCode)
+    )
+      return false;
+    codes.add(item.skuCode);
+    return true;
+  });
 };
 
 export const validateSalesPlanActionInput = (
@@ -144,6 +173,13 @@ export const validateSalesPlanActionInput = (
     }
     skuCodes.add(adjustment.skuCode);
   }
+  if (
+    request.addedSkus !== undefined &&
+    (!salesPlanAddedSkusValid(request.addedSkus) ||
+      (request.addedSkus.length > 0 && request.action === 'SAVE') ||
+      request.addedSkus.some((sku) => skuCodes.has(sku.skuCode)))
+  )
+    throw new SalesPlanActionError('validation', false);
 };
 
 const retryAfterMsFromDetails = (details: unknown): number | undefined => {
@@ -152,10 +188,6 @@ const retryAfterMsFromDetails = (details: unknown): number | undefined => {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 };
 
-/**
- * V1.8 #12 对客红线：给业务的文案里不出现接口、字段名、参数名和错误码。
- * 后端原文只有在“看起来就是业务话术”时才透出；出现 payload./错误码/报文痕迹就退回通用文案。
- */
 const TECHNICAL_ERROR_PATTERN =
   /payload\.|GEA_HTTP|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|为必填字段|\bnull\b|\bundefined\b|https?:\/\/|[{}<>[\]"]/;
 
@@ -177,7 +209,7 @@ export const reportSalesPlanError = (scope: string, detail: unknown): string => 
     typeof reference === 'string' && /^[A-Za-z0-9:._-]{1,128}$/.test(reference)
       ? reference
       : Math.random().toString(36).slice(2, 8).toUpperCase();
-  // eslint-disable-next-line no-console
+
   console.warn(`[gea-error] ${scope} 错误编号=${id}`, detail);
   return id;
 };
@@ -311,7 +343,7 @@ export const salesPlanActionReceiptMatches = (
       const pending = flow.pending(role);
       return pending !== undefined && receipt.toStatus === flow.transition(pending, 'REJECT');
     }
-    if (receipt.toStatus === 5) {
+    if (receipt.toStatus === 5 || receipt.toStatus === 10) {
       return (
         Array.isArray(receipt.approvedRoles) &&
         SALES_PLAN_ROLES.filter((r) => r !== 'customer' && flow.pending(r) !== undefined).every(
@@ -325,6 +357,10 @@ export const salesPlanActionReceiptMatches = (
     );
   }
   return (
+    (input.request.action === 'APPROVE' &&
+      receipt.toStatus === 10 &&
+      salesPlanActionTargetStatus('APPROVE', input.request.expectedStatus, input.planTypeCode) ===
+        5) ||
     receipt.toStatus ===
       salesPlanActionTargetStatus(
         input.request.action,
@@ -339,8 +375,20 @@ export const salesPlanActionReceiptMatches = (
   );
 };
 
+export const salesPlanActionReadbackMatches = (
+  receipt: GeaSalesPlanActionReceipt,
+  detail: GeaSalesPlanDetail,
+): boolean =>
+  detail.currentVersion.planId === receipt.planId &&
+  detail.currentVersion.id === receipt.versionId &&
+  detail.currentVersion.effective === true &&
+  (detail.currentVersion.status === receipt.toStatus ||
+    (receipt.toStatus === 5 && detail.currentVersion.status === 10));
+
 const normalizedInput = (input: SalesPlanActionInput): SalesPlanActionInput => {
-  const { remark, adjustments, ...request } = input.request;
+  const { remark: inputRemark, adjustments, ...request } = input.request;
+  const remark =
+    inputRemark?.trim() || (request.action === 'APPROVE' ? DEFAULT_SALES_PLAN_APPROVAL_REMARK : '');
   return {
     planId: input.planId,
     versionId: input.versionId,
@@ -349,7 +397,7 @@ const normalizedInput = (input: SalesPlanActionInput): SalesPlanActionInput => {
     ...(input.serverWorkflowResult ? { serverWorkflowResult: true } : {}),
     request: {
       ...request,
-      ...(remark?.trim() ? { remark: remark.trim() } : {}),
+      ...(remark ? { remark } : {}),
       ...(adjustments?.length ||
       (request.adjustmentMode === 'ABSOLUTE_NET' && request.action !== 'REJECT')
         ? {
@@ -364,7 +412,6 @@ const normalizedInput = (input: SalesPlanActionInput): SalesPlanActionInput => {
 };
 
 export class SalesPlanActionAttempt {
-  // command 一旦生成便不可替换，保证重试携带同一 requestId 和 idempotencyKey。
   private command?: GeaSalesPlanActionParams;
   private input?: SalesPlanActionInput;
   private inFlight?: Promise<GeaSalesPlanActionReceipt>;
@@ -401,6 +448,48 @@ export class SalesPlanActionAttempt {
       return Promise.reject(this.failure ?? new SalesPlanActionError('failed', false));
     }
     return this.invoke();
+  }
+
+  resultConfirmed(detail: GeaSalesPlanDetail): boolean {
+    const input = this.input;
+    const command = this.command;
+    if (!input || !command) return false;
+    const { currentVersion, logs } = detail;
+    if (
+      currentVersion.planId !== input.planId ||
+      currentVersion.id !== input.versionId ||
+      !currentVersion.effective
+    )
+      return false;
+    if (
+      input.request.addedSkus?.some(
+        (item) =>
+          !detail.skus.some(
+            (sku) => sku.skuCode === item.skuCode && sku.versionId === input.versionId,
+          ),
+      )
+    )
+      return false;
+    if (this.receipt) return salesPlanActionReadbackMatches(this.receipt, detail);
+    const { action, expectedStatus, approvalRole } = input.request;
+    if (action === 'SAVE') return false;
+    if (
+      action === 'APPROVE' &&
+      currentVersion.status === 10 &&
+      (approvalRole === 'category' ||
+        salesPlanActionTargetStatus(action, expectedStatus, input.planTypeCode) === 5)
+    )
+      return true;
+    return logs.some(
+      (log) =>
+        log.planId === input.planId &&
+        log.versionId === input.versionId &&
+        log.requestId === command.requestId &&
+        log.actionCode === action &&
+        log.fromStatus === expectedStatus &&
+        (currentVersion.status === log.toStatus ||
+          (action === 'APPROVE' && log.toStatus === 5 && currentVersion.status === 10)),
+    );
   }
 
   private invoke(): Promise<GeaSalesPlanActionReceipt> {

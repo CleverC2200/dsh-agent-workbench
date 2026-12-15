@@ -2,6 +2,8 @@ import type { BusinessEnvironment } from './account.ts';
 import type { BusinessNavigationCatalog } from './business-navigation.ts';
 import type { CopyKey } from './locales.ts';
 
+export const SALES_PLAN_DASHBOARD_ID = 'sales-plan-dashboard';
+
 const DESKTOP_GROUPS = [
   { key: 'supply', title: 'menuSupply', icon: 'synergy' },
   { key: 'plan', title: 'menuPlan', icon: 'calendar' },
@@ -105,6 +107,10 @@ export function resolveBusinessMenu(
     const bOrder = b.agentCode ? order.indexOf(b.agentCode) : -1;
     return (aOrder < 0 ? order.length : aOrder) - (bOrder < 0 ? order.length : bOrder);
   });
+  const canOpenSalesDashboard =
+    available.has(SALES_PLAN_DASHBOARD_ID) &&
+    available.has('inventory-fc') &&
+    agents.some((agent) => agent.agentCode === 'branch-inventory');
   for (const agent of agents) {
     if (['workbench', 'area_plan', '02'].includes(agent.agentCode ?? '')) continue;
     const desktop = agent.agentCode ? DESKTOP_AGENTS.get(agent.agentCode) : undefined;
@@ -127,6 +133,14 @@ export function resolveBusinessMenu(
       disabled: reason !== undefined,
       reason,
     });
+    if (pageId === 'gea-proof' && !reason && canOpenSalesDashboard) {
+      group.entries.push({
+        id: SALES_PLAN_DASHBOARD_ID,
+        pageId: SALES_PLAN_DASHBOARD_ID,
+        title: t('menuSalesDashboard'),
+        disabled: false,
+      });
+    }
   }
   return [...groups, ...byDomain.values(), other].filter((group) => group.entries.length > 0);
 }

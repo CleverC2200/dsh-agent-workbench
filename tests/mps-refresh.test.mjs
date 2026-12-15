@@ -2,23 +2,30 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { runInNewContext } from 'node:vm';
+import { pageActionEffect } from '../src/page-bridge/catalog.ts';
 
 const { outputFiles } = await build({
-  entryPoints: ['static/mps/source/context.js'],
+  stdin: {
+    contents:
+      "import { registerMpsRefresh } from './static/mps/source/context.js'; registerMpsRefresh(() => window.refreshCurrentStep());",
+    resolveDir: process.cwd(),
+  },
   bundle: true,
   write: false,
   format: 'iife',
   platform: 'browser',
 });
 
-test('MPS refresh returns a JSON acknowledgement before reloading the owned page', async () => {
+test('both MPS refresh routes refresh the current step on the connected page', async () => {
   const listeners = new Map(),
     messages = [],
     timers = [];
-  let reloads = 0;
+  let reloads = 0,
+    refreshes = 0;
   const parent = { postMessage() {} };
   const window = {
     parent,
+    refreshCurrentStep: () => refreshes++,
     location: {
       reload: () => {
         reloads++;
@@ -58,6 +65,9 @@ test('MPS refresh returns a JSON acknowledgement before reloading the owned page
     });
   await new Promise(setImmediate);
   assert.ok(messages.some((message) => message.type === 'register' && message.name === 'refresh'));
+  const catalog = messages.findLast((message) => message.type === 'catalog');
+  const args = { kind: 'invoke', target: 'control:refresh' };
+  assert.equal(pageActionEffect(catalog, args), 'view');
   port.onmessage({
     data: {
       type: 'invoke',
@@ -72,9 +82,22 @@ test('MPS refresh returns a JSON acknowledgement before reloading the owned page
     (message) => message.type === 'invoked' && message.id === 'refresh-call',
   );
   assert.ok(receipt);
-  assert.deepEqual(JSON.parse(JSON.stringify(receipt.result)), { reloadScheduled: true });
-  assert.equal(reloads, 0, 'the acknowledgement must be posted before navigation');
-  assert.equal(timers.length, 1);
-  timers[0]();
-  assert.equal(reloads, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(receipt.result)), { status: 'refresh-started' });
+  assert.equal(refreshes, 1);
+  port.onmessage({
+    data: {
+      type: 'apply',
+      session: 'owned-session',
+      toolCallId: 'catalog-refresh',
+      args,
+    },
+  });
+  await new Promise(setImmediate);
+  const applied = messages.find(
+    (message) => message.type === 'applied' && message.toolCallId === 'catalog-refresh',
+  );
+  assert.equal(applied?.applied, true);
+  assert.equal(refreshes, 2);
+  assert.equal(reloads, 0);
+  assert.equal(timers.length, 0);
 });

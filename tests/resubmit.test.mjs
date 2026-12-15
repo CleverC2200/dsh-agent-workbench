@@ -60,6 +60,65 @@ const source = (status = 6, periodStatus = 'OPEN') => ({
     },
   ],
 });
+
+test('unknown resubmission confirms the completed successor by its request log without replaying', async () => {
+  const original = source(7);
+  const input = prepareSalesPlanResubmit(original);
+  let calls = 0;
+  const attempt = new SalesPlanSubmitAttempt(
+    {
+      submit: {
+        invoke: async () => {
+          calls++;
+          throw new TypeError('response lost');
+        },
+      },
+    },
+    () => 'same-request',
+  );
+  await assert.rejects(attempt.submit(input));
+  const detail = {
+    currentVersion: { ...original.detail.currentVersion, id: 'v2', seq: 2, status: 10 },
+    versions: [{ ...original.detail.currentVersion, effective: false }],
+    skus: [],
+    logs: [
+      {
+        planId: original.planId,
+        versionId: 'v2',
+        requestId: 'same-request',
+        actionCode: 'RESUBMIT',
+      },
+    ],
+  };
+  assert.equal(attempt.resultConfirmed(detail, original.skus), true);
+  assert.equal(attempt.resultConfirmed({ ...detail, logs: [] }, original.skus), false);
+  assert.equal(
+    attempt.resultConfirmed(
+      { ...detail, currentVersion: { ...detail.currentVersion, seq: 3 } },
+      original.skus,
+    ),
+    false,
+  );
+  assert.equal(calls, 1);
+  const completed = new SalesPlanSubmitAttempt(
+    {
+      submit: {
+        invoke: async (command) => ({
+          planId: original.planId,
+          versionId: 'v2',
+          seq: 2,
+          status: 10,
+          requestId: command.requestId,
+          traceId: 'trace',
+          replayed: false,
+        }),
+      },
+    },
+    () => 'same-request',
+  );
+  await completed.submit(input);
+  assert.equal(completed.resultConfirmed(detail, original.skus), true);
+});
 test('resubmission retains order type, sends the configured next status and validates quantities', () => {
   for (const [from, to] of [
     [6, 1],
@@ -166,6 +225,8 @@ test('Z resubmit keeps the fixed baseline and carries submission corrections rat
   };
   z.skus[0] = {
     ...z.skus[0],
+    baseQty: '-4.125',
+    corrBaseQty: '30',
     qty: '30',
     amt: '370.20',
     adjAddQty: '2',
@@ -174,11 +235,19 @@ test('Z resubmit keeps the fixed baseline and carries submission corrections rat
     regionAdjCutQty: '0',
   };
   const input = prepareSalesPlanResubmit(z);
+  assert.equal(input.request.items[0].baseQty, '-4.125');
   assert.equal(input.request.items[0].qty, '30.000');
   assert.equal(input.request.items[0].adjAddQty, '2');
   assert.equal(input.request.items[0].adjCutQty, '0');
   assert.equal(input.request.items[0].regionAdjAddQty, undefined);
   assert.equal(input.sourceSummary.submittedQty, '32.000');
+  assert.throws(() =>
+    prepareSalesPlanResubmit({ ...z, skus: [{ ...z.skus[0], baseQty: '-4.1251' }] }),
+  );
+  assert.throws(() => prepareSalesPlanResubmit({ ...z, skus: [{ ...z.skus[0], qty: '-1' }] }));
+  const monthly = source(6);
+  monthly.skus[0].baseQty = '-4.125';
+  assert.throws(() => prepareSalesPlanResubmit(monthly));
 });
 
 test('returned submission requires its responsible role or original submitter and current source', () => {

@@ -1,14 +1,24 @@
+import { renderTablePagination } from './report-page.js';
+import { compareBusinessRows, createTablePresentation, isSkuColumn } from './table-presentation.js';
+import { matchesCategories } from './category-filter.js';
 import { call, ready } from '../../../business/shared/channel.js';
+import { sourceNames } from './master-data.js';
 import { readRelations } from './relations.js';
+import { createProductNameLookup, createProductScopeMatcher } from './source-projections.js';
+import { navigateTabs } from './tab-navigation.js';
 
 const groups = [
-  { key: 'sku', name: '单品与候选产线', source: '产品清单、产线SKU产能' },
-  { key: 'lines', name: '产线与源系列', source: '隧道产能' },
+  {
+    key: 'sku',
+    name: '单品与候选隧道',
+    source: `${sourceNames.products}、${sourceNames.sku_capacity}`,
+  },
+  { key: 'lines', name: '隧道与源系列', source: sourceNames.tunnels },
   { key: 'transfers', name: '基地与调拨', source: '调拨方向、产品清单' },
 ];
 const display = (value) =>
   value === null || value === undefined || value === '' ? '—' : String(value);
-const status = (row) => [...row.missing, ...(row.pending ?? [])].join('、') || '待核对';
+const status = (row) => [...row.missing, ...(row.pending ?? [])].join('、') || '无缺项';
 const columns = {
   sku: [
     '产品编码',
@@ -51,6 +61,7 @@ const columns = {
     '源统计期',
     '物料编码',
     '物料名称',
+    '源物料名称',
     '源系列',
     '目标基地',
     '调拨品标签',
@@ -61,15 +72,15 @@ const columns = {
     '核对状态',
   ],
 };
-function cells(kind, row) {
+function cells(kind, row, productName) {
   const source = row.source ?? row.capacity ?? {},
     product = row.product ?? {};
   if (kind === 'sku')
     return [
       product.material_code ?? source.material_code,
-      product.material_name,
+      productName(product.material_code ?? source.material_code),
       product.series,
-      product.sub_category,
+      product.responsible_item,
       source.material_name,
       source.belong_base,
       source.workshop,
@@ -111,6 +122,7 @@ function cells(kind, row) {
   return [
     source.stat_period,
     source.material_code,
+    productName(source.material_code),
     source.material_name,
     source.series,
     source.target_base,
@@ -124,12 +136,20 @@ function cells(kind, row) {
 }
 export function createRelations(react, useMpsPart, { downloadCsv }) {
   const h = react.createElement;
-  return function Relations({ scope, onResult, active = true, enabled = true }) {
+  return function Relations({
+    scope,
+    onResult,
+    active = true,
+    enabled = true,
+    refresh = 0,
+    openSource,
+    selectedCategories = [],
+    products = [],
+  }) {
     const [kind, setKind] = react.useState('sku');
     const [search, setSearch] = react.useState('');
     const [onlyMissing, setOnlyMissing] = react.useState(false);
     const [page, setPage] = react.useState(0);
-    const [attempt, setAttempt] = react.useState(0);
     const [loaded, setLoaded] = react.useState({});
     const scopeKey = JSON.stringify([scope?.id, scope?.month, scope?.generation]);
     const state = loaded.scopeKey === scopeKey ? loaded : { busy: true };
@@ -177,14 +197,57 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
         controller.abort();
         events.forEach((event) => window.removeEventListener(event, invalidate));
       };
-    }, [scopeKey, attempt, enabled]);
-    const records = state.records?.[kind] ?? [];
+    }, [scopeKey, refresh, enabled]);
+    const productName = createProductNameLookup(state.sources?.products, [
+      { rows: state.sources?.sku_capacity, label: sourceNames.sku_capacity },
+      { rows: state.sources?.transfers, label: '调拨方向' },
+    ]);
+    const demandProducts = products.filter((row) =>
+      matchesCategories(row['大类'], selectedCategories),
+    );
+    const inScope = createProductScopeMatcher(demandProducts);
+    const codes = new Set(demandProducts.map((row) => row['产品编码']).filter(Boolean));
+    const selectedSkus = (state.records?.sku ?? []).filter((row) => {
+      const code = row.product?.material_code ?? row.capacity?.material_code;
+      return (
+        codes.has(code) && (!row.product?.target_base || inScope(row.product.target_base, code))
+      );
+    });
+    const lineKeys = new Set(
+      selectedSkus.map((row) => row.tunnelMatch?.resourceKey).filter(Boolean),
+    );
+    const inCategory = (row, group) =>
+      group === 'sku'
+        ? selectedSkus.includes(row)
+        : group === 'transfers'
+          ? inScope(row.source?.target_base, row.source?.material_code) &&
+            codes.has(row.source?.material_code)
+          : lineKeys.has(row.tunnelMatch?.resourceKey) ||
+            selectedSkus.some(
+              (sku) =>
+                sku.capacity?.belong_base === row.source?.belong_base &&
+                sku.capacity?.workshop === row.source?.production_unit &&
+                sku.capacity?.tunnel_no === row.source?.tunnel_no,
+            );
+    const identity = (row) => ({
+      ...row.product,
+      base:
+        row.capacity?.belong_base ??
+        row.product?.target_base ??
+        row.source?.target_base ??
+        row.source?.belong_base,
+      code: row.product?.material_code ?? row.capacity?.material_code ?? row.source?.material_code,
+    });
+    const records = (state.records?.[kind] ?? [])
+      .filter((row) => inCategory(row, kind))
+      .sort((left, right) => compareBusinessRows(identity(left), identity(right)));
     const filtered = react.useMemo(
       () =>
         records.filter(
           (row) =>
             (!onlyMissing || row.missing.length > 0 || row.pending?.length > 0) &&
-            (!search || cells(kind, row).some((value) => display(value).includes(search))),
+            (!search ||
+              cells(kind, row, productName).some((value) => display(value).includes(search))),
         ),
       [records, kind, onlyMissing, search],
     );
@@ -218,15 +281,21 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
       { className: 'mps-relations', 'aria-label': '主数据关系核对' },
       h(
         'div',
-        { className: 'ap-grid-3 mps-relation-groups', role: 'tablist', 'aria-label': '关系分组' },
+        {
+          className: 'ap-grid-3 mps-relation-groups',
+          role: 'tablist',
+          'aria-label': '关系分组',
+          onKeyDown: navigateTabs,
+        },
         groups.map((group) => {
-          const rows = state.records?.[group.key];
+          const rows = state.records?.[group.key]?.filter((row) => inCategory(row, group.key));
           const missing = rows?.filter((row) => row.missing.length || row.pending?.length).length;
           return h(
             'button',
             {
               key: group.key,
               role: 'tab',
+              tabIndex: kind === group.key ? 0 : -1,
               type: 'button',
               className: 'ap-board-card ap-source-card',
               'aria-selected': kind === group.key,
@@ -255,59 +324,60 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
         { className: 'ap-board-card', 'aria-label': selected.name },
         h(
           'div',
-          { className: 'ap-card-head mps-relations-tools' },
+          { className: 'dc-card-head mps-report-heading mps-table-heading' },
           h('h3', null, selected.name),
           h(
-            'button',
-            {
-              type: 'button',
-              disabled: state.busy,
-              onClick: () => setAttempt((value) => value + 1),
-            },
-            '重新读取',
+            'div',
+            { className: 'dc-toolbar dc-report-filters mps-relations-tools' },
+            h('input', {
+              type: 'search',
+              'aria-label': '搜索关系记录',
+              placeholder: '搜索编码、名称、源字段',
+              value: search,
+              onChange: (event) => {
+                setSearch(event.target.value);
+                setPage(0);
+              },
+            }),
+            h(
+              'label',
+              null,
+              h('input', {
+                type: 'checkbox',
+                checked: onlyMissing,
+                onChange: (event) => {
+                  setOnlyMissing(event.target.checked);
+                  setPage(0);
+                },
+              }),
+              '仅缺项或待确认',
+            ),
           ),
+          openSource && h('button', { type: 'button', onClick: openSource }, '查看源表'),
           h(
             'button',
             {
-              disabled: state.busy || Boolean(state.error) || !records.length,
+              className: 'mps-download',
+              disabled: state.busy || Boolean(state.error) || !filtered.length,
               onClick: () =>
                 downloadCsv(
                   `${scope.month}-${selected.name}-完整来源.csv`,
                   ['评估版本', ...columns[kind]],
-                  records.map((row) => ({
+                  filtered.map((row) => ({
                     评估版本: scope.name,
                     ...Object.fromEntries(
-                      columns[kind].map((column, index) => [column, cells(kind, row)[index]]),
+                      columns[kind].map((column, index) => [
+                        column,
+                        cells(kind, row, productName)[index],
+                      ]),
                     ),
                   })),
                 ),
             },
             '下载完整关系明细',
           ),
-          h('input', {
-            type: 'search',
-            'aria-label': '搜索关系记录',
-            placeholder: '搜索编码、名称、源字段',
-            value: search,
-            onChange: (event) => {
-              setSearch(event.target.value);
-              setPage(0);
-            },
-          }),
-          h(
-            'label',
-            null,
-            h('input', {
-              type: 'checkbox',
-              checked: onlyMissing,
-              onChange: (event) => {
-                setOnlyMissing(event.target.checked);
-                setPage(0);
-              },
-            }),
-            '仅缺项或待确认',
-          ),
         ),
+
         state.error
           ? h('div', { className: 'ap-card-body', role: 'alert' }, state.error)
           : state.busy
@@ -317,7 +387,12 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
                 null,
                 h(
                   'div',
-                  { className: 'ap-table-wrap' },
+                  {
+                    className: 'ap-table-wrap',
+                    tabIndex: 0,
+                    role: 'region',
+                    'aria-label': `${selected.name}滚动区域`,
+                  },
                   h(
                     'table',
                     { className: 'ap-table mps-relations-table' },
@@ -339,18 +414,20 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
                         h(
                           'tr',
                           { key: pageIndex * 25 + index },
-                          cells(kind, row).map((value, cell) =>
+                          cells(kind, row, productName).map((value, cell) =>
                             h(
                               'td',
                               { key: cell },
-                              columns[kind][cell].startsWith('组合标准日产') &&
-                                value !== '' &&
-                                value != null &&
-                                Number.isFinite(Number(value))
-                                ? new Intl.NumberFormat('zh-CN', {
-                                    maximumFractionDigits: 0,
-                                  }).format(value)
-                                : display(value),
+                              isSkuColumn(columns[kind][cell]) && value
+                                ? h(createTablePresentation(react).Code, { row: identity(row) })
+                                : columns[kind][cell].startsWith('组合标准日产') &&
+                                    value !== '' &&
+                                    value != null &&
+                                    Number.isFinite(Number(value))
+                                  ? new Intl.NumberFormat('zh-CN', {
+                                      maximumFractionDigits: 0,
+                                    }).format(value)
+                                  : display(value),
                             ),
                           ),
                         ),
@@ -364,33 +441,12 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
                     { className: 'ap-card-body', role: 'status' },
                     records.length ? '没有符合筛选的关系记录' : '源数据为空',
                   ),
-                h(
-                  'div',
-                  { className: 'mps-relations-pagination' },
-                  h(
-                    'span',
-                    null,
-                    `${selected.source} · 共${records.length}条 · 筛选${filtered.length}条 · 第${pageIndex + 1}/${Math.max(1, Math.ceil(filtered.length / 25))}页`,
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      disabled: pageIndex === 0,
-                      onClick: () => setPage(pageIndex - 1),
-                    },
-                    '上一页',
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      disabled: (pageIndex + 1) * 25 >= filtered.length,
-                      onClick: () => setPage(pageIndex + 1),
-                    },
-                    '下一页',
-                  ),
-                ),
+                renderTablePagination(h, {
+                  label: selected.name,
+                  page: pageIndex,
+                  total: filtered.length,
+                  onPageChange: setPage,
+                }),
               ),
       ),
     );

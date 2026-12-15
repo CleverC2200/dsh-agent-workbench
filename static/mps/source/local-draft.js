@@ -1,5 +1,14 @@
 import { mpsLocalStateSchema } from '../../../src/mps-local-draft.ts';
 
+export const adjustmentReasons = [
+  '销售变化',
+  '促销活动',
+  '库存调整',
+  '供应变化',
+  '数据纠错',
+  '其他',
+];
+
 export const emptyAdjustments = () => ({
   categoryDemand: [],
   shares: [],
@@ -35,6 +44,7 @@ export function encodeLocalDrafts(drafts, selected) {
       name: draft.name,
       month: draft.month,
       pull: draft.pull,
+      ...fields(draft, ['festivalBasis', 'productMonth', 'productPeriod', 'demandImports']),
       inputs: Object.fromEntries(
         sources.flatMap((source) => {
           const local =
@@ -71,11 +81,26 @@ export function encodeLocalDrafts(drafts, selected) {
             },
           }
         : {}),
-      ...fields(draft, ['productionDays', 'unitWeights', 'resources', 'resourceAssignments']),
+      ...fields(draft, [
+        'productionDays',
+        'unitWeights',
+        'resources',
+        'resourceAssignments',
+        'inventoryMovements',
+      ]),
       ...(draft.shipment
         ? {
             shipment: {
-              ...fields(draft.shipment, ['cutoff', 'activeSource', 'values', 'remaining']),
+              ...fields(draft.shipment, [
+                'cutoff',
+                'calculationCutoff',
+                'activeSource',
+                'values',
+                'remaining',
+                'transferPlans',
+                'forecasts',
+                'editsByCutoff',
+              ]),
               ...(draft.shipment.sourceEdits
                 ? {
                     sourceEdits: Object.fromEntries(
@@ -125,52 +150,103 @@ export const quantityAdjustmentKey = (entry) =>
     entry.code ?? '',
     entry.base ?? '',
   ]);
+export const isLegacyQuantityAdjustment = (entry) => entry.kind === 'group' || entry.kind === 'sku';
+
+export const matchesQuantityAdjustment = (row, entry) =>
+  !isLegacyQuantityAdjustment(entry) &&
+  row.month === entry.month &&
+  row.category === entry.category &&
+  (entry.group === undefined || row.group === entry.group) &&
+  (entry.base === undefined || row.base === entry.base) &&
+  (['base-sku', 'national-sku'].includes(entry.kind) ? row.code === entry.code : !row.delisted);
+
 export function changeAdjustment(adjustments, kind, input, undo = false) {
+  return changeAdjustments(adjustments, kind, [{ input, undo }]);
+}
+
+export function changeAdjustments(adjustments, kind, changes) {
   const state = adjustments ?? emptyAdjustments();
-  const key =
-    kind === 'categoryDemand'
-      ? JSON.stringify([input.month, input.category])
-      : kind === 'quantities'
-        ? quantityAdjustmentKey(input)
-        : input.rowId;
-  const keyOf = (entry) =>
-    kind === 'categoryDemand'
-      ? JSON.stringify([entry.month, entry.category])
-      : kind === 'quantities'
-        ? quantityAdjustmentKey(entry)
-        : entry.rowId;
-  const previous = (state[kind] ?? []).find((entry) => keyOf(entry) === key);
-  if (undo && !previous) return state;
-  const entry = undo
-    ? previous
-    : {
-        ...input,
-        reason: String(input.reason ?? '').trim(),
-        at: new Date().toISOString(),
-      };
-  const value = kind === 'shares' ? entry.share : entry.quantity;
-  if (
-    !undo &&
-    (!entry.reason || !Number.isFinite(value) || value < 0 || (kind === 'shares' && value > 1))
-  )
-    throw Error('调整值须为非负有限数，占比不得超过1，并填写调整原因。');
+  const keyOf = kind === 'quantities' ? quantityAdjustmentKey : (entry) => entry.rowId;
+  const values = new Map((state[kind] ?? []).map((entry) => [keyOf(entry), entry]));
+  const history = [];
+  const changedKeys = new Set();
+  for (const { input, undo = false } of changes) {
+    if (
+      kind !== 'shares' &&
+      (kind !== 'quantities' ||
+        !['base-sku', 'national-sku', 'category-total', 'group-total'].includes(input.kind))
+    )
+      throw Error('需求调整范围无效。');
+    const key = keyOf(input);
+    const previous = values.get(key);
+    if (undo && !previous) continue;
+    const entry = undo
+      ? previous
+      : {
+          ...input,
+          reason: String(input.reason ?? '').trim(),
+          at: new Date().toISOString(),
+        };
+    const value = kind === 'shares' ? entry.share : entry.quantity;
+    if (
+      !undo &&
+      (!entry.reason || !Number.isFinite(value) || value < 0 || (kind === 'shares' && value > 1))
+    )
+      throw Error('调整值须为非负有限数，占比不得超过1，并填写调整原因。');
+    changedKeys.add(key);
+    values.delete(key);
+    if (!undo) values.set(key, entry);
+    history.push({
+      kind,
+      key,
+      action: undo ? 'undo' : 'set',
+      systemValue: entry.systemValue ?? null,
+      value: undo ? (input.effectiveValue ?? null) : value,
+      reason: entry.reason,
+      ...(entry.remark !== undefined ? { remark: entry.remark } : {}),
+      at: new Date().toISOString(),
+    });
+  }
+  return history.length
+    ? {
+        ...state,
+        [kind]: [
+          ...(state[kind] ?? []).filter((entry) => !changedKeys.has(keyOf(entry))),
+          ...[...values].filter(([key]) => changedKeys.has(key)).map(([, entry]) => entry),
+        ],
+        history: [...state.history, ...history],
+      }
+    : state;
+}
+
+export function archiveUpperAdjustments(adjustments) {
+  const state = adjustments ?? emptyAdjustments();
+  const upper = [
+    ...state.categoryDemand.map((entry) => ({ kind: 'categoryDemand', entry })),
+    ...state.quantities
+      .filter(isLegacyQuantityAdjustment)
+      .map((entry) => ({ kind: 'quantities', entry })),
+  ];
+  if (!upper.length) return state;
   return {
     ...state,
-    [kind]: [
-      ...(state[kind] ?? []).filter((entry) => keyOf(entry) !== key),
-      ...(undo ? [] : [entry]),
-    ],
+    categoryDemand: [],
+    quantities: state.quantities.filter((entry) => !isLegacyQuantityAdjustment(entry)),
     history: [
       ...state.history,
-      {
+      ...upper.map(({ kind, entry }) => ({
         kind,
-        key,
-        action: undo ? 'undo' : 'set',
+        key:
+          kind === 'categoryDemand'
+            ? JSON.stringify([entry.month, entry.category])
+            : quantityAdjustmentKey(entry),
+        action: 'archive',
         systemValue: entry.systemValue ?? null,
-        value: undo ? (input.effectiveValue ?? null) : value,
+        value: entry.quantity,
         reason: entry.reason,
-        at: new Date().toISOString(),
-      },
+        at: entry.at,
+        archivedAt: new Date().toISOString(),
+      })),
     ],
   };
 }

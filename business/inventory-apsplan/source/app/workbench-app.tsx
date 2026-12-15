@@ -1,3 +1,4 @@
+import frozenMetrics from './metric-help-v03.json';
 import { WarningViews, type WarningEvent } from './warning-views';
 import { parseWarningState } from './warning-state';
 import { ActionSuggestionViews } from './action-suggestion-views';
@@ -9,6 +10,7 @@ import { DrillPage } from './drill-page';
 import { DrillBranchLoading } from './drill-branch-loading';
 import { QueryErrors } from '../../../shared/query-errors';
 import { BusinessToolbar } from '../../../shared/business-toolbar';
+import { LanternDashboard } from './lantern/lantern-dashboard';
 import { budgetPerformanceObservation } from 'dsh-agent-manage/aps-compute/budget-performance';
 import { productionOutputObservation } from 'dsh-agent-manage/aps-compute/production-output';
 import { action, reportElements, ask, call } from '../../../shared/channel.js';
@@ -20,6 +22,7 @@ import {
   stockCoverageObservation,
 } from 'dsh-agent-manage/aps-compute/classified-stock';
 import { productHierarchy, sourceDateLabel as readSourceDateLabel } from './data/product-hierarchy';
+import { MesProductionCutoff } from './mes-production-cutoff';
 import { scopedData } from 'dsh-agent-manage/aps-compute/adapter';
 void 'use client';
 
@@ -81,9 +84,11 @@ import {
 } from 'dsh-agent-manage/aps-compute/base-product-hierarchy';
 import { browserStorage } from './data/browser-storage';
 import { useWorkspace } from './data/use-workspace';
-import { useDefaultProductionDate } from './data/use-default-production-date';
+import { previousBusinessDate, useDefaultProductionDate } from './data/use-default-production-date';
+import { usesConfiguredSql } from '../../../shared/sql-config';
 import { comparisonEvidence } from './data/comparison-evidence';
-import { deriveMetrics } from 'dsh-agent-manage/aps-compute/metrics';
+import { deriveMetrics, type MetricData } from 'dsh-agent-manage/aps-compute/metrics';
+import { budgetProgress } from 'dsh-agent-manage/aps-compute/budget-progress';
 import {
   metricValues as _metricValues,
   comparisonValues,
@@ -227,9 +232,14 @@ type WorkspaceName =
   | 'sales-plan'
   | 'digital'
   | 'intelligent'
+  | 'lantern'
   | 'delivery';
 
 const HELP_CONTENT_REGISTRY_KEY = 'plan-help-content-registry:v1';
+
+function stockSnapshotIsPrevious(day: string, cutoff?: string) {
+  return cutoff !== undefined && day !== '—' && day < cutoff;
+}
 
 function taskScopeDisplay(scopeType: TaskScope, scope: string) {
   if (scopeType === '交叉分析') return `${scope}组合`;
@@ -577,61 +587,91 @@ function productionMetricClass(metric: OverviewMetricName): '经营指标' | '�
   return overviewBusinessMetricNames.includes(metric) ? '经营指标' : '运营指标';
 }
 
-const metricHelp: Record<OverviewMetricName, string> = {
-  销售预算达成率:
-    '月度销售预算达成率 = 不含税销售额 ÷ 月度预算 × 100%；年度按已确认口径取月度达成率平均。健康 >95%，预警为 90%<x≤95%，严重 ≤90%。',
-  销售提报准确率:
-    '月度终值 = 初版准确率×50% + 月中纠偏准确率×50%；单阶段准确率 = 1 − Σ|单品偏差量| ÷ Σ单品计划量。年度取月度平均。健康 >70%，预警为 65%<x≤70%，严重 ≤65%。',
-  销售提报达成率:
-    '月度截止日实际发货量 ÷ 月度销售提报量 × 100%。健康线为（截止日−1）÷当月自然天数−3个百分点，预警线为−5个百分点。',
-  需求预测准确率:
-    '月度终值 = 初版准确率×50% + 月中纠偏准确率×50%；单阶段准确率 = 1 − Σ|单品偏差量| ÷ Σ单品计划量。年度取月度平均。健康 >80%，预警为 75%<x≤80%，严重 ≤75%。',
-  需求预测达成率:
-    '月度截止日实际发货量 ÷ 月底需求预测量 × 100%。健康线为（截止日−1）÷当月自然天数−3个百分点，预警线为−5个百分点。',
-  生产计划达成率:
-    '一定周期内实际生产产出量 ÷ 同期计划生产产出量 × 100%；跨周期先汇总数量再计算。健康 >99%，预警为 95%<x≤99%，严重 ≤95%。仅对同期间、同数量口径的计划与实绩计算，MES口径仅覆盖已返回产线。',
-  订单满足率:
-    '指标定义：计划可满足订单需求量占订单需求总量的比例。公式：可满足订单需求量 ÷ 订单需求总量 × 100%。目标值：> 95%。',
-  订单缺货量:
-    '指标定义：统计周期内因可用库存不足而无法满足订单的商品数量。常见公式：订单需求量 - 可满足订单量，最低为0。演示目标值：0万箱，正式口径需按企业订单行与缺货认定规则确认。',
-  可发货天数:
-    '指标定义：当前可用库存按照计划日均需求可支撑的天数。公式：可用库存量 ÷ 计划日均需求量。目标值：< 12天。',
-  库存量: '基地日库存实存数量，按库存来源的实际快照汇总。可用库存单独用于可发货天数，不与在途量相加；该指标观察库存规模，不设置统一目标。',
-};
+function metricLabel(name: string) {
+  return name === '生产计划达成率' ? '日排产计划达成率' : name;
+}
 
-const metricHelpIdentity: Record<OverviewMetricName, { helpId: string; storageKey?: string }> = {
-  销售预算达成率: { helpId: 'metric.sales-budget-achievement' },
-  销售提报准确率: { helpId: 'metric.sales-plan-accuracy' },
-  销售提报达成率: { helpId: 'metric.sales-plan-achievement' },
-  需求预测准确率: { helpId: 'metric.demand-forecast-accuracy' },
-  需求预测达成率: { helpId: 'metric.demand-forecast-achievement' },
-  生产计划达成率: { helpId: 'metric.production-plan-achievement' },
-  订单满足率: { helpId: 'metric.order-satisfaction-rate' },
-  订单缺货量: { helpId: 'metric.order-shortage-quantity' },
-  可发货天数: { helpId: 'metric.shippable-days' },
-  库存量: { helpId: 'metric.inventory-quantity' },
-};
+function metricStandardName(name: OverviewMetricName): keyof typeof frozenMetrics {
+  if (name === '生产计划达成率') return '日排产计划达成率';
+  if (name === '订单缺货量') return '未开订单缺货量';
+  if (name === '可发货天数') return '基地展望周转天数';
+  return name;
+}
 
-const scopeHelp: Record<AnalysisScope, { storageKey: string; label: string; defaultText: string }> =
-  {
-    overview: {
-      storageKey: 'plan-help-overall',
-      label: '查看并编辑总览分析模块说明',
-      defaultText:
-        '针对全部核心指标进行数据解释，优先说明未达标指标，并补充目标差距、环比与同比变化，形成会议研判结论。',
-    },
-    production: {
-      storageKey: 'plan-help-production',
-      label: '查看并编辑生产视角分析说明',
-      defaultText:
-        '围绕计划、订单与库存指标分析生产履约风险，并通过品类、基地和交叉分析三个维度继续下钻。',
-    },
-    sales: {
-      storageKey: 'plan-help-sales',
-      label: '查看并编辑销售视角分析说明',
-      defaultText: '围绕销售预算达成率和销售提报准确率，从各大区识别销售目标差距与提报质量问题。',
-    },
-  };
+function FrozenMetricHelp({
+  name,
+  orderStockBasis = false,
+}: {
+  name: OverviewMetricName;
+  orderStockBasis?: boolean;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const standard = metricStandardName(name);
+  const record = frozenMetrics[standard];
+  const basis = orderStockBasis && name === '可发货天数';
+  return (
+    <div
+      className="editable-help compact"
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <button
+        type="button"
+        className="module-help"
+        aria-label={`查看${standard}指标说明`}
+        aria-haspopup="dialog"
+        onClick={() => dialog.current?.showModal()}
+      >
+        <CircleHelp />
+      </button>
+      {createPortal(
+        <dialog ref={dialog} className="frozen-metric-help" aria-label={`${standard}指标说明`}>
+          <header className="metric-help-heading">
+            <div>
+              <h2>{standard}</h2>
+              <small>{basis ? '订单工作台口径' : '核心指标问数 V0.3 · 冻结版'}</small>
+            </div>
+            <button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}>
+              ×
+            </button>
+          </header>
+          <div className="metric-help-body">
+            <section>
+              <h3>指标定义</h3>
+              <p>
+                {basis
+                  ? '按所选期间内的最新库存快照，计算基地现存库存可支撑的计划天数。'
+                  : record.definition || '冻结版未填写'}
+              </p>
+            </section>
+            <section className="metric-help-formula">
+              <h3>指标公式</h3>
+              <p>
+                {basis
+                  ? '现存库存合计 ÷ 同范围计划日均需求。按库存快照对应节点选择计划，全国及品项取销售计划，基地范围加计同版本调拨出库计划的 50%。'
+                  : record.formula || '冻结版未填写'}
+              </p>
+            </section>
+            {!basis && (
+              <section>
+                <h3>系统截图</h3>
+                {record.images.map((src, index) => (
+                  <img
+                    key={src}
+                    src={src}
+                    loading="lazy"
+                    alt={`${standard}系统截图 ${index + 1}`}
+                  />
+                ))}
+              </section>
+            )}
+          </div>
+        </dialog>,
+        document.body,
+      )}
+    </div>
+  );
+}
 
 const annotationHelp = {
   period: {
@@ -651,51 +691,6 @@ const annotationHelp = {
     label: '查看并编辑周转风险清单说明',
     defaultText:
       '展示可发货天数偏高或接近上限的基地与品类组合，默认按风险状态排序，用于标注库存积压原因和去化重点。',
-  },
-};
-
-const matrixHelp: Record<MatrixMode, { storageKey: string; label: string; defaultText: string }> = {
-  rate: {
-    storageKey: 'plan-cross-ai-help-rate',
-    label: '查看并编辑订单满足率矩阵研判说明',
-    defaultText:
-      '按基地与品类交叉分析订单满足率，优先解释严重和预警组合、跨基地共性问题及其对整体订单满足率的影响。',
-  },
-  stock: {
-    storageKey: 'plan-cross-ai-help-stock',
-    label: '查看并编辑可发货天数矩阵研判说明',
-    defaultText:
-      '按基地与品类交叉分析可发货天数，以同一快照的可用库存合计除以计划日均需求合计；健康区间为8至12天（不含边界），低覆盖和高周转天数分别关注。零分母保持未知。',
-  },
-  plan: {
-    storageKey: 'plan-cross-ai-help-plan',
-    label: '查看并编辑生产计划达成率矩阵研判说明',
-    defaultText:
-      '按基地与品类汇总同期MES实际产出量与计划量，再计算生产计划达成率，不平均明细百分比。仅解释已返回的组合，不将公司合计分摊至缺失组合。',
-  },
-  inventory: {
-    storageKey: 'plan-cross-ai-help-inventory',
-    label: '查看并编辑库存量矩阵研判说明',
-    defaultText:
-      '按基地与品类汇总当前库存快照，观察库存数量及集中分布。库存量属于无目标观察指标，不自动判定达标状态；未返回的组合保持未知。',
-  },
-  delivery: {
-    storageKey: 'plan-cross-ai-help-delivery',
-    label: '查看并编辑准交率矩阵研判说明',
-    defaultText:
-      '按基地与品类交叉分析准交率，定位未达标组合并解释开单、派车、装车及交付节拍等主要影响因素。',
-  },
-  change: {
-    storageKey: 'plan-cross-ai-help-change',
-    label: '查看并编辑改单率矩阵研判说明',
-    defaultText:
-      '按基地与品类交叉分析改单率，定位高于目标的组合，并解释需求变更、计划调整及订单维护造成的异常。',
-  },
-  void: {
-    storageKey: 'plan-cross-ai-help-void',
-    label: '查看并编辑作废率矩阵研判说明',
-    defaultText:
-      '按基地与品类交叉分析作废率，定位高于目标的组合，并结合环比、同比及订单原因解释风险来源。',
   },
 };
 
@@ -1540,13 +1535,17 @@ function productionMetricDisplay(name: ProductionDrillMetricName, value: number)
   return `${formatNumber(value, 2)}%`;
 }
 
-function metricValueState(name: OverviewMetricName, value: number) {
-  const judgement = judgeMetric(name, value);
+function metricValueState(name: OverviewMetricName, value: number, data?: MetricData | null) {
+  const judgement = judgeMetric(name, value, data);
+  if (name === '销售预算达成率' && budgetProgress(data, value) && !judgement.achieved)
+    return 'warning-text';
   return judgement.kind !== 'evaluated' ? 'neutral' : judgement.achieved ? 'good' : 'bad';
 }
 
-function metricStatus(name: OverviewMetricName, value: number) {
-  const judgement = judgeMetric(name, value);
+function metricStatus(name: OverviewMetricName, value: number, data?: MetricData | null) {
+  const judgement = judgeMetric(name, value, data);
+  if (name === '销售预算达成率' && budgetProgress(data, value))
+    return judgement.achieved ? '进度正常' : '进度偏慢';
   return judgement.kind === 'missing'
     ? '无数据'
     : judgement.kind === 'observation'
@@ -1943,6 +1942,11 @@ const workspaceMeta = {
     title: '产销协同看板',
     search: '搜索风险项',
   },
+  lantern: {
+    title: '汤圆订制看板',
+    eyebrow: 'S&OP WORKBENCH',
+    search: '搜索指标',
+  },
   'sales-plan': {
     eyebrow: 'SALES PLANNING',
     title: '销售计划',
@@ -2167,7 +2171,7 @@ function CoordinationDashboardPage({ onOpenPlan }: { onOpenPlan: () => void }) {
                 key={item.name}
               >
                 <div>
-                  <small>{item.name}</small>
+                  <small>{metricLabel(item.name)}</small>
                   <em className={item.tone}>{item.state}</em>
                 </div>
                 <strong>{item.value}</strong>
@@ -2327,7 +2331,7 @@ function DemandOperationsPage() {
           </div>
           {demandItems.map((item) => (
             <div className="board-row" key={item.name}>
-              <strong>{item.name}</strong>
+              <strong>{metricLabel(item.name)}</strong>
               <span>{item.forecast}</span>
               <span>{item.actual}</span>
               <b className={item.level}>{item.bias}</b>
@@ -2916,7 +2920,10 @@ function IntelligentWorkbenchPage({
   );
   const sourceDateLabel = (id: string) => readSourceDateLabel(live?.data, id);
   const stockSnapshotLabel = sourceDateLabel('stock');
-  const productionSourceDate = sourceDateLabel('production');
+  const previousStockSnapshot = stockSnapshotIsPrevious(stockSnapshotLabel, live?.data?.end);
+  const briefingCopy = previousStockSnapshot
+    ? `${pageBriefing.copy} 库存沿用 ${stockSnapshotLabel} 快照。`
+    : pageBriefing.copy;
   const productionSection = live?.data?.sections.find((section) => section.id === 'production');
   const productionObservation =
     live?.data?.missingValuePolicy !== 'zero' && productionSection?.status === 'ready'
@@ -2943,7 +2950,7 @@ function IntelligentWorkbenchPage({
         gap: `${budgetObservation.matchedKeys}/${budgetObservation.budgetKeys} 客户SKU`,
         status: '匹配范围',
         tone: 'neutral',
-        period: `未税收入 ÷ 月度预算 · 收入截至${sourceDateLabel('finance')}`,
+        period: `未税收入 ÷ 月度预算 · 统计截至${live?.data?.end ?? '-'}`,
         deltaDirection: 'none',
         yoyDirection: 'none',
       };
@@ -2960,7 +2967,7 @@ function IntelligentWorkbenchPage({
         gap: `${productionObservation.count}/${productionObservation.total} 条有效记录，排除 ${productionObservation.excluded} 条异常`,
         status: '有效范围',
         tone: 'neutral',
-        period: `本期累计 · 源截至${productionSourceDate}`,
+        period: <MesProductionCutoff day={sourceDateLabel('production')} />,
         deltaDirection: 'none',
         yoyDirection: 'none',
       };
@@ -2974,7 +2981,8 @@ function IntelligentWorkbenchPage({
       { 销售预算达成率: 95, 生产计划达成率: 99, 订单满足率: 95 } as Record<string, number>
     )[item.name];
     const hasTarget = Number.isFinite(target),
-      met = hasTarget && present && value > target;
+      progress = item.name === '销售预算达成率' ? budgetProgress(live?.data, value) : null,
+      met = hasTarget && present && (progress ? progress.achieved : value > target);
     return {
       ...item,
       value: present ? formatNumber(value) : '-',
@@ -2985,35 +2993,50 @@ function IntelligentWorkbenchPage({
       same: datum.same === null ? '-' : `${formatNumber(datum.same)}${item.unit}`,
       delta: delta(datum.change),
       yoy: delta(datum.yoy),
-      target: item.name === '库存量' ? '无目标' : hasTarget ? `健康 > ${target}%` : '目标待接入',
+      target:
+        item.name === '库存量'
+          ? '无目标'
+          : progress
+            ? `时间进度 ${formatNumber(progress.target)}%`
+            : hasTarget
+              ? `健康 > ${target}%`
+              : '目标待接入',
       gap:
         item.name === '库存量'
           ? '数量观察项'
-          : hasTarget && present
-            ? `距健康线 ${formatNumber(value - target)}pp`
-            : live?.busy && !present
-              ? '正在读取业务数据'
-              : present
-                ? '指标已计算'
-                : '数据不足，暂不计算',
+          : progress
+            ? `较时间进度 ${formatNumber(progress.gap)}pp`
+            : hasTarget && present
+              ? `距健康线 ${formatNumber(value - target)}pp`
+              : live?.busy && !present
+                ? '正在读取业务数据'
+                : present
+                  ? '指标已计算'
+                  : '数据不足，暂不计算',
       status: present
         ? item.name === '库存量'
           ? '已更新'
-          : hasTarget
-            ? met
-              ? '达标'
-              : '未达'
-            : '已更新'
+          : progress
+            ? progress.achieved
+              ? '进度正常'
+              : '进度偏慢'
+            : hasTarget
+              ? met
+                ? '达标'
+                : '未达'
+              : '已更新'
         : live?.busy
           ? '读取中'
           : '暂不可用',
-      tone: hasTarget && present ? (met ? 'good' : 'critical') : 'neutral',
+      tone: hasTarget && present ? (met ? 'good' : progress ? 'warning' : 'critical') : 'neutral',
       period:
-        item.statistic === '快照指标'
-          ? `最新快照 · 截至${stockSnapshotLabel}`
-          : item.name === '生产计划达成率' && productionSourceDate !== '-'
-            ? `本期累计 · 源截至${productionSourceDate}`
-            : '本期累计',
+        item.statistic === '快照指标' ? (
+          `${previousStockSnapshot ? '上一快照' : '最新快照'} · 截至${stockSnapshotLabel}`
+        ) : item.name === '生产计划达成率' ? (
+          <MesProductionCutoff day={sourceDateLabel('production')} />
+        ) : (
+          `本期累计 · 截至${live?.data?.end ?? '-'}`
+        ),
       deltaDirection: Number.isFinite(datum.change) ? (datum.change < 0 ? 'down' : 'up') : 'none',
       yoyDirection: datum.yoy === null ? 'none' : datum.yoy < 0 ? 'down' : 'up',
     };
@@ -3322,7 +3345,12 @@ function IntelligentWorkbenchPage({
                   type="button"
                   className="kpi-card period-kpi-card intelligent-period-kpi-card"
                   key={item.name}
-                  title={item.name === '销售预算达成率' ? budgetScopeNote || undefined : undefined}
+                  title={
+                    item.name === '销售预算达成率'
+                      ? budgetScopeNote ||
+                        '月中按截止日已过天数÷当月天数比较时间进度；完整月份按整月健康目标评价。'
+                      : undefined
+                  }
                   data-context-id={`intelligent-metric-${item.name}`}
                   data-context-scope="经营指标"
                   data-context-label={item.name}
@@ -3332,9 +3360,9 @@ function IntelligentWorkbenchPage({
                   }
                 >
                   <div className="kpi-name">
-                    <span>{item.name}</span>
+                    <span>{metricLabel(item.name)}</span>
                     <i
-                      className={`achievement-status ${item.tone === 'neutral' ? 'status-neutral' : item.tone === 'good' ? 'status-ok' : 'status-bad'}`}
+                      className={`achievement-status ${item.tone === 'neutral' ? 'status-neutral' : item.tone === 'good' ? 'status-ok' : item.tone === 'warning' ? 'level-watch' : 'status-bad'}`}
                     >
                       {item.status}
                     </i>
@@ -3387,7 +3415,13 @@ function IntelligentWorkbenchPage({
                     <span>{item.target}</span>
                     <b
                       className={
-                        item.tone === 'good' ? 'good' : item.tone === 'neutral' ? 'neutral' : 'bad'
+                        item.tone === 'good'
+                          ? 'good'
+                          : item.tone === 'neutral'
+                            ? 'neutral'
+                            : item.tone === 'warning'
+                              ? 'warning-text'
+                              : 'bad'
                       }
                     >
                       {item.gap}
@@ -3465,7 +3499,7 @@ function IntelligentWorkbenchPage({
           data-context-label="AI今日经营简报"
           data-context-summary={
             live
-              ? `${pageBriefing.title}。${pageBriefing.copy}`
+              ? `${pageBriefing.title}。${briefingCopy}`
               : '2项指标进入预警区间，3项AI方案等待决策。'
           }
         >
@@ -3476,7 +3510,7 @@ function IntelligentWorkbenchPage({
           <h2>{live ? pageBriefing.title : '2项指标进入预警区间，3项AI方案等待决策'}</h2>
           <p>
             {live
-              ? pageBriefing.copy
+              ? briefingCopy
               : '预警事项用于提前关注；严重指标、业务事件和例行日历触发的事项由AI生成分析与方案。你也可以进入V0.2看板核查明细并直接派发任务。'}
           </p>
         </div>
@@ -4264,7 +4298,7 @@ function DigitalHumanWorkbenchPage({
       {compactIdentityVisible && (
         <div className="digital-compact-identity">
           <div className="compact-person">
-            <img src="/images/sop-digital-human-avatar-cartoon.png" alt="产销协同数字人头像" />
+            <img src="/images/sop-digital-human-avatar-cartoon.webp" alt="产销协同数字人头像" />
             <span>
               <strong>
                 <i />
@@ -4304,7 +4338,7 @@ function DigitalHumanWorkbenchPage({
       <section className="digital-hero panel">
         <div className="digital-identity">
           <div className="digital-avatar">
-            <img src="/images/sop-digital-human-avatar-cartoon.png" alt="产销协同数字人头像" />
+            <img src="/images/sop-digital-human-avatar-cartoon.webp" alt="产销协同数字人头像" />
             <span />
           </div>
           <div>
@@ -4352,7 +4386,7 @@ function DigitalHumanWorkbenchPage({
                   <Icon />
                 </span>
                 <span>
-                  <small>{item.name}</small>
+                  <small>{metricLabel(item.name)}</small>
                   <strong>{item.value}</strong>
                   <em>{item.detail}</em>
                 </span>
@@ -4602,7 +4636,7 @@ function DigitalHumanWorkbenchPage({
                       onClick={() => metric.state !== '健康' && selectStage('diagnose')}
                     >
                       <span>
-                        <small>{metric.name}</small>
+                        <small>{metricLabel(metric.name)}</small>
                         <strong>{metric.value}</strong>
                       </span>
                       <span>
@@ -4857,7 +4891,7 @@ function DigitalHumanWorkbenchPage({
               ].map((item) => (
                 <article key={item.name}>
                   <div>
-                    <strong>{item.name}</strong>
+                    <strong>{metricLabel(item.name)}</strong>
                     <em>{item.time}</em>
                   </div>
                   <p>
@@ -4919,7 +4953,7 @@ function DigitalHumanWorkbenchPage({
               ].map((item) => (
                 <article key={item.name}>
                   <div>
-                    <strong>{item.name}</strong>
+                    <strong>{metricLabel(item.name)}</strong>
                     <em className={item.state === '建议通过' ? 'good' : 'watch'}>{item.state}</em>
                   </div>
                   <b>{item.result}</b>
@@ -5050,6 +5084,7 @@ export default function Home({
         'sales-plan',
         'digital',
         'intelligent',
+        'lantern',
         'delivery',
       ].includes(value as string)
         ? (value as WorkspaceName)
@@ -5096,7 +5131,13 @@ export default function Home({
         ? (value as TimeGranularity)
         : 'month',
   );
-  // The intelligent workspace owns a monthly period; board date controls retain their own state.
+
+  const [intelligentDateMode, setIntelligentDateMode] = usePageViewField<'latest' | 'manual'>(
+    React,
+    apsView,
+    'intelligentDateMode',
+    'latest',
+  );
   const [intelligentYearKey, setIntelligentYearKey] = usePageViewField(
     React,
     apsView,
@@ -5125,6 +5166,9 @@ export default function Home({
   const [selectedDay, setSelectedDay] = intelligentPeriod
     ? ([intelligentDay, setIntelligentDay] as const)
     : ([boardDay, setBoardDay] as const);
+  const [selectedDateMode, setSelectedDateMode] = intelligentPeriod
+    ? ([intelligentDateMode, setIntelligentDateMode] as const)
+    : ([boardDateMode, setBoardDateMode] as const);
   const timeGranularity: TimeGranularity = intelligentPeriod ? 'month' : boardGranularity;
   const [toast, setToast] = useState('');
   const [chatInput, setChatInput] = useState('');
@@ -5244,9 +5288,7 @@ export default function Home({
   const [completionTargetId, setCompletionTargetId] = useState<string | null>(null);
   const [completionDraft, setCompletionDraft] = useState('');
   const currentWorkspace = workspaceMeta[activeWorkspace];
-  const activeScopeHelp = scopeHelp[analysisScope];
   const activeCrossMode = matrixMode === 'delivery' ? 'rate' : matrixMode;
-  const activeMatrixHelp = matrixHelp[activeCrossMode];
   const activeMatrixListMeta = matrixListMeta[activeCrossMode];
   const selectedYear =
     yearOptions.find((item) => item.key === selectedYearKey) || yearOptions[yearOptions.length - 1];
@@ -5261,7 +5303,10 @@ export default function Home({
     naturalWeekOptions[naturalWeekOptions.length - 1];
   const selectedPeriodLabel = `${selectedYear.label}${selectedMonth.label}`;
   const selectedDateLabel = `${selectedPeriodLabel}${selectedDay}日`;
-  const selectedPeriodEndDay = timeGranularity === 'week' ? selectedWeek.endDay : selectedDay;
+  const defaultCalendarCutoff =
+    liveData && !APS_MOCK && usesConfiguredSql() && selectedDateMode === 'latest';
+  const selectedPeriodEndDay =
+    timeGranularity === 'week' && !defaultCalendarCutoff ? selectedWeek.endDay : selectedDay;
   const effectiveEnd = liveData
     ? effectivePeriodEnd(Number(selectedYear.key), selectedMonth.value, selectedPeriodEndDay)
     : {
@@ -5289,9 +5334,9 @@ export default function Home({
       label: '月度累计',
       shortLabel: '月度',
       current: '本月累计',
-      previous: '上月同期',
+      previous: liveData && effectiveEnd.day === daysInSelectedMonth ? '上月整月' : '上月同期',
       change: '环比变化',
-      same: '去年同月同期',
+      same: liveData && effectiveEnd.day === daysInSelectedMonth ? '去年同月整月' : '去年同月同期',
       yoy: '同比变化',
       range: `${effectiveEnd.year}.${String(effectiveEnd.month).padStart(2, '0')}.01—${effectiveEnd.iso.replaceAll('-', '.')}`,
     },
@@ -5323,23 +5368,68 @@ export default function Home({
   const liveDate = effectiveEnd.iso;
   const applyDefaultDate = React.useCallback(
     (date: string) => {
-      if (apsView.get().boardDateMode === 'manual') return;
+      if (apsView.get()[intelligentPeriod ? 'intelligentDateMode' : 'boardDateMode'] === 'manual')
+        return;
       const [year, month, day] = date.split('-');
-      setBoardYearKey(year);
-      setBoardMonthKey(month);
-      setBoardDay(Number(day));
+      setSelectedYearKey(year);
+      setSelectedMonthKey(month);
+      setSelectedDay(Number(day));
       const weeks = buildNaturalWeeks(Number(year), Number(month));
       const week = weeks.find((item) => Number(day) >= item.startDay && Number(day) <= item.endDay);
-      if (week) setSelectedWeekKey(week.key);
+      if (!intelligentPeriod && week) setSelectedWeekKey(week.key);
     },
-    [setBoardYearKey, setBoardMonthKey, setBoardDay, setSelectedWeekKey],
+    [
+      intelligentPeriod,
+      setSelectedYearKey,
+      setSelectedMonthKey,
+      setSelectedDay,
+      setSelectedWeekKey,
+    ],
   );
   const defaultProductionDate = useDefaultProductionDate({
-    enabled: liveData && !APS_MOCK && activeWorkspace === 'plan',
-    manual: boardDateMode === 'manual',
-    base: selectedBase === '全部基地' ? '' : selectedBase,
+    enabled: liveData && !APS_MOCK && ['intelligent', 'plan'].includes(activeWorkspace),
+    manual: selectedDateMode === 'manual',
+    currentDate: liveDate,
     onDate: applyDefaultDate,
   });
+  const dashboardHeadline =
+    !APS_MOCK && activeWorkspace === 'plan' && analysisScope !== 'overview'
+      ? analysisScope
+      : undefined;
+  const drillPeriod = JSON.stringify([analysisScope, liveDate, timeGranularity]);
+  const [drillSection, setDrillSection] = React.useState<HTMLElement | null>(null);
+  const [requestedDrill, setRequestedDrill] = React.useState('');
+  const drillRequested = requestedDrill === drillPeriod;
+  const requestDashboardDrill = () => {
+    if (dashboardHeadline) setRequestedDrill(drillPeriod);
+  };
+  React.useEffect(() => {
+    if (!dashboardHeadline || !drillSection || drillRequested) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setRequestedDrill(drillPeriod);
+      return;
+    }
+    let isVisible = false;
+    function onScroll() {
+      if (!isVisible) return;
+      for (let parent = drillSection?.parentElement; parent; parent = parent.parentElement) {
+        if (parent.scrollTop > 0) {
+          setRequestedDrill(drillPeriod);
+          return;
+        }
+      }
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      isVisible = entry.isIntersecting;
+      onScroll();
+    });
+    observer.observe(drillSection);
+    document.addEventListener('scroll', onScroll, true);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('scroll', onScroll, true);
+    };
+  }, [dashboardHeadline, drillSection, drillPeriod, drillRequested]);
   const periodLive = useWorkspace(
     liveData && ['intelligent', 'plan'].includes(activeWorkspace),
     liveDate,
@@ -5362,7 +5452,11 @@ export default function Home({
             categories: productionDimension === 'category' ? expandedCategoryListCategories : [],
             items: productionDimension === 'category' ? expandedCategoryListItems : [],
           },
-    { paused: defaultProductionDate.pending },
+    {
+      paused: defaultProductionDate.pending,
+      headline: dashboardHeadline,
+      drillRequested,
+    },
   );
   const live = {
     ...periodLive,
@@ -5371,17 +5465,24 @@ export default function Home({
   };
   const attainmentTarget =
     timeGranularity === 'month' ? ((effectiveEnd.day - 1) / daysInSelectedMonth) * 100 - 3 : null;
+  const budgetTimeProgress = budgetProgress(live.data, 0);
   const metricMetaWithDynamicTargets = demoOverviewMetricMeta.map((meta) =>
-    ['销售提报达成率', '需求预测达成率'].includes(meta.name)
+    meta.name === '销售预算达成率' && budgetTimeProgress
       ? {
           ...meta,
-          target: attainmentTarget,
-          targetText:
-            attainmentTarget === null
-              ? '仅确认月度口径'
-              : `健康 > ${formatNumber(attainmentTarget, 2)}%（动态）`,
+          target: budgetTimeProgress.target,
+          targetText: `时间进度 ${formatNumber(budgetTimeProgress.target)}%`,
         }
-      : meta,
+      : ['销售提报达成率', '需求预测达成率'].includes(meta.name)
+        ? {
+            ...meta,
+            target: attainmentTarget,
+            targetText:
+              attainmentTarget === null
+                ? '仅确认月度口径'
+                : `健康 > ${formatNumber(attainmentTarget, 2)}%（动态）`,
+          }
+        : meta,
   );
   const confirmedLiveTargets = new Set<OverviewMetricName>([
     '销售预算达成率',
@@ -5496,8 +5597,25 @@ export default function Home({
         : metricStatisticType(name);
   const snapshotDateLabel = (name: string) =>
     liveData && ['库存量', '可发货天数'].includes(name)
-      ? readSourceDateLabel(live.data, 'stock')
+      ? readSourceDateLabel(
+          live.data,
+          name === '可发货天数' && live.data?.shippableBasis === 'order-workbench'
+            ? 'shippable'
+            : 'stock',
+        )
       : dataCutoff;
+  const stockSnapshotPeriod = (name: string) => {
+    const day = snapshotDateLabel(name);
+    return stockSnapshotIsPrevious(day, live.data?.end)
+      ? `上一快照 · 截至${day}`
+      : `最新快照 · 截至${day}`;
+  };
+  const metricPeriod = (name: string) => {
+    if (liveData && name === '生产计划达成率')
+      return <MesProductionCutoff day={readSourceDateLabel(live.data, 'production')} />;
+    return drillStatisticType(name) === '快照指标' ? stockSnapshotPeriod(name) : periodMeta.current;
+  };
+  const budgetMissingNote = liveMetricNotes['销售预算达成率']?.detail;
   const salesOrgMetrics = (path: string) => {
     if (!liveData) return demoSalesOrgMetrics(path);
     const [region, second, third] = path.split(' / ');
@@ -5657,8 +5775,7 @@ export default function Home({
     activeAnalysisPeriod,
     matrixRiskRows.map((row) => ({ scope: row.scope, value: row.value })),
   );
-  // Keep the returned dimension universe stable across metric tabs, including
-  // combinations whose current ratio is unavailable. Never derive axes from risk ranking.
+
   const matrixDimensions =
     live.data?.sections
       .filter(
@@ -5759,15 +5876,16 @@ export default function Home({
     const value = periodConfig.current[meta.name];
     const previous = periodConfig.previous[meta.name];
     const delta = activeComparison[meta.name].change;
-    const ok = productionMetricNames.some((name) => name === meta.name)
-      ? judgeMetric(meta.name, value).achieved
-      : !Number.isFinite(value) || meta.target === null
-        ? null
-        : meta.lowerBetter
-          ? meta.target === 0
-            ? value <= 0
-            : value < meta.target
-          : value > meta.target;
+    const ok =
+      meta.name === '销售预算达成率' || productionMetricNames.some((name) => name === meta.name)
+        ? judgeMetric(meta.name, value, live.data).achieved
+        : !Number.isFinite(value) || meta.target === null
+          ? null
+          : meta.lowerBetter
+            ? meta.target === 0
+              ? value <= 0
+              : value < meta.target
+            : value > meta.target;
     const improved = meta.lowerBetter ? delta < 0 : delta > 0;
     return {
       ...meta,
@@ -5842,6 +5960,7 @@ export default function Home({
       unit: item.unit,
       previous: item.previous,
     })),
+    live.data,
   );
   const scopeSummary = {
     tag:
@@ -5889,7 +6008,7 @@ export default function Home({
       id: 'cross',
       scope: '交叉分析',
       label: '基地 × 品类指标矩阵',
-      summary: `${matrixAnalysis.title}。${matrixAnalysis.copy}建议追问：${matrixAnalysis.question}`,
+      summary: `${matrixAnalysis.title}。${matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}建议追问：${matrixAnalysis.question}`,
     },
     {
       id: 'detail',
@@ -5971,27 +6090,61 @@ export default function Home({
     if (!data) return (comparison ? live.comparisonBusy : live.busy) ? '读取中' : '无数据';
     if (sources?.some((section) => section.status === 'loading')) return '读取中';
     if (sources?.some((section) => section.status === 'error')) return '读取失败';
-    if (sources?.some((section) => section.status === 'unavailable')) return '暂无同期口径';
+    if (name === '需求预测准确率') {
+      const source = sources?.find((section) => section.id === 'demand-accuracy');
+      if (!source || source.status === 'deferred') return '等待读取';
+      if (source.status === 'unavailable') return comparison ? '无同期快照' : '当前周期无可用口径';
+      if (source.status === 'empty')
+        return data.granularity === 'month' ? '当月无基地明细' : '所选期间无基地明细';
+      return '计算依据不足';
+    }
+    if (sources?.some((section) => section.status === 'unavailable'))
+      return comparison ? '暂无同期口径' : '当前周期无可用口径';
+    if (name === '可发货天数') {
+      const supply = sources?.find((section) => section.id === 'shippable');
+      if (supply?.status === 'ready') {
+        const rows = supply.rows.filter(
+          (r) => selectedBase === '全部基地' || r.base === selectedBase,
+        );
+        if (
+          rows.length &&
+          rows.every((r) => Number(r.records) > 0 && Number(r.missing_demand) === Number(r.records))
+        )
+          return '缺计划日均需求';
+        if (rows.length && rows.every((r) => r.demand === 0 && r.missing_demand === 0))
+          return '计划日均需求为零';
+        return rows.length ? '计算依据不足' : '无库存明细';
+      }
+    }
     return comparison ? '暂无同期数据' : '无数据';
   };
   const renderPeriodKpiCard = (kpi: (typeof periodKpis)[number]) => {
-    // A usable subset is display-only; keep complete metrics, alerts and comparisons unchanged.
     const observation =
       live.data?.missingValuePolicy !== 'zero' && !Number.isFinite(kpi.value)
         ? kpi.name === '生产计划达成率'
           ? planProductionObservation
           : kpi.name === '销售预算达成率'
             ? planBudgetObservation
-            : kpi.name === '可发货天数' && stockObservation?.shippable?.days != null
+            : kpi.name === '可发货天数' &&
+                live.data?.shippableBasis !== 'order-workbench' &&
+                stockObservation?.shippable?.days != null
               ? { value: stockObservation.shippable.days }
               : null
         : null;
     const displayValue = observation?.value ?? kpi.value;
+    const budgetPace = kpi.name === '销售预算达成率' ? budgetProgress(live.data, kpi.value) : null;
     const readFailed = metricReadFailed(kpi.name);
-    const comparisonValue = (value: number | null) =>
-      !observation && value !== null && Number.isFinite(value)
+    const accuracyCard = liveData && kpi.name === '需求预测准确率';
+    const missingLabel =
+      liveData && (accuracyCard || kpi.name === '可发货天数') && !Number.isFinite(displayValue)
+        ? metricMissingText(kpi.name, live.data)
+        : null;
+    const comparisonValue = (value: number | null, data: typeof live.data) =>
+      value !== null && Number.isFinite(value)
         ? `${formatNumber(value, 2)}${kpi.unit}`
-        : '-';
+        : liveData
+          ? metricMissingText(kpi.name, data, true)
+          : '-';
     return (
       <article
         role="button"
@@ -6004,22 +6157,14 @@ export default function Home({
         }}
         key={kpi.name}
       >
-        <EditableHelp
-          key={`metric-help-${kpi.name}`}
-          compact
-          storageKey={`plan-metric-help-${kpi.name}`}
-          {...metricHelpIdentity[kpi.name]}
-          label={`查看并编辑${kpi.name}指标说明`}
-          defaultText={
-            liveData
-              ? liveMetricNotes[kpi.name]?.note || metricHelp[kpi.name]
-              : metricHelp[kpi.name]
-          }
+        <FrozenMetricHelp
+          name={kpi.name}
+          orderStockBasis={live.data?.shippableBasis === 'order-workbench'}
         />
         <div className="kpi-name">
-          <span>{kpi.name}</span>
+          <span>{metricLabel(kpi.name)}</span>
           <i
-            className={`achievement-status ${kpi.ok === null ? 'status-neutral' : kpi.ok ? 'status-ok' : 'status-bad'}`}
+            className={`achievement-status ${kpi.ok === null ? 'status-neutral' : kpi.ok ? 'status-ok' : budgetPace ? 'level-watch' : 'status-bad'}`}
           >
             {observation
               ? kpi.name === '生产计划达成率'
@@ -6028,36 +6173,53 @@ export default function Home({
                   ? '同范围'
                   : '匹配范围'
               : !Number.isFinite(kpi.value)
-                ? readFailed
-                  ? '读取失败'
-                  : '数据不足'
-                : kpi.ok === null
-                  ? liveData
-                    ? '已更新'
-                    : '无目标'
-                  : kpi.ok
-                    ? '达标'
-                    : '未达'}
+                ? (missingLabel ?? (readFailed ? '读取失败' : '数据不足'))
+                : budgetPace
+                  ? budgetPace.achieved
+                    ? '进度正常'
+                    : '进度偏慢'
+                  : kpi.ok === null
+                    ? liveData
+                      ? '已更新'
+                      : '无目标'
+                    : kpi.ok
+                      ? '达标'
+                      : '未达'}
           </i>
         </div>
         <div
           className={`kpi-period-label ${drillStatisticType(kpi.name) === '快照指标' ? 'snapshot' : 'cumulative'}`}
         >
           <span>{drillStatisticType(kpi.name)}</span>
-          {drillStatisticType(kpi.name) === '快照指标'
-            ? `最新快照 · 截至${snapshotDateLabel(kpi.name)}`
-            : periodMeta.current}
+          {metricPeriod(kpi.name)}
         </div>
         <div className="kpi-value">
-          <strong>{Number.isFinite(displayValue) ? formatNumber(displayValue, 2) : '-'}</strong>
+          <strong>
+            {Number.isFinite(displayValue)
+              ? formatNumber(
+                  displayValue,
+                  kpi.name === '可发货天数' && live.data?.shippableBasis === 'order-workbench'
+                    ? 1
+                    : 2,
+                )
+              : '-'}
+          </strong>
           {Number.isFinite(displayValue) && <span>{kpi.unit}</span>}
         </div>
+        {kpi.name === '销售预算达成率' && budgetMissingNote && (
+          <p className="kpi-source-note">{budgetMissingNote}</p>
+        )}
         {liveData &&
-          kpi.name === '需求预测准确率' &&
+          ['需求预测准确率', '可发货天数'].includes(kpi.name) &&
           !readFailed &&
           liveMetricNotes[kpi.name]?.detail && (
             <p className="kpi-source-note">{liveMetricNotes[kpi.name].detail}</p>
           )}
+        {missingLabel === '当月无基地明细' && live.data && (
+          <p className="kpi-source-note">
+            {live.data.start.slice(0, 7)} 在当前范围内尚无基地需求预测准确率明细。
+          </p>
+        )}
         <div className="kpi-comparison-head">
           <span>{'对比指标'}</span>
           <span>{'变化量'}</span>
@@ -6065,10 +6227,10 @@ export default function Home({
         <div className="kpi-comparison-grid">
           <div className="comparison-values">
             <span>
-              {periodMeta.previous} {comparisonValue(kpi.previous)}
+              {periodMeta.previous} {comparisonValue(kpi.previous, live.previous)}
             </span>
             <span>
-              {periodMeta.same} {comparisonValue(kpi.same)}
+              {periodMeta.same} {comparisonValue(kpi.same, live.annual)}
             </span>
           </div>
           <div className="comparison-deltas">
@@ -6107,7 +6269,7 @@ export default function Home({
               {liveData && kpi.name !== '库存量' ? '待配置目标' : '数量观察项'}
             </b>
           ) : (
-            <b className={kpi.ok ? 'good' : 'bad'}>
+            <b className={kpi.ok ? 'good' : budgetPace ? 'warning-text' : 'bad'}>
               {'差距 '}
               {formatDelta(kpi.value - kpi.target, kpi.unit)}
             </b>
@@ -6117,6 +6279,7 @@ export default function Home({
     );
   };
   const selectCategory = (name: string, metric?: OverviewMetricName) => {
+    requestDashboardDrill();
     const directCategory = activeProductHierarchy.find((category) => category.name === name);
     const itemCategory = directCategory
       ? undefined
@@ -6139,6 +6302,7 @@ export default function Home({
     scrollToDashboardList(`category-row-${stableMetricSeed(rowKey)}`, 'center');
   };
   const toggleCategoryListCategory = (category: string) => {
+    requestDashboardDrill();
     setExpandedCategoryListCategories((current) =>
       current.includes(category)
         ? current.filter((item) => item !== category)
@@ -6146,12 +6310,14 @@ export default function Home({
     );
   };
   const toggleCategoryListItem = (category: string, item: string) => {
+    requestDashboardDrill();
     const key = `${category}::${item}`;
     setExpandedCategoryListItems((current) =>
       current.includes(key) ? current.filter((entry) => entry !== key) : [...current, key],
     );
   };
   const selectBaseCard = (name: string, metric?: OverviewMetricName) => {
+    requestDashboardDrill();
     setSelectedBase(name);
     setSelectedBaseRowKey(name);
     setExpandedBaseRows((current) => (current.includes(name) ? current : [...current, name]));
@@ -6159,34 +6325,40 @@ export default function Home({
     scrollToDashboardList(`base-row-${stableMetricSeed(name)}`, 'center');
   };
   const toggleBaseRow = (base: string) => {
+    requestDashboardDrill();
     setExpandedBaseRows((current) =>
       current.includes(base) ? current.filter((item) => item !== base) : [...current, base],
     );
   };
   const toggleBaseCategoryRow = (base: string, category: string) => {
+    requestDashboardDrill();
     const key = `${base}::${category}`;
     setExpandedBaseCategoryRows((current) =>
       current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
     );
   };
   const toggleBaseItemRow = (base: string, category: string, item: string) => {
+    requestDashboardDrill();
     const key = `${base}::${category}::${item}`;
     setExpandedBaseItemRows((current) =>
       current.includes(key) ? current.filter((entry) => entry !== key) : [...current, key],
     );
   };
   const toggleSalesRegion = (region: string) => {
+    requestDashboardDrill();
     setExpandedSalesRegions((current) =>
       current.includes(region) ? current.filter((item) => item !== region) : [...current, region],
     );
   };
   const toggleSalesProvince = (region: string, provinceName: string) => {
+    requestDashboardDrill();
     const key = `${region}::${provinceName}`;
     setExpandedSalesProvinces((current) =>
       current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
     );
   };
   const selectSalesRegion = (region: string, metricTab: SalesMetricTab = 'overview') => {
+    requestDashboardDrill();
     setSelectedSalesOrg(region);
     setSalesMetricTab(metricTab);
     setExpandedSalesRegions((current) =>
@@ -6197,13 +6369,13 @@ export default function Home({
   const renderSalesMetricCells = (path: string) => {
     const values = salesOrgMetrics(path);
     const statusCell = (name: OverviewMetricName, value: number) => {
-      const judgement = judgeMetric(name, value);
+      const judgement = judgeMetric(name, value, live.data);
       return (
         <span
           role="gridcell"
-          className={`achievement-status ${judgement.kind !== 'evaluated' ? 'status-neutral' : judgement.achieved ? 'status-ok' : 'status-bad'}`}
+          className={`achievement-status ${judgement.kind !== 'evaluated' ? 'status-neutral' : judgement.achieved ? 'status-ok' : name === '销售预算达成率' && budgetTimeProgress ? 'level-watch' : 'status-bad'}`}
         >
-          {metricStatus(name, value)}
+          {metricStatus(name, value, live.data)}
         </span>
       );
     };
@@ -6215,11 +6387,17 @@ export default function Home({
           <span role="gridcell">
             {Number.isFinite(values.sales) ? `${values.sales.toLocaleString('zh-CN')}万元` : '-'}
           </span>
-          <b role="gridcell" className={metricValueState('销售预算达成率', values.budget)}>
+          <b
+            role="gridcell"
+            className={metricValueState('销售预算达成率', values.budget, live.data)}
+          >
             {percent(values.budget)}
           </b>
           {statusCell('销售预算达成率', values.budget)}
-          <b role="gridcell" className={metricValueState('销售提报准确率', values.reporting)}>
+          <b
+            role="gridcell"
+            className={metricValueState('销售提报准确率', values.reporting, live.data)}
+          >
             {percent(values.reporting)}
           </b>
           {statusCell('销售提报准确率', values.reporting)}
@@ -6234,7 +6412,7 @@ export default function Home({
           {overviewMetricMeta.find((meta) => meta.name === name)?.targetText.replace('健康 ', '')}
         </span>
         {statusCell(name, current)}
-        <b role="gridcell" className={metricValueState(name, current)}>
+        <b role="gridcell" className={metricValueState(name, current, live.data)}>
           {percent(current)}
         </b>
         <span role="gridcell">{percent(previous)}</span>
@@ -6263,7 +6441,7 @@ export default function Home({
         salesMetricTab === 'overview' || index === (salesMetricTab === 'budget' ? 0 : 1),
     );
     const evaluated = metrics.flatMap((metric) => {
-      const judgement = judgeMetric(metric.name, metric.value);
+      const judgement = judgeMetric(metric.name, metric.value, live.data);
       return judgement.kind === 'evaluated' ? [{ ...metric, risk: judgement.risk }] : [];
     });
     const risk = evaluated.length ? worstRiskLevel(evaluated.map((metric) => metric.risk)) : null;
@@ -6452,7 +6630,7 @@ export default function Home({
   const drillMetricRiskLevel = (
     name: ProductionDrillMetricName,
     values: ProductionDrillValues,
-  ): MatrixRiskLevel | null => judgeMetric(name, values[name]).risk;
+  ): MatrixRiskLevel | null => judgeMetric(name, values[name], live.data).risk;
   const periodizedDrillValues = (values: ProductionDrillValues): ProductionDrillValues => ({
     需求预测准确率: categoryPeriodDatum('需求预测准确率', values).current,
     生产计划达成率: categoryPeriodDatum('生产计划达成率', values).current,
@@ -6515,7 +6693,11 @@ export default function Home({
       return activeProductionMetricNames.map((name) => {
         const datum = categoryPeriodDatum(name, values);
         return (
-          <b role="gridcell" className={metricValueState(name, datum.current)} key={name}>
+          <b
+            role="gridcell"
+            className={metricValueState(name, datum.current, live.data)}
+            key={name}
+          >
             {drillMetricDisplay(name, datum.current, values)}
           </b>
         );
@@ -6523,7 +6705,7 @@ export default function Home({
     }
     const datum = categoryPeriodDatum(activeCategoryMetric, values);
     const hasTarget = categoryMetricMeta.target !== null;
-    const periodOk = judgeMetric(activeCategoryMetric, datum.current).achieved;
+    const periodOk = judgeMetric(activeCategoryMetric, datum.current, live.data).achieved;
     const improved =
       hasTarget && Number.isFinite(datum.change)
         ? categoryMetricMeta.lowerBetter
@@ -6537,7 +6719,7 @@ export default function Home({
           role="gridcell"
           className={`category-drill-status achievement-status ${periodOk === null ? 'status-neutral' : periodOk ? 'status-ok' : 'status-bad'}`}
         >
-          {metricStatus(activeCategoryMetric, datum.current)}
+          {metricStatus(activeCategoryMetric, datum.current, live.data)}
         </span>
         <b role="gridcell" className={periodOk === null ? 'neutral' : periodOk ? 'good' : 'bad'}>
           {drillMetricDisplay(activeCategoryMetric, datum.current, values)}
@@ -6573,7 +6755,11 @@ export default function Home({
       return activeProductionMetricNames.map((name) => {
         const datum = categoryPeriodDatum(name, values);
         return (
-          <b role="gridcell" className={metricValueState(name, datum.current)} key={name}>
+          <b
+            role="gridcell"
+            className={metricValueState(name, datum.current, live.data)}
+            key={name}
+          >
             {drillMetricDisplay(name, datum.current, values)}
           </b>
         );
@@ -6581,7 +6767,7 @@ export default function Home({
     }
     const datum = categoryPeriodDatum(activeBaseMetric, values);
     const hasTarget = baseMetricMeta.target !== null;
-    const periodOk = judgeMetric(activeBaseMetric, datum.current).achieved;
+    const periodOk = judgeMetric(activeBaseMetric, datum.current, live.data).achieved;
     const improved =
       hasTarget && Number.isFinite(datum.change)
         ? baseMetricMeta.lowerBetter
@@ -6595,7 +6781,7 @@ export default function Home({
           role="gridcell"
           className={`category-drill-status achievement-status ${periodOk === null ? 'status-neutral' : periodOk ? 'status-ok' : 'status-bad'}`}
         >
-          {metricStatus(activeBaseMetric, datum.current)}
+          {metricStatus(activeBaseMetric, datum.current, live.data)}
         </span>
         <b role="gridcell" className={periodOk === null ? 'neutral' : periodOk ? 'good' : 'bad'}>
           {drillMetricDisplay(activeBaseMetric, datum.current, values)}
@@ -6632,7 +6818,7 @@ export default function Home({
   ) => {
     const datum = categoryPeriodDatum(name, values);
     const meta = overviewMetricMeta.find((item) => item.name === name)!;
-    const state = metricValueState(name, datum.current);
+    const state = metricValueState(name, datum.current, live.data);
     const gap =
       liveData && !Number.isFinite(datum.current)
         ? '缺少完整同口径数据'
@@ -6705,47 +6891,46 @@ export default function Home({
     setToast(`已切换至${label}口径`);
     setTimeout(() => setToast(''), 1600);
   };
+  const dayForSelectedMonth = (year: YearOption, month: MonthOption) => {
+    const lastDay = new Date(Number(year.key), month.value, 0).getDate();
+    if (!liveData || timeGranularity !== 'month') return Math.min(selectedDay, lastDay);
+    const cutoff = previousBusinessDate();
+    const selected = year.key + '-' + month.key;
+    if (selected < cutoff.slice(0, 7)) return lastDay;
+    return selected === cutoff.slice(0, 7) ? Number(cutoff.slice(8)) : 1;
+  };
+  const selectPeriodDay = (year: number, month: number, day: number) => {
+    setSelectedDay(day);
+    if (intelligentPeriod) return;
+    const weeks = buildNaturalWeeks(year, month);
+    const week = weeks.find((item) => day >= item.startDay && day <= item.endDay);
+    if (week) setSelectedWeekKey(week.key);
+  };
   const chooseYear = (year: YearOption) => {
-    if (!intelligentPeriod) setBoardDateMode('manual');
+    setSelectedDateMode('manual');
     setSelectedYearKey(year.key);
-    const maxDay = new Date(Number(year.key), selectedMonth.value, 0).getDate();
-    const nextDay = Math.min(selectedDay, maxDay);
-    const nextWeeks = buildNaturalWeeks(Number(year.key), selectedMonth.value);
-    setSelectedDay(nextDay);
-    setSelectedWeekKey(
-      (
-        nextWeeks.find((item) => nextDay >= item.startDay && nextDay <= item.endDay) ||
-        nextWeeks[nextWeeks.length - 1]
-      ).key,
-    );
+    const nextDay = dayForSelectedMonth(year, selectedMonth);
+    selectPeriodDay(Number(year.key), selectedMonth.value, nextDay);
     setToast(`已切换至${year.label}数据`);
     setTimeout(() => setToast(''), 1800);
   };
   const chooseMonth = (month: MonthOption) => {
-    if (!intelligentPeriod) setBoardDateMode('manual');
+    setSelectedDateMode('manual');
     setSelectedMonthKey(month.key);
-    const maxDay = new Date(Number(selectedYear.key), month.value, 0).getDate();
-    const nextDay = Math.min(selectedDay, maxDay);
-    const nextWeeks = buildNaturalWeeks(Number(selectedYear.key), month.value);
-    setSelectedDay(nextDay);
-    setSelectedWeekKey(
-      (
-        nextWeeks.find((item) => nextDay >= item.startDay && nextDay <= item.endDay) ||
-        nextWeeks[nextWeeks.length - 1]
-      ).key,
-    );
+    const nextDay = dayForSelectedMonth(selectedYear, month);
+    selectPeriodDay(Number(selectedYear.key), month.value, nextDay);
     setToast(`已切换至${selectedYear.label}${month.label}数据`);
     setTimeout(() => setToast(''), 1800);
   };
   const chooseWeek = (week: WeekOption) => {
-    if (!intelligentPeriod) setBoardDateMode('manual');
+    setSelectedDateMode('manual');
     setSelectedWeekKey(week.key);
     closePeriodMenus();
     setToast(`已筛选${selectedPeriodLabel}${week.label}（${week.range}）数据`);
     setTimeout(() => setToast(''), 1800);
   };
   const chooseDay = (day: number) => {
-    if (!intelligentPeriod) setBoardDateMode('manual');
+    setSelectedDateMode('manual');
     setSelectedDay(day);
     closePeriodMenus();
     setToast(`已筛选${selectedPeriodLabel}${day}日数据`);
@@ -6864,8 +7049,13 @@ export default function Home({
   apsViewRef.current = {
     current: apsCurrent,
     periodSetters: {
-      intelligent: [setIntelligentYearKey, setIntelligentMonthKey, setIntelligentDay],
-      plan: [setBoardYearKey, setBoardMonthKey, setBoardDay],
+      intelligent: [
+        setIntelligentYearKey,
+        setIntelligentMonthKey,
+        setIntelligentDay,
+        setIntelligentDateMode,
+      ],
+      plan: [setBoardYearKey, setBoardMonthKey, setBoardDay, setBoardDateMode],
     },
     bases: apsBases,
     weekKey: selectedWeek.key,
@@ -6996,8 +7186,9 @@ export default function Home({
         await acknowledgePendingView(changed, options);
         options.signal?.throwIfAborted();
         if (input.date !== undefined) {
-          const [setYear, setMonth, setDay] =
+          const [setYear, setMonth, setDay, setDateMode] =
             periodSetters[targetWorkspace === 'intelligent' ? 'intelligent' : 'plan'];
+          setDateMode('manual');
           setYear(input.date.slice(0, 4));
           setMonth(input.date.slice(5, 7));
           setDay(Number(input.date.slice(8)));
@@ -7770,7 +7961,7 @@ export default function Home({
       </aside>
 
       <main className="main-content" aria-busy={liveData && live.busy}>
-        {liveData && !['intelligent', 'plan'].includes(activeWorkspace) && (
+        {liveData && !['intelligent', 'plan', 'lantern'].includes(activeWorkspace) && (
           <p className="aps-data-state" role="status">
             原型预览
           </p>
@@ -7798,11 +7989,12 @@ export default function Home({
             </button>
           </div>
         )}
-        {embedMode && ['intelligent', 'plan'].includes(activeWorkspace) && (
+        {embedMode && ['intelligent', 'plan', 'lantern'].includes(activeWorkspace) && (
           <BusinessToolbar
             filters={
               <nav className="scope-tabs plugin-workspace-tabs" aria-label="产销工作区">
                 <button
+                  type="button"
                   className={activeWorkspace === 'intelligent' ? 'selected' : ''}
                   aria-current={activeWorkspace === 'intelligent' ? 'page' : undefined}
                   onClick={() => {
@@ -7813,6 +8005,7 @@ export default function Home({
                   智能工作台
                 </button>
                 <button
+                  type="button"
                   className={activeWorkspace === 'plan' ? 'selected' : ''}
                   aria-current={activeWorkspace === 'plan' ? 'page' : undefined}
                   onClick={() => {
@@ -7822,24 +8015,39 @@ export default function Home({
                 >
                   产销协同看板
                 </button>
+                <button
+                  type="button"
+                  className={activeWorkspace === 'lantern' ? 'selected' : ''}
+                  aria-current={activeWorkspace === 'lantern' ? 'page' : undefined}
+                  onClick={() => {
+                    setActiveWorkspace('lantern');
+                    closePeriodMenus();
+                  }}
+                >
+                  汤圆订制看板
+                </button>
               </nav>
             }
             actions={
-              <>
-                {periodDatePicker}
-                <button
-                  type="button"
-                  disabled={liveData && live.busy}
-                  onClick={() => window.dispatchEvent(new Event('gea-page-refresh'))}
-                >
-                  刷新
-                </button>
-              </>
+              activeWorkspace !== 'lantern' && (
+                <>
+                  {periodDatePicker}
+                  <button
+                    type="button"
+                    disabled={liveData && live.busy}
+                    onClick={() => window.dispatchEvent(new Event('gea-page-refresh'))}
+                  >
+                    刷新
+                  </button>
+                </>
+              )
             }
           />
         )}
 
-        {activeWorkspace === 'intelligent' ? (
+        {activeWorkspace === 'lantern' ? (
+          <LanternDashboard />
+        ) : activeWorkspace === 'intelligent' ? (
           <IntelligentWorkbenchPage
             live={liveData ? apsScopedLive : undefined}
             periodLabel={activeAnalysisPeriod}
@@ -8095,12 +8303,6 @@ export default function Home({
 
               <section className="summary-strip" data-context-id="summary">
                 <div className="summary-main">
-                  <EditableHelp
-                    key={activeScopeHelp.storageKey}
-                    storageKey={activeScopeHelp.storageKey}
-                    label={activeScopeHelp.label}
-                    defaultText={activeScopeHelp.defaultText}
-                  />
                   <span className="summary-tag">
                     <Sparkles />
                     {scopeSummary.tag}
@@ -8150,31 +8352,42 @@ export default function Home({
                     {periodMeta.range}
                   </p>
                 </div>
-                <div className="panel overview-list-table">
+                <div
+                  className="panel overview-list-table"
+                  role="table"
+                  aria-labelledby="overview-list-title"
+                >
                   <div
                     className={`overview-list-row overview-list-head active-period-list ${activeMetricListVariant}`}
+                    role="row"
                   >
-                    <span>{'指标'}</span>
-                    {analysisScope === 'overview' && <span>{'统计口径'}</span>}
-                    {analysisScope === 'production' && <span>{'指标分类'}</span>}
-                    <span>{'目标'}</span>
-                    <span>{'达成状态'}</span>
-                    <span>{analysisScope === 'overview' ? '当前值' : periodMeta.current}</span>
-                    <span>{periodMeta.previous}</span>
-                    <span>{periodMeta.change}</span>
-                    <span>{periodMeta.same}</span>
-                    <span>{periodMeta.yoy}</span>
+                    <span role="columnheader">{'指标'}</span>
+                    {analysisScope === 'overview' && <span role="columnheader">{'统计口径'}</span>}
+                    {analysisScope === 'production' && (
+                      <span role="columnheader">{'指标分类'}</span>
+                    )}
+                    <span role="columnheader">{'目标'}</span>
+                    <span role="columnheader">{'达成状态'}</span>
+                    <span role="columnheader">
+                      {analysisScope === 'overview' ? '当前值' : periodMeta.current}
+                    </span>
+                    <span role="columnheader">{periodMeta.previous}</span>
+                    <span role="columnheader">{periodMeta.change}</span>
+                    <span role="columnheader">{periodMeta.same}</span>
+                    <span role="columnheader">{periodMeta.yoy}</span>
                   </div>
                   {scopedOverviewMetricMeta.map((meta) => {
                     const datum = activeComparison[meta.name];
                     const hasTarget = meta.target !== null;
-                    const periodOk = productionMetricNames.some((name) => name === meta.name)
-                      ? judgeMetric(meta.name, datum.current).achieved
-                      : hasTarget && Number.isFinite(datum.current)
-                        ? meta.lowerBetter
-                          ? datum.current <= meta.target!
-                          : datum.current > meta.target!
-                        : null;
+                    const periodOk =
+                      meta.name === '销售预算达成率' ||
+                      productionMetricNames.some((name) => name === meta.name)
+                        ? judgeMetric(meta.name, datum.current, live.data).achieved
+                        : hasTarget && Number.isFinite(datum.current)
+                          ? meta.lowerBetter
+                            ? datum.current <= meta.target!
+                            : datum.current > meta.target!
+                          : null;
                     const improved =
                       hasTarget && Number.isFinite(datum.change)
                         ? meta.lowerBetter
@@ -8185,59 +8398,81 @@ export default function Home({
                     return (
                       <div
                         className={`overview-list-row active-period-list ${activeMetricListVariant} ${selectedMetric === meta.name ? 'selected' : ''}`}
+                        role="row"
                         key={meta.name}
                       >
-                        <strong>{meta.name}</strong>
+                        <strong role="rowheader">{metricLabel(meta.name)}</strong>
                         {analysisScope === 'overview' && (
                           <span
+                            role="cell"
                             className={`statistic-type-cell ${drillStatisticType(meta.name) === '快照指标' ? 'snapshot' : 'cumulative'}`}
                           >
                             {drillStatisticType(meta.name)}
-                            <small>
-                              {drillStatisticType(meta.name) === '快照指标'
-                                ? `截至${snapshotDateLabel(meta.name)}`
-                                : periodMeta.current}
-                            </small>
+                            <small>{metricPeriod(meta.name)}</small>
                           </span>
                         )}
                         {analysisScope === 'production' && (
                           <span
+                            role="cell"
                             className={`metric-classification-cell ${metricClass === '经营指标' ? 'business' : 'operational'}`}
                           >
                             {metricClass}
                           </span>
                         )}
-                        <span>{meta.targetText.replace('目标 ', '')}</span>
+                        <span role="cell">{meta.targetText.replace('目标 ', '')}</span>
                         <em
-                          className={`achievement-status ${periodOk === null ? 'status-neutral' : periodOk ? 'status-ok' : 'status-bad'}`}
+                          role="cell"
+                          className={`achievement-status ${periodOk === null ? 'status-neutral' : periodOk ? 'status-ok' : meta.name === '销售预算达成率' && budgetTimeProgress ? 'level-watch' : 'status-bad'}`}
                         >
                           {!Number.isFinite(datum.current)
                             ? metricMissingText(meta.name, live.data)
-                            : periodOk === null
-                              ? '无目标'
-                              : periodOk
-                                ? '达标'
-                                : '未达'}
+                            : metricStatus(meta.name, datum.current, live.data)}
                         </em>
-                        <b className={periodOk === null ? 'neutral' : periodOk ? 'good' : 'bad'}>
+                        <b
+                          role="cell"
+                          className={metricValueState(meta.name, datum.current, live.data)}
+                        >
                           {Number.isFinite(datum.current)
                             ? `${formatNumber(datum.current, 2)}${meta.unit}`
                             : '—'}
+                          {liveData &&
+                            analysisScope === 'production' &&
+                            meta.name === '生产计划达成率' && (
+                              <small className="kpi-source-note">{metricPeriod(meta.name)}</small>
+                            )}
+                          {analysisScope === 'production' &&
+                            ['库存量', '可发货天数'].includes(meta.name) &&
+                            stockSnapshotIsPrevious(
+                              snapshotDateLabel(meta.name),
+                              live.data?.end,
+                            ) && (
+                              <small className="kpi-source-note">
+                                {stockSnapshotPeriod(meta.name)}
+                              </small>
+                            )}
+                          {meta.name === '销售预算达成率' && budgetMissingNote && (
+                            <small className="kpi-source-note">{budgetMissingNote}</small>
+                          )}
                         </b>
-                        <span>
+                        <span role="cell">
                           {Number.isFinite(datum.previous)
                             ? `${formatNumber(datum.previous, 2)}${meta.unit}`
                             : metricMissingText(meta.name, live.previous, true)}
                         </span>
-                        <span className={improved === null ? 'neutral' : improved ? 'good' : 'bad'}>
+                        <span
+                          role="cell"
+                          className={improved === null ? 'neutral' : improved ? 'good' : 'bad'}
+                        >
                           {formatDelta(datum.change, meta.unit)}
                         </span>
-                        <span>
+                        <span role="cell">
                           {Number.isFinite(datum.same)
                             ? `${formatNumber(datum.same!, 2)}${meta.unit}`
                             : metricMissingText(meta.name, live.annual, true)}
                         </span>
-                        <span>{datum.yoy === null ? '—' : formatDelta(datum.yoy, meta.unit)}</span>
+                        <span role="cell">
+                          {datum.yoy === null ? '—' : formatDelta(datum.yoy, meta.unit)}
+                        </span>
                       </div>
                     );
                   })}
@@ -8255,7 +8490,10 @@ export default function Home({
                     data-context-id="category"
                     aria-selected={productionDimension === 'category'}
                     className={productionDimension === 'category' ? 'selected' : ''}
-                    onClick={() => setProductionDimension('category')}
+                    onClick={() => {
+                      requestDashboardDrill();
+                      setProductionDimension('category');
+                    }}
                   >
                     {'品类维度'}
                   </button>
@@ -8264,7 +8502,10 @@ export default function Home({
                     data-context-id="base"
                     aria-selected={productionDimension === 'base'}
                     className={productionDimension === 'base' ? 'selected' : ''}
-                    onClick={() => setProductionDimension('base')}
+                    onClick={() => {
+                      requestDashboardDrill();
+                      setProductionDimension('base');
+                    }}
                   >
                     {'基地维度'}
                   </button>
@@ -8273,7 +8514,10 @@ export default function Home({
                     data-context-id="cross"
                     aria-selected={productionDimension === 'cross'}
                     className={productionDimension === 'cross' ? 'selected' : ''}
-                    onClick={() => setProductionDimension('cross')}
+                    onClick={() => {
+                      requestDashboardDrill();
+                      setProductionDimension('cross');
+                    }}
                   >
                     {'交叉分析'}
                   </button>
@@ -8281,7 +8525,11 @@ export default function Home({
               )}
 
               {analysisScope === 'sales' && (
-                <section id="sales-region-dashboard" aria-labelledby="sales-region-title">
+                <section
+                  id="sales-region-dashboard"
+                  aria-labelledby="sales-region-title"
+                  ref={setDrillSection}
+                >
                   <div className="section-heading">
                     <div>
                       <span>{'销售组织维度'}</span>
@@ -8298,6 +8546,11 @@ export default function Home({
                       {' 个销售组'}
                     </p>
                   </div>
+                  {dashboardHeadline && !drillRequested && (
+                    <button type="button" className="secondary" onClick={requestDashboardDrill}>
+                      加载组织明细
+                    </button>
+                  )}
                   <div className="sales-region-grid">
                     {salesOrgHierarchy.map((region) => {
                       const values = salesOrgMetrics(region.name);
@@ -8324,9 +8577,19 @@ export default function Home({
                           >
                             <span>
                               {'销售预算达成率'}
-                              <small>{'目标 > 95%'}</small>
+                              <small>
+                                {budgetTimeProgress
+                                  ? `时间进度 ${formatNumber(budgetTimeProgress.target)}%`
+                                  : '目标 > 95%'}
+                              </small>
                             </span>
-                            <b className={metricValueState('销售预算达成率', values.budget)}>
+                            <b
+                              className={metricValueState(
+                                '销售预算达成率',
+                                values.budget,
+                                live.data,
+                              )}
+                            >
                               {Number.isFinite(values.budget)
                                 ? `${formatNumber(values.budget, 2)}%`
                                 : '-'}
@@ -8346,7 +8609,13 @@ export default function Home({
                               {'销售提报准确率'}
                               <small>{'目标 > 70%'}</small>
                             </span>
-                            <b className={metricValueState('销售提报准确率', values.reporting)}>
+                            <b
+                              className={metricValueState(
+                                '销售提报准确率',
+                                values.reporting,
+                                live.data,
+                              )}
+                            >
                               {Number.isFinite(values.reporting)
                                 ? `${formatNumber(values.reporting, 2)}%`
                                 : '-'}
@@ -8508,7 +8777,7 @@ export default function Home({
               )}
 
               {analysisScope === 'production' && productionDimension === 'category' && (
-                <section id="category-operations" data-context-id="category">
+                <section id="category-operations" data-context-id="category" ref={setDrillSection}>
                   <div className="section-heading">
                     <div>
                       <span>
@@ -8544,7 +8813,7 @@ export default function Home({
                             className="category-card-title"
                             onClick={() => selectCategory(item.name)}
                           >
-                            <strong>{item.name}</strong>
+                            <strong>{metricLabel(item.name)}</strong>
                             <em
                               className={`achievement-status ${risk === null ? 'status-neutral' : risk === '健康' ? 'status-ok' : 'status-bad'}`}
                             >
@@ -8563,7 +8832,7 @@ export default function Home({
                               onClick={() => selectCategory(item.name, metric.name)}
                             >
                               <span className="category-card-label">
-                                {metric.name}
+                                {metricLabel(metric.name)}
                                 <small>
                                   {metric.statisticType === '快照指标'
                                     ? `最新快照 · 截至${snapshotDateLabel(metric.name)}`
@@ -8609,7 +8878,7 @@ export default function Home({
                             className={categoryTab === item.key ? 'selected' : ''}
                             onClick={() => setCategoryTab(item.key as CategoryMetricTab)}
                           >
-                            {item.label}
+                            {metricLabel(item.label)}
                           </button>
                         ))}
                       </div>
@@ -8623,7 +8892,7 @@ export default function Home({
                         <h3>
                           {categoryTab === 'overview'
                             ? `${activeProductionMetricNames.length}项指标${periodMeta.shortLabel}明细`
-                            : `${activeCategoryMetric}${periodMeta.shortLabel}明细`}
+                            : `${metricLabel(activeCategoryMetric || '')}${periodMeta.shortLabel}明细`}
                         </h3>
                       </div>
                       <p>
@@ -8658,7 +8927,7 @@ export default function Home({
                         {categoryTab === 'overview' ? (
                           activeProductionMetricNames.map((name) => (
                             <span role="columnheader" key={name}>
-                              {name}
+                              {metricLabel(name)}
                               {drillStatisticType(name) === '快照指标' ? (
                                 <small>{'快照'}</small>
                               ) : null}
@@ -8828,7 +9097,7 @@ export default function Home({
               )}
 
               {analysisScope === 'production' && productionDimension === 'base' && (
-                <section id="base-dashboard" data-context-id="base">
+                <section id="base-dashboard" data-context-id="base" ref={setDrillSection}>
                   <div className="section-heading">
                     <div>
                       <span>
@@ -8883,7 +9152,7 @@ export default function Home({
                               onClick={() => selectBaseCard(base.name, metric.name)}
                             >
                               <span className="base-card-label">
-                                {metric.name}
+                                {metricLabel(metric.name)}
                                 <small>
                                   {metric.statisticType === '快照指标'
                                     ? `最新快照 · 截至${snapshotDateLabel(metric.name)}`
@@ -8904,7 +9173,7 @@ export default function Home({
               )}
 
               {analysisScope === 'production' && productionDimension === 'cross' && (
-                <section id="cross-analysis" data-context-id="cross">
+                <section id="cross-analysis" data-context-id="cross" ref={setDrillSection}>
                   <div className="matrix-heading cross-heading">
                     <div>
                       <span>
@@ -8934,7 +9203,7 @@ export default function Home({
                           className={activeCrossMode === mode ? 'selected' : ''}
                           onClick={() => setMatrixMode(mode)}
                         >
-                          {matrixListMeta[mode].label}
+                          {metricLabel(matrixListMeta[mode].label)}
                         </button>
                       ))}
                     </div>
@@ -8944,7 +9213,9 @@ export default function Home({
                       {activeCrossMode === 'stock' && (
                         <div className="matrix-format-note">
                           {liveData
-                            ? '可发货天数 = 可用库存 ÷ 计划日均需求 · 快照指标'
+                            ? live.data?.shippableBasis === 'order-workbench'
+                              ? '可发货天数 = 现存库存 ÷ 计划日均需求 · 快照指标'
+                              : '可发货天数 = 可用库存 ÷ 计划日均需求 · 快照指标'
                             : `格式：可发货天数 / 剔除大日期 · 目标 ≤12天，挑战 ≤10天 · ${periodMeta.label}`}
                         </div>
                       )}
@@ -8973,7 +9244,7 @@ export default function Home({
                                 <button
                                   data-context-id={`cross-metric-${activeCrossMode}-${row.base}-${matrixCategoryNames[i]}`}
                                   data-context-scope="交叉分析单值"
-                                  data-context-label={`${row.base} × ${matrixCategoryNames[i]} · ${activeMatrixListMeta.label}`}
+                                  data-context-label={`${row.base} × ${matrixCategoryNames[i]} · ${metricLabel(activeMatrixListMeta.label)}`}
                                   data-context-summary={`${activeAnalysisPeriod}，当前值${displayValue}，目标${activeMatrixListMeta.target}。`}
                                   title={`${row.base} × ${matrixCategoryNames[i]} · ${activeAnalysisPeriod}`}
                                   key={matrixCategoryNames[i]}
@@ -9001,7 +9272,9 @@ export default function Home({
                           </div>
                         ))
                       ) : liveData ? (
-                        <p className="matrix-empty-state">{matrixAnalysis.copy}</p>
+                        <p className="matrix-empty-state">
+                          {matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}
+                        </p>
                       ) : (
                         base830.map((row) => (
                           <div
@@ -9018,19 +9291,12 @@ export default function Home({
                       )}
                     </div>
                     <aside className="panel matrix-note">
-                      <EditableHelp
-                        key={activeMatrixHelp.storageKey}
-                        compact
-                        storageKey={activeMatrixHelp.storageKey}
-                        label={activeMatrixHelp.label}
-                        defaultText={activeMatrixHelp.defaultText}
-                      />
                       <div className="ai-heading">
                         <Sparkles />
                         <span>{'AI 矩阵研判'}</span>
                       </div>
                       <h3>{matrixAnalysis.title}</h3>
-                      <p>{matrixAnalysis.copy}</p>
+                      <p>{matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}</p>
                       <div className="matrix-thresholds">
                         {matrixThresholdText[activeCrossMode]}
                       </div>
@@ -9061,7 +9327,7 @@ export default function Home({
                       <div>
                         <span>{'指标清单'}</span>
                         <h3 id="matrix-risk-list-title">
-                          {activeMatrixListMeta.label}
+                          {metricLabel(activeMatrixListMeta.label)}
                           {activeCrossMode === 'inventory'
                             ? '分布明细'
                             : matrix
@@ -9080,7 +9346,7 @@ export default function Home({
                     <div
                       className={`matrix-risk-table ${activeCrossMode === 'inventory' ? 'matrix-inventory-list' : ''}`}
                       role="table"
-                      aria-label={`${activeMatrixListMeta.label}${activeCrossMode === 'inventory' ? '分布明细' : '风险排序清单'}`}
+                      aria-label={`${metricLabel(activeMatrixListMeta.label)}${activeCrossMode === 'inventory' ? '分布明细' : '风险排序清单'}`}
                     >
                       <div className="matrix-risk-row matrix-risk-head" role="row">
                         <span role="columnheader">{'排序'}</span>
@@ -9156,7 +9422,9 @@ export default function Home({
                             </div>
                           ))
                         ) : (
-                          <div className="matrix-risk-empty">{matrixAnalysis.copy}</div>
+                          <div className="matrix-risk-empty">
+                            {matrixAnalysis.copy.replaceAll('生产计划达成率', '日排产计划达成率')}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -9195,7 +9463,7 @@ export default function Home({
                             className={baseTab === item.key ? 'selected' : ''}
                             onClick={() => setBaseTab(item.key as BaseMetricTab)}
                           >
-                            {item.label}
+                            {metricLabel(item.label)}
                           </button>
                         ))}
                       </div>
@@ -9209,7 +9477,7 @@ export default function Home({
                         <h3>
                           {baseTab === 'overview'
                             ? `基地${activeProductionMetricNames.length}项指标${periodMeta.shortLabel}明细`
-                            : `基地${activeBaseMetric}${periodMeta.shortLabel}明细`}
+                            : `基地${metricLabel(activeBaseMetric || '')}${periodMeta.shortLabel}明细`}
                         </h3>
                       </div>
                       <p>
@@ -9243,7 +9511,7 @@ export default function Home({
                         {baseTab === 'overview' ? (
                           activeProductionMetricNames.map((name) => (
                             <span role="columnheader" key={name}>
-                              {name}
+                              {metricLabel(name)}
                               {drillStatisticType(name) === '快照指标' ? (
                                 <small>{'快照'}</small>
                               ) : null}
@@ -9758,7 +10026,7 @@ export default function Home({
                 <div className="agent-avatar-action">
                   <span className="chat-bot-mark">
                     <img
-                      src="/images/sop-digital-human-avatar-cartoon.png"
+                      src="/images/sop-digital-human-avatar-cartoon.webp"
                       alt="产销协同数字人头像"
                     />
                   </span>
@@ -9863,7 +10131,7 @@ export default function Home({
                 <article key={item.id}>
                   <div>
                     <small>{item.scope}</small>
-                    <strong>{item.label}</strong>
+                    <strong>{metricLabel(item.label)}</strong>
                     <em title={item.summary}>{item.summary}</em>
                   </div>
                   <button
@@ -10025,7 +10293,7 @@ export default function Home({
               <header>
                 <div className="agent-detail-identity">
                   <img
-                    src="/images/sop-digital-human-avatar-cartoon.png"
+                    src="/images/sop-digital-human-avatar-cartoon.webp"
                     alt="产销协同数字人头像"
                   />
                   <div>

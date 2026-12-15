@@ -1,4 +1,7 @@
 import { shippableReferenceVersion } from './historical-shippable-reference.mjs';
+import { freezePerformanceColumns } from './frozen-columns.mjs';
+import { achievementWorkbook } from './achievement-workbook.mjs';
+import { saveAchievementFile } from './achievement-export.mjs';
 import { encodeReportRequest } from './report-transfer.mjs';
 import { workbenchCellMissingReason } from './missing-reasons.mjs';
 import { createReportPersistence } from './report-persistence.mjs';
@@ -6,13 +9,14 @@ import { createPageViewState } from '../../business/shared/view-state.js';
 import { ask, draft, ready, call, currentSessionId } from '../../business/shared/channel.js';
 import { metricDetailsRequest } from './metric-details.mjs';
 import { metricDefinition } from './metric-definitions.mjs';
-import { loadWorkbenchFacts, loadWorkbenchSkuPage } from './live-source.js';
+import { loadWorkbenchFacts, loadWorkbenchSkuPage, loadWorkbenchProvinceOrderCounts, loadWorkbenchProvinceCancellationReasons } from './live-source.js';
+import { provinceAnalysis, provinceAnalysisContext } from './province-analysis.mjs';
 import { createFrameProgress } from '../../business/shared/frame-progress.js';
 import { startDashboardTiming } from '../../business/shared/dashboard-timing.js';
 import { startWorkbenchStagedRead } from './staged-facts.mjs';
 import { workbenchPresentation, workbenchBaseIncluded } from './live-presentation.mjs';
 import { createWorkbenchPresentationCache, createWorkbenchEvidenceCache, createWorkbenchPeriodCacheLifecycle, createWorkbenchScopedFactsCache } from './presentation-cache.mjs';
-import { shippableDaysTarget, performanceStyleVersion, metricTarget } from './performance-rules.mjs';
+import { shippableDaysTarget, performanceStyleVersion, metricTarget, workbenchMetricState } from './performance-rules.mjs';
 import { reusableWorkbenchFacts, compatibleWorkbenchFacts, retainableWorkbenchFacts } from './metric-model.mjs';
 import { publishReport } from './publication.js';
 import { mountReportImport } from './report-import.mjs';
@@ -135,7 +139,7 @@ document.addEventListener('click', event => {
   }
 
 }, true);
-// Hosted pages keep native form navigation disabled; submit only the page-owned action.
+
 document.addEventListener('click', event => {
   const button = event.target.closest('button[type="submit"]');
   const form = button?.form;
@@ -148,6 +152,7 @@ document.addEventListener('keydown', event => {
   const form = event.target.form;
   if (!form?.matches('.wb-adopt-form, .wb-task-edit-form')) return;
   event.preventDefault();
+  if (form.id === 'wbUnmetAddForm') return;
   form.querySelector('button[type="submit"]')?.click();
 });
 let pendingAdoption = null;
@@ -736,6 +741,7 @@ const weeklyReportTasks = [
   },
 ];
 const workbenchDimensions = {
+  'province-performance': { ...provinceAnalysis({ periods: {}, complete: false }), rows: [], columns: [], risks: {} },
   'category-fill': {
     title: '品类满足率（月度）',
     note: '目标线 95%；本期低于目标的品类以红色标识。',
@@ -1157,6 +1163,8 @@ const workbenchPerformance = {
       title: '基地月度达成（本期 / 环比 / 同比）',
       groups: [
         { label: '基地', rowspan: true },
+        { label: '改单率 <2%', columns: ['本期', '环比', '同比'] },
+        { label: '作废率 <6%', columns: ['本期', '环比', '同比'] },
         { label: '满足率 >95%', columns: ['本期', '环比', '同比'] },
         { label: '准交率 >98.5%', columns: ['本期', '环比'] },
         { label: '60天+占比', columns: ['本期', '环比'] },
@@ -1247,6 +1255,8 @@ const workbenchPerformance = {
       title: '基地周度达成（本周 / 周环比 / 周同比）',
       groups: [
         { label: '基地', rowspan: true },
+        { label: '改单率 <2%', columns: ['本周', '周环比', '周同比'] },
+        { label: '作废率 <6%', columns: ['本周', '周环比', '周同比'] },
         { label: '满足率', columns: ['本周', '周环比', '周同比'] },
         { label: '准交率', columns: ['本周', '周环比'] },
         { label: '60天+占比', columns: ['本周', '周环比'] },
@@ -1799,6 +1809,9 @@ const workbenchPerformance = {
     },
   },
 };
+for (const table of ['monthly', 'weekly'])
+  workbenchPerformance['base-performance'][table].rows =
+    workbenchPerformance['base-performance'][table].rows.map((row) => [row[0], ...Array(6).fill('—'), ...row.slice(1)]);
 const workbenchBaseUnmetItems = [
   {
     title: '西南基地｜满足率 93.62%（未达标）+ 可发货天数 16.3天（超标 5.3天）',
@@ -2286,8 +2299,8 @@ const topMetricCards = [
     label: '60天及以上货龄占比',
     value: '2.05',
     unit: '%',
-    target: '越低越好',
-    status: '达标',
+    target: metricTarget('货龄（>60天库存占比）'),
+    status: workbenchMetricState('货龄（>60天库存占比）', 2.05),
     footer: '本周货龄占比 1.90%',
   },
   {
@@ -2304,6 +2317,8 @@ function clearLiveMetrics({failed=false,reason='系统尚未完成读取：正�
   liveSkuDetails = {};
   liveSkuPagination={};workbenchSkuPages.clear();
   workbenchDimensions['region-change'].customerDetails = [];
+  Object.assign(workbenchDimensions['province-performance'], provinceAnalysis({ periods: {}, complete: !failed }));
+  for (const table of workbenchDimensions['province-performance'].tables) table.emptyText = failed ? reason : '加载中…';
   for (const metric of topMetricCards) Object.assign(metric,{value:'—',status:failed?'查询失败':'加载中',missingReason:reason,footer:failed?'查询失败':'正在读取所选周期数据…',footerNote:reason,comparison:['—','—','—','—'],comparisonNotes:[reason,reason,reason,reason]});
   for (const metric of metricDefinitions) Object.assign(metric,{value:'—',display:'—',previous:'上期 —',same:'同期 —',change:'—',sameChange:'—',gap:'—',trend:'—',status:'数据不足',note:'当前缺少完整口径或同范围证据，不使用演示结果。'});
   for (const dimension of Object.values(workbenchDimensions)) Object.assign(dimension,{rows:[],risks:{},summary:'缺少同范围可核验数据',note:'缺失值保持未知'});
@@ -2326,6 +2341,10 @@ async function loadServerSku(category,page=0){
  const entry=activePeriodReport,facts=liveFacts;
  if(!entry||!facts?.sqlSummary)return;
  entry.skuPages??=new Map();const key=category+':'+page;
+ entry.skuStates??=new Map();
+ entry.skuStates.set(category, 'loading');
+ workbenchSkuPages.set(category, page);
+ renderWorkbenchDimensions();
  if(!entry.skuPages.has(key)){
   const selected=facts.periods[facts.selected];
   const pending=loadWorkbenchSkuPage(selected.start,selected.end,category,page,entry.controller.signal,entry.persistence.scope()?.base??'').then(result=>{
@@ -2335,13 +2354,20 @@ async function loadServerSku(category,page=0){
   });
   entry.skuPages.set(key,pending);pending.catch(()=>entry.skuPages.delete(key));
  }
- try{const result=await entry.skuPages.get(key);if(activePeriodReport!==entry||entry.controller.signal.aborted)return;entry.skuStates?.set(category,'ready');liveSkuDetails[category]=result.rows;liveSkuPagination[category]=result.pagination;renderWorkbenchDimensions();}
- catch(error){if(activePeriodReport===entry&&!entry.controller.signal.aborted)showWorkbenchToast('SKU明细读取失败，未用不完整数据替代。');}
+ try{const result=await entry.skuPages.get(key);if(activePeriodReport!==entry||entry.controller.signal.aborted||workbenchSkuPages.get(category)!==page)return;entry.skuStates.set(category,'ready');liveSkuDetails[category]=result.rows;liveSkuPagination[category]=result.pagination;renderWorkbenchDimensions();}
+ catch(error){
+   if(activePeriodReport===entry&&!entry.controller.signal.aborted&&workbenchSkuPages.get(category)===page){
+     entry.skuStates.set(category,'error');
+     renderWorkbenchDimensions();
+     showWorkbenchToast('SKU明细读取失败，未用不完整数据替代。');
+   }
+ }
 }
 async function readCurrentPeriod() {
   if (!liveConnected) return;
   const key=periodMode+':'+selectedMonth+(periodMode==='week'?':'+selectedWeek:'');
   if (key===liveReadKey) return;
+  closeWorkbenchUnmetDelete();
   reportImporter?.invalidate();
   if(activePeriodReport && reportLoaded) activePeriodReport.edits=structuredClone(reportEdits());
   if (activePeriodReport && !activePeriodReport.finished) {
@@ -2392,6 +2418,10 @@ async function readCurrentPeriod() {
   const end=periodMode==='week'&&weekEnd<monthEnd?weekEnd:monthEnd;
   const applyFacts = (facts, storedPresentation, { dimensionOnly = false } = {}) => {
     if (controller.signal.aborted) return;
+    entry.provinceOrders ??= facts.provinceOrders;
+    if (entry.provinceOrders && facts.provinceOrders !== entry.provinceOrders) facts = { ...facts, provinceOrders: entry.provinceOrders };
+    entry.provinceReasons ??= facts.provinceReasons;
+    if (entry.provinceReasons && facts.provinceReasons !== entry.provinceReasons) facts = { ...facts, provinceReasons: entry.provinceReasons };
     entry.facts=facts;
     if (entry.loaded) scopedFactsCache.set(entry.persistence.scope(), facts);
     if (liveReadKey!==key) return;
@@ -2411,6 +2441,7 @@ async function readCurrentPeriod() {
       workbenchPerformance[name].weekly.loading=facts.complete===false&&(!facts.periods.week||(name==='director-performance'&&facts.directors?.status==='loading'));
     }
     for(const [name,dimension] of Object.entries(presentation.dimensions)) Object.assign(workbenchDimensions[name],dimension);
+    if (dimensionTab === 'province-performance') queueMicrotask(() => ensureProvinceOrderCounts(entry));
     liveSkuDetails=facts.sqlSummary?{}:presentation.skus;
     if(facts.sqlSummary)for(const expanded of expandedSkuCategories){const category=expanded.slice(expanded.indexOf(':')+1);void loadServerSku(category,workbenchSkuPages.get(category)??0);}
     liveSkuPagination=presentation.skuPagination??{};
@@ -2492,8 +2523,7 @@ async function readCurrentPeriod() {
         cached.persistence.scope()?.base === base && retainableWorkbenchFacts(cached.facts) &&
         Date.now() - Date.parse(cached.facts.readAt) < periodCacheMaxAge)
         .map(cached => cached.facts).concat(scopedFacts);
-      // Publish only after the independent report scope is verified. A narrower
-      // scope discards the provisional result and performs its exact scoped read.
+
       if (staged && entry.persistence.scope()?.key && base === '') facts = await staged.accept(progress.push);
       else {
         staged?.cancel();
@@ -2534,6 +2564,8 @@ const resumeWorkbenchConnection = () => {
   liveConnected=true;liveReadKey='';renderSelectedPeriod();
 };
 const suspendWorkbenchConnection = (clear = false) => {
+  closeWorkbenchUnmetDelete();
+  for (const entry of periodReports.values()) { entry.provinceOrderController?.abort(); entry.provinceReasonController?.abort(); }
   if (clear) scopedFactsCache.clear();
   if (clear) periodCacheLifecycle.clear(); else periodCacheLifecycle.suspend();
   activePeriodReport=null;liveController=undefined;
@@ -2552,7 +2584,7 @@ function renderWorkbench() {
   document.getElementById('wbKpis').innerHTML = topMetricCards
     .map((metric) => {
       const statusClass = ['未达', '严重'].includes(metric.status) ? 'bad' : metric.status === '预警' ? 'warn' : metric.status === '健康' ? '' : 'unknown';
-      return `<button class="wb-kpi" type="button" data-metric-question="${escapeHtml(metric.key)}" aria-label="生成${escapeHtml(metric.label)}明细表" title="发送到右侧 Agent 生成明细表"><span class="wb-kpi-head"><span class="wb-kpi-title">${escapeHtml(metric.label)}</span><span class="wb-kpi-state ${statusClass}">${escapeHtml(metric.status)}</span></span><span class="wb-kpi-value"><span class="wb-kpi-main"><strong title="${escapeHtml(metric.value==="—"?(metric.missingReason||workbenchCellMissingReason(liveFacts,{header:metric.key,period:"month"})): "")}">${escapeHtml(metric.value)}</strong><em>${escapeHtml(metric.value === "—" ? "" : metric.unit)}</em></span><span class="wb-kpi-target">目标 ${escapeHtml(metric.target)}</span></span>${metric.countsNote?`<span class="wb-kpi-counts">${escapeHtml(metric.countsNote)}</span>`:""}<span class="wb-kpi-compare"><span class="wb-kpi-compare-group"><span class="wb-kpi-compare-row"><span>本期环比</span><b title="${escapeHtml((metric.comparison?.[0]??"—")==="—"?workbenchCellMissingReason(liveFacts,{group:metric.key,header:"环比",period:"month"}):"")}">${escapeHtml(metric.comparison?.[0]??"—")}</b></span><span class="wb-kpi-compare-row"><span>本期同比</span><b title="${escapeHtml((metric.comparison?.[1]??"—")==="—"?workbenchCellMissingReason(liveFacts,{group:metric.key,header:"同比",period:"month"}):"")}">${escapeHtml(metric.comparison?.[1]??"—")}</b></span></span><span class="wb-kpi-compare-group"><span class="wb-kpi-compare-row"><span>周环比</span><b title="${escapeHtml((metric.comparison?.[2]??"—")==="—"?workbenchCellMissingReason(liveFacts,{group:metric.key,header:"环比",period:"week"}):"")}">${escapeHtml(metric.comparison?.[2]??"—")}</b></span><span class="wb-kpi-compare-row"><span>周同比</span><b title="${escapeHtml((metric.comparison?.[3]??"—")==="—"?workbenchCellMissingReason(liveFacts,{group:metric.key,header:"同比",period:"week"}):"")}">${escapeHtml(metric.comparison?.[3]??"—")}</b></span></span></span><span class="wb-kpi-foot"><span>${escapeHtml(metric.footer)}</span></span></button>`;
+      return `<button class="wb-kpi" type="button" data-metric-question="${escapeHtml(metric.key)}" aria-label="生成${escapeHtml(metric.label)}明细表" title="发送到右侧 Agent 生成明细表"><span class="wb-kpi-head"><span class="wb-kpi-title">${escapeHtml(metric.label)}</span><span class="wb-kpi-state ${statusClass}">${escapeHtml(metric.status)}</span></span><span class="wb-kpi-value"><span class="wb-kpi-main"><strong title="${escapeHtml(metric.value==="—"?(metric.missingReason||workbenchCellMissingReason(liveFacts,{header:metric.key,period:"month"})): "")}">${escapeHtml(metric.value)}</strong><em>${escapeHtml(metric.value === "—" ? "" : metric.unit)}</em></span><span class="wb-kpi-target">目标 ${escapeHtml(metric.target)}</span></span><span class="wb-kpi-compare"><span class="wb-kpi-compare-group"><span class="wb-kpi-compare-row"><span>本期环比</span><b title="${escapeHtml((metric.comparison?.[0]??"—")==="—"?workbenchCellMissingReason(liveFacts,{group:metric.key,header:"环比",period:"month"}):"")}">${escapeHtml(metric.comparison?.[0]??"—")}</b></span><span class="wb-kpi-compare-row"><span>本期同比</span><b title="${escapeHtml((metric.comparison?.[1]??"—")==="—"?workbenchCellMissingReason(liveFacts,{group:metric.key,header:"同比",period:"month"}):"")}">${escapeHtml(metric.comparison?.[1]??"—")}</b></span></span><span class="wb-kpi-compare-group"><span class="wb-kpi-compare-row"><span>周环比</span><b title="${escapeHtml((metric.comparison?.[2]??"—")==="—"?workbenchCellMissingReason(liveFacts,{group:metric.key,header:"环比",period:"week"}):"")}">${escapeHtml(metric.comparison?.[2]??"—")}</b></span><span class="wb-kpi-compare-row"><span>周同比</span><b title="${escapeHtml((metric.comparison?.[3]??"—")==="—"?workbenchCellMissingReason(liveFacts,{group:metric.key,header:"同比",period:"week"}):"")}">${escapeHtml(metric.comparison?.[3]??"—")}</b></span></span></span><span class="wb-kpi-foot"><span>${escapeHtml(metric.footer)}</span></span></button>`;
     })
     .join('');
   document.querySelectorAll('#wbKpis .wb-kpi').forEach((card,index)=>{
@@ -2653,18 +2685,18 @@ function renderWorkbenchDimensionIssues(risk, base, dimensionKey, rowIndex) {
 }
 function renderWorkbenchSkuDetail(category) {
   const samples = liveSkuDetails[category] || [];
-  if(liveFacts?.sqlSummary&&activePeriodReport?.skuStates?.get(category)==='loading')return '<div class="wb-sku-detail"><p>正在读取当前页 SKU 明细…</p></div>';
-  if(liveFacts?.sqlSummary&&activePeriodReport?.skuStates?.get(category)==='error')return '<div class="wb-sku-detail"><p>当前页读取失败，未使用不完整数据。</p></div>';
-  if (!samples.length)
+  const state = liveFacts?.sqlSummary && activePeriodReport?.skuStates?.get(category);
+  if (!samples.length && state !== 'loading' && state !== 'error')
     return `<div class="wb-sku-detail"><p>${escapeHtml(category)}当前范围暂无已授权 SKU 数据。</p></div>`;
-  const rows = samples
+  const rows = state === 'loading' ? '<tr><td colspan="5" role="status" class="wb-sku-page-loading">正在读取当前页 SKU 明细…</td></tr>'
+    : state === 'error' ? '<tr><td colspan="5" role="alert">当前页读取失败，请重试。</td></tr>' : samples
     .map(
       (sku) =>
         `<tr><td>${escapeHtml(sku.name)}</td><td class="sku-code">${escapeHtml(sku.code)}</td><td title="${escapeHtml(sku.inventory==="—"?(sku.missingReasons?.inventory||"当前来源或计算条件不足，未补0"):"")}">${escapeHtml(sku.inventory)}</td><td title="${escapeHtml(sku.salesPlan==="—"?(sku.missingReasons?.salesPlan||"当前来源或计算条件不足，未补0"):"")}">${escapeHtml(sku.salesPlan)}</td><td title="${escapeHtml(sku.shipDays==="—"?(sku.missingReasons?.shipDays||"当前来源或计算条件不足，未补0"):"")}">${escapeHtml(sku.shipDays)}</td></tr>`,
     )
     .join('');
   const paging=liveSkuPagination[category];
-  const nav=paging?`<nav class="wb-sku-pagination" aria-label="SKU明细分页"><span>共 ${paging.total} 条 · 第 ${paging.page+1} / ${Math.max(1,Math.ceil(paging.total/20))} 页</span><button type="button" data-wb-sku-page="${encodeURIComponent(category)}" data-page="${paging.page-1}" ${paging.page===0?'disabled':''}>上一页</button><button type="button" data-wb-sku-page="${encodeURIComponent(category)}" data-page="${paging.page+1}" ${(paging.page+1)*20>=paging.total?'disabled':''}>下一页</button></nav>`:'';
+  const nav=paging?`<nav class="wb-sku-pagination" aria-label="SKU明细分页"><span>共 ${paging.total} 条 · 第 ${paging.page+1} / ${Math.max(1,Math.ceil(paging.total/20))} 页</span><button type="button" data-wb-sku-page="${encodeURIComponent(category)}" data-page="${paging.page-1}" ${state==='loading'||paging.page===0?'disabled':''}>上一页</button><button type="button" data-wb-sku-page="${encodeURIComponent(category)}" data-page="${paging.page+1}" ${state==='loading'||(paging.page+1)*20>=paging.total?'disabled':''}>下一页</button></nav>`:'';
   return `<div class="wb-sku-detail"><p>${escapeHtml(metricDefinition('周转天数','base'))}</p><table class="wb-sku-table"><thead><tr><th>SKU名称</th><th>编码</th><th>库存</th><th>销售计划</th><th>可发货天数</th></tr></thead><tbody>${rows}</tbody></table>${nav}</div>`;
 }
 function renderWorkbenchRegionCustomerDetail(regionIndex) {
@@ -2673,13 +2705,15 @@ function renderWorkbenchRegionCustomerDetail(regionIndex) {
   const rows=customers.map(customer=>`<tr><td>${escapeHtml(customer.name)}（${escapeHtml(customer.code)}）</td><td>${escapeHtml(customer.manager)}</td><td>${count(customer.changedQuantity)}</td><td>${count(customer.orderedQuantity)}</td></tr>`).join('');
   return `<div class="wb-region-customer-detail"><table class="wb-region-customer-table"><thead><tr><th>客户名称（编码）</th><th>销售人员</th><th>锁定期调整商品数量</th><th>有效商品数量</th></tr></thead><tbody>${rows||'<tr><td colspan="4">当前范围暂无客户订单明细</td></tr>'}</tbody></table></div>`;
 }
-function renderWorkbenchPerformanceTable(table, selectedBase, baseColumnIndex) {
+function renderWorkbenchPerformanceTable(table, selectedBase, baseColumnIndex, scrollRows = 0) {
+  const frozenCount = dimensionTab === 'director-performance' || dimensionTab === 'province-performance' ? 2 : 1;
+  const frozen = index => index < frozenCount ? ` data-frozen-column="${index}" style="left:var(--frozen-left-${index},0px)"` : '';
   const groups = table.groups.map(group => baseColumnIndex === 0 && group.label.startsWith('可发货天数')
     ? { ...group, label: `可发货天数 ${shippableDaysTarget}` } : group);
   const firstHeader = groups
-    .map((group) =>
+    .map((group, index) =>
       group.rowspan
-        ? `<th scope="col" rowspan="2">${escapeHtml(group.label)}</th>`
+        ? `<th${frozen(index)} scope="col" rowspan="${groups.some((item) => !item.rowspan) ? 2 : 1}">${escapeHtml(group.label)}</th>`
         : `<th scope="colgroup" colspan="${group.columns.length}">${escapeHtml(group.label)}</th>`,
     )
     .join('');
@@ -2704,9 +2738,9 @@ function renderWorkbenchPerformanceTable(table, selectedBase, baseColumnIndex) {
               value.state && value.state !== 'good'
                 ? `<span class="wb-performance-marker ${escapeHtml(value.state)}" aria-label="${value.state === 'warning' ? '关注' : '超出参考线'}">${value.state === 'warning' ? '!' : '●'}</span>`
                 : '';
-            return `<td${title} class="${value.state ? `performance-${escapeHtml(value.state)}` : ''}">${marker}${escapeHtml(value.text)}</td>`;
+            return `<td${frozen(columnIndex)}${title} class="${value.state ? `performance-${escapeHtml(value.state)}` : ''}">${marker}${escapeHtml(value.text)}</td>`;
           }
-          return `<td${title}>${escapeHtml(unmapped?'归属待补全':String(value))}</td>`;
+          return `<td${frozen(columnIndex)}${title}>${escapeHtml(unmapped?'归属待补全':String(value))}</td>`;
         })
         .join('');
       return `<tr>${cells}</tr>`;
@@ -2714,9 +2748,9 @@ function renderWorkbenchPerformanceTable(table, selectedBase, baseColumnIndex) {
     .join('');
   const empty = rows.length
     ? ''
-    : `<tr><td class="wb-performance-empty" colspan="${table.rows[0]?.length || 1}">${table.loading ? '加载中…' : '当前基地筛选下暂无数据'}</td></tr>`;
-  const tableClass = `wb-performance-table ${table.groups.length > 5 ? 'wide' : ''}`;
-  return `<div class="wb-performance-table-wrap" role="region" aria-label="${escapeHtml(table.title)}表格，可横向滚动" tabindex="0"><table class="${tableClass}"><thead><tr>${firstHeader}</tr><tr>${secondHeader}</tr></thead><tbody>${body || empty}</tbody></table></div>`;
+    : `<tr><td class="wb-performance-empty" colspan="${headings.length}">${escapeHtml(table.emptyText || (table.loading ? '加载中…' : '当前基地筛选下暂无数据'))}</td></tr>`;
+  const tableClass = `wb-performance-table ${table.groups.length > 5 ? 'wide' : ''}${dimensionTab === 'province-performance' ? ' wb-province-table' : ''}`;
+  return `<div class="wb-performance-table-wrap${scrollRows ? ' wb-province-scroll' : ''}"${scrollRows ? ` data-scroll-rows="${scrollRows}"` : ''} role="region" aria-label="${escapeHtml(table.title)}表格，可${scrollRows ? '纵向及' : ''}横向滚动" tabindex="0"><table class="${tableClass}"><thead><tr>${firstHeader}</tr>${secondHeader ? `<tr>${secondHeader}</tr>` : ''}</thead><tbody>${body || empty}</tbody></table></div>`;
 }
 function renderWorkbenchUnmetCards(sectionTitle, items, emptyText) {
   const cards = items
@@ -2732,7 +2766,7 @@ function renderWorkbenchUnmetCards(sectionTitle, items, emptyText) {
       return `<article class="wb-unmet-card" data-wb-unmet-card="${encodeURIComponent(item.key)}">${tools}<h4><span class="wb-unmet-dot" aria-hidden="true">●</span>${escapeHtml(item.title)}</h4>${item.analysis ? `<p class="wb-unmet-analysis"><strong>未达成指标：</strong>${escapeHtml(item.analysis)}</p>` : ''}<ul>${reasons}</ul><div class="wb-unmet-measures"><strong><span aria-hidden="true">✓</span> ${item.imported ? '改善措施' : '改善（执行情况）'}：</strong><div>${measures}</div></div></article>`;
     })
     .join('');
-  const kind = sectionTitle.startsWith('基地') ? 'base' : sectionTitle.startsWith('应责总监') ? 'director' : 'item';
+  const kind = sectionTitle.startsWith('基地') ? 'base' : sectionTitle.startsWith('应责总监') ? 'director' : sectionTitle.startsWith('省区') ? 'province' : 'item';
   return `<section class="wb-unmet-section"><div class="wb-unmet-section-head"><h3>${escapeHtml(sectionTitle)}</h3><div class="wb-unmet-section-actions"><button class="wb-unmet-ai-button" type="button" data-wb-unmet-ai="${kind}">✦ AI 分析</button><button class="wb-unmet-add-button" type="button" data-wb-add-unmet="${kind}">添加</button></div></div>${cards || `<p class="wb-unmet-empty">${escapeHtml(emptyText)}</p>`}</section>`;
 }
 function unmetTextLines(value) {
@@ -2795,8 +2829,8 @@ function getWorkbenchUnmetItems(kind, selectedBase = '') {
     });
   const imports = importedContent().unmet.filter(row => row.dimension === kind).map(row => {
     const key = kind + ':import:' + row.id; const value = workbenchUnmetOverrides.get(key) ?? row;
-    return { key, title: value.entity, entity: value.entity, reasons: unmetTextLines(value.reason), measures: unmetTextLines(value.measure),
-      imported: true, formTitle: value.entity, formReason: value.reason, formMeasure: value.measure };
+    return { key, title: value.title ? `${value.entity}${kind === 'base' ? '基地｜' : '｜'}${value.title}` : value.entity, entity: value.entity, reasons: unmetTextLines(value.reason), measures: unmetTextLines(value.measure),
+      imported: true, formTitle: value.title ?? value.entity, formReason: value.reason, formMeasure: value.measure };
   });
   return [...staticItems, ...addedItems, ...imports].filter(
     (item) =>
@@ -2840,6 +2874,7 @@ function renderWorkbenchPerformance(dimension) {
           ? renderWorkbenchUnmetCards('应责总监未达成项：原因分析与改善措施', getWorkbenchUnmetItems('director'), '当前暂无应责总监未达成事项。') + renderWorkbenchDirectorNotes()
           : '';
   panel.innerHTML = `<section class="wb-performance-period"><h3>${escapeHtml(dimension.monthly.title.replace(/^\d+(?:\.\d+)+\s*/, ''))}</h3>${renderWorkbenchPerformanceTable(dimension.monthly, '', dimension.baseColumnIndex)}</section><section class="wb-performance-period"><h3>${escapeHtml(dimension.weekly.title.replace(/^\d+(?:\.\d+)+\s*/, ''))}</h3>${renderWorkbenchPerformanceTable(dimension.weekly, '', dimension.baseColumnIndex)}</section>${bottomSection}<p class="wb-performance-note">当前授权范围；环比同比比较同长度已完成周期。*表示可判定样本或样本差，覆盖率见悬浮，不代表全量指标。“—”表示无有效计算依据。共同责任分别展示，不相加。</p>`;
+  freezePerformanceColumns(panel);
 }
 function renderWorkbenchDimensions() {
   const panel = document.getElementById('wbDimensionPanel');
@@ -2864,6 +2899,16 @@ function renderWorkbenchDimensions() {
   }
   headingMeta.textContent = '当前授权范围 · '+selectedPeriodLabel();
   const dimension = workbenchDimensions[dimensionTab];
+  if (dimensionTab === 'province-performance') {
+    panel.innerHTML = dimension.tables.map((table) => `<section class="wb-performance-period"><h3>${escapeHtml(table.title)}</h3>${renderWorkbenchPerformanceTable(table)}</section>`).join('') + renderWorkbenchUnmetCards('省区未达成项：原因分析与改善措施', getWorkbenchUnmetItems('province'), '当前暂无省区未达成事项。') + `<p class="wb-performance-note">${escapeHtml(dimension.periodNote)}。本期为月累计，本周按所选周内已结束日期；环比、同比沿用同长度比较期。件数为商品数量，改单笔数为客户＋原订单去重数。综合排名按本期作废率＋改单率降序排列，两项分母不同时分别注明。${dimension.unrankedCount ? `另有${dimension.unrankedCount}个省区综合值不可计算，保留在末尾显示。` : ''}原因占比以该省区本期已确认作废件数为分母；空白、冲突或未配置分类归入未明确。*表示样本或暂算，详见悬浮说明。${dimension.reasonsStatus === 'error' ? '<button type="button" data-wb-province-reasons-retry>重新读取作废原因</button>' : ''}${dimension.ordersStatus === 'error' ? '<button type="button" data-wb-province-retry>重新读取改单笔数</button>' : ''}</p>`;
+    freezePerformanceColumns(panel);
+    for (const wrap of panel.querySelectorAll('[data-scroll-rows]')) {
+      const table = wrap.querySelector('table');
+      const rows = [...table.tBodies[0].rows].slice(0, Number(wrap.dataset.scrollRows));
+      if (rows.length === Number(wrap.dataset.scrollRows)) wrap.style.maxHeight = (table.tHead.getBoundingClientRect().height + rows.reduce((height, row) => height + row.getBoundingClientRect().height, 0) + wrap.offsetHeight - wrap.clientHeight) + 'px';
+    }
+    return;
+  }
   const visibleRows = dimension.rows;
   const header = `${dimension.columns.map((column) => `<th scope="col">${escapeHtml(column)}</th>`).join('')}<th class="issue-col" scope="col">问题及改进</th>`;
   const body = visibleRows
@@ -2924,6 +2969,60 @@ function renderWorkbenchDimensions() {
   );
 }
 const wbDimensionTabButtons = [...workbenchView.querySelectorAll('[data-wb-dimension-tab]')];
+async function ensureProvinceReasons(entry = activePeriodReport) {
+  const month = entry?.facts?.periods?.month;
+  if (!month || entry !== activePeriodReport || entry.controller.signal.aborted || dimensionTab !== 'province-performance') return;
+  const key = JSON.stringify([month.start, month.end, entry.facts.base || '']);
+  if (entry.provinceReasons?.key === key && entry.provinceReasons.status !== 'idle') return;
+  const controller = entry.provinceReasonController = new AbortController();
+  const signal = AbortSignal.any([entry.controller.signal, controller.signal]);
+  const pending = entry.provinceReasons = { key, status: 'loading', rows: [] };
+  entry.apply(entry.facts, undefined, { dimensionOnly: true });
+  try {
+    const result = await loadWorkbenchProvinceCancellationReasons(month.start, month.end, signal, entry.facts.base || '');
+    if (entry.provinceReasons !== pending) return;
+    if (signal.aborted) { entry.provinceReasons = { key, status: 'idle', rows: [] }; return; }
+    entry.provinceReasons = { ...result, key };
+  } catch (error) {
+    if (entry.provinceReasons !== pending) return;
+    if (signal.aborted) { entry.provinceReasons = { key, status: 'idle', rows: [] }; return; }
+    entry.provinceReasons = { key, status: 'error', rows: [], code: error.code || error.message || 'QUERY_FAILED' };
+  }
+  if (entry === activePeriodReport) entry.apply(entry.facts, undefined, { dimensionOnly: true });
+}
+async function ensureProvinceOrderCounts(entry = activePeriodReport) {
+  void ensureProvinceReasons(entry);
+  const month = entry?.facts?.periods?.month;
+  if (!month || entry !== activePeriodReport || entry.controller.signal.aborted || dimensionTab !== 'province-performance') return;
+  const key = JSON.stringify([month.start, month.end, entry.facts.base || '']);
+  if (entry.provinceOrders?.key === key && entry.provinceOrders.status !== 'idle') return;
+  const controller = entry.provinceOrderController = new AbortController();
+  const signal = AbortSignal.any([entry.controller.signal, controller.signal]);
+  const pending = entry.provinceOrders = { key, status: 'loading', rows: [] };
+  entry.apply(entry.facts, undefined, { dimensionOnly: true });
+  try {
+    const result = await loadWorkbenchProvinceOrderCounts(month.start, month.end, signal, entry.facts.base || '');
+    if (entry.provinceOrders !== pending) return;
+    if (signal.aborted) { entry.provinceOrders = { key, status: 'idle', rows: [] }; return; }
+    entry.provinceOrders = { ...result, key };
+  } catch (error) {
+    if (entry.provinceOrders !== pending) return;
+    if (signal.aborted) { entry.provinceOrders = { key, status: 'idle', rows: [] }; return; }
+    entry.provinceOrders = { key, status: 'error', rows: [], code: error.code || error.message || 'QUERY_FAILED' };
+  }
+  if (entry === activePeriodReport) entry.apply(entry.facts, undefined, { dimensionOnly: true });
+}
+workbenchView.addEventListener('click', (event) => {
+  if (event.target.closest('[data-wb-province-reasons-retry]') && activePeriodReport) { activePeriodReport.provinceReasons = undefined; void ensureProvinceReasons(); return; }
+  if (!event.target.closest('[data-wb-province-retry]') || !activePeriodReport) return;
+  activePeriodReport.provinceOrders = undefined;
+  void ensureProvinceOrderCounts();
+});
+window.addEventListener('online', () => {
+  if (!/^(GEA_SQL_UNAVAILABLE|GEA_SQL_QUERY_TIMEOUT)$/.test(activePeriodReport?.provinceReasons?.code || '')) return;
+  activePeriodReport.provinceReasons = undefined;
+  void ensureProvinceReasons();
+});
 function refreshWorkbenchDimension() {
   if (liveFacts) applyLiveFacts(liveFacts, undefined, { dimensionOnly: true });
   else renderWorkbenchDimensions();
@@ -2932,6 +3031,7 @@ wbDimensionTabButtons.forEach((button) => {
   button.addEventListener('click', () => {
     if (dimensionTab === button.dataset.wbDimensionTab) return;
     dimensionTab = button.dataset.wbDimensionTab;
+    if (dimensionTab === 'province-performance' && activePeriodReport?.provinceReasons?.status === 'error') activePeriodReport.provinceReasons = undefined;
     refreshWorkbenchDimension();
   });
 });
@@ -3032,15 +3132,16 @@ function saveIssueEditor(generateTask) {
 }
 function openWorkbenchUnmetAdd(kind, trigger, itemKey = '') {
   const isBase = kind === 'base';
-  const entityLabel = kind === 'director' ? '应责总监' : isBase ? '基地' : '品项';
+  const entityLabel = kind === 'province' ? '省区' : kind === 'director' ? '应责总监' : isBase ? '基地' : '品项';
   const entitySelect = document.getElementById('wbUnmetEntity');
   const item = itemKey ? getWorkbenchUnmetItems(kind).find((entry) => entry.key === itemKey) : null;
-  const options = kind === 'director' ? [...new Set(getWorkbenchUnmetItems('director').map(row => row.entity))] : isBase
+  const options = kind === 'province' ? [...new Set(workbenchDimensions['province-performance'].tables[0].rows.map(row => row[0].text))].filter(name => name && name !== '省区待补全') : kind === 'director' ? [...new Set(workbenchPerformance['director-performance'][periodMode === 'week' ? 'weekly' : 'monthly'].rows.map(row => row[0]))].filter(name => typeof name === 'string' && name.trim() && !['合计', '全国合计', '未映射', '归属待补全', '—'].includes(name)) : isBase
     ? workbenchPerformance['base-performance'].monthly.rows
         .map((row) => row[0])
         .filter((base) => base !== '合计')
     : [...new Set(workbenchPerformance['item-performance'][periodMode === 'week' ? 'weekly' : 'monthly'].rows
         .map((row) => row[0]))].filter((name) => name && !['合计', '未映射', '—'].includes(name));
+  if (kind === 'director' && item?.entity && !options.includes(item.entity)) options.push(item.entity);
   document.getElementById('wbUnmetAddForm').reset();
   document.getElementById('wbUnmetAddTitle').textContent = item
     ? isBase
@@ -3048,12 +3149,12 @@ function openWorkbenchUnmetAdd(kind, trigger, itemKey = '') {
       : '编辑' + entityLabel + '未达成项'
     : isBase
       ? '添加基地未达成项'
-      : '添加品项未达成项';
+      : '添加' + entityLabel + '未达成项';
   document.getElementById('wbUnmetAddSubtitle').textContent = item
     ? '修改未达成项的原因分析与改善措施'
     : isBase
       ? '补充基地未达成原因与改善措施'
-      : '补充品项未达成原因与改善措施';
+      : '补充' + entityLabel + '未达成原因与改善措施';
   document.getElementById('wbUnmetEntityLabel').textContent = '选择' + entityLabel;
   entitySelect.innerHTML = `<option value="">${'请选择' + entityLabel}</option>${options.map((option) => `<option value="${escapeHtml(option)}" ${item?.entity === option ? 'selected' : ''}>${escapeHtml(option)}</option>`).join('')}`;
   document.getElementById('wbUnmetTitleInput').value = item?.formTitle || '';
@@ -3118,11 +3219,30 @@ document.getElementById('wbUnmetAddForm').addEventListener('submit', (event) => 
 });
 document.getElementById('wbUnmetAddClose').addEventListener('click', closeWorkbenchUnmetAdd);
 document.getElementById('wbUnmetAddCancel').addEventListener('click', closeWorkbenchUnmetAdd);
-document.getElementById('wbUnmetAddOverlay').addEventListener('click', (event) => {
-  if (event.target.id === 'wbUnmetAddOverlay') closeWorkbenchUnmetAdd();
+const unmetAddOverlay = document.getElementById('wbUnmetAddOverlay');
+let unmetBackdropPointer = false;
+unmetAddOverlay.addEventListener('pointerdown', (event) => {
+  unmetBackdropPointer = event.target === unmetAddOverlay && event.button === 0;
+});
+unmetAddOverlay.addEventListener('pointerup', (event) => {
+  unmetBackdropPointer = unmetBackdropPointer && event.target === unmetAddOverlay;
+});
+unmetAddOverlay.addEventListener('pointercancel', () => {
+  unmetBackdropPointer = false;
+});
+unmetAddOverlay.addEventListener('click', (event) => {
+  const dismiss = unmetBackdropPointer && event.target === unmetAddOverlay;
+  unmetBackdropPointer = false;
+  if (dismiss) closeWorkbenchUnmetAdd();
 });
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && !document.getElementById('wbUnmetAddOverlay').hidden)
+  if (
+    event.key === 'Escape' &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    !event.defaultPrevented &&
+    !unmetAddOverlay.hidden
+  )
     closeWorkbenchUnmetAdd();
 });
 const directorNoteOverlay = document.getElementById('wbDirectorNoteOverlay');
@@ -3209,12 +3329,26 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !directorNoteOverlay.hidden) closeWorkbenchDirectorNote();
 });
 function openWorkbenchUnmetDelete(key, trigger) {
-  const kind = key.startsWith('base:') ? 'base' : key.startsWith('director:') ? 'director' : 'item';
+  const kind = key.startsWith('base:') ? 'base' : key.startsWith('director:') ? 'director' : key.startsWith('province:') ? 'province' : 'item';
   const item = getWorkbenchUnmetItems(kind).find((entry) => entry.key === key);
   if (!item) return;
-  document.getElementById('wbUnmetDeleteCopy').textContent =
-    `确认删除“${item.title}”吗？删除后可重新添加，但当前删除无法撤销。`;
-  pendingWorkbenchUnmetDelete = { key, kind, trigger };
+  openWorkbenchDelete(
+    `确认删除“${item.title}”吗？删除后可重新添加，但当前删除无法撤销。`,
+    trigger,
+    () => {
+      deletedWorkbenchUnmetKeys.add(key);
+      const persisted = saveWorkbenchUnmetState();
+      renderWorkbenchDimensions();
+      workbenchView.querySelector(`[data-wb-add-unmet="${kind}"]`)?.focus();
+      showWorkbenchToast(
+        persisted ? '未达成项已删除。' : '未达成项已从当前列表移除；数据库未保存，请查看页面保存状态。',
+      );
+    },
+  );
+}
+function openWorkbenchDelete(message, trigger, confirm) {
+  document.getElementById('wbUnmetDeleteCopy').textContent = message;
+  pendingWorkbenchUnmetDelete = { trigger, confirm, period: workbenchTaskKey('delete'), persistence, scope: persistence.scope()?.key };
   document.getElementById('wbUnmetDeleteOverlay').hidden = false;
   document.getElementById('wbUnmetDeleteConfirm').focus();
 }
@@ -3226,16 +3360,11 @@ function closeWorkbenchUnmetDelete() {
 }
 function confirmWorkbenchUnmetDelete() {
   if (!pendingWorkbenchUnmetDelete) return;
-  const { key, kind } = pendingWorkbenchUnmetDelete;
-  deletedWorkbenchUnmetKeys.add(key);
-  const persisted = saveWorkbenchUnmetState();
+  const pending = pendingWorkbenchUnmetDelete;
   document.getElementById('wbUnmetDeleteOverlay').hidden = true;
   pendingWorkbenchUnmetDelete = null;
-  renderWorkbenchDimensions();
-  workbenchView.querySelector(`[data-wb-add-unmet="${kind}"]`)?.focus();
-  showWorkbenchToast(
-    persisted ? '未达成项已删除。' : '未达成项已从当前列表移除；数据库未保存，请查看页面保存状态。',
-  );
+  if (pending.period !== workbenchTaskKey('delete') || pending.persistence !== persistence || pending.scope !== persistence.scope()?.key) return;
+  pending.confirm();
 }
 document.getElementById('wbUnmetDeleteClose').addEventListener('click', closeWorkbenchUnmetDelete);
 document.getElementById('wbUnmetDeleteCancel').addEventListener('click', closeWorkbenchUnmetDelete);
@@ -3532,14 +3661,16 @@ workbenchView.addEventListener('click', (event) => {
     const item = workbenchReferenceLinks.find(
       (link) => link.id === referenceDelete.dataset.wbDeleteReference,
     );
-    if (!item || !window.confirm(`确认删除参考链接“${item.name}”吗？`)) return;
-    workbenchReferenceLinks = workbenchReferenceLinks.filter((link) => link.id !== item.id);
-    const saved = saveWorkbenchReferenceLinks();
-    renderWorkbenchReferenceLinks();
-    document.querySelector('[data-wb-reference-add]')?.focus();
-    showWorkbenchToast(
-      saved ? '参考链接已删除。' : '参考链接已从当前页面移除，但数据库未保存，请查看页面保存状态。',
-    );
+    if (!item) return;
+    openWorkbenchDelete(`确认删除参考链接“${item.name}”吗？`, referenceDelete, () => {
+      workbenchReferenceLinks = workbenchReferenceLinks.filter((link) => link.id !== item.id);
+      const saved = saveWorkbenchReferenceLinks();
+      renderWorkbenchReferenceLinks();
+      document.querySelector('[data-wb-reference-add]')?.focus();
+      showWorkbenchToast(
+        saved ? '参考链接已删除。' : '参考链接已从当前页面移除，但数据库未保存，请查看页面保存状态。',
+      );
+    });
     return;
   }
   const improvementAdd = event.target.closest('[data-wb-improvement-add]');
@@ -3573,17 +3704,22 @@ workbenchView.addEventListener('click', (event) => {
   }
   const improvementDelete = event.target.closest('[data-wb-improvement-delete]');
   if (improvementDelete) {
-    if (!window.confirm('确认删除这条改善措施吗？删除将保存到当前周期报告。')) return;
     const row = improvementDelete.closest('tr');
-    if (row?.dataset.importRow) workbenchImportOverrides[row.dataset.importRow] = null;
-    row?.remove();
-    saveEditedReport(); showWorkbenchToast('正在保存删除结果…');
+    if (!row) return;
+    const addTrigger = row.closest('.wb-improvement-block')?.querySelector('[data-wb-improvement-add]');
+    openWorkbenchDelete('确认删除这条改善措施吗？删除将保存到当前周期报告。', improvementDelete, () => {
+      if (!row.isConnected) return;
+      if (row?.dataset.importRow) workbenchImportOverrides[row.dataset.importRow] = null;
+      row?.remove();
+      saveEditedReport(); showWorkbenchToast('正在保存删除结果…');
+      addTrigger?.focus();
+    });
     return;
   }
   const editUnmet = event.target.closest('[data-wb-edit-unmet]');
   if (editUnmet) {
     const key = decodeURIComponent(editUnmet.dataset.wbEditUnmet);
-    openWorkbenchUnmetAdd(key.startsWith('base:') ? 'base' : key.startsWith('director:') ? 'director' : 'item', editUnmet, key);
+    openWorkbenchUnmetAdd(key.startsWith('base:') ? 'base' : key.startsWith('director:') ? 'director' : key.startsWith('province:') ? 'province' : 'item', editUnmet, key);
     return;
   }
   const deleteUnmet = event.target.closest('[data-wb-delete-unmet]');
@@ -3604,7 +3740,7 @@ workbenchView.addEventListener('click', (event) => {
       showWorkbenchToast('当前没有未达成项可供分析。');
       return;
     }
-    const title = kind === 'base' ? '基地未达成项' : kind === 'director' ? '应责总监未达成项' : '品项未达成项';
+    const title = kind === 'base' ? '基地未达成项' : kind === 'director' ? '应责总监未达成项' : kind === 'province' ? '省区未达成项' : '品项未达成项';
     const details = items
       .map((item) =>
         [
@@ -3638,16 +3774,18 @@ workbenchView.addEventListener('click', (event) => {
     const note = workbenchDirectorNotes.find(
       (item) => item.id === deleteDirectorNote.dataset.wbDeleteDirectorNote,
     );
-    if (!note || !window.confirm(`确认删除“${note.director}｜${note.title}”吗？`)) return;
-    workbenchDirectorNotes = workbenchDirectorNotes.filter((item) => item.id !== note.id);
-    const persisted = saveWorkbenchDirectorNotes();
-    renderWorkbenchDimensions();
-    workbenchView.querySelector('[data-wb-add-director-note]')?.focus();
-    showWorkbenchToast(
-      persisted
-        ? '应责总监备注已删除。'
-        : '备注已从当前页面移除；数据库未保存，请查看页面保存状态。',
-    );
+    if (!note) return;
+    openWorkbenchDelete(`确认删除“${note.director}｜${note.title}”吗？`, deleteDirectorNote, () => {
+      workbenchDirectorNotes = workbenchDirectorNotes.filter((item) => item.id !== note.id);
+      const persisted = saveWorkbenchDirectorNotes();
+      renderWorkbenchDimensions();
+      workbenchView.querySelector('[data-wb-add-director-note]')?.focus();
+      showWorkbenchToast(
+        persisted
+          ? '应责总监备注已删除。'
+          : '备注已从当前页面移除；数据库未保存，请查看页面保存状态。',
+      );
+    });
     return;
   }
   const customerOrders = event.target.closest('[data-wb-customer-orders]');
@@ -3917,6 +4055,25 @@ wbDetailOverlay.addEventListener('click', (event) => {
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !wbDetailOverlay.hidden) closeWorkbenchDetail();
 });
+document.getElementById('wbDimensionDownload').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    if (!liveConnected || !liveFacts?.complete) throw Error('当前统计周期数据尚未加载完成，请稍后重试。');
+    const label = workbenchView.querySelector('[data-wb-dimension-tab].active')?.textContent.trim() || '达成分析';
+    const dimension = workbenchPerformance[dimensionTab];
+    const tables = dimension ? [dimension.monthly, dimension.weekly] : workbenchDimensions[dimensionTab]?.tables ?? [];
+    const exportTables = tables.map(table => ({ ...table, groups: table.groups.map(group => dimension?.baseColumnIndex === 0 && group.label.startsWith('可发货天数') ? { ...group, label: `可发货天数 ${shippableDaysTarget}` } : group) }));
+    const file = achievementWorkbook({ dimension: label, period: selectedPeriodLabel(), tables: exportTables, frozenColumns: dimensionTab === 'director-performance' || dimensionTab === 'province-performance' ? 2 : 1 });
+    const result = await saveAchievementFile(file);
+    if (result !== 'cancelled') showWorkbenchToast(result === 'saved' ? `已保存 ${file.rowCount} 行表格数据。` : 'Excel 已交给客户端下载，请在保存窗口选择路径；浏览器预览按浏览器下载设置保存。');
+  } catch (error) {
+    showWorkbenchToast('下载失败：' + error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
 function exportWorkbenchTasks() {
   const lines = [
     ['任务', '关联事项', '责任角色', '预计截止日期', '本地状态'],
@@ -3960,7 +4117,7 @@ async function openMetricDetail(key) {
     }, topMetricCards.find(item => item.key === key));
     sendingMetricDetails = true;
     button?.setAttribute('aria-busy', 'true');
-    await ask(request.text, request.context);
+    await ask(request.displayText, request.context);
     showWorkbenchToast('明细请求已发送至右侧 Agent，正在生成表格。');
   } catch (error) {
     showWorkbenchToast('无法发送指标明细请求：' + error.message);
@@ -4056,13 +4213,13 @@ const updateReport = publishReport(
       dimension: report
         ? {
             key: dimensionTab,
-            report: workbenchPerformance[dimensionTab] ?? workbenchDimensions[dimensionTab] ?? null,
+            report: dimensionTab === 'province-performance' ? provinceAnalysisContext(workbenchDimensions[dimensionTab]) : workbenchPerformance[dimensionTab] ?? workbenchDimensions[dimensionTab] ?? null,
             unmet:
               dimensionTab === 'base-performance'
                 ? getWorkbenchUnmetItems('base')
                 : dimensionTab === 'item-performance'
                   ? getWorkbenchUnmetItems('item')
-                  : dimensionTab === 'director-performance' ? getWorkbenchUnmetItems('director') : [],
+                  : dimensionTab === 'director-performance' ? getWorkbenchUnmetItems('director') : dimensionTab === 'province-performance' ? getWorkbenchUnmetItems('province') : [],
             directorNotes: dimensionTab === 'director-performance' ? workbenchDirectorNotes : [],
           }
         : null,
@@ -4087,6 +4244,7 @@ const updateReport = publishReport(
     };
   },
   () => {
+    closeWorkbenchUnmetDelete();
     reportImporter.dispose();
     for (const handle of pageTimeouts) clearTimeout(handle);
     for (const url of downloadUrls) URL.revokeObjectURL(url);

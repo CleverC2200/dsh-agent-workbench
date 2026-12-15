@@ -32,8 +32,7 @@ class PlanTemplate(unittest.TestCase):
         return [dict(r) for r in self.db.execute(sql,params)]
 
     def test_gateway_default_page_does_not_truncate_plan_exports(self):
-        # The gateway defaults an unbounded outer SELECT to 50 rows, even if
-        # an inner CTE has LIMIT 200. Both list and export retain a full page.
+
         self.db.execute('ALTER TABLE agents_scm_warehouse_transfer_plan_data_d ADD COLUMN last_month_actual_qty REAL')
         self.db.execute('ALTER TABLE agents_scm_warehouse_transfer_plan_data_d ADD COLUMN current_day_avg_qty REAL')
         self.db.executemany('INSERT INTO agents_scm_warehouse_transfer_plan_data_d (warehouseid,material_code,warehouse_name,material_name,stat_month) VALUES (?,?,?,?,?)',
@@ -43,7 +42,7 @@ class PlanTemplate(unittest.TestCase):
                 self.query = self.config['queries'][query_id]
                 tree = sqlglot.parse_one(self.query['request']['sql'], read='postgres')
                 if tree.args.get('limit') is None:
-                    # Emulate the governed gateway's documented default page.
+
                     self.query = {**self.query, 'request': {**self.query['request'], 'sql': self.query['request']['sql'] + ' LIMIT 50'}}
                 first = self.read(gea_p8=200, gea_p9=0)
                 second = self.read(gea_p8=200, gea_p9=200)
@@ -88,6 +87,21 @@ class PlanTemplate(unittest.TestCase):
         self.assertEqual(empty[0]['page_scope_total'],0)
         self.assertIsNone(empty[0]['page_row_present'])
         self.assertEqual([r['sku'] for r in self.read(gea_p8=2,gea_p9=2)],['3','1'])
+
+    def test_dashboard_monthly_totals_keep_zero_and_unknown_distinct(self):
+        self.db.execute('ALTER TABLE agents_scm_warehouse_transfer_plan_data_d ADD COLUMN last_month_actual_qty REAL')
+        self.db.execute('ALTER TABLE agents_scm_warehouse_transfer_plan_data_d ADD COLUMN current_day_avg_qty REAL')
+        self.read()
+        self.db.execute("UPDATE agents_scm_warehouse_transfer_plan_data_d SET warehouse_month_transfer_plan=25 WHERE warehouseid='A' AND material_code='1'")
+        for warehouse, expected in [('A', (3, 310, 25)), ('B', (1, None, None)), ('missing', (0, 0, 0))]:
+            with self.subTest(warehouse=warehouse):
+                self.query = self.config['queries']['branch-plan.detail.atomic']
+                original = self.read(gea_p1='equal', gea_p2=warehouse)[0]
+                self.query = self.config['queries']['sales-plan.monthly-plan']
+                summary = self.read(gea_p2=warehouse)[0]
+                self.assertEqual(tuple(summary.values()), expected)
+                self.assertEqual((original['page_scope_total'], original['scope_period_current_out'],
+                                  original['scope_period_current_transfer']), expected)
 
 if __name__ == '__main__':
     unittest.main()

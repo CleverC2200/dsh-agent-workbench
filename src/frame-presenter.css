@@ -1,4 +1,3 @@
-/* Business Document geometry. Formal 508feea visuals and shipped Workbench width contract. */
 .agent-workbench-document {
   position: relative;
   height: 100%;
@@ -8,7 +7,6 @@
   background: var(--workbench-page);
   color: var(--workbench-text);
   font: var(--workbench-font-size) / 1.5 var(--workbench-font-family);
-  --workbench-ai-width: var(--workbench-ai-preferred-width, 520px);
 }
 .agent-workbench-document-chrome {
   display: grid;
@@ -47,6 +45,19 @@ html[data-platform='darwin'] .agent-workbench-document-chrome {
 }
 .agent-workbench-document-chrome-tools {
   display: block;
+}
+.agent-workbench-document-chrome-custom {
+  position: relative;
+  z-index: 2;
+  min-height: 58px;
+  height: auto;
+}
+.agent-workbench-document-custom-toolbar {
+  position: relative;
+  container-type: inline-size;
+  min-width: 0;
+  align-self: center;
+  padding-inline-start: var(--dsh-frame-leading-clearance, 0px);
 }
 .agent-workbench-business {
   display: flex;
@@ -121,60 +132,12 @@ html[data-platform='darwin'] .agent-workbench-document-chrome {
   flex-direction: column;
   overflow: hidden;
 }
-.agent-workbench-native-conversation[data-order-assistant] {
-  margin: 8px 10px 8px 0;
-  border: 1px solid #e6e2ec;
-  border-radius: 18px;
-  background: linear-gradient(155deg, #fff5f6 0%, #fff9fb 27%, #f7faff 62%, #f3f8ff 100%);
-}
-.gea-order-assistant-head {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  height: 42px;
-  padding: 0 16px;
-  color: #828c9c;
-  font-size: 12px;
-}
-.gea-order-assistant-head strong {
-  margin-right: auto;
-  font-weight: 700;
-}
-.gea-order-assistant-head button {
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: 6px;
-  color: #718095;
-  background: transparent;
-  font-size: 17px;
-  cursor: pointer;
-}
-.gea-order-assistant-head button:hover {
-  color: #e60012;
-  background: rgba(255, 255, 255, 0.72);
-}
 @media (max-width: 1200px) {
-  .agent-workbench-document {
-    --workbench-ai-width: 440px;
-  }
   .agent-workbench-column-handle {
     display: none;
   }
 }
-@media (max-width: 1024px) {
-  .agent-workbench-document {
-    --workbench-ai-width: 360px;
-  }
-}
-@media (max-width: 860px) {
-  .agent-workbench-document {
-    --workbench-ai-width: 320px;
-  }
-}
 
-/* Formal conversation widgets consume the shared theme in the Core Document seat. */
 .agent-workbench-document .gea-conversation-toolbar,
 .agent-workbench-document .gea-agent-welcome {
   background: var(--workbench-surface);
@@ -284,7 +247,6 @@ html[data-platform='darwin'] .agent-workbench-document-chrome {
   font-weight: 600;
 }
 
-/* Share the FC toolbar row only when the complete controls fit. */
 .agent-workbench-document-chrome-shared {
   position: absolute;
   top: 0;
@@ -296,4 +258,40 @@ html[data-platform='darwin'] .agent-workbench-document-chrome {
 }
 .agent-workbench-document-chrome-shared .gea-conversation-toolbar {
   background: transparent;
+}
+
+.gea-quick-questions {
+  padding: 12px 20px;
+  color: var(--workbench-muted);
+  font-size: 12px;
+}
+.gea-quick-questions > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.gea-agent-welcome .gea-quick-questions {
+  padding-inline: 0;
+}
+.gea-quick-questions button {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--workbench-border);
+  border-radius: 18px;
+  background: var(--workbench-surface);
+  color: var(--workbench-text);
+  font: inherit;
+  line-height: 1.5;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.gea-quick-questions button:hover {
+  background: var(--workbench-hover);
+}
+.gea-quick-questions button:focus-visible {
+  outline: 2px solid var(--workbench-selected-text);
+  outline-offset: 2px;
 }

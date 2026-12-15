@@ -29,6 +29,7 @@ export async function readRelations(config, execute, month, signal) {
       return query.readAll(
         kind + '.detail',
         {
+          ...(kind === 'products' ? { month } : {}),
           page_size: 5000,
           offset: 0,
         },
@@ -62,9 +63,9 @@ export async function readPlanRelations(config, execute, months, signal) {
 
 const emptySourceField = (value) => value == null || (typeof value === 'string' && !value.trim());
 const capacityMissing = (source) => [
-  ...(emptySourceField(source.series) ? ['缺产线源系列'] : []),
+  ...(emptySourceField(source.series) ? ['缺候选隧道源系列'] : []),
   ...(emptySourceField(source.combined_series) ? ['缺组合系列'] : []),
-  ...(emptySourceField(source.production_category) ? ['缺产线生产品类'] : []),
+  ...(emptySourceField(source.production_category) ? ['缺候选隧道生产品类'] : []),
 ];
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
@@ -74,27 +75,38 @@ export function canonicalBaseName(value) {
 }
 export const physicalTunnelKey = (base, unit, tunnel) => JSON.stringify([base, unit, tunnel]);
 export function tunnelCapacityConflicts(tunnels, skus) {
-  return [
-    ['standard_daily_output_ton', '标准日产吨数'],
-    ['standard_daily_output_pc', '标准日产件数'],
-  ].flatMap(([field, label]) => {
-    const values = (rows) => [
-      ...new Set(
-        rows
-          .map((row) => row[field])
-          .filter(
-            (value) =>
-              value != null && String(value).trim() !== '' && Number.isFinite(Number(value)),
-          )
-          .map(Number),
-      ),
-    ];
-    const sourceValues = values(tunnels),
-      skuValues = values(skus);
+  const values = (rows, field) => [
+    ...new Set(
+      rows
+        .map((row) => row[field])
+        .filter(
+          (value) => value != null && String(value).trim() !== '' && Number.isFinite(Number(value)),
+        )
+        .map(Number),
+    ),
+  ];
+  const conflicts = (source, sku, field, label) => {
+    const sourceValues = values(source, field),
+      skuValues = values(sku, field);
     return new Set([...sourceValues, ...skuValues]).size > 1
       ? [{ field, sourceValues, skuValues, reason: `两表同物理隧道${label}冲突，待核` }]
       : [];
-  });
+  };
+  return [
+    ...conflicts(tunnels, skus, 'standard_daily_output_ton', '标准日产吨数'),
+    ...[...new Set(tunnels.map((row) => text(row.series)))].flatMap((series) =>
+      conflicts(
+        tunnels.filter((row) => text(row.series) === series),
+        skus.filter(
+          (row) =>
+            text(row.series) === series ||
+            (!text(row.series) && new Set(tunnels.map((item) => text(item.series))).size === 1),
+        ),
+        'standard_daily_output_pc',
+        `源系列${series}标准日产件数`,
+      ),
+    ),
+  ];
 }
 export function matchTunnelCapacity(capacity, tunnels) {
   const base = text(capacity.belong_base),
@@ -154,10 +166,10 @@ export function relationRecords(sources, month) {
     const missing = [];
     if (!product.material_code?.trim()) missing.push('缺产品编码');
     if (!product.series?.trim()) missing.push('缺产品系列');
-    if (!product.sub_category?.trim()) missing.push('缺产品分类');
+    if (!text(product.responsible_item)) missing.push('缺产品分类');
     const matches = byCode.get(product.material_code) ?? [];
     if (!matches.length) {
-      sku.push({ month, product, capacity: null, missing: [...missing, '无候选产线'] });
+      sku.push({ month, product, capacity: null, missing: [...missing, '无候选隧道记录'] });
       continue;
     }
     for (const capacity of matches) {
@@ -187,7 +199,7 @@ export function relationRecords(sources, month) {
       capacity,
       tunnelMatch,
       missing: [
-        ...(!capacity.material_code?.trim() ? ['缺产线物料编码'] : []),
+        ...(!capacity.material_code?.trim() ? ['缺候选隧道物料编码'] : []),
         '无产品记录',
         ...capacityMissing(capacity),
         ...repeated(capacity),
@@ -203,6 +215,9 @@ export function relationRecords(sources, month) {
     month,
     source,
     missing: [
+      ...([source.belong_base, source.production_unit, source.tunnel_no].some(emptySourceField)
+        ? ['缺基地、生产单位或隧道号']
+        : []),
       ...(!source.series?.trim() ? ['缺源系列'] : []),
       ...(!source.production_category?.trim() ? ['缺生产品类'] : []),
       ...repeated(source),

@@ -1,6 +1,6 @@
-// Configuration-driven caller. The trusted host supplies execute and owns all
-// identity, data-source and authorization context. This module contains no SQL.
 import { scheduledQuery } from './query-scheduler.js';
+const shanghaiCalendar = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' });
+export const businessDay = () => shanghaiCalendar.format(new Date());
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const immutableRegistries = new WeakSet();
 export function immutableQueryConfig(config) {
@@ -148,6 +148,7 @@ export function makeRequest(config, id, values) {
     };
     return { cube: bind(q.request.cube) };
   }
+  if (q.stockSnapshotAsOfParameter) parameters[q.stockSnapshotAsOfParameter] = businessDay();
   return { sql: q.request.sql, parameters, includeTotal: false };
 }
 
@@ -172,8 +173,7 @@ export function requireColumns(result, columns) {
     });
 }
 
-export function createQueryClient(config, execute) {
-  // Capture one immutable registry for a request chain, including paired counts.
+export function createQueryClient(config, execute, routeExecution) {
   config = immutableRegistries.has(config) ? config : structuredClone(config);
   const concurrency = [
     'inventory-apsplan',
@@ -188,18 +188,25 @@ export function createQueryClient(config, execute) {
   async function read(id, values, { signal, requiredColumns = [], priority } = {}) {
     signal?.throwIfAborted();
     const request = makeRequest(config, id, values);
-    // No retry or alternate-source fallback, including authorization failures.
-    const result = await scheduledQuery(
-      () => execute(request, { signal, queryId: id, values: structuredClone(values) }),
-      signal,
-      priority ?? query(config, id).priority ?? 0,
-      query(config, id).maxConcurrency === 1 ? 1 : concurrency,
-      // Collect the inventory first-screen reads before selecting priority. Otherwise
-      // synchronous component order starts a heavy query ahead of ready cards.
-      ['inventory-fc', 'inventory-qll', 'inventory-aqkc'].includes(config.agentId) ||
-        (config.agentId === 'inventory-orderworkbench' &&
-          (id.includes('.periods.') || id === 'workbench.period-snapshots')),
-    );
+
+    const schedule = (physicalRequest, options) => {
+      const definition = query(config, options.queryId);
+      return scheduledQuery(
+        () => execute(physicalRequest, options),
+        options.signal,
+        priority ?? definition.priority ?? 0,
+        definition.maxConcurrency === 1 ? 1 : concurrency,
+        ['inventory-fc', 'inventory-qll', 'inventory-aqkc'].includes(config.agentId) ||
+          (config.agentId === 'inventory-apsplan' && options.queryId.startsWith('lantern.')) ||
+          (config.agentId === 'inventory-orderworkbench' &&
+            (options.queryId.includes('.periods.') ||
+              options.queryId === 'workbench.period-snapshots')),
+      );
+    };
+    const options = { signal, queryId: id, values: structuredClone(values) };
+    const result = await (routeExecution
+      ? routeExecution(request, options, schedule)
+      : schedule(request, options));
     signal?.throwIfAborted();
     const failure = result?.failure ?? result?.error;
     if (failure || result?.success === false)
@@ -227,6 +234,7 @@ export function createQueryClient(config, execute) {
       signal,
       singlePageFirst = false,
       atomicPages = false,
+      allowPartial = false,
       priority,
     } = {},
   ) {
@@ -240,7 +248,7 @@ export function createQueryClient(config, execute) {
       maxRows < 1
     )
       fail('INVALID_COLLECTION_CONTRACT', '完整读取必须有配对计数、稳定键及有效上限');
-    // Validate the caller's full contract before deriving count parameters.
+
     makeRequest(config, id, values);
     const pageSize = values.page_size;
     if (!Number.isSafeInteger(pageSize) || pageSize < 1)
@@ -254,8 +262,7 @@ export function createQueryClient(config, execute) {
         ...(atomicId ? ['page_scope_total', 'page_row_present'] : []),
       ]),
     ];
-    // A short first page proves a bounded aggregate is complete in one statement.
-    // A full page may be truncated: discard it and use the counted multi-page path.
+
     if (singlePageFirst && !atomicId) {
       const result = await read(
         q.pagination?.initialQuery ?? id,
@@ -330,6 +337,7 @@ export function createQueryClient(config, execute) {
     const rows = [],
       seen = new Set(),
       metadata = [];
+    let partial = false;
     let columnsSignature;
     const accept = (result, offset) => {
       checkVersion(result);
@@ -339,24 +347,23 @@ export function createQueryClient(config, execute) {
       ]);
       if (columnsSignature !== undefined && signature !== columnsSignature)
         fail('RETURN_COLUMNS_CHANGED', '分页期间返回列权限发生变化，未生成汇总');
-      columnsSignature = signature;
-      if (result.rows.length !== Math.min(pageSize, total - offset))
+      const expectedRows = Math.min(pageSize, total - offset);
+      if (result.rows.length > expectedRows || (!allowPartial && result.rows.length < expectedRows))
         fail('RESULT_INCOMPLETE', '分页与计数不一致，未生成汇总');
-      for (const row of result.rows) {
-        const key = JSON.stringify(keyFields.map((k) => row[k]));
-        if (seen.has(key)) fail('UNSTABLE_PAGINATION', '分页出现重复业务键，未生成汇总');
-        seen.add(key);
-        rows.push(row);
-      }
+      const keys = result.rows.map((row) => JSON.stringify(keyFields.map((key) => row[key])));
+      if (new Set(keys).size !== keys.length || keys.some((key) => seen.has(key)))
+        fail('UNSTABLE_PAGINATION', '分页出现重复业务键，未生成汇总');
+      columnsSignature = signature;
+      partial ||= result.rows.length < expectedRows || result.dataStatus === 'partial';
+      keys.forEach((key) => seen.add(key));
+      rows.push(...result.rows);
       metadata.push({
         offset,
         returnedColumns: result.returnedColumns,
         rejectedColumns: result.rejectedColumns,
       });
     };
-    // Confirm the first page before scheduling more. Then overlap at most three
-    // independent pages; consume them in offset order and never return a prefix
-    // as a complete collection. Counts, permissions and stable keys still gate it.
+
     const stop = new AbortController();
     const pageSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
     if (firstAtomic) accept({ ...firstAtomic, rows: firstPage.rows }, 0);
@@ -380,23 +387,42 @@ export function createQueryClient(config, execute) {
             if (page.total !== total) fail('SOURCE_CHANGED', '读取期间源计数变化，请重新查询');
             return { ...result, rows: page.rows };
           } catch (error) {
-            if (!failure) failure = { error };
-            stop.abort(error);
+            if (!allowPartial) {
+              if (!failure) failure = { error };
+              stop.abort(error);
+            }
             throw error;
           }
         }),
       );
       if (failure) throw failure.error;
-      results.forEach((result, index) => accept(result.value, offsets[index]));
+      signal?.throwIfAborted();
+      results.forEach((result, index) => {
+        try {
+          if (result.status === 'rejected') throw result.reason;
+          accept(result.value, offsets[index]);
+        } catch (error) {
+          if (!allowPartial) throw error;
+          partial = true;
+        }
+      });
       offset += width * pageSize;
     }
-    if (!atomicId && (await count()) !== total)
-      fail('SOURCE_CHANGED', '读取期间源计数变化，请重新查询');
+    if (!atomicId) {
+      try {
+        if ((await count()) !== total) fail('SOURCE_CHANGED', '读取期间源计数变化，请重新查询');
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (!allowPartial) throw error;
+        partial = true;
+      }
+    }
     return {
       rows,
       total,
       pages: metadata,
       configVersion: version,
+      ...(allowPartial ? { partial } : {}),
       consistency: atomicId
         ? 'page_totals_checked_not_atomic_snapshot'
         : 'count_checked_not_atomic_snapshot',
@@ -476,7 +502,7 @@ export function inventoryOverview(result) {
     missingInventoryCount: missingInventory,
     dailySales: n('negative_stock_avg_30d_sale') > 0 ? null : n('known_stock_avg_30d_sale'),
     dailySalesPartial: n('missing_stock_avg_30d_sale') > 0 || n('negative_stock_avg_30d_sale') > 0,
-    // The source is a daily average, not the legacy report's period total.
+
     shipment30: null,
     shipment30UnavailableReason: 'PERIOD_MOVEMENT_SOURCE_NOT_CONFIRMED',
     aggregateRisk:
@@ -490,7 +516,6 @@ export function inventoryOverview(result) {
   };
 }
 
-/** An empty OFFSET still returns its scope count through the LEFT JOIN sentinel. */
 export function unpackAtomicPage(result, page, size) {
   const fail = (code, message) => {
     throw Object.assign(Error(message), { code });

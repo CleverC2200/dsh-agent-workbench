@@ -581,8 +581,9 @@ button {
   background: var(--ui-soft);
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
-  font-weight: 650;
+  font-weight: 700;
   cursor: pointer;
+  font-size: var(--workbench-list-font-size, 12px);
 }
 .data-table td {
   height: 42px;
@@ -590,6 +591,8 @@ button {
   border-bottom: 1px solid #edf0f3;
   white-space: nowrap;
   background: #fff;
+  font-size: var(--workbench-list-font-size, 12px);
+  font-weight: 400;
 }
 .data-table tr:hover > td {
   background: #fafcff;
@@ -673,9 +676,9 @@ button {
   border-color: #ef4444;
   background: #fff5f5;
 }
-.detail-row td {
-  background: var(--ui-soft) !important;
-  padding: 10px 45px;
+.detail-row > td {
+  background: var(--ui-surface, #fff);
+  padding: 0;
 }
 .sku-detail {
   display: grid;
@@ -1389,7 +1392,6 @@ button {
   }
 }
 
-/* Demo V1.13 visual contract: center workbench + AI analysis panel. */
 :root {
   --bg: #eef1f7;
   --bg-2: #e8ecf4;
@@ -1750,8 +1752,8 @@ textarea:focus-visible {
   background: transparent;
   text-align: center;
   color: var(--text);
-  font-size: 19px;
-  font-weight: 850;
+  font-size: var(--workbench-kpi-value-font-size, 30px);
+  font-weight: 700;
   line-height: 1.1;
   letter-spacing: 0.01em;
 }
@@ -1759,8 +1761,9 @@ textarea:focus-visible {
   opacity: 0.72;
 }
 .kpi-value small {
-  font-size: 12px;
+  font-size: var(--workbench-kpi-unit-font-size, 12px);
   margin-left: 2px;
+  font-weight: 400;
 }
 .kpi-card .blue {
   color: var(--blue);
@@ -1992,18 +1995,23 @@ textarea:focus-visible {
   color: #53647a;
   background: linear-gradient(var(--ui-soft), #f2f5f9);
   border-color: var(--line);
-  font-weight: 850;
+  font-weight: 700;
+  font-size: var(--workbench-list-font-size, 12px);
 }
 .data-table th {
   position: sticky;
   top: 0;
   z-index: 5;
   height: 34px;
+  font-size: var(--workbench-list-font-size, 12px);
+  font-weight: 700;
 }
 .data-table td {
   height: 38px;
   padding-block: 4px;
   border-color: #edf1f6;
+  font-size: var(--workbench-list-font-size, 12px);
+  font-weight: 400;
 }
 .data-table tr:hover > td {
   background: #fbfdff;
@@ -2130,7 +2138,6 @@ textarea:focus-visible {
   background: var(--ui-accent-ink);
 }
 
-/* Sales-forecast DataPagination parity. */
 .data-pagination {
   display: flex;
   width: 100%;
@@ -2329,7 +2336,6 @@ textarea:focus-visible {
   }
 }
 
-/* Dealer-inventory shell parity: shared top controls, compact composer and draggable split. */
 :root {
   --ai-pane-width: 25%;
 }
@@ -2555,7 +2561,6 @@ body.is-layout-resizing {
   }
 }
 
-/* Safety-stock visual tokens + demand-forecast workflow nodes. */
 :root {
   --bg: #fff;
   --surface: #ffffff;
@@ -2839,9 +2844,7 @@ body {
   justify-self: end;
 }
 
-/* Match safety-stock inventory-operations-workbench Kpi; preserve branch drill-downs. */
 .safety-stock-kpis {
-  /* Keep five compact metrics together whenever their container permits it. */
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
   gap: 6px;
   margin-bottom: 10px;
@@ -2904,17 +2907,17 @@ body {
   margin: 4px 0 6px;
   text-align: left;
   color: var(--text);
-  font-size: 22px;
+  font-size: var(--workbench-kpi-value-font-size, 30px);
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.1;
   letter-spacing: -0.04em;
   cursor: pointer;
 }
 .safety-stock-kpis .kpi-value small {
   margin-left: 0;
   color: inherit;
-  font-size: inherit;
-  font-weight: inherit;
+  font-size: var(--workbench-kpi-unit-font-size, 12px);
+  font-weight: 400;
 }
 .safety-stock-kpis .kpi-card dl {
   display: grid;
@@ -2977,7 +2980,6 @@ body {
   border-radius: 6px;
 }
 
-/* Keep all five metrics in one row when the conversation pane narrows the workspace. */
 @container (max-width: 1000px) {
   .safety-stock-kpis .kpi-card {
     padding: 6px 7px;
@@ -2990,7 +2992,9 @@ body {
     font-size: 9px;
   }
   .safety-stock-kpis .kpi-card .kpi-value {
-    font-size: 20px;
+    font-size: var(--workbench-kpi-value-font-size, 30px);
+    font-weight: 700;
+    line-height: 1.1;
   }
   .safety-stock-kpis .kpi-card dl > div {
     font-size: 9px;
@@ -3206,11 +3210,15 @@ body {
   background: var(--soft);
   color: var(--muted);
   border-bottom-color: var(--line);
+  font-size: var(--workbench-list-font-size, 12px);
+  font-weight: 700;
 }
 .data-table td {
   color: var(--body);
   border-bottom-color: var(--line);
   background: var(--surface);
+  font-size: var(--workbench-list-font-size, 12px);
+  font-weight: 400;
 }
 .data-table tr:hover > td {
   background: var(--ui-accent-soft);
@@ -3250,7 +3258,6 @@ body {
   border-color: var(--red);
   background: var(--red-soft);
 }
-.detail-row td,
 .skuExpandedRow > td {
   background: var(--soft) !important;
 }
@@ -3329,7 +3336,6 @@ body {
   background: var(--text);
 }
 
-/* Dealer-inventory base surfaces: retain safety-stock controls and cards above. */
 :root {
   --dealer-page-bg: #fff;
   --dealer-workspace-bg: #fff;
@@ -3388,7 +3394,7 @@ body,
   outline: 2px solid var(--blue);
   outline-offset: -2px;
 }
-/* Keep both grid items inside the single viewport row, including long replies. */
+
 .agent-layout {
   grid-template-rows: minmax(0, 1fr);
 }
@@ -3546,7 +3552,6 @@ body,
   background: var(--dealer-divider);
 }
 
-/* Dealer-inventory conversation panel parity. */
 .ai-header {
   height: 48px;
   padding: 0 16px;
@@ -3585,7 +3590,6 @@ body,
   color: #b71922;
 }
 
-/* Demand-forecast top controls: same 32 px toolbar, spacing and position. */
 .agent-topbar-actions {
   gap: 8px;
 }
@@ -3626,7 +3630,6 @@ body,
   outline-offset: 1px;
 }
 
-/* Keep the warehouse switch as one pill; the native select must not draw a second surface. */
 .warehouse-switch select {
   height: 28px;
   border: 0;
@@ -3638,7 +3641,6 @@ body,
   box-shadow: none;
 }
 
-/* Keep the whole-warehouse overview visible while the requested detail page loads. */
 .business-panel[aria-busy='true'] .table-scroll,
 .business-panel[aria-busy='true'] .resource-grid,
 .business-panel[aria-busy='true'] .observation-list {
@@ -3646,7 +3648,6 @@ body,
   pointer-events: none;
 }
 
-/* One-line business toolbar; scroll the context only when a small viewport cannot fit it. */
 .agent-topbar.compact-topbar {
   min-height: 48px;
   gap: 12px;
@@ -3744,7 +3745,6 @@ body,
   }
 }
 
-/* Only the page perimeter is borderless; preserve all inner region and card styles. */
 .agent-root,
 .agent-shell {
   border: 0;
@@ -3767,7 +3767,6 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Two-line replenishment headings keep long business labels compact. */
 .replenishment-table th {
   height: 48px;
   min-width: 84px;
@@ -3846,7 +3845,6 @@ body,
   line-height: 1.6;
 }
 
-/* DSH 业务页复用原布局，聊天由宿主提供。 */
 .dsh-local-notice {
   font: 12px/28px system-ui;
   text-align: center;
@@ -3861,7 +3859,6 @@ body:has(.dsh-local-notice) [aria-label='历史对话'] {
   display: none !important;
 }
 
-/* DSH shared visual language. Business geometry and status colors stay local. */
 .agent-root {
   background: var(--ui-canvas);
 }
@@ -3881,12 +3878,13 @@ body:has(.dsh-local-notice) [aria-label='历史对话'] {
 .data-table th {
   background: var(--ui-soft);
   color: var(--ui-secondary);
+  font-size: var(--workbench-list-font-size, 12px);
+  font-weight: 700;
 }
 .data-table tr:hover > td {
   background: var(--ui-accent-soft);
 }
 
-/* Latest original replenishment table and confirmation details. */
 .replenishment-table {
   table-layout: auto;
   width: 100%;
@@ -4023,7 +4021,6 @@ body:has(.dsh-local-notice) [aria-label='历史对话'] {
   color: var(--ui-secondary);
 }
 
-/* workbench-ui-style — final scoped visual layer; table columns and workflows unchanged. */
 .agent-root {
   --red: var(--ui-accent);
   --red-dark: var(--ui-accent-hover);
@@ -4050,13 +4047,13 @@ body:has(.dsh-local-notice) [aria-label='历史对话'] {
   font-weight: 600;
 }
 .safety-stock-kpis .kpi-card .kpi-value {
-  font-size: 23px;
-  line-height: 1.15;
+  font-size: var(--workbench-kpi-value-font-size, 30px);
+  line-height: 1.1;
   font-weight: 700;
 }
 .safety-stock-kpis .kpi-value small {
   margin-left: 3px;
-  font-size: 11px;
+  font-size: var(--workbench-kpi-unit-font-size, 12px);
   font-weight: 400;
 }
 .safety-stock-kpis .kpi-title .kpi-status-pill {
@@ -4120,14 +4117,15 @@ body:has(.dsh-local-notice) [aria-label='历史对话'] {
 }
 .data-table th {
   height: 38px;
-  font-size: 9px;
-  font-weight: 800;
+  font-size: var(--workbench-list-font-size, 12px);
+  font-weight: 700;
   background: var(--ui-soft);
 }
 .data-table td {
   height: 44px;
-  font-size: 10px;
+  font-size: var(--workbench-list-font-size, 12px);
   border-color: var(--ui-divider);
+  font-weight: 400;
 }
 .data-table tr:hover > td {
   background: var(--ui-hover);
@@ -4182,7 +4180,6 @@ body:has(.dsh-local-notice) [aria-label='历史对话'] {
   outline-color: var(--ui-accent);
 }
 
-/* Feedback: consistent interaction states, one focus ring, clear scroll edge. */
 .agent-root .compact-topbar {
   height: auto;
 }
@@ -4269,82 +4266,12 @@ body:has(.dsh-local-notice) [aria-label='历史对话'] {
   border: 0;
   background: transparent;
 }
-.warehouse-select-trigger {
-  display: flex;
+.fc-warehouse-cell {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 112px;
-  max-width: 200px;
-  min-height: 30px;
-  padding: 4px 10px;
-  border: 1px solid var(--ui-border);
-  border-radius: 6px;
-  background: var(--ui-surface);
-  color: var(--ui-ink);
-}
-.warehouse-select-trigger > span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.warehouse-select-trigger .warehouse-select-chevron {
-  display: block;
-  flex: 0 0 14px;
-  width: 14px;
-  height: 14px;
-  align-self: center;
-}
-.warehouse-select-trigger:hover:not(:disabled),
-.warehouse-select-trigger[aria-expanded='true'] {
-  border-color: var(--ui-accent-line);
-  background: var(--ui-hover);
-}
-.warehouse-select-list {
-  position: fixed;
-  z-index: 150;
-  box-sizing: border-box;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 5px;
-  border: 1px solid #e7e9ee;
-  border-radius: 12px;
-  background: #fff;
-  box-shadow:
-    0 14px 38px #18223024,
-    0 2px 8px #1822300a;
-  color: #343b46;
-  font:
-    700 12px/18px 'Microsoft YaHei UI',
-    'PingFang SC',
-    'Noto Sans CJK SC',
-    Arial,
-    sans-serif;
-  outline: none;
-}
-.warehouse-select-list [role='option'] {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  box-sizing: border-box;
-  min-height: 34px;
-  gap: 12px;
-  padding: 0 10px;
-  border-radius: 7px;
-  cursor: pointer;
-}
-.warehouse-select-list [role='option'][data-active='true'] {
-  background: #ffedf0;
-}
-.warehouse-select-list [aria-selected='true'] {
-  background: #fff5f6;
-  color: #343b46;
-}
-.warehouse-select-list [role='option'] > span:last-child {
-  color: #d61a35;
+  gap: 6px;
 }
 
-/* Client feedback: bounded shell, persistent title and one content scroller. */
 html,
 body,
 #app {
@@ -4428,13 +4355,11 @@ body,
   background: var(--ui-soft);
 }
 
-/* Lower toolbar contents toward the separator without adding height. */
 .agent-topbar.compact-topbar {
   padding-top: 14px;
   padding-bottom: 2px;
 }
 
-/* Remove the decorative stripe that extends along the workspace. */
 .priority-analysis::before {
   display: none;
 }
@@ -4446,7 +4371,6 @@ body,
   box-shadow: none;
 }
 
-/* Use the APS workbench canvas beneath page content. */
 :root {
   --dealer-page-bg: #fff;
   --dealer-workspace-bg: #fff;
@@ -4455,7 +4379,6 @@ body,
   background: #fff;
 }
 
-/* Match the APS Sparkles mark in the AI insight heading. */
 .priority-analysis h3 > svg {
   display: none;
 }
@@ -4470,7 +4393,6 @@ body,
     center/18px 18px no-repeat;
 }
 
-/* APS red title tag for the AI insight heading. */
 .priority-analysis h3::before {
   display: none;
 }
@@ -4497,7 +4419,6 @@ body,
     center/contain no-repeat;
 }
 
-/* Match the APS briefing card's stroke, spacing, and type scale. */
 .priority-analysis {
   padding: 22px 24px;
   border: 1px solid #f2dadd;
@@ -4537,7 +4458,7 @@ body,
   font-size: 11px;
   line-height: 1.75;
 }
-/* 2026-09-23: stable two-line headers and identifier-driven drilldowns. */
+
 .replenishment-table th .replenishment-column-label {
   display: flex;
   align-items: center;
@@ -4614,7 +4535,6 @@ body,
   background: var(--ui-soft);
 }
 
-/* Feedback 55–59: headers and batch drilldowns retain their own compact layout. */
 .replenishment-column-heading {
   display: flex;
   align-items: center;
@@ -4681,7 +4601,6 @@ body,
   margin: 8px 0 0;
 }
 
-/* Retain the original KPI hierarchy while allowing long business labels to wrap. */
 .agent-root .safety-stock-kpis .kpi-card dl > div {
   align-items: baseline;
   flex-wrap: wrap;
@@ -4705,46 +4624,51 @@ body,
 }
 .agent-root .fc-compact-kpis .kpi-card {
   display: flex;
-  min-height: 110px;
+  min-height: 96px;
   flex-direction: column;
-  padding: 8px;
+  justify-content: center;
+  padding: 12px 14px;
 }
 .agent-root .fc-compact-kpis > :last-child {
   grid-column: auto;
 }
 .agent-root .fc-compact-kpis .kpi-title {
   min-height: 18px;
-  font-size: 11px;
+  font-size: 14px;
 }
 .agent-root .fc-compact-kpis .kpi-card .kpi-value {
   display: flex;
   min-height: 30px;
   align-items: baseline;
   flex-wrap: wrap;
-  margin: 4px 0 6px;
+  margin: 3px 0 5px;
   padding: 0;
-  font-size: 20px;
-  line-height: 1.15;
+  font-size: var(--workbench-kpi-value-font-size, 30px);
+  line-height: 1.1;
+  font-weight: 700;
 }
 .agent-root .fc-compact-kpis .kpi-card dl {
-  margin-top: auto;
-  padding-top: 8px;
+  margin: 6px 0 0;
+  border-top: 1px solid var(--ui-divider);
+  padding-top: 6px;
 }
 .agent-root .fc-compact-kpis .kpi-card dl > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 6px;
-  font-size: 9px;
-  line-height: 1.4;
+  font-size: 13px;
+  line-height: 1.55;
 }
 .agent-root .fc-compact-kpis .kpi-card :is(dt, dd) {
-  font-size: 9px;
-  line-height: 1.4;
+  font-size: 13px;
+  line-height: 1.55;
 }
 .fc-quantity-input,
 .fc-reason-input {
+  box-sizing: border-box;
   width: 90px;
+  max-width: 100%;
   height: 30px;
   padding: 0 6px;
   border: 1px solid var(--ui-border-strong);
@@ -4853,12 +4777,11 @@ body,
   }
 }
 
-/* Text fields use the shared focus border and shadow without a second outline. */
-input:focus-visible,
-.dsh-modal-content div input:focus-visible {
+.fc-redesign :is(input:not([type='checkbox']):not([type='radio']), textarea, select):focus,
+.dsh-modal-content:has(.fc-workflow-dialog) :is(input, textarea, select):focus {
   outline: none;
-  border-color: var(--ui-accent);
-  box-shadow: var(--ui-focus);
+  border-color: #e59ca8;
+  box-shadow: 0 0 0 3px #df17321a;
 }
 
 .warehouse-switch:has(> .warehouse-select-trigger) {
@@ -4869,20 +4792,52 @@ input:focus-visible,
   box-shadow: none;
 }
 
-.fc-dashboard-insight p {
-  min-height: 5.25em;
+.fc-compact-kpis summary {
+  display: block;
+  cursor: pointer;
+}
+.fc-compact-kpis summary::-webkit-details-marker {
+  display: none;
+}
+.agent-root .workspace > .fc-dashboard-insight {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-height: 0;
+  padding: 8px 12px;
+}
+.fc-insight-text {
+  min-width: 0;
+  flex: 1;
+}
+.fc-insight-text summary {
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fc-insight-text[open] summary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.fc-dashboard-insight h3 {
+  flex: none;
+  margin: 0;
+}
+.agent-root .fc-dashboard-insight p {
+  margin: 0;
+  min-height: 0;
   line-height: 1.75;
   overflow-wrap: anywhere;
 }
 
-/* Replenishment preview uses the same controls and spacing inside the native dialog. */
 .fc-workflow-dialog > label {
   display: flex;
   align-items: center;
   gap: 8px;
   font-weight: 600;
 }
-/* Keep the warehouse field independent from the compact pagination selector. */
+
 .fc-workflow-dialog > label > select {
   box-sizing: border-box;
   width: 240px;
@@ -5015,7 +4970,6 @@ input:focus-visible,
   font: 600 11px var(--ui-font);
 }
 
-/* Keep the workflow actions reachable when the preview is taller than the dialog. */
 .dsh-modal:has(.fc-workflow-dialog) .dsh-modal-content {
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -5046,7 +5000,6 @@ input:focus-visible,
   margin: 4px 0 0;
 }
 
-/* Confirmation identifiers and quantity remain visible while browsing the wide list. */
 .replenishment-table > thead > tr > [data-column='sku'],
 .replenishment-table > tbody > tr > [data-column='sku'] {
   position: sticky;
@@ -5115,4 +5068,176 @@ input:focus-visible,
   min-height: 36px;
   gap: 4px;
   white-space: nowrap;
+}
+
+.warehouse-group-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  overflow-x: auto;
+  padding: 2px;
+  border: 1px solid #e3e6ea;
+  border-radius: 8px;
+  background: #f6f7f9;
+}
+.warehouse-group-tabs > button {
+  position: relative;
+  min-width: 64px;
+  min-height: 31px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 6px;
+  color: #555d68;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.warehouse-group-tabs > button:hover {
+  color: #df1732;
+  background: #fffafb;
+}
+.warehouse-group-tabs > button[aria-selected='true'] {
+  color: #df1732;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(18 24 33 / 12%);
+}
+.warehouse-group-tabs > button:focus-visible {
+  outline: 2px solid #df1732;
+  outline-offset: -2px;
+}
+
+.fc-redesign
+  [data-business-toolbar-row]
+  :is(
+    .fc-management-switch button,
+    .warehouse-group-tabs button,
+    .warehouse-select-trigger,
+    .warehouse-cycle-context,
+    .secondary-button
+  ) {
+  height: auto;
+  min-height: 36px;
+  line-height: 1.4;
+  font-size: calc(1rem + 2px);
+}
+.fc-redesign [data-business-toolbar-row] .fc-management-switch button {
+  font-size: calc(1rem + 4px);
+  font-weight: 600;
+}
+.fc-redesign [data-business-toolbar-row] .warehouse-cycle-context strong {
+  font-size: inherit;
+}
+.agent-root.fc-redesign[data-management='overview'] .workspace {
+  container-type: inline-size;
+  padding: 22px 12px 12px;
+}
+.fc-redesign[data-management='overview'] .workspace > .fc-compact-kpis {
+  grid-template-columns: minmax(16.5rem, 1fr) repeat(4, minmax(0, 1fr));
+  grid-auto-rows: auto;
+  gap: 10px;
+  margin: 0;
+}
+.fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-card {
+  justify-content: flex-start;
+  min-height: 0;
+  padding: 12px;
+}
+.fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-card.amber {
+  border-color: var(--ui-accent-line, #efaab5);
+  background: var(--ui-hover, #fffafb);
+}
+.fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-title {
+  color: var(--ui-secondary, #4d5664);
+  font-size: 1.167rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-card .kpi-value {
+  align-items: baseline;
+  column-gap: 4px;
+  min-height: 0;
+  margin: 6px 0 0;
+  font-size: 2.333rem;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-value small {
+  margin: 0;
+  color: inherit;
+  font-size: 1.083rem;
+  font-weight: 500;
+}
+.fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-card dl {
+  gap: 3px;
+  margin-top: 8px;
+  padding-top: 7px;
+}
+.fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-card :is(dt, dd) {
+  font-size: 1rem;
+  line-height: 1.45;
+}
+.fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-card dt {
+  color: var(--ui-secondary);
+}
+.fc-redesign[data-management='overview'] .workspace > .fc-dashboard-insight {
+  min-height: 64px;
+  align-items: center;
+  gap: 18px;
+  margin: 22px 0 0;
+  padding: 12px 24px;
+  border: 1px solid #f2dadd;
+  border-radius: 10px;
+  background: #fbedef;
+  color: var(--ui-ink);
+  font-size: 16px;
+}
+.fc-redesign[data-management='overview'] .fc-dashboard-insight .analysis-label {
+  border-radius: 5px;
+  padding: 5px 12px;
+  font-size: 15px;
+  line-height: 1.3;
+}
+.fc-redesign[data-management='overview'] .fc-dashboard-insight .analysis-label::before {
+  display: none;
+}
+.fc-redesign[data-management='overview'] .fc-dashboard-insight p,
+.fc-redesign[data-management='overview'] .fc-insight-text summary {
+  font-size: inherit;
+}
+.fc-redesign[data-management='overview'] .fc-insight-text summary {
+  display: block;
+}
+.fc-redesign[data-management='overview'] .fc-insight-text summary::-webkit-details-marker {
+  display: none;
+}
+
+@container (max-width: 70rem) {
+  .fc-redesign[data-management='overview'] .workspace > .fc-compact-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (max-width: 45rem) {
+  .fc-redesign[data-management='overview'] .workspace > .fc-compact-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-card:first-child {
+    grid-column: 1 / -1;
+  }
+  .fc-redesign[data-management='overview'] .workspace > .fc-dashboard-insight {
+    gap: 12px;
+    padding: 10px 12px;
+  }
+}
+@container (max-width: 28rem) {
+  .fc-redesign[data-management='overview'] .workspace > .fc-compact-kpis {
+    grid-template-columns: 1fr;
+  }
+}
+
+@container (min-width: 28.01rem) and (max-width: 45rem) {
+  .fc-redesign[data-management='overview'] .fc-compact-kpis .kpi-card:first-child dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 16px;
+  }
 }

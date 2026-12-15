@@ -4,10 +4,56 @@ import { readFile, mkdir } from './helpers/prepared-assets.mjs';
 import { chromium, expect } from '@playwright/test';
 import { configuredPageHtml, configuredWire } from './fixtures/configured-page.mjs';
 
+const orderStockQuery = 'workbench.stock.summary.packets';
+
+async function orderStockPacket(facts) {
+  const config = JSON.parse(
+    await readFile('lib/business/inventory-apsplan/sql.config.json', 'utf8'),
+  );
+  const columns = config.queries['workbench.stock.summary'].resultColumns;
+  const scalar = (value) => {
+    if (value == null) return 'N';
+    const text = String(value);
+    return `V${Buffer.byteLength(text)}:${text}`;
+  };
+  const members = facts.map(({ base, category, quantity, demand }, index) => {
+    const row = {
+      base,
+      category,
+      item: category,
+      sku: String(index + 1),
+      stock_date: '2026-10-19',
+      plan_month_offset: 0,
+      source_rows: 1,
+      inventory: quantity,
+      sales_plan: demand * 31,
+      transfer_plan: 0,
+      invalid: 0,
+      national_inventory: quantity,
+      national_sales_plan: demand * 31,
+      national_stock_records: 1,
+      national_plan_records: 1,
+      national_stock_invalid: 0,
+      national_plan_invalid: 0,
+      base_transfer_plan: 0,
+      base_plan_invalid: 0,
+    };
+    return [index + 1, ...columns.map((field) => row[field])].map(scalar).join('');
+  });
+  return [
+    {
+      packet_index: 0,
+      packet_count: members.length,
+      packet_scope_total: members.length,
+      packet_rows: members,
+    },
+  ];
+}
+
 async function selectProductionDimension(frame, name) {
   await expect(frame.locator('main.main-content')).toHaveAttribute('aria-busy', 'false');
   const tab = frame.getByRole('tab', { name, exact: true });
-  // Center below sticky toolbars after the initial cards stop changing the document height.
+
   await tab.evaluate((element) => element.scrollIntoView({ block: 'center' }));
   await tab.click();
 }
@@ -16,25 +62,29 @@ async function openCompanySku(frame, layer = '基地', organization = '华东') 
   await frame.getByRole('button', { name: '汤圆', exact: true }).click();
   await frame.getByRole('button', { name: layer, exact: true }).click();
   await frame.getByRole('button', { name: organization, exact: true }).click();
-  return frame.getByRole('region', {
-    name: `汤圆 / ${layer} / ${organization} SKU 明细`,
-    exact: true,
-  });
+  const path = `汤圆 › ${layer} › ${organization}`;
+  return {
+    rows: frame.locator(`tr[data-sku-scope="${path}"]`),
+    filters: frame
+      .getByRole('textbox', { name: 'SKU 编码或名称' })
+      .locator('xpath=ancestor::form[1]'),
+    pager: frame.getByLabel(path + ' SKU 明细分页', { exact: true }),
+  };
 }
 test('QLL SKU 明细默认十条并按页读取，翻页不重复加载汇总', async (t) => {
   const { frame, calls } = await mount(t, 'qll', 1280);
   const leaf = await openCompanySku(frame);
-  await expect(leaf.locator('tbody tr')).toHaveCount(10);
+  await expect(leaf.rows).toHaveCount(10);
   const reads = () =>
     calls.filter((q) => q.queryId === 'category-tree.base' && q.parameters.level === 'sku');
   assert.equal(reads().length, 1);
   assert.equal(reads()[0].parameters.page_size, 11);
-  await leaf.getByRole('button', { name: '下一页' }).click();
-  await expect(leaf.locator('tbody tr')).toHaveCount(2);
+  await leaf.pager.getByRole('button', { name: '下一页' }).click();
+  await expect(leaf.rows).toHaveCount(2);
   assert.equal(reads().at(-1).parameters.offset, 10);
-  await expect(leaf.getByRole('button', { name: '下一页' })).toBeDisabled();
-  await leaf.getByRole('button', { name: '上一页' }).click();
-  await expect(leaf.locator('tbody tr')).toHaveCount(10);
+  await expect(leaf.pager.getByRole('button', { name: '下一页' })).toBeDisabled();
+  await leaf.pager.getByRole('button', { name: '上一页' }).click();
+  await expect(leaf.rows).toHaveCount(10);
   assert.equal(reads().length, 3);
   assert.equal(reads().at(-1).parameters.offset, 0);
   assert.equal(
@@ -49,9 +99,9 @@ test('QLL SKU 查询按钮与筛选输入框等高', async (t) => {
   const leaf = await openCompanySku(frame);
   const heights = await Promise.all(
     [
-      leaf.getByRole('textbox', { name: 'SKU 编码或名称' }),
-      leaf.getByRole('button', { name: '查询', exact: true }),
-      leaf.getByRole('button', { name: '重置' }),
+      leaf.filters.getByRole('textbox', { name: 'SKU 编码或名称' }),
+      leaf.filters.getByRole('button', { name: '查询', exact: true }),
+      leaf.filters.getByRole('button', { name: '重置' }),
     ].map(async (locator) => (await locator.boundingBox())?.height),
   );
   assert.ok(heights.every(Number.isFinite));
@@ -67,10 +117,45 @@ test('QLL 只保留品类与组织结构，不加载已移除的趋势与缺口'
     false,
   );
 });
+test('QLL 分仓组织列表只在成功返回零条时显示空提示', async (t) => {
+  const pending = Promise.withResolvers();
+  t.after(pending.resolve);
+  let outcome = 'empty';
+  const { frame } = await mount(t, 'qll', 1280, async (query, result) => {
+    if (query.queryId !== 'branch-structure.atomic') return result;
+    await pending.promise;
+    if (outcome === 'failure') throw new Error('QUERY_FAILED');
+    if (outcome === 'empty') {
+      return {
+        ...result,
+        rows: [{ ...result.rows[0], page_scope_total: 0, page_row_present: null }],
+      };
+    }
+    return { ...result, rows: [{ ...result.rows[0], warehouse_name: '济南分仓' }] };
+  });
+  await frame.getByRole('tab', { name: '组织结构' }).click();
+  await frame.getByRole('button', { name: '分仓库存明细' }).click();
+  const list = frame.getByRole('region', { name: '分仓', exact: true });
+  const empty = list.getByText('暂无符合条件的数据', { exact: true });
+  await expect(list.getByRole('status', { name: '表格加载中' })).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  pending.resolve();
+  await expect(list).toHaveAttribute('aria-busy', 'false');
+  await expect(empty).toBeVisible();
+  outcome = 'failure';
+  await list.getByRole('button', { name: '查询', exact: true }).click();
+  await expect(list.getByRole('alert')).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  outcome = 'available';
+  await list.getByRole('button', { name: '重新加载数据' }).click();
+  await expect(list.locator('tbody')).toContainText('济南分仓');
+  await expect(list.getByRole('alert')).toHaveCount(0);
+  await expect(empty).toHaveCount(0);
+});
 const styles = (
   await Promise.all(['theme/tokens.css', 'theme/html-defaults.css'].map((p) => readFile(p, 'utf8')))
 ).join('\n');
-async function mount(t, id, width, override, insight) {
+async function mount(t, id, width, override, insight, restoredState = { version: 1 }) {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 900 } }),
@@ -108,12 +193,25 @@ async function mount(t, id, width, override, insight) {
         new URL(route.request().url()).pathname === '/page'
           ? html.replace('</head>', `<style>${styles}</style></head>`)
           : `<!doctype html><html><body style="margin:0"><iframe title="业务插件" src="/page" style="display:block;width:100%;height:100vh;border:0"></iframe><script>
- const frame=document.querySelector('iframe');window.addEventListener('message',event=>{if(event.data?.protocol==='gea-html-v2'&&event.data.type==='ready'){const pair=new MessageChannel();pair.port1.onmessage=async({data:message})=>{if(message.type==='request'){try{pair.port1.postMessage({type:'response',id:message.id,result:await window.queryLayoutFixture(message)});}catch(error){pair.port1.postMessage({type:'response',id:message.id,error:error.message});}}if(message.type==='theme:subscribe')pair.port1.postMessage({type:'theme',version:'1.1.1',context:{session:'layout-session',plugin:'inventory-${id}'},colorScheme:'light',fontSize:14,tokens:{}});};frame.contentWindow.postMessage({protocol:'gea-html-v2',type:'connect',context:{session:'layout-session',plugin:'inventory-${id}'}},'*',[pair.port2]);}if(event.data?.protocol==='dsh-workbench-view-v1'&&event.data.type==='ready')frame.contentWindow.postMessage({protocol:'dsh-workbench-view-v1',type:'restore',page:event.data.page,version:1,channel:'layout-view',generation:1,state:{version:1}},'*');});</script></body></html>`,
+ const frame=document.querySelector('iframe');window.addEventListener('message',event=>{if(event.data?.protocol==='gea-html-v2'&&event.data.type==='ready'){const pair=new MessageChannel();pair.port1.onmessage=async({data:message})=>{if(message.type==='request'){try{pair.port1.postMessage({type:'response',id:message.id,result:await window.queryLayoutFixture(message)});}catch(error){pair.port1.postMessage({type:'response',id:message.id,error:error.message});}}if(message.type==='theme:subscribe')pair.port1.postMessage({type:'theme',version:'1.1.1',context:{session:'layout-session',plugin:'inventory-${id}'},colorScheme:'light',fontSize:14,tokens:{}});};frame.contentWindow.postMessage({protocol:'gea-html-v2',type:'connect',context:{session:'layout-session',plugin:'inventory-${id}'}},'*',[pair.port2]);}if(event.data?.protocol==='dsh-workbench-view-v1'&&event.data.type==='ready')frame.contentWindow.postMessage({protocol:'dsh-workbench-view-v1',type:'restore',page:event.data.page,version:1,channel:'layout-view',generation:1,state:${JSON.stringify(restoredState)}},'*');});</script></body></html>`,
     }),
   );
   await page.goto('http://agent-layout.test/');
   const frame = page.frameLocator('iframe');
   return { page, frame, errors, calls, insightCalls, diagnostics };
+}
+function mountCurrentMonthly(t, id, width, override) {
+  return mount(t, id, width, override, undefined, {
+    version: 1,
+    boardDateMode: 'manual',
+    intelligentDateMode: 'manual',
+    selectedYearKey: '2026',
+    selectedMonthKey: '10',
+    selectedDay: 20,
+    intelligentYearKey: '2026',
+    intelligentMonthKey: '10',
+    intelligentDay: 20,
+  });
 }
 test('QLL counts one inventory snapshot once across base and warehouse dimensions', async (t) => {
   const { frame, errors, calls } = await mount(t, 'qll', 1280, (query, result) => {
@@ -180,10 +278,22 @@ test('APS mounts only the selected analysis cards and detail lists', async (t) =
 for (const width of [1280, 900, 760]) {
   test(`APS cross matrices retain returned groups, quantity formulas and heatmap layout at ${width}px`, async (t) => {
     const categories = ['汤圆', '面点', '饺子', '馄饨', '休闲', '饼类', '粽子', '调理肉制品'];
-    const { frame, errors } = await mount(t, 'apsplan', width, (query, result) => {
+    const { frame, errors } = await mount(t, 'apsplan', width, async (query, result) => {
+      if (query.queryId === orderStockQuery) {
+        const facts = ['华东', '华南', '西南'].flatMap((base) =>
+          categories.map((category) => ({
+            base,
+            category,
+            quantity: base === '华东' && category === '面点' ? 200 : 100,
+            demand: base === '华南' && category === '粽子' ? 0 : 10,
+          })),
+        );
+        return { ...result, rows: await orderStockPacket(facts) };
+      }
       if (
         [
           'overview.stock',
+          'overview.stock-with-date',
           'page.stock-overview',
           'drill.organization.stock',
           'drill.product.stock',
@@ -251,11 +361,11 @@ for (const width of [1280, 900, 760]) {
         columns: getComputedStyle(row).gridTemplateColumns.split(' ').length,
       }));
     assert.deepEqual(grid, { display: 'grid', columns: 9 });
-    for (const metric of ['可发货天数', '生产计划达成率', '库存量']) {
+    for (const metric of ['可发货天数', '日排产计划达成率', '库存量']) {
       await cross.locator('.cross-tabs').getByRole('button', { name: metric, exact: true }).click();
       await expect(cross.locator('.matrix-row')).toHaveCount(4);
       await expect(cross.locator('.matrix-note p')).toContainText(metric);
-      if (metric === '生产计划达成率') {
+      if (metric === '日排产计划达成率') {
         await expect(cross.locator('.matrix-row > button:not(:disabled)')).toHaveCount(3);
         await expect(cell('华东 × 汤圆')).toHaveText('90.00%');
         await expect(cell('华东 × 汤圆')).toHaveClass('heat-critical');
@@ -297,7 +407,7 @@ for (const width of [1280, 900, 760]) {
 }
 
 test('APS demand attainment fills after matching plan data arrives', async (t) => {
-  const { frame, errors } = await mount(t, 'apsplan', 1280, (query, result) => {
+  const { frame, errors } = await mountCurrentMonthly(t, 'apsplan', 1280, (query, result) => {
     if (/^(overview|page|drill\.organization|drill\.product)\.demand-accuracy$/.test(query.queryId))
       return {
         ...result,
@@ -344,7 +454,7 @@ test('APS demand attainment fills after matching plan data arrives', async (t) =
 test('APS demand accuracy retains the initial-stage explanation without replacing the composite', async (t) => {
   for (const width of [1280, 760]) {
     await t.test(`${width}px`, async (t) => {
-      const { frame, errors } = await mount(t, 'apsplan', width, (query, result) => {
+      const { frame, errors } = await mountCurrentMonthly(t, 'apsplan', width, (query, result) => {
         if (
           !/^(overview|page|drill\.organization|drill\.product)\.demand-accuracy$/.test(
             query.queryId,
@@ -381,7 +491,7 @@ test('APS demand accuracy retains the initial-stage explanation without replacin
       await expect(explanation).toContainText('纠偏计划合计为0');
       await expect(explanation).toContainText('暂不能计算两阶段综合准确率');
       await expect(card.locator('.kpi-value')).toHaveText('-');
-      await expect(card.locator('.achievement-status')).toHaveText('数据不足');
+      await expect(card.locator('.achievement-status')).toHaveText('计算依据不足');
       await expect(card.locator('.kpi-foot')).toContainText('差距 -');
       const fits = await explanation.evaluate((node) => {
         const note = node.getBoundingClientRect();
@@ -397,7 +507,7 @@ test('APS demand accuracy retains the initial-stage explanation without replacin
 test('APS demand accuracy omits the stage explanation after completion or a failed read', async (t) => {
   for (const state of ['complete', 'failed']) {
     await t.test(state, async (t) => {
-      const { frame, errors } = await mount(t, 'apsplan', 1280, (query, result) => {
+      const { frame, errors } = await mountCurrentMonthly(t, 'apsplan', 1280, (query, result) => {
         if (
           !/^(overview|page|drill\.organization|drill\.product)\.demand-accuracy$/.test(
             query.queryId,
@@ -458,7 +568,7 @@ test('APS monthly comparisons distinguish unavailable cutoff from empty history'
     has: frame.locator('strong').filter({ hasText: /^需求预测达成率$/ }),
   });
   const production = rows.filter({
-    has: frame.locator('strong').filter({ hasText: /^生产计划达成率$/ }),
+    has: frame.locator('strong').filter({ hasText: /^日排产计划达成率$/ }),
   });
   await expect(demand).toContainText('暂无同期口径');
   await expect(production).toContainText('暂无同期数据');
@@ -485,6 +595,7 @@ for (const id of ['fc', 'qll', 'dealer', 'aqkc', 'apsplan'])
     const { page, frame, errors } = await mount(t, id, 1280);
     const root = frame.locator(id === 'apsplan' ? '#root' : '#app');
     await expect(root).not.toBeEmpty();
+    if (id === 'fc') await frame.getByRole('button', { name: '操作管理', exact: true }).click();
     const marker = {
       fc: '补货确认',
       qll: '品类结构',
@@ -564,7 +675,11 @@ for (const id of ['fc', 'qll', 'dealer', 'aqkc', 'apsplan'])
         `${id}@${width}: action alignment`,
       );
       if (width === 1280)
-        assert.equal(Math.round(boxes.row.height), 56, `${id}: primary toolbar height`);
+        assert.equal(
+          Math.round(boxes.row.height),
+          id === 'fc' ? 60 : 56,
+          `${id}: primary toolbar height`,
+        );
       const button = await refresh.boundingBox();
       assert.ok(
         button && Math.abs(button.height - 36) <= 1,
@@ -597,7 +712,7 @@ test('APS top month selector applies the original period and keeps its menu with
     }),
   }));
   assert.equal(grid.columns, 4);
-  assert.ok(grid.children.every((cell) => cell.width <= 60 && cell.height <= 32));
+  assert.ok(grid.children.every((cell) => cell.width <= 60 && cell.height === 34));
   const before = calls.length;
   await menu
     .locator('.date-picker-month')
@@ -823,7 +938,7 @@ for (const [quantity, count, display] of [
         result.rows = [{ month: '2026-10-01', inventory_version: '月初' }];
       if (['source.stock-date', 'source.health-date'].includes(query.queryId))
         result.rows[0].day = '2026-10-19';
-      if (query.queryId === 'current-shortage.locations')
+      if (query.queryId === 'snapshot.page.current-orders')
         Object.assign(result.rows[0], {
           demand: quantity,
           allocated: 50,
@@ -980,7 +1095,7 @@ for (const [actual, valid, expected] of [
     await frame.getByRole('button', { name: '产销协同看板', exact: true }).click();
     const card = frame
       .locator('article.period-kpi-card')
-      .filter({ has: frame.locator('.kpi-name > span').filter({ hasText: /^生产计划达成率$/ }) });
+      .filter({ has: frame.locator('.kpi-name > span').filter({ hasText: /^日排产计划达成率$/ }) });
     await expect(card.locator('.kpi-value strong')).toHaveText(expected);
     assert.doesNotMatch(await card.innerText(), /有效范围|仅作观察/);
     assert.doesNotMatch(await card.locator('.kpi-comparison-grid').innerText(), /[-—]%/);
@@ -995,15 +1110,21 @@ for (const [actual, valid, expected] of [
     assert.deepEqual(errors, []);
   });
 for (const [quantity, demand, expected] of [
-  [100, 10, '10.00'],
-  [0, 10, '0.00'],
+  [100, 10, '10.0'],
+  [0, 10, '0.0'],
   [100, 0, '-'],
 ])
-  test(`APS production shippable card uses full totals and preserves zero denominator: ${expected}`, async (t) => {
-    const { frame, errors } = await mount(t, 'apsplan', 1280, (query, result) => {
+  test(`APS production shippable card uses order stock and preserves zero denominator: ${expected}`, async (t) => {
+    const { frame, errors } = await mount(t, 'apsplan', 1280, async (query, result) => {
+      if (query.queryId === orderStockQuery)
+        return {
+          ...result,
+          rows: await orderStockPacket([{ base: '华东', category: '汤圆', quantity, demand }]),
+        };
       if (
         [
           'overview.stock',
+          'overview.stock-with-date',
           'page.stock-overview',
           'drill.organization.stock',
           'drill.product.stock',
@@ -1030,7 +1151,8 @@ for (const [quantity, demand, expected] of [
       .filter({ has: frame.locator('.kpi-name > span').filter({ hasText: /^可发货天数$/ }) });
     await expect(card.locator('.kpi-value strong')).toHaveText(expected);
     await expect(card.locator('.kpi-period-label')).toContainText('快照指标');
-    assert.doesNotMatch(await card.innerText(), /同范围|仅作观察/);
+    assert.doesNotMatch(await card.locator('.achievement-status').innerText(), /同范围|仅作观察/);
+    assert.doesNotMatch(await card.innerText(), /仅作观察/);
     if (!demand) await expect(card.locator('.kpi-value > span')).toHaveCount(0);
     assert.deepEqual(errors, []);
   });
@@ -1072,55 +1194,60 @@ for (const id of ['aqkc', 'qll', 'fc', 'apsplan'])
 
 for (const deniedBudget of [false, true])
   test(`APS sales view keeps cards, list and analysis consistent with zero-fill; denied budget=${deniedBudget}`, async (t) => {
-    const { frame, errors, calls } = await mount(t, 'apsplan', 1280, (query, result) => {
-      if (query.queryId === 'page.budget-performance') {
-        if (deniedBudget)
-          return {
-            failure: {
-              reasonCode: 'RESOURCE_NOT_IN_DATASET',
-              stage: 'BIND',
-              message: 'budget resource not in dataset',
-            },
-          };
-        result.rows =
-          query.parameters.start_month === '202610'
-            ? [
-                {
-                  ...result.rows[0],
-                  source_basis: 'MONTHLY_BUDGET_UNTAXED_INCOME',
-                  month: '202610',
-                  actual: 50,
-                  budget: 100,
-                  invalid: 2,
-                  base: null,
-                  category: null,
-                  region: null,
-                  province: null,
-                  sales_group: null,
-                },
-              ]
-            : [];
-      }
-      if (/^(page|overview|drill\.organization)\.sales-accuracy$/.test(query.queryId)) {
-        result.rows =
-          query.parameters.start_month === '2026-10-01'
-            ? [
-                {
-                  ...result.rows[0],
-                  month: '202610',
-                  initial_plan: 100,
-                  adjusted_plan: 100,
-                  initial_deviation: 25,
-                  adjusted_deviation: 25,
-                  actual: 75,
-                  invalid: 2,
-                  missing_actual: 1,
-                },
-              ]
-            : [];
-      }
-      return result;
-    });
+    const { frame, errors, calls } = await mountCurrentMonthly(
+      t,
+      'apsplan',
+      1280,
+      (query, result) => {
+        if (query.queryId === 'page.budget-performance') {
+          if (deniedBudget)
+            return {
+              failure: {
+                reasonCode: 'RESOURCE_NOT_IN_DATASET',
+                stage: 'BIND',
+                message: 'budget resource not in dataset',
+              },
+            };
+          result.rows =
+            query.parameters.start_month === '202610'
+              ? [
+                  {
+                    ...result.rows[0],
+                    source_basis: 'MONTHLY_BUDGET_UNTAXED_INCOME',
+                    month: '202610',
+                    actual: 50,
+                    budget: 100,
+                    invalid: 2,
+                    base: null,
+                    category: null,
+                    region: null,
+                    province: null,
+                    sales_group: null,
+                  },
+                ]
+              : [];
+        }
+        if (/^(page|overview|drill\.organization)\.sales-accuracy$/.test(query.queryId)) {
+          result.rows =
+            query.parameters.start_month === '2026-10-01'
+              ? [
+                  {
+                    ...result.rows[0],
+                    month: '202610',
+                    initial_plan: 100,
+                    adjusted_plan: 100,
+                    initial_deviation: 25,
+                    adjusted_deviation: 25,
+                    actual: 75,
+                    invalid: 2,
+                    missing_actual: 1,
+                  },
+                ]
+              : [];
+        }
+        return result;
+      },
+    );
     await frame.getByRole('button', { name: '产销协同看板', exact: true }).click();
     await frame.getByRole('tab', { name: '销售视角', exact: true }).click();
     const card = (name) =>
@@ -1136,7 +1263,7 @@ for (const deniedBudget of [false, true])
     assert.ok(
       calls.some(
         (query) =>
-          query.queryId === 'drill.organization.sales-accuracy' &&
+          query.queryId === 'overview.sales-accuracy' &&
           query.parameters.source_flag === '销售口径',
       ),
     );
@@ -1152,13 +1279,95 @@ for (const deniedBudget of [false, true])
       await expect(card('销售预算达成率').locator('.achievement-status')).toHaveText('读取失败');
       await expect(row('销售预算达成率').locator('.status-neutral')).toHaveText('读取失败');
       const budgetCalls = calls.filter((query) => query.queryId === 'page.budget-performance');
-      // Summary and organization are separate page loads; neither retries denied comparisons.
+
       assert.ok(budgetCalls.length <= 2);
       assert.ok(budgetCalls.every((query) => query.parameters.start_month === '202610'));
     }
     assert.doesNotMatch(await frame.locator('#overview-detail-list').innerText(), /[-—]%/);
     assert.deepEqual(errors, []);
   });
+
+test('APS cards and list share the fallback snapshot, latest monthly forecasts and annual budget gaps', async (t) => {
+  const { frame, calls, errors } = await mount(t, 'apsplan', 760, (query, result) => {
+    const { queryId, parameters } = query;
+    if (queryId === 'source.stock-date')
+      result.rows = [{ day: parameters.as_of === '2026-10-19' ? null : parameters.as_of }];
+    if (queryId === 'source.previous-stock-date') result.rows = [{ day: '2026-09-30' }];
+    if (/^(overview|page)\.(stock|inventory|stock-overview)$/.test(queryId))
+      Object.assign(result.rows[0], {
+        inventory: 123400,
+        source_date: parameters.stock_date,
+      });
+    if (/^overview\.(sales|demand)-accuracy$/.test(queryId)) {
+      result.rows = [
+        {
+          ...result.rows[0],
+          month: '202610',
+          base: '华东',
+          initial_plan: 100,
+          adjusted_plan: 100,
+          initial_deviation: 25,
+          adjusted_deviation: 25,
+          actual: queryId.includes('sales') ? 75 : 60,
+        },
+      ];
+    }
+    if (queryId === 'page.budget-performance' && parameters.start_month === '202601')
+      result.rows = Array.from({ length: 10 }, (_, i) => ({
+        ...result.rows[0],
+        month: '2026' + String(i + 1).padStart(2, '0'),
+        actual: i === 8 ? 0 : i === 9 ? null : 80,
+        budget: i < 4 ? 0 : 100,
+        source_basis: 'MONTHLY_BUDGET_UNTAXED_INCOME',
+      }));
+    return result;
+  });
+  const intelligentStock = frame.locator('[data-context-id="intelligent-metric-库存量"]');
+  await expect(intelligentStock).toContainText('上一快照 · 截至2026-09-30');
+  await expect(intelligentStock.locator('.kpi-value strong')).toHaveText('12.34');
+  await expect(frame.locator('[data-context-id="intelligent-daily-briefing"]')).toContainText(
+    '沿用 2026-09-30 快照',
+  );
+  await frame.getByRole('button', { name: '产销协同看板', exact: true }).click();
+  await frame.getByRole('tab', { name: '月度视角', exact: true }).click();
+  const card = (name) =>
+    frame.locator('article.period-kpi-card').filter({
+      has: frame.locator('.kpi-name > span').filter({ hasText: new RegExp(`^${name}$`) }),
+    });
+  const row = (name) =>
+    frame.locator('#overview-detail-list .overview-list-row').filter({
+      has: frame.locator('strong').filter({ hasText: new RegExp(`^${name}$`) }),
+    });
+  for (const [name, amount, unit] of [
+    ['库存量', '12.34', '万箱'],
+    ['销售提报达成率', '75.00', '%'],
+    ['需求预测达成率', '60.00', '%'],
+  ]) {
+    await expect(card(name).locator('.kpi-value strong')).toHaveText(amount);
+    await expect(row(name)).toContainText(amount + unit);
+  }
+  await expect(card('库存量')).toContainText('上一快照 · 截至2026-09-30');
+  await expect(row('库存量')).toContainText('上一快照 · 截至2026-09-30');
+  assert.ok(
+    calls.some(
+      ({ queryId, parameters }) =>
+        queryId === 'overview.stock' &&
+        parameters.stock_date === '2026-09-30' &&
+        parameters.stock_month === '2026-09-01',
+    ),
+  );
+  await frame.getByRole('tab', { name: '年度视角', exact: true }).click();
+  const gap = '缺有效预算月份：1月、2月、3月、4月';
+  await expect(card('销售预算达成率')).toContainText(gap);
+  await expect(row('销售预算达成率')).toContainText(gap);
+  await expect(card('销售预算达成率').locator('.kpi-value strong')).toHaveText('64.00');
+  await expect(row('销售预算达成率')).toContainText('64.00%');
+  await expect(row('销售预算达成率')).toContainText('缺销售实绩月份：10月');
+  const cardNote = card('销售预算达成率').getByText(gap);
+  await expect(cardNote).toBeVisible();
+  assert.ok(await cardNote.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+  assert.deepEqual(errors, []);
+});
 
 test('dealer original customer menu applies the new query scope and closes after selection', async (t) => {
   const { frame, calls, errors } = await mount(t, 'dealer', 1280);
@@ -1187,7 +1396,7 @@ test('QLL 品类逐层展开到基地和 SKU，初始不请求 SKU 明细', asyn
     false,
   );
   const leaf = await openCompanySku(frame);
-  await expect(leaf.locator('tbody tr').first()).toContainText('sku-A-000 测试商品');
+  await expect(leaf.rows.first()).toContainText('sku-A-000 测试商品');
   assert.equal(
     calls.filter((q) => q.parameters.level === 'sku').at(-1).parameters.parent_organization,
     '华东',
@@ -1309,6 +1518,7 @@ test('FC cycle dialog applies one setting to its card and fresh ten-row pages', 
   await expect(modal).toHaveCount(0);
   await expect(trigger).toContainText('14天');
   await expect(card.locator('.kpi-value')).toHaveText('150件');
+  await frame.getByRole('button', { name: '操作管理', exact: true }).click();
   await expect
     .poll(() =>
       calls
@@ -1322,6 +1532,7 @@ test('FC cycle dialog applies one setting to its card and fresh ten-row pages', 
         ),
     )
     .toBe(true);
+  await frame.getByRole('button', { name: '运营管理', exact: true }).click();
   await trigger.click();
   await modal.getByRole('button', { name: '恢复默认', exact: true }).click();
   await expect(input).toHaveValue('7');
@@ -1394,6 +1605,14 @@ test('QLL overview fits five compact cards in a wide row and adapts without clip
   const { page, frame, errors } = await mount(t, 'qll', 922);
   const grid = frame.locator('[data-overview-cards="qll"]');
   await expect(grid.getByRole('button')).toHaveCount(5);
+  await expect(grid.locator('dl:visible')).toHaveCount(5);
+  await expect(grid.locator('dl').first().locator('dt')).toHaveText(['基地库存', '分仓当前库存']);
+  assert.deepEqual(
+    await grid
+      .locator('dl')
+      .evaluateAll((items) => items.map((item) => item.querySelectorAll('dt').length)),
+    [2, 2, 2, 2, 2],
+  );
   for (const [width, columns] of [
     [1280, 5],
     [1000, 5],
@@ -1433,7 +1652,7 @@ test('QLL overview fits five compact cards in a wide row and adapts without clip
       `QLL card clips at ${width}`,
     );
     assert.ok(
-      layout.cards.every((card) => card.height <= 145),
+      layout.cards.every((card) => Math.abs(card.height - layout.cards[0].height) < 1),
       `QLL cards too tall at ${width}`,
     );
     if (columns === 5)
@@ -1475,7 +1694,10 @@ test('AQKC overview fits five compact cards in a wide row and adapts without cli
   });
   const grid = frame.locator('[data-overview-cards="aqkc"]');
   await expect(grid.locator('article')).toHaveCount(5);
-  const basis = grid.locator('details');
+  const basis = grid
+    .locator('article')
+    .filter({ has: frame.getByText('当前库存', { exact: true }) })
+    .locator('details');
   await expect(basis.locator('p')).not.toBeVisible();
   await basis.locator('summary').click();
   await expect(basis.locator('p')).toBeVisible();
@@ -1538,7 +1760,7 @@ test('AQKC overview fits five compact cards in a wide row and adapts without cli
       `AQKC card clips at ${width}`,
     );
     assert.ok(
-      layout.cards.every((card) => card.height <= 145),
+      layout.cards.every((card) => Math.abs(card.height - layout.cards[0].height) < 1),
       `AQKC cards too tall at ${width}`,
     );
     if (columns === 5)
@@ -1614,20 +1836,23 @@ function fcWorkflowRows(query, result) {
   return { ...result, rows };
 }
 
-test('FC embedded loading replaces the table without a second rounded border', async (t) => {
+test('FC replenishment loading preserves headers and animates only the table body', async (t) => {
   const { frame } = await mount(t, 'fc', 1280, (query, result) => {
     if (query.queryId === 'replenishment.detail.atomic') return new Promise(() => {});
     return fcWorkflowRows(query, result);
   });
+  await frame.getByRole('button', { name: '操作管理', exact: true }).click();
   const loading = frame.getByRole('status', { name: '补货确认加载中' });
   await expect(loading).toBeVisible();
-  await expect(loading).toHaveCSS('border-top-width', '0px');
-  await expect(loading).toHaveCSS('border-radius', '0px');
-  await expect(loading.locator('table')).toHaveAttribute('aria-hidden', 'true');
+  const table = loading.locator('xpath=ancestor::table[1]');
+  await expect(table.locator('thead')).toBeVisible();
+  await expect(table.locator('tbody tr[aria-hidden=true]:has([data-skeleton-bar])')).toHaveCount(3);
+  await expect(table.locator('tbody [role=status]')).toHaveCount(1);
 });
 
 test('FC restored quantity draft survives server paging and submits a real workbook', async (t) => {
   const { frame, page, calls, errors } = await mount(t, 'fc', 1280, fcWorkflowRows);
+  await frame.getByRole('button', { name: '操作管理', exact: true }).click();
   const list = frame.getByRole('region', { name: '补货确认', exact: true });
   await expect(list.locator('tbody tr')).toHaveCount(10);
   assert.equal(
@@ -1658,8 +1883,7 @@ test('FC restored quantity draft survives server paging and submits a real workb
   await draft.getByRole('button', { name: '取消', exact: true }).click();
   await list.getByRole('button', { name: '提交', exact: true }).click();
   const confirmation = frame.getByRole('dialog', { name: '确认补货订单', exact: true });
-  await expect(confirmation).toContainText('请先选择本次补货的分仓');
-  await confirmation.getByLabel('导出补货分仓').selectOption('001');
+  await expect(confirmation.getByLabel('导出补货分仓')).toHaveValue('001');
   await expect(confirmation).toContainText('21个SKU');
   const fields = confirmation.locator('.fc-dms-fields');
   await expect(fields).toHaveCSS('display', 'grid');
@@ -1683,7 +1907,13 @@ test('FC restored quantity draft survives server paging and submits a real workb
 });
 
 test('FC restores real plan template, validates warehouse scope and applies an import trial', async (t) => {
-  const { frame, page, errors, calls } = await mount(t, 'fc', 1280, fcWorkflowRows);
+  const { frame, page, errors, calls } = await mount(t, 'fc', 1280, (query, result) => {
+    const scoped = fcWorkflowRows(query, result);
+    if (query.queryId === 'replenishment.detail.atomic')
+      for (const row of scoped.rows) row.current_order_shortage = 0;
+    return scoped;
+  });
+  await frame.getByRole('button', { name: '操作管理', exact: true }).click();
   await frame.getByRole('button', { name: '分仓计划', exact: true }).click();
   const list = frame.getByRole('region', { name: '分仓计划', exact: true });
   await expect(list.locator('tbody tr')).toHaveCount(10);
@@ -1744,14 +1974,20 @@ test('FC restores real plan template, validates warehouse scope and applies an i
   await expect(preview).toHaveCount(0);
   await expect(list.locator('tbody tr').first()).toContainText('310');
   await expect(list.locator('tbody tr').first()).toContainText('620');
+  const picker = frame.getByRole('button', { name: '选择分仓' });
+  await picker.click();
+  await frame.getByRole('option', { name: /上海分仓/ }).click();
+  await page.keyboard.press('Escape');
+  await frame.getByRole('button', { name: '运营管理', exact: true }).click();
   const card = frame
     .locator('[data-overview-cards="fc"] article')
     .filter({ has: frame.getByText('待补货量', { exact: true }) });
-  await expect(card.locator('.kpi-value')).toHaveText('80件'); // Unknown SKUs do not erase the valid imported recommendation.
+  await expect(card.locator('.kpi-value')).toHaveText('75件');
+  await frame.getByRole('button', { name: '操作管理', exact: true }).click();
   await frame.getByRole('button', { name: '补货确认', exact: true }).click();
   await expect(
     frame.getByRole('spinbutton', { name: 'sku-A-000实际补货量', exact: true }),
-  ).toHaveValue('80');
+  ).toHaveValue('75');
   await frame.getByRole('checkbox', { name: '需补货', exact: true }).uncheck();
   await expect(
     frame.getByRole('spinbutton', { name: 'sku-A-001实际补货量', exact: true }),
@@ -1763,15 +1999,20 @@ test('FC overview fits five compact cards in a wide row and adapts without clipp
   const { page, frame, errors } = await mount(t, 'fc', 922, fcWorkflowRows);
   const grid = frame.locator('[data-overview-cards="fc"]');
   await expect(grid.locator('article')).toHaveCount(5);
+  const stock = grid.locator('article').first();
+  await expect(stock.locator('dl')).toBeVisible();
+  await stock.locator('summary').press('Enter');
+  await expect(stock.locator('dl')).toBeHidden();
+  await stock.locator('summary').press('Enter');
   for (const [width, columns] of [
     [1280, 5],
     [1000, 5],
     [922, 5],
     [880, 5],
-    [800, 5],
+    [800, 3],
     [768, 3],
     [640, 3],
-    [560, 3],
+    [560, 2],
     [480, 2],
     [400, 2],
     [390, 2],
@@ -1802,9 +2043,41 @@ test('FC overview fits five compact cards in a wide row and adapts without clipp
       `FC card clips at ${width}`,
     );
     assert.ok(
-      layout.cards.every((card) => card.height <= 145),
-      `FC cards too tall at ${width}`,
+      layout.cards.every((card) =>
+        layout.cards
+          .filter((other) => Math.abs(other.top - card.top) < 1)
+          .every((other) => Math.abs(other.height - card.height) < 1),
+      ),
+      `FC card heights differ at ${width}: ${layout.cards.map((card) => card.height).join(', ')}`,
     );
+    if (width === 1280) {
+      const toolbar = await frame.locator('[data-business-toolbar]').boundingBox();
+      const insight = frame.getByRole('region', { name: 'AI 洞察', exact: true });
+      const strip = await insight.boundingBox();
+      const card = layout.cards[0];
+      assert.ok(card.height >= 128 && card.top - toolbar.y - toolbar.height >= 18);
+      assert.ok(strip.height >= 60 && strip.y - card.top - card.height >= 18);
+      assert.ok(Math.abs(strip.x - card.left) <= 1);
+      const rootSize = await grid.evaluate((el) =>
+        parseFloat(getComputedStyle(el.ownerDocument.documentElement).fontSize),
+      );
+      const mainSize = await stock
+        .locator('.kpi-value')
+        .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      assert.ok(
+        Math.abs(mainSize - rootSize * 2.333) < 0.1,
+        'primary value follows the configured text scale',
+      );
+      assert.ok(
+        await stock
+          .locator('.kpi-value small')
+          .evaluate((el) => parseFloat(getComputedStyle(el).fontSize) >= 12),
+      );
+      const answer = insight.locator('summary');
+      await answer.press('Enter');
+      await expect(insight.locator('details')).toHaveAttribute('open', '');
+      await answer.press('Enter');
+    }
     if (columns === 5)
       assert.equal(new Set(layout.cards.map((card) => Math.round(card.top))).size, 1);
     if (process.env.AGENT_COMPACT_EVIDENCE) {
@@ -1825,6 +2098,7 @@ test('FC refused export reads never download a partial file or retry authorizati
     }
     return fcWorkflowRows(query, result);
   });
+  await frame.getByRole('button', { name: '操作管理', exact: true }).click();
   let downloads = 0;
   page.on('download', () => downloads++);
   const list = frame.getByRole('region', { name: '补货确认', exact: true });
@@ -1839,7 +2113,22 @@ test('FC refused export reads never download a partial file or retry authorizati
 
 test('FC DMS export keeps warehouses separate and preserves another warehouse draft', async (t) => {
   const { frame, page, errors } = await mount(t, 'fc', 1280, (query, result) => {
-    const value = fcWorkflowRows(query, result);
+    if (query.queryId === 'branch-warehouse.directory.count')
+      return { ...result, rows: [{ total: 2 }] };
+    if (query.queryId === 'branch-warehouse.directory')
+      return {
+        ...result,
+        rows: [
+          { warehouse_code: '001', warehouse_name: '上海分仓', base: '华东' },
+          { warehouse_code: '002', warehouse_name: '北京分仓', base: '华东' },
+        ],
+      };
+    const secondWarehouse = query.parameters.warehouse_code === '002';
+    const scopedQuery =
+      secondWarehouse && /^replenishment(?:-confirmation)?\.detail/.test(query.queryId)
+        ? { ...query, parameters: { ...query.parameters, offset: query.parameters.offset + 10 } }
+        : query;
+    const value = fcWorkflowRows(scopedQuery, result);
     if (/^replenishment(?:-confirmation)?\.detail/.test(query.queryId))
       value.rows = value.rows.map((row) => {
         const second = Number(String(row.sku).slice(-3)) >= 10;
@@ -1860,20 +2149,24 @@ test('FC DMS export keeps warehouses separate and preserves another warehouse dr
     }
     return value;
   });
+  await frame.getByRole('button', { name: '操作管理', exact: true }).click();
   const list = frame.getByRole('region', { name: '补货确认', exact: true });
   await expect(list.locator('tbody tr')).toHaveCount(10);
   await list.getByRole('spinbutton', { name: 'sku-A-000实际补货量', exact: true }).fill('13');
-  await list.getByRole('button', { name: '下一页', exact: true }).click();
+  const warehouses = frame.getByRole('navigation', { name: '操作分仓' });
+  await warehouses.getByRole('button', { name: /北京分仓/ }).click();
   await list.getByRole('spinbutton', { name: 'sku-A-010实际补货量', exact: true }).fill('17');
+  await warehouses.getByRole('button', { name: /上海分仓/ }).click();
+  await expect(
+    list.getByRole('spinbutton', { name: 'sku-A-000实际补货量', exact: true }),
+  ).toHaveValue('13');
   await list.getByRole('button', { name: '提交', exact: true }).click();
   const confirmation = frame.getByRole('dialog', { name: '确认补货订单', exact: true });
-  await expect(confirmation).toContainText('请先选择本次补货的分仓');
-  await expect(confirmation.getByRole('button', { name: '仅导出Excel', exact: true })).toHaveCount(
-    0,
-  );
-  await confirmation
-    .getByRole('combobox', { name: '导出补货分仓', exact: true })
-    .selectOption('001');
+  await expect(confirmation.getByLabel('导出补货分仓')).toHaveValue('001');
+  await expect(confirmation.getByLabel('导出补货分仓').locator('option')).toHaveText([
+    '请选择分仓',
+    '上海分仓（001）',
+  ]);
   await expect(confirmation).toContainText('10个SKU');
   const downloaded = page.waitForEvent('download');
   await confirmation.getByRole('button', { name: '仅导出Excel', exact: true }).click();
@@ -1885,6 +2178,7 @@ test('FC DMS export keeps warehouses separate and preserves another warehouse dr
   const sheet = new TextDecoder().decode(content.get('xl/worksheets/sheet1.xml'));
   assert.equal((sheet.match(/<row /g) ?? []).length, 11);
   assert.doesNotMatch(sheet, /sku-A-010/);
+  await warehouses.getByRole('button', { name: /北京分仓/ }).click();
   await expect(list.getByRole('button', { name: '草稿（1）', exact: true })).toBeVisible();
   await list.getByRole('button', { name: '草稿（1）', exact: true }).click();
   await expect(
@@ -1895,6 +2189,7 @@ test('FC DMS export keeps warehouses separate and preserves another warehouse dr
 
 test('FC list filters align compact white controls, retain actions and adapt to narrow panes', async (t) => {
   const { page, frame, calls, errors } = await mount(t, 'fc', 1280, fcWorkflowRows);
+  await frame.getByRole('button', { name: '操作管理', exact: true }).click();
   const toolbar = frame.locator('[data-business-filters="fc"]');
   await expect(toolbar).toBeVisible();
   for (const tab of ['补货确认', '分仓计划']) {
@@ -1975,7 +2270,7 @@ test('FC list filters align compact white controls, retain actions and adapt to 
     frame.getByRole('region', { name: '补货确认', exact: true }).locator('tbody tr'),
   ).toHaveCount(10);
   const before = calls.length;
-  await toolbar.getByRole('textbox', { name: '分仓', exact: true }).fill('001');
+  await toolbar.getByRole('searchbox', { name: 'SKU／产品名称', exact: true }).fill('sku-A-000');
   assert.equal(calls.length, before, 'typing does not query');
   await toolbar.getByRole('button', { name: '查询', exact: true }).click();
   await expect
@@ -1983,7 +2278,8 @@ test('FC list filters align compact white controls, retain actions and adapt to 
       calls.some(
         (query) =>
           query.queryId === 'replenishment.detail.atomic' &&
-          query.parameters.warehouse_search_pattern === '%001%',
+          query.parameters.warehouse_code === '001' &&
+          query.parameters.search_pattern === '%sku-A-000%',
       ),
     )
     .toBe(true);
@@ -2047,22 +2343,20 @@ for (const [inventory, inTransit, stockDays] of [
         .filter({ has: frame.getByText(label, { exact: true }) })
         .locator('dd');
     await expect(value(stock, '客户在仓')).toHaveText(
-      inventory === null ? '-' : inventory === 0 ? '0件' : '1.21万件',
+      inventory === null ? '-' : inventory === 0 ? '0箱' : '1.21万箱',
     );
     await expect(value(stock, '客户在途')).toHaveText(
-      inTransit === null ? '-' : inTransit === 0 ? '0件' : '2,412件',
+      inTransit === null ? '-' : inTransit === 0 ? '0箱' : '2,412箱',
     );
     await expect(value(turnover, '客户库存支撑')).toHaveText(
       stockDays === null ? '-' : stockDays === 0 ? '0.00天' : '18.00天',
     );
-    await expect(stock.locator('strong').last()).toHaveText(
-      inventory === null ? '-' : inventory === 0 ? '1.12万件' : '2.32万件',
-    );
+    await expect(stock.locator('strong').last()).toHaveText('1.12万件');
     const customerLayer = await openCompanySku(frame, '渠道', '河南省区');
-    await expect(customerLayer.locator('tbody tr')).toHaveCount(10);
-    await expect(customerLayer.locator('tbody tr').first()).toContainText('测试商品');
+    await expect(customerLayer.rows).toHaveCount(10);
+    await expect(customerLayer.rows.first()).toContainText('测试商品');
     const before = calls.length;
-    await customerLayer.getByRole('button', { name: '下一页', exact: true }).click();
+    await customerLayer.pager.getByRole('button', { name: '下一页', exact: true }).click();
     await expect
       .poll(() =>
         calls
@@ -2110,11 +2404,10 @@ test('FC actual quantity can clear zero, type a replacement and retain decimal d
     if (query.queryId.startsWith('replenishment.'))
       for (const row of result.rows) {
         row.recommended_qty = 0;
-        row.warehouse_code = 'W01';
-        row.warehouse_name = '分仓1';
       }
     return result;
   });
+  await frame.getByRole('button', { name: '操作管理', exact: true }).click();
   const input = frame.getByRole('spinbutton', { name: /实际补货量/ }).first();
   await expect(input).toHaveValue('0');
   await input.focus();
@@ -2164,6 +2457,7 @@ test('FC weighted age stays compact and maximum age is available in details', as
     });
   await expect(card).toContainText('11.02');
   await expect(card).not.toContainText('1,033');
+  await frame.getByRole('button', { name: '操作管理', exact: true }).click();
   await frame.getByRole('button', { name: '货龄结构', exact: true }).click();
   await expect(
     frame.getByRole('columnheader', { name: '最大货龄（天）', exact: true }),
@@ -2240,7 +2534,7 @@ test('base batch-only inventory reconciles and age drill keeps the same fields a
         row_count: 14,
         age_valid_count: 14,
       });
-    if (query.queryId === 'current-shortage.locations')
+    if (query.queryId === 'snapshot.page.current-orders')
       Object.assign(result.rows[0], {
         base: '濮阳',
         demand: 25765,
@@ -2341,7 +2635,48 @@ test('base batch-only inventory reconciles and age drill keeps the same fields a
   assert.deepEqual(errors, []);
 });
 
-test('base and category warnings lead with shortage; SKU risk menu closes outside without losing selections', async (t) => {
+test('基地库存品类结构沿用产销存报表顺序和原品类下钻', async (t) => {
+  const reportOrder = ['汤圆', '饺子', '面点', '休闲', '馄饨', '预制食材', '火锅料', '粽子'];
+  const fixtureOrder = ['未分类', ...reportOrder.toReversed(), '调理肉制品'];
+  const { frame, calls, errors } = await mount(t, 'aqkc', 1280, (query, result) => {
+    if (query.queryId === 'calendar.target_versions')
+      result.rows = [{ month: '2026-10-01', inventory_version: '月初' }];
+    if (['source.stock-date', 'source.health-date'].includes(query.queryId))
+      result.rows[0].day = '2026-10-19';
+    if (query.queryId === 'page.structure-groups') {
+      const levels = query.parameters.group_level === 'category' ? fixtureOrder : ['郑州'];
+      result.rows = levels.map((level, index) => ({
+        ...result.rows[0],
+        level,
+        inventory: 100 - index,
+        inventory_count: 1,
+        target: 0,
+        target_count: 1,
+        row_count: 1,
+      }));
+    }
+    return result;
+  });
+  await frame.getByRole('tab', { name: '品类结构', exact: true }).click();
+  const tab = frame.getByRole('tabpanel', { name: '品类结构' });
+  const categoryButtons = tab.getByRole('button', { name: /，查看详情$/ });
+  await expect(categoryButtons).toHaveText([...reportOrder, '未分类', '调理肉制品']);
+  const dumplings = tab.getByRole('button', { name: '饺子，查看详情', exact: true });
+  await dumplings.focus();
+  await dumplings.press('Enter');
+  await expect(tab.getByRole('button', { name: '郑州，查看 SKU 详情', exact: true })).toBeVisible();
+  assert.ok(
+    calls.some(
+      ({ queryId, parameters }) =>
+        queryId === 'page.structure-groups' &&
+        parameters.group_level === 'base' &&
+        parameters.structure_category === '饺子',
+    ),
+  );
+  assert.deepEqual(errors, []);
+});
+
+test('inventory status and order shortages coexist; SKU risk menu retains selections', async (t) => {
   const { frame, calls, errors } = await mount(t, 'aqkc', 1280, (query, result) => {
     if (query.queryId === 'calendar.target_versions')
       result.rows = [{ month: '2026-10-01', inventory_version: '月初' }];
@@ -2372,7 +2707,7 @@ test('base and category warnings lead with shortage; SKU risk menu closes outsid
         high_stock_count: 1,
         missing_target_count: 0,
       });
-    if (query.queryId.startsWith('current-shortage.'))
+    if (query.queryId === 'snapshot.page.current-orders')
       Object.assign(result.rows[0], {
         base: '郑州',
         category: '水饺',
@@ -2395,7 +2730,7 @@ test('base and category warnings lead with shortage; SKU risk menu closes outsid
         daily_demand: 5,
         target_source_rows: 1,
         stock_source_rows: 1,
-        risk: '缺货',
+        risk: '库存偏高',
         current_demand: 300,
         current_allocated: 17,
         current_shortage: 183,
@@ -2409,7 +2744,7 @@ test('base and category warnings lead with shortage; SKU risk menu closes outsid
     await expect(
       base.locator('xpath=ancestor::tr[1]').getByRole('cell', { name: value, exact: true }),
     ).toHaveCount(1);
-  await expect(base.locator('xpath=ancestor::tr[1]')).toContainText('缺货');
+  await expect(base.locator('xpath=ancestor::tr[1]')).toContainText('偏高 100%');
   await expect(base.locator('xpath=ancestor::tr[1]')).toContainText('65.0天');
   await base.click();
   const category = frame.getByRole('button', { name: '水饺，查看 SKU 详情', exact: true });
@@ -2417,14 +2752,14 @@ test('base and category warnings lead with shortage; SKU risk menu closes outsid
     await expect(
       category.locator('xpath=ancestor::tr[1]').getByRole('cell', { name: value, exact: true }),
     ).toHaveCount(1);
-  await expect(category.locator('xpath=ancestor::tr[1]')).toContainText('缺货');
+  await expect(category.locator('xpath=ancestor::tr[1]')).toContainText('偏高 100%');
   await expect(category.locator('xpath=ancestor::tr[1]')).toContainText('65.0天');
   await category.click();
   const sku = frame.getByRole('region', { name: '郑州水饺 SKU 明细', exact: true });
   const row = sku.getByRole('row').filter({ hasText: '100001 测试商品' });
   for (const value of ['300', '183', '17'])
     await expect(row.getByRole('cell', { name: value, exact: true })).toHaveCount(1);
-  await expect(row).toContainText('缺货');
+  await expect(row).toContainText('库存偏高');
   await expect(row).toContainText('65.0天');
   const trigger = sku.getByRole('button', { name: '库存风险', exact: true });
   await trigger.click();
@@ -2445,6 +2780,12 @@ test('base and category warnings lead with shortage; SKU risk menu closes outsid
       (call) =>
         call.queryId === 'page.sku-detail.atomic' && call.parameters.risks.includes('无目标'),
     ),
+  );
+  assert.deepEqual(
+    calls
+      .filter((call) => call.queryId === 'snapshot.page.current-orders')
+      .map((call) => call.parameters.group_category),
+    [false, true],
   );
   assert.ok(!calls.some((call) => call.queryId === 'current-shortage.skus'));
   assert.deepEqual(errors, []);
@@ -2529,6 +2870,736 @@ test('APS workspace tabs switch and align with the toolbar edge without a return
   assert.deepEqual(errors, []);
 });
 
+test('汤圆看板沿用经营简报底色，按实际分仓和客户逐级下钻', async (t) => {
+  const { page, frame, calls, errors } = await mount(
+    t,
+    'apsplan',
+    1280,
+    ({ queryId, parameters }, result) => {
+      if (queryId === 'lantern.stock-dates')
+        result.rows = ['base', 'branch', 'all'].map((scope) => ({
+          scope,
+          day: parameters.end_day,
+        }));
+      if (queryId === 'lantern.customer-date') result.rows = [{ day: parameters.end_day }];
+      if (queryId === 'lantern.warehouse-inventory')
+        Object.assign(result.rows[0], { base: 'W01', warehouse_name: '北方分仓', sku: null });
+      if (queryId === 'lantern.customer-inventory') {
+        if (parameters.offset === 50) {
+          result.rows = [
+            {
+              ...Object.fromEntries(result.returnedColumns.map((column) => [column, null])),
+              customer_code: 'C51',
+              customer_name: '第二页客户',
+              category: '汤圆',
+              inventory: 100,
+            },
+          ];
+          return result;
+        }
+        Object.assign(result.rows[0], {
+          customer_code: 'C01',
+          customer_name: '测试客户甲',
+          sku: parameters.sku_detail ? 'sku-A-000' : null,
+          item: parameters.sku_detail ? '系列甲' : null,
+          material: parameters.sku_detail ? '物料组甲' : null,
+        });
+        if (!parameters.customer_pattern && !parameters.customer_code) {
+          result.rows.push({
+            ...result.rows[0],
+            customer_code: 'C02',
+            customer_name: '测试客户乙',
+          });
+          for (let index = 3; index <= 51; index += 1) {
+            result.rows.push({
+              ...result.rows[0],
+              customer_code: `C${index}`,
+              customer_name: `测试客户 ${index}`,
+            });
+          }
+        }
+      }
+      if (queryId === 'lantern.product-directory')
+        Object.assign(result.rows[0], {
+          sku: 'sku-A-000',
+          category: '汤圆',
+          product_class: '基础汤圆',
+          item: '系列甲',
+          material: '物料组甲',
+        });
+      return result;
+    },
+  );
+  const briefing = frame.locator('.intelligent-workspace-page > .intelligent-hero');
+  const background = await briefing.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  const hostBody = frame.locator('body');
+  const useDarkTheme = (dark) =>
+    hostBody.evaluate((element, enabled) => {
+      element.toggleAttribute('data-ds-dark-theme', enabled);
+    }, dark);
+  await useDarkTheme(true);
+  const darkBackground = await briefing.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  assert.notEqual(darkBackground, background);
+  await useDarkTheme(false);
+
+  await frame.getByRole('button', { name: '汤圆订制看板' }).click();
+  const dashboard = frame.locator('.lantern-dashboard');
+  await dashboard.getByRole('tab', { name: '生产供应链', exact: true }).click();
+  const insight = dashboard.getByRole('region', { name: '汤圆指标分析' });
+  await expect(insight).toHaveCSS('background-color', background);
+  await useDarkTheme(true);
+  await expect(insight).toHaveCSS('background-color', darkBackground);
+  await useDarkTheme(false);
+  await page.setViewportSize({ width: 560, height: 900 });
+  await dashboard.getByRole('tab', { name: '库存', exact: true }).click();
+  await dashboard.getByRole('tab', { name: '分仓库存', exact: true }).click();
+  await dashboard.getByRole('tab', { name: '分仓维度', exact: true }).click();
+  await expect(dashboard.getByRole('columnheader', { name: '分仓', exact: true })).toBeVisible();
+  await expect(dashboard.getByRole('row', { name: /北方分仓/ })).toContainText('W01');
+  await expect(dashboard.getByRole('tab', { name: '基地维度', exact: true })).toHaveCount(0);
+
+  await dashboard.getByRole('tab', { name: '客户库存', exact: true }).click();
+  const classification = dashboard.getByRole('button', { name: /汤圆分类/ });
+  await expect(classification).toBeEnabled();
+  await classification.scrollIntoViewIfNeeded();
+  await classification.click();
+  await frame.getByRole('option', { name: '基础汤圆', exact: true }).click();
+  await expect
+    .poll(() =>
+      calls.some(
+        ({ queryId, parameters }) =>
+          queryId === 'lantern.customer-inventory' &&
+          parameters.filter_skus &&
+          parameters.selected_skus.includes('sku-A-000') &&
+          !parameters.sku_detail,
+      ),
+    )
+    .toBe(true);
+  await classification.click();
+  await frame.getByRole('option', { name: '全部汤圆分类', exact: true }).click();
+  const customer = dashboard.getByRole('searchbox', { name: '客户', exact: true });
+  assert.equal(
+    calls.some(
+      ({ queryId, parameters }) =>
+        queryId === 'lantern.customer-inventory' && parameters.sku_detail,
+    ),
+    false,
+  );
+  await expect(dashboard.getByRole('columnheader', { name: '客户', exact: true })).toBeVisible();
+  await expect(dashboard.getByRole('row', { name: /测试客户乙/ })).toBeVisible();
+  const pagination = dashboard.getByRole('navigation', { name: '客户列表分页' });
+  await pagination.getByRole('button', { name: '下一页', exact: true }).click();
+  await expect(dashboard.getByRole('row', { name: /第二页客户/ })).toBeVisible();
+  await expect(pagination.getByRole('button', { name: '下一页', exact: true })).toBeDisabled();
+  await pagination.getByRole('button', { name: '上一页', exact: true }).click();
+  await expect(dashboard.getByRole('row', { name: /测试客户乙/ })).toBeVisible();
+  await customer.fill('C01');
+  await expect(dashboard.getByRole('row', { name: /测试客户乙/ })).toHaveCount(0);
+  const customerRow = dashboard.getByRole('button', { name: '展开测试客户甲', exact: true });
+  await customerRow.focus();
+  await customerRow.press('Enter');
+  await expect(
+    dashboard.getByRole('button', { name: '折叠测试客户甲', exact: true }),
+  ).toHaveAttribute('aria-expanded', 'true');
+  await dashboard.getByRole('button', { name: '展开汤圆', exact: true }).click();
+  await expect(dashboard.getByRole('row', { name: /基础汤圆/ })).toBeVisible();
+  await expect(dashboard.getByRole('row', { name: /测试客户甲/ })).toBeVisible();
+  assert.ok(
+    calls.some(
+      ({ queryId, parameters }) =>
+        queryId === 'lantern.customer-inventory' && parameters.customer_pattern === '%c01%',
+    ),
+  );
+  assert.ok(
+    calls.some(
+      ({ queryId, parameters }) =>
+        queryId === 'lantern.customer-inventory' &&
+        parameters.customer_code === 'C01' &&
+        parameters.sku_detail,
+    ),
+  );
+  assert.deepEqual(errors, []);
+});
+
+test('APS 汤圆未开订单暂时超时会重试，刷新失败保留同范围快照，权限拒绝清除结果', async (t) => {
+  let response = 'retry';
+  let dateReads = 0;
+  let orderReads = 0;
+  const budgetReady = Promise.withResolvers();
+  const snapshotReady = Promise.withResolvers();
+  t.after(budgetReady.resolve);
+  t.after(snapshotReady.resolve);
+  const { page, frame, calls, errors } = await mount(t, 'apsplan', 1280, ({ queryId }, result) => {
+    if ((queryId === 'lantern.budget' || queryId === 'lantern.accuracy') && response === 'retry')
+      return budgetReady.promise.then(() => result);
+    if (queryId === 'lantern.open-orders-stock-date') {
+      dateReads++;
+      if (response === 'denied')
+        return { failure: { code: 'GEA_SQL_PERMISSION_DENIED', message: '当前账号暂无数据权限' } };
+      if (response === 'unavailable' || (response === 'retry' && dateReads === 1))
+        return { failure: { code: 'GEA_SQL_QUERY_TIMEOUT', message: 'GEA SQL 查询超时' } };
+      Object.assign(result.rows[0], { day: '20261020' });
+      if (response === 'retry') return snapshotReady.promise.then(() => result);
+    }
+    if (queryId === 'lantern.open-orders') {
+      orderReads++;
+      if (response === 'retry' && orderReads === 1)
+        return { failure: { code: 'GEA_SQL_QUERY_TIMEOUT', message: 'GEA SQL 查询超时' } };
+      Object.assign(result.rows[0], {
+        source_date: '2026-10-20',
+        open_qty: response === 'updated' ? 35000 : 12000,
+        shortage_qty: response === 'updated' ? 4000 : 2000,
+        invalid: 0,
+      });
+    }
+    return result;
+  });
+  await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
+  const dashboard = frame.locator('.lantern-dashboard');
+  const quantity = dashboard.locator('[data-metric="未开订单量"]');
+  const shortage = dashboard.locator('[data-metric="未开订单缺货量"]');
+  const refresh = dashboard.getByRole('button', { name: '刷新', exact: true });
+  await expect.poll(() => dateReads).toBe(2);
+  assert.ok(calls.every(({ queryId }) => !queryId.startsWith('lantern.sales-org-')));
+  snapshotReady.resolve();
+  await expect(quantity).toContainText('1.20');
+  await expect(shortage).toContainText('0.20');
+  await expect(dashboard.locator('[data-metric="销售预算达成率"]')).toContainText('读取中');
+  budgetReady.resolve();
+  assert.equal(dateReads, 2);
+  assert.equal(orderReads, 2);
+  assert.equal(
+    calls.find(({ queryId }) => queryId === 'lantern.open-orders').parameters.stock_snapshot,
+    '20261020',
+  );
+
+  response = 'unavailable';
+  await page.clock.setFixedTime(new Date('2026-10-20T04:00:01Z'));
+  await refresh.click();
+  await expect.poll(() => dateReads).toBe(4);
+  await expect(dashboard.locator('.lantern-content')).toHaveAttribute('aria-busy', 'false');
+  await expect(quantity).toContainText('上次快照');
+  await expect(quantity).toContainText('1.20');
+  await expect(shortage).toContainText('0.20');
+  assert.equal(orderReads, 2);
+
+  response = 'updated';
+  await page.clock.setFixedTime(new Date('2026-10-20T04:00:02Z'));
+  await refresh.click();
+  await expect(quantity).toContainText('3.50');
+  await expect(shortage).toContainText('0.40');
+  await expect(quantity).not.toContainText('上次快照');
+
+  response = 'denied';
+  await page.clock.setFixedTime(new Date('2026-10-20T04:00:03Z'));
+  await refresh.click();
+  await expect(quantity).toContainText('查询失败');
+  await expect(shortage).toContainText('查询失败');
+  await expect(quantity).not.toContainText('3.50');
+  assert.equal(dateReads, 6);
+  assert.equal(orderReads, 3);
+  assert.deepEqual(errors, []);
+});
+
+test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块', async (t) => {
+  const { frame, calls, errors } = await mount(
+    t,
+    'apsplan',
+    768,
+    ({ queryId, parameters }, result) => {
+      if (queryId === 'lantern.budget' || queryId === 'lantern.sales-org-budget')
+        Object.assign(result.rows[0], {
+          month: '202610',
+          actual: 80000,
+          budget: 100000,
+          region: '华东经销大区',
+          province: '上海',
+          sales_group: '625',
+        });
+      if (queryId === 'lantern.accuracy')
+        Object.assign(result.rows[0], {
+          month: '2026-10-01',
+          initial_plan: 200,
+          initial_deviation: 50,
+          adjusted_plan: 100,
+          adjusted_deviation: 10,
+          shipped_qty: 80,
+          submitted_plan_qty: 100,
+          missing_ship_plan: 0,
+        });
+      if (queryId === 'lantern.open-orders-stock-date')
+        Object.assign(result.rows[0], { day: '20261019' });
+      if (queryId === 'lantern.open-orders')
+        Object.assign(result.rows[0], { open_qty: 12000, shortage_qty: 2000, invalid: 0 });
+      if (queryId === 'lantern.planning')
+        Object.assign(result.rows[0], { inbound_qty: 90, adjusted_plan_qty: 100, invalid: 0 });
+      if (queryId === 'lantern.production')
+        Object.assign(result.rows[0], {
+          planned: 200,
+          actual: parameters.start === '20261001' ? 180 : 170,
+          known_planned: 200,
+          known_actual: 180,
+          records: 1,
+          valid_records: 1,
+          invalid: 0,
+          source_date: '20261019',
+          source_basis: 'MES_QUANTITY',
+        });
+      if (queryId === 'lantern.production' && parameters.product_category === null)
+        result.rows.push({
+          ...result.rows[0],
+          category: '饺子',
+          sku: null,
+          actual: 50,
+          known_actual: 50,
+        });
+      if (queryId === 'lantern.fulfillment')
+        Object.assign(result.rows[0], {
+          sku: parameters.sku_detail ? 'sku-A-000' : null,
+          demand: 100,
+          shortage: 12,
+          shipped: 88,
+          records: 1,
+          invalid: 0,
+        });
+      if (queryId === 'lantern.stock-dates')
+        result.rows = [
+          { scope: 'base', day: '20261019' },
+          { scope: 'branch', day: '20261018' },
+          { scope: 'all', day: '20261018' },
+        ];
+      return result;
+    },
+  );
+  const workspace = frame.getByRole('navigation', { name: '产销工作区' });
+  const lantern = workspace.getByRole('button', { name: '汤圆订制看板', exact: true });
+  const dashboard = frame.locator('.lantern-dashboard');
+  const tabs = dashboard.getByRole('tablist', { name: '看板模块' });
+  const sales = tabs.getByRole('tab', { name: '销售', exact: true });
+  const production = tabs.getByRole('tab', { name: '生产供应链', exact: true });
+  await expect(lantern).toBeVisible();
+  assert.equal(
+    calls.some(({ queryId }) => queryId.startsWith('lantern.')),
+    false,
+  );
+  await lantern.click();
+  await expect(lantern).toHaveAttribute('aria-current', 'page');
+  await expect(dashboard.getByText('数据范围 2026-10-01 至 2026-10-19')).toBeVisible();
+  await expect(dashboard.locator('[data-metric="销售提报准确率"]')).toHaveCount(0);
+  await expect(dashboard.locator('[data-metric="作废率"]')).toHaveCount(0);
+  await expect(dashboard.getByRole('tab', { name: '作废率', exact: true })).toHaveCount(0);
+  assert.equal(
+    calls.some(({ queryId }) => queryId.includes('cancellation')),
+    false,
+  );
+  await dashboard.getByRole('tab', { name: '销售预算达成率', exact: true }).click();
+  const budgetRow = dashboard
+    .getByRole('table', { name: '销售组织明细' })
+    .getByRole('row', { name: /华东经销大区/ });
+  await expect(budgetRow).toContainText('80.00%');
+  await expect(dashboard.locator('[data-metric="销售提报达成率"]')).toContainText('80.00');
+  await expect(dashboard.locator('[data-metric="未开订单量"]')).toContainText('1.20');
+  await expect(dashboard.locator('[data-metric="未开订单缺货量"]')).toContainText('0.20');
+  assert.equal(
+    calls.some(({ queryId }) => queryId === 'lantern.ontime'),
+    false,
+  );
+  await sales.press('ArrowRight');
+  await expect(production).toBeFocused();
+  await expect(sales).toHaveAttribute('aria-selected', 'true');
+  assert.equal(
+    calls.some(({ queryId }) => queryId === 'lantern.production'),
+    false,
+  );
+  await production.press('Enter');
+  await expect(production).toHaveAttribute('aria-selected', 'true');
+  await expect(dashboard.locator('[data-metric="日排产计划达成率"]')).toContainText('90.00');
+  await expect(dashboard.locator('[data-metric="生产规划达成率"]')).toContainText('90.00');
+  assert.equal(
+    calls.find(({ queryId }) => queryId === 'lantern.production').parameters.end_exclusive,
+    '20261020',
+  );
+  await expect(dashboard.getByRole('row', { name: /饺子/ })).toHaveCount(0);
+  await expect(dashboard.getByRole('row', { name: /汤圆/ }).first()).toContainText('90.00%');
+  await dashboard.getByRole('tab', { name: '基地维度', exact: true }).click();
+  await expect(dashboard.getByRole('row', { name: /华东/ })).toContainText('90.00%');
+  await dashboard.getByRole('tab', { name: '品类维度', exact: true }).click();
+  const skuBox = dashboard.getByRole('searchbox', { name: 'SKU', exact: true });
+  await skuBox.fill('sku-A-000');
+  const skuRow = dashboard.getByRole('row', { name: /sku-A-000/ });
+  await expect(skuRow).toContainText('88.00%');
+  assert.ok(
+    calls.some(
+      ({ queryId, parameters }) =>
+        queryId === 'lantern.fulfillment' &&
+        parameters.sku_detail &&
+        parameters.sku_pattern === '%sku-a-000%',
+    ),
+  );
+  const inventory = tabs.getByRole('tab', { name: '库存', exact: true });
+  await inventory.click();
+  await expect(dashboard.locator('[data-metric="库存量"]')).toContainText('2.41');
+  for (const queryId of ['lantern.stock-base', 'lantern.stock-branch']) {
+    const lookup = calls.find(
+      (call) => call.queryId === queryId && call.parameters.product_category === '汤圆',
+    );
+    assert.equal(lookup.parameters.stat_date, '2026-10-18');
+  }
+  for (const queryId of [
+    'lantern.budget',
+    'lantern.accuracy',
+    'lantern.amendment',
+    'lantern.open-orders',
+  ]) {
+    assert.equal(
+      calls.find((call) => call.queryId === queryId).parameters.product_category,
+      '汤圆',
+    );
+  }
+  const stockDateRead = calls.findIndex(
+    ({ queryId }) => queryId === 'lantern.open-orders-stock-date',
+  );
+  const openOrdersRead = calls.findIndex(({ queryId }) => queryId === 'lantern.open-orders');
+  assert(stockDateRead >= 0 && stockDateRead < openOrdersRead);
+  assert.equal(calls[openOrdersRead].parameters.stock_snapshot, '20261019');
+  const initialProductionCalls = () =>
+    calls.filter(
+      ({ queryId, parameters }) =>
+        queryId === 'lantern.production' &&
+        parameters.start === '20261001' &&
+        parameters.product_category === '汤圆' &&
+        !parameters.sku_detail,
+    ).length;
+  await production.click();
+  await expect(dashboard.locator('[data-metric="日排产计划达成率"]')).toContainText('90.00');
+  assert.equal(initialProductionCalls(), 1);
+  await dashboard.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(dashboard.locator('[data-metric="日排产计划达成率"]')).toContainText('90.00');
+  assert.equal(initialProductionCalls(), 2);
+  const meter = dashboard.locator('[data-metric="日排产计划达成率"]');
+  await meter.getByRole('button').click();
+  const trend = dashboard.getByRole('region', { name: '日排产计划达成率趋势', exact: true });
+  await expect(trend.getByRole('columnheader', { name: '2026-09' })).toBeVisible();
+  await expect(meter).toContainText('上月同期');
+  await expect(meter).toContainText('+5.00pp');
+  await trend.getByRole('button', { name: '关闭趋势' }).click();
+  await dashboard.getByRole('tab', { name: '日度视角', exact: true }).click();
+  await dashboard.getByRole('button', { name: '统计日期 2026年10月19日', exact: true }).click();
+  await dashboard.getByRole('button', { name: '2026年10月18日', exact: true }).click();
+  await expect(dashboard.getByText('数据范围 2026-10-18')).toBeVisible();
+  await expect(meter).toContainText('85.00');
+  assert.ok(
+    calls.some(
+      ({ queryId, parameters }) =>
+        queryId === 'lantern.production' &&
+        parameters.start === '20261018' &&
+        parameters.end_exclusive === '20261019',
+    ),
+  );
+  await workspace.getByRole('button', { name: '产销协同看板', exact: true }).click();
+  await expect(dashboard).toHaveCount(0);
+  await lantern.click();
+  await expect(dashboard).toBeVisible();
+  await dashboard.evaluate((element) => {
+    element.ownerDocument.defaultView.dispatchEvent(new Event('gea-identity-changed'));
+  });
+  await expect(dashboard).toHaveCount(0);
+  assert.deepEqual(errors, []);
+});
+
+test('APS 汤圆趋势按当前时间粒度读取，分指标向前补齐历史', async (t) => {
+  const { frame, calls, errors } = await mount(
+    t,
+    'apsplan',
+    768,
+    ({ queryId, parameters }, result) => {
+      if (queryId !== 'lantern.production') return result;
+      if (parameters.start === '20260901' && parameters.end_exclusive === '20261001') {
+        result.rows = [];
+        return result;
+      }
+      Object.assign(result.rows[0], {
+        planned: 200,
+        actual: 180,
+        known_planned: 200,
+        known_actual: 180,
+        records: 1,
+        valid_records: 1,
+        invalid: 0,
+        source_basis: 'MES_QUANTITY',
+      });
+      return result;
+    },
+  );
+  await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
+  const dashboard = frame.locator('.lantern-dashboard');
+  await dashboard.getByRole('tab', { name: '生产供应链', exact: true }).click();
+  const card = dashboard.getByRole('button', { name: '日排产计划达成率趋势', exact: true });
+  const trend = dashboard.getByRole('region', { name: '日排产计划达成率趋势', exact: true });
+  const labels = trend.getByRole('columnheader');
+  const values = trend.getByRole('cell');
+  const load = trend.getByRole('button', { name: '加载更早数据', exact: true });
+  const currentReads = () => calls.filter(({ queryId }) => queryId === 'lantern.production');
+  const hasRead = (start, end, category) =>
+    currentReads().some(
+      ({ parameters }) =>
+        parameters.start === start &&
+        parameters.end_exclusive === end &&
+        parameters.product_category === category,
+    );
+  const expectations = [
+    ['月度视角', '2026-05', '2026-10', '20260501', '20260601', 6],
+    ['年度视角', '2024年', '2026年', '20240101', '20250101', 3],
+    ['周度视角', '2026-09-14 至 2026-09-20', '2026-10-19', '20260928', '20261005', 6],
+    ['日度视角', '2026-10-14', '2026-10-19', '20261014', '20261015', 6],
+  ];
+  for (const [name, first, last, start, end, count] of expectations) {
+    await dashboard.getByRole('tab', { name, exact: true }).click();
+    assert.equal(hasRead(start, end, '汤圆'), false);
+    await card.press('Enter');
+    await expect(load).toBeEnabled();
+    await expect(labels).toHaveCount(count);
+    await expect(labels.first()).toHaveText(first);
+    await expect(labels.last()).toHaveText(last);
+    assert.equal(hasRead(start, end, '汤圆'), true);
+    if (name === '月度视角') {
+      await expect(values.nth(4)).toHaveText('—');
+      assert.equal((await trend.locator('polyline').getAttribute('points')).split(' ').length, 4);
+      assert.equal(hasRead('20260401', '20260501', '汤圆'), false);
+      await load.press('Enter');
+      await expect(load).toBeFocused();
+      await expect(load).toBeEnabled();
+      await expect(labels).toHaveCount(12);
+      await expect(labels.first()).toHaveText('2025-11');
+      await expect(labels.last()).toHaveText('2026-10');
+      assert.equal(hasRead('20260401', '20260501', '汤圆'), true);
+    }
+    await trend.getByRole('button', { name: '关闭趋势' }).click();
+    await expect(card).toBeFocused();
+  }
+  await dashboard.getByRole('tab', { name: '月度视角', exact: true }).click();
+  await dashboard.getByRole('tab', { name: '日排产计划达成率', exact: true }).click();
+  await expect(
+    dashboard.getByRole('button', { name: '查看日排产计划达成率趋势', exact: true }),
+  ).toHaveCount(0);
+  await card.press('Enter');
+  await expect(load).toBeEnabled();
+  await expect(labels).toHaveCount(6);
+  await expect(values.last()).toHaveText('90.00%');
+  await expect(trend.locator('.lantern-trend-goal')).toHaveText('目标 > 99%');
+  await expect(trend.locator('.lantern-trend-missing')).toHaveText('暂无数据');
+  assert.equal(hasRead('20260501', '20260601', '汤圆'), true);
+  await load.click();
+  await expect(load).toBeEnabled();
+  await expect(labels).toHaveCount(12);
+  assert.equal(hasRead('20260401', '20260501', '汤圆'), true);
+  await dashboard.getByRole('button', { name: '统计日期 2026年10月', exact: true }).click();
+  const august = dashboard.getByRole('button', { name: '8月', exact: true });
+  await august.click();
+  await august.press('Escape');
+  await expect(load).toBeEnabled();
+  await expect(labels).toHaveCount(6);
+  await expect(labels.first()).toHaveText('2026-03');
+  await expect(labels.last()).toHaveText('2026-08');
+  await load.press('Escape');
+  await expect(card).toBeFocused();
+  assert.deepEqual(errors, []);
+});
+
+test('APS 汤圆销售预算和提报在同一份清单显示组织和商品数据', async (t) => {
+  const { frame, calls, errors } = await mount(t, 'apsplan', 1280, ({ queryId }, result) => {
+    if (
+      ['lantern.budget', 'lantern.sales-org-budget', 'lantern.sales-org-sku-budget'].includes(
+        queryId,
+      )
+    )
+      Object.assign(result.rows[0], {
+        month: '202610',
+        region: '华东经销大区',
+        actual: 80000,
+        budget: 100000,
+        province: '上海',
+        sales_group: 'G01',
+        sales_group_name: '上海组',
+        sku: 'TY01',
+        category: '汤圆',
+      });
+    if (
+      ['lantern.accuracy', 'lantern.sales-org-accuracy', 'lantern.sales-org-sku-accuracy'].includes(
+        queryId,
+      )
+    )
+      Object.assign(result.rows[0], {
+        month: '2026-10-01',
+        region: '华东经销大区',
+        province: '上海',
+        sales_group: 'G01',
+        sales_group_name: '上海组',
+        sku: 'TY01',
+        category: '汤圆',
+        shipped_qty: 90,
+        submitted_plan_qty: 100,
+        missing_ship_plan: 0,
+      });
+    if (queryId === 'lantern.product-directory')
+      Object.assign(result.rows[0], {
+        sku: 'TY01',
+        product_class: '基础',
+        material_name: '汤圆甲',
+      });
+    return result;
+  });
+  await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
+  const dashboard = frame.locator('.lantern-dashboard');
+  const organizationTable = dashboard.getByRole('table', { name: '销售组织明细' });
+  const overview = organizationTable.getByRole('row', { name: /华东经销大区/ });
+  await expect(overview).toContainText('80.00%');
+  await expect(overview).toContainText('90.00%');
+  const regionRows = organizationTable.locator('tr[data-depth="0"] th');
+  const regions = await regionRows.allTextContents();
+  await expect(dashboard.locator('[data-metric="销售预算达成率"]')).toContainText(
+    '上月同期 80.00%',
+  );
+  await expect(dashboard.locator('[data-metric="未开订单量"]')).toContainText(
+    '未开订单来源仅提供当前快照',
+  );
+  for (const [title, value] of [
+    ['销售预算达成率', '80.00%'],
+    ['销售提报达成率', '90.00%'],
+  ]) {
+    await dashboard.getByRole('tab', { name: title, exact: true }).click();
+    await expect(dashboard.getByRole('tablist', { name: '清单维度' })).toHaveCount(0);
+    await expect(regionRows).toHaveText(regions);
+    const organization = dashboard.getByRole('table', { name: '销售组织明细' });
+    await organization
+      .locator('tbody tr')
+      .first()
+      .getByRole('button', { name: /^展开/ })
+      .click();
+    await expect(organization.getByRole('row', { name: /上海/ })).toContainText(value);
+    await organization.getByRole('button', { name: '展开上海', exact: true }).click();
+    await organization.getByRole('button', { name: '展开上海组', exact: true }).click();
+    await organization.getByRole('button', { name: '展开基础', exact: true }).click();
+    await expect(organization.getByRole('row', { name: /TY01/ })).toContainText(value);
+    await expect(organization.getByRole('button', { name: '折叠上海组' })).toHaveCount(1);
+  }
+  assert.ok(calls.some(({ queryId }) => queryId === 'lantern.sales-org-budget'));
+  assert.deepEqual(errors, []);
+});
+
+test('APS 汤圆生产供应链骨架加载后按层展开，同屏保留父行', async (t) => {
+  const initial = Promise.withResolvers();
+  const detail = Promise.withResolvers();
+  t.after(() => {
+    initial.resolve();
+    detail.resolve();
+  });
+  const { frame, calls, page, errors } = await mount(t, 'apsplan', 1280, async (query, result) => {
+    if (query.queryId === 'lantern.production') {
+      await (query.parameters.sku_detail ? detail.promise : initial.promise);
+      Object.assign(result.rows[0], {
+        planned: 100,
+        actual: 90,
+        known_planned: 100,
+        known_actual: 90,
+        records: 1,
+        valid_records: 1,
+        invalid: 0,
+        source_basis: 'MES_QUANTITY',
+        source_date: '20261018',
+      });
+    }
+    if (query.queryId === 'lantern.product-directory')
+      Object.assign(result.rows[0], {
+        sku: 'sku-A-000',
+        category: '汤圆',
+        product_class: '基础',
+        item: '系列甲',
+        material: '物料组甲',
+      });
+    if (query.queryId === 'lantern.fulfillment' && query.parameters.sku_detail)
+      Object.assign(result.rows[0], {
+        sku: 'sku-A-000',
+        category: '汤圆',
+        demand: 100,
+        shortage: 12,
+      });
+    return result;
+  });
+  await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
+  const dashboard = frame.locator('.lantern-dashboard');
+  await dashboard.getByRole('tab', { name: '生产供应链', exact: true }).click();
+  await expect(dashboard.getByRole('status', { name: '工作台加载中' })).toBeVisible();
+  const list = dashboard.getByRole('table', { name: '指标总览商品明细' });
+  await expect(list.getByRole('status', { name: '商品明细加载中' })).toBeVisible();
+  await expect(list.getByText('暂无', { exact: false })).toHaveCount(0);
+  initial.resolve();
+
+  const cards = dashboard.locator('[data-module="production"] .lantern-metric');
+  await expect(cards).toHaveCount(3);
+  const productionCard = dashboard.locator('[data-metric="日排产计划达成率"]');
+  await expect(productionCard.locator('.lantern-period')).toContainText('累计指标');
+  await expect(productionCard.locator('time')).toHaveAttribute('datetime', '2026-10-18');
+  await expect(dashboard.locator('.lantern-selected-range')).toContainText('2026-10-19');
+  const summary = list.getByRole('row', { name: /^汇总/ });
+  await expect(summary).toContainText('90.00');
+  await expect(summary.locator('time')).toHaveAttribute('datetime', '2026-10-18');
+  const tops = await cards.evaluateAll((items) =>
+    items.map((item) => Math.round(item.getBoundingClientRect().top)),
+  );
+  assert.equal(new Set(tops).size, 1);
+  await expect(dashboard.getByRole('region', { name: '汤圆指标分析' })).toContainText('AI 洞察');
+  await expect(dashboard.getByRole('button', { name: /^品类/ })).toHaveCount(0);
+  await expect(dashboard.getByRole('search', { name: '商品筛选' })).toContainText('汤圆');
+
+  await list.getByRole('button', { name: '展开汤圆', exact: true }).click();
+  await expect(list.getByRole('status', { name: '商品明细加载中' })).toBeVisible();
+  await expect(list.getByRole('button', { name: '折叠汤圆', exact: true })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  detail.resolve();
+  for (const parent of ['基础', '系列甲', '物料组甲']) {
+    await list.getByRole('button', { name: `展开${parent}`, exact: true }).press('Enter');
+    await expect(list.getByRole('button', { name: `折叠${parent}`, exact: true })).toBeVisible();
+  }
+  const sku = list.getByRole('row', { name: /sku-A-000/ });
+  await expect(sku).toBeVisible();
+  await expect(sku.locator('time')).toHaveAttribute('datetime', '2026-10-18');
+  await expect(list.getByRole('button', { name: '折叠汤圆', exact: true })).toBeVisible();
+  await list.getByRole('button', { name: '折叠汤圆', exact: true }).press('Enter');
+  await expect(list.getByRole('row', { name: /sku-A-000/ })).toHaveCount(0);
+  await expect(list.getByRole('button', { name: '展开汤圆', exact: true })).toBeFocused();
+  assert.equal(
+    calls.filter(
+      ({ queryId, parameters }) => queryId === 'lantern.production' && parameters.sku_detail,
+    ).length,
+    1,
+  );
+  assert.ok(
+    calls
+      .filter(({ queryId }) => queryId === 'lantern.production')
+      .every(({ parameters }) => parameters.product_category === '汤圆'),
+  );
+  await page.setViewportSize({ width: 390, height: 850 });
+  await expect(dashboard.getByRole('searchbox', { name: 'SKU', exact: true })).toBeVisible();
+  await expect
+    .poll(
+      async () =>
+        new Set(
+          await cards.evaluateAll((items) =>
+            items.map((item) => Math.round(item.getBoundingClientRect().top)),
+          ),
+        ).size,
+    )
+    .toBe(3);
+  assert.deepEqual(errors, []);
+});
+
 for (const width of [1280, 390])
   test(`APS board sticky rows remain usable at ${width}px`, async (t) => {
     const { frame, errors } = await mount(t, 'apsplan', width);
@@ -2584,8 +3655,6 @@ test('FC model insight stays independent of cards, tabs and list paging', async 
         finish = resolve;
       }),
   );
-  const list = frame.getByRole('region', { name: '补货确认', exact: true });
-  await expect(list.locator('tbody tr')).toHaveCount(10);
   const insight = frame.getByRole('region', { name: 'AI 洞察', exact: true });
   await expect(insight).toContainText('AI 洞察生成中');
   await expect.poll(() => typeof finish).toBe('function');
@@ -2594,6 +3663,9 @@ test('FC model insight stays independent of cards, tabs and list paging', async 
   assert.equal(evidence.rankings.complete, false);
   assert.equal(evidence.aging.days91PlusQty, null);
   const before = insightCalls.length;
+  await frame.getByRole('button', { name: '操作管理', exact: true }).click();
+  const list = frame.getByRole('region', { name: '补货确认', exact: true });
+  await expect(list.locator('tbody tr')).toHaveCount(10);
   await list.getByRole('button', { name: '下一页', exact: true }).click();
   await expect(
     list.getByRole('spinbutton', { name: 'sku-A-010实际补货量', exact: true }),
@@ -2603,14 +3675,17 @@ test('FC model insight stays independent of cards, tabs and list paging', async 
     frame.getByRole('region', { name: '分仓计划', exact: true }).locator('tbody tr'),
   ).toHaveCount(10);
   assert.equal(insightCalls.length, before);
+  await frame.getByRole('button', { name: '运营管理', exact: true }).click();
   finish({
     answer: '整体库存处于已核实范围。\n当前只确认分仓结构。建议今日复核缺口【待人工确认】。',
   });
-  await expect(insight.locator('p')).toHaveText(
+  await expect(insight.locator('summary')).toHaveText(
     '整体库存处于已核实范围。 当前只确认分仓结构。建议今日复核缺口【待人工确认】。',
   );
   await expect(insight.getByText('经营洞察', { exact: true })).toHaveCount(0);
-  await expect(insight.getByRole('button')).toHaveCount(0);
+  await expect(insight.locator('summary')).toHaveCSS('white-space', 'nowrap');
+  await insight.locator('summary').press('Enter');
+  await expect(insight.locator('summary')).toHaveCSS('white-space', 'normal');
   assert.deepEqual(errors, []);
 });
 
@@ -2622,24 +3697,28 @@ test('FC model failure leaves stock cards and ten-row list available', async (t)
     '-',
   );
   await expect(frame.locator('[data-overview-cards="fc"] article')).toHaveCount(5);
+  await frame.getByRole('button', { name: '操作管理', exact: true }).click();
   await expect(
     frame.getByRole('region', { name: '补货确认', exact: true }).locator('tbody tr'),
   ).toHaveCount(10);
   assert.deepEqual(errors, []);
 });
 
-test('FC current orders loading stays square within its panel', async (t) => {
+test('FC current orders loading preserves headers and animates only the table body', async (t) => {
   const { frame } = await mount(t, 'fc', 1280, (query, result) =>
     query.queryId === 'branch-current-orders.page' ? new Promise(() => {}) : result,
   );
+  await frame.getByRole('button', { name: '操作管理', exact: true }).click();
   await frame
     .getByRole('navigation', { name: '库存业务页签' })
     .getByRole('button', { name: '当前订单', exact: true })
     .click();
   const loading = frame.getByRole('status', { name: '当前订单加载中' });
   await expect(loading).toBeVisible();
-  await expect(loading).toHaveCSS('border-radius', '0px');
-  await expect(loading).toHaveCSS('border-top-width', '0px');
+  const table = loading.locator('xpath=ancestor::table[1]');
+  await expect(table.locator('thead')).toBeVisible();
+  await expect(table.locator('tbody tr[aria-hidden=true]:has([data-skeleton-bar])')).toHaveCount(3);
+  await expect(table.locator('tbody [role=status]')).toHaveCount(1);
 });
 
 test('QLL category loading stays square within its panel', async (t) => {
@@ -2652,7 +3731,7 @@ test('QLL category loading stays square within its panel', async (t) => {
   await expect(loading).toHaveCSS('border-top-width', '0px');
 });
 
-test('dealer inventory tabs use square embedded loading', async (t) => {
+test('dealer inventory tabs preserve headers and animate only the table body', async (t) => {
   const { frame } = await mount(t, 'dealer', 1280, (query, result) =>
     query.queryId.startsWith('dealer.stock.') &&
     (query.queryId.endsWith('.atomic') || query.queryId.endsWith('.count'))
@@ -2663,8 +3742,12 @@ test('dealer inventory tabs use square embedded loading', async (t) => {
     await frame.getByRole('tab', { name: tab, exact: true }).click();
     const loading = frame.getByRole('status', { name: '表格加载中' });
     await expect(loading).toBeVisible();
-    await expect(loading).toHaveCSS('border-radius', '0px');
-    await expect(loading).toHaveCSS('border-top-width', '0px');
+    const table = loading.locator('xpath=ancestor::table[1]');
+    await expect(table.locator('thead')).toBeVisible();
+    await expect(table.locator('tbody tr[aria-hidden=true]:has([data-skeleton-bar])')).toHaveCount(
+      3,
+    );
+    await expect(table.locator('tbody [role=status]')).toHaveCount(1);
   }
 });
 
@@ -2672,7 +3755,7 @@ for (const [view, label] of [
   ['年度视角', '2026年'],
   ['月度视角', '2026年10月'],
   ['周度视角', /2026年10月.*W43/],
-  ['日度视角', '2026年10月20日'],
+  ['日度视角', '2026年10月19日'],
 ])
   test(`APS intelligent workspace stays monthly independently of board: ${view}`, async (t) => {
     const { frame, errors, calls } = await mount(t, 'apsplan', 1280);
@@ -2699,7 +3782,7 @@ for (const [view, label] of [
           (q) =>
             q.queryId === 'overview.production' &&
             q.parameters.start === '20260901' &&
-            q.parameters.end_exclusive === '20260921',
+            q.parameters.end_exclusive === '20260920',
         ),
       )
       .toBe(true);
@@ -2742,6 +3825,11 @@ test('APS list expansion keeps loaded rows and collapse does not reread the work
   const table = frame.locator('#category-operations .category-drill-table');
   const row = table.locator('.category-level').filter({ hasText: '汤圆' });
   await expect(row).toHaveCount(1);
+  await frame.getByRole('tab', { name: '品类维度', exact: true }).click();
+  await expect
+    .poll(() => calls.some((query) => query.queryId === 'drill.product.production'))
+    .toBe(true);
+  await expect(frame.locator('main.main-content')).toHaveAttribute('aria-busy', 'false');
   const before = await row.textContent();
   const count = calls.length;
   const budgets = () => calls.filter((q) => q.queryId === 'page.budget-performance').length;
@@ -2754,7 +3842,7 @@ test('APS list expansion keeps loaded rows and collapse does not reread the work
   await expect(
     frame
       .locator('article.period-kpi-card')
-      .filter({ hasText: '生产计划达成率' })
+      .filter({ hasText: '日排产计划达成率' })
       .locator('.kpi-value strong'),
   ).not.toHaveText('-');
   hold = false;
@@ -2762,13 +3850,13 @@ test('APS list expansion keeps loaded rows and collapse does not reread the work
   await expect(frame.locator('main.main-content')).toHaveAttribute('aria-busy', 'false');
   assert.ok(calls.length > count, 'new branch still reads its own detail');
   assert.equal(budgets(), initialBudgets, 'branch expansion must not reread unrelated budget data');
+  await expect(table.locator('.item-level').filter({ hasText: '测试品项' })).toBeVisible();
   const loadedCount = calls.length;
   await row.locator('.category-drill-toggle').click();
   await expect(row).toHaveAttribute('aria-expanded', 'false');
   await row.locator('.category-drill-toggle').click();
   await expect(row).toHaveAttribute('aria-expanded', 'true');
   assert.equal(calls.length, loadedCount, 'collapse/reopen must reuse the loaded branch');
-  await expect(table.locator('.item-level').filter({ hasText: '测试品项' })).toBeVisible();
   await frame.locator('body').evaluate(() => window.dispatchEvent(new Event('gea-page-refresh')));
   await expect.poll(budgets).toBeGreaterThan(initialBudgets);
   await expect(frame.locator('main.main-content')).toHaveAttribute('aria-busy', 'false');
@@ -2826,7 +3914,7 @@ for (const dimension of ['品类维度', '基地维度'])
       if (width === 1280)
         await frame
           .locator(base ? '#base' : '#category-operations')
-          .getByRole('tab', { name: '生产计划达成率', exact: true })
+          .getByRole('tab', { name: '日排产计划达成率', exact: true })
           .click();
       const table = frame.locator(
         base ? '#base .base-drill-table' : '#category-operations .category-drill-table',
@@ -2901,7 +3989,7 @@ for (const dimension of ['品类维度', '基地维度'])
       await tabs.getByRole('tab', { name: '订单缺货量', exact: true }).click();
       await expect(materialLoading).toHaveCount(0);
       await expect(item).not.toHaveAttribute('aria-busy', 'true');
-      await tabs.getByRole('tab', { name: '生产计划达成率', exact: true }).click();
+      await tabs.getByRole('tab', { name: '日排产计划达成率', exact: true }).click();
       await expect(materialLoading).toHaveCount(0);
       await expect(item).toHaveAttribute('aria-busy', 'true');
       if (process.env.AGENT_LAYOUT_EVIDENCE) {
@@ -2994,7 +4082,7 @@ for (const width of [1280, 760])
     await expect(pager).toBeVisible();
     await expect(table.locator('.material-level')).toHaveCount(10);
     await expect(pager.getByText('共 21 条')).toHaveCSS('font-size', '12px');
-    await expect(pager.getByRole('button', { name: '下一页' })).toHaveCSS('height', '36px');
+    await expect(pager.getByRole('button', { name: '下一页' })).toHaveCSS('height', '32px');
     await table.evaluate((el) => (el.scrollLeft = el.scrollWidth));
     await expect
       .poll(() =>

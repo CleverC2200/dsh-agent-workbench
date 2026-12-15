@@ -29,10 +29,18 @@ test('base changes and closed details cannot retain or publish obsolete query re
   const table = (base) => ({
     columns: [
       { key: 'category', label: '品类' },
+      { key: 'warning', label: '预警标志' },
       { key: 'current', label: '库存' },
       { key: 'scope', label: '范围' },
     ],
-    rows: [{ category: '汤圆', current: base === '华东' ? 100 : 200, scope: `${base}品类` }],
+    rows: [
+      {
+        category: '汤圆',
+        warning: '缺货',
+        current: base === '华东' ? 100 : 200,
+        scope: `${base}品类`,
+      },
+    ],
   });
   const workspace = (bases) => ({
     title: '基地库存',
@@ -52,11 +60,13 @@ test('base changes and closed details cannot retain or publish obsolete query re
     table: {
       columns: [
         { key: 'base', label: '基地' },
+        { key: 'warning', label: '预警标志' },
         { key: 'current', label: '库存' },
       ],
       rows: (bases ?? ['华东', '华南']).map((base) => ({
         base,
         level: base,
+        warning: base === '华东' ? '正常' : '库存偏低',
         current: base === '华东' ? 100 : 200,
       })),
     },
@@ -75,19 +85,40 @@ test('base changes and closed details cannot retain or publish obsolete query re
       stockRangeTest.overviewCalls.push({ bases, signal, onProgress });
       if (bases?.[0] === stockRangeTest.overviewHold)
         return new Promise((resolve) =>
-          stockRangeTest.overviewWaiters.push(() => resolve(workspace(bases))),
+          stockRangeTest.overviewWaiters.push((value = workspace(bases)) => resolve(value)),
         );
       return workspace(bases);
     },
     tabs: (_ref, base, category, tab, _op, signal) => {
+      const { columns, rows } = table(base);
       const result = {
-        [tab]: {
-          ...table(base),
-          rows: table(base).rows.map((row) => ({ ...row, level: category ? 'SKU-1' : '汤圆' })),
-        },
+        [tab]:
+          tab === '货龄结构'
+            ? {
+                columns: [{ key: 'level', label: '基地' }, ...columns.slice(1)],
+                rows: [
+                  { level: '华东', warning: '滞库', current: 100 },
+                  { level: '华南', warning: '正常', current: 200 },
+                ],
+              }
+            : {
+                columns,
+                rows: category
+                  ? rows.map((row) => ({ ...row, level: 'SKU-1' }))
+                  : [
+                      ...rows.map((row) => ({ ...row, level: row.category })),
+                      { category: '粽子', level: '粽子', warning: '库存偏高', current: 5 },
+                      { category: '未分类', level: '未分类', warning: '无目标', current: 1 },
+                      { category: '其他', level: '其他', warning: '-', current: 2 },
+                    ],
+              },
       };
       stockRangeTest.queries.push({ base, category, tab, signal });
-      if (stockRangeTest.hold?.base === base && Boolean(category) === stockRangeTest.hold.detail)
+      if (
+        stockRangeTest.hold &&
+        stockRangeTest.hold.base === base &&
+        Boolean(category) === stockRangeTest.hold.detail
+      )
         return new Promise((done) => stockRangeTest.deferred.push(() => done(result)));
       return Promise.resolve(result);
     },
@@ -105,7 +136,7 @@ test('base changes and closed details cannot retain or publish obsolete query re
   const bundle = await build({
     stdin: {
       contents:
-        "export {InventoryOperationsWorkbench} from './business/inventory-aqkc/source/inventory-light-plugins/src/pages/aqkc.tsx';export {mountBusinessFetch} from './business/inventory-aqkc/source/inventory-light-plugins/src/native/api.ts';export * from './business/inventory-aqkc/source/inventory-light-plugins/src/native/context.ts';",
+        "export {freezeGroups} from './business/inventory-aqkc/source/inventory-light-plugins/src/pages/freeze-products.tsx';export {InventoryOperationsWorkbench} from './business/inventory-aqkc/source/inventory-light-plugins/src/pages/aqkc.tsx';export {mountBusinessFetch} from './business/inventory-aqkc/source/inventory-light-plugins/src/native/api.ts';export * from './business/inventory-aqkc/source/inventory-light-plugins/src/native/context.ts';",
       resolveDir: process.cwd(),
     },
     bundle: true,
@@ -114,7 +145,7 @@ test('base changes and closed details cannot retain or publish obsolete query re
     format: 'esm',
     platform: 'node',
     jsx: 'automatic',
-    loader: { '.css': 'empty', '.module.css': 'empty' },
+    loader: { '.css': 'empty', '.module.css': 'local-css' },
     define: { PLUGIN_ID: '"aqkc"' },
     plugins: [
       {
@@ -150,8 +181,29 @@ test('base changes and closed details cannot retain or publish obsolete query re
     ],
   });
   page = await import(
-    'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64')
+    'data:text/javascript;base64,' +
+      Buffer.from(bundle.outputFiles.find((file) => file.path.endsWith('.mjs')).text).toString(
+        'base64',
+      )
   );
+  const row = { base: '示例基地', sku: 'SKU' };
+  const plant = (plant, code = '') => ({ plant, code, kind: 'confirmed', canChange: true });
+  const pair = [
+    { ...row, plant: '3001' },
+    { ...row, plant: 'S101' },
+  ];
+  assert.deepEqual(page.freezeGroups(row, [plant('3001'), plant('S101')]), [
+    { action: 'freeze', items: pair },
+  ]);
+  assert.deepEqual(page.freezeGroups(row, [plant('3001', '04'), plant('S101', '04')]), [
+    { action: 'unfreeze', items: pair },
+  ]);
+  assert.deepEqual(page.freezeGroups(row, [plant('3001'), plant('S101', '04')]), [
+    { action: 'freeze', items: [pair[0]] },
+    { action: 'unfreeze', items: [pair[1]] },
+  ]);
+  assert.deepEqual(page.freezeGroups(row, [plant('3001'), { plant: 'S101', kind: 'failed' }]), []);
+  assert.deepEqual(page.freezeGroups(row, [plant('3001'), plant('S101', 'Z2')]), []);
   root = createRoot(container);
   const settle = () =>
     React.act(async () => {
@@ -162,6 +214,17 @@ test('base changes and closed details cannot retain or publish obsolete query re
       await stockRangeTest.handlers.filter(args);
     });
     await settle();
+  };
+  const assertWarning = (name, label, tone) => {
+    const row = [...container.querySelectorAll('#inventory-table-content tbody tr')].find(
+      (row) => row.cells[0]?.textContent === name,
+    );
+    assert.ok(row, name);
+    const cell = row.cells[1];
+    assert.equal(cell.textContent, label);
+    const dot = cell.querySelector('span[aria-hidden="true"]');
+    if (tone) assert.match(dot?.className ?? '', new RegExp(`(?:^|_)${tone}(?:\\s|$)`));
+    else assert.equal(dot, null);
   };
   {
     await page.mountBusinessFetch();
@@ -175,7 +238,16 @@ test('base changes and closed details cannot retain or publish obsolete query re
     assert.equal(scope.title, '固定10月样本');
     assert.match(scope.textContent, /目标月份：2026-10/);
     assert.match(scope.textContent, /版本：10月滚动版/);
+    assertWarning('华东', '正常', 'green');
+    assertWarning('华南', '库存偏低', 'amber');
+    await filter({ tab: '货龄结构' });
+    assertWarning('华东', '滞库', 'amber');
+    assertWarning('华南', '正常', 'green');
     await filter({ bases: ['华东基地'], tab: '品类结构' });
+    assertWarning('汤圆', '缺货', 'red');
+    assertWarning('粽子', '库存偏高', 'amber');
+    assertWarning('未分类', '无目标', 'gray');
+    assertWarning('其他', '-', null);
     assert.ok(container.textContent.includes('华东品类'));
     await filter({ bases: ['华南基地'] });
     assert.ok(container.textContent.includes('华南品类'));
@@ -292,7 +364,13 @@ test('base changes and closed details cannot retain or publish obsolete query re
     );
     await React.act(async () => scoped.onProgress(workspace(['华东'])));
     await settle();
-    assert.equal(page.pageContext().parts.stockOverview.rows[0].level, '华东');
+    const cards = container.querySelector('[data-overview-cards="aqkc"]');
+    assert.equal(cards.getAttribute('aria-busy'), 'true');
+    assert.equal(container.querySelectorAll('progress').length, 0);
+    assert.doesNotMatch(container.textContent, /正在加载基地库存指标/);
+    assert.match(cards.textContent, /100件/);
+    assert.equal(page.pageContext().parts.queryState.state, 'loading');
+    assert.equal(page.pageContext().parts.stockOverview.rows, undefined);
     const insightCount = stockRangeTest.insightCalls.length;
     await React.act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
@@ -317,13 +395,22 @@ test('base changes and closed details cannot retain or publish obsolete query re
       'national progress must not restart selected-base queries',
     );
     assert.equal(scoped.signal.aborted, false);
-    assert.equal(page.pageContext().parts.stockOverview.rows[0].level, '华东');
+    assert.equal(cards.getAttribute('aria-busy'), 'true');
+    assert.match(cards.textContent, /100件/);
+    assert.equal(page.pageContext().parts.stockOverview.rows, undefined);
+    await React.act(async () => scoped.onProgress(workspace(['华东']), 'over60-skus'));
+    await settle();
+    assert.equal(cards.getAttribute('aria-busy'), 'false');
+    assert.match(cards.textContent, /100件/);
+    assert.equal(page.pageContext().parts.queryState.state, 'loading');
+    assert.equal(page.pageContext().parts.stockOverview.rows, undefined);
+    assert.equal(stockRangeTest.insightCalls.length, insightCount);
     await filter({ bases: ['华南基地'], tab: '基地结构' });
     assert.equal(scoped.signal.aborted, true);
     await React.act(async () => {
       window.dispatchEvent(
         new CustomEvent('aqkc-dashboard-progress', {
-          detail: { workspace: workspace(['华东']), bases: ['华东'] },
+          detail: { workspace: workspace(['华东']), pending: 'over60-skus', bases: ['华东'] },
         }),
       );
       stockRangeTest.overviewWaiters.shift()();
@@ -331,5 +418,53 @@ test('base changes and closed details cannot retain or publish obsolete query re
     await settle();
     assert.equal(page.pageContext().parts.stockOverview.rows[0].level, '华南');
     assert.equal(page.pageContext().parts.queryState.scope, '华南基地');
+
+    stockRangeTest.overviewHold = '华南';
+    const beforeRefresh = stockRangeTest.overviewCalls.length;
+    await React.act(async () =>
+      root.render(React.createElement(page.InventoryOperationsWorkbench, { readRevision: 1 })),
+    );
+    await settle();
+    const refreshing = stockRangeTest.overviewCalls
+      .slice(beforeRefresh)
+      .find(({ bases }) => bases?.[0] === '华南');
+    assert.ok(refreshing);
+    const updated = workspace(['华南']);
+    const refreshedCards = () => container.querySelector('[data-overview-cards="aqkc"]');
+    updated.kpis[0].value = '300';
+    await React.act(async () => refreshing.onProgress(updated, 'overview'));
+    assert.match(refreshedCards().textContent, /200件/);
+    assert.equal(refreshedCards().getAttribute('aria-busy'), 'true');
+    assert.equal(container.querySelectorAll('progress').length, 0);
+    assert.doesNotMatch(container.textContent, /正在加载基地库存指标/);
+    await React.act(async () => refreshing.onProgress(updated, 'over60-skus'));
+    assert.match(refreshedCards().textContent, /300件/);
+    assert.equal(refreshedCards().getAttribute('aria-busy'), 'false');
+    assert.equal(page.pageContext().parts.queryState.state, 'loading');
+    await React.act(async () => stockRangeTest.overviewWaiters.shift()(updated));
+    await settle();
+    assert.equal(page.pageContext().parts.queryState.state, 'ready');
+    const freezeTab = () => container.querySelector('[id="inventory-tab-周转天数冻结产品"]');
+    const checkVisibility = async (sapCatalog) => {
+      await React.act(async () =>
+        root.render(
+          React.createElement(page.InventoryOperationsWorkbench, { readRevision: 1, sapCatalog }),
+        ),
+      );
+      await settle();
+    };
+    assert.equal(freezeTab(), null);
+    await checkVisibility(async () => ({ mode: 'turnover' }));
+    assert.equal(freezeTab(), null);
+    await checkVisibility(async () => ({ mode: 'catalog', products: [], visible: true }));
+    assert.equal(freezeTab()?.getAttribute('role'), 'tab');
+    await checkVisibility(async () => {
+      throw Error('无权限');
+    });
+    assert.equal(freezeTab(), null);
+    assert.equal(
+      container.querySelector('[role="tab"][aria-selected="true"]').textContent,
+      '基地结构',
+    );
   }
 });

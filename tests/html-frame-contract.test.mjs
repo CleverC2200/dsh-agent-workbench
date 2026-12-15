@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { delimiter } from 'node:path';
 import { build } from 'esbuild';
 import { readFile } from './helpers/prepared-assets.mjs';
 import { chromium, expect } from '@playwright/test';
 
-// Workbench owns the presentation; the fixture supplies only public Core and fetch contracts.
 const { outputFiles } = await build({
+  nodePaths: (process.env.WORKBENCH_BROWSER_NODE_PATH ?? '').split(delimiter).filter(Boolean),
   stdin: {
     contents: `
 import React,{useSyncExternalStore} from 'react';
@@ -29,7 +30,7 @@ window.fetch=async(url,options)=>{
     return Response.json({owner:'owner-'+input.sessionId,binding:{surface:'gea-html-inventory-fixture',tool:'gea_plugin_page_apply'}});
   }
   if(input.operation==='events'&&window.failEvents)return Response.json({error:'页面连接已断开'},{status:503});
-  return Response.json(input.operation==='events'?(window.nextEvents?.splice(0)??[]):input.operation==='catalog'?{events:[]}:{});
+  return Response.json(input.operation==='events'?(window.nextEvents?.splice(0)??[]):input.operation==='catalog'?{events:window.nextCatalogEvents?.splice(0)??[]}:{});
 };
 const ctx={
   get:()=>undefined,provide(){},
@@ -43,7 +44,7 @@ const ctx={
   inject:(names,fn)=>{if(names.includes('businessAccount'))fn(ctx);},
 };
 const workbench=new WorkbenchController({panel:()=>{},document:()=>{}});
-const page={id:window.testFramePageId??'inventory-fixture',kind:'html',src:'/html',label:'Fixture',pluginId:'inventory-fixture',resourceId:'original'};
+const page={id:window.testFramePageId??'inventory-fixture',kind:window.testFramePageId==='gea-proof'?'native':'html',src:'/html',label:'Fixture',pluginId:'inventory-fixture',resourceId:'original'};
 workbench.registerFrame(page);void workbench.open(page.id);
 window.bind=id=>{mainSession=id;workbench.associateSession(page.id,{sessionId:id,preset:'original',ownerScope:'principal-a',subject:'fixture-user-a'});for(const notify of sessionListeners)notify();};
 window.suspend=()=>workbench.forgetSession(page.id);
@@ -51,11 +52,11 @@ window.publishTheme=next=>{snapshot=next;for(const listener of themeListeners)li
 window.themeListenerCount=()=>themeListeners.size;
 mountFramePresentation(ctx,()=>undefined,key=>window.testFrameTranslations?.[key]??key,workbench);
 const root=createRoot(document.getElementById('app'));
-const inputActions={captureInsertion:()=>({start:0,end:0,draftRev:0}),insertText:()=>true,persistDraft:()=>{}};
+const inputActions={setDraft:text=>{document.querySelector('[aria-label="public draft fixture"]').value=text;window.calls.push({draft:text});},captureInsertion:()=>({start:0,end:0,draftRev:0}),insertText:()=>true,persistDraft:()=>{}};
 function Main(){
  const sessionId=useSyncExternalStore(listener=>{sessionListeners.add(listener);return()=>sessionListeners.delete(listener);},()=>mainSession);
  const state=useSyncExternalStore(workbench.subscribe,workbench.getSnapshot);
- return <Document page={page} active={true} useSessions={select=>select({byId:{}})} sessionId={sessionId} inputActions={inputActions} useProjection={()=>'original'} useSession={select=>select({openState:'open'})} renderSlot={()=> <textarea aria-label="public draft fixture" defaultValue=""/>}/>;
+ return <Document page={page} active={true} useSessions={select=>select({byId:{}})} sessionId={sessionId} inputActions={inputActions} useProjection={()=>'original'} useSession={select=>select({openState:'open'})} renderSlot={()=> <>{['gea-proof','reporting-fixture'].includes(page.id)&&<Conversation page={page.id} renderFactorySlot={(_name,_options,extension)=>{const Views=extension.slots.views;return <Views inputActions={inputActions} useSession={select=>select({blank:false,running:false,promptAttempted:false})} renderSlot={()=> <article>历史消息</article>}/>;}}/>}<textarea aria-label="public draft fixture" defaultValue=""/></>}/>;
 }
 window.unmount=()=>{root.unmount();effects.reverse().forEach(off=>off());};
 root.render(<Main/>);window.bind('session-1');
@@ -86,7 +87,10 @@ window.request=(id,method,parameters={},session=context.session)=>port.postMessa
 </script>`;
 
 async function fixture(t, pageId = 'inventory-fixture', frameHtml, translations) {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.GEA_TEST_CHROMIUM,
+  });
   t.after(() => browser.close());
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
@@ -119,6 +123,16 @@ async function fixture(t, pageId = 'inventory-fixture', frameHtml, translations)
   return { page, child, errors, loads: () => loads };
 }
 
+async function disconnect(page) {
+  await page.evaluate(() => {
+    window.failEvents = true;
+  });
+  await expect(page.getByRole('alert').filter({ hasText: '页面连接已断开' })).toBeVisible();
+  await page.evaluate(() => {
+    window.failEvents = false;
+  });
+}
+
 test('MPS reconnect success stays on one line outside the crowded toolbar and dismisses automatically', async (t) => {
   const { page, errors } = await fixture(t, 'plan-category-production', undefined, {
     pageReconnect: '重新连接页面能力',
@@ -128,7 +142,8 @@ test('MPS reconnect success stays on one line outside the crowded toolbar and di
   await page.addStyleTag({ content: '.gea-page-toolbar-seat { width: 420px; }' });
   await page.evaluate(() => window.finishOpen('session-1'));
   const retry = page.getByRole('button', { name: '重新连接页面能力', exact: true });
-  await expect(retry).toBeEnabled();
+  await expect(retry).toHaveCount(0);
+  await disconnect(page);
   await retry.click();
   const notice = page.getByRole('status');
   await expect(notice).toHaveText('页面已重新连接');
@@ -140,9 +155,7 @@ test('MPS reconnect success stays on one line outside the crowded toolbar and di
   assert.ok(geometry.height <= 30, `success notice wraps to ${geometry.height}px`);
   assert.ok(geometry.top >= geometry.bottom, 'success notice must not squeeze toolbar actions');
   await expect(notice).toBeHidden({ timeout: 5000 });
-  await expect(retry).toBeEnabled();
-  await retry.click();
-  await expect(notice).toBeVisible();
+  await expect(retry).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
   assert.deepEqual(errors, []);
 });
@@ -151,8 +164,9 @@ test('MPS reconnect replaces the owned frame, releases the old connection and pr
   const { page, errors, loads } = await fixture(t, 'plan-category-production');
   await page.evaluate(() => window.finishOpen('session-1'));
   const retry = page.getByRole('button', { name: 'pageReconnect', exact: true });
-  await expect(retry).toBeEnabled();
+  await expect(retry).toHaveCount(0);
   await page.getByLabel('public draft fixture').fill('重连保留的会话草稿');
+  await disconnect(page);
   const before = loads();
   await retry.click();
   await expect(page.getByRole('status')).toContainText('pageReconnected');
@@ -165,9 +179,13 @@ test('MPS reconnect replaces the owned frame, releases the old connection and pr
   assert.deepEqual(errors, []);
 });
 
-test('the MPS refresh receipt reaches the Host before reload and its new page reconnects', async (t) => {
+test('the MPS refresh action reaches the Host without replacing the page connection', async (t) => {
   const author = await build({
-    entryPoints: ['static/mps/source/context.js'],
+    stdin: {
+      contents:
+        "import { registerMpsRefresh } from './static/mps/source/context.js'; registerMpsRefresh(() => { document.body.dataset.refreshed = 'yes'; });",
+      resolveDir: process.cwd(),
+    },
     bundle: true,
     write: false,
     format: 'iife',
@@ -189,30 +207,37 @@ test('the MPS refresh receipt reaches the Host before reload and its new page re
   const before = loads();
   await page.getByLabel('public draft fixture').fill('刷新时保留的会话草稿');
   await page.evaluate(() => {
-    window.nextEvents = [
-      { type: 'invoke', session: 'session-1', id: 'mps-refresh', name: 'refresh', arguments: {} },
+    window.nextCatalogEvents = [
+      { type: 'TOOL_CALL_START', toolCallId: 'mps-refresh', toolCallName: 'gea_plugin_page_apply' },
+      {
+        type: 'TOOL_CALL_ARGS',
+        toolCallId: 'mps-refresh',
+        delta: JSON.stringify({
+          kind: 'invoke',
+          target: 'control:refresh',
+          reason: '刷新当前步骤',
+        }),
+      },
+      { type: 'TOOL_CALL_END', toolCallId: 'mps-refresh' },
     ];
   });
   await expect
     .poll(() =>
       page.evaluate(
         () =>
-          calls.find((call) => call.operation === 'reply' && call.parameters?.id === 'mps-refresh')
-            ?.parameters.result,
+          calls
+            .flatMap((call) => call.parameters?.toolMessages ?? [])
+            .find((message) => message.toolCallId === 'mps-refresh')?.content,
       ),
     )
-    .toEqual({ reloadScheduled: true });
-  await expect.poll(() => loads()).toBe(before + 1);
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          calls.filter(
-            (call) => call.operation === 'register' && call.parameters?.name === 'refresh',
-          ).length,
-      ),
-    )
-    .toBe(2);
+    .toBe(JSON.stringify({ toolCallId: 'mps-refresh', applied: true }));
+  await expect(page.frameLocator('iframe').locator('body')).toHaveAttribute(
+    'data-refreshed',
+    'yes',
+  );
+  assert.equal(loads(), before);
+  assert.deepEqual(await page.evaluate(() => opens), ['session-1']);
+  assert.equal(await page.evaluate(() => calls.some((call) => call.operation === 'close')), false);
   await expect(page.getByLabel('public draft fixture')).toHaveValue('刷新时保留的会话草稿');
   assert.deepEqual(errors, []);
 });
@@ -236,14 +261,8 @@ test('MPS reconnect reopens the owned Session after a lost channel', async (t) =
   const { page, errors } = await fixture(t, 'plan-category-production');
   await page.evaluate(() => window.finishOpen('session-1'));
   const retry = page.getByRole('button', { name: 'pageReconnect', exact: true });
-  await expect(retry).toBeEnabled();
-  await page.evaluate(() => {
-    window.failEvents = true;
-  });
-  await expect(page.getByRole('alert')).toContainText('页面连接已断开');
-  await page.evaluate(() => {
-    window.failEvents = false;
-  });
+  await expect(retry).toHaveCount(0);
+  await disconnect(page);
   await retry.click();
   await expect(page.getByRole('status')).toContainText('pageReconnected');
   await expect.poll(() => page.evaluate(() => opens.length)).toBe(2);
@@ -258,7 +277,7 @@ test('MPS reconnect restores the actual product input and the unsent Conversatio
   );
   await page.evaluate(() => window.finishOpen('session-1'));
   const retry = page.getByRole('button', { name: 'pageReconnect', exact: true });
-  await expect(retry).toBeEnabled();
+  await expect(retry).toHaveCount(0);
   const frame = page.frameLocator('iframe');
   await frame.getByLabel('选择产品关系CSV或Excel', { exact: true }).setInputFiles({
     name: 'reconnect-products.csv',
@@ -270,6 +289,7 @@ test('MPS reconnect restores the actual product input and the unsent Conversatio
   const products = frame.getByRole('region', { name: '产品明细', exact: true });
   await expect(products.locator('tbody tr')).toHaveCount(1);
   await page.getByLabel('public draft fixture').fill('实际MPS重连前未发送的草稿');
+  await disconnect(page);
   await retry.click();
   await expect(page.getByRole('status')).toContainText('pageReconnected');
   await expect(products.locator('tbody tr')).toHaveCount(1);
@@ -456,7 +476,10 @@ test('theme subscription uses the current owned port and releases listeners with
 });
 
 test('the shipped standalone sample renders its four rows without an invented business lease or Session', async (t) => {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.GEA_TEST_CHROMIUM,
+  });
   t.after(() => browser.close());
   const page = await browser.newPage();
   const errors = [];
@@ -479,5 +502,124 @@ test('the shipped standalone sample renders its four rows without an invented bu
   await expect(page.locator('body')).toHaveCSS('font-size', '17px');
   await expect(page.locator('#rows tr')).toHaveCount(4);
   assert.deepEqual(requests, ['/sample']);
+  assert.deepEqual(errors, []);
+});
+
+const quickSnapshot = {
+  agent: 'sales-approval',
+  scope: '2026年12月',
+  selection: 'selected',
+  rows: [
+    {
+      name: '华南',
+      facts: {
+        progress: { label: '月提报达成', display: '77.3%' },
+        plan: { label: '月计划', display: '−¥1,234.50' },
+        target: { label: '月度目标', display: '¥743.01万' },
+      },
+    },
+  ],
+};
+
+test('owned native snapshots update capsules with history present and reject stale or foreign messages', async (t) => {
+  const { page, child, errors } = await fixture(
+    t,
+    'gea-proof',
+    `<script>
+    addEventListener('message',event=>{if(event.source===parent&&event.data?.type==='workbench:session'){window.owner=event.data.owner;window.sessionId=event.data.sessionId;}});
+  </script>`,
+  );
+  await page.evaluate(() => window.finishOpen('session-1'));
+  await child.waitForFunction(() => window.owner);
+  const send = (snapshot, sequence, owner) =>
+    child.evaluate(
+      ({ snapshot, sequence, owner }) => {
+        parent.postMessage(
+          {
+            protocol: 'workbench-quick-questions-v1',
+            owner: owner ?? window.owner,
+            sessionId: window.sessionId,
+            sequence,
+            snapshot,
+          },
+          location.origin,
+        );
+      },
+      { snapshot, sequence, owner },
+    );
+  const capsules = page.getByRole('region', { name: '推荐问法' });
+  await send(quickSnapshot, 1);
+  await expect(capsules.getByRole('button')).toHaveCount(4);
+  await expect(page.getByText('历史消息')).toBeVisible();
+  const text = await capsules.getByRole('button').first().textContent();
+  await capsules.getByRole('button').first().click();
+  await expect(page.getByLabel('public draft fixture')).toHaveValue(text);
+  assert.deepEqual(await page.evaluate(() => window.prompts), []);
+  const foreign = {
+    ...quickSnapshot,
+    rows: quickSnapshot.rows.map((row) => ({ ...row, name: '不可显示的旧对象' })),
+  };
+  await send(foreign, 0);
+  await send(foreign, 3, 'wrong-owner');
+  await page.evaluate(
+    (snapshot) =>
+      window.postMessage(
+        {
+          protocol: 'workbench-quick-questions-v1',
+          owner: 'owner-session-1',
+          sessionId: 'session-1',
+          sequence: 4,
+          snapshot,
+        },
+        location.origin,
+      ),
+    foreign,
+  );
+  await expect(capsules.getByRole('button').first()).toHaveText(text);
+  await send(null, 2);
+  await expect(capsules).toHaveCount(0);
+  await send(quickSnapshot, 1);
+  await expect(capsules).toHaveCount(0);
+  await send(quickSnapshot, 3);
+  await expect(capsules.getByRole('button')).toHaveCount(4);
+  await page.evaluate(() => window.bind('session-2'));
+  await expect(capsules).toHaveCount(0);
+  await expect(page.getByLabel('public draft fixture')).toHaveValue(text);
+  assert.deepEqual(errors, []);
+});
+
+test('HTML page context carries reporting display facts through the common capsule and draft path', async (t) => {
+  const { page, child, errors } = await fixture(t, 'reporting-fixture');
+  await page.evaluate(() => window.finishOpen('session-1'));
+  await child.waitForFunction(() => window.port);
+  const reporting = {
+    agent: 'sales-reporting',
+    scope: '客户甲／2026年12月',
+    selection: 'list',
+    rows: [
+      {
+        name: '客户甲的汤圆',
+        facts: {
+          quantity: { label: '确认计划量', display: '1,030 件' },
+          amount: { label: '提报金额', display: '¥83,000.00' },
+          adjustment: { label: '追减', display: '−15 件／−¥1,234.50' },
+        },
+      },
+    ],
+  };
+  await child.evaluate(
+    (snapshot) => window.request('quick-1', 'context', { quickQuestions: snapshot }),
+    reporting,
+  );
+  const capsules = page.getByRole('region', { name: '推荐问法' });
+  await expect(capsules.getByRole('button')).toHaveCount(4);
+  const texts = await capsules.getByRole('button').allTextContents();
+  assert.ok(texts.some((text) => text.includes('1,030 件')));
+  assert.ok(texts.some((text) => text.includes('−15 件／−¥1,234.50')));
+  await capsules.getByRole('button').first().click();
+  await expect(page.getByLabel('public draft fixture')).toHaveValue(texts[0]);
+  assert.deepEqual(await page.evaluate(() => window.prompts), []);
+  await child.evaluate(() => window.request('quick-2', 'context', null));
+  await expect(capsules).toHaveCount(0);
   assert.deepEqual(errors, []);
 });

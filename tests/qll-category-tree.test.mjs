@@ -13,6 +13,7 @@ const output = await build({
   platform: 'node',
   format: 'esm',
 });
+globalThis.window = new EventTarget();
 const { categorySummary, categoryTreeReader, treeRatio } = await import(
   'data:text/javascript;base64,' + Buffer.from(output.outputFiles[0].text).toString('base64')
 );
@@ -33,6 +34,16 @@ test('company categories combine quantities and weights without adding channel s
   });
   assert.equal(result.inventory, 1000);
   assert.equal(result.customer_inventory, 500);
+  assert.equal(result.base_overaged, 0);
+  assert.equal(result.branch_overaged, 0);
+  assert.equal(
+    categorySummary('汤圆', {
+      base: [{ ...row(100, 100, 1000), source_date: '2026-11-18' }],
+      branch: [{ ...row(900, 900, 27000), source_date: '2026-11-19' }],
+    }).inventory,
+    null,
+  );
+
   assert.equal(treeRatio(result.age_sum, result.age_qty), 28);
   assert.equal(categorySummary('汤圆', { base: [row(100, 100, 1000)] }).inventory, null);
   assert.equal(categorySummary('汤圆', { base: [row(100, 100, 1000)], branch: [] }).inventory, 100);
@@ -123,6 +134,20 @@ test('hierarchy uses distinct branch codes and province keys, aggregates before 
   }
 });
 
+test('snapshot tree counts filtered groups and both paths bind organization and SKU filters before aggregation', () => {
+  for (const [id, query] of Object.entries(config.queries)) {
+    if (!id.includes('category-tree.')) continue;
+    assert.equal(query.parameterSpec.gea_p9107.name, 'tree_organization_search');
+    assert.match(query.request.sql, /LOWER\(n\.organization_name\) LIKE LOWER\(:gea_p9107\)/);
+    assert.doesNotMatch(query.request.sql, /:gea_p9100 <> 'sku' OR :gea_p9103 IS NULL/);
+    assert.doesNotMatch(query.request.sql, /OVER\s*\(/i);
+    if (id.startsWith('snapshot.')) {
+      assert.ok(query.resultColumns.includes('tree_total'));
+      assert.match(query.request.sql, /COUNT\(1\) AS tree_total FROM tree_nodes/);
+    }
+  }
+});
+
 test('category snapshots reuse the card read and keep base and branch dates independent', async () => {
   const calls = [];
   const execute = async (_request, options) => {
@@ -190,16 +215,16 @@ test('branch category requests actual movement through the requested day without
 test('base SKU drilldown stays on its authorized materialized rows instead of entering the raw order pool', async () => {
   const daily = JSON.parse(await readFile('business/inventory-qll/sql.config.json', 'utf8'));
   const calls = [];
-  const read = categoryTreeReader(daily, async (_request, options) => {
+  const execute = async (_request, options) => {
     calls.push(options);
     const columns = daily.queries[options.queryId].resultColumns;
-    if (options.queryId === 'summary.bootstrap')
+    if (options.queryId === 'summary.snapshot')
       return {
         rows: [
           {
             batch_id: 'batch',
-            business_date: '2026-11-05',
-            stock_date: '2026-11-04',
+            business_date: '2026-11-30',
+            stock_date: '2026-11-26',
             target_month: '2026-11-01',
           },
         ],
@@ -207,9 +232,9 @@ test('base SKU drilldown stays on its authorized materialized rows instead of en
         rejectedColumns: [],
         configVersion: 'fixed',
       };
-    if (options.queryId === 'snapshot.calendar.target_versions')
+    if (options.queryId === 'summary.base-plan')
       return {
-        rows: [{ month: '2026-11-01', inventory_version: '月初' }],
+        rows: [{ month: '2026-12-01', inventory_version: '滚动' }],
         returnedColumns: columns,
         rejectedColumns: [],
         configVersion: 'fixed',
@@ -225,12 +250,13 @@ test('base SKU drilldown stays on its authorized materialized rows instead of en
       rejectedColumns: [],
       configVersion: 'fixed',
     };
-  });
+  };
+  const read = categoryTreeReader(daily, execute);
   const result = await read(
     'base',
     {
-      date: '2026-11-05',
-      snapshot: '2026-11-04',
+      date: '2026-11-30',
+      snapshot: '2026-11-26',
       level: 'sku',
       category: '馄饨',
       organization: '华南',
@@ -242,6 +268,29 @@ test('base SKU drilldown stays on its authorized materialized rows instead of en
   assert.equal(values.bases_enabled, true);
   assert.deepEqual(values.bases, ['华南']);
   assert.equal(values.order_bases_enabled, false);
+  assert.equal(values.month, '2026-12-01');
+  assert.equal(values.inventory_version, '滚动');
+  assert.equal(values.summary_batch_id, 'batch');
+  const organization = await categoryTreeReader(daily, execute)(
+    'base',
+    { date: '2026-11-30', snapshot: '2026-11-26', level: 'organization' },
+    new AbortController().signal,
+  );
+  assert.equal(organization.targetVersion, '滚动');
+  assert.equal(calls.filter((call) => call.queryId === 'summary.base-plan').length, 1);
+  for (const event of ['gea-page-refresh', 'gea-identity-changed']) {
+    const before = calls.length;
+    window.dispatchEvent(new Event(event));
+    await read(
+      'base',
+      { date: '2026-11-30', snapshot: '2026-11-26', level: 'organization' },
+      new AbortController().signal,
+    );
+    assert.ok(
+      calls.slice(before).some((call) => call.queryId === 'summary.base-plan'),
+      event,
+    );
+  }
 });
 
 test('latest published company snapshot keeps a later as-of read out of raw permission scopes', async () => {
@@ -282,9 +331,9 @@ test('latest published company snapshot keeps a later as-of read out of raw perm
         rejectedColumns: [],
         configVersion: 'fixed',
       };
-    if (options.queryId === 'snapshot.calendar.target_versions')
+    if (options.queryId === 'summary.base-plan')
       return {
-        rows: [{ month: '2026-11-01', inventory_version: '月初' }],
+        rows: [{ month: '2026-11-01', inventory_version: '月初', usable_plan_rows: 1 }],
         returnedColumns: columns,
         rejectedColumns: [],
         configVersion: 'fixed',

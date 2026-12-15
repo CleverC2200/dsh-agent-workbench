@@ -3,13 +3,17 @@ import React, { useEffect, useSyncExternalStore } from 'react';
 import type { SettingsSectionOwnerProps } from '@deepseek-ai/dsh-client-ui-settings/client';
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client';
 import { zh, en } from './client/locales.ts';
-import { Inbox, type InboxViewState } from './client/inbox.tsx';
+import type { InboxViewState } from './client/inbox.tsx';
+import { MessageCenter } from './client/message-center.tsx';
 import {
   DesktopNavigation,
+  createNavigationObservation,
   createNavigationSelection,
   type ReadyNavigation,
 } from './client/desktop-navigation.tsx';
 import { ApiLogCenter } from './workbench/api-log-center.tsx';
+import { SalesPlanDashboard } from './company/sales-plan-dashboard.tsx';
+import { SALES_PLAN_DASHBOARD_ID } from './company/navigation.ts';
 import nativeCss from './client/native-pages.css';
 import apiLogCss from './workbench/api-log.css';
 const PANEL = 'gea-proof' as MainPanelId,
@@ -21,8 +25,29 @@ export function mountBusinessViews(ctx: Context) {
   ctx.inject(['businessAccount'], (scope) => {
     const ctx = scope;
     const identity = scope.businessAccount;
+    function SalesDashboardFrame({ toolbarHost }: { toolbarHost?: HTMLElement | null }) {
+      const accountScope = useSyncExternalStore(identity.subscribe, identity.getSnapshot).scope;
+      return accountScope ? (
+        <SalesPlanDashboard
+          key={accountScope}
+          toolbarHost={toolbarHost}
+          openSalesPlan={() => void ctx.agentWorkbench.open(PANEL)}
+        />
+      ) : (
+        <p role="status">请登录 GEA 后查看销售计划工作台。</p>
+      );
+    }
+    ctx.slots.inject('main', () =>
+      ctx.agentWorkbench.registerFrame({
+        id: SALES_PLAN_DASHBOARD_ID as MainPanelId,
+        label: () => ctx.locale.bind('companyWorkbench')('menuSalesDashboard'),
+        kind: 'local',
+        body: ({ toolbarHost }) => <SalesDashboardFrame toolbarHost={toolbarHost} />,
+        chromeToolbar: true,
+      }),
+    );
     const incoming = createNavigationSelection();
-    const navigationObservation = { deadline: Date.now() + 5000, ended: false };
+    const navigationObservation = createNavigationObservation();
     const inboxViews = new Map<string | null, InboxViewState>();
     const inboxViewListeners = new Set<() => void>();
     const initialInboxView: InboxViewState = { pageNo: 1, readState: '' };
@@ -50,9 +75,10 @@ export function mountBusinessViews(ctx: Context) {
           style={{ height: '100%', overflow: 'auto' }}
         >
           <style>{nativeCss}</style>
-          <Inbox
+          <MessageCenter
             key={accountScope ?? 'unconfirmed'}
             t={t}
+            defaultTab="announcements"
             navigation={navigation?.panel === INBOX ? navigation : null}
             view={view}
             onViewChange={(next) => {
@@ -119,7 +145,7 @@ export function mountBusinessViews(ctx: Context) {
     ctx.slots.inject('main', () =>
       ctx.agentWorkbench.registerFrame({
         id: INBOX,
-        label: () => t('businessInbox'),
+        label: () => t('messageInbox'),
         kind: 'local',
         body: InboxPage,
         resourceId: 'gea-readonly',

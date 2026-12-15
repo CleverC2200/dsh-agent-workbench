@@ -1,14 +1,17 @@
 import { formatChainValue } from './full-chain-display';
 import { formatFactValue } from './fact-display';
+import { sqlQueryError } from './query-error.js';
 import { QueryErrors } from './query-errors';
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useState } from 'react';
 import { LocalQueryForm } from './local-query-form';
 import { PlanPagination } from './plan-pagination';
-import { DashboardTableSkeleton } from '../inventory-aqkc/source/inventory-light-plugins/src/dsh-ui/workbench-loading';
+import { InventoryListHeading } from './inventory-list-heading';
+import { TableLoadingRows } from './table-loading-rows';
 import {
   Table,
   DataPagination,
   Input,
+  Select,
   Button,
 } from '../inventory-dealer/source/inventory-light-plugins/src/dsh-ui/controls';
 import { Table as ChainTable } from '../inventory-qll/source/inventory-light-plugins/src/pages/qll/components/viewport-table';
@@ -17,6 +20,8 @@ import chain from '../inventory-qll/source/inventory-light-plugins/src/pages/qll
 import base from '../inventory-aqkc/source/inventory-light-plugins/src/pages/aqkc/components/inventory-operations-workbench.module.css';
 import css from './original-business-list.module.css';
 import { ColumnFilterControl, ColumnResizeHandle } from './table-column-controls';
+import { WarehouseSelect } from '../inventory-fc/source/inventory-light-plugins/src/pages/fc/components/warehouse-select';
+import { WorkbenchSearch } from './workbench-search';
 
 const optionalLabelNames: Record<string, string> = {
   material_name: '产品名称',
@@ -35,7 +40,6 @@ const agingColumnWidths: Record<string, number> = {
   product_tag: 128,
 };
 
-/** Only presentation: the caller owns governed reads, errors and server pagination. */
 export function OriginalBusinessList({
   agentId,
   view,
@@ -57,6 +61,7 @@ export function OriginalBusinessList({
   onPageSize,
   renderCell,
   renderSummaryCell,
+  renderFilter,
   toolbarActions,
   quickFilterActions,
   emptyMessage = '暂无符合条件的数据。',
@@ -77,7 +82,14 @@ export function OriginalBusinessList({
   const [localFrozen, setLocalFrozen] = useState<string[]>(
     fc && view.id === 'replenishment' ? ['sku', 'material_name', 'missing_actualQty'] : [],
   );
-  const frozen: string[] = frozenColumns ?? localFrozen;
+  const configuredFrozen: string[] = frozenColumns ?? localFrozen;
+  const frozen = React.useMemo(
+    () =>
+      fc && view.id === 'replenishment'
+        ? [...new Set(['sku', 'material_name', ...configuredFrozen])]
+        : configuredFrozen,
+    [fc, view.id, configuredFrozen],
+  );
   const setFrozen = (change: React.SetStateAction<string[]>) => {
     const next = typeof change === 'function' ? change(frozen) : change;
     setLocalFrozen(next);
@@ -95,7 +107,7 @@ export function OriginalBusinessList({
         ),
       ]
     : selectedColumns;
-  const table = useRef<HTMLTableElement>(null);
+  const [table, setTable] = useState<HTMLTableElement | null>(null);
   const resizable = Boolean(view.resizableColumns);
   const widthOf = (column: { field: string; format?: string }) =>
     columnWidths[column.field] ??
@@ -113,12 +125,12 @@ export function OriginalBusinessList({
   const [offsets, setOffsets] = useState<Record<string, number>>({});
   const columnKey = columns.map((column: any) => column.field).join(':');
   useLayoutEffect(() => {
-    if (!fc || !table.current) return;
-    const element = table.current;
+    if (!fc || !table) return;
+    const element = table;
     const measure = () => {
       let left = 0;
       const next: Record<string, number> = {};
-      for (const header of element.querySelectorAll<HTMLTableCellElement>('thead th')) {
+      for (const header of element.tHead?.rows[0]?.cells ?? []) {
         const field = header.dataset.field;
         if (field && frozen.includes(field) && field !== 'missing_actualQty') {
           next[field] = left;
@@ -130,15 +142,16 @@ export function OriginalBusinessList({
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    Array.from(element.tHead?.rows[0]?.cells ?? []).forEach((header) => observer.observe(header));
     return () => observer.disconnect();
-  }, [fc, columnKey, frozen]);
-  const fixedStyle = (field: string): React.CSSProperties | undefined =>
-    fc && frozen.includes(field)
+  }, [fc, table, columnKey, frozen]);
+  const fixedStyle = (field: string, header = false): React.CSSProperties | undefined =>
+    fc && frozen.includes(field) && field !== 'missing_actualQty'
       ? {
           position: 'sticky',
-          ...(field === 'missing_actualQty' ? { right: 0 } : { left: offsets[field] ?? 0 }),
-          zIndex: 2,
-          background: 'var(--ui-surface)',
+          left: offsets[field] ?? 0,
+          zIndex: header ? 8 : 2,
+          background: header ? 'var(--ui-soft, #f5f6f8)' : 'var(--ui-surface, #fff)',
         }
       : undefined;
   const displayCell = (row: any, column: any, summary = false) => {
@@ -177,7 +190,7 @@ export function OriginalBusinessList({
     );
   const rawTable = (
     <table
-      ref={table}
+      ref={fc ? setTable : undefined}
       data-resizable={resizable || undefined}
       style={
         resizable
@@ -217,6 +230,9 @@ export function OriginalBusinessList({
               key={c.field}
               data-field={c.field}
               data-column={c.field}
+              data-sticky-end={
+                fc && c.field === 'missing_actualQty' && frozen.includes(c.field) ? '' : undefined
+              }
               draggable={fc}
               onDragStart={fc ? () => setDraggedColumn(c.field) : undefined}
               onDragOver={fc ? (event) => event.preventDefault() : undefined}
@@ -235,7 +251,7 @@ export function OriginalBusinessList({
               scope="col"
               aria-label={resizable ? c.label : undefined}
               title={c.reason}
-              style={{ ...fixedStyle(c.field), ...(resizable ? { width: widthOf(c) } : {}) }}
+              style={{ ...fixedStyle(c.field, true), ...(resizable ? { width: widthOf(c) } : {}) }}
               aria-sort={
                 fc && view.sortFields?.[c.field] === appliedFilters?.sort_field
                   ? appliedFilters.sort_direction === 'desc'
@@ -271,31 +287,40 @@ export function OriginalBusinessList({
         </tr>
       </thead>
       <tbody>
-        {result?.rows?.map((row: any, i: number) => (
-          <React.Fragment key={getRowKey?.(row) ?? i}>
-            <tr>
-              {columns.map((c: any) => (
-                <td
-                  key={c.field}
-                  data-column={c.field}
-                  style={fixedStyle(c.field)}
-                  title={
-                    compactAging && typeof row[c.valueField ?? c.field] === 'string'
-                      ? row[c.valueField ?? c.field]
-                      : undefined
-                  }
-                >
-                  {displayCell(row, c)}
-                </td>
-              ))}
-            </tr>
-            {renderRowDetails?.(row) && (
-              <tr className="detail-row fc-expanded-row">
-                <td colSpan={columns.length}>{renderRowDetails(row)}</td>
+        {loading ? (
+          <TableLoadingRows columns={columns.length} label={view.title + '加载中'} />
+        ) : (
+          result?.rows?.map((row: any, i: number) => (
+            <React.Fragment key={getRowKey?.(row) ?? i}>
+              <tr>
+                {columns.map((c: any) => (
+                  <td
+                    key={c.field}
+                    data-column={c.field}
+                    data-sticky-end={
+                      fc && c.field === 'missing_actualQty' && frozen.includes(c.field)
+                        ? ''
+                        : undefined
+                    }
+                    style={fixedStyle(c.field)}
+                    title={
+                      fc && typeof row[c.valueField ?? c.field] === 'string'
+                        ? row[c.valueField ?? c.field]
+                        : undefined
+                    }
+                  >
+                    {displayCell(row, c)}
+                  </td>
+                ))}
               </tr>
-            )}
-          </React.Fragment>
-        ))}
+              {renderRowDetails?.(row) && (
+                <tr className="detail-row fc-expanded-row">
+                  <td colSpan={columns.length}>{renderRowDetails(row)}</td>
+                </tr>
+              )}
+            </React.Fragment>
+          ))
+        )}
       </tbody>
       {result?.tableSummary && !error && !loading && (
         <tfoot>
@@ -303,7 +328,16 @@ export function OriginalBusinessList({
             {columns.map((column: any, index: number) => {
               const field = column.valueField ?? column.field;
               return (
-                <td key={column.field} data-column={column.field} style={fixedStyle(column.field)}>
+                <td
+                  key={column.field}
+                  data-column={column.field}
+                  style={fixedStyle(column.field)}
+                  data-sticky-end={
+                    fc && column.field === 'missing_actualQty' && frozen.includes(column.field)
+                      ? ''
+                      : undefined
+                  }
+                >
                   {index === 0 && (
                     <span>合计{Object.hasOwn(result.tableSummary, field) ? ' · ' : ''}</span>
                   )}
@@ -324,7 +358,12 @@ export function OriginalBusinessList({
   const BusinessTable = qll ? ChainTable : Table;
   const renderTable =
     fc || aqkc ? (
-      <div className={fc ? 'table-scroll' : base.tableCard}>
+      <div
+        className={fc ? 'table-scroll' : base.tableCard}
+        tabIndex={0}
+        role="region"
+        aria-label={view.title + '明细表格'}
+      >
         {rawTable}
         {!loading && !error && !data.length && (
           <p className={css.empty}>
@@ -383,6 +422,7 @@ export function OriginalBusinessList({
           render: (_: any, row: any) => displayCell(row, c),
         }))}
         data={data}
+        showEmpty={result?.status === 'empty'}
         pagination={false}
         rowKey={(row: any) => data.indexOf(row)}
         loading={loading}
@@ -443,6 +483,19 @@ export function OriginalBusinessList({
       aria-label={view.title}
       aria-busy={loading}
     >
+      {(fc || aqkc || qll) && (
+        <InventoryListHeading
+          title={view.title}
+          count={result?.total}
+          path={
+            fc && view.id === 'inventory'
+              ? 'SKU › 库存批次'
+              : fc && view.id === 'replenishment'
+                ? 'SKU › 基地资源'
+                : undefined
+          }
+        />
+      )}
       {fc && (
         <div className={css.quickBar}>
           {quickFilters}
@@ -453,6 +506,7 @@ export function OriginalBusinessList({
         <LocalQueryForm
           className={`${fc ? 'panel-actions' : qll ? chain.referenceFilters : dealer.toolbar} ${css.toolbar} ${fc ? css.fcToolbar : qll ? css.qllToolbar : ''}`}
           data-business-filters={fc ? 'fc' : qll ? 'qll' : undefined}
+          data-view={view.id}
           onSubmit={submit}
         >
           {view.filters
@@ -460,26 +514,43 @@ export function OriginalBusinessList({
             .map((f: any) => (
               <label key={f.name} className={fc ? css.filterField : undefined}>
                 <span>{f.label}</span>
-                {f.selectOptions ? (
-                  <select
-                    aria-label={f.label}
-                    value={filters[f.name] ?? ''}
-                    onChange={(event) => onFilter(f.name, event.target.value)}
-                  >
-                    <option value="">全部</option>
-                    {f.selectOptions.map((value: string) => (
-                      <option key={value}>{value}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <Input
-                    aria-label={f.label}
-                    placeholder={f.placeholder ?? (fc ? `请输入${f.label}` : undefined)}
-                    maxLength={100}
-                    value={filters[f.name] ?? ''}
-                    onChange={(value: string) => onFilter(f.name, value)}
-                  />
-                )}
+                {renderFilter?.(f.name) ??
+                  (f.selectOptions && (fc || qll) ? (
+                    <WarehouseSelect
+                      label={f.label}
+                      compact
+                      disabled={false}
+                      value={filters[f.name] ?? ''}
+                      options={[
+                        { id: '', name: '全部' },
+                        ...f.selectOptions.map((value: string) => ({ id: value, name: value })),
+                      ]}
+                      onChange={(value) => onFilter(f.name, value)}
+                    />
+                  ) : f.selectOptions ? (
+                    <Select
+                      aria-label={f.label}
+                      placeholder="全部"
+                      value={filters[f.name] ?? ''}
+                      options={f.selectOptions.map((value: string) => ({ value, label: value }))}
+                      onChange={(value: string) => onFilter(f.name, value)}
+                    />
+                  ) : fc ? (
+                    <WorkbenchSearch
+                      label={f.label}
+                      value={filters[f.name] ?? ''}
+                      placeholder={f.placeholder ?? `搜索${f.label}`}
+                      onChange={(value) => onFilter(f.name, value)}
+                    />
+                  ) : (
+                    <Input
+                      aria-label={f.label}
+                      placeholder={f.placeholder ?? (fc ? `请输入${f.label}` : undefined)}
+                      maxLength={100}
+                      value={filters[f.name] ?? ''}
+                      onChange={(value: string) => onFilter(f.name, value)}
+                    />
+                  ))}
               </label>
             ))}
           {!fc && quickFilters}
@@ -525,7 +596,11 @@ export function OriginalBusinessList({
                         type="checkbox"
                         aria-label={`冻结${c.label}`}
                         checked={frozen.includes(c.field)}
-                        disabled={!chosenColumns.includes(c.field)}
+                        disabled={
+                          !chosenColumns.includes(c.field) ||
+                          (view.id === 'replenishment' &&
+                            ['sku', 'material_name'].includes(c.field))
+                        }
                         onChange={(event) =>
                           setFrozen((old) =>
                             event.target.checked
@@ -561,7 +636,11 @@ export function OriginalBusinessList({
                   size="small"
                   onClick={() => {
                     onColumns(view.defaultColumns ?? view.columns.map((c: any) => c.field));
-                    setFrozen(['sku', 'material_name', 'missing_actualQty']);
+                    setFrozen(
+                      view.id === 'replenishment'
+                        ? ['sku', 'material_name', 'missing_actualQty']
+                        : [],
+                    );
                   }}
                 >
                   恢复默认顺序
@@ -599,25 +678,24 @@ export function OriginalBusinessList({
       {result?.status === 'select_customer' ? (
         <p className={css.empty}>请选择客户。</p>
       ) : result?.status === 'select_sku' ? (
-        <p className={css.empty}>请输入SKU后查询基地资源。</p>
+        <p className={css.skuPrompt} role="status">
+          请输入 SKU 后查询基地资源。
+        </p>
       ) : fc && ['SUMMARY_NOT_AVAILABLE', 'SUMMARY_SCOPE_NOT_COVERED'].includes(error?.code) ? (
         <p className={css.empty}>-</p>
-      ) : fc && error ? (
+      ) : (fc || qll) && error ? (
         <div role="alert" className={css.empty}>
-          <p>该列表读取失败：{error.message}</p>
+          <p>该列表读取失败：{qll ? sqlQueryError(error).message : error.message}</p>
           {retry && (
             <button type="button" className="secondary-button" onClick={retry}>
               重新加载数据
             </button>
           )}
         </div>
-      ) : loading && (aqkc || fc) ? (
-        <DashboardTableSkeleton label={`${view.title}加载中`} embedded />
       ) : (
         renderTable
       )}
       {result?.total != null &&
-        !(loading && (fc || agentId === 'inventory-dealer')) &&
         (qll || aqkc || fc || agentId === 'inventory-dealer' ? (
           <PlanPagination
             ariaLabel={qll ? undefined : `${view.title}分页`}

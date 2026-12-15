@@ -311,8 +311,18 @@ test('personal feedback fields persist in their Session and never accept returne
   );
 });
 
-test('MPS local input drafts recover only in their subject and Session with no credential or calculated facts', () => {
-  const owner = new WorkbenchController({ panel() {}, document() {} });
+test('MPS local drafts recover across Sessions and restart within the same account', () => {
+  const ports = { panel() {}, document() {} };
+  const memory = {
+    state: { version: 2, selections: [], views: [] },
+    getSnapshot() {
+      return this.state;
+    },
+    set(state) {
+      this.state = state;
+    },
+  };
+  const owner = new WorkbenchController(ports, memory);
   const page = 'plan-category-production';
   owner.registerFrame({ id: page, kind: 'html', src: '/mps' });
   const localDrafts = {
@@ -360,24 +370,124 @@ test('MPS local input drafts recover only in their subject and Session with no c
     ],
   };
   const state = { version: 1, localDrafts };
-  owner.saveHtmlViewState(page, 'tenant-A/user-A/session-A', state);
-  assert.deepEqual(owner.readHtmlViewState(page, 'tenant-A/user-A/session-A'), state);
-  assert.equal(owner.readHtmlViewState(page, 'tenant-B/user-A/session-A'), undefined);
-  assert.equal(owner.readHtmlViewState(page, 'tenant-A/user-A/session-B'), undefined);
+  const first = JSON.stringify(['production/tenant-A/user-A', 'session-A']);
+  const second = JSON.stringify(['production/tenant-A/user-A', 'session-B']);
+  const firstView = { ...state, tab: 'process', assistantDraft: '待发给对话 A' };
+  owner.saveHtmlViewState(page, first, firstView);
+  assert.deepEqual(owner.readHtmlViewState(page, first), firstView);
+  assert.deepEqual(owner.readHtmlViewState(page, second), state);
+  owner.saveHtmlViewState(page, second, { ...state, tab: 'ship' });
+  const restored = new WorkbenchController(ports, memory);
+  restored.registerFrame({ id: page, kind: 'html', src: '/mps' });
+  assert.deepEqual(restored.readHtmlViewState(page, second), { ...state, tab: 'ship' });
+  assert.deepEqual(restored.readHtmlViewState(page, first), firstView);
+  for (const subject of [
+    'production/tenant-A/user-B',
+    'production/tenant-B/user-A',
+    'test/tenant-A/user-A',
+  ])
+    assert.equal(
+      restored.readHtmlViewState(page, JSON.stringify([subject, 'session-A'])),
+      undefined,
+    );
   for (const field of ['credentials', 'accessToken', 'business', 'calculation']) {
     const invalid = structuredClone(state);
     invalid.localDrafts.drafts[0][field] = {};
-    assert.throws(
-      () => owner.saveHtmlViewState(page, 'tenant-A/user-A/session-A', invalid),
-      /INVALID_HTML_VIEW_STATE/,
-    );
+    assert.throws(() => owner.saveHtmlViewState(page, first, invalid), /INVALID_HTML_VIEW_STATE/);
   }
   const incompatible = structuredClone(state);
   incompatible.localDrafts.format = 2;
   assert.throws(
-    () => owner.saveHtmlViewState(page, 'tenant-A/user-A/session-A', incompatible),
+    () => owner.saveHtmlViewState(page, first, incompatible),
     /INVALID_HTML_VIEW_STATE/,
   );
+
+  const otherDraft = { ...localDrafts.drafts[0], name: '另一份旧评估' };
+  memory.state = {
+    version: 2,
+    selections: [],
+    views: [
+      { page, scope: first, state: firstView },
+      {
+        page,
+        scope: second,
+        state: {
+          version: 1,
+          tab: 'ship',
+          localDrafts: { ...localDrafts, drafts: [otherDraft] },
+        },
+      },
+    ],
+  };
+  const migrated = new WorkbenchController(ports, memory);
+  migrated.registerFrame({ id: page, kind: 'html', src: '/mps' });
+  const recovered = migrated.readHtmlViewState(page, first);
+  assert.equal(recovered.localDrafts.selected, 'local-2');
+  assert.equal(recovered.localDrafts.drafts[0].name, '十二月评估');
+  assert.equal(recovered.localDrafts.drafts[1].name, '另一份旧评估');
+  assert.notEqual(recovered.localDrafts.drafts[1].id, 'local-2');
+  migrated.saveHtmlViewState(page, first, recovered);
+  const restarted = new WorkbenchController(ports, memory);
+  const unregister = restarted.registerFrame({ id: page, kind: 'html', src: '/mps' });
+  assert.deepEqual(restarted.readHtmlViewState(page, second), {
+    version: 1,
+    tab: 'ship',
+    localDrafts: recovered.localDrafts,
+  });
+  unregister();
+  restarted.dispose();
+  const coldStart = new WorkbenchController(ports, memory);
+  coldStart.registerFrame({ id: page, kind: 'html', src: '/mps' });
+  assert.deepEqual(coldStart.readHtmlViewState(page, second), {
+    version: 1,
+    localDrafts: recovered.localDrafts,
+  });
+  assert.equal(memory.state.views.filter(({ state }) => state.localDrafts).length, 1);
+});
+
+test('MPS local shipment averages retain zero, missing and positive input through the codec and reject invalid values', () => {
+  const owner = new WorkbenchController({ panel() {}, document() {} });
+  const page = 'plan-category-production';
+  owner.registerFrame({ id: page, kind: 'html', src: '/mps' });
+  const row = {
+    month: '2026-11',
+    base: '郑州',
+    code: 'A',
+    name: '产品甲',
+    category: '汤圆',
+    series: '系列',
+    group: '组',
+    shipped: 0,
+    prepped: 0,
+    unprepped: 0,
+    daily3: 0,
+    open: 0,
+    inbound: 0,
+    remaining: 0,
+  };
+  const save = (input) => {
+    const draft = {
+      id: 'average-input',
+      name: '日均输入',
+      month: '2026-12',
+      pull: 'monthly',
+      files: {},
+      shipment: { rows: [input] },
+    };
+    const localDrafts = encodeLocalDrafts([draft], draft.id);
+    owner.saveHtmlViewState(page, 'tenant/user/session', { version: 1, localDrafts });
+    return decodeLocalDrafts(
+      owner.readHtmlViewState(page, 'tenant/user/session').localDrafts,
+      (id, month) => ({ id, month, files: {} }),
+      () => {
+        throw Error('Unexpected fallback');
+      },
+    ).drafts[0].shipment.rows[0];
+  };
+  for (const average of [0, null, 12.3456])
+    assert.equal(save({ ...row, average }).average, average);
+  assert.equal(save(row).average, undefined);
+  for (const average of [-1, Infinity, NaN, '0']) assert.throws(() => save({ ...row, average }));
 });
 
 test('a rejected local view save reaches the page while retaining unsaved user input', async () => {
@@ -463,6 +573,7 @@ test('MPS local and business shipment edits recover through the codec and Host w
     pull: 'monthly',
     files: {},
     shipment: {
+      forecasts: { '["2026-09","郑州","A"]': 0 },
       activeSource: 'business',
       values: business.values,
       remaining: business.remaining,
@@ -492,6 +603,7 @@ test('MPS local and business shipment edits recover through the codec and Host w
   );
   assert.deepEqual(recovered.drafts[0].shipment.sourceEdits, { 'local-file': local, business });
   assert.equal(recovered.drafts[0].shipment.business, undefined);
+  assert.deepEqual(recovered.drafts[0].shipment.forecasts, draft.shipment.forecasts);
   assert.equal(owner.readHtmlViewState(page, 'another-tenant/user/session'), undefined);
   const invalid = structuredClone(encoded);
   invalid.drafts[0].shipment.sourceEdits.business.credentials = 'CREDENTIAL';
@@ -632,4 +744,31 @@ test('MPS quantity adjustments persist their level and audit while old drafts de
     ),
     { invalid: true },
   );
+});
+
+test('人工资源设备归属经严格草稿保存重开，旧资源仍保留未知归属', () => {
+  const resources = [
+    {
+      id: 'R',
+      base: '甲',
+      kind: 'tunnel',
+      name: '共享隧道',
+      dailyTons: 10,
+      workshop: '一车间',
+      tunnel: 'T1',
+      productionLines: ['一产线', '共用产线'],
+    },
+    { id: 'OLD', base: '甲', kind: 'tunnel', name: '旧资源', dailyTons: null },
+  ];
+  const draft = { id: 'v1', name: '本地', month: '2026-12', pull: 'monthly', files: {}, resources };
+  const saved = JSON.parse(JSON.stringify(encodeLocalDrafts([draft], draft.id)));
+  const restored = decodeLocalDrafts(
+    saved,
+    (id, month) => ({ id, month, files: {} }),
+    () => {
+      throw Error('不应丢弃有效草稿');
+    },
+  );
+  assert.deepEqual(restored.drafts[0].resources, resources);
+  assert.equal(Object.hasOwn(restored.drafts[0].resources[1], 'productionLines'), false);
 });

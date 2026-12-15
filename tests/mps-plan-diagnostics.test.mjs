@@ -176,7 +176,7 @@ test('库存来源未读与源行发运条件不足分别说明，不把未同�
     },
   });
   assert.match(pending.reportIssues[0].reason, /缺有效预估发货.*三种发运速度均为0/);
-  assert.doesNotMatch(pending.reportIssues[0].reason, /缺截止日库存/);
+  assert.doesNotMatch(pending.reportIssues[0].reason, /缺当月有效月初库存/);
 });
 
 test('补数问题清单列明替换系数和产品净重字段，零需求的系数缺项不阻断', () => {
@@ -219,4 +219,83 @@ test('补数问题清单列明替换系数和产品净重字段，零需求的�
   assert.equal(weight.sourceTable, 'ai_db.agents_dim_product_list_mi');
   assert.match(weight.sourceFields, /net_weight.*weight_unit.*measure_unit/);
   assert.match(weight.reason, /缺计量单位/);
+});
+
+test('负库存归零报告保留原数和不足，提示不阻断其他输入齐备行', () => {
+  const plan = {
+    context: { month: '2026-11' },
+    resourceSchedules: [],
+    rows: [
+      {
+        month: '2026-11',
+        base: '甲',
+        code: 'A',
+        name: 'A',
+        category: '点心',
+        group: '组',
+        demand: 10,
+        planMissing: [],
+        inventoryIssues: [
+          {
+            metric: 'openingInventory',
+            rawValue: -20,
+            calculationValue: 0,
+            reason: '原始期初库存为负，原因待核；计算用值归0',
+          },
+        ],
+      },
+    ],
+  };
+  attachPlanReport(plan, { planCandidates: [], unitWeights: [], transferRoutes: [] }, null);
+  const issue = plan.reportIssues.find((row) => row.kind === '负库存归零');
+  assert.ok(issue);
+  assert.match(issue.reason, /-20.*0|0.*-20/);
+  assert.match(issue.action, /不足.*保留/);
+  assert.equal(issue.blocking, false);
+});
+
+test('既有库存变动缺项列出实际缺字段与确认入口，明确零有效并追到后月期初', () => {
+  const plan = {
+    context: { month: '2026-11' },
+    resourceSchedules: [],
+    rows: [
+      {
+        month: '2026-11',
+        base: '甲',
+        code: 'A',
+        openingInventory: 2,
+        existingProductionInbound: null,
+        existingInTransitInbound: 0,
+        existingTransferIn: null,
+        existingTransferOut: 0,
+        planMissing: ['既有入库或调拨计划缺项'],
+      },
+      { month: '2026-12', base: '甲', code: 'A', planMissing: ['缺前月实际结存'] },
+      {
+        month: '2026-11',
+        base: '甲',
+        code: 'ZERO',
+        existingProductionInbound: 0,
+        existingInTransitInbound: 0,
+        existingTransferIn: 0,
+        existingTransferOut: 0,
+        planMissing: [],
+      },
+    ],
+  };
+  attachPlanReport(plan, { planCandidates: [], unitWeights: [], transferRoutes: [] }, null);
+  const issue = plan.reportIssues.find((row) => row.kind === '既有入库或调拨计划缺项');
+  assert.ok(issue);
+  assert.equal(issue.blocking, true);
+  assert.equal(issue.sourceFields, 'existingProductionInbound / existingTransferIn');
+  assert.match(issue.reason, /缺既有生产入库、既有调入/);
+  assert.doesNotMatch(issue.reason, /既有在途入库|既有调出/);
+  assert.match(issue.sourceTable, /当前评估版本保留的人工确认/);
+  assert.match(issue.action, /库存日报或入库通知.*2026-11.*甲.*A.*补齐.*重新评估/);
+  assert.deepEqual(plan.rows[0].reportIssueKinds, ['既有入库或调拨计划缺项']);
+  assert.match(
+    plan.reportIssues.find((row) => row.month === '2026-12').rootCause,
+    /2026-11 既有入库或调拨计划缺项/,
+  );
+  assert.deepEqual(plan.rows[2].reportIssueKinds, []);
 });

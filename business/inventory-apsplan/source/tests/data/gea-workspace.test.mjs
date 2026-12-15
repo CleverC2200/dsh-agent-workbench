@@ -8,7 +8,7 @@ const out = await build({
   format: 'esm',
   write: false,
 });
-const { createGeaWorkspace, period } = await import(
+const { createGeaWorkspace, period, snapshotMatchesDate } = await import(
   'data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64')
 );
 const input = { date: '2026-08-31', granularity: 'month', version: '滚动', orderType: 'M' };
@@ -104,4 +104,30 @@ test('month facts stay missing for historical partial month; leap comparisons us
     ),
   );
   assert.deepEqual(period('2026-09-22', 'week'), ['2026-09-21', '2026-09-22']);
+});
+
+test('monthly dashboard compares closed months end-to-end and retains month-to-date cutoffs', async () => {
+  const workspace = createGeaWorkspace(async () => ({ rows: [] }));
+  for (const [date, prior, annual] of [
+    ['2026-11-30', '2026-10-31', '2025-11-30'],
+    ['2024-02-29', '2024-01-31', '2023-02-28'],
+    ['2026-12-03', '2026-11-03', '2025-12-03'],
+  ]) {
+    const result = await workspace({ ...input, date, comparison: true, fullCalendarMonth: true });
+    assert.equal(result.previous.end, prior);
+    assert.equal(result.annual.end, annual);
+  }
+});
+
+test('inventory snapshots retain the selected day and reject a known earlier snapshot', () => {
+  assert.equal(snapshotMatchesDate([{ source_date: '2026-11-16' }], '2026-11-16'), true);
+  assert.equal(snapshotMatchesDate([{ source_date: '20261116' }], '2026-11-16'), true);
+  assert.equal(snapshotMatchesDate([{ source_date: '2026-11-15' }], '2026-11-16'), false);
+  assert.equal(
+    snapshotMatchesDate(
+      [{ source_date: '2026-11-16' }, { source_date: '2026-11-15' }],
+      '2026-11-16',
+    ),
+    false,
+  );
 });

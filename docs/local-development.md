@@ -35,13 +35,17 @@ node --test tests/official-entry.test.mjs tests/workbench-recovery.test.mjs test
 
 官方 Core 支持范围、固定提交和 SDK 约束由同组 GEA [支持清单](../../dsh-gea-plugin/scripts/supported-cores.json) 与本仓 [官方输入检查](../scripts/verify-official-input.mjs) 维护；两版均要求登记提交和 tracked source clean。实际声明来源读取 `tsconfig.official.json` 的 paths，类型检查与运行接收分别按本票输入留证。静态页面引用的双版草稿发布规则见 [页面桥](page-interaction.md)。
 
-构建调用 package.json 的 `build:core` 或 `build`。具体装配顺序由 [build.mjs](../scripts/build.mjs) 维护。`build:core` 仅跳过 FC/AQKC 的独立构建，其余已接收页面仍参与，不能把它当成纯壳或单一样板构建；两种构建均需本票登记的相邻 Manage 资源及各参与作者源的固定依赖。构建写本仓 lib，应由当前工作树单独串行执行。构建先显式核固定官方 Core，声明编译统一使用 `tsconfig.official.json`，避免本地 file 依赖复制出的 SDK 类型和宿主公开声明分离。
+`build:core` 和 `--target core` 暂时转发到 plugin 范围，供仍固定旧命令的 GEA 消费者过渡。当前调用者使用 `build:plugin`；消费者合并迁移后再删除旧名。官方 Core 不由这些目标构建。
+
+构建调用 package.json 的 `build:plugin` 或 `build`。具体装配顺序由 [build.mjs](../scripts/build.mjs) 维护。两种构建均需本票登记的相邻 Manage 资源和页面依赖。首次构建从源码生成全部页面。`build:plugin` 只复用输入和 HTML 均核验通过的 FC、AQKC 页面，始终重新装配业务资源。两种构建均串行执行，成功后整体替换 `lib/`，生成物不入库。构建先显式核固定官方 Core，声明编译统一使用 `tsconfig.official.json`，避免本地 file 依赖复制出的 SDK 类型和宿主公开声明分离。
 
 共享开发 CLI 位于 [check-agent-knowledge.mjs](../scripts/check-agent-knowledge.mjs)。Manage/GEA 传自己的 `--root` 和 `--config`，不会复制一份同义规则。配置字段是 entries、paths、scripts、exports、peers、history 与可选 commandRoots。peers 为允许引用的外部 checkout 根；其链接只核存在，不递归把 peer 命令当本仓命令。history 为本仓历史文件或目录。commandRoots 按本仓文档相对路径登记允许使用的外部命令根，并读取其真实 package.json scripts；未登记命令拒绝。npm/pnpm 的 run 与紧凑脚本写法均检查，install/exec 等包管理器内置动作保留自身语义。此检查不运行文档中的命令、不安装依赖、不访问业务，也不判断全部自然语言真伪。
 
 浏览器、Native、真实业务/模型和发布验证按原票范围及有效窗口办理。离线检查不证明这些阶段已完成。
 
 资源目录的原 `description` 由 Manage 唯一维护。Workbench 在提示词与 Skill 列表显示它；Skill 入口使用 Manage 当前官方标准组合。选择资源沿官方 Session、工作区与 InputHub 插入 Skill 草稿，已有草稿拒绝覆盖。
+
+`check:comments` 默认检查全仓自有 JS/TS、HTML/SVG 及内嵌脚本和样式、CSS、JSONC、YAML、Python、Shell、PowerShell、NSIS、SQL、Java、TOML、CMD 与行式配置；工作流的 Shell/PowerShell `run` 脚本一并检查。字符串、Prompt、Python docstring 和 heredoc 数据保留。解析失败拒绝通过；Shell 等格式使用固定版本词法器，不代表执行验收。`--base <完整提交>` 或显式文件只用于局部反馈，CI 和静态门禁默认执行全仓检查。`source-comments.json` 登记第三方、生成物、fixture 与历史证据来源；收到的业务原件复用现有 `SOURCE.json` 文件清单与摘要核对，已改写的资源继续按自有源码检查；`--report <路径>` 输出完整排除与违规清单。工具指令先消除依赖，许可证按分发要求保全。
 
 ## rc.2 定向检查输入
 
@@ -113,3 +117,5 @@ JSON 输出分开记录源码准备、同步计算、JSON 序列化和 structure
 录制对象可附 `reads: [{queryId, parameters, calls, rows, elapsedMs}]`，查询标识只接受本仓 MPS `sql.config.json` 中的 keys，另保留日期范围、分页及非负计数。`months` 只输出合法源月份别名的去重排序值与 `sourceAliasCount`；`codes` 只输出去重数量，以及排序后完整编码集合 JSON 的 SHA256 指纹。两者的 `complete` 仅表示所有输入项均通过相应校验，不证明来源覆盖完整；含非法项时为 false，非法原文不输出。它们是录制元数据，不证明本次发生查询，也不累加并发查询耗时。输入原文、草稿名称、SKU、headers 和凭据均不输出；失败只报告阶段。业务输入和原始输出放本票自有目录，不提交真实数据。
 
 `tests/mps-performance.test.mjs` 复用现有 workflow 夹具，验证 200 SKU 的正需求、共享资源竞争与公平满足率、结果不改输入、计时字段和输出脱敏。使用相邻 Manage；隔离源码组合可显式设 `DSH_MPS_MANAGE`。该低成本行为测试接入既有选测规则；真实录制输入与浏览器计时按需运行。
+
+共享官方输入检查可显式使用 `node scripts/verify-official-input.mjs --root <目标仓绝对路径> --registry <目标注册清单绝对路径>`。不传参数保留本仓默认入口；目标仓配置与注册清单共同决定验证对象，工具只读取现有 SDK，不准备或切换 Core。

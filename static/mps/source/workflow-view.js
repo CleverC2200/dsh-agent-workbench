@@ -1,6 +1,30 @@
+import { categoryHistoryComparisons } from './category-history-periods.js';
+import { createCalculationHelp } from './calculation-help.js';
+import {
+  sortBusinessRows,
+  compareBusinessValues,
+  orderedTableEntries,
+  createTablePresentation,
+  isSkuColumn,
+} from './table-presentation.js';
+import {
+  createDelistedReport,
+  delistedDownloadColumns,
+  delistedDownloadFields,
+} from './delisted-report.js';
+import { createStepViewState, useStepViewField } from './step-view-state.js';
 import { createBatchEdit } from './batch-edit.js';
+import { matchesCategories } from './category-filter.js';
+import {
+  createProductNameLookup,
+  sourceProductMappings,
+  createProductScopeMatcher,
+} from './source-projections.js';
 import { createShipmentScopeNotice } from './category-demand-view.js';
 import { createProcessedDemand } from './processed-demand-view.js';
+import { demandBasisLabel } from './festival-demand.js';
+import { matchesQuantityAdjustment } from './local-draft.js';
+import { renderTableFooter } from './report-page.js';
 import {
   createInventoryTargetPanel,
   inventoryDependencyColumns,
@@ -8,9 +32,10 @@ import {
 } from './inventory-target-view.js';
 import { createConstraintPanel } from './constraint-view.js';
 import { buildMpsWorkflow } from './workflow-inputs.js';
+import { createPoolExceptionReport } from './pool-exception-view.js';
 import { createSourceDiagnostics } from './source-diagnostics.js';
 import { call } from '../../../business/shared/channel.js';
-import { readUnitWeights, unitWeightCandidate, productWeightCandidate } from './unit-weights.js';
+import { readUnitWeights } from './unit-weights.js';
 import {
   createEvaluationOverview,
   planContext,
@@ -18,7 +43,9 @@ import {
 } from './evaluation-view.js';
 import { readPlanRelations } from './relations.js';
 import { computeWorkflow } from './workflow-worker-client.js';
+import { evaluationInputs } from './evaluation-storage.js';
 import { readCapacityAnnual } from './master-data.js';
+import { readEvaluationInventory } from './facts.js';
 import { capacityFiscalMonths } from 'dsh-agent-manage/mps-compute/capacity-report';
 import {
   defaultProductionCalendar,
@@ -26,6 +53,7 @@ import {
   productionCalendarRule,
 } from './production-calendar.js';
 
+const noCategories = [];
 const titles = {
   process: '需求加工与收敛',
   constraints: '约束与配置',
@@ -90,38 +118,60 @@ const display = (value) => (value == null || value === '' ? '—' : String(value
 const numberText = (value, percent = false, decimals = 0) =>
   value == null
     ? '—'
-    : new Intl.NumberFormat('zh-CN', {
-        minimumFractionDigits: percent ? 2 : 0,
-        maximumFractionDigits: percent ? 2 : decimals,
-      }).format(percent ? value * 100 : value) + (percent ? '%' : '');
+    : new Intl.NumberFormat(
+        'zh-CN',
+        percent && value !== 0 && Math.abs(value * 100) < 0.01
+          ? { maximumSignificantDigits: 3 }
+          : {
+              minimumFractionDigits: percent ? 2 : 0,
+              maximumFractionDigits: percent ? 2 : decimals,
+            },
+      ).format(percent ? value * 100 : value) + (percent ? '%' : '');
 const reasons = (row, fields) => [
   ...new Set(fields.flatMap((field) => row.missing?.[field] ?? [])),
 ];
 const status = (row, fields) => reasons(row, fields).join('、') || '已计算';
 const sourceText = '①大类需求；②月末结存；③两路占比；④源产能；⑤源最终目标周转天数与人工补充';
 
-export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts, Dialog }) {
+export function createWorkflow(
+  react,
+  useMpsPart,
+  { downloadCsv, downloadAmounts, Dialog, Upload, parseCsv, createPortal },
+) {
   const h = react.createElement;
+  const CalculationHelp = createCalculationHelp(react);
   const ShipmentScopeNotice = createShipmentScopeNotice(react, { downloadCsv });
-  const { useBatchEdit, Actions, Field } = createBatchEdit(react);
-  const NumberInput = ({ batch, label, value, commit, max }) =>
+  const { useBatchEdit, Actions, Field } = createBatchEdit(react, createPortal);
+  const NumberInput = ({ batch, label, value, commit, max, placeholder = '未填写' }) =>
     h(Field, {
       batch,
       id: label,
       label,
       value,
       max,
-      placeholder: '未填写',
+      placeholder,
       onStage: commit,
     });
-  const ProcessedDemand = createProcessedDemand(react, { downloadCsv, downloadAmounts });
+  const ProcessedDemand = createProcessedDemand(react, {
+    downloadCsv,
+    downloadAmounts,
+    Dialog,
+    Upload,
+    parseCsv,
+  });
+  const DelistedReport = createDelistedReport(react, { downloadCsv });
+  const PoolExceptionReport = createPoolExceptionReport(react, { downloadCsv });
   const SourceDiagnostics = createSourceDiagnostics(react, { downloadCsv, Dialog });
-  const InventoryTargetPanel = createInventoryTargetPanel(react, { downloadCsv, NumberInput });
+  const InventoryTargetPanel = createInventoryTargetPanel(react, { NumberInput });
   const ConstraintPanel = createConstraintPanel(react, { Dialog });
   const EvaluationOverview = createEvaluationOverview(react, { downloadCsv, Dialog });
   return function Workflow({
+    active = true,
+    result,
     evaluation,
     setEvaluation,
+    evaluationStorageError,
+    evaluationLoading,
     step,
     draft: savedDraft,
     scopeGeneration,
@@ -132,38 +182,86 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
     shipmentSnapshot,
     onUndoShareAdjustment,
     onEditingChange,
+    adjustmentActionsTarget,
+    filtersTarget,
+    selectedCategories = [],
+    stepViews,
+    processBatch,
+    demandInputsReading,
+    preparingEvaluationSources,
+    planQuantityReading,
   }) {
-    const [search, setSearch] = react.useState('');
+    const viewScope = JSON.stringify([savedDraft.id, savedDraft.month, scopeGeneration]);
+    const fallbackViews = react.useRef({ scope: viewScope, views: new Map() });
+    if (fallbackViews.current.scope !== viewScope)
+      fallbackViews.current = { scope: viewScope, views: new Map() };
+    stepViews ??= fallbackViews.current.views;
+    if (!stepViews.has(step)) stepViews.set(step, createStepViewState());
+    const view = stepViews.get(step);
+    const tableRefs = react.useRef({ view, callbacks: new Map() });
+    if (tableRefs.current.view !== view) tableRefs.current = { view, callbacks: new Map() };
+    const tableRef = (name) => {
+      const callbacks = tableRefs.current.callbacks;
+      if (!callbacks.has(name))
+        callbacks.set(name, (element) => {
+          if (!element) return;
+          element.scrollLeft = view.get()[`${name}.scrollLeft`] ?? 0;
+          element.scrollTop = view.get()[`${name}.scrollTop`] ?? 0;
+        });
+      return callbacks.get(name);
+    };
+    const [search, setSearch] = useStepViewField(react, view, 'search', '');
     const [configuration, setConfiguration] = react.useState({});
-    const batch = useBatchEdit({
+    const configurationBatch = useBatchEdit({
       scope: `${savedDraft.id}:${savedDraft.month}:${step}:${scopeGeneration}`,
-      onEditingChange,
+      hasChanges: Object.keys(configuration).length > 0,
+      onEditingChange: step === 'process' ? undefined : onEditingChange,
       requireReason: step === 'process',
       onStart: () => setConfiguration({}),
       onCancel: () => setConfiguration({}),
     });
+    const batch = step === 'process' && processBatch ? processBatch : configurationBatch;
     const draft =
       step === 'constraints' && batch.active ? { ...savedDraft, ...configuration } : savedDraft;
+    const referenceName = react.useMemo(
+      () => createProductNameLookup(draft.products),
+      [draft.products],
+    );
     const update = (changes) => {
       if (step === 'constraints' && batch.active)
         setConfiguration((current) => ({ ...current, ...changes }));
       else persistUpdate(changes);
     };
-    const [base, setBase] = react.useState('');
-    const [category, setCategory] = react.useState('');
-    const [month, setMonth] = react.useState('');
-    const [onlyMissing, setOnlyMissing] = react.useState(false);
-    const [page, setPage] = react.useState(0);
+    const [base, setBase] = useStepViewField(react, view, 'base', '');
+    const [category, setCategory] = useStepViewField(react, view, 'category', '');
+    const [month, setMonth] = useStepViewField(react, view, 'month', '');
+    const [onlyMissing, setOnlyMissing] = useStepViewField(react, view, 'onlyMissing', false);
+    const [page, setPage] = useStepViewField(react, view, 'page', 0);
     const [formula, setFormula] = react.useState(null);
     const [shareError, setShareError] = react.useState('');
     const [executing, setExecuting] = react.useState(false);
+    const [savingEvaluation, setSavingEvaluation] = react.useState(false);
     const [evaluationError, setEvaluationError] = react.useState('');
     const executionGeneration = react.useRef(0);
     const executionController = react.useRef(null);
     const executingRef = react.useRef(false);
+    const evaluationDraftRef = react.useRef(savedDraft);
+    const previousDraft = evaluationDraftRef.current;
+    if (
+      previousDraft !== savedDraft &&
+      Object.keys({ ...previousDraft, ...savedDraft }).some(
+        (key) =>
+          key !== 'reportAmounts' &&
+          key !== 'productPrices' &&
+          previousDraft[key] !== savedDraft[key],
+      )
+    )
+      evaluationDraftRef.current = savedDraft;
+    const evaluationDraft = evaluationDraftRef.current;
     react.useEffect(() => {
       executionGeneration.current++;
       setExecuting(false);
+      setSavingEvaluation(false);
       if (executingRef.current)
         setEvaluationError('输入或数据来源已更新，本轮评估已取消。请重新评估。');
       executingRef.current = false;
@@ -171,17 +269,18 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
         executionGeneration.current++;
         executionController.current?.abort();
       };
-    }, [savedDraft, relations, shipmentSnapshot, scopeGeneration]);
-    const result = react.useMemo(
-      () => buildMpsWorkflow(savedDraft, relations, shipmentSnapshot),
-      [savedDraft, relations, shipmentSnapshot],
-    );
+    }, [evaluationDraft, relations, shipmentSnapshot, scopeGeneration]);
+
     const preparingInputs =
+      preparingEvaluationSources ||
+      demandInputsReading ||
+      ['loading', 'choose'].includes(result.categoryComputation.festival?.status) ||
       (savedDraft.productSource === 'business' &&
         (!shipmentSnapshot || ['unread', 'loading'].includes(shipmentSnapshot.status))) ||
       [
         savedDraft.productsRead,
         savedDraft.historyAnnualRead,
+        savedDraft.historyWindowRead,
         savedDraft.sourceChecksRead,
         savedDraft.historicalIndicatorsRead,
         savedDraft.planRatesRead,
@@ -190,26 +289,25 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
         savedDraft.forecastRead,
         savedDraft.reportRead,
         ...Object.values(savedDraft.reportRead?.periods ?? {}),
-        ...Object.values(savedDraft.historyRead?.periods ?? {}),
-        ...Object.values(savedDraft.deliveryRead?.periods ?? {}),
       ].some((state) => state?.status === 'loading');
     const coverage = result.scopeCoverage === 'national' ? '全国' : '范围内';
     const [weightRead, setWeightRead] = react.useState(null);
-    const [weightError, setWeightError] = react.useState('');
-    const [weightBusy, setWeightBusy] = react.useState(false);
     const weightController = react.useRef(null);
     const weightGeneration = react.useRef(0);
-    const weightCodes = [
-      ...new Set((draft.products ?? []).map((row) => row['产品编码']).filter(Boolean)),
-    ].sort();
-    const weightScope = JSON.stringify([draft.id, draft.month, weightCodes, scopeGeneration]);
+    const weightCodes = react.useMemo(
+      () =>
+        [...new Set((draft.products ?? []).map((row) => row['产品编码']).filter(Boolean))].sort(),
+      [draft.products],
+    );
+    const weightScope = react.useMemo(
+      () => JSON.stringify([draft.id, draft.month, weightCodes, scopeGeneration]),
+      [draft.id, draft.month, weightCodes, scopeGeneration],
+    );
     react.useEffect(() => {
       const invalidate = () => {
         weightGeneration.current++;
         weightController.current?.abort();
         setWeightRead(null);
-        setWeightError('');
-        setWeightBusy(false);
       };
       invalidate();
       const events = [
@@ -233,9 +331,7 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
       const signal = parentSignal
         ? AbortSignal.any([parentSignal, controller.signal])
         : controller.signal;
-      setWeightBusy(true);
       setWeightRead(null);
-      setWeightError('');
       try {
         const config = JSON.parse(document.getElementById('agent-sql-config').textContent);
         const read = await readUnitWeights(
@@ -254,21 +350,25 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
           return read;
         }
       } catch (error) {
-        if (generation === weightGeneration.current) setWeightError(error.message);
-      } finally {
-        if (generation === weightGeneration.current) setWeightBusy(false);
+        if (generation === weightGeneration.current && !signal.aborted) throw error;
       }
     };
     const currentEvaluation =
       evaluation?.draft.id === draft.id && evaluation.scopeGeneration === scopeGeneration
         ? evaluation
         : null;
-    const evaluationStale = Boolean(
-      currentEvaluation &&
-      (currentEvaluation.draft !== savedDraft ||
-        currentEvaluation.relations !== relations ||
-        currentEvaluation.shipmentSnapshot !== shipmentSnapshot ||
-        (weightRead && weightRead !== currentEvaluation.weights)),
+    const evaluationStale = react.useMemo(
+      () =>
+        Boolean(
+          currentEvaluation &&
+          (currentEvaluation.restored
+            ? currentEvaluation.inputs !== evaluationInputs(evaluationDraft)
+            : currentEvaluation.draft !== evaluationDraft ||
+              currentEvaluation.relations !== relations ||
+              currentEvaluation.shipmentSnapshot !== shipmentSnapshot ||
+              (weightRead && weightRead !== currentEvaluation.weights)),
+        ),
+      [currentEvaluation, evaluationDraft, relations, shipmentSnapshot, weightRead],
     );
     const executeEvaluation = async () => {
       const ticket = ++executionGeneration.current;
@@ -280,7 +380,7 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
       setEvaluationError('');
       try {
         const config = JSON.parse(document.getElementById('agent-sql-config').textContent);
-        const [weights, sourceRead, annual] = await Promise.all([
+        const [weights, sourceRead, annual, inventory] = await Promise.all([
           weightRead ? Promise.resolve(weightRead) : syncWeights(controller.signal),
           (relations?.scopeKey === JSON.stringify([draft.id, draft.month, scopeGeneration]) &&
           !relations.busy &&
@@ -313,6 +413,14 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
                 controller.signal,
               ).catch((error) => ({ rows: [], error: error.message }))
             : Promise.resolve({ rows: [], error: '人工模拟未读取全年年度SKU来源' }),
+          draft.productSource === 'business'
+            ? readEvaluationInventory(
+                draft,
+                shipmentSnapshot,
+                result.months.slice(0, 3),
+                controller.signal,
+              )
+            : null,
         ]);
         if (ticket !== executionGeneration.current) return;
         if (
@@ -355,12 +463,13 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
           draft,
           sourceRead.value ?? null,
           shipmentSnapshot,
-          { weights, annual, sourceIssues: sourceRead.error ? [sourceRead.error] : [] },
+          { weights, annual, inventory, sourceIssues: sourceRead.error ? [sourceRead.error] : [] },
           controller.signal,
         );
         if (ticket !== executionGeneration.current) return;
-        setEvaluation({
-          draft,
+        setSavingEvaluation(true);
+        await setEvaluation({
+          draft: evaluationDraft,
           relations,
           shipmentSnapshot,
           scopeGeneration,
@@ -373,58 +482,120 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
       } finally {
         if (ticket === executionGeneration.current) {
           setExecuting(false);
+          setSavingEvaluation(false);
           executingRef.current = false;
         }
       }
     };
+    const viewCategories = ['process', 'constraints'].includes(step)
+      ? selectedCategories
+      : noCategories;
     const fields = step === 'process' ? processFields : planFields;
-    const scopedRows = result.rows;
-    const scopedCategories = result.categoryRows;
-    const configurationPairs = [
-      ...new Map(
-        [
-          ...result.rows,
-          ...(draft.products ?? [])
-            .filter((row) => row['基地'] && row['产品编码'])
-            .map((row) => ({ base: row['基地'], code: row['产品编码'], name: row['产品名称'] })),
-        ].map((row) => [JSON.stringify([row.base, row.code]), row]),
-      ).values(),
-    ];
-    const bases = [
-      ...new Set(
-        [
-          ...scopedRows.map((row) => row.base),
-          ...configurationPairs.map((row) => row.base),
-          ...(draft.resources ?? []).map((row) => row.base),
-          ...(draft.productionDays ?? []).map((row) => row.base),
-          ...result.constraints.safetyDays.map((row) => row.base),
-        ].filter(Boolean),
-      ),
-    ];
-    const categories = [...new Set(scopedCategories.map((row) => row.category))];
-    const filtered = scopedRows.filter(
-      (row) =>
-        (!base || row.base === base) &&
-        (!category || row.category === category) &&
-        (!month || row.month === month) &&
-        (!onlyMissing || reasons(row, fields).length) &&
-        (!search || identityColumns.some(([key]) => display(row[key]).includes(search))),
+    const processView = step === 'process';
+    const scopedRows = react.useMemo(
+      () =>
+        sortBusinessRows(
+          processView
+            ? [...result.rows, ...(result.referenceRows ?? [])].filter((row) => row.base !== 'ODM')
+            : result.rows,
+        ),
+      [result, processView],
     );
-    const categoryRows = scopedCategories.filter(
-      (row) => (!category || row.category === category) && (!month || row.month === month),
+    const scopedCategories = result.categoryRows;
+    const products = react.useMemo(
+      () => sourceProductMappings(draft.products, draft.productRaw),
+      [draft.products, draft.productRaw],
+    );
+    const inScope = react.useMemo(() => createProductScopeMatcher(products), [products]);
+    const admittedBases = react.useMemo(
+      () => new Set(products.map((row) => row['基地']).filter(Boolean)),
+      [products],
+    );
+    const configurationPairs = react.useMemo(
+      () =>
+        sortBusinessRows([
+          ...new Map(
+            [
+              ...result.rows,
+              ...products
+                .filter((row) => row['基地'] && row['产品编码'])
+                .map((row) => ({
+                  base: row['基地'],
+                  code: row['产品编码'],
+                  name: row['产品名称'],
+                  category: row['大类'],
+                })),
+            ].map((row) => [JSON.stringify([row.base, row.code]), row]),
+          ).values(),
+        ]),
+      [result.rows, products],
+    );
+    const bases = react.useMemo(
+      () =>
+        [
+          ...new Set(
+            [
+              ...scopedRows.map((row) => row.base),
+              ...(step === 'process'
+                ? []
+                : [
+                    ...configurationPairs.map((row) => row.base),
+                    ...(draft.resources ?? []).map((row) => row.base),
+                    ...(draft.productionDays ?? []).map((row) => row.base),
+                    ...result.constraints.safetyDays.map((row) => row.base),
+                  ]),
+            ].filter((base) => admittedBases.has(base)),
+          ),
+        ].sort((left, right) => compareBusinessValues('base', left, right)),
+      [
+        scopedRows,
+        step,
+        configurationPairs,
+        draft.resources,
+        draft.productionDays,
+        result.constraints.safetyDays,
+        admittedBases,
+      ],
+    );
+    const categories = react.useMemo(
+      () =>
+        [...new Set(scopedCategories.map((row) => row.category))].sort((left, right) =>
+          compareBusinessValues('category', left, right),
+        ),
+      [scopedCategories],
+    );
+    const filtered = react.useMemo(
+      () =>
+        scopedRows.filter(
+          (row) =>
+            (!base || row.base === base) &&
+            (!category || row.category === category) &&
+            matchesCategories(row.category, viewCategories) &&
+            (!month || row.month === month) &&
+            (!onlyMissing || reasons(row, fields).length) &&
+            (!search || identityColumns.some(([key]) => display(row[key]).includes(search))),
+        ),
+      [scopedRows, base, category, viewCategories, month, onlyMissing, fields, search],
+    );
+    const categoryRows = react.useMemo(
+      () =>
+        scopedCategories.filter(
+          (row) =>
+            (!category || row.category === category) &&
+            matchesCategories(row.category, viewCategories) &&
+            (!month || row.month === month),
+        ),
+      [scopedCategories, category, viewCategories, month],
     );
     const pageIndex = Math.min(page, Math.max(0, Math.ceil(filtered.length / 25) - 1));
-    const visible = filtered.slice(pageIndex * 25, (pageIndex + 1) * 25);
-    const scopeKey = JSON.stringify([draft.id, draft.month, step]);
+    const visible = react.useMemo(
+      () => filtered.slice(pageIndex * 25, (pageIndex + 1) * 25),
+      [filtered, pageIndex],
+    );
+    const scopeKey = JSON.stringify([draft.id, draft.month, scopeGeneration]);
     const [shownScope, setShownScope] = react.useState(scopeKey);
     if (shownScope !== scopeKey) {
       setShownScope(scopeKey);
-      setSearch('');
-      setBase('');
-      setCategory('');
-      setMonth('');
-      setOnlyMissing(false);
-      setPage(0);
       setFormula(null);
       setShareError('');
     }
@@ -437,7 +608,7 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
         evaluation: result.context,
         months: result.months,
         shipmentMonth: result.shipmentMonth,
-        filter: { search, base, category, month, onlyMissing },
+        filter: { search, base, category, categories: viewCategories, month, onlyMissing },
         categoryRows,
         categoryComparisons: result.categoryComparisons,
         rows: planning ? [] : visible,
@@ -467,11 +638,23 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
           : null,
       }),
       titles[step],
+      active,
     );
-    const table = (name, columns, rows, renderDetail) =>
+    const table = (name, columns, rows, renderDetail, footer) =>
       h(
         'div',
-        { className: 'dc-table-scroll wf-table-scroll' },
+        {
+          className: 'dc-table-scroll wf-table-scroll',
+          tabIndex: 0,
+          role: 'region',
+          'aria-label': `${name}滚动区`,
+          ref: tableRef(name),
+          onScroll: (event) =>
+            view.update({
+              [`${name}.scrollLeft`]: event.currentTarget.scrollLeft,
+              [`${name}.scrollTop`]: event.currentTarget.scrollTop,
+            }),
+        },
         h(
           'table',
           { 'aria-label': name },
@@ -481,45 +664,77 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
             h(
               'tr',
               null,
-              columns.map((column, index) => h('th', { key: index }, column)),
+              columns.map((column, index) => h('th', { key: index, scope: 'col' }, column)),
             ),
           ),
           h(
             'tbody',
             null,
             rows.length
-              ? rows.map((cells, index) =>
+              ? orderedTableEntries(columns, rows).map(({ row: cells, index }) =>
                   h(
                     react.Fragment,
                     { key: index },
                     h(
                       'tr',
                       {},
-                      cells.map((cell, position) => h('td', { key: position }, cell)),
+                      cells.map((cell, position) =>
+                        h(
+                          'td',
+                          { key: position },
+                          isSkuColumn(columns[position]) && typeof cell === 'string' && cell
+                            ? h(createTablePresentation(react).Code, {
+                                row: {
+                                  base,
+                                  ...Object.fromEntries(
+                                    columns.map((column, index) => [column, cells[index]]),
+                                  ),
+                                },
+                              })
+                            : cell,
+                        ),
+                      ),
                     ),
                     renderDetail?.(cells, index),
                   ),
                 )
-              : h(
-                  'tr',
-                  null,
-                  h('td', { colSpan: columns.length, className: 'wf-empty' }, '暂无记录 · 未评估'),
-                ),
+              : !footer &&
+                  h(
+                    'tr',
+                    null,
+                    h(
+                      'td',
+                      { colSpan: columns.length, className: 'wf-empty' },
+                      '暂无记录 · 未评估',
+                    ),
+                  ),
           ),
+          renderTableFooter(h, columns, footer),
         ),
       );
-    const card = (name, body, actions) =>
+    const card = (name, body, actions, headingHelp) =>
       h(
         'section',
         { className: 'dc-card', 'aria-label': name },
-        h('div', { className: 'dc-card-head' }, h('h3', null, name), actions),
+        h(
+          'div',
+          {
+            className: headingHelp
+              ? 'dc-card-head mps-report-heading mps-table-heading'
+              : 'dc-card-head mps-report-heading',
+          },
+          headingHelp
+            ? h('div', { className: 'dc-calculation-heading' }, h('h3', null, name), headingHelp)
+            : h('h3', null, name),
+          actions,
+        ),
         body,
       );
-    const select = (label, value, values, setter) =>
+    const select = (label, value, values, setter, caption = label) =>
       h(
         'label',
         null,
-        label,
+        caption,
         h(
           'select',
           {
@@ -537,11 +752,12 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
     const explain = (row, field) => {
       const missing = row.missing?.[field] ?? [];
       let expression = missing.join('、');
-      const value = (item) => (item == null ? '未定义' : String(item));
+      const value = (item) => (item == null ? '待补' : numberText(item));
+      const percent = (item) => (item == null ? '待补' : numberText(item, true));
       if (field === 'reportShare' || field === 'historyShare') {
         const layer = row[field === 'reportShare' ? 'reportLayers' : 'historyLayers'];
         if (layer)
-          expression = `物料组 / 大类：${value(layer.groupQuantity)} ÷ ${value(layer.categoryQuantity)} = ${value(layer.groupShare)}；${coverage}SKU / 物料组：${value(layer.skuQuantity)} ÷ ${value(layer.groupQuantity)} = ${value(layer.skuShare)}；基地SKU / ${coverage}SKU：${value(layer.baseQuantity)} ÷ ${value(layer.skuQuantity)} = ${value(layer.baseShare)}；三层连乘：${value(layer.groupShare)} × ${value(layer.skuShare)} × ${value(layer.baseShare)} = ${value(layer.product)}`;
+          expression = `数量来源：物料组${value(layer.groupQuantity)}件，大类${value(layer.categoryQuantity)}件，${coverage}SKU ${value(layer.skuQuantity)}件，基地SKU ${value(layer.baseQuantity)}件。依次采用物料组占比${percent(layer.groupShare)}、SKU占比${percent(layer.skuShare)}、基地占比${percent(layer.baseShare)}，形成拆分系数${percent(layer.product)}`;
         if (
           field === 'reportShare' &&
           layer &&
@@ -550,64 +766,94 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
             (quantity) => quantity === null,
           )
         )
-          expression = `部分原始数量缺项，保留原值。按源计划占比与Top1剩余占比拆分：物料组占比 ${value(layer.groupShare)}；SKU占比 ${value(layer.skuShare)}；基地占比 ${value(layer.baseShare)}；有效提报系数 ${value(row.reportShare)}`;
+          expression = `部分原始数量缺项，保留原值。按源计划占比与Top1剩余占比拆分：物料组占比 ${percent(layer.groupShare)}；SKU占比 ${percent(layer.skuShare)}；基地占比 ${percent(layer.baseShare)}；有效提报系数 ${percent(row.reportShare)}`;
       }
       if ((field === 'reportShare' || field === 'historyShare') && row.layerMissing?.length)
         expression += `；${row.layerMissing.join('、')}`;
       if (field === 'systemShare')
         expression =
           row.splitBasis === 'history-only-zero-report'
-            ? `整类提报合计为0，按历史占比100%拆分：${value(row.historyShare)} × 100% = ${value(row.systemShare)}`
-            : `(${value(row.reportShare)} + ${value(row.historyShare)}) ÷ 2 = ${value(row.systemShare)}`;
+            ? `整类提报合计为0，采用历史占比${percent(row.historyShare)}拆分，系统占比${percent(row.systemShare)}`
+            : row.splitBasis === 'scope-source-fallback'
+              ? `${row.coefficientFallback.join('，')}，系统占比${percent(row.systemShare)}`
+              : `提报占比${percent(row.reportShare)}与历史占比${percent(row.historyShare)}各占一半，系统占比${percent(row.systemShare)}`;
       if (field === 'share')
-        expression = `系统占比 ${value(row.systemShare)}；有效占比 ${value(row.share)}。${row.fallback ? 'Top1承接剩余占比，人工调整与系统基线分别保留。' : ''}`;
+        expression = `系统占比 ${percent(row.systemShare)}；有效占比 ${percent(row.share)}。${row.fallback ? 'Top1承接剩余占比，人工调整与系统基线分别保留。' : ''}`;
       if (field === 'demand') {
         const total = result.categoryRows.find(
           (item) => item.month === row.month && item.category === row.category,
         )?.quantity;
-        expression = `${value(total)} × ${value(row.share)} = ${value(row.demand)}`;
-        for (const [name, layer] of [
-          ['提报', row.reportLayers],
-          ['历史', row.historyLayers],
-        ]) {
-          if (layer)
-            expression += `；${name}三层占比：${value(layer.groupShare)} × ${value(layer.skuShare)} × ${value(layer.baseShare)} = ${value(layer.product)}`;
+        const category = result.categoryComputation.rows.find(
+          (item) => item.month === row.month && item.category === row.category,
+        );
+        const history = result.comparisonSources.historyPeriod;
+        expression = row.quantityAdjusted
+          ? `${row.base} ${row.code}在${row.month}调整后为${value(row.demand)}件，系统原值${value(row.systemDemand)}件保留供核对。物料组、大类及全国由当前基地SKU有效需求加总。`
+          : `${row.category}有效大类需求${value(total)}件，当前基地SKU需求${value(row.demand)}件，有效占比${percent(row.share)}。系统占比${percent(row.systemShare)}保留供核对。`;
+        expression +=
+          row.splitBasis === 'history-only-zero-report'
+            ? '整类提报合计为0，本类完全按历史占比拆分。'
+            : row.splitBasis === 'scope-source-fallback'
+              ? row.coefficientFallback.join('，') + '。'
+              : '系统拆分以销售提报占比和上一财年发货占比各占一半。';
+        expression += `数量来源：评估月份${draft.month}销售提报，${history.start.slice(0, 7)}至${history.end.slice(0, 7)}实际发货。`;
+        if (row.historyCode)
+          expression += `历史发货含替换品 ${row.historyCode}，折算倍率${row.historyFactor === null ? '待补' : percent(row.historyFactor ?? 1)}。`;
+        if (category) {
+          const index = result.months.indexOf(row.month);
+          expression += `大类需求采用${index < 2 ? '三年历史平均' : '年度需求'}环比倍率${percent(category.chain)}${category.chain == null ? '' : `，对应环比增长率${percent(category.chain - 1)}`}及同期平均占比${percent(category.share)}。同比未参与本次大类需求计算。`;
+          expression +=
+            index < 2
+              ? `历史环比比较：${categoryHistoryComparisons(result.categoryComputation, row.category, row.month) || '历史月份待补'}。`
+              : `年度需求比较：${row.month} 对 ${result.months[index - 1]}。`;
+          if (
+            result.categoryRows.some(
+              (item) => item.month === row.month && item.category === row.category && item.adjusted,
+            )
+          )
+            expression += '大类有效需求由基地SKU修正后汇总。';
         }
-        expression += `；系统占比 ${value(row.systemShare)}，有效占比 ${value(row.share)}`;
-        if (row.splitBasis === 'history-only-zero-report')
-          expression += '；整类提报合计为0，本类按历史占比100%拆分';
+        if (row.share !== row.systemShare)
+          expression += row.quantityAdjusted
+            ? '有效占比按修正后的基地SKU需求与当前大类有效合计计算。'
+            : '有效占比含历史占比调整。';
+        if (row.quantityAdjusted) expression += '当前SKU需求已采用人工调整。';
       }
-      if (row.coefficientFallback?.length) expression += `；${row.coefficientFallback.join('；')}`;
+      if (
+        row.coefficientFallback?.length &&
+        !(row.splitBasis === 'scope-source-fallback' && ['systemShare', 'demand'].includes(field))
+      )
+        expression += `；${row.coefficientFallback.join('；')}`;
       if (field === 'openingInventory')
         expression =
           row.month === result.months[0]
-            ? `${result.shipmentMonth}月末结存 = ${value(row.openingInventory)}`
-            : `承接上一月参考期末库存 = ${value(row.openingInventory)}，不代表超载后的实际库存`;
+            ? `${result.shipmentMonth}月末结存${value(row.openingInventory)}件，作为本期起点`
+            : `承接上一月参考期末库存${value(row.openingInventory)}件，不代表超载后的实际库存`;
       if (field === 'nextMonthDemand')
         expression =
           row.month === result.months[2]
-            ? `M+4大类有效需求 × M+3有效拆分系数 = ${value(row.nextMonthDemand)}，仅供目标库存参考，不生成M+4 SKU需求`
-            : `下一月有效SKU需求 = ${value(row.nextMonthDemand)}`;
+            ? `读取M+4同基地SKU有效参考需求${value(row.nextMonthDemand)}件，系统原值按M+4大类需求和M+3拆分系数推导；仅供M+3目标库存参考，不进入生产评估`
+            : `采用下一月有效SKU需求${value(row.nextMonthDemand)}件`;
       if (field === 'targetInventory') {
-        expression = `${value(row.safetyDays)} × ${value(row.nextMonthDemand)} ÷ ${row.nextMonthDays} = ${value(row.targetInventory)}；源最终目标周转天数 ${value(row.turnoverPolicy.sourceDays)}天，人工补充及已采用规则生效后使用有效天数`;
+        expression = `按下一月需求${value(row.nextMonthDemand)}件和${row.nextMonthDays}个自然日折算日均需求，备足${value(row.safetyDays)}天，目标库存${value(row.targetInventory)}件。源最终目标周转天数${value(row.turnoverPolicy.sourceDays)}天，采用人工补充及已生效规则后的有效天数`;
       }
       if (field === 'targetInventory' && row.safetyDays === 0)
         expression =
           row.safetyDaysSource === 'missing-turnover-days-zero'
-            ? '源目标周转天数待补，本轮临时按0天计算，目标库存为0；源缺项保留，补齐后重新评估'
+            ? '源目标周转天数待补，默认按0天计算，目标库存为0；补齐后重新评估'
             : '安全天数明确为0，目标库存为0，无需下一月需求';
       if (field === 'requiredProduction')
-        expression = `max(0, ${value(row.demand)} + ${value(row.targetInventory)} − ${value(row.openingInventory)}) = ${value(row.requiredProduction)}，需求推导参考`;
+        expression = `需求${value(row.demand)}件，期初库存${value(row.openingInventory)}件，需保留目标库存${value(row.targetInventory)}件。本期需补充生产${value(row.requiredProduction)}件，库存已能覆盖需求和目标库存时无需补充生产，仅供需求推导参考`;
       if (field === 'projectedClosing')
-        expression = `${value(row.openingInventory)} + ${value(row.requiredProduction)} − ${value(row.demand)} = ${value(row.projectedClosing)}，需求推导参考`;
+        expression = `期初库存${value(row.openingInventory)}件，补充生产${value(row.requiredProduction)}件并满足需求${value(row.demand)}件后，参考期末库存${value(row.projectedClosing)}件`;
       if (field === 'requiredProductionTons')
-        expression = `${value(row.requiredProduction)} × 明确维护的件吨系数 = ${value(row.requiredProductionTons)}`;
+        expression = `生产需求${value(row.requiredProduction)}件，按明确维护的件吨系数折算为${value(row.requiredProductionTons)}吨`;
       if (['reportShare', 'historyShare', 'systemShare', 'share', 'demand'].includes(field))
         expression += `；拆分系数来源为评估月份${draft.month}，同一套系数用于M+1至M+3`;
       if (missing.length) expression += `${expression ? '；' : ''}缺项：${missing.join('、')}`;
       setFormula({
         title: `${row.base} ${row.code} ${row.month} ${labels[field]} 计算过程`,
-        expression,
+        expression: `${row.code} ${row.name || '产品名称未提供'}。${expression}`,
         value: row[field],
         percent: ['reportShare', 'historyShare', 'systemShare', 'share', 'load'].includes(field),
         missing,
@@ -668,7 +914,7 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
       row.gapTons,
       resourceStatus[row.status] ?? '未评估',
     ];
-    const exportRows = (name, exportFields, includeCategory = false) => {
+    const workflowExport = (exportFields, includeCategory = false, options) => {
       const shipmentByProduct = new Map(
         (result.comparisonSources?.shipment ?? []).map((row) => [
           JSON.stringify([row['基地'], row['产品编码']]),
@@ -684,19 +930,32 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
         ...new Set([
           '评估版本',
           '评估月份',
+          ...(draft.festivalBasis ? ['推算口径'] : []),
           '计算范围',
           '粒度',
           '相对月份',
           ...identityColumns.map(([, label]) => label),
           ...exportFields.map((key) => labels[key]),
+          '原始期初库存',
+          '原始预测期末库存',
+          '库存归零记录',
+          '参考期末库存',
+          '既有计划来源',
+          '既有计划确认原因',
+          '既有计划状态',
+          ...delistedDownloadColumns,
           ...layerColumns,
           ...layerQuantityColumns,
           '分层缺项',
           '历史参考物料编码',
+          '历史参考物料名称',
           '历史源数量',
+          '自身历史源数量',
+          '自身历史源记录数',
+          '替换品历史源记录数',
+          '历史合计数量',
           '替换系数',
           '历史参考口径',
-          '公式说明',
           ...inventoryDependencyColumns,
           'Top1托底',
           '提报数量口径',
@@ -706,6 +965,7 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
           '调整原因',
           '调整时间',
           '系统大类需求',
+          '大类未分配需求',
           '系统SKU需求',
           '数量调整状态',
           '固定数量调整',
@@ -733,10 +993,12 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
           '未评估原因',
         ]),
       ];
-      const rows = (includeCategory ? scopedRows : filtered).map((row) => {
+      const projectRow = (row) => {
         const shipment = shipmentByProduct.get(JSON.stringify([row.base, row.code]));
         const forecast = forecastByMonth.get(JSON.stringify([row.month, row.base, row.code]));
-        const adjustment = draft.adjustments?.shares?.find((item) => item.rowId === row.id);
+        const adjustment = row.quantityAdjusted
+          ? draft.adjustments?.quantities?.findLast((item) => matchesQuantityAdjustment(row, item))
+          : draft.adjustments?.shares?.find((item) => item.rowId === row.id);
         const layerValues = ['reportLayers', 'historyLayers'].flatMap((key) =>
           ['groupShare', 'skuShare', 'baseShare', 'product'].map((field) => row[key]?.[field]),
         );
@@ -748,6 +1010,7 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
         return {
           评估版本: draft.name,
           评估月份: draft.month,
+          推算口径: demandBasisLabel(result.categoryComputation.festival, row.month, row.category),
           计算范围: result.partial ? '部分可计算，待定单品已单列异常' : '当前参与范围',
           相对月份: `M+${result.months.indexOf(row.month) + 1}`,
           粒度: includeCategory ? '基地×物料组×SKU' : '需求推导产销存参考',
@@ -759,16 +1022,40 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
           ),
           分层缺项: row.layerMissing?.join('；'),
           历史参考物料编码: row.historyCode || row.code,
+          历史参考物料名称: referenceName(row.historyCode || row.code),
           历史源数量: row.historyReferenceQuantity,
+          自身历史源数量: row.historyOwnQuantity,
+          自身历史源记录数: row.historyOwnRows,
+          替换品历史源记录数: row.historyReferenceRows,
+          历史合计数量: row.historyQuantity,
           替换系数: row.historyCode
             ? row.historyFactor === undefined
               ? 1
               : row.historyFactor
             : '',
-          历史参考口径: row.historyCode ? '同基地老品历史量×替换系数' : '自身历史',
-          公式说明: `占比=(物料组/大类)×(${coverage}SKU/物料组)×(基地SKU/${coverage}SKU)；目标库存=安全天数×下一月需求/下一月自然日天数；所需生产=max(0,需求+目标库存-期初库存)；参考期末=期初+所需生产-需求`,
+          历史参考口径:
+            row.historyCode && row.historyCode !== row.code
+              ? '同基地自身历史＋替换品历史×替换系数；同码一次、不递归'
+              : '自身历史，同码只计一次',
           ...inventoryDependencyFields(row),
           系统SKU需求: row.systemDemand,
+          ...delistedDownloadFields(row),
+          参考期末库存: row.projectedClosing,
+          既有计划来源: row.inventoryMovementSource ?? '',
+          既有计划确认原因:
+            (draft.inventoryMovements ?? []).find(
+              (item) =>
+                item.month === row.month && item.base === row.base && item.code === row.code,
+            )?.reason ?? '',
+          既有计划状态: row.inventoryMovementState ?? '',
+          原始期初库存: row.rawOpeningInventory,
+          原始预测期末库存: row.rawProjectedClosing,
+          库存归零记录: (row.inventoryIssues ?? [])
+            .map(
+              (issue) =>
+                `${issue.metric} 原始值${issue.rawValue}，计算用值${issue.calculationValue}；${issue.reason}`,
+            )
+            .join('；'),
           本月预估所属月: result.shipmentMonth,
           本月系统预估发货: shipment?.prediction,
           本月预估发货: shipment?.fin,
@@ -777,13 +1064,21 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
           本月预估发货缺项数: shipment?.fin != null ? 0 : 1,
           模型预测数量: forecast,
           模型已知小计: forecast,
-          数量调整状态: row.quantityAdjusted ? '数量固定及下级联动' : '系统拆分或占比调整',
+          数量调整状态: row.quantityAdjusted
+            ? ({
+                'base-sku': '基地SKU修正',
+                'category-total': '大类调整拆分',
+                'group-total': '物料组调整拆分',
+              }[adjustment?.kind] ?? '人工调整')
+            : '系统拆分或占比调整',
           Top1托底: row.fallback ? '是' : '否',
           提报数量口径: row.reportMissingAsZero ? '完整读取后未提报按0' : '源记录数量',
           需求拆分口径:
             row.splitBasis === 'history-only-zero-report'
               ? '整类提报为0，历史占比100%'
-              : '提报占比50%＋历史占比50%',
+              : row.splitBasis === 'scope-source-fallback'
+                ? row.coefficientFallback.join('，')
+                : '提报占比50%＋历史占比50%',
           拆分系数所属月: draft.month,
           系数托底说明: row.coefficientFallback?.join('；'),
           调整原因: adjustment?.reason,
@@ -806,128 +1101,150 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
           )?.source?.readAt,
           未评估原因: status(row, exportFields),
         };
-      });
-      rows.unshift(
-        ...(includeCategory ? scopedCategories : categoryRows).map((row) => {
-          const compare = result.categoryComparisons?.find(
-            (item) => item.category === row.category,
-          );
-          return {
-            评估版本: draft.name,
-            评估月份: draft.month,
-            计算范围: result.partial ? '部分可计算，待定单品已排除' : '当前参与范围',
-            相对月份: `M+${result.months.indexOf(row.month) + 1}`,
-            粒度: row.month === result.months[3] ? 'M+4大类，仅供库存参考' : '大类',
-            月份: row.month,
-            大类: row.category,
-            需求数量: row.quantity,
-            系统大类需求: row.systemQuantity,
-            大类调整状态: row.adjusted ? '人工调整' : '系统值',
-            本月预估发货: compare?.shipment.quantity,
-            本月预估发货已知小计: compare?.shipment.knownQuantity,
-            本月预估发货完整性: compare?.shipment.excluded
-              ? '当前参与范围，另有单品已排除'
-              : compare?.shipment.quantity != null
-                ? '完整'
-                : compare?.shipment.knownQuantity != null
-                  ? '已知小计'
-                  : '缺项',
-            本月预估发货缺项数: compare?.shipment.missingCount,
-            本月预估发货缺项原因: compare?.shipment.issues.join('；'),
-            模型预测数量: compare?.forecast[row.month]?.quantity,
-            模型已知小计: compare?.forecast[row.month]?.knownQuantity,
-            来源: '①大类需求',
-            未评估原因: row.missing.join('、') || '已计算',
-          };
-        }),
-      );
-      if (
-        includeCategory &&
-        (draft.adjustments?.history?.length || draft.adjustments?.quantities?.length)
-      )
-        rows.push({
-          评估版本: draft.name,
-          评估月份: draft.month,
-          粒度: '全部调整记录',
-          全部调整记录: JSON.stringify(draft.adjustments?.history ?? []),
-          固定数量调整: JSON.stringify(draft.adjustments?.quantities ?? []),
-        });
-      if (!includeCategory) {
-        rows.push(
-          ...resourceLoads.map((row) => ({
-            评估版本: draft.name,
-            评估月份: draft.month,
-            粒度: '资源负荷与缺口',
-            月份: row.month,
-            基地: row.base,
-            ...Object.fromEntries(
-              resourceColumns.map((key, index) => [key, resourceValues(row)[index]]),
-            ),
-            来源: sourceText,
-            未评估原因: row.missing.join('、') || '已评估',
-          })),
+      };
+      const finish = (rows) => {
+        rows.unshift(
+          ...categoryRows.map((row) => {
+            const compare = result.categoryComparisons?.find(
+              (item) => item.category === row.category,
+            );
+            return {
+              评估版本: draft.name,
+              评估月份: draft.month,
+              计算范围: result.partial ? '部分可计算，待定单品已排除' : '当前参与范围',
+              相对月份: `M+${result.months.indexOf(row.month) + 1}`,
+              粒度: row.month === result.months[3] ? 'M+4大类，仅供库存参考' : '大类',
+              月份: row.month,
+              大类: row.category,
+              需求数量: row.quantity,
+              系统大类需求: row.systemQuantity,
+              大类未分配需求: row.unallocatedQuantity,
+              大类调整状态: row.adjusted ? '基地SKU修正汇总' : '系统值',
+              本月预估发货: compare?.shipment.quantity,
+              本月预估发货已知小计: compare?.shipment.knownQuantity,
+              本月预估发货完整性: compare?.shipment.excluded
+                ? '当前参与范围，另有单品已排除'
+                : compare?.shipment.quantity != null
+                  ? '完整'
+                  : compare?.shipment.knownQuantity != null
+                    ? '已知小计'
+                    : '缺项',
+              本月预估发货缺项数: compare?.shipment.missingCount,
+              本月预估发货缺项原因: compare?.shipment.issues.join('；'),
+              模型预测数量: compare?.forecast[row.month]?.quantity,
+              模型已知小计: compare?.forecast[row.month]?.knownQuantity,
+              来源: '①大类需求',
+              未评估原因: row.missing.join('、') || '已计算',
+            };
+          }),
         );
-        if (result.summary)
+        if (
+          includeCategory &&
+          (draft.adjustments?.history?.length || draft.adjustments?.quantities?.length)
+        )
           rows.push({
             评估版本: draft.name,
             评估月份: draft.month,
-            粒度: '全版本汇总，需求推导参考',
-            计算范围: result.partial ? '部分可计算，完整范围总量未知' : '当前参与范围',
-            已知生产吨数小计: result.summary.knownRequiredProductionTons,
-            完整生产吨数: result.summary.requiredProductionTons,
-            已评估行数: result.summary.evaluatedRows,
-            总行数: result.summary.totalRows,
-            未评估原因: result.summary.missing.join('、') || '完整',
+            粒度: '全部调整记录',
+            全部调整记录: JSON.stringify(draft.adjustments?.history ?? []),
+            固定数量调整: JSON.stringify(draft.adjustments?.quantities ?? []),
           });
-      }
-      if (includeCategory)
-        rows.push(
-          ...(result.excludedCategoryDemand ?? []).map((row) => ({
-            评估版本: draft.name,
-            评估月份: draft.month,
-            粒度: '池外大类需求，未参与计算',
-            月份: row.month,
-            大类: row.category,
-            需求数量: row.quantity,
-            系统大类需求: row.systemQuantity,
-            未评估原因: row.reason,
-          })),
-        );
-      if (!rows.length)
-        rows.push({
-          评估版本: draft.name,
-          评估月份: draft.month,
-          来源: sourceText,
-          未评估原因: result.missing.join('、') || '暂无输入，未评估',
-        });
-      if (!includeCategory)
-        rows.push(
-          ...inputGaps
-            .filter(([, , period]) => !period || !month || period === month)
-            .map(([item, reason]) => ({
+        if (!includeCategory) {
+          rows.push(
+            ...resourceLoads.map((row) => ({
               评估版本: draft.name,
               评估月份: draft.month,
-              粒度: '实际输入缺项',
-              来源: item,
-              未评估原因: reason,
+              粒度: '资源负荷与缺口',
+              月份: row.month,
+              基地: row.base,
+              ...Object.fromEntries(
+                resourceColumns.map((key, index) => [key, resourceValues(row)[index]]),
+              ),
+              来源: sourceText,
+              未评估原因: row.missing.join('、') || '已评估',
             })),
-        );
-      downloadCsv(`${draft.month}-${name}.csv`, columns, rows);
+          );
+          if (result.summary)
+            rows.push({
+              评估版本: draft.name,
+              评估月份: draft.month,
+              粒度: '全版本汇总，需求推导参考',
+              计算范围: result.partial ? '部分可计算，完整范围总量未知' : '当前参与范围',
+              已知生产吨数小计: result.summary.knownRequiredProductionTons,
+              完整生产吨数: result.summary.requiredProductionTons,
+              已评估行数: result.summary.evaluatedRows,
+              总行数: result.summary.totalRows,
+              未评估原因: result.summary.missing.join('、') || '完整',
+            });
+        }
+        if (includeCategory)
+          rows.push(
+            ...(result.excludedCategoryDemand ?? []).map((row) => ({
+              评估版本: draft.name,
+              评估月份: draft.month,
+              粒度: '池外大类需求，未参与计算',
+              月份: row.month,
+              大类: row.category,
+              需求数量: row.quantity,
+              系统大类需求: row.systemQuantity,
+              未评估原因: row.reason,
+            })),
+          );
+        if (!rows.length)
+          rows.push({
+            评估版本: draft.name,
+            评估月份: draft.month,
+            来源: sourceText,
+            未评估原因: result.missing.join('、') || '暂无输入，未评估',
+          });
+        if (!includeCategory)
+          rows.push(
+            ...inputGaps
+              .filter(([, , period]) => !period || !month || period === month)
+              .map(([item, reason]) => ({
+                评估版本: draft.name,
+                评估月份: draft.month,
+                粒度: '实际输入缺项',
+                来源: item,
+                未评估原因: reason,
+              })),
+          );
+        return { columns, rows };
+      };
+      if (!options) return finish(filtered.map(projectRow));
+      return (async () => {
+        const rows = [];
+        for (let start = 0; start < filtered.length; start += 128) {
+          options.signal?.throwIfAborted();
+          for (const row of filtered.slice(start, start + 128)) {
+            const values = projectRow(row);
+            rows.push(columns.map((column) => values[column] ?? ''));
+          }
+          options.onProgress?.(
+            `整理需求推导参考 ${Math.min(start + 128, filtered.length)}/${filtered.length} 行`,
+          );
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        options.signal?.throwIfAborted();
+        return finish(rows);
+      })();
     };
     const filterBar = h(
       'div',
-      { className: 'wf-filters' },
-      select('月份筛选', month, result.months, setMonth),
-      select('基地筛选', base, bases, setBase),
-      select('大类筛选', category, categories, setCategory),
+      { className: 'wf-filters wf-step-filters', role: 'group', 'aria-label': '当前步骤筛选' },
+      select('月份筛选', month, result.months, setMonth, '月份'),
+      select('基地筛选', base, bases, setBase, '基地'),
+      ['capacity', 'report'].includes(step) &&
+        select('大类筛选', category, categories, setCategory, '大类'),
       h(
         'label',
         null,
-        '搜索',
+        step !== 'process' && '搜索',
         h('input', {
           type: 'search',
           'aria-label': '搜索当前步骤',
-          placeholder: '编码、名称、系列、物料组',
+          placeholder: '编码、名称等',
+          title: '搜索编码、名称、系列或物料组',
           value: search,
           onChange: (event) => {
             setSearch(event.target.value);
@@ -946,9 +1263,26 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
             setPage(0);
           },
         }),
-        '仅未评估',
+        planning ? '仅看异常' : '仅未评估',
       ),
-      h('span', { className: 'dc-card-note' }, `发货所属月 ${result.shipmentMonth}`),
+      h(
+        CalculationHelp,
+        { title: '统计范围', label: '统计范围', icon: true },
+        h('p', null, `发货所属月 ${result.shipmentMonth}`),
+        result.scopeCoverage !== 'national' && h('p', null, '按当前产品池汇总'),
+      ),
+      step === 'process' &&
+        h('button', {
+          className: 'mps-download wf-step-download',
+          type: 'button',
+          'aria-label': '下载需求拆分',
+          title: demandInputsReading ? '正在准备需求数据' : '下载需求拆分',
+          disabled: demandInputsReading,
+          onClick: () => {
+            const { columns, rows } = workflowExport(processFields, true);
+            return downloadCsv(`${draft.month}-需求拆分.csv`, columns, rows);
+          },
+        }),
     );
     const undoShare = (rowId) => {
       const shares = (draft.adjustments?.shares ?? []).filter((item) => item.rowId !== rowId);
@@ -982,53 +1316,17 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
         return rowId;
       }
     };
-    const constraintRows = bases
-      .filter((sourceBase) => !base || sourceBase === base)
-      .map((sourceBase) => {
-        const matches = (draft.constraints?.safetyDays ?? result.constraints.safetyDays).filter(
-          (item) => item.base === sourceBase,
-        );
-        const current = matches.length === 1 ? matches[0] : null;
-        return [
-          sourceBase,
-          h(NumberInput, {
-            batch,
-            key: `${draft.id}-${sourceBase}-days`,
-            label: `${sourceBase} 安全天数`,
-            value: current?.days,
-            commit: (text) =>
-              update({
-                constraints: {
-                  ...draft.constraints,
-                  rules: draft.constraints?.rules ?? { local: [] },
-                  safetyDays: [
-                    ...(draft.constraints?.safetyDays ?? result.constraints.safetyDays).filter(
-                      (item) => item.base !== sourceBase,
-                    ),
-                    { base: sourceBase, days: text === '' ? null : text },
-                  ],
-                },
-              }),
-          }),
-          matches.length > 1
-            ? '重复策略，请维护唯一值'
-            : current?.days == null
-              ? '未维护'
-              : '当前评估版本',
-          `${draft.month}评估 · M+1至M+3共用；修改后需重新评估`,
-        ];
-      });
-    const numberInput = (label, value, change, max = Number.MAX_SAFE_INTEGER) =>
+    const numberInput = (label, value, change, max = Number.MAX_SAFE_INTEGER, placeholder) =>
       h(NumberInput, {
         batch,
         key: `${draft.id}-${label}`,
         label,
         value,
         max,
+        placeholder,
         commit: (text) => change(text === '' ? null : text),
       });
     const productionDays = draft.productionDays ?? [];
-    const weights = draft.unitWeights ?? [];
     const resources = draft.resources ?? [];
     const assignments = draft.resourceAssignments ?? [];
     const editEntry = (key, entries, index, patch) =>
@@ -1084,108 +1382,6 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
               : `默认25天，春节扣减${defaultProductionCalendar(sourceMonth).holidayDates.length}天；${defaultProductionCalendar(sourceMonth).holidayDates.join('、') || '本月无春节扣减'}`,
           ]),
       );
-    const skuPairs = [
-      ...new Map(
-        configurationPairs
-          .filter(
-            (row) =>
-              (!base || row.base === base) &&
-              (!search || `${row.base} ${row.code} ${row.name}`.includes(search)),
-          )
-          .map((row) => [JSON.stringify([row.base, row.code]), row]),
-      ).values(),
-    ];
-    const weightProductRows = new Map();
-    for (const row of draft.productRaw ?? []) {
-      const rows = weightProductRows.get(row.material_code) ?? [];
-      rows.push(row);
-      weightProductRows.set(row.material_code, rows);
-    }
-    const weightRows = skuPairs.map((row) => {
-      const current = weights.find((item) => item.base === row.base && item.code === row.code);
-      const productWeight = productWeightCandidate(
-        weightProductRows.get(row.code) ?? [],
-        row.base,
-        row.code,
-      );
-      const candidate = unitWeightCandidate(
-        weightRead?.rows ?? [],
-        row.code,
-        current?.channels ?? '',
-      );
-      const setWeight = (patch) =>
-        update({
-          unitWeights: [
-            ...weights.filter((item) => item.base !== row.base || item.code !== row.code),
-            {
-              base: row.base,
-              code: row.code,
-              tonsPerPiece: current?.tonsPerPiece ?? null,
-              channels: current?.channels ?? '',
-              ...patch,
-            },
-          ],
-        });
-      return [
-        row.base,
-        row.code,
-        row.name,
-        numberInput(
-          `${row.base} ${row.code} 件吨系数`,
-          weights.find((item) => item.base === row.base && item.code === row.code)?.tonsPerPiece,
-          (tonsPerPiece) => setWeight({ tonsPerPiece }),
-        ),
-        h('input', {
-          'aria-label': `${row.base} ${row.code} 适用渠道`,
-          disabled: !batch.active,
-          placeholder: '填写本基地SKU实际适用渠道，多个用逗号分隔',
-          value: current?.channels ?? '',
-          onChange: (event) =>
-            setWeight({
-              channels: event.target.value,
-              tonsPerPiece: current?.source ? null : (current?.tonsPerPiece ?? null),
-            }),
-        }),
-        h(
-          'span',
-          null,
-          productWeight
-            ? `产品清单：${productWeight.rows.map((item) => `${display(item.net_weight)}${display(item.weight_unit)}/${display(item.measure_unit)}`).join('；')}；${productWeight.tonsPerPiece === null ? productWeight.missing.join('；') : `${productWeight.tonsPerPiece}吨/计量单位，未设人工值时自动使用`}`
-            : weightRead
-              ? candidate.rows
-                  .map(
-                    (item) => `${display(item.channel_name)}：${display(item.ton_per_piece)}吨/件`,
-                  )
-                  .join('；') || '无来源记录'
-              : '尚未完整读取',
-        ),
-        h(
-          'button',
-          {
-            'aria-label': `${row.base} ${row.code} 使用来源系数`,
-            disabled: !batch.active || !weightRead || candidate.tonsPerPiece === null,
-            onClick: () =>
-              setWeight({
-                tonsPerPiece: candidate.tonsPerPiece,
-                channels: candidate.channels.join('、'),
-                source: {
-                  configVersion: weightRead.configVersion ?? '',
-                  readAt: weightRead.readAt,
-                },
-              }),
-          },
-          '使用来源系数',
-        ),
-        h(
-          'span',
-          null,
-          current?.source
-            ? `已按适用渠道采用；读取配置 ${current.source.configVersion}；${current.source.readAt}`
-            : candidate.missing.join('；') ||
-                '适用渠道已填写，尚未采用来源值；可按确认净重手工维护',
-        ),
-      ];
-    });
     const inputGaps = [
       ['B3 实际生产入库', '缺日发生或累计快照合同、正式业务类型及冲销规则；不跨日猜测累计'],
       ['B3 剩余预计入库', '缺截至时点已批准生效排程、版本及单位映射；不以历史产量或能力估算'],
@@ -1199,12 +1395,6 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
       ],
       ...(!resources.some((row) => row.kind === 'tunnel')
         ? [['B5 隧道台账', '缺正式物理ID与基地车间映射，不把SKU兼容行作为设备']]
-        : []),
-      ...(!resources.some((row) => row.kind === 'forming')
-        ? [['B5 成型机台账', '缺实际成型机资源数据']]
-        : []),
-      ...(!assignments.length
-        ? [['B5 月度分配', '缺基地SKU月份对隧道和成型机各自合计1的批准分配']]
         : []),
       ...bases
         .filter((item) => result.rows.some((row) => row.base === item && row.safetyDays === null))
@@ -1227,7 +1417,8 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
         value: value ?? '',
         onChange: (event) => change(event.target.value),
       });
-    const resourceRows = resources.map((resource, index) => [
+    const configuring = step === 'constraints';
+    const resourceRows = (configuring ? resources : []).map((resource, index) => [
       textEntry(`资源${index + 1} 唯一编号`, resource.id, (id) =>
         editEntry('resources', resources, index, { id }),
       ),
@@ -1263,65 +1454,83 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
         '删除',
       ),
     ]);
-    const assignmentRows = assignments.map((assignment, index) => [
-      h(
-        'select',
-        {
-          'aria-label': `分配${index + 1} 月份`,
-          disabled: !batch.active,
-          value: assignment.month,
-          onChange: (event) =>
-            editEntry('resourceAssignments', assignments, index, { month: event.target.value }),
-        },
-        result.months.slice(0, 3).map((item) => h('option', { key: item, value: item }, item)),
-      ),
-      textEntry(`分配${index + 1} 基地`, assignment.base, (base) =>
-        editEntry('resourceAssignments', assignments, index, { base }),
-      ),
-      textEntry(`分配${index + 1} 产品编码`, assignment.code, (code) =>
-        editEntry('resourceAssignments', assignments, index, { code }),
-      ),
-      h(
-        'select',
-        {
-          'aria-label': `分配${index + 1} 资源`,
-          disabled: !batch.active,
-          value: assignment.resourceId,
-          onChange: (event) =>
-            editEntry('resourceAssignments', assignments, index, {
-              resourceId: event.target.value,
-            }),
-        },
-        h('option', { value: '' }, '选择明确资源'),
-        resources
-          .filter((item) => item.id && (!assignment.base || item.base === assignment.base))
-          .map((item) =>
-            h(
-              'option',
-              { key: item.id, value: item.id },
-              `${item.id} · ${item.name} · ${item.kind === 'forming' ? '成型机' : '隧道'}`,
-            ),
+    const assignmentRows = (configuring ? assignments : [])
+      .map((assignment, index) => ({ assignment, index }))
+      .filter(
+        ({ assignment }) =>
+          !assignment.base || !assignment.code || inScope(assignment.base, assignment.code),
+      )
+      .map(({ assignment, index }) => [
+        h(
+          'select',
+          {
+            'aria-label': `分配${index + 1} 月份`,
+            disabled: !batch.active,
+            value: assignment.month,
+            onChange: (event) =>
+              editEntry('resourceAssignments', assignments, index, { month: event.target.value }),
+          },
+          result.months.slice(0, 3).map((item) => h('option', { key: item, value: item }, item)),
+        ),
+        textEntry(`分配${index + 1} 基地`, assignment.base, (base) =>
+          editEntry('resourceAssignments', assignments, index, { base }),
+        ),
+        textEntry(`分配${index + 1} 产品编码`, assignment.code, (code) =>
+          editEntry('resourceAssignments', assignments, index, { code }),
+        ),
+        [
+          ...new Set(
+            (draft.products ?? [])
+              .filter(
+                (product) =>
+                  product['产品编码'] === assignment.code &&
+                  (!product['基地'] || product['基地'] === assignment.base),
+              )
+              .map((product) => product['产品名称'])
+              .filter(Boolean),
           ),
-      ),
-      numberInput(
-        `分配${index + 1} 分配比例`,
-        assignment.share,
-        (share) => editEntry('resourceAssignments', assignments, index, { share }),
-        1,
-      ),
-      h(
-        'button',
-        {
-          'aria-label': `删除分配${index + 1}`,
-          disabled: !batch.active,
-          onClick: () =>
-            update({
-              resourceAssignments: assignments.filter((_, position) => position !== index),
-            }),
-        },
-        '删除',
-      ),
-    ]);
+        ].join('；') || '—',
+        h(
+          'select',
+          {
+            'aria-label': `分配${index + 1} 资源`,
+            disabled: !batch.active,
+            value: assignment.resourceId,
+            onChange: (event) =>
+              editEntry('resourceAssignments', assignments, index, {
+                resourceId: event.target.value,
+              }),
+          },
+          h('option', { value: '' }, '选择明确资源'),
+          resources
+            .filter((item) => item.id && (!assignment.base || item.base === assignment.base))
+            .map((item) =>
+              h(
+                'option',
+                { key: item.id, value: item.id },
+                `${item.id} · ${item.name} · ${item.kind === 'forming' ? '成型机' : '隧道'}`,
+              ),
+            ),
+        ),
+        numberInput(
+          `分配${index + 1} 分配比例`,
+          assignment.share,
+          (share) => editEntry('resourceAssignments', assignments, index, { share }),
+          1,
+        ),
+        h(
+          'button',
+          {
+            'aria-label': `删除分配${index + 1}`,
+            disabled: !batch.active,
+            onClick: () =>
+              update({
+                resourceAssignments: assignments.filter((_, position) => position !== index),
+              }),
+          },
+          '删除',
+        ),
+      ]);
     const applyConfiguration = () => {
       const number = (value, label, max = Number.MAX_SAFE_INTEGER) => {
         if (typeof value !== 'string') return value;
@@ -1365,11 +1574,6 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
           ...row,
           days: number(row.days, `${row.base} ${row.month} 生产天数`, 31),
         }));
-      if (changes.unitWeights)
-        changes.unitWeights = changes.unitWeights.map((row) => ({
-          ...row,
-          tonsPerPiece: number(row.tonsPerPiece, `${row.base} ${row.code} 件吨系数`),
-        }));
       if (changes.resources)
         changes.resources = changes.resources.map((row, index) => ({
           ...row,
@@ -1390,66 +1594,51 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
         if (batch.commit.current === applyConfiguration) batch.commit.current = null;
       };
     }, [step, batch.commit, applyConfiguration]);
-    const localRules = draft.constraints?.rules?.local ?? result.constraints.rules.local ?? [];
+    const [limitationsOpen, setLimitationsOpen] = useStepViewField(
+      react,
+      view,
+      'limitationsOpen',
+      false,
+    );
+    const exceptionFilters = { base, category, categories: viewCategories, month, search };
     return h(
       'section',
       {
         className: 'wf-page',
         'data-planning': planning,
-        'aria-label': titles[step],
+        'aria-label': step === 'constraints' ? titles[step] : undefined,
         onKeyDown: batch.keyDown,
       },
-      h(
-        'div',
-        { className: 'wf-toolbar' },
-        step !== 'constraints' && filterBar,
-        h(
-          'div',
-          { className: 'wf-toolbar-actions' },
-          step === 'process' &&
-            h(
-              react.Fragment,
-              null,
-              h('span', { className: 'dc-card-note' }, '全版本下载，不随下方筛选变化'),
-              h(
-                'button',
-                { onClick: () => exportRows('需求拆分', processFields, true) },
-                '下载需求拆分',
-              ),
-            ),
-          ['process', 'constraints'].includes(step) &&
-            h(Actions, {
-              batch,
-              requireReason: step === 'process',
-              hint: step === 'constraints' ? '' : '留空恢复系统值',
-            }),
-        ),
-      ),
-      step !== 'constraints' &&
-        result.scopeCoverage !== 'national' &&
-        h(
-          'p',
-          {
-            className: 'wf-pool-note',
-          },
-          '产品池全国覆盖尚未取得实际证明，仅报告范围内结果',
-        ),
-      h(ShipmentScopeNotice, {
-        scope: result.categoryComputation.shipmentScope,
-        month: draft.month,
-      }),
+      step === 'constraints'
+        ? h(Actions, {
+            container: adjustmentActionsTarget,
+            batch,
+            hint: '',
+          })
+        : active && (filtersTarget ? createPortal(filterBar, filtersTarget) : filterBar),
+      step !== 'process' &&
+        h(ShipmentScopeNotice, {
+          scope: result.categoryComputation.shipmentScope,
+          month: draft.month,
+          selectedCategories: viewCategories,
+          cutoff: shipmentSnapshot?.cutoff,
+        }),
       step === 'process'
         ? h(
             react.Fragment,
             null,
             h(ProcessedDemand, {
+              scopeGeneration,
+              view,
               draft,
               result,
               rows: filtered,
-              filters: { base, month, category, search, onlyMissing },
+              filters: { base, month, category, categories: viewCategories, search, onlyMissing },
               update,
               relations,
               shipmentSnapshot,
+              demandInputsReading,
+              planQuantityReading,
               table,
               card,
               onExplain: explain,
@@ -1462,7 +1651,7 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
               ? h(
                   'p',
                   { role: 'status', className: 'wf-note wf-unavailable' },
-                  `以下调整未生效：${result.adjustmentIssues.join('；')}。可从当前占比调整中撤销失效记录。`,
+                  `以下调整未生效：${result.adjustmentIssues.join('；')}。历史上层修正请在冲突提示中归档，其他失效记录可在调整记录中撤销。`,
                 )
               : null,
             (draft.adjustments?.shares?.length ?? 0) > 0 &&
@@ -1495,29 +1684,29 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
                 ),
               ),
             h(
-              'details',
-              { className: 'wf-disclosure' },
-              h('summary', null, '来源诊断与缺项清单'),
-              h(
-                react.Fragment,
-                null,
-                (result.excludedCategoryDemand?.length ?? 0) > 0 &&
-                  card(
+              SourceDiagnostics,
+              {
+                draft,
+                result,
+                table,
+                view,
+                selectedCategories: viewCategories,
+              },
+              (result.excludedCategoryDemand?.length ?? 0) > 0 &&
+                card(
+                  '产品池外大类需求',
+                  table(
                     '产品池外大类需求',
-                    table(
-                      '产品池外大类需求',
-                      ['月份', '大类', '原始数量', '系统数量', '排除原因'],
-                      result.excludedCategoryDemand.map((row) => [
-                        row.month,
-                        row.category,
-                        numberText(row.quantity),
-                        numberText(row.systemQuantity),
-                        row.reason,
-                      ]),
-                    ),
+                    ['月份', '大类', '原始数量', '系统数量', '排除原因'],
+                    result.excludedCategoryDemand.map((row) => [
+                      row.month,
+                      row.category,
+                      numberText(row.quantity),
+                      numberText(row.systemQuantity),
+                      row.reason,
+                    ]),
                   ),
-                h(SourceDiagnostics, { draft, result, table }),
-              ),
+                ),
             ),
           )
         : step === 'constraints'
@@ -1525,6 +1714,7 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
               ConstraintPanel,
               {
                 key: JSON.stringify([draft.id, draft.month, scopeGeneration]),
+                view,
                 draft,
                 result,
                 update,
@@ -1532,6 +1722,7 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
                 bases,
                 table,
                 card,
+                selectedCategories: viewCategories,
                 previewRules: (local) =>
                   buildMpsWorkflow(
                     {
@@ -1544,19 +1735,20 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
                     relations,
                     shipmentSnapshot,
                   ),
+                turnoverSupplements: h(InventoryTargetPanel, {
+                  batch,
+                  key: JSON.stringify([draft.id, draft.month, scopeGeneration]),
+                  view,
+                  draft,
+                  result,
+                  selectedCategories: viewCategories,
+                  update,
+                  sync: syncInventoryTargets,
+                  busy: inventoryTargetsBusy,
+                  table,
+                  card,
+                }),
               },
-              h(InventoryTargetPanel, {
-                batch,
-                key: JSON.stringify([draft.id, draft.month, scopeGeneration]),
-                draft,
-                result,
-                update,
-                sync: syncInventoryTargets,
-                busy: inventoryTargetsBusy,
-                table,
-                card,
-                policyRows: constraintRows,
-              }),
               card(
                 '可用生产天数',
                 table(
@@ -1566,88 +1758,10 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
                 ),
               ),
               card(
-                '件吨系数',
-                h(
-                  react.Fragment,
-                  null,
-                  h(
-                    'p',
-                    { className: 'wf-note' },
-                    '人工值优先；未设人工值时，按最新产品清单的同基地SKU净重、重量单位与计量单位自动换算吨数。产品源有缺值或冲突时待补，不改用旧值。无该基地SKU记录时使用旧渠道系数；相关渠道均有正数且相同系数才可采用，不从产能比推算。',
-                  ),
-                  h(
-                    'button',
-                    {
-                      onClick: () => syncWeights(),
-                      disabled:
-                        weightBusy ||
-                        !weightCodes.length ||
-                        !document.getElementById('agent-sql-config'),
-                    },
-                    weightBusy ? '读取中' : '读取件吨系数',
-                  ),
-                  weightError && h('p', { role: 'alert' }, weightError),
-                  weightRead &&
-                    h(
-                      'p',
-                      { className: 'wf-note' },
-                      `已完整读取${weightRead.codes.length}个产品编码、${weightRead.rows.length}条渠道系数来源；读取配置${weightRead.configVersion}，${weightRead.readAt}。这不是主数据生效版本或全渠道覆盖证明。`,
-                    ),
-                  weightRead &&
-                    h(
-                      'button',
-                      {
-                        onClick: () =>
-                          downloadCsv(
-                            `${draft.month}-件吨系数来源.csv`,
-                            ['产品编码', '渠道', '吨/件', '读取配置版本', '读取时间', '来源说明'],
-                            weightRead.codes.flatMap((code) => {
-                              const records = weightRead.rows.filter(
-                                (row) => row.material_code === code,
-                              );
-                              return (records.length ? records : [{ material_code: code }]).map(
-                                (row) => ({
-                                  产品编码: code,
-                                  渠道: row.channel_name,
-                                  '吨/件': row.ton_per_piece,
-                                  读取配置版本: weightRead.configVersion,
-                                  读取时间: weightRead.readAt,
-                                  来源说明: records.length
-                                    ? '来源原值，适用渠道须按基地SKU维护；NULL不补0'
-                                    : '无来源记录',
-                                }),
-                              );
-                            }),
-                          ),
-                      },
-                      '下载系数来源',
-                    ),
-                  table(
-                    '件吨系数',
-                    [
-                      '基地',
-                      '产品编码',
-                      '产品名称',
-                      '吨/件',
-                      '适用渠道',
-                      '来源候选',
-                      '采用来源值',
-                      '来源与缺项',
-                    ],
-                    weightRows,
-                  ),
-                ),
-              ),
-              card(
                 '产能资源',
                 h(
                   react.Fragment,
                   null,
-                  h(
-                    'p',
-                    { className: 'wf-note' },
-                    '每台隧道或成型机只登记一个唯一资源，不按SKU重复累计。濮阳合并与8:2外协尚无完整映射，暂不折入可用能力。',
-                  ),
                   table(
                     '产能资源配置',
                     ['唯一编号', '基地', '类型', '名称', '日产吨数', '操作'],
@@ -1674,14 +1788,9 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
                 h(
                   react.Fragment,
                   null,
-                  h(
-                    'p',
-                    { className: 'wf-note' },
-                    '按基地、SKU、月份为隧道和成型机分别分配；每种资源类型的比例合计须为1。未分配或候选不明确时保留未评估。',
-                  ),
                   table(
                     '资源分配配置',
-                    ['月份', '基地', '产品编码', '资源', '分配比例', '操作'],
+                    ['月份', '基地', '产品编码', '产品名称', '资源', '分配比例', '操作'],
                     assignmentRows,
                   ),
                 ),
@@ -1727,143 +1836,62 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
                 ),
                 h('button', { disabled: true }, '保存正式配置'),
               ),
-              h(
-                'button',
-                {
-                  onClick: () =>
-                    downloadCsv(
-                      `${draft.month}-本地约束.csv`,
-                      [
-                        '评估版本',
-                        '评估月份',
-                        '基地',
-                        '安全天数',
-                        '约束内容',
-                        '作用对象',
-                        '强度',
-                        '生效至',
-                        '来源',
-                        '状态',
-                        '配置类型',
-                        '月份',
-                        '产品编码',
-                        '生产天数',
-                        '件吨系数',
-                        '资源编号',
-                        '资源类型',
-                        '资源名称',
-                        '日产吨数',
-                        '分配比例',
-                        '适用渠道',
-                        '读取配置版本',
-                        '读取时间',
-                      ],
-                      [
-                        ...result.constraints.safetyDays.map((row) => ({
-                          评估版本: draft.name,
-                          评估月份: draft.month,
-                          基地: row.base,
-                          安全天数: row.days,
-                          来源: '本地隔离草稿',
-                        })),
-                        ...productionDays.map((row) => ({
-                          评估版本: draft.name,
-                          评估月份: draft.month,
-                          配置类型: '生产天数',
-                          基地: row.base,
-                          月份: row.month,
-                          生产天数: row.days,
-                        })),
-                        ...weights.map((row) => ({
-                          评估版本: draft.name,
-                          评估月份: draft.month,
-                          配置类型: '件吨系数',
-                          基地: row.base,
-                          产品编码: row.code,
-                          件吨系数: row.tonsPerPiece,
-                          适用渠道: row.channels,
-                          读取配置版本: row.source?.configVersion,
-                          读取时间: row.source?.readAt,
-                        })),
-                        ...resources.map((row) => ({
-                          评估版本: draft.name,
-                          评估月份: draft.month,
-                          配置类型: '产能资源',
-                          基地: row.base,
-                          资源编号: row.id,
-                          资源类型: row.kind,
-                          资源名称: row.name,
-                          日产吨数: row.dailyTons,
-                        })),
-                        ...assignments.map((row) => ({
-                          评估版本: draft.name,
-                          评估月份: draft.month,
-                          配置类型: '资源分配',
-                          月份: row.month,
-                          基地: row.base,
-                          产品编码: row.code,
-                          资源编号: row.resourceId,
-                          分配比例: row.share,
-                        })),
-                        ...inputGaps.map(([item, reason]) => ({
-                          评估版本: draft.name,
-                          评估月份: draft.month,
-                          配置类型: '实际输入缺项',
-                          来源: item,
-                          状态: reason,
-                        })),
-                        ...localRules.map((rule) => ({
-                          评估版本: draft.name,
-                          评估月份: draft.month,
-                          约束内容: rule.description,
-                          作用对象: rule.target,
-                          强度: rule.strength,
-                          生效至: rule.until,
-                          来源: '本地隔离草稿',
-                          状态:
-                            (result.ruleEvaluations ?? [])
-                              .filter((entry) => entry.ruleId === rule.id)
-                              .map((entry) => `${entry.month} ${entry.status}: ${entry.reason}`)
-                              .join('；') || '待完善规则参数',
-                        })),
-                      ],
-                    ),
-                },
-                '下载本地配置',
-              ),
             )
           : h(
               react.Fragment,
               null,
               h(EvaluationOverview, {
+                key: step,
+                view,
                 step,
                 draft,
                 currentEvaluation,
+                storageError: evaluationStorageError,
+                loadingSavedResult: evaluationLoading,
                 stale: evaluationStale,
                 executing,
+                saving: savingEvaluation,
                 preparingInputs,
                 error: evaluationError,
                 onExecute: executeEvaluation,
-                filters: { base, month, category, search, onlyMissing },
+                getReferenceSheet: async (options) => ({
+                  name: '需求推导参考',
+                  ...(await workflowExport(planFields, false, options)),
+                }),
+                filters: { base, month, category, categories: viewCategories, search, onlyMissing },
                 table,
                 card,
                 numberText,
               }),
-              h(
-                'div',
-                { className: 'wf-actions' },
-                h(
-                  'button',
-                  { onClick: () => exportRows('需求推导参考', planFields) },
-                  '下载需求推导参考',
-                ),
-              ),
             ),
+      step === 'report' &&
+        h(PoolExceptionReport, {
+          draft,
+          result,
+          filters: exceptionFilters,
+          table,
+          view,
+        }),
+      step === 'report' &&
+        h(DelistedReport, {
+          draft,
+          result,
+          filters: exceptionFilters,
+          table,
+        }),
       ['process', 'constraints'].includes(step) && result.missing.length
         ? h(
             'details',
-            { className: 'wf-limitations', role: 'status' },
-            h('summary', null, `计算说明与缺项 · ${result.missing.length}条`),
+            {
+              className: 'wf-limitations mps-report-details',
+              role: 'status',
+              open: limitationsOpen,
+              onToggle: (event) => {
+                if (event.target === event.currentTarget)
+                  setLimitationsOpen(event.currentTarget.open);
+              },
+            },
+            h('summary', null, `计算缺项 · ${result.missing.length}条`),
             h(
               'ul',
               null,
@@ -1871,8 +1899,20 @@ export function createWorkflow(react, useMpsPart, { downloadCsv, downloadAmounts
             ),
           )
         : null,
-      step === 'report' &&
-        h('div', { className: 'wf-actions' }, h('button', { disabled: true }, '保存正式报告')),
+      step === 'process' &&
+        h(
+          'div',
+          { className: 'wf-exception-reports' },
+          h(PoolExceptionReport, {
+            draft,
+            result,
+            filters: exceptionFilters,
+            table,
+            view,
+            collapsible: true,
+          }),
+          h(DelistedReport, { draft, result, filters: exceptionFilters, table, collapsible: true }),
+        ),
       formula
         ? h(
             Dialog,

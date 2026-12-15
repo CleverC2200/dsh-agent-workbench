@@ -6,6 +6,7 @@ import unittest
 
 import sqlglot
 from sqlglot import exp
+from sqlite_test_dates import sqlite_snapshot_dates
 import test_fc_current_orders
 import test_base_current_orders
 
@@ -46,7 +47,7 @@ class FullChainBranchOrders(unittest.TestCase):
             params[next(k for k, v in q['parameterSpec'].items() if v['name'] == name)] = value
         params = {k: v[0] if isinstance(v, list) else v for k, v in params.items()}
         sql = sqlglot.parse_one(q['request']['sql'], read='postgres').sql(dialect='sqlite')
-        return [dict(r) for r in self.db.execute(sql, params)]
+        return [dict(r) for r in self.db.execute(sqlite_snapshot_dates(sql), dict(params, gea_p90300='2026-11-02'))]
 
     def test_base_and_branch_match_their_canonical_sources(self):
         for kind in ['summary', 'locations', 'categories', 'skus']:

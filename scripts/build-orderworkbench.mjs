@@ -1,4 +1,4 @@
-/** Assemble the original report UI, current page channel and Agent-owned resources. */
+import { outputPath } from './build-output.mjs';
 import { build } from 'esbuild';
 import { readFile, writeFile, mkdir, cp } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -7,7 +7,7 @@ import { orderWorkbenchSourceConfig } from '../business/inventory-orderworkbench
 
 const root = resolve(import.meta.dirname, '..');
 const source = resolve(root, 'prototypes/inventory-orderworkbench');
-const out = resolve(root, 'lib/business/inventory-orderworkbench');
+const out = outputPath('business/inventory-orderworkbench');
 const theme = (await readFile(resolve(root, 'theme/tokens.css'), 'utf8')).replace(/\r\n/g, '\n');
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const apsConfig = JSON.parse(
@@ -15,8 +15,10 @@ const apsConfig = JSON.parse(
 );
 const sqlConfig = orderWorkbenchSourceConfig(apsConfig);
 const runtimeEntry = resolve(source, 'metric-runtime.mjs');
+const cubeEntry = resolve(root, 'business/inventory-orderworkbench/cube-source.mjs');
 const scan = await build({
-  entryPoints: [runtimeEntry],
+  entryPoints: [runtimeEntry, cubeEntry],
+  outdir: resolve(root, '.runtime/order-metric-scan'),
   bundle: true,
   write: false,
   metafile: true,
@@ -43,14 +45,24 @@ const runtime = await build({
   absWorkingDir: root,
   define: { ORDER_WORKBENCH_METRIC_VERSION: JSON.stringify(metricVersion) },
 });
+const cubeRuntime = await build({
+  entryPoints: [cubeEntry],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
+  packages: 'external',
+  absWorkingDir: root,
+});
 sqlConfig.metricRuntime = {
   schemaVersion: 1,
   version: metricVersion,
   revision,
   file: 'metric-runtime.mjs',
   sha256: digest(runtime.outputFiles[0].contents),
+  cubeRuntime: { file: 'cube-runtime.mjs', sha256: digest(cubeRuntime.outputFiles[0].contents) },
 };
-if (digest(theme) !== '281fe7eebe0775b6bedabad6806753db6afe5eded52e6d9ade54067d23e20ef8')
+if (digest(theme) !== 'c273a8d8666d1da96d83d4842810d05de5ec8f9de489e95933fdf3aa907a1e18')
   throw Error('ORDER_THEME_RESOURCE_MISMATCH');
 const bundled = await build({
   entryPoints: [resolve(source, 'entry.js')],
@@ -75,12 +87,13 @@ const bundled = await build({
   ],
 });
 const html = (await readFile(resolve(source, 'index.html'), 'utf8'))
-  .replace('/* SHARED_THEME_RESOURCE */', theme)
-  .replace('/* ORDER_THEME */', await readFile(resolve(source, 'theme.css'), 'utf8'))
-  .replace('/* ORDER_ENTRY */', bundled.outputFiles[0].text.replace(/<\/script/gi, '<\\/script'));
+  .replace('__SHARED_THEME_RESOURCE__', theme)
+  .replace('__ORDER_THEME__', await readFile(resolve(source, 'theme.css'), 'utf8'))
+  .replace('__ORDER_ENTRY__', bundled.outputFiles[0].text.replace(/<\/script/gi, '<\\/script'));
 await mkdir(out, { recursive: true });
 await writeFile(resolve(out, 'sql.config.json'), JSON.stringify(sqlConfig, null, 2) + '\n');
 await writeFile(resolve(out, 'metric-runtime.mjs'), runtime.outputFiles[0].contents);
+await writeFile(resolve(out, 'cube-runtime.mjs'), cubeRuntime.outputFiles[0].contents);
 await writeFile(resolve(out, 'index.html'), html);
 for (const name of ['plugin.json', 'page.json', 'SOURCE.json'])
   await cp(resolve(source, name), resolve(out, name));

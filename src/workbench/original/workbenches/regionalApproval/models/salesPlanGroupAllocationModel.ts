@@ -1,7 +1,15 @@
+import { correctionConfirmedQuantity } from './salesPlanCorrectionModel.ts';
 import type { GeaSalesPlanSku } from '../../../bridge.ts';
 import type { ApprovalStageId } from '../salesPlanDomain.ts';
-import type { RegionalApprovalLiveRow } from '../regionalApprovalQueryModel.ts';
-import { salesPlanEditableQuantity, roundPlanQuantity } from './salesPlanQuantityModel.ts';
+import {
+  salesPlanSkuCategoryName,
+  type RegionalApprovalLiveRow,
+} from '../regionalApprovalQueryModel.ts';
+import {
+  isPlanQuantityInput,
+  salesPlanEditableQuantity,
+  roundPlanQuantity,
+} from './salesPlanQuantityModel.ts';
 
 export type GroupAllocationSource = {
   plan: RegionalApprovalLiveRow;
@@ -9,7 +17,7 @@ export type GroupAllocationSource = {
 };
 
 const units = (value: string) => {
-  if (!/^\d{1,15}(?:\.\d{1,3})?$/.test(value)) throw new Error('INVALID_GROUP_QUANTITY');
+  if (!isPlanQuantityInput(value)) throw new Error('INVALID_GROUP_QUANTITY');
   const [whole, fraction = ''] = value.split('.');
   return BigInt(whole) * 1000n + BigInt(fraction.padEnd(3, '0'));
 };
@@ -19,18 +27,33 @@ export function allocateGroupSkuQuantity(
   skuCode: string,
   total: string,
   role?: ApprovalStageId,
+  categoryName?: string,
 ): Record<string, Record<string, string>> {
-  const integerQuantity = sources.every(({ plan }) => plan.orderType === 'M');
+  const integerQuantity = sources.every(
+    ({ plan }) => plan.orderType === 'M' || plan.orderType === 'Z',
+  );
   const target = integerQuantity ? units(roundPlanQuantity(total)) / 1000n : units(total);
   const members = sources
     .flatMap(({ plan, skus }) => {
-      const sku = skus.find((item) => String(item.skuCode) === skuCode);
+      const sku = skus.find(
+        (item) =>
+          String(item.skuCode) === skuCode &&
+          (categoryName === undefined ||
+            salesPlanSkuCategoryName(item.productCategName) === categoryName),
+      );
       return sku
         ? [
             {
               planId: plan.planId,
               weight: units(
-                salesPlanEditableQuantity(sku, plan.status, plan.planTypeCode, role) ??
+                (plan.orderType === 'Z'
+                  ? correctionConfirmedQuantity(
+                      sku,
+                      plan.status,
+                      plan.planTypeCode,
+                      role === 'customer' ? undefined : role,
+                    )
+                  : salesPlanEditableQuantity(sku, plan.status, plan.planTypeCode, role)) ??
                   String(sku.qty),
               ),
             },

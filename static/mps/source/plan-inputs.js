@@ -1,4 +1,8 @@
-import { productWeightCandidate, unitWeightCandidate } from './unit-weights.js';
+import {
+  hasUnitWeightOverride,
+  productWeightCandidate,
+  unitWeightCandidate,
+} from './unit-weights.js';
 import { productionCalendarDays, productionCalendarRule } from './production-calendar.js';
 import {
   canonicalBaseName,
@@ -27,7 +31,9 @@ const number = (value) => {
 };
 
 export function resolveWeightPairs(manual, pairs, weightRead, productRaw = []) {
-  const weights = manual.map((row) => ({ ...row, tonsPerPiece: number(row.tonsPerPiece) }));
+  const weights = manual
+    .filter((row) => hasUnitWeightOverride(row.tonsPerPiece))
+    .map((row) => ({ ...row, tonsPerPiece: number(row.tonsPerPiece) }));
   const manualIndex = new Set(weights.map((row) => JSON.stringify([row.base, row.code])));
   const source = new Map();
   const issues = [];
@@ -50,7 +56,7 @@ export function resolveWeightPairs(manual, pairs, weightRead, productRaw = []) {
       if (selected.length !== 1 || !(selected[0].tonsPerPiece > 0))
         issues.push({
           ...pair,
-          reason: '人工件吨系数重复、未维护或无效',
+          reason: '人工件吨系数重复或无效',
           sourceTable: '当前评估版本人工参数',
         });
       continue;
@@ -91,8 +97,24 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
   );
   const issues = [];
   const manual = (draft.resources ?? [])
-    .filter((row) => row.kind === 'tunnel' && row.base !== 'ODM')
-    .map((row) => ({ ...row, dailyTons: number(row.dailyTons) }));
+    .filter((row) => row.base !== 'ODM')
+    .map((row) => ({
+      ...row,
+      dailyTons: number(row.dailyTons),
+      ...(row.workshop === undefined ? {} : { workshop: text(row.workshop) }),
+      ...(row.tunnel === undefined ? {} : { tunnel: text(row.tunnel) }),
+      ...(row.productionLines === undefined
+        ? {}
+        : {
+            productionLines: [
+              ...new Set(
+                (Array.isArray(row.productionLines) ? row.productionLines : [])
+                  .map(text)
+                  .filter(Boolean),
+              ),
+            ],
+          }),
+    }));
   const facts = [
     ...(draft.products ?? []),
     ...(draft.report ?? []),
@@ -100,7 +122,7 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
     ...(draft.planRates ?? []),
     ...(draft.historyAnnual?.periods ?? []).flatMap((period) => period.rows ?? []),
   ];
-  const manualBases = new Set(manual.map((row) => row.base));
+  const manualBases = new Set(manual.filter((row) => row.kind === 'tunnel').map((row) => row.base));
   const groups = new Map();
   for (const row of sources?.tunnels ?? []) {
     if (odmCapacity(row)) continue;
@@ -117,13 +139,18 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
     groups.set(key, group);
   }
   const resources = [...manual];
+  const tunnelSeries = [];
   const sourceResources = [];
   for (const [key, group] of groups) {
     const first = group[0];
     if (manualBases.has(text(first.belong_base))) continue;
     const values = [...new Set(group.map((row) => number(row.standard_daily_output_ton)))];
-    const pieces = [...new Set(group.map((row) => number(row.standard_daily_output_pc)))];
-    if (values.length !== 1 || values[0] === null || pieces.length > 1) {
+    const pieces = new Set(group.map((row) => number(row.standard_daily_output_pc)));
+    if (
+      values.length !== 1 ||
+      values[0] === null ||
+      (pieces.size > 1 && group.some((row) => !text(row.series)))
+    ) {
       issues.push(
         `${text(first.belong_base)} ${text(first.production_unit)} ${text(first.tunnel_no)} 日产能力冲突或缺失`,
       );
@@ -152,6 +179,24 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
       workshop: text(first.production_unit),
       tunnel: text(first.tunnel_no),
     };
+    for (const series of new Set(group.map((row) => text(row.series)))) {
+      const rows = group.filter((row) => text(row.series) === series);
+      const pieces = [...new Set(rows.map((row) => number(row.standard_daily_output_pc)))];
+      tunnelSeries.push({
+        resourceId: resource.id,
+        series,
+        dailyPieces: pieces.length === 1 ? pieces[0] : null,
+        codes: [
+          ...new Set(
+            skuRows
+              .filter(
+                (row) => text(row.series) === series || (group.length === 1 && !text(row.series)),
+              )
+              .map((row) => text(row.material_code)),
+          ),
+        ],
+      });
+    }
     sourceResources.push(resource);
     resources.push(resource);
   }
@@ -160,7 +205,12 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
       (row) =>
         manualBases.has(row.base) &&
         row.share > 0 &&
-        manual.some((resource) => resource.id === row.resourceId && resource.base === row.base),
+        manual.some(
+          (resource) =>
+            resource.kind === 'tunnel' &&
+            resource.id === row.resourceId &&
+            resource.base === row.base,
+        ),
     )
     .map(({ base, code, resourceId, month }) => ({ base, code, resourceId, month }));
   for (const row of sources?.sku_capacity ?? []) {
@@ -180,8 +230,9 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
     );
     if (resource) candidates.push({ base, code, resourceId: resource.id });
   }
-  const allCandidates = [...new Map(candidates.map((row) => [JSON.stringify(row), row])).values()];
-  const uniqueCandidates = allCandidates.filter((row) => !odmCodes.has(row.code));
+  const uniqueCandidates = [
+    ...new Map(candidates.map((row) => [JSON.stringify(row), row])).values(),
+  ];
   const odmSupplies = [
     ...new Map(
       transferSnapshot.rows
@@ -203,23 +254,18 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
   ];
   const odmConflicts = [];
   for (const code of odmCodes) {
-    const self = transferSnapshot.rows.filter(
-      (row) => text(row.material_code) === code && text(row.transfer_tag) === '自产品',
-    );
-    const internal = allCandidates.filter((row) => row.code === code);
-    if (self.length || internal.length)
+    const regular = uniqueCandidates.filter((row) => row.code === code);
+    const receiving = odmSupplies.filter((row) => row.code === code);
+    if (
+      !regular.length &&
+      !receiving.length &&
+      transferSnapshot.rows.some(
+        (row) => text(row.material_code) === code && text(row.transfer_tag) === '自产品',
+      )
+    )
       odmConflicts.push({
         code,
-        reason: `SKU ${code}已有ODM来源，同时${[
-          ...(self.length
-            ? [
-                `${[...new Set(self.map((row) => canonicalBaseName(row.target_base)))].join('、')}标注自产品`,
-              ]
-            : []),
-          ...(internal.length
-            ? [`${[...new Set(internal.map((row) => row.base))].join('、')}存在内部产线承接`]
-            : []),
-        ].join('；')}；需确认来源和收货关系`,
+        reason: `SKU ${code}的ODM产能来源与自产品标签冲突，缺匹配产线和ODM收货关系`,
       });
     const mixed = odmSupplies.filter(
       (row) =>
@@ -229,7 +275,7 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
             text(label.material_code) === code &&
             canonicalBaseName(label.target_base) === row.base &&
             text(label.transfer_tag) &&
-            text(label.transfer_tag) !== 'ODM代工品',
+            !['ODM代工品', '自产品'].includes(text(label.transfer_tag)),
         ),
     );
     if (mixed.length)
@@ -237,6 +283,8 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
         code,
         reason: `${mixed.map((row) => row.base).join('、')}同一SKU同时存在ODM与其他供给标签，需确认收货关系`,
       });
+    if (regular.length && !receiving.length)
+      issues.push(`SKU ${code}有常规产线，缺有效ODM收货关系`);
   }
   const bases = [
     ...new Set([
@@ -281,11 +329,15 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
     ).values(),
   ];
   const transferRoutes = [];
+  const transferProducts = [];
   let pendingRoutes = 0;
   const canonical = (name) => {
     return bases.find((base) => base === name || base === canonicalBaseName(name));
   };
   for (const row of transferSnapshot.rows) {
+    const target = canonical(text(row.target_base));
+    if (text(row.transfer_tag) === '调拨品' && target && text(row.material_code))
+      transferProducts.push({ base: target, code: text(row.material_code) });
     const direction = text(row.transfer_direction);
     const incoming = /^从\s*(.+?)\s*调拨$/.exec(direction);
     const parts = incoming
@@ -320,6 +372,7 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
   );
   return {
     resources,
+    tunnelSeries,
     planCandidates: uniqueCandidates,
     odmProductCodes: [...odmCodes],
     odmSupplies,
@@ -327,6 +380,7 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
     productionDays,
     unitWeights,
     unitWeightIssues,
+    transferProducts,
     transferRoutes: [...new Map(transferRoutes.map((row) => [JSON.stringify(row), row])).values()],
     planSourceIssues: [...new Set(issues)],
     metadata: {

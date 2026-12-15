@@ -1,9 +1,11 @@
+import { provinceCancellationReasonsSql } from './province-cancellation-reasons.mjs';
 import {
-  changesSql,
-  cancellationChangesSql,
-  amendmentChangesSql,
+  baseChangesSql,
+  baseCancellationChangesSql,
+  baseAmendmentChangesSql,
   customersSql,
   ordersSql,
+  fulfillmentGroupSql,
   ontimeSql,
   ontimeAgentSummarySql,
   ontimeAgentDetailsSql,
@@ -15,10 +17,10 @@ import {
   amendmentMetricContract,
   amendmentReductionSql,
   skuAmendmentEventsSql,
+  provinceAmendmentOrderCountSql,
 } from './sku-amendments.mjs';
 import { missingPlanPolicySql, selectedPlanSql } from './plan-policy.mjs';
-// Filter native date columns before UNION coerces the mixed date types to text.
-// Keep native datetime predicates available to Doris during the owner joins.
+
 const attributionSources = `SELECT belong_base,material_code,director,product_item,header_addtime AS attribution_date FROM agents_scm_execute_detail_d
           WHERE header_addtime>=:gea_p1 AND header_addtime<:gea_p2
         UNION ALL SELECT d.belong_base,d.material_code,d.director,d.product_item,d.order_close_time AS attribution_date
@@ -31,14 +33,25 @@ const attributionSources = `SELECT belong_base,material_code,director,product_it
         UNION ALL SELECT belong_base,new_material_code AS material_code,NULL AS director,pinxiang AS product_item,fromorderno_month AS attribution_date FROM agents_order_execute_isontime_mi
           WHERE fromorderno_month>=:gea_p1 AND fromorderno_month<:gea_p2`;
 
-// Field formulas confirmed in the shared metric register, 2026-10-23.
+const directorSku = (base, sku) => `CASE WHEN ${base}='郑州' THEN ${sku} ELSE '' END`;
+const directorSources = ['agents_scm_execute_detail_d', 'agents_scm_execute_detail_hourly_d']
+  .flatMap((table) => [
+    `SELECT DISTINCT belong_base,material_code,NULLIF(TRIM(director),'') AS director
+      FROM ${table} WHERE belong_base='郑州' AND NULLIF(TRIM(director),'') IS NOT NULL`,
+    `SELECT DISTINCT belong_base,'' AS material_code,NULLIF(TRIM(director),'') AS director
+      FROM ${table} WHERE belong_base<>'郑州' AND NULLIF(TRIM(director),'') IS NOT NULL`,
+  ])
+  .join(' UNION ');
+const directorAttributions = `SELECT DISTINCT d.belong_base,d.material_code,g.director,d.product_item
+  FROM (${attributionSources}) d LEFT JOIN (${directorSources}) g
+    ON g.belong_base=d.belong_base AND g.material_code=${directorSku('d.belong_base', 'd.material_code')}
+  UNION SELECT belong_base,material_code,director,NULL AS product_item FROM (${directorSources}) global_directors`;
+
 const dictionary = `SELECT material_code AS sku,
   CASE WHEN COUNT(DISTINCT product_categ_name)=1 THEN MAX(product_categ_name) END AS category,
   CASE WHEN COUNT(DISTINCT material_group_name)=1 THEN MAX(material_group_name) END AS item
   FROM agents_scm_material_in_out_summary_d GROUP BY material_code`;
 
-// Equivalent full join expressed with supported LEFT JOIN + UNION ALL.
-// The second arm retains inventory-only keys; it never drops unmatched national contributions.
 const stockProjection = `SELECT COALESCE(s.belong_base,b.belong_base) AS base,COALESCE(s.material_code,b.material_code) AS sku,
       d.category,COALESCE(s.item,b.item) AS item,COALESCE(s.name,b.name) AS name,
       COALESCE(b.stock_date,s.stock_date) AS stock_date,s.plan_month_offset,s.source_rows,b.available,b.inventory,b.aged,s.sales_plan,s.transfer_plan,
@@ -52,8 +65,7 @@ const stockProjection = `SELECT COALESCE(s.belong_base,b.belong_base) AS base,CO
       CASE WHEN s.source_rows>1 THEN 1 ELSE COALESCE(s.sales_invalid,0)+COALESCE(s.transfer_invalid,0) END AS base_plan_invalid,
       CASE WHEN b.inventory IS NULL OR b.invalid>0 OR s.source_rows IS NULL OR s.sales_invalid>0 OR s.transfer_invalid>0 THEN 1 ELSE 0 END AS invalid
 `;
-// Both plans use the inventory business day, including historical reports.
-// Zero is valid; never fall back when the selected version is missing.
+
 const salesPlan = selectedPlanSql(
   'main_sales_plan_v1',
   'main_sales_plan_adj',
@@ -76,8 +88,7 @@ const stockPlans = `SELECT belong_base,material_code,MAX(product_item) AS item,M
         FROM agents_scm_stock_detail_d CROSS JOIN (${missingPlanPolicySql}) plan_policy
         WHERE the_date=(SELECT MAX(the_date) FROM agents_scm_stock_detail_d WHERE the_date>=:gea_p1 AND the_date<:gea_p2)
         GROUP BY belong_base,material_code`;
-// Keep the published production/sales SKU population for both stock quantities.
-// The existing period assembler reuses this snapshot projection, not a batch join.
+
 const stockBatches = `SELECT belong_base,material_code,MAX(material_name) AS name,NULL AS item,
         CONCAT(SUBSTRING(MAX(month_date),1,4),'-',SUBSTRING(MAX(month_date),5,2),'-',SUBSTRING(MAX(month_date),7,2)) AS stock_date,
         CASE WHEN COUNT(*)=1 THEN MAX(available_qty) END AS available,
@@ -123,10 +134,10 @@ export const workbenchQueries = {
   'amendment.summary': {
     scoped: true,
     metricContract: amendmentMetricContract,
-    columns: ['numerator', 'denominator', 'records', 'invalid'],
+    columns: ['numerator', 'denominator', 'records', 'invalid', 'change_observations'],
     sql: `SELECT CASE WHEN SUM(invalid_change)=0 THEN SUM(change_numerator) END AS numerator,
       CASE WHEN SUM(invalid_denominator)=0 THEN SUM(change_denominator) END AS denominator,
-      COUNT(*) AS records,SUM(invalid_change) AS invalid
+      COUNT(*) AS records,SUM(invalid_change) AS invalid,SUM(change_observed) AS change_observations
       FROM (${skuAmendmentEventsSql()}) approved_events`,
   },
   'amendment.details': {
@@ -182,7 +193,7 @@ export const workbenchQueries = {
     scoped: true,
   },
   changes: {
-    keys: ['kind', 'region', 'province'],
+    keys: ['kind', 'region', 'province', 'base'],
     columns: [
       'kind',
       'region',
@@ -195,8 +206,10 @@ export const workbenchQueries = {
       'sample_denominator',
       'sample_records',
       'unknown_quantity',
+      'base',
+      'change_observations',
     ],
-    sql: changesSql,
+    sql: baseChangesSql,
     scoped: true,
   },
   customers: {
@@ -211,6 +224,7 @@ export const workbenchQueries = {
       'records',
       'invalid',
       'unknown_quantity',
+      'change_observations',
     ],
     sql: customersSql,
     scoped: true,
@@ -338,9 +352,8 @@ export const workbenchQueries = {
       COUNT(DISTINCT NULLIF(TRIM(d.product_item),'')) AS items
       FROM (SELECT DISTINCT d.belong_base,d.material_code,
         NULLIF(TRIM(d.director),'') AS director,NULLIF(TRIM(d.product_item),'') AS product_item
-        FROM (${attributionSources}) d
+        FROM (${directorAttributions}) d
         WHERE NULLIF(TRIM(d.belong_base),'') IS NOT NULL AND NULLIF(TRIM(d.material_code),'') IS NOT NULL
-        AND d.attribution_date>=:gea_p1 AND d.attribution_date<:gea_p2
       ) d
       GROUP BY d.belong_base,d.material_code`,
   },
@@ -352,10 +365,9 @@ export const workbenchQueries = {
       director_value,item_value FROM (
         SELECT DISTINCT d.belong_base AS base,d.material_code AS sku,
           NULLIF(TRIM(d.director),'') AS director_value,NULLIF(TRIM(d.product_item),'') AS item_value
-        FROM (${attributionSources}) d
+        FROM (${directorAttributions}) d
         WHERE (:gea_p900='' OR d.belong_base=:gea_p900)
           AND NULLIF(TRIM(d.belong_base),'') IS NOT NULL AND NULLIF(TRIM(d.material_code),'') IS NOT NULL
-          AND d.attribution_date>=:gea_p1 AND d.attribution_date<:gea_p2
       ) members`,
   },
   items: {
@@ -380,20 +392,38 @@ export const workbenchQueries = {
 export function addWorkbenchQueries(config) {
   const definitions = {
     ...workbenchQueries,
+    'province.cancellation.reasons': {
+      scoped: true,
+      keys: ['region', 'province', 'reason'],
+      columns: ['region', 'province', 'reason', 'cancel_qty'],
+      sql: provinceCancellationReasonsSql(),
+    },
+    'province.amendment.orders': {
+      scoped: true,
+      keys: ['region', 'province'],
+      columns: ['region', 'province', 'changed_orders'],
+      sql: provinceAmendmentOrderCountSql(),
+    },
+    'orders.customers': {
+      ...workbenchQueries.orders,
+      keys: [...workbenchQueries.orders.keys, 'customer', 'region', 'province'],
+      columns: [...workbenchQueries.orders.columns, 'customer', 'region', 'province'],
+      sql: fulfillmentGroupSql(true),
+    },
     'changes.cancellation': {
       ...workbenchQueries.changes,
-      sql: cancellationChangesSql,
+      sql: baseCancellationChangesSql,
     },
     'changes.amendment': {
       ...workbenchQueries.changes,
-      sql: amendmentChangesSql,
+      sql: baseAmendmentChangesSql,
     },
     ...Object.fromEntries(
       [0, 1].map((partition) => [
         'changes.cancellation.partition' + partition,
         {
           ...workbenchQueries.changes,
-          sql: cancellationPartitionSql(cancellationChangesSql, partition),
+          sql: cancellationPartitionSql(baseCancellationChangesSql, partition),
         },
       ]),
     ),
@@ -428,6 +458,8 @@ export function addWorkbenchQueries(config) {
               ? 'NULLIF(TRIM(d.'
               : ''),
       );
+    if (name === 'stock')
+      definition.sql = `SELECT ${definition.columns.join(',')} FROM (${definition.sql}) stock_scope`;
     const id = 'workbench.' + name.toLowerCase();
     const parameterSpec = {
       gea_p900: { name: 'report_base', type: 'string', required: false },
@@ -502,6 +534,8 @@ export function addWorkbenchQueries(config) {
 
 export const workbenchQueryParts = {
   attributionSources,
+  directorSources,
+  directorSku,
   dictionary,
   stockPlans,
   stockBatches,

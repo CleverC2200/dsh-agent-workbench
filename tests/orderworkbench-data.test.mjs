@@ -799,6 +799,7 @@ test('customer packets retain complete UTF-8 and nullable metadata in one read p
     'records',
     'invalid',
     'unknown_quantity',
+    'change_observations',
   ];
   const customers = Array.from({ length: 1700 }, (_, i) => [
     '大区',
@@ -810,6 +811,7 @@ test('customer packets retain complete UTF-8 and nullable metadata in one read p
     1,
     0,
     null,
+    1,
   ]);
   const managers = customers.map((row, i) => [row[2], i % 2 ? null : '负责人', i % 2 ? 0 : 1]);
   const tuple = (fields) =>
@@ -970,17 +972,20 @@ test('current-day comparisons stay within the selected month and equal-length we
     '2026-11-01',
     new Date('2026-10-24T12:00:00+08:00'),
   );
-  assert.equal(periods.month.end, '2026-10-25');
+  assert.equal(periods.month.end, '2026-10-24');
   assert.equal(periods.month.inventoryEnd, '2026-10-25');
   assert.deepEqual(
     [periods.previousMonth.start, periods.previousMonth.end],
-    ['2026-09-01', '2026-09-25'],
+    ['2026-09-01', '2026-09-24'],
   );
-  assert.deepEqual([periods.week.start, periods.week.end], ['2026-10-19', '2026-10-25']);
+  assert.deepEqual([periods.week.start, periods.week.end], ['2026-10-19', '2026-10-24']);
   assert.deepEqual(
     [periods.previousWeek.start, periods.previousWeek.end],
-    ['2026-10-12', '2026-10-18'],
+    ['2026-10-12', '2026-10-17'],
   );
+  assert.equal(periods.previousMonth.inventoryEnd, '2026-09-25');
+  assert.equal(periods.week.inventoryEnd, '2026-10-25');
+  assert.equal(periods.previousWeek.inventoryEnd, '2026-10-18');
 });
 test('presentation fills both period tables, actual categories and shared directors without adding their rows', () => {
   const period = fixturePeriod();
@@ -1018,8 +1023,8 @@ test('presentation fills both period tables, actual categories and shared direct
   });
   assert.equal(different.cards[0].value, '10.00');
   assert.equal(different.cards[0].footer, '本周作废率 3.00%');
-  assert.equal(presentation.performance['base-performance'].month[0].length, 11);
-  assert.equal(presentation.performance['base-performance'].week[0].length, 10);
+  assert.equal(presentation.performance['base-performance'].month[0].length, 17);
+  assert.equal(presentation.performance['base-performance'].week[0].length, 16);
   assert.equal(presentation.performance['item-performance'].month[0].length, 11);
   assert.equal(presentation.performance['item-performance'].week[0].length, 8);
   assert.equal(presentation.performance['director-performance'].month.length, 2);

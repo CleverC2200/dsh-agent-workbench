@@ -19,7 +19,8 @@ for (const agent of ['fc', 'aqkc', 'qll']) {
         'react-dom': resolve('node_modules/react-dom'),
       },
       define: { PLUGIN_ID: JSON.stringify(agent), 'process.env.NODE_ENV': '"test"' },
-      loader: { '.css': 'empty' },
+      jsx: 'automatic',
+      loader: { '.css': 'empty', '.module.css': 'empty' },
       plugins: [
         {
           name: 'page-lifecycle-seam',

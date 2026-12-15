@@ -10,7 +10,7 @@ import { chromium, expect } from '@playwright/test';
 import { temporaryReferenceStorage } from './helpers/reference-storage.mjs';
 const { outputFiles } = await build({
   stdin: {
-    contents: `import{WorkbenchController}from'./src/workbench.ts';import{connectHtmlViewState}from'./src/html-view-channel.ts';import{validatePageCatalog}from'./src/page-bridge/catalog.ts';import{htmlPageCatalog}from'./src/html-page-catalog.ts';import{isBusinessViewPage}from'./src/html-view-state.ts';window.mockSession='session-11111111-1111-4111-8111-111111111111';let viewSession='mock-session';window.setViewSession=scope=>{viewSession=scope;};const viewScope=id=>isBusinessViewPage(id)?id==='plan-category-production'?viewSession:window.mockSession:undefined;window.mockContexts={};window.mockCatalogs={};window.mockChannels={};window.mockReplies={};window.mockErrors=[];window.contextMessages=[];const owner=new WorkbenchController({panel:()=>{},document:()=>{}});for(const[id,name]of[['workbench-html-table','sample'],['gea-regional-plan','regional'],['plan-region-category','category'],['plan-category-production','mps'],['inventory-customer','customer'],['inventory-orderworkbench','orderworkbench'],['inventory-orderfulfillment','fulfillment']])owner.registerFrame({id,kind:'html',src:'/'+name});let stop=()=>{},frame;window.openPage=async(id,name)=>{stop();frame?.remove();delete window.mockContexts[id];delete window.mockCatalogs[id];await owner.open(id);frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-scripts');frame.style='width:1480px;height:920px;border:0';document.body.append(frame);stop=connectHtmlViewState(frame,id,viewScope(id),owner,new AbortController().signal);frame.src='/'+name;};window.hidePage=()=>{owner.leaveDocument();stop();frame?.remove();};window.rebindSession=async session=>{const id=owner.getSnapshot().selectedDocument.id;stop();window.mockSession=session;delete window.mockContexts[id];stop=connectHtmlViewState(frame,id,viewScope(id),owner,new AbortController().signal);window.mockChannels[id].postMessage({type:'context',context:{session,plugin:id}});};window.readState=id=>owner.readHtmlViewState(id,viewScope(id));window.seedState=(id,state)=>owner.saveHtmlViewState(id,viewScope(id),state);window.addEventListener('message',event=>{if(event.source!==frame?.contentWindow||event.data?.protocol!=='gea-html-v2'||event.data.type!=='ready')return;const id=owner.getSnapshot().selectedDocument.id;const channel=new MessageChannel();window.mockChannels[id]=channel.port1;window.switchViewSession=scope=>{viewSession=scope;stop();stop=connectHtmlViewState(frame,id,viewScope(id),owner,new AbortController().signal);window.mockSession=scope;channel.port1.postMessage({type:'context',context:{session:scope,plugin:id}});};let applied;window.applyMock=args=>new Promise(resolve=>{applied=resolve;channel.port1.postMessage({type:'apply',toolCallId:'fixture-apply',session:window.mockSession,args});});channel.port1.onmessage=({data})=>{if(data.type==='cancel')window.cancelContextTransport?.(data.id);if(data.type==='applied'){window.mockReplies[data.toolCallId]=data;applied?.(data);}if(data.type==='request'){if(id==='inventory-orderworkbench'&&['sql','workspace'].includes(data.method)){void window.orderRestoreFixture(data).then(result=>channel.port1.postMessage({type:'response',id:data.id,result}),error=>channel.port1.postMessage({type:'response',id:data.id,error:error.message}));}else if(data.method==='sql'&&id==='inventory-orderfulfillment'){const query=data.parameters.queryId;const rows=query.endsWith('.count')?[{total:0}]:query.endsWith('.summary')?[{source_orders:0,source_rows:0,matched_orders:0,overdue_orders:0,warning_orders:0}]:[];channel.port1.postMessage({type:'response',id:data.id,result:{rows,configVersion:'v1',returnedColumns:Object.keys(rows[0]??{}),rejectedColumns:[]}});}else if(data.method==='sql'&&id==='inventory-customer'){void window.customerRestoreFixture(data).then(result=>channel.port1.postMessage({type:'response',id:data.id,result}),error=>channel.port1.postMessage({type:'response',id:data.id,error:error.message}));}else{if(data.method!=='context')window.mockErrors.push(data.method);window.mockContexts[id]=data.parameters;window.contextMessages.push({session:data.session,context:data.parameters});if(window.hostContextTransport){void window.hostContextTransport(data).then(result=>channel.port1.postMessage({type:'response',id:data.id,result}),error=>channel.port1.postMessage({type:'response',id:data.id,error:error.message}));}else channel.port1.postMessage({type:'response',id:data.id,result:{ok:true}});}}if(data.type==='catalog'){try{const catalog=htmlPageCatalog({surface:'gea-html-'+id,tool:'gea_plugin_page_apply',label:'Mock reception',elements:data.elements});if(catalog)validatePageCatalog(catalog);window.mockCatalogs[id]=data.elements;}catch(error){window.mockErrors.push(error.message);}}};frame.contentWindow.postMessage({protocol:'gea-html-v2',type:'connect',context:{session:window.mockSession,plugin:id}},'*',[channel.port2]);});`,
+    contents: `import{WorkbenchController}from'./src/workbench.ts';import{connectHtmlViewState}from'./src/html-view-channel.ts';import{validatePageCatalog}from'./src/page-bridge/catalog.ts';import{htmlPageCatalog}from'./src/html-page-catalog.ts';import{isBusinessViewPage}from'./src/html-view-state.ts';window.mockSession='session-11111111-1111-4111-8111-111111111111';let viewSession='mock-session',viewSubject='fixture-account-A';window.setViewSession=scope=>{viewSession=scope;};const viewScope=id=>isBusinessViewPage(id)?id==='plan-category-production'?JSON.stringify([viewSubject,viewSession]):window.mockSession:undefined;window.mockContexts={};window.mockCatalogs={};window.mockChannels={};window.mockReplies={};window.mockErrors=[];window.contextMessages=[];const owner=new WorkbenchController({panel:()=>{},document:()=>{}});for(const[id,name]of[['workbench-html-table','sample'],['gea-regional-plan','regional'],['plan-region-category','category'],['plan-category-production','mps'],['inventory-customer','customer'],['inventory-orderworkbench','orderworkbench'],['inventory-orderfulfillment','fulfillment']])owner.registerFrame({id,kind:'html',src:'/'+name});let stop=()=>{},frame;window.openPage=async(id,name)=>{stop();frame?.remove();delete window.mockContexts[id];delete window.mockCatalogs[id];await owner.open(id);frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-scripts');frame.style='width:1480px;height:920px;border:0';document.body.append(frame);stop=connectHtmlViewState(frame,id,viewScope(id),owner,new AbortController().signal);frame.src='/'+name;};window.hidePage=()=>{owner.leaveDocument();stop();frame?.remove();};window.rebindSession=async session=>{const id=owner.getSnapshot().selectedDocument.id;stop();window.mockSession=session;delete window.mockContexts[id];stop=connectHtmlViewState(frame,id,viewScope(id),owner,new AbortController().signal);window.mockChannels[id].postMessage({type:'context',context:{session,plugin:id}});};window.readState=id=>owner.readHtmlViewState(id,viewScope(id));window.seedState=(id,state)=>owner.saveHtmlViewState(id,viewScope(id),state);window.addEventListener('message',event=>{if(event.source!==frame?.contentWindow||event.data?.protocol!=='gea-html-v2'||event.data.type!=='ready')return;const id=owner.getSnapshot().selectedDocument.id;const channel=new MessageChannel();window.mockChannels[id]=channel.port1;window.switchViewSession=(scope,subject=viewSubject)=>{viewSession=scope;viewSubject=subject;stop();stop=connectHtmlViewState(frame,id,viewScope(id),owner,new AbortController().signal);window.mockSession=scope;channel.port1.postMessage({type:'context',context:{session:scope,plugin:id}});};let applied;window.applyMock=args=>new Promise(resolve=>{applied=resolve;channel.port1.postMessage({type:'apply',toolCallId:'fixture-apply',session:window.mockSession,args});});channel.port1.onmessage=({data})=>{if(data.type==='cancel')window.cancelContextTransport?.(data.id);if(data.type==='applied'){window.mockReplies[data.toolCallId]=data;applied?.(data);}if(data.type==='request'){if(id==='inventory-orderworkbench'&&['sql','workspace'].includes(data.method)){void window.orderRestoreFixture(data).then(result=>channel.port1.postMessage({type:'response',id:data.id,result}),error=>channel.port1.postMessage({type:'response',id:data.id,error:error.message}));}else if(data.method==='sql'&&id==='inventory-orderfulfillment'){const query=data.parameters.queryId;const rows=query.endsWith('.count')?[{total:0}]:query.endsWith('.summary')?[{source_orders:0,source_rows:0,matched_orders:0,overdue_orders:0,warning_orders:0}]:[];channel.port1.postMessage({type:'response',id:data.id,result:{rows,configVersion:'v1',returnedColumns:Object.keys(rows[0]??{}),rejectedColumns:[]}});}else if(data.method==='sql'&&id==='inventory-customer'){void window.customerRestoreFixture(data).then(result=>channel.port1.postMessage({type:'response',id:data.id,result}),error=>channel.port1.postMessage({type:'response',id:data.id,error:error.message}));}else{if(data.method!=='context')window.mockErrors.push(data.method);window.mockContexts[id]=data.parameters;window.contextMessages.push({session:data.session,context:data.parameters});if(window.hostContextTransport){void window.hostContextTransport(data).then(result=>channel.port1.postMessage({type:'response',id:data.id,result}),error=>channel.port1.postMessage({type:'response',id:data.id,error:error.message}));}else channel.port1.postMessage({type:'response',id:data.id,result:{ok:true}});}}if(data.type==='catalog'){try{const catalog=htmlPageCatalog({surface:'gea-html-'+id,tool:'gea_plugin_page_apply',label:'Mock reception',elements:data.elements});if(catalog)validatePageCatalog(catalog);window.mockCatalogs[id]=data.elements;}catch(error){window.mockErrors.push(error.message);}}};frame.contentWindow.postMessage({protocol:'gea-html-v2',type:'connect',context:{session:window.mockSession,plugin:id}},'*',[channel.port2]);});`,
     resolveDir: process.cwd(),
   },
   bundle: true,
@@ -19,12 +19,12 @@ const { outputFiles } = await build({
   platform: 'browser',
 });
 const baseline = '312adf90f1abcc05d9421083b2386939634d8796';
-async function fixture(t, includedAssets) {
+async function fixture(t, includedAssets, mpsConfig) {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
   if (includedAssets?.includes('mps'))
-    await page.clock.setFixedTime(new Date('2026-10-20T04:00:00Z'));
+    await page.clock.setFixedTime(new Date('2026-10-15T04:00:00Z'));
   await page.exposeFunction('customerRestoreFixture', ({ parameters }) => {
     const columns = parameters.sql.match(/SELECT ([a-z0-9_,]+), ROW_NUMBER\(\)/)?.[1].split(',');
     assert.ok(columns, 'customer fixture follows the registered row packet columns');
@@ -72,6 +72,15 @@ async function fixture(t, includedAssets) {
       ]),
     ),
   );
+  if (mpsConfig) {
+    assets.mps = assets.mps.replace(
+      '<head>',
+      () =>
+        '<head><script type="application/json" id="agent-sql-config">' +
+        JSON.stringify(mpsConfig).replaceAll('<', '\\u003c') +
+        '</script>',
+    );
+  }
   if (process.env.MPS_CONTEXT_BASELINE)
     assets.mps = execFileSync(
       'git',
@@ -81,7 +90,7 @@ async function fixture(t, includedAssets) {
   if (process.env.HTML_VIEW_BASELINE === '1')
     assets.sample = execFileSync('git', ['show', `${baseline}:samples/html-table.html`], {
       encoding: 'utf8',
-    }).replace('/* SHARED_THEME_RESOURCE */', await readFile('theme/tokens.css', 'utf8'));
+    }).replace('__SHARED_THEME_RESOURCE__', await readFile('theme/tokens.css', 'utf8'));
   await page.route('http://127.0.0.1:19478/**', (route) => {
     const key = new URL(route.request().url()).pathname.slice(1);
     return route.fulfill({
@@ -440,7 +449,7 @@ test('regional visible filters use the current public catalog and cancellation l
     .toBe(false);
   const author = page.frames().find((frame) => frame.url().endsWith('/regional'));
   assert.ok(author);
-  // Hold the author's application frame so cancellation reaches its actual pending task.
+
   await author.evaluate(() => {
     const requestFrame = window.requestAnimationFrame;
     const checkAbort = AbortSignal.prototype.throwIfAborted;
@@ -541,22 +550,16 @@ test('regional mounted author restores and republishes after its existing channe
     .toBe('2026-10-12');
 });
 
-// MPS reception observes the existing authored iframe and current channel output.
 async function addMpsProduct(frame) {
-  const expand = frame.getByRole('button', { name: '展开产品明细', exact: true });
-  if (await expand.isVisible()) await expand.click();
-  await frame.getByRole('button', { name: '新增产品', exact: true }).click();
-  const dialog = frame.getByRole('dialog', { name: '新增产品', exact: true });
-  for (const [name, value] of Object.entries({
-    产品编码: 'A',
-    产品名称: '产品甲',
-    大类: '汤圆',
-    系列: '系列',
-    物料组: '组',
-  }))
-    await dialog.getByLabel(name, { exact: true }).fill(value);
-  await dialog.getByRole('button', { name: '新增', exact: true }).click();
+  await frame.getByLabel('选择产品关系CSV或Excel', { exact: true }).setInputFiles({
+    name: '上下文产品范围.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,产品甲,汤圆,系列,组,,',
+    ),
+  });
 }
+
 test('received MPS publishes committed source edits and removes the previous step context', async (t) => {
   const page = await fixture(t, ['mps']);
   await page.evaluate(() => window.openPage('plan-category-production', 'mps'));
@@ -728,7 +731,7 @@ test('received MPS context covers the seven current steps and preserves unassess
       )
       .toEqual([
         ...(key === 'check'
-          ? ['step:category-demand', 'step:source-inputs-parameters', 'step:source-inputs-basic']
+          ? ['step:category-demand', 'step:source-inputs-basic', 'step:source-inputs-parameters']
           : []),
         'step:' + key,
       ]);
@@ -781,9 +784,8 @@ test('received MPS context covers the seven current steps and preserves unassess
   assert.deepEqual(await page.evaluate(() => window.mockErrors), []);
 });
 
-test('received MPS commits restored navigation and isolates restored local inputs across Sessions', async (t) => {
+test('received MPS restores Session navigation with locally saved inputs for the same account', async (t) => {
   const page = await fixture(t, ['mps']);
-  await page.clock.setFixedTime(new Date('2026-10-20T04:00:00Z'));
   await page.evaluate(() => window.openPage('plan-category-production', 'mps'));
   const frame = page.frameLocator('iframe');
   await addMpsProduct(frame);
@@ -814,7 +816,9 @@ test('received MPS commits restored navigation and isolates restored local input
     window.contextMessages = [];
     window.switchViewSession('session-22222222-2222-4222-8222-222222222222');
   });
-  await expect(frame.locator('.author-draft-recovery pre')).toHaveText('Session B 未发文字');
+  await expect
+    .poll(() => page.evaluate(() => window.readState('plan-category-production')?.assistantDraft))
+    .toBe('Session B 未发文字');
   await expect
     .poll(() =>
       page.evaluate(() => window.mockContexts['plan-category-production']?.parts?.navigation?.tab),
@@ -829,13 +833,16 @@ test('received MPS commits restored navigation and isolates restored local input
   for (const row of records) {
     assert.deepEqual(Object.keys(row.context.parts).sort(), ['capacity', 'navigation']);
     assert.equal(row.context.parts.navigation.tab, 'capacity');
-    assert.ok(
-      row.context.parts.capacity.rows.every(
-        (item) => item.reportQuantity === null && item.demand === null,
-      ),
-    );
-    assert.equal(JSON.stringify(row.context).includes('session-a.csv'), false);
   }
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          window.readState('plan-category-production')?.localDrafts?.drafts[0]?.inputs?.report
+            ?.file,
+      ),
+    )
+    .toBe('session-a.csv');
   await page.evaluate(() => {
     window.contextMessages = [];
     window.switchViewSession('mock-session');
@@ -853,7 +860,7 @@ test('received MPS commits restored navigation and isolates restored local input
     assert.deepEqual(Object.keys(row.context.parts).sort(), ['navigation', 'process']);
     assert.deepEqual(
       row.context.parts.process.rows.map((item) => item.month),
-      ['2026-10', '2026-11', '2026-12'],
+      ['2026-10', '2026-11', '2026-12', '2027-01'],
     );
     assert.ok(
       row.context.parts.process.rows.every(
@@ -864,8 +871,6 @@ test('received MPS commits restored navigation and isolates restored local input
   assert.deepEqual(await page.evaluate(() => window.mockErrors), []);
 });
 
-// Delay only the external transport. Context writes and reads use the real public
-// PageRuntime route and official Core tool service, never the iframe observation map.
 async function publicMpsContext(t, page) {
   const official = (path) => pathToFileURL(resolve('../../official-latest-standard', path)).href;
   const { Context } = await import(official('vendor/cordis/lib/index.js'));
@@ -1096,13 +1101,44 @@ test('MPS Host context stays at the latest visible step when an earlier transpor
   assert.deepEqual(await page.evaluate(() => window.mockErrors), []);
 });
 
+const mpsProductPairs = (page) =>
+  page.evaluate(() => {
+    const state = window.readState('plan-category-production')?.localDrafts;
+    const draft = state?.drafts.find((row) => row.id === state.selected);
+    return (draft?.inputs.products?.rows ?? []).map((row) => [row['基地'], row['产品编码']]);
+  });
+
+async function waitForMpsDemandConfirmation(page) {
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.mockContexts['plan-category-production']?.parts?.navigation?.tab),
+    )
+    .toBe('check');
+}
+
+async function seedMpsProductScope(frame, base, code) {
+  const page = frame.locator('body').page();
+  await waitForMpsDemandConfirmation(page);
+  await frame.getByLabel('选择产品关系CSV或Excel', { exact: true }).setInputFiles({
+    name: '恢复测试产品范围.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      '基地,产品编码,产品名称,大类,系列,物料组,物料组名称,老品编码,老品名称\n' +
+        [base, code, '产品', '汤圆', '系列', '组', '', '', ''].join(','),
+    ),
+  });
+  await expect.poll(() => mpsProductPairs(page)).toEqual([[base, code]]);
+}
+
 test('MPS Host context keeps the latest edited shipment input when an earlier value arrives late', async (t) => {
   const page = await fixture(t, ['mps']),
     readHost = await publicMpsContext(t, page);
   await page.evaluate(() => window.openPage('plan-category-production', 'mps'));
   await expect.poll(async () => (await readHost())?.parts?.navigation?.tab).toBe('check');
   const frame = page.frameLocator('iframe');
+  await seedMpsProductScope(frame, '西南', 'A');
   await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
+  await frame.getByLabel('数据截止日', { exact: true }).fill('2026-09-22');
   await frame.getByLabel('选择发货输入CSV', { exact: true }).setInputFiles({
     name: 'editable-ship.csv',
     mimeType: 'text/csv',
@@ -1139,8 +1175,7 @@ test('MPS Host context discards a held old Session publication before restored a
     .poll(() => page.evaluate(() => window.heldHostContext?.parts?.navigation?.tab))
     .toBe('process');
   await frame.locator('.ap-page-tab').filter({ hasText: '产能评估' }).click();
-  // Settle the authored navigation/hash event before rebinding its Session;
-  // the external context delivery remains held across the entire switch.
+
   await expect(frame.locator('.ap-board-title')).toHaveText('产能评估与缺口');
   await expect
     .poll(() => page.evaluate(() => window.readState('plan-category-production')?.tab))
@@ -1213,7 +1248,7 @@ test('MPS Host context remains unavailable after identity withdrawal even when a
   assert.equal(await readHost(), undefined);
 });
 
-test('received MPS isolates local files, rejects in-flight reads and restores the original Session inputs', async (t) => {
+test('received MPS keeps saved versions and local files in new Sessions and rejects in-flight imports', async (t) => {
   const page = await fixture(t, ['mps']);
   await page.evaluate(() => window.openPage('plan-category-production', 'mps'));
   const frame = page.frameLocator('iframe');
@@ -1221,6 +1256,7 @@ test('received MPS isolates local files, rejects in-flight reads and restores th
   const creating = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
   await creating.getByLabel('评估月份', { exact: true }).fill('2026-12');
   await creating.getByRole('button', { name: '创建本地版本', exact: true }).click();
+  await seedMpsProductScope(frame, '郑州', 'P1');
   const csv =
     '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-12,郑州,P1,产品,汤圆,系列,组,8,9';
   const upload = (contents = csv) =>
@@ -1246,12 +1282,21 @@ test('received MPS isolates local files, rejects in-flight reads and restores th
     };
   });
   await upload(csv.replace(',8,9', ',88,99'));
-  await expect(frame.getByRole('region', { name: '计划提报数据' })).toContainText('正在读取…');
+  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
+    '正在读取 2026-12 的计划提报。',
+  );
   await page.evaluate(() =>
     window.switchViewSession('session-22222222-2222-4222-8222-222222222222'),
   );
   await frame.locator('body').evaluate(() => window.releaseLocalFile());
-  await expect(frame.getByLabel('评估版本选择').locator('option')).toHaveCount(1);
+  await expect(frame.getByLabel('评估版本选择', { exact: true })).toHaveValue('local-2');
+  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
+    '数量合计8件',
+  );
+  await expect.poll(() => mpsProductPairs(page)).toEqual([['郑州', 'P1']]);
+  await page.evaluate(() =>
+    window.switchViewSession('session-33333333-3333-4333-8333-333333333333', 'fixture-account-B'),
+  );
   await expect
     .poll(() =>
       page.evaluate(
@@ -1267,7 +1312,8 @@ test('received MPS isolates local files, rejects in-flight reads and restores th
     ),
     false,
   );
-  await page.evaluate(() => window.switchViewSession('mock-session'));
+  await expect.poll(() => mpsProductPairs(page)).toEqual([]);
+  await page.evaluate(() => window.switchViewSession('mock-session', 'fixture-account-A'));
   await expect
     .poll(() =>
       page.evaluate(
@@ -1277,13 +1323,149 @@ test('received MPS isolates local files, rejects in-flight reads and restores th
       ),
     )
     .toBe(1);
-  await expect(frame.getByRole('region', { name: '计划提报数据' })).toContainText('数量合计8件');
+  await expect.poll(() => mpsProductPairs(page)).toEqual([['郑州', 'P1']]);
+  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
+    '数量合计8件',
+  );
+});
+
+test('MPS restores evaluation tables by version across Sessions without starting the solver', async (t) => {
+  const sqlConfig = JSON.parse(await readFile('lib/static/mps/sql.config.json', 'utf8'));
+  const page = await fixture(t, ['mps'], sqlConfig);
+  await page.evaluate(() => window.openPage('plan-category-production', 'mps'));
+  const frame = page.frameLocator('iframe');
+  await seedMpsProductScope(frame, '郑州', 'P1');
+  await frame.getByLabel('选择计划提报CSV', { exact: true }).setInputFiles({
+    name: 'report.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-10,郑州,P1,产品,汤圆,系列,组,8,9',
+    ),
+  });
+  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
+    '数量合计8件',
+  );
+
+  await page.evaluate((config) => {
+    const port = window.mockChannels['plan-category-production'];
+    const receive = port.onmessage;
+    port.onmessage = (event) => {
+      const { data } = event;
+      if (data.type !== 'request' || data.method !== 'sql') return receive.call(port, event);
+      const { queryId } = data.parameters;
+      const { columns } = config.queries[queryId];
+      const rows = queryId.endsWith('.count') ? [{ total: 0 }] : [];
+      port.postMessage({
+        type: 'response',
+        id: data.id,
+        result: {
+          rows,
+          returnedColumns: columns,
+          rejectedColumns: [],
+          configVersion: 'empty-evaluation-sources',
+          totalRowCount: rows.length,
+          hasMorePages: false,
+        },
+      });
+    };
+  }, sqlConfig);
+  await frame.locator('body').evaluate(() => {
+    window.evaluationStarts = 0;
+    window.Worker = new Proxy(window.Worker, {
+      construct(Worker, args, owner) {
+        window.evaluationStarts++;
+        return Reflect.construct(Worker, args, owner);
+      },
+    });
+  });
+  const step = (label) => frame.locator('.ap-page-tab').filter({ hasText: label }).click();
+  const status = frame.locator('.wf-plan-status:visible');
+  const run = frame.getByRole('button', { name: '执行评估', exact: true });
+  const capacity = frame.getByRole('table', { name: '基地需求与月总产能', exact: true });
+  const supply = frame.getByRole('table', { name: '产销存汇总', exact: true });
+  await step('产能评估与缺口');
+  await run.click();
+  await expect(status).toContainText(/生成时间|本次评估失败/);
+  assert.match(
+    await status.innerText(),
+    /生成时间/,
+    (await frame.getByRole('alert').allTextContents()).join(' · '),
+  );
+  await expect(capacity).toBeVisible();
+  await expect(frame.getByText('本次评估结果未能保存，请先下载结果')).toHaveCount(0);
+  const lastStatus = await status.innerText();
+  const capacityBefore = await capacity.innerText();
+  await step('产销存报告');
+  const supplyBefore = await supply.innerText();
+
+  await page.evaluate(() =>
+    window.switchViewSession('session-22222222-2222-4222-8222-222222222222'),
+  );
+  await waitForMpsDemandConfirmation(page);
+  await step('产能评估与缺口');
+  await expect.poll(() => status.innerText()).toBe(lastStatus);
+  await expect.poll(() => capacity.innerText()).toBe(capacityBefore);
+  await step('产销存报告');
+  await expect.poll(() => status.innerText()).toBe(lastStatus);
+  await expect.poll(() => supply.innerText()).toBe(supplyBefore);
+  assert.equal(await frame.locator('body').evaluate(() => window.evaluationStarts), 1);
+
+  await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2026-11');
+  await expect(status).toHaveText('尚未评估');
+  await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2026-10');
+  await expect.poll(() => status.innerText()).toBe(lastStatus);
+  await step('需求确认');
+  await frame.getByLabel('选择计划提报CSV', { exact: true }).setInputFiles({
+    name: 'report.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-10,郑州,P1,产品,汤圆,系列,组,18,19',
+    ),
+  });
+  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
+    '数量合计18件',
+  );
+  await step('产销存报告');
+  await expect(status).toContainText('上次生成');
+  await expect.poll(() => supply.innerText()).toBe(supplyBefore);
+  assert.equal(await frame.locator('body').evaluate(() => window.evaluationStarts), 1);
+  await page.evaluate(() => {
+    const page = 'plan-category-production';
+    const view = window.readState(page);
+    const drafts = view.localDrafts.drafts.filter((draft) => draft.id !== 'local-1');
+    window.seedState(page, {
+      ...view,
+      localDrafts: { format: 1, selected: drafts[0].id, drafts },
+    });
+    window.switchViewSession('session-44444444-4444-4444-8444-444444444444');
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.readState('plan-category-production')?.localDrafts?.drafts.map((draft) => draft.id),
+      ),
+    )
+    .toEqual(['local-2', 'local-1']);
+  await waitForMpsDemandConfirmation(page);
+  await expect(frame.getByLabel('评估月份选择', { exact: true })).toHaveValue('2026-11');
+  await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2026-10');
+  await step('产销存报告');
+  await expect.poll(() => status.innerText()).toBe(lastStatus);
+  await expect.poll(() => supply.innerText()).toBe(supplyBefore);
+  assert.equal(await frame.locator('body').evaluate(() => window.evaluationStarts), 1);
+  await page.evaluate(() =>
+    window.switchViewSession('session-33333333-3333-4333-8333-333333333333', 'fixture-account-B'),
+  );
+  await waitForMpsDemandConfirmation(page);
+  await step('产销存报告');
+  await expect(status).toHaveText('尚未评估');
+  await expect(supply).toHaveCount(0);
 });
 
 for (const boundary of ['Session', 'identity']) {
   test(`MPS S2 rejects delayed file input when ${boundary} resets the same initial draft id and month`, async (t) => {
     const page = await fixture(t, ['mps']);
-    await page.clock.install({ time: new Date('2026-10-20T04:00:00Z') });
+    await page.clock.install({ time: new Date('2026-10-15T04:00:00Z') });
     await page.evaluate(() => window.openPage('plan-category-production', 'mps'));
     const frame = page.frameLocator('iframe');
     await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
@@ -1304,8 +1486,11 @@ for (const boundary of ['Session', 'identity']) {
       ),
     });
     await expect(
-      frame.getByRole('region', { name: '发货本地核对' }).getByRole('status'),
-    ).toContainText('正在读取或校验输入');
+      frame.getByRole('region', { name: '发货本地核对' }).getByRole('status', {
+        name: '',
+        exact: true,
+      }),
+    ).toContainText('正在读取发货数据');
     if (boundary === 'Session')
       await page.evaluate(() =>
         window.switchViewSession('session-22222222-2222-4222-8222-222222222222'),
@@ -1319,18 +1504,17 @@ for (const boundary of ['Session', 'identity']) {
     await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
     await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
     await expect(frame.locator('.sp-count')).toHaveText(Array(6).fill('0 个单品'));
-    await expect(frame.getByRole('region', { name: '发货本地核对' })).not.toContainText(
-      'old-identity.csv',
-    );
+    await expect(frame.locator('body')).not.toContainText('old-identity.csv');
   });
 }
 
 test('MPS S2 publishes actual local inputs and carry output within the Host context budget and withdraws the old step on navigation', async (t) => {
   const page = await fixture(t, ['mps']);
-  await page.clock.install({ time: new Date('2026-10-20T04:00:00Z') });
+  await page.clock.install({ time: new Date('2026-10-15T04:00:00Z') });
   const readHost = await publicMpsContext(t, page);
   await page.evaluate(() => window.openPage('plan-category-production', 'mps'));
   const frame = page.frameLocator('iframe');
+  await seedMpsProductScope(frame, '郑州', 'A');
   await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
   await expect.poll(async () => (await readHost())?.parts?.ship?.rowCount).toBe(0);
   await frame.getByLabel('数据截止日', { exact: true }).fill('2026-09-22');
@@ -1344,11 +1528,15 @@ test('MPS S2 publishes actual local inputs and carry output within the Host cont
       '月份,基地,产品编码,产品名称,大类,系列,物料组,本月已发货,已备,未备,近三天日均发货量,月初库存,本月生产入库,剩余天数入库\n2026-09,郑州,A,产品,汤圆,系列,组,220,10,10,10,100,200,80',
     ),
   });
+  await expect.poll(async () => (await readHost())?.parts?.ship?.rowCount).toBe(1);
   await expect.poll(async () => (await readHost())?.parts?.ship?.totals?.fin).toBe(300);
+  await expect.poll(async () => (await readHost())?.parts?.ship?.totals?.end).toBe(null);
   const data = (await readHost()).parts.ship;
-  assert.equal(data.totals.end, 80);
+  assert.equal(data.totals.end, null);
   assert.equal(data.rows[0][data.rowFields.indexOf('shipped')], 220);
-  assert.equal(data.rows[0][data.rowFields.indexOf('end')], 80);
+  assert.equal(data.rows[0][data.rowFields.indexOf('transferIn')], null);
+  assert.equal(data.rows[0][data.rowFields.indexOf('transferOut')], null);
+  assert.equal(data.rows[0][data.rowFields.indexOf('end')], null);
   assert.equal(data.carryToMonth, '2026-10');
   assert.equal(data.nextStage, 'shared-snapshot');
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工' }).click();

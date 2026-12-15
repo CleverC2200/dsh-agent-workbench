@@ -1,27 +1,19 @@
-import { call } from '../../../business/shared/channel.js';
-import { createQueryClient } from '../../../business/shared/configured-query-client.mjs';
+import { months, normalizedMonth } from './normalized-month.js';
+export { normalizedMonth } from './normalized-month.js';
+import { createMpsQueryClient } from './mps-read.js';
 import { sourceDecimal } from './source-money.js';
 import { productRows } from './source-projections.js';
 export { productRows };
+
+const productSnapshotPriority = 4;
 
 export const sourceNames = {
   products: '产品清单',
   annual: '年度需求',
   tunnels: '隧道产能',
-  sku_capacity: '产线SKU产能',
+  sku_capacity: 'SKU隧道产能',
   transfers: '调拨方向',
 };
-const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-export function normalizedMonth(value) {
-  if (typeof value !== 'string') return null;
-  const numeric = /^(\d{4})-(0?[1-9]|1[0-2])$/.exec(value);
-  if (numeric) return `${numeric[1]}-${numeric[2].padStart(2, '0')}`;
-  const chinese = /^(\d{4})年(0?[1-9]|1[0-2])月$/.exec(value);
-  if (chinese) return `${chinese[1]}-${chinese[2].padStart(2, '0')}`;
-  const match = /^([a-z]{3})-(\d{2})$/i.exec(value);
-  const index = match ? months.indexOf(match[1].toLowerCase()) : -1;
-  return index < 0 ? null : `20${match[2]}-${String(index + 1).padStart(2, '0')}`;
-}
 export function sourceMonthValues(month) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw Error('评估月份无效');
   const name = months[Number(month.slice(5)) - 1];
@@ -41,13 +33,7 @@ function client() {
   const config = JSON.parse(element.textContent);
   return {
     config,
-    query: createQueryClient(config, (_request, options) =>
-      call(
-        'sql',
-        { queryId: options.queryId, parameters: options.values },
-        { signal: options.signal },
-      ),
-    ),
+    query: createMpsQueryClient(config),
   };
 }
 const number = (value) => {
@@ -69,6 +55,7 @@ export function annualRows(rows) {
     if (!month) throw Error(`年度需求月份无法识别：${text(row.stat_month)}`);
     return {
       基地: text(row.belong_base),
+      ...(Object.hasOwn(row, 'material_code') ? { 产品编码: text(row.material_code) } : {}),
       月份: month,
       大类: text(row.sub_category),
       数量: number(row.missing_qty) || number(row.duplicate_rows) ? '' : number(row.demand_qty),
@@ -78,52 +65,122 @@ export function annualRows(rows) {
       重复记录数: number(row.duplicate_rows),
     };
   });
-  const keys = records.map((row) => JSON.stringify([row['基地'], row['大类'], row['月份']]));
+  const keys = records.map((row) =>
+    JSON.stringify([row['基地'], row['产品编码'] ?? row['大类'], row['月份']]),
+  );
   const counts = new Map();
   keys.forEach((key) => counts.set(key, (counts.get(key) ?? 0) + 1));
   return records.map((row, index) =>
     counts.get(keys[index]) > 1 ? { ...row, 数量: '', 重复记录数: row['源记录数'] } : row,
   );
 }
-export async function readMasterPage(kind, month, page, signal) {
+export async function readMasterPage(kind, month, page, signal, { configVersion } = {}) {
+  if (kind === 'products') requireProductMonth(month);
   const { config, query } = client();
   const id = kind + '.detail';
-  const scope = kind === 'annual' ? { months: sourceMonthValues(month) } : {};
-  const count = await query.read(kind + '.count', scope, { signal, requiredColumns: ['total'] });
+  const scope =
+    kind === 'annual' ? { months: sourceMonthValues(month) } : kind === 'products' ? { month } : {};
+  const [count, result] = await Promise.all([
+    query.read(kind + '.count', scope, { signal, requiredColumns: ['total'] }),
+    query.read(
+      id,
+      { ...scope, page_size: 25, offset: page * 25 },
+      { signal, requiredColumns: config.queries[id].columns },
+    ),
+  ]);
   const total = number(count.rows[0]?.total);
-  if (!Number.isSafeInteger(total) || total < 0) throw Error('数据源返回了无效行数');
-  const result = await query.read(
-    id,
-    { ...scope, page_size: 25, offset: page * 25 },
-    {
-      signal,
-      requiredColumns: config.queries[id].columns,
-    },
-  );
+  if (count.rows.length !== 1 || !Number.isSafeInteger(total) || total < 0)
+    throw Error('数据源返回了无效行数');
   if (
     result.configVersion !== count.configVersion ||
     result.rows.length !== Math.min(25, Math.max(0, total - page * 25))
   )
     throw Error('数据源在读取期间变化，请重新同步');
-  return { rows: result.rows, total, columns: config.queries[id].columns, page };
+  if (kind === 'products') requireProductSnapshot(result, month, configVersion);
+  return {
+    rows: result.rows,
+    total,
+    columns: config.queries[id].columns,
+    page,
+    configVersion: result.configVersion,
+  };
 }
-export async function readProducts(signal) {
+function requireProductMonth(month) {
+  if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))
+    throw Error('产品统计期无效');
+}
+function productPeriod(targetMonth, adoptedMonth, configVersion) {
+  requireProductMonth(targetMonth);
+  if (adoptedMonth !== null) {
+    if (
+      typeof adoptedMonth !== 'string' ||
+      !/^\d{4}-(0[1-9]|1[0-2])$/.test(adoptedMonth) ||
+      adoptedMonth > targetMonth
+    )
+      throw Error('产品清单返回了无效采用月份');
+  }
+  if (configVersion !== undefined) requireProductVersion(configVersion);
+  return { targetMonth, adoptedMonth, configVersion };
+}
+function requireProductVersion(configVersion) {
+  if (typeof configVersion !== 'string' || !configVersion.trim())
+    throw Error('产品清单缺少查询配置版本，请重新同步');
+}
+function requireProductSnapshot(result, month, configVersion) {
+  requireProductVersion(result.configVersion);
+  if (configVersion !== undefined && result.configVersion !== configVersion)
+    throw Error('产品清单查询配置在读取期间发生变化，请重新同步');
+  if (
+    result.rows.some(
+      (row) => typeof row.stat_period !== 'string' || row.stat_period.slice(0, 7) !== month,
+    )
+  )
+    throw Error('产品清单统计月份与采用产品统计期不一致，请重新同步');
+}
+export async function resolveProductPeriod(targetMonth, signal) {
+  requireProductMonth(targetMonth);
+  const { query } = client();
+  const result = await query.read(
+    'products.period',
+    { month: targetMonth },
+    {
+      signal,
+      requiredColumns: ['month'],
+      priority: productSnapshotPriority,
+    },
+  );
+  if (result.rows.length !== 1) throw Error('产品清单采用月份须返回唯一汇总行');
+  requireProductVersion(result.configVersion);
+  return productPeriod(targetMonth, result.rows[0].month, result.configVersion);
+}
+export async function readProducts(targetMonth, signal) {
+  return readProductSnapshot(await resolveProductPeriod(targetMonth, signal), signal);
+}
+export async function readProductSnapshot(period, signal) {
+  period = productPeriod(period.targetMonth, period.adoptedMonth, period.configVersion);
   const { config, query } = client();
+  const month = period.adoptedMonth;
+  if (month === null) return { rows: [], raw: [], period, metadata: period };
   const definition = config.queries['products.detail'];
   const result = await query.readAll(
     'products.detail',
-    { page_size: 5000, offset: 0 },
+    { month, page_size: 5000, offset: 0 },
     {
       signal,
       keyFields: definition.grain,
       requiredColumns: definition.columns,
       maxRows: 10000,
+      priority: productSnapshotPriority,
     },
   );
-  if (new Set(result.rows.map((row) => row.stat_period).filter(Boolean)).size > 1)
-    throw Error('产品清单读取期间最新统计月份变化，请重新同步');
-  let prices;
+  requireProductSnapshot(result, month, period.configVersion);
+  period = productPeriod(period.targetMonth, month, result.configVersion);
+  const raw = result.rows.filter((row) => row.responsible_item?.trim() !== '粽子');
+  return { rows: productRows(raw), raw, period, metadata: period };
+}
+export async function readProductPrices(signal) {
   try {
+    const { config, query } = client();
     const definition = config.queries['products.prices'];
     const source = await query.readAll(
       'products.prices',
@@ -133,9 +190,10 @@ export async function readProducts(signal) {
         keyFields: definition.grain,
         requiredColumns: definition.columns,
         maxRows: 100000,
+        priority: -1,
       },
     );
-    prices = {
+    return {
       status: 'ready',
       sourceTable: 'agents_scm_cust_jxc_ai_daliy_d',
       configVersion: source.configVersion,
@@ -146,29 +204,13 @@ export async function readProducts(signal) {
     };
   } catch (error) {
     if (signal?.aborted) throw error;
-    prices = {
+    return {
       status: 'failed',
       sourceTable: 'agents_scm_cust_jxc_ai_daliy_d',
       rows: [],
       error: error.message,
     };
   }
-  return { rows: productRows(result.rows), raw: result.rows, prices };
-}
-export async function readAnnual(signal) {
-  const { config, query } = client();
-  const definition = config.queries['annual.summary'];
-  const result = await query.readAll(
-    'annual.summary',
-    { page_size: 5000, offset: 0 },
-    {
-      signal,
-      keyFields: definition.grain,
-      requiredColumns: definition.columns,
-      maxRows: 2000,
-    },
-  );
-  return annualRows(result.rows);
 }
 export async function readCapacityAnnual(months, signal) {
   const { config, query } = client();

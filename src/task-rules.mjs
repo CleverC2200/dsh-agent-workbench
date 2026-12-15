@@ -1,4 +1,3 @@
-// Task rules are auditable execution inputs, not registrations in the metric library.
 export function permitsNullHealthy(description = '') {
   const normalized = String(description).replace(
     /((?:空值|NULL|null)(?:时|的情况下))[，,]\s*(?:该对象|该指标|该项)?(?=\s*(?:算|视为|按|判为|作为))/g,
@@ -12,11 +11,33 @@ export function permitsNullHealthy(description = '') {
         !/(?:不|不能|不得|不要|不可).{0,4}(?:算|视为|按|判为|作为)/.test(clause),
     );
 }
-export function validateTaskRule(row, task) {
+export function validateTaskRule(row, task, nullPolicyText) {
   const r = row.rule;
   if (r?.sourceType !== 'task') return false;
-  if (!r.taskQuote || !String(task.description || '').includes(r.taskQuote))
-    throw Error('任务规则缺少原文依据');
+  const description = String(task.description || '');
+  const original = typeof r.taskQuote === 'string' ? r.taskQuote : '';
+  const wrapper = `指标：${task.metric}；检测范围：${task.scope}；任务说明：`;
+  let quote = original;
+  if (quote === wrapper + description) quote = description;
+  const suffix = '空值处理补充：' + nullPolicyText;
+  if (nullPolicyText && !description.includes(quote) && quote.endsWith(suffix)) {
+    quote = quote
+      .slice(0, -suffix.length)
+      .trimEnd()
+      .replace(/[。；;]$/, '')
+      .trimEnd();
+    for (const prefix of [wrapper, '任务说明：']) {
+      if (quote.startsWith(prefix)) {
+        quote = quote.slice(prefix.length).trim();
+        break;
+      }
+    }
+  }
+  if (!quote || !description.includes(quote)) throw Error('任务规则缺少原文依据');
+  if (quote !== original) {
+    r.originalTaskQuote = original;
+    r.taskQuote = quote;
+  }
   r.source = '任务自定义：' + r.taskQuote;
   r.id = 'task:' + task.id;
   r.version = '任务执行快照';
@@ -49,7 +70,7 @@ export function validateTaskRule(row, task) {
       lte: row.value <= r.healthy,
     }[r.healthyOperator];
   }
-  // No severe threshold was provided: never invent a severe grade.
+
   let status = healthy ? '健康' : '预警';
   if (r.severe != null) {
     if (
@@ -65,6 +86,8 @@ export function validateTaskRule(row, task) {
   return true;
 }
 export function displayRule(r, unit = '') {
+  if (r.nullPolicy === 'healthy' && r.kind !== 'range' && !Number.isFinite(r.healthy))
+    return '查询成功返回空值按任务规则正常（非实测达标）';
   if (r.kind === 'range') return `正常区间 ${r.min}—${r.max}${unit}；区间外预警`;
   return (
     `健康 ${{ gt: '>', gte: '≥', lt: '<', lte: '≤' }[r.healthyOperator]} ${r.healthy}${unit}` +

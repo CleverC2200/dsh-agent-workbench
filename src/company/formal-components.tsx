@@ -1,5 +1,3 @@
-/** Formal selected GEA0.0.135 UI, verified against shipped artifacts.
- * Source Git 508feea3b0c285a61e4c06179a705866b1429b8e; only exported for Workbench ownership. */
 import React from 'react';
 import { AgentAvatar } from './agent-avatar.tsx';
 import { BUSINESS_GROUP_ICON_PATHS, type BusinessGroupIcon } from './business-icons.ts';
@@ -17,45 +15,40 @@ type NavIconKind =
   | 'folder'
   | 'apps'
   | 'newChat'
+  | 'settings'
+  | 'logout'
   | BusinessGroupIcon;
 
 export function AgentWelcome({
   agent,
   onFill,
-  orderTemplate = false,
+  children,
 }: {
   agent: ConversationPromptConfig;
   onFill: (prompt: string) => void;
-  orderTemplate?: boolean;
+  children?: React.ReactNode;
 }) {
   return (
-    <section
-      className={`gea-agent-welcome${orderTemplate ? ' gea-order-agent-welcome' : ''}`}
-      aria-label={agent.name}
-    >
+    <section className="gea-agent-welcome" aria-label={agent.name}>
       <div className="gea-agent-identity">
-        {orderTemplate ? (
-          <div className="gea-order-agent-robot" aria-hidden="true">
-            <i />
-            <span />
-          </div>
-        ) : (
-          <AgentAvatar className="gea-agent-avatar" />
-        )}
+        <AgentAvatar className="gea-agent-avatar" />
         <h2>{agent.name}</h2>
         <p className="gea-agent-intro">
           {agent.intro}
           <b>{agent.boundary}</b>
         </p>
       </div>
-      <div className="gea-agent-block gea-agent-prompts">
-        <h3>你可以这样问</h3>
-        {agent.prompts.map((prompt) => (
-          <button key={prompt} type="button" onClick={() => onFill(prompt)}>
-            {prompt}
-          </button>
-        ))}
-      </div>
+      {children}
+      {agent.prompts.length > 0 && (
+        <div className="gea-agent-block gea-agent-prompts">
+          <h3>你可以这样问</h3>
+          {agent.prompts.map((prompt) => (
+            <button key={prompt} type="button" onClick={() => onFill(prompt)}>
+              {prompt}
+            </button>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -268,7 +261,6 @@ export function ConversationToolbar({
 }
 
 export function NavIcon({ kind }: { kind: NavIconKind }) {
-  // 原型分组图标是填充路径（1024 viewBox），用 currentColor 跟随菜单文字色。
   if (kind === 'synergy' || kind === 'orders') {
     return (
       <svg
@@ -279,7 +271,7 @@ export function NavIcon({ kind }: { kind: NavIconKind }) {
         viewBox="0 0 1024 1024"
         fill="currentColor"
       >
-        {/* 填充图标是满幅的，缩到线框图标同一墨迹尺寸（约 13px），避免看着比其它分组图标大一圈。 */}
+        {}
         <g transform="translate(512 512) scale(0.75) translate(-512 -512)">
           {BUSINESS_GROUP_ICON_PATHS[kind].map((d, index) => (
             <path key={index} d={d} />
@@ -315,6 +307,13 @@ export function NavIcon({ kind }: { kind: NavIconKind }) {
         <path d="M10 21h4" />
       </>
     ),
+    settings: (
+      <>
+        <path d="M7.5 4h9l4.5 8-4.5 8h-9L3 12z" />
+        <circle cx="12" cy="12" r="3" />
+      </>
+    ),
+    logout: <path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m6-13 5 5-5 5m-7-5h12" />,
     desktop: (
       <>
         <rect x="4" y="5" width="16" height="11" rx="1.5" />

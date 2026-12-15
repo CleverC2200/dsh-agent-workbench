@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile } from './helpers/prepared-assets.mjs';
 import { chromium, expect } from '@playwright/test';
 import { build } from 'esbuild';
 import { resolve } from 'node:path';
@@ -62,7 +62,7 @@ async function fixture(
               const scopedCustomers = Object.entries(data.parameters.parameters)
                 .filter(([key]) => key.startsWith('list_1_'))
                 .map(([, value]) => value);
-              // An unscoped stock subquery can return other regions even when its companion is scoped.
+
               const customers = sql.includes('WHERE t.stat_date')
                 ? rows.map((row) => row.cust_code)
                 : scopedCustomers;
@@ -216,6 +216,11 @@ test('customer SKU tab has no extra toolbar and follows outer customer filters w
   });
   await frame.getByRole('tab', { name: /经销商总览/ }).click();
   await frame.getByRole('tab', { name: 'SKU库存', exact: true }).click();
+  await expect(panel.getByText('商品B-0', { exact: true })).toBeVisible();
+  assert.equal(await page.evaluate(() => window.pendingSql.length), 0);
+  await frame.getByRole('tab', { name: /经销商总览/ }).click();
+  await frame.locator('body').evaluate(() => window.dispatchEvent(new Event('light-refresh')));
+  await frame.getByRole('tab', { name: 'SKU库存', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.pendingSql.length)).toBeGreaterThan(0);
   await frame.getByRole('tab', { name: /经销商总览/ }).click();
   await page.evaluate(() => {
@@ -229,6 +234,7 @@ test('customer SKU tab has no extra toolbar and follows outer customer filters w
     window.denySkus = true;
   });
   await frame.getByRole('tab', { name: /经销商总览/ }).click();
+  await frame.locator('body').evaluate(() => window.dispatchEvent(new Event('light-refresh')));
   await frame.getByRole('tab', { name: 'SKU库存', exact: true }).click();
   await expect(panel.getByRole('alert')).toContainText('SKU库存读取失败');
   await expect(panel.getByText('商品B-0', { exact: true })).toHaveCount(0);
@@ -539,7 +545,6 @@ test('region, province and city choices rebuild after rows arrive, including a r
 });
 
 test('script failure retains a static seven-card and table fallback', async (t) => {
-  // This separate fixture deliberately disables scripts before the React shell starts.
   const server = createServer((_request, response) =>
     response.end(html.replace(/<script>[\s\S]*?<\/script>/g, '')),
   );

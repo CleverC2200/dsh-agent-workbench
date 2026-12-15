@@ -22,13 +22,13 @@ const { outputFiles } = await build({
 });
 const css = await readFile(new URL('../src/client/native-pages.css', import.meta.url), 'utf8');
 
-/** 上游真实下发的形状：业务类型、来源、通知类型都是内部编码，聚合标识是 UUID。 */
 const aggregateId = '31babed6-1b81-4d7b-a2c3-52bfa571bd23';
 const item = {
   id: 'notice-1',
   title: '2026 年 9 月 纠偏计划待审核：香纳百川（临沂）食品销售有限公司',
   body: '香纳百川（临沂）食品销售有限公司的 2026 年 9 月纠偏计划已提交，请及时审核。',
   state: 'unread',
+  version: 1,
   kind: 'approval',
   businessType: 'sales_forecast',
   actionText: '去审批',
@@ -37,25 +37,37 @@ const item = {
   source: { type: 'workflow', ref: aggregateId, label: 'sales_plan.approval_required' },
 };
 
-test('inbox shows business wording instead of upstream codes and identifiers', async (t) => {
+test('inbox uses business wording and refreshes the sidebar after marking a message read', async (t) => {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  let current = item;
   await page.route('http://inbox.test/**', async (route) => {
     if (route.request().method() !== 'POST') {
       await route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' });
       return;
     }
     const query = route.request().postDataJSON();
+    if (query.operation === 'read') {
+      assert.deepEqual(query, {
+        operation: 'read',
+        id: item.id,
+        expectedVersion: item.version,
+        idempotencyKey: 'read-notice-1-1',
+      });
+      current = { ...current, state: 'read', version: 2 };
+      await route.fulfill({ json: { ok: true, value: {} } });
+      return;
+    }
     await route.fulfill({
       json: {
         ok: true,
         value: query.id
-          ? { detail: item }
+          ? { detail: current }
           : {
-              items: [item],
+              items: [current],
               total: 1,
-              unreadCount: 1,
+              unreadCount: Number(current.state === 'unread'),
               pageSize: 10,
               environment: 'test',
               coverage: 'complete',
@@ -65,10 +77,13 @@ test('inbox shows business wording instead of upstream codes and identifiers', a
     });
   });
   await page.goto('http://inbox.test/');
+  await page.evaluate(() => {
+    window.notificationChanges = 0;
+    window.addEventListener('gea-notifications-changed', () => window.notificationChanges++);
+  });
   await page.addStyleTag({ content: css });
   await page.addScriptTag({ content: outputFiles[0].text });
 
-  // 列表：业务类型列只出现业务名称。
   const kindCell = page.locator('.gea-inbox-kind').first();
   await expect(kindCell).toHaveText('销售计划');
   await expect(page.locator('.gea-inbox table')).not.toContainText('sales_forecast');
@@ -78,7 +93,6 @@ test('inbox shows business wording instead of upstream codes and identifiers', a
   const drawer = page.getByRole('dialog');
   await expect(drawer.getByRole('heading', { name: item.title, exact: true })).toBeVisible();
 
-  // 详情：来源与动作提示换成业务说法，技术跳转类型 AGENT 不再出现。
   const info = drawer.locator('article > dl.gea-inbox-info').first();
   await expect(info).toContainText('销售计划审批');
   await expect(info).not.toContainText('sales_plan.approval_required');
@@ -90,7 +104,6 @@ test('inbox shows business wording instead of upstream codes and identifiers', a
   await mkdir('.runtime/web-evidence', { recursive: true });
   await page.screenshot({ path: '.runtime/web-evidence/inbox-business-labels.png' });
 
-  // 详情只保留业务要看的字段，上游标识与通知类型/有效期整块不再展示。
   await expect(drawer).not.toContainText('更多信息');
   await expect(drawer).not.toContainText('审批通知');
   await expect(drawer).not.toContainText('有效期至');
@@ -99,4 +112,8 @@ test('inbox shows business wording instead of upstream codes and identifiers', a
     0,
     '待办详情不再展示任何内部标识',
   );
+  assert.equal(await page.evaluate(() => window.notificationChanges), 0);
+  await drawer.getByRole('button', { name: '标记已读', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.notificationChanges)).toBe(1);
+  await expect(drawer.getByText('已读', { exact: true })).toBeVisible();
 });

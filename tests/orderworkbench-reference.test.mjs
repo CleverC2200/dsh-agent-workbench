@@ -1,3 +1,7 @@
+import {
+  provinceAnalysis,
+  provinceAnalysisContext,
+} from '../prototypes/inventory-orderworkbench/province-analysis.mjs';
 import { mountReportImport } from '../prototypes/inventory-orderworkbench/report-import.mjs';
 import {
   projectReportImports,
@@ -5,6 +9,7 @@ import {
   summarySupplement,
 } from '../prototypes/inventory-orderworkbench/import-content.mjs';
 import { createReportPersistence } from '../prototypes/inventory-orderworkbench/report-persistence.mjs';
+import { achievementWorkbook } from '../prototypes/inventory-orderworkbench/achievement-workbook.mjs';
 import { createFrameProgress } from '../business/shared/frame-progress.js';
 import { metricDetailsRequest } from '../prototypes/inventory-orderworkbench/metric-details.mjs';
 import { metricDefinition } from '../prototypes/inventory-orderworkbench/metric-definitions.mjs';
@@ -31,6 +36,8 @@ import {
 import {
   shippableDaysTarget,
   performanceStyleVersion,
+  metricTarget,
+  workbenchMetricState,
 } from '../prototypes/inventory-orderworkbench/performance-rules.mjs';
 
 test('order workbench reference interactions', async () => {
@@ -42,7 +49,26 @@ test('order workbench reference interactions', async () => {
   window.structuredClone = structuredClone;
   window.AbortController = AbortController;
   window.AbortSignal = AbortSignal;
+  window.achievementWorkbook = achievementWorkbook;
+  window.saveAchievementFile = async (file) => {
+    window.downloadedWorkbook = file;
+    return 'saved';
+  };
+  window.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  window.eval(
+    readFileSync('prototypes/inventory-orderworkbench/frozen-columns.mjs', 'utf8').replace(
+      'export function',
+      'function',
+    ),
+  );
   Object.assign(window, {
+    provinceAnalysis,
+    provinceAnalysisContext,
+    loadWorkbenchProvinceCancellationReasons: async () => ({ status: 'ready', rows: [] }),
+    loadWorkbenchProvinceOrderCounts: async () => ({ status: 'ready', rows: [] }),
     mountReportImport,
     projectReportImports,
     importedSummary,
@@ -123,6 +149,8 @@ test('order workbench reference interactions', async () => {
   };
   window.shippableDaysTarget = shippableDaysTarget;
   window.performanceStyleVersion = performanceStyleVersion;
+  window.metricTarget = metricTarget;
+  window.workbenchMetricState = workbenchMetricState;
   window.metricCalculationVersion = metricCalculationVersion;
   window.reusableWorkbenchFacts = reusableWorkbenchFacts;
   window.compatibleWorkbenchFacts = compatibleWorkbenchFacts;
@@ -183,12 +211,33 @@ test('order workbench reference interactions', async () => {
       document
         .getElementById(id)
         .dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    assert.ok(document.querySelector('#wbDimensionDownload svg[aria-hidden="true"]'));
+    assert.equal(document.getElementById('wbDimensionDownload').title, '导出 Excel');
+    click('#wbDimensionDownload');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(window.downloadedWorkbook.content instanceof Uint8Array);
+    assert.match(window.downloadedWorkbook.filename, /基地维度达成分析.*xlsx$/);
+    assert.equal(
+      window.downloadedWorkbook.rowCount,
+      document.querySelectorAll('#wbDimensionPanel .wb-performance-table tbody tr').length,
+    );
     click('.wb-kpi');
     click('.wb-kpi');
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(document.getElementById('wbDetailOverlay').hidden, true);
     assert.equal(window.detailRequests.length, 1);
-    assert.match(window.detailRequests[0].text, /operations-order-kpi-details.*作废率指标明细/);
+    assert.match(window.detailRequests[0].text, /请生成郑州基地作废率指标明细/);
+    assert.ok(window.detailRequests[0].text.length < 180);
+    assert.doesNotMatch(window.detailRequests[0].text, /页面指标快照|页面基地分组/);
+    assert.match(
+      window.detailRequests[0].context.metricDetails.agentPrompt,
+      /operations-order-kpi-details.*作废率指标明细/,
+    );
+    assert.match(window.detailRequests[0].context.metricDetails.agentPrompt, /页面指标快照/);
+    assert.equal(
+      window.detailRequests[0].context.metricDetails.displayText,
+      window.detailRequests[0].text,
+    );
     assert.equal(window.detailRequests[0].context.consumerCode, 'order');
     click('#periodPickerTrigger');
     assert.equal(document.getElementById('periodPickerMenu').hidden, false);

@@ -35,8 +35,8 @@
   justify-content: flex-end;
 }
 .navigation {
-  padding-left: 14px;
-  border-left: 1px solid var(--ui-border, #e3e6ea);
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .sizeTrigger,
 .arrowButton,
@@ -69,29 +69,13 @@
   min-width: 36px;
   padding: 0 8px;
 }
-.arrowButton {
-  width: 36px;
-}
-.arrowIcon {
-  width: 8px;
-  height: 8px;
-  border-top: 1.5px solid currentColor;
-  border-right: 1.5px solid currentColor;
-}
-.previous {
-  transform: translateX(2px) rotate(225deg);
-}
-.next {
-  transform: translateX(-2px) rotate(45deg);
-}
 .currentSlot {
   position: relative;
   display: inline-flex;
 }
 .currentPage {
-  border-color: var(--ui-accent-line, #ffc8d0);
-  background: var(--ui-accent-soft, #fff0f2);
-  color: var(--ui-accent, #df1732);
+  box-shadow: 0 1px 3px #0001;
+  color: var(--ui-ink, #20232a);
 }
 .pageInput {
   border-color: var(--ui-accent, #df1732);
@@ -123,7 +107,7 @@
   color: var(--ui-accent, #df1732);
 }
 .currentPage:hover:not(:disabled) {
-  background: #ffedf0;
+  background: var(--ui-soft, #f5f6f8);
 }
 .sizeTrigger:focus-visible,
 .arrowButton:focus-visible,
@@ -193,4 +177,28 @@
   .controls {
     margin-left: auto;
   }
+}
+.pageNumber,
+.currentPage,
+.arrowButton {
+  height: 32px;
+  min-width: 32px;
+  font-weight: 500;
+}
+.pageNumber {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.pageNumber:hover {
+  background: var(--ui-soft, #f5f6f8);
+}
+.pageNumber:focus-visible,
+.currentPage:focus-visible,
+.arrowButton:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }

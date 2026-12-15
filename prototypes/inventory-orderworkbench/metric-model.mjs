@@ -2,7 +2,7 @@ import { metricSection, readySectionRows } from './metric-sections.mjs';
 import { metricDefinition } from './metric-definitions.mjs';
 import { workbenchMetricState } from './performance-rules.mjs';
 export const metricCalculationVersion =
-  typeof ORDER_WORKBENCH_METRIC_VERSION === 'undefined' ? 41 : ORDER_WORKBENCH_METRIC_VERSION;
+  typeof ORDER_WORKBENCH_METRIC_VERSION === 'undefined' ? 46 : ORDER_WORKBENCH_METRIC_VERSION;
 export function retainableWorkbenchFacts(facts) {
   return (
     facts?.attributionVersion === 2 &&
@@ -81,10 +81,8 @@ export function stockDaily(row, scope = 'national') {
   if (days === null) return null;
   return (Number(sales) + (scope === 'base' ? 0.5 * Number(row.transfer_plan) : 0)) / days;
 }
-// Each dimension sums stock and plans independently, not an intersection of SKUs.
-// A missing counterpart contributes no record; a NULL inside an existing source
-// remains an error, including after SQL summaries have summed the contributions.
-export function stockComponents(rows, scope = 'national') {
+
+export function stockComponents(rows, scope = 'national', { allowZeroDenominator = false } = {}) {
   if (!rows.some((row) => 'national_stock_records' in row)) {
     const numerator = sum(rows, 'inventory'),
       daily = rows.map((row) => stockDaily(row, scope));
@@ -97,7 +95,7 @@ export function stockComponents(rows, scope = 'national') {
     )
       return null;
     const denominator = daily.reduce((total, value) => total + value, 0);
-    return denominator > 0 ? { numerator, denominator } : null;
+    return denominator > 0 || (allowZeroDenominator && denominator === 0) ? { numerator, denominator } : null;
   }
   const planInvalid = scope === 'base' ? 'base_plan_invalid' : 'national_plan_invalid';
   if (
@@ -129,7 +127,7 @@ export function stockComponents(rows, scope = 'national') {
   );
   if (daily.some((value) => value === null)) return null;
   const demand = daily.reduce((total, value) => total + value, 0);
-  return demand > 0 ? { numerator: inventory, denominator: demand } : null;
+  return demand > 0 || (allowZeroDenominator && demand === 0) ? { numerator: inventory, denominator: demand } : null;
 }
 function scopedStockDays(rows, scope = 'national') {
   const quantities = stockComponents(rows, scope);
@@ -217,7 +215,7 @@ export function computeWorkbenchMetrics(
     metricDefinition('周转天数', turnoverScope),
     '天',
   );
-  // A partial rate has its own proven numerator/denominator; never reinterpret missing rows as zero.
+
   const sample = (name, numerator, denominator, known, total, unit) => {
     if (
       result[name].value !== null ||
@@ -337,6 +335,19 @@ export function computeWorkbenchMetrics(
     result['准交率'].note +=
       '；显示已确认准交数÷全部应统计已发货执行单数；缺失数据的执行单保留在分母，暂不计入准交数，补齐后重算';
   }
+  if (
+    amendmentRows.length &&
+    amendmentRows.every((row) => finite(row.change_observations)) &&
+    sum(amendmentRows, 'change_observations') === 0
+  ) {
+    Object.assign(amendment, {
+      value: null,
+      sample: null,
+      provisional: false,
+      population: null,
+      dataUnavailable: true,
+    });
+  }
   for (const [id, names] of [
     ['orders', ['订单满足率']],
     ['ontime', ['准交率']],
@@ -365,8 +376,8 @@ export function computeWorkbenchMetrics(
         });
     }
   }
-  if (period.start && period.end && period.start >= period.end)
-    for (const name of metricNames)
+  for (const name of metricNames)
+    if (period.start && metricPeriodEnd(period, name) && period.start >= metricPeriodEnd(period, name))
       Object.assign(result[name], {
         value: null,
         loading: false,
@@ -380,13 +391,19 @@ export function computeWorkbenchMetrics(
         filter,
         result[name].note,
       );
-      if (period.start >= period.end && !period.sections.length)
+      if (period.start >= metricPeriodEnd(period, name) && !period.sections.length)
         result[name].note = result[name].missingReason;
     }
   return result;
 }
+export function metricPeriodEnd(period, name) {
+  return ['周转天数', '货龄（>60天库存占比）'].includes(name)
+    ? period?.inventoryEnd ?? period?.end
+    : period?.end;
+}
+
 export function workbenchMetricMissingReason(period, name, filter = () => true, note = '') {
-  if (period?.start && period?.end && period.start >= period.end)
+  if (period?.start && metricPeriodEnd(period, name) && period.start >= metricPeriodEnd(period, name))
     return '当前周期尚无已结束日期：按已结束日期统计，暂不计算本周期指标；不是数据仍在加载。';
   const id = ['作废率', '改单率'].includes(name)
     ? 'changes'
@@ -400,7 +417,7 @@ export function workbenchMetricMissingReason(period, name, filter = () => true, 
   const part = metricSection(period, id, name);
   if (
     period &&
-    period.start >= period.end &&
+    period.start >= metricPeriodEnd(period, name) &&
     Array.isArray(period.sections) &&
     !period.sections.length
   )
@@ -457,7 +474,7 @@ export function workbenchMetricMissingReason(period, name, filter = () => true, 
             ? ['stock_qty', 'aged_qty']
             : ['numerator', 'denominator'];
   const absent = fields.filter((field) => source.some((row) => row[field] == null));
-  // Existing zero policies are retained; a known zero denominator is a calculation condition.
+
   if (absent.length && !['作废率', '改单率'].includes(name))
     return `源数据未提供：计算${name}需要的 ${absent.join('、')} 存在空值；${note}`;
   if (source.some((row) => Number(row.source_rows) > 1))
@@ -471,6 +488,12 @@ export function workbenchMetricMissingReason(period, name, filter = () => true, 
         : '源数据未提供：agents_scm_execute_detail_hourly_d 在当前分组没有商品数量统计记录。';
     if (
       name === '改单率' &&
+      selected.every((row) => finite(row.change_observations)) &&
+      total('change_observations') === 0
+    )
+      return '当前统计范围的客户要求改单量和D最后修改量均未采集，不能仅凭备份需求量认定改单率为0；缺少有效同期数据时不计算同比，显示“—”。';
+    if (
+      name === '改单率' &&
       selected.some(
         (row) => Number(row.invalid) > 0 || row.numerator == null || row.denominator == null,
       )
@@ -481,7 +504,7 @@ export function workbenchMetricMissingReason(period, name, filter = () => true, 
         (row) => Number(row.invalid) > 0 || row.numerator == null || row.denominator == null,
       )
     )
-      return '作废商品数量或统计范围依据不足：需dms_last_update_qty、change_order_qty或need_qty_origin，以及OMS新增时间header_addtime、作废时间canceltime、OMS最晚发车时间latestsendcardate和执行商品行标识；收发仓的工厂仓属性及仓库主数据“归属工厂提货点”关系也须可核实；归属关系取已确认的agents_scm_material_in_out_summary_d.pickup_point穿透数据，按仓库编码唯一映射，不用自身提货点；缺失或冲突仍保留未知。发货仓为*且有效数量已知大于0时，只有穿透表最新版本的客户、原订单、执行单及收货仓匹配，且发货仓完整唯一，才回补deliver_wh；不使用较旧版本覆盖最新空值。仍缺发货仓（空或*）时，取订单pickup_point，与收货仓归属工厂提货点比较；仓类取订单warehouse_classify，兼容编码及日表中文名称；两点不同即可排除短拨，同点仍须核实双方工厂仓/外租仓属性。真实0保留，缺失数量、冲突商品行或未判定短拨不当作0。';
+      return '作废商品数量或统计范围依据不足：需dms_last_update_qty、change_order_qty或need_qty_origin，以及OMS新增时间header_addtime、作废时间canceltime和执行商品行标识；收发仓的工厂仓属性及仓库主数据“归属工厂提货点”关系也须可核实；归属关系取已确认的agents_scm_material_in_out_summary_d.pickup_point穿透数据，按仓库编码唯一映射，不用自身提货点；缺失或冲突仍保留未知。发货仓为*且有效数量已知大于0时，只有穿透表最新版本的客户、原订单、执行单及收货仓匹配，且发货仓完整唯一，才回补deliver_wh；不使用较旧版本覆盖最新空值。仍缺发货仓（空或*）时，取订单pickup_point，与收货仓归属工厂提货点比较；仓类取订单warehouse_classify，兼容编码及日表中文名称；两点不同即可排除短拨，同点仍须核实双方工厂仓/外租仓属性。真实0保留，缺失数量、冲突商品行或未判定短拨不当作0。';
     if (selected.reduce((sum, row) => sum + Number(row.denominator ?? 0), 0) === 0)
       return `系统未能计算：当前分组有效商品数量分母为0，不能计算${name}。`;
   }
@@ -527,17 +550,16 @@ export function metricCoverageSummary(metric) {
 }
 export function reportPeriods(start, end, now = new Date()) {
   const today = new Date(now.getTime() + 8 * 3600000).toISOString().slice(0, 10);
-  const tomorrow = dayOffset(today, 1);
-  const limit = end < tomorrow ? end : tomorrow;
+  const limit = end < today ? end : today;
   const monthStart = start.slice(0, 7) + '-01';
   const monthEnd = new Date(Date.UTC(Number(start.slice(0, 4)), Number(start.slice(5, 7)), 1))
     .toISOString()
     .slice(0, 10);
   const monthly = start === monthStart && end === monthEnd;
-  const last = dayOffset(limit, -1);
+  const inventoryEnd = end < dayOffset(today, 1) ? end : dayOffset(today, 1);
+  const last = dayOffset(inventoryEnd, -1);
   const date = new Date(last + 'T00:00:00Z');
   const weekStart = monthly ? dayOffset(last, -((date.getUTCDay() + 6) % 7)) : start;
-  const inventoryEnd = end < dayOffset(today, 1) ? end : dayOffset(today, 1);
   const month = { start: monthStart, end: limit, inventoryEnd, kind: 'month' },
     week = { start: weekStart, end: limit, inventoryEnd, kind: 'week' };
   const monthBack = (period, count) => {
@@ -548,7 +570,11 @@ export function reportPeriods(start, end, now = new Date()) {
       .slice(0, 10);
     const s = d.toISOString().slice(0, 10),
       e = dayOffset(s, Math.round((Date.parse(period.end) - Date.parse(period.start)) / 86400000));
-    return { start: s, end: e < next ? e : next, kind: 'month' };
+    const inventory = dayOffset(
+      s,
+      Math.round((Date.parse(period.inventoryEnd) - Date.parse(period.start)) / 86400000),
+    );
+    return { start: s, end: e < next ? e : next, inventoryEnd: inventory < next ? inventory : next, kind: 'month' };
   };
   return {
     selected: monthly ? 'month' : 'week',
@@ -559,11 +585,13 @@ export function reportPeriods(start, end, now = new Date()) {
     previousWeek: {
       start: dayOffset(week.start, -7),
       end: dayOffset(week.end, -7),
+      inventoryEnd: dayOffset(week.inventoryEnd, -7),
       kind: 'week',
     },
     yearWeek: {
       start: dayOffset(week.start, -364),
       end: dayOffset(week.end, -364),
+      inventoryEnd: dayOffset(week.inventoryEnd, -364),
       kind: 'week',
     },
   };

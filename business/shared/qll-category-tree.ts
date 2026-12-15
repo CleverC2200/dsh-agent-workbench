@@ -1,10 +1,15 @@
 import { createAgentQueries, type ConfiguredExecution } from './agent-query';
 import type { AgentSqlConfig } from './sql-config';
+import { configuredQueryFreshAfter } from './query-cache';
+import { publishedBasePlan } from './qll-base-plan';
 import { qllPublishedDate } from './qll-published-date';
-import { readConfiguredTargetScope } from './configured-target-scope';
+import { readConfiguredTargetScope, targetPlanVersionsQuery } from './configured-target-scope';
 
 export type ChainLayer = 'base' | 'branch' | 'customer';
-export type TreeRow = Record<string, any> & { node_key: string; node_name: string };
+export type TreeRow = Record<string, any> & {
+  node_key: string;
+  node_name: string;
+};
 export const layerLabels: Record<ChainLayer, string> = {
   base: '基地',
   branch: '分仓',
@@ -34,8 +39,11 @@ export function treeRatio(numerator: unknown, denominator: unknown) {
   return n === null || d === null || d <= 0 ? null : n / d;
 }
 
-export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredExecution) {
-  const client = createAgentQueries(config, execute);
+export function categoryTreeReader(
+  config: AgentSqlConfig,
+  execute?: ConfiguredExecution,
+  shareOverviewPlan = false,
+) {
   return async (
     layer: ChainLayer,
     input: {
@@ -44,19 +52,33 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
       category?: string;
       organization?: string;
       page?: number;
+      pageSize?: number;
+      organizationSearch?: string;
       search?: string;
       risk?: string;
       snapshot?: string;
     },
     signal: AbortSignal,
   ) => {
+    const freshAfter = configuredQueryFreshAfter();
     const requestedDate = input.date;
     if (layer !== 'customer')
-      input = { ...input, date: await qllPublishedDate(config, input.date, { execute, signal }) };
-    const id = `category-tree.${layer}`;
+      input = {
+        ...input,
+        date: await qllPublishedDate(config, input.date, { execute, signal }),
+      };
+    const client = createAgentQueries(config, execute, {
+      freshAfter,
+      businessDate: input.date,
+    });
+    let id = `category-tree.${layer}`;
     const query = client.config.queries[id];
     if (!query) throw Error('品类下钻查询未装载，请更新全链库存插件');
     let snapshot = input.snapshot;
+    if (!snapshot && layer !== 'customer' && config.dailySummary && query.summaryRoute) {
+      const batch = await client.snapshot({ signal });
+      if (batch.kind === 'ready' && batch.businessDate === input.date) snapshot = batch.stockDate;
+    }
     if (!snapshot) {
       const quick = layer !== 'customer' && config.overviewQuickStock;
       const source =
@@ -79,10 +101,17 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
         ? result.rows.find((row) => row.location_type === layerLabels[layer])?.snapshot_date
         : result.rows[0]?.day?.slice(0, 10);
       if (snapshot && (!/^20\d{2}-\d{2}-\d{2}$/.test(snapshot) || snapshot > input.date))
-        throw Object.assign(Error('库存快照日期无效'), { code: 'INVALID_SOURCE_DATE' });
+        throw Object.assign(Error('库存快照日期无效'), {
+          code: 'INVALID_SOURCE_DATE',
+        });
     }
     if (!snapshot)
-      return { rows: [] as TreeRow[], hasNext: false, snapshot: undefined, readDate: input.date };
+      return {
+        rows: [] as TreeRow[],
+        hasNext: false,
+        snapshot: undefined,
+        readDate: input.date,
+      };
     const values: Record<string, any> = {};
     for (const [key, spec] of Object.entries(query.parameterSpec) as [string, any][]) {
       let value = structuredClone(query.request.parameters[key]);
@@ -101,26 +130,69 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
     if (
       layer === 'base' &&
       config.dailySummary &&
-      (await client.snapshot({ signal })).kind === 'ready'
+      (client.config.queries[targetPlanVersionsQuery] ||
+        (await client.snapshot({ signal })).kind === 'ready')
     ) {
-      const targetScope = await readConfiguredTargetScope(client, requestedDate, signal);
-      values.month = targetScope.targetMonth;
-      values.inventory_version = targetScope.inventoryVersion;
+      const planQuery = client.config.queries['summary.base-plan'];
+      const batch = await client.snapshot({ signal });
+      let plan;
+      if (
+        planQuery &&
+        batch.kind === 'ready' &&
+        batch.businessDate === input.date &&
+        batch.stockDate === snapshot
+      ) {
+        const planConfig = execute ? config : client.config;
+        const published = publishedBasePlan(planConfig, execute, freshAfter);
+        plan = published.get(batch.batchId);
+        if (!plan) {
+          const useTurnover = shareOverviewPlan && client.config.queries['summary.base-turnover'];
+          const planId = useTurnover ? 'summary.base-turnover' : 'summary.base-plan';
+          const planInputs = useTurnover
+            ? {
+                summary_batch_id: batch.batchId,
+                stock_date: batch.stockDate,
+                stock_month: batch.stockDate.slice(0, 7) + '-01',
+              }
+            : { summary_batch_id: batch.batchId };
+          const result = await client.read(planId, planInputs, {
+            signal,
+            requiredColumns: client.config.queries[planId].resultColumns,
+          });
+          plan = published.remember(batch.batchId, result.rows);
+        }
+        if (!plan)
+          throw Object.assign(Error('本批次暂无可用目标计划版本'), {
+            code: 'SUMMARY_NOT_AVAILABLE',
+          });
+        if (plan.month !== batch.targetMonth) {
+          id = 'snapshot.category-tree.base';
+          values.summary_batch_id = batch.batchId;
+        }
+      }
+      if (plan) {
+        values.month = plan.month;
+        values.inventory_version = plan.inventory_version;
+      } else {
+        const targetScope = await readConfiguredTargetScope(client, requestedDate, signal);
+        values.month = targetScope.targetMonth;
+        values.inventory_version = targetScope.inventoryVersion;
+      }
     }
+    const pageSize = input.pageSize ?? 10;
+    const contains = (value?: string) =>
+      value?.trim() ? `%${value.trim().replace(/[\\%_]/g, '\\$&')}%` : null;
     Object.assign(values, {
       level: input.level,
       parent_category: input.category ?? null,
       parent_organization: input.organization ?? null,
-      tree_search:
-        input.level === 'sku' && input.search?.trim()
-          ? `%${input.search.trim().replace(/[\\%_]/g, '\\$&')}%`
-          : null,
+      tree_search: contains(input.search),
+      tree_organization_search: contains(input.organizationSearch),
       tree_risk: input.level === 'sku' && input.risk ? input.risk : null,
-      page_size: 11,
-      offset: ((input.page ?? 1) - 1) * 10,
+      page_size: pageSize + 1,
+      offset: ((input.page ?? 1) - 1) * pageSize,
     });
-    // Push exact parent restrictions into existing sources before their heavy joins.
-    // Unknown buckets retain the outer NULL/blank normalization.
+
     if (input.category && input.category !== '未分类') {
       if (layer === 'branch') values.category = input.category;
       else if (layer === 'base') {
@@ -134,27 +206,45 @@ export function categoryTreeReader(config: AgentSqlConfig, execute?: ConfiguredE
         values.bases = [input.organization];
       } else if (layer === 'branch') values.warehouse_code = input.organization;
     }
-    const result = await client.read(id, values, { signal, requiredColumns: query.resultColumns });
+    const result = await client.read(id, values, {
+      signal,
+      requiredColumns: query.resultColumns.filter((column) => column !== 'tree_total'),
+    });
+    const reportedCount = treeNumber(result.rows[0]?.tree_total);
+    const minimum = ((input.page ?? 1) - 1) * pageSize + result.rows.length;
+    const totalCount =
+      reportedCount !== null && reportedCount >= minimum
+        ? reportedCount
+        : result.rows.length <= pageSize
+          ? minimum
+          : undefined;
     return {
-      rows: result.rows.slice(0, 10) as TreeRow[],
-      hasNext: result.rows.length > 10,
+      totalCount,
+      rows: result.rows.slice(0, pageSize) as TreeRow[],
+      hasNext: result.rows.length > pageSize,
       snapshot,
       readDate: input.date,
+      targetMonth: typeof values.month === 'string' ? values.month : undefined,
+      targetVersion:
+        typeof values.inventory_version === 'string' ? values.inventory_version : undefined,
     };
   };
 }
 
-/** Sum company layers only; channel quantities retain their own date and scope. */
 export function categorySummary(category: string, layers: Partial<Record<ChainLayer, TreeRow[]>>) {
   const row = (layer: ChainLayer) => layers[layer]?.find((r) => r.node_key === category);
   const value = (layer: ChainLayer, field: string) =>
     layers[layer] === undefined ? null : row(layer) ? treeNumber(row(layer)![field]) : 0;
+  const baseDate = row('base')?.source_date;
+  const branchDate = row('branch')?.source_date;
+  const sameDay = !baseDate || !branchDate || baseDate === branchDate;
   const sum = (field: string) => {
     const base = value('base', field),
       branch = value('branch', field);
-    return base === null || branch === null ? null : base + branch;
+    return !sameDay || base === null || branch === null ? null : base + branch;
   };
   const base = row('base');
+  const branch = row('branch');
   const ranks = Object.values(layers)
     .flatMap(
       (rows) =>
@@ -170,8 +260,12 @@ export function categorySummary(category: string, layers: Partial<Record<ChainLa
     customer_inventory: value('customer', 'inventory'),
     age_qty: sum('age_qty'),
     age_sum: sum('age_sum'),
-    overaged: sum('overaged'),
-    gap: base?.gap ?? null,
+    base_overaged: value('base', 'overaged'),
+    branch_overaged: value('branch', 'overaged'),
+    gap: sum('gap'),
+    branch_gap: branch?.gap ?? null,
+    branch_target_turnover_qty: branch?.target_turnover_qty,
+    branch_target_daily: branch?.target_daily,
     turnover_qty: sum('turnover_qty'),
     daily: sum('daily'),
     target_turnover_qty: base?.target_turnover_qty,

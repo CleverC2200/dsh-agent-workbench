@@ -177,3 +177,12 @@ test('an authorization rewrite identifies an explicitly disabled tenant dataset 
     '当前账号暂无数据权限',
   );
 });
+
+test('pool waits and row scope denials have distinct user messages', async () => {
+  const { sqlQueryError } = await import('../business/shared/query-error.js');
+  assert.match(sqlQueryError({ code: 'GEA_SQL_CONNECTION_BUSY' }).message, /连接暂时繁忙/);
+  assert.equal(
+    sqlQueryError({ failure: { reasonCode: 'ROW_SCOPE_DENIED' } }).message,
+    '当前账号暂无数据权限',
+  );
+});

@@ -1,23 +1,33 @@
-/** Build editable author modules while preserving the existing vendor, data and visual resources. */
 import { readFile, writeFile, cp, mkdir } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compileHtmlAuthor } from './html-author.mjs';
 import { verifyFixedAuthoredData } from './static-author-provenance.mjs';
-import { syncAgentResources } from './build-output.mjs';
+import { syncAgentResources, outputPath } from './build-output.mjs';
 import { mpsComputePlugin } from './mps-compute-build.mjs';
+import { maxHtmlBytes } from '../src/html-document.ts';
 const questionStyles = await readFile(
   new URL('../business/shared/author-questions.css', import.meta.url),
   'utf8',
 );
 const hash = (value) => createHash('sha256').update(value).digest('hex');
-const outputs = new URL('../lib/static/', import.meta.url);
+const outputs = pathToFileURL(outputPath('static') + '/');
 await mkdir(outputs, { recursive: true });
 await cp(new URL('../static/', import.meta.url), outputs, {
   recursive: true,
-  filter: (source) => !source.endsWith('/source'),
+  filter: (source) => !['source', 'index.html'].includes(basename(source)),
 });
+const mpsConfig = JSON.parse(
+  await readFile(new URL('../static/mps/sql.config.json', import.meta.url), 'utf8'),
+);
+const apsConfig = JSON.parse(
+  await readFile(new URL('../business/inventory-apsplan/sql.config.json', import.meta.url), 'utf8'),
+);
+mpsConfig.queries['page.budget-performance'] = apsConfig.queries['page.budget-performance'];
+mpsConfig.budgetMissingValuePolicy = apsConfig.missingValuePolicy;
+await writeFile(new URL('mps/sql.config.json', outputs), JSON.stringify(mpsConfig, null, 2) + '\n');
 for (const page of ['category', 'mps']) {
   const root = new URL(`../static/${page}/source/`, import.meta.url);
   const source = JSON.parse(await readFile(new URL('SOURCE.json', root), 'utf8'));
@@ -45,12 +55,19 @@ for (const page of ['category', 'mps']) {
     platform: 'browser',
     target: 'es2022',
     legalComments: 'inline',
+    minifyWhitespace: page === 'mps',
   });
-  const confirmationStyles =
+  const mpsStyles =
     page === 'mps'
-      ? (await readFile(new URL('demand-confirmation.css', root), 'utf8')) +
-        '\n' +
-        (await readFile(new URL('workflow.css', root), 'utf8'))
+      ? (
+          await Promise.all(
+            [
+              new URL('../theme/tokens.css', import.meta.url),
+              new URL('demand-confirmation.css', root),
+              new URL('workflow.css', root),
+            ].map((file) => readFile(file, 'utf8')),
+          )
+        ).join('\n')
       : '';
   const script = files['vendor.js'] + '\n' + author.outputFiles[0].text;
   const html = files['shell.html']
@@ -58,14 +75,10 @@ for (const page of ['category', 'mps']) {
     .replace(
       '__WORKBENCH_AUTHOR_STYLES__',
       () =>
-        files['vendor.css'] +
-        '\n' +
-        files['layout.css'] +
-        '\n' +
-        questionStyles +
-        '\n' +
-        confirmationStyles,
+        files['vendor.css'] + '\n' + files['layout.css'] + '\n' + questionStyles + '\n' + mpsStyles,
     );
+  const bytes = Buffer.byteLength(html);
+  if (bytes > maxHtmlBytes) throw Error(`HTML_TOO_LARGE: ${page} (${bytes} > ${maxHtmlBytes})`);
   await writeFile(new URL(`${page}/index.html`, outputs), html);
 }
 const regionalSource = new URL('../static/regional/source/index.html', import.meta.url);
@@ -76,7 +89,7 @@ await writeFile(
     fileURLToPath(new URL('../static/regional/source/', import.meta.url)),
   ),
 );
-// Manage remains the owner of the original declared resource; the installed page carries its files.
+
 await syncAgentResources(
   new URL('../../dsh-agent-manage/business-resources/plan-regional/', import.meta.url),
   new URL('regional/', outputs),

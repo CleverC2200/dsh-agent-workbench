@@ -1,0 +1,113 @@
+import catalog from './warning-metric-catalog.json' with { type: 'json' };
+
+const normalized = (value) =>
+  String(value || '')
+    .trim()
+    .normalize('NFC');
+export const warningMetricNames = catalog.records.map((r) => r.selectionName);
+const warningModuleAgents = new Map([
+  ['产销协同工作台', ['gea-html-inventory-apsplan', '产销协同 Agent']],
+  ['主生产计划', ['gea-html-inventory-apsplan', '产销协同 Agent']],
+  ['计划模块', ['gea-html-inventory-apsplan', '产销协同 Agent']],
+  ['销售模块', ['gea-readonly', '销售计划 Agent']],
+  ['销售计划', ['gea-readonly', '销售计划 Agent']],
+  ['全链路库存工作台', ['gea-html-inventory-qll', '全链路库存 Agent']],
+  ['分仓库存', ['gea-html-inventory-fc', '分仓库存 Agent']],
+  ['基地库存', ['gea-html-inventory-aqkc', '基地库存 Agent']],
+  ['客户库存', ['gea-html-inventory-customer', '客户库存 Agent']],
+  ['经销商库存', ['gea-html-inventory-dealer', '经销商库存 Agent']],
+  ['经销商补货', ['gea-html-inventory-dealer', '经销商库存 Agent']],
+  ['订单模块', ['gea-html-inventory-orderworkbench', '订单工作台 Agent']],
+  ['订单工作台', ['gea-html-inventory-orderworkbench', '订单工作台 Agent']],
+  ['订单履约', ['gea-html-inventory-orderfulfillment', '订单履约 Agent']],
+]);
+
+export function warningMetricAgent(metric) {
+  const modules = metric.module?.split(/[,，、]/).map((value) => value.trim()) ?? [];
+  const [id, name] = modules.map((module) => warningModuleAgents.get(module)).find(Boolean) ?? [];
+  return id ? { id, name } : undefined;
+}
+export function warningMetricInfo(name) {
+  const key = normalized(name);
+  let metric = catalog.records.find((r) => normalized(r.selectionName) === key);
+  if (!metric) {
+    const aliases = catalog.records.filter((r) =>
+      r.aliases.split(/[、，,；;\n]/).some((a) => normalized(a) === key),
+    );
+    const names = new Set(aliases.map((r) => r.name));
+    if (names.size === 1)
+      metric = catalog.records.find((r) => r.recordId === catalog.defaults[aliases[0].name]);
+  }
+  const source = { source: catalog.source, sourceUrl: catalog.sourceUrl, version: catalog.version };
+  if (!metric)
+    return {
+      name: key,
+      status: 'unavailable',
+      ...source,
+      message: 'V0.6 中没有该名称的唯一固定口径，请使用表内已登记的指标。',
+    };
+  const ruleText = metric.measureRules.replace(/(?:健康|预警|严重)[：:]?|[\s；;，,、。-]/g, '');
+  const hasRules =
+    !!ruleText && !/^(?:待业务确认|待确认|待维护|未维护|待补充|暂无|未配置|无)+$/.test(ruleText);
+  return {
+    ...metric,
+    ...source,
+    status: 'available',
+    rulesStatus: hasRules ? 'configured' : 'unconfigured',
+    measureRules: hasRules
+      ? metric.measureRules
+      : 'V0.6 未维护健康、预警、严重阈值；未提供明确任务规则时不判定风险等级。',
+  };
+}
+export const automaticWarningScopes = ['品类', '基地', '品类*基地', '分仓'];
+const supportedWarningScopes = [...automaticWarningScopes, '大区', '省区'];
+
+export function warningDetectionScopes(metric) {
+  if (metric.status !== 'available') return [];
+  if (metric.selectionName === '订单满足率（分仓库存）') return ['分仓'];
+
+  const dimensions = new Set(
+    metric.dimensions
+      .split(/[/、-]/)
+      .map((dimension) => dimension.trim().replace(/[（(].*$/, ''))
+      .map((dimension) => (dimension === '大类' ? '品类' : dimension)),
+  );
+  if (dimensions.has('品类') && dimensions.has('基地')) dimensions.add('品类*基地');
+  return supportedWarningScopes.filter((scope) => dimensions.has(scope));
+}
+
+export function warningScopeError(metric, scope) {
+  const scopes = warningDetectionScopes(metric);
+  if (!scopes.length) return '此指标暂无可配置的检测范围，请选择其他指标';
+  if (!scopes.includes(scope))
+    return '此指标的检测范围可选 ' + scopes.map((name) => name.replace('*', '×')).join('、');
+  return '';
+}
+
+export function warningMetricContext(metric) {
+  return Object.fromEntries(
+    [
+      'name',
+      'selectionName',
+      'primaryModule',
+      'module',
+      'status',
+      'message',
+      'version',
+      'source',
+      'sourceUrl',
+      'recordId',
+      'sheet',
+      'row',
+      'unit',
+      'direction',
+      'definition',
+      'formula',
+      'exclusions',
+      'timeBasis',
+      'measureRules',
+      'rulesStatus',
+      'dimensions',
+    ].map((key) => [key, metric[key] ?? '']),
+  );
+}

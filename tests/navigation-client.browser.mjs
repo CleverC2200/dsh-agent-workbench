@@ -228,18 +228,18 @@ test(
     await expect(page.getByRole('dialog')).toBeVisible();
     await expect.poll(() => finished).toBe(1);
     assert.equal(await page.evaluate(() => window.opens), 1);
-    // 已完成唤醒不能锁死消息列表，用户仍可手动阅读另一条详情。
+
     await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
     await page.getByRole('button', { name: '另一条通知', exact: true }).click();
     await expect(page.getByRole('dialog')).toContainText('另一条通知');
     await expect.poll(() => detailRequests).toBe(2);
-    // 同目标的新 receipt 必须等待本次详情，不能复用旧详情提前确认。
+
     ready.receipt = 'receipt-2';
     finished = 0;
     release = undefined;
     await expect.poll(() => detailRequests).toBe(3);
     assert.equal(finished, 0);
-    // 退出登录撤销旧页面，即使上一导航曾经完成或本次详情尚未返回。
+
     logged = false;
     identityRevision++;
     await expect(page.getByRole('button', { name: '登录并继续' })).toBeVisible();
@@ -263,7 +263,8 @@ test(
       write: false,
       platform: 'browser',
     });
-    let polls = 0;
+    let polls = 0,
+      controlReady = false;
     const server = createServer((req, res) => {
       if (req.url === '/app.js') {
         res.setHeader('Content-Type', 'text/javascript');
@@ -273,7 +274,7 @@ test(
       if (req.url?.endsWith('/poll')) {
         polls++;
         res.setHeader('Content-Type', 'application/json');
-        if (polls === 1) {
+        if (!controlReady) {
           res.statusCode = 503;
           res.end('{}');
         } else res.end(JSON.stringify({ ok: true, value: { state: 'idle' } }));
@@ -293,6 +294,7 @@ test(
     });
     t.after(() => browser.close());
     const page = await browser.newPage();
+    await page.clock.install();
     await page.addInitScript(() => {
       window.alerts = [];
       new MutationObserver(() => {
@@ -307,6 +309,10 @@ test(
     await page.goto('http://127.0.0.1:' + server.address().port);
     await expect.poll(() => polls).toBe(1);
     await expect(page.getByRole('alert')).toHaveCount(0);
+    await page.clock.runFor(6500);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    controlReady = true;
+    await page.clock.runFor(1500);
     await expect.poll(() => polls).toBeGreaterThanOrEqual(2);
     await expect(page.getByRole('alert')).toHaveCount(0);
     assert.equal(await page.evaluate(() => window.opens || 0), 0);

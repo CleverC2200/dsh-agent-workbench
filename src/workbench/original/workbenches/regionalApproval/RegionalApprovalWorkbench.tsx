@@ -2,29 +2,41 @@ import type {
   SalesPlanSubmissionItem,
   SalesPlanSubmissionOutcome,
 } from './RegionalApprovalResubmitDialog.tsx';
-import { salesPlanCanResubmit } from './models/salesPlanSubmitModel.ts';
+import {
+  salesPlanCanResubmit,
+  type SalesPlanQuotedAddition,
+} from './models/salesPlanSubmitModel.ts';
 import { InlineSkuDetails } from './InlineSkuDetails.tsx';
 import { GroupSkuSummary } from './GroupSkuSummary.tsx';
 import { RegionalSkuReview, type SkuReviewSnapshot } from './RegionalSkuReview.tsx';
 import { DashboardTableSkeleton } from './workbench-loading.tsx';
-import type { GeaSalesPlanListItem, GeaSalesPlanDetail } from '../../contracts.ts';
-/** 改编自 AionUi（Apache-2.0）：已替换为本地导入并使用显式 DSH Host 适配器，见 SOURCE.md。 */
+import type { GeaSalesPlanAddedSku, GeaSalesPlanDetail } from '../../contracts.ts';
+
 import { salesPlanQueueStatusText, salesPlanStatusText } from './regionalApprovalQueryModel.ts';
 import { SALES_PLAN_RETURN_CODES } from '../../salesPlanWorkflow.ts';
 import {
-  aggregateSalesPlanExportAmounts,
-  SALES_PLAN_EXPORT_AMOUNT_PAIRS,
-  type SalesPlanExportAmounts,
-} from './models/salesPlanExportModel.ts';
+  readAllSalesPlanMonthlyReport,
+  salesPlanReportScopeDenied,
+} from './models/salesPlanMonthlyReportModel.ts';
+import { isBackendHttpError } from '../../http-error.ts';
+import { downloadSalesPlanMonthlyReport } from './models/salesPlanMonthlyReportDownload.ts';
 import { useSalesPlanAccess } from './hooks/useSalesPlanAccess.ts';
 import {
   salesPlanVersionEvidenceStale,
-  salesPlanEditableQuantity,
   salesPlanAccessForRow,
   salesPlanStagesForRoles,
   verifySavedSalesPlan,
 } from './models/salesPlanAccessModel.ts';
 import { salesPlanProgressBarColor } from './models/salesPlanProgressModel.ts';
+import { salesPlanConfirmedQuantity } from './models/salesPlanQuantityModel.ts';
+import {
+  currentCorrectionPlan,
+  previousAdjustmentRole,
+  previousAdjustmentTotals,
+  previousSkuAdjustments,
+  type PreviousSkuAdjustments,
+} from './models/salesPlanPreviousAdjustmentModel.ts';
+import { salesPlanDraftInputValues } from './models/salesPlanLocalDraftModel.ts';
 import { salesPlanVarianceClass } from './models/salesPlanVarianceModel.ts';
 import {
   Alert,
@@ -88,6 +100,7 @@ import { liveInputKey, type SalesPlanViewState } from './models/salesPlanViewSta
 import {
   aggregateRegionalApprovalLiveCategories,
   addExactDecimals,
+  approvalStageForSalesPlanStatus,
   clampSalesPlanPageNumber,
   formatExactDecimal,
   multiplyExactDecimals,
@@ -95,15 +108,12 @@ import {
   regionalApprovalLiveProgress,
   salesPlanPeriodOptionLabel,
   subtractExactDecimals,
+  correctedProgress,
   toRegionalApprovalLiveRow,
   type RegionalApprovalLiveCategorySummary,
   type RegionalApprovalLiveRow,
 } from './regionalApprovalQueryModel.ts';
-import {
-  correctionDisplay,
-  correctionDecimal,
-  correctionNodeQuantities,
-} from './models/salesPlanCorrectionModel.ts';
+import { correctionDisplay } from './models/salesPlanCorrectionModel.ts';
 import {
   useRegionalApprovalQuery,
   type RegionalApprovalQueryError,
@@ -157,6 +167,7 @@ export type RegionalApprovalContextEntity = {
 };
 
 export type RegionalApprovalWorkbenchContext = {
+  quickQuestions: import('../../../../company/quick-questions.ts').QuickQuestionSnapshot | null;
   analysisSummary?: ReturnType<typeof useRegionalApprovalQuery>['analysisSummary'];
   view: 'regional-approval';
   scope: {
@@ -173,9 +184,9 @@ export type RegionalApprovalWorkbenchContext = {
   skuReview?: SkuReviewSnapshot | null;
   visibleEntities: RegionalApprovalContextEntity[];
   selectedEntities: RegionalApprovalContextEntity[];
-  /** 当前展开的行（实时队列里就是 planId），用于让外部读到"展开了什么"。 */
+
   expandedPlanIds: string[];
-  /** 已展开行里的可编辑字段（SKU 确认计划量）：让外部能回读改后的值。 */
+
   expandedFields: Array<{
     id: string;
     label: string;
@@ -226,7 +237,6 @@ const exactSignedMoney = (value: string) => {
   const formatted = formatExactDecimal(value);
   return formatted.startsWith('-') ? `−¥${formatted.slice(1)}` : `¥${formatted}`;
 };
-const isExactZero = (value: string) => /^-?0(?:\.0+)?$/.test(value);
 const formattedProgress = (value: number | undefined) =>
   value === undefined ? '—' : `${value.toFixed(1)}%`;
 const projectLiveContextEntity = (
@@ -307,7 +317,12 @@ type RegionalApprovalLiveTableRow =
       kind: 'category';
       tableRowId: string;
       plan: RegionalApprovalLiveRow;
-      category: RegionalApprovalLiveCategorySummary;
+      members: RegionalApprovalLiveRow[];
+      targetAmount: string;
+      category: Pick<
+        RegionalApprovalLiveCategorySummary,
+        'categoryName' | 'skuCount' | 'quantity' | 'amount'
+      >;
     };
 
 type PersistedApprovalWorkbenchState = {
@@ -315,7 +330,7 @@ type PersistedApprovalWorkbenchState = {
   pageSize: number;
   dimension: ApprovalDimension;
   categoryComparison: boolean;
-  /** 审批流程图默认收起；同一次会话内记住用户展开/收起的选择。 */
+
   stageLaneOpen: boolean;
   selectedRowIds: string[];
   liveActionReceipts: Record<string, GeaSalesPlanActionReceipt>;
@@ -354,6 +369,7 @@ const livePriority = (row: RegionalApprovalLiveRow) => {
 
 const RegionalApprovalWorkbench: React.FC<{
   headerControls?: React.ReactNode;
+  reportClient?: ReturnType<typeof useWorkbenchHost>['salesPlan'];
   orderType?: 'M' | 'Z';
   stateScope: string;
   t: TFunction;
@@ -368,15 +384,16 @@ const RegionalApprovalWorkbench: React.FC<{
   submissionOutcomes?: readonly SalesPlanSubmissionOutcome[];
   submissionPending?: boolean;
   submissionRefreshRequest?: readonly string[];
-  /** 当前账号可审批的节点：由账号角色映射得出（Host 经网关解析用户角色后传入）。 */
+
   approvalStages?: readonly ApprovalStageId[];
-  /** AG-UI 前端工具调用：agent 让页面改这一屏怎么看。 */
+
   toolCall?: { toolCallId: string; command: Record<string, unknown> };
   onToolResult?: (toolCallId: string, applied: boolean, error?: string) => void;
-  /** 页面元素清单单独上报：它是页面能力，不属于页面状态快照。 */
+
   onCatalogChange?: (elements: PageElement[]) => void;
 }> = ({
   headerControls,
+  reportClient,
   orderType = 'M',
   stateScope,
   t,
@@ -445,7 +462,7 @@ const RegionalApprovalWorkbench: React.FC<{
   >({});
   const [liveCategoriesLoading, setLiveCategoriesLoading] = useState(false);
   const [liveCategoriesError, setLiveCategoriesError] = useState(false);
-  // 只有最后一次品类汇总请求可以复位加载态，避免被中断的那次把遮罩留在页面上。
+
   const liveCategoriesRequest = useRef(0);
   const [versionMetrics, setVersionMetrics] = useState<
     Record<
@@ -454,14 +471,7 @@ const RegionalApprovalWorkbench: React.FC<{
         versionId?: string;
         status?: number;
         returnReason?: string | null;
-        correction?: Pick<
-          GeaSalesPlanListItem,
-          | 'prevAdjAddQty'
-          | 'prevAdjCutQty'
-          | 'corrPlanAmount'
-          | 'corrPlanQty'
-          | 'correctionProgress'
-        >;
+        previousAdjustments?: PreviousSkuAdjustments;
         qty: string;
         amount: string;
         baseQty: string;
@@ -473,14 +483,14 @@ const RegionalApprovalWorkbench: React.FC<{
   >({});
   const [currentSkusByPlan, setCurrentSkusByPlan] = useState<Record<string, GeaSalesPlanSku[]>>({});
   const [inlinePlanId, setInlinePlanId] = useState<string>();
+  const [skuAdditionFocus, setSkuAdditionFocus] = useState<{ planId: string; request: number }>();
   const [draftLiveFilters, setDraftLiveFilters] = useState<LiveApprovalFilters>(
     initialState.draftLiveFilters,
   );
   const [appliedLiveFilters, setAppliedLiveFilters] = useState<LiveApprovalFilters>(
     initialState.appliedLiveFilters,
   );
-  // 节点口径只认账号角色；没有角色就一个节点都没有（界面全灰），不再用通知/任务反推。
-  // 默认用登录时那一份；点刷新会重新解析角色并覆盖，管理员刚改完权限的人不必重新登录。
+
   const [refreshedStages, setRefreshedStages] = useState<readonly ApprovalStageId[]>();
   const roleSource = refreshedStages ?? approvalStages ?? [];
   const roleKey = [...roleSource].join(',');
@@ -494,9 +504,7 @@ const RegionalApprovalWorkbench: React.FC<{
     try {
       const result = await client.invoke({});
       setRefreshedStages(salesPlanStagesForRoles(result.roles ?? []));
-    } catch {
-      // 角色一时读不到就沿用当前节点口径，不把用户突然变成"一个节点都不能点"。
-    }
+    } catch {}
   };
   const [liveStageFilter, setLiveStageFilter] = useState<ApprovalStageId | undefined>(
     () => roleStages[0],
@@ -525,18 +533,57 @@ const RegionalApprovalWorkbench: React.FC<{
     return () => observer.disconnect();
   }, []);
 
-  // 销售计划审批默认收起筛选，用户通过漏斗图标展开。
   const [narrowFiltersExpanded, setNarrowFiltersExpanded] = useState(false);
   const filterPanelId = React.useId();
   const [exportFeedback, setExportFeedback] = useState<ExportFeedback>();
   const [focusedLivePlanId, setFocusedLivePlanId] = useState<string>();
-  const [liveAdjustmentMetrics, setLiveAdjustmentMetrics] = useState<
-    Record<string, { quantity: string; amount: string }>
-  >({});
-  // 内联明细里当前显示的本节点确认量（用户改过但可能还没落盘）；通过时优先用这份内存值，避免丢数。
   const [livePendingValues, setLivePendingValues] = useState<
     Record<string, Record<string, string>>
   >({});
+  const pendingSkuAdditions = useRef(new Map<string, GeaSalesPlanAddedSku[]>());
+  const [pricedDraftAdditions, setPricedDraftAdditions] = useState<
+    Record<string, SalesPlanQuotedAddition[] | null>
+  >({});
+  useEffect(() => {
+    pendingSkuAdditions.current.clear();
+    setPricedDraftAdditions({});
+  }, [currentUserId, scopedState]);
+  const skuAdditionKey = (
+    row: Pick<RegionalApprovalLiveRow, 'planId' | 'versionId' | 'status'>,
+    role?: ApprovalStageId,
+  ) =>
+    JSON.stringify([
+      row.planId,
+      row.versionId,
+      row.status,
+      role === 'customer' ? null : (role ?? null),
+    ]);
+  const pendingAdditions = (row: RegionalApprovalLiveRow, role?: ApprovalStageId) =>
+    pendingSkuAdditions.current.get(skuAdditionKey(row, role));
+  const discardSkuAdditions = (row: RegionalApprovalLiveRow) => {
+    const keys = new Set([undefined, ...roleStages].map((role) => skuAdditionKey(row, role)));
+    keys.forEach((key) => pendingSkuAdditions.current.delete(key));
+    setPricedDraftAdditions((current) =>
+      Object.fromEntries(Object.entries(current).filter(([key]) => !keys.has(key))),
+    );
+  };
+
+  const draftRoleFor = (row: RegionalApprovalLiveRow): ApprovalStageId | undefined => {
+    if (row.status === 6) return undefined;
+    if (row.status === 7) return 'region';
+    if (row.status === 8) return 'province';
+    if (row.status === 9) return 'area';
+    return liveStageFilter ?? roleStages[0];
+  };
+  const pricedAdditionsFor = (row: RegionalApprovalLiveRow) =>
+    pricedDraftAdditions[skuAdditionKey(row, draftRoleFor(row))];
+  const draftCategoryLines = (row: RegionalApprovalLiveRow) =>
+    (pricedAdditionsFor(row) ?? []).map((item) => ({
+      ...item,
+      baseQty: '0',
+      amtBase: '0',
+      amt: multiplyExactDecimals(item.qty, item.price) ?? '—',
+    }));
   const [invalidGroupInputs, setInvalidGroupInputs] = useState<Record<string, string[]>>({});
   const [liveAction, setLiveAction] = useState<{
     row: RegionalApprovalLiveRow;
@@ -549,31 +596,23 @@ const RegionalApprovalWorkbench: React.FC<{
   const liveActionPlanId = liveAction?.row.planId;
   const liveActionKind = liveAction?.kind ?? 'APPROVE';
   const [liveActionPending, setLiveActionPending] = useState(false);
+  const [livePendingMessage, setLivePendingMessage] = useState('');
+  const [batchPendingMessage, setBatchPendingMessage] = useState('');
+  const updateLivePending = useCallback((pending: boolean, message: string) => {
+    setLiveActionPending(pending);
+    setLivePendingMessage(message);
+  }, []);
+  const updateBatchPending = useCallback((_pending: boolean, message: string) => {
+    setBatchPendingMessage(message);
+  }, []);
   const [liveActionVisible, setLiveActionVisible] = useState(true);
   const [liveActionBusy, setLiveActionBusy] = useState(false);
   const [batchActionVisible, setBatchActionVisible] = useState(true);
-  // 对话下发的审批确认 / 退回理由草稿；审批本身仍走页面原有的对话框逻辑。
+
   const [approvalSubmitRequest, setApprovalSubmitRequest] = useState<{ at: number }>();
   const [approvalRemarkPatch, setApprovalRemarkPatch] = useState<{ at: number; remark: string }>();
   const [liveActionReceipts, setLiveActionReceipts] = useState(initialState.liveActionReceipts);
   const [liveAuthorityContext, setLiveAuthorityContext] = useState<SalesPlanAuthorityContext>();
-  const handleLiveAdjustmentMetrics = useCallback(
-    (planId: string, metrics?: { quantity: string; amount: string }) => {
-      setLiveAdjustmentMetrics((current) => {
-        if (metrics === undefined) {
-          if (!(planId in current)) return current;
-          const next = { ...current };
-          delete next[planId];
-          return next;
-        }
-        const previous = current[planId];
-        if (previous?.quantity === metrics.quantity && previous.amount === metrics.amount)
-          return current;
-        return { ...current, [planId]: metrics };
-      });
-    },
-    [],
-  );
   const handleLivePendingValues = useCallback((planId: string, values: Record<string, string>) => {
     setLivePendingValues((current) => {
       const previous = current[planId];
@@ -603,7 +642,6 @@ const RegionalApprovalWorkbench: React.FC<{
   );
   useEffect(() => {
     setLivePendingValues({});
-    setLiveAdjustmentMetrics({});
     setInvalidGroupInputs({});
   }, [liveStageFilter]);
   const liveQueryScope = useMemo(
@@ -632,8 +670,8 @@ const RegionalApprovalWorkbench: React.FC<{
     page,
     pageSize,
     scope: liveQueryScope,
-    loadStageProgress: queryClient !== null,
-    loadAnalysisSummary: queryClient !== null,
+    loadStageProgress: queryClient !== null && stageLaneOpen,
+    loadAnalysisSummary: queryClient !== null && (automaticAnalysisEnabled || progressOpen),
     stage: liveStageFilter,
     roles: roleStages,
   });
@@ -644,20 +682,98 @@ const RegionalApprovalWorkbench: React.FC<{
   }, [liveStageFilter, orderType]);
   const liveFiltersDirty = JSON.stringify(draftLiveFilters) !== JSON.stringify(appliedLiveFilters);
 
-  // 筛选范围内的完整计划集合：分组要覆盖全部数据，再按外层组织行分页。
   const allLiveRows = useMemo(
     () => (liveQuery.queueState.data?.records ?? []).map(toRegionalApprovalLiveRow),
     [liveQuery.queueState.data?.records],
   );
+  const hasPendingShipmentRows = allLiveRows.some((row) => row.shipmentPending);
+  const showQueueSkeleton =
+    liveQuery.queueState.status === 'loading' ||
+    (liveCategoriesLoading && (categoryComparison || !hasPendingShipmentRows));
+  const confirmedMonthlyCategories = useMemo<
+    Record<string, RegionalApprovalLiveCategorySummary[]>
+  >(() => {
+    const categories: Record<string, RegionalApprovalLiveCategorySummary[]> = {};
+    if (orderType !== 'M') return categories;
+    for (const row of allLiveRows) {
+      const skus = currentSkusByPlan[row.planId];
+      if (!skus || row.orderType === 'Z' || skus.some((sku) => sku.versionId !== row.versionId))
+        continue;
+      categories[row.planId] = aggregateRegionalApprovalLiveCategories([
+        ...skus.map((sku) => {
+          const qty = salesPlanConfirmedQuantity(
+            sku,
+            row.status,
+            row.planTypeCode,
+            liveStageFilter ?? roleStages[0],
+            livePendingValues[row.planId]?.[String(sku.skuCode)],
+          );
+          return { ...sku, qty, amt: multiplyExactDecimals(qty, String(sku.price)) ?? '—' };
+        }),
+        ...draftCategoryLines(row),
+      ]);
+    }
+    return categories;
+  }, [
+    allLiveRows,
+    currentSkusByPlan,
+    livePendingValues,
+    orderType,
+    liveStageFilter,
+    roleKey,
+    pricedDraftAdditions,
+  ]);
+  const correctionPlans = useMemo(() => {
+    const plans = new Map<string, ReturnType<typeof currentCorrectionPlan>>();
+    if (orderType !== 'Z') return plans;
+    for (const row of allLiveRows) {
+      const skus = currentSkusByPlan[row.planId];
+      if (!skus || row.orderType !== 'Z' || versionMetrics[row.planId]?.status !== row.status)
+        continue;
+      plans.set(
+        row.planId,
+        currentCorrectionPlan(
+          row,
+          skus,
+          draftRoleFor(row),
+          livePendingValues[row.planId],
+          pricedAdditionsFor(row),
+        ),
+      );
+    }
+    return plans;
+  }, [
+    orderType,
+    allLiveRows,
+    currentSkusByPlan,
+    versionMetrics,
+    liveStageFilter,
+    roleKey,
+    livePendingValues,
+    pricedDraftAdditions,
+  ]);
   const draftedAllLiveRows = useMemo(
     () =>
       allLiveRows.map((row) => {
         const metrics = versionMetrics[row.planId];
-        const adjusted = liveAdjustmentMetrics[row.planId];
+        const adjusted = correctionPlans.get(row.planId);
+        const confirmed = confirmedMonthlyCategories[row.planId];
+        if (orderType === 'M' && row.orderType !== 'Z') {
+          const quantity = confirmed
+            ? addExactDecimals(confirmed.map((item) => item.quantity))
+            : '';
+          const amount = confirmed ? addExactDecimals(confirmed.map((item) => item.amount)) : '';
+          return {
+            ...row,
+            mPlanQty: quantity,
+            mPlanAmount: amount,
+            currentQty: quantity,
+            currentAmount: amount,
+          };
+        }
         const next = metrics
           ? {
               ...row,
-              ...metrics.correction,
               mPlanQty:
                 row.orderType !== 'Z' && metrics.versionId === row.versionId
                   ? (row.mPlanQty ?? metrics.baseQty)
@@ -672,30 +788,16 @@ const RegionalApprovalWorkbench: React.FC<{
               targetAmount: metrics.targetAmount,
             }
           : row;
-        return adjusted
-          ? {
-              ...next,
-              mPlanQty: orderType === 'Z' ? next.mPlanQty : adjusted.quantity,
-              mPlanAmount: orderType === 'Z' ? next.mPlanAmount : adjusted.amount,
-              currentQty: adjusted.quantity,
-              currentAmount: adjusted.amount,
-              ...(orderType === 'Z'
-                ? {
-                    corrPlanAmount: adjusted.amount,
-                    corrPlanQty: adjusted.quantity,
-                    correctionProgress:
-                      Number(next.targetAmount) > 0
-                        ? correctionDecimal(adjusted.amount)
-                            .div(next.targetAmount)
-                            .times(100)
-                            .toFixed(1)
-                        : null,
-                  }
-                : {}),
-            }
-          : next;
+        if (orderType !== 'Z' || row.orderType !== 'Z') return next;
+        return {
+          ...next,
+          currentQty: adjusted?.quantity ?? next.currentQty,
+          currentAmount: adjusted?.amount ?? next.currentAmount,
+          corrPlanQty: adjusted?.quantity,
+          corrPlanAmount: adjusted?.amount,
+        };
       }),
-    [liveAdjustmentMetrics, allLiveRows, versionMetrics, orderType],
+    [correctionPlans, allLiveRows, versionMetrics, orderType, confirmedMonthlyCategories],
   );
   const dimensionStage = liveStageFilter ?? 'category';
   const availableDimensions = APPROVAL_DIMENSIONS_BY_STAGE[dimensionStage];
@@ -706,10 +808,7 @@ const RegionalApprovalWorkbench: React.FC<{
     area: 0,
     category: 0,
   };
-  /**
-   * 悬停百分比时给出分子/分母：分母是该月该范围内全部状态的计划单数，分子是"已过本节点"的单数。
-   * 口径见 regionalApprovalQueryModel 的 salesPlanStageTallies，矩阵锁在 tests/approval-visibility。
-   */
+
   const stageProgressDetail = (stageId: ApprovalStageId) => {
     const tally =
       liveQuery.progressState.status === 'success'
@@ -778,8 +877,7 @@ const RegionalApprovalWorkbench: React.FC<{
     () => allLiveRows.toSorted((left, right) => livePriority(left) - livePriority(right)),
     [allLiveRows],
   );
-  // 外层行分页：先按维度分组，再按组织行翻页；页脚与分页器统计的都是外层行条数。
-  // 分组只依赖计划本身，不依赖版本汇总 / 品类汇总，避免“汇总刷新 → 行数组更新 → effect 再跑”的相互触发。
+
   const liveOuterRows = useMemo(() => {
     const levels: ApprovalDimension[] = ['base', 'area', 'province', 'region', 'customer'];
     const level = levels.indexOf(dimension);
@@ -800,9 +898,9 @@ const RegionalApprovalWorkbench: React.FC<{
     () => liveOuterRows.slice(livePageRange[0], livePageRange[1]),
     [liveOuterRows, livePageRange],
   );
-  // 当前页可见的计划行（未合并版本汇总与本节点调整）：能力预取、选择、导出、详情都只看这一页。
+
   const liveRows = useMemo(() => pagedOuterRows.flatMap((row) => row.members), [pagedOuterRows]);
-  // 展示用：把版本汇总与本节点调整叠加到当前页每条计划上（指标卡、助手上下文也读这份）。
+
   const draftedRowsByPlanId = useMemo(
     () => new Map(draftedAllLiveRows.map((row) => [String(row.planId), row])),
     [draftedAllLiveRows],
@@ -811,22 +909,84 @@ const RegionalApprovalWorkbench: React.FC<{
     () => liveRows.map((row) => draftedRowsByPlanId.get(String(row.planId)) ?? row),
     [draftedRowsByPlanId, liveRows],
   );
-  // 当前位置的展示树：外层行已在分组阶段切好，组内成员不会被拆到两页。
+
   const liveTableRows = useMemo<RegionalApprovalLiveTableRow[]>(() => {
+    const categoryRows = (
+      plan: RegionalApprovalLiveRow,
+      members: RegionalApprovalLiveRow[],
+      parentId: string,
+    ): RegionalApprovalLiveTableRow[] => {
+      if (
+        members.some(
+          (member) =>
+            !(orderType === 'M' && member.orderType !== 'Z'
+              ? confirmedMonthlyCategories[member.planId]
+              : liveCategorySummaries[member.planId]),
+        )
+      )
+        return [];
+      const categories = new Map<
+        string,
+        {
+          entries: RegionalApprovalLiveCategorySummary[];
+          members: RegionalApprovalLiveRow[];
+          targets: string[];
+        }
+      >();
+      for (const member of members) {
+        const summaries =
+          confirmedMonthlyCategories[member.planId] ?? liveCategorySummaries[member.planId] ?? [];
+        const baseTotal = addExactDecimals(summaries.map((item) => item.baseAmount));
+        for (const category of summaries) {
+          const group = categories.get(category.categoryName) ?? {
+            entries: [],
+            members: [],
+            targets: [],
+          };
+          group.entries.push(category);
+          group.members.push(member);
+          group.targets.push(
+            Number(baseTotal) > 0 && /^-?\d+(?:\.\d+)?$/.test(member.targetAmount)
+              ? (
+                  (Number(member.targetAmount) * Number(category.baseAmount)) /
+                  Number(baseTotal)
+                ).toFixed(2)
+              : '',
+          );
+          categories.set(category.categoryName, group);
+        }
+      }
+      return [...categories].map(([categoryName, group]) => {
+        const quantity = addExactDecimals(group.entries.map((item) => item.quantity));
+        const amount = addExactDecimals(group.entries.map((item) => item.amount));
+        return {
+          kind: 'category',
+          tableRowId: `${parentId}:category:${categoryName}`,
+          plan,
+          members: group.members,
+          targetAmount: addExactDecimals(group.targets),
+          category: {
+            categoryName,
+            skuCount: new Set(
+              group.members.flatMap((member) =>
+                (currentSkusByPlan[member.planId] ?? [])
+                  .filter((sku) => (sku.productCategName.trim() || '其他') === categoryName)
+                  .map((sku) => String(sku.skuCode)),
+              ),
+            ).size,
+            quantity,
+            amount,
+          },
+        };
+      });
+    };
     const planRows = (
       plans: RegionalApprovalLiveRow[],
       childPlan = false,
     ): RegionalApprovalLiveTableRow[] =>
       plans.flatMap((plan) => [
         { kind: 'plan' as const, tableRowId: plan.planId, plan, childPlan },
-        ...(categoryComparison
-          ? (liveCategorySummaries[plan.planId] ?? []).map((category) => ({
-              kind: 'category' as const,
-              tableRowId: `${plan.planId}:category:${category.categoryName}`,
-              plan,
-              category,
-            }))
-          : []),
+        ...(categoryComparison ? categoryRows(plan, [plan], plan.planId) : []),
       ]);
     const levels: ApprovalDimension[] = ['base', 'area', 'province', 'region', 'customer'];
     const build = (
@@ -842,6 +1002,17 @@ const RegionalApprovalWorkbench: React.FC<{
         if (level === levels.length - 1) return planRows(group.members, true);
         if (!parent && group.members.length === 1) return planRows(group.members);
         const id = `${parent}/group:${group.key}`;
+        if (categoryComparison)
+          return [
+            {
+              kind: 'plan',
+              tableRowId: id,
+              plan: group.summary,
+              members: group.members,
+              displayDimension: levels[level],
+            },
+            ...categoryRows(group.summary, group.members, id),
+          ];
         return [
           {
             kind: 'plan',
@@ -853,13 +1024,45 @@ const RegionalApprovalWorkbench: React.FC<{
           },
         ];
       });
-    return build(draftedLiveRows, levels.indexOf(dimension));
+    const shipments = liveQuery.shipmentRecords;
+    const plans = shipments
+      ? draftedLiveRows.map((row) => {
+          if (!row.shipmentPending) return row;
+          const shipment = shipments.get(row.planId);
+          if (
+            !shipment ||
+            shipment.versionId !== row.versionId ||
+            shipment.periodId !== row.periodId
+          )
+            return {
+              ...row,
+              shipmentPending: false,
+              shipmentQueryFailed: true,
+              shipmentError: t('common.correction.shipmentFailed'),
+            };
+          return {
+            ...row,
+            shipmentPending: false,
+            shipAmount: shipment.shipAmount,
+            shipQty: shipment.shipQty,
+            amountProgress: shipment.amountProgress,
+            shipmentError: shipment.shipmentError,
+            shipmentQueryFailed: shipment.shipmentQueryFailed,
+          };
+        })
+      : draftedLiveRows;
+    return build(plans, levels.indexOf(dimension));
   }, [
     categoryComparison,
     draftedLiveRows,
     liveCategorySummaries,
+    confirmedMonthlyCategories,
+    currentSkusByPlan,
+    orderType,
     dimension,
     liveQuery.queueState.data?.groupMetrics,
+    liveQuery.shipmentRecords,
+    t,
   ]);
   const liveTableRowById = useMemo(() => {
     const rows = new Map<string, RegionalApprovalLiveTableRow>();
@@ -874,17 +1077,21 @@ const RegionalApprovalWorkbench: React.FC<{
   }, [liveTableRows]);
   const [expandedLiveGroups, setExpandedLiveGroups] = useState<Array<string | number>>([]);
   const expandedLiveRowKeys = useMemo(
-    () => [...new Set([...expandedLiveGroups, ...(inlinePlanId ? [inlinePlanId] : [])])],
-    [expandedLiveGroups, inlinePlanId],
+    () =>
+      [...new Set([...expandedLiveGroups, ...(inlinePlanId ? [inlinePlanId] : [])])].filter(
+        (id) =>
+          liveTableRowById.get(String(id))?.kind === (categoryComparison ? 'category' : 'plan'),
+      ),
+    [expandedLiveGroups, inlinePlanId, liveTableRowById, categoryComparison],
   );
-  // 对话下发的草稿改写（确认计划量），交给对应行的内联编辑器应用。
+
   const [draftPatch, setDraftPatch] = useState<{
     at: number;
     planId: string;
     quantity: string;
     skuCodes?: string[];
   }>();
-  // 已展开行上报的"可编辑字段 + 集合"，合进本页元素清单。
+
   const [inlineElements, setInlineElements] = useState<
     Record<
       string,
@@ -902,7 +1109,7 @@ const RegionalApprovalWorkbench: React.FC<{
     ) => {
       setInlineElements((current) => {
         const next = { ...current, [planId]: { fields, collection } };
-        // 子组件回调身份每轮都会变，内容没变就不要触发父级重渲染。
+
         return JSON.stringify(next) === JSON.stringify(current) ? current : next;
       });
     },
@@ -926,12 +1133,7 @@ const RegionalApprovalWorkbench: React.FC<{
     visit(liveTableRows);
     return [...selected];
   }, [liveTableRows, selectedRowIds]);
-  /**
-   * 选中行必须与表格里「勾上的那些行」一一对应：按行的 tableRowId 展开成计划，
-   * 再按计划 ID 兜底。用字符串比较是为了不受上游 planId 是数字还是字符串的影响；
-   * 只按 liveRows.planId 过滤时，一旦选中集合里混进分组行 id，就会出现
-   * 「行是勾上的、通过/退回却是灰的」。
-   */
+
   const selectedLiveRows = useMemo(() => {
     const ids = new Set(selectedRowIds.map((id) => String(id)));
     const picked = new Map<string, RegionalApprovalLiveRow>();
@@ -961,12 +1163,26 @@ const RegionalApprovalWorkbench: React.FC<{
   );
 
   const focusedLiveRow = liveRows.find((row) => row.planId === focusedLivePlanId) ?? liveRows[0];
+  const metricRows = allLiveRows;
+  const skuReviewLoading = skuReviewOpen && !skuReviewSnapshot;
+  const completedListDetails = useRef<{ loadId: string; rows: typeof metricRows }>();
+  const detailLoadId = useMemo(
+    () => crypto.randomUUID(),
+    [allLiveRows, orderType, liveStageFilter, detailClient, roleKey],
+  );
   useEffect(() => {
+    if (
+      skuReviewLoading ||
+      (completedListDetails.current?.loadId === detailLoadId &&
+        completedListDetails.current.rows === metricRows)
+    )
+      return;
     const requestId = ++liveCategoriesRequest.current;
     setLiveCategoriesError(false);
     setLiveCategorySummaries({});
-    if (!liveRows.length) {
+    if (!metricRows.length) {
       setVersionMetrics({});
+      setCurrentSkusByPlan({});
       setLiveCategoriesLoading(false);
       return;
     }
@@ -978,19 +1194,75 @@ const RegionalApprovalWorkbench: React.FC<{
       const metrics: typeof versionMetrics = {};
       const categories: typeof liveCategorySummaries = {};
       const currentSkus: typeof currentSkusByPlan = {};
-      for (const row of liveRows) {
+      const restoredInputs: typeof livePendingValues = {};
+      const restoredPrices: typeof pricedDraftAdditions = {};
+      const pendingAtRead = new Map<string, GeaSalesPlanAddedSku[] | undefined>();
+      const readRow = async (row: RegionalApprovalLiveRow) => {
         controller.signal.throwIfAborted();
         const versionId = row.versionId;
-        const skus = await detailClient.versionSkus.invoke({
-          versionId,
-          signal: controller.signal,
-        });
+        const approvalRole = draftRoleFor(row);
+        const [skus, stored] = await Promise.all([
+          detailClient.versionSkus.invoke({
+            versionId,
+            signal: controller.signal,
+            priority: 'low',
+          }),
+          ((orderType === 'M' && row.orderType !== 'Z') ||
+            (orderType === 'Z' && row.orderType === 'Z' && detailClient.skuQuotes)) &&
+          detailClient.draft
+            ? detailClient.draft.invoke({
+                planId: row.planId,
+                versionId,
+                approvalRole,
+                detailLoadId,
+                signal: controller.signal,
+                priority: 'low',
+              })
+            : undefined,
+        ]);
         if (
+          (orderType === 'M' && skus.length !== row.skuCount) ||
           skus.some((sku) => sku.versionId !== versionId) ||
           new Set(skus.map((sku) => sku.skuCode)).size !== skus.length
         )
           throw new Error('INVALID_VERSION_SKUS');
         currentSkus[row.planId] = skus;
+        if (stored && !stored.stale)
+          restoredInputs[row.planId] = salesPlanDraftInputValues(
+            skus,
+            row,
+            stored.draft,
+            approvalRole,
+          );
+        const key = skuAdditionKey(row, approvalRole);
+        const storedDraft =
+          stored?.stale || (stored?.draft?.role && stored.draft.role !== approvalRole)
+            ? undefined
+            : stored?.draft;
+        const pending = pendingSkuAdditions.current.get(key);
+        const additions = pending ?? storedDraft?.addedSkus ?? [];
+        if (additions.length && detailClient.skuQuotes) {
+          pendingAtRead.set(key, pending);
+          restoredPrices[key] = null;
+          try {
+            const quotes = await detailClient.skuQuotes.invoke({
+              planId: row.planId,
+              versionId,
+              skuCodes: additions.map(({ skuCode }) => skuCode),
+              signal: controller.signal,
+            });
+            const priced = additions.flatMap((item) => {
+              const quote = quotes.find((entry) => entry.skuCode === item.skuCode);
+              return quote?.price == null
+                ? []
+                : [{ ...item, price: quote.price, productCategName: quote.productCategName }];
+            });
+            if (priced.length === additions.length || orderType !== 'Z')
+              restoredPrices[key] = priced;
+          } catch {
+            controller.signal.throwIfAborted();
+          }
+        }
         const displaySkus =
           row.orderType === 'Z'
             ? skus.map((sku) => ({ ...sku, baseQty: sku.corrBaseQty ?? sku.qty, amtBase: sku.amt }))
@@ -1009,72 +1281,87 @@ const RegionalApprovalWorkbench: React.FC<{
           targetAmount: String(row.targetAmount),
         };
         if (orderType === 'Z' && row.orderType === 'Z') {
-          const lines = skus.map((sku) => {
-            const adjustment = correctionNodeQuantities(
-              sku,
-              row.status,
-              row.planTypeCode,
-              false,
-              undefined,
-              liveStageFilter === 'customer' ? undefined : liveStageFilter,
-            );
-            const add = correctionDecimal(adjustment.addQty),
-              cut = correctionDecimal(adjustment.cutQty),
-              price = correctionDecimal(sku.price);
-            return {
-              add,
-              cut,
-              qty: correctionDecimal(sku.qty).plus(add).minus(cut),
-              amount: correctionDecimal(sku.amt)
-                .plus(add.times(price).toFixed(2))
-                .minus(cut.times(price).toFixed(2)),
-            };
-          });
-          const sum = (field: 'add' | 'cut' | 'qty' | 'amount') =>
-            lines.reduce((value, line) => value.plus(line[field]), correctionDecimal('0'));
-          const amount = sum('amount');
-          metrics[row.planId].correction = {
-            prevAdjAddQty: sum('add').toFixed(),
-            prevAdjCutQty: sum('cut').toFixed(),
-            corrPlanQty: sum('qty').toFixed(),
-            corrPlanAmount: amount.toFixed(2),
-            correctionProgress:
-              Number(row.targetAmount) > 0
-                ? amount.div(row.targetAmount).times(100).toFixed(1)
-                : null,
-          };
+          if (skus.length === row.skuCount && liveStageFilter && liveStageFilter !== 'customer') {
+            let previousRole = previousAdjustmentRole(row, liveStageFilter);
+            if (!previousRole && row.status >= 2) {
+              const logs = await detailClient.logs
+                .invoke({ planId: row.planId, orderType, signal: controller.signal })
+                .catch(() => {
+                  controller.signal.throwIfAborted();
+                  return [];
+                });
+              previousRole = previousAdjustmentRole(row, liveStageFilter, logs);
+            }
+            if (previousRole)
+              metrics[row.planId].previousAdjustments = previousSkuAdjustments(
+                skus,
+                previousRole,
+                row.approvalState === 'returned',
+              );
+          }
         }
-      }
+      };
+      let nextRow = 0;
+      const prefetch = async () => {
+        while (nextRow < metricRows.length) await readRow(metricRows[nextRow++]);
+      };
+      await Promise.all(Array.from({ length: Math.min(2, metricRows.length) }, prefetch));
       if (!controller.signal.aborted) {
+        completedListDetails.current = { loadId: detailLoadId, rows: metricRows };
+        setLivePendingValues((current) => {
+          const next = { ...current };
+          for (const [planId, values] of Object.entries(restoredInputs))
+            next[planId] = { ...values, ...current[planId] };
+          return next;
+        });
+        setPricedDraftAdditions((current) => ({
+          ...current,
+          ...Object.fromEntries(
+            Object.entries(restoredPrices).filter(
+              ([key]) => pendingSkuAdditions.current.get(key) === pendingAtRead.get(key),
+            ),
+          ),
+        }));
         setVersionMetrics(metrics);
         setLiveCategorySummaries(categories);
         setCurrentSkusByPlan(currentSkus);
       }
     })()
       .catch(() => {
-        if (!controller.signal.aborted && liveCategoriesRequest.current === requestId)
+        if (!controller.signal.aborted && liveCategoriesRequest.current === requestId) {
+          controller.abort();
           setLiveCategoriesError(true);
+        }
       })
       .finally(() => {
         if (liveCategoriesRequest.current === requestId) setLiveCategoriesLoading(false);
       });
     return () => controller.abort();
-  }, [detailClient, liveRows, orderType, liveStageFilter]);
+  }, [
+    detailClient,
+    metricRows,
+    orderType,
+    liveStageFilter,
+    roleKey,
+    detailLoadId,
+    skuReviewLoading,
+  ]);
+  const currentPreviousAdjustmentMetrics =
+    completedListDetails.current?.loadId === detailLoadId ? versionMetrics : {};
   const scopeSummary = liveQuery.analysisSummary;
   const liveAccess = useSalesPlanAccess(
     liveRows,
     detailClient,
-    liveActionsEnabled && liveQuery.queueState.status === 'success',
+    liveActionsEnabled && !skuReviewOpen && liveQuery.queueState.status === 'success',
   );
 
   const sourceTypeReadOnly = (row: RegionalApprovalLiveRow) =>
     row.orderType != null && row.orderType !== orderType;
 
-  // 能审批的节点只来自账号角色：通知、任务、服务端对象能力都不参与身份判定。
   const authorizedStages = roleStages;
-  // 收起态的节点口径跟展开态高亮一致：用户选了哪个节点就显示哪个，切到「全部节点」就显示全部节点。
+
   const stageIndicatorStage = displayStage;
-  // 首次未选择节点时使用账号角色允许的第一个节点；只自动设一次，不覆盖后续用户选择。
+
   const defaultStageApplied = useRef(false);
   useEffect(() => {
     if (defaultStageApplied.current) return;
@@ -1112,10 +1399,10 @@ const RegionalApprovalWorkbench: React.FC<{
   useEffect(() => {
     if (!submissionOutcomes?.length) return;
     const attempted = new Set(submissionOutcomes.map((outcome) => outcome.planId));
-    const succeeded = new Set(
+    const succeeded = new Map(
       submissionOutcomes
         .filter((outcome) => outcome.status === 'success')
-        .map((outcome) => outcome.planId),
+        .map((outcome) => [outcome.planId, outcome.versionId]),
     );
     setSelectedRowIds((current) => current.filter((id) => !attempted.has(id)));
     setPermissionDeniedVersions(
@@ -1128,6 +1415,9 @@ const RegionalApprovalWorkbench: React.FC<{
         ]),
     );
     if (succeeded.size) {
+      for (const row of allLiveRows) {
+        if (succeeded.get(row.planId) === row.versionId) discardSkuAdditions(row);
+      }
       setLivePendingValues((current) =>
         Object.fromEntries(Object.entries(current).filter(([id]) => !succeeded.has(id))),
       );
@@ -1168,13 +1458,9 @@ const RegionalApprovalWorkbench: React.FC<{
     ],
   );
 
-  // 节点身份由账号和当前选择决定；退回目标只决定通知位置。
   const liveActionRolesFor = (): readonly ApprovalStageId[] =>
     liveStageFilter ? [liveStageFilter] : roleStages;
-  const liveActionDisabledReason = (
-    row: RegionalApprovalLiveRow,
-    kind: LiveActionKind = 'APPROVE',
-  ) => {
+  const liveActionBlocker = (row: RegionalApprovalLiveRow, kind: LiveActionKind) => {
     if (sourceTypeReadOnly(row)) return 'readOnly';
     if (
       kind === 'APPROVE' &&
@@ -1186,20 +1472,10 @@ const RegionalApprovalWorkbench: React.FC<{
     if (permissionDeniedVersions.has(row.versionId)) return 'permission';
     if (liveQuery.queueState.status !== 'success') return 'queueNotFresh';
     if (liveAccess.failedVersions.has(row.versionId)) return 'detailUnavailable';
-    const detail = liveAccess.entries[row.versionId];
-    if (
-      !detail ||
-      !liveActionRolesFor().some((role) =>
-        salesPlanAccessForRow(row, detail, roleStages, role)?.allowedActions.includes(kind),
-      )
-    )
-      return 'missingAuthority';
-    if (kind === 'SAVE') return undefined;
-
+    if (!liveAccess.entries[row.versionId]) return 'missingAuthority';
     return undefined;
   };
 
-  /** 与单笔按钮同源的角色解析：多角色账号按当前节点过滤逐个尝试，取第一个允许该动作的角色。 */
   const liveActionAccessFor = (row: RegionalApprovalLiveRow, kind: LiveActionKind) => {
     if (sourceTypeReadOnly(row)) return undefined;
     const detail = liveAccess.entries[row.versionId];
@@ -1210,11 +1486,40 @@ const RegionalApprovalWorkbench: React.FC<{
     }
     return undefined;
   };
+  const liveActionDisabledReason = (
+    row: RegionalApprovalLiveRow,
+    kind: LiveActionKind = 'APPROVE',
+  ) =>
+    liveActionBlocker(row, kind) ??
+    (liveActionAccessFor(row, kind) ? undefined : 'missingAuthority');
+
+  const batchApprovalFor = (row: RegionalApprovalLiveRow) => {
+    const blocker = liveActionBlocker(row, 'APPROVE');
+    if (blocker && blocker !== 'permission') return { skipReason: blocker };
+    const role = approvalStageForSalesPlanStatus(row.status, row.planTypeCode);
+    const detail = liveAccess.entries[row.versionId];
+    if (!role || role === 'customer' || !detail || salesPlanVersionEvidenceStale(detail, row))
+      return { skipReason: 'missingAuthority' };
+    if (blocker === 'permission' || !roleStages.includes(role))
+      return { skipReason: 'currentStagePermission', deniedRole: role };
+    const access = salesPlanAccessForRow(row, detail, roleStages, role);
+    if (!access) return { skipReason: 'missingAuthority' };
+    if (!access.allowedActions.includes('APPROVE'))
+      return { skipReason: 'currentStagePermission', deniedRole: role };
+    return {
+      access,
+      detail,
+      pendingAddedSkus: pendingAdditions(row, role),
+      pendingValues:
+        role === (liveStageFilter ?? roleStages[0]) ? livePendingValues[row.planId] : undefined,
+    };
+  };
   const batchItemsFor = (
     rows: readonly RegionalApprovalLiveRow[],
     kind: LiveActionKind,
   ): BatchActionItem[] =>
     rows.map((row) => {
+      if (kind === 'APPROVE') return { row, ...batchApprovalFor(row) };
       const access = liveActionAccessFor(row, kind);
       return access
         ? {
@@ -1222,10 +1527,11 @@ const RegionalApprovalWorkbench: React.FC<{
             access,
             detail: liveAccess.entries[row.versionId],
             pendingValues: livePendingValues[row.planId],
+            pendingAddedSkus: pendingAdditions(row, access.approvalRole),
           }
         : { row, skipReason: liveActionDisabledReason(row, kind) ?? 'missingAuthority' };
     });
-  /** 分组内有可按角色审批或退回的成员时允许勾选。 */
+
   const resubmitAllowed = (row: RegionalApprovalLiveRow) => {
     const detail = liveAccess.entries[row.versionId];
     return Boolean(
@@ -1247,14 +1553,17 @@ const RegionalApprovalWorkbench: React.FC<{
         resubmitAllowed(plan),
     );
   };
-  // 分组选择会包含待回写/已回写成员；这两类终态在批次中明确跳过。
-  // 非终态的权限、版本或读取失败仍阻止执行，不能把未知权限当成可跳过。
+
   const selectedPendingActionRows = selectedLiveRows.filter(
     (row) => row.status !== 5 && row.status !== 10,
   );
   const batchDisabledReason = (kind: LiveActionKind) => {
     if (!selectedLiveRows.length || liveActionPlanId !== undefined) return undefined;
     if (!selectedPendingActionRows.length) return 'missingAuthority';
+    if (kind === 'APPROVE' && selectedLiveRows.length > 1)
+      return selectedPendingActionRows
+        .map(batchApprovalFor)
+        .find((item) => item.skipReason && !item.deniedRole)?.skipReason;
     const reasons = selectedPendingActionRows.map((row) => liveActionDisabledReason(row, kind));
     return reasons.find(Boolean);
   };
@@ -1264,49 +1573,31 @@ const RegionalApprovalWorkbench: React.FC<{
         visibleCount: allLiveRows.length,
         pendingCount: 0,
         warningCount: 0,
-        quantity: skuReviewTotals?.planQty ?? '—',
-        amount: skuReviewTotals?.planAmount ?? '—',
+        quantity: skuReviewTotals?.confirmedQty ?? '—',
+        amount: skuReviewTotals?.confirmedAmount ?? '—',
         targetAmount: skuReviewTotals?.budgetAmount ?? undefined,
         savedAdjustmentCount: 0,
         localApprovalResultCount: 0,
       };
-    const detailMetrics = liveRows.map((row) => versionMetrics[row.planId]);
-    const hasCompleteDetailMetrics =
-      detailMetrics.length === liveRows.length &&
-      detailMetrics.length > 0 &&
-      detailMetrics.every(
-        (detail) =>
-          detail &&
-          /^-?\d+(?:\.\d+)?$/.test(detail.baseQty) &&
-          /^-?\d+(?:\.\d+)?$/.test(detail.baseAmount),
-      );
-    const serverSummary = liveQuery.queueState.data?.summary;
+    const overviewRows = selectedLiveRows.length
+      ? selectedLiveRows.map((row) => draftedRowsByPlanId.get(String(row.planId)) ?? row)
+      : draftedAllLiveRows;
     return {
       visibleCount: liveRows.length,
       pendingCount: liveRows.filter((row) => row.approvalState === 'pending').length,
       warningCount: liveRows.filter((row) => row.approvalState === 'returned').length,
-      // 汇总读展示行（含版本汇总与本节点调整），和表格里看到的数保持一致。
-      quantity: serverSummary
-        ? (serverSummary.planQty ?? '—')
-        : draftedLiveRows.length === 0
-          ? '0'
-          : draftedLiveRows.every((row) => /^-?\d+(?:\.\d+)?$/.test(row.currentQty))
-            ? addExactDecimals(draftedLiveRows.map((row) => row.currentQty))
-            : hasCompleteDetailMetrics
-              ? addExactDecimals(detailMetrics.map((detail) => detail!.baseQty))
-              : '—',
-      amount: serverSummary
-        ? (serverSummary.planAmount ?? '—')
-        : draftedLiveRows.length === 0
-          ? '0'
-          : draftedLiveRows.every((row) => /^-?\d+(?:\.\d+)?$/.test(row.currentAmount))
-            ? addExactDecimals(draftedLiveRows.map((row) => row.currentAmount))
-            : hasCompleteDetailMetrics
-              ? addExactDecimals(detailMetrics.map((detail) => detail!.baseAmount))
-              : '—',
-      targetAmount:
-        serverSummary?.targetAmount ??
-        addExactDecimals(draftedLiveRows.map((row) => row.targetAmount)),
+
+      quantity: addExactDecimals(
+        overviewRows.map((row) =>
+          orderType === 'Z' ? (row.corrPlanQty ?? row.currentQty) : row.currentQty,
+        ),
+      ),
+      amount: addExactDecimals(
+        overviewRows.map((row) =>
+          orderType === 'Z' ? (row.corrPlanAmount ?? row.currentAmount) : row.currentAmount,
+        ),
+      ),
+      targetAmount: addExactDecimals(overviewRows.map((row) => row.targetAmount)),
       savedAdjustmentCount: 0,
       localApprovalResultCount: 0,
     };
@@ -1314,11 +1605,11 @@ const RegionalApprovalWorkbench: React.FC<{
     skuReviewOpen,
     skuReviewTotals,
     allLiveRows,
-    scopeSummary,
-    draftedLiveRows,
+    draftedAllLiveRows,
+    draftedRowsByPlanId,
+    selectedLiveRows,
+    orderType,
     liveRows,
-    versionMetrics,
-    liveQuery.queueState.data?.summary,
   ]);
   const dashboardReady =
     liveQuery.queueState.status === 'success' &&
@@ -1377,7 +1668,7 @@ const RegionalApprovalWorkbench: React.FC<{
 
   useEffect(() => {
     if (liveQuery.queueState.status !== 'success') return;
-    // 分页改为按分组后的外层行：页码只受本地页数约束，数据变化后越界就回到最后一页。
+
     if (page !== liveCurrentPage) setPage(liveCurrentPage);
   }, [liveQuery.queueState.status, page, liveCurrentPage]);
 
@@ -1432,12 +1723,11 @@ const RegionalApprovalWorkbench: React.FC<{
     };
   }, [liveQuery.periods.length, liveQuery.periodsState, liveQuery.queueState]);
 
-  // 这一屏"渲染出来的元素"：行 / 控件 / 可编辑字段，供页面桥声明给模型。
   const catalogElements = useMemo<PageElement[]>(() => {
     const fields = liveRows.flatMap((row) =>
       expandedLiveRowKeys.includes(row.planId) ? (inlineElements[row.planId]?.fields ?? []) : [],
     );
-    // 每一行都给一个"整行一起改"的集合：不必先展开，页面收到后会自己展开并加载 SKU。
+
     const collections = liveRows.map((row) => {
       const label = projectRegionalApprovalLiveDimension(row, dimension).name ?? row.planId;
       const members = inlineElements[row.planId]?.collection?.members ?? [];
@@ -1450,7 +1740,7 @@ const RegionalApprovalWorkbench: React.FC<{
     return buildWorkbenchElements({
       rows: liveRows.map((row) => ({
         planId: row.planId,
-        // label 不带勾选状态：勾选变化不该让元素清单整份变掉（它已经在页面状态里）。
+
         label: projectRegionalApprovalLiveDimension(row, dimension).name ?? row.planId,
         value: String(row.currentAmount ?? ''),
         expanded: expandedLiveRowKeys.includes(row.planId),
@@ -1513,7 +1803,6 @@ const RegionalApprovalWorkbench: React.FC<{
       fields,
       collections,
       ...(() => {
-        // 工具栏动作：只有按钮当前可点时才声明，和人工能点的范围一致。
         const actionRow = selectedLiveRows.length === 1 ? selectedLiveRows[0] : undefined;
         const actionElements: Array<{
           id: string;
@@ -1527,7 +1816,7 @@ const RegionalApprovalWorkbench: React.FC<{
               id: 'action:approve',
               label: `通过（${projectRegionalApprovalLiveDimension(actionRow, dimension).name ?? actionRow.planId}）`,
               actions: ['invoke'],
-              // 通过会真的落审批状态：对话必须在用户明确要求、并带上 confirm 时才下发。
+
               effect: 'approve',
             });
           if (actionRow.status !== 5 && !liveActionDisabledReason(actionRow, 'REJECT'))
@@ -1579,6 +1868,88 @@ const RegionalApprovalWorkbench: React.FC<{
     t,
   ]);
 
+  const quickQuestions = useMemo<RegionalApprovalWorkbenchContext['quickQuestions']>(() => {
+    if (
+      skuReviewOpen ||
+      liveCategoriesLoading ||
+      liveEvidence.queryState !== 'success' ||
+      liveEvidence.source !== 'gea-user-session' ||
+      !liveQuery.selectedPeriodMonth
+    )
+      return null;
+    const selected = new Set(selectedLiveTableRowIds.map(String));
+    const visible: RegionalApprovalLiveTableRow[] = [];
+    const visit = (rows: RegionalApprovalLiveTableRow[]) => {
+      for (const row of rows) {
+        if (row.kind !== 'plan') continue;
+        visible.push(row);
+        if (row.children && expandedLiveGroups.includes(row.tableRowId)) visit(row.children);
+      }
+    };
+    visit(liveTableRows);
+    const selectionActive = selectedRowIds.length > 0;
+    const rows = (
+      selectionActive ? visible.filter((row) => selected.has(row.tableRowId)) : visible
+    ).flatMap((tableRow) => {
+      if (tableRow.kind !== 'plan') return [];
+      const row = tableRow.plan;
+      const name = projectRegionalApprovalLiveDimension(
+        row,
+        tableRow.displayDimension ?? (tableRow.childPlan ? 'customer' : dimension),
+      ).name;
+      if (!name) return [];
+      const progress =
+        orderType === 'M'
+          ? regionalApprovalLiveProgress(row).amount
+          : row.amountProgress == null
+            ? undefined
+            : Number(row.amountProgress);
+      return [
+        {
+          name,
+          facts: {
+            progress: {
+              label: t(
+                orderType === 'M'
+                  ? 'common.correction.submissionProgress'
+                  : 'common.correction.progress',
+              ),
+              display: formattedProgress(progress),
+            },
+            plan: {
+              label: t('common.correction.plan'),
+              display: correctionDisplay(row.mPlanAmount, 'money').display,
+            },
+            target: {
+              label: t('common.correction.target'),
+              display: correctionDisplay(row.targetAmount, 'money').display,
+            },
+          },
+        },
+      ];
+    });
+    return rows.length
+      ? {
+          agent: 'sales-approval',
+          scope: `${liveQuery.selectedPeriodMonth}/${orderType}/${dimension}`,
+          selection: selectionActive ? 'selected' : 'list',
+          rows: rows.slice(0, 200),
+        }
+      : null;
+  }, [
+    skuReviewOpen,
+    liveCategoriesLoading,
+    liveEvidence,
+    liveQuery.selectedPeriodMonth,
+    selectedLiveTableRowIds,
+    selectedRowIds,
+    expandedLiveGroups,
+    liveTableRows,
+    dimension,
+    orderType,
+    t,
+  ]);
+
   useEffect(() => {
     const selectedAuthority =
       selectedLiveRows.length === 1
@@ -1596,6 +1967,7 @@ const RegionalApprovalWorkbench: React.FC<{
       {
         ...(automaticAnalysisEnabled ? { analysisSummary: scopeSummary } : {}),
         view: 'regional-approval',
+        quickQuestions,
         ...(skuReviewOpen ? { skuReview: skuReviewSnapshot } : {}),
         scope: {
           dimension,
@@ -1625,7 +1997,6 @@ const RegionalApprovalWorkbench: React.FC<{
           .slice(0, 120),
         metrics,
         pagination: {
-          // 与界面一致：分页对象是分组后的外层组织行。
           page: liveCurrentPage,
           pageSize,
           total: liveOuterRows.length,
@@ -1637,6 +2008,7 @@ const RegionalApprovalWorkbench: React.FC<{
     );
   }, [
     skuReviewOpen,
+    quickQuestions,
     skuReviewSnapshot,
     automaticAnalysisEnabled,
     scopeSummary,
@@ -1672,7 +2044,7 @@ const RegionalApprovalWorkbench: React.FC<{
 
   const changeStage = (stage: ApprovalStageId) => {
     if (orderType === 'Z' && liveStageFilter === stage) return;
-    // 再点当前节点就回到「全部节点」；没权限的节点已置灰，切不过来。
+
     const nextStage = liveStageFilter === stage ? undefined : stage;
     setLiveStageFilter(nextStage);
     setDimension(APPROVAL_DIMENSIONS_BY_STAGE[nextStage ?? 'category'][0]);
@@ -1720,14 +2092,11 @@ const RegionalApprovalWorkbench: React.FC<{
     return;
   };
 
-  // AG-UI 前端工具：右侧对话让页面改这一屏怎么看，只改视图，不改任何 GEA 数据。
-  // 参数是外部来源，先按当前可见行核对 planId，再走和手动操作一样的 setState；
-  // 结果统一按 AG-UI 的 tool 消息回填（失败必须带 error）。
   const appliedToolCallRef = useRef<string>();
-  // 始终指向最新的字段上报，供 apply 等待"值真的落上去"。
+
   const inlineElementsRef = useRef(inlineElements);
   inlineElementsRef.current = inlineElements;
-  // 元素清单改变时上报给页面桥（独立通道，不进页面状态快照）。
+
   useEffect(() => {
     onCatalogChange?.(catalogElements);
   }, [catalogElements, onCatalogChange]);
@@ -1856,7 +2225,7 @@ const RegionalApprovalWorkbench: React.FC<{
               const planId = id.split(':')[1];
               const row = liveRows.find((candidate) => candidate.planId === planId);
               if (!row) return rejectWith('PLAN_NOT_ON_CURRENT_PAGE');
-              // 复用界面自己的编辑权限判断：不允许编辑的计划，对话也改不了。
+
               if (!inlineSkuAccess(row).detail) return rejectWith('NO_EDIT_PERMISSION');
               const skuCode = id.startsWith('field:') ? id.split(':')[2] : undefined;
               setExpandedLiveGroups((current) =>
@@ -1868,7 +2237,7 @@ const RegionalApprovalWorkbench: React.FC<{
                 quantity: value,
                 ...(skuCode === undefined ? {} : { skuCodes: [skuCode] }),
               });
-              // 等字段真的变成目标值再回执：只报"收到"会让模型以为改好了。
+
               const landedDeadline = Date.now() + 4000;
               let landed = false;
               while (Date.now() < landedDeadline) {
@@ -1901,258 +2270,94 @@ const RegionalApprovalWorkbench: React.FC<{
     })();
   }, [toolCall]);
 
-  const exportScope = JSON.stringify([
-    scopedState,
-    liveQueryScope,
-    liveQuery.selectedPeriodMonth,
-    liveStageFilter,
-    page,
-    pageSize,
-  ]);
-  const exportScopeRef = useRef(exportScope);
-  const exportRowsRef = useRef(liveRows);
-  const exportMountedRef = useRef(true);
   const exportRequestRef = useRef<AbortController | null>(null);
   const [exporting, setExporting] = useState(false);
-  useEffect(() => () => exportRequestRef.current?.abort(), [exportScope, liveRows]);
-  exportScopeRef.current = exportScope;
-  exportRowsRef.current = liveRows;
+  const exportMountedRef = useRef(true);
   useEffect(() => {
     exportMountedRef.current = true;
     return () => {
       exportMountedRef.current = false;
+      exportRequestRef.current?.abort();
     };
-  }, []);
+  }, [scopedState, currentUserId, reportClient]);
   const exportQueue = async () => {
     if (exportRequestRef.current) return;
-
-    if (liveQuery.queueState.status !== 'success' || liveRows.length === 0) {
-      setExportFeedback({
-        type: 'warning',
-        message: t('common.assistantSurface.regionalApproval.exportFeedback.empty'),
-      });
-      return;
-    }
     const request = new AbortController();
+    const timeout = AbortSignal.timeout(120_000);
+    const signal = AbortSignal.any([request.signal, timeout]);
     exportRequestRef.current = request;
     setExporting(true);
-    const timeout = window.setTimeout(() => request.abort(), 30_000);
-    let readingDetails = false;
-    const scopeChanged = () =>
-      !exportMountedRef.current ||
-      exportScopeRef.current !== exportScope ||
-      exportRowsRef.current !== liveRows;
+    setExportFeedback(undefined);
+    const cancelled = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
     try {
-      const XLSX = await import('xlsx-republish');
-      if (
-        !exportMountedRef.current ||
-        exportScopeRef.current !== exportScope ||
-        exportRowsRef.current !== liveRows
-      )
-        return;
-      if (
-        liveRows.some(
-          (row) =>
-            [row.planId, row.versionId, row.periodId, row.dealerCode].some(
-              (value) => !String(value ?? '').trim(),
-            ) ||
-            [row.targetQty, row.targetAmount].some((value) => !/^-?\d+(?:\.\d+)?$/.test(value)),
-        )
-      ) {
+      const { rows, skippedScope, omittedFacts } = await Promise.race([
+        readAllSalesPlanMonthlyReport(reportClient ?? salesPlan, {
+          signal,
+          statusText: (plan) => salesPlanStatusText(plan.status, plan.planTypeCode, t),
+        }),
+        cancelled,
+      ]);
+      signal.throwIfAborted();
+      if (!rows.length) {
         setExportFeedback({
-          type: 'error',
-          message: t('common.assistantSurface.regionalApproval.exportFeedback.missingData'),
+          type: 'warning',
+          message: t(
+            skippedScope
+              ? 'common.assistantSurface.regionalApproval.exportFeedback.emptyRestricted'
+              : 'common.assistantSurface.regionalApproval.exportFeedback.emptyAll',
+          ),
         });
         return;
       }
-      readingDetails = true;
-      const amounts: SalesPlanExportAmounts[] = [];
-      let nextRow = 0;
-      await Promise.all(
-        Array.from({ length: Math.min(4, liveRows.length) }, async () => {
-          while (nextRow < liveRows.length) {
-            request.signal.throwIfAborted();
-            const index = nextRow++;
-            const row = liveRows[index];
-            // oxlint-disable-next-line no-await-in-loop -- bound detail reads to four concurrent requests；详情读取并发限制为四个。
-            const skus = await (detailClient ?? salesPlan).versionSkus.invoke({
-              versionId: row.versionId,
-              signal: request.signal,
-            });
-            amounts[index] = aggregateSalesPlanExportAmounts(row, skus);
-          }
+      await Promise.race([downloadSalesPlanMonthlyReport(rows, { signal }), cancelled]);
+      const messages = [
+        t('common.assistantSurface.regionalApproval.exportFeedback.successAll', {
+          count: rows.length,
         }),
-      );
-      request.signal.throwIfAborted();
-      if (scopeChanged()) return;
-      readingDetails = false;
-      const numericValue = (value: string) => {
-        const numeric = Number(value);
-        return Number.isFinite(numeric) &&
-          Math.abs(numeric) <= Number.MAX_SAFE_INTEGER &&
-          value.replace(/[-.]/g, '').replace(/^0+/, '').replace(/0+$/, '').length <= 15 &&
-          !String(numeric).includes('e') &&
-          isExactZero(subtractExactDecimals(String(numeric), value))
-          ? numeric
-          : value;
-      };
-      const headers = [
-        'planId',
-        'versionId',
-        'periodId',
-        'dealerCode',
-        'status',
-        'seq',
-        'areaCode',
-        'areaName',
-        'provinceCode',
-        'provinceName',
-        'orgCode',
-        'orgName',
-        'baseName',
-        'dealerName',
-        'skuCount',
-        'targetQty',
-        'targetAmount',
-        'qty',
-        'amt',
-        'regionConfirmedQty',
-        'regionConfirmedAmount',
-        'provinceConfirmedQty',
-        'provinceConfirmedAmount',
-        'areaConfirmedQty',
-        'areaConfirmedAmount',
-        'categoryConfirmedQty',
-        'categoryConfirmedAmount',
-        'submitter',
-        'submitTime',
-        'finishedAt',
-        'updatedAt',
-        'returnReason',
-        'statusCode',
-      ] as const;
-      const sheet = XLSX.utils.aoa_to_sheet([
-        headers.map((field) =>
-          t(`common.assistantSurface.regionalApproval.exportColumns.${field}`),
-        ),
-        ...liveRows.map((row, index) => [
-          row.planId,
-          row.versionId,
-          row.periodId,
-          row.dealerCode,
-          salesPlanStatusText(row.status, row.planTypeCode, t),
-          row.seq,
-          row.areaCode ?? '',
-          row.areaName ?? row.regionName ?? '',
-          row.provinceCode ?? '',
-          row.provinceName ?? row.provinceRegionName ?? '',
-          row.orgCode ?? '',
-          row.orgName ?? row.salesGroupName ?? '',
-          row.baseName ?? '',
-          row.dealerName ?? '',
-          row.skuCount,
-          numericValue(row.targetQty),
-          numericValue(row.targetAmount),
-          ...SALES_PLAN_EXPORT_AMOUNT_PAIRS.flatMap((fields) =>
-            fields.map((field) =>
-              amounts[index][field] == null ? null : numericValue(amounts[index][field]),
-            ),
-          ),
-          row.submitter ?? '',
-          row.submitTime ?? '',
-          row.finishedAt ?? '',
-          row.updatedAt ?? '',
-          row.returnReason ?? '',
-          row.status,
-        ]),
-      ]);
-      sheet['!cols'] = headers.map(() => ({ wch: 24 }));
-      for (let row = 2; row <= liveRows.length + 1; row++) {
-        for (const field of [
-          'targetAmount',
-          ...SALES_PLAN_EXPORT_AMOUNT_PAIRS.map((pair) => pair[1]),
-        ] as const) {
-          const column = XLSX.utils.encode_col(headers.indexOf(field));
-          if (sheet[`${column}${row}`]?.t === 'n') sheet[`${column}${row}`].z = '#,##0.00';
-        }
-      }
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(
-        workbook,
-        sheet,
-        t('common.assistantSurface.regionalApproval.exportColumns.sheet'),
-      );
-      const exportLabel = (key: string) =>
-        t(`common.assistantSurface.regionalApproval.exportScope.${key}`);
-      const metadata = [
-        [exportLabel('scope'), exportLabel('currentPage')],
-        [exportLabel('month'), liveQuery.selectedPeriodMonth ?? '—'],
-        [exportLabel('version'), exportLabel('currentVersion')],
-        [exportLabel('page'), liveCurrentPage],
-        [exportLabel('pageSize'), pageSize],
-        [exportLabel('exported'), liveRows.length],
-        [exportLabel('total'), liveOuterRows.length],
-        [
-          exportLabel('stage'),
-          t(`common.assistantSurface.regionalApproval.stages.${liveStageFilter ?? 'all'}`),
-        ],
-        ...(['areaCode', 'provinceCode', 'orgCode', 'dealerCode', 'status'] as const).map(
-          (field) => [exportLabel(field), String(liveQueryScope[field] ?? exportLabel('all'))],
-        ),
       ];
-      const scopeSheet = XLSX.utils.aoa_to_sheet(metadata);
-      scopeSheet['!cols'] = [{ wch: 20 }, { wch: 42 }];
-      XLSX.utils.book_append_sheet(workbook, scopeSheet, exportLabel('sheet'));
-      const data = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' });
-      const url = URL.createObjectURL(
-        new Blob([data], {
-          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        }),
-      );
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `sales-plan-approval-${liveQuery.selectedPeriodMonth ?? 'period'}-${liveStageFilter ?? 'all'}-page-${liveCurrentPage}.xlsx`;
-      link.click();
-      URL.revokeObjectURL(url);
+      if (skippedScope)
+        messages.push(t('common.assistantSurface.regionalApproval.exportFeedback.skippedScope'));
+      if (omittedFacts)
+        messages.push(t('common.assistantSurface.regionalApproval.exportFeedback.omittedFacts'));
       setExportFeedback({
-        type: 'success',
-        message: t('common.assistantSurface.regionalApproval.exportFeedback.successLive', {
-          count: liveRows.length,
-        }),
+        type: skippedScope || omittedFacts ? 'warning' : 'success',
+        message: messages.join(' '),
       });
-    } catch {
-      request.abort();
-      if (!scopeChanged()) {
+    } catch (error) {
+      if (!request.signal.aborted) {
+        const code = isBackendHttpError(error)
+          ? error.code
+          : error instanceof Error
+            ? error.message
+            : '';
+        let feedback = 'failedAll';
+        if (timeout.aborted) feedback = 'timeout';
+        else if (isBackendHttpError(error) && error.status === 401) feedback = 'sessionExpired';
+        else if (salesPlanReportScopeDenied(error)) feedback = 'permissionDenied';
+        else if (['FIELD_NOT_PUBLISHED', 'RESOURCE_NOT_PUBLISHED'].includes(code))
+          feedback = 'unpublished';
         setExportFeedback({
           type: 'error',
-          message: t(
-            readingDetails
-              ? 'common.assistantSurface.regionalApproval.exportFeedback.detailsFailed'
-              : 'common.assistantSurface.regionalApproval.exportFeedback.failed',
-          ),
+          message: t(`common.assistantSurface.regionalApproval.exportFeedback.${feedback}`),
         });
       }
     } finally {
-      window.clearTimeout(timeout);
+      request.abort();
       if (exportRequestRef.current === request) {
         exportRequestRef.current = null;
         if (exportMountedRef.current) setExporting(false);
       }
     }
-    return;
   };
 
-  // 节点条始终展示全部节点：角色决定能进哪些节点，没权限的节点置灰不可点，
-  // 明细由数据权限决定，因此「全部节点」这一视图保留。
   const stageAuthorized = (id: ApprovalStageId) =>
     (authorizedStages as readonly ApprovalStageId[]).includes(id);
 
-  // 先保留可读的最小宽度，再把面板剩余空间分配给内容列。
-  // Keep the approval queue dense once its columns have enough room to scan.
-  // The expanded SKU table deliberately follows a separate, roomier layout.
   const liveMinimumWidths =
-    orderType === 'Z' ? [220, 112, 136, 136, 120, 136] : [220, 112, 136, 136];
-  // 选择框与展开按钮各占 40px，必须一起计入列宽预算。
+    orderType === 'Z' ? [220, 112, 136, 136, 180, 136] : [220, 112, 136, 136];
+
   const liveMinimumWidth = liveMinimumWidths.reduce((total, width) => total + width, 260);
   const liveTableWidth = Math.max(
     liveMinimumWidth,
@@ -2266,51 +2471,55 @@ const RegionalApprovalWorkbench: React.FC<{
         return (
           <div className={styles.organizationCell}>
             <div className={styles.organizationTitle}>
-              <Button
-                type="text"
-                size="small"
-                className={styles.detailTrigger}
-                onClick={() => {
-                  if (tableRow.members) {
-                    setExpandedLiveGroups((current) =>
-                      current.includes(tableRow.tableRowId)
-                        ? current.filter((id) => id !== tableRow.tableRowId)
-                        : [...current, tableRow.tableRowId],
-                    );
-                    return;
+              {categoryComparison ? (
+                <strong>{organizationName}</strong>
+              ) : (
+                <Button
+                  type="text"
+                  size="small"
+                  className={styles.detailTrigger}
+                  onClick={() => {
+                    if (tableRow.members) {
+                      setExpandedLiveGroups((current) =>
+                        current.includes(tableRow.tableRowId)
+                          ? current.filter((id) => id !== tableRow.tableRowId)
+                          : [...current, tableRow.tableRowId],
+                      );
+                      return;
+                    }
+                    selectLivePlanContext(row);
+                    setFocusedLivePlanId(row.planId);
+                    setInlinePlanId((current) => (current === row.planId ? undefined : row.planId));
+                  }}
+                  aria-label={t(
+                    tableRow.members
+                      ? 'common.assistantSurface.regionalApproval.expandOrganization'
+                      : 'common.assistantSurface.regionalApproval.liveAdjustment.openFor',
+                    {
+                      plan: organizationName,
+                    },
+                  )}
+                  aria-expanded={
+                    tableRow.members ? expandedLiveGroups.includes(tableRow.tableRowId) : undefined
                   }
-                  selectLivePlanContext(row);
-                  setFocusedLivePlanId(row.planId);
-                  setInlinePlanId((current) => (current === row.planId ? undefined : row.planId));
-                }}
-                aria-label={t(
-                  tableRow.members
-                    ? 'common.assistantSurface.regionalApproval.expandOrganization'
-                    : 'common.assistantSurface.regionalApproval.liveAdjustment.openFor',
-                  {
-                    plan: organizationName,
-                  },
-                )}
-                aria-expanded={
-                  tableRow.members ? expandedLiveGroups.includes(tableRow.tableRowId) : undefined
-                }
-                title={
-                  organizationName ===
-                  t('common.assistantSurface.regionalApproval.query.unnamedOrganization')
-                    ? t('common.assistantSurface.regionalApproval.query.unnamedOrganizationHint')
-                    : organizationName
-                }
-              >
-                {/* 展开态用名称前置小三角体现，不再单独占一列控件。 */}
-                <span
-                  className={styles.organizationCaret}
-                  data-expanded={rowExpanded}
-                  aria-hidden="true"
+                  title={
+                    organizationName ===
+                    t('common.assistantSurface.regionalApproval.query.unnamedOrganization')
+                      ? t('common.assistantSurface.regionalApproval.query.unnamedOrganizationHint')
+                      : organizationName
+                  }
                 >
-                  {rowExpanded ? <Down size={12} /> : <Right size={12} />}
-                </span>
-                {organizationName}
-              </Button>
+                  {}
+                  <span
+                    className={styles.organizationCaret}
+                    data-expanded={rowExpanded}
+                    aria-hidden="true"
+                  >
+                    {rowExpanded ? <Down size={12} /> : <Right size={12} />}
+                  </span>
+                  {organizationName}
+                </Button>
+              )}
               {liveApprovalStatusTag(tableRow)}
             </div>
             <span
@@ -2356,17 +2565,9 @@ const RegionalApprovalWorkbench: React.FC<{
       render: (_, tableRow) => {
         const row = tableRow.plan;
         if (tableRow.kind === 'category') {
-          const categories = liveCategorySummaries[row.planId] ?? [];
-          const baseTotal = addExactDecimals(categories.map((item) => item.baseAmount));
-          const categoryTarget =
-            /^-?\d+(?:\.\d+)?$/.test(row.targetAmount) &&
-            /^-?\d+(?:\.\d+)?$/.test(baseTotal) &&
-            Number(baseTotal) !== 0
-              ? String(
-                  (Number(row.targetAmount) * Number(tableRow.category.baseAmount)) /
-                    Number(baseTotal),
-                )
-              : '';
+          const categoryTarget = /^-?\d+(?:\.\d+)?$/.test(tableRow.targetAmount)
+            ? tableRow.targetAmount
+            : undefined;
           return (
             <div className={styles.stackCell}>
               <span>{categoryTarget ? exactMoney(Number(categoryTarget).toFixed(2)) : '—'}</span>
@@ -2394,7 +2595,7 @@ const RegionalApprovalWorkbench: React.FC<{
             data-testid={`regional-approval-month-plan-${tableRow.tableRowId}`}
           >
             <span>{exactMoney(tableRow.category.amount)}</span>
-            {/* 品类汇总行也带数量，单位跟指标卡一致：业务方 2026-09-23 反馈"数量要带件"。 */}
+            {}
             <small>
               {/^-?\d+(?:\.\d+)?$/.test(tableRow.category.quantity ?? '')
                 ? `${quantityText(tableRow.category.quantity)} ${t('common.assistantSurface.regionalApproval.scopeTotals.quantityUnit')}`
@@ -2431,16 +2632,17 @@ const RegionalApprovalWorkbench: React.FC<{
               ? regionalApprovalLiveProgress(tableRow.plan)
               : {
                   amount:
+                    !(Number(tableRow.plan.targetAmount) > 0) ||
+                    tableRow.plan.shipAmount == null ||
                     tableRow.plan.amountProgress == null
                       ? undefined
                       : Number(tableRow.plan.amountProgress),
                 };
           return (
             <div className={styles.categoryProgressCell}>
-              {/* V1.8 #09：达成率用进度条 + 百分比，百分比前不再带「金额」。 */}
               <strong
                 title={
-                  Number(tableRow.plan.targetAmount) === 0
+                  !(Number(tableRow.plan.targetAmount) > 0)
                     ? t('common.correction.noTarget')
                     : undefined
                 }
@@ -2456,36 +2658,73 @@ const RegionalApprovalWorkbench: React.FC<{
                     : `月达成进度 ${formattedProgress(progress.amount)}，时间进度 ${timeProgress.toFixed(1)}%`
                 }
               >
-                <Progress
-                  percent={Math.min(Math.max(progress.amount ?? 0, 0), 100)}
-                  showText={false}
-                  size="small"
-                  color={salesPlanProgressBarColor(progress.amount)}
-                />
+                {progress.amount !== undefined && (
+                  <Progress
+                    percent={Math.min(Math.max(progress.amount ?? 0, 0), 100)}
+                    showText={false}
+                    size="small"
+                    color={salesPlanProgressBarColor(progress.amount)}
+                  />
+                )}
                 {timeProgress != null && <i style={{ left: `${timeProgress}%` }} />}
               </div>
-              {orderType === 'M' ? (
+              {orderType === 'M' && (
                 <small>
                   {exactMoney(tableRow.plan.currentAmount)} /{' '}
                   {exactMoney(tableRow.plan.targetAmount)}
                 </small>
-              ) : (
+              )}
+              {orderType === 'Z' && (
                 <>
-                  <small title={tableRow.plan.shipmentError ?? undefined}>
-                    {tableRow.plan.shipAmount == null ? '—' : exactMoney(tableRow.plan.shipAmount)}{' '}
-                    /{' '}
-                    {tableRow.plan.shipQty == null ? (
-                      '—'
+                  <small
+                    data-sales-plan-shipment={
+                      tableRow.plan.shipmentPending
+                        ? 'loading'
+                        : tableRow.plan.shipmentError
+                          ? 'unavailable'
+                          : 'ready'
+                    }
+                    aria-busy={tableRow.plan.shipmentPending || undefined}
+                    title={tableRow.plan.shipmentError ?? undefined}
+                  >
+                    {tableRow.plan.shipmentPending ? (
+                      t('common.correction.shipmentLoading')
                     ) : (
-                      <span title={correctionDisplay(tableRow.plan.shipQty, 'quantity').exact}>
-                        {`${quantityText(tableRow.plan.shipQty)} ${t('common.assistantSurface.regionalApproval.scopeTotals.quantityUnit')}`}
-                      </span>
+                      <>
+                        {tableRow.plan.shipAmount == null
+                          ? '—'
+                          : exactMoney(tableRow.plan.shipAmount)}{' '}
+                        /{' '}
+                        {Number(tableRow.plan.targetAmount) > 0
+                          ? exactMoney(tableRow.plan.targetAmount)
+                          : t('common.correction.noTarget')}
+                      </>
                     )}
                   </small>
-                  {tableRow.plan.shipmentError && (
-                    <small title={tableRow.plan.shipmentError}>
-                      {t('common.correction.shipmentUnavailable')}
-                    </small>
+                  {!tableRow.plan.shipmentPending && (
+                    <>
+                      <small
+                        title={
+                          tableRow.plan.shipQty == null
+                            ? (tableRow.plan.shipmentError ?? undefined)
+                            : correctionDisplay(tableRow.plan.shipQty, 'quantity').exact
+                        }
+                      >
+                        {tableRow.plan.shipQty == null
+                          ? t('common.correction.missingShipQty')
+                          : `${quantityText(tableRow.plan.shipQty)} ${t('common.assistantSurface.regionalApproval.scopeTotals.quantityUnit')}`}
+                      </small>
+                      {tableRow.plan.shipAmount == null && (
+                        <small title={tableRow.plan.shipmentError ?? undefined}>
+                          {t('common.correction.missingShipAmount')}
+                        </small>
+                      )}
+                      {tableRow.plan.shipmentQueryFailed && (
+                        <small title={tableRow.plan.shipmentError ?? undefined}>
+                          {t('common.correction.shipmentFailed')}
+                        </small>
+                      )}
+                    </>
                   )}
                 </>
               )}
@@ -2493,15 +2732,8 @@ const RegionalApprovalWorkbench: React.FC<{
           );
         }
         const { category } = tableRow;
-        const categories = liveCategorySummaries[tableRow.plan.planId] ?? [];
-        const baseTotal = addExactDecimals(categories.map((item) => item.baseAmount));
-        const categoryTarget =
-          /^-?\d+(?:\.\d+)?$/.test(tableRow.plan.targetAmount) &&
-          /^-?\d+(?:\.\d+)?$/.test(baseTotal) &&
-          Number(baseTotal) !== 0
-            ? (Number(tableRow.plan.targetAmount) * Number(category.baseAmount)) / Number(baseTotal)
-            : undefined;
-        // 品类金额进度统一按「计划金额 ÷ 目标金额」计算，避免把原计划金额误当作分母。
+        const categoryTarget = Number(tableRow.targetAmount);
+
         const categoryProgress =
           categoryTarget && categoryTarget !== 0
             ? (Number(category.amount) / categoryTarget) * 100
@@ -2521,73 +2753,122 @@ const RegionalApprovalWorkbench: React.FC<{
     },
   ];
 
+  const openingFor = (plan: RegionalApprovalLiveRow) => {
+    const metric = currentPreviousAdjustmentMetrics[plan.planId];
+    if (metric?.versionId !== plan.versionId || metric.status !== plan.status) return undefined;
+    return metric.previousAdjustments;
+  };
+
   if (orderType === 'Z')
     liveColumns.push(
       {
-        title: t('common.correction.adjustment'),
+        title: t('common.correction.adjustmentSummary'),
         width: liveColumnWidths[4],
-        render: (_, tableRow) =>
-          tableRow.kind === 'category' ||
-          sourceTypeReadOnly(tableRow.plan) ||
-          tableRow.plan.prevAdjAddQty == null ||
-          tableRow.plan.prevAdjCutQty == null ? (
-            '—'
-          ) : (
-            <span>
-              <span className={styles.variancePositive}>
-                +{quantityText(tableRow.plan.prevAdjAddQty)}
-              </span>{' '}
-              /{' '}
-              <span className={styles.varianceNegative}>
-                −{quantityText(tableRow.plan.prevAdjCutQty)}
-              </span>
-            </span>
-          ),
+        render: (_, tableRow) => {
+          if (sourceTypeReadOnly(tableRow.plan)) return '—';
+          const category =
+            tableRow.kind === 'category' ? tableRow.category.categoryName : undefined;
+          const members = tableRow.members ?? [tableRow.plan];
+          const adjustments = members.map((plan) => {
+            const opening = openingFor(plan);
+            if (
+              plan.approvalState === 'returned' &&
+              opening &&
+              [...opening.values()].some(
+                (line) =>
+                  (category === undefined || line.categoryName === category) &&
+                  line.delta === undefined,
+              )
+            )
+              return undefined;
+            return opening;
+          });
+          const details = members.map((plan) => correctionPlans.get(plan.planId));
+          const opening = adjustments.every((value) => value !== undefined)
+            ? previousAdjustmentTotals(
+                adjustments.flatMap((bySku) => [...bySku.values()]),
+                category,
+              )
+            : undefined;
+          const detail = details.every((value) => value !== undefined)
+            ? previousAdjustmentTotals(
+                details.flatMap((plan) => plan.lines),
+                category,
+              )
+            : undefined;
+          const lines = [
+            ['openingAdjustment', opening],
+            ['detailAdjustment', detail],
+          ] as const;
+          return (
+            <div className={styles.adjustmentSummary}>
+              {lines.map(([label, totals]) => (
+                <div key={label}>
+                  <small>{t(`common.correction.${label}`)}</small>
+                  <span>
+                    {totals
+                      ? `+${formatExactDecimal(totals.add)} / −${formatExactDecimal(totals.cut)}`
+                      : '—'}
+                  </span>
+                  {totals && (
+                    <span className={styles.adjustmentAmount}>
+                      +{exactMoney(totals.addAmount)} / −{exactMoney(totals.cutAmount)}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          );
+        },
       },
       {
         title: t('common.correction.correctedProgress'),
         width: liveColumnWidths[5],
-        render: (_, tableRow) =>
-          tableRow.kind === 'category' || sourceTypeReadOnly(tableRow.plan) ? (
-            '—'
-          ) : (
-            <div
-              className={styles.categoryProgressCell}
-              title={
-                Number(tableRow.plan.targetAmount) === 0
-                  ? t('common.correction.noTarget')
-                  : undefined
-              }
-            >
-              <strong>
-                {formattedProgress(
-                  tableRow.plan.correctionProgress == null
-                    ? undefined
-                    : Number(tableRow.plan.correctionProgress),
-                )}
-              </strong>
-              <div
-                className={styles.correctionProgress}
-                role="img"
-                aria-label={`纠偏后进度 ${formattedProgress(tableRow.plan.correctionProgress == null ? undefined : Number(tableRow.plan.correctionProgress))}，时间进度 ${timeProgress?.toFixed(1) ?? '—'}%`}
-              >
-                <Progress
-                  percent={Math.max(
-                    0,
-                    Math.min(100, Number(tableRow.plan.correctionProgress ?? 0)),
-                  )}
-                  showText={false}
-                  size="small"
-                  color={salesPlanProgressBarColor(
-                    tableRow.plan.correctionProgress == null
-                      ? undefined
-                      : Number(tableRow.plan.correctionProgress),
-                  )}
-                />
-                {timeProgress != null && <i style={{ left: `${timeProgress}%` }} />}
-              </div>
+        render: (_, tableRow) => {
+          if (tableRow.kind === 'category' || sourceTypeReadOnly(tableRow.plan)) return '—';
+          const members = tableRow.members ?? [tableRow.plan];
+          const returned = members.some((row) => row.approvalState === 'returned');
+          const confirmed = members.every((row) => {
+            const opening = openingFor(row);
+            return (
+              opening &&
+              opening.size > 0 &&
+              [...opening.values()].every((line) => line.delta !== undefined)
+            );
+          });
+          const preview = members.some((row) => correctionPlans.get(row.planId)?.preview);
+          const { percent, reason } = correctedProgress(tableRow.plan, returned, confirmed);
+          return (
+            <div className={styles.categoryProgressCell}>
+              <strong>{percent === undefined ? '-' : formattedProgress(percent)}</strong>
+              {preview && <small>{t('common.correction.preview')}</small>}
+              {reason && <small>{t(`common.correction.${reason}`)}</small>}
+              {percent !== undefined && (
+                <div
+                  className={styles.correctionProgress}
+                  role="img"
+                  aria-label={`纠偏后进度 ${formattedProgress(percent)}，时间进度 ${timeProgress?.toFixed(1) ?? '—'}%`}
+                >
+                  <Progress
+                    percent={Math.max(0, Math.min(100, percent))}
+                    showText={false}
+                    size="small"
+                    color={salesPlanProgressBarColor(percent)}
+                  />
+                  {timeProgress != null && <i style={{ left: `${timeProgress}%` }} />}
+                </div>
+              )}
+              {!returned && confirmed && !tableRow.plan.shipmentPending && (
+                <small>
+                  {tableRow.plan.shipAmount == null ? '—' : exactMoney(tableRow.plan.shipAmount)} /{' '}
+                  {tableRow.plan.corrPlanAmount == null
+                    ? '—'
+                    : exactMoney(tableRow.plan.corrPlanAmount)}
+                </small>
+              )}
             </div>
-          ),
+          );
+        },
       },
     );
 
@@ -2619,11 +2900,36 @@ const RegionalApprovalWorkbench: React.FC<{
     },
   });
 
+  if (dimension === 'customer' && detailClient.skuQuotes)
+    liveColumns.push({
+      title: t('common.assistantSurface.regionalApproval.addSku.title'),
+      width: 116,
+      render: (_, record) =>
+        record.kind === 'plan' &&
+        !record.members &&
+        !sourceTypeReadOnly(record.plan) &&
+        inlineSkuAccess(record.plan).canAdd ? (
+          <Button
+            size="small"
+            onClick={() => {
+              setCategoryComparison(false);
+              selectLivePlanContext(record.plan);
+              setFocusedLivePlanId(record.plan.planId);
+              setInlinePlanId(record.plan.planId);
+              setSkuAdditionFocus((current) => ({
+                planId: record.plan.planId,
+                request: (current?.request ?? 0) + 1,
+              }));
+            }}
+          >
+            {t('common.assistantSurface.regionalApproval.addSku.title')}
+          </Button>
+        ) : null,
+    });
+
   const hasReturnedSelection = selectedLiveRows.some((row) => row.status >= 6 && row.status <= 9);
   const submissionItems = (): SalesPlanSubmissionItem[] =>
     selectedLiveRows.flatMap((row): SalesPlanSubmissionItem[] => {
-      const label =
-        projectRegionalApprovalLiveDimension(row, dimension).name ?? row.dealerName ?? row.planId;
       const period = liveQuery.periods.find(
         (period) => period.periodId === row.periodId && period.planTypeCode === row.planTypeCode,
       );
@@ -2635,7 +2941,6 @@ const RegionalApprovalWorkbench: React.FC<{
             planId: row.planId,
             versionId: row.versionId,
             row,
-            label,
             period,
             reason: t('common.assistantSurface.regionalApproval.liveSubmit.terminalSkipped'),
           },
@@ -2647,44 +2952,56 @@ const RegionalApprovalWorkbench: React.FC<{
                 kind: 'resubmit',
                 planId: row.planId,
                 versionId: row.versionId,
-                label,
                 period,
                 row,
                 approvalRole: liveStageFilter,
                 pendingValues: livePendingValues[row.planId],
+                pendingAddedSkus: pendingAdditions(row, draftRoleFor(row)),
               },
             ]
           : [];
       }
-      const access = liveActionAccessFor(row, 'APPROVE');
-      return access && !liveActionDisabledReason(row, 'APPROVE')
+      const approval = batchApprovalFor(row);
+      if (approval.deniedRole)
+        return [
+          {
+            kind: 'skip',
+            planId: row.planId,
+            versionId: row.versionId,
+            row,
+            period,
+            reason: t('common.assistantSurface.regionalApproval.liveSubmit.permissionSkipped', {
+              stage: t(stageLabelKey(approval.deniedRole)),
+            }),
+          },
+        ];
+      return approval.access
         ? [
             {
               kind: 'approve',
               planId: row.planId,
               versionId: row.versionId,
-              label,
               row,
               period,
-              access,
-              pendingValues: livePendingValues[row.planId],
+              access: approval.access,
+              pendingValues: approval.pendingValues,
+              pendingAddedSkus: approval.pendingAddedSkus,
             },
           ]
         : [];
     });
   const selectedSubmissionItems = submissionItems();
+  const hasCompleteSubmissionSelection =
+    selectedSubmissionItems.filter((item) => item.row.status !== 5 && item.row.status !== 10)
+      .length === selectedPendingActionRows.length;
   const resubmitDisabledReason = !onSubmitBatch
     ? t('common.assistantSurface.regionalApproval.liveSubmit.disabled.entryUnavailable')
-    : selectedSubmissionItems.filter((item) => item.kind !== 'skip').length !==
-        selectedPendingActionRows.length
+    : !hasCompleteSubmissionSelection
       ? t('common.assistantSurface.regionalApproval.liveSubmit.disabled.sourceAuthority')
       : undefined;
   const primaryActionDisabledReason =
     batchDisabledReason('APPROVE') ??
-    (onSubmitBatch &&
-    selectedLiveRows.length > 1 &&
-    selectedSubmissionItems.filter((item) => item.kind !== 'skip').length !==
-      selectedPendingActionRows.length
+    (onSubmitBatch && selectedLiveRows.length > 1 && !hasCompleteSubmissionSelection
       ? 'missingAuthority'
       : undefined);
   const approvalActionButtons = (
@@ -2788,7 +3105,7 @@ const RegionalApprovalWorkbench: React.FC<{
         key={`${activeLiveActionRow.versionId}:${liveActionKind}`}
         visible={liveActionVisible}
         onBusyChange={setLiveActionBusy}
-        onPendingChange={setLiveActionPending}
+        onPendingChange={updateLivePending}
         embedded={false}
         autoSubmitApproval={liveActionKind === 'APPROVE'}
         row={activeLiveActionRow}
@@ -2799,6 +3116,7 @@ const RegionalApprovalWorkbench: React.FC<{
         approvalStages={liveAction.approvalStages}
         evidence={liveAction.evidence}
         pendingValues={liveAction.pendingValues}
+        pendingAddedSkus={(role) => pendingAdditions(activeLiveActionRow, role)}
         onPermissionDenied={(versionId) =>
           setPermissionDeniedVersions((current) => new Set(current).add(versionId))
         }
@@ -2818,6 +3136,7 @@ const RegionalApprovalWorkbench: React.FC<{
             if (!verifySavedSalesPlan(before, after, request, receipt))
               throw new Error('Save readback mismatch');
           } else {
+            discardSkuAdditions(activeLiveActionRow);
             setLiveActionReceipts((current) => ({ ...current, [receipt.versionId]: receipt }));
           }
           setLiveAuthorityContext(
@@ -2828,7 +3147,18 @@ const RegionalApprovalWorkbench: React.FC<{
           refreshLiveAuthority();
         }}
         onRefresh={refreshLiveAuthority}
-        // 退回/通过只要没被服务端受理，勾选立刻收掉：留着会让人以为这批还能直接再点一次。
+        onResultConfirmed={() => {
+          discardSkuAdditions(activeLiveActionRow);
+          setLivePendingValues((current) =>
+            Object.fromEntries(
+              Object.entries(current).filter(([id]) => id !== activeLiveActionRow.planId),
+            ),
+          );
+          setSelectedRowIds([]);
+          setLiveActionPending(false);
+          setLivePendingMessage('');
+          refreshLiveAuthority();
+        }}
         onAttemptFailed={() => setSelectedRowIds([])}
         onClose={(pending) => {
           if (pending) setLiveActionVisible(false);
@@ -2840,7 +3170,6 @@ const RegionalApprovalWorkbench: React.FC<{
       />
     ) : null;
 
-  /** 多选批量审批：逐笔提交并逐笔回报结果，成功的先刷新权威队列，失败的保留在弹窗里。 */
   const liveBatchActionDialog =
     batchAction && liveActionsEnabled ? (
       <RegionalApprovalBatchActionDialog
@@ -2849,11 +3178,22 @@ const RegionalApprovalWorkbench: React.FC<{
         items={batchAction.items}
         t={t}
         client={liveActionClient}
+        onPendingChange={updateBatchPending}
         onPermissionDenied={(versionId) =>
           setPermissionDeniedVersions((current) => new Set(current).add(versionId))
         }
         onCompleted={async (outcomes: readonly BatchActionOutcome[]) => {
-          if (outcomes.some((outcome) => outcome.status === 'success')) refreshLiveAuthority();
+          const succeeded = new Set(
+            outcomes
+              .filter((outcome) => outcome.status === 'success')
+              .map((outcome) => outcome.planId),
+          );
+          if (succeeded.size) {
+            for (const { row } of batchAction.items) {
+              if (succeeded.has(row.planId)) discardSkuAdditions(row);
+            }
+            refreshLiveAuthority();
+          }
         }}
         onClose={(pending) => {
           if (pending) {
@@ -2875,8 +3215,8 @@ const RegionalApprovalWorkbench: React.FC<{
           candidate.currentVersion.planId === row.planId &&
           candidate.currentVersion.id === row.versionId,
       );
-    if (!detail) return { detail: undefined, role: undefined, canEdit: false };
-    // 能编辑/审批的角色只来自账号角色；没有审批角色时只能靠服务端给的详情可读能力。
+    if (!detail) return { detail: undefined, role: undefined, canEdit: false, canAdd: false };
+
     const accessRoles = liveActionRolesFor();
     const editableRole = accessRoles
       .map((candidate) => ({
@@ -2885,20 +3225,33 @@ const RegionalApprovalWorkbench: React.FC<{
       }))
       .find(
         ({ access }) =>
-          access?.allowedActions.includes('SAVE') || access?.allowedActions.includes('APPROVE'),
+          access?.allowedActions.includes('SAVE') ||
+          access?.allowedActions.includes('APPROVE') ||
+          access?.allowedActions.includes('REJECT'),
       );
     const actionContextAllowsEdit = detail.actionContext?.allowedActions.some(
-      (action) => action === 'SAVE' || action === 'APPROVE',
+      (action) => action === 'SAVE' || action === 'APPROVE' || action === 'REJECT',
     );
+    const returned =
+      row.status >= 6 && row.status <= 9 && !salesPlanVersionEvidenceStale(detail, row);
+    const canResubmit =
+      returned && salesPlanCanResubmit(detail.currentVersion, roleStages, currentUserId);
     const returnedDraftEditable =
-      row.status >= 6 &&
-      row.status <= 9 &&
-      accessRoles.some((role) => role !== 'customer' && roleStages.includes(role)) &&
-      !salesPlanVersionEvidenceStale(detail, row);
+      returned && accessRoles.some((role) => role !== 'customer' && roleStages.includes(role));
+    const submitActions =
+      editableRole?.access?.allowedActions ?? detail.actionContext?.allowedActions;
     return {
       detail,
-      role: editableRole?.candidate ?? liveStageFilter ?? roleStages[0],
-      canEdit: Boolean(editableRole || actionContextAllowsEdit || returnedDraftEditable),
+      role: canResubmit
+        ? draftRoleFor(row)
+        : (editableRole?.candidate ?? liveStageFilter ?? roleStages[0]),
+      canEdit: Boolean(
+        editableRole || actionContextAllowsEdit || returnedDraftEditable || canResubmit,
+      ),
+      canAdd:
+        canResubmit ||
+        (!returned &&
+          Boolean(submitActions?.some((action) => action === 'APPROVE' || action === 'REJECT'))),
     };
   };
 
@@ -2914,23 +3267,6 @@ const RegionalApprovalWorkbench: React.FC<{
     for (const [planId, values] of Object.entries(changes)) {
       const row = liveRows.find((plan) => plan.planId === planId);
       if (!row) continue;
-      const skus = currentSkusByPlan[planId];
-      if (!skus) continue;
-      const pending = { ...livePendingValues[planId], ...values };
-      const quantities = skus.map(
-        (sku) =>
-          pending[String(sku.skuCode)] ??
-          salesPlanEditableQuantity(sku, row.status, row.planTypeCode, liveStageFilter) ??
-          String(sku.qty),
-      );
-      const amounts = skus.map((sku, index) =>
-        multiplyExactDecimals(quantities[index], String(sku.price)),
-      );
-      if (amounts.every((amount): amount is string => amount !== undefined))
-        handleLiveAdjustmentMetrics(planId, {
-          quantity: addExactDecimals(quantities),
-          amount: addExactDecimals(amounts),
-        });
       if (conversationId) {
         const key = liveInputKey(conversationId, planId, row.versionId, inlineSkuAccess(row).role);
         setViewState((current) => ({
@@ -2946,6 +3282,13 @@ const RegionalApprovalWorkbench: React.FC<{
       className={styles.root}
       aria-label={t('common.assistantSurface.regionalApproval.ariaLabel')}
       data-testid="regional-approval-workbench"
+      data-sales-plan-shipments={
+        liveQuery.queueState.status !== 'success'
+          ? undefined
+          : liveQuery.shipmentRecords || !hasPendingShipmentRows
+            ? 'settled'
+            : 'loading'
+      }
     >
       <h1
         style={{
@@ -2969,7 +3312,7 @@ const RegionalApprovalWorkbench: React.FC<{
           {null}
         </div>
         <div className={styles.headerRight}>
-          {/* 流程图默认收起：收起态只在标题行右侧留一个「当前节点」入口，点开才占一整行。 */}
+          {}
           <Button
             type="text"
             size="small"
@@ -3013,7 +3356,11 @@ const RegionalApprovalWorkbench: React.FC<{
                     dropdownMenuClassName={styles.brandSelectMenu}
                     value={liveQuery.selectedPeriodMonth}
                     aria-label={t('common.assistantSurface.regionalApproval.query.periodSelect')}
-                    placeholder={t('common.assistantSurface.regionalApproval.query.noPeriod')}
+                    placeholder={t(
+                      liveQuery.periodsState.status === 'loading'
+                        ? 'common.loading'
+                        : 'common.assistantSurface.regionalApproval.query.noPeriodPlaceholder',
+                    )}
                     renderFormat={(_option, value) =>
                       value == null ? '' : formatPlanMonthLabel(String(value))
                     }
@@ -3246,7 +3593,11 @@ const RegionalApprovalWorkbench: React.FC<{
                       size="small"
                       checked={categoryComparison}
                       aria-label={t('common.assistantSurface.regionalApproval.categoryComparison')}
-                      onChange={setCategoryComparison}
+                      onChange={(checked) => {
+                        setCategoryComparison(checked);
+                        setExpandedLiveGroups([]);
+                        setInlinePlanId(undefined);
+                      }}
                     />
                     <span>{t('common.assistantSurface.regionalApproval.categoryComparison')}</span>
                   </label>
@@ -3334,11 +3685,10 @@ const RegionalApprovalWorkbench: React.FC<{
                 <Button
                   size="small"
                   icon={<Download size={14} />}
-                  disabled={skuReviewOpen || liveQuery.queueState.status !== 'success'}
                   onClick={() => void exportQueue()}
                   loading={exporting}
-                  aria-label={t('common.assistantSurface.regionalApproval.toolbar.exportPage')}
-                  title={t('common.assistantSurface.regionalApproval.toolbar.exportPage')}
+                  aria-label={t('common.assistantSurface.regionalApproval.toolbar.exportAll')}
+                  title={t('common.assistantSurface.regionalApproval.toolbar.exportAll')}
                 />
                 {!skuReviewOpen ? (
                   <div className={styles.approvalToolbarActions}>{approvalActionButtons}</div>
@@ -3459,7 +3809,7 @@ const RegionalApprovalWorkbench: React.FC<{
                   </Select>
                 </div>
                 {null}
-                {/* 删掉「组织范围」标题行后，状态标签跟查询/重置放在同一格，不丢信息也不挤占筛选列。 */}
+                {}
                 <div className={styles.filterActions}>
                   {null}
                   {liveFiltersDirty ? (
@@ -3492,20 +3842,17 @@ const RegionalApprovalWorkbench: React.FC<{
           liveQuery.selectedPeriodMonth ? (
             <RegionalSkuReview
               plans={allLiveRows}
+              detailLoadId={detailLoadId}
               month={liveQuery.selectedPeriodMonth}
               role={liveStageFilter}
-              revision={liveQuery.refreshing ? 1 : 0}
               pendingValues={livePendingValues}
               t={t}
               onSnapshot={setSkuReviewSnapshot}
             />
           ) : (
             <div ref={tableViewportRef} className={styles.tableViewport}>
-              <div
-                className={styles.querySpin}
-                aria-busy={liveQuery.queueState.status === 'loading' || liveCategoriesLoading}
-              >
-                {liveQuery.queueState.status === 'loading' || liveCategoriesLoading ? (
+              <div className={styles.querySpin} aria-busy={showQueueSkeleton}>
+                {showQueueSkeleton ? (
                   <DashboardTableSkeleton label="销售计划加载中" embedded />
                 ) : (
                   <>
@@ -3541,10 +3888,7 @@ const RegionalApprovalWorkbench: React.FC<{
                       <Table
                         rowKey="tableRowId"
                         onRow={(record) => ({
-                          'data-page-target': (record.kind === 'plan' && record.members
-                            ? record.members
-                            : [record.plan]
-                          )
+                          'data-page-target': (record.members ?? [record.plan])
                             .map((plan) => `row:${plan.planId}`)
                             .join('\n'),
                           'data-page-label': [
@@ -3561,7 +3905,8 @@ const RegionalApprovalWorkbench: React.FC<{
                         tableLayoutFixed
                         indentSize={20}
                         expandedRowRender={(record) => {
-                          if (record.kind === 'plan' && record.members)
+                          if (categoryComparison && record.kind === 'plan') return null;
+                          if (record.members)
                             return (
                               <GroupSkuSummary
                                 key={`${record.tableRowId}:${liveStageFilter ?? 'all'}`}
@@ -3573,7 +3918,13 @@ const RegionalApprovalWorkbench: React.FC<{
                                   skuCount:
                                     currentSkusByPlan[member.planId]?.length ?? member.skuCount,
                                 }))}
+                                categoryName={
+                                  record.kind === 'category'
+                                    ? record.category.categoryName
+                                    : undefined
+                                }
                                 skusByPlan={currentSkusByPlan}
+                                previousAdjustmentsByPlan={currentPreviousAdjustmentMetrics}
                                 loading={liveCategoriesLoading}
                                 failed={liveCategoriesError}
                                 onRetry={refreshLiveAuthority}
@@ -3612,14 +3963,43 @@ const RegionalApprovalWorkbench: React.FC<{
                               />
                             );
                           const access = inlineSkuAccess(record.plan);
+                          const inlineRow = {
+                            ...record.plan,
+                            status:
+                              versionMetrics[record.plan.planId]?.status ?? record.plan.status,
+                            versionId:
+                              versionMetrics[record.plan.planId]?.versionId ??
+                              record.plan.versionId,
+                          };
+                          const additionKey = skuAdditionKey(inlineRow, access.role);
                           return (
                             <InlineSkuDetails
+                              additionFocusRequest={
+                                skuAdditionFocus?.planId === record.plan.planId
+                                  ? skuAdditionFocus.request
+                                  : undefined
+                              }
+                              initialAdditions={pendingSkuAdditions.current.get(additionKey)}
+                              onAdditionsChange={(items) =>
+                                pendingSkuAdditions.current.set(additionKey, items)
+                              }
+                              onPricedAdditionsChange={(items) =>
+                                setPricedDraftAdditions((current) =>
+                                  JSON.stringify(current[additionKey]) === JSON.stringify(items)
+                                    ? current
+                                    : { ...current, [additionKey]: items },
+                                )
+                              }
                               orderType={orderType}
                               loading={liveCategoriesLoading}
                               unavailable={
                                 !liveCategoriesLoading && !currentSkusByPlan[record.plan.planId]
                               }
                               selectedSkus={currentSkusByPlan[record.plan.planId]}
+                              previousAdjustments={
+                                currentPreviousAdjustmentMetrics[record.plan.planId]
+                                  ?.previousAdjustments
+                              }
                               key={
                                 conversationId
                                   ? liveInputKey(
@@ -3645,33 +4025,29 @@ const RegionalApprovalWorkbench: React.FC<{
                                   : undefined
                               }
                               onInputChange={
-                                conversationId
-                                  ? (changes) => {
-                                      const key = liveInputKey(
-                                        conversationId,
-                                        record.plan.planId,
-                                        versionMetrics[record.plan.planId]?.versionId ??
-                                          record.plan.versionId,
-                                        access.role,
-                                      );
-                                      setViewState((current) => ({
-                                        ...current,
-                                        liveInputs: {
-                                          ...current.liveInputs,
-                                          [key]: { ...current.liveInputs?.[key], ...changes },
-                                        },
-                                      }));
-                                    }
-                                  : undefined
+                                orderType === 'M'
+                                  ? (changes) =>
+                                      handleGroupPendingValues({ [record.plan.planId]: changes })
+                                  : conversationId
+                                    ? (changes) => {
+                                        const key = liveInputKey(
+                                          conversationId,
+                                          record.plan.planId,
+                                          versionMetrics[record.plan.planId]?.versionId ??
+                                            record.plan.versionId,
+                                          access.role,
+                                        );
+                                        setViewState((current) => ({
+                                          ...current,
+                                          liveInputs: {
+                                            ...current.liveInputs,
+                                            [key]: { ...current.liveInputs?.[key], ...changes },
+                                          },
+                                        }));
+                                      }
+                                    : undefined
                               }
-                              row={{
-                                ...record.plan,
-                                status:
-                                  versionMetrics[record.plan.planId]?.status ?? record.plan.status,
-                                versionId:
-                                  versionMetrics[record.plan.planId]?.versionId ??
-                                  record.plan.versionId,
-                              }}
+                              row={inlineRow}
                               t={t}
                               detail={sourceTypeReadOnly(record.plan) ? undefined : access.detail}
                               approvalRole={access.role}
@@ -3680,20 +4056,13 @@ const RegionalApprovalWorkbench: React.FC<{
                                 access.canEdit &&
                                 !sourceTypeReadOnly(record.plan)
                               }
-                              categoryName={
-                                record.kind === 'category'
-                                  ? record.category.categoryName
-                                  : undefined
-                              }
-                              onMetricsChange={
+                              canAdd={
                                 record.kind === 'plan' &&
-                                !record.members &&
+                                access.canAdd &&
                                 !sourceTypeReadOnly(record.plan)
-                                  ? (metrics) =>
-                                      handleLiveAdjustmentMetrics(record.plan.planId, metrics)
-                                  : undefined
                               }
                               onPendingValuesChange={
+                                orderType === 'Z' &&
                                 record.kind === 'plan' &&
                                 !record.members &&
                                 !sourceTypeReadOnly(record.plan)
@@ -3711,8 +4080,7 @@ const RegionalApprovalWorkbench: React.FC<{
                             />
                           );
                         }}
-                        // V1.8 #10：去掉行首独立展开箭头，展开/收起统一走组织名称；这里只保留展开能力。
-                        // 宽度必须给非 0 值：Arco 计算固定列偏移时用 `width || 40`，给 0 会被当成 40，左列会压掉 40px。
+
                         expandProps={{ width: 1, icon: () => null }}
                         expandedRowKeys={expandedLiveRowKeys}
                         onExpandedRowsChange={setExpandedLiveGroups}
@@ -3725,13 +4093,21 @@ const RegionalApprovalWorkbench: React.FC<{
                         }
                         rowSelection={{
                           type: 'checkbox',
-                          checkAll: false,
+                          checkAll: true,
                           fixed: pinLiveColumns,
                           columnWidth: 40,
                           selectedRowKeys: selectedLiveTableRowIds,
+                          onSelectAll: (selected) => {
+                            if (selected) return;
+                            const pageKeys = new Set([
+                              ...liveTableRowById.keys(),
+                              ...liveRows.map((row) => row.planId),
+                            ]);
+                            setSelectedRowIds((current) =>
+                              current.filter((id) => !pageKeys.has(id)),
+                            );
+                          },
                           onChange: (keys) => {
-                            // 分组行的勾选状态是「组内成员全部选中」的派生结果，不能按 key 是否存在直接重算：
-                            // 取消分组时只去掉分组 key，成员计划还在选，下一次渲染又把分组派生成勾选，表现为取消不掉。
                             const next = new Set(keys.map(String));
                             const displayed = new Set(selectedLiveTableRowIds);
                             const planIds = new Set(selectedRowIds);
@@ -3749,8 +4125,7 @@ const RegionalApprovalWorkbench: React.FC<{
                             for (const key of displayed) {
                               if (next.has(key)) continue;
                               const row = liveTableRowById.get(key);
-                              // 分组行只有在成员仍全部保留时才是「用户取消了整个分组」；
-                              // 否则它只是成员变化引起的派生取消，交给成员自己的 key 处理。
+
                               if (row?.kind === 'plan' && row.members?.length) {
                                 const members = row.members.map((member) => member.planId);
                                 if (!members.every((planId) => next.has(planId))) continue;
@@ -3762,8 +4137,6 @@ const RegionalApprovalWorkbench: React.FC<{
                             setSelectedRowIds([...planIds]);
                           },
                           checkboxProps: (row) => ({
-                            // 只要行里有能提交或退回的计划就允许勾选；整行都不可操作才置灰，
-                            // 保证「能勾上的行，按钮一定点得动」。
                             disabled: !liveRowSelectable(row),
                           }),
                         }}
@@ -3857,10 +4230,15 @@ const RegionalApprovalWorkbench: React.FC<{
       </Modal>
 
       {liveActionDialog}
-      {((liveActionPlanId && !liveActionVisible) || (batchAction && !batchActionVisible)) && (
+      {((liveActionPlanId && !liveActionVisible && livePendingMessage) ||
+        (batchAction && !batchActionVisible && batchPendingMessage)) && (
         <Alert
           type="warning"
-          content={t('common.assistantSurface.regionalApproval.liveSubmit.pendingNotice')}
+          content={
+            liveActionPlanId && !liveActionVisible && livePendingMessage
+              ? livePendingMessage
+              : batchPendingMessage
+          }
           action={
             <Button
               onClick={() => {
@@ -3891,14 +4269,14 @@ const SalesPlanWorkbench: React.FC<React.ComponentProps<typeof RegionalApprovalW
     [props.onContextChange],
   );
   const host = useWorkbenchHost();
-  const orderHost = useMemo(
+  const orderHost = useMemo<ReturnType<typeof useWorkbenchHost>>(
     () => ({
       ...host,
       salesPlan: {
         ...host.salesPlan,
         list: {
-          invoke: (query: Parameters<typeof host.salesPlan.list.invoke>[0]) =>
-            host.salesPlan.list.invoke({ ...query, orderType }),
+          invoke: (query, onPlanPage) =>
+            host.salesPlan.list.invoke({ ...query, orderType }, onPlanPage),
         },
       },
     }),
@@ -3942,6 +4320,7 @@ const SalesPlanWorkbench: React.FC<React.ComponentProps<typeof RegionalApprovalW
     <WorkbenchHostProvider value={orderHost}>
       <RegionalApprovalWorkbench
         {...props}
+        reportClient={host.salesPlan}
         key={orderType}
         orderType={orderType}
         stateScope={orderType === 'M' ? props.stateScope : `${props.stateScope}:correction`}

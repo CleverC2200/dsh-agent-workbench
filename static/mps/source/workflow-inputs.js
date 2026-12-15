@@ -1,17 +1,32 @@
+import { delistedReportIssues } from './delisted-report.js';
+import { canonicalBaseName, latestTransferSnapshot } from './relations.js';
 import {
   sourceDimensions,
   sourceProductMappings,
   createSourceProductMatcher,
+  createHistoryDependentLookup,
 } from './source-projections.js';
-import { buildCategoryDemand } from './category-demand.js';
+import { buildCategoryDemand, demandShipmentQuantity } from './category-demand.js';
+import { mpsPoolExceptions } from 'dsh-agent-manage/mps-compute/pool-exceptions';
+import { buildDemandDiagnostics } from './demand-diagnostics.js';
 import { computeMpsWorkflow, previousFiscalYear } from 'dsh-agent-manage/mps-compute/workflow';
 import { solveMpsPlan } from 'dsh-agent-manage/mps-compute/plan';
 import { buildPlanSources, resolveWeightPairs } from './plan-inputs.js';
 import { attachPlanReport } from './plan-diagnostics.js';
-import { inventoryVersionOrder, selectedInventoryMonth } from './inventory-selection.js';
+import {
+  inventoryVersionOrder,
+  selectedInventoryMonth,
+  selectedInventoryBusinessDate,
+} from './inventory-selection.js';
 import { buildCapacityReport } from 'dsh-agent-manage/mps-compute/capacity-report';
 import { productionCalendarDays } from './production-calendar.js';
-import { canonicalBaseName } from './relations.js';
+import { buildProductScope } from './product-scope.js';
+import { isCalendarMonthEnd, isClosedBusinessMonth } from './business-date.js';
+import {
+  inventoryMovementFields,
+  resolveInventoryMovement,
+  inventoryMovementStatus,
+} from './inventory-movements.js';
 
 const number = (value) => {
   if (
@@ -25,8 +40,29 @@ const number = (value) => {
   return Number.isFinite(result) && Math.abs(result) <= Number.MAX_SAFE_INTEGER ? result : null;
 };
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
+const historyWarningMessages = (warnings) => [
+  ...new Set(
+    (warnings ?? []).map((warning) => {
+      const message = text(warning) || text(warning?.message);
+      const code = text(warning?.code);
+      return (
+        message ||
+        (code === 'METRIC_VALUE_UNAVAILABLE'
+          ? '部分指标未返回有效值（METRIC_VALUE_UNAVAILABLE）'
+          : code) ||
+        '来源返回警告，未提供说明'
+      );
+    }),
+  ),
+];
 const demo = (value) => /demo|演示|原型/i.test(String(value ?? ''));
 const rowKey = (row) => JSON.stringify([row.base, row.code]);
+const inventoryKey = (row) => JSON.stringify([row.month, row.base, row.code]);
+const inventoryIdentity = (row) => ({
+  ...row,
+  base: canonicalBaseName(row.base),
+  code: text(row.code),
+});
 function productHistoryMappings(products, raw) {
   const sources = new Map();
   for (const row of raw ?? []) {
@@ -48,7 +84,9 @@ function productHistoryMappings(products, raw) {
       byBase.set(base, [...(byBase.get(base) ?? []), row]);
     }
     const specific = [...byBase].map(([base, rows]) => {
-      const factors = rows.map((row) => number(row.replace_num));
+      const factors = rows.map((row) =>
+        row.replace_num == null || row.replace_num === '' ? 1 : number(row.replace_num),
+      );
       const unique = new Set(factors);
       return {
         ...product,
@@ -75,13 +113,128 @@ const sourceIssues = (draft, source, month) => {
   ];
 };
 
-export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation) {
-  const context = { id: draft.id, name: draft.name, month: draft.month };
-  const categoryComputation = buildCategoryDemand(draft, shipmentSnapshot);
+function workflowReportInputs(draft) {
+  const reportColumn = draft.pull === 'monthly' ? '月初数量' : '纠偏数量';
+  const readQuantity = (rows, column) =>
+    (rows ?? []).map((row) => ({
+      month: text(row['月份']),
+      base: canonicalBaseName(row['基地']),
+      code: text(row['产品编码']),
+      name: text(row['产品名称']),
+      category: text(row['大类']),
+      quantity: number(row[column]),
+    }));
+  const availableQuantity = (source, column) =>
+    readQuantity(draft[source], column).map((row) => ({
+      ...row,
+      quantity: sourceIssues(draft, source, row.month).length ? null : row.quantity,
+    }));
+  const reportIssues = (() => {
+    const source = draft.reportSource === 'business' ? 'planRates' : 'report';
+    const issues = sourceIssues(draft, source, draft.month);
+    return source === 'planRates' && draft.planRatesRead?.status !== 'ready' && !issues.length
+      ? ['销售提报占比尚未同步']
+      : issues;
+  })();
+  const planRows = (draft.planRates ?? []).filter((row) => row['月份'] === draft.month);
+  const namedRowsByCode = Map.groupBy(
+    planRows.filter((row) => text(row['产品编码']) && text(row['产品名称'])),
+    (row) => text(row['产品编码']),
+  );
+  const basePlanRows = planRows.filter((row) => row['维度类型'] === '基地+产品');
+  const planKeys = new Map();
+  for (const row of basePlanRows) {
+    const key = JSON.stringify([text(row['月份']), text(row['基地']), text(row['产品编码'])]);
+    planKeys.set(key, (planKeys.get(key) ?? 0) + 1);
+  }
+  const submittedReport = availableQuantity('report', reportColumn)
+    .filter((row) => row.month === draft.month)
+    .map((row) => ({
+      ...row,
+      name:
+        row.name ||
+        [
+          ...new Set((namedRowsByCode.get(row.code) ?? []).map((plan) => text(plan['产品名称']))),
+        ].join('；'),
+    }));
+  const reportBasis =
+    draft.reportSource === 'business'
+      ? basePlanRows.map((row) => ({
+          month: text(row['月份']),
+          base: canonicalBaseName(row['基地']),
+          code: text(row['产品编码']),
+          name: text(row['产品名称']),
+          category: text(row['大类']),
+          group: text(row['物料组']),
+          series: text(row['系列']),
+          quantity:
+            reportIssues.length ||
+            planKeys.get(
+              JSON.stringify([text(row['月份']), text(row['基地']), text(row['产品编码'])]),
+            ) !== 1
+              ? null
+              : number(row['当前维度计划量']),
+        }))
+      : submittedReport;
+  const submittedKeys = new Set(submittedReport.map(rowKey));
+  const poolReport = [
+    ...submittedReport,
+    ...reportBasis.filter((row) => !submittedKeys.has(rowKey(row))),
+  ];
+  return { reportBasis, poolReport, reportIssues };
+}
+
+function workflowProducts(draft, mappings) {
+  return demo(draft.productSource)
+    ? []
+    : productHistoryMappings(
+        mappings.map((row) => ({
+          base: canonicalBaseName(row['基地']),
+          code: text(row['产品编码']),
+          name: text(row['产品名称']),
+          category: text(row['大类']),
+          series: text(row['系列']),
+          group: text(row['物料组']),
+          ...(text(row['老品编码']) ? { historyCode: text(row['老品编码']) } : {}),
+        })),
+        draft.productRaw,
+      );
+}
+
+export function submittedPoolExceptions(draft) {
+  return mpsPoolExceptions({
+    context: { id: draft.id, name: draft.name, month: draft.month },
+    products: workflowProducts(draft, sourceProductMappings(draft.products, draft.productRaw)),
+    report: workflowReportInputs(draft).poolReport,
+    history: [],
+    openingInventory: [],
+    capacities: [],
+  });
+}
+
+export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation, categorySources) {
+  const adjustedDemandKeys = new Set(
+    (draft.adjustments?.quantities ?? [])
+      .filter((entry) => entry.kind === 'base-sku')
+      .map((entry) => JSON.stringify([entry.month, entry.base, entry.code])),
+  );
+  const categoryComputation = buildCategoryDemand(
+    draft,
+    shipmentSnapshot,
+    undefined,
+    categorySources,
+  );
+  const context = {
+    id: draft.id,
+    name: draft.name,
+    month: draft.month,
+    ...(categoryComputation.festival ? { festival: categoryComputation.festival } : {}),
+  };
   const excludedShipments = categoryComputation.shipmentScope.excluded;
   const excludedShipmentKeys = new Set(excludedShipments.map(rowKey));
   const mappings = sourceProductMappings(draft.products, draft.productRaw);
   const sourceMatcher = createSourceProductMatcher(mappings);
+  const historyDependents = createHistoryDependentLookup(mappings);
   const excludedCodes = new Set(excludedShipments.map((row) => row.code));
   const participatingCodes = new Set(
     (shipmentSnapshot?.rows ?? [])
@@ -89,9 +242,10 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation)
       .map((row) => row.code),
   );
   const includedShipment = (row) => {
-    const matched = sourceMatcher(row.code, row.base);
-    const codes = matched.currentCode
-      ? [matched.currentCode]
+    if (!excludedShipmentKeys.size) return true;
+    const currentCode = sourceMatcher(row.code, row.base).currentCode;
+    const codes = currentCode
+      ? [currentCode]
       : mappings
           .filter(
             (product) => (product['老品编码'] || product.replacement_material_code) === row.code,
@@ -102,93 +256,52 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation)
       ? codes.some((code) => !excludedShipmentKeys.has(rowKey({ base: row.base, code })))
       : codes.some((code) => !excludedCodes.has(code) || participatingCodes.has(code));
   };
-  const reportColumn = draft.pull === 'monthly' ? '月初数量' : '纠偏数量';
-  const readQuantity = (rows, column) =>
-    (rows ?? []).map((row) => ({
-      month: text(row['月份']),
-      base: text(row['基地']),
-      code: text(row['产品编码']),
-      category: text(row['大类']),
-      quantity: number(row[column]),
-    }));
-  const availableQuantity = (source, column) =>
-    readQuantity(draft[source], column).map((row) => ({
-      ...row,
-      quantity: sourceIssues(draft, source, row.month).length ? null : row.quantity,
-    }));
   const months = Array.from({ length: 3 }, (_, offset) => {
     const date = new Date(`${draft.month}-01T00:00:00Z`);
     date.setUTCMonth(date.getUTCMonth() + offset);
     return date.toISOString().slice(0, 7);
   });
-  const reportIssues = () => {
-    const source = draft.reportSource === 'business' ? 'planRates' : 'report';
-    const issues = sourceIssues(draft, source, draft.month);
-    return source === 'planRates' && draft.planRatesRead?.status !== 'ready' && !issues.length
-      ? ['销售提报占比尚未同步']
-      : issues;
-  };
-  const planKeys = new Map();
-  for (const row of draft.planRates ?? []) {
-    if (row['维度类型'] !== '基地+产品' || row['月份'] !== draft.month) continue;
-    const key = JSON.stringify([text(row['月份']), text(row['基地']), text(row['产品编码'])]);
-    planKeys.set(key, (planKeys.get(key) ?? 0) + 1);
-  }
-  const report =
-    draft.reportSource === 'business'
-      ? (draft.planRates ?? [])
-          .filter((row) => row['维度类型'] === '基地+产品' && row['月份'] === draft.month)
-          .map((row) => ({
-            month: text(row['月份']),
-            base: text(row['基地']),
-            code: text(row['产品编码']),
-            quantity:
-              reportIssues().length ||
-              planKeys.get(
-                JSON.stringify([text(row['月份']), text(row['基地']), text(row['产品编码'])]),
-              ) !== 1
-                ? null
-                : number(row['当前维度计划量']),
-          }))
-          .filter(includedShipment)
-      : availableQuantity('report', reportColumn).filter(
-          (row) => row.month === draft.month && includedShipment(row),
-        );
-  const annualIssues = () => {
-    const period = previousFiscalYear(draft.month);
-    const data = draft.historyAnnual?.periods?.find(
-      (entry) => entry.start === period.start && entry.end === period.end,
-    );
-    const issues = sourceIssues(draft, 'historyAnnual');
-    return [
-      ...issues,
-      ...(data?.error
-        ? [data.error]
-        : !data || (draft.historyAnnualRead?.status !== 'ready' && !issues.length)
-          ? ['尚未读取上一完整财年的发货数量']
-          : []),
-    ];
-  };
-  const history = months
-    .flatMap((month) => {
-      const period = previousFiscalYear(draft.month);
-      const data = draft.historyAnnual?.periods?.find(
-        (entry) => entry.start === period.start && entry.end === period.end,
-      );
-      const issues = annualIssues();
-      return (data?.rows ?? []).map((row) => ({
-        month,
-        base: text(row['基地']),
-        code: text(row['产品编码']),
-        category: text(row['大类']),
-        quantity: issues.length ? null : number(row['数量']),
-      }));
-    })
-    .filter(includedShipment);
+  const { reportBasis, poolReport, reportIssues } = workflowReportInputs(draft);
+  const report = reportBasis.filter(includedShipment);
+  const fiscal = previousFiscalYear(draft.month);
+  const annualData = draft.historyAnnual?.periods?.find(
+    (entry) => entry.start === fiscal.start && entry.end === fiscal.end,
+  );
+  const annualSourceIssues = sourceIssues(draft, 'historyAnnual');
+  const annualReady = ['ready', 'partial'].includes(draft.historyAnnualRead?.status);
+  const annualIssues = [
+    ...annualSourceIssues,
+    ...(annualData?.metadata?.partial ? ['上一完整财年发货读取不完整'] : []),
+    ...historyWarningMessages(annualData?.metadata?.warnings),
+    ...(annualData?.error
+      ? [annualData.error]
+      : !annualData || (!annualReady && !annualSourceIssues.length)
+        ? ['尚未读取上一完整财年的发货数量']
+        : []),
+  ];
+  const annualHistory = (annualData?.rows ?? []).map((row) => ({
+    month: draft.month,
+    base: canonicalBaseName(row['基地']),
+    code: text(row['产品编码']),
+    category: text(row['大类']),
+    quantity:
+      annualSourceIssues.length || annualData.error || !annualReady ? null : number(row['数量']),
+  }));
+  const includedAnnualHistory = annualHistory.filter(
+    ({ base, code }) =>
+      base &&
+      code &&
+      historyDependents(code, base).some(
+        (currentCode) => !excludedShipmentKeys.has(rowKey({ base, code: currentCode })),
+      ),
+  );
+  const history = months.flatMap((month) =>
+    includedAnnualHistory.map((row) => ({ ...row, month })),
+  );
   const relationSources =
     relations && (!relations.month || relations.month === draft.month) ? relations.sources : null;
   const capacities = (relationSources?.sku_capacity ?? []).map((row) => ({
-    base: text(row.belong_base),
+    base: canonicalBaseName(row.belong_base),
     code: text(row.material_code),
     line: [text(row.workshop), text(row.tunnel_no)].filter(Boolean).join(' / '),
     dailyPieces: number(row.standard_daily_output_pc),
@@ -204,56 +317,78 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation)
   const date = new Date(`${draft.month}-01T00:00:00Z`);
   date.setUTCMonth(date.getUTCMonth() - 1);
   const shipmentMonth = date.toISOString().slice(0, 7);
+  const savedCutoff =
+    draft.shipment?.calculationCutoff ?? draft.shipment?.cutoff ?? draft.shipment?.business?.cutoff;
   const validShipment =
     shipmentSnapshot?.draftId === draft.id &&
     shipmentSnapshot.month === draft.month &&
     shipmentSnapshot.shipmentMonth === shipmentMonth &&
+    (!savedCutoff || shipmentSnapshot.cutoff === savedCutoff) &&
     shipmentSnapshot.sourceKind !== 'demo' &&
     !demo(shipmentSnapshot.source) &&
     !['loading', 'failed', 'error', 'denied'].includes(shipmentSnapshot.status);
   const openingInventory = validShipment
     ? (shipmentSnapshot.rows ?? []).map((row) => ({
-        base: text(row.base),
+        base: canonicalBaseName(row.base),
         code: text(row.code),
         quantity: number(row.end),
+        rawQuantity: number(row.rawEnd === undefined ? row.end : row.rawEnd),
       }))
     : [];
-  const products = demo(draft.productSource)
-    ? []
-    : productHistoryMappings(
-        (draft.products ?? []).map((row) => ({
-          base: text(row['基地']),
-          code: text(row['产品编码']),
-          name: text(row['产品名称']),
-          category: text(row['大类']),
-          series: text(row['系列']),
-          group: text(row['物料组']),
-          ...(text(row['老品编码']) ? { historyCode: text(row['老品编码']) } : {}),
-        })),
-        draft.productRaw,
+  const monthlyInventory = Map.groupBy(
+    (evaluation?.inventory?.monthly?.rows ?? []).map(inventoryIdentity),
+    inventoryKey,
+  );
+  const transitInventory = Map.groupBy(
+    (evaluation?.inventory?.transit?.rows ?? []).map(inventoryIdentity),
+    inventoryKey,
+  );
+  const physicalInventory = Map.groupBy(
+    (evaluation?.inventory?.physical?.rows ?? []).map(inventoryIdentity),
+    rowKey,
+  );
+  const openingSources = new Map();
+  const products = workflowProducts(draft, mappings);
+  const productMonths = new Map(
+    products
+      .filter((row) => row.base && row.code && !excludedShipmentKeys.has(rowKey(row)))
+      .map((row) => [
+        JSON.stringify([draft.month, row.base, row.code]),
+        {
+          month: draft.month,
+          base: row.base,
+          code: row.code,
+          name: row.name,
+          category: row.category,
+        },
+      ]),
+  );
+  if (
+    validShipment &&
+    shipmentSnapshot.sourceKind === 'business' &&
+    ['ok', 'partial'].includes(shipmentSnapshot.status) &&
+    isCalendarMonthEnd(shipmentSnapshot.cutoff)
+  ) {
+    const covered = new Set(openingInventory.map(rowKey));
+    for (const product of productMonths.values()) {
+      const key = rowKey(product);
+      if (covered.has(key)) continue;
+      const monthly = monthlyInventory.get(inventoryKey(product)) ?? [];
+      const physical = physicalInventory.get(key) ?? [];
+      const monthOpening = monthly.length === 1 ? number(monthly[0].opening) : null;
+      const physicalOpening =
+        physical.length === 1 && evaluation.inventory.physical.cutoff === shipmentSnapshot.cutoff
+          ? number(physical[0].opening)
+          : null;
+      const quantity = monthOpening ?? physicalOpening;
+      if (quantity === null) continue;
+      openingInventory.push({ ...product, quantity, rawQuantity: quantity });
+      openingSources.set(
+        key,
+        monthOpening !== null
+          ? `库存日报 begin_stock（${monthly[0].sourceDate} 同月月初）`
+          : `基地批次实存 live_qty（${shipmentSnapshot.cutoff}，仓类01/02）`,
       );
-  const productMonths = new Map();
-  for (const source of ['report', 'history']) {
-    for (const row of source === 'report' ? report : history) {
-      if (!row.base || !row.code || !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month)) continue;
-      const month = draft.month;
-      productMonths.set(JSON.stringify([month, row.base, row.code]), {
-        month,
-        base: row.base,
-        code: row.code,
-      });
-      if (source === 'history') {
-        for (const product of products.filter(
-          (product) =>
-            product.historyCode === row.code && (!product.base || product.base === row.base),
-        )) {
-          productMonths.set(JSON.stringify([month, row.base, product.code]), {
-            month,
-            base: row.base,
-            code: product.code,
-          });
-        }
-      }
     }
   }
   const reportRead =
@@ -265,28 +400,32 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation)
     reportRead?.status === 'ready' &&
     (!reportRead.month || reportRead.month === draft.month) &&
     reportRead.metadata?.partial !== true &&
-    !reportIssues().length
+    !reportIssues.length
   ) {
     const reported = new Set(report.map(rowKey));
     for (const product of productMonths.values()) {
       if (reported.has(rowKey(product))) continue;
-      report.push({ ...product, quantity: 0 });
+      report.push({ ...product, quantity: 0, missingAsZero: true });
       reportMissingAsZero.add(rowKey(product));
     }
   }
   const reportRatios = [];
-  if (draft.reportSource === 'business' && !reportIssues().length) {
+  if (draft.reportSource === 'business' && !reportIssues.length) {
+    const productsByCategory = Map.groupBy(draft.products ?? [], (product) => product['大类']);
+    const productsByCode = Map.groupBy(draft.products ?? [], (product) => product['产品编码']);
     for (const row of draft.planRates ?? []) {
       if (row['月份'] !== draft.month) continue;
       if (!Object.hasOwn(row, '计划占比')) continue;
-      const matches = (draft.products ?? []).filter((product) =>
-        row['维度类型'] === '大类+物料组'
-          ? product['大类'] === row['大类'] &&
-            [product['物料组'], product['物料组名称']].includes(row['物料组名称'])
-          : product['产品编码'] === row['产品编码'] &&
-            (row['维度类型'] !== '物料组+产品' ||
-              [product['物料组'], product['物料组名称']].includes(row['物料组名称'])),
-      );
+      const byCategory = row['维度类型'] === '大类+物料组';
+      const candidates = byCategory
+        ? productsByCategory.get(row['大类'])
+        : productsByCode.get(row['产品编码']);
+      const matches =
+        byCategory || row['维度类型'] === '物料组+产品'
+          ? (candidates ?? []).filter((product) =>
+              [product['物料组'], product['物料组名称']].includes(row['物料组名称']),
+            )
+          : (candidates ?? []);
       const scopes = [
         ...new Map(
           matches.map((product) => [
@@ -305,14 +444,122 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation)
     }
   }
   const productIssues = sourceIssues(draft, 'products');
+  const windowRead = draft.historyWindowRead;
+  const windowFailure =
+    windowRead?.status === 'failed' &&
+    !(draft.historyWindow?.periods ?? []).some((period) => period.error);
+  const windowUnread = !windowRead || ['loading', 'unread'].includes(windowRead.status);
+  const transferLabels = Map.groupBy(
+    latestTransferSnapshot(relations?.sources?.transfers ?? []).rows,
+    (row) => JSON.stringify([canonicalBaseName(row.target_base), text(row.material_code)]),
+  );
+  const stockBySku = validShipment ? Map.groupBy(shipmentSnapshot.rows ?? [], rowKey) : null;
+  const delistedProducts = products.flatMap((product) => {
+    const tags = [
+      ...new Set(
+        (transferLabels.get(rowKey(product)) ?? [])
+          .map((row) => text(row.transfer_tag))
+          .filter(Boolean),
+      ),
+    ];
+    if (tags.length !== 1 || tags[0] !== '下市品') return [];
+    const stock = stockBySku?.get(rowKey(product))?.[0];
+    const average = validShipment
+      ? number(stock?.rawAverage === undefined ? stock?.average : stock.rawAverage)
+      : null;
+    const issue = !validShipment
+      ? `库存日报读取状态${shipmentSnapshot?.status ?? 'unread'}；${shipmentSnapshot?.error ?? '同版本库存快照尚未就绪'}`
+      : !stock
+        ? `${shipmentSnapshot.cutoff ?? '截止日'}库存日报无同基地SKU记录`
+        : average === null || average < 0
+          ? '截止日库存日报avg_30d_send为空或无效'
+          : null;
+    return [
+      {
+        ...product,
+        dailyShipment: issue ? null : average,
+        ...(issue ? { dailyShipmentIssue: issue } : {}),
+      },
+    ];
+  });
+  const confirmedMovements = new Map(
+    (draft.inventoryMovements ?? []).map(inventoryIdentity).map((row) => [inventoryKey(row), row]),
+  );
+  const movementIdentities = new Map();
+  for (const product of productMonths.values()) {
+    for (const month of months) {
+      const identity = { ...product, month };
+      movementIdentities.set(inventoryKey(identity), identity);
+    }
+  }
+  for (const row of [
+    ...[...monthlyInventory.values()].map(([row]) => row),
+    ...[...transitInventory.values()].map(([row]) => row),
+    ...confirmedMovements.values(),
+  ]) {
+    movementIdentities.set(inventoryKey(row), {
+      ...movementIdentities.get(inventoryKey(row)),
+      month: row.month,
+      base: row.base,
+      code: row.code,
+    });
+  }
+  const evaluationCutoff =
+    evaluation?.inventory?.cutoff ??
+    (evaluation ? undefined : selectedInventoryBusinessDate(draft));
+  const inventoryMovements = [...movementIdentities]
+    .map(([key, identity]) => {
+      if (!months.includes(identity.month)) return null;
+      const future = Boolean(evaluationCutoff && evaluationCutoff < identity.month + '-01');
+      const matches = monthlyInventory.get(key) ?? [];
+      const published = matches.length === 1 ? matches[0] : undefined;
+      const arrivals = transitInventory.get(key) ?? [];
+      const transit = arrivals.length === 1 ? arrivals[0] : null;
+      const unavailableFields = inventoryMovementFields.flatMap(([field]) => {
+        const inTransit = field === 'inTransitInbound';
+        const source = inTransit ? evaluation?.inventory?.transit : evaluation?.inventory?.monthly;
+        const candidates = inTransit ? arrivals : matches;
+        return candidates.length > 1 || source?.error || source?.metadata?.partial ? [field] : [];
+      });
+      const sourceValues = {};
+      const fieldSources = {};
+      for (const [field] of inventoryMovementFields) {
+        sourceValues[field] = unavailableFields.includes(field)
+          ? null
+          : field === 'inTransitInbound'
+            ? number(transit?.quantity)
+            : number(published?.[field]);
+        fieldSources[field] =
+          field === 'productionInbound'
+            ? `库存日报截至 ${published?.sourceDate} 实际生产入库`
+            : field === 'inTransitInbound'
+              ? `WMS 发运和收货 / TMS 到货 / ASN ${transit?.sourceOrders} 单尚未收货`
+              : `库存日报截至 ${published?.sourceDate} 实际调拨`;
+      }
+      return resolveInventoryMovement(
+        {
+          ...identity,
+          sourceValues,
+          fieldSources,
+          future,
+          defaultMissingToZero: Boolean(evaluation),
+          unavailableFields,
+        },
+        confirmedMovements.get(key),
+      );
+    })
+    .filter(Boolean);
   const workflowInput = {
     context,
     inventoryTargets: draft.inventoryTargets ?? [],
     inventoryTargetVersion: draft.constraints?.targetVersion ?? 'auto',
     inventoryTurnoverMonth: selectedInventoryMonth(draft),
-    inventoryTargetPriority: inventoryVersionOrder(selectedInventoryMonth(draft)),
-    requireSourceTurnoverDays: draft.productSource === 'business',
-    missingTurnoverDaysAsZero: draft.productSource === 'business',
+    inventoryTargetPriority: inventoryVersionOrder(
+      selectedInventoryMonth(draft),
+      selectedInventoryBusinessDate(draft),
+    ),
+    requireSourceTurnoverDays: true,
+    missingTurnoverDaysAsZero: true,
     inventoryTargetIssues:
       draft.inventoryTargetsRead?.status === 'ready'
         ? []
@@ -325,7 +572,10 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation)
     products,
     productMonths: [...productMonths.values()].filter(includedShipment),
     scopeCoverage: 'in-scope',
-    categoryDemand: (draft.categoryDemand ?? categoryComputation.rows).map((row) => ({
+    categoryDemand: (draft.festivalBasis
+      ? categoryComputation.rows
+      : (draft.categoryDemand ?? categoryComputation.rows)
+    ).map((row) => ({
       month: text(row.month),
       category: text(row.category),
       quantity: number(row.quantity),
@@ -334,29 +584,65 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation)
         : {}),
     })),
     report,
-    reportRatios: excludedShipments.length ? [] : reportRatios,
+    poolEvidence: { report: poolReport, history: annualHistory },
+    reportRatios,
     history,
+    historySourceIssues: annualIssues,
+    historySourceStatus: ['ready', 'partial'].includes(draft.historyAnnualRead?.status)
+      ? draft.historyAnnualRead.status
+      : ['failed', 'denied', 'error'].includes(draft.historyAnnualRead?.status)
+        ? 'failed'
+        : 'unread',
+    historyAsOfMonth: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+    historyPeriods: (draft.historyWindow?.periods ?? []).map((period) => ({
+      month: period.month,
+      status: windowUnread
+        ? 'unread'
+        : windowFailure
+          ? 'failed'
+          : period.error
+            ? 'failed'
+            : period.metadata?.partial
+              ? 'partial'
+              : 'ready',
+      issues: [
+        ...(windowFailure ? [windowRead.error || '历史窗口读取失败'] : []),
+        ...(period.error ? [period.error] : []),
+        ...historyWarningMessages(period.metadata?.warnings),
+      ],
+      rows: (period.rows ?? []).map((row) => ({
+        month: period.month,
+        base: canonicalBaseName(row['基地']),
+        code: text(row['产品编码']),
+        quantity: number(row['数量']),
+      })),
+    })),
     sourceIssues: {
       report: productIssues,
       history: productIssues,
     },
     openingInventory,
+    delistedProducts,
+    inventoryMovements,
     capacities,
     adjustments: {
       categoryDemand: (draft.adjustments?.categoryDemand ?? []).map(
         ({ month, category, quantity }) => ({ month, category, quantity }),
       ),
-      quantities: (draft.adjustments?.quantities ?? []).map(
-        ({ kind, month, category, group, code, base, quantity }) => ({
-          kind,
-          month,
-          category,
-          group,
-          ...(kind !== 'group' ? { code } : {}),
-          ...(kind === 'base-sku' ? { base } : {}),
-          quantity,
-        }),
-      ),
+      quantities: [
+        ...(draft.demandImports ?? [])
+          .filter((row) => !adjustedDemandKeys.has(JSON.stringify([row.month, row.base, row.code])))
+          .map((row) => ({ ...row, kind: 'base-sku' })),
+        ...(draft.adjustments?.quantities ?? []),
+      ].map(({ kind, month, category, group, code, base, quantity }) => ({
+        kind,
+        month,
+        category,
+        ...(group === undefined ? {} : { group }),
+        ...(code === undefined ? {} : { code }),
+        ...(base === undefined ? {} : { base }),
+        quantity,
+      })),
       shares: (draft.adjustments?.shares ?? []).map(({ rowId, share }) => ({ rowId, share })),
     },
     productionDays: [
@@ -379,6 +665,13 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation)
       kind: row.kind,
       name: text(row.name),
       dailyTons: number(row.dailyTons),
+      workshop: text(row.workshop),
+      tunnel: text(row.tunnel),
+      productionLines: [
+        ...new Set(
+          (Array.isArray(row.productionLines) ? row.productionLines : []).map(text).filter(Boolean),
+        ),
+      ],
     })),
     resourceAssignments: (draft.resourceAssignments ?? []).map((row) => ({
       month: text(row.month),
@@ -401,6 +694,21 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation)
     },
   };
   const result = computeMpsWorkflow(workflowInput);
+  const imports = new Map(
+    (draft.demandImports ?? []).map((row) => [inventoryKey(row), row.quantity]),
+  );
+  result.inventoryMovements = inventoryMovements;
+  const movementByIdentity = new Map(inventoryMovements.map((row) => [inventoryKey(row), row]));
+  for (const row of result.rows) {
+    row.importedDemand = imports.get(inventoryKey(row)) ?? null;
+    const movement = movementByIdentity.get(inventoryKey(row));
+    if (movement) {
+      row.inventoryMovementSource = movement.source;
+      row.inventoryMovementState = inventoryMovementStatus(movement);
+    }
+  }
+  result.productScope = buildProductScope(draft, products, result, excludedShipments);
+  result.delistedIssues = delistedReportIssues(result.rows, result.context);
   result.categoryComputation = categoryComputation;
   result.excludedShipments = excludedShipments;
   result.partial = excludedShipments.length > 0;
@@ -412,21 +720,26 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation)
     result.summary.missing.push('待定单品已排除，仅计算当前参与范围，完整范围总量未知');
   }
   const forecast = sourceDimensions(draft.forecast ?? [], draft.products ?? []);
+  const shipmentClosed = isClosedBusinessMonth(shipmentMonth);
   const shipment = validShipment
     ? sourceDimensions(
         (shipmentSnapshot.rows ?? []).map((row) => ({
           ...row,
+          fin: demandShipmentQuantity(row, shipmentClosed),
           基地: row.base,
           产品编码: row.code,
         })),
         draft.products ?? [],
       )
     : [];
-  const summarize = (rows, field, issues = []) => {
+  const summarize = (rows, field, issues = [], missingAsZero = false) => {
     const known = rows.map((row) => number(row[field])).filter((value) => value !== null);
     const total = known.reduce((sum, value) => sum + value, 0);
     return {
-      quantity: !issues.length && rows.length && known.length === rows.length ? total : null,
+      quantity:
+        !issues.length && (missingAsZero || (rows.length && known.length === rows.length))
+          ? total
+          : null,
       knownQuantity: !issues.length && known.length ? total : null,
       missingCount: issues.length ? Math.max(1, rows.length) : rows.length - known.length,
       count: rows.length,
@@ -470,6 +783,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation)
             ),
             '数量',
             sourceIssues(draft, 'forecast', month),
+            (draft.forecastRead?.periods?.[month] ?? draft.forecastRead)?.status === 'ready',
           ),
         ]),
       ),
@@ -488,6 +802,18 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation)
       planSourceIssues: [...planSources.planSourceIssues, ...(evaluation.sourceIssues ?? [])],
     };
     result.plan = solveMpsPlan(planInput);
+    for (const row of result.plan.rows) {
+      row.openingInventorySource =
+        row.openingInventory === null
+          ? ''
+          : row.month === draft.month
+            ? (openingSources.get(rowKey(row)) ?? '第二步预计月末结存')
+            : '上月求解实际期末库存';
+      const movement = movementByIdentity.get(inventoryKey(row));
+      row.inventoryMovementSource = movement?.source ?? '';
+      row.inventoryMovementMissing = movement?.missingFields ?? [];
+      row.inventoryMovementState = movement ? inventoryMovementStatus(movement) : '';
+    }
     result.plan.partial = result.partial;
     result.plan.scopeStatus = result.scopeStatus;
     result.plan.excludedShipments = excludedShipments;
@@ -523,6 +849,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation)
       return {
         resourceId: resource.id,
         workshop: resource.workshop ?? '',
+        productionLines: resource.productionLines ?? [],
         tunnel: resource.tunnel ?? '',
         specification: source?.tunnel_tonnage ?? '',
         outsourced: /濮阳|代工/.test(resource.workshop ?? resource.name),
@@ -532,28 +859,87 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation)
     attachPlanReport(result.plan, planSources, relations, {
       categoryComputation,
       shipmentSnapshot,
+      inventory: evaluation.inventory,
     });
   }
   for (const row of result.rows) {
     row.reportMissingAsZero = reportMissingAsZero.has(rowKey(row));
     for (const source of ['report', 'history']) {
-      const issues = source === 'report' ? reportIssues() : annualIssues();
-      for (const field of [source + 'Quantity', source + 'Share', 'share', 'demand'])
+      const issues = source === 'report' ? reportIssues : annualIssues;
+      for (const field of [source + 'Quantity', source + 'Share'])
         row.missing[field] = [...new Set([...row.missing[field], ...issues])];
     }
   }
   const knownProducts = new Set(result.rows.filter((row) => row.month === draft.month).map(rowKey));
   const readIssues = months.flatMap((month) => [
-    ...reportIssues().map((issue) => `${month} 销售提报占比：${issue}`),
-    ...annualIssues().map((issue) => `${month} 上一财年发货：${issue}`),
+    ...reportIssues.map((issue) => `${month} 销售提报占比：${issue}`),
+    ...annualIssues.map((issue) => `${month} 上一财年发货：${issue}`),
   ]);
   if (readIssues.length) result.summary.requiredProductionTons = null;
   result.summary.missing.push(...readIssues);
   result.missing.push(...readIssues);
   result.missing.push(...productIssues);
-  result.missing.push('占比按当前产品明细的物料编码、物料组编码计算；池外记录单列，缺行不补零');
+  result.missing.push(
+    '占比按当前产品明细的物料编码、物料组编码和基地逐层计算。缺一侧时整组用另一侧，两侧都不可用时拆分为0，未分配量单列。池外记录单列。',
+  );
   if (demo(draft.productSource)) result.missing.push('原型产品清单未接入后续计算');
   if (validShipment && openingInventory.some((row) => !knownProducts.has(rowKey(row))))
     result.missing.push('部分发货结存尚无本版本产品对应');
+  result.demandDiagnostics = buildDemandDiagnostics(result, workflowInput.categoryDemand);
   return result;
+}
+
+const previewDisplayFields = new Set([
+  'reportAmounts',
+  'productPrices',
+  'annual',
+  'annualRead',
+  'annualSource',
+  'history',
+  'historyRead',
+  'historySource',
+  'delivery',
+  'deliveryRead',
+  'deliverySource',
+]);
+
+export function createMpsWorkflowPreview() {
+  let previous;
+  return (draft, relations, shipment, categorySources, scope) => {
+    const fields = Object.keys(draft).filter((key) => !previewDisplayFields.has(key));
+    const capacity =
+      !relations?.month || relations.month === draft.month
+        ? relations?.sources?.sku_capacity
+        : undefined;
+    const transfers = relations?.sources?.transfers;
+    const capacityInput = capacity?.length ? capacity : undefined;
+    const transferInput = transfers?.length ? transfers : undefined;
+    if (
+      previous &&
+      previous.scope === scope &&
+      fields.length === previous.fields.length &&
+      fields.every(
+        (key) => Object.hasOwn(previous.draft, key) && previous.draft[key] === draft[key],
+      ) &&
+      previous.month === relations?.month &&
+      previous.capacity === capacityInput &&
+      previous.transfers === transferInput &&
+      previous.shipment === shipment &&
+      previous.categorySources === categorySources
+    )
+      return previous.result;
+    const result = buildMpsWorkflow(draft, relations, shipment, undefined, categorySources);
+    previous = {
+      draft,
+      fields,
+      scope,
+      month: relations?.month,
+      capacity: capacityInput,
+      transfers: transferInput,
+      shipment,
+      categorySources,
+      result,
+    };
+    return result;
+  };
 }

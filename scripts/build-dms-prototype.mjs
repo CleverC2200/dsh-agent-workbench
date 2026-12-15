@@ -1,17 +1,19 @@
-/** Build the migrated memory-only demo; never import GEA Host or deployment files. */
 import { build } from 'esbuild';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, relative } from 'node:path';
 import { createHash } from 'node:crypto';
-import { syncAgentResources } from './build-output.mjs';
+import { syncAgentResources, outputPath } from './build-output.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const source = resolve(root, 'prototypes/dms');
-const output = resolve(root, 'lib/prototypes/dms');
+const output = outputPath('prototypes/dms');
 const agent = resolve(root, '../dsh-agent-manage/business-resources/inventory-dms');
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const theme = await readFile(resolve(root, 'theme/tokens.css'), 'utf8');
-if (sha256(theme) !== '281fe7eebe0775b6bedabad6806753db6afe5eded52e6d9ade54067d23e20ef8')
+if (
+  sha256(theme.replace(/\r\n/g, '\n')) !==
+  'c273a8d8666d1da96d83d4842810d05de5ec8f9de489e95933fdf3aa907a1e18'
+)
   throw Error('DMS_THEME_RESOURCE_MISMATCH');
 const result = await build({
   entryPoints: [resolve(source, 'main.ts')],
@@ -32,9 +34,9 @@ const template = await readFile(resolve(source, 'index.html'), 'utf8');
 const css = await readFile(resolve(source, 'style.css'), 'utf8');
 const code = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 const html = template
-  .replace('/* SHARED_THEME_RESOURCE */', theme)
-  .replace('/* DMS_STYLE */', css)
-  .replace('/* DMS_SCRIPT */', code);
+  .replace('__SHARED_THEME_RESOURCE__', theme)
+  .replace('__DMS_STYLE__', css)
+  .replace('__DMS_SCRIPT__', code);
 await mkdir(output, { recursive: true });
 await writeFile(resolve(output, 'index.html'), html);
 await build({

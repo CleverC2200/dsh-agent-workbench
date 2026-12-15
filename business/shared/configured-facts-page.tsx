@@ -1,3 +1,4 @@
+import { TableLoadingRows } from './table-loading-rows';
 import { refreshConfiguredQueries } from './query-cache';
 import { useQueryIdentity } from './use-query-identity';
 import type { FcCycleRule } from './fc-cycle-rules';
@@ -37,9 +38,7 @@ function cellValue(row: any, field: string, format?: string) {
         addresses.every((a) => typeof a?.address === 'string')
       )
         return addresses.map((a) => a.address).join('；');
-    } catch {
-      /* Plain text addresses remain plain text. */
-    }
+    } catch {}
   }
   return formatFactValue(row[field], format);
 }
@@ -53,7 +52,6 @@ export type ConfiguredListState = {
   replenishment?: FactInput['replenishment'];
 };
 
-/** Partial source contracts for the existing plugin entry. Missing domains never block another tab. */
 export function ConfiguredFactsPage({
   config: fallback,
   onRead,
@@ -74,10 +72,12 @@ export function ConfiguredFactsPage({
   presentation,
   businessList,
   readFacts = readConfiguredFacts,
+  initialReadDelayMs = 0,
   initialState,
   rememberState,
 }: {
   readFacts?: typeof readConfiguredFacts;
+  initialReadDelayMs?: number;
   initialState?: ConfiguredListState;
   rememberState?: (state: ConfiguredListState) => void;
   businessList?: React.ComponentType<React.ComponentProps<typeof OriginalBusinessList>>;
@@ -178,8 +178,7 @@ export function ConfiguredFactsPage({
     [error, setError] = useState<any>(null),
     [loading, setLoading] = useState(false);
   const sourceView = definition.views.find((v: any) => v.id === viewId);
-  // Presentation is independent of the query contract: no field, parameter or
-  // permission is changed when rendering the original business table.
+
   const view = presentation
     ? {
         ...sourceView,
@@ -208,6 +207,7 @@ export function ConfiguredFactsPage({
         businessPlanKeys: replenishment.businessOnly ? replenishment.businessPlanKeys : [],
       }
     : undefined;
+  const startedRead = useRef(false);
   const snapshot = useRef<{ key: string; context: any } | undefined>(undefined);
   const identity = useQueryIdentity();
   const scopeKey = JSON.stringify([
@@ -226,7 +226,7 @@ export function ConfiguredFactsPage({
   ]);
   useEffect(() => {
     const controller = new AbortController();
-    setResult(null);
+    if (snapshot.current?.key !== scopeKey) setResult(null);
     setError(null);
     setLoading(true);
     onRead?.({ plugin: config.agentId, viewId, status: 'loading', summary: null });
@@ -251,52 +251,62 @@ export function ConfiguredFactsPage({
           replenishment: readReplenishment,
           readContext: freshAfter ? undefined : readContext,
         },
-        // Business lists display rows; their independent overview owns card totals.
+
         { signal: controller.signal, detailsOnly: Boolean(presentation), freshAfter },
       );
-    void (async () => {
-      try {
-        return await read();
-      } catch (failure) {
-        controller.signal.throwIfAborted();
-        if (
-          config.agentId !== 'inventory-fc' ||
-          !(failure instanceof Error) ||
-          !('code' in failure) ||
-          !['SOURCE_CHANGED', 'RESULT_INCOMPLETE'].includes(String(failure.code))
-        )
-          throw failure;
-        snapshot.current = undefined;
-        return read(Date.now());
-      }
-    })()
-      .then((value) => {
-        if (controller.signal.aborted) return;
-        snapshot.current = { key: scopeKey, context: value.readContext };
-        setResult(value);
-        onRead?.({
-          plugin: config.agentId,
-          ...value,
-          coverage: '当前来源与显示页；缺失领域不代表零，未计算全链或客户库存总量',
+    const load = () => {
+      startedRead.current = true;
+      void (async () => {
+        try {
+          return await read();
+        } catch (failure) {
+          controller.signal.throwIfAborted();
+          if (
+            config.agentId !== 'inventory-fc' ||
+            !(failure instanceof Error) ||
+            !('code' in failure) ||
+            !['SOURCE_CHANGED', 'RESULT_INCOMPLETE'].includes(String(failure.code))
+          )
+            throw failure;
+          snapshot.current = undefined;
+          return read(Date.now());
+        }
+      })()
+        .then((value) => {
+          if (controller.signal.aborted) return;
+          snapshot.current = { key: scopeKey, context: value.readContext };
+          setResult(value);
+          onRead?.({
+            plugin: config.agentId,
+            ...value,
+            coverage: '当前来源与显示页；缺失领域不代表零，未计算全链或客户库存总量',
+          });
+        })
+        .catch((e) => {
+          if (controller.signal.aborted) return;
+          const failure = {
+            code: e.code || e.errorCode || 'QUERY_FAILED',
+            message: e.message,
+            failure: e.failure,
+            returnedColumns: e.returnedColumns,
+            rejectedColumns: e.rejectedColumns,
+          };
+          setResult(null);
+          setError(failure);
+          onRead?.({ plugin: config.agentId, viewId, status: 'failed', summary: null, ...failure });
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
         });
-      })
-      .catch((e) => {
-        if (controller.signal.aborted) return;
-        const failure = {
-          code: e.code || e.errorCode || 'QUERY_FAILED',
-          message: e.message,
-          failure: e.failure,
-          returnedColumns: e.returnedColumns,
-          rejectedColumns: e.rejectedColumns,
-        };
-        setError(failure);
-        onRead?.({ plugin: config.agentId, viewId, status: 'failed', summary: null, ...failure });
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [scopeKey, page, pageSize, readFacts]);
+    };
+    const delayed = !startedRead.current && initialReadDelayMs > 0;
+    const timer = delayed ? setTimeout(load, initialReadDelayMs) : undefined;
+    if (!delayed) load();
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [scopeKey, page, pageSize, readFacts, initialReadDelayMs]);
   const navigate = (id: string) => {
     setViewId(id);
     setPage(1);
@@ -623,7 +633,9 @@ export function ConfiguredFactsPage({
           </LocalQueryForm>
         )}
         <QueryErrors errors={error ? [`${error.message}（${error.code}）`] : []} />
-        {loading && <DashboardTableSkeleton label={`${view.title}加载中`} embedded={embedded} />}
+        {loading && !result && (
+          <DashboardTableSkeleton label={`${view.title}加载中`} embedded={embedded} />
+        )}
         {!loading && result?.status === 'select_customer' && (
           <p role="status" className={css.empty}>
             请选择客户后查看该客户的{view.title}。
@@ -660,7 +672,7 @@ export function ConfiguredFactsPage({
               {presentation ? '暂无数据。' : view.description}
             </p>
           ))}
-        {!loading && result && ['available', 'empty'].includes(result.status) && (
+        {result && ['available', 'empty'].includes(result.status) && (
           <>
             <QueryErrors
               errors={
@@ -717,81 +729,91 @@ export function ConfiguredFactsPage({
                       </tr>
                     </thead>
                     <tbody>
-                      {result.rows.map((row: any, i: number) => (
-                        <tr key={i}>
-                          {columns.map((c: any) => (
-                            <td
-                              key={c.field}
-                              className={
-                                ['decimal', 'decimal2', 'percent'].includes(c.format)
-                                  ? css.numeric
-                                  : ['material_name', 'customer_name', 'receive_address'].includes(
-                                        c.field,
+                      {loading ? (
+                        <TableLoadingRows label={view.title + '加载中'} columns={columns.length} />
+                      ) : (
+                        result.rows.map((row: any, i: number) => (
+                          <tr key={i}>
+                            {columns.map((c: any) => (
+                              <td
+                                key={c.field}
+                                className={
+                                  ['decimal', 'decimal2', 'percent'].includes(c.format)
+                                    ? css.numeric
+                                    : [
+                                          'material_name',
+                                          'customer_name',
+                                          'receive_address',
+                                        ].includes(c.field)
+                                      ? css.descriptionCell
+                                      : undefined
+                                }
+                                title={
+                                  c.unavailable
+                                    ? c.reason || '当前来源缺少该字段'
+                                    : row[c.field] == null
+                                      ? undefined
+                                      : String(row[c.field])
+                                }
+                              >
+                                {c.context ? (
+                                  display(
+                                    c.context === 'stock_date' ? result.snapshotDate : c.value,
+                                  )
+                                ) : c.unavailable ? (
+                                  '-'
+                                ) : definition.customerScope &&
+                                  view.id === 'customer' &&
+                                  c.field === 'customer' ? (
+                                  <button
+                                    className={css.link}
+                                    type="button"
+                                    disabled={!row.customer}
+                                    onClick={() => chooseCustomer(String(row.customer))}
+                                  >
+                                    {display(row.customer)}
+                                  </button>
+                                ) : c.secondary ? (
+                                  <div className={css.product}>
+                                    <strong>
+                                      {cellValue(row, c.valueField ?? c.field, c.format)}
+                                    </strong>
+                                    {c.secondary
+                                      .filter(
+                                        (field: string) => row[field] != null && row[field] !== '',
                                       )
-                                    ? css.descriptionCell
-                                    : undefined
-                              }
-                              title={
-                                c.unavailable
-                                  ? c.reason || '当前来源缺少该字段'
-                                  : row[c.field] == null
-                                    ? undefined
-                                    : String(row[c.field])
-                              }
-                            >
-                              {c.context ? (
-                                display(c.context === 'stock_date' ? result.snapshotDate : c.value)
-                              ) : c.unavailable ? (
-                                '-'
-                              ) : definition.customerScope &&
-                                view.id === 'customer' &&
-                                c.field === 'customer' ? (
-                                <button
-                                  className={css.link}
-                                  type="button"
-                                  disabled={!row.customer}
-                                  onClick={() => chooseCustomer(String(row.customer))}
-                                >
-                                  {display(row.customer)}
-                                </button>
-                              ) : c.secondary ? (
-                                <div className={css.product}>
-                                  <strong>
-                                    {cellValue(row, c.valueField ?? c.field, c.format)}
-                                  </strong>
-                                  {c.secondary
-                                    .filter(
-                                      (field: string) => row[field] != null && row[field] !== '',
-                                    )
-                                    .map((field: string) => (
-                                      <small key={field}>{cellValue(row, field)}</small>
-                                    ))}
-                                </div>
-                              ) : (
-                                cellValue(row, c.valueField ?? c.field, c.format)
-                              )}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
+                                      .map((field: string) => (
+                                        <small key={field}>{cellValue(row, field)}</small>
+                                      ))}
+                                  </div>
+                                ) : (
+                                  cellValue(row, c.valueField ?? c.field, c.format)
+                                )}
+                              </td>
+                            ))}
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
-                <PlanPagination
-                  ariaLabel={`${view.title}分页`}
-                  totalCount={result.total}
-                  page={page}
-                  pageSize={pageSize}
-                  loading={loading}
-                  onPageChange={setPage}
-                  onPageSizeChange={(size) => {
-                    setPageSize(size);
-                    setPage(1);
-                  }}
-                />
               </>
             )}
           </>
+        )}
+        {result?.total > 0 && (
+          <PlanPagination
+            ariaLabel={`${view.title}分页`}
+            totalCount={result.total}
+            page={page}
+            pageSize={pageSize}
+            loading={loading}
+            onPageChange={setPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+          />
         )}
         {result?.summaryError?.failure && (
           <details className={css.details}>

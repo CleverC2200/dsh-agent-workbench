@@ -1,0 +1,11 @@
+table tbody tr.captionRow > td {
+  padding: 0;
+  text-align: start;
+  background: var(--ui-surface, #fff);
+}
+table tbody tr.row > td {
+  height: 40px;
+  box-sizing: border-box;
+  padding-block: 0;
+  background: var(--ui-surface, #fff);
+}

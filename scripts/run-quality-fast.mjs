@@ -3,7 +3,11 @@ import { parseArgs } from 'node:util';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { runQualityChecks } from './run-quality-checks.mjs';
 const { values } = parseArgs({
-  options: { 'checks-only': { type: 'boolean' }, 'declarations-in-build': { type: 'boolean' } },
+  options: {
+    'checks-only': { type: 'boolean' },
+    'declarations-in-build': { type: 'boolean' },
+    'knowledge-verified': { type: 'boolean' },
+  },
 });
 const check = (name) => ({
   name,
@@ -20,12 +24,13 @@ const check = (name) => ({
       throw Error(child.error?.message ?? child.signal ?? 'exit ' + child.status);
   },
 });
-// Invalid source references reject this input before dependency-based checks.
-const checks = runQualityChecks([check('check:knowledge')]);
-if (checks[0].status === 'passed')
+
+const checks = values['knowledge-verified'] ? [] : runQualityChecks([check('check:knowledge')]);
+if (checks.every((check) => check.status === 'passed'))
   checks.push(
     ...runQualityChecks(
       [
+        'check:comments',
         'lint',
         'format:check',
         values['declarations-in-build'] ? 'check:official-input' : 'typecheck:official',

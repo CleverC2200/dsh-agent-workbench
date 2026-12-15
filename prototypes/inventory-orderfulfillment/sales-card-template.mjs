@@ -1,4 +1,3 @@
-// This declarative layout is also exported as JSON for the server renderer.
 const conditional = (path, yes, no) => ({
   $if: path,
   yes,
@@ -49,25 +48,39 @@ export const salesCardTemplate = {
             text: {
               tag: 'plain_text',
               text_color: 'red',
-              content: conditional('section.hasInstruction', '${section.instruction}', {
+              content: {
                 $concat: [
-                  conditional(
-                    'section.rateKnown',
-                    conditional(
-                      'section.ready',
-                      '请核对订单信息并处理。',
-                      '请核对订单信息并处理。',
-                    ),
-                    '订单满足率暂未完整提供，请核对后处理。',
-                  ),
+                  conditional('section.hasInstruction', '${section.instruction}', {
+                    $concat: [
+                      conditional(
+                        'section.rateKnown',
+                        '请核对订单信息并处理。',
+                        '订单满足率暂未完整提供，请核对后处理。',
+                      ),
+                    ],
+                  }),
                   {
                     $each: 'section.shortages',
                     as: 'shortage',
                     template: '\nSKU：${shortage.sku} 原订单缺货：${shortage.quantity}',
                   },
                   conditional('section.moreShortages', '\n其余缺货商品请在“订单处理”中核对。'),
+                  conditional('section.hasPriceSkus', {
+                    $each: 'section.priceSkus',
+                    as: 'priceSku',
+                    template: conditional(
+                      'section.priceSkusUnconfirmed',
+                      '\n待核实SKU：${priceSku.sku}',
+                      '\nSKU：${priceSku.sku}',
+                    ),
+                  }),
+                  conditional('section.morePriceSkus', '\n其余涉及商品请在订单明细中查看。'),
+                  conditional(
+                    'section.priceSkusUnlocated',
+                    '\n异常商品SKU未完整提供，请核对订单明细。',
+                  ),
                 ],
-              }),
+              },
             },
           },
           {
@@ -133,15 +146,27 @@ export const salesCardTemplate = {
                           button('额度已补充', 'Process', 'primary'),
                           secondary('订单处理（额度待核验）'),
                         ],
-                        [
-                          button('订单处理', 'Process', 'primary'),
-                          button('暂缓发货', 'Defer', 'text'),
-                        ],
+                        conditional(
+                          'section.priceIssue',
+                          [
+                            button('价格已维护', 'Price', 'primary'),
+                            button('暂缓发货', 'Defer', 'text'),
+                            button('订单处理', 'Process', 'text'),
+                          ],
+                          [
+                            button('订单处理', 'Process', 'primary'),
+                            button('暂缓发货', 'Defer', 'text'),
+                          ],
+                        ),
                       ),
                     ],
                     {
                       tag: 'markdown',
-                      content: conditional('section.deferred', grey('已暂缓'), grey('已处理')),
+                      content: conditional(
+                        'section.hasStatusLabel',
+                        grey('${section.statusLabel}'),
+                        conditional('section.deferred', grey('已暂缓'), grey('已处理')),
+                      ),
                     },
                   ),
                 ],

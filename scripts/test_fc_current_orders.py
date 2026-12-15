@@ -2,6 +2,7 @@
 import json,unittest
 from pathlib import Path
 import test_branch_customer_orders as customer
+from sqlite_test_dates import sqlite_snapshot_dates
 ROOT=Path(__file__).resolve().parents[1]
 class BranchCurrentOrders(unittest.TestCase):
  def setUp(self):
@@ -16,7 +17,9 @@ class BranchCurrentOrders(unittest.TestCase):
   q=self.config['queries'][key];params=q['request']['parameters'].copy();values={'warehouse_code':'BR1',**values}
   for k,spec in q['parameterSpec'].items():
    if spec['name'] in values:params[k]=values[spec['name']]
-  return [dict(r) for r in self.db.execute(q['request']['sql'],params)]
+  if anchor := q.get('stockSnapshotAsOfParameter'):
+   params[anchor]='2026-11-02'
+  return [dict(r) for r in self.db.execute(sqlite_snapshot_dates(q['request']['sql']),params)]
  def test_prepared_and_unprepared_customer_orders_belong_to_shipping_branch(self):
   rows=self.read();self.assertEqual({r['order_no'] for r in rows},{'O1','O3'});self.assertEqual(sum(r['demand'] for r in rows),100)
   self.assertEqual(sum(r['shortage'] for r in rows),0);self.assertEqual(self.read(warehouse_code='BR2')[0]['shortage'],40)

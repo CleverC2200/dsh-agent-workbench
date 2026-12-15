@@ -1,6 +1,3 @@
-/** Display contracts copied from the authored plugins. SQL contracts live in sql.config.json.
- * Missing original columns stay in place; diagnostic/source columns are never appended here.
- */
 export type BusinessPresentation = { title: string; columns: any[]; filters?: string[] };
 const column = (field: string, label: string, secondary?: string[]) => ({
   field,
@@ -52,7 +49,7 @@ export function originalFcView(config: any, tab: string, asOf?: string) {
         'missing_actualQty',
         'category',
         'material_group',
-        ['forecast_turnover_days', '展望周转天数'],
+        ['forecast_turnover_days', '展望周转天数（含在途）'],
         ['month_out_plan', '本月出货计划'],
         'planned_daily_shipment',
         'month_ship_positive',
@@ -67,7 +64,7 @@ export function originalFcView(config: any, tab: string, asOf?: string) {
         ['daily_plan', '展望30日日均出货'],
         'cycle_days',
         ['safety_days', '目标覆盖天数'],
-        ['target_gap_qty', '安全库存差异量'],
+        ['target_gap_qty', '库存差额'],
         'urgent',
         'missing_reason',
         'plan_source',
@@ -354,7 +351,6 @@ export function originalDealerView(config: any, id: string) {
   );
 }
 
-/** Organization nodes keep base, branch and channel details in the authored hierarchy. */
 export function originalQllLayerView(
   config: any,
   layer: string,
@@ -382,21 +378,22 @@ export function originalQllLayerView(
   const inventory = base ? 'known_inventory' : dealer ? 'inventory' : 'total_qty';
   return {
     title: base ? '基地' : dealer ? '渠道' : '分仓',
-    filters: base
-      ? ['base', 'category', 'sku']
-      : dealer
-        ? ['category', 'search']
-        : ['base', 'material_code'],
+    filters: [
+      ...(id === 'branch-structure' ? ['warehouse_code'] : []),
+      ...(dealer ? [] : ['base']),
+      'category',
+      'search',
+    ],
     columns: [
       col(
         base ? 'base' : dealer ? 'customer_name' : 'warehouse_name',
         base ? 'base' : dealer ? 'customer_name' : 'warehouse_name',
-        '组织 / 品类 / SKU',
+        base || dealer ? '组织 / 品类 / SKU' : '分仓名称',
         base
           ? ['category', 'sku']
           : dealer
             ? ['material_name', 'sku']
-            : ['material_name', 'material_code'],
+            : ['product_categ_name', 'material_name', 'material_code'],
       ),
       base
         ? col('missing_business_status', 'missing_judgment', '经营状态')
@@ -406,12 +403,11 @@ export function originalQllLayerView(
       dealer
         ? zero('company_inventory', '公司实物库存（件）')
         : col('company_inventory', inventory, '公司实物库存（件）'),
-      base
-        ? col('base_inventory', inventory, '基地库存（件）')
-        : zero('base_inventory', '基地库存（件）'),
-      !base && !dealer
-        ? col('branch_inventory', inventory, '分仓库存（件）')
-        : zero('branch_inventory', '分仓库存（件）'),
+      ...(base ? [col('base_inventory', inventory, '基地库存（件）')] : []),
+      ...(!base && !dealer ? [col('branch_inventory', inventory, '分仓库存（件）')] : []),
+      ...(dealer
+        ? [zero('base_inventory', '基地库存（件）'), zero('branch_inventory', '分仓库存（件）')]
+        : []),
       ...(channel
         ? [
             dealer
@@ -419,9 +415,15 @@ export function originalQllLayerView(
               : zero('customer_inventory', '渠道日快照库存（箱）'),
           ]
         : []),
-      base
-        ? col('company_gap', 'matched_target_gap', '公司目标差额（件）')
-        : missing('company_gap', '公司目标差额（件）'),
+      ...(dealer
+        ? []
+        : [
+            col(
+              'company_gap',
+              base ? 'matched_target_gap' : 'branch_target_gap',
+              '公司目标差额（件）',
+            ),
+          ]),
       base
         ? col('turnover', 'matched_stock_days', '周转（天）')
         : dealer
@@ -430,15 +432,26 @@ export function originalQllLayerView(
       dealer
         ? col('average_age', 'analysis_avg_stock_age', '平均货龄（天）')
         : col('average_age', 'average_age', '平均货龄（天）'),
-      base
-        ? col('big_date', 'known_over60', '大日期库存（件）')
-        : !dealer
-          ? col('big_date', 'overaged_qty', '大日期库存（件）')
-          : missing('big_date', dealer ? '大日期库存（箱）' : '大日期库存（件）'),
-      base
-        ? col('target_turnover', 'matched_target_days', '目标周转（天）')
-        : missing('target_turnover', '目标周转（天）'),
-      col('source_date', base ? 'stock_date' : 'stat_date', '数据日期'),
+      ...(dealer
+        ? []
+        : [
+            col(
+              'big_date',
+              base ? 'known_over60' : 'overaged_qty',
+              base ? '基地大日期库存（件）' : '分仓大日期库存（件）',
+            ),
+            col(
+              'target_turnover',
+              base ? 'matched_target_days' : 'branch_target_turnover',
+              base ? '基地目标周转（天）' : '分仓目标周转（天）',
+            ),
+          ]),
+      col(
+        'source_date',
+        base ? 'stock_date' : 'stat_date',
+        '数据日期',
+        base ? ['target_scope'] : undefined,
+      ),
     ],
   };
 }

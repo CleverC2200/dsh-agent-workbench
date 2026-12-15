@@ -1,9 +1,12 @@
+import { plannedTurnover } from './base-planned-turnover';
+import { mergeFcOverviews } from './fc-overview-merge';
 import { createAgentQueries } from './agent-query';
 import type { FcCycleRule } from './fc-cycle-rules';
 import { readConfiguredFacts, type FactInput } from './configured-facts';
 import { agentSqlConfig, type AgentSqlConfig } from './sql-config';
 import { readCurrentShortage } from './current-shortage';
 import { readGroupedOrderOverview } from './grouped-order-overview';
+import { publishedBasePlan } from './qll-base-plan';
 import { qllPublishedDate } from './qll-published-date';
 
 export { businessDay } from './business-day';
@@ -15,7 +18,7 @@ export function knownNumber(value: unknown): number | null {
 export function completeValue(summary: any, field: string) {
   return Number(summary?.['missing_' + field]) > 0 ? null : knownNumber(summary?.[field]);
 }
-/** SQL counts retain zero, but missing identities/quantities are not complete counts. */
+
 export function completeCount(summary: any, field: string, missingFields: string[] = []) {
   const value = knownNumber(summary?.[field]);
   return value !== null &&
@@ -25,12 +28,12 @@ export function completeCount(summary: any, field: string, missingFields: string
     ? value
     : null;
 }
-/** Fulfillment summaries return a fraction; display converts it once. */
+
 export function fulfillmentPercent(summary: any) {
   const value = completeValue(summary, 'fulfillment_rate');
   return value == null ? null : value * 100;
 }
-/** These are separate business scopes, never summed into a full-chain total. */
+
 export async function readConfiguredOverview(
   config: AgentSqlConfig,
   asOf: string,
@@ -41,12 +44,35 @@ export async function readConfiguredOverview(
     cycleDays?: number;
     fcCycleRules?: FcCycleRule[];
     warehouseCode?: string;
+    warehouseCodes?: string[];
     fcCycleWarehouse?: string;
+    branchOrdersAsOf?: string;
     execute?: any;
     onProgress?: (parts: Record<string, any>) => void;
   } = {},
-) {
+): Promise<Record<string, any>> {
+  if (options.warehouseCodes?.length) {
+    const groups = await Promise.all(
+      [...new Set(options.warehouseCodes)].map((warehouseCode) =>
+        readConfiguredOverview(config, asOf, customer, {
+          ...options,
+          warehouseCodes: undefined,
+          warehouseCode,
+          onProgress: undefined,
+        }),
+      ),
+    );
+    options.signal?.throwIfAborted();
+    const merged = mergeFcOverviews(groups);
+    options.onProgress?.(merged);
+    return merged;
+  }
+  const callerConfig = config;
   config = agentSqlConfig(config);
+  const planCache =
+    config.agentId === 'inventory-qll'
+      ? publishedBasePlan(options.execute ? callerConfig : config, options.execute)
+      : undefined;
   const requestedAsOf = asOf;
   let publicationError: unknown;
   try {
@@ -56,9 +82,12 @@ export async function readConfiguredOverview(
     publicationError = error;
   }
   const readDateFor = (id: string) =>
-    id.startsWith('channel-') || (config.agentId === 'inventory-qll' && id === 'factory-overview')
-      ? requestedAsOf
-      : asOf;
+    config.agentId === 'inventory-fc' && id === 'orders'
+      ? (options.branchOrdersAsOf ?? asOf)
+      : id.startsWith('channel-') ||
+          (config.agentId === 'inventory-qll' && id === 'factory-overview')
+        ? requestedAsOf
+        : asOf;
   const ids: string[] = [
     ...(options.viewIds ??
       config.overviewViewIds ??
@@ -129,16 +158,20 @@ export async function readConfiguredOverview(
           summary: result.summary,
           total: result.total,
           snapshotDate: result.snapshotDate,
+          period: result.period,
           inventoryVersion: result.parameters?.inventory_version,
           configVersion: result.configVersion,
           queryId: result.queryId,
         };
-  let quickStockFailed = false;
+  let quickStockFailure: { error: string; errorCode?: string; partial: true } | undefined;
   const quickStock = (async () => {
     if (publicationError) return;
     if (config.overviewQuickStock && ids.some((id) => ['health', 'branch-stock'].includes(id))) {
       try {
-        const result = await createAgentQueries(config, options.execute).read(
+        const result = await createAgentQueries(config, options.execute, {
+          businessDate: config.agentId === 'inventory-qll' ? asOf : undefined,
+          individualReads: true,
+        }).read(
           config.overviewQuickStock,
           { as_of: asOf },
           {
@@ -179,10 +212,7 @@ export async function readConfiguredOverview(
         }
       } catch (error: any) {
         if (options.signal?.aborted || error.code === 'QUERY_CONFIG_CHANGED') throw error;
-        quickStockFailed = true;
-        for (const id of ['health', 'branch-stock'])
-          if (ids.includes(id))
-            publish(id, { error: error.message, errorCode: error.code, partial: true });
+        quickStockFailure = { error: error.message, errorCode: error.code, partial: true };
       }
     }
   })();
@@ -191,17 +221,74 @@ export async function readConfiguredOverview(
     ids.map(async (id) => {
       let part: any;
       const view = config.sourceViews?.views.find((view: any) => view.id === id);
-      // Only reads sharing its inventory snapshot wait for quick stock. Order
-      // metrics have independent inputs and must not inherit that latency.
-      if (
-        ['health', 'branch-stock'].includes(id) ||
-        ['source.health-date', 'source.branch-stock-date'].includes(view?.snapshotQuery)
-      ) {
-        if (config.overviewQuickStock) await quickStock;
-        if (quickStockFailed && ['health', 'branch-stock'].includes(id)) return;
-      }
+
       try {
         if (publicationError && !id.startsWith('channel-')) throw publicationError;
+        if (
+          id === 'base' &&
+          config.agentId === 'inventory-qll' &&
+          config.queries['summary.base-turnover']
+        ) {
+          const client = createAgentQueries(config, options.execute, {
+            businessDate: asOf,
+          });
+          const batch = await client.snapshot({ signal: options.signal });
+          if (batch.kind === 'ready' && batch.businessDate === asOf) {
+            const queryId = 'summary.base-turnover';
+            const result = await client.read(
+              queryId,
+              {
+                summary_batch_id: batch.batchId,
+                stock_date: batch.stockDate,
+                stock_month: batch.stockDate.slice(0, 7) + '-01',
+              },
+              {
+                signal: options.signal,
+                requiredColumns: config.queries[queryId].resultColumns,
+              },
+            );
+            if (result.rows.length !== 1)
+              throw Object.assign(Error('本批次缺少唯一的基地计划版本'), {
+                code: 'INVALID_PLAN_SCOPE',
+              });
+            planCache?.remember(batch.batchId, result.rows);
+            const row = result.rows[0];
+            const turnover = plannedTurnover([row], row.month, false);
+            publish(id, {
+              summary: {
+                matched_turnover_inventory: turnover.turn === null ? null : turnover.inventory,
+                matched_turnover_demand: turnover.demand,
+              },
+              snapshotDate: batch.stockDate,
+              turnoverNote:
+                (knownNumber(row.month_start_plan_count) ?? 0) > 0
+                  ? '基地周转包含沿用月初日均需求的 SKU，按同口径月初销售计划计算。'
+                  : turnover.turn === null &&
+                      turnover.covered > 0 &&
+                      knownNumber(row.sales_plan_qty) === 0 &&
+                      knownNumber(row.sales_plan_covered) === 0
+                    ? `${row.month.slice(0, 7)} ${row.inventory_version}版已匹配的销售计划量为 0，基地和全链周转天数暂无法计算。`
+                    : undefined,
+              inventoryVersion: row.inventory_version,
+              configVersion: result.configVersion,
+              queryId,
+            });
+            return;
+          }
+        }
+        if (
+          ['health', 'branch-stock'].includes(id) ||
+          ['source.health-date', 'source.branch-stock-date'].includes(view?.snapshotQuery)
+        ) {
+          if (config.overviewQuickStock) await quickStock;
+          if (
+            quickStockFailure &&
+            (config.agentId === 'inventory-qll' || ['health', 'branch-stock'].includes(id))
+          ) {
+            publish(id, quickStockFailure);
+            return;
+          }
+        }
         if (id === 'current-shortage') {
           const result = await readCurrentShortage(
             config,
@@ -243,8 +330,7 @@ export async function readConfiguredOverview(
                   : {},
           };
           const readOptions = { ...options, snapshotReads, scopeReads, summaryOnly: true };
-          // Quantities can be shown before batch-age calculation completes. A late
-          // age failure cannot invalidate the separately completed inventory read.
+
           if (view?.inventorySummaryId && !parts[id]?.summary) {
             const inventory = await readConfiguredFacts(config, id, input, {
               ...readOptions,

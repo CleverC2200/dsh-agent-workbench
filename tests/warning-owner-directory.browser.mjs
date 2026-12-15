@@ -1,0 +1,347 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { branchOwners, warningOwnerDirectory } from '../src/warning-recipient-routing.mjs';
+import { chromium, expect } from '@playwright/test';
+const bundle = await build({
+  stdin: {
+    contents:
+      "import {openAlertManagement} from './business/inventory-apsplan/source/app/monitor-management.js';import './business/inventory-apsplan/source/app/monitor-management.css';window.openManagement=()=>openAlertManagement([],()=>{},false);",
+    resolveDir: process.cwd(),
+  },
+  bundle: true,
+  write: false,
+  outfile: 'page.js',
+  plugins: [
+    {
+      name: 'isolated-owner-api',
+      setup(api) {
+        api.onResolve({ filter: /\/shared\/channel\.js$/ }, () => ({
+          path: 'channel',
+          namespace: 'fixture',
+        }));
+        api.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
+          contents:
+            'export const call=(method,input)=>window.detection(input);export const ask=async()=>{};',
+        }));
+      },
+    },
+  ],
+});
+async function setup(t, width = 1280, { sandboxed = false } = {}) {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  let page = await browser.newPage({ viewport: { width, height: 900 } });
+  await page.route('http://owner.test/**', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><html lang="zh-CN"><div id="root"></div></html>',
+    }),
+  );
+  await page.goto('http://owner.test/');
+  if (sandboxed) {
+    const attached = page.waitForEvent('framenavigated', (frame) => !!frame.parentFrame());
+    await page.setContent(
+      '<iframe title="负责人" sandbox="allow-scripts allow-downloads" src="http://owner.test/frame" style="width:100%;height:850px"></iframe>',
+    );
+    page = await attached;
+  }
+  await page.evaluate(() => {
+    window.calls = [];
+    window.owners = [];
+    window.revision = 0;
+    window.allowWrite = true;
+    window.detection = async (input) => {
+      window.calls.push(input);
+      if (input.op === 'recheck-warning-access') return { paused: !window.granted };
+      if (input.op === 'list')
+        return {
+          tasks: window.savedTask ? [window.savedTask] : [],
+          runs: [],
+          events: [],
+          capabilities: { write: window.allowWrite, reason: window.allowWrite ? '' : '仅可读取' },
+        };
+      if (input.op === 'owner-directory')
+        return {
+          owners: window.owners,
+          revision: window.revision,
+          defaults: window.packageOwners,
+          branches: window.branches,
+        };
+      if (input.op === 'owner-directory-save') {
+        if (window.saveError) throw Error(window.saveError);
+        if (input.revision !== window.revision) throw Error('已被其他窗口修改');
+        window.owners = input.owners;
+        window.revision++;
+        return { owners: window.owners, revision: window.revision, defaults: window.packageOwners };
+      }
+      if (input.op === 'agents')
+        return [
+          { id: 'gea-html-inventory-apsplan', name: '产销协同Agent' },
+          { id: 'gea-html-inventory-qll', name: '全链库存Agent' },
+          { id: 'gea-html-inventory-aqkc', name: '基地库存Agent' },
+          { id: 'gea-html-inventory-fc', name: '分仓库存Agent' },
+          { id: 'gea-html-inventory-orderworkbench', name: '订单工作台 Agent' },
+        ];
+      if (input.op === 'feishu-status') return { enabled: true };
+      if (input.op === 'people')
+        return { people: [{ username: '10008732', realname: '张慧丽' }], hasMore: false };
+      if (input.op === 'recipient-check') return { mapped: true };
+      if (input.op === 'save') {
+        window.savedTask = {
+          ...input.task,
+          id: 'task',
+          name: input.task.metric + '检测',
+          enabled: true,
+        };
+        return window.savedTask;
+      }
+      throw Error('unhandled ' + input.op);
+    };
+  });
+  await page.evaluate((branches) => (window.branches = branches), Object.keys(branchOwners));
+  if (bundle.outputFiles.find((file) => file.path.endsWith('.css')))
+    await page.addStyleTag({
+      content: bundle.outputFiles.find((file) => file.path.endsWith('.css')).text,
+    });
+  await page.addScriptTag({
+    content: bundle.outputFiles.find((file) => file.path.endsWith('.js')).text,
+  });
+  await page.evaluate(() => window.openManagement());
+  return page;
+}
+async function choose(page, label, name) {
+  await page.getByRole('button', { name: label, exact: true }).click();
+  await page
+    .getByRole('listbox', { name: label, exact: true })
+    .getByRole('option', { name, exact: true })
+    .press('Enter');
+}
+test('分仓负责人表单显示并保存对应仓名', async (t) => {
+  const page = await setup(t, 1280, { sandboxed: true });
+  await page.getByRole('tab', { name: '通知负责人' }).click();
+  await page.getByRole('button', { name: '新增责任人' }).click();
+  await choose(page, '责任类型', '分仓');
+  await expect(page.getByRole('button', { name: '基地', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: '品类', exact: true })).toBeHidden();
+  const branch = page.getByRole('button', { name: '分仓', exact: true });
+  await expect(branch).toBeVisible();
+  await branch.click();
+  const options = page.getByRole('listbox', { name: '分仓', exact: true });
+  await expect(options.getByRole('option', { name: '成都分仓', exact: true })).toBeVisible();
+  await expect(options.getByRole('option', { name: '郑州DC仓', exact: true })).toBeVisible();
+  await options.getByRole('option', { name: '郑州配送中心', exact: true }).press('Enter');
+  await page.getByLabel('责任人姓名').fill('测试负责人');
+  await page.getByLabel('工号').fill('10000001');
+  await page.getByRole('button', { name: '保存责任关系' }).click();
+  await expect(page.locator('tbody')).toContainText('郑州配送中心');
+  const owners = await page.evaluate(() => window.owners);
+  assert.deepEqual(owners, [
+    { type: '分仓', scope: '郑州配送中心', name: '测试负责人', employeeNo: '10000001' },
+  ]);
+});
+
+test('owner directory CRUD retains form on server error, validates fields and reloads persisted cross scope', async (t) => {
+  const page = await setup(t);
+  await page.getByRole('tab', { name: '通知负责人' }).click();
+  await page.getByRole('button', { name: '新增责任人' }).click();
+  await expect(page.getByRole('heading', { name: '新增责任关系' })).toBeFocused();
+  await page.getByRole('button', { name: '保存责任关系' }).click();
+  assert.equal(
+    (await page.evaluate(() => window.calls.filter((call) => call.op === 'owner-directory-save')))
+      .length,
+    0,
+  );
+  await choose(page, '责任类型', '基地×品类');
+  await choose(page, '基地', '遂平');
+  await choose(page, '品类', '饺子');
+  await page.getByLabel('责任人姓名').fill('测试负责人');
+  await page.getByLabel('工号').fill('10000001');
+  await page.evaluate(() => (window.saveError = '工号与飞书姓名不匹配'));
+  await page.getByRole('button', { name: '保存责任关系' }).click();
+  await expect(page.getByRole('status')).toContainText('工号与飞书姓名不匹配');
+  await expect(page.getByLabel('工号')).toHaveValue('10000001');
+  await page.evaluate(() => (window.saveError = ''));
+  await page.getByRole('button', { name: '保存责任关系' }).click();
+  await expect(page.locator('tbody')).toContainText('遂平 × 饺子');
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(page.locator('tbody')).toContainText('测试负责人');
+  await page.getByRole('button', { name: '修改', exact: true }).click();
+  await choose(page, '责任类型', '品类');
+  await expect(page.getByRole('button', { name: '基地', exact: true })).toBeHidden();
+  await page.getByRole('button', { name: '保存责任关系' }).click();
+  assert.equal((await page.evaluate(() => window.owners))[0].type, '品类');
+  await page.getByRole('button', { name: '删除', exact: true }).click();
+  await page.getByRole('button', { name: '确认删除' }).click();
+  await expect(page.locator('[data-count]')).toContainText('共 0 条');
+});
+test('read only directory cannot mutate and narrow layout remains within the panel', async (t) => {
+  const page = await setup(t, 600);
+  await page.locator('[data-close]').click();
+  await page.evaluate(() => {
+    window.allowWrite = false;
+    return window.openManagement();
+  });
+  await page.getByRole('tab', { name: '通知负责人' }).click();
+  await expect(page.getByRole('button', { name: '新增责任人' })).toBeDisabled();
+  const fits = await page
+    .locator('.am-owner-view')
+    .evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+  assert.equal(fits, true);
+});
+test('automatic notification strategy hides manual picker and round trips through task save', async (t) => {
+  const page = await setup(t);
+  await page.getByRole('button', { name: '新增检测' }).click();
+  const automatic = page.getByRole('checkbox', { name: '对应责任人' });
+  const specified = page.getByRole('checkbox', { name: '指定接收人' });
+  await automatic.check();
+  await expect(page.locator('[data-routing-help]')).toBeVisible();
+  await expect(page.locator('[data-recipient-picker]')).toBeVisible();
+  await specified.uncheck();
+  await expect(page.locator('[data-recipient-picker]')).toBeHidden();
+  await automatic.uncheck();
+  await expect(page.locator('[data-routing-help]')).toBeHidden();
+  await automatic.check();
+  await page.locator('select[name=metric]').selectOption({ index: 1 }, { force: true });
+  await page.locator('select[name=scope]').selectOption('品类', { force: true });
+  await page.locator('textarea[name=description]').fill('低于95时预警');
+  await page.getByRole('button', { name: '保存检测任务', exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.calls.filter((call) => call.op === 'save').length))
+    .toBe(1);
+  const saved = await page.evaluate(() => window.calls.find((call) => call.op === 'save').task);
+  assert.equal(saved.notifyStrategy, 'automatic');
+  assert.deepEqual(saved.notifyRecipients, []);
+});
+
+test('owner form validates and saves by click and Enter inside the production opaque sandbox', async (t) => {
+  const page = await setup(t, 1280, { sandboxed: true });
+  assert.equal(await page.evaluate(() => self.origin), 'null');
+  await page.getByRole('tab', { name: '通知负责人' }).click();
+  await page.getByRole('button', { name: '新增责任人' }).click();
+  await page.getByLabel('责任人姓名').fill('测试负责人');
+  await page.getByLabel('工号').fill('10000001');
+  await page.getByRole('button', { name: '保存责任关系' }).click();
+  await expect(page.locator('[data-count]')).toContainText('共 1 条');
+  await page.getByRole('button', { name: '修改', exact: true }).click();
+  await page.getByLabel('工号').fill('invalid');
+  await page.getByRole('button', { name: '保存责任关系' }).click();
+  assert.equal(await page.evaluate(() => window.revision), 1);
+  await expect(page.getByLabel('工号')).toBeFocused();
+  await page.getByLabel('工号').fill('10000002');
+  await page.getByLabel('工号').press('Enter');
+  await expect(page.locator('tbody')).toContainText('10000002');
+  assert.equal(await page.evaluate(() => window.revision), 2);
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(page.locator('tbody')).toContainText('10000002');
+  assert.equal(await page.evaluate(() => self.origin), 'null');
+});
+
+test('mixed recipients survive tab changes, save and reopening the task', async (t) => {
+  const page = await setup(t);
+  await page.getByRole('button', { name: '新增检测' }).click();
+  await page.locator('select[name=metric]').selectOption({ index: 1 }, { force: true });
+  await page.locator('select[name=scope]').selectOption('基地', { force: true });
+  await page.locator('textarea[name=description]').fill('库存不足时通知');
+  const automatic = page.getByRole('checkbox', { name: '对应责任人' });
+  const specified = page.getByRole('checkbox', { name: '指定接收人' });
+  await automatic.check();
+  await expect(specified).toBeChecked();
+  await page.getByLabel('飞书接收人', { exact: true }).fill('张慧丽');
+  await page.getByRole('button', { name: /张慧丽 · 10008732/ }).click();
+  await page.getByRole('tab', { name: '通知负责人' }).click();
+  await page.getByRole('tab', { name: '检测任务' }).click();
+  await expect(automatic).toBeChecked();
+  await expect(page.getByRole('button', { name: '移除接收人 张慧丽' })).toBeVisible();
+  await page.getByRole('button', { name: '保存检测任务', exact: true }).click();
+  await page.getByRole('button', { name: '修改', exact: true }).click();
+  await expect(automatic).toBeChecked();
+  await expect(specified).toBeChecked();
+  await expect(page.getByRole('button', { name: '移除接收人 张慧丽' })).toBeVisible();
+  const saved = await page.evaluate(() => window.savedTask);
+  assert.equal(saved.notifyStrategy, 'combined');
+  assert.deepEqual(saved.notifyRecipients, ['gea:10008732']);
+});
+test('supplementing built-in owners preserves existing assignments and supports both Zhengzhou owners', async (t) => {
+  const page = await setup(t);
+  await page.evaluate((defaults) => {
+    window.packageOwners = defaults;
+    window.revision = 1;
+    window.owners = [
+      { type: '基地', scope: '郑州', name: '自定义人员', employeeNo: '10000009' },
+      defaults[4],
+    ];
+  }, warningOwnerDirectory());
+  await page.getByRole('tab', { name: '通知负责人' }).click();
+  await page.getByRole('button', { name: '补充内置负责人' }).click();
+  await expect(page.locator('[data-count]')).toContainText('共 44 条');
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await choose(page, '责任类型', '分仓');
+  await expect(page.locator('tbody tr')).toHaveCount(28);
+  await choose(page, '责任类型', '基地');
+  await page.getByRole('searchbox').fill('郑州');
+  await expect(page.locator('tbody tr')).toHaveCount(3);
+  await expect(page.locator('tbody')).toContainText('张慧丽');
+  await expect(page.getByRole('button', { name: '补充内置负责人' })).toBeHidden();
+});
+
+test('沙箱内筛选后删除责任关系，取消和 Esc 不写入，失败可重试', async (t) => {
+  const frame = await setup(t, 640, { sandboxed: true });
+  const owners = [
+    { type: '基地', scope: '郑州', name: '测试甲', employeeNo: '12345' },
+    { type: '基地', scope: '遂平', name: '测试乙', employeeNo: '23456' },
+  ];
+  await frame.evaluate((rows) => {
+    window.owners = rows;
+  }, owners);
+  await frame.getByRole('tab', { name: '通知负责人' }).click();
+  await frame.locator('[data-search]').fill('遂平');
+  const remove = frame.getByRole('button', { name: '删除', exact: true });
+  const modal = frame.getByRole('dialog', { name: '删除责任关系' });
+  const confirm = modal.getByRole('button', { name: '确认删除' });
+  await remove.click();
+  await expect(modal).toContainText('遂平 · 测试乙', { timeout: 2000 });
+  const cancel = modal.getByRole('button', { name: '取消' });
+  await expect(cancel).toBeFocused();
+  await cancel.click();
+  await expect(remove).toBeFocused();
+  await remove.click();
+  await cancel.press('Escape');
+  await expect(modal).toBeHidden();
+  await expect(remove).toBeVisible();
+  assert.equal(
+    await frame.evaluate(() => window.calls.filter((c) => c.op === 'owner-directory-save').length),
+    0,
+  );
+  await frame.evaluate(() => {
+    window.saveError = '版本冲突，请刷新';
+  });
+  await remove.click();
+  await confirm.click();
+  await expect(frame.locator('[data-status]')).toContainText('版本冲突');
+  assert.deepEqual(await frame.evaluate(() => window.owners), owners);
+  await frame.evaluate(() => {
+    window.saveError = '';
+  });
+  await remove.click();
+  await confirm.click();
+  await expect(frame.locator('[data-count]')).toContainText('共 1 条');
+  assert.deepEqual(await frame.evaluate(() => window.owners), owners.slice(0, 1));
+  assert.equal(await frame.evaluate(() => window.revision), 1);
+});
+
+test('预警管理只在打开和主动刷新时核验，普通切换不核验', async (t) => {
+  const page = await setup(t, 1280, { sandboxed: true });
+  const status = page.locator('[data-access-status]');
+  await expect(status).toContainText('已暂停');
+  await page.getByRole('tab', { name: '执行记录' }).click();
+  const count = () =>
+    page.evaluate(() => window.calls.filter((x) => x.op === 'recheck-warning-access').length);
+  assert.equal(await count(), 1);
+  await page.evaluate(() => {
+    window.granted = true;
+  });
+  await page.getByRole('button', { name: '刷新预警' }).click();
+  await expect(status).toHaveText('已刷新');
+  assert.equal(await count(), 2);
+});

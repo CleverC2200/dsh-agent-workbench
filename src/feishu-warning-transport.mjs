@@ -11,7 +11,7 @@ export function resolveNotificationRecipient(config, recipient = 'self') {
     if (!username || !mappings || !Object.hasOwn(mappings, username)) return null;
     const mapping = mappings[username];
     if (!mapping || typeof mapping !== 'object') return null;
-    // Require an explicit address for this account, never inherit the default recipient.
+
     resolved = {
       ...config,
       receiveId: mapping.receiveId,
@@ -94,7 +94,54 @@ function lookupFeishuRecipient(username, credentialProfile) {
 }
 const text = (v) =>
   String(v ?? '—').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
-export function warningCard(e, kind, senderName = '未记录', runNote = '') {
+const notificationNumber = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+  useGrouping: false,
+});
+const groupedNotificationNumber = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+function formatNotificationDecimals(content, evidence = false) {
+  const decimals =
+    /`+[^`\n]+`+|(?:版本|SKU(?:编码)?|产品编码|工号|编号|模型(?:ID)?)\s*[:：]?\s*[A-Z0-9_.-]+|(?<![\w.])(?<relation>(?<![<>=!])(?<!&lt;)(?<!&gt;)[=＝]\s*(?:\*\*)?)?(?<value>[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d+)(?!\d|\.\d|(?!(?:pp|kg|km)\b)[A-Z_])/giu;
+  return content.replace(decimals, (original, relation, value) => {
+    if (value === undefined) return original;
+    const number = Number(value.replaceAll(',', ''));
+    if (!Number.isFinite(number)) return original;
+    const formatted = notificationNumber.format(number);
+    const prefix =
+      evidence && relation && Number(formatted) !== number
+        ? relation.replace(/^[=＝]/, '≈')
+        : (relation ?? '');
+    const display = value.includes(',') ? groupedNotificationNumber.format(number) : formatted;
+    return `${prefix}${value.startsWith('+') ? '+' : ''}${display}`;
+  });
+}
+function notificationText(value, length) {
+  const content = String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!content || content === '—') return '';
+  return text(content.length > length ? content.slice(0, length - 1) + '…' : content);
+}
+function notificationDetail(value, length, evidence = false) {
+  return notificationText(formatNotificationDecimals(String(value ?? ''), evidence), length);
+}
+export function warningCard(e, kind, senderName = '未记录', runNote = '', taskDescription = '') {
+  const details = [
+    runNote && text(formatNotificationDecimals(runNote)),
+    taskDescription && `**任务要求**\n${notificationDetail(taskDescription, 400)}`,
+    `**触发规则**\n${text(formatNotificationDecimals(String(e.range ?? '—')))}`,
+    `**变化趋势**\n${text(formatNotificationDecimals(String(e.trend ?? '—')))}${e.history?.at(-1)?.result?.includes('数据截止未变化') ? '（数据尚未更新）' : ''}`,
+    e.evidence && `**数据依据**\n${notificationDetail(e.evidence, 500, true)}`,
+    `**分析与处置建议 · 待核实**\n${text(formatNotificationDecimals(String(e.diagnosis || '暂无分析')).slice(0, 1800))}`,
+  ].filter(Boolean);
+  const metric =
+    e.metricName && Number.isFinite(e.value)
+      ? `${e.metricName} ${notificationNumber.format(e.value)}${e.unit ?? ''}`
+      : formatNotificationDecimals(String(e.metric ?? '—'));
   return {
     config: { wide_screen_mode: true },
     header: {
@@ -114,7 +161,7 @@ export function warningCard(e, kind, senderName = '未记录', runNote = '') {
         tag: 'div',
         fields: [
           ['预警设置人', senderName],
-          ['当前指标', e.metric],
+          ['当前指标', metric],
           ['风险 / 状态', e.level + ' / ' + e.eventStatus],
           ['检测范围', e.scopeType],
           ['统计期间', e.period],
@@ -129,7 +176,7 @@ export function warningCard(e, kind, senderName = '未记录', runNote = '') {
         tag: 'div',
         text: {
           tag: 'lark_md',
-          content: `${runNote ? text(runNote) + '\n\n' : ''}**触发规则**\n${text(e.range)}\n\n**变化趋势**\n${text(e.trend)}${e.history?.at(-1)?.result?.includes('数据截止未变化') ? '（数据尚未更新）' : ''}\n\n**分析线索 · 待核实**\n${text(String(e.diagnosis || '暂无分析').slice(0, 1800))}`,
+          content: details.join('\n\n'),
         },
       },
       {
@@ -161,6 +208,10 @@ export function enqueueNotification(event, kind, runId, config) {
     key,
     uuid: createHash('sha256').update(key).digest('hex').slice(0, 32),
     eventId: event.id,
+    taskId: event.monitorId,
+    ...(config.transport === 'shared-feishu-app'
+      ? { transport: config.transport, taskId: event.monitorId }
+      : {}),
     runId,
     kind,
     credentialProfile: config.credentialProfile || 'default',
@@ -169,25 +220,43 @@ export function enqueueNotification(event, kind, runId, config) {
     recipientName: config.recipientName,
     receiveId: config.receiveId,
     receiveIdType: config.receiveIdType,
-    card: warningCard(event, kind, config.senderName, config.runNote),
+    card: warningCard(event, kind, config.senderName, config.runNote, config.taskDescription),
+    digestDetail: {
+      task: notificationDetail(config.taskDescription, 400),
+      rule: notificationDetail(event.range, 200),
+      cutoff: notificationText(event.cutoff, 64),
+      evidence: notificationDetail(event.evidence, 320, true),
+      analysis: notificationDetail(event.diagnosis, 520),
+      runNote: notificationDetail(config.runNote, 120),
+    },
   };
   event.notifications.push(job);
   return job;
 }
 export function enqueueChanges(state, before, run, config, task) {
   if (!config) return;
-  const recipients = Array.isArray(config) ? config : [config];
+  const routes = config instanceof Map ? config : null;
+  const specified = Array.isArray(config) ? config : [config];
   const senderName = task?.definedBy || '未记录';
+  const taskDescription = typeof task?.description === 'string' ? task.description.trim() : '';
   for (const event of state.events) {
     if (run.taskId && event.monitorId !== run.taskId) continue;
     const active = event.eventStatus === '活跃';
     const recovered = event.eventStatus === '已恢复' && event.pendingClose === true;
     if (!active && !recovered) continue;
     const observation = event.history?.find((item) => item.runId === run.id);
+    if (routes && !observation) continue;
+    const recipients = routes ? routes.get(event.objectKey) || [] : specified;
     const old = before.get(event.id);
+    const retainedNote =
+      observation?.retainedCutoff === 'older'
+        ? '本轮数据截止时间早于已有记录，沿用上次结果。'
+        : observation?.retainedCutoff === 'same'
+          ? '本轮数据截止时间未变化，沿用上次结果。'
+          : '';
     if (task?.notifyMode === 'once') {
       if (!active || !observation || observation.status === '健康') continue;
-      // A send with an uncertain receipt may already have reached the recipient.
+
       for (const recipient of recipients) {
         const notified = event.notifications?.some(
           (job) =>
@@ -197,7 +266,13 @@ export function enqueueChanges(state, before, run, config, task) {
             job.receiveIdType === recipient.receiveIdType &&
             (job.credentialProfile || 'default') === (recipient.credentialProfile || 'default'),
         );
-        if (!notified) enqueueNotification(event, 'new', run.id, { ...recipient, senderName });
+        if (!notified)
+          enqueueNotification(event, 'new', run.id, {
+            ...recipient,
+            senderName,
+            taskDescription,
+            runNote: retainedNote,
+          });
       }
       continue;
     }
@@ -216,7 +291,12 @@ export function enqueueChanges(state, before, run, config, task) {
         ? '指标已恢复，预警待关闭。'
         : '';
     for (const recipient of recipients) {
-      enqueueNotification(event, kind, run.id, { ...recipient, senderName, runNote });
+      enqueueNotification(event, kind, run.id, {
+        ...recipient,
+        senderName,
+        runNote: retainedNote + runNote,
+        taskDescription,
+      });
     }
   }
 }
@@ -265,41 +345,275 @@ export async function sendPersonalNotification(job) {
     );
   });
 }
-export async function drainNotifications({ state, save, locked, send = sendPersonalNotification }) {
-  for (const event of state.events)
-    for (const job of event.notifications || []) {
-      if (job.status !== '待发送') continue;
-      const claimed = await locked(async () => {
-        if (job.status !== '待发送') return false;
-        if (
-          job.kind !== 'test' &&
-          (event.eventStatus === '已关闭' || event.eventStatus === '已合并')
-        ) {
-          job.status = '已取消';
-          await save();
-          return false;
+function deliveryGroup(event, job) {
+  if (job.kind === 'test' || !job.runId || !(job.taskId || event.monitorId))
+    return job.key || job.id;
+  return JSON.stringify([
+    job.taskId || event.monitorId,
+    job.runId,
+    job.transport || 'personal',
+    job.credentialProfile || 'default',
+    job.receiveIdType,
+    job.receiveId,
+  ]);
+}
+export function requeueFailedNotification(state, taskId, runId, batchId) {
+  const entries = state.events.flatMap((event) =>
+    event.monitorId === taskId
+      ? (event.notifications || [])
+          .filter((job) => job.runId === runId && job.kind !== 'test')
+          .map((job) => ({ event, job }))
+      : [],
+  );
+  const first = entries.find(({ job }) => job.batchId === batchId);
+  if (!first) throw Error('未找到原发送批次');
+  const group = deliveryGroup(first.event, first.job);
+  const recipients = entries.filter(({ event, job }) => deliveryGroup(event, job) === group);
+  if (
+    recipients.some(
+      ({ event, job }) =>
+        job.batchId !== batchId ||
+        job.status !== '发送失败' ||
+        job.messageId ||
+        ['已关闭', '已合并'].includes(event.eventStatus),
+    )
+  )
+    throw Error('仅可补发明确失败且仍有效的通知，请刷新后核对原回执');
+  const retry = new Set(recipients.map(({ job }) => job));
+  return state.events.map((event) =>
+    event.notifications?.some((job) => retry.has(job))
+      ? {
+          ...event,
+          notifications: event.notifications.map((job) =>
+            retry.has(job)
+              ? { ...job, status: '待发送', error: undefined, providerCode: undefined }
+              : job,
+          ),
         }
-        job.status = '发送中';
-        job.attemptedAt = new Date().toISOString();
-        await save();
-        return true;
-      });
-      if (!claimed) continue;
-      try {
-        const receipt = await send(job);
-        await locked(async () => {
-          job.status = '已发送';
-          job.messageId = receipt.messageId;
-          job.sentAt = new Date().toISOString();
-          await save();
-        });
-      } catch (e) {
-        await locked(async () => {
-          job.status = e.unknown ? '待核实' : '发送失败';
-          job.error = e.message;
-          job.providerCode = e.providerCode;
-          await save();
-        });
-      }
+      : event,
+  );
+}
+function formatNotificationField(content) {
+  return content.startsWith('**当前指标**\n') ? formatNotificationDecimals(content) : content;
+}
+export function notificationDigest(entries) {
+  const counts = { severe: 0, warning: 0, recovered: 0 };
+  const rows = entries.map(({ job }) => {
+    const template = job.card.header?.template;
+    counts[template === 'green' ? 'recovered' : template === 'red' ? 'severe' : 'warning']++;
+    return {
+      title: String(job.card.header?.title?.content || '指标预警'),
+      template,
+      detail: Object.fromEntries(
+        Object.entries(job.digestDetail ?? {}).map(([key, value]) => [
+          key,
+          key === 'cutoff' || typeof value !== 'string'
+            ? value
+            : formatNotificationDecimals(value, key === 'evidence'),
+        ]),
+      ),
+      fields: (job.card.elements?.[0]?.fields || [])
+        .slice(0, 5)
+        .map((field) => formatNotificationField(String(field.text?.content || ''))),
+    };
+  });
+  const commonFields = rows[0].fields.filter(
+    (field) =>
+      /^\*\*(预警设置人|检测范围|统计期间)\*\*\n/.test(field) &&
+      rows.every((row) => row.fields.includes(field)),
+  );
+  const metricName = entries[0].event?.metricName;
+  const metricSuffix = ` · ${metricName}`;
+  const metricPrefix = `**当前指标**\n${text(metricName)} `;
+  const sharedMetric =
+    metricName &&
+    rows.every(
+      ({ title, fields }) =>
+        title.endsWith(metricSuffix) && fields.some((field) => field.startsWith(metricPrefix)),
+    );
+  const extraFields = [
+    ['task', '任务要求'],
+    ['rule', '触发规则'],
+    ['cutoff', '数据截止'],
+  ];
+  const sharedExtras = extraFields.filter(([key]) => {
+    const value = rows[0].detail[key];
+    return value && rows.every(({ detail }) => detail[key] === value);
+  });
+  const lines = rows.map(({ title, fields, detail }, index) => {
+    const objectTitle = sharedMetric ? title.slice(0, -metricSuffix.length) : title;
+    const details = fields
+      .filter((field) => !commonFields.includes(field))
+      .map((field) =>
+        (sharedMetric && field.startsWith(metricPrefix)
+          ? `**当前值**\n${field.slice(metricPrefix.length)}`
+          : field
+        ).slice(0, 200),
+      )
+      .join('；')
+      .replaceAll('\n', ' ');
+    return `${index + 1}. ${objectTitle.slice(0, 180)}\n${detail.runNote ? detail.runNote + '\n' : ''}${details}`;
+  });
+  const card = {
+    config: { wide_screen_mode: true },
+    header: {
+      template: counts.severe ? 'red' : counts.warning ? 'orange' : 'green',
+      title: { tag: 'plain_text', content: `预警检测汇总｜${entries.length} 项` },
+    },
+    elements: [
+      { tag: 'div', text: { tag: 'lark_md', content: '' } },
+      {
+        tag: 'note',
+        elements: [
+          {
+            tag: 'plain_text',
+            content: `同一检测任务本轮向你合并发送一条通知。执行编号：${entries[0].job.runId}。请在 GEA 预警管理的执行记录查看完整明细与取数依据。`,
+          },
+        ],
+      },
+    ],
+  };
+  const summary = [
+    `严重 ${counts.severe} 项 · 预警 ${counts.warning} 项 · 已恢复 ${counts.recovered} 项`,
+    ...(sharedMetric ? [`**指标** ${text(metricName).slice(0, 180)}`] : []),
+    ...commonFields.map((field) => field.slice(0, 200).replaceAll('\n', ' ')),
+    ...sharedExtras.map(([key, label]) => `**${label}** ${rows[0].detail[key]}`),
+  ].join('\n');
+  const shown = [];
+  const apply = (content) => {
+    card.elements[0].text.content =
+      summary +
+      '\n\n' +
+      content.join('\n\n') +
+      (content.length < entries.length
+        ? `\n\n其余 ${entries.length - content.length} 项请在 GEA 查看本次执行记录。`
+        : '');
+    return Buffer.byteLength(JSON.stringify({ content: JSON.stringify(card) })) <= 22000;
+  };
+  for (const line of lines) {
+    if (shown.length >= 30 || !apply([...shown, line])) break;
+    shown.push(line);
+  }
+  const priority = rows
+    .slice(0, shown.length)
+    .map(({ template }, index) => ({ urgent: template === 'red', index }))
+    .sort((a, b) => Number(b.urgent) - Number(a.urgent));
+  const shared = new Set(sharedExtras.map(([key]) => key));
+  for (const { index } of priority) {
+    const { detail } = rows[index];
+    const additions = [
+      ...extraFields
+        .filter(([key]) => !shared.has(key) && detail[key])
+        .map(([key, label]) => `**${label}** ${detail[key]}`),
+      ...(detail.evidence ? [`**数据依据** ${detail.evidence}`] : []),
+      ...(detail.analysis ? [`**分析与处置建议 · 待核实** ${detail.analysis}`] : []),
+    ];
+    for (const addition of additions) {
+      const next = shown.slice();
+      next[index] += '\n' + addition;
+      if (apply(next)) shown[index] = next[index];
     }
+  }
+  apply(shown);
+  return card;
+}
+function singleNotificationCard(card) {
+  if (!Array.isArray(card.elements)) return card;
+  const elements = card.elements.map((element) => {
+    if (Array.isArray(element.fields))
+      return {
+        ...element,
+        fields: element.fields.map((field) => {
+          const content = field.text?.content;
+          const formatted =
+            typeof content === 'string' ? formatNotificationField(content) : content;
+          return formatted === content
+            ? field
+            : { ...field, text: { ...field.text, content: formatted } };
+        }),
+      };
+    const content = element.text?.content;
+    if (element.tag !== 'div' || typeof content !== 'string') return element;
+    const formatted = formatNotificationDecimals(
+      content.replace(
+        /^(\*\*数据依据\*\*\n)([^\n]+)/gm,
+        (_, label, evidence) => label + formatNotificationDecimals(evidence, true),
+      ),
+    );
+    return formatted === content
+      ? element
+      : { ...element, text: { ...element.text, content: formatted } };
+  });
+  return { ...card, elements };
+}
+export async function drainNotifications({ state, save, locked, send = sendPersonalNotification }) {
+  const groups = new Set();
+  for (const event of state.events)
+    for (const job of event.notifications || [])
+      if (job.status === '待发送') groups.add(deliveryGroup(event, job));
+  for (const key of groups) {
+    const batch = await locked(async () => {
+      const entries = [],
+        cancelled = [];
+      for (const event of state.events)
+        for (const job of event.notifications || []) {
+          if (job.status !== '待发送' || deliveryGroup(event, job) !== key) continue;
+          if (job.kind !== 'test' && ['已关闭', '已合并'].includes(event.eventStatus)) {
+            job.status = '已取消';
+            cancelled.push(job);
+          } else entries.push({ event, job });
+        }
+      if (!entries.length) {
+        if (cancelled.length) await save();
+        return null;
+      }
+      const first = entries[0].job;
+      const uuid = createHash('sha256')
+        .update('warning-digest|' + key)
+        .digest('hex')
+        .slice(0, 32);
+      const delivery = {
+        ...first,
+        uuid: first.kind === 'test' ? first.uuid : uuid,
+        card:
+          entries.length === 1 ? singleNotificationCard(first.card) : notificationDigest(entries),
+      };
+      for (const { job } of entries)
+        Object.assign(job, {
+          status: '发送中',
+          attemptedAt: new Date().toISOString(),
+          batchId: delivery.uuid,
+        });
+      await save();
+      return { entries, delivery };
+    });
+    if (!batch) continue;
+    let outcome;
+    try {
+      const receipt = await send(batch.delivery);
+      if (!receipt?.messageId)
+        throw Object.assign(Error('飞书发送未返回有效回执，请核实'), { unknown: true });
+      outcome = {
+        status: '已发送',
+        messageId: receipt.messageId,
+        sentAt: new Date().toISOString(),
+      };
+    } catch (error) {
+      outcome = {
+        status: error.unknown ? '待核实' : '发送失败',
+        error: error.message,
+        providerCode: error.providerCode,
+      };
+    }
+    await locked(async () => {
+      for (const { event, job } of batch.entries) {
+        const current = state.events
+          .find((entry) => entry.id === event.id)
+          ?.notifications?.find((entry) => entry.id === job.id);
+        if (current?.status === '发送中' && current.batchId === batch.delivery.uuid)
+          Object.assign(current, outcome);
+      }
+      await save();
+    });
+  }
 }

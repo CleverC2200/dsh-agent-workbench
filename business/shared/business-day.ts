@@ -1,2 +1,1 @@
-export const businessDay = () =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+export { businessDay } from './configured-query-client.mjs';

@@ -14,15 +14,19 @@ async function fixture(t, call) {
     call,
     reportElements: () => () => withdrawn++,
   };
-  const source = (
-    await readFile(
-      new URL('../prototypes/inventory-orderworkbench/publication.js', import.meta.url),
-      'utf8',
-    )
-  ).replace(
-    "import { ready, call, reportElements } from '../../business/shared/channel.js';",
-    'const { ready, call, reportElements } = globalThis.orderPublicationFixture;',
+  const publication = new URL(
+    '../prototypes/inventory-orderworkbench/publication.js',
+    import.meta.url,
   );
+  const source = (await readFile(publication, 'utf8'))
+    .replace(
+      "import { ready, call, reportElements } from '../../business/shared/channel.js';",
+      'const { ready, call, reportElements } = globalThis.orderPublicationFixture;',
+    )
+    .replace(
+      "'./page-context.mjs'",
+      JSON.stringify(new URL('./page-context.mjs', publication).href),
+    );
   const module = await import(
     'data:text/javascript;base64,' + Buffer.from(source + `\n// ${t.name}`).toString('base64')
   );

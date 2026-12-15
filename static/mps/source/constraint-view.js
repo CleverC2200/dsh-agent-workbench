@@ -1,3 +1,7 @@
+import { createProductNameLookup } from './source-projections.js';
+import { matchesCategories } from './category-filter.js';
+import { createMonthPicker } from './month-picker.js';
+import { useStepViewField } from './step-view-state.js';
 const kinds = {
   'inventory-days': ['库存下限', '库存', '安全天数下限'],
   'resource-unavailable': ['资源停用', '产能', '停用资源'],
@@ -20,7 +24,9 @@ const statuses = {
 const ruleId = (rule, index) => rule.id || `legacy-${index}`;
 export function createConstraintPanel(react, { Dialog }) {
   const h = react.createElement;
+  const MonthPicker = createMonthPicker(react);
   return function ConstraintPanel({
+    view,
     draft,
     result,
     update,
@@ -28,16 +34,53 @@ export function createConstraintPanel(react, { Dialog }) {
     table,
     card,
     previewRules,
+    turnoverSupplements,
     children,
     disabled,
+    selectedCategories = [],
   }) {
-    const [hardOnly, setHardOnly] = react.useState(false);
-    const [advancedOpen, setAdvancedOpen] = react.useState(false);
+    const productName = react.useMemo(
+      () => createProductNameLookup(draft.products),
+      [draft.products],
+    );
+    const [hardOnly, setHardOnly] = useStepViewField(
+      react,
+      view,
+      'ConstraintPanel.hardOnly',
+      false,
+    );
+    const [advancedOpen, setAdvancedOpen] = useStepViewField(
+      react,
+      view,
+      'ConstraintPanel.advancedOpen',
+      false,
+    );
     const [editor, setEditor] = react.useState(null);
     const [error, setError] = react.useState('');
+    const [invalidMonths, setInvalidMonths] = react.useState({});
     const [proposal, setProposal] = react.useState(null);
+    const [historyOpen, setHistoryOpen] = useStepViewField(
+      react,
+      view,
+      'ConstraintPanel.historyOpen',
+      false,
+    );
     const rules = draft.constraints?.rules?.local ?? [];
-    const evaluations = result.ruleEvaluations ?? [];
+    const inCategory = (rule) =>
+      !selectedCategories.length ||
+      (rule.productCategory
+        ? matchesCategories(rule.productCategory, selectedCategories)
+        : !rule.code ||
+          result.rows.some(
+            (row) =>
+              row.code === rule.code &&
+              (!rule.base || rule.base === row.base) &&
+              matchesCategories(row.category, selectedCategories),
+          ));
+    const evaluations = (result.ruleEvaluations ?? []).filter((entry) => {
+      const rule = rules.find((rule, index) => ruleId(rule, index) === entry.ruleId);
+      return !rule || inCategory(rule);
+    });
     const priority = [
       'conflict',
       'draft',
@@ -74,6 +117,7 @@ export function createConstraintPanel(react, { Dialog }) {
       });
     const edit = (rule, index) => {
       setError('');
+      setInvalidMonths({});
       setEditor({
         index,
         rule: {
@@ -91,9 +135,6 @@ export function createConstraintPanel(react, { Dialog }) {
         enabled ? '启用' : '停用',
       );
     };
-    const conflicts = evaluations.filter((row) =>
-      ['conflict', 'warning', 'pending', 'draft'].includes(row.status),
-    );
     const ruleOf = (entry) => rules.find((rule, index) => ruleId(rule, index) === entry.ruleId);
     const summary = (values) => {
       const loads = values.resourceLoads ?? [];
@@ -154,15 +195,19 @@ export function createConstraintPanel(react, { Dialog }) {
           '删除',
         ),
       );
-    const patch = (values) => setEditor({ ...editor, rule: { ...editor.rule, ...values } });
-    const field = (label, key, type = 'text') =>
+    const patch = (values) => {
+      setError('');
+      setEditor({ ...editor, rule: { ...editor.rule, ...values } });
+    };
+    const field = (label, key, type = 'text', placeholder, accessibleLabel = label) =>
       h(
         'label',
         null,
         label,
         h('input', {
           type,
-          'aria-label': label,
+          'aria-label': accessibleLabel,
+          placeholder,
           value: editor.rule[key] ?? '',
           onChange: (event) => patch({ [key]: event.target.value }),
         }),
@@ -190,13 +235,18 @@ export function createConstraintPanel(react, { Dialog }) {
             '约束列表',
             ['类别', '约束内容', '作用对象', '强度', '来源', '生效至', '计算状态', '操作'],
             rules.flatMap((rule, index) =>
-              hardOnly && rule.strength !== '硬'
+              !inCategory(rule) || (hardOnly && rule.strength !== '硬')
                 ? []
                 : [
                     [
                       rule.category || kinds[rule.effect?.kind]?.[1] || '待分类',
                       rule.description || '待填写',
-                      rule.target || rule.base || '全部基地',
+                      [
+                        rule.target || rule.base || '全部基地',
+                        rule.code ? productName(rule.code) : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' / '),
                       h(
                         'span',
                         { className: 'wf-rule-strength', 'data-strength': rule.strength },
@@ -213,11 +263,6 @@ export function createConstraintPanel(react, { Dialog }) {
                     ],
                   ],
             ),
-          ),
-          h(
-            'p',
-            { className: 'wf-note' },
-            `${rules.filter((rule) => rule.enabled !== false).length}条启用；具体月份的应用结果及缺项见下方。`,
           ),
         ),
         h(
@@ -262,7 +307,7 @@ export function createConstraintPanel(react, { Dialog }) {
           ),
         ),
       ),
-      children[0],
+      turnoverSupplements,
       evaluations.length > 0 &&
         card(
           '冲突与放宽建议',
@@ -309,16 +354,17 @@ export function createConstraintPanel(react, { Dialog }) {
                 }),
               )
             : h('p', { className: 'wf-note' }, '暂无冲突或建议'),
-          h(
-            'span',
-            { className: 'wf-note' },
-            conflicts.length ? `${conflicts.length}项冲突、建议或待补输入` : '无待处理项',
-          ),
         ),
       (draft.constraints?.rules?.history?.length ?? 0) > 0 &&
         h(
           'details',
-          { className: 'dc-card wf-advanced' },
+          {
+            className: 'dc-card wf-advanced mps-report-details',
+            open: historyOpen,
+            onToggle: (event) => {
+              if (event.target === event.currentTarget) setHistoryOpen(event.currentTarget.open);
+            },
+          },
           h('summary', null, `约束变更记录（${draft.constraints?.rules?.history?.length ?? 0}条）`),
           table(
             '约束变更记录',
@@ -332,25 +378,27 @@ export function createConstraintPanel(react, { Dialog }) {
       h(
         'details',
         {
-          className: 'dc-card wf-advanced',
+          className: 'dc-card wf-advanced mps-report-details',
+          open: advancedOpen,
           onToggle: (event) => {
             if (event.target === event.currentTarget) setAdvancedOpen(event.currentTarget.open);
           },
         },
-        h('summary', null, '高级配置：生产日历、件吨系数与资源分配'),
-        (advancedOpen || !disabled) &&
-          h('div', { className: 'wf-advanced-body' }, children.slice(1)),
+        h('summary', null, '高级配置：生产日历与资源分配'),
+        (advancedOpen || !disabled) && h('div', { className: 'wf-advanced-body' }, children),
       ),
       editor &&
         h(
           Dialog,
           {
             title: editor.index < rules.length ? '编辑约束' : '新增约束',
+            className: 'wf-constraint-dialog',
             close: () => setEditor(null),
             footer: h(
               'button',
               {
                 className: 'dc-primary',
+                disabled: Object.values(invalidMonths).some(Boolean),
                 onClick: () => {
                   if (!editor.rule.description.trim()) {
                     setError('请填写约束内容');
@@ -379,56 +427,37 @@ export function createConstraintPanel(react, { Dialog }) {
           },
           h(
             'div',
-            { className: 'wf-rule-form' },
-            select(
-              '规则类型',
-              editor.rule.effect.kind,
-              Object.entries(kinds).map(([value, item]) => [value, item[0]]),
-              (kind) =>
-                patch({
-                  category: kinds[kind][1],
-                  accepted: false,
-                  code: '',
-                  productCategory: '',
-                  effect:
-                    kind === 'resource-unavailable'
-                      ? { kind, resourceId: '' }
-                      : kind === 'self-only'
-                        ? { kind }
-                        : { kind, value: null },
-                }),
-            ),
-            field('约束内容', 'description'),
-            select(
-              '作用基地',
-              editor.rule.base || '',
-              [['', '全部基地'], ...bases.map((base) => [base, base])],
-              (base) => patch({ base }),
-            ),
-            !['resource-unavailable', 'production-days'].includes(editor.rule.effect.kind) &&
-              field('产品编码（留空为全部）', 'code'),
-            !['resource-unavailable', 'production-days'].includes(editor.rule.effect.kind) &&
-              field('生产品类（留空为全部）', 'productCategory'),
-            editor.rule.effect.kind === 'resource-unavailable'
-              ? select(
-                  '停用资源',
-                  editor.rule.effect.resourceId,
-                  [
-                    ['', '请选择资源'],
-                    ...(draft.resources ?? [])
-                      .filter((resource) => !editor.rule.base || resource.base === editor.rule.base)
-                      .map((resource) => [
-                        resource.id,
-                        `${resource.base} / ${resource.name || resource.id}`,
-                      ]),
-                  ],
-                  (resourceId) => patch({ effect: { kind: 'resource-unavailable', resourceId } }),
-                )
-              : editor.rule.effect.kind !== 'self-only' &&
+            { className: 'wf-rule-editor' },
+            h(
+              'fieldset',
+              { className: 'wf-rule-section wf-rule-settings' },
+              h('legend', null, '规则设置'),
+              select(
+                '规则类型',
+                editor.rule.effect.kind,
+                Object.entries(kinds).map(([value, item]) => [value, item[0]]),
+                (kind) =>
+                  patch({
+                    category: kinds[kind][1],
+                    accepted: false,
+                    code: '',
+                    productCategory: '',
+                    effect:
+                      kind === 'resource-unavailable'
+                        ? { kind, resourceId: '' }
+                        : kind === 'self-only'
+                          ? { kind }
+                          : { kind, value: null },
+                  }),
+              ),
+              !['resource-unavailable', 'self-only'].includes(editor.rule.effect.kind) &&
+                h(
+                  'label',
+                  null,
+                  kinds[editor.rule.effect.kind][2].replace(/（.*）/, ''),
                   h(
-                    'label',
-                    null,
-                    kinds[editor.rule.effect.kind][2],
+                    'span',
+                    { className: 'wf-rule-number' },
                     h('input', {
                       type: 'number',
                       min: 0,
@@ -442,86 +471,169 @@ export function createConstraintPanel(react, { Dialog }) {
                           },
                         }),
                     }),
+                    h(
+                      'span',
+                      null,
+                      editor.rule.effect.kind === 'transfer-limit'
+                        ? '吨'
+                        : editor.rule.effect.kind === 'cost-limit'
+                          ? '%'
+                          : '天',
+                    ),
                   ),
-            select(
-              '约束强度',
-              editor.rule.strength,
-              [
-                ['硬', '硬约束'],
-                ['软', '软约束'],
-              ],
-              (strength) => patch({ strength, accepted: false }),
+                ),
+              select(
+                '约束强度',
+                editor.rule.strength,
+                [
+                  ['硬', '硬约束'],
+                  ['软', '软约束'],
+                ],
+                (strength) => patch({ strength, accepted: false }),
+              ),
+              h('div', { className: 'wf-rule-description' }, field('约束内容', 'description')),
+              field('规则来源', 'source'),
             ),
-            field('规则来源', 'source'),
-            field('生效月份', 'from', 'month'),
-            field('生效至（留空为长期）', 'until', 'month'),
+            h(
+              'fieldset',
+              { className: 'wf-rule-section wf-rule-scope' },
+              h('legend', null, '适用范围'),
+              select(
+                '作用基地',
+                editor.rule.base || '',
+                [['', '全部基地'], ...bases.map((base) => [base, base])],
+                (base) => patch({ base }),
+              ),
+              !['resource-unavailable', 'production-days'].includes(editor.rule.effect.kind) &&
+                field('产品编码', 'code', 'text', '全部产品', '产品编码（留空为全部）'),
+              !['resource-unavailable', 'production-days'].includes(editor.rule.effect.kind) &&
+                field('生产品类', 'productCategory', 'text', '全部品类', '生产品类（留空为全部）'),
+              editor.rule.effect.kind === 'resource-unavailable' &&
+                select(
+                  '停用资源',
+                  editor.rule.effect.resourceId,
+                  [
+                    ['', '请选择资源'],
+                    ...(draft.resources ?? [])
+                      .filter((resource) => !editor.rule.base || resource.base === editor.rule.base)
+                      .map((resource) => [
+                        resource.id,
+                        `${resource.base} / ${resource.name || resource.id}`,
+                      ]),
+                  ],
+                  (resourceId) => patch({ effect: { kind: 'resource-unavailable', resourceId } }),
+                ),
+            ),
+            h(
+              'fieldset',
+              { className: 'wf-rule-section wf-rule-period' },
+              h('legend', null, '生效时间'),
+              h(MonthPicker, {
+                label: '生效月份',
+                value: editor.rule.from ?? '',
+                allowEmpty: true,
+                onValidityChange: (valid) =>
+                  setInvalidMonths((current) => ({ ...current, from: !valid })),
+                onChange: (from) => patch({ from }),
+              }),
+              h(MonthPicker, {
+                label: '生效至',
+                accessibleLabel: '生效至（留空为长期）',
+                value: editor.rule.until ?? '',
+                placeholder: '长期有效',
+                allowEmpty: true,
+                onValidityChange: (valid) =>
+                  setInvalidMonths((current) => ({ ...current, until: !valid })),
+                onChange: (until) => patch({ until }),
+              }),
+            ),
             ['transfer-limit', 'cost-limit', 'lead-days', 'self-only'].includes(
               editor.rule.effect.kind,
             ) &&
               h(
                 'fieldset',
-                { className: 'wf-rule-evidence' },
+                { className: 'wf-rule-section wf-rule-evidence' },
                 h('legend', null, '方案核对输入'),
                 h(
-                  'p',
-                  { className: 'wf-note' },
-                  '按当前规则作用对象填写每月方案值及来源。缺值不判定通过；此处不会自动生成调拨、外协或开工方案。',
+                  'div',
+                  { className: 'wf-rule-evidence-scroll' },
+                  h(
+                    'table',
+                    { 'aria-label': '方案核对输入' },
+                    h(
+                      'thead',
+                      null,
+                      h(
+                        'tr',
+                        null,
+                        h('th', { scope: 'col' }, '月份'),
+                        h(
+                          'th',
+                          { scope: 'col' },
+                          `方案值（${
+                            ['transfer-limit', 'self-only'].includes(editor.rule.effect.kind)
+                              ? '吨'
+                              : editor.rule.effect.kind === 'cost-limit'
+                                ? '%'
+                                : '天'
+                          }）`,
+                        ),
+                        h('th', { scope: 'col' }, '来源或计算依据'),
+                      ),
+                    ),
+                    h(
+                      'tbody',
+                      null,
+                      ...result.months.slice(0, 3).map((month) => {
+                        const entry = editor.rule.observations?.find((row) => row.month === month);
+                        const set = (changes) =>
+                          patch({
+                            observations: [
+                              ...(editor.rule.observations ?? []).filter(
+                                (row) => row.month !== month,
+                              ),
+                              {
+                                month,
+                                value: entry?.value ?? null,
+                                source: entry?.source ?? '',
+                                ...changes,
+                              },
+                            ],
+                          });
+                        return h(
+                          'tr',
+                          { key: month },
+                          h('th', { scope: 'row' }, month),
+                          h(
+                            'td',
+                            null,
+                            h('input', {
+                              type: 'number',
+                              'aria-label': `${month} 方案核对值`,
+                              value: entry?.value ?? '',
+                              onChange: (event) =>
+                                set({
+                                  value:
+                                    event.target.value === '' ? null : Number(event.target.value),
+                                }),
+                            }),
+                          ),
+                          h(
+                            'td',
+                            null,
+                            h('input', {
+                              'aria-label': `${month} 核对来源`,
+                              value: entry?.source ?? '',
+                              onChange: (event) => set({ source: event.target.value }),
+                            }),
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
                 ),
-                ...result.months.slice(0, 3).map((month) => {
-                  const entry = editor.rule.observations?.find((row) => row.month === month);
-                  const set = (changes) =>
-                    patch({
-                      observations: [
-                        ...(editor.rule.observations ?? []).filter((row) => row.month !== month),
-                        {
-                          month,
-                          value: entry?.value ?? null,
-                          source: entry?.source ?? '',
-                          ...changes,
-                        },
-                      ],
-                    });
-                  const unit = ['transfer-limit', 'self-only'].includes(editor.rule.effect.kind)
-                    ? '吨'
-                    : editor.rule.effect.kind === 'cost-limit'
-                      ? '%'
-                      : '天';
-                  return h(
-                    'div',
-                    { key: month, className: 'wf-rule-form' },
-                    h(
-                      'label',
-                      null,
-                      `${month} ${unit}`,
-                      h('input', {
-                        type: 'number',
-                        'aria-label': `${month} 方案核对值`,
-                        value: entry?.value ?? '',
-                        onChange: (event) =>
-                          set({
-                            value: event.target.value === '' ? null : Number(event.target.value),
-                          }),
-                      }),
-                    ),
-                    h(
-                      'label',
-                      null,
-                      '数值来源或计算依据',
-                      h('input', {
-                        'aria-label': `${month} 核对来源`,
-                        value: entry?.source ?? '',
-                        onChange: (event) => set({ source: event.target.value }),
-                      }),
-                    ),
-                  );
-                }),
               ),
-            error && h('p', { role: 'alert' }, error),
-            h(
-              'p',
-              { className: 'wf-note' },
-              '缺参数可保存草稿，但不会参与计算。调拨、成本与新品提前期需对应方案数据，缺输入时显示待校验。',
-            ),
+            error && h('p', { role: 'alert', className: 'wf-rule-error' }, error),
           ),
         ),
       proposal &&

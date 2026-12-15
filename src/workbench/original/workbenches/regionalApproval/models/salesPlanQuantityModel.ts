@@ -1,8 +1,20 @@
 import { SALES_PLAN_ROLES, salesPlanWorkflow } from '../../../salesPlanWorkflow.ts';
 import type { GeaSalesPlanSku } from '../../../bridge.ts';
 import type { ApprovalStageId } from '../salesPlanDomain.ts';
+import { addExactDecimals } from '../regionalApprovalQueryModel.ts';
 
-/** 已保存节点仍是下一次编辑和后续审批的基线。 */
+export const salesPlanZeroBaselineSku = (
+  sku: Pick<GeaSalesPlanSku, 'baseQty' | 'qty' | 'corrBaseQty'>,
+): boolean =>
+  salesPlanDecimalValue(sku.corrBaseQty) === '0' &&
+  salesPlanDecimalValue(sku.baseQty) === '0' &&
+  salesPlanDecimalValue(sku.qty) === '0';
+
+export const salesPlanSubmittedQuantity = (sku: GeaSalesPlanSku): string =>
+  salesPlanZeroBaselineSku(sku)
+    ? addExactDecimals([sku.adjAddQty ?? '0', `-${sku.adjCutQty ?? '0'}`])
+    : String(sku.qty);
+
 export const salesPlanEditableQuantity = (
   sku: GeaSalesPlanSku,
   status: number,
@@ -23,11 +35,17 @@ export const salesPlanEditableQuantity = (
         .filter((r) => r === role || flow.pending(r) !== undefined)
     : flow.confirmationRoles(status);
   for (const candidate of roles) {
-    const value = sku[fields[candidate]];
+    const value =
+      candidate === 'customer' && salesPlanZeroBaselineSku(sku)
+        ? salesPlanSubmittedQuantity(sku)
+        : sku[fields[candidate]];
     if (value !== null && value !== undefined) return String(value);
   }
   return undefined;
 };
+
+export const isPlanQuantityInput = (value: string): boolean =>
+  /^\d{1,15}(?:\.\d{1,3})?$/.test(value);
 
 export const roundPlanQuantity = (value: string): string => {
   const match = value.trim().match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
@@ -35,6 +53,17 @@ export const roundPlanQuantity = (value: string): string => {
   const rounded = BigInt(match[2]) + ((match[3]?.[0] ?? '0') >= '5' ? 1n : 0n);
   return `${match[1] === '-' && rounded !== 0n ? '-' : ''}${rounded}`;
 };
+
+export const salesPlanConfirmedQuantity = (
+  sku: GeaSalesPlanSku,
+  status: number,
+  typeCode: string,
+  role?: ApprovalStageId,
+  pendingValue?: string,
+): string =>
+  roundPlanQuantity(
+    pendingValue ?? salesPlanEditableQuantity(sku, status, typeCode, role) ?? String(sku.qty),
+  );
 
 export const salesPlanDecimalValue = (value: unknown): string | null => {
   if (value === null || value === undefined) return null;

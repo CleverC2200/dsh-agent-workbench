@@ -5,7 +5,6 @@ import { resolve } from 'node:path';
 import { build } from 'esbuild';
 import { chromium, expect } from '@playwright/test';
 const config = JSON.parse(await readFile('business/inventory-fc/sql.config.json', 'utf8'));
-delete config.dailySummary.bundle;
 const output = await build({
   plugins: [
     {
@@ -41,6 +40,10 @@ test('current FC page stays populated on an older complete batch and refresh adv
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   await page.clock.install({ time: new Date('2026-11-06T01:00:00Z') });
   let businessDate = '2026-11-05';
+  let stockDate = '2026-11-04';
+  let publicationGate;
+  let metadataStarted;
+  let metadataFailure;
   const calls = [];
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -55,19 +58,27 @@ test('current FC page stays populated on an older complete batch and refresh adv
     const q = config.queries[id];
     assert.ok(q, id);
     let row = Object.fromEntries(q.resultColumns.map((k) => [k, 0]));
-    if (id === 'summary.snapshot')
+    if (id === 'summary.snapshot' || id === 'base-warehouse.summary.snapshot') {
+      metadataStarted?.();
+      await publicationGate;
+      if (metadataFailure) return route.fulfill(metadataFailure);
       Object.assign(row, {
         batch_id: 'batch-' + businessDate,
         business_date: businessDate,
-        stock_date: '2026-11-04',
+        stock_date: stockDate,
         target_month: '2026-11-01',
       });
-    else if (id === 'snapshot.branch-warehouse.directory.count') Object.assign(row, { total: 1 });
+    } else if (id === 'snapshot.branch-warehouse.directory.count') Object.assign(row, { total: 1 });
     else if (id === 'snapshot.branch-warehouse.directory')
       Object.assign(row, { warehouse_code: 'A110', warehouse_name: '测试分仓', base: '郑州' });
-    else if (id === 'snapshot.source.branch-stock-date')
+    else if (id === 'base-warehouse.directory')
+      Object.assign(row, { warehouse_code: 'Y204', warehouse_name: '上海分仓', base: '华东' });
+    else if (
+      id === 'snapshot.source.branch-stock-date' ||
+      id === 'base-warehouse.snapshot.source.branch-stock-date'
+    )
       Object.assign(row, {
-        day: '2026-11-04',
+        day: stockDate,
         row_count: 1,
         total_qty: 80,
         available_qty: 70,
@@ -82,8 +93,8 @@ test('current FC page stays populated on an older complete batch and refresh adv
         warehouse_name: '测试分仓',
         sku: 'SKU1',
         material_name: '测试产品',
-        stock_date: '2026-11-04',
-        day: '2026-11-04',
+        stock_date: stockDate,
+        day: stockDate,
         page_scope_total: 1,
         page_row_present: 1,
         recommended_qty: 32,
@@ -114,15 +125,26 @@ test('current FC page stays populated on an older complete batch and refresh adv
       },
     });
   });
+  const actions = page.getByRole('button', { name: '操作管理', exact: true });
+  const replenishment = page.getByRole('region', { name: '补货确认', exact: true });
   for (let entry = 0; entry < 2; entry++) {
     await page.goto('http://fc-clock.test/');
     const card = page.locator('.kpi-card').filter({ hasText: '待补货量' });
     await expect(card.locator('.kpi-value')).toHaveText('32件');
     await expect(card).toContainText('12件');
     await expect(card).toContainText('27件');
-    await expect(page.locator('table')).toContainText('测试产品');
-    await expect(page.locator('body')).toContainText('汇总日期：2026-11-05');
+    await expect(page.locator('[data-business-toolbar]')).toContainText(
+      '库存快照：2026-11-04 09:00',
+    );
+    await expect(page.locator('[data-business-toolbar]')).toContainText('沿用最近完整批次');
+    await expect(page.locator('[data-overview-cards="fc"]')).toHaveAttribute('aria-busy', 'false');
+    await actions.click();
+    await expect(replenishment.locator('table')).toContainText('测试产品');
   }
+  assert.equal(
+    calls.filter((c) => ['summary.bootstrap', 'summary.first-screen'].includes(c.id)).length,
+    0,
+  );
   const selected = calls.filter((c) => c.id.startsWith('snapshot-default.replenishment'));
   assert.ok(selected.length > 0);
   assert.ok(
@@ -132,10 +154,50 @@ test('current FC page stays populated on an older complete batch and refresh adv
     calls.some((c) => c.id.startsWith('replenishment.')),
     false,
   );
+  const beforeCacheExpiry = calls.length;
+  await page.clock.fastForward(6 * 60 * 1000);
   businessDate = '2026-11-06';
+  stockDate = '2026-11-05';
+  await page.getByRole('button', { name: '运营管理', exact: true }).click();
+  await expect(page.locator('[data-overview-cards="fc"]')).toHaveAttribute('aria-busy', 'false');
+  assert.equal(
+    calls.slice(beforeCacheExpiry).some((call) => call.id === 'snapshot.current-shortage.overview'),
+    false,
+  );
+  await actions.click();
+  await page.getByRole('button', { name: '当前订单', exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        calls
+          .slice(beforeCacheExpiry)
+          .find((call) => call.id === 'snapshot.branch-current-orders.page')?.parameters
+          .summary_batch_id,
+    )
+    .toBe('batch-2026-11-05');
+  await expect(page.locator('[data-business-toolbar]')).toContainText('库存快照：2026-11-04 09:00');
+  assert.equal(
+    calls.slice(beforeCacheExpiry).filter((call) => call.id === 'summary.snapshot').length,
+    0,
+  );
+  await page.getByRole('button', { name: '补货确认', exact: true }).click();
+  await expect(replenishment.locator('table')).toContainText('测试产品');
+  const publicationPending = new Promise((resolve) => {
+    metadataStarted = resolve;
+  });
+  let releasePublication;
+  publicationGate = new Promise((resolve) => {
+    releasePublication = resolve;
+  });
   await page.clock.runFor(1000);
   const before = calls.length;
   await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await publicationPending;
+  await expect(page.locator('[data-business-toolbar]')).toContainText('库存快照：2026-11-04 09:00');
+  await expect(replenishment.locator('table')).toContainText('测试产品');
+  businessDate = '2026-11-06';
+  stockDate = '2026-11-05';
+  releasePublication();
   await expect
     .poll(() =>
       calls
@@ -147,9 +209,60 @@ test('current FC page stays populated on an older complete batch and refresh adv
         ),
     )
     .toBe(true);
-  await expect(page.locator('body')).not.toContainText('汇总日期：2026-11-05');
-  await expect(page.locator('table')).toContainText('测试产品');
+  await expect(page.locator('[data-business-toolbar]')).toContainText('库存快照：2026-11-05 09:00');
+  await expect(page.locator('[data-business-toolbar]')).not.toContainText('沿用最近完整批次');
+  assert.equal(calls.slice(before).filter((call) => call.id === 'summary.snapshot').length, 1);
+  assert.equal(
+    calls.slice(before).filter((call) => call.id === 'snapshot-default.replenishment.overview')
+      .length,
+    0,
+  );
+  await actions.click();
+  await expect(replenishment.locator('table')).toContainText('测试产品');
   await mkdir('.scratch/fc-data-day', { recursive: true });
   await page.screenshot({ path: '.scratch/fc-data-day/restored.png', fullPage: true });
+  metadataFailure = { status: 503, json: { code: 'GEA_SQL_UNAVAILABLE' } };
+  await page.clock.runFor(1000);
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '刷新暂未成功' })).toBeVisible();
+  await expect(replenishment.locator('table')).toContainText('测试产品');
+  metadataFailure = {
+    status: 403,
+    json: { code: 'DATA_PERMISSION_DENIED', message: '当前账号暂无数据权限' },
+  };
+  await page.clock.runFor(1000);
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('当前账号暂无数据权限');
+  await expect(replenishment.locator('table')).toHaveCount(0);
+  metadataFailure = undefined;
+  businessDate = '2026-11-05';
+  stockDate = '2026-11-04';
+  await page.goto('http://fc-clock.test/');
+  const snapshotTime = page.locator('[data-business-toolbar] time');
+  await expect(snapshotTime).toHaveText('2026-11-04 09:00');
+  await expect(page.locator('[data-overview-cards="fc"]')).toHaveAttribute('aria-busy', 'false');
+  await page.clock.fastForward(6 * 60 * 1000);
+  businessDate = '2026-11-06';
+  stockDate = '2026-11-05';
+  const beforeScopeSwitch = calls.length;
+  await page.getByRole('tab', { name: '基地仓属性', exact: true }).click();
+  await expect(snapshotTime).toHaveText('2026-11-05 09:00');
+  await expect
+    .poll(() =>
+      calls
+        .slice(beforeScopeSwitch)
+        .some(
+          (call) =>
+            call.id.startsWith('base-warehouse.snapshot.') &&
+            call.parameters.summary_batch_id === 'batch-2026-11-06',
+        ),
+    )
+    .toBe(true);
+  await expect(page.locator('[data-overview-cards="fc"]')).toHaveAttribute('aria-busy', 'false');
+  assert.equal(
+    calls.slice(beforeScopeSwitch).filter((call) => call.id === 'base-warehouse.summary.snapshot')
+      .length,
+    1,
+  );
   assert.deepEqual(errors, []);
 });

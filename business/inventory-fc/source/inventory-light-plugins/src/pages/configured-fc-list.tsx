@@ -1,3 +1,4 @@
+import { fcDmsReceiptNotice } from './fc-dms-receipt';
 import type { FcWarehouse } from './fc-warehouse-directory';
 import { PlanningTable } from './fc/components/planning-settings';
 import { projectFcPlannedRows, sortFcReplenishmentRows } from './fc-planned-page';
@@ -30,6 +31,7 @@ import { z } from 'zod';
 import { OriginalBusinessList } from '../../../../../shared/original-business-list';
 import { Modal, DataPagination } from '../dsh-ui/controls';
 import { WarehouseSelect } from './fc/components/warehouse-select';
+import { fcWarehouseLabel, fcWarehouseStatus } from './fc-warehouse-presentation';
 import { downloadWorkbook, readWorkbook } from '../dsh-ui/workbook';
 import { memoryStorage } from '../native/memory-storage';
 import {
@@ -214,6 +216,8 @@ export function FcConfiguredList(
   const [targetMessage, setTargetMessage] = useState('');
   const [targetLoading, setTargetLoading] = useState(false);
   const [targetAddresses, setTargetAddresses] = useState<{ code: string; name: string }[]>([]);
+  const selectedAddressCode =
+    targetAddresses.find(({ code }) => code === dmsFields.addressCode)?.code ?? '';
   const targetRequest = useRef<AbortController | null>(null);
   const loadedTargetScope = useRef<string | null>(null);
   const readDmsTarget = async (warehouse: string, addressCode = '') => {
@@ -222,7 +226,6 @@ export function FcConfiguredList(
     targetRequest.current = task;
     setTargetLoading(true);
     setTargetMessage('正在读取收货信息…');
-    setDmsFields({ customerCode: '', addressCode: '', pupCode: '' });
     try {
       const target = z
         .object({
@@ -236,15 +239,15 @@ export function FcConfiguredList(
           message: z.string(),
         })
         .parse(
-          await call('branch-dms', {
-            operation: 'resolve-target',
-            warehouseCode: warehouse,
-            addressCode,
-          }),
+          await call(
+            'branch-dms',
+            { operation: 'resolve-target', warehouseCode: warehouse, addressCode },
+            { signal: task.signal },
+          ),
         );
       if (task.signal.aborted) return;
       if (target.warehouseCode !== warehouse) throw Error('主数据分仓范围不一致');
-      setDmsFields(target.fields);
+      if (Object.values(target.fields).some(Boolean)) setDmsFields(target.fields);
       setTargetAddresses(target.addresses);
       setTargetMessage(target.message);
       setConsumptionReviewed(false);
@@ -286,6 +289,7 @@ export function FcConfiguredList(
   const [dmsReceipt, setDmsReceipt] = useState<{
     orderCode: string;
     aiPreOrderCode: string;
+    dmsMessage?: string;
   } | null>(null);
   const [receiptArchived, setReceiptArchived] = useState(false);
   const pendingReceipts = fcPersistence.pendingReceipts();
@@ -362,7 +366,7 @@ export function FcConfiguredList(
     const value = raw.trim() ? Number(raw) : 0;
     if (!Number.isFinite(value) || value < 0 || value > 1e9) return;
     const key = rowKey(row);
-    // Keep the editing text separate from the numeric draft used by exports.
+
     setQuantityInputs((current) => ({ ...current, [key]: raw }));
     save({ ...draft, quantities: { ...draft.quantities, [key]: value }, dirty: true });
   };
@@ -420,6 +424,15 @@ export function FcConfiguredList(
     scope.viewId,
   ]);
   const renderCell = (row: FcRow, column: { field: string; valueField?: string }) => {
+    if (column.field === 'warehouse_name') {
+      const status = fcWarehouseStatus(String(row.warehouse_code ?? ''));
+      return (
+        <span className="fc-warehouse-cell">
+          {text(row.warehouse_name)}
+          {status && <span className="warehouse-select-status">{status}</span>}
+        </span>
+      );
+    }
     if (
       scope.viewId === 'base-resources' &&
       column.field === 'known_available' &&
@@ -567,8 +580,7 @@ export function FcConfiguredList(
       setPlanDraft(next);
       if (!parsed.errors.length) memoryStorage.setItem(planDraftKey, JSON.stringify(next));
     });
-  // Filter before pagination; explicitly edited quantities and local plans still need
-  // their source row for recalculation and submission provenance (including zero edits).
+
   const confirmationInput = (filters: FactInput['filters']): FactInput => ({
     ...scope.input,
     filters: Object.fromEntries(
@@ -822,7 +834,7 @@ export function FcConfiguredList(
   const hasReplenishmentQuantity = (row: FcRow) =>
     (draft.quantities[rowKey(row)] ?? quantity(row.recommended_qty)) > 0;
   const submissionRows = previewRows.filter(hasReplenishmentQuantity);
-  // Keep an active edit mounted while the user clears the field before typing.
+
   const displayedPreviewRows =
     dialog === 'export'
       ? previewRows.filter(
@@ -894,7 +906,9 @@ export function FcConfiguredList(
         Object.entries(dmsFields).map(([key, value]) => [key, value.trim()]),
       );
       if (Object.values(fields).some((value) => !value))
-        throw Error('请先选择有效收货地址，等待收货信息自动带入');
+        throw Error('请填写客户、收货地址和提货点编码');
+      if (Object.values(fields).some((value) => !/^[A-Za-z0-9_-]{1,64}$/.test(value)))
+        throw Error('编码可填写字母、数字、短横线或下划线，最长64位');
       const order = {
         ...fields,
         ...(remarks ? { orderRemarks: remarks } : {}),
@@ -1023,7 +1037,7 @@ export function FcConfiguredList(
                 signal.throwIfAborted();
                 setReceiptArchived(false);
                 setDmsReceipt(received);
-                setNotice(`DMS已返回订单号：${received.orderCode}；正在保存回执，请勿重复下单。`);
+                setNotice(`${fcDmsReceiptNotice(received)}；正在保存回执，请勿重复下单。`);
               },
               legacyAiPreOrderCode,
             );
@@ -1033,6 +1047,7 @@ export function FcConfiguredList(
           orderCode: z.string().min(1),
           aiPreOrderCode: z.string().min(1),
           requestAiPreOrderCode: z.string().optional(),
+          dmsMessage: z.string().min(1).max(1000).optional(),
         })
         .parse(result);
       if ((receipt.requestAiPreOrderCode ?? receipt.aiPreOrderCode) !== aiPreOrderCode)
@@ -1041,17 +1056,17 @@ export function FcConfiguredList(
       confirmation.completed = true;
       setDmsReceipt(receipt);
       setReceiptArchived(true);
-      setNotice(`已暂存至DMS，订单号：${receipt.orderCode}。尚未审核或推单。`);
+      setNotice(`${fcDmsReceiptNotice(receipt)}。尚未审核或推单。`);
       try {
         await call('branch-dms-open', {}, { signal });
         signal.throwIfAborted();
         setNotice(
-          `已暂存至DMS，订单号：${receipt.orderCode}；已请求打开订单管理。若未打开，请点击“进入DMS订单管理”，无需重新提交。`,
+          `${fcDmsReceiptNotice(receipt)}；已请求打开订单管理。若未打开，请点击“进入DMS订单管理”，无需重新提交。`,
         );
       } catch {
         if (!signal.aborted)
           setNotice(
-            `已暂存至DMS，订单号：${receipt.orderCode}；跳转未完成，请点击“进入DMS订单管理”重试，无需重新提交。`,
+            `${fcDmsReceiptNotice(receipt)}；跳转未完成，请点击“进入DMS订单管理”重试，无需重新提交。`,
           );
       }
     }).finally(() => {
@@ -1064,7 +1079,7 @@ export function FcConfiguredList(
       signal.throwIfAborted();
       if (pending.warehouseCode === exportWarehouse && receipt.orderCode === dmsReceipt?.orderCode)
         setReceiptArchived(true);
-      setNotice(`DMS订单 ${receipt.orderCode} 的回执归档已核实；未重新下单。`);
+      setNotice(`${fcDmsReceiptNotice(receipt)}；回执归档已核实，未重新下单。`);
     });
   const loginDms = () =>
     run(async (signal) => {
@@ -1199,7 +1214,13 @@ export function FcConfiguredList(
     (dialogPage - 1) * 10,
     dialogPage * 10,
   );
-  // The atomic aggregate describes the whole filtered scope, not just this page.
+
+  const manualPlans =
+    scope.viewId === 'plan'
+      ? plans.filter((plan) =>
+          props.result?.rows?.some((row: FcRow) => planKey(plan) === rowKey(row)),
+        )
+      : [];
   const hideMaterialGroup =
     scope.viewId === 'replenishment' &&
     props.result?.rows?.[0]?.page_scope_has_material_group != null &&
@@ -1322,15 +1343,10 @@ export function FcConfiguredList(
             : props.result
         }
       />
-      {scope.viewId === 'plan' && (
+      {manualPlans.length > 0 && (
         <details className="fc-manual-plan-records">
           <summary>当前页 SKU 的人工计划记录</summary>
-          <PlanningTable
-            rows={plans.filter((plan) =>
-              props.result?.rows?.some((row: FcRow) => planKey(plan) === rowKey(row)),
-            )}
-            search=""
-          />
+          <PlanningTable rows={manualPlans} search="" />
         </details>
       )}
       {notice && !dialog && (
@@ -1397,7 +1413,7 @@ export function FcConfiguredList(
                   : directory.rows
                 ).map((row) => (
                   <option key={row.warehouse_code} value={row.warehouse_code}>
-                    {row.warehouse_name ?? row.warehouse_code}（{row.warehouse_code}）
+                    {fcWarehouseLabel(row)}
                   </option>
                 ))}
               </select>
@@ -1504,15 +1520,17 @@ export function FcConfiguredList(
                 </p>
               )}
               {dialog === 'export' && hasDmsItems && (
-                <fieldset className="fc-dms-fields" disabled={busy || Boolean(dmsReceipt)}>
+                <fieldset
+                  className="fc-dms-fields"
+                  disabled={busy || targetLoading || Boolean(dmsReceipt)}
+                >
                   <legend>DMS 暂存信息</legend>
                   {targetAddresses.length > 1 && (
                     <label className="fc-dms-address-choice">
                       收货地址
                       <select
                         aria-label="收货地址"
-                        value={dmsFields.addressCode}
-                        disabled={targetLoading}
+                        value={selectedAddressCode}
                         onChange={(event) => {
                           setConsumptionReviewed(false);
                           void readDmsTarget(exportWarehouse, event.target.value);
@@ -1536,19 +1554,35 @@ export function FcConfiguredList(
                   ).map(([field, label]) => (
                     <label key={field}>
                       {label}
-                      <input aria-label={label} value={dmsFields[field]} readOnly />
+                      <input
+                        aria-label={label}
+                        aria-describedby="fc-dms-codes-help"
+                        name={field}
+                        type="text"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        maxLength={64}
+                        required
+                        value={dmsFields[field]}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setDmsFields((current) => ({ ...current, [field]: value }));
+                          setConsumptionReviewed(false);
+                        }}
+                      />
                     </label>
                   ))}
                   <p role="status">{targetMessage}</p>
                   <button
                     type="button"
-                    disabled={targetLoading}
-                    onClick={() => void readDmsTarget(exportWarehouse, dmsFields.addressCode)}
+                    onClick={() => void readDmsTarget(exportWarehouse, selectedAddressCode)}
                   >
                     重新读取收货信息
                   </button>
-                  <p>
-                    数量单位：件；默认速冻、配送、不拼车、同意缺货分批到货。请核对提货点与所选分仓。
+                  <p id="fc-dms-codes-help">
+                    三项编码可修改，暂存前会核验所选分仓的登记组合。数量单位为件，默认速冻、配送、不拼车、同意缺货分批到货。
                   </p>
                 </fieldset>
               )}

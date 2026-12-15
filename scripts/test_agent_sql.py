@@ -3,6 +3,8 @@ import unittest
 import sqlite3
 import re
 import sqlglot
+from sqlglot.optimizer.qualify import qualify
+from sqlite_test_dates import sqlite_snapshot_dates
 from test_current_shortage_source import SourceFormula
 from test_fc_aging_source import BranchAgingSource
 from test_fc_import_query_depth import FcImportQueryShape
@@ -12,6 +14,139 @@ from test_qll_structure import QllStructureAgeTests
 from unittest.mock import patch
 from agent_sql import ContractError, bind, inspect, validate_parameters, Executor, direct_preview_document, config_for
 
+class BaseInventoryTurnoverQueryTests(unittest.TestCase):
+    def test_target_turnover_pairs_stock_with_native_plan(self):
+        config = config_for('aqkc')
+        paired_fields = {'planned_target_stock', 'planned_target_quantity'}
+        query_ids = ('snapshot.page.dashboard-groups', 'snapshot.page.structure-groups',
+                     'summary.first-screen', 'summary.bootstrap')
+        for query_id in query_ids:
+            with self.subTest(query=query_id), sqlite3.connect(':memory:') as db:
+                tree = sqlglot.parse_one(config['queries'][query_id]['request']['sql'], read='postgres')
+                source_projection = next(
+                    expression for selection in tree.find_all(sqlglot.exp.Select)
+                    for expression in selection.expressions
+                    if expression.alias == 'native_target_plan_qty'
+                    and any(column.table == 'm' for column in expression.find_all(sqlglot.exp.Column))
+                )
+                aggregate = next(selection for selection in tree.find_all(sqlglot.exp.Select)
+                                 if paired_fields.issubset(selection.named_selects)
+                                 and any(isinstance(expr.this, sqlglot.exp.Sum)
+                                         for expr in selection.expressions
+                                         if expr.alias in paired_fields))
+                aggregates = [expr.sql(dialect='sqlite') for expr in aggregate.expressions
+                              if expr.alias in paired_fields]
+                db.execute('''CREATE TABLE facts (
+                    target REAL, target_source_rows INTEGER, sales_plan_qty REAL,
+                    transfer_out_plan_qty REAL, forecast_sales REAL
+                )''')
+                db.executemany('INSERT INTO facts VALUES (?, ?, ?, ?, ?)', [
+                    (100, 1, 900, 200, 900),
+                    (500, 1, None, None, 3000),
+                    (0, 1, 500, 0, 500),
+                    (900, 0, 1000, 0, 1000),
+                ])
+                source = source_projection.sql(dialect='sqlite')
+                self.assertEqual(db.execute(
+                    f"SELECT {', '.join(aggregates)} FROM ("
+                    f"SELECT m.target, m.forecast_sales AS sales_plan_qty, {source} FROM facts AS m"
+                    ") AS g"
+                ).fetchone(), (100, 1500))
+
+    def test_first_screen_and_filtered_lists_resolve_plan_fields(self):
+        config = config_for('aqkc')
+        for query_id in ('summary.bootstrap', 'summary.first-screen',
+                         'snapshot.page.dashboard-groups', 'snapshot.page.structure-groups',
+                         'snapshot.page.sku-detail', 'snapshot.page.sku-detail.atomic'):
+            with self.subTest(query=query_id):
+                query = sqlglot.parse_one(config['queries'][query_id]['request']['sql'], read='postgres')
+                qualify(query, dialect='postgres')
+
+    def test_bootstrap_reads_inventory_and_age_from_the_same_ready_batch(self):
+        config = config_for('aqkc')
+        sql = config['queries']['summary.bootstrap']['request']['sql']
+        tree = sqlglot.parse_one(sql, read='postgres')
+        parts = {cte.alias: cte.this.sql(dialect='sqlite') for cte in tree.ctes}
+        with sqlite3.connect(':memory:') as db:
+            db.create_function('CONCAT', -1, lambda *values: ''.join(values) if None not in values else None)
+            db.execute('''CREATE TABLE agents_inv_base_sku_day (
+                inv_batch_id TEXT, inv_variant_id TEXT, month TEXT, stock_date TEXT,
+                belong_base TEXT, category TEXT, inventory REAL, max_age REAL,
+                weighted_age REAL, age_weight_qty REAL, unknown_age_qty REAL
+            )''')
+            db.executemany('INSERT INTO agents_inv_base_sku_day VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+                ('active', 'BASE_STOCK:纠偏', '2026-12-01', '2026-12-06', '华东', '汤圆', 120, None, None, None, None),
+                ('active', 'BASE_STOCK:月初', '2026-12-01', '2026-12-06', '华东', '汤圆', 660, None, None, None, None),
+                ('active', 'BASE_STOCK:纠偏', '2026-12-01', '2026-12-05', '华东', '汤圆', 550, None, None, None, None),
+                ('other', 'BASE_STOCK:纠偏', '2026-12-01', '2026-12-06', '华东', '汤圆', 990, None, None, None, None),
+                ('active', 'BASE_AGE', '2026-12-01', '2026-12-06', '华东', '汤圆', None, 70, 140, 2, 0),
+                ('active', 'BASE_AGE', '2026-12-01', '2026-12-08', '华东', '汤圆', None, 85, 170, 2, 0),
+                ('other', 'BASE_AGE', '2026-12-01', '2026-12-06', '华东', '汤圆', None, 99, 198, 2, 0),
+            ])
+            db.execute('''CREATE TABLE selected_daily_batch (
+                batch_id TEXT, business_date TEXT, stock_date TEXT,
+                target_month TEXT, default_inventory_version TEXT
+            )''')
+            self.assertEqual(db.execute(parts['b3_c0']).fetchall(), [])
+            self.assertEqual(db.execute(parts['b5_c0']).fetchall(), [])
+            db.execute("INSERT INTO selected_daily_batch VALUES ('active', '2026-12-07', '2026-12-06', '2026-12-01', '纠偏')")
+            self.assertEqual(db.execute(parts['b3_c0']).fetchall(), [('华东', '汤圆', 120)])
+            self.assertEqual(db.execute(parts['q1']).fetchone(), ('2026-12-06',))
+            self.assertEqual(db.execute(parts['b5_c0']).fetchall(), [('华东', 70, 140, 2, 0)])
+
+    def test_current_orders_use_published_base_sku_facts_at_each_grain(self):
+        config = config_for('aqkc')
+        query_id = 'snapshot.page.current-orders'
+        with sqlite3.connect(':memory:') as db:
+            db.execute("""CREATE TABLE agents_inv_base_sku_day (
+                inv_batch_id TEXT, inv_variant_id TEXT, stock_date TEXT, belong_base TEXT,
+                category TEXT, current_demand REAL, current_allocated REAL, current_shortage REAL
+            )""")
+            db.executemany('INSERT INTO agents_inv_base_sku_day VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+                ('active', 'BASE_STOCK:', '2026-11-30', '华东', '汤圆', 10, 6, 1),
+                ('active', 'BASE_STOCK:', '2026-11-30', '华东', '汤圆', 5, 2, None),
+                ('active', 'BASE_STOCK:', '2026-11-30', '华东', '饺子', 0, 0, 0),
+                ('active', 'BASE_STOCK:', '2026-11-30', '郑州', '饺子', 12, 7, 3),
+                ('active', 'BASE_STOCK:滚动', '2026-11-30', '华东', '汤圆', 99, 99, 99),
+                ('previous', 'BASE_STOCK:', '2026-11-29', '华东', '汤圆', 99, 99, 99),
+            ])
+            db.execute("CREATE TABLE selected_daily_batch AS SELECT 'active' AS batch_id")
+            values = {'gea_p90001': 'active', 'gea_p100082': 'active', 'gea_p1': False}
+            expected = {
+                ('2026-11-30', '华东', None, 15, 8, None),
+                ('2026-11-30', '郑州', None, 12, 7, 3),
+            }
+            for id in (query_id, 'summary.bootstrap', 'summary.first-screen'):
+                with self.subTest(query=id):
+                    tree = sqlglot.parse_one(config['queries'][id]['request']['sql'], read='postgres')
+                    query = tree if id == query_id else next(cte.this for cte in tree.ctes if cte.alias == 'q6')
+                    self.assertEqual(set(db.execute(query.sql(dialect='sqlite'), values)), expected)
+            sql = config['queries'][query_id]['request']['sql']
+            self.assertEqual(set(db.execute(sql, {**values, 'gea_p1': True})), {
+                ('2026-11-30', '华东', '汤圆', 15, 8, None),
+                ('2026-11-30', '华东', '饺子', 0, 0, 0),
+                ('2026-11-30', '郑州', '饺子', 12, 7, 3),
+            })
+
+    def test_order_support_uses_assessed_demand_even_when_nothing_shipped(self):
+        config = config_for('aqkc')
+        with sqlite3.connect(':memory:') as db:
+            db.execute('CREATE TABLE fact (ordered REAL, demand REAL, shortage REAL, shipped REAL, shipped_order_quantity REAL, invalid INTEGER)')
+            db.executemany('INSERT INTO fact VALUES (?, ?, ?, ?, ?, ?)', [
+                (100, 100, 25, 140, 100, 0),
+                (50, 50, 5, 0, 0, 0),
+            ])
+            for query_id in ('page.workbench-support-by-base', 'snapshot.page.workbench-support-by-base',
+                             'summary.bootstrap', 'summary.first-screen'):
+                with self.subTest(query=query_id):
+                    tree = sqlglot.parse_one(config['queries'][query_id]['request']['sql'], read='postgres')
+                    order = next(select for select in tree.find_all(sqlglot.exp.Select)
+                                 if any(item.alias == 'domain' and item.this.name == 'order'
+                                        for item in select.expressions))
+                    measures = [item.sql(dialect='sqlite') for item in order.expressions
+                                if item.alias in ('need', 'shortage', 'shipped_order_quantity', 'shipped_quantity')]
+                    self.assertEqual(db.execute('SELECT ' + ', '.join(measures) + ' FROM fact').fetchone(),
+                                     (150, 30, 100, 140))
 
 class StockObservationRollupTests(unittest.TestCase):
     """An empty matched cohort must not erase sibling cohorts; missing matched values still fail closed."""
@@ -43,8 +178,23 @@ class StockObservationRollupTests(unittest.TestCase):
                             db.execute('DELETE FROM fixture')
                             db.executemany('INSERT INTO fixture VALUES (?,?,?,?,?,?)', [row + row for row in rows])
                             self.assertEqual(db.execute(sql).fetchone(), expected)
-        self.assertEqual(len(checked), 13)
-
+        self.assertEqual(checked, {
+            'drill.organization.shippable',
+            'drill.organization.shippable.count',
+            'drill.organization.stock',
+            'drill.organization.stock.count',
+            'drill.product.shippable',
+            'drill.product.shippable.count',
+            'drill.product.stock',
+            'drill.product.stock.atomic',
+            'drill.product.stock.count',
+            'overview.shippable',
+            'overview.shippable.count',
+            'overview.stock',
+            'overview.stock.count',
+            'overview.stock-with-date',
+            'overview.stock-with-date.count',
+        })
 
 class AccuracyBaseSqlTests(unittest.TestCase):
     """Execute configured aggregates on isolated fixtures; never contact a database."""
@@ -57,7 +207,7 @@ class AccuracyBaseSqlTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.execute('CREATE TABLE agents_order_execute_isontime_mi (new_material_code TEXT, product_categ_name TEXT, pinxiang TEXT, material_group_name TEXT)')
         self.db.execute('CREATE TABLE agents_scm_material_in_out_summary_d (material_code TEXT, product_categ_name TEXT, material_group_name TEXT)')
-        self.db.execute('CREATE TABLE agents_scm_demand_sales_f (source_flag TEXT, stat_month TEXT, belong_base TEXT, product_categ_name TEXT, material_group_name TEXT, material_code TEXT, region_code TEXT, province_region_code TEXT, region_name TEXT, province_region_name TEXT, material_name TEXT, plan_qty_initial REAL, plan_qty_adjusted REAL, order_qty_origin REAL, act_dl_qty REAL)')
+        self.db.execute('CREATE TABLE agents_scm_demand_sales_f (source_flag TEXT, stat_month TEXT, belong_name TEXT, product_categ_name TEXT, material_group_name TEXT, material_code TEXT, region_code TEXT, province_region_code TEXT, region_name TEXT, province_region_name TEXT, material_name TEXT, plan_qty_initial REAL, plan_qty_adjusted REAL, order_qty_origin REAL, act_dl_qty REAL)')
         for source in ['基地口径', '销售口径']:
             for base, plan, actual in [('华东', 100, 100), ('郑州', 900, 0)]:
                 self.insert(source, base, plan, actual)
@@ -72,8 +222,7 @@ class AccuracyBaseSqlTests(unittest.TestCase):
         inputs.update(values)
         params = validate_parameters(query, inputs, query_id)
         tree = sqlglot.parse_one(query['request']['sql'], read='postgres')
-        # Fixture dates are canonical ISO strings. SQLite's DATE cast returns a
-        # year integer, unlike the production PostgreSQL/Doris DATE contract.
+
         for cast in list(tree.find_all(sqlglot.exp.Cast)):
             if cast.args['to'].this == sqlglot.exp.DataType.Type.DATE:
                 cast.replace(cast.this.copy())
@@ -85,6 +234,24 @@ class AccuracyBaseSqlTests(unittest.TestCase):
                 params.pop(key)
                 params.update(zip(names, value))
         return [dict(row) for row in self.db.execute(sql, params)]
+
+    def test_lantern_accuracy_resolves_missing_categories_without_including_other_products(self):
+        self.db.execute("UPDATE agents_scm_demand_sales_f SET material_code = 'L1', product_categ_name = NULL WHERE source_flag = '销售口径' AND belong_name = '华东'")
+        self.db.execute("INSERT INTO agents_order_execute_isontime_mi VALUES ('L1', '汤圆', NULL, NULL)")
+        self.db.execute("INSERT INTO agents_order_execute_isontime_mi VALUES ('SKU1', '汤圆', NULL, NULL)")
+        self.db.execute('CREATE TABLE agents_scm_cust_deliv_daily_di (ship_month TEXT, act_ship_date TEXT, product_categ_name TEXT, region_name TEXT, province_region_name TEXT, act_dl_qty REAL)')
+        self.db.executemany('INSERT INTO agents_scm_cust_deliv_daily_di VALUES (?,?,?,?,?,?)', [
+            ('202610', '20261001', '汤圆', '大区', '省区', 35),
+            ('202610', '20261003', '汤圆', '大区', '省区', 15),
+            ('202610', '20261004', '汤圆', '大区', '省区', 900),
+            ('202610', '20261002', '饺子', '大区', '省区', 1200),
+            ('202610', '20261002', '汤圆', '无计划大区', '省区', 5),
+        ])
+        values = dict(start_month='2026-10-01', end_month_exclusive='2026-11-01', end_exclusive='20261004')
+        rows = self.read('lantern.accuracy', **values)
+        self.assertEqual({r['region']: (r['submitted_plan_qty'], r['shipped_qty']) for r in rows},
+                         {'大区': (100, 50), '无计划大区': (None, 5)})
+        self.assertEqual(self.read('lantern.accuracy.count', **values), [{'total': 2}])
 
     def test_summary_and_drill_keep_base_without_changing_company_totals(self):
         for section in ['sales-accuracy', 'demand-accuracy']:
@@ -133,7 +300,6 @@ class AccuracyBaseSqlTests(unittest.TestCase):
         self.assertEqual(len(second), 5)
         self.assertTrue({row['base'] for row in first}.isdisjoint(row['base'] for row in second))
 
-
 class BudgetPerformanceSqlTests(unittest.TestCase):
     read = AccuracyBaseSqlTests.read
 
@@ -146,6 +312,39 @@ class BudgetPerformanceSqlTests(unittest.TestCase):
         self.db.execute('CREATE TABLE agents_scm_cust_deliv_daily_di (act_ship_date TEXT, cust_code TEXT, material_code TEXT, income_excl_tax_local REAL)')
         self.db.executemany('INSERT INTO agents_scm_cust_plan_order_analysis_d VALUES (?,?,?,?,?)', [('202610', '2026-10-19', ' A ', 'S1', 100), ('202610', '2026-10-20', 'A', 'S1', 200), ('202610', '2026-10-21', 'A', 'S1', 999)])
         self.db.executemany('INSERT INTO agents_scm_cust_deliv_daily_di VALUES (?,?,?,?)', [('20261018', 'A', 'S1', 30), ('20261019', 'A', 'S1', 50), ('20261021', 'A', 'S1', 999)])
+
+    def test_lantern_budget_excludes_other_products_from_budget_and_income(self):
+        self.db.execute('CREATE TABLE agents_order_execute_isontime_mi (new_material_code TEXT, product_categ_name TEXT)')
+        self.db.execute('CREATE TABLE agents_scm_material_in_out_summary_d (material_code TEXT, product_categ_name TEXT)')
+        self.db.executemany('INSERT INTO agents_order_execute_isontime_mi VALUES (?,?)',
+                            [('S1', '汤圆'), ('S1', '汤圆'), ('S2', '水饺')])
+        self.db.execute("INSERT INTO agents_scm_material_in_out_summary_d VALUES ('S1', '汤圆')")
+        self.db.execute("INSERT INTO agents_scm_cust_plan_order_analysis_d VALUES ('202610','2026-10-20','A','S2',400)")
+        self.db.execute("INSERT INTO agents_scm_cust_deliv_daily_di VALUES ('20261019','A','S2',500)")
+        row = self.read('lantern.budget')[0]
+        self.assertEqual((row['actual'], row['budget'], row['matched_keys']), (80, 200, 1))
+        self.assertEqual(self.read('lantern.budget.count'), [{'total': 1}])
+        company = self.read('page.budget-performance')[0]
+        self.assertEqual((company['actual'], company['budget']), (580, 600))
+
+    def test_lantern_sales_group_skus_use_the_same_province_and_group_as_parent(self):
+        self.db.execute('CREATE TABLE agents_order_execute_isontime_mi (new_material_code TEXT, product_categ_name TEXT)')
+        self.db.execute('CREATE TABLE agents_scm_material_in_out_summary_d (material_code TEXT, product_categ_name TEXT)')
+        self.db.execute("INSERT INTO agents_order_execute_isontime_mi VALUES ('S1','汤圆')")
+        for table in ('agents_scm_cust_plan_order_analysis_d', 'agents_scm_cust_deliv_daily_di'):
+            for field, value in [('region_name','大区甲'), ('province_region_name','省区乙'),
+                                 ('sales_group_code','101'), ('sales_group_name','组丙')]:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT DEFAULT '{value}'")
+        self.db.execute("""INSERT INTO agents_scm_cust_deliv_daily_di
+                        VALUES ('20261019','A','S1',900,'大区甲','省区丁','101','组丙')""")
+        roots = self.read('lantern.sales-org-budget')
+        self.assertEqual({row['province']: row['actual'] for row in roots},
+                         {'省区乙': 80, '省区丁': 900})
+        scope = dict(org_region='大区甲', org_province='省区乙', org_sales_group='101')
+        sku = self.read('lantern.sales-org-sku-budget', **scope)
+        self.assertEqual([(row['sku'], row['actual'], row['budget']) for row in sku],
+                         [('S1', 80, 200)])
+        self.assertEqual(self.read('lantern.sales-org-sku-budget.count', **scope), [{'total': 1}])
 
     def test_daily_income_does_not_multiply_budget_and_cutoff_excludes_future(self):
         row = self.read('page.budget-performance')[0]
@@ -174,6 +373,15 @@ class BudgetPerformanceSqlTests(unittest.TestCase):
         self.assertEqual(row['actual'], 775)
         self.assertEqual(row['income_keys'], 3)
 
+    def test_missing_income_and_confirmed_zero_remain_distinct(self):
+        self.db.execute('UPDATE agents_scm_cust_deliv_daily_di SET income_excl_tax_local = NULL')
+        self.assertIsNone(self.read('page.budget-performance')[0]['actual'])
+        self.db.execute("UPDATE agents_scm_cust_deliv_daily_di SET income_excl_tax_local = 0 WHERE act_ship_date = '20261018'")
+        self.assertEqual(self.read('page.budget-performance')[0]['actual'], 0)
+        self.db.execute('DELETE FROM agents_scm_cust_deliv_daily_di')
+        self.assertIsNone(self.read('page.budget-performance')[0]['actual'])
+        self.assertEqual(self.read('page.budget-performance.count'), [{'total': 1}])
+
     def test_default_ten_month_rows_and_offset_requery(self):
         self.db.execute('DELETE FROM agents_scm_cust_plan_order_analysis_d')
         self.db.execute('DELETE FROM agents_scm_cust_deliv_daily_di')
@@ -185,17 +393,16 @@ class BudgetPerformanceSqlTests(unittest.TestCase):
         self.assertEqual((len(first), len(second)), (10,2))
         self.assertTrue({r['month'] for r in first}.isdisjoint(r['month'] for r in second))
 
-
 class BranchOrderCountTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(':memory:'); self.db.row_factory = sqlite3.Row
         self.addCleanup(self.db.close)
-        self.db.execute('CREATE TABLE filtered (from_order TEXT, sku TEXT, shortage REAL, ordered REAL, demand REAL, shipped REAL, shipped_order_quantity REAL, invalid INTEGER, source_occupied REAL)')
+        self.db.execute('CREATE TABLE filtered (from_order TEXT, sku TEXT, category TEXT, shortage REAL, ordered REAL, demand REAL, shipped REAL, shipped_order_quantity REAL, invalid INTEGER, source_occupied REAL)')
         query = config_for('fc')['queries']['orders.summary']['request']['sql']
         self.sql = 'SELECT ' + query.rsplit(' SELECT ', 1)[1]
 
-    def insert(self, order, sku, shortage, invalid=0):
-        self.db.execute('INSERT INTO filtered VALUES (?,?,?,?,?,?,?,?,?)', (order, sku, shortage, 10, 10, 10, 10, invalid, 10))
+    def insert(self, order, sku, shortage, invalid=0, shipped=10, category=None):
+        self.db.execute('INSERT INTO filtered VALUES (?,?,?,?,?,?,?,?,?,?)', (order, sku, category, shortage, 10, 10, shipped, 10, invalid, 10))
 
     def result(self):
         return dict(self.db.execute(self.sql).fetchone())
@@ -204,6 +411,15 @@ class BranchOrderCountTests(unittest.TestCase):
         self.insert(' A ', 'S1', 1); self.insert('A', 'S1', 2); self.insert('B', 'S2', 0); self.insert('C', 'S3', 3)
         row = self.result()
         self.assertEqual((row['row_count'], row['from_order_count'], row['affected_from_order_count'], row['shortage_sku_count']), (4,3,2,2))
+
+    def test_fulfillment_includes_zero_shipments_and_does_not_credit_overshipment(self):
+        self.insert('A', 'S1', 0, shipped=20)
+        self.insert('B', 'S2', 10, shipped=0)
+        self.insert('C', 'S3', 10, shipped=0, category='饺鲜说')
+        row = self.result()
+        self.assertEqual((row['fulfillment_order_quantity'],row['fulfillment_shipped_quantity'],row['fulfillment_rate']),(20,10,0.5))
+        self.insert('D', 'S4', None)
+        self.assertIsNone(self.result()['fulfillment_rate'])
 
     def test_missing_identity_or_invalid_shortage_never_becomes_zero_skus(self):
         for sku, shortage, invalid in [(' ', 2, 0), ('S1', None, 0), ('S1', -1, 1), ('S1', 20, 1)]:
@@ -215,7 +431,6 @@ class BranchOrderCountTests(unittest.TestCase):
         self.assertEqual(self.result()['shortage_sku_count'], 0)
         self.insert('A', 'S1', 0)
         self.assertEqual(self.result()['shortage_sku_count'], 0)
-
 
 class DatedFactoryShipmentTests(unittest.TestCase):
     read = AccuracyBaseSqlTests.read
@@ -254,7 +469,6 @@ class DatedFactoryShipmentTests(unittest.TestCase):
         first=self.read('base_shipments.detail');second=self.read('base_shipments.detail',offset=10)
         self.assertEqual((len(first),len(second)),(10,5));self.assertTrue({(x['base'],x['sku']) for x in first}.isdisjoint({(x['base'],x['sku']) for x in second}))
 
-
 class PartialWarehouseHealthTests(unittest.TestCase):
     def test_known_quantities_do_not_replace_incomplete_totals(self):
         for agent in ['aqkc','fc','qll','apsplan']:
@@ -271,7 +485,6 @@ class PartialWarehouseHealthTests(unittest.TestCase):
                 self.assertIsNone(row['available_qty']);self.assertEqual(row['known_available_qty'],20);self.assertEqual(row['known_available_qty_count'],1)
                 self.assertEqual(row['known_pack_unit_qty'],0);self.assertEqual(row['known_pack_unit_qty_count'],2)
             finally:db.close()
-
 
 class ReadOnlySqlTests(unittest.TestCase):
     def test_direct_catalog_is_shared_by_pages_and_expires_without_caching_results(self):
@@ -362,7 +575,6 @@ class ReadOnlySqlTests(unittest.TestCase):
             executor.execute('dealer', '__unknown__', {})
         self.assertEqual(error.exception.code, 'QUERY_NOT_REGISTERED')
 
-
 class FcReplenishmentCoverageTests(unittest.TestCase):
     """Execute the shipped config against independent inventory/plan/shipment grains."""
     def test_confirmation_pages_survive_gateway_default_limit_without_missing_rows(self):
@@ -372,7 +584,7 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
         for query_id in ['replenishment.detail.atomic', 'replenishment-suggestions.detail.atomic']:
             query = self.config['queries'][query_id]
             tree = sqlglot.parse_one(query['request']['sql'], read='postgres')
-            # The governed gateway applies its default 50-row limit when only an inner CTE is paged.
+
             def gateway_page(offset):
                 limit = tree.args.get('limit')
                 bound = query['parameterSpec'][limit.expression.this]['name'] if limit else None
@@ -403,7 +615,7 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
 
     def test_suggestion_pages_filter_before_count_and_rank_without_scanning_zero_rows(self):
         first = self.read('replenishment-suggestions.detail.atomic',page_size=1,offset=0)
-        self.assertEqual((first[0]['sku'],first[0]['recommended_qty'],first[0]['page_scope_total']),('S1',75,1))
+        self.assertEqual((first[0]['sku'],first[0]['recommended_qty'],first[0]['page_scope_total']),('S1',50,1))
         empty = self.read('replenishment-suggestions.detail.atomic',page_size=1,offset=1)
         self.assertEqual((empty[0]['page_scope_total'],empty[0]['page_row_present']),(1,0))
         self.db.execute("UPDATE agents_scm_inventory_sku_data_d SET available_qty=0,live_qty=0 WHERE material_code='S2'")
@@ -411,7 +623,7 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
         page1=self.read('replenishment-suggestions.detail.atomic',page_size=1,offset=0)
         page2=self.read('replenishment-suggestions.detail.atomic',page_size=1,offset=1)
         self.assertEqual([page1[0]['sku'],page2[0]['sku']],['S1','S2'])
-        self.assertEqual([page1[0]['recommended_qty'],page2[0]['recommended_qty']],[75,20])
+        self.assertEqual([page1[0]['recommended_qty'],page2[0]['recommended_qty']],[50,20])
         self.assertEqual([page1[0]['page_scope_total'],page2[0]['page_scope_total']],[2,2])
         self.assertEqual(self.read('replenishment-suggestions.count'),[{'total':2}])
 
@@ -435,8 +647,7 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
         numeric = set('qtysigned adjust_order_qty qtyordered qtyallocated qtyshipped bizunitconvertrate delivery_qty detailstatus live_qty unrestricted_qty is_overaged overaged_qty total_qty available_qty pack_unit_qty freeze_qty is_low_stock is_high_stock safe_stock_qty target_stock_qty current_stock age_days future30_avg_plan warehouse_month_out_plan warehouse_future30_qty warehouse_transfer_qty transfer_onway_qty transfer_prepare_qty warehouse_month_transfer_plan manual_month_out_plan manual_month_transfer_plan last_month_actual_qty current_day_avg_qty act_dl_qty'.split())
         for name, columns in tables.items():
             self.db.execute('CREATE TABLE '+name+' ('+', '.join(field+(' REAL' if field in numeric else ' TEXT') for field in columns.split())+')')
-        # Existing behavioral fixtures describe lot/plan grains. Project a separately
-        # published latest-total view; independent new-source tests cover divergent totals.
+
         self.db.execute("""CREATE VIEW agents_scm_warehouse_total_data_d AS
           SELECT i.warehouseid, i.material_code, MAX(i.warehouse_name) AS warehouse_name,
           MAX(i.material_name) AS material_name,SUM(i.live_qty) AS live_qty,
@@ -452,7 +663,7 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
         self.db.execute("CREATE VIEW agents_dwd_scm_execute_detail_mi AS SELECT "+','.join('e.'+c+' AS '+c for c in execution_columns)+",          'ORG' AS organizationid,'OWNER' AS ownerid,          CASE WHEN NULLIF(e.bdwctime,'') IS NOT NULL OR e.prapare_order_status IN ('备单完成','备单完毕') THEN e.qtyallocated/e.bizunitconvertrate ELSE e.qtyordered/e.bizunitconvertrate END AS adjust_order_qty,          e.qtyallocated/e.bizunitconvertrate AS pack_unitqty,e.qtyshipped/e.bizunitconvertrate AS delivery_qty FROM agents_scm_execute_detail_d e")
         self.db.execute('CREATE TABLE agents_scm_asn_detail_d(warehouseid TEXT,warehouse_name TEXT,warehouse_classify TEXT,source_warehouseid TEXT,asnreference1 TEXT,asnno TEXT,asnlineno TEXT,material_code TEXT,header_addtime TEXT,actualarrivetime TEXT,order_close_time TEXT,asnstatus TEXT,lastreceivingtime TEXT,load_time TEXT,expectedqty REAL,receivedqty REAL,asntype TEXT)')
         self.db.execute('CREATE TABLE agents_scm_execute_detail_hourly_d(qtysigned REAL,header_addtime TEXT,order_close_time TEXT,order_type TEXT,material_name TEXT,wms_close_time TEXT,dmscanceltime TEXT,receive_wh TEXT,warehouseid TEXT,material_code TEXT,executeorderno TEXT,executeorderlineno TEXT,fromorderno TEXT,load_time TEXT,qtyordered REAL,qtyallocated REAL,qtyshipped REAL,bizunitconvertrate REAL,packingunitmain TEXT,packingunitconvertrate REAL,detailstatus INTEGER,orderstatus INTEGER,canceltime TEXT,bizflowstatus TEXT,prapare_order_status TEXT)')
-        # Establish an independently loaded ASN source without adding demand to WH1.
+
         self.db.execute("INSERT INTO agents_scm_asn_detail_d (warehouseid,warehouse_name,warehouse_classify,source_warehouseid,asnreference1,asnno,asnlineno,material_code,header_addtime,asnstatus,load_time,expectedqty,receivedqty,asntype) VALUES ('WH1','分仓1','20','BASE','OTHER-ORDER','ASN-OTHER','1','S2','2026-10-01','00','2026-10-19',0,0,'TT')")
         self.addCleanup(self.db.close)
         self.insert('agents_scm_warehouse_transfer_plan_data_d', warehouseid='WH1', material_code='S1', warehouse_name='分仓1', material_name='商品1', future30_avg_plan=10, warehouse_month_out_plan=310, warehouse_future30_qty=300, warehouse_transfer_qty=40, transfer_onway_qty=0, transfer_prepare_qty=0, stat_month='202610')
@@ -482,9 +693,11 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
         values.update(overrides)
         values = {s['name']:values[s['name']] for s in query['parameterSpec'].values()}
         params = validate_parameters(query,values,name)
+        if anchor := query.get('stockSnapshotAsOfParameter'):
+            params[anchor] = values.get('as_of', '2026-10-20')
         schema={r[0]: {c[1] for c in self.db.execute('PRAGMA table_info('+r[0]+')')} for r in self.db.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
         inspect(query['request']['sql'],params,schema)
-        tree = sqlglot.parse_one(query['request']['sql'],read='postgres')
+        tree = sqlglot.parse_one(sqlite_snapshot_dates(query['request']['sql']),read='postgres')
         for cast in list(tree.find_all(sqlglot.exp.Cast)):
             if cast.args['to'].this == sqlglot.exp.DataType.Type.DATE:
                 cast.replace(cast.this.copy())
@@ -521,7 +734,6 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
         self.assertIn('S3',[r['sku'] for r in rows])
         self.assertEqual(row['in_transit'],0)
         self.assertEqual(self.read('replenishment.count')[0]['total'],3)
-
 
     def test_period_plans_use_stat_month_and_published_next_month_quantity(self):
         self.insert('agents_scm_warehouse_transfer_plan_data_d',warehouseid='WH1',material_code='S1',stat_month='202611',warehouse_month_out_plan=600,warehouse_future30_qty=620)
@@ -599,7 +811,7 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
         self.assertEqual(base['total_qty'],11)
         self.assertEqual(base['max_age'],(datetime.date(2026,10,19)-datetime.date(2024,2,29)).days)
         self.assertEqual(branch['total_qty'],130)
-        # Fixed branch thresholds classify positive batches, not whole-SKU maximum age.
+
         self.assertEqual(base['overaged_qty'],10)
         self.assertEqual(base['stagnant_qty'],10)
 
@@ -651,32 +863,34 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
         self.insert('agents_scm_execute_detail_d',cust_order_no='NET',material_code='S1',pickup_point='P1',bizflowstatus='创建',adjust_order_qty=100,qtyallocated=20)
         row=self.read('replenishment.detail')[0]
         self.assertEqual(row['current_order_remaining'],80)
-        self.assertEqual(row['recommended_qty'],155)
+        self.assertEqual(row['recommended_qty'],55)
         self.assertEqual(row['target_inventory_qty'],100)
 
     def test_cycle_override_and_expired_rule(self):
         params=dict(fc_cycle_0_level='sku',fc_cycle_0_object='S1',fc_cycle_0_days=14,fc_cycle_0_from='2026-10-01',fc_cycle_0_to='2026-10-31')
         row=self.read('replenishment.detail',**params)[0]
-        self.assertEqual((row['cycle_days'],row['recommended_qty']),(14,145))
+        self.assertEqual((row['cycle_days'],row['recommended_qty']),(14,120))
         params['fc_cycle_0_to']='2026-10-19'
-        self.assertEqual(self.read('replenishment.detail',**params)[0]['recommended_qty'],75)
+        self.assertEqual(self.read('replenishment.detail',**params)[0]['recommended_qty'],50)
 
     def test_saved_cycle_scope_does_not_apply_to_another_warehouse(self):
         params=dict(fc_cycle_warehouse='OTHER',fc_cycle_0_level='sku',fc_cycle_0_object='S1',fc_cycle_0_days=14,cycle_days=21)
         row=self.read('replenishment.detail',**params)[0]
-        self.assertEqual((row['cycle_days'],row['recommended_qty']),(7,75))
+        self.assertEqual((row['cycle_days'],row['recommended_qty']),(7,50))
         params['fc_cycle_warehouse']='WH1'
         self.assertEqual(self.read('replenishment.detail',**params)[0]['cycle_days'],14)
 
-    def test_forecast_ceil_and_month_end_without_current_plan(self):
+    def test_forecast_includes_transit_and_keeps_fractional_daily_plan(self):
         self.db.execute('UPDATE agents_scm_warehouse_transfer_plan_data_d SET warehouse_month_out_plan=32')
+        self.db.execute('UPDATE agents_scm_warehouse_transfer_plan_data_d SET transfer_onway_qty=10')
         row=self.read('replenishment.detail',days_remaining_in_month=5)[0]
-        self.assertEqual(row['period_current_daily'],2)
-        self.assertEqual(row['daily_plan'],9)
+        self.assertAlmostEqual(row['period_current_daily'],32/31)
+        self.assertAlmostEqual(row['daily_plan'],8.4)
+        self.assertAlmostEqual(row['forecast_turnover_days'],(row['available_qty']+10)/8.4,places=5)
         self.db.execute('UPDATE agents_scm_warehouse_transfer_plan_data_d SET warehouse_month_out_plan=NULL')
         row=self.read('replenishment.detail',days_remaining_in_month=0)[0]
         self.assertEqual(row['daily_plan'],10)
-        self.assertIsNone(row['recommended_qty'])
+        self.assertEqual(row['recommended_qty'],40)
 
     def test_stock_only_sku_and_its_names_are_not_lost_to_plan_scope(self):
         self.insert('agents_scm_material_in_out_summary_d',warehouseid='WH1',material_code='S2',material_name='商品S2',material_group_name='物料组')
@@ -685,18 +899,18 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
         self.assertEqual(rows[1]['inventory_qty'],80)
         self.assertEqual(rows[1]['plan_present'],0)
         self.assertEqual(rows[1]['rolling_ship_daily'],2)
-        self.assertEqual(rows[1]['historical_turnover_days'],30)
+        self.assertEqual(rows[1]['historical_turnover_days'],40)
         self.assertEqual(self.read('replenishment.count'),[{'total':2}])
         total = self.read('replenishment.summary')[0]
         self.assertEqual((total['row_count'],total['stock_only_count'],total['inventory_qty']),(2,1,130))
-        self.assertEqual(total['recommended_qty'],75)
+        self.assertEqual(total['recommended_qty'],50)
         self.assertEqual(total['missing_calculation_count'],1)
         self.assertEqual(total['plan_calculable_count'],1)
 
     def test_valid_plan_does_not_require_reserved_unit_version_or_snapshot(self):
         total = self.read('replenishment.summary')[0]
         self.assertEqual((total['inventory_qty'],total['available_qty'],total['rolling_ship_daily']),(130,85,3))
-        self.assertEqual((total['plan_calculable_count'],total['recommended_qty'],total['replenishment_sku_count']),(1,75,1))
+        self.assertEqual((total['plan_calculable_count'],total['recommended_qty'],total['replenishment_sku_count']),(1,50,1))
 
     def test_stock_only_sku_does_not_use_historical_shipments_as_plan(self):
         self.db.execute("UPDATE agents_scm_inventory_sku_data_d SET available_qty=0,live_qty=0 WHERE material_code='S2'")
@@ -704,7 +918,7 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
         self.assertEqual((row['target_inventory_qty'],row['recommended_qty'],row['urgent']),(None,None,0))
         self.assertEqual(row['calculation_status'],'本月计划待核实')
         total = self.read('replenishment.summary')[0]
-        self.assertEqual((total['recommended_qty'],total['replenishment_sku_count']),(75,1))
+        self.assertEqual((total['recommended_qty'],total['replenishment_sku_count']),(50,1))
         self.assertEqual(total['historical_basis_count'],1)
 
     def test_plan_selects_stat_month_independently_of_stock_snapshot(self):
@@ -717,8 +931,10 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
 
     def test_valid_zero_plan_is_not_replaced_by_historical_demand(self):
         self.db.execute('UPDATE agents_scm_warehouse_transfer_plan_data_d SET warehouse_month_out_plan=0')
-        row = self.read('replenishment.detail')[0]
-        self.assertEqual((row['plan_calculable'],row['target_inventory_qty'],row['recommended_qty']),(1,0,0))
+        day20 = self.read('replenishment.detail',days_remaining_in_month=11)[0]
+        self.assertEqual((day20['plan_calculable'],day20['target_inventory_qty'],day20['recommended_qty']),(1,0,0))
+        row = self.read('replenishment.detail',days_remaining_in_month=10)[0]
+        self.assertEqual((row['target_inventory_qty'],row['recommended_qty']),(100,50))
         self.assertEqual(row['calculation_status'],'原版净需求补货')
 
     def test_duplicate_plan_never_multiplies_stock_and_ambiguous_plan_is_not_used(self):
@@ -772,7 +988,6 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
         self.assertIsNone(row['material_group'])
         self.assertEqual(self.read('replenishment.summary')[0]['inventory_qty'],130)
 
-
 class CustomerAnalysisListTests(unittest.TestCase):
     def setUp(self):
         self.db=sqlite3.connect(':memory:');self.db.row_factory=sqlite3.Row;self.addCleanup(self.db.close)
@@ -803,7 +1018,6 @@ class CustomerAnalysisListTests(unittest.TestCase):
         for a in ['dealer','qll','apsplan']:
             first=self.read(a,'customer_analysis.detail.atomic',customer='C1',page_size=1,offset=0);second=self.read(a,'customer_analysis.detail.atomic',customer='C1',page_size=1,offset=1);empty=self.read(a,'customer_analysis.detail.atomic',customer='C1',page_size=1,offset=2)
             self.assertEqual((first[0]['material_code'],second[0]['material_code']),('S1','S2'));self.assertEqual(empty[0]['page_scope_total'],2);self.assertEqual(empty[0]['page_row_present'],0)
-
 
 class DealerMatchedAnalysisTests(unittest.TestCase):
     def setUp(self):
@@ -864,7 +1078,6 @@ class DealerMatchedAnalysisTests(unittest.TestCase):
         self.assertEqual((filtered[0]['category'],filtered[0]['inventory'],filtered[0]['page_scope_total']),('汤圆',5,1))
         self.assertEqual(self.read('dealer','dealer.stock.count',category_mode='equal',category='汤圆')[0]['total'],1)
         self.assertEqual(self.read('dealer','dealer.stock.category.count')[0]['total'],3)
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -2,20 +2,20 @@ import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { PageIdentitySnapshot, WorkbenchFramePage } from './frame.ts';
 import { isBusinessViewPage, validHtmlViewState, type HtmlViewState } from './html-view-state.ts';
+import { mergeMpsSessionDrafts, type MpsLocalState } from './mps-local-draft.ts';
 
-/** Presentation metadata only. Resource selection and authorization have their own owners. */
 export interface WorkbenchPage {
   readonly id: MainPanelId;
   readonly label?: string | (() => string);
 }
 export interface AgentWorkbench {
   register(page: WorkbenchPage): () => void;
-  /** Start a fresh native Conversation with this preset; preserve defaults and existing Sessions. */
+
   startAgent(preset: string): Promise<void>;
   openAgentSession(session: NativeAgentSession): Promise<void>;
-  /** Open a page; a Document restores its associated Core Session without creating one. */
+
   open(id: MainPanelId): Promise<boolean>;
-  /** Contribute a Document inside the actual main Conversation. */
+
   registerFrame(page: WorkbenchFramePage): () => void;
 }
 export interface NativeAgentSession {
@@ -29,7 +29,7 @@ export interface DocumentSession {
   readonly preset: string | null;
   readonly ownerScope: string | null;
   readonly cwd?: string;
-  /** Stable subject supplied by GEA; this remains a presentation hint, never a grant. */
+
   readonly subject?: string | null;
 }
 export interface WorkbenchSnapshot {
@@ -38,7 +38,7 @@ export interface WorkbenchSnapshot {
   readonly visitedDocuments: readonly WorkbenchFramePage[];
   readonly selectedDocument?: WorkbenchFramePage;
   readonly selection?: DocumentSession;
-  /** Runtime presentation intent. The presenter discovers resources but waits for explicit selection. */
+
   readonly restoredWithoutSession?: boolean;
 }
 export interface WorkbenchPorts {
@@ -48,7 +48,7 @@ export interface WorkbenchPorts {
   hasPanel?(id: MainPanelId): boolean;
   document?(sessionId?: SessionId): void;
 }
-/** Browser presentation only; Core still resolves every referenced Session. */
+
 export interface WorkbenchPresentation {
   version: 2;
   page?: MainPanelId;
@@ -60,6 +60,25 @@ export interface WorkbenchPresentationMemory {
   set(value: WorkbenchPresentation): void;
 }
 export const WORKBENCH_PRESENTATION_KEY = 'agent-workbench.presentation.v2';
+
+export function mpsAccountViewKey(page: string, scope: string | undefined): string | undefined {
+  if (page !== 'plan-category-production' || !scope?.startsWith('["')) return;
+  try {
+    const pair: unknown = JSON.parse(scope);
+    if (
+      Array.isArray(pair) &&
+      pair.length === 2 &&
+      pair.every((part) => typeof part === 'string' && part.length > 0)
+    )
+      return JSON.stringify([pair[0]]);
+  } catch {
+    return undefined;
+  }
+}
+
+export function mpsViewDrafts(view: HtmlViewState | undefined): MpsLocalState | undefined {
+  return view && 'localDrafts' in view ? view.localDrafts : undefined;
+}
 
 function presentation(value: unknown): WorkbenchPresentation | undefined {
   const state = value as WorkbenchPresentation | null;
@@ -99,7 +118,7 @@ function presentation(value: unknown): WorkbenchPresentation | undefined {
     return;
   return state;
 }
-/** Page selection and associations describe UI; Core owns every Session and its main reference. */
+
 export class WorkbenchController implements AgentWorkbench {
   private readonly pages = new Map<MainPanelId, WorkbenchPage>();
   private readonly documents = new Map<MainPanelId, WorkbenchFramePage>();
@@ -164,7 +183,15 @@ export class WorkbenchController implements AgentWorkbench {
       this.visited.delete(page.id);
       this.associations.delete(page.id);
       this.activePresets.delete(page.id);
-      this.htmlViews.delete(page.id);
+      const localDrafts =
+        page.id === 'plan-category-production'
+          ? [...(this.htmlViews.get(page.id) ?? [])].flatMap(([scope, view]) => {
+              const drafts = mpsViewDrafts(view);
+              return drafts ? ([[scope, { version: 1, localDrafts: drafts }]] as const) : [];
+            })
+          : [];
+      if (localDrafts.length) this.htmlViews.set(page.id, new Map(localDrafts));
+      else this.htmlViews.delete(page.id);
       if (this.selectedDocument?.id === page.id) {
         this.selectedDocument = undefined;
         this.restoredWithoutSession = false;
@@ -206,7 +233,7 @@ export class WorkbenchController implements AgentWorkbench {
     if (!this.ports.document) throw Error('WORKBENCH_DOCUMENT_UNAVAILABLE');
     const unregister = this.register(page);
     this.documents.set(page.id, page);
-    // A page with no Session association restores presentation only; Core navigation stays untouched.
+
     if (this.rememberedPage === page.id && !this.associations.has(page.id)) {
       this.selectedDocument = page;
       this.restoredWithoutSession = true;
@@ -228,7 +255,7 @@ export class WorkbenchController implements AgentWorkbench {
     if (this.selectedDocument?.id === page) this.restoredWithoutSession = false;
     this.changed();
   }
-  /** A hint for a declared interpretation; identity confirmation and authorization remain external. */
+
   selectionFor(
     page: MainPanelId,
     preset: string | null,
@@ -260,7 +287,7 @@ export class WorkbenchController implements AgentWorkbench {
     this.activePresets.delete(page);
     this.changed();
   }
-  /** Revoke business presentation hints only after GEA has confirmed its current identity. */
+
   reconcileBusinessIdentity(identity: PageIdentitySnapshot): void {
     if (identity.state !== 'confirmed' || identity.error) return;
     const subject = identity.status?.authenticated ? identity.subject : undefined;
@@ -280,9 +307,19 @@ export class WorkbenchController implements AgentWorkbench {
   readHtmlViewState(page: string, scope?: string): HtmlViewState | undefined {
     if (!this.documents.has(page as MainPanelId)) return undefined;
     if (isBusinessViewPage(page) && !scope) return undefined;
-    const value = this.htmlViews
-      .get(page as MainPanelId)
-      ?.get(isBusinessViewPage(page) ? scope! : 'static');
+    const values = this.htmlViews.get(page as MainPanelId);
+    const value = values?.get(isBusinessViewPage(page) ? scope! : 'static');
+    const account = mpsAccountViewKey(page, scope);
+    if (account && values) {
+      const localDrafts =
+        mpsViewDrafts(values.get(account)) ??
+        mergeMpsSessionDrafts(
+          [scope!, ...[...values.keys()].reverse().filter((key) => key !== scope)]
+            .filter((key) => mpsAccountViewKey(page, key) === account)
+            .flatMap((key) => mpsViewDrafts(values.get(key)) ?? []),
+        );
+      if (localDrafts) return structuredClone({ ...(value ?? { version: 1 }), localDrafts });
+    }
     return value === undefined ? undefined : structuredClone(value);
   }
   saveHtmlViewState(page: string, scope: string | undefined, value: unknown): void {
@@ -295,7 +332,21 @@ export class WorkbenchController implements AgentWorkbench {
       values = new Map();
       this.htmlViews.set(page as MainPanelId, values);
     }
-    values.set(isBusinessViewPage(page) ? scope! : 'static', structuredClone(value));
+    const account = mpsAccountViewKey(page, scope);
+    if (account && 'localDrafts' in value && value.localDrafts) {
+      if (!values.has(account)) {
+        for (const [key, state] of values) {
+          if (mpsAccountViewKey(page, key) !== account || !('localDrafts' in state)) continue;
+          const { localDrafts: _legacy, ...view } = state;
+          values.set(key, view);
+        }
+      }
+      const { localDrafts, ...view } = value;
+      values.set(account, { version: 1, localDrafts: structuredClone(localDrafts) });
+      values.set(scope!, structuredClone(view));
+    } else {
+      values.set(isBusinessViewPage(page) ? scope! : 'static', structuredClone(value));
+    }
     this.persist();
   }
   leaveDocument(): void {
@@ -329,7 +380,7 @@ export class WorkbenchController implements AgentWorkbench {
     this.changed();
     for (const listener of this.historyListeners) listener();
   }
-  /** A selection intent, not a Core Session or persisted Session directory. */
+
   selectHistorySession(
     page: MainPanelId,
     sessionId: SessionId,
@@ -368,12 +419,12 @@ export class WorkbenchController implements AgentWorkbench {
       ...(selection ? { expected: selection.expected } : {}),
     };
   }
-  /** Finish the still-owned History navigation without revoking its own restore. */
+
   async completeHistory(target: { page: MainPanelId; signal: AbortSignal }): Promise<boolean> {
     target.signal.throwIfAborted();
     if (this.historyIntent?.controller.signal !== target.signal)
       throw Error('PAGE_HISTORY_CANCELLED');
-    // Hand the completed intent back to normal navigation before open cancels prior intents.
+
     this.historyIntent = undefined;
     return this.open(target.page);
   }

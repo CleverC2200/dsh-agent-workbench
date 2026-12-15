@@ -1,4 +1,7 @@
-import { sourceDimensions } from './source-projections.js';
+import { renderTablePagination } from './report-page.js';
+import { useStepViewField } from './step-view-state.js';
+import { matchesCategories } from './category-filter.js';
+import { sourceDimensions, createSourceProductMatcher } from './source-projections.js';
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 const key = (base, code) => JSON.stringify([text(base), text(code)]);
 const hasKey = (row) => text(row['基地']) && text(row['产品编码']);
@@ -23,9 +26,17 @@ const columns = [
 
 export function createSourceDiagnostics(react, { downloadCsv, Dialog }) {
   const h = react.createElement;
-  return function SourceDiagnostics({ draft, result, table }) {
+  return function SourceDiagnostics({
+    draft,
+    result,
+    table,
+    view,
+    selectedCategories = [],
+    children,
+  }) {
+    const [open, setOpen] = useStepViewField(react, view, 'diagnosticsOpen', false);
     const [preview, setPreview] = react.useState(null);
-    const [page, setPage] = react.useState(0);
+    const [page, setPage] = useStepViewField(react, view, 'SourceDiagnostics.page', 0);
     const products = new Map();
     for (const row of ['loading', 'failed'].includes(draft.productsRead?.status)
       ? []
@@ -43,9 +54,14 @@ export function createSourceDiagnostics(react, { downloadCsv, Dialog }) {
       ];
       return { ...row, 产品名称: text(row['产品名称']) || (names.length === 1 ? names[0] : '') };
     };
+    const matchProduct = react.useMemo(
+      () => createSourceProductMatcher(draft.products),
+      [draft.products],
+    );
+    react.useEffect(() => setPage(0), [selectedCategories]);
     const diagnostics = ['report', 'history'].flatMap((source) =>
       result.months.slice(0, 3).map((month) => {
-        const fiscal = previousFiscalYear(month);
+        const fiscal = previousFiscalYear(draft.month);
         const period = source === 'report' ? month : `${month}（${fiscal.start}至${fiscal.end}）`;
         const sales = source === 'report' && draft.reportSource === 'business';
         const local = draft[source + 'Source'] === 'local-file';
@@ -71,15 +87,27 @@ export function createSourceDiagnostics(react, { downloadCsv, Dialog }) {
                 }
               : undefined
             : (draft.reportRead?.periods?.[month] ?? (local ? draft.reportRead : undefined));
-        const records = sales
+        const sourceRecords = sales
           ? (draft.planRates ?? []).filter(
               (row) => row['月份'] === month && row['维度类型'] === '基地+产品',
             )
           : source === 'history'
             ? (annual?.rows ?? []).map((row) => ({ ...row, 月份: month }))
             : (draft.report ?? []).filter((row) => row['月份'] === month);
+        const records = !selectedCategories.length
+          ? sourceRecords
+          : sourceRecords.filter((row) =>
+              matchesCategories(
+                matchProduct(row['产品编码'], row['基地']).category || row['大类'],
+                selectedCategories,
+              ),
+            );
         const pool = new Set(
-          result.rows.filter((row) => row.month === month).map((row) => key(row.base, row.code)),
+          result.rows
+            .filter(
+              (row) => row.month === month && matchesCategories(row.category, selectedCategories),
+            )
+            .map((row) => key(row.base, row.code)),
         );
         const column = sales
           ? '当前维度计划量'
@@ -90,17 +118,17 @@ export function createSourceDiagnostics(react, { downloadCsv, Dialog }) {
             : '数量';
         const quantity = (row) => row[source === 'report' ? '源' + column : column] ?? row[column];
         const matched = (row) => hasKey(row) && pool.has(key(row['基地'], row['产品编码']));
-        const ready = read?.status === 'ready';
+        const ready = ['ready', 'partial'].includes(read?.status);
         const total =
-          sales || (local && source === 'report') ? records.length : read?.metadata?.total;
-        const counted = ready && Number.isSafeInteger(total) && total === records.length;
+          sales || (local && source === 'report') ? sourceRecords.length : read?.metadata?.total;
+        const counted = ready && Number.isSafeInteger(total) && total === sourceRecords.length;
         const partial = read?.metadata?.partial;
-        const complete = counted && (!partial || records.length > 0);
+        const complete = counted && (!partial || sourceRecords.length > 0);
         let readLabel =
           { loading: '读取中', failed: '失败', denied: '失败', error: '失败' }[read?.status] ??
           '未读取';
         if (ready)
-          readLabel = complete ? (records.length ? '成功有记录' : '成功空集') : '读取不完整';
+          readLabel = complete ? (sourceRecords.length ? '成功有记录' : '成功空集') : '读取不完整';
         const groups = new Map();
         for (const row of records.filter(matched)) {
           const id = key(row['基地'], row['产品编码']);
@@ -210,14 +238,21 @@ export function createSourceDiagnostics(react, { downloadCsv, Dialog }) {
       );
     return h(
       'section',
-      { className: 'dc-card wf-source-diagnostics', 'aria-label': '逐期来源诊断' },
+      { className: 'wf-source-diagnostics', 'aria-label': '逐期来源诊断' },
       h(
-        'div',
-        { className: 'dc-card-head' },
-        h('h3', null, '逐期来源诊断'),
+        'details',
+        {
+          className: 'wf-disclosure mps-report-details',
+          open,
+          onToggle: (event) => {
+            if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
+          },
+        },
+        h('summary', null, '来源诊断与缺项清单'),
         h(
           'button',
           {
+            className: 'mps-download',
             onClick: () =>
               downloadCsv(
                 '逐期来源诊断.csv',
@@ -227,78 +262,70 @@ export function createSourceDiagnostics(react, { downloadCsv, Dialog }) {
           },
           '导出来源诊断',
         ),
-      ),
-      h(
-        'p',
-        { className: 'wf-note' },
-        `业务提报使用销售提报占比表的基地产品计划量，历史使用上一完整财年发货量，与当前计算同源；本地提报使用${draft.pull === 'monthly' ? '月初数量' : '纠偏数量'}。此处按源记录统计覆盖；完整读取后未提报的基地SKU在拆分中按0，源缺行仍在此处列出。已有空值和冲突不转0。数量覆盖按基地与产品编码去重，产品池缺键条目仍计入分母；同键全部源行数量可用才计入覆盖，真实0有效。其他字段缺失单列警告，不影响当前数量核对；缺业务键与池外行分别统计，缺数量含无效值，可与两者重叠。未完整返回、失败、未读取或部分结果无记录时，完整总条数及覆盖留空，保留明细仅供核对。`,
-      ),
-      table(
-        '逐期来源诊断',
-        [...columns, '明细'],
-        diagnostics.map((entry) => [
-          ...columns.map((column) =>
-            entry.summary[column] == null || entry.summary[column] === ''
-              ? '—'
-              : String(entry.summary[column]),
-          ),
-          h(
-            'button',
-            {
-              disabled: !entry.records.length,
-              onClick: () => {
-                setPreview(entry.id);
-                setPage(0);
-              },
-            },
-            '明细',
-          ),
-        ]),
-      ),
-      selected &&
-        h(
-          Dialog,
-          {
-            title: `${selected.summary['来源']} · ${selected.summary['期间']} · 来源明细`,
-            className: 'dc-source-detail',
-            close: () => setPreview(null),
-            footer: h('button', { onClick: () => download(selected) }, '下载明细'),
-          },
-          h(
-            'p',
-            null,
-            `读取状态：${selected.summary['读取状态']}；${selected.summary['原因'] || '按当前产品池与口径核对'}。池内源行${selected.summary['池内源行'] ?? '—'}条，缺基地或产品编码${selected.summary['缺业务键源行'] ?? '—'}条，池外${selected.summary['池外源行'] ?? '—'}条。优先展示池内明细，产品分类按编码补充当前产品清单的唯一对应值，缺基地的源行不能参与基地单品计算。`,
-          ),
-          table(
-            '来源明细',
-            selected.detailColumns,
-            selected.records
-              .slice(page * 25, (page + 1) * 25)
-              .map((row) =>
-                selected.detailColumns.map((column) =>
-                  column === '基地' && !text(row[column])
-                    ? '源数据缺基地'
-                    : row[column] == null || row[column] === ''
-                      ? '—'
-                      : String(row[column]),
-                ),
-              ),
-          ),
-          h(
-            'div',
-            { className: 'dc-pagination' },
-            h('span', null, `共${selected.records.length}条，每页25条，第${page + 1}页`),
-            h('button', { disabled: !page, onClick: () => setPage(page - 1) }, '上一页'),
+        table(
+          '逐期来源诊断',
+          [...columns, '明细'],
+          diagnostics.map((entry) => [
+            ...columns.map((column) =>
+              entry.summary[column] == null || entry.summary[column] === ''
+                ? '—'
+                : String(entry.summary[column]),
+            ),
             h(
               'button',
               {
-                disabled: (page + 1) * 25 >= selected.records.length,
-                onClick: () => setPage(page + 1),
+                disabled: !entry.records.length,
+                onClick: () => {
+                  setPreview(entry.id);
+                  setPage(0);
+                },
               },
-              '下一页',
+              '明细',
             ),
-          ),
+          ]),
         ),
+        children,
+        selected &&
+          h(
+            Dialog,
+            {
+              title: `${selected.summary['来源']} · ${selected.summary['期间']} · 来源明细`,
+              className: 'dc-source-detail',
+              close: () => setPreview(null),
+              footer: h(
+                'button',
+                { className: 'mps-download', onClick: () => download(selected) },
+                '下载明细',
+              ),
+            },
+            h(
+              'p',
+              null,
+              `读取状态：${selected.summary['读取状态']}；${selected.summary['原因'] || '按当前产品池与口径核对'}。池内源行${selected.summary['池内源行'] ?? '—'}条，缺基地或产品编码${selected.summary['缺业务键源行'] ?? '—'}条，池外${selected.summary['池外源行'] ?? '—'}条。优先展示池内明细，产品分类按编码补充当前产品清单的唯一对应值，缺基地的源行不能参与基地单品计算。`,
+            ),
+            table(
+              '来源明细',
+              selected.detailColumns,
+              selected.records
+                .slice(page * 25, (page + 1) * 25)
+                .map((row) =>
+                  selected.detailColumns.map((column) =>
+                    column === '基地' && !text(row[column])
+                      ? '源数据缺基地'
+                      : row[column] == null || row[column] === ''
+                        ? '—'
+                        : String(row[column]),
+                  ),
+                ),
+            ),
+            renderTablePagination(h, {
+              label: '来源明细',
+              page,
+              total: selected.records.length,
+              onPageChange: setPage,
+            }),
+          ),
+      ),
     );
   };
 }

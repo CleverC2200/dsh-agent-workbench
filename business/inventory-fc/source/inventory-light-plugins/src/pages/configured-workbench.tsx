@@ -1,7 +1,11 @@
+import { FcWarehouseTabs } from './fc-warehouse-tabs';
+import './fc-navigation.css';
+import { mergeFcSummaries } from '../../../../../shared/fc-overview-merge';
 import { inventoryCacheTtl } from '../../../../../shared/inventory-cache-policy';
-import { resolveFcDataDay } from '../../../../../shared/fc-data-day';
+import { resolveFcDataSnapshot } from '../../../../../shared/fc-data-day';
+import { InventorySnapshotTime } from '../../../../../shared/inventory-snapshot-time';
 import { useQueryIdentity } from '../../../../../shared/use-query-identity';
-import { DashboardTableSkeleton } from '../dsh-ui/workbench-loading';
+import { DashboardOverviewSkeleton, WorkbenchLoading } from '../dsh-ui/workbench-loading';
 import { agentSqlConfig } from '../../../../../shared/sql-config';
 import { useDashboardInsight } from '../../../../../shared/use-dashboard-insight';
 import { branchDashboardEvidence } from '../../../../../shared/fc-dashboard-insight';
@@ -10,6 +14,12 @@ import {
   formatChainValueParts,
 } from '../../../../../shared/full-chain-display';
 import { readFcWarehouseDirectory, type FcWarehouse } from './fc-warehouse-directory';
+import { WarehouseGroupTabs, type FcWarehouseGroup } from './fc/components/warehouse-group-tabs';
+import {
+  fcBaseWarehouses,
+  fcWarehouseOption,
+  presentFcWarehouses,
+} from './fc-warehouse-presentation';
 import { refreshConfiguredQueries } from '../../../../../shared/query-cache';
 import { inventoryAverageAge } from '../../../../../shared/inventory-age';
 import { FcPersistencePanel } from './fc-persistence-panel';
@@ -25,16 +35,17 @@ import {
 import { configuredCycleState } from '../native/memory-storage';
 import { Modal } from '../dsh-ui/controls';
 import { WarehouseSelect } from './fc/components/warehouse-select';
+import { WorkbenchSearch } from '../../../../../shared/workbench-search';
 import { BusinessToolbar } from '../../../../../shared/business-toolbar';
 import { LocalQueryForm } from '../../../../../shared/local-query-form';
+import { isInventoryTransportFailure } from '../../../../../shared/query-error.js';
 import { QueryErrors } from '../../../../../shared/query-errors';
-import { Fragment, useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useId } from 'react';
 import config from '../../../../sql.config.json';
 import { readConfiguredFacts } from '../../../../../shared/configured-facts';
 import { fcCurrentMetric } from '../../../../../shared/fc-current-metrics';
 import { currentShortageSum } from '../../../../../shared/current-shortage';
 import { fcPlannedReader } from './fc-planned-page';
-import { MonthlyBudgetPanel } from './fc/components/latest-data-panels';
 import { FcCurrentOrders } from './fc-current-orders';
 import { originalFcView } from '../../../../../shared/original-business-views';
 import {
@@ -50,6 +61,7 @@ import {
 import { updateContext } from '../native/context';
 import './fc.css';
 import common from '../../../../../shared/restored-workbench.module.css';
+const navigationSettleMs = 250;
 const tabs = [
   ['replenishment', '补货确认'],
   ['orders', '当前订单'],
@@ -77,11 +89,21 @@ function DailyWorkbench() {
   const identity = useQueryIdentity();
   const [calendarDay, setCalendarDay] = useState(businessDay);
   const [reload, setReload] = useState(0);
+  const [warehouseGroup, setWarehouseGroup] = useState<FcWarehouseGroup>('branch');
   const [state, setState] = useState<
-    | { kind: 'loading'; identity: number }
-    | { kind: 'ready'; identity: number; date: string }
-    | { kind: 'failed'; identity: number; message: string }
-  >({ kind: 'loading', identity });
+    | { kind: 'loading' }
+    | {
+        kind: 'ready';
+        identity: number;
+        warehouseGroup: FcWarehouseGroup;
+        batchId?: string;
+        businessDate: string;
+        stockDate: string | null;
+        revision: number;
+        refreshError?: string;
+      }
+    | { kind: 'failed'; identity: number; warehouseGroup: FcWarehouseGroup; message: string }
+  >({ kind: 'loading' });
   const activeConfig = agentSqlConfig(config);
   useEffect(() => {
     const syncDay = () => setCalendarDay(businessDay());
@@ -95,41 +117,90 @@ function DailyWorkbench() {
   useEffect(() => {
     if (!activeConfig.dailySummary) return;
     const controller = new AbortController();
-    void resolveFcDataDay(activeConfig, calendarDay, { signal: controller.signal }).then(
-      (date) => {
-        if (!controller.signal.aborted) setState({ kind: 'ready', identity, date });
+    void resolveFcDataSnapshot(activeConfig, calendarDay, {
+      signal: controller.signal,
+      warehouseGroup,
+    }).then(
+      (snapshot) => {
+        if (!controller.signal.aborted)
+          setState({ kind: 'ready', identity, warehouseGroup, ...snapshot, revision: reload });
       },
       (error: unknown) => {
-        if (!controller.signal.aborted)
-          setState({
-            kind: 'failed',
-            identity,
-            message: error instanceof Error ? error.message : '汇总日期读取失败',
-          });
+        if (controller.signal.aborted) return;
+        setState((previous) =>
+          previous.kind === 'ready' &&
+          previous.identity === identity &&
+          previous.warehouseGroup === warehouseGroup &&
+          previous.stockDate &&
+          isInventoryTransportFailure(error)
+            ? { ...previous, refreshError: '刷新暂未成功，继续显示最近一次读取的库存快照。' }
+            : {
+                kind: 'failed',
+                identity,
+                warehouseGroup,
+                message: error instanceof Error ? error.message : '汇总日期读取失败',
+              },
+        );
       },
     );
     return () => controller.abort();
-  }, [identity, calendarDay, reload, activeConfig]);
+  }, [identity, calendarDay, reload, activeConfig, warehouseGroup]);
   const retry = () => {
     refreshConfiguredQueries();
     setReload((n) => n + 1);
   };
-  if (!activeConfig.dailySummary)
-    return <WorkbenchBody dataDay={calendarDay} onDataRefresh={() => setReload((n) => n + 1)} />;
-  if (state.identity !== identity || state.kind === 'loading')
-    return <DashboardTableSkeleton label="分仓汇总数据加载中" />;
-  if (state.kind === 'failed')
-    return (
-      <div role="alert">
-        <p>{state.message}</p>
-        <button type="button" onClick={retry}>
-          重新读取数据
-        </button>
-      </div>
-    );
-  return <WorkbenchBody dataDay={state.date} onDataRefresh={() => setReload((n) => n + 1)} />;
+  const selected =
+    state.kind !== 'loading' &&
+    state.identity === identity &&
+    state.warehouseGroup === warehouseGroup
+      ? state
+      : undefined;
+  const ready = selected?.kind === 'ready' ? selected : undefined;
+  const snapshotError = selected?.kind === 'failed' ? selected.message : undefined;
+  return (
+    <WorkbenchBody
+      date={ready?.businessDate ?? calendarDay}
+      ordersAsOf={calendarDay}
+      stockDate={ready?.stockDate}
+      batchId={ready?.batchId}
+      revision={ready?.revision ?? reload}
+      refreshError={ready?.refreshError}
+      usingPreviousBatch={!!ready?.stockDate && ready.businessDate < calendarDay}
+      warehouseGroup={warehouseGroup}
+      onWarehouseGroupChange={setWarehouseGroup}
+      scopeReady={!!ready || !activeConfig.dailySummary}
+      snapshotError={snapshotError}
+      onDataRefresh={retry}
+    />
+  );
 }
-function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefresh: () => void }) {
+function WorkbenchBody({
+  date,
+  ordersAsOf,
+  stockDate,
+  revision,
+  refreshError,
+  usingPreviousBatch,
+  batchId,
+  warehouseGroup,
+  onWarehouseGroupChange,
+  scopeReady,
+  snapshotError,
+  onDataRefresh,
+}: {
+  date: string;
+  ordersAsOf: string;
+  stockDate?: string | null;
+  revision: number;
+  refreshError?: string;
+  usingPreviousBatch?: boolean;
+  batchId?: string;
+  warehouseGroup: FcWarehouseGroup;
+  onWarehouseGroupChange: (group: FcWarehouseGroup) => void;
+  scopeReady: boolean;
+  snapshotError?: string;
+  onDataRefresh: () => void;
+}) {
   const {
     trial,
     setTrial,
@@ -140,23 +211,46 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
     setListSearch,
   } = useFcWorkflow();
   const readPlannedFacts = useMemo(() => fcPlannedReader(planningPlans), [planningPlans]);
+  const warehouseGroupId = useId();
+  const groupWarehouses = useRef<Record<FcWarehouseGroup, string>>({
+    branch: '',
+    base: fcBaseWarehouses[0].code,
+  });
   const [warehouse, setWarehouse] = useState('');
+  const [selectedWarehouses, setSelectedWarehouses] = useState<string[]>([]);
+  const [management, setManagement] = useState<'overview' | 'actions'>('overview');
+  const [operationSearch, setOperationSearch] = useState('');
   const listStates = useRef<Record<string, ConfiguredListState>>({});
   const orderStates = useRef<Record<string, { warehouse: string; shortageOnly: boolean }>>({});
   const searches = useRef<Record<string, string>>({});
   const changeWarehouse = (next: string) => {
+    if (warehouse === next) return;
     searches.current[warehouse] = listSearch;
     setListSearch(searches.current[next] ?? '');
+    groupWarehouses.current[warehouseGroup] = next;
     setWarehouse(next);
   };
+  const changeWarehouseGroup = (next: FcWarehouseGroup) => {
+    if (next === warehouseGroup) return;
+    searches.current[warehouse] = listSearch;
+    const selected = groupWarehouses.current[next];
+    setListSearch(searches.current[selected] ?? '');
+    setWarehouse(selected);
+    setWarehouseLoading(true);
+    onWarehouseGroupChange(next);
+    setOperationSearch('');
+    setTrial(null);
+  };
   const [warehouses, setWarehouses] = useState<FcWarehouse[]>([]);
-  const directoryCache = useRef<{ key: string; at: number; rows: FcWarehouse[] } | null>(null);
+  const scopedWarehouses = useMemo(
+    () => presentFcWarehouses(warehouses, warehouseGroup),
+    [warehouses, warehouseGroup],
+  );
+  const directoryCache = useRef(new Map<string, { at: number; rows: FcWarehouse[] }>());
   const [warehouseLoading, setWarehouseLoading] = useState(true);
   const [warehouseRevision, reloadWarehouses] = useState(0);
   const [warehouseError, setWarehouseError] = useState('');
   const [tab, setTab] = useState('replenishment'),
-    [date, setDate] = useState(dataDay),
-    [revision, refresh] = useState(0),
     [cycleDays, setCycleDays] = useState(
       () => configuredCycleState.read() ?? config.replenishmentPolicy.defaultCycleDays,
     ),
@@ -167,12 +261,11 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
     [ruleDraft, setRuleDraft] = useState<FcCycleRule[]>([]),
     [cycleError, setCycleError] = useState(''),
     [planningError, setPlanningError] = useState('');
-  useEffect(() => setDate(dataDay), [dataDay]);
   useEffect(() => {
     const plans = planningPlans;
     setTrial(null);
     setPlanningError('');
-    if (!plans?.length) return;
+    if (!scopeReady || !plans?.length || !warehouse) return;
     const controller = new AbortController();
     void readFcActionRows(
       {
@@ -216,6 +309,8 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
     revision,
     planningPlans,
     setTrial,
+    scopeReady,
+    batchId,
   ]);
   useEffect(
     () =>
@@ -227,9 +322,10 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
     [],
   );
   useEffect(() => {
-    const key = JSON.stringify([date, warehouseRevision]);
-    const cached = directoryCache.current;
-    if (cached?.key === key && Date.now() - cached.at < inventoryCacheTtl(config.agentId)) {
+    if (!scopeReady) return;
+    const key = JSON.stringify([date, batchId, warehouseRevision, warehouseGroup]);
+    const cached = directoryCache.current.get(key);
+    if (cached && Date.now() - cached.at < inventoryCacheTtl(config.agentId)) {
       setWarehouses(cached.rows);
       setWarehouseLoading(false);
       setWarehouseError('');
@@ -239,28 +335,35 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
     setWarehouseLoading(true);
     setWarehouseError('');
     setWarehouses([]);
-    void readFcWarehouseDirectory(config, date, task.signal)
+    void readFcWarehouseDirectory(config, date, task.signal, undefined, warehouseGroup)
       .then((rows) => {
         if (!task.signal.aborted) {
-          directoryCache.current = rows.length ? { key, rows, at: Date.now() } : null;
+          if (rows.length) directoryCache.current.set(key, { rows, at: Date.now() });
+          else directoryCache.current.delete(key);
           setWarehouses(rows);
         }
       })
       .catch(() => {
         if (!task.signal.aborted) {
           setWarehouses([]);
-          setWarehouseError('分仓列表加载失败，请刷新重试');
+          setWarehouseError(
+            (warehouseGroup === 'base' ? '基地仓' : '分仓') + '列表加载失败，请刷新重试',
+          );
         }
       })
       .finally(() => {
         if (!task.signal.aborted) setWarehouseLoading(false);
       });
     return () => task.abort();
-  }, [date, revision, warehouseRevision]);
+  }, [date, batchId, revision, warehouseRevision, warehouseGroup, scopeReady]);
   useEffect(() => {
     const clear = () => {
-      directoryCache.current = null;
+      directoryCache.current.clear();
       setWarehouse('');
+      onWarehouseGroupChange('branch');
+      groupWarehouses.current = { branch: '', base: fcBaseWarehouses[0].code };
+      setSelectedWarehouses([]);
+      setOperationSearch('');
       listStates.current = {};
       orderStates.current = {};
       searches.current = {};
@@ -270,6 +373,39 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
     window.addEventListener('gea-identity-changed', clear);
     return () => window.removeEventListener('gea-identity-changed', clear);
   }, []);
+  const selectedDirectory = scopedWarehouses.filter((item) =>
+    warehouseGroup === 'base'
+      ? item.warehouse_code === warehouse
+      : !selectedWarehouses.length || selectedWarehouses.includes(item.warehouse_code),
+  );
+  useEffect(() => {
+    if (
+      warehouseGroup === 'branch' &&
+      management === 'actions' &&
+      !warehouseLoading &&
+      !selectedDirectory.some((item) => item.warehouse_code === warehouse)
+    ) {
+      changeWarehouse(selectedDirectory[0]?.warehouse_code ?? '');
+    }
+  }, [warehouseGroup, management, warehouseLoading, selectedDirectory, warehouse]);
+  const showOverview = scopeReady && management === 'overview';
+  const showBusinessList =
+    scopeReady &&
+    (management === 'overview' ||
+      (!!warehouse && selectedDirectory.some((item) => item.warehouse_code === warehouse)));
+  const multiWarehouseCodes =
+    warehouseGroup === 'branch' && selectedWarehouses.length > 1 ? selectedWarehouses : undefined;
+  const overviewWarehouse =
+    warehouseGroup === 'base'
+      ? warehouse
+      : selectedWarehouses.length === 1
+        ? selectedWarehouses[0]
+        : '';
+  const overviewScope = multiWarehouseCodes?.join(',') || overviewWarehouse;
+  const overviewName = overviewScope
+    ? selectedDirectory.map((item) => item.warehouse_name ?? item.warehouse_code).join('、') ||
+      overviewScope
+    : '全部分仓';
   const scopeFilters: Record<string, string> = warehouse ? { warehouse_code: warehouse } : {};
   const { parts, errors, busy } = useConfiguredOverview(
     config,
@@ -282,60 +418,79 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
       (id) => !['shipments', 'branch-supply', 'branch-supply-current'].includes(id),
     ),
     cycleRules,
-    warehouse,
+    overviewWarehouse,
     cycleWarehouse,
+    multiWarehouseCodes,
+    showOverview,
+    batchId,
+    ordersAsOf,
   );
   const order = parts.orders?.summary,
     plan = parts.replenishment?.summary;
-  const trialActive = trial?.scope === fcTrialScope(date, cycleDays, warehouse);
+  const orderPeriod = parts.orders?.period;
+  const trialActive =
+    !!overviewWarehouse && trial?.scope === fcTrialScope(date, cycleDays, overviewWarehouse);
   const recommended = trialActive
     ? trial.recommended
     : (knownNumber(plan?.recommended_qty) ?? knownNumber(plan?.known_recommended_qty));
   const missingRecommendations = trialActive
     ? trial.missingCount
     : (knownNumber(plan?.missing_calculation_count) ?? 0);
+  const forecastDays = trialActive
+    ? trial.forwardTurnover
+    : knownNumber(plan?.forecast_turnover_days);
+  const targetTurnQty = knownNumber(plan?.target_turn_qty);
+  const targetTurnDaily = knownNumber(plan?.target_turn_daily);
+  const targetTurnover = trialActive
+    ? trial.targetTurnover
+    : targetTurnQty !== null && targetTurnDaily !== null && targetTurnDaily > 0
+      ? targetTurnQty / targetTurnDaily
+      : null;
+  const reviewTurnover = knownNumber(plan?.historical_turnover_days);
+  const turnoverGap =
+    reviewTurnover !== null && targetTurnover !== null ? reviewTurnover - targetTurnover : null;
   const branchStock = parts['branch-stock']?.summary;
   const insightEvidence = branchDashboardEvidence({
-    warehouseCode: warehouse,
-    warehouseName:
-      warehouses.find((item) => item.warehouse_code === warehouse)?.warehouse_name || '全部分仓',
+    warehouseCode: overviewScope,
+    warehouseName: overviewName,
     asOf: date,
     cycleDays,
     parts,
     localPlanTrial: !!trialActive,
+    forecastDays,
     recommendedQty: recommended,
     missingCalculationCount: missingRecommendations,
     currentOrderShortageQty: currentShortageSum(parts['current-shortage']?.rows, 'shortage'),
   });
-  const modelInsight = useDashboardInsight(insightEvidence, !busy && Object.keys(parts).length > 0);
+  const modelInsight = useDashboardInsight(
+    insightEvidence,
+    scopeReady && !busy && Object.keys(parts).length > 0,
+  );
   const insightAnswer = modelInsight.status === 'ready' ? modelInsight.answer : undefined;
   useEffect(() => {
     updateContext('dashboardAIInsight', {
-      scope: warehouse || '全部分仓',
+      scope: overviewScope || '全部分仓',
       status: modelInsight.status,
       source: 'model',
       text: modelInsight.status === 'ready' ? modelInsight.answer : undefined,
     });
-  }, [warehouse, modelInsight.status, insightAnswer]);
+  }, [overviewScope, modelInsight.status, insightAnswer]);
   const currentDemand = fcCurrentMetric(parts['current-shortage']?.rows, 'demand');
   const currentAllocated = fcCurrentMetric(parts['current-shortage']?.rows, 'allocated');
   const currentGap = fcCurrentMetric(parts['current-shortage']?.rows, 'shortage');
   const cards = [
     {
       title: '当前库存',
-      description: '周转按同一批有效库存与动销或计划计算。',
+      description:
+        '回顾周转用当前库存除以近30日日均发货量。展望周转用可用库存加调拨在途量，除以未来30日日均计划出货量。按同范围合计后计算。',
       value: knownNumber(branchStock?.total_qty),
       unit: '件',
       color: 'blue',
       details: [
-        ['回顾周转', knownNumber(plan?.historical_turnover_days), '天'],
-        [
-          '展望周转',
-          trial?.scope === fcTrialScope(date, cycleDays, warehouse)
-            ? trial.forwardTurnover
-            : knownNumber(plan?.forecast_turnover_days),
-          '天',
-        ],
+        ['回顾周转', reviewTurnover, '天'],
+        ['展望周转（含在途）', forecastDays, '天'],
+        ['目标周转', targetTurnover, '天'],
+        ['天数差额', turnoverGap, '天'],
       ],
     },
     {
@@ -350,13 +505,13 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
     },
     {
       title: '订单满足率',
-      description: '当月已发货客户订单。',
+      description: '当月考核订单，按同范围最终需求与缺货量统计。',
       value: fulfillmentPercent(order),
       unit: '%',
       color: 'green',
       details: [
-        ['已发订单量', knownNumber(order?.fulfillment_order_quantity), '件'],
-        ['限额发货量', knownNumber(order?.fulfillment_shipped_quantity), '件'],
+        ['考核需求量', knownNumber(order?.fulfillment_order_quantity), '件'],
+        ['满足量', knownNumber(order?.fulfillment_shipped_quantity), '件'],
       ],
     },
     {
@@ -383,24 +538,54 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
     },
   ];
   return (
-    <main className={`agent-root ${common.root}`}>
+    <main className={`agent-root fc-redesign ${common.root}`} data-management={management}>
       <div className="agent-shell">
         <BusinessToolbar
           filters={
             <>
+              <nav className="fc-management-switch" aria-label="管理视图">
+                {(
+                  [
+                    ['overview', '运营管理'],
+                    ['actions', '操作管理'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={management === id ? 'active' : ''}
+                    aria-current={management === id ? 'page' : undefined}
+                    onClick={() => setManagement(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
+              <WarehouseGroupTabs
+                value={warehouseGroup}
+                onChange={changeWarehouseGroup}
+                id={warehouseGroupId}
+              />
               <WarehouseSelect
-                label="选择分仓"
-                value={warehouse}
-                disabled={warehouseLoading}
+                key={warehouseGroup}
+                label={warehouseGroup === 'base' ? '选择基地仓' : '选择分仓'}
+                value={warehouseGroup === 'base' ? warehouse : ''}
+                values={warehouseGroup === 'branch' ? selectedWarehouses : undefined}
+                onValuesChange={(values) => {
+                  setSelectedWarehouses(values);
+                  if (values.length === 1) changeWarehouse(values[0]);
+                }}
+                disabled={!scopeReady || warehouseLoading}
                 options={[
-                  { id: '', name: warehouseLoading ? '分仓加载中…' : '全部分仓' },
-                  ...(warehouse && !warehouses.some((item) => item.warehouse_code === warehouse)
-                    ? [{ id: warehouse, name: warehouse }]
+                  ...(warehouseGroup === 'branch'
+                    ? [{ id: '', name: warehouseLoading ? '分仓加载中…' : '全部分仓' }]
                     : []),
-                  ...warehouses.map((item) => ({
-                    id: item.warehouse_code,
-                    name: `${item.warehouse_name || item.warehouse_code}（${item.warehouse_code}）`,
-                  })),
+                  ...(warehouseGroup === 'base' &&
+                  warehouse &&
+                  !scopedWarehouses.some((item) => item.warehouse_code === warehouse)
+                    ? [fcWarehouseOption({ warehouse_code: warehouse })]
+                    : []),
+                  ...scopedWarehouses.map(fcWarehouseOption),
                 ]}
                 onChange={(value) => {
                   changeWarehouse(value);
@@ -434,225 +619,282 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
               onSubmit={(e) => {
                 e.preventDefault();
                 onDataRefresh();
-                refresh((n) => n + 1);
               }}
             >
-              {date !== businessDay() && (
-                <span title="按最新完整汇总批次计算">汇总日期：{date}</span>
+              {stockDate && (
+                <span title="库存快照取每日 09:00（北京时间）数据">
+                  库存快照：
+                  <InventorySnapshotTime day={stockDate} />
+                  {usingPreviousBatch ? '（沿用最近完整批次）' : null}
+                </span>
               )}
               <button className="secondary-button">刷新</button>
             </LocalQueryForm>
           }
           navigation={
-            <div className="steps" aria-label="运营步骤">
-              {['监控指标', '缺货订单', '补货下单', '滞库消化', '大日期处理'].map((s, i) => (
-                <Fragment key={s}>
-                  <button
-                    className={i === 0 ? 'active' : ''}
-                    onClick={() => {
-                      if (i === 1) setTab('orders');
-                      if (i >= 2) setTab('replenishment');
-                    }}
-                  >
-                    <i>{i + 1}</i>
-                    <span>{s}</span>
-                  </button>
-                  {i < 4 && <b aria-hidden="true">→</b>}
-                </Fragment>
-              ))}
-            </div>
+            scopeReady && management === 'actions' && warehouseGroup === 'branch' ? (
+              <div className="fc-navigation-stack">
+                <FcWarehouseTabs
+                  rows={selectedDirectory}
+                  value={warehouse}
+                  onChange={changeWarehouse}
+                  loading={warehouseLoading}
+                  all={selectedWarehouses.length === 0}
+                />
+              </div>
+            ) : undefined
           }
         />
-        <div className="agent-layout without-ai workspace-only">
+        <div
+          className="agent-layout without-ai workspace-only"
+          role="tabpanel"
+          aria-labelledby={`${warehouseGroupId}-${warehouseGroup}`}
+        >
           <section className="workspace">
-            <QueryErrors errors={[...errors, ...(planningError ? [planningError] : [])]} />
-            <FcPersistencePanel
-              showControls={false}
-              plans={planningPlans}
-              days={cycleDays}
-              rules={cycleRules}
-              cycleWarehouse={cycleWarehouse}
-              refreshKey={revision}
-              onCycles={(days, rules, warehouse, version) => {
-                configuredCycleState.save(days, rules, warehouse);
-                if (version)
-                  recordVersion(warehouse, 'cycles', { revision: version, value: { days, rules } });
-              }}
-              onPlans={async (plans, signal, version, warehouse) => {
-                signal.throwIfAborted();
-                setPlanningPlans([
-                  ...planningPlans.filter((p) => p.warehouseCode !== warehouse),
-                  ...plans,
-                ]);
-                if (version && warehouse)
-                  recordVersion(warehouse, 'plans', { revision: version, value: { plans } });
-              }}
-            />
-
-            <div
-              className={`kpi-grid safety-stock-kpis fc-compact-kpis ${common.kpis}`}
-              data-overview-cards="fc"
-              aria-busy={busy}
-            >
-              {cards.map((c) => (
-                <article
-                  key={c.title}
-                  className={`kpi-card ${c.color}`}
-                  title={[
-                    c.title === '平均货龄'
-                      ? '按有效批次库存数量加权；批次货龄为库存快照日减生产日。最大货龄见货龄结构明细。'
-                      : c.description,
-                    c.title === '待补货量' && missingRecommendations > 0
-                      ? `已忽略 ${missingRecommendations} 项异常或缺失记录。`
-                      : null,
-                    c.title === '当前订单' && c.partial
-                      ? '按有效记录计算，明细中缺失项显示 -。'
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                >
-                  <div className="kpi-title">
-                    <span>{c.title}</span>
-                  </div>
-                  <div className={`kpi-value ${c.color}`}>
-                    {formatChainValueParts(c.value, c.unit).value}
-                    {formatChainValueParts(c.value, c.unit).unit && (
-                      <small>{formatChainValueParts(c.value, c.unit).unit}</small>
-                    )}
-                  </div>
-                  <dl>
-                    {c.details.map(([label, value, unit]) => (
-                      <div key={String(label)}>
-                        <dt>{label}</dt>
-                        <dd>{show(value as number | null, String(unit))}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </article>
-              ))}
-            </div>
-            <section
-              className="priority-analysis fc-dashboard-insight"
-              aria-label="AI 洞察"
-              aria-busy={modelInsight.status === 'loading'}
-            >
-              <h3>
-                <span className="analysis-label">AI 洞察</span>
-              </h3>
-              <p role={modelInsight.status === 'error' ? 'status' : undefined}>
-                {modelInsight.status === 'ready'
-                  ? modelInsight.answer?.replace(/\s*\n+\s*/g, ' ')
-                  : modelInsight.status === 'error'
-                    ? '-'
-                    : 'AI 洞察生成中…'}
-              </p>
-            </section>
-            <section className="fc-list-panel" aria-label="库存业务列表">
-              <nav className="tabs dealer-style-tabs" aria-label="库存业务页签">
-                {tabs.map(([id, label]) => (
-                  <button
-                    key={id}
-                    className={tab === id ? 'active' : ''}
-                    aria-current={tab === id ? 'page' : undefined}
-                    onClick={() => setTab(id)}
-                  >
-                    {label}
+            {!scopeReady &&
+              (snapshotError ? (
+                <div role="alert">
+                  <p>{snapshotError}</p>
+                  <button type="button" onClick={onDataRefresh}>
+                    重新读取数据
                   </button>
-                ))}
-              </nav>
-              <div className="business-panel">
-                {tab === 'orders' ? (
-                  <FcCurrentOrders
-                    key={warehouse}
-                    warehouseCode={warehouse}
-                    initialFilter={orderStates.current[warehouse]}
-                    rememberFilter={(filter) => {
-                      orderStates.current[warehouse] = filter;
-                    }}
-                    config={config}
-                    revision={revision}
-                    onRead={(value) => updateContext('data', value)}
-                  />
-                ) : tab === 'operations' ? (
-                  <OriginalOperations
-                    warehouse={warehouse}
-                    config={config}
-                    date={date}
-                    revision={revision}
-                    search={listSearch}
-                    onSearch={setListSearch}
-                    observations={[
-                      {
-                        severity: missingRecommendations > 0 ? '中' : '高',
-                        title: '按有效周期与计划联动补货',
-                        detail: `建议补货 ${show(cards.find((card) => card.title === '待补货量')?.value ?? null, '件')}；待核实 ${missingRecommendations} 项。`,
-                        suggestedAction: '核对计划来源、实际补货量和调减原因后确认。',
-                      },
-                      {
-                        severity:
-                          (currentShortageSum(parts['current-shortage']?.rows, 'shortage') ?? 0) > 0
-                            ? '高'
-                            : '低',
-                        title: '客户订单缺货',
-                        detail: `当前客户订单缺货 ${show(currentShortageSum(parts['current-shortage']?.rows, 'shortage'), '件')}。`,
-                        suggestedAction: '核对分仓配货及补货。',
-                      },
-                    ]}
-                  />
-                ) : (
-                  <FcConfirmationDirectory.Provider
-                    value={{
-                      rows: warehouses,
-                      loading: warehouseLoading,
-                      error: warehouseError,
-                      retry: () => {
-                        directoryCache.current = null;
-                        refreshConfiguredQueries();
-                        reloadWarehouses((value) => value + 1);
-                      },
-                    }}
+                </div>
+              ) : (
+                <WorkbenchLoading compact />
+              ))}
+            {scopeReady && (
+              <QueryErrors errors={[...errors, ...(planningError ? [planningError] : [])]} />
+            )}
+            {refreshError && <div role="status">{refreshError}</div>}
+            {scopeReady && (
+              <FcPersistencePanel
+                showControls={false}
+                plans={planningPlans}
+                days={cycleDays}
+                rules={cycleRules}
+                cycleWarehouse={cycleWarehouse}
+                refreshKey={revision}
+                onCycles={(days, rules, warehouse, version) => {
+                  configuredCycleState.save(days, rules, warehouse);
+                  if (version)
+                    recordVersion(warehouse, 'cycles', {
+                      revision: version,
+                      value: { days, rules },
+                    });
+                }}
+                onPlans={async (plans, signal, version, warehouse) => {
+                  signal.throwIfAborted();
+                  setPlanningPlans([
+                    ...planningPlans.filter((p) => p.warehouseCode !== warehouse),
+                    ...plans,
+                  ]);
+                  if (version && warehouse)
+                    recordVersion(warehouse, 'plans', { revision: version, value: { plans } });
+                }}
+              />
+            )}
+
+            {showOverview &&
+              (busy && Object.keys(parts).length === 0 ? (
+                <DashboardOverviewSkeleton compact />
+              ) : (
+                <>
+                  <div
+                    className={`kpi-grid safety-stock-kpis fc-compact-kpis ${common.kpis}`}
+                    data-overview-cards="fc"
+                    aria-busy={busy}
                   >
-                    <ConfiguredFactsPage
-                      key={[
-                        tab,
-                        date,
-                        warehouse,
-                        revision,
-                        cycleDays,
-                        JSON.stringify(cycleRules),
-                        cycleWarehouse,
-                      ].join(':')}
-                      config={config}
-                      embedded
-                      scopeFilters={tab === 'base' ? {} : scopeFilters}
-                      initialState={
-                        tab === 'base'
-                          ? undefined
-                          : listStates.current[JSON.stringify([warehouse, tab])]
-                      }
-                      rememberState={
-                        tab === 'base'
-                          ? undefined
-                          : (state) => {
-                              listStates.current[JSON.stringify([warehouse, tab])] = state;
-                            }
-                      }
-                      initialFilters={tab === 'base' ? {} : { search: listSearch }}
-                      presentation={originalFcView(config, tab, date)}
-                      businessList={FcConfiguredList}
-                      readFacts={readPlannedFacts}
-                      viewIds={views[tab]}
-                      date={date}
-                      cycleDays={cycleDays}
-                      fcCycleRules={cycleRules}
-                      fcCycleWarehouse={cycleWarehouse}
-                      onRead={(v) => updateContext('data', v)}
-                    />
-                  </FcConfirmationDirectory.Provider>
+                    {cards.map((c) => (
+                      <article
+                        key={c.title}
+                        className={`kpi-card ${c.color}`}
+                        title={[
+                          c.title === '平均货龄'
+                            ? '按有效批次库存数量加权；批次货龄为库存快照日减生产日。最大货龄见货龄结构明细。'
+                            : c.description,
+                          c.title === '待补货量' && missingRecommendations > 0
+                            ? `已忽略 ${missingRecommendations} 项异常或缺失记录。`
+                            : null,
+                          c.title === '当前订单' && c.partial
+                            ? '按有效记录计算，明细中缺失项显示 -。'
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                      >
+                        <details open>
+                          <summary>
+                            <span className="kpi-title">
+                              <span>{c.title}</span>
+                            </span>
+                            <span className={`kpi-value ${c.color}`}>
+                              {formatChainValueParts(c.value, c.unit).value}
+                              {formatChainValueParts(c.value, c.unit).unit && (
+                                <small>{formatChainValueParts(c.value, c.unit).unit}</small>
+                              )}
+                            </span>
+                          </summary>
+                          <dl>
+                            {c.details.map(([label, value, unit]) => (
+                              <div key={String(label)}>
+                                <dt>{label}</dt>
+                                <dd>{show(value as number | null, String(unit))}</dd>
+                              </div>
+                            ))}
+                            {c.title === '订单满足率' && order && orderPeriod?.end && (
+                              <div>
+                                <dt>统计截止</dt>
+                                <dd>
+                                  <time dateTime={orderPeriod.end}>{orderPeriod.end}</time>
+                                </dd>
+                              </div>
+                            )}
+                          </dl>
+                        </details>
+                      </article>
+                    ))}
+                  </div>
+                  <section
+                    className="priority-analysis fc-dashboard-insight"
+                    aria-label="AI 洞察"
+                    aria-busy={modelInsight.status === 'loading'}
+                  >
+                    <h3>
+                      <span className="analysis-label">AI 洞察</span>
+                    </h3>
+                    {modelInsight.status === 'ready' ? (
+                      <details className="fc-insight-text">
+                        <summary title="展开或收起完整洞察">
+                          {modelInsight.answer.replace(/\s*\n+\s*/g, ' ')}
+                        </summary>
+                      </details>
+                    ) : (
+                      <p role={modelInsight.status === 'error' ? 'status' : undefined}>
+                        {modelInsight.status === 'error' ? '-' : 'AI 洞察生成中…'}
+                      </p>
+                    )}
+                  </section>
+                </>
+              ))}
+            {showBusinessList && (
+              <section
+                className={`fc-list-panel${management === 'overview' ? ' fc-overview-panel' : ''}`}
+                aria-label="库存业务列表"
+              >
+                {management === 'actions' && (
+                  <nav className="tabs dealer-style-tabs" aria-label="库存业务页签">
+                    {tabs
+                      .filter(([id]) => id !== 'operations')
+                      .map(([id, label]) => (
+                        <button
+                          key={id}
+                          className={tab === id ? 'active' : ''}
+                          aria-current={tab === id ? 'page' : undefined}
+                          onClick={() => setTab(id)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                  </nav>
                 )}
-              </div>
-            </section>
+                <div className="business-panel">
+                  {management === 'overview' ? (
+                    <OriginalOperations
+                      ready={!busy}
+                      key={overviewScope}
+                      warehouse={overviewWarehouse}
+                      warehouseCodes={multiWarehouseCodes}
+                      config={config}
+                      date={date}
+                      revision={revision}
+                      search={operationSearch}
+                      onSearch={setOperationSearch}
+                      observations={[
+                        {
+                          severity: missingRecommendations > 0 ? '中' : '高',
+                          title: '按有效周期与计划联动补货',
+                          detail: `建议补货 ${show(cards.find((card) => card.title === '待补货量')?.value ?? null, '件')}；待核实 ${missingRecommendations} 项。`,
+                          suggestedAction: '核对计划来源、实际补货量和调减原因后确认。',
+                        },
+                        {
+                          severity:
+                            (currentShortageSum(parts['current-shortage']?.rows, 'shortage') ?? 0) >
+                            0
+                              ? '高'
+                              : '低',
+                          title: '客户订单缺货',
+                          detail: `当前客户订单缺货 ${show(currentShortageSum(parts['current-shortage']?.rows, 'shortage'), '件')}。`,
+                          suggestedAction: '核对分仓配货及补货。',
+                        },
+                      ]}
+                    />
+                  ) : tab === 'orders' ? (
+                    <FcCurrentOrders
+                      key={warehouse}
+                      warehouseCode={warehouse}
+                      initialFilter={orderStates.current[warehouse]}
+                      rememberFilter={(filter) => {
+                        orderStates.current[warehouse] = filter;
+                      }}
+                      config={config}
+                      revision={revision}
+                      onRead={(value) => updateContext('data', value)}
+                    />
+                  ) : (
+                    <FcConfirmationDirectory.Provider
+                      value={{
+                        rows: warehouses,
+                        loading: warehouseLoading,
+                        error: warehouseError,
+                        retry: () => {
+                          directoryCache.current.clear();
+                          refreshConfiguredQueries();
+                          reloadWarehouses((value) => value + 1);
+                        },
+                      }}
+                    >
+                      <ConfiguredFactsPage
+                        key={[
+                          tab,
+                          date,
+                          warehouse,
+                          revision,
+                          cycleDays,
+                          JSON.stringify(cycleRules),
+                          cycleWarehouse,
+                        ].join(':')}
+                        config={config}
+                        embedded
+                        scopeFilters={tab === 'base' ? {} : scopeFilters}
+                        initialState={
+                          tab === 'base'
+                            ? undefined
+                            : listStates.current[JSON.stringify([warehouse, tab])]
+                        }
+                        rememberState={
+                          tab === 'base'
+                            ? undefined
+                            : (state) => {
+                                listStates.current[JSON.stringify([warehouse, tab])] = state;
+                              }
+                        }
+                        initialFilters={tab === 'base' ? {} : { search: listSearch }}
+                        presentation={originalFcView(config, tab, date)}
+                        businessList={FcConfiguredList}
+                        initialReadDelayMs={tab === 'replenishment' ? navigationSettleMs : 0}
+                        readFacts={readPlannedFacts}
+                        viewIds={views[tab]}
+                        date={date}
+                        cycleDays={cycleDays}
+                        fcCycleRules={cycleRules}
+                        fcCycleWarehouse={cycleWarehouse}
+                        onRead={(v) => updateContext('data', v)}
+                      />
+                    </FcConfirmationDirectory.Provider>
+                  )}
+                </div>
+              </section>
+            )}
           </section>
         </div>
       </div>
@@ -834,50 +1076,70 @@ function WorkbenchBody({ dataDay, onDataRefresh }: { dataDay: string; onDataRefr
 }
 
 function OriginalOperations({
+  ready,
   config,
   date,
   revision,
   observations,
   warehouse,
+  warehouseCodes,
   search,
   onSearch,
 }: any) {
   const [{ parts, errors }, setState] = useState<any>({ parts: {}, errors: [] });
   useEffect(() => {
-    const task = new AbortController();
     setState({ parts: {}, errors: [] });
-    void Promise.all(
-      ['branch-operations', 'warehouse-outbound'].map(async (id) => {
-        try {
-          const result = await readConfiguredFacts(
-            config,
-            id,
-            {
-              asOf: date,
-              filters: warehouse
-                ? id === 'branch-operations'
-                  ? { warehouse_id: warehouse }
-                  : { warehouse_code: warehouse }
-                : {},
-            },
-            { signal: task.signal, summaryOnly: true },
-          );
-          if (result.summaryError)
-            throw Object.assign(Error(result.summaryError.message), result.summaryError);
-          if (!task.signal.aborted)
-            setState((old: any) => ({ ...old, parts: { ...old.parts, [id]: result } }));
-        } catch (error) {
-          if (!task.signal.aborted)
-            setState((old: any) => ({ ...old, errors: [...old.errors, (error as Error).message] }));
-        }
-      }),
-    );
-    return () => task.abort();
-  }, [date, revision, warehouse]);
+    if (!ready) return;
+    const task = new AbortController();
+    const timer = setTimeout(() => {
+      void Promise.all(
+        ['branch-operations', 'warehouse-outbound'].map(async (id) => {
+          try {
+            const results = await Promise.all(
+              (warehouseCodes?.length ? warehouseCodes : [warehouse]).map(async (code: string) => {
+                const result = await readConfiguredFacts(
+                  config,
+                  id,
+                  {
+                    asOf: date,
+                    filters: code
+                      ? id === 'branch-operations'
+                        ? { warehouse_id: code }
+                        : { warehouse_code: code }
+                      : {},
+                  },
+                  { signal: task.signal, summaryOnly: true },
+                );
+                if (result.summaryError)
+                  throw Object.assign(Error(result.summaryError.message), result.summaryError);
+                return result;
+              }),
+            );
+            const result =
+              results.length === 1
+                ? results[0]
+                : { summary: mergeFcSummaries(results.map((result) => result.summary ?? {})) };
+            if (!task.signal.aborted)
+              setState((old: any) => ({ ...old, parts: { ...old.parts, [id]: result } }));
+          } catch (error) {
+            if (!task.signal.aborted)
+              setState((old: any) => ({
+                ...old,
+                errors: [...old.errors, (error as Error).message],
+              }));
+          }
+        }),
+      );
+    }, navigationSettleMs);
+    return () => {
+      clearTimeout(timer);
+      task.abort();
+    };
+  }, [ready, date, revision, warehouse, JSON.stringify(warehouseCodes)]);
   const cost = parts['branch-operations']?.summary;
   useEffect(() => {
     updateContext('branchOperations', {
-      scope: { warehouseCode: warehouse || '全部分仓', asOf: date },
+      scope: { warehouseCode: warehouseCodes?.join(',') || warehouse || '全部分仓', asOf: date },
       inbound: parts['warehouse-outbound']?.summary?.incoming_qty ?? null,
       outbound: parts['warehouse-outbound']?.summary?.outgoing_qty ?? null,
       cost: cost ?? null,
@@ -885,7 +1147,7 @@ function OriginalOperations({
       definitions:
         '入出库按实际仓库与业务日期，出库为WMS关单delivery_qty件；费用独立，不以源缺失代零。',
     });
-  }, [warehouse, date, parts, errors]);
+  }, [warehouse, JSON.stringify(warehouseCodes), date, parts, errors]);
   const entries = [
     ...observations,
     {
@@ -921,14 +1183,17 @@ function OriginalOperations({
   return (
     <>
       <QueryErrors errors={errors} scope="inventory-fc-resources" />
-      <LocalQueryForm className="panel-actions" onSubmit={(event) => event.preventDefault()}>
+      <LocalQueryForm
+        className="panel-actions fc-overview-filters"
+        onSubmit={(event) => event.preventDefault()}
+      >
         <label>
           SKU／产品名称
-          <input
-            aria-label="运营观察搜索"
+          <WorkbenchSearch
+            label="运营观察搜索"
             placeholder="搜索 SKU／产品名称"
             value={search ?? ''}
-            onChange={(event) => onSearch(event.target.value)}
+            onChange={onSearch}
           />
         </label>
         <button type="button" className="secondary-button" onClick={() => onSearch('')}>
@@ -941,7 +1206,6 @@ function OriginalOperations({
       {warehouse && (
         <p>按实际出库仓库和WMS关单日期统计，发货量以件计，含赠品；费用与考核按所选分仓编码统计。</p>
       )}
-      <MonthlyBudgetPanel rows={[]} month={date.slice(0, 7)} />
       <div className="resource-grid">
         {[
           ['本月入库', knownNumber(parts['warehouse-outbound']?.summary?.incoming_qty), '件'],
@@ -949,7 +1213,6 @@ function OriginalOperations({
           ['本月仓储费', knownNumber(cost?.ccfje), '元'],
           ['本月运输费', knownNumber(cost?.ysfje), '元'],
           ['分仓过仓量', knownNumber(cost?.fc_act_dl_qty), '件'],
-          ['分仓自身出货', null, '件'],
         ].map(([label, value, unit]) => (
           <article className="resource-card" key={String(label)}>
             <div>
@@ -969,29 +1232,35 @@ function OriginalOperations({
           </article>
         ))}
       </div>
-      <div className="resource-grid" aria-label="分仓运营考核">
-        {(
-          [
-            ['jfjsl', '交付及时率'],
-            ['llfhl', '冷链符合率'],
-            ['zqjfl', '准确交付率'],
-            ['kwfhl', '库温符合率'],
-            ['hdqrjsl', '回单确认及时率'],
-            ['xxdzb', '新鲜度占比'],
-          ] as const
-        ).map(([field, label]) => (
-          <article className="resource-card" key={field}>
-            <div>
-              <strong>{label}</strong>
-            </div>
-            <p>
-              {knownNumber(cost?.[field]) === null
-                ? '-'
-                : `${((knownNumber(cost[field]) ?? 0) * 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}%`}
-            </p>
-          </article>
-        ))}
-      </div>
+      {(warehouseCodes?.length ?? Number(Boolean(warehouse))) !== 1 ? (
+        <p className="inventory-empty-state" role="status">
+          请选择一个分仓查看运营考核。
+        </p>
+      ) : (
+        <div className="resource-grid" aria-label="分仓运营考核">
+          {(
+            [
+              ['jfjsl', '交付及时率'],
+              ['llfhl', '冷链符合率'],
+              ['zqjfl', '准确交付率'],
+              ['kwfhl', '库温符合率'],
+              ['hdqrjsl', '回单确认及时率'],
+              ['xxdzb', '新鲜度占比'],
+            ] as const
+          ).map(([field, label]) => (
+            <article className="resource-card" key={field}>
+              <div>
+                <strong>{label}</strong>
+              </div>
+              <p>
+                {knownNumber(cost?.[field]) === null
+                  ? '-'
+                  : `${((knownNumber(cost[field]) ?? 0) * 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}%`}
+              </p>
+            </article>
+          ))}
+        </div>
+      )}
       <div className="observation-list">
         {filtered.map((item) => (
           <article key={item.title}>

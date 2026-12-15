@@ -1,12 +1,21 @@
 import { refreshConfiguredQueries } from '../../../../../shared/query-cache';
 import { QueryErrors } from '../../../../../shared/query-errors';
 import React, { useState, useEffect } from 'react';
+import { WorkbenchLoading } from '../dsh-ui/workbench-loading';
 import { createRoot } from 'react-dom/client';
 import Page from '@business-page';
 import { mountBusinessFetch, clearBusinessCache } from './api';
-import { action, ready } from '../channel.js';
+import { action, call, ready } from '../channel.js';
 import { updateContext, clearContext } from './context';
 import '@business-style';
+import type { ChangeSapStatus, ReadSapStatus, SapCatalog } from '../pages/freeze-products';
+
+const readSapStatus: ReadSapStatus = (items, signal) =>
+  call('sap-freeze-status', items, { signal });
+const sapCatalog: SapCatalog = (signal) =>
+  call('sap-freeze-status', { operation: 'catalog' }, { signal });
+const changeSapStatus: ChangeSapStatus = (action, item, signal) =>
+  call('sap-freeze-change', { action, item }, { signal });
 
 class Boundary extends React.Component<any, { error: string }> {
   state = { error: '' };
@@ -26,9 +35,10 @@ class Boundary extends React.Component<any, { error: string }> {
     );
   }
 }
-let refreshPage = (_refreshCache = true) => {};
+let refreshPage = (_refreshCache = true, _resetPage = true) => {};
 function App() {
   const [revision, bump] = useState(0),
+    [readRevision, reread] = useState(0),
     [warnings, setWarnings] = useState<string[]>([]);
   useEffect(() => {
     const warn = (event: any) => {
@@ -41,18 +51,24 @@ function App() {
     window.addEventListener('gea-query-warning', warn);
     return () => window.removeEventListener('gea-query-warning', warn);
   }, []);
-  refreshPage = (refreshCache = true) => {
+  refreshPage = (refreshCache = true, resetPage = true) => {
     clearBusinessCache();
     clearContext();
     setWarnings([]);
     if (refreshCache) window.dispatchEvent(new Event('light-refresh'));
-    bump((n) => n + 1);
+    if (resetPage) bump((n) => n + 1);
+    else reread((n) => n + 1);
   };
   return (
     <>
       <QueryErrors errors={warnings} scope="inventory-aqkc" />
       <Boundary key={revision}>
-        <Page />
+        <Page
+          readRevision={readRevision}
+          readSapStatus={readSapStatus}
+          sapCatalog={sapCatalog}
+          changeSapStatus={changeSapStatus}
+        />
       </Boundary>
     </>
   );
@@ -88,18 +104,13 @@ function ConnectedApp() {
     };
   }, [attempt]);
   if (connection.status === 'connected') return <App />;
+  if (connection.status === 'connecting') return <WorkbenchLoading compact />;
   return (
-    <section role={connection.status === 'error' ? 'alert' : 'status'} style={{ padding: 24 }}>
-      <p>
-        {connection.status === 'error'
-          ? '基地工作台连接未完成，请重试连接。'
-          : '正在连接基地工作台…'}
-      </p>
-      {connection.status === 'error' && (
-        <button type="button" onClick={() => retry((value) => value + 1)}>
-          重试连接
-        </button>
-      )}
+    <section role="alert" style={{ padding: 24 }}>
+      <p>基地工作台连接未完成，请重试连接。</p>
+      <button type="button" onClick={() => retry((value) => value + 1)}>
+        重试连接
+      </button>
     </section>
   );
 }
@@ -107,11 +118,11 @@ function mount() {
   const element = document.getElementById('app');
   if (!element) throw Error('PAGE_ROOT_MISSING');
   createRoot(element).render(<ConnectedApp />);
-  window.addEventListener('gea-page-refresh', () => refreshPage());
+  window.addEventListener('gea-page-refresh', () => refreshPage(true, false));
   window.addEventListener('gea-session-changed', () => refreshPage(false));
-  action('refresh', '清除本页快照并重新查询 GEA', () => {
+  action('refresh', '重新读取库存快照', () => {
     refreshConfiguredQueries();
-    refreshPage();
+    refreshPage(true, false);
     return { refreshing: true };
   });
   window.addEventListener('gea-session-changing', () => refreshPage(false));

@@ -1,9 +1,26 @@
-import { buildCategoryDemand, categoryDemandMissing } from './category-demand.js';
-import { changeAdjustment } from './local-draft.js';
+import { categoryHistoryComparisons } from './category-history-periods.js';
+import { matchesCategories } from './category-filter.js';
+import { createCalculationHelp } from './calculation-help.js';
+import { categoryDemandMissing } from './category-demand.js';
+import { demandBasisLabel, festivalOptionValue } from './festival-demand.js';
+import { createUpperAdjustmentConflicts } from './upper-adjustment-conflicts.js';
+import { workflowContextPreview } from './evaluation-view.js';
+import { cancelOnSourceReset, readFailure } from './mps-read.js';
+import { categorySourceInputs } from './category-source-inputs.js';
+import { hasSourceCalculation, readSourceTable } from './source-tables.js';
 
 export function createShipmentScopeNotice(react, { downloadCsv }) {
   const h = react.createElement;
-  return function ShipmentScopeNotice({ scope, month }) {
+  return function ShipmentScopeNotice({ scope, month, cutoff, selectedCategories = [] }) {
+    const [expanded, setExpanded] = react.useState(false);
+    scope = scope && {
+      ...scope,
+      excluded: scope.excluded.filter((row) => matchesCategories(row.category, selectedCategories)),
+      issues: (scope.issues ?? []).filter((row) =>
+        matchesCategories(row.category, selectedCategories),
+      ),
+      coverage: scope.coverage.filter((row) => matchesCategories(row.category, selectedCategories)),
+    };
     if (!scope?.excluded.length) return null;
     const fields = {
       shipped: '本月已发货',
@@ -19,6 +36,7 @@ export function createShipmentScopeNotice(react, { downloadCsv }) {
     const rows = [...scope.excluded, ...(scope.issues ?? [])].map((row) => ({
       评估月份: month,
       统计基月: row.month,
+      发货截止日: row.month && row.month === cutoff?.slice(0, 7) ? cutoff : '',
       基地: row.base,
       产品编码: row.code,
       产品名称: row.name,
@@ -26,69 +44,88 @@ export function createShipmentScopeNotice(react, { downloadCsv }) {
       缺项: row.missing.join('；'),
       需要补齐的数据: row.missingFields.length
         ? row.missingFields.map((field) => fields[field] ?? field).join('；')
-        : '有效发货速度或人工整月预估；分类缺失时补齐产品关系',
+        : '按缺项说明核对发货来源、日期或产品关系',
       处理说明: '核对源数据后重新同步，或在本地调整中填写已确认值。未补齐前不参与本次大类需求和后续拆分，未补零。',
       来源: row.source || '本月预估发货的同版输入',
     }));
     const columns = Object.keys(rows[0]);
     return h(
       'section',
-      { className: 'dc-card', 'aria-label': '待定单品异常' },
+      { className: 'dc-card dc-scope-notice', 'aria-label': '待定单品异常' },
       h(
-        'p',
-        { role: 'status', className: 'dc-card-note' },
-        `部分可计算：${scope.excluded.length}条基地＋单品记录单列异常，其余有效记录继续计算。数量只代表参与范围，不代表完整大类。`,
-      ),
-      h(
-        'p',
-        { className: 'dc-card-note' },
-        scope.coverage
-          .map((row) => `${row.category}：参与${row.included}条，排除${row.excluded}条`)
-          .join('；'),
-      ),
-      scope.issues?.length > 0 &&
+        'div',
+        { className: 'dc-scope-notice-bar' },
         h(
           'p',
-          { role: 'status', className: 'dc-card-note' },
-          `另有${scope.issues.length}条来源缺基地，无法确认参与范围，相关系数保留待定，明细已列入CSV。`,
+          { role: 'status' },
+          `部分可计算 · ${scope.excluded.length} 条基地 SKU 待补，数量仅覆盖有效记录`,
         ),
-      h(
-        'button',
-        { onClick: () => downloadCsv(`待定单品异常-${month}.csv`, columns, rows) },
-        '下载待定单品异常CSV',
+        h(
+          'button',
+          {
+            className: 'mps-download',
+            onClick: () => downloadCsv(`待定单品异常-${month}.csv`, columns, rows),
+          },
+          '下载待定单品异常CSV',
+        ),
       ),
       h(
         'details',
-        null,
+        {
+          className: 'mps-report-details',
+          open: expanded,
+          onToggle: (event) => {
+            if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);
+          },
+        },
         h('summary', null, `查看待定单品异常（${rows.length}条）`),
         h(
-          'div',
-          { className: 'dc-table-wrap' },
+          'p',
+          { className: 'dc-card-note' },
+          scope.coverage
+            .map((row) => `${row.category}：参与${row.included}条，排除${row.excluded}条`)
+            .join('；'),
+        ),
+        scope.issues?.length > 0 &&
           h(
-            'table',
-            { className: 'dc-table' },
+            'p',
+            { role: 'status', className: 'dc-card-note' },
+            `另有${scope.issues.length}条来源缺基地，无法确认参与范围，相关系数保留待定，明细已列入CSV。`,
+          ),
+        expanded &&
+          h(
+            'div',
+            {
+              className: 'dc-table-scroll',
+              tabIndex: 0,
+              role: 'region',
+              'aria-label': '待定单品异常滚动区域',
+            },
             h(
-              'thead',
-              null,
+              'table',
+              { className: 'dc-table' },
               h(
-                'tr',
+                'thead',
                 null,
-                columns.map((column) => h('th', { key: column, scope: 'col' }, column)),
-              ),
-            ),
-            h(
-              'tbody',
-              null,
-              rows.slice(0, 50).map((row, index) =>
                 h(
                   'tr',
-                  { key: index },
-                  columns.map((column) => h('td', { key: column }, row[column])),
+                  null,
+                  columns.map((column) => h('th', { key: column, scope: 'col' }, column)),
+                ),
+              ),
+              h(
+                'tbody',
+                null,
+                rows.slice(0, 50).map((row, index) =>
+                  h(
+                    'tr',
+                    { key: index },
+                    columns.map((column) => h('td', { key: column }, row[column])),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
         rows.length > 50 &&
           h('p', { className: 'dc-card-note' }, '页面预览前50条，CSV包含全部异常。'),
       ),
@@ -101,7 +138,15 @@ export function createCategoryDemand(
   { table, downloadCsv, downloadExceptions, useMpsPart },
 ) {
   const h = react.createElement;
+  const CalculationHelp = createCalculationHelp(react);
   const ShipmentScopeNotice = createShipmentScopeNotice(react, { downloadCsv: downloadExceptions });
+  const calculationFormulas = [
+    ['① 环比法', '发货基数 × 环比'],
+    ['② 占比法', '全年预估 × 占比'],
+    ['两法平均量', '①、②各占一半'],
+    ['销售校正量', '销售提报量 × 达成率'],
+    ['加权', '仅 M+1 使用，两法平均量与销售校正量各占一半'],
+  ];
   const columns = [
     '大类',
     '月份',
@@ -117,10 +162,13 @@ export function createCategoryDemand(
     '加权',
   ];
   const detailColumns = [
+    '历史环比比较月份',
+    '年度环比比较月份',
     '大类',
     '月份',
     '系统需求数量',
     '大类预估需求数量',
+    '需求数量来源',
     '调整原因',
     '调整时间',
     '评估版本',
@@ -131,115 +179,136 @@ export function createCategoryDemand(
     '参与单品记录数',
     '排除单品记录数',
     '计算口径',
+    '推算口径',
+    '节日对照区间',
+    '近三月自然月实绩月份',
     '缺项说明',
   ];
-  return function CategoryDemand({ draft, shipmentSnapshot, update, active, onEditingChange }) {
-    const result = react.useMemo(
-      () => buildCategoryDemand(draft, shipmentSnapshot),
-      [draft, shipmentSnapshot],
+  const UpperAdjustmentConflicts = createUpperAdjustmentConflicts(react);
+  return function CategoryDemand({
+    draft,
+    update,
+    active,
+    selectedCategories = [],
+    shipmentSnapshot,
+    result,
+    categorySources,
+    readAnnualPool,
+    retryFestivalHistory,
+    loading = false,
+    blocked = false,
+    showLoadingProgress = false,
+    basisDisabled,
+  }) {
+    const basisRadioId = react.useId();
+    const festivalSelectId = react.useId();
+    const exportController = react.useRef(null);
+    const [sourceExport, setSourceExport] = react.useState(null);
+    react.useEffect(() => cancelOnSourceReset(() => exportController.current?.abort()), []);
+    const read = draft.historicalIndicatorsRead;
+    const sourceReady = read?.status === 'ready' && read.month === draft.month;
+    const hasSourceRows = [...categorySources.sourceCategories].some((category) =>
+      matchesCategories(category, selectedCategories),
     );
-    const [pending, setPending] = react.useState(null);
-    const [reason, setReason] = react.useState('');
-    const [error, setError] = react.useState('');
-    const [notice, setNotice] = react.useState('');
-    const triggerRef = react.useRef(null);
-    const reasonRef = react.useRef(null);
-    const fieldsRef = react.useRef(new Map());
-    const keyOf = (row) => JSON.stringify([row.month, row.category]);
-    const closeEditor = () => {
-      setPending(null);
-      setReason('');
-      setError('');
-      requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
-    };
-    react.useEffect(() => {
-      onEditingChange?.(pending !== null);
-      return () => onEditingChange?.(false);
-    }, [pending !== null, onEditingChange]);
-    react.useEffect(() => {
-      if (pending !== null) fieldsRef.current.values().next().value?.focus({ preventScroll: true });
-    }, [pending !== null]);
-    const apply = () => {
-      const changes = Object.entries(pending ?? {});
-      if (!changes.length) {
-        closeEditor();
-        return;
-      }
-      if (!reason.trim()) {
-        setError('请填写本次调整原因。');
-        reasonRef.current?.focus();
-        return;
-      }
+    const exportSourceDetails = async () => {
+      const stop = new AbortController();
+      exportController.current = stop;
+      setSourceExport({ loading: true });
       try {
-        for (const [key, text] of changes) {
-          if (text !== '' && (!Number.isFinite(Number(text)) || Number(text) < 0)) {
-            const [month, category] = JSON.parse(key);
-            setError(`${category} ${month}：请输入非负有限数，留空恢复系统值。`);
-            fieldsRef.current.get(key)?.focus();
-            return;
-          }
-        }
-        let adjustments = draft.adjustments;
-        for (const [key, text] of changes.sort(([a], [b]) => a.localeCompare(b))) {
-          const [month, category] = JSON.parse(key);
-          const row = result.rows.find((entry) => keyOf(entry) === key);
-          if (!row) throw Error(`${category} ${month} 已不在当前范围，请取消后重新调整。`);
-          if (text === '') {
-            const candidate = buildCategoryDemand(
-              {
-                ...draft,
-                adjustments: {
-                  ...adjustments,
-                  categoryDemand: (adjustments?.categoryDemand ?? []).filter(
-                    (entry) => keyOf(entry) !== key,
-                  ),
-                },
-              },
-              shipmentSnapshot,
-            );
-            adjustments = changeAdjustment(
-              adjustments,
-              'categoryDemand',
-              {
-                month,
-                category,
-                effectiveValue:
-                  candidate.rows.find((entry) => keyOf(entry) === key)?.quantity ?? null,
-              },
-              true,
-            );
-          } else {
-            adjustments = changeAdjustment(adjustments, 'categoryDemand', {
-              month,
-              category,
-              quantity: Number(text),
-              systemValue: row.systemQuantity,
-              reason,
-            });
-          }
-        }
-        const candidate = buildCategoryDemand({ ...draft, adjustments }, shipmentSnapshot);
-        const introduced = candidate.adjustmentIssues.filter(
-          (issue) => !result.adjustmentIssues.includes(issue),
+        const { periods, annual } = draft.historicalIndicators;
+        const [fullPeriods, fullAnnual] = await Promise.all([
+          Promise.all(
+            periods.map(async (entry) =>
+              entry.metadata?.projection === 'calculation' ||
+              (entry.error && hasSourceCalculation('category-history'))
+                ? {
+                    month: entry.month,
+                    ...(await readSourceTable(
+                      'category-history',
+                      entry.month,
+                      stop.signal,
+                      entry.metadata?.requestedMonths,
+                      -1,
+                      { full: true },
+                    )),
+                  }
+                : entry,
+            ),
+          ),
+          annual.metadata?.projection === 'calculation' ||
+          (annual.error && hasSourceCalculation('annual-pool'))
+            ? readAnnualPool(false, { full: true })
+            : annual,
+        ]);
+        stop.signal.throwIfAborted();
+        const rows = categorySourceInputs({
+          ...draft,
+          historicalIndicators: { periods: fullPeriods, annual: fullAnnual },
+        })
+          .readSourceRows()
+          .filter((row) => matchesCategories(row['大类'], selectedCategories));
+        downloadCsv(
+          `${draft.month}-大类池内源明细.csv`,
+          [
+            '来源',
+            '月份',
+            '基地',
+            '产品编码',
+            '产品名称',
+            '大类',
+            '数量',
+            '原始来源数量',
+            '财年',
+            '原始全国SKU财年量',
+            '基地SKU财年量',
+            '财年源月份数',
+            '财年有效月份数',
+            '池内大类财年量',
+            '财年缺失或冲突月份',
+            '财年核对异常',
+            '上年同期月份',
+            '上年同期发货数量',
+            '上月月份',
+            '上月发货数量',
+            '取数依据',
+            '缺项原因',
+          ],
+          rows,
         );
-        if (introduced.length) throw Error(introduced.join('；'));
-        update({ adjustments });
-        closeEditor();
-        setNotice('已保存到本地草稿');
-      } catch (failure) {
-        setError(failure.message);
+        setSourceExport(null);
+      } catch (error) {
+        if (!stop.signal.aborted) {
+          stop.abort();
+          setSourceExport({ error: error.message });
+        }
       }
     };
+    const festival = result.festival;
+    const festivalMonths = new Set(festival?.months);
+    const naturalActualMonths = result.recent.filter((month) => !festivalMonths.has(month));
+    const option = festival?.selected ? festivalOptionValue(festival.selected) : '';
+    const festivalIssue = festival?.readError ? readFailure(festival.readError) : null;
+    const useNaturalMonth = () =>
+      update({ festivalBasis: undefined, festivalHistoryRead: undefined });
+    const chainColumn = festival ? '采用环比' : '年度环比';
+    const calculationColumns = columns.map((name) => (name === '年度环比' ? chainColumn : name));
+    const selectedRows = result.rows.filter((row) =>
+      matchesCategories(row.category, selectedCategories),
+    );
+    const showingPartial = loading && selectedRows.some((row) => row.quantity != null);
+    const waiting =
+      (loading && !showingPartial) ||
+      blocked ||
+      ['loading', 'choose', 'failed'].includes(festival?.status);
     const rows = result.rows.map((row, index) => {
-      const edit = draft.adjustments?.categoryDemand?.find(
-        (entry) => entry.month === row.month && entry.category === row.category,
-      );
       const missing = categoryDemandMissing(result, row);
       return {
         大类: row.category,
         月份: `${row.month}（M+${(index % 4) + 1}）`,
         历史平均环比: row.mom ?? '',
-        年度环比: row.chain ?? '',
+        历史环比比较月份: categoryHistoryComparisons(result, row.category, row.month),
+        年度环比比较月份: index % 4 >= 2 ? `${row.month} 对 ${result.rows[index - 1]?.month}` : '',
+        [chainColumn]: row.chain ?? '',
         '① 环比法': row.momMethod ?? '',
         同期平均占比: row.share ?? '',
         '② 占比法': row.shareMethod ?? '',
@@ -260,69 +329,94 @@ export function createCategoryDemand(
           result.shipmentScope.coverage.find((entry) => entry.category === row.category)
             ?.excluded ?? 0,
         计算口径: row.method,
+        推算口径: demandBasisLabel(festival, row.month, row.category),
+        节日对照区间: (festival?.windows ?? [])
+          .filter((window) => window.month === row.month)
+          .map(
+            (window) => `${window.year}年 ${window.comparison}（${window.start}至${window.end}）`,
+          )
+          .join('；'),
+        近三月自然月实绩月份: festival ? naturalActualMonths.join('、') : '',
         系统需求数量: row.systemQuantity ?? '',
         大类预估需求数量: row.quantity ?? '',
-        调整原因: edit?.reason ?? '',
-        调整时间: edit?.at ?? '',
+        需求数量来源: row.adjusted ? '基地SKU汇总，调整原因和时间见逐叶子明细' : '系统测算',
+        调整原因: '',
+        调整时间: '',
         缺项说明: missing.join('；'),
         操作: h(
           'div',
           { className: 'dc-demand-quantity' },
-          pending !== null
-            ? h('input', {
-                ref: (element) => {
-                  if (element) fieldsRef.current.set(keyOf(row), element);
-                  else fieldsRef.current.delete(keyOf(row));
-                },
-                className: 'dc-batch-quantity',
-                type: 'text',
-                inputMode: 'decimal',
-                'aria-label': `${row.category} ${row.month} 需求数量`,
-                value: Object.hasOwn(pending, keyOf(row))
-                  ? pending[keyOf(row)]
-                  : row.quantity == null
-                    ? ''
-                    : String(Math.round(row.quantity)),
-                placeholder:
-                  row.systemQuantity == null ? '待补' : `系统值 ${Math.round(row.systemQuantity)}`,
-                title: '留空恢复系统值',
-                onChange: (event) => {
-                  setPending({ ...pending, [keyOf(row)]: event.target.value });
-                  setError('');
-                },
-              })
-            : h(
-                'span',
-                {
-                  className:
-                    row.quantity == null
-                      ? 'dc-demand-amount dc-demand-missing'
-                      : 'dc-demand-amount',
-                  title: missing.join('；') || (edit ? `已调整：${edit.reason}` : undefined),
-                },
-                row.quantity == null ? '待补' : String(Math.round(row.quantity)),
-              ),
-          edit && h('small', { className: 'dc-adjusted-mark' }, '已调整'),
+          h(
+            'span',
+            {
+              className:
+                row.quantity == null ? 'dc-demand-amount dc-demand-missing' : 'dc-demand-amount',
+              title: missing.join('；'),
+            },
+            row.quantity == null ? '待补' : String(Math.round(row.quantity)),
+          ),
+
           row.coverage === 'partial' && h('small', { className: 'dc-adjusted-mark' }, '部分可计算'),
         ),
       };
     });
-    const summary = result.bases.map((basis) => ({
-      大类: basis.category,
-      ...Object.fromEntries(
-        result.rows
-          .filter((row) => row.category === basis.category)
-          .map((row, index) => {
-            const detail = rows[result.rows.indexOf(row)];
-            return [`M+${index + 1}`, detail['操作']];
+    const visibleRows = rows.filter((row) => matchesCategories(row['大类'], selectedCategories));
+    const summary = result.bases
+      .filter((basis) => matchesCategories(basis.category, selectedCategories))
+      .map((basis) => ({
+        大类: basis.category,
+        ...Object.fromEntries(
+          result.rows
+            .filter((row) => row.category === basis.category)
+            .map((row, index) => {
+              const detail = rows[result.rows.indexOf(row)];
+              return [`M+${index + 1}`, detail['操作']];
+            }),
+        ),
+      }));
+    if (summary.length)
+      summary.unshift({
+        大类: '全国',
+        ...Object.fromEntries(
+          [...new Set(result.rows.map((row) => row.month))].map((month, index) => {
+            const entries = selectedRows.filter((row) => row.month === month);
+            const known = entries.filter((row) => row.quantity !== null);
+            const missing = entries.length - known.length;
+            return [
+              `M+${index + 1}`,
+              h(
+                'div',
+                { className: 'dc-demand-quantity' },
+                h(
+                  'span',
+                  {
+                    className: known.length
+                      ? 'dc-demand-amount'
+                      : 'dc-demand-amount dc-demand-missing',
+                  },
+                  known.length
+                    ? String(Math.round(known.reduce((sum, row) => sum + row.quantity, 0)))
+                    : '待补',
+                ),
+                missing > 0 &&
+                  h(
+                    'small',
+                    { className: 'dc-adjusted-mark' },
+                    `${known.length ? '已知小计 · ' : ''}${missing}项待补`,
+                  ),
+                entries.some((row) => row.coverage === 'partial') &&
+                  h('small', { className: 'dc-adjusted-mark' }, '部分可计算'),
+              ),
+            ];
           }),
-      ),
-    }));
+        ),
+      });
     useMpsPart(
       react,
       'category-demand',
-      {
+      workflowContextPreview({
         ...result,
+        preview: '上下文只预览每组最多10条及完整条数，完整原因和数据见页面和CSV',
         shipmentScope: {
           ...result.shipmentScope,
           excluded: result.shipmentScope.excluded.slice(0, 10),
@@ -343,151 +437,260 @@ export function createCategoryDemand(
           }),
         ),
         adjustments: draft.adjustments ?? null,
-      },
+      }),
       '大类逐月需求计算',
       active,
     );
     return h(
       react.Fragment,
       {},
-      h(ShipmentScopeNotice, { scope: result.shipmentScope, month: draft.month }),
+      h(ShipmentScopeNotice, {
+        scope: result.shipmentScope,
+        month: draft.month,
+        cutoff: shipmentSnapshot?.cutoff,
+        selectedCategories,
+      }),
       h(
         'section',
         {
           'aria-label': '大类预估需求数量',
           className: 'dc-card dc-results dc-demand-summary',
-          onKeyDown: (event) => {
-            if (pending === null || event.isComposing || event.nativeEvent?.isComposing) return;
-            if (event.key === 'Escape') {
-              event.preventDefault();
-              closeEditor();
-            } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-              event.preventDefault();
-              apply();
-            }
-          },
         },
         h(
           'div',
-          { className: 'dc-card-head dc-demand-edit-bar' },
+          { className: 'dc-card-head dc-demand-edit-bar mps-report-heading mps-table-heading' },
           h('h3', {}, '大类预估需求数量'),
           h('span', { className: 'dc-card-note' }, '单位：件'),
-          pending === null
-            ? h(
-                'button',
-                {
-                  ref: triggerRef,
-                  className: 'dc-primary',
-                  disabled: !result.rows.length,
-                  onClick: () => {
-                    setPending({});
-                    setReason('');
-                    setError('');
-                    setNotice('');
-                  },
-                },
-                '调整',
-              )
-            : h(
-                'div',
-                { className: 'dc-batch-actions', role: 'group', 'aria-label': '大类需求调整' },
-                h(
-                  'label',
-                  null,
-                  '调整原因',
-                  h('input', {
-                    ref: reasonRef,
-                    'aria-label': '批量调整原因',
-                    'aria-required': true,
-                    value: reason,
-                    maxLength: 1000,
-                    placeholder: '本次修改的原因',
-                    onChange: (event) => {
-                      setReason(event.target.value);
-                      setError('');
-                    },
-                  }),
-                ),
-                h('span', { className: 'dc-card-note' }, '留空恢复系统值'),
-                h('button', { className: 'dc-primary', onClick: apply }, '保存调整'),
-                h('button', { onClick: closeEditor }, '取消'),
-              ),
-          error && h('p', { role: 'alert', className: 'dc-batch-feedback' }, error),
-          !error &&
-            notice &&
-            h('span', { role: 'status', className: 'mps-edit-notice dc-batch-feedback' }, notice),
-        ),
-        table(
-          ['大类', 'M+1', 'M+2', 'M+3', 'M+4'],
-          summary,
-          Object.fromEntries(
-            result.rows
-              .slice(0, 4)
-              .map((row, index) => [
-                `M+${index + 1}`,
-                `M+${index + 1} · ${row.month}${index === 3 ? ' 库存参考' : ''}`,
-              ]),
+          h(
+            'button',
+            {
+              className: 'mps-download',
+              type: 'button',
+              disabled: !sourceReady || !hasSourceRows || sourceExport?.loading,
+              onClick: exportSourceDetails,
+            },
+            sourceExport?.loading ? '正在导出大类池内源明细…' : '下载大类池内源明细',
           ),
         ),
+        sourceExport?.error && h('p', { role: 'alert' }, sourceExport.error),
+        showingPartial &&
+          !waiting &&
+          h(
+            'p',
+            { role: 'status', className: 'dc-card-note' },
+            '已显示可计算结果，其他来源仍在读取。',
+          ),
+        !showLoadingProgress &&
+          shipmentSnapshot?.status === 'loading' &&
+          h(
+            'p',
+            { role: 'status', className: 'dc-card-note' },
+            shipmentSnapshot.waitingForCoefficients
+              ? '库存日报已读取，正在读取上月发运系数。'
+              : `正在读取 ${shipmentSnapshot.shipmentMonth} 发货快照。`,
+          ),
+        !showLoadingProgress &&
+          draft.productsRead?.status === 'loading' &&
+          h('p', { role: 'status', className: 'dc-card-note' }, '正在读取产品清单。'),
+        !showLoadingProgress &&
+          shipmentSnapshot?.status === 'failed' &&
+          h(
+            'p',
+            { role: 'alert', className: 'dc-card-note' },
+            shipmentSnapshot.error || '发货快照读取失败。',
+          ),
+        waiting
+          ? h(
+              'p',
+              { className: 'dc-result-pending' },
+              loading
+                ? '主要数据就绪后显示需求结果。'
+                : blocked
+                  ? '需求暂不可计算。请处理数据加载进度中标出的来源。'
+                  : '节日推算就绪后显示需求结果。',
+            )
+          : table(
+              ['大类', 'M+1', 'M+2', 'M+3', 'M+4'],
+              summary,
+              Object.fromEntries(
+                result.rows
+                  .slice(0, 4)
+                  .map((row, index) => [
+                    `M+${index + 1}`,
+                    `M+${index + 1} · ${row.month}${index === 3 ? ' 库存参考' : ''}`,
+                  ]),
+              ),
+            ),
       ),
       h(
-        'details',
-        { className: 'dc-calculation-evidence' },
-        h('summary', {}, '逐月测算依据'),
+        'section',
+        { 'aria-label': '逐月测算' },
         h(
-          'section',
-          { 'aria-label': '逐月测算', className: 'dc-card dc-results dc-category-demand' },
+          'details',
+          { className: 'dc-card dc-results mps-report-details' },
+          h('summary', null, '逐月测算依据'),
           h(
             'div',
-            { className: 'dc-card-head' },
-            h('h3', {}, '逐月测算（到大类预估需求数量）'),
+            { className: 'dc-toolbar dc-report-filters mps-disclosure-toolbar' },
+            h(
+              CalculationHelp,
+              { title: '逐月测算口径' },
+              h(
+                'p',
+                null,
+                `${result.rows[0]?.baseMonth ?? ''}为统计基月M。基月已结束时，发货基数使用已有实际发货合计；基月进行中时，使用整月预估发货。${festival ? '节日覆盖月份使用对照区间的历史环比和同期占比，窗口外沿用自然月。' : 'M+1、M+2使用历史环比，M+3、M+4使用年度环比；'}后月只承接前月环比测算量。四个月均计算两法平均量，仅M+1再与销售校正量各占一半，M+2至M+4直接使用两法平均量。M+4仅作库存参考。`,
+              ),
+              h(
+                'dl',
+                null,
+                calculationFormulas.map(([name, formula]) =>
+                  h('div', { key: name }, h('dt', null, name), h('dd', null, formula)),
+                ),
+              ),
+            ),
             h(
               'span',
               { className: 'dc-card-note' },
-              `${result.rows.filter((row) => row.quantity !== null).length} / ${rows.length} 项可计算 · 单位：件`,
+              waiting
+                ? blocked
+                  ? '所需来源未就绪'
+                  : '等待推算所需数据'
+                : `${selectedRows.filter((row) => row.quantity !== null).length} / ${visibleRows.length} 项可计算 · 单位：件`,
             ),
+            h(
+              'fieldset',
+              { className: 'dc-calculation-basis' },
+              h('legend', null, '推算口径'),
+              ...[
+                ['calendar', '自然月'],
+                ['festival', '节日推算'],
+              ].map(([value, label]) =>
+                h(
+                  'span',
+                  { key: value },
+                  h('input', {
+                    id: basisRadioId + value,
+                    name: basisRadioId,
+                    type: 'radio',
+                    value,
+                    checked: value === (festival ? 'festival' : 'calendar'),
+                    disabled: basisDisabled,
+                    onChange: () =>
+                      update({
+                        festivalBasis: value === 'festival' ? {} : undefined,
+                        festivalHistoryRead: undefined,
+                      }),
+                  }),
+                  h('label', { htmlFor: basisRadioId + value }, label),
+                ),
+              ),
+            ),
+            festival?.options.length > 1 &&
+              h(
+                'div',
+                { className: 'dc-festival-picker' },
+                h('label', { htmlFor: festivalSelectId }, '评估节日'),
+                h(
+                  'select',
+                  {
+                    id: festivalSelectId,
+                    value: option,
+                    disabled: basisDisabled,
+                    onChange: (event) =>
+                      update({
+                        festivalBasis:
+                          festival.options.find(
+                            (candidate) => festivalOptionValue(candidate) === event.target.value,
+                          ) ?? {},
+                      }),
+                  },
+                  h('option', { value: '' }, '请选择节日'),
+                  festival.options.map((candidate) => {
+                    const id = festivalOptionValue(candidate);
+                    return h(
+                      'option',
+                      { key: id, value: id },
+                      `${candidate.name} · ${candidate.date}`,
+                    );
+                  }),
+                ),
+              ),
             h(
               'button',
               {
+                className: 'mps-download',
+                disabled: waiting,
                 onClick: () =>
                   downloadCsv(
                     `大类逐月测算-${draft.month}.csv`,
-                    [...columns, ...detailColumns.filter((column) => !columns.includes(column))],
-                    rows,
+                    [
+                      ...calculationColumns,
+                      ...detailColumns.filter((column) => !calculationColumns.includes(column)),
+                    ],
+                    visibleRows,
                   ),
               },
               '下载测算明细',
             ),
           ),
-          h(
-            'p',
-            { className: 'dc-card-note' },
-            `${result.rows[0]?.baseMonth ?? ''}为统计基月M。M+1、M+2使用历史环比，M+3、M+4使用年度环比；后月只承接前月环比测算量。四个月均计算两法平均量，仅M+1再与销售校正量各占一半，M+2至M+4直接使用两法平均量。M+4仅作库存参考。`,
-          ),
+          festival &&
+            h(
+              'div',
+              {
+                className: 'dc-festival-status',
+                'data-state': festival.status,
+                role: festival.status === 'failed' ? 'alert' : 'status',
+              },
+              festival.status === 'loading'
+                ? '正在读取节日发货及对照月份…'
+                : festival.status === 'choose'
+                  ? '请选择本评估使用的节日。整份评估使用同一套节日映射。'
+                  : festival.status === 'failed'
+                    ? `节日发货读取失败。${festivalIssue.text}`
+                    : festival.status === 'fallback'
+                      ? `${festival.fallbackReason}。相关大类和月份整组用自然月补齐。`
+                      : festival.status === 'outside'
+                        ? '本期没有节日映射，逐月测算采用自然月。'
+                        : [
+                            `${festival.selected.name}（${festival.selected.date}）`,
+                            festival.coverage.some((row) => row.fallback)
+                              ? '缺项按对应大类和月份用自然月补齐，明细标明实际推算口径'
+                              : '',
+                            naturalActualMonths.length
+                              ? `近三月实绩沿用自然月：${naturalActualMonths.join('、')}`
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · '),
+              festivalIssue &&
+                ['offline', 'network', 'failed'].includes(festivalIssue.kind) &&
+                h(
+                  'button',
+                  { type: 'button', onClick: retryFestivalHistory, disabled: basisDisabled },
+                  '重试节日发货',
+                ),
+              (festival.status === 'fallback' || festivalIssue) &&
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    onClick: useNaturalMonth,
+                    disabled: basisDisabled,
+                  },
+                  '改用自然月',
+                ),
+            ),
           result.adjustmentIssues.length > 0 &&
             h('p', { role: 'alert' }, `以下调整未生效：${result.adjustmentIssues.join('；')}`),
-          h(
-            'div',
-            { className: 'dc-category-demand-main' },
-            table(
-              columns,
-              rows,
-              Object.fromEntries(
-                [
-                  ['① 环比法', '本月预估发货*环比'],
-                  ['② 占比法', '全年预估 × 占比'],
-                  ['两法平均量', '①②各占一半'],
-                  ['销售校正量', '销售提报量×达成率'],
-                  ['加权', '仅M+1：两法平均量与销售校正量各占一半'],
-                ].map(([name, formula]) => [
-                  name,
-                  h(react.Fragment, {}, name, h('small', {}, formula)),
-                ]),
-              ),
+          !waiting &&
+            h(
+              'div',
+              { className: 'dc-category-demand-main' },
+              table(calculationColumns, visibleRows),
             ),
-          ),
         ),
       ),
+      h(UpperAdjustmentConflicts, { draft, update }),
       (draft.adjustments?.history ?? []).some((entry) => entry.kind === 'categoryDemand') &&
         h(
           'section',
@@ -499,7 +702,8 @@ export function createCategoryDemand(
               .filter((entry) => entry.kind === 'categoryDemand')
               .map((entry) => ({
                 对象: entry.key,
-                操作: entry.action === 'undo' ? '撤销' : '调整',
+                操作:
+                  entry.action === 'archive' ? '归档' : entry.action === 'undo' ? '撤销' : '调整',
                 系统值: entry.systemValue ?? '',
                 有效值: entry.value ?? '',
                 原因: entry.reason,

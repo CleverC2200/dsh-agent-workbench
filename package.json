@@ -1,6 +1,6 @@
 {
   "name": "@cleverc2200/dsh-agent-workbench",
-  "version": "0.1.105",
+  "version": "0.1.259",
   "private": true,
   "type": "module",
   "description": "提供统一的智能体工作台布局，连接业务页面与会话。",
@@ -102,6 +102,7 @@
     "@deepseek-ai/dsh-tools": "0.2.0-rc.2 || 0.2.1-alpha.1"
   },
   "dependencies": {
+    "@microsoft/focusgroup-polyfill": "1.6.0",
     "zod": "4.4.3"
   },
   "files": [
@@ -122,6 +123,7 @@
     "build": "node scripts/build.mjs",
     "typecheck": "node scripts/generate-plugin-package-version.mjs --check && tsc --noEmit --emitDeclarationOnly false",
     "test": "node --test --test-concurrency=2 tests/*.test.mjs business/inventory-fc/source/inventory-light-plugins/tests/*.test.mjs",
+    "build:plugin": "node scripts/build.mjs --target plugin",
     "build:core": "node scripts/build.mjs --target core",
     "typecheck:official": "npm run check:official-input && tsc -p tsconfig.official.json --noEmit --emitDeclarationOnly false",
     "test:browser": "node --test --test-concurrency=1 tests/*.browser.mjs",
@@ -131,16 +133,17 @@
     "format:check": "node scripts/quality.mjs format --changed",
     "format:audit": "node scripts/quality.mjs format-audit",
     "test:ci": "node --test --test-concurrency=2 tests/*.test.mjs business/inventory-fc/source/inventory-light-plugins/tests/*.test.mjs scripts/run-quality-checks.test.mjs business/inventory-apsplan/source/tests/data/*.test.mjs",
-    "test:quality": "node --test scripts/run-quality-checks.test.mjs tests/quality-cli.test.mjs tests/quality-ci.test.mjs tests/hosted-peer-input.test.mjs tests/quality-knowledge.test.mjs tests/candidate-input.test.mjs tests/migration-history-input.test.mjs",
+    "test:quality": "node --test scripts/run-quality-checks.test.mjs tests/quality-cli.test.mjs tests/quality-ci.test.mjs tests/hosted-peer-input.test.mjs tests/quality-knowledge.test.mjs tests/candidate-input.test.mjs tests/migration-history-input.test.mjs tests/source-comments.test.mjs",
     "test:final-group": "node --test tests/final-group-input.contract.mjs",
     "quality:fast": "node scripts/run-quality-fast.mjs",
     "quality:ci": "node scripts/run-quality-ci.mjs",
     "test:api-log": "node --test --test-concurrency=1 tests/api-log-center.browser.mjs tests/api-log-batch.browser.mjs",
-    "check:official-input": "node scripts/generate-plugin-package-version.mjs --check && node scripts/verify-official-input.mjs"
+    "check:official-input": "node scripts/generate-plugin-package-version.mjs --check && node scripts/verify-official-input.mjs",
+    "check:comments": "node scripts/check-source-comments.mjs"
   },
   "repository": {
     "type": "git",
-    "url": "http://100.100.6.191:20656/chenyonghao/dsh-agent-workbench.git"
+    "url": "git+https://github.com/CleverC2200/dsh-agent-workbench.git"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-storage-domain": "file:../../official-latest-standard/packages/storage/storage-domain",
@@ -188,7 +191,11 @@
     "oxlint": "1.87.0",
     "oxfmt": "0.72.0",
     "lucide-react": "1.31.0",
-    "semver": "7.7.4"
+    "semver": "7.7.4",
+    "parse5": "7.3.0",
+    "postcss": "8.5.26",
+    "yaml": "2.9.1",
+    "highlight.js": "11.11.1"
   },
   "packageManager": "npm@11.11.0"
 }

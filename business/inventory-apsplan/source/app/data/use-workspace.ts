@@ -1,14 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
+import { calendarDay } from 'dsh-agent-manage/aps-compute/period';
 import { request, setLiveContext, onRefresh } from './host-bridge';
-import { createGeaWorkspace } from './gea-workspace';
+import { createGeaWorkspace, type DashboardHeadline } from './gea-workspace';
 import { readMockWorkspace } from './mock-workspace';
 import { deriveMetrics, type MetricData } from 'dsh-agent-manage/aps-compute/metrics';
 type Data = MetricData & { readAt: string; limitations: string[] };
-type ProductScope = { mode: 'category' | 'base'; categories: string[]; items: string[] };
+type ProductScope = {
+  mode: 'category' | 'base';
+  categories: string[];
+  items: string[];
+};
 
 type Result = {
   loadedScope?: ProductScope;
-  sourcePending?: { current?: string[]; previous?: string[]; annual?: string[] };
+  sourcePending?: {
+    current?: string[];
+    previous?: string[];
+    annual?: string[];
+  };
   key: string;
   data: Data | null;
   previous: Data | null;
@@ -17,7 +26,7 @@ type Result = {
   busy: boolean;
   comparisonBusy: boolean;
 };
-/** Keep completed source sections visible while an expanded scope is loading. */
+
 function retainLoadingSections(next: Data, previous: Data | null): Data {
   if (!previous) return next;
   return {
@@ -36,21 +45,41 @@ export function useWorkspace(
   summary = false,
   detailMode?: 'organization' | 'product',
   productScope?: ProductScope,
-  { paused = false }: { paused?: boolean } = {},
+  {
+    paused = false,
+    headline,
+    drillRequested = false,
+  }: { paused?: boolean; headline?: DashboardHeadline; drillRequested?: boolean } = {},
 ) {
-  const periodKey = JSON.stringify([date, granularity, summary, detailMode, productScope?.mode]);
-  // Closing a branch changes visibility, not the data required for this period.
-  const requested = useRef({ periodKey, categories: new Set<string>(), items: new Set<string>() });
+  const periodKey = JSON.stringify([
+    date,
+    granularity,
+    summary,
+    detailMode,
+    productScope?.mode,
+    headline,
+  ]);
+  const [headlineReady, setHeadlineReady] = useState('');
+  const compact = !!headline && (!drillRequested || headlineReady !== periodKey);
+
+  const requested = useRef({
+    periodKey,
+    categories: new Set<string>(),
+    items: new Set<string>(),
+  });
   if (requested.current.periodKey !== periodKey)
     requested.current = { periodKey, categories: new Set(), items: new Set() };
   for (const category of productScope?.categories ?? []) requested.current.categories.add(category);
   for (const item of productScope?.items ?? []) requested.current.items.add(item);
-  const requestedScope = productScope && {
-    mode: productScope.mode,
-    categories: [...requested.current.categories].sort(),
-    items: [...requested.current.items].sort(),
-  };
-  const key = JSON.stringify([periodKey, requestedScope]);
+  const requestedScope = productScope
+    ? {
+        mode: productScope.mode,
+        categories: [...requested.current.categories].sort(),
+        items: [...requested.current.items].sort(),
+      }
+    : undefined;
+  const inputScope = compact ? undefined : requestedScope;
+  const key = JSON.stringify([periodKey, compact, inputScope]);
   const samePeriod = (otherKey: string) => !!otherKey && JSON.parse(otherKey)[0] === periodKey;
   const [result, setResult] = useState<Result>({
     key: '',
@@ -89,12 +118,15 @@ export function useWorkspace(
     }
     let active = true;
     let controller: AbortController | undefined;
+    const monthDay = granularity === 'month' ? calendarDay(date) : null;
     const input = {
       date,
       granularity,
-      summary,
+      fullCalendarMonth: !!monthDay && monthDay.day === monthDay.daysInMonth,
+      summary: summary || compact,
+      headline: compact ? headline : undefined,
       detailMode,
-      productScope: requestedScope,
+      productScope: inputScope,
       version: '滚动',
       orderType: 'M',
     };
@@ -111,16 +143,19 @@ export function useWorkspace(
       const id = ++generation.current;
       const current = () => active && id === generation.current && !signal.aborted;
       let loaded: Data | null = samePeriod(lastData.current.key) ? lastData.current.data : null;
+      let comparisonError = '';
       function publish(data: Data, busy: boolean) {
-        // Track raw readiness before retaining completed rows from the previous scope.
         const sourcePending = data.sections
           .filter(
             (section) =>
               busy &&
               (section.status === 'loading' ||
-                ((section as { partial?: boolean }).partial && !section.error)),
+                ('partial' in section &&
+                  section.partial === true &&
+                  !('error' in section && section.error))),
           )
           .map((section) => section.id);
+        const dashboardBusy = busy && sourcePending.some((id) => id !== 'pending');
         data = retainLoadingSections(data, loaded);
         loaded = data;
         const failures = data.sections.filter((section) => section.status === 'error');
@@ -133,12 +168,14 @@ export function useWorkspace(
             }) =>
               `${section.label || section.id}：${section.error?.message || '读取失败'}（${section.error?.code || 'QUERY_FAILED'}）`,
           )
+          .concat(comparisonError)
+          .filter(Boolean)
           .join('；');
         setResult((old) => ({
           key,
           data,
           error,
-          busy,
+          busy: dashboardBusy,
           loadedScope: samePeriod(old.key) ? old.loadedScope : undefined,
           sourcePending: { ...old.sourcePending, current: sourcePending },
           comparisonBusy: samePeriod(old.key) && old.comparisonBusy,
@@ -149,7 +186,13 @@ export function useWorkspace(
           {
             realData: !APS_MOCK,
             simulated: APS_MOCK,
-            status: busy ? 'loading' : failures.length ? 'partial' : APS_MOCK ? 'mock' : 'ready',
+            status: sourcePending.length
+              ? 'loading'
+              : failures.length
+                ? 'partial'
+                : APS_MOCK
+                  ? 'mock'
+                  : 'ready',
             period: input,
             readAt: data.readAt,
             metrics: deriveMetrics(data),
@@ -164,7 +207,14 @@ export function useWorkspace(
       }
       setResult((old) =>
         samePeriod(old.key)
-          ? { ...old, key, sourcePending: undefined, error: '', busy: true, comparisonBusy: true }
+          ? {
+              ...old,
+              key,
+              sourcePending: undefined,
+              error: '',
+              busy: true,
+              comparisonBusy: true,
+            }
           : {
               key,
               data: null,
@@ -177,72 +227,86 @@ export function useWorkspace(
       );
       setLiveContext({ realData: !!loaded, status: 'loading', period: input });
       try {
-        // Core cards enter the bounded queue first without blocking other slots.
+        let finishComparison!: () => void;
+        const comparisonReady = new Promise<void>((resolve) => {
+          finishComparison = resolve;
+        });
         const dataRead = workspace({
           ...input,
           refresh,
+          comparisonReady,
           signal,
           onProgress: (data: Data) => {
             if (current()) publish(data, true);
           },
         });
-        const comparisonRead = workspace({
-          ...input,
-          comparison: true,
-          refresh,
-          signal,
-          onComparison: (comparison: any) => {
-            if (current())
-              setResult((r) => ({
-                ...r,
-                sourcePending: {
-                  ...r.sourcePending,
+        const readComparison = () => {
+          signal.throwIfAborted();
+          return workspace({
+            ...input,
+            comparison: true,
+            refresh,
+            signal,
+            onComparison: (comparison: any) => {
+              if (current())
+                setResult((r) => ({
+                  ...r,
+                  sourcePending: {
+                    ...r.sourcePending,
+                    ...(comparison.previous && {
+                      previous: comparison.previous.sections
+                        .filter((section: any) => section.status === 'loading')
+                        .map((section: any) => section.id),
+                    }),
+                    ...(comparison.annual && {
+                      annual: comparison.annual.sections
+                        .filter((section: any) => section.status === 'loading')
+                        .map((section: any) => section.id),
+                    }),
+                  },
                   ...(comparison.previous && {
-                    previous: comparison.previous.sections
-                      .filter((section: any) => section.status === 'loading')
-                      .map((section: any) => section.id),
+                    previous: retainLoadingSections(comparison.previous, r.previous),
                   }),
                   ...(comparison.annual && {
-                    annual: comparison.annual.sections
-                      .filter((section: any) => section.status === 'loading')
-                      .map((section: any) => section.id),
+                    annual: retainLoadingSections(comparison.annual, r.annual),
                   }),
-                },
-                ...(comparison.previous && {
-                  previous: retainLoadingSections(comparison.previous, r.previous),
-                }),
-                ...(comparison.annual && {
-                  annual: retainLoadingSections(comparison.annual, r.annual),
-                }),
+                }));
+            },
+          });
+        };
+        const comparisonRead = (compact ? dataRead.then(readComparison) : readComparison())
+          .then(
+            (comparison) => {
+              if (current())
+                setResult((r) => ({
+                  ...r,
+                  ...comparison,
+                  comparisonBusy: false,
+                  sourcePending: {
+                    ...r.sourcePending,
+                    previous: [],
+                    annual: [],
+                  },
+                }));
+            },
+            (error) => {
+              if (!current()) return;
+              comparisonError = '对比期读取失败：' + String(error);
+              setResult((r) => ({
+                ...r,
+                comparisonBusy: false,
+                sourcePending: { ...r.sourcePending, previous: [], annual: [] },
+                error: [r.error, comparisonError].filter(Boolean).join('；'),
               }));
-          },
-        }).then(
-          (comparison) => ({ comparison }),
-          (error) => ({ error }),
-        );
+            },
+          )
+          .finally(finishComparison);
         const data: Data = await dataRead;
         if (!current()) return;
         publish(data, false);
-        const comparisonResult = await comparisonRead;
-        if (!current()) return;
-        if ('comparison' in comparisonResult)
-          setResult((r) => ({
-            ...r,
-            ...comparisonResult.comparison,
-            comparisonBusy: false,
-            loadedScope: requestedScope,
-            sourcePending: { ...r.sourcePending, previous: [], annual: [] },
-          }));
-        else
-          setResult((r) => ({
-            ...r,
-            comparisonBusy: false,
-            loadedScope: requestedScope,
-            sourcePending: { ...r.sourcePending, previous: [], annual: [] },
-            error: [r.error, '对比期读取失败：' + String(comparisonResult.error)]
-              .filter(Boolean)
-              .join('；'),
-          }));
+        if (compact) setHeadlineReady(periodKey);
+        await comparisonRead;
+        if (current()) setResult((r) => ({ ...r, loadedScope: inputScope }));
       } catch (error) {
         if (signal.aborted && active && id === generation.current) {
           setResult({
@@ -254,7 +318,11 @@ export function useWorkspace(
             busy: false,
             comparisonBusy: false,
           });
-          setLiveContext({ realData: false, status: 'cancelled', period: input });
+          setLiveContext({
+            realData: false,
+            status: 'cancelled',
+            period: input,
+          });
         } else if (current()) {
           setResult({
             key,
@@ -276,10 +344,15 @@ export function useWorkspace(
     }
     const logout = () => {
       reader.current = null;
+      setHeadlineReady('');
       lastData.current = { key: '', data: null };
       controller?.abort();
       ++generation.current;
-      setLiveContext({ realData: false, status: 'identity-changed', period: input });
+      setLiveContext({
+        realData: false,
+        status: 'identity-changed',
+        period: input,
+      });
       setResult({
         key,
         data: null,
@@ -293,7 +366,7 @@ export function useWorkspace(
     window.addEventListener('aps-identity-changed', logout);
     const sessionChanged = () => {
       logout();
-      void load();
+      if (!headline || compact) void load();
     };
     window.addEventListener('gea-session-changing', logout);
     window.addEventListener('gea-session-changed', sessionChanged);
@@ -308,12 +381,18 @@ export function useWorkspace(
       window.removeEventListener('gea-session-changing', logout);
       window.removeEventListener('gea-session-changed', sessionChanged);
     };
-  }, [enabled, key, date, granularity, summary, detailMode, paused]);
+  }, [enabled, key, date, granularity, summary, detailMode, paused, compact, headline]);
   const visible =
     result.key === key
       ? result
       : samePeriod(result.key)
-        ? { ...result, key, sourcePending: undefined, busy: enabled, comparisonBusy: enabled }
+        ? {
+            ...result,
+            key,
+            sourcePending: undefined,
+            busy: enabled,
+            comparisonBusy: enabled,
+          }
         : {
             key,
             data: null,

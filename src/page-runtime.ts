@@ -21,10 +21,12 @@ function compressPageContext(
 ): unknown {
   if (!result || typeof result !== 'object' || Array.isArray(result)) return result;
   const value = result as Record<string, unknown>;
+  const contextBudget =
+    options.pageId === 'inventory-orderworkbench' ? 32000 : MODEL_PAYLOAD_BUDGET;
   const source = value.context as
     | (Record<string, unknown> & { parts?: Record<string, unknown> })
     | null;
-  // Card facts are not detail rows: a focus or row limit must not change their count or order.
+
   const preserveMetrics = [
     'inventory-customer',
     'inventory-orderfulfillment',
@@ -57,16 +59,16 @@ function compressPageContext(
   const cardFacts = metrics
     ? {
         metrics,
+        ...(options.pageId === 'inventory-orderworkbench' && source?.evidence
+          ? { period: source.period, evidence: orderMetricEvidence(source.evidence) }
+          : {}),
         ...(source?.metricContract ? { metricContract: source.metricContract } : {}),
         ...(source?.metricSemantics ? { metricSemantics: source.metricSemantics } : {}),
       }
     : undefined;
-  if (
-    cardFacts &&
-    Buffer.byteLength(JSON.stringify(cardFacts), 'utf8') > MODEL_PAYLOAD_BUDGET - 1000
-  )
+  if (cardFacts && Buffer.byteLength(JSON.stringify(cardFacts), 'utf8') > contextBudget - 1000)
     throw Error('PAGE_METRIC_CONTEXT_TOO_LARGE');
-  // Preserve query choices and computed scope facts; focus narrows result rows, including top objects.
+
   const controls =
     source?.parts?.pageFilters === undefined
       ? undefined
@@ -107,15 +109,13 @@ function compressPageContext(
     cardFacts ? Buffer.byteLength(JSON.stringify(cardFacts), 'utf8') + 100 : 0,
   );
   const compressed = compressForModel(payload, {
-    budgetBytes: MODEL_PAYLOAD_BUDGET - metadataBytes,
+    budgetBytes: contextBudget - metadataBytes,
     ...(options.focus === undefined ? {} : { focus: options.focus }),
   });
   let context: unknown = value.context ?? null;
   try {
     context = JSON.parse(compressed.json);
-  } catch {
-    // 压缩结果不是合法 JSON 时退回原值：宁可大一点，也不能让上下文消失。
-  }
+  } catch {}
   if (
     (controls || riskFacts) &&
     context &&
@@ -152,17 +152,79 @@ function compressPageContext(
   };
 }
 
-/** The installed business adapter owns credentials, identity and actual authorization. */
+function orderMetricEvidence(value: any) {
+  const keys = [
+    'value',
+    'numerator',
+    'denominator',
+    'pending',
+    'unit',
+    'quantityUnit',
+    'pendingUnit',
+    'scope',
+    'sample',
+    'missingReason',
+    'countMeaning',
+  ];
+  return {
+    source: value.source,
+    readAt: value.readAt,
+    selected: value.selected,
+    metricCalculationVersion: value.metricCalculationVersion,
+    base: value.base,
+    complete: value.complete,
+    periods: Object.fromEntries(
+      Object.entries(value.periods ?? {}).map(([name, raw]) => {
+        const period = raw as any;
+        return [
+          name,
+          {
+            start: period.start,
+            endExclusive: period.endExclusive,
+            inventoryEndExclusive: period.inventoryEndExclusive,
+            sourceDates: period.sourceDates,
+            metrics: Object.fromEntries(
+              Object.entries(period.metrics ?? {}).map(([metric, raw]) => {
+                const current = raw as any;
+                return [
+                  metric,
+                  Object.fromEntries(
+                    keys
+                      .filter((key) => current[key] !== undefined)
+                      .map((key) => [
+                        key,
+                        key === 'sample' && current.sample
+                          ? {
+                              known: current.sample.known,
+                              total: current.sample.total,
+                              unit: current.sample.unit,
+                              coverage: current.sample.coverage,
+                            }
+                          : current[key],
+                      ]),
+                  ),
+                ];
+              }),
+            ),
+          },
+        ];
+      }),
+    ),
+  };
+}
+
 export interface PageBusinessGrant {
   readonly signal: AbortSignal;
-  /** Stable environment/tenant/user ownership from the installed authority; never a grant. */
+
   readonly referenceScope: string;
   readonly access: unknown;
-  /** Optional dedicated DMS grant, provided only by the authorized branch adapter. */
+
   branchStorage?(input: any, signal: AbortSignal): Promise<unknown>;
   branchDms?(input: any, signal: AbortSignal): Promise<unknown>;
+  sapFreezeStatus?(input: unknown, signal: AbortSignal): Promise<unknown>;
+  changeSapFreezeStatus?(input: unknown, signal: AbortSignal): Promise<unknown>;
   readSql?(input: any, signal: AbortSignal): Promise<unknown>;
-  /** Read-only model interpretation, executed under this page's business identity. */
+
   insight?(input: unknown, signal: AbortSignal): Promise<unknown>;
   workspace?(input: any, signal: AbortSignal): Promise<unknown>;
   heartbeat?(): void;
@@ -195,7 +257,6 @@ type OwnedPage = {
   off: () => void;
 };
 
-/** One page owner, queue, tool registry and reference lifetime for both real rendering modes. */
 export class PageRuntime {
   private readonly declarations = new Map<
     string,
@@ -377,7 +438,7 @@ export class PageRuntime {
     this.tools.dispose(owner.session);
     this.bridge.reset(owner.session);
     if (owner.htmlLease) this.html.close(owner.htmlLease);
-    // Reference access checks this owner again after saving; other Sessions keep their binding.
+
     owner.grant.release();
   }
   private async open(pageId: string, sessionId: string, resourceId: string, signal: AbortSignal) {
@@ -466,6 +527,16 @@ export class PageRuntime {
         case 'branch-storage':
           if (!owner.grant.branchStorage) throw Error('METHOD_NOT_ALLOWED');
           value = await owner.grant.branchStorage(input.parameters, signal);
+          break;
+        case 'sap-freeze-status':
+          if (!owner.grant.sapFreezeStatus || !owner.grant.allowsEffect('view'))
+            throw Error('METHOD_NOT_ALLOWED');
+          value = await owner.grant.sapFreezeStatus(input.parameters, signal);
+          break;
+        case 'sap-freeze-change':
+          if (!owner.grant.changeSapFreezeStatus || !owner.grant.allowsEffect('view'))
+            throw Error('METHOD_NOT_ALLOWED');
+          value = await owner.grant.changeSapFreezeStatus(input.parameters, signal);
           break;
         case 'branch-dms':
           if (!owner.grant.branchDms) throw Error('METHOD_NOT_ALLOWED');

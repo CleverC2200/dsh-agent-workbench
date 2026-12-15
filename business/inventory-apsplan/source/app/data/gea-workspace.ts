@@ -3,8 +3,10 @@ import sqlConfiguration from '../../../sql.config.json';
 import { agentSqlConfig, usesConfiguredSql } from '../../../../shared/sql-config';
 import { readWorkspaceQuery } from '../../../../shared/workspace-query';
 const registry = agentSqlConfig(sqlConfiguration).workspace;
+import { readOrderStockShippable } from './order-stock-shippable';
 import { readGovernedSql, GeaQueryError, type SqlTransport } from './gea-sql';
 type Row = Record<string, any>;
+export type DashboardHeadline = 'production' | 'sales';
 type Input = {
   date: string;
   granularity: string;
@@ -12,7 +14,9 @@ type Input = {
   orderType: string;
   stage?: string;
   comparison?: boolean;
+  fullCalendarMonth?: boolean;
   summary?: boolean;
+  headline?: DashboardHeadline;
   detailMode?: 'organization' | 'product';
   productScope?: {
     mode: 'category' | 'base';
@@ -20,6 +24,7 @@ type Input = {
     items: string[];
   };
   refresh?: boolean;
+  comparisonReady?: Promise<unknown>;
   signal?: AbortSignal;
   onProgress?: (data: any) => void;
   onComparison?: (data: any) => void;
@@ -27,12 +32,13 @@ type Input = {
 const { labels, notes } = registry;
 const paths = registry.paths as (string | null)[][];
 const queries = registry.queries as Record<string, { sql: string; parameters: string[] }>;
-// Core card sources enter the queue first. Direct preview also prioritizes MES
-// production; the governed path retains its published-source set. Unused product forecast details are fetched only by an explicit details request.
+
 const primarySources = ['stock', 'orders', 'finance', 'sales-budget'];
-// KPI comparison does not need detail tables, product drill-downs or daily
-// shipment exports. Keeping this list small avoids re-reading six large sources
-// for both the previous period and the same period last year.
+const headlineSources: Record<DashboardHeadline, string[]> = {
+  production: ['orders', 'production', 'stock', 'shippable', 'demand-accuracy'],
+  sales: ['finance', 'sales-accuracy', 'sales-budget'],
+};
+
 const comparisonKeys = [
   'demand-accuracy',
   'sales-accuracy',
@@ -130,6 +136,25 @@ export function period(end: string, kind: string): [string, string] {
     end,
   ];
 }
+export function snapshotMatchesDate(
+  rows: Record<string, unknown>[],
+  end: string,
+  allowPrevious = false,
+) {
+  let snapshot: string | undefined;
+  return rows.every((row) => {
+    if (!Object.hasOwn(row, 'source_date')) return true;
+    const day = String(row.source_date ?? '')
+      .replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')
+      .slice(0, 10);
+    snapshot ??= day;
+    return (
+      /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+      day === snapshot &&
+      (day === end || (allowPrevious && day < end))
+    );
+  });
+}
 const today = () =>
   new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',
@@ -140,11 +165,9 @@ const today = () =>
 const monthly = (start: string, end: string, kind: string) =>
   ['month', 'year'].includes(kind) &&
   start.endsWith('-01') &&
-  (end === today() || date(shiftDays(end, 1)).getUTCDate() === 1);
-// One adapter owns a bounded queue shared by main and comparison requests.
+  (end === today() || end === shiftDays(today(), -1) || date(shiftDays(end, 1)).getUTCDate() === 1);
+
 export function createGeaWorkspace(transport: SqlTransport) {
-  // This reader belongs to one period/identity/refresh cycle. Only completed
-  // reads are reused; a cancelled request must never poison another branch.
   const configuredReads = new Map<string, Row[]>();
   const unavailable = new Map<string, unknown>();
   const sharedReads = new Map<string, Promise<Row[]>>();
@@ -169,9 +192,10 @@ export function createGeaWorkspace(transport: SqlTransport) {
   ) {
     const [start, end] = bounds,
       kind = input.granularity;
-    // A single period load may expose the same configured snapshot in two
-    // sections. Share only that load's raw read; refreshes and comparisons own
-    // separate maps, and each consumer receives its own converted row objects.
+    const allowPreviousStock = !input.comparison;
+    const orderStockShippable =
+      usesConfiguredSql() && agentSqlConfig(sqlConfiguration).orderStockShippable === true;
+
     const directReads = new Map<string, Promise<Row[]>>();
     const primary = usesConfiguredSql()
       ? [
@@ -187,6 +211,7 @@ export function createGeaWorkspace(transport: SqlTransport) {
       : primarySources;
     const values: Row = {
       summary: input.summary,
+      headline: input.headline,
       detailMode: input.detailMode,
       productScope: input.productScope,
       start,
@@ -222,6 +247,8 @@ export function createGeaWorkspace(transport: SqlTransport) {
     let publishInventory: ((rows: Row[]) => void) | undefined;
     async function read(name: string): Promise<Row[]> {
       if (usesConfiguredSql() && name === 'pending') {
+        await input.comparisonReady;
+        input.signal?.throwIfAborted();
         const result = await limited(() => {
           input.signal?.throwIfAborted();
           return readCurrentShortage(
@@ -245,20 +272,26 @@ export function createGeaWorkspace(transport: SqlTransport) {
         const binding =
           (input.summary
             ? config.workspaceSummaryBindings?.[name]
-            : config.workspaceDrillBindings?.[input.detailMode]?.[name]) ??
+            : input.detailMode && config.workspaceDrillBindings?.[input.detailMode]?.[name]) ??
           config.workspaceBindings?.[name];
-        const key = binding ? JSON.stringify(binding) : name;
+        const useOrderStock = orderStockShippable && name === 'shippable';
+        const key = useOrderStock
+          ? 'workbench.stock.summary.packets'
+          : binding
+            ? JSON.stringify(binding)
+            : name;
         const query = binding && config.queries[binding.queryId];
         const grouped = Object.values(query?.parameterSpec ?? {}).some(
           (spec: any) => spec.name === 'product_group_mode',
         );
         const completedKey = JSON.stringify([
-          binding,
+          key,
           query,
           values.start,
           values.end,
           values.version,
           values.order_type,
+          allowPreviousStock,
           grouped ? values.productScope : null,
         ]);
         const permissionKey = 'configured:' + key;
@@ -270,13 +303,16 @@ export function createGeaWorkspace(transport: SqlTransport) {
             if (unavailable.has(permissionKey)) throw unavailable.get(permissionKey);
             const completed = !grouped ? configuredReads.get(completedKey) : undefined;
             if (completed) return completed;
-            const rows = await readWorkspaceQuery(sqlConfiguration, name, values, {
-              signal: input.signal,
-              onInventory:
-                name === 'stock' && input.summary && !selected
-                  ? (rows) => publishInventory?.(normalize(rows))
-                  : undefined,
-            });
+            const rows = useOrderStock
+              ? await readOrderStockShippable(config, start, shiftDays(end, 1), input.signal)
+              : await readWorkspaceQuery(sqlConfiguration, name, values, {
+                  signal: input.signal,
+                  allowPreviousStock,
+                  onInventory:
+                    name === 'stock' && input.summary && !selected
+                      ? (rows) => publishInventory?.(normalize(rows))
+                      : undefined,
+                });
             input.signal?.throwIfAborted();
             if (!grouped) configuredReads.set(completedKey, rows);
             return rows;
@@ -342,7 +378,7 @@ export function createGeaWorkspace(transport: SqlTransport) {
         });
         sharedReads.set(cacheKey, job);
       }
-      // Consumers annotate rows by scope; never mutate the shared raw response.
+
       const rows = await job;
       input.signal?.throwIfAborted();
       if (rows.length > 12000)
@@ -444,6 +480,17 @@ export function createGeaWorkspace(transport: SqlTransport) {
                   : null;
           }
         }
+        if (
+          usesConfiguredSql() &&
+          ['stock', 'shippable'].includes(key) &&
+          !snapshotMatchesDate(rows, end, allowPreviousStock)
+        )
+          return {
+            ...result,
+            status: 'unavailable',
+            rows: [],
+            note: `${end} 库存快照未通过日期一致性校验。`,
+          };
         return { ...result, status: rows.length ? 'ready' : 'empty', rows };
       } catch (e) {
         const error = e as GeaQueryError & {
@@ -456,8 +503,7 @@ export function createGeaWorkspace(transport: SqlTransport) {
         return {
           ...result,
           ...(known?.partial ? known : {}),
-          // Missing source mappings or snapshots are data limitations, not failed
-          // gateway requests. Keep their structured reason in page/Agent context.
+
           status: known?.partial
             ? 'ready'
             : error.code === 'SOURCE_NOT_AVAILABLE'
@@ -475,13 +521,17 @@ export function createGeaWorkspace(transport: SqlTransport) {
         };
       }
     }
-    // These product forecast rows do not feed any initial card or current drill metric.
-    // They remain queryable explicitly without delaying the initial workspace.
+
     const deferred = usesConfiguredSql()
-      ? ['forecast-products', ...(input.summary ? ['branch', 'operations'] : [])]
+      ? [
+          'forecast-products',
+          ...(input.summary || input.detailMode === 'product' ? ['branch'] : []),
+          ...(input.summary ? ['operations'] : []),
+        ]
       : [];
     const keys =
       selected ??
+      (input.headline && usesConfiguredSql() ? headlineSources[input.headline] : undefined) ??
       (input.stage === 'details'
         ? deferred
         : input.stage === 'primary'
@@ -503,6 +553,7 @@ export function createGeaWorkspace(transport: SqlTransport) {
         : undefined,
       realData: true,
       readOnly: true,
+      shippableBasis: orderStockShippable ? 'order-workbench' : undefined,
       readAt: new Date().toISOString(),
       start,
       end,
@@ -538,6 +589,17 @@ export function createGeaWorkspace(transport: SqlTransport) {
     });
     publishInventory = (rows) => {
       input.signal?.throwIfAborted();
+      if (!snapshotMatchesDate(rows, end, allowPreviousStock)) {
+        byId.set('stock', {
+          id: 'stock',
+          label: labels.stock,
+          note: `${end} 库存快照未通过日期一致性校验。`,
+          status: 'unavailable',
+          rows: [],
+        });
+        input.onProgress?.(snapshot());
+        return;
+      }
       byId.set('stock', {
         id: 'stock',
         label: labels.stock,
@@ -548,17 +610,31 @@ export function createGeaWorkspace(transport: SqlTransport) {
       });
       input.onProgress?.(snapshot());
     };
+    const deferredShortage =
+      input.comparisonReady && keys.includes('pending')
+        ? section('pending').then((result) => {
+            byId.set('pending', result);
+            if (!input.signal?.aborted) input.onProgress?.(snapshot());
+          })
+        : undefined;
+    const scheduledKeys = deferredShortage ? keys.filter((key) => key !== 'pending') : keys;
     let nextKey = 0;
     await Promise.all(
-      Array.from({ length: Math.min(sourceConcurrency ?? keys.length, keys.length) }, async () => {
-        while (nextKey < keys.length) {
-          const key = keys[nextKey++];
-          const result = await section(key);
-          byId.set(key, result);
-          if (!input.signal?.aborted) input.onProgress?.(snapshot());
-        }
-      }),
+      Array.from(
+        {
+          length: Math.min(sourceConcurrency ?? scheduledKeys.length, scheduledKeys.length),
+        },
+        async () => {
+          while (nextKey < scheduledKeys.length) {
+            const key = scheduledKeys[nextKey++];
+            const result = await section(key);
+            byId.set(key, result);
+            if (!input.signal?.aborted) input.onProgress?.(snapshot());
+          }
+        },
+      ),
     );
+    await deferredShortage;
     return snapshot();
   }
   return async (input: Input): Promise<any> => {
@@ -578,7 +654,8 @@ export function createGeaWorkspace(transport: SqlTransport) {
       configuredReads.clear();
       unavailable.clear();
     }
-    if (!input.comparison) return run(input);
+    if (!input.comparison)
+      return run(input, undefined, undefined, input.comparisonReady ? 4 : undefined);
     const bounds = period(input.date, input.granularity);
     const previous = bounds.map((s) =>
       input.granularity === 'year'
@@ -588,11 +665,26 @@ export function createGeaWorkspace(transport: SqlTransport) {
           : shiftDays(s, input.granularity === 'week' ? -7 : -1),
     ) as [string, string];
     const annual = bounds.map((s) => shiftMonths(s, -12)) as [string, string];
-    // Shippable reuses stock. Do not let that waiting consumer occupy the
-    // second annual worker ahead of independent production.
-    const keys = usesConfiguredSql()
-      ? [...comparisonKeys.filter((key) => key !== 'shippable'), 'plans', 'production', 'shippable']
-      : comparisonKeys;
+    if (
+      input.fullCalendarMonth &&
+      input.granularity === 'month' &&
+      shiftDays(bounds[1], 1).endsWith('-01')
+    ) {
+      for (const comparison of [previous, annual]) {
+        comparison[1] = shiftDays(shiftMonths(comparison[0], 1), -1);
+      }
+    }
+
+    const keys = !usesConfiguredSql()
+      ? comparisonKeys
+      : input.headline
+        ? headlineSources[input.headline]
+        : [
+            ...comparisonKeys.filter((key) => key !== 'shippable'),
+            'plans',
+            'production',
+            'shippable',
+          ];
     const previousRead = run(
       {
         ...input,
@@ -601,15 +693,14 @@ export function createGeaWorkspace(transport: SqlTransport) {
       },
       previous,
       keys,
+      2,
     ).then((before) => {
       if (!input.signal?.aborted) input.onComparison?.({ previous: before });
       return before;
     });
     const annualRead =
       JSON.stringify(previous) === JSON.stringify(annual)
-        ? // Let annual orders/production progress while stock pages are in flight.
-          // Both periods still share the adapter's three-source limit.
-          previousRead
+        ? previousRead
         : run(
             {
               ...input,

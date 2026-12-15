@@ -1,3 +1,5 @@
+import { InventoryListHeading } from '../../../../../shared/inventory-list-heading';
+import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import React, { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { createAgentQueries } from '../../../../../shared/agent-query';
@@ -41,6 +43,10 @@ export function FcTransferDetails({
   const [page, setPage] = useState(1),
     [revision, retry] = useState(0),
     [state, setState] = useState<State>({ kind: 'loading' });
+  const [pendingPage, setPendingPage] = useState<{ page: number; total: number } | null>(null);
+  useEffect(() => {
+    if (state.kind !== 'loading') setPendingPage(null);
+  }, [state.kind]);
   useEffect(() => {
     const c = new AbortController();
     setState({ kind: 'loading' });
@@ -70,13 +76,22 @@ export function FcTransferDetails({
   }, [config, warehouse, sku, page, revision]);
   return (
     <section aria-label={`${sku}调拨订单明细`}>
+      <InventoryListHeading
+        title="调拨订单明细"
+        path={sku}
+        count={
+          state.kind === 'ready'
+            ? state.total
+            : pendingPage?.page === page
+              ? pendingPage.total
+              : undefined
+        }
+      />
       <p>
         调拨中汇总：{qty(expected)}
         {expected === null ? '' : '件'}
       </p>
-      {state.kind === 'loading' ? (
-        <p role="status">调拨明细加载中…</p>
-      ) : state.kind === 'failed' ? (
+      {state.kind === 'failed' ? (
         <p role="alert">
           {state.message}{' '}
           <button type="button" onClick={() => retry((x) => x + 1)}>
@@ -85,11 +100,15 @@ export function FcTransferDetails({
         </p>
       ) : (
         <>
-          <p>
-            明细合计：{qty(state.quantity)}
-            {state.quantity === null ? '' : '件'}；同步时间：{state.rows[0]?.source_snapshot ?? '-'}
-          </p>
-          {expected !== null &&
+          {state.kind === 'ready' && (
+            <p>
+              明细合计：{qty(state.quantity)}
+              {state.quantity === null ? '' : '件'}；同步时间：
+              {state.rows[0]?.source_snapshot ?? '-'}
+            </p>
+          )}
+          {state.kind === 'ready' &&
+            expected !== null &&
             state.quantity !== null &&
             Math.abs(expected - state.quantity) > 0.0001 && (
               <p role="alert">调拨明细与当前汇总不一致，请核对同步时间。</p>
@@ -98,39 +117,52 @@ export function FcTransferDetails({
             <thead>
               <tr>
                 {['订单号', '状态', '需求量', '占用量', '已发量', '未发量', '在途量'].map((x) => (
-                  <th key={x}>{x}</th>
+                  <th scope="col" key={x}>
+                    {x}
+                  </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {state.rows.map((row, i) => (
-                <tr key={i}>
-                  <td>{row.order_no}</td>
-                  <td>{row.order_status ?? '-'}</td>
-                  {[
-                    row.demand_qty,
-                    row.allocated_qty,
-                    row.shipped_qty,
-                    row.pending_qty,
-                    row.in_transit_qty,
-                  ].map((n, i) => (
-                    <td key={i}>{qty(n)}</td>
-                  ))}
-                </tr>
-              ))}
+              {state.kind === 'loading' ? (
+                <TableLoadingRows columns={7} label="明细加载中" />
+              ) : (
+                state.rows.map((row, i) => (
+                  <tr key={i}>
+                    <td>{row.order_no}</td>
+                    <td>{row.order_status ?? '-'}</td>
+                    {[
+                      row.demand_qty,
+                      row.allocated_qty,
+                      row.shipped_qty,
+                      row.pending_qty,
+                      row.in_transit_qty,
+                    ].map((n, i) => (
+                      <td key={i}>{qty(n)}</td>
+                    ))}
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
-          {!state.rows.length && <p>当前发布批次没有该分仓SKU的未完成调拨订单。</p>}
-          <PlanPagination
-            ariaLabel="调拨明细分页"
-            totalCount={state.total}
-            page={page}
-            pageSize={10}
-            maxPageSize={10}
-            loading={false}
-            onPageChange={setPage}
-            onPageSizeChange={() => setPage(1)}
-          />
+          {state.kind === 'ready' && !state.rows.length && (
+            <p>当前发布批次没有该分仓SKU的未完成调拨订单。</p>
+          )}
+          {(state.kind === 'ready' || pendingPage?.page === page) && (
+            <PlanPagination
+              ariaLabel="调拨明细分页"
+              totalCount={state.kind === 'ready' ? state.total : pendingPage?.total}
+              page={page}
+              pageSize={10}
+              maxPageSize={10}
+              loading={state.kind === 'loading'}
+              onPageChange={(next) => {
+                setPendingPage({ page: next, total: state.kind === 'ready' ? state.total : 0 });
+                setPage(next);
+              }}
+              onPageSizeChange={() => setPage(1)}
+            />
+          )}
         </>
       )}
     </section>

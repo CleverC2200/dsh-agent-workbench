@@ -1,0 +1,171 @@
+import { readFailure } from './mps-read.js';
+
+const formatCount = (count) => count.toLocaleString('zh-CN') + ' 条';
+const countRows = (rows, noun = '') =>
+  Number.isSafeInteger(rows) ? `${formatCount(rows)}${noun}` : '';
+
+export const isReading = (read) => !read || ['unread', 'loading', 'queued'].includes(read.status);
+
+export function loadingItem(name, read, detail, retry, actionLabel = `重试${name}`) {
+  const error = read?.error;
+  const issue = error && readFailure(error);
+  const status = isReading(read)
+    ? read?.status === 'loading'
+      ? '读取中'
+      : '等待读取'
+    : read.status === 'failed'
+      ? '读取失败'
+      : issue || read.status === 'partial'
+        ? '部分可用'
+        : read.status === 'missing'
+          ? '缺少输入'
+          : '已读取';
+  return {
+    name,
+    actionLabel,
+    status,
+    detail,
+    issue,
+    pending: isReading(read),
+    retry:
+      !isReading(read) && (issue || ['missing', 'partial', 'failed'].includes(read.status))
+        ? retry
+        : undefined,
+  };
+}
+
+export function demandLoadingItems(draft, shipment, groups, retry) {
+  const periods = draft.reportRead?.periods ?? {};
+  const report = periods[draft.month] ?? draft.reportRead;
+  const local = { status: 'ready' };
+  const read = (type) => (draft.files[type] ? local : draft[type + 'Read']);
+  const products = draft.productSource.startsWith('business') ? draft.productsRead : local;
+  const productMonth = (draft.productReadPeriod ?? draft.productPeriod)?.adoptedMonth;
+  const shipState =
+    shipment?.status === 'loading' ||
+    shipment?.status === 'failed' ||
+    shipment?.status === 'partial'
+      ? shipment
+      : shipment?.status === 'ok' || shipment?.status === 'local-file'
+        ? local
+        : !draft.productSource.startsWith('business') ||
+            draft.shipment?.activeSource === 'local-file'
+          ? { status: 'missing' }
+          : undefined;
+  return [
+    loadingItem(
+      '产品清单',
+      products,
+      !isReading(products) && products.status !== 'failed'
+        ? [
+            productMonth,
+            draft.products.length ? countRows(draft.products.length, '产品记录') : '本期未返回记录',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : '核对评估月份与产品统计期',
+      retry.products,
+    ),
+    loadingItem(
+      '发货快照',
+      shipState,
+      shipment?.waitingForCoefficients
+        ? '库存日报已到，正在读取上月发运系数'
+        : shipState?.status === 'missing'
+          ? '可在本月预估发货选择统计基月的来源'
+          : shipState && !isReading(shipState) && shipState.status !== 'failed'
+            ? [shipment?.cutoff, countRows(shipment?.rows?.length, '基地 × SKU')]
+                .filter(Boolean)
+                .join(' · ')
+            : '读取统计基月的库存日报与发运系数',
+      retry.shipment,
+      shipState?.status === 'missing' ? '选择发货来源' : undefined,
+    ),
+    loadingItem(
+      '销售提报',
+      draft.files.report ? local : report,
+      !isReading(report) && report.status === 'ready'
+        ? `${draft.month} · ${countRows(report.metadata?.total ?? draft.report.filter((row) => row['月份'] === draft.month).length)}`
+        : `先读取 ${draft.month} 的提报数量`,
+      retry.report,
+    ),
+    loadingItem(
+      '年度计划',
+      read('annual'),
+      draft.files.annual
+        ? '本地文件'
+        : !isReading(read('annual')) && read('annual').status === 'ready'
+          ? countRows(draft.annual.length, '计算范围记录')
+          : '读取当前计算所需月份',
+      retry.annual,
+    ),
+    loadingItem(
+      '大类历史',
+      draft.historicalIndicatorsRead,
+      groupDetail(groups.parameters, '核对 4 个历史窗口'),
+      retry.parameters,
+    ),
+    loadingItem(
+      '近三月实绩与计划',
+      draft.sourceChecksRead,
+      groupDetail(groups.basic, '核对 3 个月的实绩与计划量'),
+      retry.basic,
+    ),
+  ];
+}
+
+const groupDetail = (progress, fallback) =>
+  progress
+    ? `${progress.done}/${progress.total} 项已核对${progress.last ? ` · ${progress.last}` : ''}`
+    : fallback;
+
+export function createLoadingProgress(react) {
+  const h = react.createElement;
+  return function LoadingProgress({ primary: items, retrying, connected }) {
+    const pending = items.filter((item) => item.pending).length;
+    const unresolved = items.filter(
+      (item) => item.issue || ['缺少输入', '部分可用', '读取失败'].includes(item.status),
+    );
+    const issues = unresolved.length;
+    const summary = !connected
+      ? '正在连接页面能力'
+      : pending
+        ? `${items.length - pending}/${items.length} 项数据已核对`
+        : issues
+          ? `数据已核对，${issues} 项来源需要处理`
+          : '数据已核对';
+    return h(
+      'section',
+      { className: 'dc-card dc-loading', 'aria-label': '数据加载进度' },
+      h('strong', {}, pending ? '数据加载进度' : issues ? '数据来源待处理' : '数据核对完成'),
+      h('span', { role: 'status' }, summary),
+      pending > 0 &&
+        h('progress', {
+          max: items.length,
+          value: items.length - pending,
+          'aria-label': '数据核对总进度',
+        }),
+      !pending &&
+        unresolved.length > 0 &&
+        h(
+          'ul',
+          { className: 'dc-loading-issues', 'aria-label': '待处理来源' },
+          unresolved.map((item) =>
+            h(
+              'li',
+              { key: item.name },
+              h('strong', {}, item.name),
+              h(
+                'span',
+                {},
+                ` · ${item.status} · ${item.issue?.text || item.detail || '请检查来源完整性'}`,
+              ),
+              item.retry && h('button', { type: 'button', onClick: item.retry }, item.actionLabel),
+            ),
+          ),
+        ),
+      retrying &&
+        h('p', { role: 'status', className: 'dc-loading-help' }, '连接暂时不稳定，正在重试。'),
+    );
+  };
+}

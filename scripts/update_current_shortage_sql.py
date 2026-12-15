@@ -38,7 +38,11 @@ def definition(dimensions,location_type,detail=False,sku_page=False,source=SOURC
   allfields+=['page_scope_total','page_row_present']
  else:
   sql=ctes+'\nSELECT '+', '.join('f.'+k+' AS '+k for k in fields)+', '+', '.join('CASE WHEN COUNT(f.'+v+')=COUNT(*) THEN SUM(f.'+v+') END AS '+v if v in ['demand','allocated','remaining'] else 'CASE WHEN SUM(f.invalid)>0 THEN NULL ELSE SUM(f.'+v+') END AS '+v for v in MEASURES.values())+', SUM(f.invalid) AS invalid FROM filtered AS f GROUP BY '+', '.join('f.'+k for k in fields)+' ORDER BY '+', '.join('f.'+k for k in fields)
- return {'title':'当前未备单订单三层缺货','parameterSpec':params,'request':{'parameters':{k:({'gea_p4':10,'gea_p5':0,'gea_p7':['']}.get(k)) for k in params},'sql':sql,'includeTotal':False},'resultColumns':allfields,'notes':'仅统一GEA受控SQL；复用已验证三层逻辑和11种状态含创建，短拨调账同步层已排除；无日期截断；当前状态不可重建历史；可用库存只扣一次；跨SKU不抵消。'}
+ definition={'title':'当前未备单订单三层缺货','parameterSpec':params,'request':{'parameters':{k:({'gea_p4':10,'gea_p5':0,'gea_p7':['']}.get(k)) for k in params},'sql':sql,'includeTotal':False},'resultColumns':allfields,'notes':'仅统一GEA受控SQL；复用已验证三层逻辑和11种状态含创建，短拨调账同步层已排除；无日期截断；当前状态不可重建历史；可用库存只扣一次；跨SKU不抵消。'}
+
+ if ':gea_p90300' in sql:
+  definition['stockSnapshotAsOfParameter']='gea_p90300'
+ return definition
 
 def update_agents(agents):
  for agent in agents:
@@ -49,8 +53,7 @@ def update_agents(agents):
    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);module.main()
    continue
   if agent=='qll':
-   # Full-chain combines the independent base and downstream customer contracts, including
-   # their own missing-source checks. The legacy shared order probe is invalid here.
+
    import importlib.util
    spec=importlib.util.spec_from_file_location('qll_branch_orders',ROOT/'scripts/update-qll-branch-orders.py')
    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)

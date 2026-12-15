@@ -1,3 +1,4 @@
+import { PlanPagination } from '../../../shared/plan-pagination';
 import * as React from 'react';
 import { useState, type ReactNode } from 'react';
 
@@ -40,7 +41,7 @@ export function FocusDeck({
   const selected = items[index];
   const title = kind === 'warning' ? '预警' : '行动建议';
   const rows = kind === 'warning' ? listItems || items : items;
-  const warningPageSize = 10;
+  const [warningPageSize, setPageSize] = useState(10);
   const warningPageCount = Math.max(1, Math.ceil(rows.length / warningPageSize));
   const visibleWarningPage = Math.min(warningPage, warningPageCount - 1);
   const warningRows = rows.slice(
@@ -207,30 +208,18 @@ export function FocusDeck({
               </table>
             </div>
             {rows.length > 0 && (
-              <nav className="warning-pagination" aria-label="预警列表分页">
-                <span>
-                  共 {rows.length} 条 · 每页 {warningPageSize} 条
-                </span>
-                <div>
-                  <button
-                    type="button"
-                    disabled={visibleWarningPage === 0}
-                    onClick={() => setWarningPage(visibleWarningPage - 1)}
-                  >
-                    上一页
-                  </button>
-                  <span aria-live="polite">
-                    {visibleWarningPage + 1} / {warningPageCount}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={visibleWarningPage >= warningPageCount - 1}
-                    onClick={() => setWarningPage(visibleWarningPage + 1)}
-                  >
-                    下一页
-                  </button>
-                </div>
-              </nav>
+              <PlanPagination
+                ariaLabel="预警列表分页"
+                totalCount={rows.length}
+                page={visibleWarningPage + 1}
+                pageSize={warningPageSize}
+                loading={false}
+                onPageChange={(n) => setWarningPage(n - 1)}
+                onPageSizeChange={(size) => {
+                  setPageSize(size);
+                  setWarningPage(0);
+                }}
+              />
             )}
           </>
         ) : (

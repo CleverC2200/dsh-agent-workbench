@@ -7,6 +7,8 @@ export type DailySummarySnapshot =
       stockDate: string;
       targetMonth: string;
       defaultInventoryVersion?: string | null;
+      planScopeLocked?: true;
+      configVersion?: string;
     };
 
 const date = (value: unknown): value is string => {
@@ -14,6 +16,15 @@ const date = (value: unknown): value is string => {
   const parsed = new Date(value + 'T00:00:00Z');
   return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
 };
+
+const month = (value: unknown) =>
+  typeof value !== 'string'
+    ? null
+    : /^\d{6}$/.test(value)
+      ? value.slice(0, 4) + '-' + value.slice(4) + '-01'
+      : /^\d{4}-\d{2}-01$/.test(value)
+        ? value
+        : null;
 
 export function parseDailySummarySnapshot(result: unknown): DailySummarySnapshot {
   if (result === null || typeof result !== 'object' || !('rows' in result))
@@ -27,14 +38,13 @@ export function parseDailySummarySnapshot(result: unknown): DailySummarySnapshot
   if (row.batch_id === null) return { kind: 'unavailable' };
   const businessDate: unknown = Reflect.get(row, 'business_date');
   const stockDate: unknown = Reflect.get(row, 'stock_date');
-  const targetMonth: unknown = Reflect.get(row, 'target_month');
+  const targetMonth = month(Reflect.get(row, 'target_month'));
   if (
     typeof row.batch_id !== 'string' ||
     !/^[A-Za-z0-9_:-]{1,64}$/.test(row.batch_id) ||
     !date(businessDate) ||
     !date(stockDate) ||
     !date(targetMonth) ||
-    !targetMonth.endsWith('-01') ||
     stockDate > businessDate
   )
     throw Error('SUMMARY_SNAPSHOT_INVALID');
@@ -48,17 +58,14 @@ export function parseDailySummarySnapshot(result: unknown): DailySummarySnapshot
     stockDate,
     targetMonth,
     defaultInventoryVersion: inventoryVersion ?? null,
+    ...('configVersion' in result && typeof result.configVersion === 'string'
+      ? { configVersion: result.configVersion }
+      : {}),
+    ...(['1', 'true'].includes(String(Reflect.get(row, 'plan_scope_locked')))
+      ? { planScopeLocked: true }
+      : {}),
   };
 }
-
-const month = (value: unknown) =>
-  typeof value !== 'string'
-    ? null
-    : /^\d{6}$/.test(value)
-      ? value.slice(0, 4) + '-' + value.slice(4) + '-01'
-      : /^\d{4}-\d{2}-01$/.test(value)
-        ? value
-        : null;
 
 const shift = (day: string, days: number) => {
   const result = new Date(day + 'T00:00:00Z');
@@ -66,7 +73,6 @@ const shift = (day: string, days: number) => {
   return result.toISOString().slice(0, 10);
 };
 
-/** Select a covered snapshot before execution. Query failures never choose another source. */
 export function dailySummaryQuery(
   definition: unknown,
   snapshot: DailySummarySnapshot,
@@ -214,11 +220,23 @@ export function dailySummaryQuery(
       ([name, value]) => !/^fc_cycle_\d+_(?:level|object|from|to)$/.test(name) || value === '',
     ) &&
     (!('fc_cycle_warehouse' in values) || values.fc_cycle_warehouse === '');
+  const summaryValues = { ...values, summary_batch_id: snapshot.batchId };
+  if ('branchTargetCalendar' in route && route.branchTargetCalendar === true) {
+    const date = new Date(snapshot.businessDate + 'T00:00:00Z');
+    const current = date.getUTCDate() <= 20;
+    const days = new Date(
+      Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + (current ? 1 : 2), 0),
+    );
+    Object.assign(summaryValues, {
+      branch_target_current_month: current,
+      branch_target_month_days: days.getUTCDate(),
+    });
+  }
   return {
     queryId:
       defaultCycle && 'defaultQueryId' in route && typeof route.defaultQueryId === 'string'
         ? route.defaultQueryId
         : route.queryId,
-    values: { ...values, summary_batch_id: snapshot.batchId },
+    values: summaryValues,
   };
 }

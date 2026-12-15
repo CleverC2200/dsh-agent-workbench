@@ -1,4 +1,3 @@
-/** Adapted from AionUi salesPlanExportModel and salesPlanAccessModel unit tests; Apache-2.0. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
@@ -67,6 +66,109 @@ test('copied workbench exports exact amounts beyond JavaScript integer precision
   );
 });
 
+const addedSku = (overrides = {}) =>
+  sku('10004778', {
+    baseQty: '0',
+    corrBaseQty: '0',
+    qty: '0',
+    amtBase: '0',
+    amt: '0',
+    price: '295.00',
+    regionConfirmedQty: null,
+    regionConfirmedAmount: null,
+    provinceConfirmedQty: '12',
+    provinceConfirmedAmount: '3540.00',
+    areaConfirmedQty: null,
+    areaConfirmedAmount: null,
+    categoryConfirmedQty: null,
+    categoryConfirmedAmount: null,
+    ...overrides,
+  });
+
+test('copied workbench exports an added SKU with no prior node confirmation', () => {
+  const existing = sku('01', {
+    areaConfirmedQty: null,
+    areaConfirmedAmount: null,
+    categoryConfirmedQty: null,
+    categoryConfirmedAmount: null,
+  });
+  assert.deepEqual(
+    aggregateSalesPlanExportAmounts({ versionId: 'version-1', skuCount: 2, orderType: 'Z' }, [
+      existing,
+      addedSku(),
+    ]),
+    {
+      qty: '0.1',
+      amt: '1.01',
+      regionConfirmedQty: '2.125',
+      regionConfirmedAmount: '21.25',
+      provinceConfirmedQty: '15.125',
+      provinceConfirmedAmount: '3571.25',
+      areaConfirmedQty: null,
+      areaConfirmedAmount: null,
+      categoryConfirmedQty: null,
+      categoryConfirmedAmount: null,
+    },
+  );
+});
+
+test('copied workbench exports monthly added SKUs without a correction baseline', () => {
+  for (const corrBaseQty of [null, undefined]) {
+    const result = aggregateSalesPlanExportAmounts(
+      { versionId: 'version-1', skuCount: 2, orderType: 'M' },
+      [sku('01'), addedSku({ corrBaseQty })],
+    );
+    assert.equal(result.regionConfirmedQty, '2.125');
+    assert.equal(result.regionConfirmedAmount, '21.25');
+    assert.equal(result.provinceConfirmedQty, '15.125');
+    assert.equal(result.provinceConfirmedAmount, '3571.25');
+  }
+  for (const orderType of [undefined, 'unknown']) {
+    assert.throws(
+      () =>
+        aggregateSalesPlanExportAmounts({ versionId: 'version-1', skuCount: 2, orderType }, [
+          sku('01'),
+          addedSku(),
+        ]),
+      /Incomplete or invalid sales-plan node amounts/,
+    );
+  }
+});
+
+test('copied workbench rejects unread node fields and unproven empty contributions', () => {
+  const row = { versionId: 'version-1', skuCount: 1, orderType: 'Z' };
+  for (const overrides of [
+    { categoryConfirmedQty: undefined },
+    { categoryConfirmedAmount: undefined },
+    { categoryConfirmedQty: undefined, categoryConfirmedAmount: undefined },
+    { provinceConfirmedQty: null },
+    { provinceConfirmedAmount: null },
+    { provinceConfirmedQty: 'NaN' },
+    { provinceConfirmedAmount: '1e3' },
+    { provinceConfirmedAmount: '' },
+  ]) {
+    assert.throws(
+      () => aggregateSalesPlanExportAmounts(row, [addedSku(overrides)]),
+      /Incomplete or invalid sales-plan node amounts/,
+    );
+  }
+  for (const overrides of [
+    { baseQty: '1' },
+    { corrBaseQty: '1' },
+    { corrBaseQty: undefined },
+    { qty: '1' },
+    { amtBase: '1' },
+    { amt: '1' },
+    { baseQty: undefined },
+  ]) {
+    assert.throws(
+      () =>
+        aggregateSalesPlanExportAmounts({ ...row, skuCount: 2 }, [sku('01'), addedSku(overrides)]),
+      /Incomplete or invalid sales-plan node amounts/,
+    );
+  }
+});
+
 test('copied workbench preserves zero confirmation and rejects incomplete or mismatched export rows', () => {
   const row = { versionId: 'version-1', skuCount: 2 };
   const result = aggregateSalesPlanExportAmounts(
@@ -110,7 +212,6 @@ const detail = {
 };
 
 test('copied action projection does not infer write permission from readable plans', () => {
-  // 审批身份只看账号角色：角色编码（或中文名）决定能进哪些节点，其它来源一律不发身份。
   assert.deepEqual(salesPlanStagesForRoles(), []);
   assert.deepEqual(salesPlanStagesForRoles([{ code: 'sales-plan:plan:approve' }]), []);
   assert.deepEqual(salesPlanStagesForRoles([{ code: 'sales_plan_province_approver' }]), [
@@ -211,7 +312,7 @@ test('approval identity comes from the account role, and a notification never gr
   assert.equal(salesPlanAccessForRow(row, value), undefined);
   assert.equal(salesPlanAccessForRow(row, value, ['region'])?.approvalRole, 'region');
   assert.equal(salesPlanAccessForRow(row, value, ['region'], 'province'), undefined);
-  // 通知只是提醒：哪怕服务端派了同版本任务，也不授予审批身份。
+
   const assigned = {
     ...value,
     workflowApproval: { versionId: 'v', notificationId: 'n', instanceId: 'i', actionable: true },
@@ -232,14 +333,13 @@ for (const [typeCode, status, actor, wrong] of [
       currentVersion: { id: 'v', planId: 'p', status, planTypeCode: typeCode, effective: true },
     };
     const granted = [actor];
-    // 角色决定身份，数据权限决定明细：只要有这个节点的角色就是审批人，不再按「这行当前停在哪个节点」卡一遍，
-    // 表里看得见的行都能提交或退回；写权限最终由 GEA 按组织、角色、版本和状态校验。
+
     assert.deepEqual(salesPlanAccessForRow(row, value, granted)?.allowedActions, [
       'APPROVE',
       'REJECT',
     ]);
     assert.equal(salesPlanAccessForRow(row, value, [wrong])?.approvalRole, wrong);
-    // 没有角色就没有身份；显式指定的节点也必须在这个账号的角色里。
+
     assert.equal(salesPlanAccessForRow(row, value, []), undefined);
     assert.equal(salesPlanAccessForRow(row, value, granted, wrong), undefined);
     assert.equal(

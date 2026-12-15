@@ -21,7 +21,7 @@ export function sourceAmount(value) {
   const [whole, fraction = ''] = raw.split('.');
   return whole + '.' + fraction.padEnd(2, '0');
 }
-export function sumSourceAmounts(rows, field) {
+export function sumSourceAmounts(rows, field, missingAsZero = false) {
   let cents = 0n,
     missing = 0,
     known = 0;
@@ -38,5 +38,9 @@ export function sumSourceAmounts(rows, field) {
   }
   const digits = (cents < 0n ? -cents : cents).toString().padStart(3, '0');
   const total = `${cents < 0n ? '-' : ''}${digits.slice(0, -2)}.${digits.slice(-2)}`;
-  return { amount: known && !missing ? total : null, knownAmount: known ? total : null, missing };
+  return {
+    amount: missingAsZero || (known && !missing) ? total : null,
+    knownAmount: known ? total : null,
+    missing,
+  };
 }

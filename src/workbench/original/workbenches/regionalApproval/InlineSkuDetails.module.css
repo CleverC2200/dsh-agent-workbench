@@ -44,8 +44,8 @@
   z-index: 1;
   background: var(--bg-2);
   text-align: right;
-  font-size: 9px;
-  font-weight: 800;
+  font-size: var(--workbench-list-font-size, 12px);
+  font-weight: 700;
   line-height: 1.35;
   white-space: nowrap;
 }
@@ -56,6 +56,8 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  font-size: var(--workbench-list-font-size, 12px);
+  font-weight: 400;
 }
 .table td:first-child {
   text-align: left;
@@ -70,6 +72,11 @@
 .sku {
   display: block;
   font-weight: 500;
+}
+.skuCategory {
+  margin-inline-start: 8px;
+  color: var(--text-secondary);
+  font-weight: 400;
 }
 .description {
   display: block;
@@ -90,7 +97,7 @@
   padding-right: 0;
   text-align: right;
 }
-/* 暂存状态贴在改过的数字下方，只撑高自己这一行，不挤占或遮挡其他列。 */
+
 .quantityCell {
   display: flex;
   flex-direction: column;
@@ -141,4 +148,38 @@
 .viewport:focus-visible {
   outline: 2px solid rgb(var(--primary-6));
   outline-offset: 2px;
+}
+
+.viewport > .correctionTable {
+  min-width: 720px;
+}
+
+.additionEditor {
+  padding: 8px 12px;
+}
+
+.additionForm,
+.additionRows li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+
+.additionForm label {
+  display: grid;
+  gap: 4px;
+}
+
+.additionForm input {
+  max-width: 14em;
+  font: inherit;
+}
+
+.additionRows {
+  display: grid;
+  gap: 4px;
+  margin-block: 8px 0;
+  padding-inline-start: 0;
+  list-style: none;
 }

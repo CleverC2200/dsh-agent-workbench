@@ -1,3 +1,4 @@
+import { PlanPagination } from '../../../shared/plan-pagination';
 import { useState } from 'react';
 import { ArrowRight, Check, ChevronDown, LayoutGrid, List } from 'lucide-react';
 import './warning-views.css';
@@ -24,7 +25,6 @@ export type WarningEvent = {
   evidence?: string;
 };
 
-const pageSize = 12;
 const statusOptions = [
   ['all', '全部状态'],
   ['active', '异常中'],
@@ -106,6 +106,7 @@ export function WarningViews({
   onDetail: (item: WarningEvent) => void;
 }) {
   const [view, setView] = useState<'tiles' | 'list'>('tiles');
+  const [pageSize, setPageSize] = useState(12);
   const [page, setPage] = useState(0);
   const [filter, setFilter] = useState('active');
   const filteredItems =
@@ -245,28 +246,18 @@ export function WarningViews({
         </div>
       )}
       {filteredItems.length > 0 && (
-        <nav className="warning-pagination" aria-label="预警分页">
-          <span>每页 {pageSize} 条</span>
-          <div>
-            <button
-              type="button"
-              disabled={currentPage === 0}
-              onClick={() => setPage(currentPage - 1)}
-            >
-              上一页
-            </button>
-            <span aria-live="polite">
-              {currentPage + 1} / {pageCount}
-            </span>
-            <button
-              type="button"
-              disabled={currentPage === pageCount - 1}
-              onClick={() => setPage(currentPage + 1)}
-            >
-              下一页
-            </button>
-          </div>
-        </nav>
+        <PlanPagination
+          ariaLabel="预警分页"
+          totalCount={filteredItems.length}
+          page={currentPage + 1}
+          pageSize={pageSize}
+          loading={false}
+          onPageChange={(n) => setPage(n - 1)}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(0);
+          }}
+        />
       )}
     </div>
   );

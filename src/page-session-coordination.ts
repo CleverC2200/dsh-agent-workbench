@@ -23,7 +23,6 @@ export type PageSessionRestore = (
   expected?: Pick<DocumentSession, 'preset' | 'cwd' | 'subject'>,
 ) => Promise<void>;
 
-/** Page associations borrow Core Sessions. GEA remains the only identity authority. */
 export function usePageSessionCoordination({
   ctx,
   workbench,
@@ -105,7 +104,6 @@ export function usePageSessionCoordination({
     } catch (failure: unknown) {
       if (!signal.aborted) setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
-      // A late completion cannot clear the next intent's busy state.
       if (pending.current === flight) {
         pending.current = undefined;
         setBusy(false);
@@ -191,13 +189,13 @@ export function usePageSessionCoordination({
     }
     await runSelection(ownerSignal, async (signal) => {
       const requested = await resourceWorkspace(host, signal, cwd ?? selection?.cwd ?? currentCwd);
-      const { path: directory } = await host.workspace(requested);
+      const workspace = await host.workspace(requested);
+      const directory = workspace.path;
       signal.throwIfAborted();
       let cached = reuse
         ? workbench.selectionFor(page.id, interpreterId ?? null, identity.scope, directory)
         : undefined;
-      // Host scope changes across restarts. Reopen the same subject's retained
-      // Session through the public owner, which validates its preset and cwd.
+
       if (
         !cached &&
         reuse &&
@@ -220,7 +218,7 @@ export function usePageSessionCoordination({
           !interpreters.some((row) => row.id === interpreterId)
         )
           throw Error('PAGE_INTERPRETER_UNAVAILABLE');
-        await selectResource(host, interpreterId!, signal, directory, (selected) =>
+        await selectResource(host, interpreterId!, signal, workspace, (selected) =>
           associate(selected, signal),
         );
       }
@@ -233,7 +231,6 @@ export function usePageSessionCoordination({
       return;
     }
     await runSelection(undefined, async (signal) => {
-      // Borrow the current Core Workspace before requesting another directory.
       const cwd = await resourceWorkspace(host, signal, selection?.cwd ?? currentCwd);
       const { workspaceId } = await host.workspace(cwd);
       signal.throwIfAborted();
@@ -278,7 +275,7 @@ export function usePageSessionCoordination({
     resourceRows.current = [];
     resourceRowsOwner.current = undefined;
     const owner = identity.scope + '\0' + page.resourceId;
-    // Restored presentation discovers choices; an explicit page/resource action starts its Session.
+
     const prepare =
       ((!selection && !restoredWithoutSession) ||
         (selection &&
@@ -358,7 +355,6 @@ export function usePageSessionCoordination({
   };
 }
 
-/** Restore only an actual Core projection; a missing or mismatched Session is never replaced. */
 export function createPageSessionRestorer({
   ctx,
   workbench,
@@ -388,7 +384,6 @@ export function createPageSessionRestorer({
   };
 }
 
-/** Keep navigation intent for the UI lifetime, even when Core remounts its Documents seat. */
 export function createPageSessionNavigation({
   workbench,
   restore,
@@ -427,7 +422,6 @@ export function createPageSessionNavigation({
         return;
       }
       if (recovery.resourceId) {
-        // Presentation memory supplies a hint; recovery waits for GEA's current identity.
         const account = identity();
         if (account?.state !== 'confirmed' || account.error || account.pagesReady === false) return;
         if (
@@ -474,12 +468,15 @@ export function createPageSessionNavigation({
       const target = workbench.takeHistoryTarget(sessionId);
       if (!target) {
         const state = workbench.getSnapshot();
+        const keepsPresentationOnStartup =
+          state.restoredWithoutSession ||
+          (state.selectedDocument?.kind === 'native' && state.selectedDocument.resourceId);
         if (
           (state.selection && state.selection.sessionId !== sessionId) ||
           (changed &&
             state.selectedDocument &&
             !state.selection &&
-            !(firstSession && state.restoredWithoutSession))
+            !(firstSession && keepsPresentationOnStartup))
         )
           workbench.leaveDocument();
         return;

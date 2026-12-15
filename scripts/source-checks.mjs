@@ -76,7 +76,7 @@ export async function sourceChecks(result, phase) {
     selected.sourceWindow ||
     selected.build ||
     selected.files.some((file) => Object.values(lanes).some((lane) => file in lane));
-  const staticChecks = joint ? [] : ['check:knowledge', 'lint', 'format:check'];
+  const staticChecks = joint ? [] : ['check:knowledge', 'check:comments', 'lint', 'format:check'];
   let upstreams = 'none';
   if (repo === 'dsh-gea-plugin' || joint)
     upstreams = typecheck || joint ? 'artifacts' : selected.upstreams;
@@ -328,8 +328,14 @@ export async function sourceChecks(result, phase) {
     }
   }
   const nodeFiles = plan.files.filter((file) => !file.endsWith('.ts'));
-  if (nodeFiles.length)
-    run(process.execPath, ['--expose-internals', '--test', '--test-concurrency=1', ...nodeFiles]);
+  if (nodeFiles.length) {
+    if (repo === 'dsh-gea-plugin' && json(resolve(root, 'package.json')).scripts?.['test:source'])
+      run(process.execPath, ['--run', 'test:source', '--', ...nodeFiles], root, {
+        DSH_TEST_WORKBENCH: workbench,
+      });
+    else
+      run(process.execPath, ['--expose-internals', '--test', '--test-concurrency=1', ...nodeFiles]);
+  }
   const vitestFiles = plan.files.filter((file) => file.endsWith('.ts'));
   if (vitestFiles.length)
     run('corepack', [

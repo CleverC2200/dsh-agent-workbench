@@ -1,16 +1,37 @@
+import { categoryHistoryMonths } from '../static/mps/source/category-history-periods.js';
+import { categorySourceInputs } from '../static/mps/source/category-source-inputs.js';
 import test from 'node:test';
 import {
   workflowDraft as draft,
   workflowPerformanceInput,
+  confirmNoExistingInventoryMovements,
 } from './helpers/mps-workflow-fixture.mjs';
 import assert from 'node:assert/strict';
+import { buildPlanSources } from '../static/mps/source/plan-inputs.js';
 import { build } from 'esbuild';
 import { mpsComputePlugin } from '../scripts/mps-compute-build.mjs';
-import {
+
+const compiled = await build({
+  stdin: {
+    contents:
+      "export {buildMpsWorkflow,createMpsWorkflowPreview} from './static/mps/source/workflow-inputs.js'; export {summarizeEvaluation,planContext,workflowContextPreview} from './static/mps/source/evaluation-view.js';",
+    resolveDir: process.cwd(),
+  },
+  plugins: [await mpsComputePlugin()],
+  bundle: true,
+  write: false,
+  platform: 'browser',
+  format: 'esm',
+});
+const {
+  buildMpsWorkflow,
+  createMpsWorkflowPreview,
   summarizeEvaluation,
   planContext,
   workflowContextPreview,
-} from '../static/mps/source/evaluation-view.js';
+} = await import(
+  'data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64')
+);
 
 test('产销存汇总保留已知小计、真实零值与缺项，并隔离基地和月份', () => {
   const groups = summarizeEvaluation([
@@ -26,18 +47,6 @@ test('产销存汇总保留已知小计、真实零值与缺项，并隔离基�
   assert.equal(groups.find((row) => row.base === '乙').metrics.demand.value, 0);
   assert.equal(groups.find((row) => row.month === '2027-01').metrics.demand.value, null);
 });
-
-const compiled = await build({
-  entryPoints: ['static/mps/source/workflow-inputs.js'],
-  plugins: [await mpsComputePlugin()],
-  bundle: true,
-  write: false,
-  platform: 'browser',
-  format: 'esm',
-});
-const { buildMpsWorkflow } = await import(
-  'data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64')
-);
 
 function partialDemandFixture() {
   const source = draft();
@@ -66,24 +75,27 @@ function partialDemandFixture() {
   source.historicalIndicatorsRead = { status: 'ready', month: source.month };
   source.historicalIndicators = {
     periods: [2023, 2024, 2025].map((year) => ({
-      rows: [7, 8, 9, 10, 11, 12, 13, 14].map((month) => ({
-        维度类型: '基地+大类',
+      rows: categoryHistoryMonths(`${year}-11`).map((month) => ({
+        维度类型: '基地+产品',
         基地: '甲',
         大类: '点心',
-        维度值: '点心',
-        月份: `${year + Math.floor((month - 1) / 12)}-${String(((month - 1) % 12) + 1).padStart(2, '0')}`,
+        维度值: 'A',
+        粒度状态: '唯一',
+        月份: month,
         月发货数量: 100,
         上年同期发货数量: 100,
         上月发货数量: 100,
-        全国维度财年发货数量: 1200,
-        财年: String(year),
+        全国维度财年发货数量: 999999,
+        基地维度财年发货数量: 1200,
+        财年: `${Number(month.slice(0, 4)) - (Number(month.slice(5)) < 7 ? 1 : 0)}财年`,
       })),
     })),
     annual: {
       rows: ['2026-11', '2026-12', '2027-01', '2027-02'].map((month) => ({
         月份: month,
         大类: '点心',
-        基地: '全国',
+        基地: '甲',
+        产品编码: 'A',
         数量: 100,
       })),
     },
@@ -97,12 +109,39 @@ function partialDemandFixture() {
     sourceKind: 'business',
     source: '真实来源测试替身',
     rows: [
-      { base: '甲', code: 'A', category: '点心', fin: 100, end: 0 },
-      { base: '乙', code: 'B', category: '点心', fin: null, end: null, missingFields: ['prepped'] },
+      { base: '甲', code: 'A', category: '点心', fin: 100, shipped: 100, end: 0 },
+      {
+        base: '乙',
+        code: 'B',
+        category: '点心',
+        fin: null,
+        shipped: null,
+        end: null,
+        missingFields: ['prepped'],
+      },
     ],
   };
   return { source, snapshot };
 }
+
+test('查看评估当月发货时仍使用同版本统计基月快照计算需求和期初库存', () => {
+  const { source, snapshot } = partialDemandFixture();
+  source.shipment = { cutoff: '2026-11-19', calculationCutoff: '2026-10-31' };
+  snapshot.rows[0].end = 75;
+  const result = buildMpsWorkflow(source, null, snapshot);
+  assert.equal(result.categoryComputation.rows[0].shipment, 100);
+  assert.equal(
+    result.rows.find((row) => row.base === '甲' && row.code === 'A').openingInventory,
+    75,
+  );
+  source.shipment.calculationCutoff = '2026-10-30';
+  const stale = buildMpsWorkflow(source, null, snapshot);
+  assert.equal(stale.categoryComputation.rows[0].shipment, null);
+  assert.equal(
+    stale.rows.find((row) => row.base === '甲' && row.code === 'A').openingInventory,
+    null,
+  );
+});
 
 test('待定发货单品隔离后，同范围的基数、提报和历史继续计算并传入后续需求', () => {
   const { source, snapshot } = partialDemandFixture();
@@ -115,6 +154,20 @@ test('待定发货单品隔离后，同范围的基数、提报和历史继续�
   assert.equal(result.categoryComputation.shipmentScope.excluded.length, 1);
   assert.equal(result.categoryComputation.rows[0].coverage, 'partial');
   assert.equal(result.categoryComputation.bases[0].actual, 300);
+  assert.deepEqual(
+    result.demandDiagnostics.map((row) => [
+      row.expected,
+      row.computed,
+      row.includedShipments,
+      row.excludedShipments,
+    ]),
+    [
+      [1, 1, 1, 1],
+      [1, 1, 1, 1],
+      [1, 1, 1, 1],
+      [1, 1, 1, 1],
+    ],
+  );
   assert.equal(
     result.rows.find((row) => row.month === source.month && row.code === 'A').demand,
     110,
@@ -123,14 +176,44 @@ test('待定发货单品隔离后，同范围的基数、提报和历史继续�
   assert.equal(result.excludedShipments[0].code, 'B');
   assert.deepEqual(source, untouched);
   snapshot.rows[0].fin = 0;
+  snapshot.rows[0].shipped = 0;
   assert.equal(buildMpsWorkflow(source, null, snapshot).categoryComputation.rows[0].shipment, 0);
   snapshot.draftId = 'other-version';
   assert.equal(buildMpsWorkflow(source, null, snapshot).categoryComputation.rows[0].shipment, null);
 });
 
-test('partial 全国SKU无法裁剪时隔离该SKU全部基地，全待定不生成零需求', () => {
+test('可确认大类的池外来源保留大类数量，未知大类原值只在来源明细', () => {
+  const { source } = partialDemandFixture();
+  const main = source.historicalIndicators.periods[0].rows[0];
+  source.historicalIndicators.periods[0].rows.push(
+    { ...main, 维度值: '仅大类', 基地: '', 月发货数量: 12 },
+    { ...main, 维度值: '未归属', 基地: '', 大类: '未知', 月发货数量: 30 },
+  );
+  const { history, readSourceRows } = categorySourceInputs(source);
+  assert.ok(
+    history.some(
+      (row) => row['月份'] === main['月份'] && row['基地'] === '甲' && row['月发货数量'] === 100,
+    ),
+  );
+  assert.ok(
+    history.some(
+      (row) =>
+        row['月份'] === main['月份'] &&
+        row['基地'] === '' &&
+        row['大类'] === '点心' &&
+        row['月发货数量'] === 12,
+    ),
+  );
+  assert.ok(
+    readSourceRows().some(
+      (row) => row['产品编码'] === '未归属' && row['大类'] === '' && row['原始来源数量'] === 30,
+    ),
+  );
+});
+
+test('全国SKU来源无法裁剪时单列异常，已匹配基地继续试算', () => {
   const { source, snapshot } = partialDemandFixture();
-  snapshot.rows.push({ base: '甲', code: 'B', category: '点心', fin: 10, end: 0 });
+  snapshot.rows.push({ base: '甲', code: 'B', category: '点心', fin: 10, shipped: 10, end: 0 });
   for (const period of source.sourceChecks.periods)
     for (const part of ['history', 'report'])
       period[part].rows.forEach((row) => {
@@ -139,11 +222,12 @@ test('partial 全国SKU无法裁剪时隔离该SKU全部基地，全待定不生
   const result = buildMpsWorkflow(source, null, snapshot).categoryComputation;
   assert.equal(result.bases[0].actual, 300);
   assert.equal(result.bases[0].plan, 375);
-  assert.equal(result.shipmentScope.excluded.filter((row) => row.code === 'B').length, 2);
-  assert.ok(result.shipmentScope.excluded.some((issue) => issue.missing.join().includes('缺基地')));
+  assert.equal(result.shipmentScope.excluded.filter((row) => row.code === 'B').length, 1);
+  assert.ok(result.shipmentScope.issues.some((issue) => issue.missing.join().includes('缺基地')));
   assert.equal(source.sourceChecks.periods[0].history.rows[1]['数量'], 1000);
   snapshot.rows.forEach((row) => {
     row.fin = null;
+    row.shipped = null;
   });
   assert.ok(
     buildMpsWorkflow(source, null, snapshot).categoryComputation.rows.every(
@@ -152,8 +236,172 @@ test('partial 全国SKU无法裁剪时隔离该SKU全部基地，全待定不生
   );
 });
 
+test('需求诊断逐类月区分大类缺输入、拆分缺依据与完整有效零，并保留M+4参考', () => {
+  const { source, snapshot } = partialDemandFixture();
+  source.products = source.products.slice(0, 1);
+  source.report = source.report.slice(0, 1);
+  snapshot.rows = snapshot.rows.slice(0, 1);
+  const complete = buildMpsWorkflow(source, null, snapshot);
+  assert.deepEqual(
+    complete.demandDiagnostics.map((row) => [row.month, row.status, row.expected, row.computed]),
+    [
+      ['2026-11', 'complete', 1, 1],
+      ['2026-12', 'complete', 1, 1],
+      ['2027-01', 'complete', 1, 1],
+      ['2027-02', 'complete', 1, 1],
+    ],
+  );
+  assert.equal(complete.demandDiagnostics[0].sourceQuantity, 110);
+  assert.equal(complete.demandDiagnostics[3].inventoryReference, true);
+  source.adjustments = {
+    quantities: [
+      { kind: 'base-sku', month: '2027-02', category: '点心', base: '甲', code: 'A', quantity: 25 },
+    ],
+  };
+  const adjusted = buildMpsWorkflow(source, null, snapshot);
+  assert.equal(adjusted.demandDiagnostics[3].sourceQuantity, 100);
+  assert.equal(adjusted.demandDiagnostics[3].effectiveQuantity, 25);
+  assert.equal(adjusted.demandDiagnostics[3].status, 'complete');
+  delete source.adjustments;
+  const noShipment = buildMpsWorkflow(source);
+  assert.equal(noShipment.demandDiagnostics[0].status, 'category-demand-missing');
+  assert.match(noShipment.demandDiagnostics[0].reason, /2026-10.*发货/);
+  source.products[0]['老品编码'] = 'OLD';
+  source.productRaw = [
+    { material_code: 'A', target_base: '甲', replacement_material_code: 'OLD', replace_num: null },
+  ];
+  const outsidePool = buildMpsWorkflow(source, null, snapshot);
+  assert.equal(outsidePool.demandDiagnostics[0].status, 'complete');
+  assert.equal(outsidePool.demandDiagnostics[0].effectiveQuantity, 110);
+  source.products.push({ ...source.products[0], 产品编码: 'OLD', 老品编码: '' });
+  source.productRaw.push({ material_code: 'OLD', target_base: '甲' });
+  source.report.push({ 月份: source.month, 基地: '甲', 产品编码: 'OLD', 月初数量: 0 });
+  source.historyAnnual.periods[0].rows.push({ 基地: '甲', 产品编码: 'OLD', 数量: 0 });
+  snapshot.rows.push({ base: '甲', code: 'OLD', category: '点心', fin: 0, shipped: 0, end: 0 });
+  const withDefaultFactor = buildMpsWorkflow(source, null, snapshot);
+  assert.equal(withDefaultFactor.rows.find((row) => row.code === 'A').historyFactor, 1);
+  assert.equal(withDefaultFactor.demandDiagnostics[0].status, 'complete');
+  source.categoryDemand = complete.categoryRows.map(({ month, category, quantity }) => ({
+    month,
+    category,
+    quantity,
+  }));
+  source.report = [];
+  source.historyAnnual.periods[0].rows = [];
+  const noSplit = buildMpsWorkflow(source, null, snapshot);
+  assert.equal(noSplit.demandDiagnostics[0].sourceQuantity, 110);
+  assert.equal(noSplit.demandDiagnostics[0].status, 'split-basis-missing');
+  assert.equal(noSplit.demandDiagnostics[0].unallocatedQuantity, 110);
+  assert.match(noSplit.demandDiagnostics[0].reason, /未分配/);
+  assert.deepEqual(
+    noSplit.demandDiagnostics[0].firstMissing.map((row) => [row.base, row.code, row.month]),
+    [
+      ['甲', 'A', '2026-11'],
+      ['甲', 'OLD', '2026-11'],
+    ],
+  );
+  source.categoryDemand = complete.months.map((month) => ({
+    month,
+    category: '点心',
+    quantity: 0,
+  }));
+  const zero = buildMpsWorkflow(source, null, snapshot);
+  assert.ok(
+    zero.demandDiagnostics.every((row) => row.status === 'complete' && row.effectiveQuantity === 0),
+  );
+});
+
+test('需求诊断保留第一处读取失败原因，模型变化不回填有效需求或M+4参考', () => {
+  const { source, snapshot } = partialDemandFixture();
+  source.products = source.products.slice(0, 1);
+  source.report = source.report.slice(0, 1);
+  snapshot.rows = snapshot.rows.slice(0, 1);
+  const before = buildMpsWorkflow(source, null, snapshot);
+  source.forecast = [
+    { 月份: '2026-11', 基地: '甲', 产品编码: 'A', 数量: 999999 },
+    { 月份: '2026-12', 基地: '甲', 产品编码: 'A', 数量: 0 },
+  ];
+  source.forecastRead = { status: 'ready', month: source.month };
+  const changed = buildMpsWorkflow(source, null, snapshot);
+  assert.deepEqual(changed.demandDiagnostics, before.demandDiagnostics);
+  assert.deepEqual(
+    changed.rows.map((row) => row.demand),
+    before.rows.map((row) => row.demand),
+  );
+  assert.equal(changed.categoryComparisons[0].forecast['2026-11'].quantity, 999999);
+  source.sourceChecksRead = { status: 'failed', month: source.month, error: 'BI范围查询拒绝' };
+  source.historicalIndicatorsRead = {
+    status: 'failed',
+    month: source.month,
+    error: '年度计划读取超时',
+  };
+  const failed = buildMpsWorkflow(source, null, snapshot);
+  assert.equal(failed.demandDiagnostics[0].status, 'category-demand-missing');
+  assert.match(failed.demandDiagnostics[0].reason, /BI范围查询拒绝/);
+  assert.match(failed.demandDiagnostics[2].reason, /年度计划读取超时/);
+  assert.equal(failed.rows[0].demand, null);
+  source.forecastRead = { status: 'failed', month: source.month, error: '模型读取失败' };
+  assert.deepEqual(
+    buildMpsWorkflow(source, null, snapshot).demandDiagnostics,
+    failed.demandDiagnostics,
+  );
+});
+
+test('大类上游缺项在序列化诊断中按类月保留，所有基地SKU断点仍可定位', () => {
+  const { draft: source } = workflowPerformanceInput(20);
+  delete source.categoryDemand;
+  const reason = '历史源读取拒绝-诊断回归';
+  source.historicalIndicatorsRead = { status: 'failed', month: source.month, error: reason };
+  const result = buildMpsWorkflow(source);
+  for (const row of result.demandDiagnostics) {
+    assert.equal(row.status, 'category-demand-missing');
+    assert.equal(row.sourceQuantity, null);
+    assert.equal(row.expected, 20);
+    assert.equal(row.missing, 20);
+    assert.equal(row.firstMissing.length, 20);
+    assert.deepEqual(
+      row.firstMissing.map((leaf) => [leaf.base, leaf.code, leaf.month]),
+      source.products.map((product) => [product['基地'], product['产品编码'], row.month]),
+    );
+    assert.match(row.reason, /历史源读取拒绝-诊断回归/);
+    assert.ok(
+      JSON.stringify(row).split(reason).length - 1 <= 2,
+      '同一上游异常不得随基地SKU数重复序列化',
+    );
+  }
+});
+
+test('执行评估集中保留全部大类上游原因，逐SKU问题经序列化仍可追溯', () => {
+  const { draft: source, shipment, evaluation } = workflowPerformanceInput(20);
+  delete source.categoryDemand;
+  const reason = '历史源读取拒绝-评估报告回归';
+  source.historicalIndicatorsRead = { status: 'failed', month: source.month, error: reason };
+  const result = buildMpsWorkflow(source, null, shipment, evaluation);
+  const plan = structuredClone(result.plan);
+  const issues = plan.reportIssues.filter((row) => row.kind === '缺有效需求');
+  assert.equal(issues.length, 60);
+  assert.equal(JSON.stringify(plan).split(reason).length - 1, 1);
+  for (const issue of issues) {
+    assert.equal(issue.demand, null);
+    const group = plan.reportCauseGroups.find((group) => group.id === issue.causeGroupId);
+    assert.equal(group.month, issue.month);
+    assert.equal(group.category, issue.productCategory);
+    assert.ok(
+      group.causeIds.some((id) =>
+        plan.reportCauses.find((cause) => cause.id === id).reason.includes(reason),
+      ),
+    );
+  }
+});
+
 test('新版源老品与保留人工关系不一致时，历史参考系数未知而非一', () => {
   const source = draft();
+  source.products.push({
+    ...source.products[0],
+    基地: '甲',
+    产品编码: 'EDITED-OLD',
+    大类: '历史参考',
+  });
   source.products[0]['老品编码'] = 'EDITED-OLD';
   source.productRaw = [
     {
@@ -181,7 +429,7 @@ test('部分范围求解和对照显式保留范围，完整总量未知而已�
     status: 'partial',
   });
   sample.shipment.rows.forEach((row, index) =>
-    Object.assign(row, { fin: index ? null : 10, category: '点心' }),
+    Object.assign(row, { fin: index ? null : 10, shipped: index ? null : 10, category: '点心' }),
   );
   const result = buildMpsWorkflow(
     sample.draft,
@@ -263,7 +511,7 @@ test('ODM占位产能不进入内部资源，明确收货标签形成外部计�
   assert.equal(total.load, 1);
 });
 
-test('ODM来源与自产标签冲突可导出人工修正说明，不能伪造内部排产或默认到货', () => {
+test('ODM产能来源缺收货关系时，常规产线继续计算且不生成虚假ODM量', () => {
   const sample = workflowPerformanceInput(1);
   sample.relations = {
     sources: {
@@ -288,15 +536,12 @@ test('ODM来源与自产标签冲突可导出人工修正说明，不能伪造�
     sample.shipment,
     sample.evaluation,
   ).plan;
-  assert.ok(plan.rows.every((row) => row.mainPlan === 0 && row.odmArrival === null));
-  const issue = plan.reportIssues.find((row) => row.kind === 'ODM来源冲突');
-  assert.ok(issue.blocking);
-  assert.match(issue.reason, /自产品/);
-  assert.match(issue.action, /人工确认/);
-  assert.match(issue.sourceFields, /transfer_tag/);
+  assert.ok(plan.rows.some((row) => row.mainPlan > 0));
+  assert.equal(plan.odmArrivals.length, 0);
+  assert.match(plan.issues.join(''), /缺有效ODM收货关系/);
 });
 
-test('产品老品编码接入历史参考并建立老品所在基地的新品拆分范围', () => {
+test('产品老品编码接入同基地历史参考，其他基地老品不扩张产品范围', () => {
   const source = draft();
   source.products[0]['老品编码'] = 'OLD';
   source.historyAnnual.periods[0].rows.push(
@@ -307,26 +552,36 @@ test('产品老品编码接入历史参考并建立老品所在基地的新品�
   const result = buildMpsWorkflow(source);
   const row = result.rows.find((row) => row.base === '甲' && row.code === 'A');
   assert.equal(row.historyCode, 'OLD');
-  assert.equal(row.historyQuantity, 100);
+  assert.equal(row.historyQuantity, 60);
   assert.equal(
-    result.rows.find((row) => row.base === '丙' && row.code === 'A').historyQuantity,
-    20,
+    result.rows.some((row) => row.base === '丙' && row.code === 'A'),
+    false,
   );
+  assert.ok(result.poolExceptions.history.some((row) => row.base === '甲' && row.code === 'OLD'));
+  assert.equal(result.poolExceptions.history.find((row) => row.base === '丙').quantity, 20);
   assert.deepEqual(source.historyAnnual, raw);
   const solved = buildMpsWorkflow(source, null, null, {
     weights: { rows: [{ material_code: 'A', channel_name: '经销商', ton_per_piece: 0.1 }] },
   });
-  assert.ok(solved.plan.rows.find((row) => row.base === '丙' && row.code === 'A').demandTons > 0);
+  assert.ok(solved.plan.rows.find((row) => row.base === '甲' && row.code === 'A').demandTons > 0);
   assert.ok(
     !solved.plan.rows
-      .find((row) => row.base === '丙' && row.code === 'A')
+      .find((row) => row.base === '甲' && row.code === 'A')
       .planMissing.includes('缺唯一有效件吨系数'),
   );
 });
 
-test('业务版本缺源周转天数临时按零参与，原始缺项保留且人工补充值优先', () => {
+test('源周转天数读取成功但无值时默认按0天，人工补充后重新计算', () => {
   const source = draft();
+  source.constraints.safetyDays = [{ base: '甲', days: 99 }];
+  const local = buildMpsWorkflow(source, null);
+  assert.ok(local.rows.length > 0);
+  assert.ok(local.rows.every((row) => row.safetyDays === null && row.targetInventory === null));
   source.productSource = 'business';
+  source.products = source.products.map((row, index) => ({
+    ...row,
+    基地: index === 0 ? '甲' : '乙',
+  }));
   source.productsRead = { status: 'ready' };
   source.inventoryTargetsRead = { status: 'ready' };
   let result = buildMpsWorkflow(source, null);
@@ -365,8 +620,9 @@ test('公开Manage source导出驱动页面归一化，收入缺失不阻断数�
   assert.equal(monthly.rows[0].reportQuantity, 30);
   source.reportRead = { status: 'failed', error: '无权限' };
   const denied = buildMpsWorkflow(source);
-  assert.equal(denied.rows[0].demand, null);
-  assert.match(denied.rows[0].missing.demand.join(''), /无权限/);
+  assert.equal(denied.rows[0].demand, 72);
+  assert.equal(denied.rows[0].reportQuantity, null);
+  assert.match(denied.missing.join(''), /无权限/);
 });
 
 test('仅同版同月非演示结存进入期初，空白不变0，原型产品不进入后续', () => {
@@ -379,7 +635,10 @@ test('仅同版同月非演示结存进入期初，空白不变0，原型产品�
     status: 'ready',
     rows: [{ base: '甲', code: 'A', end: -5 }],
   };
-  assert.equal(buildMpsWorkflow(source, null, snapshot).rows[0].openingInventory, -5);
+  assert.equal(buildMpsWorkflow(source, null, snapshot).rows[0].openingInventory, 0);
+  assert.equal(buildMpsWorkflow(source, null, snapshot).rows[0].rawOpeningInventory, -5);
+  snapshot.rows[0] = { ...snapshot.rows[0], end: 0, rawEnd: -5 };
+  assert.equal(buildMpsWorkflow(source, null, snapshot).rows[0].rawOpeningInventory, -5);
   snapshot.draftId = 'v2';
   assert.equal(buildMpsWorkflow(source, null, snapshot).rows[0].openingInventory, null);
   snapshot.draftId = 'v1';
@@ -401,10 +660,12 @@ test('按实际期间撤销失效提报与历史，别月成功或失败不改�
   };
   source.historyAnnual.periods[0].error = '上一财年历史拒权';
   const failed = buildMpsWorkflow(source);
-  assert.equal(failed.rows[0].historyQuantity, null);
+  assert.equal(failed.rows[0].historyQuantity, 0);
+  assert.equal(failed.rows[0].historyAudit.zeroFilled, true);
   assert.equal(failed.rows[0].reportQuantity, 30);
-  assert.equal(failed.rows[0].demand, null);
-  assert.match(failed.rows[0].missing.demand.join(''), /上一财年历史拒权/);
+  assert.equal(failed.rows[0].demand, 36);
+  assert.match(failed.rows[0].historyAudit.reasons.join(''), /上一财年历史拒权/);
+  assert.equal(failed.rows[0].historyShare, null);
   delete source.historyAnnual.periods[0].error;
   source.historyAnnual.periods.push({
     start: '2024-07-01',
@@ -436,7 +697,8 @@ test('产品读取中或失败撤销依赖分类的拆分，但保留独立数�
     assert.equal(row.historyShare, null);
     assert.equal(row.reportQuantity, 30);
     assert.equal(row.historyQuantity, 60);
-    assert.equal(row.openingInventory, -8);
+    assert.equal(row.openingInventory, 0);
+    assert.equal(row.rawOpeningInventory, -8);
     assert.match(row.missing.demand.join(''), status === 'loading' ? /正在读取/ : /产品权限已失效/);
   }
 });
@@ -455,13 +717,15 @@ test('产能与有效结存不能扩充月度需求范围，缺正式归属和�
   };
   const relations = { sources: { sku_capacity: [{ belong_base: '甲', material_code: 'A' }] } };
   const result = buildMpsWorkflow(source, relations, snapshot);
-  assert.deepEqual(result.rows, []);
+  assert.equal(result.rows.length, 6);
+  assert.ok(result.rows.every((row) => ['甲', '乙'].includes(row.base)));
+  assert.equal(result.poolExceptions.other.find((row) => row.base === '郑州').quantity, -8);
   assert.equal(result.scopeCoverage, 'in-scope');
   assert.match(result.missing.join(''), /当前产品明细.*物料编码.*物料组编码/);
   assert.match(result.missing.join(''), /全国覆盖.*实际证明/);
 });
 
-test('空月来源拒权不能随着月度候选为空而消失', () => {
+test('空月来源拒权保留产品清单范围和来源问题', () => {
   const source = draft();
   source.report = [];
   source.history = [];
@@ -469,7 +733,7 @@ test('空月来源拒权不能随着月度候选为空而消失', () => {
   source.reportRead = { periods: { '2026-12': { status: 'failed', error: '十二月提报拒权' } } };
   source.historyAnnual.periods[0].error = '十二月历史读取失败';
   const result = buildMpsWorkflow(source);
-  assert.equal(result.rows.length, 0);
+  assert.equal(result.rows.length, 6);
   assert.match(result.missing.join(''), /2026-12.*十二月提报拒权/);
   assert.match(result.missing.join(''), /2026-12.*十二月历史读取失败/);
   assert.equal(result.summary.requiredProductionTons, null);
@@ -480,7 +744,7 @@ test('M+2调整后的大类有效链进入需求与M+3库存，系统基线和�
   const source = draft();
   source.month = '2026-10';
   source.products = [source.products[0]];
-  source.constraints.safetyDays = [{ base: '甲', days: 5 }];
+  source.constraints.turnoverDays = [{ base: '甲', code: 'A', days: 5 }];
   source.report = ['2026-10', '2026-11', '2026-12'].map((month) => ({
     月份: month,
     基地: '甲',
@@ -546,7 +810,7 @@ test('业务销售提报按基地物料allnum重分当前物料组，旧系列�
   assert.equal(buildMpsWorkflow(source).rows[0].reportShare, 0.3);
 });
 
-test('完整读取后未提报的基地SKU按零计算，读取失败与已有空值不转零', () => {
+test('未提报数量补零仅供核对，占比按完整历史拆分，读取失败与已有空值不转零', () => {
   const source = draft();
   source.reportSource = 'business';
   source.planRatesRead = { status: 'ready', metadata: { partial: false } };
@@ -555,15 +819,15 @@ test('完整读取后未提报的基地SKU按零计算，读取失败与已有�
   ];
   const atB = () => buildMpsWorkflow(source).rows.find((row) => row.code === 'B');
   assert.equal(atB().reportQuantity, 0);
-  assert.equal(atB().reportShare, 0);
+  assert.equal(atB().reportShare, null);
   assert.equal(atB().historyShare, 0.4);
-  assert.equal(atB().demand, 24);
+  assert.equal(atB().demand, 48);
   assert.equal(atB().reportMissingAsZero, true);
   assert.equal(source.planRates.length, 1);
   for (const status of ['loading', 'failed', 'unread']) {
     source.planRatesRead = { status };
     assert.equal(atB().reportQuantity, null);
-    assert.equal(atB().demand, null);
+    assert.equal(atB().demand, 48);
   }
   source.planRatesRead = { status: 'ready', metadata: { partial: true } };
   assert.equal(atB().reportQuantity, null);
@@ -581,7 +845,7 @@ test('完整读取后未提报的基地SKU按零计算，读取失败与已有�
   assert.equal(atB().reportMissingAsZero, false);
 });
 
-test('整类提报为零时仅用历史占比，已有空值和读取失败不能触发历史单路拆分', () => {
+test('整类提报为零仅用历史占比，缺值和失败时也可按完整历史回退', () => {
   const source = draft();
   source.reportSource = 'business';
   source.planRatesRead = { status: 'ready' };
@@ -604,9 +868,9 @@ test('整类提报为零时仅用历史占比，已有空值和读取失败不�
     产品编码: 'A',
     当前维度计划量: null,
   });
-  assert.equal(buildMpsWorkflow(source).rows[0].demand, null);
+  assert.equal(buildMpsWorkflow(source).rows[0].demand, 72);
   source.planRatesRead = { status: 'failed' };
-  assert.equal(buildMpsWorkflow(source).rows[0].demand, null);
+  assert.equal(buildMpsWorkflow(source).rows[0].demand, 72);
 });
 
 test('跨7月仍用评估月所属上一完整财年，后月不切换本轮系数基期', () => {
@@ -628,7 +892,7 @@ test('跨7月仍用评估月所属上一完整财年，后月不切换本轮系�
     9,
   );
   source.historyAnnual.periods = [];
-  assert.equal(buildMpsWorkflow(source).rows[0].historyQuantity, null);
+  assert.equal(buildMpsWorkflow(source).rows[0].historyQuantity, 0);
 });
 
 test('完整财年查询使用起止日期，不落回单月查询', async () => {
@@ -693,7 +957,7 @@ test('评估月源三层系数接入Top1剩余占比，同版三个月使用同�
   source.planRates.find((row) => row['维度类型'] === '物料组+产品' && row['产品编码'] === 'B')[
     '物料组名称'
   ] = '旧源物料组';
-  assert.equal(buildMpsWorkflow(source).rows[0].demand, null);
+  assert.equal(buildMpsWorkflow(source).rows[0].demand, 67.5);
 });
 
 test('求解装配按物理隧道去重，冲突能力与渠道系数留待补充，最新调拨供三月共用', async () => {
@@ -942,6 +1206,7 @@ test('调拨装配识别源表的从某基地调拨文本，并用目标基地�
       material_code: 'A',
       stat_period: '2026-12',
       transfer_direction: '从甲调拨',
+      transfer_tag: '调拨品',
       target_base: '乙',
     },
     {
@@ -961,6 +1226,7 @@ test('调拨装配识别源表的从某基地调拨文本，并用目标基地�
     { from: '甲', to: '乙', code: 'A', sourceMonth: '2026-12' },
     { from: '甲', to: '乙', code: 'B', sourceMonth: '2026-12' },
   ]);
+  assert.deepEqual(result.transferProducts, [{ base: '乙', code: 'A' }]);
   assert.equal(result.metadata.pendingRoutes, 3);
 });
 
@@ -1034,10 +1300,11 @@ test('纯中转基地由最新关系识别并读取件吨，不要求已有本�
 
 test('报告按确认口径区分下市需求、产线、调拨和件吨系数，有资源不误报缺产能', () => {
   const source = draft();
+  confirmNoExistingInventoryMovements(source);
   source.constraints.rules = {};
   const codes = ['A', 'B', 'C', 'D'];
   source.products = codes.map((code) => ({
-    基地: '',
+    基地: '甲',
     产品编码: code,
     产品名称: code,
     大类: '点心',
@@ -1055,6 +1322,7 @@ test('报告按确认口径区分下市需求、产线、调拨和件吨系数�
     数量: 25,
   }));
   source.categoryDemand = [{ month: source.month, category: '点心', quantity: 100 }];
+  source.constraints.turnoverDays = codes.map((code) => ({ base: '甲', code, days: 0 }));
   source.resources = [{ id: 'R', base: '甲', kind: 'tunnel', name: '产线', dailyTons: 100 }];
   source.resourceAssignments = [{ base: '甲', code: 'A', resourceId: 'R', share: 1 }];
   source.unitWeights = ['B', 'C', 'D'].map((code) => ({ base: '甲', code, tonsPerPiece: 1 }));
@@ -1096,6 +1364,7 @@ test('报告按确认口径区分下市需求、产线、调拨和件吨系数�
     sourceKind: 'business',
     rows: codes.map((code) => ({ base: '甲', code, end: 0 })),
   };
+  confirmNoExistingInventoryMovements(source);
   const run = () => buildMpsWorkflow(source, relations, shipment, { weights: { rows: [] } }).plan;
   const plan = run();
   const categories = (code) =>
@@ -1105,13 +1374,13 @@ test('报告按确认口径区分下市需求、产线、调拨和件吨系数�
   assert.deepEqual(categories('A'), ['缺件吨系数']);
   assert.deepEqual(categories('B'), ['缺调拨关系']);
   assert.deepEqual(categories('C'), ['缺产线产能']);
-  assert.deepEqual(categories('D'), ['下市品产生需求']);
+  assert.deepEqual(categories('D'), ['下市品停止自动补货']);
   assert.ok(
     plan.rows
       .find((row) => row.code === 'A')
       .reportMissing.every((reason) => !reason.startsWith('缺产线产能')),
   );
-  assert.equal(plan.rows.find((row) => row.code === 'D').demand, 25);
+  assert.equal(plan.rows.find((row) => row.code === 'D').demand, 0);
   source.report[3].月初数量 = 0;
   source.historyAnnual.periods[0].rows[3].数量 = 0;
   assert.ok(
@@ -1123,6 +1392,14 @@ test('报告按确认口径区分下市需求、产线、调拨和件吨系数�
   );
   source.resources.push({ id: 'R2', base: '乙', kind: 'tunnel', name: '供方产线', dailyTons: 100 });
   source.resourceAssignments.push({ base: '乙', code: 'B', resourceId: 'R2', share: 1 });
+  source.resources.push(
+    { id: 'FA', base: '甲', kind: 'forming', name: '甲成型机', dailyTons: 100 },
+    { id: 'FB', base: '乙', kind: 'forming', name: '乙成型机', dailyTons: 100 },
+  );
+  source.resourceAssignments.push(
+    { month: source.month, base: '甲', code: 'A', resourceId: 'FA', share: 1 },
+    { month: source.month, base: '乙', code: 'B', resourceId: 'FB', share: 1 },
+  );
   source.unitWeights.push({ base: '乙', code: 'B', tonsPerPiece: 1 });
   relations.sources.transfers[0].transfer_direction = '从乙调拨';
   assert.ok(run().reportIssues.every((row) => row.month !== source.month || row.code !== 'B'));
@@ -1146,6 +1423,14 @@ test('报告按确认口径区分下市需求、产线、调拨和件吨系数�
 
 test('组合系列为空但物理隧道有效时保留产能，不进入缺产能报告', () => {
   const source = draft();
+  confirmNoExistingInventoryMovements(source);
+  source.constraints.turnoverDays = [{ base: '甲', code: 'A', days: 0 }];
+  source.resources = [
+    { id: 'F', base: '甲', kind: 'forming', name: '已批准成型机', dailyTons: 100 },
+  ];
+  source.resourceAssignments = [
+    { month: source.month, base: '甲', code: 'A', resourceId: 'F', share: 1 },
+  ];
   source.constraints.rules = {};
   source.products = [source.products[0]];
   source.report = [source.report[0]];
@@ -1187,7 +1472,7 @@ test('安全天数采用实际读取来源起月与版本，评估月保持独�
   const source = draft();
   source.inventoryTargetsRead = {
     status: 'ready',
-    metadata: { start_month: '2026-11', end_month: '2027-01' },
+    metadata: { start_month: '2026-11', end_month: '2027-01', businessDate: '2026-11-20' },
   };
   const target = {
     month: '2026-11',
@@ -1217,6 +1502,11 @@ test('安全天数采用实际读取来源起月与版本，评估月保持独�
 
 test('最新产品源按基地应用替换系数，重复标签不倍增，零与未知分开', () => {
   const source = draft();
+  source.products.push(
+    { ...source.products[0], 基地: '甲', 产品编码: 'OLD', 大类: '历史参考' },
+    { ...source.products[0], 基地: '丙', 产品编码: 'OLD', 大类: '历史参考' },
+  );
+  source.products[0]['基地'] = '';
   source.products[0]['老品编码'] = 'OLD';
   source.productRaw = [
     {
@@ -1249,11 +1539,14 @@ test('最新产品源按基地应用替换系数，重复标签不倍增，零�
   const rows = buildMpsWorkflow(source).rows.filter(
     (row) => row.month === source.month && row.code === 'A',
   );
-  assert.equal(rows.length, 3);
+  assert.equal(rows.length, 2);
   assert.equal(rows.find((row) => row.base === '甲').historyReferenceQuantity, 100);
-  assert.equal(rows.find((row) => row.base === '甲').historyQuantity, 200);
+  assert.equal(rows.find((row) => row.base === '甲').historyQuantity, 260);
   assert.equal(rows.find((row) => row.base === '丙').historyQuantity, 0);
-  assert.equal(rows.find((row) => row.base === '丁').historyQuantity, null);
+  assert.equal(
+    rows.some((row) => row.base === '丁'),
+    false,
+  );
   assert.deepEqual(source.historyAnnual, raw);
   source.productRaw[1].replace_num = '3';
   const conflict = buildMpsWorkflow(source).rows.find(
@@ -1320,11 +1613,24 @@ test('产品净重按基地及计量单位换算吨数，冲突不退回旧系�
     manual.weights.map((row) => row.tonsPerPiece),
     [0.2, 0.1],
   );
+  for (const tonsPerPiece of [undefined, null, '', '  ']) {
+    const saved = resolveWeightPairs(
+      [{ ...pairs[0], tonsPerPiece, channels: '经销商' }],
+      pairs,
+      old,
+      [raw()],
+    );
+    assert.deepEqual(saved, resolved);
+  }
+  for (const tonsPerPiece of [0, '无效']) {
+    const saved = resolveWeightPairs([{ ...pairs[0], tonsPerPiece }], pairs, old, [raw()]);
+    assert.equal(saved.issues[0].sourceTable, '当前评估版本人工参数');
+  }
 });
 
-test('产品净重同时进入实际排产和年度吨数报告，不依赖旧渠道取数成功', () => {
+test('产品净重在留有空白人工配置时仍进入实际排产和年度吨数报告', () => {
   const sample = workflowPerformanceInput(2);
-  sample.draft.unitWeights = [];
+  sample.draft.unitWeights = [{ base: '甲', code: '0', tonsPerPiece: null, channels: '经销商' }];
   sample.draft.productRaw = ['0', '1'].map((code) => ({
     material_code: code,
     target_base: '甲',
@@ -1351,6 +1657,7 @@ test('产品净重同时进入实际排产和年度吨数报告，不依赖旧�
 test('新版产品源缺目标基地或只有另一基地系数时，不能落回旧版默认系数一', () => {
   for (const base of ['', '甲']) {
     const source = draft();
+    source.products.push({ ...source.products[0], 基地: '甲', 产品编码: 'OLD', 大类: '历史参考' });
     source.products[0]['基地'] = base;
     source.products[0]['老品编码'] = 'OLD';
     source.historyAnnual.periods[0].rows.push({ 基地: '甲', 产品编码: 'OLD', 数量: 100 });
@@ -1358,9 +1665,13 @@ test('新版产品源缺目标基地或只有另一基地系数时，不能落�
       source.productRaw = [
         { material_code: 'A', replacement_material_code: 'OLD', target_base, replace_num: '2' },
       ];
-      const row = buildMpsWorkflow(source).rows.find(
-        (row) => row.base === '甲' && row.code === 'A',
-      );
+      const result = buildMpsWorkflow(source);
+      const row = result.rows.find((row) => row.base === '甲' && row.code === 'A');
+      if (!base) {
+        assert.equal(row, undefined);
+        assert.ok(result.rows.some((item) => item.base === '甲' && item.code === 'OLD'));
+        continue;
+      }
       assert.equal(row.historyReferenceQuantity, 100);
       assert.equal(row.historyQuantity, null);
       assert.match(row.missing.historyQuantity.join(), /系数/);
@@ -1368,10 +1679,15 @@ test('新版产品源缺目标基地或只有另一基地系数时，不能落�
   }
 });
 
-test('缺基地历史SKU单列后其它SKU继续，合法全国基数和源记录保留', () => {
+test('缺基地历史不参与拆分，合法全国实绩和原始发货记录保留', () => {
   const { source, snapshot } = partialDemandFixture();
   source.historyAnnualRead = { status: 'ready' };
-  source.historyAnnual.periods[0].rows.push({ 基地: '', 产品编码: 'B', 数量: 50 });
+  source.historyAnnual.periods[0].rows.push(
+    { 基地: '', 产品编码: 'B', 大类: '数仓点心', 数量: 50 },
+    { 基地: '', 产品编码: 'B', 大类: '数仓点心', 数量: 0 },
+    { 基地: '', 产品编码: 'A', 大类: '数仓点心', 数量: null },
+    { 基地: '', 产品编码: 'A', 大类: '数仓面食', 数量: 20 },
+  );
   for (const period of source.sourceChecks.periods) period.history.rows[0]['基地'] = '';
   const before = structuredClone(source);
   const result = buildMpsWorkflow(source, null, snapshot);
@@ -1382,10 +1698,13 @@ test('缺基地历史SKU单列后其它SKU继续，合法全国基数和源记�
       .filter((row) => row.month === source.month)
       .every((row) => row.code === 'A' && row.demand !== null),
   );
-  assert.ok(
-    result.excludedShipments
-      .find((row) => row.code === 'B')
-      .missing.some((reason) => reason.includes('上一财年发货')),
+  assert.equal(result.excludedShipments.length, 1);
+  assert.equal(result.excludedShipments[0].code, 'B');
+  assert.deepEqual(
+    result.poolExceptions.other
+      .filter((row) => row.source === 'history' && !row.base)
+      .map((row) => row.quantity),
+    [50, 0, null, 20],
   );
   assert.equal(result.excludedSources.filter((row) => row.code === 'B').length, 0);
 });
@@ -1403,6 +1722,31 @@ test('大型加工结果只投影有条数的上下文预览，计算结果和�
   assert.equal(preview.constraints.weightsTotal, 6000);
   assert.equal(preview.missing.length, 10);
   assert.ok(JSON.stringify(preview).length < 100000);
+  assert.deepEqual(context, before);
+});
+
+test('多层真实规模的约束预览在通道限额内保留条数与来源', () => {
+  const context = {
+    months: ['2026-11', '2026-12', '2027-01'],
+    constraints: Array.from({ length: 50 }, (_, id) => ({
+      id,
+      source: '已读业务来源',
+      rows: Array.from({ length: 100 }, (_, code) => ({
+        code,
+        missing: Array.from({ length: 20 }, (_, field) => ({
+          field,
+          reason: '待核来源'.repeat(50),
+        })),
+      })),
+    })),
+  };
+  const before = structuredClone(context);
+  const preview = workflowContextPreview(context);
+  assert.ok(JSON.stringify(preview).length < 60000);
+  assert.equal(preview.constraintsTotal, 50);
+  assert.equal(preview.constraints[0].rowsTotal, 100);
+  assert.equal(preview.constraints[0].rows[0].missingTotal, 20);
+  assert.equal(preview.constraints[0].source, '已读业务来源');
   assert.deepEqual(context, before);
 });
 
@@ -1429,7 +1773,7 @@ test('无关缓存财年与提报月份不改变当前参与范围', () => {
 
 test('缺基地的真实零事实不污染部分范围基数，原异常仍由来源校验', () => {
   const { source, snapshot } = partialDemandFixture();
-  snapshot.rows.push({ base: '甲', code: 'B', category: '点心', fin: 10, end: 0 });
+  snapshot.rows.push({ base: '甲', code: 'B', category: '点心', fin: 10, shipped: 10, end: 0 });
   for (const period of source.sourceChecks.periods) {
     Object.assign(period.history.rows[1], { 基地: '', 数量: 0 });
     Object.assign(period.report.rows[1], { 基地: '', 计划数量: 0 });
@@ -1440,4 +1784,550 @@ test('缺基地的真实零事实不污染部分范围基数，原异常仍由�
   assert.equal(result.shipmentScope.issues.length, 0);
   assert.equal(result.shipmentScope.excluded.length, 1);
   assert.ok(result.rows[0].quantity !== null);
+});
+
+test('只配置成型机时保留真实隧道，成型机不会成为替代隧道候选', () => {
+  const source = draft();
+  source.resources = [{ id: 'F', base: '甲', kind: 'forming', name: '成型机', dailyTons: 1 }];
+  source.resourceAssignments = [
+    { month: '2026-12', base: '甲', code: 'A', resourceId: 'F', share: 1 },
+  ];
+  const relations = {
+    sources: {
+      tunnels: [
+        {
+          belong_base: '甲',
+          production_unit: '车间',
+          tunnel_no: '1',
+          standard_daily_output_ton: 5,
+          standard_daily_output_pc: 50,
+        },
+      ],
+      sku_capacity: [
+        {
+          belong_base: '甲',
+          workshop: '车间',
+          tunnel_no: '1',
+          material_code: 'A',
+          standard_daily_output_ton: 5,
+          standard_daily_output_pc: 50,
+        },
+      ],
+      transfers: [],
+    },
+  };
+  const result = buildPlanSources(source, relations, null);
+  assert.ok(result.resources.some((row) => row.id === 'F' && row.kind === 'forming'));
+  assert.ok(result.resources.some((row) => row.kind === 'tunnel'));
+  assert.ok(
+    result.planCandidates.length > 0 &&
+      result.planCandidates.every((row) => row.resourceId !== 'F'),
+  );
+  const input = buildMpsWorkflow(source, relations, null, {});
+  assert.ok(input.resourceLoads.some((row) => row.resourceId === 'F'));
+});
+
+test('历史占比使用同基地的当前或替换编码，池外编码仅保留来源明细', () => {
+  const { source, snapshot } = partialDemandFixture();
+  source.products.push({ ...source.products[0], 产品编码: 'NEW', 产品名称: '新品', 老品编码: 'A' });
+  source.report.push({ 月份: source.month, 基地: '甲', 产品编码: 'NEW', 月初数量: 50 });
+  source.historyAnnual.periods[0].rows.push(
+    { 基地: '', 产品编码: 'A', 大类: '数仓点心', 数量: 50 },
+    { 基地: '甲', 产品编码: 'OUTSIDE', 大类: '点心', 数量: 999 },
+    { 基地: '甲', 产品编码: 'OLD', 大类: '点心', 数量: 20 },
+  );
+  source.products.find((row) => row['产品编码'] === 'NEW')['老品编码'] = 'OLD';
+  snapshot.rows[1] = { ...snapshot.rows[1], fin: 200, shipped: 200, end: 0, missingFields: [] };
+  snapshot.rows.push({ base: '甲', code: 'NEW', category: '点心', fin: 50, shipped: 50, end: 0 });
+  const before = structuredClone({ source, snapshot });
+  const result = buildMpsWorkflow(source, null, snapshot);
+  const currentRows = result.rows.filter((row) => row.month === source.month);
+  assert.equal(result.excludedShipments.length, 0);
+  assert.deepEqual(
+    currentRows.map((row) => [row.code, row.historyQuantity, row.historyShare]),
+    [
+      ['A', 60, 0.6],
+      ['B', 40, 0.4],
+      ['NEW', 0, null],
+    ],
+  );
+  assert.ok(currentRows.every((row) => row.demand !== null));
+  assert.deepEqual(
+    result.poolExceptions.history.map(({ code, quantity }) => [code, quantity]),
+    [
+      ['OUTSIDE', 999],
+      ['OLD', 20],
+    ],
+  );
+  assert.equal(result.categoryComputation.bases[0].actual, 3300);
+  assert.deepEqual({ source, snapshot }, before);
+});
+
+test('有效新品引用的历史源只供参考，不把已隔离的老品重新带回需求范围', () => {
+  const { source, snapshot } = partialDemandFixture();
+  source.products.push({ ...source.products[1], 产品编码: 'NEW', 产品名称: '新品', 老品编码: 'B' });
+  source.report.push({ 月份: source.month, 基地: '乙', 产品编码: 'NEW', 月初数量: 50 });
+  snapshot.rows.push({ base: '乙', code: 'NEW', category: '点心', fin: 50, shipped: 50, end: 0 });
+  const result = buildMpsWorkflow(source, null, snapshot);
+  assert.ok(result.excludedShipments.some((row) => row.code === 'B'));
+  assert.ok(!result.rows.some((row) => row.code === 'B'));
+  assert.equal(result.rows.find((row) => row.code === 'NEW').historyQuantity, 40);
+});
+
+test('后月期初库存缺项追溯首月来源，不重复要求人工补后月库存', () => {
+  const { draft: source, shipment, evaluation } = workflowPerformanceInput(1);
+  shipment.rows[0].end = null;
+  const result = buildMpsWorkflow(source, null, shipment, evaluation);
+  const stocks = result.plan.reportIssues.filter((issue) => issue.kind === '缺期初库存');
+  assert.equal(stocks.length, 3);
+  const later = stocks.filter((issue) => issue.month !== source.month);
+  assert.ok(
+    later.every(
+      (issue) => issue.rootMonth === source.month && issue.rootCause.includes('缺期初库存'),
+    ),
+  );
+  assert.ok(later.every((issue) => issue.rootSourceTable.includes('agents_scm_stock_detail_d')));
+  assert.ok(later.every((issue) => issue.action.includes('不另补后续月份期初库存')));
+});
+
+test('原始完整月分类与财年补0分别传入计算，来源失败状态不被补0覆盖', () => {
+  const source = draft();
+  source.products.push({ ...source.products[0], 基地: '甲', 产品编码: 'OLD', 大类: '历史参考' });
+  source.products[0]['老品编码'] = 'OLD';
+  source.historyAnnual.periods[0].rows = [
+    { 基地: '甲', 产品编码: 'A', 数量: '' },
+    { 基地: '甲', 产品编码: 'OLD', 数量: 30 },
+    { 基地: '乙', 产品编码: 'B', 数量: 40 },
+  ];
+  const completedMonth = new Date();
+  completedMonth.setUTCDate(1);
+  const through =
+    source.month < completedMonth.toISOString().slice(0, 7)
+      ? source.month
+      : completedMonth.toISOString().slice(0, 7);
+  source.historyWindow = {
+    periods: Array.from({ length: 24 }, (_, index) => {
+      const date = new Date(`${through}-01T00:00:00Z`);
+      date.setUTCMonth(date.getUTCMonth() - index - 1);
+      return { month: date.toISOString().slice(0, 7), rows: [], metadata: { partial: false } };
+    }),
+  };
+  source.historyWindowRead = { status: 'ready', month: source.month };
+  let row = buildMpsWorkflow(source).rows[0];
+  assert.equal(row.historyQuantity, 30);
+  assert.equal(row.historyAudit.classification, '疑似新品或重新上市');
+  source.historyWindow.periods[0] = {
+    month: source.historyWindow.periods[0].month,
+    rows: [],
+    error: '月历史拒权',
+  };
+  source.historyWindowRead.status = 'failed';
+  row = buildMpsWorkflow(source).rows[0];
+  assert.equal(row.historyQuantity, 30);
+  assert.equal(row.historyAudit.classification, '来源异常或其他历史异常');
+  assert.match(row.historyAudit.months[0].reasons.join('；'), /月历史拒权/);
+  assert.equal(source.historyWindowRead.status, 'failed');
+});
+
+test('整轮历史读取失败不复用旧成功窗口作为分类依据', () => {
+  const source = draft();
+  source.historyWindow = {
+    periods: [{ month: '2026-10', rows: [], metadata: { partial: false } }],
+  };
+  source.historyWindowRead = { status: 'failed', error: '窗口读取中断' };
+  const audit = buildMpsWorkflow(source).rows[0].historyAudit;
+  assert.equal(audit.months.find((month) => month.month === '2026-10').status, 'failed');
+  assert.match(
+    audit.months.find((month) => month.month === '2026-10').reasons.join('；'),
+    /窗口读取中断/,
+  );
+});
+
+test('设备报告复用物理隧道与标准日产吨数，来源未提供的独立产线不虚构', () => {
+  const sample = workflowPerformanceInput(2);
+  sample.draft.resources = [];
+  sample.draft.resourceAssignments = [];
+  sample.draft.productionDays = [{ base: '甲', month: '2026-12', days: 1 }];
+  const tunnel = {
+    belong_base: '甲',
+    production_unit: '实际车间',
+    tunnel_no: 'T1',
+    tunnel_tonnage: 999,
+    standard_daily_output_ton: 28,
+  };
+  sample.relations = {
+    sources: {
+      tunnels: [tunnel, { ...tunnel, series: '另一系列' }],
+      sku_capacity: sample.draft.products.map((row) => ({
+        belong_base: '甲',
+        workshop: '实际车间',
+        tunnel_no: 'T1',
+        material_code: row.产品编码,
+      })),
+      transfers: [],
+    },
+  };
+  const report = buildMpsWorkflow(
+    sample.draft,
+    sample.relations,
+    sample.shipment,
+    sample.evaluation,
+  ).plan.capacityReport;
+  const lines = report.lines.filter((row) => row.month === '2026-12');
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].dailyTons, 28);
+  assert.equal(lines[0].capacity, 28);
+  assert.equal(lines[0].workshop, '实际车间');
+  assert.equal(lines[0].tunnel, 'T1');
+  assert.deepEqual(lines[0].productionLines, []);
+  assert.ok(
+    report.hierarchyIssues.some(
+      (row) =>
+        row.reason.includes('来源未提供独立产线') && row.sourceTable.includes('tunnel_capacity'),
+    ),
+  );
+  assert.ok(
+    report.productDetails
+      .filter((row) => row.month === '2026-12')
+      .every((row) => row.resourceIds.length === 1),
+  );
+});
+
+test('历史手填调拨保留在版本中但不进入后续既有库存变动，数仓结存继续承接', () => {
+  const source = draft();
+  source.shipment = {
+    transferPlans: [{ month: '2026-12', base: '甲', code: 'A', inbound: 999, outbound: 10 }],
+  };
+  const snapshot = {
+    draftId: source.id,
+    month: source.month,
+    shipmentMonth: '2026-11',
+    source: 'ai_db.agents_scm_stock_detail_d',
+    sourceKind: 'business',
+    status: 'ok',
+    rows: [{ base: '甲', code: 'A', end: 56, rawEnd: 56 }],
+  };
+  const row = buildMpsWorkflow(source, null, snapshot).rows.find(
+    (row) => row.base === '甲' && row.code === 'A',
+  );
+  assert.equal(row.openingInventory, 56);
+  assert.equal(row.existingTransferIn, null);
+  assert.equal(row.existingTransferOut, null);
+  assert.equal(source.shipment.transferPlans[0].inbound, 999);
+});
+
+test('评估接入已确认的月初及库存变动，保留预计结存和逐字段人工值', () => {
+  const source = draft();
+  source.shipment = { cutoff: '2026-12-19', calculationCutoff: '2026-11-30' };
+  source.inventoryMovements = [
+    {
+      month: source.month,
+      base: '乙',
+      code: 'B',
+      productionInbound: null,
+      inTransitInbound: 0,
+      transferIn: 0,
+      transferOut: null,
+      source: '人工确认',
+    },
+  ];
+  const snapshot = {
+    draftId: source.id,
+    month: source.month,
+    shipmentMonth: '2026-11',
+    cutoff: '2026-11-30',
+    sourceKind: 'business',
+    status: 'partial',
+    rows: [{ base: '甲', code: 'A', end: 12, fin: 5, shipped: 5 }],
+  };
+  const evaluation = {
+    inventory: {
+      monthly: {
+        rows: [
+          {
+            month: source.month,
+            base: '甲',
+            code: 'A',
+            opening: 44,
+            sourceDate: '2026-12-19',
+            productionInbound: 8,
+            transferIn: 9,
+            transferOut: 10,
+          },
+          {
+            month: source.month,
+            base: '乙',
+            code: 'B',
+            opening: 21,
+            sourceDate: '2026-12-19',
+            productionInbound: 0,
+            transferIn: 7,
+            transferOut: 3,
+          },
+        ],
+      },
+      physical: { cutoff: '2026-11-30', rows: [{ base: '乙', code: 'B', opening: 18 }] },
+    },
+  };
+  const result = buildMpsWorkflow(source, null, snapshot, evaluation);
+  const a = result.plan.rows.find((row) => row.month === source.month && row.code === 'A');
+  const b = result.plan.rows.find((row) => row.month === source.month && row.code === 'B');
+  assert.equal(a.openingInventory, 12);
+  assert.equal(a.existingInTransitInbound, 0);
+  assert.equal(b.openingInventory, 21);
+  assert.equal(b.existingProductionInbound, 0);
+  assert.equal(b.existingInTransitInbound, 0);
+  assert.equal(b.existingTransferIn, 0);
+  assert.equal(b.existingTransferOut, 3);
+  assert.match(b.openingInventorySource, /begin_stock/);
+  evaluation.inventory.monthly.rows.pop();
+  const physical = buildMpsWorkflow(source, null, snapshot, evaluation).plan.rows.find(
+    (row) => row.month === source.month && row.code === 'B',
+  );
+  assert.equal(physical.openingInventory, 18);
+  assert.match(physical.openingInventorySource, /live_qty/);
+  assert.equal(
+    buildMpsWorkflow(source, null, { ...snapshot, cutoff: '2026-11-29' }, evaluation).rows[1]
+      .openingInventory,
+    null,
+  );
+});
+
+test('已确认的在途和已入库调入独立接入，缺值按零，重复或读取失败待确认', () => {
+  const source = draft();
+  const row = { month: source.month, base: '甲', code: 'A' };
+  const monthly = { ...row, productionInbound: 4, transferIn: 0, transferOut: 0 };
+  const inTransit = { ...row, quantity: 12, sourceOrders: 1 };
+  const evaluation = {
+    inventory: { monthly: { rows: [monthly] }, transit: { rows: [inTransit] } },
+  };
+  const solve = () => buildMpsWorkflow(source, null, null, evaluation).plan.rows;
+  const actual = () => solve().find((item) => item.month === row.month && item.code === row.code);
+  assert.equal(actual().existingInTransitInbound, 12);
+  assert.match(actual().inventoryMovementSource, /TMS/);
+  for (const received of [2, null]) {
+    monthly.transferIn = received;
+    assert.equal(actual().existingInTransitInbound, 12);
+    assert.equal(actual().existingTransferIn, received ?? 0);
+  }
+  monthly.transferIn = 0;
+  evaluation.inventory.transit.rows = [inTransit, inTransit];
+  assert.equal(actual().existingInTransitInbound, null);
+  evaluation.inventory.transit = { rows: [], error: '在途来源不可用' };
+  assert.equal(actual().existingInTransitInbound, null);
+  evaluation.inventory.transit = { rows: [inTransit] };
+  source.inventoryMovements = [{ ...row, transferIn: 8 }];
+  assert.equal(actual().existingInTransitInbound, 12);
+  source.inventoryMovements = [{ ...row, transferIn: 0, inTransitInbound: 0, source: '人工确认' }];
+  assert.equal(actual().existingInTransitInbound, 0);
+  assert.equal(
+    solve().find((item) => item.month === row.month && item.code === 'B').existingInTransitInbound,
+    0,
+  );
+});
+
+test('未开始的12月承接11月预计结存，四项既有变动为零并可按真实约束排产', () => {
+  const fixture = workflowPerformanceInput(2);
+  const { draft: source, shipment } = fixture;
+  shipment.rows[0].end = 10;
+  shipment.rows[1].end = null;
+  source.inventoryMovements[0].productionInbound = 500;
+  const result = buildMpsWorkflow(source, null, shipment, {
+    inventory: { cutoff: '2026-11-26', monthly: null, transit: null },
+  }).plan;
+  const firstMonth = result.rows.filter((row) => row.month === source.month);
+  const [complete, missing] = firstMonth;
+  assert.equal(complete.openingInventory, 10);
+  assert.deepEqual(
+    [
+      complete.existingProductionInbound,
+      complete.existingInTransitInbound,
+      complete.existingTransferIn,
+      complete.existingTransferOut,
+    ],
+    [0, 0, 0, 0],
+  );
+  assert.deepEqual(complete.planMissing, []);
+  assert.ok(complete.mainPlan > 0);
+  assert.ok(
+    result.resourceSchedules.some((row) => row.month === source.month && row.scheduledTons > 0),
+  );
+  assert.equal(missing.openingInventory, null);
+  assert.ok(missing.planMissing.includes('缺前月实际结存'));
+  assert.equal(source.inventoryMovements[0].productionInbound, 500);
+});
+
+test('既有库存确认使用实际来源，缺项单列且未来月份无需确认', () => {
+  const { draft: source, shipment } = workflowPerformanceInput(2);
+  const evaluation = {
+    inventory: {
+      cutoff: '2026-12-03',
+      monthly: {
+        rows: [
+          {
+            month: '2026-12',
+            base: '甲',
+            code: '0',
+            productionInbound: 4,
+            transferIn: 0,
+            transferOut: 2,
+            sourceDate: '2026-12-03',
+          },
+        ],
+      },
+      transit: {
+        rows: [{ month: '2026-12', base: '甲', code: '0', quantity: 8, sourceOrders: 1 }],
+      },
+    },
+  };
+  source.inventoryMovements = [
+    { month: '2027-01', base: '甲', code: '0', productionInbound: 900, source: '旧人工值' },
+  ];
+  const result = buildMpsWorkflow(source, null, shipment, evaluation);
+  const started = result.inventoryMovements.find(
+    (row) => row.month === '2026-12' && row.code === '0',
+  );
+  assert.deepEqual(
+    [started.productionInbound, started.inTransitInbound, started.transferIn, started.transferOut],
+    [4, 8, 0, 2],
+  );
+  assert.deepEqual(started.missingFields, []);
+  const missing = result.inventoryMovements.find(
+    (row) => row.month === '2026-12' && row.code === '1',
+  );
+  assert.equal(missing.productionInbound, 0);
+  assert.deepEqual(missing.missingFields, [
+    'productionInbound',
+    'inTransitInbound',
+    'transferIn',
+    'transferOut',
+  ]);
+  const future = result.inventoryMovements.find(
+    (row) => row.month === '2027-01' && row.code === '0',
+  );
+  assert.equal(future.productionInbound, 0);
+  assert.deepEqual(future.missingFields, []);
+  assert.equal(future.future, true);
+  assert.equal(source.inventoryMovements[0].productionInbound, 900);
+  const diagnostics = result.plan.reportIssues.filter((row) => row.kind === '既有库存来源待确认');
+  assert.equal(diagnostics.length, 1);
+  assert.equal(diagnostics[0].blocking, false);
+  assert.equal(diagnostics[0].code, '1');
+});
+
+test('有效库存版本回退正常参与目标库存，不产生缺项', () => {
+  const { draft: source, shipment, evaluation } = workflowPerformanceInput(2);
+  source.inventoryTargetsRead = {
+    status: 'ready',
+    metadata: { start_month: '2026-12', businessDate: '2026-12-03' },
+  };
+  source.inventoryTargets = ['0', '1'].map((code) => ({
+    month: '2026-12',
+    base: '甲',
+    code,
+    version: '月初',
+    finalTurnoverDays: 10,
+    sourceRows: 1,
+  }));
+  const result = buildMpsWorkflow(source, null, shipment, evaluation);
+  const first = result.rows.find((row) => row.month === '2026-12' && row.code === '0');
+  assert.equal(first.turnoverPolicy.sourceVersion, '月初');
+  assert.ok(first.turnoverPolicy.fallbackReason);
+  assert.deepEqual(first.turnoverPolicy.missing, []);
+  assert.deepEqual(first.missing.targetInventory, []);
+  assert.equal(first.safetyDays, 10);
+  assert.equal(first.targetInventory, 500 / 31);
+});
+
+test('闭月仅有部分实绩时，已有实际发货小计进入环比计算，缺全部实绩仍待补', () => {
+  const { source, snapshot } = partialDemandFixture();
+  snapshot.rows[0].fin = 999;
+  snapshot.rows[0].shipped = 50;
+  const result = buildMpsWorkflow(source, null, snapshot);
+  assert.equal(result.categoryComputation.rows[0].shipment, 50);
+  assert.equal(result.categoryComputation.rows[0].momMethod, 50);
+  assert.equal(result.categoryComparisons[0].shipment.quantity, 50);
+  snapshot.rows[0].shipped = null;
+  assert.equal(buildMpsWorkflow(source, null, snapshot).categoryComputation.rows[0].shipment, null);
+});
+
+test('同步需求预览复用关系读取进度与展示来源更新，真实读取状态仍立即更新结果', () => {
+  const source = draft();
+  const preview = createMpsWorkflowPreview();
+  const relations = {
+    month: source.month,
+    sources: { sku_capacity: [], transfers: [] },
+    busy: false,
+  };
+  const first = preview(source, relations, null);
+  assert.deepEqual(first, buildMpsWorkflow(source, relations, null));
+  const displayed = {
+    ...source,
+    annualRead: { status: 'loading' },
+    history: [],
+    reportAmounts: {},
+    productPrices: { status: 'ready', rows: [] },
+  };
+  assert.strictEqual(preview(displayed, { ...relations, busy: true }, null), first);
+  const loading = { ...displayed, inventoryTargetsRead: { status: 'loading' } };
+  const pending = preview(loading, relations, null);
+  assert.notStrictEqual(pending, first);
+  assert.deepEqual(pending, buildMpsWorkflow(loading, relations, null));
+  const refreshed = {
+    ...relations,
+    sources: {
+      ...relations.sources,
+      sku_capacity: [{ belong_base: '甲', material_code: 'A', standard_daily_output_pc: 0 }],
+    },
+  };
+  assert.notStrictEqual(preview(loading, refreshed, null), pending);
+  const failed = { ...loading, historyAnnualRead: { status: 'failed', error: '年度发货失败' } };
+  assert.deepEqual(preview(failed, refreshed, null), buildMpsWorkflow(failed, refreshed, null));
+});
+
+test('同步需求预览隔离工作流身份及读取撤销，保留空值与真实零值', () => {
+  const source = draft();
+  const preview = createMpsWorkflowPreview();
+  const first = preview(source, null, null, undefined, 'scope-1');
+  const switched = preview(source, null, null, undefined, 'scope-2');
+  assert.notStrictEqual(switched, first);
+  assert.deepEqual(switched, first);
+  for (const patch of [
+    { reportRead: { status: 'loading' } },
+    { sourceChecksRead: { status: 'failed', error: '读取失败' } },
+    { historicalIndicatorsRead: { status: 'loading' } },
+    { festivalHistoryRead: { status: 'loading' } },
+    { inventoryTargetsRead: { status: 'failed', error: '库存目标失败' } },
+    { report: source.report.map((row) => ({ ...row, 月初数量: 0 })) },
+    { report: source.report.map((row) => ({ ...row, 月初数量: null })) },
+  ]) {
+    const changed = { ...source, ...patch };
+    const result = preview(changed, null, null, undefined, 'scope-2');
+    assert.notStrictEqual(result, switched);
+    assert.deepEqual(result, buildMpsWorkflow(changed, null, null));
+  }
+});
+
+test('同步预览关系来源的空读取和无关关系不重算，能力与下市来源更新立即生效', () => {
+  const source = draft();
+  const preview = createMpsWorkflowPreview();
+  const first = preview(source, { month: source.month }, null);
+  const empty = { month: source.month, sources: { sku_capacity: [], transfers: [], tunnels: [] } };
+  assert.strictEqual(preview(source, empty, null), first);
+  assert.strictEqual(
+    preview(source, { ...empty, sources: { ...empty.sources, tunnels: [{}] } }, null),
+    first,
+  );
+  const changed = {
+    ...empty,
+    sources: {
+      ...empty.sources,
+      transfers: [
+        { stat_period: '2026-12', target_base: '甲', material_code: 'A', transfer_tag: '下市品' },
+      ],
+    },
+  };
+  const updated = preview(source, changed, null);
+  assert.notStrictEqual(updated, first);
+  assert.deepEqual(updated, buildMpsWorkflow(source, changed, null));
 });

@@ -1,8 +1,9 @@
-/** 改编自 AionUi（Apache-2.0）：已替换为本地导入并使用显式 DSH Host 适配器，见 SOURCE.md。 */
 import type {
   GeaSalesPlanDetail,
+  GeaSalesPlanAddedSku,
   GeaSalesPlanListItem,
   GeaSalesPlanSkuAdjustment,
+  GeaSalesPlanSku,
 } from '../../../bridge.ts';
 import {
   addExactDecimals,
@@ -10,7 +11,13 @@ import {
   subtractExactDecimals,
 } from '../regionalApprovalQueryModel.ts';
 import { salesPlanEditableQuantity } from './salesPlanAccessModel.ts';
-import { roundPlanQuantity, salesPlanDecimalValue } from './salesPlanQuantityModel.ts';
+import { salesPlanAddedSkusValid } from './salesPlanActionModel.ts';
+import { correctionConfirmedQuantity } from './salesPlanCorrectionModel.ts';
+import {
+  roundPlanQuantity,
+  salesPlanDecimalValue,
+  salesPlanSubmittedQuantity,
+} from './salesPlanQuantityModel.ts';
 import { salesPlanSkusMatchVersion } from './salesPlanDetailModel.ts';
 import { SubmissionSourceError } from './salesPlanPreflightModel.ts';
 import type { ApprovalStageId } from '../salesPlanDomain.ts';
@@ -21,23 +28,50 @@ export type SalesPlanLocalDraft = {
   status: number;
   sourceSnapshot: string;
   adjustments: GeaSalesPlanSkuAdjustment[];
+  addedSkus?: GeaSalesPlanAddedSku[];
   remark: string;
-  /** 草稿里的调整量是相对哪个节点口径算出来的；缺省表示按状态口径。 */
+
   role?: ApprovalStageId;
 };
 
 export type SalesPlanLocalDraftStore = Record<string, SalesPlanLocalDraft>;
 const DECIMAL = /^[+-]?\d{1,15}(?:\.\d{1,3})?$/;
+const ZERO_DECIMAL = /^[+-]?0+(?:\.0{1,3})?$/;
+
+type ApprovalDraftRow = Pick<GeaSalesPlanListItem, 'status' | 'planTypeCode'> &
+  Partial<Pick<GeaSalesPlanListItem, 'orderType'>>;
+
+const cityCorrectionDefault = (sku: GeaSalesPlanSku, row: ApprovalDraftRow) =>
+  roundPlanQuantity(correctionConfirmedQuantity(sku, row.status, row.planTypeCode, 'region'));
+
+export const salesPlanDraftInputValues = (
+  skus: readonly GeaSalesPlanSku[],
+  row: Pick<GeaSalesPlanListItem, 'status' | 'planTypeCode'>,
+  draft: SalesPlanLocalDraft | null,
+  role?: ApprovalStageId,
+): Record<string, string> => {
+  if (draft?.role && draft.role !== role) return {};
+  return Object.fromEntries(
+    (draft?.adjustments ?? []).flatMap((item) => {
+      const sku = skus.find((candidate) => String(candidate.skuCode) === item.skuCode);
+      if (!sku) return [];
+      const baseline =
+        salesPlanEditableQuantity(sku, row.status, row.planTypeCode, draft?.role ?? role) ??
+        String(sku.qty);
+      return [[item.skuCode, roundPlanQuantity(addExactDecimals([baseline, item.adjustQty]))]];
+    }),
+  );
+};
 
 export const salesPlanApprovalDraftValues = (
   detail: GeaSalesPlanDetail | undefined,
-  row: Pick<GeaSalesPlanListItem, 'status' | 'planTypeCode'> &
-    Partial<Pick<GeaSalesPlanListItem, 'orderType'>>,
+  row: ApprovalDraftRow,
   role: ApprovalStageId | undefined,
   stored: readonly GeaSalesPlanSkuAdjustment[],
   pendingValues: Record<string, string> = {},
-  roundMonthly = true,
+  roundConfirmed = true,
 ): Record<string, string> => {
+  const orderType = row.orderType ?? detail?.currentVersion.orderType;
   const values = Object.fromEntries(stored.map((item) => [item.skuCode, item.adjustQty]));
   for (const [skuCode, value] of Object.entries(pendingValues)) {
     const sku = detail?.skus.find((item) => String(item.skuCode) === skuCode);
@@ -53,24 +87,45 @@ export const salesPlanApprovalDraftValues = (
     if (!DECIMAL.test(adjustQty)) throw new SubmissionSourceError('quantityInvalid');
     values[skuCode] = adjustQty;
   }
-  if (roundMonthly && (row.orderType ?? detail?.currentVersion.orderType) === 'M' && role) {
+  if (roundConfirmed && (orderType === 'M' || orderType === 'Z') && role) {
     for (const sku of detail?.skus ?? []) {
       const code = String(sku.skuCode);
       const baseline = salesPlanEditableQuantity(sku, row.status, row.planTypeCode, role);
       if (baseline === undefined) continue;
-      const confirmed = addExactDecimals([baseline, values[code] ?? '0']);
-      const rounded = roundPlanQuantity(confirmed);
+      const rounded =
+        orderType === 'Z' && role === 'region' && values[code] === undefined
+          ? cityCorrectionDefault(sku, row)
+          : roundPlanQuantity(addExactDecimals([baseline, values[code] ?? '0']));
       if (!DECIMAL.test(rounded) || rounded.startsWith('-'))
         throw new SubmissionSourceError('quantityInvalid');
       const adjustment = subtractExactDecimals(rounded, baseline);
-      if (values[code] !== undefined || !/^[+-]?0+(?:\.0+)?$/.test(adjustment))
-        values[code] = adjustment;
+      if (values[code] !== undefined || !ZERO_DECIMAL.test(adjustment)) values[code] = adjustment;
     }
   }
   return values;
 };
 
-/** 只表示本地草稿的新鲜度；绝不作为服务端签发的权威或快照令牌发送。 */
+export const salesPlanApprovalRequestAdjustments = (
+  detail: GeaSalesPlanDetail,
+  row: ApprovalDraftRow,
+  role: ApprovalStageId | undefined,
+  values: Record<string, string>,
+): GeaSalesPlanSkuAdjustment[] => {
+  if ((row.orderType ?? detail.currentVersion.orderType) !== 'Z' || role !== 'region')
+    return Object.entries(values)
+      .filter(([, delta]) => !ZERO_DECIMAL.test(delta))
+      .map(([skuCode, adjustQty]) => ({ skuCode, adjustQty }));
+
+  return detail.skus.flatMap((sku) => {
+    const skuCode = String(sku.skuCode);
+    const delta = values[skuCode];
+    const baseline = salesPlanEditableQuantity(sku, row.status, row.planTypeCode, role) ?? sku.qty;
+    const confirmed = addExactDecimals([baseline, delta ?? '0']);
+    const adjustQty = subtractExactDecimals(confirmed, salesPlanSubmittedQuantity(sku));
+    return delta === undefined && ZERO_DECIMAL.test(adjustQty) ? [] : [{ skuCode, adjustQty }];
+  });
+};
+
 export const salesPlanDraftSnapshot = (
   row: Pick<GeaSalesPlanListItem, 'planId' | 'versionId' | 'status'>,
   detail: GeaSalesPlanDetail,
@@ -143,6 +198,15 @@ export const salesPlanDraftMatches = (
   const codes = new Set<string>();
   if (draft.role !== undefined && !['region', 'province', 'area', 'category'].includes(draft.role))
     return false;
+  if (
+    draft.addedSkus !== undefined &&
+    (!salesPlanAddedSkusValid(draft.addedSkus) ||
+      detail.skus.length + draft.addedSkus.length > 5000 ||
+      draft.addedSkus.some(({ skuCode }) =>
+        detail.skus.some((sku) => String(sku.skuCode) === skuCode),
+      ))
+  )
+    return false;
   const baselineRole = role ?? draft.role;
   return draft.adjustments.every((adjustment) => {
     if (
@@ -155,7 +219,7 @@ export const salesPlanDraftMatches = (
       return false;
     codes.add(adjustment.skuCode);
     const sku = detail.skus.find((item) => String(item.skuCode) === adjustment.skuCode);
-    // 基线必须和写草稿的界面用同一套口径：优先用本次请求角色，其次用草稿自己记录的角色，最后按状态取值。
+
     const baseline =
       sku && salesPlanEditableQuantity(sku, row.status, row.planTypeCode ?? 'Y', baselineRole);
     const qty = baseline === undefined ? '—' : addExactDecimals([baseline, adjustment.adjustQty]);
@@ -168,7 +232,6 @@ export const salesPlanDraftMatches = (
   });
 };
 
-/** 本地草稿保存只校验数据形状，不回查 GEA，也不代表服务端审批权限。 */
 export const salesPlanLocalDraftValid = (
   draft: unknown,
   planId: string,
@@ -183,7 +246,8 @@ export const salesPlanLocalDraftValid = (
   if (
     typeof value.remark !== 'string' ||
     Array.from(value.remark).length > 1000 ||
-    !Array.isArray(value.adjustments)
+    !Array.isArray(value.adjustments) ||
+    (value.addedSkus !== undefined && !salesPlanAddedSkusValid(value.addedSkus))
   )
     return false;
   const codes = new Set<string>();
@@ -216,7 +280,6 @@ export const readSalesPlanLocalDrafts = (scope: string | undefined): SalesPlanLo
   }
 };
 
-/** 本地写入失败必须报告，不能显示虚假的已保存状态。 */
 export const writeSalesPlanLocalDrafts = (
   scope: string,
   drafts: SalesPlanLocalDraftStore,

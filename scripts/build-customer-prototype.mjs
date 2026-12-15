@@ -1,5 +1,5 @@
-import { syncAgentResources } from './build-output.mjs';
-/** Assemble the retained offline prototype and current page-owned bridge. */
+import { syncAgentResources, outputPath } from './build-output.mjs';
+
 import { build } from 'esbuild';
 import { readFile, writeFile, mkdir, cp } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -7,11 +7,11 @@ import { resolve } from 'node:path';
 import { customerShellMarkup } from '../prototypes/inventory-customer/load-state.js';
 const root = resolve(import.meta.dirname, '..'),
   source = resolve(root, 'prototypes/inventory-customer'),
-  out = resolve(root, 'lib/business/inventory-customer');
+  out = outputPath('business/inventory-customer');
 const theme = (await readFile(resolve(root, 'theme/tokens.css'), 'utf8')).replace(/\r\n/g, '\n');
 if (
   createHash('sha256').update(theme).digest('hex') !==
-  '281fe7eebe0775b6bedabad6806753db6afe5eded52e6d9ade54067d23e20ef8'
+  'c273a8d8666d1da96d83d4842810d05de5ec8f9de489e95933fdf3aa907a1e18'
 )
   throw Error('PROTOTYPE_THEME_RESOURCE_MISMATCH');
 const result = await build({

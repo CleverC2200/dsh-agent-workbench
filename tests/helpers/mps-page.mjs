@@ -1,8 +1,34 @@
 import assert from 'node:assert/strict';
 import { expect } from '@playwright/test';
 import { authorPage } from './author-page.mjs';
-export async function mpsPage(t, config, execute) {
-  const page = await authorPage(t, { mpsConfig: config });
+
+function shipmentFixtureRow(row, cutoff) {
+  const dates = { open_date: row.open == null ? null : cutoff };
+  for (const direction of ['in', 'out']) {
+    const adjusted = row[`transfer_${direction}_plan_adj`];
+    const quantity =
+      Number(row.transfer_rows) === 1 ? (adjusted ?? row[`transfer_${direction}_plan_v1`]) : null;
+    Object.assign(dates, {
+      [`transfer_${direction}_qty`]: quantity ?? 0,
+      [`transfer_${direction}_date`]: quantity == null ? null : row.transfer_date,
+      [`transfer_${direction}_adjusted`]: quantity == null ? null : Number(adjusted != null),
+      [`transfer_${direction}_conflicts`]: Number(Number(row.transfer_rows) > 1),
+    });
+  }
+  return { ...dates, ...row };
+}
+
+export async function mpsPage(t, config, execute, options = {}) {
+  const queryFixture = options.optimizedPaging ? config : structuredClone(config);
+  if (!options.optimizedPaging && queryFixture)
+    for (const id of Object.keys(queryFixture.queries)) {
+      if (id.includes('.calculation.')) delete queryFixture.queries[id];
+      if (id === 'facts.history') queryFixture.queries[id].parameterSpec.page_size.maximum = 500;
+      if (id === 'facts.shipment-history')
+        queryFixture.queries[id].parameterSpec.page_size.maximum = 200;
+    }
+  const page = await authorPage(t, { ...options, mpsConfig: queryFixture });
+  await options.beforeOpen?.(page);
   const calls = [];
   const contexts = [];
   await page.exposeFunction('mpsQuery', async (message) => {
@@ -10,7 +36,13 @@ export async function mpsPage(t, config, execute) {
     if (message.method !== 'sql') return {};
     assert.deepEqual(Object.keys(message.parameters).sort(), ['parameters', 'queryId']);
     calls.push(message.parameters);
-    return execute(message.parameters);
+    const result = await execute(message.parameters);
+    const { queryId, parameters } = message.parameters;
+    if (queryId !== 'facts.shipment' || !result?.rows) return result;
+    return {
+      ...result,
+      rows: result.rows.map((row) => shipmentFixtureRow(row, parameters.cutoff)),
+    };
   });
   await page.evaluate(() => {
     window.addEventListener('message', (event) => {
@@ -40,8 +72,56 @@ export async function mpsPage(t, config, execute) {
       );
     });
   });
-  await page.evaluate(() => window.openAuthor('mps', 1200));
+  await page.evaluate(
+    (startAtShipment) =>
+      window.openAuthor('mps', 1200, startAtShipment ? { version: 1, tab: 'ship' } : undefined),
+    options.startAtShipment === true,
+  );
   const frame = page.frameLocator('iframe');
-  await expect(frame.getByRole('heading', { name: '需求确认', exact: true })).toBeVisible();
+  await expect(
+    frame.getByRole('heading', {
+      name: options.startAtShipment ? '本月预估发货' : '需求确认',
+      exact: true,
+      level: 1,
+    }),
+  ).toBeVisible();
   return { page, frame, calls, contexts };
+}
+
+export async function openMpsCategoryFilter(frame) {
+  const group = frame.getByRole('group', { name: '大类筛选', exact: true });
+  if (!(await group.isVisible())) await frame.locator('summary[aria-label="大类筛选"]').click();
+  return group;
+}
+
+export async function openMpsProductDetails(frame) {
+  const section = frame.getByRole('region', { name: '产品明细', exact: true });
+  const details = section.locator(':scope > details');
+  if (!(await details.evaluate((element) => element.open)))
+    await details.locator(':scope > summary').click();
+  return section;
+}
+
+export async function mpsPageWithExactProductPeriod(t, config, execute, options = {}) {
+  return mpsPage(
+    t,
+    config,
+    async (request) => {
+      if (request.queryId !== 'products.period') return execute(request);
+      const result = await execute({
+        ...request,
+        queryId: 'products.count',
+        parameters: { month: request.parameters.month },
+      });
+      return {
+        ...result,
+        rows: [{ month: Number(result.rows[0]?.total) > 0 ? request.parameters.month : null }],
+        returnedColumns: ['month'],
+        totalRowCount: 1,
+        offset: 0,
+        hasMorePages: false,
+      };
+    },
+    options,
+  );
 }

@@ -1,7 +1,9 @@
+import { completeHistoryMonths } from 'dsh-agent-manage/mps-compute/history';
 import { previousFiscalYear } from 'dsh-agent-manage/mps-compute/workflow';
 import { sourceAmount } from './source-money.js';
-import { call } from '../../../business/shared/channel.js';
-import { createQueryClient } from '../../../business/shared/configured-query-client.mjs';
+import { createMpsQueryClient, readFailureText } from './mps-read.js';
+import { isBusinessDate, isCalendarMonthEnd, mpsBusinessDate } from './business-date.js';
+import { exceedsReadSizeLimit } from './read-size-limit.js';
 
 const number = (value) => {
   if (value === null) return '';
@@ -19,50 +21,142 @@ const text = (value) => {
   if (typeof value !== 'string') throw Error('事实来源返回了无效维度');
   return value;
 };
-export async function readFactMonth(type, month, signal) {
+const optionalQuantity = (value) =>
+  (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) &&
+  Number.isFinite(Number(value)) &&
+  Math.abs(Number(value)) <= Number.MAX_SAFE_INTEGER
+    ? Number(value)
+    : null;
+const reportQuantityPriority = 2;
+const reportAmountPriority = -1;
+const standardFactPageSize = 200;
+const historyPageSize = 500;
+
+export async function readFactMonth(type, month, signal, priority, { largerPages = false } = {}) {
   if (!['report', 'history', 'plan-quantity'].includes(type)) throw Error('该事实来源尚未接入');
-  const result = await readFacts('facts.' + type, { month: month + '-01' }, signal, type, month);
-  return type === 'report'
-    ? { ...result, amounts: await readReportAmounts(month, signal) }
-    : result;
+  return readFacts(
+    'facts.' + type,
+    { month: month + '-01' },
+    signal,
+    type,
+    month,
+    priority,
+    largerPages,
+  );
 }
 export async function readHistoryAnnual(month, signal) {
   const period = previousFiscalYear(month);
-  return readFacts('facts.history-annual', period, signal, 'historyAnnual');
+  return readFacts('facts.history-annual', period, signal, 'historyAnnual', undefined, -1);
 }
-async function readFacts(id, parameters, signal, type, month) {
+export async function readShipmentHistory(start, end, signal) {
+  return readFacts(
+    'facts.shipment-history',
+    { start, end },
+    signal,
+    'shipmentHistory',
+    undefined,
+    3,
+  );
+}
+export async function readShipmentCoefficientFacts(periods, signal, priority) {
+  if (periods.reason) return { reason: periods.reason };
+  try {
+    const read = ({ start, end }) =>
+      readFacts(
+        'facts.shipment-history',
+        { start, end },
+        signal,
+        'shipmentHistory',
+        undefined,
+        priority,
+      );
+    const [elapsed, remaining] = await Promise.all([
+      read(periods.elapsed),
+      read(periods.remaining),
+    ]);
+    if (elapsed.metadata.partial || remaining.metadata.partial)
+      return { reason: '上月 BI 区间数据不完整' };
+    if (elapsed.metadata.configVersion !== remaining.metadata.configVersion)
+      return { reason: '上月 BI 区间数据配置版本不一致' };
+    return { elapsed: elapsed.rows, remaining: remaining.rows, reason: '' };
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return { reason: '上月 BI 发运量读取失败', error: readFailureText(error) };
+  }
+}
+export async function readHistoryWindow(month, signal, recent = []) {
+  const months = completeHistoryMonths(
+    month,
+    `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+  );
+  const periods = [];
+  const readMonths = new Map(
+    recent.filter((period) => !period.history.error).map(({ month, history }) => [month, history]),
+  );
+  for (let offset = 0; offset < months.length; offset += 4) {
+    periods.push(
+      ...(await Promise.all(
+        months.slice(offset, offset + 4).map(async (month) => {
+          try {
+            return {
+              month,
+              ...(readMonths.get(month) ?? (await readFactMonth('history', month, signal, -1))),
+            };
+          } catch (error) {
+            if (signal?.aborted) throw error;
+            return {
+              month,
+              rows: [],
+              error: error.message.startsWith('数据读取失败')
+                ? `${error.message}；实际原因待核`
+                : error.message,
+            };
+          }
+        }),
+      )),
+    );
+  }
+  return { periods };
+}
+async function readFacts(id, parameters, signal, type, month, priority, largerPages = false) {
   const element = document.getElementById('agent-sql-config');
   if (!element) throw Error('月主计划数据源尚未装载');
   const config = JSON.parse(element.textContent);
   const definition = config.queries[id];
-  const client = createQueryClient(config, (_request, options) =>
-    call(
-      'sql',
-      {
-        queryId: options.queryId,
-        parameters: options.values,
-      },
-      { signal: options.signal },
-    ),
-  );
+  const client = createMpsQueryClient(config);
   if (type === 'shipmentDate')
-    return client.read(id, parameters, { signal, requiredColumns: definition.columns });
+    return client.read(id, parameters, { signal, priority, requiredColumns: definition.columns });
+  const evaluationMovement = type === 'evaluationMovement';
   if (
     type === 'report' ||
     type === 'plan-quantity' ||
     type === 'shipment' ||
-    type === 'inventoryTargets'
+    type === 'inventoryTargets' ||
+    type === 'evaluationInventory' ||
+    evaluationMovement
   ) {
     const result = await client.readAll(
       id,
       { ...parameters, page_size: 5000, offset: 0 },
-      { signal, keyFields: definition.grain, requiredColumns: definition.columns, maxRows: 100000 },
+      {
+        signal,
+        keyFields: definition.grain,
+        requiredColumns: evaluationMovement ? definition.grain : definition.columns,
+        allowPartial: evaluationMovement,
+        maxRows: 100000,
+        priority: priority ?? (type === 'report' ? reportQuantityPriority : undefined),
+      },
     );
-    if (type === 'shipment' || type === 'inventoryTargets')
+    if (
+      type === 'shipment' ||
+      type === 'inventoryTargets' ||
+      type === 'evaluationInventory' ||
+      evaluationMovement
+    )
       return {
         rows: result.rows,
         metadata: {
-          partial: false,
+          partial: result.partial ?? false,
           warnings: [],
           total: result.total,
           configVersion: result.configVersion,
@@ -123,52 +217,101 @@ async function readFacts(id, parameters, signal, type, month) {
       },
     };
   }
+  const maximum = definition.parameterSpec.page_size.maximum;
+  const preferred =
+    type === 'history' && !largerPages ? Math.min(maximum, historyPageSize) : maximum;
+  const fallback = type === 'history' ? historyPageSize : standardFactPageSize;
+  const sizes = [
+    ...new Set([
+      preferred,
+      Math.min(preferred, fallback),
+      Math.min(preferred, standardFactPageSize),
+    ]),
+  ];
   const rows = [],
-    seen = new Set(),
     warnings = [];
-  let total,
-    version,
-    signature,
-    partial = false;
-  for (let offset = 0; total === undefined || offset < total; offset += 200) {
-    const result = await client.read(
-      id,
-      { ...parameters, page_size: 200, offset },
-      {
-        signal,
-        requiredColumns: definition.columns,
-      },
-    );
+  const seen = new Set();
+  let total, version, signature;
+  let partial = false;
+  const readPages = async (pageSize) => {
+    const stop = new AbortController();
+    const pageSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+    const readPage = (offset, pagePriority = priority) =>
+      client.read(
+        id,
+        { ...parameters, page_size: pageSize, offset },
+        {
+          signal: pageSignal,
+          priority: pagePriority,
+          requiredColumns: definition.columns,
+        },
+      );
+    const acceptPage = (result, offset) => {
+      if (
+        result.totalRowCount !== total ||
+        result.configVersion !== version ||
+        JSON.stringify(result.returnedColumns) !== signature ||
+        result.offset !== offset ||
+        result.rows.length !== Math.min(pageSize, total - offset) ||
+        result.hasMorePages !== offset + result.rows.length < total
+      )
+        throw Error('事实分页或配置发生变化，未采用不完整结果，请重新同步');
+      for (const row of result.rows) {
+        const key = JSON.stringify(definition.grain.map((field) => row[field]));
+        if (seen.has(key)) throw Error('事实分页出现重复业务键，未采用不完整结果');
+        seen.add(key);
+        rows.push(row);
+      }
+      partial ||= result.dataStatus === 'partial';
+      warnings.push(...(result.warnings ?? []));
+    };
     if (total === undefined) {
-      total = result.totalRowCount;
-      version = result.configVersion;
-      signature = JSON.stringify(result.returnedColumns);
+      const first = await readPage(0);
+      total = first.totalRowCount;
+      version = first.configVersion;
+      signature = JSON.stringify(first.returnedColumns);
+      if (!Number.isSafeInteger(total) || total < 0 || total > 100000)
+        throw Error('事实读取范围超过上限或缺少完整计数');
+      acceptPage(first, 0);
     }
-    if (!Number.isSafeInteger(total) || total < 0 || total > 100000)
-      throw Error('事实读取范围超过上限或缺少完整计数');
-    if (
-      result.totalRowCount !== total ||
-      result.configVersion !== version ||
-      JSON.stringify(result.returnedColumns) !== signature ||
-      result.offset !== offset ||
-      result.rows.length !== Math.min(200, total - offset) ||
-      result.hasMorePages !== offset + result.rows.length < total
-    )
-      throw Error('事实分页或配置发生变化，未采用不完整结果，请重新同步');
-    for (const row of result.rows) {
-      const key = JSON.stringify(definition.grain.map((field) => row[field]));
-      if (seen.has(key)) throw Error('事实分页出现重复业务键，未采用不完整结果');
-      seen.add(key);
-      rows.push(row);
+    let next = rows.length;
+    let failure;
+    const pages = new Map();
+    const remainingPriority = type === 'shipmentHistory' ? Math.min(priority ?? 3, 3) : priority;
+    const readRemaining = async () => {
+      while (!pageSignal.aborted && next < total) {
+        const offset = next;
+        next += pageSize;
+        try {
+          pages.set(offset, await readPage(offset, remainingPriority));
+        } catch (error) {
+          if (!failure) failure = { error };
+          stop.abort(error);
+        }
+      }
+    };
+    await Promise.all([readRemaining(), readRemaining()]);
+    signal?.throwIfAborted();
+    while (pages.has(rows.length)) acceptPage(pages.get(rows.length), rows.length);
+    if (failure) throw failure.error;
+    pageSignal.throwIfAborted();
+  };
+  for (const [index, size] of sizes.entries()) {
+    try {
+      await readPages(size);
+      break;
+    } catch (error) {
+      if (signal?.aborted || index === sizes.length - 1 || !exceedsReadSizeLimit(error))
+        throw error;
     }
-    partial ||= result.dataStatus === 'partial';
-    warnings.push(...(result.warnings ?? []));
   }
   const prefix = 'agents_scm_cust_deliv_daily_di.';
   const records = rows.map((row) => {
     const value = (name) => row[prefix + name];
     const base = text(value('belong_base'));
     const code = text(value('material_code'));
+    if (type === 'shipmentHistory')
+      return { 基地: base, 产品编码: code, 数量: number(value('act_dl_qty_total')) };
     return {
       ...(type === 'historyAnnual'
         ? { 期间开始: parameters.start, 期间结束: parameters.end }
@@ -196,25 +339,124 @@ async function readFacts(id, parameters, signal, type, month) {
   };
 }
 
-const validShipmentDate = (value) =>
-  typeof value === 'string' &&
-  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-  Number.isFinite(Date.parse(value + 'T00:00:00Z')) &&
-  new Date(value + 'T00:00:00Z').toISOString().slice(0, 10) === value;
+export async function readEvaluationInventory(draft, basis, months, signal) {
+  const today = mpsBusinessDate();
+  const viewDate = draft.shipment?.cutoff;
+  const cutoff =
+    isBusinessDate(viewDate) && viewDate >= draft.month + '-01' && viewDate < today
+      ? viewDate
+      : today;
+  const cutoffMonth = cutoff.slice(0, 7);
+  const lastMonth = months.at(-1);
+  const read = (id, parameters, project, type = 'evaluationMovement') =>
+    readFacts(id, parameters, signal, type)
+      .then((result) => ({ ...result, rows: project(result.rows) }))
+      .catch((error) => {
+        signal.throwIfAborted();
+        return { rows: [], error: error.message };
+      });
+  const [monthly, physical, transit] = await Promise.all([
+    cutoffMonth >= draft.month
+      ? read(
+          'facts.inventory-movements',
+          {
+            start_month: draft.month + '-01',
+            end_month: (lastMonth < cutoffMonth ? lastMonth : cutoffMonth) + '-01',
+            cutoff,
+          },
+          (rows) =>
+            rows.flatMap((row) => {
+              const month = row.stock_month?.slice(0, 7);
+              const sourceDate = row.source_date;
+              if (
+                !months.includes(month) ||
+                !isBusinessDate(sourceDate) ||
+                sourceDate.slice(0, 7) !== month ||
+                sourceDate > cutoff
+              )
+                return [];
+              return [
+                {
+                  month,
+                  base: text(row.belong_base ?? null),
+                  code: text(row.material_code ?? null),
+                  sourceDate,
+                  opening: optionalQuantity(row.begin_stock),
+                  productionInbound: optionalQuantity(row.production_actual),
+                  transferIn: optionalQuantity(row.transfer_in_actual),
+                  transferOut: optionalQuantity(row.transfer_out_actual),
+                },
+              ];
+            }),
+        )
+      : null,
+    basis?.sourceKind === 'business' &&
+    basis.draftId === draft.id &&
+    ['ok', 'partial'].includes(basis.status) &&
+    isCalendarMonthEnd(basis.cutoff)
+      ? read(
+          'facts.opening-physical',
+          { cutoff: basis.cutoff },
+          (rows) =>
+            rows.map((row) => ({
+              base: text(row.belong_base),
+              code: text(row.material_code),
+              opening: row.quantity === null ? null : number(row.quantity),
+            })),
+          'evaluationInventory',
+        ).then((result) => ({ ...result, cutoff: basis.cutoff }))
+      : null,
+    cutoffMonth >= draft.month
+      ? read(
+          'facts.inventory-transit',
+          {
+            start_month: draft.month + '-01',
+            cutoff,
+            next_day: new Date(Date.parse(cutoff + 'T00:00:00Z') + 86400000)
+              .toISOString()
+              .slice(0, 10),
+          },
+          (rows) =>
+            rows.flatMap((row) => {
+              const month = row.arrival_month;
+              const quantity = optionalQuantity(row.quantity);
+              const sourceOrders = optionalQuantity(row.source_orders);
+              return months.includes(month) &&
+                month <= cutoffMonth &&
+                quantity > 0 &&
+                Number.isSafeInteger(sourceOrders) &&
+                sourceOrders > 0
+                ? [
+                    {
+                      month,
+                      base: text(row.belong_base),
+                      code: text(row.material_code),
+                      quantity,
+                      sourceOrders,
+                    },
+                  ]
+                : [];
+            }),
+        )
+      : null,
+  ]);
+  return { cutoff, monthly, physical, transit };
+}
 
-export async function readLatestShipmentDate(month, signal) {
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw Error('发货统计月份无效');
-  const [year, monthNumber] = month.split('-').map(Number);
-  const monthEnd = new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
+export async function readLatestShipmentDate(through, signal, priority) {
+  if (!isBusinessDate(through)) throw Error('发货统计截止日期无效');
+  const month = through.slice(0, 7);
   const result = await readFacts(
     'facts.shipment-latest',
-    { month: month + '-01', month_end: monthEnd },
+    { month: month + '-01', month_end: through },
     signal,
     'shipmentDate',
+    undefined,
+    priority,
   );
   if (result.rows.length !== 1) throw Error('最新发货日期来源未返回唯一结果');
   const date = result.rows[0].latest_date;
-  if (date !== null && (!validShipmentDate(date) || !date.startsWith(month + '-')))
+  if (date !== null && (!isBusinessDate(date) || !date.startsWith(month + '-') || date > through))
     throw Error('源端最新发货日期无效或不属于当前统计月份');
   return {
     date,
@@ -222,18 +464,22 @@ export async function readLatestShipmentDate(month, signal) {
   };
 }
 
-export async function readShipmentInputs(cutoff, signal) {
-  if (!validShipmentDate(cutoff)) throw Error('发货输入须限定有效截止日期');
+export async function readShipmentInputs(cutoff, signal, priority) {
+  if (!isBusinessDate(cutoff)) throw Error('发货输入须限定有效截止日期');
   const month = cutoff.slice(0, 7);
   const passed = Number(cutoff.slice(8));
   const [year, monthNumber] = month.split('-').map(Number);
   const totalDays = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
   const recentStart = `${month}-${String(Math.max(1, passed - 2)).padStart(2, '0')}`;
+  const sourceDate = (date) =>
+    isBusinessDate(date) && date.startsWith(month + '-') && date <= cutoff ? date : null;
   const result = await readFacts(
     'facts.shipment',
     { month: month + '-01', cutoff, recent_start: recentStart },
     signal,
     'shipment',
+    undefined,
+    priority,
   );
   return {
     ...result,
@@ -245,6 +491,21 @@ export async function readShipmentInputs(cutoff, signal) {
           row[field] === null ? null : number(row[field]),
         ]),
       );
+      const transfer = (direction, label) => {
+        const date = sourceDate(row[`transfer_${direction}_date`]);
+        const value = number(row[`transfer_${direction}_qty`]);
+        return {
+          label,
+          date,
+          value,
+          source: date
+            ? `${date} 日度计划明细${number(row[`transfer_${direction}_adjusted`]) === 1 ? '纠偏计划' : '初版计划'}`
+            : `当月截至${cutoff}无有效${label}数量，按0计算`,
+          conflictingDays: number(row[`transfer_${direction}_conflicts`]),
+        };
+      };
+      const transferIn = transfer('in', '调入计划');
+      const transferOut = transfer('out', '调出计划');
       return {
         month,
         base: text(row.belong_base),
@@ -254,10 +515,29 @@ export async function readShipmentInputs(cutoff, signal) {
         series: text(row.series),
         group: text(row.product_item),
         ...quantities,
+        openingStockDate: sourceDate(row.open_date),
+        monthOrder:
+          row.month_order_qty == null
+            ? number(row.duplicate_days) > 0
+              ? null
+              : 0
+            : number(row.month_order_qty),
+        monthOrderMissing: row.month_order_qty == null,
+        rawAverage: row.raw_average === null ? null : number(row.raw_average),
+        transferIn: transferIn.value,
+        transferOut: transferOut.value,
+        transferInSource: transferIn.source,
+        transferOutSource: transferOut.source,
+        transferInDate: transferIn.date,
+        transferOutDate: transferOut.date,
+        transferIssues: [transferIn, transferOut].filter((plan) => plan.conflictingDays > 0),
         remaining:
-          quantities.inbound == null || passed <= 1
+          quantities.inbound == null
             ? null
-            : Math.round((quantities.inbound / (passed - 1)) * (totalDays - passed)),
+            : passed <= 1
+              ? 0
+              : Math.round((quantities.inbound / (passed - 1)) * (totalDays - passed)),
+        shipmentMissingAsZero: true,
         sourceDays: number(row.source_days),
         duplicateDays: number(row.duplicate_days),
       };
@@ -265,12 +545,14 @@ export async function readShipmentInputs(cutoff, signal) {
   };
 }
 
-export async function readInventoryTargets(month, endMonth, signal) {
+export async function readInventoryTargets(month, endMonth, signal, priority) {
   const result = await readFacts(
     'inventory-targets.detail',
     { start_month: month, end_month: endMonth },
     signal,
     'inventoryTargets',
+    undefined,
+    priority,
   );
   return {
     rows: result.rows.map((row) => ({
@@ -321,16 +603,7 @@ export async function readReportAmounts(month, signal) {
       error: '提报金额来源尚未配置，月初和最终计划金额待补',
     };
   try {
-    const client = createQueryClient(config, (_request, options) =>
-      call(
-        'sql',
-        {
-          queryId: options.queryId,
-          parameters: options.values,
-        },
-        { signal: options.signal },
-      ),
-    );
+    const client = createMpsQueryClient(config);
     const result = await client.readAll(
       'facts.report-amounts',
       { month: month + '-01', page_size: 5000, offset: 0 },
@@ -339,6 +612,7 @@ export async function readReportAmounts(month, signal) {
         keyFields: definition.grain,
         requiredColumns: ['belong_base', 'material_code', 'ycplanamount', 'monthamount'],
         maxRows: 100000,
+        priority: reportAmountPriority,
       },
     );
     return {

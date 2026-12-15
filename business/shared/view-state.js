@@ -1,6 +1,3 @@
-/** Current page's UI projection. Workbench owns storage; the author owns every named field.
- * Subscribers receive the snapshot and its lifecycle event, 'restore' or 'released'.
- */
 const PROTOCOL = 'dsh-workbench-view-v1';
 export function createPageViewState(page) {
   const sessionPage = [
@@ -18,10 +15,18 @@ export function createPageViewState(page) {
     'inventory-apsplan',
     'inventory-dms',
   ].includes(page);
-  /** @type {Record<string,unknown>} */
+
   let state = { version: 1 };
   let binding,
     dirty = false;
+  let evaluationStorage = false;
+  let nextRequest = 0;
+  const pendingEvaluations = new Map();
+  const releaseEvaluations = () => {
+    for (const { reject } of pendingEvaluations.values())
+      reject(new DOMException('页面连接已切换', 'AbortError'));
+    pendingEvaluations.clear();
+  };
   const listeners = new Set();
   const releasedChannels = new Set();
   const send = () => {
@@ -46,6 +51,17 @@ export function createPageViewState(page) {
       ready();
       return;
     }
+    if (value.type === 'evaluation-storage-reply') {
+      if (!binding || binding.channel !== value.channel || binding.generation !== value.generation)
+        return;
+      const pending = pendingEvaluations.get(value.requestId);
+      if (pending) {
+        pendingEvaluations.delete(value.requestId);
+        if (value.error) pending.reject(Error('本地评估结果不可用'));
+        else pending.resolve(value.value);
+      }
+      return;
+    }
     if (value.type === 'rejected') {
       if (binding?.channel === value.channel && binding.generation === value.generation)
         for (const listener of listeners) listener(state, 'rejected');
@@ -55,6 +71,8 @@ export function createPageViewState(page) {
       releasedChannels.add(value.channel);
       if (binding?.channel === value.channel) {
         binding = undefined;
+        evaluationStorage = false;
+        releaseEvaluations();
         if (sessionPage) {
           dirty = false;
           state = { version: 1 };
@@ -72,7 +90,10 @@ export function createPageViewState(page) {
       (binding?.channel === value.channel && value.generation < binding.generation)
     )
       return;
+    if (binding?.channel !== value.channel || binding.generation !== value.generation)
+      releaseEvaluations();
     binding = { channel: value.channel, generation: value.generation };
+    evaluationStorage = value.evaluationStorage === true;
     state = dirty ? { ...value.state, ...state } : { ...value.state, version: 1 };
     dirty = false;
     for (const listener of listeners) listener(state, 'restore');
@@ -83,6 +104,8 @@ export function createPageViewState(page) {
     'pagehide',
     () => {
       binding = undefined;
+      evaluationStorage = false;
+      releaseEvaluations();
       window.removeEventListener('message', receive);
       listeners.clear();
     },
@@ -91,6 +114,28 @@ export function createPageViewState(page) {
   ready();
   return {
     get: () => state,
+    hasEvaluationStorage: () => evaluationStorage,
+    evaluationRequest: (request) =>
+      new Promise((resolve, reject) => {
+        if (!binding || !evaluationStorage) {
+          reject(Error('本地评估结果存储尚未连接'));
+          return;
+        }
+        const requestId = ++nextRequest;
+        pendingEvaluations.set(requestId, { resolve, reject });
+        window.parent.postMessage(
+          {
+            protocol: PROTOCOL,
+            type: 'evaluation-storage',
+            page,
+            version: 1,
+            ...binding,
+            requestId,
+            request,
+          },
+          '*',
+        );
+      }),
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -102,16 +147,7 @@ export function createPageViewState(page) {
     },
   };
 }
-/** Bind an explicit authored React field; restores update the existing setter without replaying user actions.
- * @template T
- * @param {typeof import('react')} react
- * @param {ReturnType<typeof createPageViewState>} view
- * @param {string} key
- * @param {T | (() => T)} initial
- * @param {(value: T) => unknown} [encode]
- * @param {(value: unknown) => T} [decode]
- * @returns {[T, import('react').Dispatch<import('react').SetStateAction<T>>]}
- */
+
 export function usePageViewField(
   react,
   view,

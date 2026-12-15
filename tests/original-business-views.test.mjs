@@ -32,6 +32,8 @@ test('FC replenishment prioritizes requested stock and order columns while retai
         本月调拨未发: '当前调拨备单',
         本月调拨在途: '当前调拨在途',
         安全库存天数: '目标覆盖天数',
+        展望周转天数: '展望周转天数（含在途）',
+        安全库存差异量: '库存差额',
         计划来源: '取数来源',
       })[label] ?? label,
   );
@@ -45,7 +47,7 @@ test('FC replenishment prioritizes requested stock and order columns while retai
   const labels = views.originalFcView(c, 'replenishment').columns.map((column) => column.label);
   assert.deepEqual(labels.slice(-2), ['上月实际出库量', '本月日均出库量']);
 });
-test('QLL organization uses the original structure columns, with pieces for company stock and boxes for dealer stock', async () => {
+test('QLL organization labels base age and turnover, with pieces for company stock and boxes for dealer stock', async () => {
   const c = await config('qll');
   assert.equal(views.originalQllView(c, 'category').columns[0].valueField, 'category');
   assert.equal(views.originalQllView(c, 'structure').columns[0].valueField, 'base');
@@ -55,11 +57,27 @@ test('QLL organization uses the original structure columns, with pieces for comp
   );
   const labels = [...original.matchAll(/title: '([^']+)'/g)]
     .map((m) => m[1])
-    .filter((v) => !v.startsWith('渠道日快照库存'));
+    .filter((v) => !v.startsWith('渠道日快照库存') && v !== '分仓库存（件）')
+    .map(
+      (label) =>
+        ({ '大日期库存（件）': '基地大日期库存（件）', '目标周转（天）': '基地目标周转（天）' })[
+          label
+        ] ?? label,
+    );
   assert.deepEqual(
     views.originalQllView(c, 'structure').columns.map((c) => c.label),
     ['组织 / 品类 / SKU', ...labels],
   );
+  for (const channel of [false, true]) {
+    for (const [layer, own, other] of [
+      ['base', 'base_inventory', 'branch_inventory'],
+      ['branch', 'branch_inventory', 'base_inventory'],
+    ]) {
+      const { columns } = views.originalQllLayerView(c, layer, channel);
+      assert.ok(columns.some((column) => column.field === own && column.valueField));
+      assert.ok(!columns.some((column) => column.field === other));
+    }
+  }
   assert.equal(
     views
       .originalQllLayerView(c, 'customer', true)

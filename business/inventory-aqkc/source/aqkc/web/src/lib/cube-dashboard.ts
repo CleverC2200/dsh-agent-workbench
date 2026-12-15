@@ -1,8 +1,10 @@
+import { plannedTurnover } from '../../../../../../shared/base-planned-turnover';
 import { readBatchAge, batchAgeShare, type BatchAgeRow } from '../../../../../../shared/batch-age';
 import sqlConfiguration from '../../../../../sql.config.json';
-import { readCurrentShortage, currentShortageSum } from '../../../../../../shared/current-shortage';
+import { currentShortageSum } from '../../../../../../shared/current-shortage';
 import {
   readConfiguredStockSummary,
+  readConfiguredCurrentOrders,
   readConfiguredHealthSummary,
   readConfiguredStockPage,
   type StockPageInput,
@@ -40,11 +42,7 @@ const coveredComparison = (rows: CubeRow[]) =>
 const coveredDays = (days: number | null, partial: boolean) =>
   days === null ? '-' : partialTargetDisplay(`${days.toFixed(1)}天`, partial);
 
-/** Current stock comes exclusively from the same rows as the age tab.
- * Keep target-only SKUs, and include age-only SKUs without inventing targets.
- */
 export function alignAgeInventory(targetRows: CubeRow[], ageRows: CubeRow[]): CubeRow[] {
-  // ai_db has a daily base stock fact independently of its unavailable batch ages.
   if (usesConfiguredSql()) return targetRows.map((row) => ({ ...row }));
   const keyOf = (row: CubeRow, prefix: string) =>
     `${String(row[`${prefix}.base_name`] ?? '').trim()}\u0000${String(row[`${prefix}.material_code`] ?? '').trim()}`;
@@ -68,7 +66,7 @@ export function alignAgeInventory(targetRows: CubeRow[], ageRows: CubeRow[]): Cu
     const key = keyOf(row, 'safety_stock');
     const base = String(row['safety_stock.base_name'] ?? '').trim();
     if (!bases.has(base)) throw new Error(`基地${base}暂无货龄库存数据，无法计算当前库存`);
-    // Missing SKU quantities remain unknown; never reuse a plan snapshot.
+
     const quantity = seen.has(key)
       ? 0
       : (age.get(key)?.['inventory_age.current_inventory'] ?? null);
@@ -136,7 +134,6 @@ const measures = [
   'safety_stock.average_target_fill_rate',
 ];
 
-// The header and the age-structure tab both describe the same 60+ day stock.
 const WORKBENCH_OVER_AGE_DAYS = 60;
 
 type WorkbenchBusinessSummary = {
@@ -263,12 +260,13 @@ function displayNumber(value: number) {
 
 const FIXED_WORKBENCH_COLUMNS = [
   { key: 'level', label: '层级' },
-  { key: 'warning', label: '预警标志' },
+  { key: 'warning', label: '库存状态分布' },
+  { key: 'turnoverGap', label: '周转天数差额' },
+  { key: 'currentTurnover', label: '周转天数' },
+  { key: 'targetTurnover', label: '目标天数' },
   { key: 'current', label: '当前库存' },
   { key: 'target', label: '目标库存' },
   { key: 'gap', label: '库存差额' },
-  { key: 'currentTurnover', label: '周转天数' },
-  { key: 'targetTurnover', label: '目标天数' },
   { key: 'dailyDemand', label: '日均计划量' },
   { key: 'last30d', label: '日均动销' },
   { key: 'age', label: '平均货龄' },
@@ -283,21 +281,14 @@ const sourceColumns = (columns: { key: string; label: string }[]) => columns;
 function fixedWorkbenchWarning(current: number, target: number, demand: number) {
   if (target <= 0 && current > 0) return { label: '目标为0但有库存，暂不比较', tone: 'gray' };
   if (target <= 0) return { label: '目标为0，不适用', tone: 'gray' };
-  // 受控阈值尚未配置，不能把库存差异直接判为超储或缺货风险。
+
   if (current < target) return { label: '库存低于目标', tone: 'gray' };
   if (current > target) return { label: '库存高于目标', tone: 'gray' };
   if (demand <= 0) return { label: '计划日均需求为0，周转不适用', tone: 'gray' };
   return { label: '正常', tone: 'gray' };
 }
 
-/**
- * 当前处于端午节后规则期。目标库存必须在 SKU 粒度调整后才能汇总，不能
- * 因为用户没有在问题里提“粽子”而回退到宽表的 final_target_inventory。
- * 仅完整“粽子”可命中，避免把“粽味”等无关商品误归为节令品。
- */
 export function targetInventoryOutput(row: CubeRow): number | null {
-  // An age-only SKU has no published target row. In particular, the seasonal
-  // rule below must not turn its absent demand into a fabricated zero target.
   if (
     row['safety_stock.source'] === 'age-only' ||
     row['safety_stock.source'] === 'ai-db-stock-only'
@@ -354,7 +345,6 @@ function skuRisk(current: number, target: number | null, shortage?: number | nul
         : '正常';
 }
 
-/** Group warnings use child-SKU counts; net inventory must not cancel opposite risks. */
 export function stockGroupRisk(rows: Record<string, any>[], shortage: number | null) {
   const sum = (key: string) => rows.reduce((n, row) => n + (numeric(row[key]) ?? 0), 0);
   if (shortage != null && shortage > 0) return '缺货';
@@ -365,6 +355,35 @@ export function stockGroupRisk(rows: Record<string, any>[], shortage: number | n
   return n > 0 && sum('inventory_count') === n && sum('target_count') === n && shortage === 0
     ? '正常'
     : '-';
+}
+
+function stockStatusCounts(rows: Record<string, unknown>[]) {
+  const sum = (key: string) => rows.reduce((total, row) => total + (numeric(row[key]) ?? 0), 0);
+  if (
+    !rows.length ||
+    rows.some((row) =>
+      ['row_count', 'low_stock_count', 'high_stock_count', 'missing_target_count'].some(
+        (key) => numeric(row[key]) === null,
+      ),
+    )
+  )
+    return {};
+  const stockLow = sum('low_stock_count');
+  const stockHigh = sum('high_stock_count');
+  const stockNoTarget = sum('missing_target_count');
+  const total = sum('row_count');
+  return {
+    stockLow,
+    stockHigh,
+    stockNoTarget,
+    stockNormal: total - stockLow - stockHigh - stockNoTarget,
+  };
+}
+
+function displayedInventoryGap(inventory: unknown, target: unknown) {
+  const current = numeric(inventory);
+  const expected = numeric(target);
+  return current === null || expected === null ? '-' : displayNumber(current - expected);
 }
 
 function weightedStockAge(rows: Record<string, any>[]): number | null {
@@ -422,15 +441,14 @@ async function loadWorkbenchSqlQuery(
   _geaOnly = false,
 ) {
   const rows = await queryStock(query, signal);
-  // Apply the published base scope before version selection, aggregation or
-  // pagination, including national queries that carry no user base filter.
+
   return rows
     .filter((row) => {
       if (row['workbench.domain'] === 'order_total') return true;
       const baseKey = ['safety_stock.base_name', 'inventory_age.base_name', 'workbench.base'].find(
         (key) => key in row,
       );
-      // The scope query has no base dimension; its fixed SQL uses the same scope.
+
       return baseKey === undefined || KNOWN_BASES.has(String(row[baseKey] ?? ''));
     })
     .map((row) => {
@@ -585,7 +603,7 @@ function sortDetailRows(rows: CubeRow[], sort: string | undefined) {
       skuVersionKey(left).localeCompare(skuVersionKey(right), 'zh-CN'),
     );
   }
-  // Sorting follows whole-base version selection and user filters.
+
   detailOrder(sort);
   const [label, direction] = sort.split(':');
   const valueOf = (row: CubeRow) => {
@@ -608,7 +626,6 @@ function sortDetailRows(rows: CubeRow[], sort: string | undefined) {
   });
 }
 
-/** Fetch one bounded, fallback-aware detail page. */
 export async function loadSafetyStockDetailPage(
   gatewayContextRef: string | undefined,
   filters: DetailFilters,
@@ -617,13 +634,10 @@ export async function loadSafetyStockDetailPage(
   operation?: GatewayOperationContext,
   signal?: AbortSignal,
 ): Promise<SafetyStockDetailPage> {
-  // Page size is bounded to protect each request; offset deliberately has no
-  // total-record ceiling so users can continue through every matching SKU.
   const safeOffset = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
   const safePageSize = Number.isInteger(pageSize) ? Math.min(Math.max(pageSize, 1), 100) : 10;
   const scoped = detailFilters(filters);
-  // User filters are applied after the fixed SQL query so no request value is
-  // concatenated into executable SQL.
+
   const candidates = (
     await loadWorkbenchSqlQuery(gatewayContextRef, workbenchSql.safetyStockRows, operation, signal)
   ).filter((row) => inSafetyStockScope(row, scoped.targetMonth, scoped.versions));
@@ -1012,7 +1026,6 @@ function displayQuantityShare(quantity: number, total: number) {
   return `${displayNumber(quantity)} / ${total > 0 ? `${((quantity / total) * 100).toFixed(1)}%` : '0.0%'}`;
 }
 
-/** Daily stock supports current and 60+ quantities, independently of absent batch ages. */
 function dailyAgeRows(rows: CubeRow[], groupBy: 'base' | 'category' | 'sku') {
   const groups = new Map<string, CubeRow[]>();
   for (const row of rows) {
@@ -1174,7 +1187,6 @@ function batchAgeDisplay(row: BatchAgeRow): Record<string, string | number> {
   };
 }
 
-/** Read-only tab aggregates. Every row is calculated from fixed GEA SQL results. */
 export async function loadInventoryDashboardTabs(
   gatewayContextRef?: string,
   base?: string,
@@ -1209,7 +1221,7 @@ export async function loadInventoryDashboardTabs(
     !(selectedBase && normalizedCategory && categoryLevel !== 'base')
   ) {
     const groupBy = normalizedCategory ? 'base' : 'category';
-    const [{ groups }, orderRows, pendingRows] = await Promise.all([
+    const [{ groups, scope }, orderRows, pendingRows] = await Promise.all([
       readConfiguredStockSummary(selectedBases, {
         signal,
         structure: { groupBy, category: normalizedCategory },
@@ -1223,12 +1235,10 @@ export async function loadInventoryDashboardTabs(
         if (signal?.aborted) throw error;
         return null;
       }),
-      readCurrentShortage(sqlConfiguration, 'current-shortage.categories', {}, { signal }).catch(
-        (error) => {
-          if (signal?.aborted) throw error;
-          return null;
-        },
-      ),
+      readConfiguredCurrentOrders(true, signal).catch((error) => {
+        if (signal?.aborted) throw error;
+        return null;
+      }),
     ]);
     const rows = groups
       .map((r: any) => {
@@ -1259,32 +1269,32 @@ export async function loadInventoryDashboardTabs(
         const shortage =
           orders?.reduce((v, o) => v + numberOf(o['workbench.shortage_quantity']), 0) ?? 0;
         const show = (f: string) => (r[f + '_count'] > 0 ? displayNumber(r[f]) : '-');
-        const risk = stockGroupRisk([r], currentShortageSum(pending, 'shortage'));
+        const plan = plannedTurnover([r], scope.targetMonth, groupBy === 'base');
         return {
           level: r.level,
-          risk,
-          warning: risk,
+          ...stockStatusCounts([r]),
           current: show('inventory'),
           target: show('target'),
-          gap: r.gap_count ? displayNumber(r.gap) : '-',
-          currentTurnover: coveredDays(
-            r.turn_demand > 0 ? r.turn_inventory / r.turn_demand : null,
+          gap: displayedInventoryGap(
+            r.inventory_count ? r.inventory : null,
+            r.target_count ? r.target : null,
+          ),
+          turnoverGap: coveredDays(
+            plan.turn !== null && plan.target !== null ? plan.turn - plan.target : null,
             false,
           ),
-          targetTurnover: coveredDays(
-            r.turn_demand > 0 ? r.turn_target / r.turn_demand : null,
-            false,
-          ),
-          dailyDemand: show('daily_demand'),
-          last30d: r.stock_avg_30d_sale_valid_count
-            ? displayDailyMovement(r.stock_avg_30d_sale_valid)
-            : '-',
+          currentTurnover: coveredDays(plan.turn, false),
+          targetTurnover: coveredDays(plan.target, false),
+          dailyDemand: plan.demand === null ? '-' : displayDailyMovement(plan.demand),
+          last30d: r.review_turn_daily == null ? '-' : displayDailyMovement(r.review_turn_daily),
           age: (() => {
             const age = weightedStockAge([r]);
             return age == null ? '-' : `${age.toFixed(1)}天`;
           })(),
           orderFillRate: invalid
-            ? '-'
+            ? orderRows?.length === 0
+              ? '暂无数据'
+              : '-'
             : need > 0
               ? `${((1 - shortage / need) * 100).toFixed(1)}%`
               : '不适用',
@@ -1466,7 +1476,6 @@ export function dashboardBaseFilter(value: string | null): string[] | undefined 
   return bases;
 }
 
-/** Share the reviewed target selection with read-only reports, before aggregation. */
 export function selectWorkbenchTargetRows(allRows: CubeRow[], now = new Date()) {
   const rows = allRows.filter((row) =>
     KNOWN_BASES.has(String(row['safety_stock.base_name'] ?? '')),
@@ -1480,13 +1489,15 @@ export function selectWorkbenchTargetRows(allRows: CubeRow[], now = new Date()) 
   return { scope, ...selectBaseTargetRows(selected) };
 }
 
+export type DashboardPendingRead = 'overview' | 'over60-skus';
+
 export async function loadInitialDashboard(
   gatewayContextRef?: string,
   operation?: GatewayOperationContext,
   signal?: AbortSignal,
   selectedBases?: string[],
   geaOnly = false,
-  onProgress?: (workspace: WorkspaceState) => void,
+  onProgress?: (workspace: WorkspaceState, pending: DashboardPendingRead) => void,
 ): Promise<WorkspaceState> {
   if (
     selectedBases !== undefined &&
@@ -1502,7 +1513,7 @@ export async function loadInitialDashboard(
       selectedBases,
       onProgress,
     );
-  // 安全库存、当月履约与当前待发订单并行读取，各自保留来源口径。
+
   const [allSafetyRows, supportRows, pendingRows, insightOrders, sourceHealth] = await Promise.all([
     loadWorkbenchSqlQuery(
       gatewayContextRef,
@@ -1545,14 +1556,12 @@ export async function loadInitialDashboard(
         })
       : Promise.resolve(null),
   ]);
-  // 工作台与对话共用目标月份和版本规则：同月纠偏→月初→滚动；
-  // 21 日后仅在次月已发布时切换，否则继续使用当月最新已发布版本。
+
   const scope = resolveInitialSafetyStockScope(allSafetyRows);
   if (!scope.published) {
     return unavailableWorkspace();
   }
 
-  // 按基地与月份整体选版，再汇总；已选版本中的空值和真实0保持原样。
   const sourceSkuRows = allSafetyRows.filter(
     (row) =>
       inSafetyStockScope(row, scope.targetMonth, targetVersionCandidates(scope.versions)) &&
@@ -1576,9 +1585,7 @@ export async function loadInitialDashboard(
     (row) =>
       selectedBases === undefined || selectedBases.includes(String(row['inventory_age.base_name'])),
   );
-  // A large all-base transfer can omit an entire base while the independently
-  // queried age rows still contain it. Retry only those bases via the same GEA
-  // consumer; never substitute local DB data or infer missing target values.
+
   const missingBaseRows = missingSafetyStockTargetBases(sourceSkuRows, selectedAgeRows);
   const ageBases = [
     ...new Set(selectedAgeRows.map((row) => String(row['inventory_age.base_name'] ?? '').trim())),
@@ -1770,7 +1777,7 @@ export async function loadInitialDashboard(
       )
     : '-';
   const visibleBases = [...new Set(rows.map((row) => String(row['safety_stock.base_name'])))];
-  // The pending-order SQL contains five scaffold rows even when GEA exposes fewer bases.
+
   const currentOrders = currentOrderBases(pendingRows).filter((row) =>
     visibleBases.includes(row.base),
   );
@@ -1794,7 +1801,7 @@ export async function loadInitialDashboard(
   );
   const targetMissing = rowsWithTargetOutput.some((row) => row.targetCoverage.missingCount > 0);
   const finalTarget = rowsWithTargetOutput.reduce((sum, row) => sum + (row.targetOutput ?? 0), 0);
-  // The user-approved partial policy compares current totals with known targets.
+
   const knownTarget = rowsWithTargetOutput.reduce((sum, row) => sum + row.targetCoverage.total, 0);
   const targetPresentCount = rowsWithTargetOutput.reduce(
     (sum, row) => sum + row.targetCoverage.presentCount,
@@ -2336,7 +2343,6 @@ function unavailableWorkspace(): WorkspaceState {
   };
 }
 
-/** The original inline table consumes one server-filtered page; parent totals stay independent. */
 export async function loadInventorySkuPage(input: StockPageInput, signal?: AbortSignal) {
   if (input.tab === '货龄结构') {
     if (input.risks?.length) throw Error('该货龄风险筛选尚未配置');
@@ -2393,11 +2399,10 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
       'workbench.shortage_quantity': row.order_shortage,
       'workbench.invalid': row.order_invalid,
     }));
-  const age = input.tab === '货龄结构';
-  const computed = age
-    ? dailyAgeRows(result.rows, 'sku')
-    : aggregateDrillMetricRows(result.rows, null, orders, 'sku', null, { retainZeroRows: true });
-  // The formatter has legacy ordering; restore the database's stable sort/page order.
+  const computed = aggregateDrillMetricRows(result.rows, null, orders, 'sku', null, {
+    retainZeroRows: true,
+  }).map((row) => ({ ...row, turnoverGap: '-' }));
+
   const order = new Map<string, number>(
     result.facts.map((row: any, index: number) => [String(row.sku), index]),
   );
@@ -2411,6 +2416,11 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
     row.shortageQuantity = quantity('current_shortage');
     row.allocatedQuantity = quantity('current_allocated');
     row.risk = row.warning = fact.risk ?? '-';
+    const turn = numeric(fact.current_days);
+    const target = numeric(fact.target_days);
+    row.currentTurnover = coveredDays(turn, false);
+    row.targetTurnover = coveredDays(target, false);
+    row.turnoverGap = coveredDays(turn !== null && target !== null ? turn - target : null, false);
     const average = weightedStockAge([fact]);
     row.age = average == null ? '-' : `${average.toFixed(1)}天`;
   }
@@ -2422,7 +2432,9 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
   return {
     table: {
       columns: sourceColumns(
-        (age ? AGE_COLUMNS : CATEGORY_COLUMNS).filter((c) => c.key !== 'skuCount'),
+        CATEGORY_COLUMNS.filter((c) => c.key !== 'skuCount').map((c) =>
+          c.key === 'warning' ? { ...c, label: '库存状态' } : c,
+        ),
       ),
       rows: computed,
       notice: '暂无数据。',
@@ -2434,29 +2446,30 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
   };
 }
 
-/** Landing cards and base rows need sufficient statistics, not every SKU.
- * Drill tabs and server-paged SKU details retain their independent exact reads.
- */
 async function loadConfiguredSummaryDashboard(
   context?: string,
   operation?: GatewayOperationContext,
   signal?: AbortSignal,
   selectedBases?: string[],
-  onProgress?: (workspace: WorkspaceState) => void,
+  onProgress?: (workspace: WorkspaceState, pending: DashboardPendingRead) => void,
 ): Promise<WorkspaceState> {
-  let stock: Awaited<ReturnType<typeof readConfiguredStockSummary>> | undefined;
-  let support: CubeRow[] = [];
+  let stock: Parameters<typeof configuredSummaryWorkspace>[0];
+  let support: CubeRow[] | undefined;
   let health: any = { rows: [], summary: null };
-  let current: any = { rows: undefined };
+  let current: { rows?: Record<string, unknown>[]; error?: string } = {};
   const readErrors: string[] = [];
+  const pendingOverview = new Set(['stock', 'support', 'health', 'orders']);
+  let over60Pending = false;
   const snapshot = () => {
     const value = configuredSummaryWorkspace(stock, support, health, current, selectedBases);
     if (value.workbench) value.workbench.readErrors = [...readErrors];
     return value;
   };
-  const publish = () => {
+  const publish = (completed?: 'stock' | 'support' | 'health' | 'orders') => {
     signal?.throwIfAborted();
-    onProgress?.(snapshot());
+    if (completed) pendingOverview.delete(completed);
+    const pending = !pendingOverview.size && over60Pending ? 'over60-skus' : 'overview';
+    onProgress?.(snapshot(), pending);
   };
   await Promise.all([
     readConfiguredStockSummary(selectedBases, {
@@ -2465,15 +2478,24 @@ async function loadConfiguredSummaryDashboard(
         stock = value;
         publish();
       },
+      onSummary: (value) => {
+        stock = value;
+        over60Pending = true;
+        publish('stock');
+      },
     })
       .then((value) => {
         stock = value;
+        over60Pending = false;
+        if (value.reviewReadError) readErrors.push(`回顾周转和日均动销：${value.reviewReadError}`);
+        if ('over60ReadError' in value && value.over60ReadError)
+          readErrors.push(`超龄 SKU：${value.over60ReadError}`);
       })
       .catch((e) => {
         if (signal?.aborted) throw e;
         readErrors.push(`库存与目标：${e.code || ''} ${e.message}`);
       })
-      .then(publish),
+      .then(() => publish('stock')),
     loadWorkbenchSqlQuery(
       context,
       workbenchSql.supportByBase(WORKBENCH_OVER_AGE_DAYS),
@@ -2487,7 +2509,7 @@ async function loadConfiguredSummaryDashboard(
         if (signal?.aborted) throw e;
         readErrors.push(`当月履约：${e.code || ''} ${e.message}`);
       })
-      .then(publish),
+      .then(() => publish('support')),
     readConfiguredHealthSummary(selectedBases, signal)
       .then((value) => {
         health = value;
@@ -2497,13 +2519,8 @@ async function loadConfiguredSummaryDashboard(
         health = { error: e.message };
         readErrors.push(`批次货龄：${e.code || ''} ${e.message}`);
       })
-      .then(publish),
-    readCurrentShortage(
-      sqlConfiguration,
-      'current-shortage.locations',
-      selectedBases?.length === 1 ? { base: selectedBases[0] } : {},
-      { signal },
-    )
+      .then(() => publish('health')),
+    readConfiguredCurrentOrders(false, signal)
       .then((value) => {
         current = value;
       })
@@ -2512,17 +2529,22 @@ async function loadConfiguredSummaryDashboard(
         current = { rows: undefined, error: e.message };
         readErrors.push(`当前订单：${e.code || ''} ${e.message}`);
       })
-      .then(publish),
+      .then(() => publish('orders')),
   ]);
   signal?.throwIfAborted();
   return snapshot();
 }
 
 function configuredSummaryWorkspace(
-  stock: Awaited<ReturnType<typeof readConfiguredStockSummary>> | undefined,
-  support: CubeRow[],
+  stock:
+    | (Pick<Awaited<ReturnType<typeof readConfiguredStockSummary>>, 'groups' | 'scope' | 'day'> & {
+        over60Skus?: number | null;
+        reviewReadError?: string;
+      })
+    | undefined,
+  support: CubeRow[] | undefined,
   health: any,
-  current: any,
+  current: { rows?: Record<string, unknown>[]; error?: string },
   selectedBases?: string[],
 ): WorkspaceState {
   const sourceGroups = stock?.groups ?? [];
@@ -2536,9 +2558,14 @@ function configuredSummaryWorkspace(
   };
   const day = stock?.day ?? '';
   const currentRows = current.rows?.filter(
-    (r: any) => !selectedBases?.length || selectedBases.includes(r.base),
+    (r) =>
+      typeof r.base === 'string' &&
+      KNOWN_BASES.has(r.base) &&
+      (!selectedBases?.length || selectedBases.includes(r.base)),
   );
-  // Cards and drill-downs retain every category in the same base batch scope.
+  const supportRows = support ?? [];
+  const monthWithoutOrders = support?.length === 0;
+
   const groups = sourceGroups
     .filter(
       (r: any) =>
@@ -2546,44 +2573,50 @@ function configuredSummaryWorkspace(
         (!selectedBases?.length || selectedBases.includes(String(r.base))),
     )
     .map((r: any) => ({ ...r, category: categoryName(r.category) }));
-  const stats = (rs: any[]) => {
+  const stats = (rs: Record<string, unknown>[], includeTransfer: boolean) => {
     const sum = (key: string) => rs.reduce((n, r) => n + (numeric(r[key]) ?? 0), 0);
-    const n = sum('row_count'),
-      gapCount = sum('gap_count'),
-      turnCount = sum('turn_count'),
-      den = sum('turn_demand'),
-      targetDen = rs.some((r) => Object.hasOwn(r, 'target_turn_demand'))
-        ? sum('target_turn_demand')
-        : den;
+    const n = sum('row_count');
+    const gapCount = sum('gap_count');
+    const plan = plannedTurnover(rs, scope.targetMonth, includeTransfer);
+    const hasReviewDaily = rs.some((r) => numeric(r.review_turn_daily) !== null);
+    const reviewDaily = hasReviewDaily ? sum('review_turn_daily') : null;
+    const reviewInventory = sum('review_turn_inventory');
+    const hasReviewInventory = rs.some((r) => numeric(r.review_turn_inventory) !== null);
+    const reviewTurn =
+      hasReviewInventory && reviewDaily !== null && reviewDaily > 0
+        ? reviewInventory / reviewDaily
+        : null;
+    const turnGap = reviewTurn !== null && plan.target !== null ? reviewTurn - plan.target : null;
     return {
       sum,
       n,
       gapCount,
-      turnCount,
-      comparableTurnover:
-        !rs.some((r) => Object.hasOwn(r, 'target_turn_count')) ||
-        sum('target_turn_count') === turnCount,
       gap: gapCount ? sum('gap') : null,
-      turn: den > 0 ? sum('turn_inventory') / den : null,
-      targetTurn: targetDen > 0 ? sum('turn_target') / targetDen : null,
+      turn: plan.turn,
+      targetTurn: plan.target,
+      plan,
+      reviewDaily,
+      reviewTurn,
+      turnGap,
     };
   };
-  const all = stats(groups),
+  const all = stats(groups, selectedBases?.length === 1),
     bases = [
       ...new Set([
         ...groups.map((r: any) => String(r.base)),
-        ...(currentRows ?? []).map((r: any) => String(r.base)),
-        ...(!stock ? support.map((r) => String(r['workbench.base'])).filter(Boolean) : []),
+        ...(currentRows ?? []).map((r) => String(r.base)),
+        ...(!stock ? supportRows.map((r) => String(r['workbench.base'])).filter(Boolean) : []),
         ...(!stock ? (health.rows ?? []).map((r: BatchAgeRow) => r.level) : []),
       ]),
     ].filter(
       (base) => KNOWN_BASES.has(base) && (!selectedBases?.length || selectedBases.includes(base)),
     );
   const business = workbenchBusinessSummaryFromRows(
-    support.filter((r) => bases.includes(String(r['workbench.base']))),
+    supportRows.filter((r) => bases.includes(String(r['workbench.base']))),
   );
+  const orderCoverage = bases.filter((base) => business.orderByBase[base]?.rate != null).length;
   const helpers = shippedOrderMetricHelpers(
-    support.filter((r) => bases.includes(String(r['workbench.base']))),
+    supportRows.filter((r) => bases.includes(String(r['workbench.base']))),
   );
   const show = (s: ReturnType<typeof stats>, key: string, valid = false) =>
     s.sum(key + (valid ? '_valid_count' : '_count'))
@@ -2598,29 +2631,26 @@ function configuredSummaryWorkspace(
       ? `健康表 ${health.snapshotDate} · ${health.summary.age_valid_count}/${health.summary.row_count} 条记录，平均货龄按有效批次库存数量加权`
       : '当前无仓库货龄快照';
   const baseRows = bases.map((base) => {
-    const s = stats(groups.filter((r: any) => r.base === base));
-    const baseGroups = groups.filter((r: any) => r.base === base);
-    const warning = stockGroupRisk(
-      baseGroups,
-      currentShortageSum(
-        currentRows?.filter((r: any) => r.base === base),
-        'shortage',
-      ),
+    const s = stats(
+      groups.filter((r: any) => r.base === base),
+      true,
     );
+    const baseGroups = groups.filter((r: any) => r.base === base);
     return {
       id: base,
       level: base,
-      warning,
-      warningTone: warning === '缺货' ? 'red' : warning === '正常' ? 'green' : 'gray',
+      ...stockStatusCounts(baseGroups),
       current: show(s, 'inventory'),
       target: show(s, 'target'),
-      gap: s.gap === null ? '-' : displayNumber(s.gap),
+      gap: displayedInventoryGap(
+        s.sum('inventory_count') ? s.sum('inventory') : null,
+        s.sum('target_count') ? s.sum('target') : null,
+      ),
+      turnoverGap: days(s.turn !== null && s.targetTurn !== null ? s.turn - s.targetTurn : null),
       currentTurnover: days(s.turn),
       targetTurnover: days(s.targetTurn),
-      dailyDemand: show(s, 'daily_demand'),
-      last30d: s.sum('stock_avg_30d_sale_valid_count')
-        ? displayDailyMovement(s.sum('stock_avg_30d_sale_valid'))
-        : '-',
+      dailyDemand: s.plan.demand === null ? '-' : displayDailyMovement(s.plan.demand),
+      last30d: s.reviewDaily === null ? '-' : displayDailyMovement(s.reviewDaily),
       age: days(
         weightedStockAge(baseGroups) ??
           health.rows?.find((row: BatchAgeRow) => row.level === base)?.average_age ??
@@ -2628,25 +2658,26 @@ function configuredSummaryWorkspace(
       ),
       orderFillRate:
         business.orderByBase[base]?.rate == null
-          ? '-'
+          ? monthWithoutOrders
+            ? '暂无数据'
+            : '-'
           : `${(business.orderByBase[base].rate! * 100).toFixed(1)}%`,
       orderQuantity: displayCurrentQuantity(
-        currentRows?.filter((r: any) => r.base === base),
+        currentRows?.filter((r) => r.base === base),
         'demand',
       ),
       shortageQuantity: displayCurrentQuantity(
-        currentRows?.filter((r: any) => r.base === base),
+        currentRows?.filter((r) => r.base === base),
         'shortage',
       ),
       allocatedQuantity: displayCurrentQuantity(
-        currentRows?.filter((r: any) => r.base === base),
+        currentRows?.filter((r) => r.base === base),
         'allocated',
       ),
       skuCount: displayNumber(s.n),
     };
   });
-  // Insight ranking only uses base/category totals when pending and batch facts
-  // are unavailable. Strict sums preserve the same null propagation as SKU rows.
+
   const insight = buildInventoryInsight({
     coverage: {
       total: all.n,
@@ -2673,9 +2704,9 @@ function configuredSummaryWorkspace(
   });
   const overall = insight.text.replace(
     '数据边界：',
-    `数据边界：库存快照${day}，目标月份${scope.targetMonthLabel}、版本${scope.versionLabel}；差额覆盖${all.gapCount}/${all.n}个基地SKU，周转覆盖${all.turnCount}/${all.n}个基地SKU，均只比较同一匹配范围；`,
+    `数据边界：库存快照${day}，目标月份${scope.targetMonthLabel}、版本${scope.versionLabel}；差额覆盖${all.gapCount}/${all.n}个基地SKU，展望计划覆盖${all.plan.covered}/${all.plan.planned}个基地SKU，库存与计划按同一业务范围独立汇总；`,
   );
-  // All three current metrics share the same effective, not fully shipped orders.
+
   const orderCard = {
     title: '当前订单',
     value: displayCurrentQuantity(currentRows, 'demand'),
@@ -2705,16 +2736,13 @@ function configuredSummaryWorkspace(
     {
       title: '周转天数',
       value: days(all.turn),
-      coverage: `同范围 ${all.turnCount}/${all.n} 个基地SKU · ${scope.versionLabel}需求`,
+      coverage: `展望按${selectedBases?.length === 1 ? '销售计划加50%调拨计划' : '销售计划'}计算，计划覆盖 ${all.plan.covered}/${all.plan.planned} 个基地SKU。沿用月初日均需求的 SKU 使用同口径月初计划。计划缺失时仅使用现库存与计划均有值的SKU。回顾按当前库存除以近30日实际正向发货日均量计算。天数差额按回顾周转减目标周转。${stock?.reviewReadError ? ' 回顾周转读取失败，请刷新重试。' : ''}`,
       helpers: [
+        { label: '回顾周转天数', value: days(all.reviewTurn) },
         { label: '目标周转天数', value: days(all.targetTurn) },
         {
           label: '天数差额',
-          value: days(
-            all.comparableTurnover && all.turn !== null && all.targetTurn !== null
-              ? all.turn - all.targetTurn
-              : null,
-          ),
+          value: days(all.turnGap),
         },
       ],
       tone: 'neutral',
@@ -2726,7 +2754,7 @@ function configuredSummaryWorkspace(
       helpers: [
         {
           label: '超龄SKU',
-          value: all.sum('over60_valid_count') ? displayNumber(all.sum('over60_skus')) : '-',
+          value: stock?.over60Skus == null ? '-' : displayNumber(stock.over60Skus),
         },
         { label: '超龄库存', value: show(all, 'over60', true) },
       ],
@@ -2734,8 +2762,13 @@ function configuredSummaryWorkspace(
     },
     {
       title: '订单满足率',
-      value: business.order.rate === null ? '-' : `${(business.order.rate * 100).toFixed(1)}%`,
-      coverage: '本月基地履约 · 非当前待发',
+      value:
+        business.order.rate === null
+          ? monthWithoutOrders
+            ? '暂无当月数据'
+            : '-'
+          : `${(business.order.rate * 100).toFixed(1)}%`,
+      coverage: `本月考核订单 · 有效数据覆盖 ${orderCoverage}/${bases.length} 个基地 · 按最终需求和缺货量计算`,
       helpers,
       tone: 'neutral',
     },
@@ -2765,7 +2798,10 @@ function configuredSummaryWorkspace(
       tone: 'neutral',
     })),
     chartData: bases.flatMap((base) => {
-      const s = stats(groups.filter((r: any) => r.base === base));
+      const s = stats(
+        groups.filter((r: any) => r.base === base),
+        true,
+      );
       return s.sum('target_count') ? [{ label: base, value: s.sum('target') }] : [];
     }),
     insights: [overall],
@@ -2785,16 +2821,16 @@ function configuredSummaryWorkspace(
       status: 'ready',
       statusDescription: `工作台默认展示最新已发布数据：${scope.targetMonthLabel}，优先使用${scope.versionLabel}。`,
       overallAnalysis: overall,
-      currentOrders: (currentRows ?? []).map((r: any) => ({
-        base: r.base,
+      currentOrders: (currentRows ?? []).map((r) => ({
+        base: String(r.base),
         orderQuantity: numeric(r.demand),
         allocatedQuantity: numeric(r.allocated),
         shortageQuantity: numeric(r.shortage),
-        preparingQuantity: numeric(r.remaining),
-        orderSnapshot: String(r.snapshot_date),
-        inventorySnapshot: String(r.snapshot_date),
+        preparingQuantity: null,
+        orderSnapshot: '',
+        inventorySnapshot: typeof r.snapshot_date === 'string' ? r.snapshot_date : '',
       })),
-      currentOrderError: 'error' in current ? current.error : undefined,
+      currentOrderError: current.error,
       cards,
       inventoryInsight: {
         ...insight,

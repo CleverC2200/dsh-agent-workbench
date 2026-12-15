@@ -50,6 +50,8 @@ test('同一 SKU 跨计划按各自单价精确汇总，待确认数量同步计
       qty: '5',
       baseAmount: '22',
       amount: '56.00',
+      adjustmentQty: '3',
+      adjustmentAmount: '34.00',
     },
   ]);
   assert.equal(summarizeGroupSkus(sources, undefined, { p1: { 1001: '4' } })[0].amount, '76.00');
@@ -62,6 +64,32 @@ test('任一版本 SKU 不完整或串入其他版本时拒绝显示部分合计
   assert.throws(() =>
     summarizeGroupSkus([{ plan: plan('p1', 'v1'), skus: [sku('v2', '2', '10')] }]),
   );
+});
+
+test('只计算当前纠偏品类，但仍要求完整的来源版本和唯一的 SKU', () => {
+  const wonton = { ...sku('v1', '5', '10'), productCategName: '馄饨', amt: '50' };
+  const outside = { ...sku('v1', '2', '10'), skuCode: '1002', amt: '20' };
+  const source = { plan: { ...plan('p1', 'v1', 2), orderType: 'Z' }, skus: [wonton, outside] };
+  const pending = { p1: { 1002: '' } };
+  const summary = summarizeGroupSkus([source], undefined, pending, '馄饨');
+  assert.deepEqual(
+    summary.map(({ skuCode, qty }) => [skuCode, qty]),
+    [['1001', '5']],
+  );
+  assert.throws(() => summarizeGroupSkus([source], undefined, pending, '汤圆'), {
+    skuCode: '1002',
+  });
+  assert.throws(() => summarizeGroupSkus([source], undefined, pending), { skuCode: '1002' });
+  for (const skus of [
+    [wonton],
+    [wonton, { ...outside, versionId: 'v2' }],
+    [wonton, { ...outside, skuCode: wonton.skuCode }],
+  ]) {
+    assert.throws(
+      () => summarizeGroupSkus([{ ...source, skus }], undefined, pending, '馄饨'),
+      /INCOMPLETE_GROUP_SKUS/,
+    );
+  }
 });
 
 test('按原确认数量比例分摊，同 SKU 的金额按各计划自己的单价计算', () => {
@@ -139,4 +167,25 @@ test('按截图比例拆分90件得到46和44，半件向上取整可使合计�
       p2: { 1001: '5' },
     },
   );
+});
+
+test('纠偏按月计划差额计算数量与金额，按各计划价格分别汇总', () => {
+  const sources = [
+    {
+      plan: { ...plan('p1', 'v1'), orderType: 'Z' },
+      skus: [{ ...sku('v1', '100.000', '8'), corrBaseQty: '90.000', amt: '720.00' }],
+    },
+    {
+      plan: { ...plan('p2', 'v2'), orderType: 'Z' },
+      skus: [{ ...sku('v2', '30.000', '12'), corrBaseQty: '40.000', amt: '480.00' }],
+    },
+  ];
+  const row = summarizeGroupSkus(sources, 'region')[0];
+  assert.equal(row.qty, '130');
+  assert.equal(Number(row.adjustmentQty), 0);
+  assert.equal(Number(row.adjustmentAmount), -40);
+  const edited = summarizeGroupSkus(sources, 'region', { p1: { 1001: '101.600' } })[0];
+  assert.equal(edited.qty, '132');
+  assert.equal(Number(edited.adjustmentQty), 2);
+  assert.equal(Number(edited.adjustmentAmount), -24);
 });

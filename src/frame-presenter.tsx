@@ -1,4 +1,5 @@
 import { insertPageFeedbackDraft } from './page-feedback-draft.ts';
+import { createPageRequest } from './page-request.ts';
 import React, {
   useEffect,
   useLayoutEffect,
@@ -8,6 +9,7 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store';
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client';
 import type {
@@ -34,6 +36,12 @@ import type {
 import { connectHtmlFrame } from './html-bridge.ts';
 import { installPageInteraction } from './page-interaction/client.ts';
 import { CompanyWelcome } from './company/ui.tsx';
+import { QuickQuestions, QuickQuestionsContext } from './company/quick-questions-view.tsx';
+import {
+  quickQuestionMessageSchema,
+  quickQuestionSnapshotSchema,
+  type QuickQuestionSnapshot,
+} from './company/quick-questions.ts';
 import { ConversationToolbar } from './company/formal-components.tsx';
 import layoutCss from './frame-presenter.css';
 import { connectHtmlViewState } from './html-view-channel.ts';
@@ -164,6 +172,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     };
   }
 }
+const MIN_SPLIT_CONVERSATION_WIDTH = 300;
 const noSubscribe = () => () => {};
 const emptyGuide: readonly import('@deepseek-ai/dsh-client-ui-sidebar-right/client').SidebarRightGuideBox[] =
   [];
@@ -174,9 +183,9 @@ const inventoryAgentPages = new Set([
   'inventory-aqkc',
   'inventory-dealer',
   'inventory-apsplan',
+  'plan-category-production',
 ]);
 
-/** The single native/HTML presentation module. Host Session references are explicitly borrowed. */
 export type FrameCopyKey =
   | 'pageReconnect'
   | 'pageReconnecting'
@@ -209,8 +218,8 @@ export function mountFramePresentation(
     document.head.append(style);
     return () => style.remove();
   });
-  // Width preference survives page and mode changes within this Workbench instance.
-  let rememberedConversationWidth: number | undefined;
+
+  const splitWidth = createSnapshotStore<number>(MIN_SPLIT_CONVERSATION_WIDTH);
   let execution: WorkbenchPageExecution | undefined;
   const backendListeners = new Set<() => void>();
   ctx.inject(
@@ -267,6 +276,11 @@ export function mountFramePresentation(
       () => execution,
     );
     const frame = useRef<HTMLIFrameElement>(null);
+    const [quickQuestions, setQuickQuestions] = useState<{
+      scope: string | null;
+      sessionId: string;
+      snapshot: QuickQuestionSnapshot | null;
+    } | null>(null);
     const documentElement = useRef<HTMLElement>(null);
     const [pageModalOpen, setPageModalOpen] = useState(false);
     useEffect(() => {
@@ -283,15 +297,20 @@ export function mountFramePresentation(
       window.addEventListener('message', receiveModalState);
       return () => window.removeEventListener('message', receiveModalState);
     }, [page.id]);
-    const [preferredWidth, setPreferredWidth] = useState(() => rememberedConversationWidth ?? 520);
+    const preferredWidth = useSyncExternalStore(splitWidth.subscribe, splitWidth.getSnapshot);
     const [space, setSpace] = useState({ viewport: window.innerWidth, document: 0 });
     const maximumWidth = Math.max(
-      300,
+      MIN_SPLIT_CONVERSATION_WIDTH,
       Math.min(space.viewport * 0.7, space.document ? space.document - 400 : Infinity),
     );
-    const conversationWidth = Math.min(maximumWidth, Math.max(300, Math.round(preferredWidth)));
+    const clampConversationWidth = (width: number) =>
+      Math.min(maximumWidth, Math.max(MIN_SPLIT_CONVERSATION_WIDTH, Math.round(width)));
+    const conversationWidth = clampConversationWidth(preferredWidth);
     const drag = useRef<{ pointer: number; x: number; width: number }>();
     const syncToolPresentation = useRef<() => void>();
+    useLayoutEffect(() => {
+      if (!active) drag.current = undefined;
+    }, [active]);
     useLayoutEffect(() => {
       const target = documentElement.current!;
       const measure = () => {
@@ -312,12 +331,7 @@ export function mountFramePresentation(
     const resizeConversation = (x: number) => {
       const current = drag.current;
       if (!current) return;
-      const width = Math.min(
-        maximumWidth,
-        Math.max(300, Math.round(current.width + current.x - x)),
-      );
-      rememberedConversationWidth = width;
-      setPreferredWidth(width);
+      splitWidth.set(clampConversationWidth(current.width + current.x - x));
     };
     const [loaded, setLoaded] = useState(0);
     const [connectionAttempt, setConnectionAttempt] = useState(0);
@@ -338,7 +352,9 @@ export function mountFramePresentation(
       () => pageViews.get(page.id) ?? 'split',
     );
     const titleless = inventoryAgentPages.has(page.id);
-    const [apsToolbarAvailable, setApsToolbarAvailable] = useState(false);
+    const [pageToolbarAvailable, setPageToolbarAvailable] = useState<string>();
+    const customToolbar = page.kind === 'local' && page.chromeToolbar;
+    const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
     const sharedToolbar =
       [
         'gea-proof',
@@ -347,15 +363,24 @@ export function mountFramePresentation(
         'inventory-aqkc',
         'inventory-dealer',
         'inventory-apsplan',
+        'plan-category-production',
       ].includes(page.id) &&
       view === 'center' &&
       space.document >=
-        (['inventory-aqkc', 'inventory-qll', 'inventory-fc', 'inventory-apsplan'].includes(page.id)
+        ([
+          'inventory-aqkc',
+          'inventory-qll',
+          'inventory-fc',
+          'inventory-apsplan',
+          'plan-category-production',
+        ].includes(page.id)
           ? 800
           : page.id === 'inventory-dealer'
             ? 920
             : 960) &&
-      (page.id !== 'inventory-apsplan' || apsToolbarAvailable);
+      (!['inventory-apsplan', 'plan-category-production'].includes(page.id) ||
+        pageToolbarAvailable === page.id) &&
+      (page.id !== 'plan-category-production' || connectionState !== 'failed');
     const session = useSession((value) => value);
     const currentPreset = useProjection('agentPreset');
     const currentCwd = useSessions((value) => (sessionId ? value.byId[sessionId]?.cwd : undefined));
@@ -388,6 +413,14 @@ export function mountFramePresentation(
       selection?.sessionId === sessionId &&
       selection !== undefined &&
       (!page.resourceId || (selection.ownerScope === identity.scope && identityReady));
+    const pageError =
+      page.id === 'plan-category-production' && error && !/[\u4e00-\u9fff]/.test(error)
+        ? /SESSION_(?:EXPIRED|REJECTED|NOT_FOUND|MAX_LIFETIME_EXCEEDED)/.test(error)
+          ? '页面连接已失效，请重新连接页面能力。'
+          : /(?:PERMISSION|ACCESS_DENIED|NOT_ALLOWED)/.test(error)
+            ? '当前账号暂时无法连接此页面，请核对登录与页面权限后重试。'
+            : '页面连接失败，请重新连接页面能力；若仍失败，请核对登录状态。'
+        : error;
     const frameKey =
       page.id === 'plan-category-production'
         ? JSON.stringify([identity.scope, connectionAttempt])
@@ -503,14 +536,13 @@ export function mountFramePresentation(
           event.source === frame.current?.contentWindow &&
           event.data?.protocol === 'gea-toolbar-layout-ready'
         ) {
-          if (page.id === 'inventory-apsplan') setApsToolbarAvailable(true);
+          setPageToolbarAvailable(page.id);
           send();
         } else if (
           event.source === frame.current?.contentWindow &&
-          event.data?.protocol === 'gea-toolbar-layout-gone' &&
-          page.id === 'inventory-apsplan'
+          event.data?.protocol === 'gea-toolbar-layout-gone'
         ) {
-          setApsToolbarAvailable(false);
+          setPageToolbarAvailable(undefined);
         }
       };
       window.addEventListener('message', ready);
@@ -573,14 +605,29 @@ export function mountFramePresentation(
         return;
       const controller = new AbortController();
       let connection: PageExecutionConnection | undefined;
+      let closing: Promise<void> | undefined;
+      const closeConnection = () => {
+        if (connection && !closing) closing = currentExecution.close(connection).catch(() => {});
+        return closing;
+      };
       let reference: SessionReference | undefined;
       let disposeBridge = () => {},
+        disposeQuestions = () => {},
         disposeReference = () => {},
         disposeTheme = () => {};
       const target = frame.current;
+      setQuickQuestions(null);
       const alive = () =>
         !controller.signal.aborted &&
         selection.ownerScope === currentExecution.identity.getSnapshot().scope;
+      const publishQuickQuestions = (snapshot: QuickQuestionSnapshot | null) => {
+        if (alive())
+          setQuickQuestions({
+            scope: selection.ownerScope,
+            sessionId: selection.sessionId,
+            snapshot,
+          });
+      };
       setConnectionState('connecting');
       const setup = connectionTransition.current.then(async () => {
         controller.signal.throwIfAborted();
@@ -597,8 +644,7 @@ export function mountFramePresentation(
           controller.signal,
         );
         if (!alive()) {
-          await currentExecution.close(connection);
-          connection = undefined;
+          await closeConnection();
           return;
         }
         if (page.kind === 'html') {
@@ -612,7 +658,7 @@ export function mountFramePresentation(
               if (alive()) {
                 setError(failure instanceof Error ? failure.message : String(failure));
                 setConnectionState('failed');
-                if (connection) void currentExecution.close(connection).catch(() => {});
+                void closeConnection();
               }
             },
             () => {
@@ -621,17 +667,44 @@ export function mountFramePresentation(
             () => {
               if (alive()) changeView('split');
             },
+            (snapshot) => {
+              if (!alive()) return;
+              const parsed = quickQuestionSnapshotSchema.safeParse(snapshot);
+              publishQuickQuestions(parsed.success ? parsed.data : null);
+            },
           );
           disposeBridge = bridge;
           const off = ctx.on('theme/change', () => bridge.sendTheme());
           disposeTheme = () => {
             off();
           };
-        } else
+        } else {
+          let sequence = -1;
+          const receiveQuestions = (event: MessageEvent<unknown>) => {
+            if (
+              !alive() ||
+              event.source !== target.contentWindow ||
+              event.origin !== window.location.origin
+            )
+              return;
+            const parsed = quickQuestionMessageSchema.safeParse(event.data);
+            if (
+              !parsed.success ||
+              parsed.data.owner !== connection?.owner ||
+              parsed.data.sessionId !== connection.sessionId ||
+              parsed.data.sequence <= sequence
+            )
+              return;
+            sequence = parsed.data.sequence;
+            publishQuickQuestions(parsed.data.snapshot);
+          };
+          window.addEventListener('message', receiveQuestions);
+          disposeQuestions = () => window.removeEventListener('message', receiveQuestions);
           target.contentWindow?.postMessage(
             { type: 'workbench:session', sessionId: selection!.sessionId, owner: connection.owner },
             window.location.origin,
           );
+        }
         disposeReference = interaction.bindFrame({
           mode: 'business',
           frame: target,
@@ -648,11 +721,13 @@ export function mountFramePresentation(
         if (alive()) {
           setError(failure instanceof Error ? failure.message : String(failure));
           setConnectionState('failed');
-          if (connection) void currentExecution.close(connection).catch(() => {});
+          void closeConnection();
         }
       });
       return () => {
         controller.abort();
+        setQuickQuestions(null);
+        disposeQuestions();
         disposeTheme();
         disposeReference();
         disposeBridge();
@@ -665,11 +740,7 @@ export function mountFramePresentation(
           .catch(() => {})
           .then(async () => {
             try {
-              if (connection) {
-                const owned = connection;
-                connection = undefined;
-                await currentExecution.close(owned);
-              }
+              await closeConnection();
             } finally {
               reference?.release();
               reference = undefined;
@@ -742,7 +813,7 @@ export function mountFramePresentation(
           error={
             page.id === 'plan-category-production' && connectionState === 'failed'
               ? ''
-              : error || navigationError || ''
+              : pageError || navigationError || ''
           }
           tools={associated ? guide : emptyGuide}
           onOpenTool={openTool}
@@ -751,20 +822,25 @@ export function mountFramePresentation(
         >
           {page.id === 'plan-category-production' && page.kind === 'html' && page.resourceId && (
             <>
-              <button
-                type="button"
-                className="gea-conversation-toolbar-action gea-conversation-toolbar-reconnect"
-                aria-label={t('pageReconnect')}
-                title={t('pageReconnect')}
-                disabled={busy || !associated || !identityReady || connectionState === 'connecting'}
-                onClick={() => {
-                  setError('');
-                  setConnectionState('connecting');
-                  setConnectionAttempt((attempt) => attempt + 1);
-                }}
-              >
-                {t(connectionState === 'connecting' ? 'pageReconnecting' : 'pageReconnect')}
-              </button>
+              {(connectionState === 'failed' ||
+                (connectionAttempt > 0 && connectionState === 'connecting')) && (
+                <button
+                  type="button"
+                  className="gea-conversation-toolbar-action gea-conversation-toolbar-reconnect"
+                  aria-label={t('pageReconnect')}
+                  title={t('pageReconnect')}
+                  disabled={
+                    busy || !associated || !identityReady || connectionState === 'connecting'
+                  }
+                  onClick={() => {
+                    setError('');
+                    setConnectionState('connecting');
+                    setConnectionAttempt((attempt) => attempt + 1);
+                  }}
+                >
+                  {t(connectionState === 'connecting' ? 'pageReconnecting' : 'pageReconnect')}
+                </button>
+              )}
               {reconnectNotice && (
                 <span className="gea-conversation-toolbar-status" role="status">
                   {t('pageReconnected')}
@@ -772,7 +848,7 @@ export function mountFramePresentation(
               )}
               {connectionState === 'failed' && error && (
                 <span className="gea-conversation-toolbar-error" role="alert">
-                  {error}
+                  {pageError}
                 </span>
               )}
             </>
@@ -794,6 +870,7 @@ export function mountFramePresentation(
         className={
           'agent-workbench-document-chrome' +
           (titleless ? ' agent-workbench-document-chrome-tools' : '') +
+          (customToolbar ? ' agent-workbench-document-chrome-custom' : '') +
           (sharedToolbar ? ' agent-workbench-document-chrome-shared' : '')
         }
         data-workbench-view={view}
@@ -801,7 +878,11 @@ export function mountFramePresentation(
         data-window-drag
         aria-label={titleless ? '会话操作栏' : '工作台标题栏'}
       >
-        {!titleless && <span className="agent-workbench-document-title">{title}</span>}
+        {customToolbar ? (
+          <div className="agent-workbench-document-custom-toolbar" ref={setToolbarHost} />
+        ) : (
+          !titleless && <span className="agent-workbench-document-title">{title}</span>
+        )}
         {toolbar}
       </header>
     );
@@ -809,9 +890,7 @@ export function mountFramePresentation(
       <section
         ref={documentElement}
         className="agent-workbench-document"
-        style={
-          { '--workbench-ai-preferred-width': conversationWidth + 'px' } as React.CSSProperties
-        }
+        style={{ '--workbench-ai-width': conversationWidth + 'px' } as React.CSSProperties}
       >
         {(!titleless || view === 'center') && chrome}
         {page.resourceId && identity.error !== undefined && (
@@ -823,7 +902,7 @@ export function mountFramePresentation(
           <div className="agent-workbench-business" hidden={view === 'chat'}>
             {Body ? (
               <div className="agent-workbench-html">
-                <Body />
+                <Body toolbarHost={toolbarHost} />
               </div>
             ) : page.resourceId &&
               (identity.pagesReady === false || (identity.state === 'unknown' && loaded === 0)) ? (
@@ -887,41 +966,28 @@ export function mountFramePresentation(
           />
           <aside
             className="agent-workbench-native-conversation"
-            data-order-assistant={
-              page.id === 'inventory-orderworkbench' || page.id === 'inventory-orderfulfillment'
-                ? ''
-                : undefined
-            }
             aria-label="AI对话"
             hidden={view === 'center'}
           >
             {titleless && view !== 'center' && chrome}
-            {(page.id === 'inventory-orderworkbench' ||
-              page.id === 'inventory-orderfulfillment') && (
-              <div className="gea-order-assistant-head">
-                <strong>{t('pageAssistantTitle')}</strong>
-                <button
-                  type="button"
-                  aria-label={t('pageHistory')}
-                  onClick={() => workbench.showHistory(page.id)}
-                >
-                  ◴
-                </button>
-                <button
-                  type="button"
-                  aria-label={t('pageNewChat')}
-                  disabled={busy}
-                  onClick={() => void newConversation()}
-                >
-                  ⊞
-                </button>
-              </div>
-            )}
             {associated && session?.openState === 'open' ? (
-              renderSlot('agent-workbench.conversation', { page: page.id })
+              <QuickQuestionsContext.Provider
+                value={
+                  active &&
+                  identityReady &&
+                  connectionState !== 'failed' &&
+                  quickQuestions?.scope === identity.scope &&
+                  quickQuestions?.scope === selection?.ownerScope &&
+                  quickQuestions?.sessionId === selection?.sessionId
+                    ? (quickQuestions?.snapshot ?? null)
+                    : null
+                }
+              >
+                {renderSlot('agent-workbench.conversation', { page: page.id })}
+              </QuickQuestionsContext.Provider>
             ) : (
               <p className="agent-workbench-page-status" role={error ? 'alert' : 'status'}>
-                {error ||
+                {pageError ||
                   navigationError ||
                   (associated ? session?.openError?.message : undefined) ||
                   t(
@@ -978,12 +1044,16 @@ export function mountFramePresentation(
               );
               return (
                 <>
-                  {blank && (
+                  {blank ? (
                     <CompanyWelcome
                       page={page}
                       language={language}
                       onFill={(text) => inputActions?.setDraft(text)}
-                    />
+                    >
+                      <QuickQuestions onFill={(text) => inputActions?.setDraft(text)} />
+                    </CompanyWelcome>
+                  ) : (
+                    <QuickQuestions onFill={(text) => inputActions?.setDraft(text)} />
                   )}
                   {renderSlot('conversation.session', {})}
                 </>
@@ -1015,21 +1085,7 @@ function createExecution(
   ctx: Context,
   account: import('./company/account.ts').BusinessAccount,
 ): WorkbenchPageExecution {
-  const request = async (operation: string, input: object, signal: AbortSignal) => {
-    const response = await fetch('/api/agent-workbench/page', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ operation, ...input }),
-      signal,
-    });
-    const value = await response.json();
-    // Return a late opening's owner to setup so it can close it before releasing the Session.
-    // Other replies must never cross their cancelled generation.
-    if (operation !== 'open') signal.throwIfAborted();
-    if (!response.ok) throw Error(value.error ?? 'PAGE_REQUEST_FAILED');
-    return value;
-  };
+  const request = createPageRequest();
   return {
     identity: account,
     async open(page, sessionId, resourceId, signal) {

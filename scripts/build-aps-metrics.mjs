@@ -1,13 +1,14 @@
-import { syncAgentResources } from './build-output.mjs';
+import { syncAgentResources, outputPath } from './build-output.mjs';
 import { build } from 'esbuild';
 import { readFile, writeFile, mkdir, cp, readdir } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { sqlConfigPlugin } from './sql-config-build.mjs';
+import { withOrderStockQueries } from '../business/inventory-orderworkbench/source-config.mjs';
 const root = resolve(import.meta.dirname, '..'),
   resource = join(root, 'business/inventory-apsplan'),
   ui = join(resource, 'source'),
-  out = join(root, 'lib/business/inventory-apsplan');
+  out = outputPath('business/inventory-apsplan');
 const manage = join(root, '../dsh-agent-manage');
 const computeExport = JSON.parse(await readFile(join(manage, 'package.json'), 'utf8')).exports[
   './aps-compute/*'
@@ -31,7 +32,7 @@ const result = await build({
   entryPoints: [join(ui, 'app/plugin-entry.tsx')],
   outfile: 'inventory-apsplan.js',
   loader: { '.module.css': 'local-css' },
-  // Shared source panels must use the same React instance as the APS renderer.
+
   alias: {
     react: join(ui, 'node_modules/react'),
     'react-dom': join(ui, 'node_modules/react-dom'),
@@ -89,8 +90,13 @@ const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><met
 if (Buffer.byteLength(html) > 5000000) throw Error('HTML_TOO_LARGE');
 await mkdir(out, { recursive: true });
 await writeFile(join(out, 'index.html'), html);
-for (const file of ['plugin.json', 'page.json', 'sql.config.json'])
+for (const file of ['plugin.json', 'page.json', 'insight-prompt.md'])
   await cp(join(resource, file), join(out, file));
+const sqlConfig = JSON.parse(await readFile(join(resource, 'sql.config.json'), 'utf8'));
+await writeFile(
+  join(out, 'sql.config.json'),
+  JSON.stringify(withOrderStockQueries(sqlConfig), null, 2) + '\n',
+);
 const agent = join(root, '../dsh-agent-manage/business-resources/inventory-apsplan');
 await syncAgentResources(agent, out);
 if (mock) {
@@ -116,10 +122,16 @@ for (const path of Object.keys(result.metafile.inputs)) {
     inputs['manage/' + file.slice(manage.length + 1)] = hash(await readFile(file));
   else if (file.startsWith(join(root, 'business/shared') + '/'))
     inputs['../shared/' + file.split('/shared/')[1]] = hash(await readFile(file));
+  else if (file.startsWith(join(root, 'prototypes/inventory-orderworkbench') + '/'))
+    inputs['workbench/' + file.slice(root.length + 1)] = hash(await readFile(file));
 }
-for (const file of ['plugin.json', 'page.json', 'sql.config.json'])
+for (const file of ['plugin.json', 'page.json', 'sql.config.json', 'insight-prompt.md'])
   inputs[file] = hash(await readFile(join(resource, file)));
-// Track every copied Skill asset so helpers/templates cannot silently reuse stale output.
+for (const file of ['source-config.mjs', 'summary-queries.mjs', 'queries.mjs', 'plan-policy.mjs']) {
+  const path = 'business/inventory-orderworkbench/' + file;
+  inputs['workbench/' + path] = hash(await readFile(join(root, path)));
+}
+
 async function resourceFiles(directory, prefix = '') {
   const files = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {

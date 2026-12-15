@@ -5,12 +5,23 @@ import {
   type SalesPlanWorkflowRow,
   type SalesPlanRole,
 } from '../../../salesPlanWorkflow.ts';
-import type { GeaSalesPlanDetail, GeaSalesPlanSku } from '../../../contracts.ts';
+import type {
+  GeaSalesPlanAddedSku,
+  GeaSalesPlanDetail,
+  GeaSalesPlanSku,
+} from '../../../contracts.ts';
 import type { ApprovalStageId } from '../salesPlanDomain.ts';
 import { salesPlanAccessForRow } from './salesPlanAccessModel.ts';
+import { roundPlanQuantity, salesPlanZeroBaselineSku } from './salesPlanQuantityModel.ts';
+export { salesPlanZeroBaselineSku } from './salesPlanQuantityModel.ts';
 
 const Exact = Decimal.clone({ precision: 60, rounding: Decimal.ROUND_HALF_UP });
-/** 纠偏量使用高精度十进制；缺失字段表示继承，显式 0 表示用户确实选择了零。 */
+
+const zeroQuantity = /^[+-]?0+(?:\.0+)?$/;
+
+export const isZeroCorrectionSku = (confirmed: string, adjustment: string): boolean =>
+  zeroQuantity.test(confirmed) && zeroQuantity.test(adjustment);
+
 export type CorrectionNode = Exclude<SalesPlanRole, 'customer'>;
 export type CorrectionFields = Partial<
   Record<
@@ -29,7 +40,6 @@ export function correctionDecimal(value: unknown): Decimal {
   return new Exact(value);
 }
 
-/** NULL 表示继承；显式的一对零表示已记录的真实决策。 */
 export function correctionNodeQuantities(
   sku: CorrectionSku,
   status: number,
@@ -79,6 +89,120 @@ export function correctionDecision(
   );
   return correctionDecimal(value.addQty).minus(value.cutQty).toFixed();
 }
+export function correctionConfirmedQuantity(
+  sku: CorrectionSku,
+  status: number,
+  typeCode: string,
+  selectedRole?: CorrectionNode,
+): string {
+  const flow = salesPlanWorkflow(typeCode);
+  const roles = selectedRole
+    ? SALES_PLAN_ROLES.slice(0, SALES_PLAN_ROLES.indexOf(selectedRole) + 1)
+        .toReversed()
+        .filter((role) => role === selectedRole || flow.pending(role) !== undefined)
+    : flow.confirmationRoles(status);
+  for (const role of roles) {
+    if (role === 'customer') continue;
+    const confirmed = sku[`${role}ConfirmedQty`];
+    if (confirmed != null) return correctionDecimal(confirmed).toFixed();
+  }
+  return correctionDecimal(sku.qty)
+    .plus(
+      correctionDecision(sku, status, typeCode, selectedRole !== 'region', undefined, selectedRole),
+    )
+    .toFixed();
+}
+
+export function correctionDisplayedQuantity(
+  sku: CorrectionSku,
+  status: number,
+  typeCode: string,
+  role?: ApprovalStageId,
+  pending?: string,
+): string {
+  return roundPlanQuantity(
+    pending ??
+      correctionConfirmedQuantity(sku, status, typeCode, role === 'customer' ? undefined : role),
+  );
+}
+
+export function verifySalesPlanAddedSkus(
+  detail: GeaSalesPlanDetail,
+  additions: readonly GeaSalesPlanAddedSku[],
+  node: number,
+  rowKind: 'new' | 'existing' = 'new',
+): boolean {
+  const role = SALES_PLAN_ROLES[node - 1];
+  if (!role) return false;
+  const byCode = new Map(detail.skus.map((sku) => [sku.skuCode, sku]));
+  const correction = detail.currentVersion.orderType === 'Z';
+  try {
+    return additions.every(({ skuCode, qty }) => {
+      const sku = byCode.get(skuCode);
+      if (!sku || sku.versionId !== detail.currentVersion.id) return false;
+      const price = correctionDecimal(sku.price);
+      const quantity = correctionDecimal(qty);
+      const amount = price.mul(quantity).toDecimalPlaces(2);
+      if (!price.gt(0) || !correctionDecimal(sku.baseQty).isZero()) return false;
+      if (correction) {
+        if (
+          !salesPlanZeroBaselineSku(sku) ||
+          !correctionDecimal(sku.amtBase).isZero() ||
+          !correctionDecimal(sku.amt).isZero()
+        )
+          return false;
+        if (rowKind === 'new') {
+          if (
+            role !== 'customer' &&
+            !(['adjAddQty', 'adjCutQty', 'adjAddAmount', 'adjCutAmount'] as const).every((field) =>
+              correctionDecimal(sku[field]).isZero(),
+            )
+          )
+            return false;
+          if (
+            SALES_PLAN_ROLES.some(
+              (other) =>
+                other !== 'customer' &&
+                other !== role &&
+                (
+                  [
+                    'AdjAddQty',
+                    'AdjCutQty',
+                    'AdjAddAmount',
+                    'AdjCutAmount',
+                    'ConfirmedQty',
+                    'ConfirmedAmount',
+                  ] as const
+                ).some((suffix) => sku[`${other}${suffix}`] != null),
+            )
+          )
+            return false;
+        }
+        const addQty = role === 'customer' ? sku.adjAddQty : sku[`${role}AdjAddQty`];
+        const cutQty = role === 'customer' ? sku.adjCutQty : sku[`${role}AdjCutQty`];
+        const addAmount = role === 'customer' ? sku.adjAddAmount : sku[`${role}AdjAddAmount`];
+        const cutAmount = role === 'customer' ? sku.adjCutAmount : sku[`${role}AdjCutAmount`];
+        if (
+          !quantity.eq(correctionDecimal(addQty)) ||
+          !correctionDecimal(cutQty).isZero() ||
+          !amount.eq(correctionDecimal(addAmount)) ||
+          !correctionDecimal(cutAmount).isZero()
+        )
+          return false;
+        if (role === 'customer') return correctionDecimal(sku.amt).isZero();
+      }
+      const confirmedQty = role === 'customer' ? sku.qty : sku[`${role}ConfirmedQty`];
+      const confirmedAmount = role === 'customer' ? sku.amt : sku[`${role}ConfirmedAmount`];
+      return (
+        quantity.eq(correctionDecimal(confirmedQty)) &&
+        amount.eq(correctionDecimal(confirmedAmount))
+      );
+    });
+  } catch {
+    return false;
+  }
+}
+
 export function correctionLine(
   sku: Pick<GeaSalesPlanSku, 'qty' | 'price' | 'amt' | 'corrBaseQty'>,
   input: string,
@@ -128,7 +252,6 @@ export function correctionDisplay(value: string | null | undefined, kind: 'money
   }
 }
 
-/** @deprecated Retained unchanged for existing Host peers; current UI uses the shared approval flow. */
 export function correctionAccess(
   detail: GeaSalesPlanDetail,
   workflowRows?: readonly SalesPlanWorkflowRow[],
@@ -159,7 +282,6 @@ export function correctionAccess(
   );
 }
 
-/** @deprecated Compatibility export for existing Host peers; preserves absolute decisions and explicit zero. */
 export function correctionAdjustments(
   detail: GeaSalesPlanDetail,
   edits: Record<string, string>,

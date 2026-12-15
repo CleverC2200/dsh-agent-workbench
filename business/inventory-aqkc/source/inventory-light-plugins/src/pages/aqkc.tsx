@@ -1,9 +1,21 @@
+import { isInventoryTransportFailure } from '../../../../../shared/query-error.js';
+import { InventoryListHeading } from '../../../../../shared/inventory-list-heading';
+import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import { formatInventoryMetricTextParts } from '../../../../../shared/full-chain-display';
 import { QueryErrors } from '../../../../../shared/query-errors';
+import { InventorySnapshotTime } from '../../../../../shared/inventory-snapshot-time';
 import { BusinessToolbar } from '../../../../../shared/business-toolbar';
 import { useDashboardInsight } from '../../../../../shared/use-dashboard-insight';
 import { usesConfiguredSql } from '../../../../../shared/sql-config';
+import {
+  FreezeProducts,
+  type ChangeSapStatus,
+  type FreezeOperations,
+  type ReadSapStatus,
+  type SapCatalog,
+} from './freeze-products';
 import { stockPageSortFields } from '../configured-stock';
+import type { DashboardPendingRead } from '../../../aqkc/web/src/lib/cube-dashboard.ts';
 import { currentOrderMetricScopes } from '../../../aqkc/web/src/lib/workbench-current-order.ts';
 import { createPageViewState } from '../../../../../shared/view-state.js';
 const aqkcView = createPageViewState('inventory-aqkc');
@@ -83,7 +95,9 @@ import type { WorkspaceState } from './aqkc/components/analytics/workspace-store
 
 import styles from './aqkc/components/inventory-operations-workbench.module.css';
 
-type BoardTabName = '基地结构' | DashboardTabName;
+type BoardTabName = '基地结构' | DashboardTabName | '周转天数冻结产品';
+const isDrillTab = (tab: BoardTabName): tab is DashboardTabName =>
+  tab === '品类结构' || tab === '货龄结构';
 
 type RoleKey = 'platform' | 'base' | 'supply';
 
@@ -138,7 +152,17 @@ function moveTabFocus<T extends string>(
   });
 }
 
-const boardTabs: BoardTabName[] = ['基地结构', '品类结构', '货龄结构'];
+const allBoardTabs: BoardTabName[] = ['基地结构', '品类结构', '货龄结构', '周转天数冻结产品'];
+
+const reportCategoryOrder = ['汤圆', '水饺', '面点', '休闲', '馄饨', '预制食材', '火锅料', '粽子'];
+const reportCategoryRanks = new Map(reportCategoryOrder.map((name, index) => [name, index]));
+
+function reportCategoryRank(level: DashboardTabTable['rows'][number]['level']) {
+  const category = String(level ?? '').trim();
+  return (
+    reportCategoryRanks.get(category === '饺子' ? '水饺' : category) ?? reportCategoryOrder.length
+  );
+}
 
 const FEATURED_INVENTORY_REPORT_PROMPT = '生成全国库存分析报告';
 function readFailureText(value: unknown) {
@@ -186,10 +210,51 @@ const roleConfig: Record<RoleKey, { name: string; quick: string[] }> = {
   },
 };
 
-export function InventoryOperationsWorkbench() {
+export function InventoryOperationsWorkbench({
+  readRevision = 0,
+  freezeOperations,
+  readSapStatus,
+  sapCatalog,
+  changeSapStatus,
+}: {
+  readRevision?: number;
+  freezeOperations?: FreezeOperations;
+  readSapStatus?: ReadSapStatus;
+  sapCatalog?: SapCatalog;
+  changeSapStatus?: ChangeSapStatus;
+} = {}) {
   const restoredView = useRef<Record<string, unknown> | null>(null);
   const restorePhase = useRef(0);
-  const [activeBoardTab, setActiveBoardTab] = useState<BoardTabName>('基地结构');
+  const [selectedBoardTab, setActiveBoardTab] = useState<BoardTabName>('基地结构');
+  const [grant, setGrant] = useState<{ catalog: SapCatalog; revision: number } | null>(null);
+  useEffect(() => {
+    if (!sapCatalog || freezeOperations) return;
+    const controller = new AbortController();
+    const check = async () => {
+      try {
+        const result = await sapCatalog(controller.signal);
+        if (controller.signal.aborted) return;
+        if (result.visible === true) {
+          setGrant({ catalog: sapCatalog, revision: readRevision });
+          return;
+        }
+      } catch {
+        if (controller.signal.aborted) return;
+      }
+      setGrant(null);
+      setActiveBoardTab((current) => (current === '周转天数冻结产品' ? '基地结构' : current));
+    };
+    void check();
+    return () => controller.abort();
+  }, [sapCatalog, freezeOperations, readRevision]);
+  const canViewFreeze = Boolean(
+    freezeOperations || (grant && grant.catalog === sapCatalog && grant.revision === readRevision),
+  );
+  const boardTabs = useMemo(
+    () => (canViewFreeze ? allBoardTabs : allBoardTabs.filter((tab) => tab !== '周转天数冻结产品')),
+    [canViewFreeze],
+  );
+  const activeBoardTab = boardTabs.includes(selectedBoardTab) ? selectedBoardTab : '基地结构';
   const role: RoleKey = 'platform';
   const [pathSelection, setPathSelection] = useState<string[] | null>(null);
   const [expandedBaseDetail, setExpandedBaseDetail] = useState<ExpandedBaseDetail | null>(null);
@@ -202,10 +267,14 @@ export function InventoryOperationsWorkbench() {
     workspace: WorkspaceState | null;
     error: string | null;
   } | null>(null);
+  const [refreshWarning, setRefreshWarning] = useState('');
   const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [dashboardLoading, setDashboardLoading] = useState(true);
-  const [dashboardReadPending, setDashboardReadPending] = useState(true);
-  const [scopedPendingKey, setScopedPendingKey] = useState<string | null>(null);
+  const [dashboardPending, setDashboardPending] = useState<DashboardPendingRead | null>('overview');
+  const [scopedPending, setScopedPending] = useState<{
+    key: string;
+    read: DashboardPendingRead;
+  } | null>(null);
   const [dashboardTabs, setDashboardTabs] = useState<Partial<DashboardTabs> | null>(null);
   const [dashboardTabsError, setDashboardTabsError] = useState<string | null>(null);
   const [dashboardTabsLoading, setDashboardTabsLoading] = useState<DashboardTabName | null>(null);
@@ -265,7 +334,7 @@ export function InventoryOperationsWorkbench() {
       loading: dashboardLoading,
       bases: basePaths,
       selectedBases: paths,
-      tabs: ['基地结构', '品类结构', '货龄结构'],
+      tabs: boardTabs,
       tab: activeBoardTab,
     },
     (args) => {
@@ -276,41 +345,59 @@ export function InventoryOperationsWorkbench() {
   );
   const realBoardTable = dashboardWorkspace
     ? {
+        columns: dashboardWorkspace.table.columns,
         headers: dashboardWorkspace.table.columns.map((column) => column.label),
         rows: dashboardWorkspace.table.rows.map((row) => ({
           id: String(row.level ?? row.base ?? row.name ?? JSON.stringify(row)),
           cells: dashboardWorkspace.table.columns.map((column) => String(row[column.key] ?? '-')),
           tone: String(row.warningTone ?? 'neutral'),
+          metrics: row,
         })),
       }
     : null;
-  const activeTabTable =
-    activeBoardTab === '基地结构' ? null : dashboardTabs?.[activeBoardTab as keyof DashboardTabs];
+  const activeTabTable = isDrillTab(activeBoardTab) ? dashboardTabs?.[activeBoardTab] : null;
   const activeTable =
     activeBoardTab === '基地结构'
       ? realBoardTable
       : activeTabTable
         ? {
+            columns: activeTabTable.columns,
             headers: activeTabTable.columns.map((column) => column.label),
-            rows: activeTabTable.rows.map((row, index) => ({
+            rows: (activeBoardTab === '品类结构'
+              ? activeTabTable.rows
+                  .slice()
+                  .sort((a, b) => reportCategoryRank(a.level) - reportCategoryRank(b.level))
+              : activeTabTable.rows
+            ).map((row, index) => ({
               id: String(row.level ?? index),
               cells: activeTabTable.columns.map((column) => String(row[column.key] ?? '-')),
               tone: 'neutral',
+              metrics: row,
             })),
           }
         : null;
-  const activeTabLoading = activeBoardTab !== '基地结构' && dashboardTabsLoading === activeBoardTab;
+  const activeTabLoading = isDrillTab(activeBoardTab) && dashboardTabsLoading === activeBoardTab;
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    setDashboardLoading(true);
+    const previous = dashboardWorkspace;
+    setDashboardLoading(previous === null);
+    setDashboardPending('overview');
+    setDashboardError(null);
+    setRefreshWarning('');
+    dashboardTabControllersRef.current.forEach((tabController) => tabController.abort());
+    dashboardTabControllersRef.current.clear();
+    dashboardTabRequestsRef.current.clear();
+    setDashboardTabs(null);
     const progress = (event: Event) => {
       if (!active || controller.signal.aborted || !(event instanceof CustomEvent)) return;
-      if (event.detail?.bases !== undefined) return;
+      const onlyOver60 = event.detail?.pending === 'over60-skus';
+      if (event.detail?.bases !== undefined || (previous && !onlyOver60)) return;
       const workspace = normalizeWorkspaceState(event.detail?.workspace);
       if (workspace) {
         setDashboardWorkspaceState(workspace);
         setDashboardLoading(false);
+        if (onlyOver60) setDashboardPending('over60-skus');
       }
     };
     window.addEventListener('aqkc-dashboard-progress', progress);
@@ -328,6 +415,12 @@ export function InventoryOperationsWorkbench() {
       })
       .catch((error: unknown) => {
         if (!active) return;
+        if (previous && isInventoryTransportFailure(error)) {
+          setRefreshWarning('刷新暂未成功，继续显示上一次读取的库存快照。');
+          return;
+        }
+        setDashboardWorkspaceState(null);
+        setScopedOverview(null);
         setDashboardError(
           sanitizeUserVisibleCopy(
             error instanceof Error ? error.message : '库存数据加载失败，请稍后重试。',
@@ -337,7 +430,7 @@ export function InventoryOperationsWorkbench() {
       .finally(() => {
         if (active) {
           setDashboardLoading(false);
-          setDashboardReadPending(false);
+          setDashboardPending(null);
         }
       });
     return () => {
@@ -345,7 +438,7 @@ export function InventoryOperationsWorkbench() {
       controller.abort();
       window.removeEventListener('aqkc-dashboard-progress', progress);
     };
-  }, []);
+  }, [readRevision]);
   const loadDashboardTab = useCallback(
     (requestedTab: DashboardTabName, interactive: boolean) => {
       if (!paths.length) return Promise.resolve();
@@ -423,7 +516,7 @@ export function InventoryOperationsWorkbench() {
     [paths],
   );
   useEffect(() => {
-    if (activeBoardTab === '基地结构' || dashboardTabs?.[activeBoardTab]) return;
+    if (!isDrillTab(activeBoardTab) || dashboardTabs?.[activeBoardTab]) return;
     void loadDashboardTab(activeBoardTab, true);
   }, [activeBoardTab, dashboardTabs, loadDashboardTab]);
   useEffect(
@@ -665,7 +758,7 @@ export function InventoryOperationsWorkbench() {
       if (!Object.hasOwn(value, 'activeBoardTab')) return;
       closeDetails();
       setActiveBoardTab(
-        boardTabs.includes(value.activeBoardTab as BoardTabName)
+        allBoardTabs.includes(value.activeBoardTab as BoardTabName)
           ? (value.activeBoardTab as BoardTabName)
           : '基地结构',
       );
@@ -679,7 +772,9 @@ export function InventoryOperationsWorkbench() {
     };
     const stop = aqkcView.subscribe(apply);
     apply(aqkcView.get());
-    return stop;
+    return () => {
+      stop();
+    };
   }, []);
   useEffect(() => {
     const intent = restoredView.current;
@@ -808,10 +903,23 @@ export function InventoryOperationsWorkbench() {
   const overviewError =
     !allBasesSelected && scopedOverview?.key === overviewKey ? scopedOverview.error : null;
   const overviewLoading = paths.length > 0 && !overviewWorkspace && !overviewError;
+  const pendingOverviewRead = allBasesSelected
+    ? dashboardPending
+    : scopedPending?.key === overviewKey
+      ? scopedPending.read
+      : null;
+  const overviewPending = pendingOverviewRead !== null;
+  const overviewMetricsPending = pendingOverviewRead === 'overview';
+  const over60Pending = pendingOverviewRead === 'over60-skus';
+  const baseStructurePending = dashboardPending === 'overview';
+  const overviewReadErrors = overviewWorkspace?.workbench?.readErrors;
+  const overviewReadFailure = overviewReadErrors?.length
+    ? `${[...new Set(overviewReadErrors.map((error) => error.split('：', 1)[0]))].join('、')}读取失败，请点击「刷新数据」重试。`
+    : null;
   const modelInsight = useDashboardInsight(
     {
       scope: overviewKey,
-      // Pass facts, not the former deterministic narrative, to the model.
+
       evidence: overviewWorkspace?.workbench?.inventoryInsight
         ? { ...overviewWorkspace.workbench.inventoryInsight, text: undefined }
         : null,
@@ -824,31 +932,32 @@ export function InventoryOperationsWorkbench() {
     !!overviewWorkspace &&
       paths.length > 0 &&
       !dashboardLoading &&
-      !dashboardReadPending &&
-      scopedPendingKey !== overviewKey &&
+      !overviewPending &&
       !overviewLoading &&
       !overviewError &&
-      !dashboardError,
+      !dashboardError &&
+      !overviewReadFailure,
   );
+  const insightAnswer = modelInsight.status === 'ready' ? modelInsight.answer : undefined;
   useEffect(() => {
     updateContext('dashboardAIInsight', {
       scope: overviewKey,
       status: modelInsight.status,
-      text: modelInsight.status === 'ready' ? modelInsight.answer : undefined,
+      text: insightAnswer,
       source: 'model',
     });
-  }, [overviewKey, modelInsight.status, modelInsight.answer]);
+  }, [overviewKey, modelInsight.status, insightAnswer]);
   useEffect(() => {
-    const tabError = activeBoardTab !== '基地结构' && !activeTabTable ? dashboardTabsError : null;
+    const tabError = isDrillTab(activeBoardTab) && !activeTabTable ? dashboardTabsError : null;
     const tabPending =
       paths.length > 0 &&
-      activeBoardTab !== '基地结构' &&
+      isDrillTab(activeBoardTab) &&
       (!activeTabTable || activeTabLoading) &&
       !tabError;
     const state =
-      dashboardLoading || overviewLoading || tabPending
+      dashboardLoading || overviewLoading || overviewPending || tabPending
         ? 'loading'
-        : dashboardError || overviewError || tabError
+        : dashboardError || overviewError || overviewReadFailure || tabError
           ? 'error'
           : overviewWorkspace
             ? 'ready'
@@ -859,6 +968,7 @@ export function InventoryOperationsWorkbench() {
       message:
         dashboardError ??
         overviewError ??
+        overviewReadFailure ??
         tabError ??
         (state === 'loading'
           ? '正在查询基地库存'
@@ -906,7 +1016,9 @@ export function InventoryOperationsWorkbench() {
     overviewKey,
     overviewWorkspace,
     overviewLoading,
+    overviewPending,
     overviewError,
+    overviewReadFailure,
     activeBoardTab,
     activeTabTable,
     activeTabLoading,
@@ -915,7 +1027,8 @@ export function InventoryOperationsWorkbench() {
   useEffect(() => {
     if (!hasDashboardWorkspace || allBasesSelected || !overviewKey) return;
     const controller = new AbortController();
-    setScopedPendingKey(overviewKey);
+    const previous = scopedOverview?.key === overviewKey ? scopedOverview.workspace : null;
+    setScopedPending({ key: overviewKey, read: 'overview' });
     const selectedPaths = overviewKey.split(',');
     const selectedBases = selectedPaths.map((path) => path.replace(/基地$/u, '')).sort();
     let active = true;
@@ -927,8 +1040,12 @@ export function InventoryOperationsWorkbench() {
         JSON.stringify([...bases].sort()) !== JSON.stringify(selectedBases)
       )
         return;
+      const onlyOver60 = event.detail?.pending === 'over60-skus';
       const workspace = normalizeWorkspaceState(event.detail?.workspace);
-      if (workspace) setScopedOverview({ key: overviewKey, workspace, error: null });
+      if (workspace && (!previous || onlyOver60)) {
+        setScopedOverview({ key: overviewKey, workspace, error: null });
+        if (onlyOver60) setScopedPending({ key: overviewKey, read: 'over60-skus' });
+      }
     };
     window.addEventListener('aqkc-dashboard-progress', progress);
     loadSelectedDashboardPayload(selectedPaths, controller.signal)
@@ -940,6 +1057,10 @@ export function InventoryOperationsWorkbench() {
       })
       .catch((error: unknown) => {
         if (!active) return;
+        if (previous && isInventoryTransportFailure(error)) {
+          setRefreshWarning('刷新暂未成功，继续显示上一次读取的库存快照。');
+          return;
+        }
         setScopedOverview({
           key: overviewKey,
           workspace: null,
@@ -949,80 +1070,87 @@ export function InventoryOperationsWorkbench() {
         });
       })
       .finally(() => {
-        if (active) setScopedPendingKey((key) => (key === overviewKey ? null : key));
+        if (active) setScopedPending((pending) => (pending?.key === overviewKey ? null : pending));
       });
     return () => {
       active = false;
       controller.abort();
-      setScopedPendingKey((key) => (key === overviewKey ? null : key));
+      setScopedPending((pending) => (pending?.key === overviewKey ? null : pending));
       window.removeEventListener('aqkc-dashboard-progress', progress);
     };
-  }, [allBasesSelected, hasDashboardWorkspace, overviewKey]);
+  }, [allBasesSelected, hasDashboardWorkspace, overviewKey, readRevision]);
+  const stockSnapshots =
+    overviewWorkspace?.workbench?.inventoryInsight?.sources?.inventorySnapshots ?? [];
   return (
     <div className={styles.shell}>
       <section ref={boardRef} className={styles.boardPanel} aria-label="业务看板">
         <BusinessToolbar
-          navigation={
-            overviewWorkspace &&
-            !dashboardLoading &&
-            !overviewLoading &&
-            !dashboardError &&
-            !overviewError ? (
-              <div
-                className={styles.sourceScope}
-                aria-label="当前库存数据口径"
-                title={overviewWorkspace.versionSummary.planScope}
-              >
-                <span>目标月份：{overviewWorkspace.versionSummary.targetMonth}</span>
-                <span>版本：{overviewWorkspace.versionSummary.currentVersion}</span>
-                <span>
-                  库存快照：
-                  {overviewWorkspace.workbench?.inventoryInsight?.sources?.inventorySnapshots.join(
-                    '、',
-                  ) || '未返回'}
-                </span>
-              </div>
-            ) : undefined
-          }
           filters={
-            <Dropdown
-              trigger="click"
-              position="bl"
-              droplist={
-                <Menu
-                  className={styles.objectMenu}
-                  selectedKeys={selectedPathKeys}
-                  onClickMenuItem={(key) => togglePath(String(key))}
-                >
-                  {[ALL_VISIBLE_BASES, ...basePaths].map((path) => {
-                    const checked = selectedPathKeys.includes(path);
-                    return (
-                      <Menu.Item key={path}>
-                        <span className={styles.objectOption}>
-                          <span
-                            className={`${styles.objectCheckbox} ${checked ? styles.objectCheckboxChecked : ''}`}
-                            aria-hidden="true"
-                          >
-                            {checked ? '✓' : ''}
+            <>
+              <Dropdown
+                trigger="click"
+                position="bl"
+                droplist={
+                  <Menu
+                    className={styles.objectMenu}
+                    selectedKeys={selectedPathKeys}
+                    onClickMenuItem={(key) => togglePath(String(key))}
+                  >
+                    {[ALL_VISIBLE_BASES, ...basePaths].map((path) => {
+                      const checked = selectedPathKeys.includes(path);
+                      return (
+                        <Menu.Item key={path}>
+                          <span className={styles.objectOption}>
+                            <span
+                              className={`${styles.objectCheckbox} ${checked ? styles.objectCheckboxChecked : ''}`}
+                              aria-hidden="true"
+                            >
+                              {checked ? '✓' : ''}
+                            </span>
+                            {path === ALL_VISIBLE_BASES ? '全部可见基地' : path}
                           </span>
-                          {path === ALL_VISIBLE_BASES ? '全部可见基地' : path}
-                        </span>
-                      </Menu.Item>
-                    );
-                  })}
-                </Menu>
-              }
-            >
-              <Button
-                size="small"
-                disabled={dashboardLoading || basePaths.length === 0}
-                className={styles.objectSelect}
-                aria-label={`切换当前对象，当前为${pathTitle}`}
+                        </Menu.Item>
+                      );
+                    })}
+                  </Menu>
+                }
               >
-                <span>{pathTitle}</span>
-                <IconDown />
-              </Button>
-            </Dropdown>
+                <Button
+                  size="small"
+                  disabled={dashboardLoading || basePaths.length === 0}
+                  className={styles.objectSelect}
+                  aria-label={`切换当前对象，当前为${pathTitle}`}
+                >
+                  <span>{pathTitle}</span>
+                  <IconDown />
+                </Button>
+              </Dropdown>
+              {overviewWorkspace &&
+              !dashboardLoading &&
+              !overviewLoading &&
+              !dashboardError &&
+              !overviewError ? (
+                <div
+                  className={styles.sourceScope}
+                  aria-label="当前库存数据口径"
+                  title={overviewWorkspace.versionSummary.planScope}
+                >
+                  <span>目标月份：{overviewWorkspace.versionSummary.targetMonth}</span>
+                  <span>版本：{overviewWorkspace.versionSummary.currentVersion}</span>
+                  <span title="库存快照取每日 09:00（北京时间）数据">
+                    库存快照：
+                    {stockSnapshots.length
+                      ? stockSnapshots.map((day, index) => (
+                          <Fragment key={day}>
+                            {index > 0 && '、'}
+                            <InventorySnapshotTime day={day} />
+                          </Fragment>
+                        ))
+                      : '未返回'}
+                  </span>
+                </div>
+              ) : undefined}
+            </>
           }
           actions={
             <>
@@ -1061,18 +1189,29 @@ export function InventoryOperationsWorkbench() {
         />
         <div id="inventory-board-content" className={styles.boardScroll}>
           <FloatingTableScrollbar />
+          {refreshWarning && <div role="status">{refreshWarning}</div>}
           <>
             {dashboardLoading || overviewLoading ? (
               <DashboardOverviewSkeleton compact />
             ) : dashboardError || overviewError ? (
-              <DataState>{readFailureText(dashboardError ?? overviewError)}</DataState>
+              <DataState>
+                <QueryErrors
+                  errors={[queryErrorText(dashboardError ?? overviewError)]}
+                  scope="inventory-aqkc-overview"
+                />
+                基地库存读取失败，请点击「刷新数据」重试。
+              </DataState>
             ) : !paths.length ? (
               <DataState>
                 {basePaths.length ? '请选择基地查看指标。' : '暂无可见基地指标。'}
               </DataState>
             ) : overviewWorkspace ? (
               <>
-                <div className={styles.kpiGrid} data-overview-cards="aqkc">
+                <div
+                  className={styles.kpiGrid}
+                  data-overview-cards="aqkc"
+                  aria-busy={overviewMetricsPending}
+                >
                   {(
                     overviewWorkspace.workbench?.cards ??
                     overviewWorkspace.kpis.map((item) => ({
@@ -1085,19 +1224,30 @@ export function InventoryOperationsWorkbench() {
                     <Kpi
                       key={card.title}
                       title={card.title}
-                      value={card.value}
+                      value={overviewMetricsPending && card.value === '-' ? '加载中' : card.value}
                       tone={card.tone}
-                      helpers={card.helpers}
+                      helpers={card.helpers.map((item) => ({
+                        ...item,
+                        value:
+                          item.value === '-' &&
+                          (overviewMetricsPending || (over60Pending && item.label === '超龄SKU'))
+                            ? '加载中'
+                            : item.value,
+                      }))}
                       coverage={
-                        card.title === '当前库存' && 'coverage' in card ? card.coverage : undefined
+                        (card.title === '当前库存' || card.title === '周转天数') &&
+                        'coverage' in card &&
+                        typeof card.coverage === 'string'
+                          ? card.coverage
+                          : undefined
                       }
                     />
                   ))}
                 </div>
-                <QueryErrors
-                  errors={overviewWorkspace.workbench?.readErrors ?? []}
-                  scope="inventory-aqkc-overview"
-                />
+                <QueryErrors errors={overviewReadErrors ?? []} scope="inventory-aqkc-overview" />
+                {overviewReadFailure && !overviewPending ? (
+                  <p role="status">{overviewReadFailure}</p>
+                ) : null}
                 <section className={styles.summaryBox} aria-label="AI 洞察">
                   <div className={styles.insightHeading}>
                     <span aria-hidden="true">✦</span>
@@ -1109,12 +1259,16 @@ export function InventoryOperationsWorkbench() {
                     aria-live="polite"
                     aria-busy={modelInsight.status === 'loading'}
                   >
-                    {modelInsight.status === 'loading' ? (
+                    {overviewPending ? (
+                      <p>库存指标加载完成后生成洞察。</p>
+                    ) : overviewReadFailure ? (
+                      <p>请刷新数据后查看洞察。</p>
+                    ) : modelInsight.status === 'loading' ? (
                       <p>正在生成 AI 洞察…</p>
                     ) : modelInsight.status === 'error' ? (
                       <p>-</p>
                     ) : (
-                      modelInsight.answer
+                      insightAnswer
                         ?.split(/\n+/)
                         .filter(Boolean)
                         .map((line, index) => <p key={index}>{line}</p>)
@@ -1134,10 +1288,10 @@ export function InventoryOperationsWorkbench() {
                   aria-controls="inventory-table-content"
                   aria-busy={tab !== '基地结构' && dashboardTabsLoading === tab}
                   onPointerEnter={() => {
-                    if (tab !== '基地结构') void loadDashboardTab(tab, false);
+                    if (isDrillTab(tab)) void loadDashboardTab(tab, false);
                   }}
                   onFocus={() => {
-                    if (tab !== '基地结构') void loadDashboardTab(tab, false);
+                    if (isDrillTab(tab)) void loadDashboardTab(tab, false);
                   }}
                   onKeyDown={(event) =>
                     moveTabFocus(event, boardTabs, activeBoardTab, (nextTab) => {
@@ -1173,121 +1327,171 @@ export function InventoryOperationsWorkbench() {
               id="inventory-table-content"
               role="tabpanel"
               aria-labelledby={`inventory-tab-${activeBoardTab}`}
-              aria-busy={activeTabLoading}
+              aria-busy={
+                activeTabLoading || (activeBoardTab === '基地结构' && baseStructurePending)
+              }
             >
-              {activeTable && (activeBoardTab === '基地结构' || activeTable.rows.length > 0) ? (
-                <div className={styles.tableCard}>
-                  <table>
-                    <thead>
-                      <tr>
-                        {activeTable.headers.map((header) => (
-                          <th scope="col" key={header}>
-                            {header}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {activeTable.rows
-                        .filter(
-                          (row) =>
-                            paths.length > 0 &&
-                            (activeBoardTab === '品类结构' ||
-                              paths.some((path) => row.cells[0] === path.replace('基地', ''))),
-                        )
-                        .map((row) => (
-                          <Fragment key={row.id}>
-                            <BoardRow
-                              row={row.cells}
-                              tone={row.tone}
-                              onSelect={
-                                activeBoardTab === '基地结构'
-                                  ? () => void toggleBaseDetail(row.cells[0], '品类结构')
-                                  : activeBoardTab === '品类结构'
-                                    ? () => void toggleCategoryDetail(row.cells[0])
-                                    : () => void toggleBaseDetail(row.cells[0], '货龄结构')
-                              }
-                            />
-                            {activeBoardTab === '基地结构' &&
-                            expandedBaseDetail?.base === row.cells[0] &&
-                            expandedBaseDetail.tab === '品类结构' ? (
-                              <BaseCategoryDetail
-                                base={expandedBaseDetail.base}
-                                table={expandedBaseDetail.table}
-                                loading={expandedBaseDetail.loading}
-                                error={expandedBaseDetail.error}
-                                colSpan={activeTable.headers.length}
-                                onSelectCategory={(category) =>
-                                  void toggleHierarchySkuDetail('品类结构', row.cells[0], category)
-                                }
-                                skuDetail={
-                                  expandedSkuDetail?.base === row.cells[0] &&
-                                  expandedSkuDetail.tab === '品类结构'
-                                    ? expandedSkuDetail
-                                    : null
-                                }
-                              />
-                            ) : null}
-                            {activeBoardTab === '品类结构' &&
-                            expandedCategoryDetail?.category === row.cells[0] ? (
-                              <CategoryBaseDetail
-                                category={expandedCategoryDetail.category}
-                                table={expandedCategoryDetail.table}
-                                loading={expandedCategoryDetail.loading}
-                                error={expandedCategoryDetail.error}
-                                colSpan={activeTable.headers.length}
-                                onSelectBase={(base) =>
-                                  void toggleHierarchySkuDetail('品类结构', base, row.cells[0])
-                                }
-                                skuDetail={
-                                  expandedSkuDetail?.category === row.cells[0] &&
-                                  expandedSkuDetail.tab === '品类结构'
-                                    ? expandedSkuDetail
-                                    : null
-                                }
-                              />
-                            ) : null}
-                            {activeBoardTab === '货龄结构' &&
-                            expandedBaseDetail?.base === row.cells[0] &&
-                            expandedBaseDetail.tab === '货龄结构' ? (
-                              <BaseCategoryDetail
-                                base={expandedBaseDetail.base}
-                                table={expandedBaseDetail.table}
-                                loading={expandedBaseDetail.loading}
-                                error={expandedBaseDetail.error}
-                                colSpan={activeTable.headers.length}
-                                onSelectCategory={(category) =>
-                                  void toggleHierarchySkuDetail('货龄结构', row.cells[0], category)
-                                }
-                                skuDetail={
-                                  expandedSkuDetail?.base === row.cells[0] &&
-                                  expandedSkuDetail.tab === '货龄结构'
-                                    ? expandedSkuDetail
-                                    : null
-                                }
-                              />
-                            ) : null}
-                          </Fragment>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : activeBoardTab === '基地结构' ? (
-                dashboardLoading ? (
-                  <DashboardTableSkeleton label="基地结构加载中" />
-                ) : (
-                  <DataState>
-                    {dashboardError ? readFailureText(dashboardError) : '暂无基地结构数据。'}
-                  </DataState>
-                )
-              ) : activeTabLoading ? (
-                <DashboardTableSkeleton label={`${activeBoardTab}加载中`} />
-              ) : dashboardTabsError ? (
-                <DataState>{readFailureText(dashboardTabsError)}</DataState>
-              ) : activeTabTable?.notice ? (
-                <DataState>{sanitizeUserVisibleCopy(activeTabTable.notice)}</DataState>
+              {activeBoardTab === '周转天数冻结产品' ? (
+                <FreezeProducts
+                  key={JSON.stringify(paths)}
+                  bases={paths}
+                  scopeLoading={baseStructurePending}
+                  scopeError={dashboardError}
+                  readRevision={readRevision}
+                  operations={freezeOperations}
+                  readSapStatus={readSapStatus}
+                  sapCatalog={sapCatalog}
+                  changeSapStatus={changeSapStatus}
+                />
               ) : (
-                <DataState>暂无数据。</DataState>
+                <>
+                  <InventoryListHeading
+                    title={activeBoardTab}
+                    count={activeTable?.rows.length}
+                    path={
+                      activeBoardTab === '品类结构'
+                        ? '品类 › 基地 › SKU'
+                        : activeBoardTab === '基地结构'
+                          ? '基地 › 品类 › SKU'
+                          : undefined
+                    }
+                  />
+                  {activeTable && (activeBoardTab === '基地结构' || activeTable.rows.length > 0) ? (
+                    <div className={styles.tableCard}>
+                      <table>
+                        <thead>
+                          <tr>
+                            {activeTable.headers.map((header) => (
+                              <th scope="col" key={header}>
+                                {header}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {activeTable.rows
+                            .filter(
+                              (row) =>
+                                paths.length > 0 &&
+                                (activeBoardTab === '品类结构' ||
+                                  paths.some((path) => row.cells[0] === path.replace('基地', ''))),
+                            )
+                            .map((row) => (
+                              <Fragment key={row.id}>
+                                <BoardRow
+                                  row={
+                                    activeBoardTab === '基地结构' && baseStructurePending
+                                      ? row.cells.map((value) => (value === '-' ? '加载中' : value))
+                                      : row.cells
+                                  }
+                                  tone={row.tone}
+                                  metrics={row.metrics}
+                                  expanded={
+                                    activeBoardTab === '品类结构'
+                                      ? expandedCategoryDetail?.category === row.cells[0]
+                                      : expandedBaseDetail?.base === row.cells[0]
+                                  }
+                                  onSelect={
+                                    activeBoardTab === '基地结构'
+                                      ? () => void toggleBaseDetail(row.cells[0], '品类结构')
+                                      : activeBoardTab === '品类结构'
+                                        ? () => void toggleCategoryDetail(row.cells[0])
+                                        : () => void toggleBaseDetail(row.cells[0], '货龄结构')
+                                  }
+                                />
+                                {activeBoardTab === '基地结构' &&
+                                expandedBaseDetail?.base === row.cells[0] &&
+                                expandedBaseDetail.tab === '品类结构' ? (
+                                  <BaseCategoryDetail
+                                    base={expandedBaseDetail.base}
+                                    table={expandedBaseDetail.table}
+                                    loading={expandedBaseDetail.loading}
+                                    error={expandedBaseDetail.error}
+                                    colSpan={activeTable.headers.length}
+                                    parentColumns={activeTable.columns}
+                                    onSelectCategory={(category) =>
+                                      void toggleHierarchySkuDetail(
+                                        '品类结构',
+                                        row.cells[0],
+                                        category,
+                                      )
+                                    }
+                                    skuDetail={
+                                      expandedSkuDetail?.base === row.cells[0] &&
+                                      expandedSkuDetail.tab === '品类结构'
+                                        ? expandedSkuDetail
+                                        : null
+                                    }
+                                  />
+                                ) : null}
+                                {activeBoardTab === '品类结构' &&
+                                expandedCategoryDetail?.category === row.cells[0] ? (
+                                  <CategoryBaseDetail
+                                    category={expandedCategoryDetail.category}
+                                    table={expandedCategoryDetail.table}
+                                    loading={expandedCategoryDetail.loading}
+                                    error={expandedCategoryDetail.error}
+                                    colSpan={activeTable.headers.length}
+                                    parentColumns={activeTable.columns}
+                                    onSelectBase={(base) =>
+                                      void toggleHierarchySkuDetail('品类结构', base, row.cells[0])
+                                    }
+                                    skuDetail={
+                                      expandedSkuDetail?.category === row.cells[0] &&
+                                      expandedSkuDetail.tab === '品类结构'
+                                        ? expandedSkuDetail
+                                        : null
+                                    }
+                                  />
+                                ) : null}
+                                {activeBoardTab === '货龄结构' &&
+                                expandedBaseDetail?.base === row.cells[0] &&
+                                expandedBaseDetail.tab === '货龄结构' ? (
+                                  <BaseCategoryDetail
+                                    base={expandedBaseDetail.base}
+                                    table={expandedBaseDetail.table}
+                                    loading={expandedBaseDetail.loading}
+                                    error={expandedBaseDetail.error}
+                                    colSpan={activeTable.headers.length}
+                                    parentColumns={activeTable.columns}
+                                    onSelectCategory={(category) =>
+                                      void toggleHierarchySkuDetail(
+                                        '货龄结构',
+                                        row.cells[0],
+                                        category,
+                                      )
+                                    }
+                                    skuDetail={
+                                      expandedSkuDetail?.base === row.cells[0] &&
+                                      expandedSkuDetail.tab === '货龄结构'
+                                        ? expandedSkuDetail
+                                        : null
+                                    }
+                                  />
+                                ) : null}
+                              </Fragment>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : activeBoardTab === '基地结构' ? (
+                    dashboardLoading ? (
+                      <DashboardTableSkeleton label="基地结构加载中" />
+                    ) : (
+                      <DataState>
+                        {dashboardError ? readFailureText(dashboardError) : '暂无基地结构数据。'}
+                      </DataState>
+                    )
+                  ) : activeTabLoading ? (
+                    <DashboardTableSkeleton label={`${activeBoardTab}加载中`} />
+                  ) : dashboardTabsError ? (
+                    <DataState>{readFailureText(dashboardTabsError)}</DataState>
+                  ) : activeTabTable?.notice ? (
+                    <DataState>{sanitizeUserVisibleCopy(activeTabTable.notice)}</DataState>
+                  ) : (
+                    <DataState>暂无数据。</DataState>
+                  )}
+                </>
               )}
             </div>
           </>
@@ -1339,7 +1543,7 @@ function Kpi({
               : title === '当前订单'
                 ? currentOrderMetricScopes.orderQuantity
                 : title === '订单满足率'
-                  ? '当月已发货订单行：逐行限额发货量合计÷同池原订货量合计；每行发货量以订货量为上限'
+                  ? '当月考核订单的满足率，按 1 减逐行缺货量合计除以最终需求量合计计算'
                   : undefined
         }
         className={`${styles.kpiValue} ${tone === 'red' ? styles.toneRed : ''}`}
@@ -1352,6 +1556,7 @@ function Kpi({
           <div key={item.label}>
             <dt>{item.label}</dt>
             <dd
+              aria-busy={item.value === '加载中' || undefined}
               title={
                 title === '当前订单'
                   ? item.label.includes('占用')
@@ -1384,26 +1589,93 @@ function Kpi({
   );
 }
 
+function boardWarningTone(label: string | undefined, rowTone: string) {
+  switch (label) {
+    case '缺货':
+    case '红色':
+      return 'red';
+    case '库存偏低':
+    case '库存偏高':
+    case '库存低于目标':
+    case '库存高于目标':
+    case '滞库':
+    case '预警':
+    case '橙色':
+      return 'amber';
+    case '无目标':
+    case '缺失目标':
+      return 'gray';
+    case '正常':
+    case '绿色':
+      return 'green';
+    default:
+      if (rowTone === 'red') return 'red';
+      if (rowTone === 'amber' || rowTone === 'orange' || label?.startsWith('数据缺失'))
+        return 'amber';
+      return 'gray';
+  }
+}
+
+const inventoryStatuses = [
+  { key: 'stockNormal', label: '正常', color: '#63aa79' },
+  { key: 'stockLow', label: '偏低', color: '#d39d35' },
+  { key: 'stockHigh', label: '偏高', color: '#7992b9' },
+  { key: 'stockNoTarget', label: '无目标', color: '#d9dee6' },
+];
+
+function InventoryStatusCell({
+  row,
+  fallback,
+}: {
+  row: Record<string, string | number>;
+  fallback?: ReactNode;
+}) {
+  const counts = inventoryStatuses.map((status) => ({ ...status, count: Number(row[status.key]) }));
+  const total = counts.reduce((sum, status) => sum + status.count, 0);
+  if (!Number.isFinite(total) || total <= 0 || counts.some((status) => status.count < 0))
+    return <>{fallback ?? '-'}</>;
+  const visible = counts.filter((status) => status.count > 0);
+  return (
+    <div className={styles.stockStatus}>
+      <div className={styles.stockStatusBar} aria-hidden="true">
+        {visible.map(({ key, count, color }) => (
+          <span key={key} style={{ flexGrow: count, backgroundColor: color }} />
+        ))}
+      </div>
+      <div className={styles.stockStatusLabels}>
+        {visible.map(({ key, label, count, color }) => (
+          <span key={key} title={`${label} ${count} / ${total} 个 SKU`}>
+            <i style={{ backgroundColor: color }} aria-hidden="true" />
+            {label}{' '}
+            {`${((count / total) * 100).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}%`}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function BoardRow({
   row,
   tone: rowTone,
+  expanded,
+  child = false,
+  metrics,
   onSelect,
 }: {
   row: string[];
   tone: string;
+  expanded?: boolean;
+  child?: boolean;
+  metrics: Record<string, string | number>;
   onSelect?: () => void;
 }) {
-  const tone =
-    rowTone === 'red' || row[1] === '红色'
-      ? 'red'
-      : rowTone === 'amber' ||
-          rowTone === 'orange' ||
-          row[1] === '橙色' ||
-          row[1]?.startsWith('数据缺失')
-        ? 'amber'
-        : 'green';
+  const tone = boardWarningTone(row[1], rowTone);
   return (
-    <tr className={onSelect ? styles.dataRow : undefined} onClick={onSelect}>
+    <tr
+      className={[onSelect && styles.dataRow, child && styles.childRow].filter(Boolean).join(' ')}
+      onClick={onSelect}
+    >
       {row.map((value, index) => (
         <td
           key={`${row[0]}-${index}`}
@@ -1426,20 +1698,27 @@ function BoardRow({
                   event.stopPropagation();
                   onSelect();
                 }}
-                aria-label={`${value}，查看详情`}
+                aria-expanded={expanded}
+                aria-label={child ? `${value}，查看 SKU 详情` : `${value}，查看详情`}
               >
+                <span aria-hidden="true" className={styles.disclosureArrow} />
                 {value}
               </button>
             ) : (
               <strong>{value}</strong>
             )
           ) : index === 1 ? (
-            <>
-              {value !== '-' && (
-                <span className={`${styles.dot} ${styles[tone]}`} aria-hidden="true" />
-              )}
-              {value}
-            </>
+            <InventoryStatusCell
+              row={metrics}
+              fallback={
+                <>
+                  {value && value !== '-' && (
+                    <span className={`${styles.dot} ${styles[tone]}`} aria-hidden="true" />
+                  )}
+                  {value}
+                </>
+              }
+            />
           ) : (
             value
           )}
@@ -1463,7 +1742,9 @@ function SkuRiskFilter({
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
-  const options = age ? ['预警', '正常'] : ['缺货', '库存偏低', '库存偏高', '无目标', '正常'];
+  const options = age
+    ? ['预警', '正常']
+    : [...(usesConfiguredSql() ? [] : ['缺货']), '库存偏低', '库存偏高', '无目标', '正常'];
   useEffect(() => {
     if (!open) return;
     const place = () => {
@@ -1586,9 +1867,9 @@ function SkuRiskFilter({
 
 function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSpan: number }) {
   const age = detail.tab === '货龄结构';
-  const [risks, setRisks] = useState<string[]>(() =>
-    detail.focusMaterial || (usesConfiguredSql() && age) ? [] : defaultSkuRisks(age),
-  );
+  const remote = usesConfiguredSql();
+  const initialRisks = remote ? (age ? [] : ['库存偏低', '库存偏高']) : defaultSkuRisks(age);
+  const [risks, setRisks] = useState<string[]>(() => (detail.focusMaterial ? [] : initialRisks));
   const [query, setQuery] = useState(detail.focusMaterial ?? '');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -1597,8 +1878,18 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
     setRisks(values);
     setPage(1);
   };
-  const remote = usesConfiguredSql();
   const [remotePage, setRemotePage] = useState<any>(null);
+  const skuTableRef = useRef<HTMLDivElement>(null);
+  const previousTableHeight = useRef(0);
+  const paginationScope = JSON.stringify([
+    detail.base,
+    detail.category,
+    detail.tab,
+    query,
+    risks,
+    pageSize,
+  ]);
+  const [remoteTotal, setRemoteTotal] = useState<{ scope: string; count: number } | null>(null);
   const remoteContext = useRef<any>(undefined);
   const [remoteLoading, setRemoteLoading] = useState(remote);
   const [remoteError, setRemoteError] = useState<string | null>(null);
@@ -1607,8 +1898,10 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
     const controller = new AbortController();
     setRemoteLoading(true);
     setRemoteError(null);
-    setRemotePage(null);
-    // Coalesce typing; a changed filter cancels both timer and in-flight request.
+    setRemotePage((prior: any) =>
+      prior ? { table: { columns: prior.table?.columns, rows: [] } } : null,
+    );
+
     const timer = setTimeout(
       () => {
         void fetch(withAppBasePath('/api/inventory/sku-page'), {
@@ -1637,6 +1930,7 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
             if (!controller.signal.aborted) {
               remoteContext.current = value.readContext;
               setRemotePage(value);
+              setRemoteTotal({ scope: paginationScope, count: value.total });
             }
           })
           .catch((error) => {
@@ -1655,28 +1949,18 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
       clearTimeout(timer);
       controller.abort();
     };
-  }, [
-    remote,
-    detail.base,
-    detail.category,
-    detail.tab,
-    query,
-    JSON.stringify(risks),
-    page,
-    pageSize,
-    sort?.key,
-    sort?.direction,
-  ]);
+  }, [remote, paginationScope, page, sort?.key, sort?.direction]);
+  const total = remoteTotal?.scope === paginationScope ? remoteTotal.count : null;
   const table = remote ? remotePage?.table : detail.table;
   const loading = remote ? remoteLoading : detail.loading;
   const error = remote ? remoteError : detail.error;
   const result = remote
     ? {
         rows: table?.rows ?? [],
-        total: remotePage?.total ?? 0,
+        total: total ?? 0,
         page,
         pageSize,
-        pages: Math.max(1, Math.ceil((remotePage?.total ?? 0) / pageSize)),
+        pages: Math.max(1, Math.ceil((total ?? 0) / pageSize)),
       }
     : skuDetailPage(detail.table?.rows ?? [], risks, query, page, pageSize, sort);
   useEffect(() => {
@@ -1732,15 +2016,7 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
     };
   }, [detail, query, risks, page, pageSize, sort, remotePage, loading, error]);
   if (loading && !remote) {
-    return (
-      <tr className={styles.skuExpandedRow}>
-        <td colSpan={colSpan}>
-          <div className={styles.inlineDetailState} role="status">
-            正在加载 SKU 数据…
-          </div>
-        </td>
-      </tr>
-    );
+    return <TableLoadingRows columns={colSpan} depth={2} label="正在加载 SKU 数据…" />;
   }
   if (error && !remote) {
     return (
@@ -1753,7 +2029,7 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
       </tr>
     );
   }
-  const columns = table?.columns.filter((column) => age || column.key !== 'skuCount') ?? [];
+  const columns = table?.columns?.filter((column) => age || column.key !== 'skuCount') ?? [];
   return (
     <tr className={styles.skuExpandedRow}>
       <td colSpan={colSpan}>
@@ -1777,7 +2053,7 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
             <button
               type="button"
               onClick={() => {
-                changeRisks(remote && age ? [] : defaultSkuRisks(age));
+                changeRisks(initialRisks);
                 setQuery('');
                 setSort(undefined);
               }}
@@ -1788,8 +2064,11 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
               {detail.base} / {detail.category} · SKU 明细
             </span>
           </div>
-          {result.rows.length ? (
-            <div className={`${styles.inlineDetailTable} ${styles.skuPagedTable}`}>
+          {result.rows.length || (loading && columns.length > 0) ? (
+            <div
+              ref={skuTableRef}
+              className={`${styles.inlineDetailTable} ${styles.skuPagedTable}`}
+            >
               <table>
                 <thead>
                   <tr>
@@ -1797,41 +2076,37 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
                       const numeric =
                         !['level', 'risk', 'warning'].includes(column.key) &&
                         (!remote || !!stockPageSortFields[column.key]);
+                      const direction =
+                        numeric && sort && sort.key === column.key ? sort.direction : undefined;
                       return (
                         <th
                           scope="col"
                           key={column.key}
                           aria-sort={
-                            numeric
-                              ? sort?.key === column.key
-                                ? sort.direction === 'asc'
-                                  ? 'ascending'
-                                  : 'descending'
-                                : 'none'
-                              : undefined
+                            direction === 'asc'
+                              ? 'ascending'
+                              : direction === 'desc'
+                                ? 'descending'
+                                : undefined
                           }
                         >
                           {numeric ? (
                             <button
                               type="button"
                               className={styles.rowAction}
+                              aria-description="可排序"
                               onClick={() => {
                                 setSort({
                                   key: column.key,
-                                  direction:
-                                    sort?.key === column.key && sort.direction === 'asc'
-                                      ? 'desc'
-                                      : 'asc',
+                                  direction: direction === 'asc' ? 'desc' : 'asc',
                                 });
                                 setPage(1);
                               }}
                             >
                               {column.label}{' '}
-                              {sort?.key === column.key
-                                ? sort.direction === 'asc'
-                                  ? '↑'
-                                  : '↓'
-                                : '↕'}
+                              <span aria-hidden="true">
+                                {direction === 'asc' ? '↑' : direction === 'desc' ? '↓' : '↕'}
+                              </span>
                             </button>
                           ) : column.key === 'level' ? (
                             'SKU'
@@ -1844,27 +2119,32 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
                   </tr>
                 </thead>
                 <tbody>
-                  {result.rows.map((row, index) => (
-                    <tr key={`${String(row.level ?? 'sku')}-${index}`}>
-                      {columns.map((column) => (
-                        <td key={column.key}>{String(row[column.key] ?? '-')}</td>
-                      ))}
-                    </tr>
-                  ))}
+                  {loading ? (
+                    <TableLoadingRows columns={columns.length} label="正在加载 SKU 数据…" />
+                  ) : (
+                    result.rows.map((row, index) => (
+                      <tr key={`${String(row.level ?? 'sku')}-${index}`}>
+                        {columns.map((column) => (
+                          <td key={column.key}>{String(row[column.key] ?? '-')}</td>
+                        ))}
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
+          ) : loading ? (
+            <div style={{ minHeight: previousTableHeight.current }}>
+              <DashboardTableSkeleton embedded label="正在加载 SKU 数据…" />
+            </div>
           ) : (
             <div className={styles.inlineDetailState} role="status">
-              {loading
-                ? '正在加载 SKU 数据…'
-                : error
-                  ? readFailureText(error)
-                  : table?.notice || '没有符合当前筛选条件的 SKU。'}
+              {error ? readFailureText(error) : table?.notice || '没有符合当前筛选条件的 SKU。'}
             </div>
           )}
-          {!loading && !error && (
+          {(remote ? total !== null : !loading && !error) && (
             <DataPagination
+              disabled={loading}
               ariaLabel="SKU 明细分页"
               itemLabel="SKU"
               itemUnit="个"
@@ -1873,7 +2153,10 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
               pageSizeOptions={[10, 20, 50]}
               totalCount={result.total}
               statusLabel={`第 ${result.page} / ${result.pages} 页，共 ${result.total} 个 SKU`}
-              onPageChange={setPage}
+              onPageChange={(next) => {
+                previousTableHeight.current = skuTableRef.current?.offsetHeight ?? 0;
+                setPage(next);
+              }}
               onPageSizeChange={(size) => {
                 setPageSize(size);
                 setPage(1);
@@ -1887,6 +2170,7 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
 }
 
 function BaseCategoryDetail({
+  parentColumns,
   base,
   table,
   loading,
@@ -1895,6 +2179,7 @@ function BaseCategoryDetail({
   onSelectCategory,
   skuDetail,
 }: {
+  parentColumns: DashboardTabTable['columns'];
   base: string;
   table: DashboardTabTable | null;
   loading: boolean;
@@ -1904,6 +2189,8 @@ function BaseCategoryDetail({
   skuDetail: ExpandedSkuDetail | null;
 }) {
   const state = baseCategoryDetailState({ base, table, loading, error });
+  if (state.kind === 'loading')
+    return <TableLoadingRows columns={colSpan} depth={1} label={state.message} />;
   if (state.kind !== 'ready') {
     return (
       <tr className={styles.expandedRow}>
@@ -1915,64 +2202,29 @@ function BaseCategoryDetail({
       </tr>
     );
   }
-  const categoryColumns = state.table.columns;
-  return (
-    <tr className={styles.expandedRow}>
-      <td colSpan={colSpan}>
-        <div className={styles.inlineDetailTable}>
-          <table>
-            <thead>
-              <tr>
-                {categoryColumns.map((column) => (
-                  <th scope="col" key={column.key}>
-                    {column.key === 'level' ? '基地+大类' : column.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {state.table.rows.map((row, index) => {
-                const category = String(row.level ?? '');
-                return (
-                  <Fragment key={`${category}-${index}`}>
-                    <tr className={styles.dataRow} onClick={() => onSelectCategory(category)}>
-                      {categoryColumns.map((column, columnIndex) => (
-                        <td key={column.key}>
-                          {columnIndex === 0 ? (
-                            <button
-                              type="button"
-                              className={styles.rowAction}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                onSelectCategory(category);
-                              }}
-                              aria-expanded={skuDetail?.category === category}
-                              aria-label={`${category}，查看 SKU 详情`}
-                            >
-                              {String(row[column.key] ?? '-')}
-                            </button>
-                          ) : (
-                            String(row[column.key] ?? '-')
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-                    {skuDetail?.category === category ? (
-                      <InlineSkuDetail
-                        key={`${skuDetail.tab}:${skuDetail.base}:${skuDetail.category}:${skuDetail.focusMaterial ?? ''}`}
-                        detail={skuDetail}
-                        colSpan={categoryColumns.length}
-                      />
-                    ) : null}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </td>
-    </tr>
-  );
+  return state.table.rows.map((row) => {
+    const category = String(row.level ?? '');
+    const expanded = skuDetail?.category === category;
+    return (
+      <Fragment key={category}>
+        <BoardRow
+          child
+          expanded={expanded}
+          tone={String(row.warningTone ?? 'neutral')}
+          metrics={row}
+          row={parentColumns.map(({ key }) => String(row[key] ?? '-'))}
+          onSelect={() => onSelectCategory(category)}
+        />
+        {expanded && skuDetail && (
+          <InlineSkuDetail
+            key={skuDetail.focusMaterial ?? category}
+            detail={skuDetail}
+            colSpan={colSpan}
+          />
+        )}
+      </Fragment>
+    );
+  });
 }
 
 function CategoryBaseDetail({
@@ -1981,6 +2233,7 @@ function CategoryBaseDetail({
   loading,
   error,
   colSpan,
+  parentColumns,
   onSelectBase,
   skuDetail,
 }: {
@@ -1989,10 +2242,13 @@ function CategoryBaseDetail({
   loading: boolean;
   error: string | null;
   colSpan: number;
+  parentColumns: DashboardTabTable['columns'];
   onSelectBase: (base: string) => void;
   skuDetail: ExpandedSkuDetail | null;
 }) {
   const state = categoryBaseDetailState({ category, table, loading, error });
+  if (state.kind === 'loading')
+    return <TableLoadingRows columns={colSpan} depth={1} label={state.message} />;
   if (state.kind !== 'ready') {
     return (
       <tr className={styles.expandedRow}>
@@ -2004,64 +2260,29 @@ function CategoryBaseDetail({
       </tr>
     );
   }
-  const baseColumns = state.table.columns;
-  return (
-    <tr className={styles.expandedRow}>
-      <td colSpan={colSpan}>
-        <div className={styles.inlineDetailTable}>
-          <table>
-            <thead>
-              <tr>
-                {baseColumns.map((column) => (
-                  <th scope="col" key={column.key}>
-                    {column.key === 'level' ? '基地' : column.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {state.table.rows.map((row, index) => {
-                const base = String(row.level ?? '');
-                return (
-                  <Fragment key={`${base}-${index}`}>
-                    <tr className={styles.dataRow} onClick={() => onSelectBase(base)}>
-                      {baseColumns.map((column, columnIndex) => (
-                        <td key={column.key}>
-                          {columnIndex === 0 ? (
-                            <button
-                              type="button"
-                              className={styles.rowAction}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                onSelectBase(base);
-                              }}
-                              aria-expanded={skuDetail?.base === base}
-                              aria-label={`${base}，查看 SKU 详情`}
-                            >
-                              {String(row[column.key] ?? '-')}
-                            </button>
-                          ) : (
-                            String(row[column.key] ?? '-')
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-                    {skuDetail?.base === base ? (
-                      <InlineSkuDetail
-                        key={`${skuDetail.tab}:${skuDetail.base}:${skuDetail.category}:${skuDetail.focusMaterial ?? ''}`}
-                        detail={skuDetail}
-                        colSpan={baseColumns.length}
-                      />
-                    ) : null}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </td>
-    </tr>
-  );
+  return state.table.rows.map((row) => {
+    const base = String(row.level ?? '');
+    const expanded = skuDetail?.base === base;
+    return (
+      <Fragment key={base}>
+        <BoardRow
+          child
+          expanded={expanded}
+          tone={String(row.warningTone ?? 'neutral')}
+          metrics={row}
+          row={parentColumns.map(({ key }) => String(row[key] ?? '-'))}
+          onSelect={() => onSelectBase(base)}
+        />
+        {expanded && skuDetail && (
+          <InlineSkuDetail
+            key={skuDetail.focusMaterial ?? base}
+            detail={skuDetail}
+            colSpan={colSpan}
+          />
+        )}
+      </Fragment>
+    );
+  });
 }
 
 function DataState({ children }: { children?: ReactNode }) {

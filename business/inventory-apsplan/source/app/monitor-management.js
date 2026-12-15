@@ -1,5 +1,25 @@
+import { mountPagination } from './mount-pagination';
+import { renderOwnerDirectory } from './warning-owner-directory.js';
+import {
+  warningDetectionScopes,
+  warningMetricAgent,
+  warningMetricInfo,
+  warningMetricNames,
+  warningScopeError,
+} from '../../../shared/warning-metrics.mjs';
 import { describeRunResult, showRunContext, showRunResult } from './detection-record-view.js';
 import { call } from '../../../shared/channel.js';
+import { warningTime, warningTimestamp as timestamp } from './warning-time.js';
+
+function newestFirst(rows, timeOf) {
+  return rows
+    .map((row) => ({ row, time: timeOf(row) }))
+    .sort((a, b) => (a.time === b.time ? 0 : b.time - a.time))
+    .map(({ row }) => row);
+}
+
+const displayTime = warningTime;
+
 const monitorScheduleLabel = function (v) {
   const t = v.time || '09:00';
   switch (v.frequency) {
@@ -30,155 +50,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     existing.querySelector('[data-close]')?.focus();
     return;
   }
-  const catalog = [
-      '当前库存',
-      '可用库存',
-      '占用库存',
-      '基地目标库存',
-      '基地库存差额',
-      '回顾周转天数',
-      '基地展望周转天数',
-      '基地目标周转天数',
-      '平均货龄天数',
-      '基地大日期库存',
-      '基地大日期库存占比',
-      '基地低库存SKU数',
-      '基地高库存SKU数',
-      '当前订单量',
-      '未开订单缺货量',
-      '周转天数差额',
-      '基地大日期SKU个数',
-      '备单量',
-      '基地未来30日日均计划',
-      '分仓月度出货计划',
-      '分仓月度调拨计划',
-      '分仓未来30日计划量',
-      '分仓建议补货量',
-      '预计月末库存',
-      '分仓月度剩余调拨计划',
-      '分仓月度剩余出货计划',
-      '分仓日均月度出货计划',
-      '分仓调拨中量',
-      '调拨在途量',
-      '调拨备单量',
-      '基地月度需求计划',
-      '近30日日均发货量',
-      '入库量',
-      '出库量',
-      '分仓仓储费',
-      '分仓运输费',
-      '分仓过仓量',
-      '分仓交付及时率',
-      '分仓冷链符合率',
-      '分仓准确交付率',
-      '分仓库温符合率',
-      '分仓回单确认及时率',
-      '分仓新鲜度占比',
-      '分仓目标库存',
-      '客户目标库存',
-      '客户目标周转天数',
-      '分仓目标周转天数',
-      '客户库存差额',
-      '分仓库存差额',
-      '基地调拨需求计划',
-      '基地销售需求计划',
-      '分仓展望周转天数',
-      '客户大日期库存',
-      '分仓大日期库存',
-      '客户大日期SKU个数',
-      '分仓大日期SKU个数',
-      '客户当前库存',
-      '客户大日期库存占比',
-      '分仓大日期库存占比',
-      '客户低库存SKU数',
-      '分仓低库存SKU数',
-      '客户高库存SKU数',
-      '分仓高库存SKU数',
-      '公司体系库存',
-      '全链当前库存',
-      '库存结构符合率',
-      '发货金额和数量',
-      'GEA期初计划',
-      'GEA纠偏计划',
-      '客户发货金额',
-      '客户发货数量',
-      '期初提报准确率',
-      '期初提报金额',
-      '期初提报数量',
-      '纠偏提报数量',
-      '纠偏提报金额',
-      '纠偏提报的准确率',
-      '作废率',
-      '改单率',
-      '已开订单缺货量',
-      '订单满足率',
-      '准交率',
-      '基地产品新鲜度',
-      '生产计划达成率',
-      '需求预测准确率',
-      '销售预算达成率',
-      '销售提报准确率',
-      '超时订单数',
-      '预警订单数',
-      '需求预测达成率',
-      '销售提报达成率',
-      '库存量',
-      '月度需求变化量缺货',
-      '生产计划未达成缺货量',
-      '产销进度比',
-      '销售初始需求提报量',
-      '销售纠偏需求提报量',
-      '已开订单需求量',
-      '已开订单发货量',
-      '销售需求计划偏差量',
-      '生产计划量',
-      '生产执行量',
-      '生产偏差量',
-      '实际周转天数',
-      '客户销售目标',
-      '预算额完成进度（含在途）',
-      '前30天日均动销量',
-      '经销商库存量',
-      '经销商平均货龄天数',
-      '预订单',
-      '客户服务频次',
-      '客户月度计划量',
-      '计划量完成进度（含在途）',
-      '经销商标准周转天数',
-      '安全库存',
-      '周转天数同比',
-      '经销商库存周转偏差',
-      '已拉货量（含在途）',
-      '采购在途量',
-      '销售总价',
-      '周转天数环比',
-      '目标金额环比',
-      '目标金额同比',
-      '实际销售金额',
-      '政策可用数量',
-      '政策已用数量',
-      '门店销售数量',
-      '门店销售均价',
-      '门店数量',
-      '价值贡献',
-      '周转库存',
-      '销售计划提报覆盖率',
-      '销售计划审批完成率',
-      '销售计划审批时效',
-      '销售计划退回率',
-      '计划调整幅度',
-      '基地主生产计划量',
-      '主计划版本差异量',
-      '主计划达成率',
-      '主计划可执行率',
-      '主计划发布及时率',
-      '期初库存预测准确率',
-      '产能利用率',
-      '产能缺口量',
-      'AI预测采用率',
-      'AI预测准确率',
-      '年度计划执行率',
-    ],
+  const catalog = warningMetricNames,
     esc = (x) =>
       String(x ?? '').replace(
         /[&<>"']/g,
@@ -192,6 +64,38 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       }
     };
   const api = (data) => call('detection', data);
+  const runLog = (run) => ({
+    ...run,
+    value: run.response?.results?.length ? '检测 ' + run.response.results.length + ' 个对象' : '—',
+  });
+  function readRunLogs(state) {
+    const notificationsByRun = new Map();
+    for (const event of state.events || []) {
+      for (const delivery of event.notifications || []) {
+        if (delivery.kind === 'test' || !delivery.runId) continue;
+        if (!notificationsByRun.has(delivery.runId))
+          notificationsByRun.set(delivery.runId, { names: new Set(), statuses: new Set() });
+        const { names, statuses } = notificationsByRun.get(delivery.runId);
+        statuses.add(delivery.status);
+        if (delivery.status === '已发送' && typeof delivery.recipientName === 'string') {
+          const name = delivery.recipientName.trim();
+          if (name) names.add(name);
+        }
+      }
+    }
+    return state.runs.map((run) => {
+      const receipts = notificationsByRun.get(run.id);
+      const notices = ['发送失败', '待核实', '发送中', '待发送', '已取消'].filter((status) =>
+        receipts?.statuses.has(status),
+      );
+      if (run.notificationIssue) notices.push('通知待处理');
+      return {
+        ...runLog(run),
+        sentTo: Array.from(receipts?.names || []).join('、'),
+        notificationStatus: notices.join(' · '),
+      };
+    });
+  }
   let monitors = [],
     logs = [],
     runEvents = [],
@@ -199,16 +103,73 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     runPending = null,
     runNotice = '',
     runPage = 0;
+  let pageSize = 10,
+    unmountPager;
+  const toggling = new Set();
+  let onDelete = null;
+  let deletePending = null;
+  let deleteError = '';
+  let locatedTaskId;
+  let stateVersion = 0;
   events = [...events];
   const mask = document.createElement('div');
   mask.className = 'am-mask';
   mask.innerHTML =
-    '<section class="am-panel" role="dialog" aria-modal="true" aria-label="预警管理"><header><div><small>工作台运营</small><h2>预警管理</h2></div><button data-close>×</button></header><div class="am-notice">通过 XXL-JOB 定时执行 GEA 问数；风险规则沿用指标库。缺少规则或数据时记录失败。</div><nav role="tablist" aria-label="预警管理内容"><button role="tab" data-tab="monitors">检测任务</button><button role="tab" data-tab="logs">执行记录</button></nav><main role="tabpanel"></main></section>';
+    '<section class="am-panel" role="dialog" aria-modal="true" aria-label="预警管理"><header><div><small>工作台运营</small><h2>预警管理</h2></div><button data-close>×</button></header><div class="am-notice">通过 XXL-JOB 定时执行 GEA 问数；风险规则沿用指标库。缺少规则或数据时记录失败。<button type="button" data-access-refresh>刷新预警</button><span aria-live="polite" data-access-status></span></div><nav role="tablist" aria-label="预警管理内容"><button role="tab" data-tab="monitors">检测任务</button><button role="tab" data-tab="logs">执行记录</button><button role="tab" data-tab="owners">通知负责人</button></nav><main role="tabpanel"></main></section>';
   document.body.append(mask);
   const main = mask.querySelector('main');
   const nav = mask.querySelector('nav');
+  const deleteDialog = document.createElement('dialog');
+  deleteDialog.className = 'am-delete-dialog';
+  deleteDialog.setAttribute('aria-labelledby', 'am-delete-title');
+  deleteDialog.setAttribute('aria-describedby', 'am-delete-detail');
+  deleteDialog.innerHTML =
+    '<h2 id="am-delete-title"></h2><p id="am-delete-detail"></p><footer><button type="button" data-delete-cancel autofocus>取消</button><button type="button" data-delete-confirm class="am-primary">确认删除</button></footer>';
+  main.after(deleteDialog);
+  function confirmDelete(title, detail, action) {
+    if (onDelete || !canWrite) return;
+    onDelete = action;
+    deleteDialog.querySelector('#am-delete-title').textContent = title;
+    deleteDialog.querySelector('#am-delete-detail').textContent = detail;
+    deleteDialog.showModal();
+  }
+  deleteDialog.querySelector('[data-delete-cancel]').onclick = () => deleteDialog.close();
+  deleteDialog.querySelector('[data-delete-confirm]').onclick = () => deleteDialog.close('delete');
+  deleteDialog.onclose = () => {
+    const action = onDelete;
+    const confirmed = deleteDialog.returnValue === 'delete';
+    onDelete = null;
+    deleteDialog.returnValue = '';
+    if (confirmed && mask.isConnected) void action?.();
+  };
+  const drafts = new Map();
+  let draftPanel;
   let poll;
   let loading = false;
+  let canWrite = false;
+  let writeReason = '';
+  const accessRefresh = mask.querySelector('[data-access-refresh]');
+  const accessStatus = mask.querySelector('[data-access-status]');
+  async function checkAccess(manual) {
+    if (accessRefresh.disabled) return;
+    accessRefresh.disabled = true;
+    if (manual) accessStatus.textContent = '正在核验预警权限…';
+    try {
+      const result = await api({ op: 'recheck-warning-access' });
+      if (!mask.isConnected) return;
+      if (result.paused) {
+        accessStatus.textContent = '当前账号无产销协同权限，后台预警已暂停。补权后请刷新预警。';
+        return;
+      }
+      if (manual) await refresh();
+      accessStatus.textContent = manual ? '已刷新' : '';
+    } catch {
+      accessStatus.textContent = '预警状态核验失败，请稍后刷新。';
+    } finally {
+      accessRefresh.disabled = false;
+    }
+  }
+  accessRefresh.onclick = () => void checkAccess(true);
   async function load() {
     if (loading || !mask.isConnected) return;
     loading = true;
@@ -220,14 +181,14 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       if (!mask.isConnected) return;
       monitors = state.tasks;
       runEvents = state.events || [];
-      logs = state.runs.map((r) => ({
-        ...r,
-        value: r.response?.results?.length ? '检测 ' + r.response.results.length + ' 个对象' : '—',
-      }));
+      logs = readRunLogs(state);
+      canWrite = state.capabilities?.write !== false;
+      writeReason = canWrite ? '' : state.capabilities.reason;
       nav.hidden = false;
-      if (startNew) form();
+      if (startNew && canWrite) form();
       else render();
       scheduleRefresh();
+      void checkAccess(false);
     } catch (error) {
       if (!mask.isConnected) return;
       main.innerHTML =
@@ -254,37 +215,67 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   }
   const _persist = () => {};
   async function refresh() {
+    if (tab === 'owners') return;
+    const version = stateVersion;
     const before = JSON.stringify([monitors, logs]);
     const state = await api({ op: 'list' });
-    if (!mask.isConnected) return;
+    if (!mask.isConnected || version !== stateVersion || deleteDialog.open) return;
     monitors = state.tasks;
     runEvents = state.events || [];
-    logs = state.runs.map((r) => ({
-      ...r,
-      value: r.response?.results?.length ? '检测 ' + r.response.results.length + ' 个对象' : '—',
-    }));
+    logs = readRunLogs(state);
     window.dispatchEvent(new Event('gea-detection-updated'));
-    if (!main.classList.contains('am-editing') && before !== JSON.stringify([monitors, logs]))
-      render();
+    if (tab !== 'owners' && !main.hidden && before !== JSON.stringify([monitors, logs])) render();
+  }
+  function showNewRun(run) {
+    if (run) logs = [runLog(run), ...logs.filter((entry) => entry.id !== run.id)];
+    tab = 'logs';
+    runPage = 0;
   }
   async function run(m) {
     if (!m || runPending) return;
     runPending = m.id;
-    runNotice = '正在提交执行请求…';
+    runNotice = '正在启动检测…';
     render();
     try {
-      await api({ op: 'run', id: m.id });
-      runNotice = '执行请求已提交，正在等待执行记录；最终结果请以记录状态为准。';
-      tab = 'logs';
-      render();
-      await refresh();
+      const result = await api({ op: 'run', id: m.id });
+      stateVersion++;
+      showNewRun(result.run);
+      runNotice = result.run ? '本次检测已启动，执行结果见下方记录。' : '执行请求已提交。';
     } catch (e) {
-      runNotice = '执行请求未确认：' + e.message + '。请先查看执行记录，再决定是否重试。';
-      render();
+      runNotice = '启动检测时收到提示：' + e.message + '。可在执行记录中核对。';
     } finally {
       runPending = null;
-      if (mask.isConnected) render();
+      if (mask.isConnected && !main.classList.contains('am-editing')) render();
     }
+    void refresh().catch(() => {});
+  }
+  async function removeTask(task) {
+    if (!task || deletePending || !canWrite) return;
+    deletePending = task.id;
+    deleteError = '';
+    runNotice = '';
+    render();
+    try {
+      await api({ op: 'delete', id: task.id });
+      stateVersion++;
+      monitors = monitors.filter((m) => m.id !== task.id);
+      runNotice = '检测任务已删除，后续调度已停止；历史预警和执行记录已保留。';
+      window.dispatchEvent(new Event('gea-detection-updated'));
+    } catch (error) {
+      deleteError = '删除检测任务失败：' + (error instanceof Error ? error.message : String(error));
+    } finally {
+      deletePending = null;
+      if (mask.isConnected && !main.classList.contains('am-editing')) {
+        render();
+        if (tab === 'monitors') {
+          const focusTarget = deleteError
+            ? [...main.querySelectorAll('[data-delete]')].find((b) => b.dataset.delete === task.id)
+            : main.querySelector('[data-new]');
+          focusTarget?.focus();
+        }
+      }
+    }
+    if (!deleteError && mask.isConnected) void refresh().catch(() => {});
   }
   function renderActualModel(model) {
     if (!model?.model) return '未获取';
@@ -299,13 +290,30 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       '</div>'
     );
   }
+  function locateTask(taskId) {
+    tab = 'monitors';
+    locatedTaskId = taskId;
+    render();
+    const target = main.querySelector('[data-located-task]');
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center', inline: 'start', behavior: 'instant' });
+  }
   function render() {
-    const pageSize = 10;
+    unmountPager?.();
+    unmountPager = undefined;
     const pageCount = Math.max(1, Math.ceil(logs.length / pageSize));
     runPage = Math.min(runPage, pageCount - 1);
-    const pageLogs = logs.slice(runPage * pageSize, (runPage + 1) * pageSize);
-    const previousScroll = main.querySelector('.am-table')?.scrollLeft || 0;
-    main.classList.remove('am-editing');
+    const previousTable = main.querySelector('.am-table');
+    const previousScroll = previousTable?.scrollLeft || 0;
+    const previousRunTop = previousTable?.matches('.am-run-table') ? previousTable.scrollTop : 0;
+    const restoreTableFocus = previousTable === document.activeElement;
+    const restoreLocatedFocus =
+      main.querySelector('[data-located-task]') === document.activeElement;
+    const showRuns = tab === 'logs' && logs.length > 0;
+    if (tab !== 'monitors') locatedTaskId = undefined;
+    main.classList.remove('am-editing', 'am-owner-page');
+    main.classList.toggle('am-run-list', showRuns);
     mask
       .querySelectorAll('[data-tab]')
       .forEach(
@@ -315,25 +323,62 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           (b.tabIndex = b.dataset.tab === tab ? 0 : -1)
         ),
       );
+    main.setAttribute(
+      'aria-label',
+      nav.querySelector('[aria-selected="true"]')?.textContent || '预警管理内容',
+    );
+    const showDraft = tab === 'monitors' && !!draftPanel && !locatedTaskId;
+    main.hidden = showDraft;
+    for (const editor of drafts.values()) editor.hidden = !showDraft || editor !== draftPanel;
+    if (showDraft) return;
+    if (tab === 'owners') {
+      void renderOwnerDirectory(main, api, { canWrite, writeReason, enhanceSelect, confirmDelete });
+      return;
+    }
+    const actionNotice = deletePending ? '正在删除检测任务…' : runNotice;
     main.innerHTML =
-      (runNotice
-        ? '<div class="am-run-notice" role="status" aria-live="polite">' + esc(runNotice) + '</div>'
+      (writeReason
+        ? '<div class="am-run-notice" role="status">' + esc(writeReason) + '</div>'
+        : '') +
+      (actionNotice
+        ? '<div class="am-run-notice" role="status" aria-live="polite">' +
+          esc(actionNotice) +
+          '</div>'
+        : '') +
+      (deleteError
+        ? '<div class="am-connection-error" role="alert"><p>' + esc(deleteError) + '</p></div>'
         : '') +
       '<div class="am-toolbar"><span>' +
       (tab === 'monitors'
-        ? '管理指标的检测范围、执行频次与任务说明'
+        ? '按最近执行时间排序，尚未执行的任务按创建时间排序。'
         : tab === 'events'
           ? '同一指标、范围和周期持续异常时更新原事件。'
           : '每次执行单独留痕，包括持续异常的重复检查。') +
-      '</span><button data-new class="am-primary">＋ 新增检测</button></div><div class="am-table"></div>';
+      '</span><button data-new class="am-primary">' +
+      (drafts.has(null) ? '继续新增' : '＋ 新增检测') +
+      '</button></div><div class="am-table"></div>';
     let html = '';
-    if (tab === 'monitors')
+    if (tab === 'monitors') {
+      const lastRunByTask = new Map();
+      for (const run of logs) {
+        const time = timestamp(run.at);
+        if (time > (lastRunByTask.get(run.taskId) ?? -Infinity))
+          lastRunByTask.set(run.taskId, time);
+      }
+      const lastRunTime = (task) =>
+        Math.max(timestamp(task.lastRun), lastRunByTask.get(task.id) ?? -Infinity);
+      const taskTime = (task) => {
+        const lastRun = lastRunTime(task);
+        return Number.isFinite(lastRun) ? lastRun : timestamp(task.createdAt);
+      };
       html =
-        '<table><thead><tr><th>指标</th><th>检测范围</th><th>执行频次</th><th>任务说明</th><th>预警设置人</th><th>判定规则</th><th>操作</th></tr></thead><tbody>' +
-        monitors
+        '<table><thead><tr><th>指标</th><th>检测范围</th><th scope="col" aria-sort="descending">执行频次 / 时间</th><th>任务说明</th><th>预警设置人</th><th>判定规则</th><th>操作</th></tr></thead><tbody>' +
+        newestFirst(monitors, taskTime)
           .map(
             (m) =>
-              '<tr><td>' +
+              (locatedTaskId && m.id === locatedTaskId
+                ? '<tr class="am-located-task"><td data-located-task tabindex="-1">'
+                : '<tr><td>') +
               esc(m.metric) +
               '<small class="am-task-state ' +
               (m.enabled ? 'is-enabled' : 'is-disabled') +
@@ -345,18 +390,17 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               esc(m.frequency) +
               '<small>' +
               esc(
-                m.lastRun
-                  ? new Date(m.lastRun).toLocaleString('zh-CN', {
-                      timeZone: 'Asia/Shanghai',
-                      hour12: false,
-                    })
-                  : '尚未执行',
+                Number.isFinite(lastRunTime(m))
+                  ? '最近执行 ' + displayTime(lastRunTime(m))
+                  : Number.isFinite(timestamp(m.createdAt))
+                    ? '尚未执行 · 创建于 ' + displayTime(timestamp(m.createdAt))
+                    : '尚未执行 · 创建时间未记录',
               ) +
               '</small></td><td>' +
               esc(m.description) +
               '</td><td>' +
               esc(m.definedBy || '未记录') +
-              '</td><td>沿用指标库<small>执行时读取规则</small></td><td class="am-actions"><button data-edit="' +
+              '</td><td>V0.6 固定口径<small>展示与执行一致</small></td><td class="am-actions"><button data-edit="' +
               m.id +
               '">修改</button><button data-toggle="' +
               m.id +
@@ -368,12 +412,17 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               (!m.enabled || runPending ? 'disabled' : '') +
               '>' +
               (runPending === m.id ? '提交中…' : '立即执行') +
-              '</button><button data-delete="' +
-              m.id +
-              '">删除</button></td></tr>',
+              '</button><button type="button" data-delete="' +
+              esc(m.id) +
+              '" ' +
+              (deletePending ? 'disabled' : '') +
+              '>' +
+              (deletePending === m.id ? '正在删除…' : '删除') +
+              '</button></td></tr>',
           )
           .join('') +
         '</tbody></table>';
+    }
     if (tab === 'events')
       html =
         '<table><thead><tr><th>对象 / 指标</th><th>来源</th><th>依据</th><th>首次 / 最近检查</th><th>状态</th><th>异常次数</th></tr></thead><tbody>' +
@@ -402,21 +451,29 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           )
           .join('') +
         '</tbody></table>';
-    if (tab === 'logs')
+    if (tab === 'logs') {
+      const pageLogs = newestFirst(logs, (run) => timestamp(run.at)).slice(
+        runPage * pageSize,
+        (runPage + 1) * pageSize,
+      );
+      const taskIds = new Set(monitors.map((task) => task.id));
       html =
-        '<table><thead><tr><th>执行时间</th><th>检测任务</th><th>执行数字人</th><th>实际模型</th><th>检测结果</th><th>状态</th><th>AI上下文</th><th>处理结果</th></tr></thead><tbody>' +
+        '<table><thead><tr><th scope="col" aria-sort="descending">执行时间</th><th>检测任务</th><th>执行数字人</th><th>实际模型</th><th>检测结果</th><th scope="col">检测状态</th><th scope="col">发送对象</th><th>AI上下文</th><th>处理结果</th></tr></thead><tbody>' +
         pageLogs
           .map(
             (x) =>
               '<tr><td>' +
-              esc(
-                new Date(x.at).toLocaleString('zh-CN', {
-                  timeZone: 'Asia/Shanghai',
-                  hour12: false,
-                }),
-              ) +
+              esc(displayTime(timestamp(x.at))) +
               '</td><td>' +
-              esc(x.name) +
+              (x.taskId && taskIds.has(x.taskId)
+                ? '<button type="button" class="am-run-task-link" data-locate-task="' +
+                  esc(x.taskId) +
+                  '" title="' +
+                  esc(x.name) +
+                  '">' +
+                  esc(x.name) +
+                  '</button>'
+                : esc(x.name)) +
               '</td><td>' +
               esc(x.actualAgent?.name || x.actualAgent?.id || '未留存') +
               '</td><td>' +
@@ -425,6 +482,11 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               esc(x.value) +
               '</td><td>' +
               esc(x.status) +
+              '</td><td class="am-run-recipients">' +
+              esc(x.sentTo || x.notificationStatus || '-') +
+              (x.sentTo && x.notificationStatus
+                ? '<small>' + esc(x.notificationStatus) + '</small>'
+                : '') +
               '</td><td><button type="button" class="am-context-button" data-context="' +
               esc(x.id) +
               '" ' +
@@ -443,48 +505,52 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           )
           .join('') +
         '</tbody></table>';
-    main.querySelector('.am-table').innerHTML =
+    }
+    const table = main.querySelector('.am-table');
+    table.innerHTML =
       tab === 'monitors' && !monitors.length
         ? '<div class="am-empty">暂无检测任务，点击“新增检测”开始。</div>'
         : tab === 'logs' && !logs.length
           ? '<div class="am-empty">暂无执行记录。任务执行后将在这里显示。</div>'
           : html;
-    main
-      .querySelector('.am-table')
-      .classList.add(tab === 'monitors' ? 'am-task-table' : 'am-run-table');
-    main.querySelector('.am-table').scrollLeft = previousScroll;
-    if (tab === 'logs' && logs.length) {
+    table.classList.add(tab === 'monitors' ? 'am-task-table' : 'am-run-table');
+    if (showRuns) {
+      table.tabIndex = 0;
+      table.setAttribute('role', 'region');
+      table.setAttribute('aria-label', '执行记录表格');
       const pager = document.createElement('div');
-      pager.className = 'am-pagination';
-      pager.setAttribute('aria-label', '执行记录分页');
-      pager.innerHTML =
-        '<span>共 ' +
-        logs.length +
-        ' 条 · 每页 ' +
-        pageSize +
-        ' 条</span><div><button type="button" data-page-prev ' +
-        (runPage === 0 ? 'disabled' : '') +
-        '>上一页</button><span aria-live="polite">' +
-        (runPage + 1) +
-        ' / ' +
-        pageCount +
-        '</span><button type="button" data-page-next ' +
-        (runPage >= pageCount - 1 ? 'disabled' : '') +
-        '>下一页</button></div>';
       main.append(pager);
-      pager.querySelector('[data-page-prev]').onclick = () => {
-        if (runPage > 0) {
-          runPage--;
+      unmountPager = mountPagination(pager, {
+        ariaLabel: '执行记录分页',
+        page: runPage + 1,
+        pageSize,
+        totalCount: logs.length,
+        loading: false,
+        onPageChange: (n) => {
+          runPage = n - 1;
+          table.scrollTop = 0;
           render();
-        }
-      };
-      pager.querySelector('[data-page-next]').onclick = () => {
-        if (runPage < pageCount - 1) {
-          runPage++;
+        },
+        onPageSizeChange: (size) => {
+          pageSize = size;
+          runPage = 0;
+          table.scrollTop = 0;
           render();
-        }
-      };
+        },
+      });
+      table.scrollTop = previousRunTop;
+      if (restoreTableFocus) table.focus({ preventScroll: true });
     }
+    table.scrollLeft = previousScroll;
+    if (restoreLocatedFocus)
+      (
+        table.querySelector('[data-located-task]') || nav.querySelector('[data-tab="monitors"]')
+      ).focus({
+        preventScroll: true,
+      });
+    table.querySelectorAll('[data-locate-task]').forEach((button) => {
+      button.onclick = () => locateTask(button.dataset.locateTask);
+    });
     main
       .querySelectorAll('[data-context]')
       .forEach(
@@ -492,56 +558,78 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       );
     main.querySelectorAll('[data-result]').forEach(
       (b) =>
-        (b.onclick = () =>
-          showRunResult(
-            logs.find((r) => r.id === b.dataset.result),
-            runEvents,
-          )),
+        (b.onclick = () => {
+          const entry = logs.find((r) => r.id === b.dataset.result);
+          showRunResult(entry, runEvents, {
+            canRetry: canWrite && monitors.some((task) => task.id === entry.taskId),
+            currentEvents: () => runEvents,
+          });
+        }),
     );
+    if (!canWrite)
+      main
+        .querySelectorAll('[data-new],[data-edit],[data-toggle],[data-run],[data-delete]')
+        .forEach((button) => {
+          button.disabled = true;
+          button.title = writeReason;
+        });
     main.querySelector('[data-new]').onclick = () => form();
     main
       .querySelectorAll('[data-edit]')
-      .forEach((b) => (b.onclick = () => form(monitors.find((m) => m.id === b.dataset.edit))));
+      .forEach((b) => (b.onclick = () => editTask(b.dataset.edit)));
     main
       .querySelectorAll('[data-run]')
       .forEach((b) => (b.onclick = () => run(monitors.find((m) => m.id === b.dataset.run))));
     main.querySelectorAll('[data-delete]').forEach(
       (b) =>
-        (b.onclick = async () => {
-          const m = monitors.find((x) => x.id === b.dataset.delete);
-          if (
-            !confirm(
-              '确认删除“' +
-                m.metric +
-                ' · ' +
-                m.scope +
-                '”检测任务？删除后停止后续检测，历史预警和执行记录保留。',
-            )
-          )
-            return;
-          b.disabled = true;
-          try {
-            await api({ op: 'delete', id: m.id });
-            runNotice = '检测任务已删除，后续调度已停止；历史预警和执行记录已保留。';
-            await refresh();
-            render();
-          } catch (e) {
-            alert(e.message);
-            b.disabled = false;
-          }
+        (b.onclick = () => {
+          const task = monitors.find((m) => m.id === b.dataset.delete);
+          if (!task || deletePending) return;
+          confirmDelete(
+            '删除检测任务',
+            '确认删除“' +
+              task.metric +
+              ' · ' +
+              task.scope +
+              '”？删除后停止后续检测，保留历史预警和执行记录。',
+            () => removeTask(task),
+          );
         }),
     );
-    main.querySelectorAll('[data-toggle]').forEach(
-      (b) =>
-        (b.onclick = async () => {
-          try {
-            await api({ op: 'toggle', id: b.dataset.toggle });
-            await refresh();
-          } catch (e) {
-            alert(e.message);
-          }
-        }),
-    );
+    main.querySelectorAll('[data-toggle]').forEach((button) => {
+      const id = button.dataset.toggle;
+      if (toggling.has(id)) button.disabled = true;
+      button.onclick = async () => {
+        if (!canWrite || toggling.has(id)) return;
+        toggling.add(id);
+        button.disabled = true;
+        button.parentElement.querySelector('[data-toggle-error]')?.remove();
+        try {
+          const updated = await api({ op: 'toggle', id });
+          stateVersion++;
+          if (updated?.id === id && typeof updated.enabled === 'boolean') {
+            monitors = monitors.map((task) =>
+              task.id === id ? { ...task, enabled: updated.enabled } : task,
+            );
+            if (mask.isConnected && tab === 'monitors' && !main.hidden) render();
+            window.dispatchEvent(new Event('gea-detection-updated'));
+          } else await refresh();
+        } catch (error) {
+          if (!button.isConnected) return;
+          const message = document.createElement('p');
+          message.dataset.toggleError = '';
+          message.setAttribute('role', 'alert');
+          message.textContent = button.textContent + '失败。' + error.message;
+          button.after(message);
+        } finally {
+          toggling.delete(id);
+          const current = [...main.querySelectorAll('[data-toggle]')].find(
+            (b) => b.dataset.toggle === id,
+          );
+          if (current) current.disabled = !canWrite;
+        }
+      };
+    });
   }
 
   function enhanceSelect(select, searchable) {
@@ -568,7 +656,9 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         notifyRecipient: '飞书接收人',
         notifyMode: '通知频率',
         agentPreset: '执行数字人',
-      }[select.name],
+      }[select.name] ||
+        select.labels?.[0]?.textContent?.replace(select.textContent, '').trim() ||
+        '选择范围',
     );
     wrap.append(trigger);
     const menu = document.createElement('div');
@@ -592,6 +682,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     const sync = () => {
       trigger.textContent = select.selectedOptions[0]?.textContent || '请选择';
       trigger.classList.toggle('is-placeholder', !select.value);
+      trigger.disabled = select.disabled;
     };
     const close = () => {
       menu.hidden = true;
@@ -601,7 +692,11 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       list.replaceChildren();
       const q = (search?.value || '').trim().toLowerCase();
       Array.from(select.options)
-        .filter((o) => o.value && o.textContent.toLowerCase().includes(q))
+        .filter(
+          (o) =>
+            (o.value || select.hasAttribute('data-filter')) &&
+            (o.textContent + ' ' + (o.dataset.classification || '')).toLowerCase().includes(q),
+        )
         .forEach((o) => {
           const b = document.createElement('button');
           b.type = 'button';
@@ -610,6 +705,14 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           b.setAttribute('role', 'option');
           b.setAttribute('aria-selected', String(o.value === select.value));
           b.textContent = o.textContent;
+          if (o.dataset.classification) {
+            b.setAttribute('aria-label', o.textContent);
+            b.setAttribute('aria-description', o.dataset.classification);
+            const classification = document.createElement('small');
+            classification.className = 'am-option-classification';
+            classification.textContent = o.dataset.classification;
+            b.append(classification);
+          }
           b.onclick = (e) => {
             e.preventDefault();
             select.value = o.value;
@@ -630,8 +733,8 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     trigger.onclick = (e) => {
       e.preventDefault();
       const opening = menu.hidden;
-      main.querySelectorAll('.am-select-menu').forEach((n) => (n.hidden = true));
-      main
+      mask.querySelectorAll('.am-select-menu').forEach((n) => (n.hidden = true));
+      mask
         .querySelectorAll('.am-select-trigger')
         .forEach((n) => n.setAttribute('aria-expanded', 'false'));
       if (opening) {
@@ -673,40 +776,46 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       }, 0),
     );
     sync();
+    return { trigger, sync };
   }
 
-  async function bindAgentSelect(form, api, savedAgent) {
-    const select = form.elements.agentPreset;
+  function bindMetricAgent(form, api) {
+    const input = form.elements.agentPreset;
+    const display = form.querySelector('[data-agent-name]');
     const status = form.querySelector('[data-agent-status]');
-    const defaultAgent = 'gea-html-inventory-apsplan';
-    try {
-      const agents = await api({ op: 'agents' });
-      if (!form.isConnected) return;
-      select.replaceChildren(new Option('请选择执行数字人', ''));
-      for (const agent of agents) {
-        const option = new Option(agent.name + (agent.broken ? '（不可用）' : ''), agent.id);
-        option.disabled = Boolean(agent.broken);
-        select.add(option);
-      }
-      const requested = savedAgent || defaultAgent;
-      const available = agents.some((agent) => agent.id === requested && !agent.broken);
-      select.value = available ? requested : '';
-      select.disabled = false;
-      enhanceSelect(select, false);
-      status.textContent = available
-        ? '默认使用产销协同 Agent，也可选择其他可用数字人。'
-        : '原选项或默认数字人暂不可用，请选择其他可用数字人。';
-      select.addEventListener('change', () => {
-        if (select.value) status.textContent = '后续检测将使用所选数字人。';
-      });
-    } catch {
-      if (form.isConnected) status.textContent = '数字人列表读取失败，请重新打开此表单后重试。';
-    }
+    let agents;
+    let failed = false;
+    const sync = () => {
+      const selected = warningMetricAgent(warningMetricInfo(form.elements.metric.value));
+      const available = agents?.find((agent) => agent.id === selected?.id && !agent.broken);
+      input.value = available?.id || '';
+      display.value = available?.name || selected?.name || '';
+      status.textContent = failed
+        ? '数字人列表读取失败，请重新打开此表单后重试。'
+        : selected && !agents
+          ? '正在核验关联数字人…'
+          : selected && !available
+            ? '该指标关联的执行数字人暂不可用。'
+            : '';
+    };
+    void api({ op: 'agents' }).then(
+      (rows) => {
+        agents = rows;
+        if (form.isConnected) sync();
+      },
+      () => {
+        failed = true;
+        if (form.isConnected) sync();
+      },
+    );
+    return sync;
   }
 
   function bindPersonnelSearch(form, api, task) {
     const picker = form.querySelector('[data-recipient-picker]');
     const keyword = picker.querySelector('[data-people-keyword]');
+    keyword.id = form.getAttribute('aria-labelledby') + '-recipient-search';
+    picker.querySelector('label').htmlFor = keyword.id;
     const status = picker.querySelector('[data-people-status]');
     const results = picker.querySelector('[data-people-results]');
     const menu = picker.querySelector('[data-people-menu]');
@@ -863,8 +972,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     });
     more.onclick = () => void search(page + 1);
     drawRecipients();
-    // Saved recipients contain stable accounts; resolve display names independently
-    // of the interactive search, without changing the saved notification targets.
+
     void Promise.all(
       saved
         .filter((id) => id.startsWith('gea:'))
@@ -885,23 +993,77 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               recipients.set(id, matches[0].realname);
               drawRecipients();
             }
-          } catch {
-            // Keep the account visible and selected if the directory is unavailable.
-          }
+          } catch {}
         }),
     );
   }
 
+  function editTask(id) {
+    const task = monitors.find((entry) => entry.id === id);
+    if (task && canWrite) form(task);
+  }
+
+  function showEditor(editor) {
+    tab = 'monitors';
+    locatedTaskId = undefined;
+    draftPanel = editor;
+    render();
+    editor.querySelector('h3').focus();
+  }
+
   function form(edit = null) {
-    main.classList.add('am-editing');
-    main.innerHTML =
-      '<h3>' +
+    const draftKey = edit?.id ?? null;
+    const existingDraft = drafts.get(draftKey);
+    if (existingDraft) return showEditor(existingDraft);
+
+    const requestKey = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) =>
+      x.toString(16).padStart(2, '0'),
+    ).join('');
+    const formCatalog =
+      edit?.metric && !catalog.includes(edit.metric) ? [...catalog, edit.metric] : catalog;
+    const titleId = 'am-editor-' + requestKey;
+    const editor = document.createElement('main');
+    editor.className = 'am-editing';
+    editor.setAttribute('role', 'tabpanel');
+    editor.setAttribute('aria-label', '检测任务');
+    editor.hidden = true;
+    main.after(editor);
+    drafts.set(draftKey, editor);
+    const discard = () => {
+      editor.remove();
+      drafts.delete(draftKey);
+      if (draftPanel === editor) draftPanel = undefined;
+    };
+    editor.innerHTML =
+      '<h3 tabindex="-1" id="' +
+      titleId +
+      '">' +
       (edit ? '修改检测任务' : '新增检测任务') +
-      '</h3><p class="am-mode-note">选择指标后沿用指标库规则，无需填写阈值。新建后按设定时间检测，可勾选保存后立即执行一次；修改仅更新配置，保留原启用状态。</p><form class="am-form"><label style="grid-column:1/-1">选择指标<select name="metric"><option value="">请选择检测指标</option>' +
-      catalog.map((n) => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('') +
+      '</h3><p class="am-mode-note">指标口径已按 V0.6 固定，展示和执行使用同一份配置。新建后按设定时间检测，可勾选保存后立即执行一次；修改仅更新配置，保留原启用状态。</p><form class="am-form" aria-labelledby="' +
+      titleId +
+      '"><label style="grid-column:1/-1">选择指标<select name="metric"><option value="">请选择检测指标</option>' +
+      formCatalog
+        .map((n) => {
+          const info = warningMetricInfo(n);
+          const classification = [
+            info.primaryModule || '一级分类未登记',
+            info.module || '二级分类未登记',
+            warningMetricAgent(info)?.name || '关联数字人未登记',
+          ].join(' · ');
+          return (
+            '<option value="' +
+            esc(n) +
+            '" data-classification="' +
+            esc(classification) +
+            '">' +
+            esc(n) +
+            '</option>'
+          );
+        })
+        .join('') +
       '</select><small>共 ' +
       catalog.length +
-      ' 个指标名称；定义与规则在执行时查询。</small></label><section class="am-metric-info" data-metric-info aria-live="polite" style="grid-column:1/-1"><p>选择指标后展示指标库的度量规则与排除逻辑。</p></section><label>检测范围<select name="scope" required><option value="">请选择范围</option><option>品类</option><option>基地</option><option>品类*基地</option><option>大区</option><option>省区</option></select></label><label>执行频次<select name="frequency"><option value="daily">每天</option><option value="workdays">工作日（周一至周五）</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="interval">间隔执行</option></select></label><div class="am-schedule"><div data-time class="am-time-row"><span class="am-field-label">执行时间</span><input name="time" type="hidden" value="09:00"><div class="am-time-fields"><label>小时<select name="timeHour">' +
+      ' 项固定口径（V0.6）；选择后直接展示，执行沿用相同定义。</small></label><label style="grid-column:1/-1">执行数字人<input data-agent-name readonly placeholder="选择指标后自动匹配"><input type="hidden" name="agentPreset"><small data-agent-status aria-live="polite"></small></label><section class="am-metric-info" data-metric-info aria-live="polite" style="grid-column:1/-1"><p>选择指标后展示 V0.6 固定的定义、规则与排除逻辑。</p></section><label>检测范围<select name="scope" required disabled><option value="">请先选择指标</option></select><small data-scope-status aria-live="polite"></small></label><label>执行频次<select name="frequency"><option value="daily">每天</option><option value="workdays">工作日（周一至周五）</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="interval">间隔执行</option></select></label><div class="am-schedule"><div data-time class="am-time-row"><span class="am-field-label">执行时间</span><input name="time" type="hidden" value="09:00"><div class="am-time-fields"><label>小时<select name="timeHour">' +
       Array.from(
         { length: 24 },
         (_, i) =>
@@ -921,19 +1083,23 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           String(i).padStart(2, '0') +
           '</option>',
       ).join('') +
-      '</select></label><small>上海时间</small></div></div><fieldset data-week hidden><legend>执行星期（可多选）</legend><label><input type="checkbox" name="days" value="1" checked>周一</label><label><input type="checkbox" name="days" value="2" >周二</label><label><input type="checkbox" name="days" value="3" >周三</label><label><input type="checkbox" name="days" value="4" >周四</label><label><input type="checkbox" name="days" value="5" >周五</label><label><input type="checkbox" name="days" value="6" >周六</label><label><input type="checkbox" name="days" value="7" >周日</label></fieldset><label data-month hidden>每月日期<select name="monthday"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option><option>17</option><option>18</option><option>19</option><option>20</option><option>21</option><option>22</option><option>23</option><option>24</option><option>25</option><option>26</option><option>27</option><option>28</option></select><small>仅支持 1—28 日，避免部分月份跳过。</small></label><label data-interval hidden>每隔小时数<input name="interval" type="number" min="1" max="23" step="1" value="2"></label><p data-preview aria-live="polite"></p></div><label style="grid-column:1/-1">任务说明<textarea name="description" required placeholder="描述关注的问题和期望的分析" style="min-height:90px"></textarea></label><label style="grid-column:1/-1">执行数字人<select name="agentPreset" required disabled><option value="">正在读取数字人…</option></select><small data-agent-status aria-live="polite"></small></label><fieldset style="grid-column:1/-1" class="am-people"><legend>消息通知</legend><div class="am-recipient-picker" data-recipient-picker><label for="am-recipient-search">飞书接收人</label><div class="am-recipient-control"><div class="am-recipient-chips" data-people-selected></div><input id="am-recipient-search" data-people-keyword type="search" maxlength="80" placeholder="输入姓名或 GEA 账号，搜索添加"></div><div class="am-recipient-menu" data-people-menu hidden><p data-people-status role="status"></p><div data-people-results></div><button type="button" data-people-more hidden>加载更多</button></div><small>可选择多位接收人，留空不发送通知。</small></div><label>通知频率<select name="notifyMode"><option value="repeat">重复通知</option><option value="once">通知一次</option></select><small>通知一次：首次异常发送。重复通知：异常触发后，每次检测都发送，恢复后也继续，直到手动关闭预警。</small></label></fieldset><p class="am-mode-note">时间按上海时区。统计口径由指标库提供；按指标库口径获取真实统计期间。</p>' +
+      '</select></label><small>上海时间</small></div></div><fieldset data-week hidden><legend>执行星期（可多选）</legend><label><input type="checkbox" name="days" value="1" checked>周一</label><label><input type="checkbox" name="days" value="2" >周二</label><label><input type="checkbox" name="days" value="3" >周三</label><label><input type="checkbox" name="days" value="4" >周四</label><label><input type="checkbox" name="days" value="5" >周五</label><label><input type="checkbox" name="days" value="6" >周六</label><label><input type="checkbox" name="days" value="7" >周日</label></fieldset><label data-month hidden>每月日期<select name="monthday"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option><option>17</option><option>18</option><option>19</option><option>20</option><option>21</option><option>22</option><option>23</option><option>24</option><option>25</option><option>26</option><option>27</option><option>28</option></select><small>仅支持 1—28 日，避免部分月份跳过。</small></label><label data-interval hidden>每隔小时数<input name="interval" type="number" min="1" max="23" step="1" value="2"></label><p data-preview aria-live="polite"></p></div><label style="grid-column:1/-1">任务说明<textarea name="description" required placeholder="描述关注的问题和期望的分析" style="min-height:90px"></textarea></label><fieldset style="grid-column:1/-1" class="am-people"><legend>消息通知</legend><fieldset class="am-routing"><legend>推送给（可多选）</legend><label><input type="checkbox" name="automaticRecipients">对应责任人</label><label><input type="checkbox" name="specifiedRecipients">指定接收人</label><small>两项都不选时不发送通知。</small></fieldset><p data-routing-help role="status" hidden>负责人按“通知负责人”清单匹配。分仓按仓名匹配，品类与基地交叉范围优先使用专属负责人。同一任务同次检测向每人发送一条汇总。</p><div class="am-recipient-picker" data-recipient-picker><label>飞书接收人</label><div class="am-recipient-control"><div class="am-recipient-chips" data-people-selected></div><input data-people-keyword type="search" maxlength="80" placeholder="输入姓名或 GEA 账号，搜索添加"></div><div class="am-recipient-menu" data-people-menu hidden><p data-people-status role="status"></p><div data-people-results></div><button type="button" data-people-more hidden>加载更多</button></div><small>可搜索并添加多位指定接收人。</small></div><label>通知频率<select name="notifyMode"><option value="repeat">重复通知</option><option value="once">通知一次</option></select><small>通知一次：首次异常发送。重复通知：异常触发后，每次检测都发送，恢复后也继续，直到手动关闭预警。</small></label></fieldset><p class="am-mode-note">时间按上海时区。指标定义、公式、排除规则和统计期间按 V0.6 固定配置执行。</p>' +
       (!edit
         ? '<label style="grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-direction:row"><input type="checkbox" name="runImmediately" style="width:16px;height:16px;margin:0;flex:none">保存后立即执行一次</label>'
         : '') +
-      '<p class="am-validation" role="alert"></p><footer><button type="button" data-cancel>取消</button><button type="submit" class="am-primary">' +
+      '<p class="am-validation" role="alert"></p><footer><button type="button" data-edit-duplicate hidden>修改已有任务</button><button type="button" data-cancel>取消</button><button type="submit" class="am-primary">' +
       (edit ? '保存修改' : '保存检测任务') +
       '</button></footer></form>';
-    let f = main.querySelector('form');
+    const f = editor.querySelector('form');
+    const strategy = edit?.notifyStrategy ?? 'specified';
+    const automatic = f.elements.automaticRecipients;
+    const specified = f.elements.specifiedRecipients;
+    automatic.checked = strategy === 'automatic' || strategy === 'combined';
+    specified.checked = strategy === 'specified' || strategy === 'combined';
     if (edit) {
       f.elements.notifyMode.value = edit.notifyMode || 'repeat';
       const v = edit.schedule || { frequency: 'daily', time: '09:00' };
       f.elements.metric.value = edit.metric;
-      f.elements.scope.value = edit.scope;
       f.elements.description.value = edit.description;
       for (const k of ['frequency', 'time', 'monthday', 'interval'])
         if (v[k] != null) f.elements[k].value = v[k];
@@ -944,21 +1110,58 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     const savedTime = (edit?.schedule?.time || '09:00').split(':');
     f.elements.timeHour.value = savedTime[0];
     f.elements.timeMinute.value = savedTime[1];
-    f.querySelectorAll('select[name]:not([name=agentPreset])').forEach((select) =>
+    f.querySelectorAll('select[name]:not([name=agentPreset],[name=scope])').forEach((select) =>
       enhanceSelect(select, select.name === 'metric'),
     );
+    const scope = f.elements.scope;
+    const scopeStatus = f.querySelector('[data-scope-status]');
+    scopeStatus.id = titleId + '-scope-status';
+    const scopePicker = enhanceSelect(scope, false);
+    scopePicker.trigger.setAttribute('aria-describedby', scopeStatus.id);
+    const updateScopeStatus = (message = '') => {
+      scopePicker.trigger.removeAttribute('aria-invalid');
+      scopeStatus.textContent =
+        message || (scope.value === '分仓' ? '按当前账号可查询的分仓逐仓检测。' : '');
+    };
+    scope.addEventListener('change', () => updateScopeStatus());
+    const loadScopes = (metric, previous) => {
+      const choices = warningDetectionScopes(metric);
+      scope.replaceChildren(new Option(metric.name ? '请选择范围' : '请先选择指标', ''));
+      for (const value of choices) scope.add(new Option(value.replace('*', '×'), value));
+      scope.disabled = choices.length === 0;
+      scope.value = choices.includes(previous) ? previous : choices.length === 1 ? choices[0] : '';
+      scopePicker.sync();
+      updateScopeStatus(
+        scope.disabled && metric.name
+          ? warningScopeError(metric, '')
+          : !scope.value && previous
+            ? '原范围与此指标不匹配，请重新选择。'
+            : '',
+      );
+    };
     bindPersonnelSearch(f, api, edit);
-    void bindAgentSelect(f, api, edit?.agentPreset);
+    const syncRouting = () => {
+      const picker = f.querySelector('[data-recipient-picker]');
+      picker.hidden = !specified.checked;
+      picker.inert = !specified.checked;
+      f.querySelector('[data-routing-help]').hidden = !automatic.checked;
+      f.elements.notifyMode.disabled = !automatic.checked && !specified.checked;
+      f.elements.notifyMode.closest('label').hidden = f.elements.notifyMode.disabled;
+    };
+    automatic.addEventListener('change', syncRouting);
+    specified.addEventListener('change', syncRouting);
+    syncRouting();
+    const syncAgent = bindMetricAgent(f, api);
     const updateSchedule = () => {
       f.elements.time.value = f.elements.timeHour.value + ':' + f.elements.timeMinute.value;
       const v = f.elements.frequency.value;
-      main.querySelector('[data-week]').hidden = v !== 'weekly';
-      main.querySelector('[data-month]').hidden = v !== 'monthly';
-      main.querySelector('[data-interval]').hidden = v !== 'interval';
-      main.querySelector('[data-time]').hidden = v === 'interval';
+      editor.querySelector('[data-week]').hidden = v !== 'weekly';
+      editor.querySelector('[data-month]').hidden = v !== 'monthly';
+      editor.querySelector('[data-interval]').hidden = v !== 'interval';
+      editor.querySelector('[data-time]').hidden = v === 'interval';
       f.elements.time.disabled = v === 'interval';
       f.elements.interval.disabled = v !== 'interval';
-      main.querySelector('[data-preview]').textContent =
+      editor.querySelector('[data-preview]').textContent =
         monitorScheduleLabel({
           frequency: v,
           time: f.elements.time.value,
@@ -969,27 +1172,30 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     };
     f.addEventListener('change', updateSchedule);
     updateSchedule();
-    let metadataSequence = 0;
-    const loadMetric = async () => {
-      const seq = ++metadataSequence;
-      const metric = f.elements.metric.value;
+    const loadMetric = (previousScope) => {
+      const metric = warningMetricInfo(f.elements.metric.value);
+      loadScopes(metric, previousScope);
+      syncAgent();
       const box = f.querySelector('[data-metric-info]');
-      if (!metric) {
-        box.innerHTML = '<p>选择指标后展示指标库的度量规则与排除逻辑。</p>';
+      if (!metric.name) {
+        box.innerHTML = '<p>选择指标后展示 V0.6 固定的定义、规则与排除逻辑。</p>';
         return;
       }
-      box.innerHTML = '<p>正在读取指标口径…</p>';
       try {
-        const m = await api({ op: 'metric', metric });
-        if (seq !== metadataSequence || !main.contains(f)) return;
+        const m = metric;
+        if (!editor.contains(f)) return;
         if (m.status !== 'available') {
-          box.innerHTML = '<h4>指标口径待核实</h4><p>' + esc(m.message) + '</p>';
+          box.innerHTML = '<h4>V0.6 未登记此指标</h4><p>' + esc(m.message) + '</p>';
           return;
         }
         box.innerHTML =
           '<div class="am-metric-heading"><h4>指标库口径</h4><span>' +
           esc(m.version) +
-          '</span></div><dl><div><dt>度量规则</dt><dd>' +
+          '</span></div><dl><div><dt>适用业务</dt><dd>' +
+          esc(m.module) +
+          '</dd></div><div><dt>业务定义</dt><dd>' +
+          esc(m.definition || '未维护') +
+          '</dd></div><div><dt>度量规则</dt><dd>' +
           esc(m.measureRules || '指标库未维护').replace(/\n/g, '<br>') +
           '</dd></div><div><dt>排除逻辑</dt><dd>' +
           esc(m.exclusions || '指标库未维护').replace(/\n/g, '<br>') +
@@ -1006,45 +1212,86 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           '</dd></div></dl><p class="am-metric-source">来源：' +
           esc(m.source) +
           ' · ' +
-          esc(m.sheet) +
-          ' · 第 ' +
-          esc(m.row) +
-          ' 行</p></details>';
+          esc(m.row ? (m.sheet || '') + ' 第 ' + m.row + ' 行' : '记录 ' + m.recordId) +
+          '</p></details>';
       } catch (error) {
-        if (seq === metadataSequence)
-          box.innerHTML = '<p>指标口径读取失败：' + esc(error.message) + '</p>';
+        box.innerHTML = '<p>指标口径显示失败：' + esc(error.message) + '</p>';
       }
     };
-    f.elements.metric.addEventListener('change', loadMetric);
-    void loadMetric();
-    main.querySelector('[data-cancel]').onclick = render;
-    f.onsubmit = async (e) => {
+    f.elements.metric.addEventListener('change', () => loadMetric(scope.value));
+    loadMetric(edit?.scope);
+    editor.querySelector('[data-cancel]').onclick = () => {
+      discard();
+      render();
+      main.querySelector('[data-new]')?.focus();
+    };
+    f.noValidate = true;
+    const submit = f.querySelector('button[type=submit]');
+    const feedback = f.querySelector('.am-validation');
+    const editDuplicate = f.querySelector('[data-edit-duplicate]');
+    feedback.tabIndex = -1;
+    const showError = (message, duplicate) => {
+      feedback.textContent = message;
+      editDuplicate.hidden = !duplicate;
+      editDuplicate.dataset.taskId = duplicate?.id ?? '';
+      if (!editor.hidden) feedback.focus();
+    };
+    const findDuplicate = (metric, scope) =>
+      monitors.find(
+        (task) =>
+          task.id !== edit?.id && task.metric === metric && task.scope === scope && task.enabled,
+      );
+    const showDuplicate = (duplicate) =>
+      showError('此指标和范围已有启用的检测任务，可以直接修改已有任务。', duplicate);
+    editDuplicate.onclick = () => {
+      const task = findDuplicate(f.elements.metric.value, scope.value);
+      if (task?.id === editDuplicate.dataset.taskId) editTask(task.id);
+      else showError('已有任务已变更，请重新尝试保存。');
+    };
+    f.addEventListener('change', (event) => {
+      if (!editDuplicate.hidden && [f.elements.metric, scope].includes(event.target)) {
+        feedback.textContent = '';
+        editDuplicate.hidden = true;
+      }
+    });
+    const saveTask = async (e) => {
       e.preventDefault();
-      if (f.querySelector('[data-recipient-picker][aria-busy=true]')) {
-        main.querySelector('.am-validation').textContent = '正在核验飞书接收人，请稍候再保存';
-        return;
+      if (submit.disabled) return;
+      if (specified.checked && f.querySelector('[data-recipient-picker][aria-busy=true]')) {
+        return showError('正在核验飞书接收人，请稍候再保存');
       }
       const data = new FormData(f);
       let m = Object.fromEntries(data);
       if (!m.agentPreset) {
-        main.querySelector('.am-validation').textContent = '请选择可用的执行数字人';
-        return;
+        return showError('请先选择有可用执行数字人的指标');
       }
       m.days = [...f.querySelectorAll('[name=days]:checked')].map((x) => x.value).join(',');
       Object.keys(m).forEach((k) => (m[k] = m[k].trim()));
-      m.notifyRecipients = data.getAll('notifyRecipients');
+      delete m.automaticRecipients;
+      delete m.specifiedRecipients;
+      m.notifyStrategy = automatic.checked
+        ? specified.checked
+          ? 'combined'
+          : 'automatic'
+        : specified.checked
+          ? 'specified'
+          : 'off';
+      m.notifyRecipients = specified.checked ? data.getAll('notifyRecipients') : [];
+      if (m.notifyStrategy === 'combined' && !m.notifyRecipients.length)
+        return showError('请添加指定接收人，或只勾选对应责任人');
       m.runImmediately = !edit && f.elements.runImmediately.checked;
-      if (!catalog.includes(m.metric)) {
-        main.querySelector('.am-validation').textContent = '请从指标清单选择有效指标';
-        return;
+      if (!formCatalog.includes(m.metric)) return showError('请从指标清单选择有效指标');
+      const scopeError = warningScopeError(warningMetricInfo(m.metric), m.scope);
+      if (scopeError) {
+        scopePicker.trigger.setAttribute('aria-invalid', 'true');
+        return showError(scopeError);
       }
-      if (!m.scope || !m.description) {
-        main.querySelector('.am-validation').textContent = '请选择检测范围并填写任务说明';
-        return;
-      }
+      if (!m.description) return showError('请填写任务说明');
       if (m.frequency === 'weekly' && !m.days) {
-        main.querySelector('.am-validation').textContent = '请至少选择一个执行星期';
-        return;
+        return showError('请至少选择一个执行星期');
+      }
+      if (m.frequency === 'interval' && (!m.interval || !f.elements.interval.validity.valid)) {
+        return showError('请输入 1 至 23 的整数间隔小时数');
       }
       m.schedule = {
         frequency: m.frequency,
@@ -1055,57 +1302,80 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         timezone: 'Asia/Shanghai',
       };
       m.frequency = monitorScheduleLabel(m.schedule);
-      if (
-        monitors.some(
-          (x) => x.id !== edit?.id && x.metric === m.metric && x.scope === m.scope && x.enabled,
-        )
-      ) {
-        main.querySelector('.am-validation').textContent =
-          '此指标和范围已有启用的检测任务，请在列表查看，避免重复检测。';
+      const duplicate = findDuplicate(m.metric, m.scope);
+      if (duplicate) return showDuplicate(duplicate);
+      const label = submit.textContent;
+      feedback.textContent = '';
+      editDuplicate.hidden = true;
+      submit.disabled = true;
+      submit.textContent = '正在保存…';
+      let saved;
+      try {
+        saved = await api({ op: 'save', task: { ...m, id: edit?.id, requestKey } });
+      } catch (error) {
+        let conflict;
+        if (error.message === '已有相同指标与检测范围的启用任务') {
+          await refresh().catch(() => {});
+          conflict = findDuplicate(f.elements.metric.value, scope.value);
+        }
+        if (f.isConnected) {
+          submit.disabled = false;
+          submit.textContent = label;
+          if (conflict) showDuplicate(conflict);
+          else showError(error.message);
+        }
         return;
       }
-      try {
-        const button =
-          f.querySelector('button[type=submit]') || f.querySelector('footer button:last-child');
-        button.disabled = true;
-        await api({ op: 'save', task: { ...m, id: edit?.id } });
-        tab = !edit && m.runImmediately ? 'logs' : 'monitors';
+      if (!mask.isConnected) return;
+      stateVersion++;
+      monitors = edit
+        ? monitors.map((task) => (task.id === saved.id ? saved : task))
+        : [saved, ...monitors.filter((task) => task.id !== saved.id)];
+      const showSaved = f.isConnected && !editor.hidden;
+      if (f.isConnected) discard();
+      if (showSaved) {
+        tab = 'monitors';
+        if (saved.immediateRun) showNewRun(saved.immediateRun);
         runNotice = edit
           ? '检测任务已更新。'
-          : m.runImmediately
-            ? '检测任务已保存，已提交立即执行。'
-            : '检测任务已保存，将按设定时间执行。';
-        main.classList.remove('am-editing');
-        await refresh();
+          : saved.scheduleActivationError
+            ? '检测任务已保存，调度启用未确认，请在列表重试启用：' + saved.scheduleActivationError
+            : saved.immediateRunError
+              ? '检测任务已保存，本次立即执行未启动：' + saved.immediateRunError
+              : saved.immediateRun
+                ? '检测任务已保存，本次检测已启动。'
+                : m.runImmediately
+                  ? '检测任务已保存，立即执行状态请查看执行记录。'
+                  : '检测任务已保存，将按设定时间执行。';
         render();
-      } catch (error) {
-        main.querySelector('.am-validation').textContent = error.message;
-        f.querySelectorAll('footer button').forEach((b) => (b.disabled = false));
+        main.querySelector('[data-new]')?.focus();
       }
+      window.dispatchEvent(new Event('gea-detection-updated'));
+      void refresh().catch(() => {});
     };
-    const submit = f.querySelector('footer button:last-child');
-    submit.type = 'button';
-    submit.onclick = (e) => f.onsubmit(e);
+    f.onsubmit = saveTask;
+    submit.onclick = saveTask;
     f.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') {
+      if (e.key === 'Enter' && !e.isComposing && e.target === f.elements.interval) {
         e.preventDefault();
         submit.click();
       }
     });
-    f.querySelector('.am-select-trigger').focus();
+    showEditor(editor);
   }
   function close() {
     clearTimeout(poll);
+    unmountPager?.();
     mask.remove();
     document.removeEventListener('keydown', key);
   }
   function key(e) {
-    if (document.querySelector('.audit-mask')) return;
+    if (deleteDialog.open || document.querySelector('.audit-mask')) return;
     if (e.key === 'Escape' && !e.defaultPrevented) close();
     if (e.key === 'Tab') {
-      const nodes = [...mask.querySelectorAll('button,input,select,textarea')].filter(
-        (x) => !x.disabled && x.getClientRects().length,
-      );
+      const nodes = [
+        ...mask.querySelectorAll('button,input,select,textarea,.am-run-table[tabindex]'),
+      ].filter((x) => !x.disabled && x.getClientRects().length);
       if (!nodes.length) return;
       const first = nodes[0],
         last = nodes[nodes.length - 1];
@@ -1133,14 +1403,16 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   mask.querySelector('nav').onkeydown = (e) => {
     if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
+      const tabs = [...nav.querySelectorAll('[data-tab]')].map((button) => button.dataset.tab);
+      const index = tabs.indexOf(tab);
       tab =
-        e.key === 'Home'
-          ? 'monitors'
-          : e.key === 'End'
-            ? 'logs'
-            : tab === 'monitors'
-              ? 'logs'
-              : 'monitors';
+        tabs[
+          e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? tabs.length - 1
+              : (index + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length
+        ];
       render();
       mask.querySelector('[data-tab="' + tab + '"]').focus();
     }

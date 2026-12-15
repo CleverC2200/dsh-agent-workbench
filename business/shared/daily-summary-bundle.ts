@@ -1,5 +1,6 @@
 import { makeRequest, requireColumns } from './configured-query-client.mjs';
 import { configuredQueryIdentity } from './query-cache';
+import { isInventoryTransportFailure } from './query-error.js';
 import { inventoryCacheTtl } from './inventory-cache-policy';
 import type { AgentSqlConfig } from './sql-config';
 import type { DailySummarySnapshot } from './daily-summary';
@@ -75,7 +76,6 @@ export function dailyBundleValues(
   );
 }
 
-/** One authorized response supplies the initial page. Fields remain separate SQL columns. */
 export async function executeDailyBundle(
   config: AgentSqlConfig,
   snapshot: DailySummarySnapshot | undefined,
@@ -114,7 +114,7 @@ export async function executeDailyBundle(
   };
   const expected = memberValues(member.values);
   const definition = config.queries[options.queryId];
-  // Only an exact covered input uses this response. Filters and later pages retain their own queries.
+
   if (
     Object.entries(definition.parameterSpec).some(
       ([key, spec]: [string, any]) =>
@@ -131,8 +131,9 @@ export async function executeDailyBundle(
         return cache;
       })())
     : page;
+  const identity = configuredQueryIdentity();
   const key = JSON.stringify([
-    configuredQueryIdentity(),
+    identity,
     config.agentId,
     config.queries[bundle.queryId],
     snapshot,
@@ -141,7 +142,7 @@ export async function executeDailyBundle(
   ]);
   let entry = cache.get(key);
   const ttl = inventoryCacheTtl(config.agentId);
-  // These complete responses stay in memory only, under the same identity and exact inputs.
+
   if (!entry || Date.now() - entry.started >= (entry.failed ? Math.min(ttl, 45000) : ttl)) {
     const values: Record<string, any> = {};
     for (const part of bundle.members) {
@@ -176,7 +177,8 @@ export async function executeDailyBundle(
               });
         if (result?.failure || result?.error || result?.success === false)
           throw Object.assign(Error(result.failure?.message || result.message || '汇总读取失败'), {
-            code: result.failure?.reasonCode || 'QUERY_FAILED',
+            code: result.failure?.reasonCode || result.errorCode || 'QUERY_FAILED',
+            errorCode: result.errorCode,
             failure: result.failure,
           });
         requireColumns(result, [
@@ -196,7 +198,9 @@ export async function executeDailyBundle(
           result.rows.some((row: any) => Number(row.bundle_scope_total) !== count) ||
           result.rows.length !== Math.min(bundle.maxRows, Math.max(0, count - offset))
         )
-          throw Object.assign(Error('首屏汇总分页不完整'), { code: 'RESULT_INCOMPLETE' });
+          throw Object.assign(Error('首屏汇总分页不完整'), {
+            code: 'RESULT_INCOMPLETE',
+          });
         if (
           first &&
           (count !== total ||
@@ -230,12 +234,15 @@ export async function executeDailyBundle(
             rows.filter((row: any) => row.bundle_present != null).length !== total ||
             (total === 0 && rows.length !== 1)
           )
-            throw Object.assign(Error('首屏汇总返回不完整'), { code: 'RESULT_INCOMPLETE' });
+            throw Object.assign(Error('首屏汇总返回不完整'), {
+              code: 'RESULT_INCOMPLETE',
+            });
         }
         return result;
       })
       .catch((error) => {
         fresh.failed = true;
+        if (isInventoryTransportFailure(error)) return null;
         throw error;
       })
       .finally(() => {
@@ -244,7 +251,7 @@ export async function executeDailyBundle(
       });
     entry = fresh;
     cache.set(key, entry);
-    // Rejections remain in this load, so another card cannot retry a denied bundle.
+
     if (cache.size > 8) cache.delete(cache.keys().next().value ?? '');
   }
   entry.users++;
@@ -262,6 +269,8 @@ export async function executeDailyBundle(
         ])
       : current.promise);
     options.signal?.throwIfAborted();
+    if (identity !== configuredQueryIdentity()) throw new DOMException('身份已变化', 'AbortError');
+    if (result === null) return await run(request, options);
     const rows = result.rows
       .filter((row: any) => String(row.bundle_part) === member.part && row.bundle_present != null)
       .map((row: any) =>
@@ -293,7 +302,7 @@ export async function executeDailyBundle(
     if (abort) options.signal?.removeEventListener('abort', abort);
     if (--current.users === 0 && !current.settled) {
       current.controller.abort();
-      cache.delete(key);
+      if (cache.get(key) === current) cache.delete(key);
     }
   }
 }

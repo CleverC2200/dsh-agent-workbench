@@ -37,14 +37,56 @@ function component(state = fixture()) {
   dom.window.eval(editor);
   const view = dom.window.OrderShortageEditor.mount(dom.window.document, {
     ...state,
-    editor: { editable: true },
+    editor: { editable: true, ...state.editor },
   });
   return { dom, document: dom.window.document, view };
 }
 
+test('page names live in the window title without duplicate body headings while navigation remains usable', () => {
+  for (const [view, rate, credit, title] of [
+    ['details', 95, false, '订单明细'],
+    ['process', 95, false, '订单提交'],
+    ['process', 70, false, '商品增减'],
+    ['price', 95, false, '确认'],
+    ['process', 95, true, '确认额度已补充'],
+  ]) {
+    const state = fixture();
+    state.view = view;
+    state.snapshot.satisfactionRate = rate;
+    if (credit) state.snapshot.credit = { status: 'insufficient', shortfall: 200 };
+    const f = component(state);
+    try {
+      assert.equal(f.document.title, title);
+      assert.equal(f.document.querySelector('#orderEditor header h1'), null);
+      const back = f.document.querySelector('#orderEditor header .editor-back');
+      assert.equal(back.getAttribute('aria-label'), '返回');
+      assert.equal(back.title, '返回');
+      assert.equal(back.querySelector('svg').getAttribute('aria-hidden'), 'true');
+      assert.equal(back.querySelector('.editor-visually-hidden').textContent, '返回');
+      assert.equal(f.document.getElementById('orderEditor').getAttribute('aria-label'), title);
+      assert.ok(
+        [...f.document.querySelectorAll('header button')].some(
+          (button) => button.textContent === '返回',
+        ),
+      );
+      if (title === '商品增减') {
+        [...f.document.querySelectorAll('button')]
+          .find((button) => button.textContent === '商品推荐')
+          .click();
+        assert.equal(f.document.title, '商品推荐');
+        assert.equal(f.document.querySelector('#orderEditor header h1'), null);
+      }
+    } finally {
+      f.dom.window.close();
+    }
+  }
+});
+
 test('preview uses normal confirmation labels but never invokes the business callback', async () => {
   const state = fixture();
-  state.snapshot.lines = [{ sku: 'A', name: '商品', quantity: 100 }];
+  state.snapshot.lines = [
+    { sku: 'A', name: '商品', quantity: 100, minimumOrderQuantity: 1, orderMultiple: 1 },
+  ];
   let calls = 0;
   state.onConfirm = async () => {
     calls++;
@@ -217,7 +259,10 @@ test('catalog category and search filters preserve the draft when returning to t
     const search = document.querySelector('input[aria-label="商品搜索"]');
     search.value = '不存在';
     search.dispatchEvent(new dom.window.Event('input'));
-    assert.match(document.querySelector('.editor-products').textContent, /没有匹配/);
+    assert.match(
+      document.querySelector('.editor-products').textContent,
+      /当前可读取范围内未找到匹配商品/,
+    );
     search.value = '';
     search.dispatchEvent(new dom.window.Event('input'));
     click('全部');
@@ -316,7 +361,8 @@ test('Workbench view selection opens the editor without sending the view to the 
     };
     dom.window.eval(editor + '\n' + controller);
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(dom.window.document.querySelector('#orderEditor h1').textContent, '订单提交');
+    assert.equal(dom.window.document.querySelector('#orderEditor h1'), null);
+    assert.equal(dom.window.document.title, '订单提交');
     assert.equal(dom.window.document.getElementById('orderEditor').hidden, false);
     assert.equal(dom.window.document.getElementById('confirmationMain').hidden, true);
     assert.doesNotMatch(requests[0], /mode=|view=/);
@@ -427,6 +473,122 @@ test('order list asks for authorized related data and keeps its page links in Wo
   }
 });
 
+test('each pending order shows its actual reason without changing links or completed rows', async () => {
+  const dom = new JSDOM(html, {
+    runScripts: 'outside-only',
+    url: 'https://fixture.invalid/window/test?view=list',
+  });
+  const entries = [
+    { reason: 'SAP查价提示客户冻结，请联系业务核实', status: 'pending' },
+    { reason: '信用额度校验未通过，缺口 200 元。\n部分商品缺货，请核对。', status: 'pending' },
+    { reason: '订单满足率 70.0%，未达到90%，请核对库存及商品数量。', status: 'pending' },
+    { reason: '请核对订单信息后处理。', status: 'pending' },
+    { reason: '服务返回 <img src=x onerror=alert(1)>，待核实。', status: 'pending' },
+    { reason: '旧异常不应继续显示', status: 'resolved' },
+  ];
+  try {
+    dom.window.fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        ...fixture(),
+        related: {
+          items: entries.map((entry, index) => ({
+            ...entry,
+            snapshot: { ...fixture().snapshot, orderNo: `ORDER-${index}` },
+            entryUrl: `https://fixture.invalid/entry?reference=order-${index}`,
+          })),
+          total: entries.length,
+        },
+      }),
+    });
+    dom.window.eval(editor + '\n' + controller);
+    await new Promise((resolve) => setImmediate(resolve));
+    const articles = [...dom.window.document.querySelectorAll('#items article')];
+    assert.equal(articles.length, entries.length);
+    for (let index = 0; index < entries.length; index++) {
+      const article = articles[index],
+        entry = entries[index];
+      if (entry.status === 'pending') {
+        assert.equal(
+          article.querySelector('.order-list-reason').textContent,
+          `待处理原因：${entry.reason}`,
+        );
+        for (const [label, view] of [
+          ['订单处理', 'process'],
+          ['暂缓发货', 'defer'],
+        ]) {
+          const link = [...article.querySelectorAll('a')].find(
+            (item) => item.textContent === label,
+          );
+          assert.equal(new URL(link.href).searchParams.get('view'), view);
+          assert.equal(new URL(link.href).searchParams.get('reference'), `order-${index}`);
+        }
+      } else {
+        assert.equal(article.querySelector('.order-list-reason'), null);
+        assert.equal(article.textContent.includes(entry.reason), false);
+        assert.equal(article.querySelectorAll('a').length, 1);
+      }
+    }
+    assert.equal(dom.window.document.querySelector('#items img'), null);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('older list data uses explicit known checks and never invents a shortage from an invalid rate', async () => {
+  for (const [snapshot, expected, excluded] of [
+    [
+      { satisfactionRate: 99, priceStatus: 'PRICE_MISSING', lines: [{ shortage: 0 }] },
+      '价格校验未通过',
+      '库存不足',
+    ],
+    [
+      { satisfactionRate: 99, credit: { status: 'insufficient' }, lines: [{ shortage: 0 }] },
+      '信用额度校验未通过',
+      '库存不足',
+    ],
+    [{ satisfactionRate: 70, lines: [{ shortage: 5 }] }, '库存不足', '价格校验未通过'],
+    [{ satisfactionRate: -1, lines: [{ shortage: 0 }] }, '满足率尚未明确', '库存不足'],
+    [{ satisfactionRate: 100, lines: [{ shortage: 2 }] }, '满足率与缺货明细不一致', '库存不足'],
+    [{ satisfactionRate: 95, lines: [{}] }, '缺货信息未完整提供', '库存不足'],
+    [
+      { satisfactionRate: 100, lines: [{ shortage: 0 }] },
+      '待销售核对订单信息并提交',
+      '价格校验未通过',
+    ],
+  ]) {
+    const dom = new JSDOM(html, {
+      runScripts: 'outside-only',
+      url: 'https://fixture.invalid/window/test?view=list',
+    });
+    try {
+      dom.window.fetch = async () => ({
+        ok: true,
+        json: async () => ({
+          ...fixture(),
+          related: {
+            items: [
+              {
+                snapshot: { orderNo: 'ORDER', customer: '客户', ...snapshot },
+                status: 'pending',
+                entryUrl: 'https://fixture.invalid/entry?reference=one',
+              },
+            ],
+            total: 1,
+          },
+        }),
+      });
+      dom.window.eval(editor + '\n' + controller);
+      await new Promise((resolve) => setImmediate(resolve));
+      const reason = dom.window.document.querySelector('.order-list-reason').textContent;
+      assert.ok(reason.includes(expected), reason);
+      assert.equal(reason.includes(excluded), false, reason);
+    } finally {
+      dom.window.close();
+    }
+  }
+});
+
 test('authorization denial never renders order data', async () => {
   const dom = new JSDOM(html, {
     runScripts: 'outside-only',
@@ -495,7 +657,7 @@ test('shared recipients see read-only details and return without submitting or e
       assert.equal(dom.window.document.getElementById('submit').hidden, true);
       assert.equal(dom.window.document.getElementById('orderEditor').dataset.page, 'details');
       assert.equal(dom.window.document.getElementById('cancel').textContent, '返回');
-      assert.match(dom.window.document.getElementById('orderEditor').textContent, /指定销售/);
+      assert.match(dom.window.document.getElementById('orderEditor').textContent, /指定人员/);
       dom.window.document.getElementById('submit').click();
       assert.equal(requests.length, 1);
     } finally {
@@ -561,7 +723,7 @@ test('execution and DMS identifiers remain distinct and absent source fields are
     assert.equal(document.querySelectorAll('#orderEditor input[type="number"]').length, 0);
     assert.match(
       document.querySelector('.editor-order-rules').textContent,
-      /起订量：—.*每托箱数：—/,
+      /起订量：1 箱.*每托1箱/,
     );
     assert.deepEqual(
       { ...dom.window.OrderShortageEditor.identifiers({ orderNo: 'LEGACY-DMS' }) },
@@ -691,23 +853,60 @@ test('whole-pallet labels, increments and manual input agree in order and shorta
   }
 });
 
-test('missing pallet size disables quantity edits instead of assuming one box per pallet', () => {
+test('missing order rules default to one and quantity controls use the same values', () => {
   const state = fixture();
   delete state.snapshot.lines[0].orderMultiple;
   state.snapshot.lines = [state.snapshot.lines[0]];
   const { dom, document, view } = component(state);
   try {
     const input = document.querySelector('[aria-label="A 数量"]');
-    assert.equal(input.disabled, true);
-    assert.equal(document.querySelector('[aria-label="A 增加"]').disabled, true);
-    assert.equal(document.querySelector('[aria-label="A 减少"]').disabled, true);
-    assert.match(document.querySelector('.editor-quantity-error').textContent, /每托箱数未提供/);
+    assert.equal(input.disabled, false);
+    assert.equal(input.step, '1');
+    assert.match(
+      document.querySelector('.editor-order-rules').textContent,
+      /起订量：1 箱.*每托1箱/,
+    );
+    document.querySelector('[aria-label="A 增加"]').click();
+    assert.equal(view.getDraft()[0].quantity, 11);
+    document.querySelector('[aria-label="A 减少"]').click();
+    assert.equal(view.getDraft()[0].quantity, 10);
     input.value = '11';
     input.dispatchEvent(new dom.window.Event('input'));
-    assert.equal(view.getDraft()[0].quantity, 10);
+    assert.equal(view.getDraft()[0].quantity, 11);
     assert.equal(state.snapshot.lines[0].quantity, 10);
   } finally {
     dom.window.close();
+  }
+});
+
+test('null and blank ordering rules default to one while failed queries and conflicts stay blocked', () => {
+  for (const value of [null, '', undefined]) {
+    const state = fixture();
+    state.snapshot.lines = [
+      { sku: 'A', name: '商品', quantity: 10, minimumOrderQuantity: value, orderMultiple: value },
+    ];
+    const { dom, document } = component(state);
+    try {
+      assert.equal(document.querySelector('[aria-label="A 数量"]').disabled, false);
+      assert.match(
+        document.querySelector('.editor-order-rules').textContent,
+        /起订量：1 箱.*每托1箱/,
+      );
+      assert.equal(state.snapshot.lines[0].orderMultiple, value);
+    } finally {
+      dom.window.close();
+    }
+  }
+  for (const failure of ['QUERY_UNAVAILABLE', 'CONFLICT', 'INVALID']) {
+    const state = fixture();
+    state.snapshot.lines = [{ sku: 'A', name: '商品', quantity: 10, orderingRulesStatus: failure }];
+    if (failure === 'QUERY_UNAVAILABLE') state.snapshot.pickupRulesStatus = failure;
+    const { dom, document } = component(state);
+    try {
+      assert.equal(document.querySelector('[aria-label="A 数量"]').disabled, true);
+    } finally {
+      dom.window.close();
+    }
   }
 });
 
@@ -760,7 +959,7 @@ test('recommendations stay empty without trusted data and only Use merges suppli
   try {
     dom.window.OrderShortageEditor.mount(document, { ...state, editor: { editable: true } });
     click('+ 商品');
-    click('推荐');
+    click('商品推荐');
     assert.match(document.querySelector('[aria-label="推荐商品"]').textContent, /暂无推荐商品/);
     const view = dom.window.OrderShortageEditor.mount(document, {
       ...state,
@@ -773,12 +972,12 @@ test('recommendations stay empty without trusted data and only Use merges suppli
       },
     });
     click('+ 商品');
-    click('推荐');
+    click('商品推荐');
     document.querySelector('[aria-label="REC-001 增加"]').click();
     assert.equal(view.getDraft().length, 1);
     click('返回');
     assert.equal(view.getDraft().length, 1);
-    click('推荐');
+    click('商品推荐');
     click('使用');
     assert.equal(view.getPage(), 'order');
     assert.equal(view.getDraft().find((line) => line.sku === 'REC-001').quantity, 20);
@@ -843,11 +1042,15 @@ test('deferral date stays within the existing one-to-seven-day decision contract
   state.csrf = 'csrf';
   state.version = 'v';
   state.permissions = { canAct: true };
+  state.editor = { ...state.editor, deferOmsAvailable: true };
   const actions = [];
   dom.window.fetch = async (url, options = {}) => {
     if (url.endsWith('/action')) {
       actions.push(JSON.parse(options.body));
-      return { ok: true, json: async () => ({ status: 'accepted' }) };
+      return {
+        ok: true,
+        json: async () => ({ status: 'accepted', omsExecuted: true, orderModified: true }),
+      };
     }
     return { ok: true, json: async () => structuredClone(state) };
   };
@@ -865,8 +1068,321 @@ test('deferral date stays within the existing one-to-seven-day decision contract
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(actions.length, 1);
     assert.equal(actions[0].actionId, 'defer_shipment');
-    assert.equal(actions[0].input.deferDays, 1);
+    assert.equal(actions[0].input.deliveryDate, date.min);
   } finally {
     dom.window.close();
   }
+});
+
+function catalogFixture(onLookupProducts, overrides = {}) {
+  return {
+    ...fixture(),
+    snapshot: {
+      ...fixture().snapshot,
+      satisfactionRate: 70,
+      lines: [{ sku: 'A', name: '原商品', quantity: 10, orderMultiple: 1 }],
+    },
+    editor: { editable: true, catalogAvailable: true },
+    onLookupProducts,
+    ...overrides,
+  };
+}
+const catalogTick = () => new Promise((resolve) => setImmediate(resolve));
+const editorButton = (document, text) =>
+  [...document.querySelectorAll('#orderEditor button')].find(
+    (button) => button.textContent === text,
+  );
+
+test('catalog automatically loads customer products once and preserves drafts on re-entry', async () => {
+  const calls = [];
+  let resolve;
+  const f = component(
+    catalogFixture((query) => {
+      calls.push(query);
+      return new Promise((done) => {
+        resolve = done;
+      });
+    }),
+  );
+  try {
+    assert.deepEqual(calls, ['']);
+    assert.equal(editorButton(f.document, '查询中…').disabled, true);
+    resolve([
+      { sku: 'NEW', name: '可售商品' },
+      { sku: 'A', name: '重复原商品' },
+    ]);
+    await catalogTick();
+    assert.ok(f.document.querySelector('[aria-label="NEW 增加"]'));
+    f.document.querySelector('[aria-label="NEW 增加"]').click();
+    assert.deepEqual(JSON.parse(JSON.stringify(f.view.getDraft())), [
+      { sku: 'A', quantity: 10 },
+      { sku: 'NEW', quantity: 1 },
+    ]);
+    editorButton(f.document, '完成选品').click();
+    editorButton(f.document, '+ 商品').click();
+    assert.equal(calls.length, 1);
+    assert.equal(f.document.querySelector('[aria-label="NEW 数量"]').value, '1');
+    assert.equal(f.document.querySelectorAll('article[data-sku="A"]').length, 1);
+  } finally {
+    f.dom.window.close();
+  }
+});
+
+test('loaded customer categories also classify original products without changing their draft quantity', async () => {
+  const f = component(
+    catalogFixture(async () => [
+      { sku: 'A', name: '原商品', category: '水饺', subCategory: '猪肉水饺' },
+      { sku: 'NEW', name: '汤圆', category: '汤圆', subCategory: '黑芝麻' },
+    ]),
+  );
+  try {
+    await catalogTick();
+    assert.match(f.document.querySelector('[aria-label="商品一级分类"]').textContent, /水饺.*汤圆/);
+    editorButton(f.document, '水饺').click();
+    assert.match(f.document.querySelector('[aria-label="商品二级分类"]').textContent, /猪肉水饺/);
+    assert.doesNotMatch(
+      f.document.querySelector('[aria-label="商品二级分类"]').textContent,
+      /黑芝麻/,
+    );
+    assert.ok(f.document.querySelector('article[data-sku="A"]'));
+    assert.equal(f.document.querySelector('article[data-sku="NEW"]'), null);
+    editorButton(f.document, '猪肉水饺').click();
+    assert.equal(f.view.getDraft().find((line) => line.sku === 'A').quantity, 10);
+  } finally {
+    f.dom.window.close();
+  }
+});
+
+test('clicking a lower category keeps the window and sidebar in place and only refreshes the product list', () => {
+  const state = fixture();
+  state.snapshot.satisfactionRate = 70;
+  state.snapshot.lines = Array.from({ length: 18 }, (_, index) => ({
+    sku: `ITEM-${index}`,
+    name: `商品${index}`,
+    quantity: 10,
+    orderMultiple: 1,
+    category: index < 12 ? '水饺' : '汤圆',
+    subCategory: `分组${index}`,
+  }));
+  const f = component(state);
+  try {
+    const root = f.document.getElementById('orderEditor');
+    const body = root.querySelector('.editor-body');
+    const sidebar = root.querySelector('[aria-label="商品二级分类"]');
+    const tabs = root.querySelector('[aria-label="商品一级分类"]');
+    const products = root.querySelector('[aria-label="商品增减列表"]');
+    sidebar.scrollTop = 600;
+    body.scrollTop = 100;
+    tabs.scrollLeft = 35;
+    products.scrollTop = 300;
+    editorButton(f.document, '分组17').click();
+    assert.equal(root.querySelector('.editor-body'), body);
+    assert.equal(root.querySelector('[aria-label="商品二级分类"]'), sidebar);
+    assert.equal(sidebar.scrollTop, 600);
+    assert.equal(body.scrollTop, 100);
+    assert.equal(tabs.scrollLeft, 35);
+    assert.equal(products.scrollTop, 0);
+    assert.equal(products.querySelectorAll('article').length, 1);
+    assert.equal(products.querySelector('article').dataset.sku, 'ITEM-17');
+    editorButton(f.document, '水饺').click();
+    assert.equal(root.querySelector('[aria-label="商品一级分类"]'), tabs);
+    assert.equal(body.scrollTop, 100);
+    assert.equal(tabs.scrollLeft, 35);
+    assert.equal(products.querySelectorAll('article').length, 12);
+    assert.equal(f.view.getDraft().find((line) => line.sku === 'ITEM-17').quantity, 10);
+  } finally {
+    f.dom.window.close();
+  }
+});
+
+test('catalog failures do not loop and explicit search retries with the entered query', async () => {
+  const calls = [];
+  const f = component(
+    catalogFixture(async (query) => {
+      calls.push(query);
+      if (calls.length === 1) throw Error('客户商品读取失败');
+      return [{ sku: 'NEW', name: '可售商品' }];
+    }),
+  );
+  try {
+    await catalogTick();
+    assert.match(f.document.getElementById('orderEditor').textContent, /客户商品读取失败/);
+    editorButton(f.document, '完成选品').click();
+    editorButton(f.document, '+ 商品').click();
+    assert.equal(calls.length, 1);
+    const input = f.document.querySelector('[aria-label="商品搜索"]');
+    input.value = 'NEW';
+    input.dispatchEvent(new f.dom.window.Event('input'));
+    editorButton(f.document, '查找商品').click();
+    await catalogTick();
+    assert.deepEqual(calls, ['', 'NEW']);
+    assert.ok(f.document.querySelector('[aria-label="NEW 增加"]'));
+    assert.doesNotMatch(f.document.getElementById('orderEditor').textContent, /客户商品读取失败/);
+  } finally {
+    f.dom.window.close();
+  }
+});
+
+test('catalog lookup is deferred until entry and unavailable to read-only viewers', async () => {
+  for (const readOnly of [false, true]) {
+    const calls = [];
+    const state = catalogFixture(async (query) => {
+      calls.push(query);
+      return [];
+    });
+    state.snapshot.satisfactionRate = 95;
+    if (readOnly) state.permissions = { canAct: false };
+    const f = component(state);
+    try {
+      assert.equal(calls.length, 0);
+      editorButton(f.document, '+ 商品').click();
+      await catalogTick();
+      assert.equal(calls.length, readOnly ? 0 : 1);
+      if (!readOnly) {
+        assert.match(
+          f.document.getElementById('orderEditor').textContent,
+          /未读取到当前客户的可售商品.*客户读取范围/,
+        );
+        assert.doesNotMatch(
+          f.document.getElementById('orderEditor').textContent,
+          /当前客户没有匹配的可售商品/,
+        );
+        const search = f.document.querySelector('[aria-label="商品搜索"]');
+        search.value = 'NO-MATCH';
+        search.dispatchEvent(new f.dom.window.Event('input'));
+        editorButton(f.document, '查找商品').click();
+        await catalogTick();
+        assert.match(
+          f.document.getElementById('orderEditor').textContent,
+          /当前可读取范围内未找到匹配商品.*调整关键词/,
+        );
+      }
+    } finally {
+      f.dom.window.close();
+    }
+  }
+});
+
+test('late catalog responses cannot alter a newly mounted order', async () => {
+  let resolve;
+  const f = component(
+    catalogFixture(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    ),
+  );
+  try {
+    const newView = f.dom.window.OrderShortageEditor.mount(f.document, {
+      ...fixture(),
+      editor: { editable: true },
+    });
+    resolve([{ sku: 'STALE', name: '旧客户商品' }]);
+    await catalogTick();
+    assert.equal(newView.getPage(), 'order');
+    assert.doesNotMatch(f.document.getElementById('orderEditor').textContent, /旧客户商品/);
+    assert.ok(!newView.getDraft().some((line) => line.sku === 'STALE'));
+  } finally {
+    f.dom.window.close();
+  }
+});
+
+for (const outcome of ['processed', 'insufficient', 'unavailable', 'ready-only']) {
+  test('credit confirmation closes only on persisted completion: ' + outcome, async () => {
+    const dom = new JSDOM(html, {
+      runScripts: 'outside-only',
+      url: 'https://fixture.invalid/window/test?view=credit',
+    });
+    const realClose = dom.window.close.bind(dom.window);
+    let closes = 0;
+    const requests = [];
+    const state = {
+      ...fixture(),
+      previewOnly: false,
+      version: 'v1',
+      csrf: 'csrf',
+      snapshot: { ...fixture().snapshot, credit: { status: 'insufficient', shortfall: 200 } },
+    };
+    dom.window.close = () => {
+      closes++;
+    };
+    dom.window.fetch = async (url, options = {}) => {
+      requests.push({ url, options });
+      if (String(url).includes('/credit-recheck'))
+        return {
+          ok: true,
+          json: async () =>
+            outcome === 'processed'
+              ? {
+                  ready: true,
+                  processed: true,
+                  status: 'resolved',
+                  version: 'v2',
+                  credit: { status: 'sufficient' },
+                }
+              : outcome === 'ready-only'
+                ? { ready: true, version: 'v2' }
+                : {
+                    ready: false,
+                    processed: false,
+                    version: 'v2',
+                    message:
+                      outcome === 'insufficient' ? '剩余额度不足，缺口200元' : 'SAP信贷查询超时',
+                  },
+        };
+      return { ok: true, json: async () => structuredClone(state) };
+    };
+    try {
+      dom.window.eval(editor + '\n' + controller);
+      await new Promise((resolve) => setImmediate(resolve));
+      const confirm = [...dom.window.document.querySelectorAll('#orderEditor button')].find(
+        (button) => button.textContent === '确认',
+      );
+      assert.ok(confirm);
+      confirm.click();
+      confirm.click();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(requests.filter((r) => String(r.url).includes('/credit-recheck')).length, 1);
+      const posted = requests.find((r) => String(r.url).includes('/credit-recheck'));
+      assert.deepEqual(JSON.parse(posted.options.body), { expectedVersion: 'v1' });
+      assert.equal(posted.options.headers['X-CSRF-Token'], 'csrf');
+      assert.equal(closes, outcome === 'processed' ? 1 : 0);
+      if (outcome === 'processed') {
+        assert.equal(requests.length, 2);
+        assert.equal(dom.window.document.querySelector('#orderEditor').dataset.page, 'details');
+        assert.equal(dom.window.document.querySelector('[aria-label="A 增加"]'), null);
+      } else
+        assert.match(
+          dom.window.document.querySelector('#orderEditor').textContent,
+          outcome === 'insufficient'
+            ? /缺口200元/
+            : outcome === 'unavailable'
+              ? /SAP信贷查询超时/
+              : /处理结果尚未确认/,
+        );
+    } finally {
+      realClose();
+    }
+  });
+}
+
+test('processed card keeps the original message and replaces actions with grey status', () => {
+  const input = {
+    orderNo: 'ORDER',
+    executionOrderNo: 'EXEC',
+    customer: '客户',
+    rate: 95,
+    quantity: 10,
+    notice: '原订单异常提示',
+    submission: { status: 'submitted' },
+  };
+  const card = salesConfirmationCard(input, { entryUrl: 'https://fixture.invalid/window/test' });
+  assert.equal(card.header.title.content, '订单待确认');
+  const serialized = JSON.stringify(card);
+  assert.match(serialized, /原订单异常提示/);
+  assert.match(serialized, /<font color='grey'>已处理<\/font>/);
+  assert.doesNotMatch(serialized, /"tag":"button"/);
+  assert.match(serialized, /ORDER/);
+  assert.match(serialized, /EXEC/);
 });

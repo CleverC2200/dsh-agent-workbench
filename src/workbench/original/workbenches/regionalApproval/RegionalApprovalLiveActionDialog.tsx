@@ -1,4 +1,3 @@
-/** 改编自 AionUi（Apache-2.0）：已替换为本地导入并使用显式 DSH Host 适配器，见 SOURCE.md。 */
 import {
   useWorkbenchHost,
   type GeaSalesPlanActionReceipt,
@@ -15,6 +14,7 @@ import {
   businessSafeErrorMessage,
   salesPlanRejectionMessage,
   reportSalesPlanError,
+  classifySalesPlanActionError,
   salesPlanActionTargetStatus,
   type SalesPlanActionClient,
   type SalesPlanActionError,
@@ -26,6 +26,7 @@ import {
 } from './models/salesPlanDetailModel.ts';
 import {
   addExactDecimals,
+  approvalCustomerName,
   multiplyExactDecimals,
   subtractExactDecimals,
   formatExactDecimal,
@@ -46,6 +47,7 @@ import {
 } from './models/salesPlanPreflightModel.ts';
 import {
   salesPlanApprovalDraftValues,
+  salesPlanApprovalRequestAdjustments,
   salesPlanDraftMatches,
 } from './models/salesPlanLocalDraftModel.ts';
 import styles from './RegionalApprovalActionDialog.module.css';
@@ -92,7 +94,6 @@ export const actionErrorText = (t: TFunction, error: SalesPlanActionError): stri
   return fallback;
 };
 
-/** 只认识已在生产验证过的原因码；其它原因保持通用文案，不把技术码抛给业务。 */
 const UPSTREAM_REJECTION_CODES = [
   'SALES_PLAN_APPROVAL_STATE_INVALID',
   'NOTIFICATION_PAYLOAD_INVALID',
@@ -138,22 +139,23 @@ const RegionalApprovalLiveActionDialog: React.FC<{
   client?: SalesPlanActionClient;
   evidence?: GeaSalesPlanDetail;
   approvalStages?: readonly ApprovalStageId[];
-  /** 内联明细当前显示的本节点确认量（用户改过、可能还没落盘）；比本地草稿更新，优先采用。 */
+
   pendingValues?: Record<string, string>;
+  pendingAddedSkus?: (role: ApprovalStageId) => GeaSalesPlanActionRequest['addedSkus'];
   onPermissionDenied: (versionId: string) => void;
   onSucceeded: (
     receipt: GeaSalesPlanActionReceipt,
     request: GeaSalesPlanActionRequest,
   ) => void | Promise<void>;
   onRefresh: () => void;
-  /** 动作请求失败（含并发冲突、权限被拒）都会回调，用来收掉调用方的选中态。 */
+
   onAttemptFailed?: () => void;
   onClose: (pending?: boolean) => void;
   onBusyChange?: (busy: boolean) => void;
-  onPendingChange?: (pending: boolean) => void;
-  /** 对话下发的“退回理由”草稿（等价于人工在理由框里输入）。 */
+  onPendingChange?: (pending: boolean, message: string) => void;
+  onResultConfirmed?: () => void;
   remarkPatch?: { at: number; remark: string };
-  /** 对话下发的“确认提交”（等价于人工点确认按钮）。 */
+
   submitRequest?: { at: number };
 }> = ({
   visible,
@@ -167,6 +169,7 @@ const RegionalApprovalLiveActionDialog: React.FC<{
   evidence,
   approvalStages,
   pendingValues,
+  pendingAddedSkus,
   onPermissionDenied,
   onSucceeded,
   onRefresh,
@@ -174,10 +177,12 @@ const RegionalApprovalLiveActionDialog: React.FC<{
   onClose,
   onBusyChange,
   onPendingChange,
+  onResultConfirmed,
   remarkPatch,
   submitRequest,
 }) => {
   const { salesPlan } = useWorkbenchHost();
+  const customerName = approvalCustomerName(row, t);
   const [snapshot] = useState(evidence);
   const Container = embedded ? InlineAction : Modal;
   const availableRoles = SALES_PLAN_ROLES.filter(
@@ -209,6 +214,8 @@ const RegionalApprovalLiveActionDialog: React.FC<{
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [preflightError, setPreflightError] = useState<string>();
   const [checking, setChecking] = useState(false);
+  const [verificationReason, setVerificationReason] = useState<string>();
+  const [resultConfirmed, setResultConfirmed] = useState(false);
   const submitting = useRef(false);
   const [discardConfirmVisible, setDiscardConfirmVisible] = useState(false);
   const [adjustmentValues, setAdjustmentValues] = useState<Record<string, string>>({});
@@ -289,10 +296,29 @@ const RegionalApprovalLiveActionDialog: React.FC<{
   const action = useSalesPlanAction({ client });
   const loading = checking || action.state.status === 'loading';
   const canClose = !loading;
-  const pending = action.state.status === 'error' && action.state.error.retrySameIntent;
+  const pending =
+    !resultConfirmed && action.state.status === 'error' && action.state.error.retrySameIntent;
+  const pendingReason =
+    pending || refreshFailed
+      ? verificationReason
+        ? t(`common.assistantSurface.regionalApproval.liveSubmit.errors.${verificationReason}`)
+        : kind === 'SAVE' && pending
+          ? t('common.assistantSurface.regionalApproval.liveAction.saveUnconfirmed')
+          : refreshFailed
+            ? t('common.assistantSurface.regionalApproval.liveAction.refreshFailed')
+            : action.state.status === 'error'
+              ? actionErrorText(t, action.state.error)
+              : ''
+      : '';
+  const pendingMessage = pendingReason
+    ? t('common.assistantSurface.regionalApproval.liveSubmit.pendingNotice', {
+        plan: customerName,
+        reason: pendingReason,
+      })
+    : '';
   useEffect(
-    () => onPendingChange?.(pending || refreshFailed),
-    [pending, refreshFailed, onPendingChange],
+    () => onPendingChange?.(pending || refreshFailed, pendingMessage),
+    [pending, refreshFailed, pendingMessage, onPendingChange],
   );
   useEffect(
     () => onBusyChange?.(loading || (directApproval && !draftReady && !draftError)),
@@ -515,6 +541,26 @@ const RegionalApprovalLiveActionDialog: React.FC<{
     );
   }, [snapshot, row.versionId, supportsAdjustments, visible]);
 
+  const checkResult = async () => {
+    setChecking(true);
+    try {
+      const detail = await salesPlan.detail.invoke({ planId: row.planId });
+      if (action.resultConfirmed(detail) && onResultConfirmed) {
+        setResultConfirmed(true);
+        setRefreshFailed(false);
+        onResultConfirmed();
+        return;
+      }
+      setVerificationReason(
+        detail.currentVersion.id !== row.versionId ? 'resultVersionChanged' : 'resultUnconfirmed',
+      );
+    } catch {
+      setVerificationReason('resultReadFailed');
+    } finally {
+      setChecking(false);
+    }
+  };
+
   const complete = async (promise: Promise<GeaSalesPlanActionReceipt>) => {
     try {
       const receipt = await promise;
@@ -526,9 +572,8 @@ const RegionalApprovalLiveActionDialog: React.FC<{
         setRefreshFailed(true);
       }
     } catch (error) {
-      // 权限被拒时保留勾选：这一行会被标记成本轮不可操作，留着勾选才能让灰按钮上的
-      // 「服务端已拒绝当前用户权限」有对象可解释。其它失败（并发冲突等）这一批根本没被
-      // 受理，勾选要收掉，免得用户看着"还选着"又点一次同一个失败请求。
+      if (kind !== 'SAVE' && classifySalesPlanActionError(error).retrySameIntent)
+        await checkResult();
       if (error && typeof error === 'object' && 'kind' in error && error.kind === 'permission') {
         onPermissionDenied(row.versionId);
       } else {
@@ -592,7 +637,10 @@ const RegionalApprovalLiveActionDialog: React.FC<{
             )
           : kind === 'SAVE'
             ? adjustments
-            : Object.entries(
+            : salesPlanApprovalRequestAdjustments(
+                fresh,
+                row,
+                selectedRole,
                 salesPlanApprovalDraftValues(
                   fresh,
                   row,
@@ -602,9 +650,7 @@ const RegionalApprovalLiveActionDialog: React.FC<{
                     : (stored.draft?.adjustments ?? []),
                   selectedRole === approvalStage ? pendingValues : undefined,
                 ),
-              )
-                .filter(([, value]) => !ZERO_DECIMAL_PATTERN.test(value))
-                .map(([skuCode, adjustQty]) => ({ skuCode, adjustQty }));
+              );
       const request: GeaSalesPlanActionRequest = {
         approvalRole: freshAccess.approvalRole,
         ...(freshAccess.roleContractSupported
@@ -624,6 +670,12 @@ const RegionalApprovalLiveActionDialog: React.FC<{
             ? { adjustments: freshAdjustments }
             : {}),
       };
+      const additions =
+        pendingAddedSkus?.(selectedRole) ??
+        (stored.draft?.role && stored.draft.role !== selectedRole
+          ? undefined
+          : stored.draft?.addedSkus);
+      if (kind !== 'SAVE' && additions?.length) request.addedSkus = additions;
       submittedRequest.current = request;
       await complete(
         action.execute({
@@ -657,7 +709,6 @@ const RegionalApprovalLiveActionDialog: React.FC<{
     }
   };
 
-  // 对话下发的草稿改写与确认：走的还是同一个人工路径（写理由 → 点确认）。
   const appliedRemarkPatch = useRef<number>();
   useEffect(() => {
     if (!remarkPatch || appliedRemarkPatch.current === remarkPatch.at) return;
@@ -700,8 +751,16 @@ const RegionalApprovalLiveActionDialog: React.FC<{
 
   const retry = () => {
     if (loading || action.state.status !== 'error' || !action.state.error.retrySameIntent) return;
-    void complete(action.retry());
+    if (kind === 'SAVE') void complete(action.retry());
+    else void checkResult();
   };
+
+  const wasVisible = useRef(visible);
+  useEffect(() => {
+    const reopened = visible && !wasVisible.current;
+    wasVisible.current = visible;
+    if (reopened && pending && !loading && kind !== 'SAVE') void checkResult();
+  }, [visible, pending, loading, kind, checkResult]);
 
   const requestClose = () => {
     if (!canClose) return;
@@ -722,10 +781,6 @@ const RegionalApprovalLiveActionDialog: React.FC<{
   )
     return null;
 
-  /*
-   * 退回与通过/保存共用 requestClose。两条渲染分支都必须包含未保存调整确认框，
-   * 否则关闭请求会进入确认状态却没有可见的确认操作。
-   */
   const discardConfirmModal = (
     <Modal
       visible={discardConfirmVisible}
@@ -766,15 +821,19 @@ const RegionalApprovalLiveActionDialog: React.FC<{
             <Button disabled={!canClose} onClick={() => onClose(pending || refreshFailed)}>
               {t('common.assistantSurface.regionalApproval.liveAction.close')}
             </Button>
-            {refreshFailed && action.state.status === 'success' ? (
+            {resultConfirmed ? null : refreshFailed && action.state.status === 'success' ? (
               <Button
                 type="primary"
                 onClick={() =>
                   action.state.status === 'success' &&
-                  void complete(Promise.resolve(action.state.receipt))
+                  void (kind === 'SAVE'
+                    ? complete(Promise.resolve(action.state.receipt))
+                    : checkResult())
                 }
               >
-                {t('common.assistantSurface.regionalApproval.liveAction.verifySave')}
+                {t(
+                  `common.assistantSurface.regionalApproval.liveAction.${kind === 'SAVE' ? 'verifySave' : 'retry'}`,
+                )}
               </Button>
             ) : action.state.status === 'error' && action.state.error.retrySameIntent ? (
               <Button type="primary" onClick={retry}>
@@ -811,11 +870,14 @@ const RegionalApprovalLiveActionDialog: React.FC<{
         }
       >
         <div className={styles.compactRejectBody}>
-          <strong>{row.dealerName || row.orgName || row.planId}</strong>
-          <span>{row.planId}</span>
+          <strong>{customerName}</strong>
           <Alert
-            type={pending || refreshFailed ? 'warning' : 'error'}
+            type={resultConfirmed ? 'success' : pending || refreshFailed ? 'warning' : 'error'}
             content={
+              (resultConfirmed
+                ? t('common.assistantSurface.regionalApproval.liveSubmit.itemSuccess')
+                : '') ||
+              pendingReason ||
               preflightError ||
               directBlock ||
               (draftError
@@ -923,14 +985,20 @@ const RegionalApprovalLiveActionDialog: React.FC<{
                   type="primary"
                   onClick={() =>
                     action.state.status === 'success' &&
-                    void complete(Promise.resolve(action.state.receipt))
+                    void (kind === 'SAVE'
+                      ? complete(Promise.resolve(action.state.receipt))
+                      : checkResult())
                   }
                 >
-                  {t('common.assistantSurface.regionalApproval.liveAction.verifySave')}
+                  {t(
+                    `common.assistantSurface.regionalApproval.liveAction.${kind === 'SAVE' ? 'verifySave' : 'retry'}`,
+                  )}
                 </Button>
               ) : action.state.status === 'error' && action.state.error.retrySameIntent ? (
                 <Button type="primary" disabled={loading} onClick={retry}>
-                  {t('common.assistantSurface.regionalApproval.liveAction.retry')}
+                  {t(
+                    `common.assistantSurface.regionalApproval.liveAction.${kind === 'SAVE' ? 'retrySave' : 'retry'}`,
+                  )}
                 </Button>
               ) : action.state.status === 'error' && action.state.error.kind === 'conflict' ? (
                 <Button
@@ -1374,15 +1442,6 @@ const RegionalApprovalLiveActionDialog: React.FC<{
                 kind === 'SAVE'
                   ? 'common.assistantSurface.regionalApproval.liveAction.saveReceipt'
                   : 'common.assistantSurface.regionalApproval.liveAction.success',
-                {
-                  from: action.state.receipt.fromStatus,
-                  to: action.state.receipt.toStatus,
-                  auditReference: action.state.receipt.auditId
-                    ? t('common.assistantSurface.regionalApproval.liveAction.auditReference', {
-                        id: action.state.receipt.auditId,
-                      })
-                    : '',
-                },
               )}
             />
           ) : null}

@@ -1,4 +1,3 @@
-/** 改编自 AionUi（Apache-2.0）：已替换为本地导入并使用显式 DSH Host 适配器，见 SOURCE.md。 */
 import { Alert, Button, Input, Modal, Spin } from '@arco-design/web-react';
 import type { TFunction } from 'i18next';
 import React, { useEffect, useRef, useState } from 'react';
@@ -11,8 +10,12 @@ import {
   salesPlanReturnDestination,
   salesPlanReturnAdjustments,
 } from './models/salesPlanReturnModel.ts';
-import { salesPlanApprovalDraftValues } from './models/salesPlanLocalDraftModel.ts';
 import {
+  salesPlanApprovalDraftValues,
+  salesPlanApprovalRequestAdjustments,
+} from './models/salesPlanLocalDraftModel.ts';
+import {
+  DEFAULT_SALES_PLAN_APPROVAL_REMARK,
   SalesPlanActionAttempt,
   classifySalesPlanActionError,
   type SalesPlanActionClient,
@@ -24,37 +27,36 @@ import {
   SubmissionSourceError,
 } from './models/salesPlanPreflightModel.ts';
 import { salesPlanAccessForRow, type SalesPlanAccess } from './models/salesPlanAccessModel.ts';
-import type { RegionalApprovalLiveRow } from './regionalApprovalQueryModel.ts';
+import {
+  approvalCustomerName,
+  type RegionalApprovalLiveRow,
+} from './regionalApprovalQueryModel.ts';
 import { actionErrorText } from './RegionalApprovalLiveActionDialog.tsx';
 import styles from './RegionalApprovalActionDialog.module.css';
 
 export type BatchActionKind = 'APPROVE' | 'REJECT';
 
-/** 全部成功后自动收起弹窗，避免每次提交都要再点一次「关闭」。 */
 const AUTO_CLOSE_SECONDS = 5;
 
 export type BatchActionItem = {
   row: RegionalApprovalLiveRow;
   detail?: GeaSalesPlanDetail;
   pendingValues?: Record<string, string>;
-  /** 与单笔按钮同源的能力证据；缺失时该笔不提交，只在结果里说明原因。 */
+
   access?: SalesPlanAccess;
-  /** 与单笔按钮同源的置灰原因键，用于把「为什么这一笔没提交」说清楚。 */
+
   skipReason?: string;
+  pendingAddedSkus?: GeaSalesPlanActionRequest['addedSkus'];
 };
 
 export type BatchActionOutcome = {
   planId: string;
   label: string;
-  /** 组织路径，便于在结果里认人是哪一笔。 */
-  context?: string;
+
   status: 'success' | 'failed' | 'skipped' | 'pending';
-  /** 失败或跳过时的业务语言说明。 */
+
   detail?: string;
 };
-
-const planLabel = (row: RegionalApprovalLiveRow) =>
-  row.dealerName?.trim() || row.orgName?.trim() || row.planId;
 
 const planContext = (row: RegionalApprovalLiveRow) =>
   [row.areaName, row.provinceName, row.orgName]
@@ -62,10 +64,6 @@ const planContext = (row: RegionalApprovalLiveRow) =>
     .filter((value): value is string => Boolean(value))
     .join(' / ');
 
-/**
- * 批量审批：按用户勾选逐笔提交，逐笔校验并逐笔回报结果。
- * 一笔失败不回滚已成功的，也不阻止后续提交；返回时会汇总成功、失败与跳过。
- */
 const RegionalApprovalBatchActionDialog: React.FC<{
   visible: boolean;
   kind: BatchActionKind;
@@ -75,11 +73,24 @@ const RegionalApprovalBatchActionDialog: React.FC<{
   onPermissionDenied: (versionId: string) => void;
   onCompleted: (outcomes: readonly BatchActionOutcome[]) => void | Promise<void>;
   onClose: (pending?: boolean) => void;
-}> = ({ visible, kind, items, t, client, onPermissionDenied, onCompleted, onClose }) => {
+  onPendingChange?: (pending: boolean, message: string) => void;
+}> = ({
+  visible,
+  kind,
+  items,
+  t,
+  client,
+  onPermissionDenied,
+  onCompleted,
+  onClose,
+  onPendingChange,
+}) => {
   const { salesPlan } = useWorkbenchHost();
   const submitting = useRef(false);
   const attempts = useRef(new Map<string, SalesPlanActionAttempt>());
-  const [remark, setRemark] = useState('');
+  const [remark, setRemark] = useState(
+    kind === 'APPROVE' ? DEFAULT_SALES_PLAN_APPROVAL_REMARK : '',
+  );
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [outcomes, setOutcomes] = useState<BatchActionOutcome[]>();
@@ -87,7 +98,6 @@ const RegionalApprovalBatchActionDialog: React.FC<{
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
-  // 只在全部成功时倒计时；有失败或跳过时保持打开，别把原因一闪而过。
   useEffect(() => {
     if (!outcomes) return;
     if (outcomes.some((outcome) => outcome.status !== 'success')) {
@@ -120,6 +130,20 @@ const RegionalApprovalBatchActionDialog: React.FC<{
   const skipped = outcomes?.filter((outcome) => outcome.status === 'skipped').length ?? 0;
   const resultRows = outcomes ?? [];
   const pending = outcomes?.some((outcome) => outcome.status === 'pending') ?? false;
+  const pendingMessage =
+    outcomes
+      ?.filter((outcome) => outcome.status === 'pending')
+      .map((outcome) =>
+        t('common.assistantSurface.regionalApproval.liveSubmit.pendingNotice', {
+          plan: outcome.label,
+          reason: outcome.detail,
+        }),
+      )
+      .join('；') ?? '';
+  useEffect(
+    () => onPendingChange?.(pending, pendingMessage),
+    [pending, pendingMessage, onPendingChange],
+  );
   const locked = busy || outcomes !== undefined;
   const invalid = !submittable.length || (kind === 'REJECT' && !remark.trim());
 
@@ -127,6 +151,32 @@ const RegionalApprovalBatchActionDialog: React.FC<{
     item.skipReason
       ? t(`common.assistantSurface.regionalApproval.liveAction.disabled.${item.skipReason}`)
       : t('common.assistantSurface.regionalApproval.liveBatch.skipped');
+
+  const checkResult = async (
+    item: BatchActionItem,
+    attempt?: SalesPlanActionAttempt,
+  ): Promise<BatchActionOutcome> => {
+    const label = approvalCustomerName(item.row, t);
+    let reason = 'resultUnconfirmed';
+    try {
+      const detail = await salesPlan.detail.invoke({ planId: item.row.planId });
+      if (attempt?.resultConfirmed(detail))
+        return {
+          planId: item.row.planId,
+          label,
+          status: 'success',
+        };
+      if (detail.currentVersion.id !== item.row.versionId) reason = 'resultVersionChanged';
+    } catch {
+      reason = 'resultReadFailed';
+    }
+    return {
+      planId: item.row.planId,
+      label,
+      status: 'pending',
+      detail: t(`common.assistantSurface.regionalApproval.liveSubmit.errors.${reason}`),
+    };
+  };
 
   const submit = async () => {
     setAttempted(true);
@@ -136,17 +186,23 @@ const RegionalApprovalBatchActionDialog: React.FC<{
     const collected: BatchActionOutcome[] = [];
     for (const item of items) {
       const previous = outcomes?.find((outcome) => outcome.planId === item.row.planId);
-      if (previous && ['success', 'skipped'].includes(previous.status)) {
+      if (
+        previous &&
+        (['success', 'skipped'].includes(previous.status) ||
+          (pending && previous.status !== 'pending'))
+      ) {
         collected.push(previous);
         continue;
       }
-      const label = planLabel(item.row);
-      const context = planContext(item.row) || undefined;
+      if (previous?.status === 'pending') {
+        collected.push(await checkResult(item, attempts.current.get(item.row.planId)));
+        continue;
+      }
+      const label = approvalCustomerName(item.row, t);
       if (!item.access?.allowedActions.includes(kind)) {
         collected.push({
           planId: item.row.planId,
           label,
-          ...(context ? { context } : {}),
           status: 'skipped',
           detail: skipText(item),
         });
@@ -162,101 +218,103 @@ const RegionalApprovalBatchActionDialog: React.FC<{
         ...(item.access.snapshotHash ? { expectedSnapshot: item.access.snapshotHash } : {}),
         ...(remark.trim() ? { remark: remark.trim() } : {}),
       };
-      const retained =
-        previous?.status === 'pending' ? attempts.current.get(item.row.planId) : undefined;
-      const attempt = retained ?? new SalesPlanActionAttempt(client ?? salesPlan);
+      const attempt = new SalesPlanActionAttempt(client ?? salesPlan);
       let actionSubmitted = false;
       let preparingReturn = false;
       try {
-        if (!retained) {
-          const fresh = await salesPlan.detail.invoke({ planId: item.row.planId });
-          checkSubmissionSource(
-            {
-              planId: item.row.planId,
-              versionId: item.row.versionId,
-              row: item.row,
-              period: { periodId: item.row.periodId, planTypeCode: item.row.planTypeCode },
-            },
-            fresh,
-          );
-          if (item.detail) checkSubmissionSkus(item.row.versionId, item.detail.skus, fresh.skus);
-          const freshAccess = salesPlanAccessForRow(
-            item.row,
-            fresh,
-            [item.access.approvalRole],
-            item.access.approvalRole,
-          );
-          if (!freshAccess?.allowedActions.includes(kind))
-            throw new SubmissionSourceError('accessChanged');
-          if (freshAccess.snapshotHash) request.expectedSnapshot = freshAccess.snapshotHash;
-          const stored = await salesPlan.draft?.invoke({
+        const fresh = await salesPlan.detail.invoke({ planId: item.row.planId });
+        checkSubmissionSource(
+          {
             planId: item.row.planId,
             versionId: item.row.versionId,
-            approvalRole: item.access.approvalRole,
-          });
-          if (stored?.stale) throw new SubmissionSourceError('draftStale');
-          if (kind === 'REJECT') {
-            preparingReturn = true;
-            if (!item.detail)
-              throw new Error(
-                t('common.assistantSurface.regionalApproval.returnDestinationUnavailable'),
-              );
-            const context = salesPlanReturnDestination(fresh, item.access.approvalRole);
-            request.adjustments = salesPlanReturnAdjustments(
+            row: item.row,
+            period: { periodId: item.row.periodId, planTypeCode: item.row.planTypeCode },
+          },
+          fresh,
+        );
+        if (item.detail) checkSubmissionSkus(item.row.versionId, item.detail.skus, fresh.skus);
+        const freshAccess = salesPlanAccessForRow(
+          item.row,
+          fresh,
+          [item.access.approvalRole],
+          item.access.approvalRole,
+        );
+        if (!freshAccess?.allowedActions.includes(kind))
+          throw new SubmissionSourceError('accessChanged');
+        if (freshAccess.snapshotHash) request.expectedSnapshot = freshAccess.snapshotHash;
+        const stored = await salesPlan.draft?.invoke({
+          planId: item.row.planId,
+          versionId: item.row.versionId,
+          approvalRole: item.access.approvalRole,
+        });
+        if (stored?.stale) throw new SubmissionSourceError('draftStale');
+        const additions =
+          item.pendingAddedSkus ??
+          (stored?.draft?.role && stored.draft.role !== item.access.approvalRole
+            ? undefined
+            : stored?.draft?.addedSkus);
+        if (additions?.length) request.addedSkus = additions;
+        if (kind === 'REJECT') {
+          preparingReturn = true;
+          if (!item.detail)
+            throw new Error(
+              t('common.assistantSurface.regionalApproval.returnDestinationUnavailable'),
+            );
+          const context = salesPlanReturnDestination(fresh, item.access.approvalRole);
+          request.adjustments = salesPlanReturnAdjustments(
+            fresh,
+            item.row,
+            item.access.approvalRole,
+            context,
+            stored?.draft?.role && stored.draft.role !== item.access.approvalRole
+              ? []
+              : (stored?.draft?.adjustments ?? []),
+            item.pendingValues,
+          );
+          request.expectedReturnTargetStage = context.targetStage;
+        } else {
+          const adjustments = salesPlanApprovalRequestAdjustments(
+            fresh,
+            item.row,
+            item.access.approvalRole,
+            salesPlanApprovalDraftValues(
               fresh,
               item.row,
               item.access.approvalRole,
-              context,
               stored?.draft?.role && stored.draft.role !== item.access.approvalRole
                 ? []
                 : (stored?.draft?.adjustments ?? []),
               item.pendingValues,
-            );
-            request.expectedReturnTargetStage = context.targetStage;
-          } else {
-            const adjustments = Object.entries(
-              salesPlanApprovalDraftValues(
-                fresh,
-                item.row,
-                item.access.approvalRole,
-                stored?.draft?.role && stored.draft.role !== item.access.approvalRole
-                  ? []
-                  : (stored?.draft?.adjustments ?? []),
-                item.pendingValues,
-              ),
-            )
-              .filter(([, value]) => value.trim() && !/^[+-]?0+(?:\.0{1,3})?$/.test(value.trim()))
-              .map(([skuCode, adjustQty]) => ({ skuCode, adjustQty: adjustQty.trim() }));
-            if (adjustments.length) request.adjustments = adjustments;
-          }
+            ),
+          );
+          if (adjustments.length) request.adjustments = adjustments;
         }
         actionSubmitted = true;
-        // 逐笔串行提交：每笔都有自己的幂等键，失败不会影响已提交的其它计划。
-        // eslint-disable-next-line no-await-in-loop
+
         attempts.current.set(item.row.planId, attempt);
-        await (retained
-          ? attempt.retry()
-          : attempt.submit({
-              planId: item.row.planId,
-              versionId: item.row.versionId,
-              planTypeCode: item.row.planTypeCode,
-              request,
-              serverWorkflowResult: !item.access.snapshotHash,
-              serverRoleResult: item.access.roleContractSupported,
-            }));
+        await attempt.submit({
+          planId: item.row.planId,
+          versionId: item.row.versionId,
+          planTypeCode: item.row.planTypeCode,
+          request,
+          serverWorkflowResult: !item.access.snapshotHash,
+          serverRoleResult: item.access.roleContractSupported,
+        });
         collected.push({
           planId: item.row.planId,
           label,
-          ...(context ? { context } : {}),
           status: 'success',
         });
       } catch (error) {
         const classified = classifySalesPlanActionError(error);
         if (classified.kind === 'permission') onPermissionDenied(item.row.versionId);
+        if (actionSubmitted && classified.retrySameIntent) {
+          collected.push(await checkResult(item, attempt));
+          continue;
+        }
         collected.push({
           planId: item.row.planId,
           label,
-          ...(context ? { context } : {}),
           status: actionSubmitted && classified.retrySameIntent ? 'pending' : 'failed',
           detail:
             error instanceof SubmissionSourceError
@@ -278,6 +336,12 @@ const RegionalApprovalBatchActionDialog: React.FC<{
     await onCompleted(collected);
   };
 
+  const wasVisible = useRef(visible);
+  useEffect(() => {
+    const reopened = visible && !wasVisible.current;
+    wasVisible.current = visible;
+    if (reopened && pending && !busy) void submit();
+  }, [visible, pending, busy, submit]);
   return (
     <Modal
       visible={visible}
@@ -340,7 +404,7 @@ const RegionalApprovalBatchActionDialog: React.FC<{
             <ul className={styles.businessChecksum} data-testid="regional-approval-batch-items">
               {items.map((item) => (
                 <li key={item.row.planId}>
-                  <strong>{planLabel(item.row)}</strong>
+                  <strong>{approvalCustomerName(item.row, t)}</strong>
                   {planContext(item.row) ? <span> · {planContext(item.row)}</span> : null}
                   {item.access?.allowedActions.includes(kind) ? (
                     mixedReject ? (
@@ -425,12 +489,11 @@ const RegionalApprovalBatchActionDialog: React.FC<{
                     <strong>{outcome.label}</strong>
                     <span>
                       {' '}
-                      · {outcome.planId} ·{' '}
+                      ·{' '}
                       {t(
                         `common.assistantSurface.regionalApproval.liveBatch.status.${outcome.status}`,
                       )}
                     </span>
-                    {outcome.context ? <span> · {outcome.context}</span> : null}
                     {outcome.detail && <span> · {outcome.detail}</span>}
                   </li>
                 ))}

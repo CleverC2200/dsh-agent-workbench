@@ -43,12 +43,20 @@
     },
     "tests/aps-default-package.test.mjs": {
       "dependencies": false
+    },
+    "tests/official-input-cli.test.mjs": {
+      "dependencies": false
     }
   },
   "rules": [
     {
       "repo": "dsh-agent-workbench",
-      "pattern": "^(?:src/(?:detection-(?:backend|postgres)|task-rules|warning-ownership|feishu-warning-transport|task-management)\\.|docs/alert-module-local/)",
+      "pattern": "^lib/",
+      "tests": ["tests/plugin-resource-build.test.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^(?:src/(?:detection-(?:backend|postgres|whitelist|null-policy|output)|task-rules|warning-ownership|warning-owner-directory|warning-recipient-routing|feishu-warning-transport|task-management)\\.|services/warning-executor/|docs/alert-module-local/)",
       "tests": [
         "tests/alert-lifecycle.test.mjs",
         "tests/cross-period-lifecycle.test.mjs",
@@ -56,7 +64,15 @@
         "tests/task-management.test.mjs",
         "tests/task-rules.test.mjs",
         "tests/warning-ownership.test.mjs",
-        "tests/alert-unconfigured.test.mjs"
+        "tests/alert-unconfigured.test.mjs",
+        "tests/detection-whitelist.test.mjs",
+        "tests/warning-executor.test.mjs",
+        "tests/detection-null-policy.test.mjs",
+        "tests/detection-output.test.mjs",
+        "tests/warning-owner-directory.test.mjs",
+        "tests/warning-recipient-routing.test.mjs",
+        "tests/warning-notification-digest.test.mjs",
+        "tests/warning-routing-integration.test.mjs"
       ],
       "sourceTests": [
         "tests/alert-lifecycle.test.mjs",
@@ -65,8 +81,21 @@
         "tests/task-management.test.mjs",
         "tests/task-rules.test.mjs",
         "tests/warning-ownership.test.mjs",
-        "tests/alert-unconfigured.test.mjs"
+        "tests/alert-unconfigured.test.mjs",
+        "tests/detection-whitelist.test.mjs",
+        "tests/warning-executor.test.mjs",
+        "tests/detection-null-policy.test.mjs",
+        "tests/detection-output.test.mjs",
+        "tests/warning-owner-directory.test.mjs",
+        "tests/warning-recipient-routing.test.mjs",
+        "tests/warning-notification-digest.test.mjs",
+        "tests/warning-routing-integration.test.mjs"
       ]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^business/inventory-apsplan/source/app/(?:monitor-management|warning-owner-directory|detection-record-view)\\.(?:js|css)$",
+      "tests": ["tests/aps-alert-client.browser.mjs", "tests/warning-owner-directory.browser.mjs"]
     },
     {
       "repo": "dsh-agent-workbench",
@@ -88,6 +117,11 @@
       "repo": "dsh-agent-workbench",
       "pattern": "^(?:scripts/measure-mps\\.mjs|tests/(?:mps-performance\\.test\\.mjs|helpers/mps-workflow-fixture\\.mjs))$",
       "tests": ["tests/mps-performance.test.mjs", "tests/mps-workflow-inputs.test.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^tests/mps-turnover-report\\.test\\.mjs$",
+      "tests": ["tests/mps-turnover-report.browser.mjs"]
     },
     {
       "repo": "dsh-agent-workbench",
@@ -125,7 +159,8 @@
         "tests/fulfillment-metrics.test.mjs",
         "tests/fulfillment-panels.test.mjs",
         "tests/fulfillment-presentation.test.mjs",
-        "tests/fulfillment-live.browser.mjs"
+        "tests/fulfillment-live.browser.mjs",
+        "tests/fulfillment-actions-sandbox.browser.mjs"
       ],
       "sourceTests": ["tests/fulfillment-governed.test.mjs", "tests/fulfillment-metrics.test.mjs"]
     },
@@ -165,7 +200,12 @@
     {
       "repo": "dsh-agent-workbench",
       "pattern": "^scripts/build\\.mjs$",
-      "tests": ["tests/core-resource-build.test.mjs", "tests/plugin-package-version.test.mjs"]
+      "tests": ["tests/plugin-resource-build.test.mjs", "tests/plugin-package-version.test.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^tests/core-resource-build\\.test\\.mjs$",
+      "tests": ["tests/plugin-resource-build.test.mjs"]
     },
     {
       "repo": "dsh-agent-workbench",
@@ -213,7 +253,7 @@
     {
       "repo": "dsh-agent-workbench",
       "pattern": "^scripts/(?:build|build-inventory|build-inventory-fc)\\.mjs$",
-      "tests": ["tests/core-resource-build.test.mjs", "tests/inventory-storage-build.test.mjs"]
+      "tests": ["tests/plugin-resource-build.test.mjs", "tests/inventory-storage-build.test.mjs"]
     },
     {
       "repo": "dsh-agent-workbench",
@@ -234,6 +274,14 @@
       "repo": "dsh-agent-manage",
       "pattern": "^(?:src|scripts|business-resources)/",
       "tests": ["tests/candidate-input.test.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^src/workbench/original/workbenches/regionalApproval/(?:InlineSkuDetails|RegionalApprovalLiveAdjustmentDialog|RegionalApprovalWorkbench|RegionalSkuReview)\\.module\\.css$",
+      "tests": [
+        "tests/sales-plan-presentation.browser.mjs",
+        "tests/regional-state-restore.test.mjs"
+      ]
     },
     {
       "repo": "dsh-agent-workbench",
@@ -298,6 +346,11 @@
     {
       "repo": "dsh-agent-workbench",
       "pattern": "^scripts/(?:run-quality-ci|build)\\.mjs$",
+      "tests": ["tests/agent-authored-layout.browser.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^business/inventory-apsplan/(?:source/app/(?:workbench-app\\.tsx|lantern/.*)|sql\\.config\\.json)$",
       "tests": ["tests/agent-authored-layout.browser.mjs"]
     },
     {
@@ -389,10 +442,49 @@
         "tests/approval-visibility.test.mjs",
         "tests/regional-state-restore.test.mjs"
       ]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^scripts/(?:source-comments|format-comments|check-source-comments)\\.mjs$",
+      "tests": ["tests/source-comments.test.mjs", "tests/agent-knowledge.test.mjs"],
+      "sourceTests": ["tests/source-comments.test.mjs", "tests/agent-knowledge.test.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^business/inventory-personal/(?:source/|theme\\.css$)",
+      "tests": ["tests/personal-reception.test.mjs", "tests/personal-age-fixes.test.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^prototypes/dms/",
+      "tests": ["tests/dms-model.test.mjs", "tests/dms-reception.test.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^src/assets\\.d\\.ts$",
+      "tests": ["tests/agent-knowledge.test.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^src/page-bridge/index\\.ts$",
+      "tests": ["tests/page-bridge-client.test.mjs", "tests/page-bridge-result.test.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^src/workbench/original/workbenches/regionalApproval/hooks/useSalesPlanAdvice\\.ts$",
+      "tests": ["tests/sales-plan-presentation.browser.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^scripts/verify-official-input\\.mjs$",
+      "tests": ["tests/official-input-cli.test.mjs"],
+      "sourceTests": ["tests/official-input-cli.test.mjs"]
     }
   ],
   "sourceTools": {
     "tests/source-typecheck.test.mjs": ["typescript"],
-    "tests/source-tools.test.mjs": []
+    "tests/source-tools.test.mjs": [],
+    "tests/source-comments.test.mjs": ["typescript", "parse5", "postcss", "yaml", "highlight.js"],
+    "tests/agent-knowledge.test.mjs": ["typescript"]
   }
 }

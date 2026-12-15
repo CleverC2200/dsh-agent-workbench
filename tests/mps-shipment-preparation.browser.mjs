@@ -11,11 +11,11 @@ const compiled = await build({
     resolveDir: process.cwd(),
     contents: `import React from 'react';import {createRoot} from 'react-dom/client';
       import {createShipment} from './static/mps/source/shipment.js';
-      const Shipment=createShipment(React,()=>{},{Dialog:()=>null,Upload:()=>null,downloadCsv(){},monthOffset:()=> '2026-10'});
+      const Shipment=createShipment(React,()=>{},{Button:'button',Dialog:()=>null,Upload:()=>null,downloadCsv(){},monthOffset:()=> '2026-10'});
       function Page(){
-        const [draft,setDraft]=React.useState({id:'restore',month:'2026-11',productSource:'business',products:[{基地:'郑州',产品编码:'A',大类:'汤圆'}],shipment:window.initialShipment??{cutoff:'2026-10-22',activeSource:'business',values:{},remaining:{}}});
+        const [draft,setDraft]=React.useState({id:'restore',month:'2026-11',productSource:'business',products:[{基地:'郑州',产品编码:'A',大类:'汤圆'}],shipment:window.initialShipment??{cutoff:'2026-10-22',activeSource:'business',values:{},remaining:{},transferPlans:[{month:'2026-10',base:'郑州',code:'A',inbound:0,outbound:0}]}});
         const generation=React.useRef(0);
-        return React.createElement(Shipment,{draft,scopeGeneration:generation,active:false,autoRead:true,update:changes=>setDraft(d=>({...d,...changes})),onSnapshot:snapshot=>{window.snapshot={status:snapshot.status,error:snapshot.error,sourceKind:snapshot.sourceKind,rows:snapshot.rows.map(({base,code,fin,end})=>({base,code,fin,end}))};}});
+        return React.createElement(Shipment,{draft,scopeGeneration:generation,active:false,autoReadCalculation:true,update:changes=>setDraft(d=>({...d,...changes})),onSnapshot:snapshot=>{window.snapshot={status:snapshot.status,error:snapshot.error,sourceKind:snapshot.sourceKind,rows:snapshot.rows.map(({base,code,fin,end})=>({base,code,fin,end}))};}});
       }
       createRoot(document.getElementById('root')).render(React.createElement(Page));`,
   },
@@ -26,13 +26,30 @@ const compiled = await build({
   format: 'iife',
 });
 
-async function mount(t, initialShipment) {
+async function mount(t, initialShipment, shipmentHistory) {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage();
+  await page.clock.setFixedTime(new Date('2026-11-23T12:00:00+08:00'));
   const calls = [];
-  await page.exposeFunction('query', ({ queryId }) => {
+  await page.exposeFunction('query', ({ queryId, parameters }) => {
     calls.push(queryId);
+    if (queryId === 'facts.shipment-history') {
+      const values = ['郑州', 'A', parameters.start.endsWith('-01') ? 210 : 99];
+      const returnedColumns = config.queries[queryId].columns;
+      const row = Object.fromEntries(
+        returnedColumns.map((column, index) => [column, values[index]]),
+      );
+      if (shipmentHistory) return shipmentHistory(parameters, returnedColumns, row);
+      return {
+        rows: [row],
+        returnedColumns,
+        configVersion: 'v1',
+        totalRowCount: 1,
+        offset: 0,
+        hasMorePages: false,
+      };
+    }
     return {
       rows:
         queryId === 'facts.shipment-latest'
@@ -46,15 +63,26 @@ async function mount(t, initialShipment) {
                   material_name: '产品A',
                   series: '系列',
                   product_item: '组',
+                  month_order_qty: null,
                   shipped: 220,
                   prepped: 10,
                   unprepped: 10,
                   daily3: 10,
                   average: 10,
+                  raw_average: 10,
                   open: 100,
+                  open_date: parameters.cutoff,
                   inbound: 210,
                   source_days: 22,
                   duplicate_days: 0,
+                  transfer_in_qty: 0,
+                  transfer_in_date: parameters.cutoff,
+                  transfer_in_adjusted: 0,
+                  transfer_in_conflicts: 0,
+                  transfer_out_qty: 0,
+                  transfer_out_date: parameters.cutoff,
+                  transfer_out_adjusted: 0,
+                  transfer_out_conflicts: 0,
                 },
               ],
       returnedColumns: config.queries[queryId].columns,
@@ -73,12 +101,16 @@ async function mount(t, initialShipment) {
       if (event.data?.type !== 'ready') return;
       const pair = new MessageChannel();
       pair.port1.onmessage = async ({ data }) => {
-        if (data.type === 'request')
+        if (data.type !== 'request') return;
+        try {
           pair.port1.postMessage({
             type: 'response',
             id: data.id,
             result: await window.query(data.parameters),
           });
+        } catch (error) {
+          pair.port1.postMessage({ type: 'response', id: data.id, error: error.message });
+        }
       };
       window.postMessage(
         {
@@ -105,12 +137,16 @@ test(
     const { page, calls } = await mount(t);
 
     await expect
-      .poll(() => page.evaluate(() => window.snapshot?.sourceKind), { timeout: 3000 })
-      .toBe('business');
+      .poll(() => page.evaluate(() => window.snapshot), { timeout: 3000 })
+      .toMatchObject({ sourceKind: 'business', status: 'ok', error: null });
     const snapshot = await page.evaluate(() => window.snapshot);
     assert.equal(snapshot.status, 'ok');
-    assert.deepEqual(snapshot.rows, [{ base: '郑州', code: 'A', fin: 310, end: 90 }]);
-    assert.deepEqual(calls, ['facts.shipment.count', 'facts.shipment', 'facts.shipment.count']);
+    assert.deepEqual(snapshot.rows, [{ base: '郑州', code: 'A', fin: 317, end: 83 }]);
+    assert.deepEqual(
+      calls.filter((id) => id !== 'facts.shipment-history'),
+      ['facts.shipment.count', 'facts.shipment', 'facts.shipment.count'],
+    );
+    assert.equal(calls.filter((id) => id === 'facts.shipment-history').length, 2);
   },
 );
 test('没有可用截止日时发布失败状态，不永久停在输入准备中', { timeout: 20000 }, async (t) => {
@@ -120,6 +156,39 @@ test('没有可用截止日时发布失败状态，不永久停在输入准备�
     .toBe('failed');
   assert.match(await page.evaluate(() => window.snapshot.error), /暂无可用发货日期/);
   assert.deepEqual(calls, ['facts.shipment-latest']);
+});
+test('发运系数后续大页超限时切换小页，从原偏移继续读取', async (t) => {
+  const requests = [];
+  const { page } = await mount(
+    t,
+    undefined,
+    ({ start, offset, page_size }, returnedColumns, row) => {
+      const elapsed = start.endsWith('-01');
+      if (elapsed) requests.push([page_size, offset]);
+      if (elapsed && page_size === 2500 && offset > 0) throw Error('GEA_MCP_RESPONSE_TOO_LARGE');
+      const total = elapsed ? 2501 : 1;
+      const rows = Array.from({ length: Math.min(total - offset, page_size) }, (_, index) =>
+        offset + index === 0 ? row : { ...row, [returnedColumns[1]]: `其他产品-${offset + index}` },
+      );
+      return {
+        rows,
+        returnedColumns,
+        totalRowCount: total,
+        configVersion: 'v1',
+        offset,
+        hasMorePages: offset + rows.length < total,
+      };
+    },
+  );
+  await expect.poll(() => page.evaluate(() => window.snapshot?.status)).toBe('ok');
+  assert.deepEqual((await page.evaluate(() => window.snapshot)).rows, [
+    { base: '郑州', code: 'A', fin: 317, end: 83 },
+  ]);
+  assert.deepEqual(requests, [
+    [2500, 0],
+    [2500, 2500],
+    [200, 2500],
+  ]);
 });
 test('背景准备保留本地CSV和人工发货调整，不覆盖为业务来源', { timeout: 20000 }, async (t) => {
   const { page, calls } = await mount(t, {
@@ -141,12 +210,13 @@ test('背景准备保留本地CSV和人工发货调整，不覆盖为业务来�
         remaining: 90,
       },
     ],
+    transferPlans: [{ month: '2026-10', base: '郑州', code: 'A', inbound: 0, outbound: 0 }],
     values: { '["郑州","A"]': { value: 400 } },
     remaining: {},
   });
   await expect.poll(() => page.evaluate(() => window.snapshot?.sourceKind)).toBe('local-file');
   assert.deepEqual(await page.evaluate(() => window.snapshot.rows), [
-    { base: '郑州', code: 'A', fin: 400, end: 0 },
+    { base: '郑州', code: 'A', fin: 400, end: null },
   ]);
   assert.equal(calls.length, 0);
 });

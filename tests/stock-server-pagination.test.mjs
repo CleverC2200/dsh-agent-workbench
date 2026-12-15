@@ -16,6 +16,9 @@ const bundle = await build({
 });
 const {
   readConfiguredStockPage,
+  readTurnoverCandidates,
+  freezeThreshold,
+  turnoverCandidate,
   readConfiguredStockSummary,
   readConfiguredHealthSummary,
   startConfiguredStockReadCycle,
@@ -38,9 +41,8 @@ function source() {
     calls.push(call);
     const columns = config.queries[call.queryId].resultColumns;
     let rows;
-    if (call.queryId === 'calendar.target_versions.count') rows = [{ total: 1 }];
-    else if (call.queryId === 'calendar.target_versions')
-      rows = [{ month: '2026-10-01', inventory_version: '月初' }];
+    if (call.queryId === 'calendar.target_plan_versions')
+      rows = [{ month: '2026-10-01', inventory_version: '月初', usable_plan_rows: 1 }];
     else if (call.queryId === 'source.health-date') rows = [{ day: '2026-10-14' }];
     else if (call.queryId === 'page.dashboard-groups')
       rows = [
@@ -161,40 +163,31 @@ test('missing batch age facts cannot turn an age risk filter into an empty-succe
   assert.equal(io.calls.length, 0);
 });
 
-test('independent target calendar and stock date start in the same gateway wave', async () => {
+test('stock date lookup starts before the target calendar resolves', async () => {
   const io = source();
-  let wave = 0,
-    pending = [],
-    timer;
-  const seen = [];
-  await readConfiguredStockPage(
+  const calendar = Promise.withResolvers();
+  const seen = new Set();
+  const read = readConfiguredStockPage(
     { base: '郑州' },
     {
       now,
       execute: async (...args) => {
-        if (['summary.snapshot', 'summary.bootstrap'].includes(args[1].queryId))
-          return io.execute(...args);
-        seen.push([args[1].queryId, wave]);
-        await new Promise((resolve) => {
-          pending.push(resolve);
-          if (!timer)
-            timer = setImmediate(() => {
-              const batch = pending;
-              pending = [];
-              timer = undefined;
-              wave++;
-              batch.forEach((f) => f());
-            });
-        });
+        const { queryId } = args[1];
+        seen.add(queryId);
+        if (queryId === 'calendar.target_plan_versions') await calendar.promise;
         return io.execute(...args);
       },
     },
   );
-  assert.equal(
-    seen.find(([q]) => q === 'calendar.target_versions')[1],
-    seen.find(([q]) => q === 'source.health-date')[1],
-  );
-  assert.equal(wave, 2);
+  try {
+    await waitFor(
+      () => seen.has('calendar.target_plan_versions') && seen.has('source.health-date'),
+    );
+    assert.ok(!seen.has('page.sku-detail.atomic'));
+  } finally {
+    calendar.resolve();
+    await read;
+  }
 });
 
 test('base drill requests reuse only date/version metadata within one refresh cycle', async () => {
@@ -241,6 +234,222 @@ test('landing summary and a later SKU drill share metadata, never their business
   }
 });
 
+test('base cards and structure use actual shipments from the same stock day when the plan month moves forward', async () => {
+  const calls = [];
+  const execute = async (_request, call) => {
+    const { queryId, values } = call;
+    calls.push(call);
+    const columns = config.queries[queryId].resultColumns;
+    if (queryId === 'summary.bootstrap') {
+      const members = config.dailySummary.bundle.members;
+      return {
+        configVersion: 'v1',
+        returnedColumns: columns,
+        rows: members.map((member) => ({
+          batch_id: 'batch-stock-day',
+          business_date: '2026-11-24',
+          stock_date: '2026-11-24',
+          target_month: '2026-11-01',
+          default_inventory_version: '纠偏',
+          plan_scope_locked: 0,
+          bundle_part: member.part,
+          bundle_scope_total: members.length,
+          bundle_total: member.part === 'scalar' ? 1 : 0,
+          bundle_present: member.part === 'scalar' ? 1 : null,
+          [member.columns.day ?? 'v6']: '2026-11-24',
+        })),
+      };
+    }
+    const rows = {
+      'calendar.target_plan_versions': [
+        { month: '2026-12-01', inventory_version: '滚动', usable_plan_rows: 1 },
+        { month: '2026-11-01', inventory_version: '纠偏', usable_plan_rows: 1 },
+      ],
+      'source.health-date': [{ day: '2026-11-24' }],
+      'snapshot.source.health-date': [{ day: '2026-11-24' }],
+    }[queryId];
+    if (rows) return { configVersion: 'v1', returnedColumns: columns, rows };
+
+    const snapshot = queryId.startsWith('snapshot.');
+    assert.equal(values.stock_date, '2026-11-24');
+    assert.equal(values.month, snapshot ? '2026-11-01' : '2026-12-01');
+    assert.equal(values.inventory_version, snapshot ? '纠偏' : '滚动');
+    if (snapshot) assert.equal(values.summary_batch_id, 'batch-stock-day');
+    assert.deepEqual(values.bases, ['郑州']);
+    if (queryId === 'snapshot.base-over60-sku-count')
+      return { configVersion: 'v1', returnedColumns: columns, rows: [{ over60_sku_count: 2 }] };
+    const row = {
+      ...Object.fromEntries(columns.map((key) => [key, null])),
+      ...(queryId.includes('structure') ? { level: '汤圆' } : { base: '郑州', category: '汤圆' }),
+      ...(snapshot
+        ? { inventory: 9900, review_turn_inventory: 120, review_turn_daily: 0 }
+        : { inventory: 120, sales_plan_qty: 310 }),
+    };
+    return { configVersion: 'v1', returnedColumns: columns, rows: [row] };
+  };
+  const options = { execute, now: new Date('2026-11-24T07:00:00Z') };
+  for (const structure of [undefined, { groupBy: 'category' }]) {
+    const result = await readConfiguredStockSummary(['郑州'], { ...options, structure });
+    assert.equal(result.scope.targetMonth, '2026-12-01');
+    assert.equal(result.groups[0].inventory, 120);
+    assert.equal(result.groups[0].sales_plan_qty, 310);
+    assert.equal(result.groups[0].review_turn_inventory, 120);
+    assert.equal(result.groups[0].review_turn_daily, 0);
+    assert.equal(result.over60Skus, structure ? null : 2);
+  }
+  assert.ok(calls.some(({ queryId }) => queryId === 'snapshot.page.dashboard-groups'));
+  assert.ok(calls.some(({ queryId }) => queryId === 'snapshot.page.structure-groups'));
+});
+
+test('published base plan scope keeps the same-month alternative for cards and structure', async () => {
+  const calls = [];
+  let bootstrapUnavailable = false;
+  const execute = async (_request, call) => {
+    const { queryId, values } = call;
+    calls.push(queryId);
+    const columns = config.queries[queryId].resultColumns;
+    if (queryId === 'summary.bootstrap' && bootstrapUnavailable)
+      throw Object.assign(Error('汇总查询超时'), { code: 'GEA_SQL_QUERY_TIMEOUT' });
+    if (queryId === 'summary.snapshot')
+      return {
+        configVersion: 'v1',
+        returnedColumns: columns,
+        rows: [
+          {
+            batch_id: 'batch-selected-plan',
+            business_date: '2026-11-26',
+            stock_date: '2026-11-25',
+            target_month: '2026-12-01',
+            default_inventory_version: '纠偏',
+            plan_scope_locked: 1,
+          },
+        ],
+      };
+    if (queryId === 'summary.bootstrap') {
+      return {
+        configVersion: 'v1',
+        returnedColumns: columns,
+        rows: config.dailySummary.bundle.members.map((member) => ({
+          batch_id: 'batch-selected-plan',
+          business_date: '2026-11-26',
+          stock_date: '2026-11-25',
+          target_month: '2026-12-01',
+          default_inventory_version: '纠偏',
+          plan_scope_locked: 1,
+          bundle_part: member.part,
+          bundle_scope_total: config.dailySummary.bundle.members.length,
+          bundle_total: member.part === 'scalar' ? 1 : 0,
+          bundle_present: member.part === 'scalar' ? 1 : null,
+          [member.columns.day ?? 'v6']: '2026-11-25',
+        })),
+      };
+    }
+    if (queryId === 'snapshot.base-over60-sku-count') {
+      assert.equal(values.month, '2026-12-01');
+      assert.equal(values.stock_month, '2026-11-01');
+      return { configVersion: 'v1', returnedColumns: columns, rows: [{ over60_sku_count: 1 }] };
+    }
+    assert.ok(queryId.startsWith('snapshot.'), queryId);
+    assert.equal(values.summary_batch_id, 'batch-selected-plan');
+    assert.equal(values.month, '2026-12-01');
+    assert.equal(values.inventory_version, '纠偏');
+    assert.equal(values.stock_date, '2026-11-25');
+    return {
+      configVersion: 'v1',
+      returnedColumns: columns,
+      rows: [
+        {
+          ...Object.fromEntries(columns.map((key) => [key, null])),
+          ...(queryId.includes('structure')
+            ? { level: '汤圆' }
+            : { base: '郑州', category: '汤圆' }),
+          inventory: 100,
+          sales_plan_qty: 310,
+          review_turn_daily: 10,
+        },
+      ],
+    };
+  };
+  for (const structure of [undefined, { groupBy: 'category' }]) {
+    const result = await readConfiguredStockSummary(['郑州'], {
+      execute,
+      now: new Date('2026-11-26T07:00:00Z'),
+      structure,
+    });
+    assert.equal(result.scope.targetMonth, '2026-12-01');
+    assert.equal(result.scope.versionLabel, '纠偏');
+    assert.equal(result.scope.fallbackUsed, true);
+    assert.equal(result.groups[0].inventory, 100);
+    assert.equal(result.over60Skus, structure ? null : 1);
+  }
+  assert.ok(!calls.includes('calendar.target_plan_versions'));
+  assert.ok(calls.includes('snapshot.page.dashboard-groups'));
+  assert.ok(calls.includes('snapshot.page.structure-groups'));
+  assert.ok(!calls.includes('snapshot.source.health-date'));
+  bootstrapUnavailable = true;
+  calls.length = 0;
+  const result = await readConfiguredStockSummary(['郑州'], {
+    execute: (...args) => execute(...args),
+    now: new Date('2026-11-26T07:00:00Z'),
+  });
+  assert.equal(result.groups[0].inventory, 100);
+  assert.ok(calls.includes('summary.snapshot'));
+  assert.ok(!calls.includes('summary.first-screen'));
+});
+
+test('base cards, structure and SKU rows share the available rolling plan when month-start demand is missing', async () => {
+  const io = source();
+  const calls = [];
+  const execute = async (request, call) => {
+    calls.push(call);
+    const columns = config.queries[call.queryId].resultColumns;
+    if (call.queryId === 'calendar.target_plan_versions') {
+      assert.deepEqual(call.values.plan_months, ['2026-10-01', '2026-11-01']);
+      return {
+        configVersion: 'v1',
+        returnedColumns: columns,
+        rows: [
+          { month: '2026-11-01', inventory_version: '月初', usable_plan_rows: 0 },
+          { month: '2026-11-01', inventory_version: '滚动', usable_plan_rows: 2 },
+          { month: '2026-10-01', inventory_version: '纠偏', usable_plan_rows: 4 },
+        ],
+      };
+    }
+    if (call.queryId === 'page.structure-groups')
+      return {
+        configVersion: 'v1',
+        returnedColumns: columns,
+        rows: [Object.fromEntries(columns.map((key) => [key, key === 'level' ? '郑州' : 1]))],
+      };
+    return io.execute(request, call);
+  };
+  const options = { execute, now: new Date('2026-10-24T01:00:00Z') };
+  startConfiguredStockReadCycle(new AbortController().signal);
+  try {
+    const cards = await readConfiguredStockSummary(undefined, options);
+    const structure = await readConfiguredStockSummary(undefined, {
+      ...options,
+      structure: { groupBy: 'base' },
+    });
+    const page = await readConfiguredStockPage({ base: '郑州' }, options);
+    assert.deepEqual(cards.scope, structure.scope);
+    assert.equal(cards.scope.versionLabel, '滚动');
+    assert.equal(cards.scope.fallbackUsed, true);
+    assert.equal(page.readContext.version, '滚动');
+    assert.equal(
+      calls.filter((call) => call.queryId === 'calendar.target_plan_versions').length,
+      1,
+    );
+    for (const call of calls.filter((call) => call.queryId.startsWith('page.'))) {
+      assert.equal(call.values.inventory_version, '滚动');
+      assert.equal(call.values.month, '2026-11-01');
+      assert.equal(call.values.stock_month, '2026-10-01');
+    }
+  } finally {
+    startConfiguredStockReadCycle();
+  }
+});
+
 test('cancelling a drill does not cancel another consumer of the refresh metadata', async () => {
   const io = source(),
     cycle = new AbortController(),
@@ -248,7 +457,7 @@ test('cancelling a drill does not cancel another consumer of the refresh metadat
   startConfiguredStockReadCycle(cycle.signal);
   const release = [];
   const execute = async (...args) => {
-    if (['calendar.target_versions', 'source.health-date'].includes(args[1].queryId))
+    if (['calendar.target_plan_versions', 'source.health-date'].includes(args[1].queryId))
       await new Promise((r) => release.push(r));
     return io.execute(...args);
   };
@@ -458,4 +667,165 @@ test('a selected base retains its final scope while remaining eligible for the d
     values,
   );
   assert.equal(routed?.queryId, 'snapshot.page.sku-detail.atomic');
+});
+
+test('基地冻结候选跟随基地库存的发布批次和月初回退版本', async () => {
+  const batch = {
+    batch_id: 'inventory_20261208094516000000',
+    business_date: '2026-12-08',
+    stock_date: '2026-12-08',
+    target_month: '2026-12-01',
+    default_inventory_version: '月初',
+    plan_scope_locked: 1,
+  };
+  const options = {
+    now: new Date('2026-12-08T06:00:00Z'),
+    execute: async (_request, call) => {
+      const { queryId, values } = call;
+      const columns = config.queries[queryId].resultColumns;
+      const response = (rows) => ({ rows, returnedColumns: columns, configVersion: 'v1' });
+      if (queryId === 'summary.snapshot') return response([batch]);
+      if (queryId === 'summary.bootstrap') {
+        const members = config.dailySummary.bundle.members;
+        return response(
+          members.map((member) => ({
+            ...batch,
+            bundle_part: member.part,
+            bundle_scope_total: members.length,
+            bundle_total: member.part === 'scalar' ? 1 : 0,
+            bundle_present: member.part === 'scalar' ? 1 : null,
+            [member.columns.day ?? 'v6']: batch.stock_date,
+          })),
+        );
+      }
+      assert.equal(values.summary_batch_id, batch.batch_id);
+      assert.equal(values.stock_date, batch.stock_date);
+      assert.equal(values.month, batch.target_month);
+      assert.equal(values.inventory_version, batch.default_inventory_version);
+      assert.deepEqual(values.bases, ['华东']);
+      if (queryId === 'snapshot.freeze-stock') {
+        assert.deepEqual(values.skus, ['10000055']);
+        assert.match(_request.sql, /m.sku IN \(:gea_p7\)/);
+        assert.match(_request.sql, /LIMIT 200$/);
+        return response([
+          {
+            ...Object.fromEntries(columns.map((key) => [key, null])),
+            base: '华东',
+            sku: '10000055',
+            inventory: 10,
+            daily_demand: 2,
+            target: 20,
+            target_source_rows: 1,
+            stock_source_rows: 1,
+          },
+        ]);
+      }
+      if (queryId === 'snapshot.page.base-stock.count') return response([{ total: 1 }]);
+      assert.ok(
+        ['snapshot.page.base-stock', 'snapshot.page.sku-detail.atomic'].includes(queryId),
+        queryId,
+      );
+      return response([
+        {
+          ...Object.fromEntries(columns.map((key) => [key, null])),
+          base: '华东',
+          sku: '10000055',
+          effective_version: '月初',
+          inventory: 31964,
+          daily_demand: 1290.32,
+          target: 15483.87,
+          final_target: 15483.87,
+          target_source_rows: 1,
+          stock_source_rows: 1,
+          page_scope_total: 1,
+          page_row_present: 1,
+        },
+      ]);
+    },
+  };
+  const signal = new AbortController().signal;
+  startConfiguredStockReadCycle(signal);
+  try {
+    const page = await readConfiguredStockPage(
+      { base: '华东', exactSku: '10000055' },
+      { ...options, signal },
+    );
+    const candidates = await readTurnoverCandidates(['华东基地'], signal, options);
+    startConfiguredStockReadCycle(signal);
+    const calls = [];
+    const catalog = await readTurnoverCandidates(['华东基地'], signal, {
+      ...options,
+      execute: (request, call) => {
+        calls.push(call.queryId);
+        return options.execute(request, call);
+      },
+      skuFilter: ['10000055'],
+      includeBelowThreshold: true,
+    });
+    assert.deepEqual(calls, ['summary.snapshot', 'snapshot.freeze-stock']);
+    assert.deepEqual(
+      catalog.rows.map((row) => [row.sku, row.days]),
+      [['10000055', 5]],
+    );
+    assert.equal(candidates.date, batch.stock_date);
+    assert.equal(candidates.threshold, 20);
+    assert.deepEqual(candidates.plan, { month: '2026-12-01', version: '月初' });
+    assert.equal(candidates.rows.length, 1);
+    assert.equal(candidates.rows[0].target, 15483.87);
+    assert.equal(candidates.rows[0].targetDays.toFixed(2), '12.00');
+    assert.equal(candidates.rows[0].gap.toFixed(2), '16480.13');
+    assert.equal(page.rows[0]['safety_stock.final_target_inventory'], candidates.rows[0].target);
+  } finally {
+    startConfiguredStockReadCycle();
+  }
+});
+
+test('冻结清单使用上海业务日期的星期门槛，保留周转缺值且区分目标零值', () => {
+  assert.deepEqual(
+    ['07', '08', '09', '10', '11', '12', '13'].map((day) => freezeThreshold('2026-12-' + day)),
+    [21, 20, 19, 25, 24, 23, 22],
+  );
+  const fact = {
+    base: '华东',
+    sku: '0012',
+    inventory: 240,
+    daily_demand: 10,
+    target: 300,
+    effective_version: '滚动',
+  };
+  const threshold = freezeThreshold('2026-12-11');
+  const [row] = turnoverCandidate(fact, threshold);
+  assert.equal(row.days, 24);
+  assert.equal(row.targetDays, 30);
+  assert.equal(row.sku, '0012');
+  assert.equal(turnoverCandidate({ ...fact, inventory: 239.999, target: 20 }, threshold).length, 0);
+  assert.equal(
+    turnoverCandidate(
+      {
+        ...fact,
+        category: '调理肉制品',
+        inventory: 200,
+        target: 20,
+      },
+      threshold,
+    ).length,
+    0,
+  );
+  for (const daily_demand of [null, '', 0, -1]) {
+    const [missing] = turnoverCandidate({ ...fact, daily_demand }, threshold);
+    assert.equal(missing.days, null);
+    assert.equal(missing.targetDays, null);
+  }
+  assert.equal(
+    turnoverCandidate({ ...fact, inventory: 0, stock_source_rows: 0 }, threshold)[0].days,
+    null,
+  );
+  assert.equal(
+    turnoverCandidate({ ...fact, inventory: 100, target: 0, target_source_rows: 0 }, threshold)[0]
+      .targetDays,
+    null,
+  );
+  const [corrected] = turnoverCandidate({ ...fact, target: 0, target_source_rows: 1 }, threshold);
+  assert.equal(corrected.targetDays, 0);
+  assert.equal(corrected.gap, 240);
 });

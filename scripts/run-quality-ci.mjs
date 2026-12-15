@@ -204,6 +204,7 @@ try {
               '.',
               '--config',
               'agent-knowledge.json',
+              '--source-only',
             ]),
         },
         {
@@ -330,6 +331,7 @@ try {
             'quality:fast',
             '--',
             '--checks-only',
+            '--knowledge-verified',
             ...(plan.build ? ['--declarations-in-build'] : []),
           ]),
       },
@@ -345,7 +347,7 @@ try {
                     const previousTypecheck = process.env.DSH_TYPECHECK_PROJECT;
                     process.env.DSH_TYPECHECK_PROJECT = 'tsconfig.official.json';
                     try {
-                      run('npm', ['run', buildAllPages ? 'build' : 'build:core']);
+                      run('npm', ['run', buildAllPages ? 'build' : 'build:plugin']);
                     } finally {
                       if (previousTypecheck === undefined) delete process.env.DSH_TYPECHECK_PROJECT;
                       else process.env.DSH_TYPECHECK_PROJECT = previousTypecheck;
@@ -405,14 +407,7 @@ try {
         encoding: 'utf8',
       }).split('\0'),
     ].filter(Boolean);
-    const generated = [
-      'static/category/index.html',
-      'static/mps/index.html',
-      'static/regional/index.html',
-    ];
-    const derived = (path) => path.startsWith('lib/') || generated.includes(path);
-    if (changed.some((path) => !derived(path)))
-      refuse('QUALITY_SOURCE_CHANGED', changed.filter((path) => !derived(path)).join(', '));
+    if (changed.length) refuse('QUALITY_SOURCE_CHANGED', changed.join(', '));
     for (const entry of manifest.repositories) {
       if (
         execFileSync('git', ['-C', entry.path, 'rev-parse', 'HEAD'], {
@@ -467,8 +462,6 @@ try {
       }
     }
     collect(resolve('lib'));
-    for (const file of generated)
-      artifacts[file] = createHash('sha256').update(readFileSync(file)).digest('hex');
     finalGroup.verifyUnchanged();
     writeFileSync(
       resolve(dirname(resolve(input)), 'quality-prepared.json'),
@@ -483,7 +476,7 @@ try {
           },
           prepared: {
             root: process.cwd(),
-            derivedPaths: ['lib/', ...generated],
+            derivedPaths: ['lib/'],
             changedTrackedPaths: changed,
             hashes: artifacts,
           },

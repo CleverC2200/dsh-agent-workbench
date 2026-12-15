@@ -459,15 +459,18 @@
   justify-content: space-between;
   gap: 4px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--workbench-kpi-title-font-size, 12px);
+  font-weight: 700;
 }
 .kpiValue {
   display: block;
   min-height: 30px;
   margin: 4px 0 6px;
   color: var(--ink);
-  font-size: 24px;
+  font-size: var(--workbench-kpi-value-font-size, 30px);
   letter-spacing: -0.04em;
+  font-weight: 700;
+  line-height: 1.1;
 }
 .toneRed {
   color: var(--red-deep);
@@ -542,9 +545,9 @@
   background: transparent;
   box-shadow: none;
   color: #6b7280;
-  font-size: 14px;
+  font-size: var(--workbench-list-font-size, 12px);
   line-height: 22px;
-  font-weight: 500;
+  font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -556,8 +559,9 @@
   color: #ff2838;
   border-bottom-color: #ff2838;
   background: transparent;
-  font-weight: 600;
+  font-weight: 700;
   box-shadow: none;
+  font-size: var(--workbench-list-font-size, 12px);
 }
 .boardTabs button:focus-visible {
   outline: 2px solid #ff2838;
@@ -583,6 +587,7 @@
   font-weight: 700;
   text-align: left;
   white-space: nowrap;
+  font-size: var(--workbench-list-font-size, 12px);
 }
 .tableCard td {
   padding: 10px;
@@ -618,13 +623,16 @@
   border-radius: 50%;
 }
 .dot.red {
-  background: var(--red);
+  background: var(--ui-risk);
 }
 .dot.amber {
-  background: var(--amber);
+  background: var(--ui-warning);
 }
 .dot.green {
-  background: var(--green);
+  background: var(--ui-success);
+}
+.dot.gray {
+  background: var(--workbench-muted);
 }
 .negative {
   color: var(--red-deep) !important;
@@ -652,8 +660,8 @@
   font-size: 12px;
 }
 .expandedRow > td {
-  padding: 12px 28px;
-  background: var(--ui-warning-soft);
+  padding: 0;
+  background: var(--surface);
 }
 .inlineDetailState {
   display: flex;
@@ -695,8 +703,8 @@
   white-space: nowrap;
 }
 .skuExpandedRow > td {
-  padding: 10px 12px !important;
-  background: var(--ui-warning-soft);
+  padding: 0 !important;
+  background: var(--surface);
 }
 .skuDetailSection {
   display: grid;
@@ -1071,7 +1079,7 @@
 }
 .kpiUnit {
   margin-left: 3px;
-  font-size: 12px;
+  font-size: var(--workbench-kpi-unit-font-size, 12px);
   font-weight: 400;
   letter-spacing: 0;
 }
@@ -1100,9 +1108,8 @@
   overflow-wrap: anywhere;
 }
 
-/* 0912: compact SKU controls and bounded detail scrolling. */
 .skuDetailSection {
-  width: min(100%, calc(100cqw - 96px));
+  width: min(100%, 100cqw);
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
 }
@@ -1199,6 +1206,8 @@
   top: 0;
   z-index: 2;
   background: var(--surface);
+  font-size: var(--workbench-list-font-size, 12px);
+  font-weight: 700;
 }
 
 .boardPanel {
@@ -1206,7 +1215,6 @@
   min-width: 0;
 }
 
-/* workbench-ui-style: shared visual roles, original business structure. */
 .shell {
   --red: var(--ui-accent);
   --red-deep: var(--ui-accent-hover);
@@ -1242,16 +1250,16 @@
   transform: translateY(-1px);
 }
 .kpiValue {
-  font-size: 20px;
-  line-height: 1.15;
+  font-size: var(--workbench-kpi-value-font-size, 30px);
+  line-height: 1.1;
   font-weight: 700;
 }
 
 .kpiCard > div {
   min-height: 18px;
   flex-wrap: wrap;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--workbench-kpi-title-font-size, 12px);
+  font-weight: 700;
 }
 .kpiCard dl {
   margin-top: auto;
@@ -1265,8 +1273,9 @@
   line-height: 1.4;
 }
 .kpiUnit {
-  font-size: 11px;
+  font-size: var(--workbench-kpi-unit-font-size, 12px);
   margin-left: 3px;
+  font-weight: 400;
 }
 .summaryBox {
   padding: 16px;
@@ -1338,8 +1347,8 @@
   height: 46px;
   min-height: 46px;
   padding: 0 14px;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--workbench-list-font-size, 12px);
+  font-weight: 700;
   color: var(--ui-secondary);
 }
 .boardTabs button:hover {
@@ -1350,7 +1359,8 @@
   color: var(--ui-accent);
   border-color: var(--ui-accent);
   background: var(--ui-surface);
-  font-weight: 800;
+  font-weight: 700;
+  font-size: var(--workbench-list-font-size, 12px);
 }
 .tableCard th,
 .inlineDetailTable th,
@@ -1358,15 +1368,16 @@
   height: 38px;
   padding-inline: 14px;
   background: var(--ui-soft);
-  font-size: 9px;
-  font-weight: 800;
+  font-size: var(--workbench-list-font-size, 12px);
+  font-weight: 700;
 }
 .tableCard td,
 .inlineDetailTable td {
   height: 44px;
   padding-inline: 14px;
-  font-size: 10px;
+  font-size: var(--workbench-list-font-size, 12px);
   border-color: var(--ui-divider);
+  font-weight: 400;
 }
 .tableCard tbody tr:hover > td,
 .inlineDetailTable tbody tr:hover > td {
@@ -1420,7 +1431,6 @@
   color: var(--ui-risk);
 }
 
-/* Keep toolbar height while lowering its controls slightly. */
 .workspaceToolbar > .workspaceActions {
   position: relative;
   top: 5px;
@@ -1436,7 +1446,6 @@
   display: none;
 }
 
-/* Use the APS workbench canvas beneath page content. */
 .shell {
   --canvas: var(--ui-canvas);
 }
@@ -1444,7 +1453,6 @@
   background: var(--ui-surface);
 }
 
-/* Match the APS Sparkles mark in the AI insight heading. */
 .insightHeading > span {
   background: #df1732;
   color: transparent;
@@ -1459,7 +1467,6 @@
     center/contain no-repeat;
 }
 
-/* APS red title tag: icon and label are one unit. */
 .insightHeading {
   gap: 0;
 }
@@ -1484,7 +1491,6 @@
   margin-left: 10px;
 }
 
-/* Match the APS briefing card's stroke, spacing, and type scale. */
 .summaryBox {
   padding: 22px 24px;
   border: 1px solid #f2dadd;
@@ -1529,7 +1535,6 @@
   line-height: 1.75;
 }
 
-/* AI 洞察：仅保留大标题与有证据的关系分析。 */
 .summaryBox::before {
   display: none;
 }
@@ -1566,7 +1571,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Use the actual business pane width, including the desktop conversation split. */
 @container (max-width: 799px) {
   .kpiGrid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1581,4 +1585,59 @@
   .kpiGrid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.stockStatus {
+  min-width: 180px;
+  text-align: left;
+  white-space: normal;
+}
+
+.stockStatusBar {
+  display: flex;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 5px;
+}
+
+.stockStatusLabels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ui-ink);
+}
+
+.stockStatusLabels > span {
+  white-space: nowrap;
+}
+
+.stockStatusLabels i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 4px;
+  border: 1px solid var(--ui-border-strong, #a8afb8);
+  border-radius: 50%;
+}
+
+.tableCard .childRow > td:first-child {
+  padding-inline-start: 28px;
+}
+.tableCard .childRow > td {
+  background: var(--ui-canvas, #f8f9fb);
+}
+.rowAction .disclosureArrow {
+  display: inline-block;
+  width: 0.45em;
+  height: 0.45em;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  margin-inline-end: 0.75em;
+  vertical-align: 0.15em;
+}
+.rowAction[aria-expanded='true'] .disclosureArrow {
+  transform: rotate(45deg);
 }

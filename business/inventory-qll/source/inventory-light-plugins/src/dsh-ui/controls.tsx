@@ -1,3 +1,4 @@
+import { PlanPagination } from '../../../../../shared/plan-pagination';
 import { queryErrorText } from '../query-error.js';
 import React, {
   Children,
@@ -11,9 +12,9 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Button as DshButton } from './DshButton';
-import { DashboardTableSkeleton } from './workbench-loading';
+import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import css from './controls.module.css';
-// Business controls use the same React + native HTML + CSS Modules boundary as DSH.
+
 export function Button({
   type,
   htmlType = 'button',
@@ -425,6 +426,7 @@ export function Table<_T = any>({
   columns = [],
   data = [],
   rowKey = 'key',
+  showEmpty = true,
   pagination = false,
   loading,
   onRow,
@@ -507,43 +509,45 @@ export function Table<_T = any>({
   };
   return (
     <div aria-busy={loading}>
-      {loading ? (
-        <DashboardTableSkeleton label="表格加载中" embedded />
-      ) : (
-        <div className={css.tableRegion}>
-          <div className={`${css.tableScroll} dsh-table-body`} style={{ maxHeight: scroll?.y }}>
-            <table className={css.table} style={{ minWidth: scroll?.x }}>
-              <thead>
-                <tr>
-                  {columns.map((c, i) => (
-                    <th
-                      key={c.key ?? c.dataIndex ?? i}
-                      style={{ textAlign: c.align, width: c.width }}
-                    >
-                      {typeof c.sorter === 'function' ? (
-                        <button
-                          onClick={() =>
-                            setSort({
-                              index: i,
-                              desc: sort?.index === i ? !sort.desc : false,
-                            })
-                          }
-                        >
-                          {c.title} ↕
-                        </button>
-                      ) : (
-                        c.title
-                      )}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>{rows.map((r: any, i: number) => render(r, i))}</tbody>
-            </table>
-            {!rows.length && <p>暂无符合条件的数据</p>}
-          </div>
+      <div className={css.tableRegion}>
+        <div className={`${css.tableScroll} dsh-table-body`} style={{ maxHeight: scroll?.y }}>
+          <table className={css.table} style={{ minWidth: scroll?.x }}>
+            <thead>
+              <tr>
+                {columns.map((c, i) => (
+                  <th
+                    key={c.key ?? c.dataIndex ?? i}
+                    style={{ textAlign: c.align, width: c.width }}
+                  >
+                    {typeof c.sorter === 'function' ? (
+                      <button
+                        onClick={() =>
+                          setSort({
+                            index: i,
+                            desc: sort?.index === i ? !sort.desc : false,
+                          })
+                        }
+                      >
+                        {c.title} ↕
+                      </button>
+                    ) : (
+                      c.title
+                    )}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <TableLoadingRows columns={columns.length} label="表格加载中" />
+              ) : (
+                rows.map((r: any, i: number) => render(r, i))
+              )}
+            </tbody>
+          </table>
+          {!loading && showEmpty && !rows.length && <p>暂无符合条件的数据</p>}
         </div>
-      )}
+      </div>
       {pagination && (
         <DataPagination
           pageNumber={current}
@@ -576,32 +580,17 @@ export function DataPagination({
   disabled,
   ariaLabel = '数据分页',
 }: any) {
-  const max = Math.max(1, Math.ceil(totalCount / pageSize));
   return (
-    <nav className={css.pagination} aria-label={ariaLabel}>
-      <span>共 {totalCount} 条</span>
-      <select
-        aria-label="每页条数"
-        disabled={disabled}
-        value={pageSize}
-        onChange={(e) => onPageSizeChange?.(+e.target.value)}
-      >
-        {pageSizeOptions.map((n: number) => (
-          <option key={n} value={n}>
-            {n} 条/页
-          </option>
-        ))}
-      </select>
-      <Button disabled={disabled || pageNumber <= 1} onClick={() => onPageChange(pageNumber - 1)}>
-        上一页
-      </Button>
-      <span>
-        {pageNumber} / {max}
-      </span>
-      <Button disabled={disabled || pageNumber >= max} onClick={() => onPageChange(pageNumber + 1)}>
-        下一页
-      </Button>
-    </nav>
+    <PlanPagination
+      ariaLabel={ariaLabel}
+      totalCount={totalCount}
+      page={pageNumber}
+      pageSize={pageSize}
+      loading={Boolean(disabled)}
+      pageSizeOptions={pageSizeOptions}
+      onPageChange={onPageChange}
+      onPageSizeChange={onPageSizeChange}
+    />
   );
 }
 export const Message = {

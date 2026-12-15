@@ -17,7 +17,6 @@ function coverage(summary: any, count: string) {
   return `${knownNumber(summary?.[count]) ?? '-'} / ${knownNumber(summary?.row_count) ?? '-'} 个SKU`;
 }
 
-/** Put available facts in view without presenting a partial base scope as company stock. */
 export function fullChainCards(
   stock: any,
   orders: any,
@@ -157,14 +156,21 @@ const inventoryQuantityLabels = new Set([
   '备单量',
 ]);
 
-// Older dashboard payloads contain formatted text instead of numeric quantities.
-// Only known quantity metrics may acquire a unit; other metrics stay unchanged.
 export function formatInventoryMetricTextParts(label: string, text: string) {
-  if (!inventoryQuantityLabels.has(label)) return { value: text, unit: '' };
-  const match = text
-    .trim()
-    .match(/^([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(件|箱)?(（部分）)?$/u);
-  if (!match) return { value: text, unit: '' };
-  const formatted = formatChainValueParts(Number(match[1].replaceAll(',', '')), match[2] || '件');
-  return { value: formatted.value, unit: formatted.unit + (match[3] || '') };
+  if (inventoryQuantityLabels.has(label)) {
+    const match = text
+      .trim()
+      .match(/^([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(件|箱)?(（部分）)?$/u);
+    if (match) {
+      const formatted = formatChainValueParts(
+        Number(match[1].replaceAll(',', '')),
+        match[2] || '件',
+      );
+      return { value: formatted.value, unit: formatted.unit + (match[3] || '') };
+    }
+  }
+  const parts = text.match(
+    /^([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(\s*(?:天|[%％]|[万亿]?[件箱](?:\/天)?)(?:（部分）)?\s*)$/u,
+  );
+  return parts ? { value: parts[1], unit: parts[2] } : { value: text, unit: '' };
 }
