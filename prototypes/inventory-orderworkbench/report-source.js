@@ -570,7 +570,7 @@ export async function loadWorkbenchReport(start, end, signal, options = {}) {
                     'province',
                   ]
                 : name === 'stock'
-                  ? ['base', 'category', 'item', 'director', 'names', 'sku']
+                  ? ['base', 'category', 'item', 'director', 'names', 'sku', ...(config.queries[logicalId].resultColumns.includes('material') ? ['material'] : [])]
                   : definition.keys,
           )
         : result.rows;

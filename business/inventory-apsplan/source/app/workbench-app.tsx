@@ -5404,7 +5404,12 @@ export default function Home({
     if (dashboardHeadline) setRequestedDrill(drillPeriod);
   };
   React.useEffect(() => {
-    if (!dashboardHeadline || !drillSection || drillRequested) return;
+    if (!dashboardHeadline || drillRequested) return;
+    if (dashboardHeadline === 'sales') {
+      setRequestedDrill(drillPeriod);
+      return;
+    }
+    if (!drillSection) return;
     if (typeof IntersectionObserver === 'undefined') {
       setRequestedDrill(drillPeriod);
       return;
@@ -5616,10 +5621,50 @@ export default function Home({
     return drillStatisticType(name) === '快照指标' ? stockSnapshotPeriod(name) : periodMeta.current;
   };
   const budgetMissingNote = liveMetricNotes['销售预算达成率']?.detail;
+  const visibleSalesOrgs = useMemo(() => {
+    if (!liveData) return salesOrgHierarchy;
+    const regions: typeof salesOrgHierarchy = [];
+    const add = (nodes: typeof salesOrgHierarchy, name: string) => {
+      let node = nodes.find((entry) => entry.name === name);
+      if (!node) {
+        node = { name };
+        nodes.push(node);
+      }
+      return node;
+    };
+    for (const section of live.data?.sections ?? []) {
+      if (
+        !['finance', 'sales-budget', 'sales-accuracy'].includes(section.id) ||
+        section.status !== 'ready'
+      )
+        continue;
+      for (const row of section.rows) {
+        if (typeof row.region !== 'string' || !row.region.trim()) continue;
+        let parent = add(regions, row.region);
+        if (typeof row.province === 'string' && row.province.trim())
+          parent = add((parent.children ??= []), row.province);
+        if (typeof row.sales_group === 'string' && row.sales_group.trim())
+          add((parent.children ??= []), row.sales_group);
+      }
+    }
+    return regions.length ? regions : salesOrgHierarchy;
+  }, [liveData, live.data]);
+  const visibleSalesCounts =
+    visibleSalesOrgs === salesOrgHierarchy
+      ? salesOrgCounts
+      : {
+          regions: visibleSalesOrgs.length,
+          provinces: visibleSalesOrgs
+            .flatMap((region) => region.children ?? [])
+            .filter((child) => child.children?.length).length,
+          teams: visibleSalesOrgs
+            .flatMap((region) => region.children ?? [])
+            .reduce((total, child) => total + (child.children?.length || 1), 0),
+        };
   const salesOrgMetrics = (path: string) => {
     if (!liveData) return demoSalesOrgMetrics(path);
     const [region, second, third] = path.split(' / ');
-    const parent = salesOrgHierarchy.find((node) => node.name === region);
+    const parent = visibleSalesOrgs.find((node) => node.name === region);
     const child = parent?.children?.find((node) => node.name === second);
     const scope = {
       region,
@@ -6470,6 +6515,18 @@ export default function Home({
     linkedTask?: AssignedTask,
     linkedFrom?: string,
   ) => {
+    if (liveData && !APS_MOCK) {
+      void call('aps-task-draft', {
+        scope: taskScopeDisplay(scopeType, scope),
+        metrics: anomalies,
+        period: activeAnalysisPeriod,
+        cutoff: dataCutoff,
+      }).catch(() => {
+        setToast('未能打开任务窗口，请刷新后重试');
+        setTimeout(() => setToast(''), 3000);
+      });
+      return;
+    }
     const existingTask =
       linkedTask ||
       assignedTasks.find(
@@ -6509,10 +6566,7 @@ export default function Home({
     });
   };
   const saveTaskAssignment = () => {
-    if (liveData) {
-      setToast('正式任务派发接口待接入');
-      return;
-    }
+    if (liveData && !APS_MOCK) return;
     if (
       !taskTarget ||
       !taskDraft.metric ||
@@ -7373,13 +7427,18 @@ export default function Home({
     jump: (metric: ProductionDrillMetricName) => void,
   ): DiagnosticRiskItem | null => {
     const periodValues = periodizedDrillValues(values);
-    const ranked = activeProductionMetricNames
+    const selected = scopeType === '品类' ? activeCategoryMetric : activeBaseMetric;
+    const ranked = (
+      liveData && analysisScope === 'production' && selected
+        ? [selected]
+        : activeProductionMetricNames
+    )
       .flatMap((metric) => {
         const value = periodValues[metric];
         const risk = drillMetricRiskLevel(metric, periodValues);
         const meta = overviewMetricMeta.find((entry) => entry.name === metric);
         if ((risk !== '预警' && risk !== '严重') || !meta || meta.target === null) return [];
-        const target = meta.target;
+        const target = metric === '可发货天数' && value <= 8 ? 8 : meta.target;
         const unit = meta.unit;
         const rawGap = value - target;
         return [{ metric, value, risk, target, unit, rawGap, targetText: meta.targetText }];
@@ -7463,7 +7522,7 @@ export default function Home({
       : productionDimension === 'base'
         ? baseDiagnosticItems
         : crossDiagnosticItems;
-  const salesDiagnosticItems: DiagnosticRiskItem[] = salesOrgHierarchy.flatMap((region) => {
+  const salesDiagnosticItems: DiagnosticRiskItem[] = visibleSalesOrgs.flatMap((region) => {
     const nodes =
       salesRiskLevel === '大区'
         ? [{ path: region.name, name: region.name }]
@@ -7556,41 +7615,46 @@ export default function Home({
     [liveData, live.data, liveRiskDimension],
   );
   const diagnosticItems: DiagnosticRiskItem[] =
-    liveData && activeRiskPerspective === 'production'
-      ? liveOrderRisks.map((item) => ({
-          id: `live-risk-${liveRiskDimension}-${item.scope}`,
-          perspective: 'production',
-          scopeType:
-            liveRiskDimension === 'category'
-              ? '品类'
-              : liveRiskDimension === 'base'
-                ? '基地'
-                : '交叉分析',
-          scope: item.scope,
-          levelLabel:
-            liveRiskDimension === 'category'
-              ? '品类'
-              : liveRiskDimension === 'base'
-                ? '基地'
-                : '基地 × 品类',
-          metric: '订单满足率',
-          value: `${formatNumber(item.rate, 2)}%`,
-          target: '≥ 95%',
-          gap: `${formatNumber(item.gap, 2)}pp`,
-          risk: item.risk,
-          rawGap: Math.abs(item.gap),
-          jump: () => {
-            setAnalysisScope('production');
-            setProductionDimension(liveRiskDimension);
-            if (liveRiskDimension === 'category') selectCategory(item.scope, '订单满足率');
-            else if (liveRiskDimension === 'base') selectBaseCard(item.scope, '订单满足率');
-            else {
-              setMatrixMode('rate');
-              scrollToDashboardList('matrix-risk-list', 'start');
-            }
-          },
-        }))
-      : prototypeDiagnosticItems;
+    liveData &&
+    activeRiskPerspective === 'production' &&
+    analysisScope === 'production' &&
+    liveRiskDimension !== 'cross'
+      ? rankDiagnosticItems(productionDiagnosticItems)
+      : liveData && activeRiskPerspective === 'production'
+        ? liveOrderRisks.map((item) => ({
+            id: `live-risk-${liveRiskDimension}-${item.scope}`,
+            perspective: 'production',
+            scopeType:
+              liveRiskDimension === 'category'
+                ? '品类'
+                : liveRiskDimension === 'base'
+                  ? '基地'
+                  : '交叉分析',
+            scope: item.scope,
+            levelLabel:
+              liveRiskDimension === 'category'
+                ? '品类'
+                : liveRiskDimension === 'base'
+                  ? '基地'
+                  : '基地 × 品类',
+            metric: '订单满足率',
+            value: `${formatNumber(item.rate, 2)}%`,
+            target: '≥ 95%',
+            gap: `${formatNumber(item.gap, 2)}pp`,
+            risk: item.risk,
+            rawGap: Math.abs(item.gap),
+            jump: () => {
+              setAnalysisScope('production');
+              setProductionDimension(liveRiskDimension);
+              if (liveRiskDimension === 'category') selectCategory(item.scope, '订单满足率');
+              else if (liveRiskDimension === 'base') selectBaseCard(item.scope, '订单满足率');
+              else {
+                setMatrixMode('rate');
+                scrollToDashboardList('matrix-risk-list', 'start');
+              }
+            },
+          }))
+        : prototypeDiagnosticItems;
   const liveOrdersAvailable = live?.data?.sections.some(
     (section) => section.id === 'orders' && section.status === 'ready' && section.rows.length > 0,
   );
@@ -7695,11 +7759,24 @@ export default function Home({
   };
 
   const periodDatePicker = (
-    <div className="month-wrap date-picker-wrap">
+    <div
+      className="month-wrap date-picker-wrap"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && dateOpen) {
+          event.stopPropagation();
+          setDateOpen(false);
+          event.currentTarget.querySelector('button')?.focus();
+        }
+      }}
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node))
+          setDateOpen(false);
+      }}
+    >
       <button
         className="date-button date-picker-button"
         title={periodMeta.range}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-expanded={dateOpen}
         onClick={() => {
           setDateOpen((value) => !value);
@@ -7721,7 +7798,7 @@ export default function Home({
       {dateOpen && (
         <div
           className="month-menu period-filter-menu date-picker-menu"
-          role="menu"
+          role="dialog"
           aria-label="统计日期筛选"
         >
           <small>
@@ -8538,11 +8615,11 @@ export default function Home({
                     <p>
                       {selectedPeriodLabel}
                       {' · '}
-                      {salesOrgCounts.regions}
+                      {visibleSalesCounts.regions}
                       {' 个大区 · '}
-                      {salesOrgCounts.provinces}
+                      {visibleSalesCounts.provinces}
                       {' 个省区 · '}
-                      {salesOrgCounts.teams}
+                      {visibleSalesCounts.teams}
                       {' 个销售组'}
                     </p>
                   </div>
@@ -8552,7 +8629,7 @@ export default function Home({
                     </button>
                   )}
                   <div className="sales-region-grid">
-                    {salesOrgHierarchy.map((region) => {
+                    {visibleSalesOrgs.map((region) => {
                       const values = salesOrgMetrics(region.name);
                       return (
                         <article
@@ -8595,7 +8672,7 @@ export default function Home({
                                 : '-'}
                               <small>
                                 {Number.isFinite(values.budget)
-                                  ? `差距 ${formatDelta(values.budget - 95, '%')}`
+                                  ? `差距 ${formatDelta(values.budget - (budgetTimeProgress?.target ?? 95), '%')}`
                                   : '无数据'}
                               </small>
                             </b>
@@ -8687,7 +8764,7 @@ export default function Home({
                       <span role="columnheader">{'风险状态'}</span>
                       <span role="columnheader">{'任务派发'}</span>
                     </div>
-                    {salesOrgHierarchy.map((region) => {
+                    {visibleSalesOrgs.map((region) => {
                       const regionOpen = expandedSalesRegions.includes(region.name);
                       return (
                         <div className="sales-org-group" role="rowgroup" key={region.name}>
@@ -9066,6 +9143,13 @@ export default function Home({
                                         }}
                                       </DrillPage>
                                     )}
+                                    {itemOpen &&
+                                      !item.materials.length &&
+                                      !branchPending('category', 'items', itemKey) && (
+                                        <div role="status">
+                                          {item.name}在当前范围内暂无物料组明细
+                                        </div>
+                                      )}
                                     {itemOpen && branchPending('category', 'items', itemKey) && (
                                       <DrillBranchLoading
                                         label={`${item.name}物料组加载中`}
@@ -9694,6 +9778,13 @@ export default function Home({
                                                 }}
                                               </DrillPage>
                                             )}
+                                            {itemOpen &&
+                                              !item.materials.length &&
+                                              !branchPending('base', 'items', itemKey) && (
+                                                <div role="status">
+                                                  {item.name}在当前范围内暂无物料组明细
+                                                </div>
+                                              )}
                                             {itemOpen &&
                                               branchPending('base', 'items', itemKey) && (
                                                 <DrillBranchLoading

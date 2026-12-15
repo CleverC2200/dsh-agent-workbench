@@ -1278,7 +1278,7 @@ function LanternInsight({
   facts: LanternFacts;
   loading: boolean;
 }) {
-  const [active, setActive] = useState(false);
+  const [active, setActive] = useState(true);
   const budget = useLanternFacts('sales', period, {
     organization: true,
     only: 'budget',
@@ -1499,6 +1499,14 @@ function buildProductTree(rows: ReturnType<typeof productFacts>): ProductNode[] 
     let children = root;
     for (const [index, part] of productPath(row).entries()) {
       let branch = children.get(part);
+      if (
+        branch &&
+        branch.code &&
+        branch.name === part &&
+        typeof row.material_name === 'string' &&
+        row.material_name.trim()
+      )
+        branch.name = row.material_name;
       if (!branch) {
         const name =
           index === productLevels.length - 1 && typeof row.material_name === 'string'
@@ -1946,6 +1954,8 @@ function useInventoryFilterDirectory(enabled: boolean) {
   return state?.key === key ? state : undefined;
 }
 
+const searchText = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
+
 function useProductFilters(
   categories: readonly ProductNode[],
   onFilters: (value: ProductFilters) => void,
@@ -1956,8 +1966,8 @@ function useProductFilters(
   const [filters, setFilters] = useState(emptyProductFilters);
   const [expanded, setExpanded] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const { classification, series, group, sku } = filters;
-  const groupQuery = group.trim().toLowerCase();
-  const skuQuery = sku.trim().toLowerCase();
+  const groupQuery = searchText(group);
+  const skuQuery = searchText(sku);
   const filterDepth = skuQuery ? 4 : groupQuery ? 3 : series ? 3 : classification ? 2 : 0;
   const categoryRows = categories
     .filter(({ name }) => name === lanternCategory)
@@ -1973,16 +1983,23 @@ function useProductFilters(
     () => true,
     (node: ProductNode) => !classification || node.name === classification,
     (node: ProductNode) => !series || node.name === series,
-    (node: ProductNode) => !groupQuery || node.name.toLowerCase().includes(groupQuery),
+    (node: ProductNode) => !groupQuery || searchText(node.name).includes(groupQuery),
     (node: ProductNode) =>
       !skuQuery ||
-      node.name.toLowerCase().includes(skuQuery) ||
-      node.code?.toLowerCase().includes(skuQuery),
+      searchText(node.name).includes(skuQuery) ||
+      searchText(node.code ?? '').includes(skuQuery),
   ];
   const rows: VisibleProductRow[] = [];
+  function matched(node: ProductNode, level: number): boolean {
+    return Boolean(
+      matches[level]?.(node) &&
+      (level >= (skuQuery ? 4 : groupQuery ? 3 : series ? 2 : classification ? 1 : 0) ||
+        node.children?.some((child) => matched(child, level + 1))),
+    );
+  }
   function append(siblings: readonly ProductRow[], level: number) {
     for (const item of siblings) {
-      if (!matches[level](item.node)) continue;
+      if (!matched(item.node, level)) continue;
       const expandable = level === 0 || Boolean(item.node.children?.length);
       const open = expandable && (expanded.get(JSON.stringify(item.path)) ?? level < filterDepth);
       rows.push({ ...item, level, expanded: expandable ? open : undefined });
@@ -2108,8 +2125,8 @@ function ProductMetricList({
   const { classification, series, group, sku } = product;
   const customerSkus = useMemo(() => {
     if (!customerView || !(classification || series || group.trim() || sku.trim())) return;
-    const groupText = group.trim().toLowerCase();
-    const search = sku.trim().toLowerCase();
+    const groupText = searchText(group);
+    const search = searchText(sku);
     return (directory?.rows ?? []).flatMap((row) => {
       const [category, grade, item, material, code] = productPath(row);
       if (
@@ -2117,12 +2134,10 @@ function ProductMetricList({
         category !== lanternCategory ||
         (classification && grade !== classification) ||
         (series && series !== item) ||
-        !material.toLowerCase().includes(groupText) ||
+        !searchText(material).includes(groupText) ||
         !(
-          code.toLowerCase().includes(search) ||
-          String(row.material_name ?? '')
-            .toLowerCase()
-            .includes(search)
+          searchText(code).includes(search) ||
+          searchText(String(row.material_name ?? '')).includes(search)
         )
       )
         return [];

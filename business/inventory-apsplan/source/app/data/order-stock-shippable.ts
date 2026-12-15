@@ -23,6 +23,8 @@ export function orderStockShippableRow(row: Record<string, unknown>) {
     base: row.base,
     category: typeof row.category === 'string' && row.category.trim() ? row.category : '未映射',
     item: typeof row.item === 'string' && row.item.trim() ? row.item : '未映射',
+    ...(typeof row.material === 'string' &&
+      row.material.trim() && { material: row.material.trim() }),
     source_date: row.stock_date,
     inventory: stockValid ? (stockRecords === 0 ? 0 : number(row.national_inventory)) : null,
     demand: planValid ? (planRecords === 0 ? 0 : stockDaily(plan, 'national')) : null,

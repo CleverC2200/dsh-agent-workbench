@@ -1,3 +1,4 @@
+import { ApsTaskDraft, parseApsDraft } from './client/task-inbox.tsx';
 import { insertPageFeedbackDraft } from './page-feedback-draft.ts';
 import { createPageRequest } from './page-request.ts';
 import React, {
@@ -282,6 +283,7 @@ export function mountFramePresentation(
       snapshot: QuickQuestionSnapshot | null;
     } | null>(null);
     const documentElement = useRef<HTMLElement>(null);
+    const [taskDraft, setTaskDraft] = useState<ReturnType<typeof parseApsDraft>>();
     const [pageModalOpen, setPageModalOpen] = useState(false);
     useEffect(() => {
       const receiveModalState = (event: MessageEvent) => {
@@ -672,6 +674,11 @@ export function mountFramePresentation(
               const parsed = quickQuestionSnapshotSchema.safeParse(snapshot);
               publishQuickQuestions(parsed.success ? parsed.data : null);
             },
+            (value) => {
+              if (!alive()) throw Error('PAGE_DISCONNECTED');
+              const draft = parseApsDraft(value);
+              setTaskDraft((current) => current ?? draft);
+            },
           );
           disposeBridge = bridge;
           const off = ctx.on('theme/change', () => bridge.sendTheme());
@@ -726,6 +733,7 @@ export function mountFramePresentation(
       });
       return () => {
         controller.abort();
+        setTaskDraft(undefined);
         setQuickQuestions(null);
         disposeQuestions();
         disposeTheme();
@@ -892,6 +900,9 @@ export function mountFramePresentation(
         className="agent-workbench-document"
         style={{ '--workbench-ai-width': conversationWidth + 'px' } as React.CSSProperties}
       >
+        {taskDraft && page.id === 'inventory-apsplan' && (
+          <ApsTaskDraft draft={taskDraft} onClose={() => setTaskDraft(undefined)} />
+        )}
         {(!titleless || view === 'center') && chrome}
         {page.resourceId && identity.error !== undefined && (
           <p className="agent-workbench-page-status" role="alert" title={identity.error}>

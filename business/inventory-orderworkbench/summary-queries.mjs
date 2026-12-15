@@ -12,7 +12,7 @@ import {
 import { aggregateAmendmentSql } from './sku-amendments.mjs';
 import { aggregateCancellationSql } from './sku-cancellations.mjs';
 
-export function addWorkbenchSummaryQueries(config) {
+export function addWorkbenchSummaryQueries(config, includeMaterial = false) {
   const names = ['orders', 'orders.customers', 'stock', 'ages'].filter(
     (name) => config.queries['workbench.' + name],
   );
@@ -276,6 +276,7 @@ export function addWorkbenchSummaryQueries(config) {
   }
   for (const name of names) {
     const original = config.queries['workbench.' + name];
+    const material = includeMaterial && name === 'stock';
     const item = name === 'ages' ? mappedItem : "COALESCE(NULLIF(q.item,'')," + mappedItem + ')';
     const director = 'CASE WHEN own.names=1 THEN own.director ELSE NULL END';
     const known = 'CASE WHEN own.names=1 THEN 1 ELSE 0 END';
@@ -287,10 +288,12 @@ export function addWorkbenchSummaryQueries(config) {
       director,
       known,
       sharedSku,
+      ...(material ? ['q.material'] : []),
       ...(name === 'orders.customers' ? ['q.customer', 'q.region', 'q.province'] : []),
     ];
     const fields = original.resultColumns.map((field) => {
-      if (field === 'base' || field === 'category') return 'q.' + field + ' AS ' + field;
+      if (field === 'base' || field === 'category' || field === 'material')
+        return 'q.' + field + ' AS ' + field;
       if (['customer', 'region', 'province'].includes(field)) return 'q.' + field + ' AS ' + field;
       if (field === 'item') return item + ' AS item';
       if (field === 'sku') return sharedSku + ' AS sku';
@@ -355,6 +358,7 @@ export function addWorkbenchSummaryQueries(config) {
         'director',
         'names',
         'sku',
+        ...(material ? ['material'] : []),
         ...(name === 'orders.customers' ? ['customer', 'region', 'province'] : []),
       ],
     );
@@ -372,7 +376,15 @@ export function addWorkbenchSummaryQueries(config) {
         rowPacketSql(
           sql,
           [...original.resultColumns, 'director', 'names', 'summary', ...extra],
-          ['base', 'category', 'item', 'director', 'names', 'sku'],
+          [
+            'base',
+            'category',
+            'item',
+            'director',
+            'names',
+            'sku',
+            ...(material ? ['material'] : []),
+          ],
         ).replace(/ ORDER BY packet_index$/, ''),
         original,
         ['packet_index', 'packet_count', 'packet_scope_total', 'packet_rows'],
