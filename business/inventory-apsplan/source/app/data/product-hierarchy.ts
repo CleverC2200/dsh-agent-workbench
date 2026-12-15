@@ -5,6 +5,18 @@ export function productHierarchy(data?: MetricData | null, base?: string): BaseP
   const categories = new Map<string, Map<string, Set<string>>>();
   for (const section of data?.sections ?? []) {
     if (section.status !== 'ready') continue;
+    if (
+      data?.shippableBasis === 'order-workbench' &&
+      ![
+        'orders',
+        'orders-products',
+        'stock',
+        'production',
+        'demand-accuracy',
+        'shippable',
+      ].includes(section.id)
+    )
+      continue;
     for (const row of section.rows) {
       if (base && row.base !== base) continue;
       if (typeof row.category !== 'string' || !row.category.trim()) continue;

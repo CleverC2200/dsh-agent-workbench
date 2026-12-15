@@ -200,13 +200,20 @@ export function createGeaWorkspace(transport: SqlTransport) {
     const primary = usesConfiguredSql()
       ? [
           'finance',
+          ...(!input.summary && input.detailMode === 'organization'
+            ? ['sales-accuracy', 'sales-budget']
+            : []),
           'stock',
           'orders',
+          ...(input.detailMode === 'product' && input.productScope?.categories.length
+            ? ['orders-products']
+            : []),
           'production',
           'plans',
           'demand-accuracy',
-          'sales-accuracy',
-          'sales-budget',
+          ...(!input.summary && input.detailMode === 'organization'
+            ? []
+            : ['sales-accuracy', 'sales-budget']),
         ]
       : primarySources;
     const values: Row = {
@@ -440,12 +447,18 @@ export function createGeaWorkspace(transport: SqlTransport) {
             if (unique.size === 1)
               [row.region, row.province, row.sales_group] = [...unique.values()][0];
           }
+        if (['sales-accuracy', 'sales-budget', 'finance'].includes(key))
+          for (const row of rows) {
+            if (row.sales_group_name?.trim()) row.sales_group = row.sales_group_name.trim();
+            if (key === 'sales-accuracy' && row.shipped_qty != null)
+              row.actual = Number(row.shipped_qty);
+          }
         if (key === 'sales-accuracy')
           for (const row of rows) {
             const parents = new Set(
               paths.filter((p) => p[1] && p[1] === row.province).map((p) => p[0]),
             );
-            if (parents.size === 1) row.region = [...parents][0];
+            if (!row.region && parents.size === 1) row.region = [...parents][0];
           }
         if (
           ['finance', 'sales-budget'].includes(key) &&
@@ -584,7 +597,7 @@ export function createGeaWorkspace(transport: SqlTransport) {
           ? '本地数据库账户只读直连；尚未核验 GEA 用户、Consumer 与字段授权。'
           : '由 GEA 当前用户和 Agent aps 的授权范围读取；权限拒绝与不完整返回不补零。',
         '各来源日期和完整性请在数据来源中核对。',
-        '正式派单与写回尚未接入。',
+        '任务须在处置待办派发窗口确认，指标查询不会自动派发。',
       ],
     });
     publishInventory = (rows) => {
@@ -680,6 +693,9 @@ export function createGeaWorkspace(transport: SqlTransport) {
       : input.headline
         ? headlineSources[input.headline]
         : [
+            ...(input.detailMode === 'product' && input.productScope?.categories.length
+              ? ['orders-products']
+              : []),
             ...comparisonKeys.filter((key) => key !== 'shippable'),
             'plans',
             'production',

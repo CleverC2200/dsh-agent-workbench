@@ -1,7 +1,7 @@
 import { addWorkbenchSummaryQueries } from './summary-queries.mjs';
 import { addWorkbenchQueries } from './queries.mjs';
 import { bindPlanPolicy, publishedPlanPolicyQuery } from './plan-policy.mjs';
-export function orderWorkbenchSourceConfig(source) {
+export function orderWorkbenchSourceConfig(source, includeMaterial = false) {
   const names = ['orders', 'orders-month', 'shippable'];
   const bindings = Object.fromEntries(
     names.map((name) => [name, source.workspaceSummaryBindings[name]]),
@@ -20,23 +20,27 @@ export function orderWorkbenchSourceConfig(source) {
       };
   return bindPlanPolicy(
     addWorkbenchSummaryQueries(
-      addWorkbenchQueries({
-        schemaVersion: source.schemaVersion,
-        agentId: 'inventory-orderworkbench',
-        label: '订单工作台',
-        source: source.source,
-        templates: {},
-        queries: Object.fromEntries([...ids].map((id) => [id, source.queries[id]])),
-        workspaceBindings: bindings,
-        workspaceSummaryBindings: bindings,
-      }),
+      addWorkbenchQueries(
+        {
+          schemaVersion: source.schemaVersion,
+          agentId: 'inventory-orderworkbench',
+          label: '订单工作台',
+          source: source.source,
+          templates: {},
+          queries: Object.fromEntries([...ids].map((id) => [id, source.queries[id]])),
+          workspaceBindings: bindings,
+          workspaceSummaryBindings: bindings,
+        },
+        includeMaterial,
+      ),
+      includeMaterial,
     ),
     policySource,
   );
 }
 
 export function withOrderStockQueries(config) {
-  const order = orderWorkbenchSourceConfig(config);
+  const order = orderWorkbenchSourceConfig(config, true);
   const id = 'workbench.stock.summary.packets';
   return {
     ...config,

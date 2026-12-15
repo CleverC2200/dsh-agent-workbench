@@ -1190,12 +1190,12 @@ html.aps-plugin-host .lantern-date-picker .lantern-date-weeks > button {
 }
 
 .lantern-trend-open[data-fixed-card-height] {
-  grid-template-rows: var(--lantern-card-height);
+  grid-template-rows: minmax(var(--lantern-card-height), auto);
 }
 
 .lantern-trend-open[data-fixed-card-height] .lantern-metric {
-  min-height: 0;
-  overflow: auto;
+  min-height: min-content;
+  overflow: visible;
 }
 
 .agent-workbench-ui .lantern-metric-toggle,
@@ -1229,8 +1229,8 @@ html.aps-plugin-host .lantern-date-picker .lantern-date-weeks > button {
 }
 
 .lantern-trend-open[data-fixed-card-height] .lantern-sales-trend {
-  min-height: 0;
-  overflow: auto;
+  min-height: min-content;
+  overflow: visible;
 }
 
 @keyframes lantern-trend-enter {
@@ -1501,4 +1501,8 @@ html.aps-plugin-host .lantern-date-picker .lantern-date-weeks > button {
 .lantern-customer-pagination button:disabled {
   color: var(--workbench-muted);
   cursor: default;
+}
+
+.lantern-sales-filters[hidden] {
+  display: none;
 }

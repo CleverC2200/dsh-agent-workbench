@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { z } from 'zod';
 import { createPortal } from 'react-dom';
 import { requestTaskService } from './task-service.ts';
 import { searchWarningPeople } from '../warning-people-request.ts';
@@ -384,12 +385,57 @@ function TaskAssignee({
   );
 }
 
+const draftSchema = z.object({
+  scope: z.string().trim().min(1).max(500),
+  metrics: z.array(z.string().trim().min(1).max(80)).max(20),
+  period: z.string().max(120),
+  cutoff: z.string().max(120),
+});
+type Draft = z.infer<typeof draftSchema>;
+export const parseApsDraft = (value: unknown) => draftSchema.parse(value);
+
+export function ApsTaskDraft({
+  draft,
+  onClose,
+  request = requestTaskService,
+}: {
+  draft: Draft;
+  onClose: () => void;
+  request?: typeof requestTaskService;
+}) {
+  const [created, setCreated] = useState(false);
+  useEffect(() => {
+    if (!created) return;
+    const timer = window.setTimeout(onClose, 3500);
+    return () => window.clearTimeout(timer);
+  }, [created, onClose]);
+  return createPortal(
+    <section className="gea-task-inbox aps-dispatch" aria-label="产销协同任务">
+      <style>{taskStyles}</style>
+      {created ? (
+        <div role="status">派发成功，可在处置待办的“我派发的”查看。</div>
+      ) : (
+        <CreateTask
+          draft={draft}
+          native
+          request={request}
+          onClose={onClose}
+          onCreated={() => setCreated(true)}
+        />
+      )}
+    </section>,
+    document.body,
+  );
+}
+
 function CreateTask({
+  draft,
   request,
   native,
   onClose,
   onCreated,
 }: {
+  draft?: Draft;
   request: typeof requestTaskService;
   native: boolean;
   onClose: () => void;
@@ -397,6 +443,8 @@ function CreateTask({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
+  const [editedTitle, setEditedTitle] = useState<string>();
+  const [metric, setMetric] = useState(draft?.metrics[0] ?? '指标核查');
   const [due, setDue] = useState('');
   const [person, setPerson] = useState<DirectoryPerson>();
   const [nodes, setNodes] = useState<{ key: string; name: string; person?: DirectoryPerson }[]>([]);
@@ -425,6 +473,7 @@ function CreateTask({
       }}
     >
       <form
+        aria-labelledby={heading}
         className="gea-task-handling"
         onSubmit={async (event) => {
           event.preventDefault();
@@ -482,13 +531,53 @@ function CreateTask({
           }
         }}
       >
-        <h3 id={heading}>新建任务</h3>
+        <h3 id={heading}>{draft ? '派发任务 · ' + draft.scope : '新建任务'}</h3>
+        {draft && (
+          <>
+            <p>
+              {draft.period} · 数据截止 {draft.cutoff}
+            </p>
+            <fieldset className="aps-dispatch-metric" disabled={busy}>
+              <legend>异常指标</legend>
+              {(draft.metrics.length ? draft.metrics : ['指标核查']).map((name) => (
+                <button
+                  type="button"
+                  key={name}
+                  aria-pressed={name === metric}
+                  onClick={() => setMetric(name)}
+                >
+                  {name}
+                </button>
+              ))}
+            </fieldset>
+          </>
+        )}
         <label>
-          任务名称 *<input name="title" autoFocus required maxLength={160} disabled={busy} />
+          任务名称 *
+          <input
+            value={editedTitle ?? (draft ? (draft.scope + ' · ' + metric).slice(0, 160) : '')}
+            onChange={(event) => setEditedTitle(event.target.value)}
+            name="title"
+            autoFocus
+            required
+            maxLength={160}
+            disabled={busy}
+          />
         </label>
         <label>
           办理要求 *
-          <textarea name="instruction" rows={3} required maxLength={2000} disabled={busy} />
+          <textarea
+            name="instruction"
+            defaultValue={
+              draft
+                ? `请核查${draft.scope}的异常指标，反馈原因并落实纠偏措施。（${draft.period}，数据截止${draft.cutoff}）`
+                : undefined
+            }
+            rows={3}
+            required
+            maxLength={2000}
+            disabled={busy}
+          />
         </label>
         {native && (
           <label className="gea-task-sequence-toggle">
@@ -582,7 +671,7 @@ function CreateTask({
             取消
           </button>
           <button type="submit" disabled={busy || resultUnknown} className="gea-task-primary">
-            {busy ? '正在创建…' : '创建任务'}
+            {busy ? '正在创建…' : draft ? '确认派发' : '创建任务'}
           </button>
         </div>
       </form>
