@@ -3163,6 +3163,15 @@ test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块'
           actual: 50,
           known_actual: 50,
         });
+      if (queryId === 'lantern.product-directory')
+        Object.assign(result.rows[0], {
+          sku: 'sku-A-000',
+          category: '汤圆',
+          material_name: '测试黑芝麻汤圆',
+          product_class: '基础汤圆',
+          item: '系列甲',
+          material: '物料组甲',
+        });
       if (queryId === 'lantern.fulfillment')
         Object.assign(result.rows[0], {
           sku: parameters.sku_detail ? 'sku-A-000' : null,
@@ -3254,6 +3263,18 @@ test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块'
         parameters.sku_pattern === '%sku-a-000%',
     ),
   );
+  await skuBox.fill('黑芝麻');
+  await expect(skuRow).toContainText('测试黑芝麻汤圆');
+  await expect
+    .poll(() =>
+      calls.some(
+        ({ queryId, parameters }) =>
+          queryId === 'lantern.fulfillment' &&
+          parameters.sku_detail &&
+          parameters.sku_pattern === null,
+      ),
+    )
+    .toBe(true);
   const inventory = tabs.getByRole('tab', { name: '库存', exact: true });
   await inventory.click();
   await expect(dashboard.locator('[data-metric="库存量"]')).toContainText('2.41');

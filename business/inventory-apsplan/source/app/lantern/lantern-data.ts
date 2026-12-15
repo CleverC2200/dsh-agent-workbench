@@ -345,9 +345,11 @@ export async function readLanternFacts({
   };
   const category = lanternCategory;
   const detail = Boolean(product && (product.level > 0 || product.group || product.sku));
+  const skuSearch = product?.sku.trim().normalize('NFKC') ?? '';
+  const codePattern = /^[a-z0-9_-]+$/i.test(skuSearch) ? pattern(skuSearch) : null;
   const productDimensions = {
     sku_detail: detail,
-    product_pattern: pattern(product?.sku),
+    product_pattern: codePattern,
     group_detail: Boolean(product && product.level >= 1),
     material_detail: detail,
     product_category: category,
@@ -356,7 +358,7 @@ export async function readLanternFacts({
     ...productDimensions,
     product_series: null,
     group_pattern: null,
-    sku_pattern: pattern(product?.sku),
+    sku_pattern: codePattern,
   };
   const results: LanternFacts = {};
   let directory: Promise<Map<string, Row>> | undefined;
