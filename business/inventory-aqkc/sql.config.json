@@ -13741,7 +13741,7 @@
         }
       },
       "request": {
-        "sql": "WITH revisions AS (\n SELECT t.belong_base AS base, t.year_month AS plan_month, t.inventory_version AS version_name, MAX(t.start_date) AS revision\n FROM agents_scm_goods_inventory_turnover_data_m AS t\n WHERE t.year_month IN (:gea_p1) AND t.belong_base IN (:gea_p2)\n AND t.start_date <> '' AND t.start_date <= :gea_p3 AND NULLIF(TRIM(t.material_code), '') IS NOT NULL\n AND t.inventory_version IN ('月初','纠偏','滚动')\n GROUP BY t.belong_base,t.year_month,t.inventory_version\n), inputs AS (\n SELECT r.base AS base,r.plan_month AS plan_month,r.version_name AS version_name,t.material_code AS sku,\n t.avg_daily_planned_demand AS daily_demand\n FROM revisions AS r LEFT JOIN agents_scm_goods_inventory_turnover_data_m AS t\n ON t.year_month=r.plan_month AND t.year_month IN (:gea_p1) AND t.belong_base=r.base AND t.inventory_version=r.version_name AND t.start_date=r.revision\n AND t.material_code IN (:gea_p4) AND CONCAT(t.belong_base, ':', t.material_code) IN (:gea_p5)\n)\nSELECT i.base AS base,i.plan_month AS plan_month,i.version_name AS version_name,i.sku AS sku,\n CASE WHEN COUNT(i.daily_demand)=COUNT(*) AND MIN(i.daily_demand)=MAX(i.daily_demand) THEN MIN(i.daily_demand) END AS daily_demand\nFROM inputs AS i GROUP BY i.base,i.plan_month,i.version_name,i.sku\nORDER BY i.base,i.plan_month,i.version_name,i.sku LIMIT 200",
+        "sql": "WITH revisions AS (\n SELECT t.belong_base AS base, t.year_month AS plan_month, t.inventory_version AS version_name, MAX(t.start_date) AS revision\n FROM agents_scm_goods_inventory_turnover_data_m AS t\n WHERE t.year_month IN (:gea_p1) AND t.belong_base IN (:gea_p2)\n AND t.start_date <> '' AND t.start_date <= :gea_p3 AND NULLIF(TRIM(t.material_code), '') IS NOT NULL\n AND t.inventory_version IN ('月初','纠偏','滚动')\n GROUP BY t.belong_base,t.year_month,t.inventory_version\n), inputs AS (\n SELECT r.base AS base,r.plan_month AS plan_month,r.version_name AS version_name,t.material_code AS sku,\n CASE WHEN t.inventory_version = '月初' THEN t.main_sales_plan_v1\n      WHEN t.inventory_version = '纠偏' THEN t.main_sales_plan_adj\n      WHEN t.inventory_version = '滚动' THEN t.roll_sales_plan ELSE NULL END AS sales_plan,\n    CASE WHEN t.inventory_version = '月初' THEN t.transfer_out_plan_v1\n      WHEN t.inventory_version = '纠偏' THEN t.transfer_out_plan_adj\n      WHEN t.inventory_version = '滚动' THEN t.transfer_out_plan_roll ELSE NULL END AS transfer_plan\n FROM revisions AS r LEFT JOIN agents_scm_goods_inventory_turnover_data_m AS t\n ON t.year_month=r.plan_month AND t.year_month IN (:gea_p1) AND t.belong_base=r.base AND t.inventory_version=r.version_name AND t.start_date=r.revision\n AND t.material_code IN (:gea_p4) AND CONCAT(t.belong_base, ':', t.material_code) IN (:gea_p5)\n)\nSELECT i.base AS base,i.plan_month AS plan_month,i.version_name AS version_name,i.sku AS sku,\n CASE WHEN MIN(COALESCE(i.sales_plan,0))=MAX(COALESCE(i.sales_plan,0))\n AND MIN(COALESCE(i.transfer_plan,0))=MAX(COALESCE(i.transfer_plan,0))\n AND MIN(COALESCE(i.sales_plan,0))>=0 AND MIN(COALESCE(i.transfer_plan,0))>=0\n THEN MAX(COALESCE(i.sales_plan,0)) + 0.5 * MAX(COALESCE(i.transfer_plan,0)) END AS monthly_demand\nFROM inputs AS i GROUP BY i.base,i.plan_month,i.version_name,i.sku\nORDER BY i.base,i.plan_month,i.version_name,i.sku LIMIT 200",
         "includeTotal": false,
         "parameters": {
           "gea_p1": ["2026-12-01"],
@@ -13751,7 +13751,7 @@
           "gea_p5": ["华东:10000055"]
         }
       },
-      "resultColumns": ["base", "sku", "plan_month", "version_name", "daily_demand"]
+      "resultColumns": ["base", "sku", "plan_month", "version_name", "monthly_demand"]
     },
     "forecast.production": {
       "title": "基地预计完工排产",
@@ -13931,10 +13931,50 @@
           "required": true,
           "nullable": false,
           "minimum": 0
+        },
+        "gea_p8": {
+          "name": "plan_month",
+          "type": "string",
+          "example": "2026-10-01",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p9": {
+          "name": "as_of",
+          "type": "string",
+          "example": "20261013",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p10": {
+          "name": "preferred_version",
+          "type": "string",
+          "example": "纠偏",
+          "required": true,
+          "nullable": false,
+          "enum": ["纠偏", "月初"]
+        },
+        "gea_p11": {
+          "name": "fallback_version",
+          "type": "string",
+          "example": "月初",
+          "required": true,
+          "nullable": false,
+          "enum": ["月初", "滚动"]
+        },
+        "gea_p12": {
+          "name": "plan_days",
+          "type": "integer",
+          "example": 31,
+          "required": true,
+          "nullable": false,
+          "minimum": 28,
+          "maximum": 31
         }
       },
       "request": {
-        "sql": "SELECT m.belong_base AS base, m.sku AS sku, m.material_name AS material_name, m.category AS category,\n       CAST(m.inventory AS DECIMAL(38, 1)) AS inventory, CAST(m.daily_demand AS DECIMAL(30, 11)) AS daily_demand,\n       CAST(m.target AS DECIMAL(33, 11)) AS target, m.target_source_rows AS target_source_rows, m.stock_source_rows AS stock_source_rows\nFROM agents_inv_base_sku_day AS m\nWHERE m.inv_batch_id = :gea_p90001 AND m.inv_variant_id = CONCAT('BASE_STOCK:', :gea_p2)\n  AND m.month = :gea_p1 AND m.stock_date = :gea_p3 AND m.stock_date >= :gea_p6\n  AND m.belong_base IN (:gea_p5) AND (m.stock_source_rows = 0 OR m.target_source_rows = 0\n    OR m.inventory IS NULL OR m.target IS NULL OR m.daily_demand IS NULL OR m.daily_demand <= 0\n    OR CAST(m.inventory AS DECIMAL(38, 1)) >= CAST(m.daily_demand AS DECIMAL(30, 11)) * :gea_p7)\n  AND (m.stock_source_rows > 0 OR m.target_source_rows > 0)\nORDER BY m.belong_base, m.sku LIMIT :gea_p20 OFFSET :gea_p21",
+        "sql": "WITH plan_revisions AS (\n SELECT t.belong_base AS base,\n MAX(CASE WHEN t.inventory_version=:gea_p10 THEN t.start_date END) AS preferred_date,\n MAX(CASE WHEN t.inventory_version=:gea_p11 THEN t.start_date END) AS fallback_date\n FROM agents_scm_goods_inventory_turnover_data_m AS t\n WHERE t.year_month=:gea_p8 AND t.belong_base IN (:gea_p5)\n AND t.start_date <> '' AND t.start_date <= :gea_p9 AND NULLIF(TRIM(t.material_code), '') IS NOT NULL\n AND t.inventory_version IN (:gea_p10,:gea_p11)\n GROUP BY t.belong_base\n), selected_plan AS (\n SELECT r.base AS base, CASE WHEN r.preferred_date IS NOT NULL THEN :gea_p10 ELSE :gea_p11 END AS plan_version,\n COALESCE(r.preferred_date,r.fallback_date) AS revision FROM plan_revisions AS r\n), inputs AS (\n SELECT t.belong_base AS base,t.material_code AS sku,CASE WHEN t.inventory_version = '月初' THEN t.main_sales_plan_v1\n      WHEN t.inventory_version = '纠偏' THEN t.main_sales_plan_adj\n      WHEN t.inventory_version = '滚动' THEN t.roll_sales_plan ELSE NULL END AS sales_plan,\n    CASE WHEN t.inventory_version = '月初' THEN t.transfer_out_plan_v1\n      WHEN t.inventory_version = '纠偏' THEN t.transfer_out_plan_adj\n      WHEN t.inventory_version = '滚动' THEN t.transfer_out_plan_roll ELSE NULL END AS transfer_plan\n FROM agents_scm_goods_inventory_turnover_data_m AS t INNER JOIN selected_plan AS v\n ON t.belong_base=v.base AND t.inventory_version=v.plan_version AND t.start_date=v.revision\n WHERE t.year_month=:gea_p8 AND t.belong_base IN (:gea_p5)\n), demand_plan AS (\n SELECT i.base AS base,i.sku AS sku, CASE WHEN MIN(COALESCE(i.sales_plan,0))=MAX(COALESCE(i.sales_plan,0))\n AND MIN(COALESCE(i.transfer_plan,0))=MAX(COALESCE(i.transfer_plan,0))\n AND MIN(COALESCE(i.sales_plan,0))>=0 AND MIN(COALESCE(i.transfer_plan,0))>=0\n THEN MAX(COALESCE(i.sales_plan,0)) + 0.5 * MAX(COALESCE(i.transfer_plan,0)) END AS monthly_demand\n FROM inputs AS i GROUP BY i.base,i.sku\n)\nSELECT m.belong_base AS base, m.sku AS sku, m.material_name AS material_name, m.category AS category,\n       CAST(m.inventory AS DECIMAL(38, 1)) AS inventory, CAST(m.daily_demand AS DECIMAL(30, 11)) AS target_daily_demand,\n       p.monthly_demand AS monthly_demand, v.plan_version AS plan_version,\n       CAST(m.target AS DECIMAL(33, 11)) AS target, m.target_source_rows AS target_source_rows, m.stock_source_rows AS stock_source_rows\nFROM agents_inv_base_sku_day AS m\nLEFT JOIN demand_plan AS p ON p.base=m.belong_base AND p.sku=m.sku\nLEFT JOIN selected_plan AS v ON v.base=m.belong_base\nWHERE m.inv_batch_id = :gea_p90001 AND m.inv_variant_id = CONCAT('BASE_STOCK:', :gea_p2)\n  AND m.month = :gea_p1 AND m.stock_date = :gea_p3 AND m.stock_date >= :gea_p6\n  AND m.belong_base IN (:gea_p5) AND (m.stock_source_rows = 0 OR m.target_source_rows = 0\n    OR m.inventory IS NULL OR m.target IS NULL OR m.daily_demand IS NULL OR m.daily_demand <= 0\n    OR p.monthly_demand IS NULL OR p.monthly_demand <= 0\n    OR CAST(m.inventory AS DECIMAL(38, 1)) * :gea_p12 >= p.monthly_demand * :gea_p7)\n  AND (m.stock_source_rows > 0 OR m.target_source_rows > 0)\nORDER BY m.belong_base, m.sku LIMIT :gea_p20 OFFSET :gea_p21",
         "includeTotal": false,
         "parameters": {
           "gea_p1": "2026-10-01",
@@ -13945,7 +13985,12 @@
           "gea_p90001": "UNPUBLISHED_BATCH",
           "gea_p7": 20,
           "gea_p20": 10,
-          "gea_p21": 0
+          "gea_p21": 0,
+          "gea_p8": "2026-10-01",
+          "gea_p9": "20261013",
+          "gea_p10": "纠偏",
+          "gea_p11": "月初",
+          "gea_p12": 31
         }
       },
       "resultColumns": [
@@ -13954,7 +13999,9 @@
         "material_name",
         "category",
         "inventory",
-        "daily_demand",
+        "target_daily_demand",
+        "monthly_demand",
+        "plan_version",
         "target",
         "target_source_rows",
         "stock_source_rows"
@@ -14023,10 +14070,50 @@
           "nullable": false,
           "minimum": 19,
           "maximum": 25
+        },
+        "gea_p8": {
+          "name": "plan_month",
+          "type": "string",
+          "example": "2026-10-01",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p9": {
+          "name": "as_of",
+          "type": "string",
+          "example": "20261013",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p10": {
+          "name": "preferred_version",
+          "type": "string",
+          "example": "纠偏",
+          "required": true,
+          "nullable": false,
+          "enum": ["纠偏", "月初"]
+        },
+        "gea_p11": {
+          "name": "fallback_version",
+          "type": "string",
+          "example": "月初",
+          "required": true,
+          "nullable": false,
+          "enum": ["月初", "滚动"]
+        },
+        "gea_p12": {
+          "name": "plan_days",
+          "type": "integer",
+          "example": 31,
+          "required": true,
+          "nullable": false,
+          "minimum": 28,
+          "maximum": 31
         }
       },
       "request": {
-        "sql": "SELECT COUNT(*) AS total\nFROM agents_inv_base_sku_day AS m\nWHERE m.inv_batch_id = :gea_p90001 AND m.inv_variant_id = CONCAT('BASE_STOCK:', :gea_p2)\n  AND m.month = :gea_p1 AND m.stock_date = :gea_p3 AND m.stock_date >= :gea_p6\n  AND m.belong_base IN (:gea_p5) AND (m.stock_source_rows = 0 OR m.target_source_rows = 0\n    OR m.inventory IS NULL OR m.target IS NULL OR m.daily_demand IS NULL OR m.daily_demand <= 0\n    OR CAST(m.inventory AS DECIMAL(38, 1)) >= CAST(m.daily_demand AS DECIMAL(30, 11)) * :gea_p7)\n  AND (m.stock_source_rows > 0 OR m.target_source_rows > 0)",
+        "sql": "WITH plan_revisions AS (\n SELECT t.belong_base AS base,\n MAX(CASE WHEN t.inventory_version=:gea_p10 THEN t.start_date END) AS preferred_date,\n MAX(CASE WHEN t.inventory_version=:gea_p11 THEN t.start_date END) AS fallback_date\n FROM agents_scm_goods_inventory_turnover_data_m AS t\n WHERE t.year_month=:gea_p8 AND t.belong_base IN (:gea_p5)\n AND t.start_date <> '' AND t.start_date <= :gea_p9 AND NULLIF(TRIM(t.material_code), '') IS NOT NULL\n AND t.inventory_version IN (:gea_p10,:gea_p11)\n GROUP BY t.belong_base\n), selected_plan AS (\n SELECT r.base AS base, CASE WHEN r.preferred_date IS NOT NULL THEN :gea_p10 ELSE :gea_p11 END AS plan_version,\n COALESCE(r.preferred_date,r.fallback_date) AS revision FROM plan_revisions AS r\n), inputs AS (\n SELECT t.belong_base AS base,t.material_code AS sku,CASE WHEN t.inventory_version = '月初' THEN t.main_sales_plan_v1\n      WHEN t.inventory_version = '纠偏' THEN t.main_sales_plan_adj\n      WHEN t.inventory_version = '滚动' THEN t.roll_sales_plan ELSE NULL END AS sales_plan,\n    CASE WHEN t.inventory_version = '月初' THEN t.transfer_out_plan_v1\n      WHEN t.inventory_version = '纠偏' THEN t.transfer_out_plan_adj\n      WHEN t.inventory_version = '滚动' THEN t.transfer_out_plan_roll ELSE NULL END AS transfer_plan\n FROM agents_scm_goods_inventory_turnover_data_m AS t INNER JOIN selected_plan AS v\n ON t.belong_base=v.base AND t.inventory_version=v.plan_version AND t.start_date=v.revision\n WHERE t.year_month=:gea_p8 AND t.belong_base IN (:gea_p5)\n), demand_plan AS (\n SELECT i.base AS base,i.sku AS sku, CASE WHEN MIN(COALESCE(i.sales_plan,0))=MAX(COALESCE(i.sales_plan,0))\n AND MIN(COALESCE(i.transfer_plan,0))=MAX(COALESCE(i.transfer_plan,0))\n AND MIN(COALESCE(i.sales_plan,0))>=0 AND MIN(COALESCE(i.transfer_plan,0))>=0\n THEN MAX(COALESCE(i.sales_plan,0)) + 0.5 * MAX(COALESCE(i.transfer_plan,0)) END AS monthly_demand\n FROM inputs AS i GROUP BY i.base,i.sku\n)\nSELECT COUNT(*) AS total\nFROM agents_inv_base_sku_day AS m\nLEFT JOIN demand_plan AS p ON p.base=m.belong_base AND p.sku=m.sku\nWHERE m.inv_batch_id = :gea_p90001 AND m.inv_variant_id = CONCAT('BASE_STOCK:', :gea_p2)\n  AND m.month = :gea_p1 AND m.stock_date = :gea_p3 AND m.stock_date >= :gea_p6\n  AND m.belong_base IN (:gea_p5) AND (m.stock_source_rows = 0 OR m.target_source_rows = 0\n    OR m.inventory IS NULL OR m.target IS NULL OR m.daily_demand IS NULL OR m.daily_demand <= 0\n    OR p.monthly_demand IS NULL OR p.monthly_demand <= 0\n    OR CAST(m.inventory AS DECIMAL(38, 1)) * :gea_p12 >= p.monthly_demand * :gea_p7)\n  AND (m.stock_source_rows > 0 OR m.target_source_rows > 0)",
         "includeTotal": false,
         "parameters": {
           "gea_p1": "2026-10-01",
@@ -14035,7 +14122,12 @@
           "gea_p5": ["郑州"],
           "gea_p6": "2026-10-01",
           "gea_p90001": "UNPUBLISHED_BATCH",
-          "gea_p7": 20
+          "gea_p7": 20,
+          "gea_p8": "2026-10-01",
+          "gea_p9": "20261013",
+          "gea_p10": "纠偏",
+          "gea_p11": "月初",
+          "gea_p12": 31
         }
       },
       "resultColumns": ["total"]
@@ -14100,10 +14192,41 @@
           "items": "string",
           "minItems": 1,
           "maxItems": 17
+        },
+        "gea_p8": {
+          "name": "plan_month",
+          "type": "string",
+          "example": "2026-10-01",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p9": {
+          "name": "as_of",
+          "type": "string",
+          "example": "20261013",
+          "required": true,
+          "nullable": false
+        },
+        "gea_p10": {
+          "name": "preferred_version",
+          "type": "string",
+          "example": "纠偏",
+          "required": true,
+          "nullable": false,
+          "enum": ["纠偏", "月初"]
+        },
+        "gea_p11": {
+          "name": "fallback_version",
+          "type": "string",
+          "example": "月初",
+          "required": true,
+          "nullable": false,
+          "enum": ["月初", "滚动"]
         }
       },
       "request": {
-        "sql": "SELECT m.belong_base AS base, m.sku AS sku, m.material_name AS material_name, m.category AS category,\n       CAST(m.inventory AS DECIMAL(38, 1)) AS inventory, CAST(m.daily_demand AS DECIMAL(30, 11)) AS daily_demand,\n       CAST(m.target AS DECIMAL(33, 11)) AS target, m.target_source_rows AS target_source_rows, m.stock_source_rows AS stock_source_rows\nFROM agents_inv_base_sku_day AS m\nWHERE m.inv_batch_id = :gea_p90001 AND m.inv_variant_id = CONCAT('BASE_STOCK:', :gea_p2)\n  AND m.month = :gea_p1 AND m.stock_date = :gea_p3 AND m.stock_date >= :gea_p6\n  AND m.belong_base IN (:gea_p5) AND m.sku IN (:gea_p7)\n  AND (m.stock_source_rows > 0 OR m.target_source_rows > 0)\nORDER BY m.belong_base, m.sku LIMIT 200",
+        "sql": "WITH plan_revisions AS (\n SELECT t.belong_base AS base,\n MAX(CASE WHEN t.inventory_version=:gea_p10 THEN t.start_date END) AS preferred_date,\n MAX(CASE WHEN t.inventory_version=:gea_p11 THEN t.start_date END) AS fallback_date\n FROM agents_scm_goods_inventory_turnover_data_m AS t\n WHERE t.year_month=:gea_p8 AND t.belong_base IN (:gea_p5)\n AND t.start_date <> '' AND t.start_date <= :gea_p9 AND NULLIF(TRIM(t.material_code), '') IS NOT NULL\n AND t.inventory_version IN (:gea_p10,:gea_p11)\n GROUP BY t.belong_base\n), selected_plan AS (\n SELECT r.base AS base, CASE WHEN r.preferred_date IS NOT NULL THEN :gea_p10 ELSE :gea_p11 END AS plan_version,\n COALESCE(r.preferred_date,r.fallback_date) AS revision FROM plan_revisions AS r\n), inputs AS (\n SELECT t.belong_base AS base,t.material_code AS sku,CASE WHEN t.inventory_version = '月初' THEN t.main_sales_plan_v1\n      WHEN t.inventory_version = '纠偏' THEN t.main_sales_plan_adj\n      WHEN t.inventory_version = '滚动' THEN t.roll_sales_plan ELSE NULL END AS sales_plan,\n    CASE WHEN t.inventory_version = '月初' THEN t.transfer_out_plan_v1\n      WHEN t.inventory_version = '纠偏' THEN t.transfer_out_plan_adj\n      WHEN t.inventory_version = '滚动' THEN t.transfer_out_plan_roll ELSE NULL END AS transfer_plan\n FROM agents_scm_goods_inventory_turnover_data_m AS t INNER JOIN selected_plan AS v\n ON t.belong_base=v.base AND t.inventory_version=v.plan_version AND t.start_date=v.revision\n WHERE t.year_month=:gea_p8 AND t.belong_base IN (:gea_p5) AND t.material_code IN (:gea_p7)\n), demand_plan AS (\n SELECT i.base AS base,i.sku AS sku, CASE WHEN MIN(COALESCE(i.sales_plan,0))=MAX(COALESCE(i.sales_plan,0))\n AND MIN(COALESCE(i.transfer_plan,0))=MAX(COALESCE(i.transfer_plan,0))\n AND MIN(COALESCE(i.sales_plan,0))>=0 AND MIN(COALESCE(i.transfer_plan,0))>=0\n THEN MAX(COALESCE(i.sales_plan,0)) + 0.5 * MAX(COALESCE(i.transfer_plan,0)) END AS monthly_demand\n FROM inputs AS i GROUP BY i.base,i.sku\n)\nSELECT m.belong_base AS base, m.sku AS sku, m.material_name AS material_name, m.category AS category,\n       CAST(m.inventory AS DECIMAL(38, 1)) AS inventory, CAST(m.daily_demand AS DECIMAL(30, 11)) AS target_daily_demand,\n       p.monthly_demand AS monthly_demand, v.plan_version AS plan_version,\n       CAST(m.target AS DECIMAL(33, 11)) AS target, m.target_source_rows AS target_source_rows, m.stock_source_rows AS stock_source_rows\nFROM agents_inv_base_sku_day AS m\nLEFT JOIN demand_plan AS p ON p.base=m.belong_base AND p.sku=m.sku\nLEFT JOIN selected_plan AS v ON v.base=m.belong_base\nWHERE m.inv_batch_id = :gea_p90001 AND m.inv_variant_id = CONCAT('BASE_STOCK:', :gea_p2)\n  AND m.month = :gea_p1 AND m.stock_date = :gea_p3 AND m.stock_date >= :gea_p6\n  AND m.belong_base IN (:gea_p5) AND m.sku IN (:gea_p7)\n  AND (m.stock_source_rows > 0 OR m.target_source_rows > 0)\nORDER BY m.belong_base, m.sku LIMIT 200",
         "includeTotal": false,
         "parameters": {
           "gea_p1": "2026-10-01",
@@ -14112,7 +14235,11 @@
           "gea_p5": ["郑州"],
           "gea_p6": "2026-10-01",
           "gea_p90001": "UNPUBLISHED_BATCH",
-          "gea_p7": ["10000055"]
+          "gea_p7": ["10000055"],
+          "gea_p8": "2026-10-01",
+          "gea_p9": "20261013",
+          "gea_p10": "纠偏",
+          "gea_p11": "月初"
         }
       },
       "resultColumns": [
@@ -14121,7 +14248,9 @@
         "material_name",
         "category",
         "inventory",
-        "daily_demand",
+        "target_daily_demand",
+        "monthly_demand",
+        "plan_version",
         "target",
         "target_source_rows",
         "stock_source_rows"

@@ -198,6 +198,12 @@ function ForecastChart({
         <p>
           {row.name} · 当前库存 {format(row.inventory)} 件 · 当前周转 {format(row.days)} 天
         </p>
+        {row.version && row.monthlyDemand != null && (
+          <p>
+            本基地{row.version}版 · 月度需求加 50% 调拨需求 {format(row.monthlyDemand)} 件 ÷{' '}
+            {row.planDays} 天 = 日均需求 {format(row.demand)} 件/天
+          </p>
+        )}
         {!future ? (
           projection.state?.error ? (
             <p role="alert">
@@ -212,8 +218,8 @@ function ForecastChart({
         ) : (
           <>
             <p>
-              当前和预测均使用对应计划版本的日均计划量。按 SAP
-              基本完成日计排产，现有调入基地的在途总量仅在第 1
+              当前和预测的日均需求均按（月度需求计划量 + 调拨需求计划量 × 50%）÷
+              计划月自然天数计算。按 SAP 基本完成日计排产，现有调入基地的在途总量仅在第 1
               天计入，后续逐日结转。缺少计划、日均计划量为零或净库存为负时不显示周转天数。
             </p>
             <div className="forecast-grid">
@@ -586,8 +592,7 @@ export function FreezeProducts({
   const confirm = (action: FreezeAction, items: FreezeItem[]) => {
     if (writingRef.current || !items.length) return;
     const batchDay = batch?.batchDay ?? (changeSapStatus && data?.date);
-    if (batchDay)
-      setPending({ action, items, batchDay, source: data?.managed ? data : undefined });
+    if (batchDay) setPending({ action, items, batchDay, source: data?.managed ? data : undefined });
   };
   const apply = async ({ action, items, batchDay, source }: NonNullable<typeof pending>) => {
     if ((!operations && !changeSapStatus) || writingRef.current) return;

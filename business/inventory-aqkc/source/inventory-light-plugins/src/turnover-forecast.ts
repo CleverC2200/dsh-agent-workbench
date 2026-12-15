@@ -9,6 +9,7 @@ export function forecastCalendar(start: string) {
     const end = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + (next ? 2 : 1), 0));
     return {
       date: date.toISOString().slice(0, 10),
+      planDays: end.getUTCDate(),
       month: end.toISOString().slice(0, 7) + '-01',
       versions: next ? ['月初', '滚动'] : ['纠偏', '月初'],
     };
@@ -18,6 +19,10 @@ function quantity(value: unknown) {
   if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
   const n = Number(value);
   return Number.isFinite(n) && n >= 0 ? n : null;
+}
+export function planDailyDemand(value: unknown, planDays: number) {
+  const monthly = quantity(value);
+  return monthly !== null && planDays > 0 ? monthly / planDays : null;
 }
 export function forecast(
   item: Product,
@@ -33,11 +38,11 @@ export function forecast(
     const qty = quantity(row.qty);
     return total === null || qty === null ? null : total + qty;
   }, 0);
-  return calendar.map(({ date, month, versions }, index) => {
+  return calendar.map(({ date, month, versions, planDays }, index) => {
     const available = plans.filter((r) => r.base === item.base && r.plan_month === month);
     const version = versions.find((v) => available.some((r) => r.version_name === v));
     const rows = available.filter((r) => matches(r) && version && r.version_name === version);
-    const demand = rows.length === 1 ? quantity(rows[0].daily_demand) : null;
+    const demand = rows.length === 1 ? planDailyDemand(rows[0].monthly_demand, planDays) : null;
     const orders = production.filter(
       (r) => matches(r) && r.production_day === date.replaceAll('-', ''),
     );

@@ -15,7 +15,35 @@ const bases = new Map([
   ['5001', '遂平'],
   ['S101', '郑州'],
 ]);
-const candidatesSql = `WITH current_batch AS (
+const candidatesSql = `WITH plan_revisions AS (
+ SELECT t.belong_base AS base,
+ MAX(CASE WHEN t.inventory_version=:gea_p10 THEN t.start_date END) AS preferred_date,
+ MAX(CASE WHEN t.inventory_version=:gea_p11 THEN t.start_date END) AS fallback_date
+ FROM agents_scm_goods_inventory_turnover_data_m AS t
+ WHERE t.year_month=:gea_p8 AND t.belong_base IN (:gea_p1)
+ AND t.start_date <> '' AND t.start_date <= :gea_p9 AND NULLIF(TRIM(t.material_code), '') IS NOT NULL
+ AND t.inventory_version IN (:gea_p10,:gea_p11)
+ GROUP BY t.belong_base
+), selected_plan AS (
+ SELECT r.base AS base, CASE WHEN r.preferred_date IS NOT NULL THEN :gea_p10 ELSE :gea_p11 END AS plan_version,
+ COALESCE(r.preferred_date,r.fallback_date) AS revision FROM plan_revisions AS r
+), inputs AS (
+ SELECT t.belong_base AS base,t.material_code AS sku,CASE WHEN t.inventory_version = '月初' THEN t.main_sales_plan_v1
+      WHEN t.inventory_version = '纠偏' THEN t.main_sales_plan_adj
+      WHEN t.inventory_version = '滚动' THEN t.roll_sales_plan ELSE NULL END AS sales_plan,
+    CASE WHEN t.inventory_version = '月初' THEN t.transfer_out_plan_v1
+      WHEN t.inventory_version = '纠偏' THEN t.transfer_out_plan_adj
+      WHEN t.inventory_version = '滚动' THEN t.transfer_out_plan_roll ELSE NULL END AS transfer_plan
+ FROM agents_scm_goods_inventory_turnover_data_m AS t INNER JOIN selected_plan AS v
+ ON t.belong_base=v.base AND t.inventory_version=v.plan_version AND t.start_date=v.revision
+ WHERE t.year_month=:gea_p8 AND t.belong_base IN (:gea_p1) AND t.material_code IN (:gea_p2)
+), demand_plan AS (
+ SELECT i.base AS base,i.sku AS sku, CASE WHEN MIN(COALESCE(i.sales_plan,0))=MAX(COALESCE(i.sales_plan,0))
+ AND MIN(COALESCE(i.transfer_plan,0))=MAX(COALESCE(i.transfer_plan,0))
+ AND MIN(COALESCE(i.sales_plan,0))>=0 AND MIN(COALESCE(i.transfer_plan,0))>=0
+ THEN MAX(COALESCE(i.sales_plan,0)) + 0.5 * MAX(COALESCE(i.transfer_plan,0)) END AS monthly_demand
+ FROM inputs AS i GROUP BY i.base,i.sku
+), current_batch AS (
 SELECT m.inv_batch_id AS batch_id,
   MAX(m.inv_business_date) AS business_date,
   MAX(m.stock_date) AS stock_date,
@@ -41,11 +69,13 @@ FROM agents_inv_base_sku_day AS m
 INNER JOIN current_batch AS b ON m.inv_batch_id = b.batch_id
   AND m.stock_date = b.stock_date AND m.month = b.target_month
   AND m.inv_variant_id = CONCAT('BASE_STOCK:', b.default_inventory_version)
+LEFT JOIN demand_plan AS p ON p.base=m.belong_base AND p.sku=m.sku
 WHERE b.plan_scope_locked = 1 AND b.business_date <= :gea_p3
   AND m.belong_base IN (:gea_p1) AND m.sku IN (:gea_p2)
  AND (m.stock_source_rows = 0 OR m.target_source_rows = 0
     OR m.inventory IS NULL OR m.target IS NULL OR m.daily_demand IS NULL OR m.daily_demand <= 0
-    OR CAST(m.inventory AS DECIMAL(38, 1)) >= CAST(m.daily_demand AS DECIMAL(30, 11)) * :gea_p7)
+    OR p.monthly_demand IS NULL OR p.monthly_demand <= 0
+    OR CAST(m.inventory AS DECIMAL(38, 1)) * :gea_p12 >= p.monthly_demand * :gea_p7)
   AND (m.stock_source_rows > 0 OR m.target_source_rows > 0)
 ORDER BY m.belong_base, m.sku LIMIT 200`;
 const shanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' });
@@ -106,6 +136,9 @@ export function createSapProxy({ environment, geaBase, sap }, request = fetch) {
   }
   async function candidates(session, items) {
     const today = shanghai.format(new Date());
+    const date = new Date(today);
+    const next = date.getUTCDate() > 20;
+    const end = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + (next ? 2 : 1), 0));
     const response = await request(geaBase + '/ai/gateway/sql/execute', {
       method: 'POST',
       headers: {
@@ -121,6 +154,11 @@ export function createSapProxy({ environment, geaBase, sap }, request = fetch) {
           gea_p1: [...new Set(items.map((item) => item.base))],
           gea_p2: [...new Set(items.map((item) => item.sku))],
           gea_p3: today,
+          gea_p8: end.toISOString().slice(0, 7) + '-01',
+          gea_p9: today.replaceAll('-', ''),
+          gea_p10: next ? '月初' : '纠偏',
+          gea_p11: next ? '滚动' : '月初',
+          gea_p12: end.getUTCDate(),
           gea_p7: [22, 21, 20, 19, 25, 24, 23][new Date(today).getUTCDay()],
         },
         includeTotal: false,

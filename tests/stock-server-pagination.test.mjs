@@ -708,7 +708,9 @@ test('正式 SAP 清单按实际库存与当日门槛分页，允许新增物料
             material_name: '测试',
             category: '面点',
             inventory: n < 200 ? 40 : 30,
-            daily_demand: 2,
+            target_daily_demand: 2,
+            monthly_demand: 62,
+            plan_version: '月初',
             target: n === 200 ? null : 2,
             stock_source_rows: 1,
             target_source_rows: 1,
@@ -768,16 +770,23 @@ test('基地冻结候选跟随基地库存的发布批次和月初回退版本',
             base: '华东',
             sku: '10000055',
             inventory: 10,
-            daily_demand: 2,
+            target_daily_demand: 2,
+            monthly_demand: 62,
+            plan_version: '月初',
             target: 20,
             target_source_rows: 1,
             stock_source_rows: 1,
           },
         ]);
       }
-      if (queryId === 'snapshot.page.base-stock.count') return response([{ total: 1 }]);
+      if (['snapshot.page.base-stock.count', 'snapshot.turnover-stock.count'].includes(queryId))
+        return response([{ total: 1 }]);
       assert.ok(
-        ['snapshot.page.base-stock', 'snapshot.page.sku-detail.atomic'].includes(queryId),
+        [
+          'snapshot.turnover-stock',
+          'snapshot.page.base-stock',
+          'snapshot.page.sku-detail.atomic',
+        ].includes(queryId),
         queryId,
       );
       return response([
@@ -788,6 +797,9 @@ test('基地冻结候选跟随基地库存的发布批次和月初回退版本',
           effective_version: '月初',
           inventory: 31964,
           daily_demand: 1290.32,
+          target_daily_demand: 1290.32,
+          monthly_demand: 40000,
+          plan_version: '月初',
           target: 15483.87,
           final_target: 15483.87,
           target_source_rows: 1,
@@ -844,16 +856,20 @@ test('冻结清单使用上海业务日期的星期门槛，保留周转缺值�
     base: '华东',
     sku: '0012',
     inventory: 240,
-    daily_demand: 10,
+    monthly_demand: 310,
+    target_daily_demand: 10,
     target: 300,
     effective_version: '滚动',
   };
   const threshold = freezeThreshold('2026-12-11');
-  const [row] = turnoverCandidate(fact, threshold);
+  const [row] = turnoverCandidate(fact, threshold, 31);
   assert.equal(row.days, 24);
   assert.equal(row.targetDays, 30);
   assert.equal(row.sku, '0012');
-  assert.equal(turnoverCandidate({ ...fact, inventory: 239.999, target: 20 }, threshold).length, 0);
+  assert.equal(
+    turnoverCandidate({ ...fact, inventory: 239.999, target: 20 }, threshold, 31).length,
+    0,
+  );
   assert.equal(
     turnoverCandidate(
       {
@@ -863,24 +879,67 @@ test('冻结清单使用上海业务日期的星期门槛，保留周转缺值�
         target: 20,
       },
       threshold,
+      31,
     ).length,
     0,
   );
-  for (const daily_demand of [null, '', 0, -1]) {
-    const [missing] = turnoverCandidate({ ...fact, daily_demand }, threshold);
+  for (const monthly_demand of [null, '', 0, -1]) {
+    const [missing] = turnoverCandidate({ ...fact, monthly_demand }, threshold, 31);
     assert.equal(missing.days, null);
-    assert.equal(missing.targetDays, null);
+    assert.equal(missing.targetDays, 30);
+    assert.equal(
+      turnoverCandidate({ ...fact, target_daily_demand: monthly_demand }, threshold, 31)[0]
+        .targetDays,
+      null,
+    );
   }
   assert.equal(
-    turnoverCandidate({ ...fact, inventory: 0, stock_source_rows: 0 }, threshold)[0].days,
+    turnoverCandidate({ ...fact, inventory: 0, stock_source_rows: 0 }, threshold, 31)[0].days,
     null,
   );
   assert.equal(
-    turnoverCandidate({ ...fact, inventory: 100, target: 0, target_source_rows: 0 }, threshold)[0]
-      .targetDays,
+    turnoverCandidate(
+      { ...fact, inventory: 100, target: 0, target_source_rows: 0 },
+      threshold,
+      31,
+    )[0].targetDays,
     null,
   );
-  const [corrected] = turnoverCandidate({ ...fact, target: 0, target_source_rows: 1 }, threshold);
+  const [corrected] = turnoverCandidate(
+    { ...fact, target: 0, target_source_rows: 1 },
+    threshold,
+    31,
+  );
   assert.equal(corrected.targetDays, 0);
   assert.equal(corrected.gap, 240);
+});
+
+test('展望按计划月日均计算，目标仍使用独立日均，星期门槛使用未舍入的天数', () => {
+  const east = turnoverCandidate(
+    {
+      sku: '10000055',
+      inventory: 32010,
+      monthly_demand: 40000,
+      target: 15070.2,
+      target_daily_demand: 767.16,
+    },
+    20,
+    31,
+  )[0];
+  assert.equal(east.demand.toFixed(2), '1290.32');
+  assert.equal(east.days.toFixed(2), '24.81');
+  assert.equal(east.targetDays.toFixed(2), '19.64');
+  const zhengzhou = {
+    sku: '10005604',
+    inventory: 4724,
+    monthly_demand: 8000,
+    target: 3096.77,
+    target_daily_demand: 514.03,
+  };
+  assert.equal(turnoverCandidate(zhengzhou, null, 31)[0].days.toFixed(2), '18.31');
+  assert.deepEqual(turnoverCandidate(zhengzhou, 20, 31), []);
+  assert.deepEqual(
+    turnoverCandidate({ ...zhengzhou, inventory: 199.99, monthly_demand: 310 }, 20, 31),
+    [],
+  );
 });
