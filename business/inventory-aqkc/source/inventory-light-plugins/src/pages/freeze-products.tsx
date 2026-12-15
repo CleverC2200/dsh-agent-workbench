@@ -308,12 +308,14 @@ export function FreezeProducts({
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [filters, setFilters] = useState(emptyFilters);
+  const [checked, setChecked] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(10);
   const [pending, setPending] = useState<{
     action: FreezeAction;
     items: FreezeItem[];
     batchDay: string;
+    source?: ReadySnapshot;
   }>();
   const [writing, setWriting] = useState(false);
   const writingRef = useRef(false);
@@ -532,6 +534,31 @@ export function FreezeProducts({
     return next;
   };
   const loading = bases.length ? !data && !error : scopeLoading;
+  const showBatch = Boolean(
+    data?.catalogMode && changeSapStatus && useLiveStatus && filters.skus.length > 1,
+  );
+  const filtersChanged =
+    base !== filters.base ||
+    state !== filters.state ||
+    !!query.trim() ||
+    selected.length !== filters.skus.length ||
+    selected.some((sku, i) => sku !== filters.skus[i]);
+  const batchDisabled = writing || statusPending || statuses?.failed || filtersChanged;
+  const eligible = new Map<string, FreezeItem[]>();
+  if (showBatch && !batchDisabled) {
+    for (const row of visibleRows) {
+      if (!filters.skus.includes(row.sku)) continue;
+      const key = stockKey(row);
+      const group = freezeGroups(row, statuses?.rows.get(key)?.plants).find(
+        (group) => group.action === 'unfreeze',
+      );
+      if (group) eligible.set(key, group.items);
+    }
+  }
+  const checkedItems = checked.flatMap((key) => eligible.get(key) ?? []);
+  useEffect(() => {
+    setChecked([]);
+  }, [data, filters, pageNumber, size, filtersChanged, writing]);
   const batchItems = (batch?.rows ?? [])
     .filter(
       (row) =>
@@ -549,11 +576,12 @@ export function FreezeProducts({
   const confirm = (action: FreezeAction, items: FreezeItem[]) => {
     if (writingRef.current || !items.length) return;
     const batchDay = batch?.batchDay ?? (changeSapStatus && data?.date);
-    if (batchDay) setPending({ action, items, batchDay });
+    if (batchDay)
+      setPending({ action, items, batchDay, source: data?.catalogMode ? data : undefined });
   };
-  const apply = async ({ action, items, batchDay }: NonNullable<typeof pending>) => {
+  const apply = async ({ action, items, batchDay, source }: NonNullable<typeof pending>) => {
     if ((!operations && !changeSapStatus) || writingRef.current) return;
-    if ((batch?.batchDay ?? data?.date) !== batchDay) {
+    if ((batch?.batchDay ?? data?.date) !== batchDay || (source && source !== data)) {
       setFailures(['冻结清单已换批，请按当前清单重新选择。']);
       return;
     }
@@ -654,26 +682,28 @@ export function FreezeProducts({
         </label>
         <div className="freeze-sku-search">
           <label htmlFor={queryId}>产品编码</label>
-          <input
-            id={queryId}
-            name="sku"
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                search();
-              }
-            }}
-            autoCapitalize="none"
-            spellCheck={false}
-            list={suggestionsId}
-            value={query}
-            placeholder="支持输入多个sku或以、隔开输入"
-            onChange={(e) => {
-              const value = e.target.value;
-              if (suggestions.includes(value) || /[、，,\s]$/u.test(value)) choose(tokens(value));
-              else setQuery(value);
-            }}
-          />
+          <span className="freeze-sku-input">
+            <input
+              id={queryId}
+              name="sku"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  search();
+                }
+              }}
+              autoCapitalize="none"
+              spellCheck={false}
+              list={suggestionsId}
+              value={query}
+              placeholder="多个 SKU 用逗号隔开"
+              onChange={(e) => {
+                const value = e.target.value;
+                if (suggestions.includes(value) || /[、，,\s]$/u.test(value)) choose(tokens(value));
+                else setQuery(value);
+              }}
+            />
+          </span>
         </div>
         <datalist id={suggestionsId}>
           {suggestions.map((sku) => (
@@ -710,6 +740,17 @@ export function FreezeProducts({
         <button type="button" onClick={reset}>
           重置
         </button>
+        {showBatch && (
+          <button
+            type="button"
+            className="freeze-action"
+            data-action="unfreeze"
+            disabled={!checkedItems.length}
+            onClick={() => confirm('unfreeze', checkedItems)}
+          >
+            批量解冻
+          </button>
+        )}
         {selected.length > 1 && !data?.catalogMode && (
           <button
             type="button"
@@ -758,9 +799,11 @@ export function FreezeProducts({
         {statusScopeTooBroad && (
           <p>请缩小范围至 {maxStatusFilterRows} 条以内，再按 SAP 状态筛选。</p>
         )}
-        {statusPending && (
+        {showBatch && (
           <p>
-            <progress aria-label="正在查询 SAP 状态" /> 正在查询 SAP 状态
+            {filtersChanged
+              ? '筛选条件已变化，请重新查询。'
+              : '仅可勾选本页精确匹配且有权解冻的已冻结产品，翻页或重新查询将清空勾选。'}
           </p>
         )}
         {statuses?.failed && <p>SAP 状态查询失败，可重新点击查询。</p>}
@@ -788,7 +831,7 @@ export function FreezeProducts({
         tabIndex={0}
         role="region"
         aria-label="周转产品明细，可横向滚动"
-        aria-busy={loading}
+        aria-busy={loading || statusPending}
       >
         <table>
           <thead>
@@ -819,7 +862,25 @@ export function FreezeProducts({
             ) : (
               visibleRows.map((row) => (
                 <tr key={row.plant ? keyOf(row) : JSON.stringify([row.base, row.sku])}>
-                  <th scope="row">{row.base}</th>
+                  <th scope="row">
+                    {showBatch && (
+                      <input
+                        className="freeze-check"
+                        type="checkbox"
+                        aria-label={`选择解冻 ${row.base} ${row.sku}`}
+                        disabled={!eligible.has(stockKey(row))}
+                        checked={eligible.has(stockKey(row)) && checked.includes(stockKey(row))}
+                        onChange={(event) => {
+                          const key = stockKey(row);
+                          const on = event.currentTarget.checked;
+                          setChecked((current) =>
+                            on ? [...current, key] : current.filter((value) => value !== key),
+                          );
+                        }}
+                      />
+                    )}
+                    {row.base}
+                  </th>
                   <td>{row.sku}</td>
                   <td>{row.name || '—'}</td>
                   <td>
@@ -860,6 +921,7 @@ export function FreezeProducts({
                         ({ action, items }) => (
                           <button
                             key={action}
+                            data-action={action}
                             className="freeze-action"
                             type="button"
                             disabled={writing}
@@ -873,6 +935,7 @@ export function FreezeProducts({
                     ) : (
                       <button
                         className="freeze-action"
+                        data-action={row.sapState === 'frozen' ? 'unfreeze' : 'freeze'}
                         type="button"
                         disabled={
                           !operations ||
@@ -957,7 +1020,7 @@ export function FreezeProducts({
             <ul className="freeze-confirm-items">
               {pending.items.map((entry) => (
                 <li key={keyOf(entry)}>
-                  {entry.plant} / {entry.sku}
+                  {entry.base} {entry.plant} / {entry.sku}
                 </li>
               ))}
             </ul>
