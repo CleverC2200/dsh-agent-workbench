@@ -71,6 +71,7 @@ export type ProductFilters = {
   level: number;
 };
 export type Observation = {
+  planVersion?: string;
   value: number | null;
   date?: string;
   details?: readonly (readonly [string, number | null])[];
@@ -818,24 +819,34 @@ export function observe(
   if (key === 'planning') {
     const rows = pick(key);
     const inbound = known(rows, 'inbound_qty');
-    const planned = known(rows, 'adjusted_plan_qty');
+    const planned = known(
+      rows.map((row) => ({
+        qty: Number(row.use_adjusted ?? 1) === 1 ? row.adjusted_plan_qty : row.initial_plan_qty,
+      })),
+      'qty',
+    );
+    const versions = new Set(
+      rows.map((row) => (Number(row.use_adjusted ?? 1) === 1 ? '纠偏' : '月初')),
+    );
+    const version = versions.size > 1 ? '分基地选版' : [...versions][0];
     return {
+      planVersion: version,
       value: (known(rows, 'invalid') ?? 0) === 0 ? ratio(inbound, planned) : null,
       date: cut(rows),
       details: [
         ['实际入库量', inbound],
-        ['纠偏生产计划量', planned],
+        ['生产计划量', planned],
       ],
       note:
         period.view !== 'month'
           ? '生产规划达成率按月统计'
           : planned === 0
-            ? '当月纠偏生产计划量为 0，无法计算达成率'
+            ? '当月生产计划量为 0，无法计算达成率'
             : planned === null
-              ? '缺当月纠偏生产计划量'
+              ? '缺当月生产计划量'
               : (known(rows, 'invalid') ?? 0) > 0
                 ? '入库或计划明细不完整，无法计算达成率'
-                : '按期间入库累计与月纠偏计划计算',
+                : `累计入库量 ÷ 月生产计划量（${version}）`,
     };
   }
   if (key === 'openQuantity' || key === 'openShortage') {

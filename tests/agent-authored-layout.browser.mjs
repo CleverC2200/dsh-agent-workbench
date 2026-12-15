@@ -3233,6 +3233,14 @@ test('APS 汤圆订制看板独立取数，确认切换后才加载下一模块'
   await expect(dashboard.getByRole('row', { name: /汤圆/ }).first()).toContainText('90.00%');
   await dashboard.getByRole('tab', { name: '基地维度', exact: true }).click();
   await expect(dashboard.getByRole('row', { name: /华东/ })).toContainText('90.00%');
+  await dashboard.getByRole('button', { name: '展开华东', exact: true }).click();
+  await expect(dashboard.getByRole('button', { name: '折叠华东', exact: true })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await expect(
+    dashboard.locator('.lantern-sales-detail-table tr[data-depth="1"]').first(),
+  ).toContainText('汤圆');
   await dashboard.getByRole('tab', { name: '品类维度', exact: true }).click();
   const skuBox = dashboard.getByRole('searchbox', { name: 'SKU', exact: true });
   await skuBox.fill('sku-A-000');
@@ -3492,6 +3500,11 @@ test('APS 汤圆销售预算和提报在同一份清单显示组织和商品数�
     await organization.getByRole('button', { name: '展开基础', exact: true }).click();
     await expect(organization.getByRole('row', { name: /TY01/ })).toContainText(value);
     await expect(organization.getByRole('button', { name: '折叠上海组' })).toHaveCount(1);
+    const search = organization.getByRole('searchbox', { name: 'SKU', exact: true });
+    await search.fill('没有这个汤圆');
+    await expect(organization.getByText('未找到匹配的商品。')).toBeVisible();
+    await search.fill('TY01');
+    await expect(organization.getByRole('row', { name: /TY01/ })).toContainText(value);
   }
   assert.ok(calls.some(({ queryId }) => queryId === 'lantern.sales-org-budget'));
   assert.deepEqual(errors, []);
@@ -4111,3 +4124,58 @@ for (const width of [1280, 760])
     }
     assert.deepEqual(errors, []);
   });
+
+test('APS 汤圆生产规划按基地选版，展开和切换时保留正确维度', async (t) => {
+  const { frame, errors } = await mount(t, 'apsplan', 1280, ({ queryId }, result) => {
+    if (queryId === 'lantern.planning') {
+      const common = { ...result.rows[0], month: '202610', category: '汤圆', invalid: 0 };
+      result.rows = [
+        {
+          ...common,
+          base: '华东',
+          item: '甲',
+          inbound_qty: 25,
+          adjusted_plan_qty: 50,
+          initial_plan_qty: 100,
+          use_adjusted: 1,
+        },
+        {
+          ...common,
+          base: '华东',
+          item: '乙',
+          inbound_qty: 5,
+          adjusted_plan_qty: 0,
+          initial_plan_qty: 50,
+          use_adjusted: 1,
+        },
+        {
+          ...common,
+          base: '郑州',
+          item: '甲',
+          inbound_qty: 10,
+          adjusted_plan_qty: 0,
+          initial_plan_qty: 150,
+          use_adjusted: 0,
+        },
+      ];
+    }
+    return result;
+  });
+  await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
+  const dash = frame.locator('.lantern-dashboard');
+  const tab = (name) => dash.getByRole('tab', { name, exact: true }).click();
+  await tab('生产供应链');
+  await expect(dash.locator('[data-metric="生产规划达成率"]')).toContainText('20.00');
+  await tab('基地维度');
+  await tab('生产规划达成率');
+  const table = dash.locator('.lantern-sales-detail-table');
+  await expect(table.getByRole('row', { name: /华东/ })).toContainText('60.00%');
+  await expect(table.getByRole('row', { name: /华东/ })).toContainText('纠偏');
+  await expect(table.getByRole('row', { name: /郑州/ })).toContainText('月初');
+  await table.getByRole('button', { name: '展开郑州', exact: true }).click();
+  await expect(table.locator('tr[data-depth="1"]').first()).toContainText('6.67%');
+  await expect(table.getByRole('button', { name: '展开华东', exact: true })).toBeVisible();
+  await tab('品类维度');
+  await expect(table.getByRole('row', { name: /^汇总/ })).toContainText('20.00');
+  assert.deepEqual(errors, []);
+});

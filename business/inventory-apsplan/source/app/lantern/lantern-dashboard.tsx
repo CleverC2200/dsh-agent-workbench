@@ -62,6 +62,7 @@ type Metric = {
   unit?: string;
   status?: Status;
   comparisonMessage?: string;
+  planVersion?: string;
   valueDetails?: readonly Note[];
   notes?: readonly Note[];
   snapshot?: { date: string; source: string };
@@ -195,6 +196,7 @@ function metricValue(definition: MetricDefinition, observation: Observation): Me
   return {
     ...definition,
     amount: value,
+    planVersion: observation.planVersion,
     value: value === null ? '-' : displayNumber(value / valueScale(definition.unit)),
     unit: definition.unit,
     status:
@@ -203,8 +205,8 @@ function metricValue(definition: MetricDefinition, observation: Observation): Me
         ? failed
           ? ['查询失败', 'warning']
           : definition.key === 'planning' &&
-              details?.some(([label, amount]) => label === '纠偏生产计划量' && amount === 0)
-            ? ['纠偏计划为零', 'neutral']
+              details?.some(([label, amount]) => label === '生产计划量' && amount === 0)
+            ? ['计划为零', 'neutral']
             : ['无数据', 'neutral']
         : stale
           ? ['上次快照', 'warning']
@@ -564,7 +566,7 @@ function MetricCard({
             <span>
               {metric.comparisonMessage ?? (expanded ? '暂无对比数据' : '展开查看同期对比')}
             </span>
-            <span>-</span>
+            <span>{metric.comparisonMessage ? '不适用' : '—'}</span>
           </p>
         )}
         {(snapshot || metric.mesDate) && (
@@ -1563,6 +1565,7 @@ function rowCells(
       risk,
       mesDate: metric.mesDate,
     });
+    if (data.planVersion) values.set('计划版本', { value: data.planVersion });
     values.set('达成状态', { value: metric.status?.[0] ?? (data.value === null ? '-' : '无目标') });
     values.set('风险状态', { value: risk ?? '-', risk });
     if (definition.detailUnit && data.details) {
@@ -1602,7 +1605,7 @@ function ProductDetailTable({
   loading,
   targets = salesTargets,
   summary,
-  baseRows = false,
+
   organizationLabel,
   emptyText,
   cells,
@@ -1616,7 +1619,7 @@ function ProductDetailTable({
   loading: boolean;
   targets?: ReadonlyMap<string, string>;
   summary?: ReadonlyMap<string, React.ReactNode>;
-  baseRows?: boolean;
+
   organizationLabel?: '基地' | '分仓' | '客户';
   emptyText?: string;
   cells?: (path: readonly string[]) => ReturnType<typeof rowCells>;
@@ -1646,18 +1649,16 @@ function ProductDetailTable({
             rows.map(({ node, path, level, expanded, levelLabel }) => {
               const values = cells?.(path);
               const rowLevel = levelLabel ?? productLevels[level];
-              const label = baseRows
-                ? `查看${node.name}品类`
-                : `${expanded ? '折叠' : '展开'}${node.name}`;
+              const label = `${expanded ? '折叠' : '展开'}${node.name}`;
               return (
                 <tr key={JSON.stringify(path)} data-depth={level}>
                   <th scope="row">
                     <div className="lantern-sales-org" style={{ paddingInlineStart: level * 16 }}>
-                      {baseRows || expanded !== undefined ? (
+                      {expanded !== undefined ? (
                         <button
                           type="button"
                           aria-label={label}
-                          aria-expanded={baseRows ? undefined : expanded}
+                          aria-expanded={expanded}
                           onClick={() => onDrill(path)}
                         >
                           {expanded ? (
@@ -1962,6 +1963,7 @@ function useProductFilters(
   onClearBase?: () => void,
   optionCategories = categories,
   optionsStatus?: string,
+  expandRoot = false,
 ) {
   const [filters, setFilters] = useState(emptyProductFilters);
   const [expanded, setExpanded] = useState<ReadonlyMap<string, boolean>>(() => new Map());
@@ -2001,7 +2003,10 @@ function useProductFilters(
     for (const item of siblings) {
       if (!matched(item.node, level)) continue;
       const expandable = level === 0 || Boolean(item.node.children?.length);
-      const open = expandable && (expanded.get(JSON.stringify(item.path)) ?? level < filterDepth);
+      const open =
+        expandable &&
+        (expanded.get(JSON.stringify(item.path)) ??
+          (level < filterDepth || (level === 0 && expandRoot)));
       rows.push({ ...item, level, expanded: expandable ? open : undefined });
       if (open) append(childProductRows([item]), level + 1);
     }
@@ -2121,7 +2126,9 @@ function ProductMetricList({
   const [expandedCustomer, setExpandedCustomer] = useState('');
   const [product, setProduct] = useState(emptyProductFilters);
   const customerView = inventoryScope === 'customer';
-  const directory = useInventoryFilterDirectory(module === 'inventory');
+  const directory = useInventoryFilterDirectory(true);
+  const [expandedBase, setExpandedBase] = useState('');
+  const currentBase = base || expandedBase;
   const { classification, series, group, sku } = product;
   const customerSkus = useMemo(() => {
     if (!customerView || !(classification || series || group.trim() || sku.trim())) return;
@@ -2172,7 +2179,7 @@ function ProductMetricList({
     inventoryScope,
     categoryView,
     warehouseView,
-    warehouseCode: warehouseView ? base : undefined,
+    warehouseCode: warehouseView ? currentBase : undefined,
     customerSkus,
     customerCode: customerView ? expandedCustomer : undefined,
     only: active?.key,
@@ -2207,10 +2214,14 @@ function ProductMetricList({
   const bases = optionRows(organizationOptions);
   const customerOptions = [...customers];
   const categories = useMemo(() => {
-    if ((byBase && !base) || (customerView && !expandedCustomer)) return emptyProductCategories;
+    if (
+      (byBase && !currentBase && !classification && !series && !group.trim() && !sku.trim()) ||
+      (customerView && !expandedCustomer)
+    )
+      return emptyProductCategories;
     const rows = buildProductTree(
       productFacts(tableFacts, keys, {
-        base: base || undefined,
+        base: currentBase || undefined,
         customer: expandedCustomer || undefined,
       }),
     );
@@ -2219,7 +2230,11 @@ function ProductMetricList({
     tableFacts,
     module,
     inventoryScope,
-    base,
+    currentBase,
+    classification,
+    series,
+    group,
+    sku,
     byBase,
     customerView,
     expandedCustomer,
@@ -2236,11 +2251,12 @@ function ProductMetricList({
           next.sku !== sku)
       )
         setCustomerPage(0);
+      if (next.classification || next.series || next.group || next.sku) setExpandedBase('');
       setProduct(next);
     },
     byBase && base ? () => setBase('') : undefined,
-    module === 'inventory' && !directory?.failed ? (directory?.options ?? []) : categories,
-    module === 'inventory' && !directory
+    directory?.options.length ? directory.options : categories,
+    !directory
       ? '正在读取分类和系列…'
       : directory?.failed
         ? '商品目录读取失败，可刷新重试'
@@ -2257,7 +2273,7 @@ function ProductMetricList({
     needsDetail ? product : undefined,
     false,
     categoryView,
-    { warehouseView, warehouseCode: warehouseView ? base || undefined : undefined },
+    { warehouseView, warehouseCode: warehouseView ? currentBase || undefined : undefined },
   );
   const customerHistory = useHistoricalFacts(
     period,
@@ -2298,7 +2314,7 @@ function ProductMetricList({
         ...(showsAssessment(active.name) ? [{ label: '目标', targetFor: active.name }] : []),
         { label: active.name },
         ...(active.key === 'planning'
-          ? [{ label: '实际入库量' }, { label: '纠偏生产计划量' }]
+          ? [{ label: '实际入库量' }, { label: '生产计划量' }, { label: '计划版本' }]
           : []),
         ...(showsAssessment(active.name) ? [{ label: '达成状态' }, { label: '风险状态' }] : []),
         ...comparisons.map((label) => ({ label })),
@@ -2337,6 +2353,7 @@ function ProductMetricList({
 
   if (summaryActive) {
     for (const [name, value] of summaryActive.valueDetails ?? []) summary.set(name, value);
+    if (summaryActive.planVersion) summary.set('计划版本', summaryActive.planVersion);
     const status = summaryActive.status?.[0];
     summary.set('达成状态', status ?? (summaryActive.value === '-' ? '无数据' : '无目标'));
     summary.set(
@@ -2377,8 +2394,17 @@ function ProductMetricList({
   }
 
   function selectBase(name: string) {
+    setExpandedBase('');
     setBase(name);
     products.reset();
+  }
+
+  function selectMetric(index: number) {
+    if (index === selected) return;
+    setSelected(index);
+    selectBase('');
+    setExpandedCustomer('');
+    setCustomerPage(0);
   }
 
   function switchDimension(index: number) {
@@ -2438,7 +2464,7 @@ function ProductMetricList({
           aria-label="清单指标"
           style={{ '--lantern-list-tabs': labels.length } as CSSProperties}
           onKeyDown={(event) =>
-            selectTabWithKeyboard(event, selected, labels.length, setSelected, false)
+            selectTabWithKeyboard(event, selected, labels.length, selectMetric, false)
           }
         >
           {labels.map((label, index) => (
@@ -2450,7 +2476,7 @@ function ProductMetricList({
               aria-controls={`${id}-metric-panel`}
               aria-selected={index === selected}
               tabIndex={index === selected ? 0 : -1}
-              onClick={() => setSelected(index)}
+              onClick={() => selectMetric(index)}
             >
               {label}
             </button>
@@ -2515,7 +2541,6 @@ function ProductMetricList({
             role={canBrowseBases ? 'tabpanel' : undefined}
             aria-labelledby={canBrowseBases ? `${id}-dimension-${dimension}` : undefined}
           >
-            {(history.busy || customerHistory.busy) && <p role="status">正在读取清单同期数据…</p>}
             {(categoryView || warehouseView || needsDetail) &&
               [...Object.values(aggregateFacts), ...Object.values(tableFacts)].some(
                 (source) => source.status === 'failed',
@@ -2531,8 +2556,8 @@ function ProductMetricList({
               category={[byBase ? base : '', products.tableProps.category]
                 .filter(Boolean)
                 .join(' / ')}
-              loading={listBusy}
-              baseRows={showBaseRows}
+              loading={listBusy || history.busy || customerHistory.busy}
+
               organizationLabel={customerView ? '客户' : byBase ? organizationLabel : undefined}
               emptyText={customerView ? '当前范围内没有匹配的客户。' : undefined}
               cells={(path) =>
@@ -2540,13 +2565,15 @@ function ProductMetricList({
                   active
                     ? definitions.filter((definition) => definition.key === active.key)
                     : definitions,
-                  path.length > (customerView ? 2 : 1) ? tableFacts : aggregateFacts,
+                  path.length > (customerView || showBaseRows ? 2 : 1)
+                    ? tableFacts
+                    : aggregateFacts,
                   period,
                   customerView
                     ? { customer: path[0], product: path.length > 1 ? path.slice(1) : undefined }
                     : showBaseRows
-                      ? { base: path[0] }
-                      : { base: base || undefined, product: path },
+                      ? { base: path[0], product: path.length > 1 ? path.slice(1) : undefined }
+                      : { base: currentBase || undefined, product: path },
                   inventoryScope,
                   customerView
                     ? path[0] === expandedCustomer
@@ -2557,13 +2584,34 @@ function ProductMetricList({
               }
               {...(showBaseRows
                 ? {
-                    rows: bases.map(({ id, name }) => ({
-                      node: { name, code: id === name ? undefined : id },
-                      path: [id],
-                      level: 0,
-                      levelLabel: organizationLabel,
-                    })),
-                    onDrill: ([name]) => selectBase(name),
+                    rows: bases.flatMap(({ id, name }) => {
+                      const open = expandedBase === id;
+                      const parent: VisibleProductRow = {
+                        node: { name, code: id === name ? undefined : id },
+                        path: [id],
+                        level: 0,
+                        levelLabel: organizationLabel,
+                        expanded: open,
+                      };
+                      return open
+                        ? [
+                            parent,
+                            ...products.tableProps.rows.map((item) => ({
+                              ...item,
+                              path: [id, ...item.path],
+                              level: item.level + 1,
+                              levelLabel: productLevels[item.level],
+                            })),
+                          ]
+                        : [parent];
+                    }),
+                    onDrill: ([name, ...path]) => {
+                      if (path.length) products.tableProps.onDrill(path);
+                      else {
+                        products.reset();
+                        setExpandedBase(name === expandedBase ? '' : name);
+                      }
+                    },
                   }
                 : {})}
               {...(customerView
@@ -2630,9 +2678,30 @@ function SalesGroupProducts({
     { orgPath },
   );
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [filters, setFilters] = useState(emptyProductFilters);
+  const directoryRows = useMemo(
+    () => buildProductTree(productFacts(current.facts, [source])),
+    [current.facts, source],
+  );
+  const productsFilter = useProductFilters(directoryRows, (next) => {
+    setFilters(next);
+    setExpanded(new Set());
+  });
+  const matchesProduct = (row: ReturnType<typeof productFacts>[number]) => {
+    const [, grade, item, material, code] = productPath(row);
+    return (
+      (!filters.classification || filters.classification === grade) &&
+      (!filters.series || filters.series === item) &&
+      searchText(material).includes(searchText(filters.group)) &&
+      (!filters.sku ||
+        searchText(code ?? '').includes(searchText(filters.sku)) ||
+        searchText(String(row.material_name ?? '')).includes(searchText(filters.sku)))
+    );
+  };
   const classes = useMemo(() => {
     const result = new Map<string, Map<string, string>>();
     for (const row of productFacts(current.facts, [source])) {
+      if (!matchesProduct(row)) continue;
       const label = productPath(row)[1];
       const sku = String(row.sku || '');
       if (!sku) continue;
@@ -2641,17 +2710,30 @@ function SalesGroupProducts({
       result.set(label, products);
     }
     return result;
-  }, [current.facts, source]);
+  }, [current.facts, source, filters]);
   const definitions = sales.filter((item) => item.key === metric);
+  const filterFacts = (facts: LanternFacts): LanternFacts => {
+    const selected = facts[source];
+    return productsFilter.filtering && selected?.status === 'ready'
+      ? { ...facts, [source]: { ...selected, rows: selected.rows.filter(matchesProduct) } }
+      : facts;
+  };
+  const filteredHistory = productsFilter.filtering
+    ? {
+        ...history,
+        entries: history.entries.map((entry) => ({ ...entry, facts: filterFacts(entry.facts) })),
+      }
+    : history;
+  const filteredFacts = filterFacts(current.facts);
   function cells(scope: Scope) {
-    const values = rowCells(definitions, current.facts, period, scope, undefined, history);
+    const values = rowCells(definitions, filteredFacts, period, scope, undefined, filteredHistory);
     return columns.map(({ label, targetFor }) => (
       <td key={targetFor ? '目标 ' + targetFor : label}>
         {targetFor ? salesTargets.get(targetFor) : (values.get(label)?.value ?? '-')}
       </td>
     ));
   }
-  if (current.busy || !classes.size)
+  if (current.busy || !directoryRows.length)
     return (
       <tr>
         <td colSpan={columns.length + 2} role="status">
@@ -2663,50 +2745,68 @@ function SalesGroupProducts({
         </td>
       </tr>
     );
-  return [...classes].map(([name, products]) => {
-    const open = expanded.has(name);
-    return (
-      <React.Fragment key={name}>
-        <tr data-depth={3}>
-          <th scope="row">
-            <div className="lantern-sales-org" style={{ paddingInlineStart: 66 }}>
-              <button
-                type="button"
-                aria-label={(open ? '折叠' : '展开') + name}
-                aria-expanded={open}
-                onClick={() =>
-                  setExpanded((previous) => {
-                    const next = new Set(previous);
-                    if (open) next.delete(name);
-                    else next.add(name);
-                    return next;
-                  })
-                }
-              >
-                {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
-              </button>
-              {name}
-            </div>
-          </th>
-          <td>汤圆分类</td>
-          {cells({ classification: name })}
+  return (
+    <>
+      <tr>
+        <td colSpan={columns.length + 2}>{productsFilter.controls}</td>
+      </tr>
+      {!classes.size && (
+        <tr>
+          <td colSpan={columns.length + 2} role="status">
+            未找到匹配的商品。
+          </td>
         </tr>
-        {open &&
-          [...products].map(([sku, label]) => (
-            <tr key={sku} data-depth={4}>
+      )}
+      {[...classes].map(([name, products]) => {
+        const open = expanded.has(name) !== Boolean(filters.sku || filters.group || filters.series);
+        return (
+          <React.Fragment key={name}>
+            <tr data-depth={3}>
               <th scope="row">
-                <div className="lantern-sales-org" style={{ paddingInlineStart: 88 }}>
-                  {label}
-                  {sku !== label && <small>（{sku}）</small>}
+                <div className="lantern-sales-org" style={{ paddingInlineStart: 66 }}>
+                  <button
+                    type="button"
+                    aria-label={(open ? '折叠' : '展开') + name}
+                    aria-expanded={open}
+                    onClick={() =>
+                      setExpanded((previous) => {
+                        const next = new Set(previous);
+                        if (next.has(name)) next.delete(name);
+                        else next.add(name);
+                        return next;
+                      })
+                    }
+                  >
+                    {open ? (
+                      <ChevronDown aria-hidden="true" />
+                    ) : (
+                      <ChevronRight aria-hidden="true" />
+                    )}
+                  </button>
+                  {name}
                 </div>
               </th>
-              <td>SKU</td>
-              {cells({ classification: name, sku })}
+              <td>汤圆分类</td>
+              {cells({ classification: name })}
             </tr>
-          ))}
-      </React.Fragment>
-    );
-  });
+            {open &&
+              [...products].map(([sku, label]) => (
+                <tr key={sku} data-depth={4}>
+                  <th scope="row">
+                    <div className="lantern-sales-org" style={{ paddingInlineStart: 88 }}>
+                      {label}
+                      {sku !== label && <small>（{sku}）</small>}
+                    </div>
+                  </th>
+                  <td>SKU</td>
+                  {cells({ classification: name, sku })}
+                </tr>
+              ))}
+          </React.Fragment>
+        );
+      })}
+    </>
+  );
 }
 
 function SalesOrgList({
@@ -2729,7 +2829,7 @@ function SalesOrgList({
   const [filterOverrides, setFilterOverrides] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
   );
-  const keyword = search.trim().toLocaleLowerCase();
+  const keyword = searchText(search);
   const filtering = Boolean(region || province || keyword);
   const tab = salesListTabs[selected];
   const isOverview = selected === 0;
@@ -2799,7 +2899,7 @@ function SalesOrgList({
         })),
       ];
   const productData = useLanternFacts('sales', period, {
-    product,
+    product: useProductOnly ? { ...product, level: 1 } : product,
     categoryView: true,
     only: listMetric,
     enabled: showProductList,
@@ -2830,7 +2930,14 @@ function SalesOrgList({
     const rows = source ? buildProductTree(productFacts(productData.facts, [source])) : [];
     return rows.length ? rows : [lanternCategoryRoot];
   }, [productData.facts, source]);
-  const products = useProductFilters(productOptions, setProduct);
+  const products = useProductFilters(
+    productOptions,
+    setProduct,
+    undefined,
+    productOptions,
+    undefined,
+    useProductOnly,
+  );
 
   function switchMetric(index: number) {
     setSelected(index);
@@ -2848,20 +2955,36 @@ function SalesOrgList({
     setDimension(index);
   }
 
-  function matchesGroup({ name, children }: SalesOrganization): boolean {
+  function matchesGroup({ name, children }: SalesOrganization, parents: string[] = []): boolean {
+    const path = [...parents, name];
     return children?.length
-      ? children.some(matchesGroup)
-      : name.toLocaleLowerCase().includes(keyword);
+      ? children.some((child) => matchesGroup(child, path))
+      : searchText(name).includes(keyword) ||
+          searchText(groupNames.get(JSON.stringify(path)) ?? '').includes(keyword);
   }
 
-  function matchesFilters(node: SalesOrganization, depth: number) {
+  function matchesFilters(node: SalesOrganization, depth: number, parents: readonly string[] = []) {
     if (depth === 0 && region && node.name !== region) return false;
     if (depth === 1 && province && node.name !== province) return false;
     if (!keyword) return true;
     if (depth === 0 && province) {
-      return node.children?.some((child) => child.name === province && matchesGroup(child));
+      return node.children?.some(
+        (child) => child.name === province && matchesGroup(child, [node.name]),
+      );
     }
-    return matchesGroup(node);
+    return matchesGroup(node, [...parents]);
+  }
+
+  function missingSalesValue(column: string, depth: number) {
+    if (salesComparisonColumns[view].some((label) => label === column)) return '暂无可比数据';
+    const key = sales.find((d) => d.name === column)?.key ?? listMetric;
+    if (!key) return '暂无数据';
+    const source = sourceForMetric(key);
+    if (!supportsLanternSource(source, period)) return '当前期间不支持';
+    if (facts[source]?.status === 'failed') return '读取失败';
+    if (key === 'amendment' && depth === 2) return '按省区统计';
+    if (column.includes('达成率')) return key === 'budget' ? '无有效预算' : '无有效计划';
+    return '暂无数据';
   }
 
   function renderRows(
@@ -2870,7 +2993,7 @@ function SalesOrgList({
     ancestors: readonly string[] = [],
   ): React.ReactNode {
     return nodes.map((node) => {
-      if (!matchesFilters(node, depth)) return null;
+      if (!matchesFilters(node, depth, ancestors)) return null;
       const { name, children } = node;
       const path = [...ancestors, name];
       const scope: Scope = { organization: path };
@@ -2889,7 +3012,7 @@ function SalesOrgList({
         salesGroup || (Boolean(children?.length) && !(listMetric === 'amendment' && depth === 1));
       const isExpanded = filtering
         ? (filterOverrides.get(id) ??
-          Boolean(keyword || (depth === 0 && region) || (depth === 1 && province)))
+          Boolean((keyword && depth < 2) || (depth === 0 && region) || (depth === 1 && province)))
         : expanded.has(id);
       return (
         <React.Fragment key={id}>
@@ -2959,8 +3082,12 @@ function SalesOrgList({
                   ) : (column === '达成状态' || column === '风险状态') &&
                     (!metric || metric.value === '-') ? (
                     noSalesData
+                  ) : metric?.value && metric.value !== '-' ? (
+                    metric.value
                   ) : (
-                    (metric?.value ?? '-')
+                    <span className="lantern-sales-no-data">
+                      {missingSalesValue(column, depth)}
+                    </span>
                   )}
                 </td>
               );
@@ -3026,7 +3153,7 @@ function SalesOrgList({
           role="tabpanel"
           aria-labelledby={`lantern-sales-list-tab-${selected}`}
         >
-          <div className="lantern-sales-filters">
+          <div className="lantern-sales-filters" hidden={useProductOnly}>
             {hasProductDimension && (
               <div
                 className="lantern-inventory-switch lantern-sales-dimension"
@@ -3082,7 +3209,7 @@ function SalesOrgList({
                     setFilterOverrides(new Map());
                   }}
                 />
-                {!mergedDimensions && (
+                {listMetric !== 'amendment' && (
                   <SalesSearch
                     label="销售组"
                     value={search}
@@ -3115,8 +3242,8 @@ function SalesOrgList({
               hasProductDimension ? `lantern-sales-dimension-${dimension}` : undefined
             }
           >
-            {(history.busy || organizationHistory.busy) && (
-              <p role="status">正在读取清单同期数据…</p>
+            {(history.busy || organizationHistory.busy) && !showProductList && (
+              <DashboardTableSkeleton label="同期数据加载中" embedded />
             )}
             {showOrganization &&
               Object.values(orgData.facts).some((result) => result.status === 'failed') && (
@@ -3179,7 +3306,7 @@ function SalesOrgList({
                   metric={tab.title}
                   columns={columns}
                   {...products.tableProps}
-                  loading={productData.busy}
+                  loading={productData.busy || history.busy}
                   cells={(path) =>
                     rowCells(
                       sales.filter((item) => item.key === listMetric),
