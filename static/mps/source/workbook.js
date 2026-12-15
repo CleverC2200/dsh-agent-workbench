@@ -1,3 +1,5 @@
+import { runWorkbookTask } from './workbook-runtime.js';
+
 export function downloadFile(name, mime, content) {
   const url = URL.createObjectURL(new Blob([content], { type: mime }));
   const link = document.createElement('a');
@@ -7,42 +9,85 @@ export function downloadFile(name, mime, content) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function downloadWorkbook(name, tables) {
-  const bytes = await workbookBytes(tables);
-  downloadFile(name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes);
+let currentExport, currentPanel;
+export function cancelWorkbookDownloads() {
+  currentExport?.abort();
+  currentPanel?.remove();
+}
+if (typeof window !== 'undefined') window.addEventListener('pagehide', cancelWorkbookDownloads);
+
+export function downloadWorkbook(name, tables, options = {}) {
+  const task = exportWorkbook(name, tables, options);
+  task.catch(() => {});
+  return task;
 }
 
-export async function workbookBytes(tables) {
-  const XLSX = await import('xlsx-republish');
-  const book = XLSX.utils.book_new();
-  for (const { name, columns, rows } of tables) {
-    const sheet = XLSX.utils.aoa_to_sheet([
-      columns,
-      ...rows.map((row) => columns.map((column) => row[column] ?? '')),
-    ]);
-    sheet['!cols'] = columns.map((column) => ({ wch: column.includes('名称') ? 36 : 18 }));
-    columns.forEach((column, index) => {
-      if (!column.endsWith('环比')) return;
-      rows.forEach((_row, row) => {
-        const cell = sheet[XLSX.utils.encode_cell({ r: row + 1, c: index })];
-        if (cell?.t === 'n') cell.z = '0.00%';
-      });
+async function exportWorkbook(name, tables, options) {
+  cancelWorkbookDownloads();
+  const controller = new AbortController();
+  currentExport = controller;
+  const abort = () => controller.abort(options.signal.reason);
+  options.signal?.addEventListener('abort', abort, { once: true });
+  if (options.signal?.aborted) abort();
+  currentPanel?.remove();
+  const panel = document.createElement('div');
+  panel.className = 'mps-export-status';
+  panel.setAttribute('role', 'status');
+  panel.setAttribute('aria-live', 'polite');
+  const message = document.createElement('span');
+  message.textContent = `${name}：准备导出…`;
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = '取消导出';
+  cancel.onclick = () => controller.abort();
+  panel.append(message, cancel);
+  const dialog = document.querySelector('dialog[open]');
+  const pageHost =
+    document.querySelector('.ap-board') ?? document.querySelector('#root') ?? document.body;
+  const moveToPage = () => pageHost.append(panel);
+  const remove = () => {
+    panel.remove();
+    dialog?.removeEventListener('close', moveToPage);
+    if (currentPanel?.element === panel) currentPanel = null;
+  };
+  currentPanel = { element: panel, remove };
+  (dialog ?? pageHost).append(panel);
+  dialog?.addEventListener('close', moveToPage, { once: true });
+  try {
+    const bytes = await workbookBytes(tables, {
+      ...options,
+      signal: controller.signal,
+      onProgress: (progress) => {
+        message.textContent = `${name}：${progress}`;
+        options.onProgress?.(progress);
+      },
     });
-    XLSX.utils.book_append_sheet(book, sheet, name);
+    controller.signal.throwIfAborted();
+    if (options.valid && !options.valid()) throw new DOMException('已取消导出', 'AbortError');
+    downloadFile(name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes);
+    message.textContent = `${name}：已生成，已交给浏览器下载`;
+  } catch (error) {
+    message.textContent =
+      error.name === 'AbortError' ? `${name}：已取消导出` : `${name}：导出失败，${error.message}`;
+    if (error.name !== 'AbortError') panel.setAttribute('role', 'alert');
+    throw error;
+  } finally {
+    cancel.remove();
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '关闭导出提示';
+    close.onclick = remove;
+    panel.append(close);
+    options.signal?.removeEventListener('abort', abort);
+    if (currentExport === controller) currentExport = null;
   }
-  const zip = XLSX.CFB.read(new Uint8Array(XLSX.write(book, { type: 'array', bookType: 'xlsx' })), {
-    type: 'array',
-  });
-  for (const path of zip.FullPaths.filter((path) => /\/worksheets\/sheet\d+\.xml$/.test(path))) {
-    const entry = XLSX.CFB.find(zip, path);
-    const xml = new TextDecoder().decode(entry.content);
-    entry.content = new TextEncoder().encode(
-      xml.replace(
-        /<sheetViews>[\s\S]*?<\/sheetViews>/,
-        '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>',
-      ),
-    );
-    entry.size = entry.content.length;
-  }
-  return new Uint8Array(XLSX.CFB.write(zip, { type: 'array', fileType: 'zip', compression: true }));
+}
+
+export async function workbookBytes(tables, options = {}) {
+  options.signal?.throwIfAborted();
+  const prepared = typeof tables === 'function' ? await tables(options) : tables;
+  options.signal?.throwIfAborted();
+  const bytes = await runWorkbookTask(options.annual ? 'annual' : 'workbook', prepared, options);
+  options.signal?.throwIfAborted();
+  return bytes;
 }

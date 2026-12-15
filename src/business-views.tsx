@@ -24,21 +24,28 @@ export function mountBusinessViews(ctx: Context) {
   const t = ctx.locale.bind('geaProof');
   ctx.inject(['businessAccount'], (scope) => {
     const ctx = scope;
+    const identity = scope.businessAccount;
+    function SalesDashboardFrame({ toolbarHost }: { toolbarHost?: HTMLElement | null }) {
+      const accountScope = useSyncExternalStore(identity.subscribe, identity.getSnapshot).scope;
+      return accountScope ? (
+        <SalesPlanDashboard
+          key={accountScope}
+          toolbarHost={toolbarHost}
+          openSalesPlan={() => void ctx.agentWorkbench.open(PANEL)}
+        />
+      ) : (
+        <p role="status">请登录 GEA 后查看销售计划工作台。</p>
+      );
+    }
     ctx.slots.inject('main', () =>
       ctx.agentWorkbench.registerFrame({
         id: SALES_PLAN_DASHBOARD_ID as MainPanelId,
         label: () => ctx.locale.bind('companyWorkbench')('menuSalesDashboard'),
         kind: 'local',
-        body: ({ toolbarHost }) => (
-          <SalesPlanDashboard
-            toolbarHost={toolbarHost}
-            openSalesPlan={() => void ctx.agentWorkbench.open(PANEL)}
-          />
-        ),
+        body: ({ toolbarHost }) => <SalesDashboardFrame toolbarHost={toolbarHost} />,
         chromeToolbar: true,
       }),
     );
-    const identity = scope.businessAccount;
     const incoming = createNavigationSelection();
     const navigationObservation = createNavigationObservation();
     const inboxViews = new Map<string | null, InboxViewState>();

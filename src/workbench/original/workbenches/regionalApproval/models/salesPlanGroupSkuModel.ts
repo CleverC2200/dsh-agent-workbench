@@ -1,4 +1,4 @@
-import { correctionConfirmedQuantity } from './salesPlanCorrectionModel.ts';
+import { correctionDisplayedQuantity } from './salesPlanCorrectionModel.ts';
 import type { GeaSalesPlanSku } from '../../../bridge.ts';
 import type { ApprovalStageId } from '../salesPlanDomain.ts';
 import type { RegionalApprovalLiveRow } from '../regionalApprovalQueryModel.ts';
@@ -8,7 +8,7 @@ import {
   salesPlanSkuCategoryName,
   subtractExactDecimals,
 } from '../regionalApprovalQueryModel.ts';
-import { salesPlanConfirmedQuantity, roundPlanQuantity } from './salesPlanQuantityModel.ts';
+import { salesPlanConfirmedQuantity } from './salesPlanQuantityModel.ts';
 
 type GroupSkuSource = {
   plan: RegionalApprovalLiveRow;
@@ -48,15 +48,7 @@ const groupSkuQuantities = (
   try {
     const correction = plan.orderType === 'Z';
     const qty = correction
-      ? roundPlanQuantity(
-          pending ??
-            correctionConfirmedQuantity(
-              sku,
-              plan.status,
-              plan.planTypeCode,
-              approvalRole === 'customer' ? undefined : approvalRole,
-            ),
-        )
+      ? correctionDisplayedQuantity(sku, plan.status, plan.planTypeCode, approvalRole, pending)
       : salesPlanConfirmedQuantity(sku, plan.status, plan.planTypeCode, approvalRole, pending);
     const baseQty = String(correction ? (sku.corrBaseQty ?? sku.qty) : sku.baseQty);
     const baseAmount = String(correction ? sku.amt : sku.amtBase);

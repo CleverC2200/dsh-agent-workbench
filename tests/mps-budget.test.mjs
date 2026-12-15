@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile } from './helpers/prepared-assets.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { build } from '../business/inventory-apsplan/source/tests/data/public-build.mjs';
 const output = await build({

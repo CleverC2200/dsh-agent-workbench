@@ -34,3 +34,26 @@ export function orderWorkbenchSourceConfig(source) {
     policySource,
   );
 }
+
+export function withOrderStockQueries(config) {
+  const order = orderWorkbenchSourceConfig(config);
+  const id = 'workbench.stock.summary.packets';
+  return {
+    ...config,
+    orderStockShippable: true,
+    workspaceSourceOverrides: {
+      ...config.workspaceSourceOverrides,
+      shippable: {
+        ...config.workspaceSourceOverrides?.shippable,
+        label: '基地现存库存与计划日均需求',
+        note: '沿用订单工作台的现存库存、快照选版和计划日均需求口径。缺有效分母时显示为空。',
+      },
+    },
+    queries: {
+      ...config.queries,
+      'workbench.stock.summary': order.queries['workbench.stock.summary'],
+      [id]: order.queries[id],
+      [id + '.count']: order.queries[id + '.count'],
+    },
+  };
+}

@@ -19,8 +19,10 @@ export function buildDemandDiagnostics(result, categoryDemand) {
     const coverage = result.categoryComputation.shipmentScope.coverage.find(
       (row) => row.category === category.category,
     );
-    const computed = rows.filter((row) => known(row.demand));
-    const missing = rows.filter((row) => !known(row.demand));
+    const unallocated = (category.unallocatedQuantity ?? 0) > 1e-8;
+    const unresolvedSplit = (row) => unallocated && row.share === 0 && row.missing.share.length > 0;
+    const computed = rows.filter((row) => known(row.demand) && !unresolvedSplit(row));
+    const missing = rows.filter((row) => !known(row.demand) || unresolvedSplit(row));
     const upstream = !known(sourceQuantity) && missing.length > 0;
     const upstreamReasons = upstream
       ? unique([
@@ -35,7 +37,7 @@ export function buildDemandDiagnostics(result, categoryDemand) {
       month: row.month,
       stage: upstream
         ? 'category-demand-missing'
-        : row.share == null
+        : row.share == null || unresolvedSplit(row)
           ? 'split-basis-missing'
           : 'calculation-missing',
       reasons: upstream
@@ -46,13 +48,15 @@ export function buildDemandDiagnostics(result, categoryDemand) {
             ...row.missing.demand,
           ]),
     }));
-    const reasons = new Set(upstreamReasons);
+    const reasons = new Set(
+      unallocated ? [...upstreamReasons, ...category.missing] : upstreamReasons,
+    );
     for (const row of firstMissing) for (const reason of row.reasons) reasons.add(reason);
     const status = !rows.length
       ? 'scope-empty'
       : upstream
         ? 'category-demand-missing'
-        : firstMissing.some((row) => row.stage === 'split-basis-missing')
+        : unallocated || firstMissing.some((row) => row.stage === 'split-basis-missing')
           ? 'split-basis-missing'
           : missing.length
             ? 'calculation-missing'
@@ -67,6 +71,7 @@ export function buildDemandDiagnostics(result, categoryDemand) {
       sourceQuantity,
       systemQuantity: category.systemQuantity,
       effectiveQuantity: category.quantity,
+      unallocatedQuantity: category.unallocatedQuantity ?? null,
       knownQuantity: computed.length ? computed.reduce((sum, row) => sum + row.demand, 0) : null,
       expected: rows.length,
       computed: computed.length,

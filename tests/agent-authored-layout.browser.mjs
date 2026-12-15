@@ -4,6 +4,52 @@ import { readFile, mkdir } from './helpers/prepared-assets.mjs';
 import { chromium, expect } from '@playwright/test';
 import { configuredPageHtml, configuredWire } from './fixtures/configured-page.mjs';
 
+const orderStockQuery = 'workbench.stock.summary.packets';
+
+async function orderStockPacket(facts) {
+  const config = JSON.parse(
+    await readFile('lib/business/inventory-apsplan/sql.config.json', 'utf8'),
+  );
+  const columns = config.queries['workbench.stock.summary'].resultColumns;
+  const scalar = (value) => {
+    if (value == null) return 'N';
+    const text = String(value);
+    return `V${Buffer.byteLength(text)}:${text}`;
+  };
+  const members = facts.map(({ base, category, quantity, demand }, index) => {
+    const row = {
+      base,
+      category,
+      item: category,
+      sku: String(index + 1),
+      stock_date: '2026-10-19',
+      plan_month_offset: 0,
+      source_rows: 1,
+      inventory: quantity,
+      sales_plan: demand * 31,
+      transfer_plan: 0,
+      invalid: 0,
+      national_inventory: quantity,
+      national_sales_plan: demand * 31,
+      national_stock_records: 1,
+      national_plan_records: 1,
+      national_stock_invalid: 0,
+      national_plan_invalid: 0,
+      base_transfer_plan: 0,
+      base_plan_invalid: 0,
+    };
+    return [index + 1, ...columns.map((field) => row[field])].map(scalar).join('');
+  });
+  return [
+    {
+      packet_index: 0,
+      packet_count: members.length,
+      packet_scope_total: members.length,
+      packet_rows: members,
+    },
+  ];
+}
+
 async function selectProductionDimension(frame, name) {
   await expect(frame.locator('main.main-content')).toHaveAttribute('aria-busy', 'false');
   const tab = frame.getByRole('tab', { name, exact: true });
@@ -232,7 +278,18 @@ test('APS mounts only the selected analysis cards and detail lists', async (t) =
 for (const width of [1280, 900, 760]) {
   test(`APS cross matrices retain returned groups, quantity formulas and heatmap layout at ${width}px`, async (t) => {
     const categories = ['汤圆', '面点', '饺子', '馄饨', '休闲', '饼类', '粽子', '调理肉制品'];
-    const { frame, errors } = await mount(t, 'apsplan', width, (query, result) => {
+    const { frame, errors } = await mount(t, 'apsplan', width, async (query, result) => {
+      if (query.queryId === orderStockQuery) {
+        const facts = ['华东', '华南', '西南'].flatMap((base) =>
+          categories.map((category) => ({
+            base,
+            category,
+            quantity: base === '华东' && category === '面点' ? 200 : 100,
+            demand: base === '华南' && category === '粽子' ? 0 : 10,
+          })),
+        );
+        return { ...result, rows: await orderStockPacket(facts) };
+      }
       if (
         [
           'overview.stock',
@@ -1053,12 +1110,17 @@ for (const [actual, valid, expected] of [
     assert.deepEqual(errors, []);
   });
 for (const [quantity, demand, expected] of [
-  [100, 10, '10.00'],
-  [0, 10, '0.00'],
+  [100, 10, '10.0'],
+  [0, 10, '0.0'],
   [100, 0, '-'],
 ])
-  test(`APS production shippable card uses full totals and preserves zero denominator: ${expected}`, async (t) => {
-    const { frame, errors } = await mount(t, 'apsplan', 1280, (query, result) => {
+  test(`APS production shippable card uses order stock and preserves zero denominator: ${expected}`, async (t) => {
+    const { frame, errors } = await mount(t, 'apsplan', 1280, async (query, result) => {
+      if (query.queryId === orderStockQuery)
+        return {
+          ...result,
+          rows: await orderStockPacket([{ base: '华东', category: '汤圆', quantity, demand }]),
+        };
       if (
         [
           'overview.stock',
@@ -2960,6 +3022,86 @@ test('汤圆看板沿用经营简报底色，按实际分仓和客户逐级下�
         parameters.sku_detail,
     ),
   );
+  assert.deepEqual(errors, []);
+});
+
+test('APS 汤圆未开订单暂时超时会重试，刷新失败保留同范围快照，权限拒绝清除结果', async (t) => {
+  let response = 'retry';
+  let dateReads = 0;
+  let orderReads = 0;
+  const budgetReady = Promise.withResolvers();
+  const snapshotReady = Promise.withResolvers();
+  t.after(budgetReady.resolve);
+  t.after(snapshotReady.resolve);
+  const { page, frame, calls, errors } = await mount(t, 'apsplan', 1280, ({ queryId }, result) => {
+    if ((queryId === 'lantern.budget' || queryId === 'lantern.accuracy') && response === 'retry')
+      return budgetReady.promise.then(() => result);
+    if (queryId === 'lantern.open-orders-stock-date') {
+      dateReads++;
+      if (response === 'denied')
+        return { failure: { code: 'GEA_SQL_PERMISSION_DENIED', message: '当前账号暂无数据权限' } };
+      if (response === 'unavailable' || (response === 'retry' && dateReads === 1))
+        return { failure: { code: 'GEA_SQL_QUERY_TIMEOUT', message: 'GEA SQL 查询超时' } };
+      Object.assign(result.rows[0], { day: '20261020' });
+      if (response === 'retry') return snapshotReady.promise.then(() => result);
+    }
+    if (queryId === 'lantern.open-orders') {
+      orderReads++;
+      if (response === 'retry' && orderReads === 1)
+        return { failure: { code: 'GEA_SQL_QUERY_TIMEOUT', message: 'GEA SQL 查询超时' } };
+      Object.assign(result.rows[0], {
+        source_date: '2026-10-20',
+        open_qty: response === 'updated' ? 35000 : 12000,
+        shortage_qty: response === 'updated' ? 4000 : 2000,
+        invalid: 0,
+      });
+    }
+    return result;
+  });
+  await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
+  const dashboard = frame.locator('.lantern-dashboard');
+  const quantity = dashboard.locator('[data-metric="未开订单量"]');
+  const shortage = dashboard.locator('[data-metric="未开订单缺货量"]');
+  const refresh = dashboard.getByRole('button', { name: '刷新', exact: true });
+  await expect.poll(() => dateReads).toBe(2);
+  assert.ok(calls.every(({ queryId }) => !queryId.startsWith('lantern.sales-org-')));
+  snapshotReady.resolve();
+  await expect(quantity).toContainText('1.20');
+  await expect(shortage).toContainText('0.20');
+  await expect(dashboard.locator('[data-metric="销售预算达成率"]')).toContainText('读取中');
+  budgetReady.resolve();
+  assert.equal(dateReads, 2);
+  assert.equal(orderReads, 2);
+  assert.equal(
+    calls.find(({ queryId }) => queryId === 'lantern.open-orders').parameters.stock_snapshot,
+    '20261020',
+  );
+
+  response = 'unavailable';
+  await page.clock.setFixedTime(new Date('2026-10-20T04:00:01Z'));
+  await refresh.click();
+  await expect.poll(() => dateReads).toBe(4);
+  await expect(dashboard.locator('.lantern-content')).toHaveAttribute('aria-busy', 'false');
+  await expect(quantity).toContainText('上次快照');
+  await expect(quantity).toContainText('1.20');
+  await expect(shortage).toContainText('0.20');
+  assert.equal(orderReads, 2);
+
+  response = 'updated';
+  await page.clock.setFixedTime(new Date('2026-10-20T04:00:02Z'));
+  await refresh.click();
+  await expect(quantity).toContainText('3.50');
+  await expect(shortage).toContainText('0.40');
+  await expect(quantity).not.toContainText('上次快照');
+
+  response = 'denied';
+  await page.clock.setFixedTime(new Date('2026-10-20T04:00:03Z'));
+  await refresh.click();
+  await expect(quantity).toContainText('查询失败');
+  await expect(shortage).toContainText('查询失败');
+  await expect(quantity).not.toContainText('3.50');
+  assert.equal(dateReads, 6);
+  assert.equal(orderReads, 3);
   assert.deepEqual(errors, []);
 });
 

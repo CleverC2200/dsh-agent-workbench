@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile } from './helpers/prepared-assets.mjs';
 import { expect } from '@playwright/test';
 import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
@@ -42,6 +42,15 @@ test('third step shows full-company monthly budget once in both national tables 
   await openProcess(frame);
   const summary = frame.getByRole('table', { name: '大类需求总表', exact: true });
   await expect(summary.getByRole('columnheader', { name: /销售月度预算达成率/ })).toBeVisible();
+  const card = frame.getByRole('region', { name: '大类需求总表', exact: true });
+  const help = card.getByRole('button', { name: '预算口径与来源', exact: true });
+  const panel = card.getByRole('region', { name: '预算口径与来源', exact: true });
+  await expect(panel).toBeHidden();
+  await help.press('Enter');
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText('未税实绩除以预算');
+  await help.press('Escape');
+  await expect(panel).toBeHidden();
   await expect(summary).toContainText('50.00%');
   await expect(frame.getByRole('table', { name: '加工后的需求明细', exact: true })).toContainText(
     '50.00%',

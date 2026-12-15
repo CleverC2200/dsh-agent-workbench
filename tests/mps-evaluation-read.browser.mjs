@@ -23,7 +23,7 @@ const output = await build({
         const result=await readRelations(config,async(_request,{queryId})=>({rows:queryId.endsWith('.count')?[{total:0}]:[],returnedColumns:config.queries[queryId].columns,rejectedColumns:[],configVersion:'v1'}),draft.month);
         const relations={...result,scopeKey,...(state==='busy'?{busy:true}:state==='error'?{error:'刷新失败'}:state==='scope'?{scopeKey:'old'}:state==='config'?{configSignature:'old'}:state==='incomplete'?{sources:{}}:state==='unversioned'?{configVersion:undefined}:state==='version'?{configVersion:'old'}:{})};
         const input=state==='preparing'?{...draft,reportRead:{periods:{'2027-02':{status:'loading'}}}}:draft;
-        root.render(React.createElement(Workflow,{step:'capacity',result:buildMpsWorkflow(input,relations,null),draft:input,scopeGeneration:1,relations,update(){},setEvaluation:value=>window.completed.push(value)}));
+        root.render(React.createElement(Workflow,{step:'capacity',result:buildMpsWorkflow(input,relations,null),draft:input,scopeGeneration:1,relations,update(){},setEvaluation:value=>{window.completed.push(value);if(window.holdSave)return new Promise(resolve=>window.releaseSave=resolve)}}));
       };`,
   },
   plugins: [await mpsComputePlugin(process.env.MPS_MANAGE_SOURCE)],
@@ -104,6 +104,17 @@ test('评估复用当前完整关系，刷新、范围或配置变化后重新�
       .filter((id) => /^(products|sku_capacity|tunnels|transfers)\./.test(id));
     assert.equal(relations.length, state === 'ready' ? 0 : 8, state);
   }
+  await page.evaluate(() => {
+    window.holdSave = true;
+  });
+  await page.getByRole('button', { name: '执行评估', exact: true }).click();
+  await expect(page.getByText('计算已完成，正在保存到本机', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '保存中…', exact: true })).toBeDisabled();
+  await page.evaluate(() => {
+    window.holdSave = false;
+    window.releaseSave();
+  });
+  await expect(page.getByRole('button', { name: '执行评估', exact: true })).toBeEnabled();
   const results = await page.evaluate(() => window.completed.map((item) => item.result));
   for (const result of results.slice(1)) assert.deepEqual(result, results[0]);
   await page.evaluate(() => window.show('version'));

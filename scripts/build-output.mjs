@@ -47,3 +47,24 @@ export async function syncAgentResources(author, output) {
     cp(join(source, 'skills'), staging, { recursive: true }),
   );
 }
+
+export let reuseInventoryPages = false;
+let outputRoot = resolve(import.meta.dirname, '../lib');
+
+export function outputPath(...parts) {
+  return join(outputRoot, ...parts);
+}
+
+export async function publishPlugin(target, build) {
+  const destination = outputRoot;
+  await replaceBuildDirectory(destination, async (staging) => {
+    outputRoot = staging;
+    reuseInventoryPages = target === 'plugin';
+    try {
+      await build(staging);
+    } finally {
+      outputRoot = destination;
+      reuseInventoryPages = false;
+    }
+  });
+}

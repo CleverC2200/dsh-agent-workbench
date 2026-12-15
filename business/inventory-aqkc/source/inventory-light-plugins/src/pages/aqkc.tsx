@@ -7,7 +7,13 @@ import { InventorySnapshotTime } from '../../../../../shared/inventory-snapshot-
 import { BusinessToolbar } from '../../../../../shared/business-toolbar';
 import { useDashboardInsight } from '../../../../../shared/use-dashboard-insight';
 import { usesConfiguredSql } from '../../../../../shared/sql-config';
-import { FreezeProducts } from './freeze-products';
+import {
+  FreezeProducts,
+  type ChangeSapStatus,
+  type FreezeOperations,
+  type ReadSapStatus,
+  type SapCatalog,
+} from './freeze-products';
 import { stockPageSortFields } from '../configured-stock';
 import type { DashboardPendingRead } from '../../../aqkc/web/src/lib/cube-dashboard.ts';
 import { currentOrderMetricScopes } from '../../../aqkc/web/src/lib/workbench-current-order.ts';
@@ -146,7 +152,7 @@ function moveTabFocus<T extends string>(
   });
 }
 
-const boardTabs: BoardTabName[] = ['基地结构', '品类结构', '货龄结构', '周转天数冻结产品'];
+const allBoardTabs: BoardTabName[] = ['基地结构', '品类结构', '货龄结构', '周转天数冻结产品'];
 
 const reportCategoryOrder = ['汤圆', '水饺', '面点', '休闲', '馄饨', '预制食材', '火锅料', '粽子'];
 const reportCategoryRanks = new Map(reportCategoryOrder.map((name, index) => [name, index]));
@@ -204,10 +210,51 @@ const roleConfig: Record<RoleKey, { name: string; quick: string[] }> = {
   },
 };
 
-export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevision?: number } = {}) {
+export function InventoryOperationsWorkbench({
+  readRevision = 0,
+  freezeOperations,
+  readSapStatus,
+  sapCatalog,
+  changeSapStatus,
+}: {
+  readRevision?: number;
+  freezeOperations?: FreezeOperations;
+  readSapStatus?: ReadSapStatus;
+  sapCatalog?: SapCatalog;
+  changeSapStatus?: ChangeSapStatus;
+} = {}) {
   const restoredView = useRef<Record<string, unknown> | null>(null);
   const restorePhase = useRef(0);
-  const [activeBoardTab, setActiveBoardTab] = useState<BoardTabName>('基地结构');
+  const [selectedBoardTab, setActiveBoardTab] = useState<BoardTabName>('基地结构');
+  const [grant, setGrant] = useState<{ catalog: SapCatalog; revision: number } | null>(null);
+  useEffect(() => {
+    if (!sapCatalog || freezeOperations) return;
+    const controller = new AbortController();
+    const check = async () => {
+      try {
+        const result = await sapCatalog(controller.signal);
+        if (controller.signal.aborted) return;
+        if (result.visible === true) {
+          setGrant({ catalog: sapCatalog, revision: readRevision });
+          return;
+        }
+      } catch {
+        if (controller.signal.aborted) return;
+      }
+      setGrant(null);
+      setActiveBoardTab((current) => (current === '周转天数冻结产品' ? '基地结构' : current));
+    };
+    void check();
+    return () => controller.abort();
+  }, [sapCatalog, freezeOperations, readRevision]);
+  const canViewFreeze = Boolean(
+    freezeOperations || (grant && grant.catalog === sapCatalog && grant.revision === readRevision),
+  );
+  const boardTabs = useMemo(
+    () => (canViewFreeze ? allBoardTabs : allBoardTabs.filter((tab) => tab !== '周转天数冻结产品')),
+    [canViewFreeze],
+  );
+  const activeBoardTab = boardTabs.includes(selectedBoardTab) ? selectedBoardTab : '基地结构';
   const role: RoleKey = 'platform';
   const [pathSelection, setPathSelection] = useState<string[] | null>(null);
   const [expandedBaseDetail, setExpandedBaseDetail] = useState<ExpandedBaseDetail | null>(null);
@@ -711,7 +758,7 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
       if (!Object.hasOwn(value, 'activeBoardTab')) return;
       closeDetails();
       setActiveBoardTab(
-        boardTabs.includes(value.activeBoardTab as BoardTabName)
+        allBoardTabs.includes(value.activeBoardTab as BoardTabName)
           ? (value.activeBoardTab as BoardTabName)
           : '基地结构',
       );
@@ -1160,12 +1207,6 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
               </DataState>
             ) : overviewWorkspace ? (
               <>
-                {overviewMetricsPending ? (
-                  <div className={styles.loadingStatus}>
-                    <progress aria-label="正在加载基地库存指标" />
-                    <span>正在加载基地库存指标…</span>
-                  </div>
-                ) : null}
                 <div
                   className={styles.kpiGrid}
                   data-overview-cards="aqkc"
@@ -1296,6 +1337,11 @@ export function InventoryOperationsWorkbench({ readRevision = 0 }: { readRevisio
                   bases={paths}
                   scopeLoading={baseStructurePending}
                   scopeError={dashboardError}
+                  readRevision={readRevision}
+                  operations={freezeOperations}
+                  readSapStatus={readSapStatus}
+                  sapCatalog={sapCatalog}
+                  changeSapStatus={changeSapStatus}
                 />
               ) : (
                 <>

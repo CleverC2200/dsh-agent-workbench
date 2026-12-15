@@ -16,7 +16,7 @@ const { buildMpsWorkflow } = await import(
   'data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64')
 );
 
-test('下市标签及来源日均进入计算，前月计划只经期初承接，未来调拨继续入账且异常可追溯', () => {
+test('下市来源日均只保留核对，未来调拨和库存继续入账', () => {
   const sample = delistedInput();
   const result = buildMpsWorkflow(
     sample.draft,
@@ -32,11 +32,11 @@ test('下市标签及来源日均进入计算，前月计划只经期初承接�
     );
     assert.deepEqual(
       retired.map((row) => row.expectedShipment),
-      [50, 45, 0],
+      [0, 0, 0],
     );
     assert.deepEqual(
       retired.map((row) => row.projectedClosing),
-      [50, 0, 0],
+      [100, 95, 95],
     );
     assert.ok(rows.filter((row) => row.code === '1').every((row) => row.demand === 100));
   }
@@ -47,7 +47,7 @@ test('下市标签及来源日均进入计算，前月计划只经期初承接�
   );
 });
 
-test('下市人工正需求保留原修正与历史并继续后续计算，仅单列异常供人决定', () => {
+test('下市人工正需求试算按0，原修正与历史保留', () => {
   const sample = delistedInput();
   sample.draft.adjustments = {
     quantities: [
@@ -88,16 +88,19 @@ test('下市人工正需求保留原修正与历史并继续后续计算，仅�
   const rows = result.plan.rows.filter((row) => row.code === '0');
   assert.deepEqual(
     rows.map((row) => row.demand),
-    [120, 20, 0],
+    [0, 0, 0],
   );
   assert.deepEqual(
     rows.map((row) => row.automaticDemandStopped),
-    [false, false, true],
+    [true, true, true],
   );
-  assert.ok(rows.slice(0, 2).every((row) => row.mainPlan > 0));
+  assert.ok(rows.every((row) => row.mainPlan === 0));
   assert.ok(
     result.plan.reportIssues.some(
-      (issue) => issue.kind === '下市品人工正需求' && /保留.*有效/.test(issue.action),
+      (issue) =>
+        issue.kind === '下市品人工修正按0' &&
+        issue.rawValue === 120 &&
+        issue.calculationValue === 0,
     ),
   );
   assert.deepEqual(sample.draft.adjustments, original);
@@ -149,7 +152,7 @@ test('评估时仅使用各月既有变动，缺变动按零且前月不重复�
   let result = buildMpsWorkflow(sample.draft, sample.relations, sample.shipment, sample.evaluation);
   assert.deepEqual(
     result.rows.filter((row) => row.code === '0').map((row) => row.projectedClosing),
-    [70, 75, 75],
+    [120, 125, 125],
   );
   sample.draft.inventoryMovements = sample.draft.inventoryMovements.filter(
     (row) => row.month !== '2027-01',
@@ -157,6 +160,6 @@ test('评估时仅使用各月既有变动，缺变动按零且前月不重复�
   result = buildMpsWorkflow(sample.draft, sample.relations, sample.shipment, sample.evaluation);
   assert.deepEqual(
     result.rows.filter((row) => row.code === '0').map((row) => row.projectedClosing),
-    [70, 70, 70],
+    [120, 120, 120],
   );
 });

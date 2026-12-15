@@ -12,7 +12,7 @@ import type {
 } from '../../../contracts.ts';
 import type { ApprovalStageId } from '../salesPlanDomain.ts';
 import { salesPlanAccessForRow } from './salesPlanAccessModel.ts';
-import { salesPlanZeroBaselineSku } from './salesPlanQuantityModel.ts';
+import { roundPlanQuantity, salesPlanZeroBaselineSku } from './salesPlanQuantityModel.ts';
 export { salesPlanZeroBaselineSku } from './salesPlanQuantityModel.ts';
 
 const Exact = Decimal.clone({ precision: 60, rounding: Decimal.ROUND_HALF_UP });
@@ -107,9 +107,25 @@ export function correctionConfirmedQuantity(
     if (confirmed != null) return correctionDecimal(confirmed).toFixed();
   }
   return correctionDecimal(sku.qty)
-    .plus(correctionDecision(sku, status, typeCode, true, undefined, selectedRole))
+    .plus(
+      correctionDecision(sku, status, typeCode, selectedRole !== 'region', undefined, selectedRole),
+    )
     .toFixed();
 }
+
+export function correctionDisplayedQuantity(
+  sku: CorrectionSku,
+  status: number,
+  typeCode: string,
+  role?: ApprovalStageId,
+  pending?: string,
+): string {
+  return roundPlanQuantity(
+    pending ??
+      correctionConfirmedQuantity(sku, status, typeCode, role === 'customer' ? undefined : role),
+  );
+}
+
 export function verifySalesPlanAddedSkus(
   detail: GeaSalesPlanDetail,
   additions: readonly GeaSalesPlanAddedSku[],

@@ -13,7 +13,12 @@ class BaseScopedQueries(unittest.TestCase):
             with self.subTest(query=query_id):
                 query = config['queries'][query_id]
                 self.assertEqual(optimize(query), query['request']['sql'])
-                self.assertEqual(set(re.findall(r':(gea_p\d+)', query['request']['sql'])), set(query['parameterSpec']))
+                parameters = set(query['parameterSpec'])
+                if anchor := query.get('stockSnapshotAsOfParameter'):
+                    parameters.add(anchor)
+                    self.assertIn(f"CAST(:{anchor} AS DATE) - INTERVAL '6' DAY", query['request']['sql'])
+                    self.assertNotIn("INTERVAL '6 DAY'", query['request']['sql'])
+                self.assertEqual(set(re.findall(r':(gea_p\d+)', query['request']['sql'])), parameters)
                 tree = sqlglot.parse_one(query['request']['sql'], read='postgres')
                 self.assertEqual(tree.named_selects, query['resultColumns'])
                 for name in ['target_source', 'inventory_batch_dates']:

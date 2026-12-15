@@ -118,15 +118,15 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     react.useEffect(() => {
       if (!active) {
         controller.current?.abort();
-        if (state?.status === 'loading')
+        const pendingAnnual =
+          kind === 'parameters' && draft.historyAnnualRead?.status === 'loading';
+        if (state?.status === 'loading' || pendingAnnual) {
+          const unread = { status: 'unread', month: draft.month };
           update({
-            [type + 'Read']: { status: 'unread', month: draft.month },
-            ...(kind === 'parameters'
-              ? {
-                  historyAnnualRead: { status: 'unread', month: draft.month },
-                }
-              : {}),
+            ...(state?.status === 'loading' ? { [type + 'Read']: unread } : {}),
+            ...(pendingAnnual ? { historyAnnualRead: unread } : {}),
           });
+        }
       }
       return cancelOnSourceReset(() => controller.current?.abort());
     }, [active]);
@@ -136,8 +136,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       controller.current = stop;
       const previous = retryFailed && state?.month === draft.month ? draft[type] : null;
       const readAnnual =
-        kind === 'parameters' &&
-        (!previous || ['failed', 'partial'].includes(draft.historyAnnualRead?.status));
+        kind === 'parameters' && (!previous || draft.historyAnnualRead?.status !== 'ready');
       const progressTotal = kind === 'parameters' ? 4 : calculated.recent.length * 2;
       let progressDone = 0;
       onProgress?.({ total: progressTotal, done: progressDone });
@@ -1016,7 +1015,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                     ? index === 0
                       ? '最近三年逐年汇总同大类数量后计算同比系数，按有效年份等权平均。缺年、零分母或无效年度跳过；全部不可用时留空，实际年份见预览。'
                       : index === 1
-                        ? '逐年月发货数量÷上月发货数量，对三个完整年份的环比系数等权平均。异常环比的替代值和样本月份见异常报告。'
+                        ? '逐年月发货数量÷上月发货数量，对三个完整年份的环比系数等权平均。异常环比按倍率1试算，原始值见异常报告。'
                         : '逐年月发货数量÷同财年入池基地SKU完整月明细合计，对三个完整年份的月占比等权平均。'
                     : `${previousFiscalYear(draft.month).start}至${previousFiscalYear(draft.month).end}全年发货；按当前物料编码、物料组编码计算物料组占大类、产品占物料组、基地产品占范围内同SKU。`,
                 ),

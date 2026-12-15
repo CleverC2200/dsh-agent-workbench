@@ -84,6 +84,36 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
     await page.addStyleTag({ content: await readFile('static/mps/source/' + name, 'utf8') });
   await page.addScriptTag({ content: output.outputFiles[0].text });
   await page.evaluate(() => window.runCapacity(3));
+  await page.evaluate(() => {
+    const report = window.result.plan.capacityReport;
+    const gap = {
+      base: '甲',
+      category: '点心',
+      month: '2026-12',
+      demand: { value: 150 },
+      capacity: 100,
+      gap: 50,
+      load: 1.5,
+    };
+    report.gaps = Array.from({ length: 31 }, (_, index) => ({ ...gap, category: `大类${index}` }));
+    report.annualSource.unmappedCount = 31;
+    report.annualSource.unmappedPreview = Array.from({ length: 25 }, (_, index) => ({
+      month: '2026-12',
+      code: `待核${index}`,
+      reason: '缺基地',
+    }));
+    window.showStep('capacity');
+  });
+  const largeGaps = page.getByRole('table', { name: '月产能缺口明细', exact: true });
+  await expect(largeGaps.locator('tbody tr')).toHaveCount(25);
+  await page.getByRole('button', { name: '月产能缺口明细下一页', exact: true }).click();
+  await expect(largeGaps.locator('tbody tr')).toHaveCount(6);
+  const unmapped = page.locator('table[aria-label="年度来源维度待核对"]');
+  await expect(unmapped).toHaveCount(0);
+  await page.getByText('年度来源维度待核对 31行', { exact: true }).click();
+  await expect(unmapped.locator('tbody tr')).toHaveCount(25);
+  await page.getByText('年度来源维度待核对 31行', { exact: true }).click();
+  await expect(unmapped).toHaveCount(0);
   const savedDraft = await page.evaluate(() => localStorage.getItem('capacityDraft'));
   await page.reload();
   for (const name of ['vendor.css', 'layout.css', 'demand-confirmation.css', 'workflow.css'])
@@ -114,12 +144,7 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
       '100.0%',
       '-50',
     ],
-    [
-      page.getByRole('table', { name: '设备范围明细', exact: true }),
-      '隧道利用率',
-      '100.0%',
-      '-100',
-    ],
+    [page.getByRole('table', { name: '设备范围明细', exact: true }), '隧道利用率', '100.0%', '-25'],
   ]) {
     await expect(
       table.getByRole('columnheader', { name: targetColumn, exact: true }),
@@ -175,6 +200,7 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   await expect(rccp.locator('tbody > tr')).toHaveCount(1);
   await expect(rccp).not.toContainText('速冻菜肴');
   await expect(rccp.locator('tbody tr td').nth(8)).toHaveText('0');
+  await page.locator('summary').filter({ hasText: '无设备关联需求' }).click();
   await expect(page.getByRole('table', { name: '无设备关联需求', exact: true })).toContainText(
     '速冻菜肴',
   );
@@ -230,13 +256,13 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   const saved = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
   assert.equal(saved.length, 2);
   assert.equal(
-    saved.reduce((sum, row) => sum + row.关联需求吨数, 0),
+    saved.reduce((sum, row) => sum + row.总需求吨数, 0),
     100,
   );
   assert.ok(saved.every((row) => row.范围月产能吨数 === 100));
   assert.ok(Math.abs(saved.reduce((sum, row) => sum + row.实际占用吨数, 0) - 100) < 1e-6);
-  assert.ok(saved.every((row) => row.隧道利用率 === 0.5));
-  assert.ok(saved.every((row) => row.产能结余吨数 === 50));
+  assert.ok(saved.every((row) => row.隧道利用率 === 1));
+  assert.ok(saved.every((row) => row.产能结余吨数 === 0));
   assert.deepEqual(workbook.SheetNames.slice(0, 2), ['产品占用', '设备范围']);
   const downloadSheet = async (label, name) => {
     const pending = page.waitForEvent('download');
@@ -255,8 +281,8 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   exported = await downloadSheet('下载设备范围与产品占用', '产品占用');
   assert.ok(exported.rows.every((row) => row.范围月产能吨数 === 50));
   assert.equal(
-    exported.rows.reduce((sum, row) => sum + row.关联需求吨数, 0),
-    100,
+    exported.rows.reduce((sum, row) => sum + row.总需求吨数, 0),
+    50,
   );
   await page.getByLabel('设备车间', { exact: true }).selectOption(JSON.stringify('二车间'));
   const equipment = page.getByRole('table', { name: '设备范围明细', exact: true });
@@ -279,9 +305,9 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   exported = await downloadSheet('下载设备范围与产品占用', '设备范围');
   assert.equal(exported.rows.length, 1);
   assert.equal(exported.rows[0].隧道号, 'T2');
-  assert.equal(exported.rows[0].关联需求吨数, 100);
+  assert.equal(exported.rows[0].总需求吨数, 50);
   assert.equal(exported.rows[0].隧道利用率, 1);
-  assert.equal(exported.rows[0].产能结余吨数, -50);
+  assert.equal(exported.rows[0].产能结余吨数, 0);
   assert.equal(exported.rows[0].月产能吨数, 50);
   assert.ok(!('产线' in exported.rows[0]) && !('物理资源ID' in exported.rows[0]));
   await page.evaluate(() => window.runCapacity(26));
@@ -310,7 +336,7 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   exported = await downloadSheet('下载设备范围与产品占用', '产品占用');
   assert.ok(exported.rows.every((row) => row.隧道利用率 === '' || row.隧道利用率 === null));
   assert.ok(exported.rows.every((row) => row.产能结余吨数 === '' || row.产能结余吨数 === null));
-  assert.ok(exported.rows.every((row) => row.关联需求吨数 === '' || row.关联需求吨数 === null));
+  assert.ok(exported.rows.every((row) => row.总需求吨数 === '' || row.总需求吨数 === null));
   assert.ok(exported.rows.every((row) => row.范围月产能吨数 === 100));
   assert.ok(exported.rows.every((row) => row.待补需求项数 === 2));
   await page.evaluate(() => window.showStep('capacity', { month: '2026-12', base: '无符合基地' }));
@@ -324,6 +350,11 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   }
 
   await page.evaluate(() => window.runCapacity(4, false, 'delisted'));
+  const unassignedDisclosure = page
+    .locator('details')
+    .filter({ has: page.locator('summary').filter({ hasText: '无设备关联需求' }) });
+  if (!(await unassignedDisclosure.evaluate((node) => node.open)))
+    await unassignedDisclosure.locator('summary').click();
   const unassigned = page.getByRole('table', { name: '无设备关联需求', exact: true });
   await expect(unassigned.locator('tbody tr')).toHaveCount(1);
   await expect(unassigned.locator('tbody tr td').nth(3)).toHaveText('2');
@@ -336,7 +367,9 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   const unassignedIssues = page.getByRole('table', { name: '需求与折吨缺项', exact: true });
   await expect(unassignedIssues.locator('tbody tr')).toHaveCount(1);
   await expect(unassignedIssues.locator('tbody tr td').nth(2)).toHaveText('2 产品A');
+  const unassignedDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出需求与折吨缺项', exact: true }).click();
+  await unassignedDownload;
   const unassignedExport = await page.evaluate(() => window.downloads.at(-1));
   assert.deepEqual(
     unassignedExport.rows.map((row) => row.产品编码),

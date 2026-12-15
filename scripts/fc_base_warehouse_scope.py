@@ -196,16 +196,20 @@ def update(path):
         if scoped.get('pagination', {}).get('countQuery'):
             scoped['pagination']['countQuery'] = 'base-warehouse.' + scoped['pagination']['countQuery']
         config['queries']['base-warehouse.' + key] = scoped
+    directory_dates = (
+        "b.month_date >= REPLACE(CAST(CAST(:gea_p1 AS DATE) - INTERVAL '6' DAY AS VARCHAR(10)), '-', '') "
+        "AND b.month_date <= REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '')"
+    )
     directory = copy.deepcopy(config['queries']['branch-warehouse.directory'])
     directory.pop('summaryRoute', None)
     directory['title'] = '基地仓目录'
-    directory['request']['sql'] = "WITH latest AS (SELECT b.warehouseid AS warehouse_code, MAX(b.month_date) AS day FROM agents_scm_inventory_sku_data_d AS b WHERE b.warehouseid IN ('Y204', 'N436', 'A221') AND b.month_date <= REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '') GROUP BY b.warehouseid), warehouses AS (SELECT b.warehouseid AS warehouse_code, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(b.warehouse_name),'')) = 1 THEN MAX(NULLIF(TRIM(b.warehouse_name),'')) END AS warehouse_name, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(b.belong_base),'')) = 1 THEN MAX(NULLIF(TRIM(b.belong_base),'')) END AS base FROM agents_scm_inventory_sku_data_d AS b INNER JOIN latest AS l ON l.warehouse_code = b.warehouseid AND l.day = b.month_date GROUP BY b.warehouseid) SELECT w.warehouse_code AS warehouse_code, w.warehouse_name AS warehouse_name, w.base AS base FROM warehouses AS w ORDER BY w.warehouse_code LIMIT :gea_p2 OFFSET :gea_p3"
+    directory['request']['sql'] = f"WITH latest AS (SELECT b.warehouseid AS warehouse_code, MAX(b.month_date) AS day FROM agents_scm_inventory_sku_data_d AS b WHERE b.warehouseid IN ('Y204', 'N436', 'A221') AND {directory_dates} GROUP BY b.warehouseid), warehouses AS (SELECT b.warehouseid AS warehouse_code, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(b.warehouse_name),'')) = 1 THEN MAX(NULLIF(TRIM(b.warehouse_name),'')) END AS warehouse_name, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(b.belong_base),'')) = 1 THEN MAX(NULLIF(TRIM(b.belong_base),'')) END AS base FROM agents_scm_inventory_sku_data_d AS b INNER JOIN latest AS l ON l.warehouse_code = b.warehouseid AND l.day = b.month_date WHERE {directory_dates} GROUP BY b.warehouseid) SELECT w.warehouse_code AS warehouse_code, w.warehouse_name AS warehouse_name, w.base AS base FROM warehouses AS w ORDER BY w.warehouse_code LIMIT :gea_p2 OFFSET :gea_p3"
     directory['pagination'] = {**directory['pagination'], 'countQuery': 'base-warehouse.directory.count'}
     config['queries']['base-warehouse.directory'] = directory
     count = copy.deepcopy(config['queries']['branch-warehouse.directory.count'])
     count.pop('summaryRoute', None)
     count['title'] = '基地仓数量'
-    count['request']['sql'] = "SELECT COUNT(DISTINCT b.warehouseid) AS total FROM agents_scm_inventory_sku_data_d AS b WHERE b.warehouseid IN ('Y204', 'N436', 'A221') AND b.month_date <= REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '')"
+    count['request']['sql'] = f"SELECT COUNT(DISTINCT b.warehouseid) AS total FROM agents_scm_inventory_sku_data_d AS b WHERE b.warehouseid IN ('Y204', 'N436', 'A221') AND {directory_dates}"
     config['queries']['base-warehouse.directory.count'] = count
     path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + '\n')
 

@@ -10,26 +10,32 @@ import { InlineSkuDetails } from './InlineSkuDetails.tsx';
 import { GroupSkuSummary } from './GroupSkuSummary.tsx';
 import { RegionalSkuReview, type SkuReviewSnapshot } from './RegionalSkuReview.tsx';
 import { DashboardTableSkeleton } from './workbench-loading.tsx';
-import type {
-  GeaSalesPlanAddedSku,
-  GeaSalesPlanListItem,
-  GeaSalesPlanDetail,
-} from '../../contracts.ts';
+import type { GeaSalesPlanAddedSku, GeaSalesPlanDetail } from '../../contracts.ts';
 
 import { salesPlanQueueStatusText, salesPlanStatusText } from './regionalApprovalQueryModel.ts';
 import { SALES_PLAN_RETURN_CODES } from '../../salesPlanWorkflow.ts';
-import { readAllSalesPlanMonthlyReport } from './models/salesPlanMonthlyReportModel.ts';
+import {
+  readAllSalesPlanMonthlyReport,
+  salesPlanReportScopeDenied,
+} from './models/salesPlanMonthlyReportModel.ts';
+import { isBackendHttpError } from '../../http-error.ts';
 import { downloadSalesPlanMonthlyReport } from './models/salesPlanMonthlyReportDownload.ts';
 import { useSalesPlanAccess } from './hooks/useSalesPlanAccess.ts';
 import {
   salesPlanVersionEvidenceStale,
-  salesPlanEditableQuantity,
   salesPlanAccessForRow,
   salesPlanStagesForRoles,
   verifySavedSalesPlan,
 } from './models/salesPlanAccessModel.ts';
 import { salesPlanProgressBarColor } from './models/salesPlanProgressModel.ts';
 import { salesPlanConfirmedQuantity } from './models/salesPlanQuantityModel.ts';
+import {
+  currentCorrectionPlan,
+  previousAdjustmentRole,
+  previousAdjustmentTotals,
+  previousSkuAdjustments,
+  type PreviousSkuAdjustments,
+} from './models/salesPlanPreviousAdjustmentModel.ts';
 import { salesPlanDraftInputValues } from './models/salesPlanLocalDraftModel.ts';
 import { salesPlanVarianceClass } from './models/salesPlanVarianceModel.ts';
 import {
@@ -102,15 +108,12 @@ import {
   regionalApprovalLiveProgress,
   salesPlanPeriodOptionLabel,
   subtractExactDecimals,
+  correctedProgress,
   toRegionalApprovalLiveRow,
   type RegionalApprovalLiveCategorySummary,
   type RegionalApprovalLiveRow,
 } from './regionalApprovalQueryModel.ts';
-import {
-  correctionDisplay,
-  correctionDecimal,
-  correctionNodeQuantities,
-} from './models/salesPlanCorrectionModel.ts';
+import { correctionDisplay } from './models/salesPlanCorrectionModel.ts';
 import {
   useRegionalApprovalQuery,
   type RegionalApprovalQueryError,
@@ -468,14 +471,7 @@ const RegionalApprovalWorkbench: React.FC<{
         versionId?: string;
         status?: number;
         returnReason?: string | null;
-        correction?: Pick<
-          GeaSalesPlanListItem,
-          | 'prevAdjAddQty'
-          | 'prevAdjCutQty'
-          | 'corrPlanAmount'
-          | 'corrPlanQty'
-          | 'correctionProgress'
-        >;
+        previousAdjustments?: PreviousSkuAdjustments;
         qty: string;
         amount: string;
         baseQty: string;
@@ -541,16 +537,12 @@ const RegionalApprovalWorkbench: React.FC<{
   const filterPanelId = React.useId();
   const [exportFeedback, setExportFeedback] = useState<ExportFeedback>();
   const [focusedLivePlanId, setFocusedLivePlanId] = useState<string>();
-  const [liveAdjustmentMetrics, setLiveAdjustmentMetrics] = useState<
-    Record<string, { quantity: string; amount: string }>
-  >({});
-
   const [livePendingValues, setLivePendingValues] = useState<
     Record<string, Record<string, string>>
   >({});
   const pendingSkuAdditions = useRef(new Map<string, GeaSalesPlanAddedSku[]>());
   const [pricedDraftAdditions, setPricedDraftAdditions] = useState<
-    Record<string, SalesPlanQuotedAddition[]>
+    Record<string, SalesPlanQuotedAddition[] | null>
   >({});
   useEffect(() => {
     pendingSkuAdditions.current.clear();
@@ -584,9 +576,9 @@ const RegionalApprovalWorkbench: React.FC<{
     return liveStageFilter ?? roleStages[0];
   };
   const pricedAdditionsFor = (row: RegionalApprovalLiveRow) =>
-    pricedDraftAdditions[skuAdditionKey(row, draftRoleFor(row))] ?? [];
+    pricedDraftAdditions[skuAdditionKey(row, draftRoleFor(row))];
   const draftCategoryLines = (row: RegionalApprovalLiveRow) =>
-    pricedAdditionsFor(row).map((item) => ({
+    (pricedAdditionsFor(row) ?? []).map((item) => ({
       ...item,
       baseQty: '0',
       amtBase: '0',
@@ -621,23 +613,6 @@ const RegionalApprovalWorkbench: React.FC<{
   const [approvalRemarkPatch, setApprovalRemarkPatch] = useState<{ at: number; remark: string }>();
   const [liveActionReceipts, setLiveActionReceipts] = useState(initialState.liveActionReceipts);
   const [liveAuthorityContext, setLiveAuthorityContext] = useState<SalesPlanAuthorityContext>();
-  const handleLiveAdjustmentMetrics = useCallback(
-    (planId: string, metrics?: { quantity: string; amount: string }) => {
-      setLiveAdjustmentMetrics((current) => {
-        if (metrics === undefined) {
-          if (!(planId in current)) return current;
-          const next = { ...current };
-          delete next[planId];
-          return next;
-        }
-        const previous = current[planId];
-        if (previous?.quantity === metrics.quantity && previous.amount === metrics.amount)
-          return current;
-        return { ...current, [planId]: metrics };
-      });
-    },
-    [],
-  );
   const handleLivePendingValues = useCallback((planId: string, values: Record<string, string>) => {
     setLivePendingValues((current) => {
       const previous = current[planId];
@@ -667,7 +642,6 @@ const RegionalApprovalWorkbench: React.FC<{
   );
   useEffect(() => {
     setLivePendingValues({});
-    setLiveAdjustmentMetrics({});
     setInvalidGroupInputs({});
   }, [liveStageFilter]);
   const liveQueryScope = useMemo(
@@ -749,11 +723,40 @@ const RegionalApprovalWorkbench: React.FC<{
     roleKey,
     pricedDraftAdditions,
   ]);
+  const correctionPlans = useMemo(() => {
+    const plans = new Map<string, ReturnType<typeof currentCorrectionPlan>>();
+    if (orderType !== 'Z') return plans;
+    for (const row of allLiveRows) {
+      const skus = currentSkusByPlan[row.planId];
+      if (!skus || row.orderType !== 'Z' || versionMetrics[row.planId]?.status !== row.status)
+        continue;
+      plans.set(
+        row.planId,
+        currentCorrectionPlan(
+          row,
+          skus,
+          draftRoleFor(row),
+          livePendingValues[row.planId],
+          pricedAdditionsFor(row),
+        ),
+      );
+    }
+    return plans;
+  }, [
+    orderType,
+    allLiveRows,
+    currentSkusByPlan,
+    versionMetrics,
+    liveStageFilter,
+    roleKey,
+    livePendingValues,
+    pricedDraftAdditions,
+  ]);
   const draftedAllLiveRows = useMemo(
     () =>
       allLiveRows.map((row) => {
         const metrics = versionMetrics[row.planId];
-        const adjusted = liveAdjustmentMetrics[row.planId];
+        const adjusted = correctionPlans.get(row.planId);
         const confirmed = confirmedMonthlyCategories[row.planId];
         if (orderType === 'M' && row.orderType !== 'Z') {
           const quantity = confirmed
@@ -771,7 +774,6 @@ const RegionalApprovalWorkbench: React.FC<{
         const next = metrics
           ? {
               ...row,
-              ...metrics.correction,
               mPlanQty:
                 row.orderType !== 'Z' && metrics.versionId === row.versionId
                   ? (row.mPlanQty ?? metrics.baseQty)
@@ -786,60 +788,16 @@ const RegionalApprovalWorkbench: React.FC<{
               targetAmount: metrics.targetAmount,
             }
           : row;
-        const additions = draftCategoryLines(row);
-        const correction =
-          adjusted ??
-          (additions.length && orderType === 'Z'
-            ? {
-                quantity: next.corrPlanQty ?? next.currentQty,
-                amount: next.corrPlanAmount ?? next.currentAmount,
-              }
-            : undefined);
-        const withAdditions = correction
-          ? {
-              quantity: addExactDecimals([
-                String(correction.quantity),
-                ...additions.map((item) => item.qty),
-              ]),
-              amount: addExactDecimals([
-                String(correction.amount),
-                ...additions.map((item) => item.amt),
-              ]),
-            }
-          : undefined;
-        return withAdditions
-          ? {
-              ...next,
-              mPlanQty: orderType === 'Z' ? next.mPlanQty : withAdditions.quantity,
-              mPlanAmount: orderType === 'Z' ? next.mPlanAmount : withAdditions.amount,
-              currentQty: withAdditions.quantity,
-              currentAmount: withAdditions.amount,
-              ...(orderType === 'Z'
-                ? {
-                    corrPlanAmount: withAdditions.amount,
-                    corrPlanQty: withAdditions.quantity,
-                    correctionProgress:
-                      Number(next.targetAmount) > 0
-                        ? correctionDecimal(withAdditions.amount)
-                            .div(next.targetAmount)
-                            .times(100)
-                            .toFixed(1)
-                        : null,
-                  }
-                : {}),
-            }
-          : next;
+        if (orderType !== 'Z' || row.orderType !== 'Z') return next;
+        return {
+          ...next,
+          currentQty: adjusted?.quantity ?? next.currentQty,
+          currentAmount: adjusted?.amount ?? next.currentAmount,
+          corrPlanQty: adjusted?.quantity,
+          corrPlanAmount: adjusted?.amount,
+        };
       }),
-    [
-      liveAdjustmentMetrics,
-      allLiveRows,
-      versionMetrics,
-      orderType,
-      confirmedMonthlyCategories,
-      pricedDraftAdditions,
-      liveStageFilter,
-      roleKey,
-    ],
+    [correctionPlans, allLiveRows, versionMetrics, orderType, confirmedMonthlyCategories],
   );
   const dimensionStage = liveStageFilter ?? 'category';
   const availableDimensions = APPROVAL_DIMENSIONS_BY_STAGE[dimensionStage];
@@ -1079,7 +1037,8 @@ const RegionalApprovalWorkbench: React.FC<{
             return {
               ...row,
               shipmentPending: false,
-              shipmentError: t('common.correction.shipmentUnavailable'),
+              shipmentQueryFailed: true,
+              shipmentError: t('common.correction.shipmentFailed'),
             };
           return {
             ...row,
@@ -1088,6 +1047,7 @@ const RegionalApprovalWorkbench: React.FC<{
             shipQty: shipment.shipQty,
             amountProgress: shipment.amountProgress,
             shipmentError: shipment.shipmentError,
+            shipmentQueryFailed: shipment.shipmentQueryFailed,
           };
         })
       : draftedLiveRows;
@@ -1283,7 +1243,7 @@ const RegionalApprovalWorkbench: React.FC<{
         const additions = pending ?? storedDraft?.addedSkus ?? [];
         if (additions.length && detailClient.skuQuotes) {
           pendingAtRead.set(key, pending);
-          restoredPrices[key] = [];
+          restoredPrices[key] = null;
           try {
             const quotes = await detailClient.skuQuotes.invoke({
               planId: row.planId,
@@ -1291,12 +1251,14 @@ const RegionalApprovalWorkbench: React.FC<{
               skuCodes: additions.map(({ skuCode }) => skuCode),
               signal: controller.signal,
             });
-            restoredPrices[key] = additions.flatMap((item) => {
+            const priced = additions.flatMap((item) => {
               const quote = quotes.find((entry) => entry.skuCode === item.skuCode);
               return quote?.price == null
                 ? []
                 : [{ ...item, price: quote.price, productCategName: quote.productCategName }];
             });
+            if (priced.length === additions.length || orderType !== 'Z')
+              restoredPrices[key] = priced;
           } catch {
             controller.signal.throwIfAborted();
           }
@@ -1319,40 +1281,24 @@ const RegionalApprovalWorkbench: React.FC<{
           targetAmount: String(row.targetAmount),
         };
         if (orderType === 'Z' && row.orderType === 'Z') {
-          const lines = skus.map((sku) => {
-            const adjustment = correctionNodeQuantities(
-              sku,
-              row.status,
-              row.planTypeCode,
-              false,
-              undefined,
-              liveStageFilter === 'customer' ? undefined : liveStageFilter,
-            );
-            const add = correctionDecimal(adjustment.addQty),
-              cut = correctionDecimal(adjustment.cutQty),
-              price = correctionDecimal(sku.price);
-            return {
-              add,
-              cut,
-              qty: correctionDecimal(sku.qty).plus(add).minus(cut),
-              amount: correctionDecimal(sku.amt)
-                .plus(add.times(price).toFixed(2))
-                .minus(cut.times(price).toFixed(2)),
-            };
-          });
-          const sum = (field: 'add' | 'cut' | 'qty' | 'amount') =>
-            lines.reduce((value, line) => value.plus(line[field]), correctionDecimal('0'));
-          const amount = sum('amount');
-          metrics[row.planId].correction = {
-            prevAdjAddQty: sum('add').toFixed(),
-            prevAdjCutQty: sum('cut').toFixed(),
-            corrPlanQty: sum('qty').toFixed(),
-            corrPlanAmount: amount.toFixed(2),
-            correctionProgress:
-              Number(row.targetAmount) > 0
-                ? amount.div(row.targetAmount).times(100).toFixed(1)
-                : null,
-          };
+          if (skus.length === row.skuCount && liveStageFilter && liveStageFilter !== 'customer') {
+            let previousRole = previousAdjustmentRole(row, liveStageFilter);
+            if (!previousRole && row.status >= 2) {
+              const logs = await detailClient.logs
+                .invoke({ planId: row.planId, orderType, signal: controller.signal })
+                .catch(() => {
+                  controller.signal.throwIfAborted();
+                  return [];
+                });
+              previousRole = previousAdjustmentRole(row, liveStageFilter, logs);
+            }
+            if (previousRole)
+              metrics[row.planId].previousAdjustments = previousSkuAdjustments(
+                skus,
+                previousRole,
+                row.approvalState === 'returned',
+              );
+          }
         }
       };
       let nextRow = 0;
@@ -1400,6 +1346,8 @@ const RegionalApprovalWorkbench: React.FC<{
     detailLoadId,
     skuReviewLoading,
   ]);
+  const currentPreviousAdjustmentMetrics =
+    completedListDetails.current?.loadId === detailLoadId ? versionMetrics : {};
   const scopeSummary = liveQuery.analysisSummary;
   const liveAccess = useSalesPlanAccess(
     liveRows,
@@ -2335,46 +2283,68 @@ const RegionalApprovalWorkbench: React.FC<{
   const exportQueue = async () => {
     if (exportRequestRef.current) return;
     const request = new AbortController();
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(120_000)]);
+    const timeout = AbortSignal.timeout(120_000);
+    const signal = AbortSignal.any([request.signal, timeout]);
     exportRequestRef.current = request;
     setExporting(true);
     setExportFeedback(undefined);
+    const cancelled = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
     try {
-      const rows = await readAllSalesPlanMonthlyReport(reportClient ?? salesPlan, {
-        signal,
-        statusText: (plan) => salesPlanStatusText(plan.status, plan.planTypeCode, t),
-      });
+      const { rows, skippedScope, omittedFacts } = await Promise.race([
+        readAllSalesPlanMonthlyReport(reportClient ?? salesPlan, {
+          signal,
+          statusText: (plan) => salesPlanStatusText(plan.status, plan.planTypeCode, t),
+        }),
+        cancelled,
+      ]);
       signal.throwIfAborted();
       if (!rows.length) {
         setExportFeedback({
           type: 'warning',
-          message: t('common.assistantSurface.regionalApproval.exportFeedback.emptyAll'),
+          message: t(
+            skippedScope
+              ? 'common.assistantSurface.regionalApproval.exportFeedback.emptyRestricted'
+              : 'common.assistantSurface.regionalApproval.exportFeedback.emptyAll',
+          ),
         });
         return;
       }
-      await downloadSalesPlanMonthlyReport(rows, { signal });
-      setExportFeedback({
-        type: 'success',
-        message: t('common.assistantSurface.regionalApproval.exportFeedback.successAll', {
+      await Promise.race([downloadSalesPlanMonthlyReport(rows, { signal }), cancelled]);
+      const messages = [
+        t('common.assistantSurface.regionalApproval.exportFeedback.successAll', {
           count: rows.length,
         }),
+      ];
+      if (skippedScope)
+        messages.push(t('common.assistantSurface.regionalApproval.exportFeedback.skippedScope'));
+      if (omittedFacts)
+        messages.push(t('common.assistantSurface.regionalApproval.exportFeedback.omittedFacts'));
+      setExportFeedback({
+        type: skippedScope || omittedFacts ? 'warning' : 'success',
+        message: messages.join(' '),
       });
     } catch (error) {
       if (!request.signal.aborted) {
-        const message = error instanceof Error ? error.message : '';
-        const unpublished =
-          /FIELD_NOT_PUBLISHED|RESOURCE_NOT_PUBLISHED|NO_RETURN_COLUMN_ALLOWED/.test(message);
+        const code = isBackendHttpError(error)
+          ? error.code
+          : error instanceof Error
+            ? error.message
+            : '';
+        let feedback = 'failedAll';
+        if (timeout.aborted) feedback = 'timeout';
+        else if (isBackendHttpError(error) && error.status === 401) feedback = 'sessionExpired';
+        else if (salesPlanReportScopeDenied(error)) feedback = 'permissionDenied';
+        else if (['FIELD_NOT_PUBLISHED', 'RESOURCE_NOT_PUBLISHED'].includes(code))
+          feedback = 'unpublished';
         setExportFeedback({
           type: 'error',
-          message: t(
-            unpublished
-              ? 'common.assistantSurface.regionalApproval.exportFeedback.unpublished'
-              : 'common.assistantSurface.regionalApproval.exportFeedback.failedAll',
-          ),
+          message: t(`common.assistantSurface.regionalApproval.exportFeedback.${feedback}`),
         });
       }
-      request.abort();
     } finally {
+      request.abort();
       if (exportRequestRef.current === request) {
         exportRequestRef.current = null;
         if (exportMountedRef.current) setExporting(false);
@@ -2386,7 +2356,7 @@ const RegionalApprovalWorkbench: React.FC<{
     (authorizedStages as readonly ApprovalStageId[]).includes(id);
 
   const liveMinimumWidths =
-    orderType === 'Z' ? [220, 112, 136, 136, 120, 136] : [220, 112, 136, 136];
+    orderType === 'Z' ? [220, 112, 136, 136, 180, 136] : [220, 112, 136, 136];
 
   const liveMinimumWidth = liveMinimumWidths.reduce((total, width) => total + width, 260);
   const liveTableWidth = Math.max(
@@ -2662,16 +2632,17 @@ const RegionalApprovalWorkbench: React.FC<{
               ? regionalApprovalLiveProgress(tableRow.plan)
               : {
                   amount:
+                    !(Number(tableRow.plan.targetAmount) > 0) ||
+                    tableRow.plan.shipAmount == null ||
                     tableRow.plan.amountProgress == null
                       ? undefined
                       : Number(tableRow.plan.amountProgress),
                 };
           return (
             <div className={styles.categoryProgressCell}>
-              {}
               <strong
                 title={
-                  Number(tableRow.plan.targetAmount) === 0
+                  !(Number(tableRow.plan.targetAmount) > 0)
                     ? t('common.correction.noTarget')
                     : undefined
                 }
@@ -2724,20 +2695,36 @@ const RegionalApprovalWorkbench: React.FC<{
                           ? '—'
                           : exactMoney(tableRow.plan.shipAmount)}{' '}
                         /{' '}
-                        {tableRow.plan.shipQty == null ? (
-                          '—'
-                        ) : (
-                          <span title={correctionDisplay(tableRow.plan.shipQty, 'quantity').exact}>
-                            {`${quantityText(tableRow.plan.shipQty)} ${t('common.assistantSurface.regionalApproval.scopeTotals.quantityUnit')}`}
-                          </span>
-                        )}
+                        {Number(tableRow.plan.targetAmount) > 0
+                          ? exactMoney(tableRow.plan.targetAmount)
+                          : t('common.correction.noTarget')}
                       </>
                     )}
                   </small>
-                  {!tableRow.plan.shipmentPending && tableRow.plan.shipmentError && (
-                    <small title={tableRow.plan.shipmentError}>
-                      {t('common.correction.shipmentUnavailable')}
-                    </small>
+                  {!tableRow.plan.shipmentPending && (
+                    <>
+                      <small
+                        title={
+                          tableRow.plan.shipQty == null
+                            ? (tableRow.plan.shipmentError ?? undefined)
+                            : correctionDisplay(tableRow.plan.shipQty, 'quantity').exact
+                        }
+                      >
+                        {tableRow.plan.shipQty == null
+                          ? t('common.correction.missingShipQty')
+                          : `${quantityText(tableRow.plan.shipQty)} ${t('common.assistantSurface.regionalApproval.scopeTotals.quantityUnit')}`}
+                      </small>
+                      {tableRow.plan.shipAmount == null && (
+                        <small title={tableRow.plan.shipmentError ?? undefined}>
+                          {t('common.correction.missingShipAmount')}
+                        </small>
+                      )}
+                      {tableRow.plan.shipmentQueryFailed && (
+                        <small title={tableRow.plan.shipmentError ?? undefined}>
+                          {t('common.correction.shipmentFailed')}
+                        </small>
+                      )}
+                    </>
                   )}
                 </>
               )}
@@ -2766,73 +2753,122 @@ const RegionalApprovalWorkbench: React.FC<{
     },
   ];
 
+  const openingFor = (plan: RegionalApprovalLiveRow) => {
+    const metric = currentPreviousAdjustmentMetrics[plan.planId];
+    if (metric?.versionId !== plan.versionId || metric.status !== plan.status) return undefined;
+    return metric.previousAdjustments;
+  };
+
   if (orderType === 'Z')
     liveColumns.push(
       {
-        title: t('common.correction.adjustment'),
+        title: t('common.correction.adjustmentSummary'),
         width: liveColumnWidths[4],
-        render: (_, tableRow) =>
-          tableRow.kind === 'category' ||
-          sourceTypeReadOnly(tableRow.plan) ||
-          tableRow.plan.prevAdjAddQty == null ||
-          tableRow.plan.prevAdjCutQty == null ? (
-            '—'
-          ) : (
-            <span>
-              <span className={styles.variancePositive}>
-                +{quantityText(tableRow.plan.prevAdjAddQty)}
-              </span>{' '}
-              /{' '}
-              <span className={styles.varianceNegative}>
-                −{quantityText(tableRow.plan.prevAdjCutQty)}
-              </span>
-            </span>
-          ),
+        render: (_, tableRow) => {
+          if (sourceTypeReadOnly(tableRow.plan)) return '—';
+          const category =
+            tableRow.kind === 'category' ? tableRow.category.categoryName : undefined;
+          const members = tableRow.members ?? [tableRow.plan];
+          const adjustments = members.map((plan) => {
+            const opening = openingFor(plan);
+            if (
+              plan.approvalState === 'returned' &&
+              opening &&
+              [...opening.values()].some(
+                (line) =>
+                  (category === undefined || line.categoryName === category) &&
+                  line.delta === undefined,
+              )
+            )
+              return undefined;
+            return opening;
+          });
+          const details = members.map((plan) => correctionPlans.get(plan.planId));
+          const opening = adjustments.every((value) => value !== undefined)
+            ? previousAdjustmentTotals(
+                adjustments.flatMap((bySku) => [...bySku.values()]),
+                category,
+              )
+            : undefined;
+          const detail = details.every((value) => value !== undefined)
+            ? previousAdjustmentTotals(
+                details.flatMap((plan) => plan.lines),
+                category,
+              )
+            : undefined;
+          const lines = [
+            ['openingAdjustment', opening],
+            ['detailAdjustment', detail],
+          ] as const;
+          return (
+            <div className={styles.adjustmentSummary}>
+              {lines.map(([label, totals]) => (
+                <div key={label}>
+                  <small>{t(`common.correction.${label}`)}</small>
+                  <span>
+                    {totals
+                      ? `+${formatExactDecimal(totals.add)} / −${formatExactDecimal(totals.cut)}`
+                      : '—'}
+                  </span>
+                  {totals && (
+                    <span className={styles.adjustmentAmount}>
+                      +{exactMoney(totals.addAmount)} / −{exactMoney(totals.cutAmount)}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          );
+        },
       },
       {
         title: t('common.correction.correctedProgress'),
         width: liveColumnWidths[5],
-        render: (_, tableRow) =>
-          tableRow.kind === 'category' || sourceTypeReadOnly(tableRow.plan) ? (
-            '—'
-          ) : (
-            <div
-              className={styles.categoryProgressCell}
-              title={
-                Number(tableRow.plan.targetAmount) === 0
-                  ? t('common.correction.noTarget')
-                  : undefined
-              }
-            >
-              <strong>
-                {formattedProgress(
-                  tableRow.plan.correctionProgress == null
-                    ? undefined
-                    : Number(tableRow.plan.correctionProgress),
-                )}
-              </strong>
-              <div
-                className={styles.correctionProgress}
-                role="img"
-                aria-label={`纠偏后进度 ${formattedProgress(tableRow.plan.correctionProgress == null ? undefined : Number(tableRow.plan.correctionProgress))}，时间进度 ${timeProgress?.toFixed(1) ?? '—'}%`}
-              >
-                <Progress
-                  percent={Math.max(
-                    0,
-                    Math.min(100, Number(tableRow.plan.correctionProgress ?? 0)),
-                  )}
-                  showText={false}
-                  size="small"
-                  color={salesPlanProgressBarColor(
-                    tableRow.plan.correctionProgress == null
-                      ? undefined
-                      : Number(tableRow.plan.correctionProgress),
-                  )}
-                />
-                {timeProgress != null && <i style={{ left: `${timeProgress}%` }} />}
-              </div>
+        render: (_, tableRow) => {
+          if (tableRow.kind === 'category' || sourceTypeReadOnly(tableRow.plan)) return '—';
+          const members = tableRow.members ?? [tableRow.plan];
+          const returned = members.some((row) => row.approvalState === 'returned');
+          const confirmed = members.every((row) => {
+            const opening = openingFor(row);
+            return (
+              opening &&
+              opening.size > 0 &&
+              [...opening.values()].every((line) => line.delta !== undefined)
+            );
+          });
+          const preview = members.some((row) => correctionPlans.get(row.planId)?.preview);
+          const { percent, reason } = correctedProgress(tableRow.plan, returned, confirmed);
+          return (
+            <div className={styles.categoryProgressCell}>
+              <strong>{percent === undefined ? '-' : formattedProgress(percent)}</strong>
+              {preview && <small>{t('common.correction.preview')}</small>}
+              {reason && <small>{t(`common.correction.${reason}`)}</small>}
+              {percent !== undefined && (
+                <div
+                  className={styles.correctionProgress}
+                  role="img"
+                  aria-label={`纠偏后进度 ${formattedProgress(percent)}，时间进度 ${timeProgress?.toFixed(1) ?? '—'}%`}
+                >
+                  <Progress
+                    percent={Math.max(0, Math.min(100, percent))}
+                    showText={false}
+                    size="small"
+                    color={salesPlanProgressBarColor(percent)}
+                  />
+                  {timeProgress != null && <i style={{ left: `${timeProgress}%` }} />}
+                </div>
+              )}
+              {!returned && confirmed && !tableRow.plan.shipmentPending && (
+                <small>
+                  {tableRow.plan.shipAmount == null ? '—' : exactMoney(tableRow.plan.shipAmount)} /{' '}
+                  {tableRow.plan.corrPlanAmount == null
+                    ? '—'
+                    : exactMoney(tableRow.plan.corrPlanAmount)}
+                </small>
+              )}
             </div>
-          ),
+          );
+        },
       },
     );
 
@@ -2894,8 +2930,6 @@ const RegionalApprovalWorkbench: React.FC<{
   const hasReturnedSelection = selectedLiveRows.some((row) => row.status >= 6 && row.status <= 9);
   const submissionItems = (): SalesPlanSubmissionItem[] =>
     selectedLiveRows.flatMap((row): SalesPlanSubmissionItem[] => {
-      const label =
-        projectRegionalApprovalLiveDimension(row, dimension).name ?? row.dealerName ?? row.planId;
       const period = liveQuery.periods.find(
         (period) => period.periodId === row.periodId && period.planTypeCode === row.planTypeCode,
       );
@@ -2907,7 +2941,6 @@ const RegionalApprovalWorkbench: React.FC<{
             planId: row.planId,
             versionId: row.versionId,
             row,
-            label,
             period,
             reason: t('common.assistantSurface.regionalApproval.liveSubmit.terminalSkipped'),
           },
@@ -2919,7 +2952,6 @@ const RegionalApprovalWorkbench: React.FC<{
                 kind: 'resubmit',
                 planId: row.planId,
                 versionId: row.versionId,
-                label,
                 period,
                 row,
                 approvalRole: liveStageFilter,
@@ -2937,7 +2969,6 @@ const RegionalApprovalWorkbench: React.FC<{
             planId: row.planId,
             versionId: row.versionId,
             row,
-            label,
             period,
             reason: t('common.assistantSurface.regionalApproval.liveSubmit.permissionSkipped', {
               stage: t(stageLabelKey(approval.deniedRole)),
@@ -2950,7 +2981,6 @@ const RegionalApprovalWorkbench: React.FC<{
               kind: 'approve',
               planId: row.planId,
               versionId: row.versionId,
-              label,
               row,
               period,
               access: approval.access,
@@ -3237,23 +3267,6 @@ const RegionalApprovalWorkbench: React.FC<{
     for (const [planId, values] of Object.entries(changes)) {
       const row = liveRows.find((plan) => plan.planId === planId);
       if (!row) continue;
-      const skus = currentSkusByPlan[planId];
-      if (!skus) continue;
-      const pending = { ...livePendingValues[planId], ...values };
-      const quantities = skus.map(
-        (sku) =>
-          pending[String(sku.skuCode)] ??
-          salesPlanEditableQuantity(sku, row.status, row.planTypeCode, liveStageFilter) ??
-          String(sku.qty),
-      );
-      const amounts = skus.map((sku, index) =>
-        multiplyExactDecimals(quantities[index], String(sku.price)),
-      );
-      if (amounts.every((amount): amount is string => amount !== undefined))
-        handleLiveAdjustmentMetrics(planId, {
-          quantity: addExactDecimals(quantities),
-          amount: addExactDecimals(amounts),
-        });
       if (conversationId) {
         const key = liveInputKey(conversationId, planId, row.versionId, inlineSkuAccess(row).role);
         setViewState((current) => ({
@@ -3343,7 +3356,11 @@ const RegionalApprovalWorkbench: React.FC<{
                     dropdownMenuClassName={styles.brandSelectMenu}
                     value={liveQuery.selectedPeriodMonth}
                     aria-label={t('common.assistantSurface.regionalApproval.query.periodSelect')}
-                    placeholder={t('common.assistantSurface.regionalApproval.query.noPeriod')}
+                    placeholder={t(
+                      liveQuery.periodsState.status === 'loading'
+                        ? 'common.loading'
+                        : 'common.assistantSurface.regionalApproval.query.noPeriodPlaceholder',
+                    )}
                     renderFormat={(_option, value) =>
                       value == null ? '' : formatPlanMonthLabel(String(value))
                     }
@@ -3907,6 +3924,7 @@ const RegionalApprovalWorkbench: React.FC<{
                                     : undefined
                                 }
                                 skusByPlan={currentSkusByPlan}
+                                previousAdjustmentsByPlan={currentPreviousAdjustmentMetrics}
                                 loading={liveCategoriesLoading}
                                 failed={liveCategoriesError}
                                 onRetry={refreshLiveAuthority}
@@ -3967,8 +3985,7 @@ const RegionalApprovalWorkbench: React.FC<{
                               }
                               onPricedAdditionsChange={(items) =>
                                 setPricedDraftAdditions((current) =>
-                                  JSON.stringify(current[additionKey] ?? []) ===
-                                  JSON.stringify(items)
+                                  JSON.stringify(current[additionKey]) === JSON.stringify(items)
                                     ? current
                                     : { ...current, [additionKey]: items },
                                 )
@@ -3979,6 +3996,10 @@ const RegionalApprovalWorkbench: React.FC<{
                                 !liveCategoriesLoading && !currentSkusByPlan[record.plan.planId]
                               }
                               selectedSkus={currentSkusByPlan[record.plan.planId]}
+                              previousAdjustments={
+                                currentPreviousAdjustmentMetrics[record.plan.planId]
+                                  ?.previousAdjustments
+                              }
                               key={
                                 conversationId
                                   ? liveInputKey(
@@ -4039,15 +4060,6 @@ const RegionalApprovalWorkbench: React.FC<{
                                 record.kind === 'plan' &&
                                 access.canAdd &&
                                 !sourceTypeReadOnly(record.plan)
-                              }
-                              onMetricsChange={
-                                orderType === 'Z' &&
-                                record.kind === 'plan' &&
-                                !record.members &&
-                                !sourceTypeReadOnly(record.plan)
-                                  ? (metrics) =>
-                                      handleLiveAdjustmentMetrics(record.plan.planId, metrics)
-                                  : undefined
                               }
                               onPendingValuesChange={
                                 orderType === 'Z' &&

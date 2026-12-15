@@ -1,7 +1,4 @@
-import {
-  focusTokens,
-  truncateText,
-} from '@cleverc2200/dsh-agent-workbench/page-interaction/payload-budget';
+import { focusTokens, truncateText } from '../page-interaction/shared/payload-budget.ts';
 
 export type PageActionScalarType = 'string' | 'integer' | 'number' | 'boolean';
 

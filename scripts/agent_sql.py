@@ -5,12 +5,14 @@ import datetime as dt
 import decimal
 import hashlib
 import json
+import os
 import pathlib
 import re
 import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from zoneinfo import ZoneInfo
 
 import pymysql
 import sqlglot
@@ -97,6 +99,8 @@ def validate_parameters(query, values, query_id=''):
             not month < values['order_end_exclusive'] <= next_month
         ):
             raise ContractError('INVALID_PERIOD', '订单和交货截止日必须一致')
+    if anchor_parameter := query.get('stockSnapshotAsOfParameter'):
+        parameters[anchor_parameter] = dt.datetime.now(ZoneInfo('Asia/Shanghai')).date().isoformat()
     return parameters
 
 @lru_cache(maxsize=128)
@@ -314,7 +318,7 @@ def serve(executor, port):
                 self.respond(404, {'pages': ['/agents/' + agent for agent in AGENTS]})
                 return
             agent = match[1]
-            path = ROOT / 'lib' / 'business' / ('inventory-' + agent) / 'index.html'
+            path = pathlib.Path(os.environ.get('WORKBENCH_BROWSER_ASSET_ROOT', ROOT)) / 'lib' / 'business' / ('inventory-' + agent) / 'index.html'
             if not path.is_file():
                 self.respond(503, {'code': 'PAGE_NOT_BUILT', 'message': '先构建该 Agent 页面'})
                 return

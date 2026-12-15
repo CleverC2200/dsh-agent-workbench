@@ -2,7 +2,7 @@ import { renderTablePagination } from './report-page.js';
 import { createBatchEdit } from './batch-edit.js';
 import { createStepViewState, useStepViewField } from './step-view-state.js';
 import {
-  compareBusinessRows,
+  sortBusinessRows,
   compareBusinessValues,
   orderedTableEntries,
   createTablePresentation,
@@ -11,7 +11,7 @@ import {
 import { categorySourceInputs } from './category-source-inputs.js';
 import { createCategoryFilter, matchesCategories } from './category-filter.js';
 import { canonicalBaseName } from './relations.js';
-import { buildMpsWorkflow, submittedPoolExceptions } from './workflow-inputs.js';
+import { createMpsWorkflowPreview, submittedPoolExceptions } from './workflow-inputs.js';
 import { buildCategoryDemand } from './category-demand.js';
 import { readFestivalHistory } from './festival-history.js';
 import { encodeLocalDrafts, decodeLocalDrafts, changeAdjustment } from './local-draft.js';
@@ -51,8 +51,7 @@ import {
 import { createSourceInputs } from './source-input-view.js';
 import { productFileText, productReplacementErrors } from './product-file.js';
 import { sumSourceAmounts } from './source-money.js';
-import { downloadFile, downloadWorkbook, workbookBytes } from './workbook.js';
-import { annualWorkbookTables } from './annual-workbook.js';
+import { downloadFile, downloadWorkbook, cancelWorkbookDownloads } from './workbook.js';
 import { poolSubmissionRows } from './pool-exception-view.js';
 import { readFailureText } from './mps-read.js';
 import {
@@ -568,8 +567,16 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         !selectedCategories.length ||
         matchesCategories(matchProduct(row['产品编码'], row['基地']).category, selectedCategories),
     );
-    const monthlyAmount = sumSourceAmounts(amountRows, '月初计划金额');
-    const finalAmount = sumSourceAmounts(amountRows, '最终计划金额');
+    const monthlyAmount = sumSourceAmounts(
+      amountRows,
+      '月初计划金额',
+      amountRead?.status === 'ready',
+    );
+    const finalAmount = sumSourceAmounts(
+      amountRows,
+      '最终计划金额',
+      amountRead?.status === 'ready',
+    );
     const amountText = `月初计划总金额：${monthlyAmount.amount === null ? '待补' : monthlyAmount.amount + '元'}；最终计划总金额：${finalAmount.amount === null ? '待补' : finalAmount.amount + '元'}`;
     const amountStatus =
       type === 'report' &&
@@ -577,6 +584,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         react.Fragment,
         null,
         amountRead?.status === 'loading' && h('p', { role: 'status' }, '正在读取金额…'),
+        (monthlyAmount.missing > 0 || finalAmount.missing > 0) &&
+          h('p', { className: 'dc-muted' }, '源金额缺项按0计入提报金额试算。'),
         amountRows.some((row) => row['缺项原因']) &&
           h(
             'p',
@@ -1356,6 +1365,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const [productPage, setProductPage] = react.useState(0);
     const [productPageSize, setProductPageSize] = react.useState(10);
     const [productsExpanded, setProductsExpanded] = react.useState(false);
+    const [deletedProduct, setDeletedProduct] = react.useState(null);
     const [productDetails, setProductDetails] = react.useState(null);
     const [masterOpen, setMasterOpen] = react.useState(false);
     const [errors, setErrors] = react.useState({});
@@ -1399,6 +1409,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       refreshInProgress.current = null;
       setRefreshingStep(null);
       setRefreshNotice(null);
+      cancelWorkbookDownloads();
       Object.values(controllers.current).forEach((controller) => controller.abort());
       controllers.current = {};
       annualPools.current = {};
@@ -1475,24 +1486,23 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             },
           ];
         });
-        const tables = annualWorkbookTables(
-          projected.filter((row) => matchesCategories(row.sub_category, selectedCategories)),
-          months,
-          base,
-          annualSelection({ ...draft, annual: fullAnnual.rows }).rows.filter((row) =>
-            matchesCategories(row['大类'], selectedCategories),
-          ),
-          bases,
+        if (!valid()) return;
+        await downloadWorkbook(
+          `年度销售计划-${base}-${months[0]}至${months.at(-1)}.xlsx`,
+          [
+            projected.filter((row) => matchesCategories(row.sub_category, selectedCategories)),
+            months,
+            base,
+            annualSelection({ ...draft, annual: fullAnnual.rows }).rows.filter((row) =>
+              matchesCategories(row['大类'], selectedCategories),
+            ),
+            bases,
+          ],
+          { annual: true, signal, valid },
         );
-        const bytes = await workbookBytes(tables);
-        if (valid())
-          downloadFile(
-            `年度销售计划-${base}-${months[0]}至${months.at(-1)}.xlsx`,
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            bytes,
-          );
       } catch (failure) {
-        if (valid()) setErrors((state) => ({ ...state, annualExport: failure.message }));
+        if (valid() && failure.name !== 'AbortError')
+          setErrors((state) => ({ ...state, annualExport: failure.message }));
       } finally {
         if (valid()) setBusy((state) => ({ ...state, annualExport: false }));
       }
@@ -1744,11 +1754,11 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const read = async (type, file) => {
       const id = draft.id;
       const previousRead = draft[type + 'Read'];
-      const { valid } = begin(type);
+      const { signal, valid } = begin(type);
       try {
         if (file.size > 5 * 1024 * 1024) throw Error('文件超过5 MiB上限，未读取任何行。');
         const rows = parseCsv(
-          type === 'products' ? await productFileText(file) : await file.text(),
+          type === 'products' ? await productFileText(file, { signal }) : await file.text(),
           type === 'products'
             ? productColumns
             : type === 'annual'
@@ -1809,6 +1819,23 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       }
     };
     const draft = drafts.find((entry) => entry.id === selected) ?? drafts[0];
+    const monthDrafts = drafts.filter((entry) => entry.month === draft.month);
+    const labelCounts = new Map();
+    const labelForMonth = (entry) =>
+      entry.month === draft.month
+        ? versionLabel(entry.name)
+        : `${entry.month} · ${versionLabel(entry.name)}`;
+    for (const entry of drafts) {
+      const label = labelForMonth(entry);
+      labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+    }
+    const monthLabel = (entry) => {
+      const label = labelForMonth(entry);
+      return labelCounts.get(label) > 1
+        ? `${label} · ${entry.id.replace(/^local-(\d+)$/, '#$1')}`
+        : label;
+    };
+    const referenceDraft = drafts.find((entry) => entry.id === compareId);
     const {
       evaluation,
       save: setEvaluation,
@@ -1869,6 +1896,10 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const workflowActive =
       active && ['process', 'constraints', 'capacity', 'report'].includes(step);
     if (workflowActive) workflowStep.current.step = step;
+    react.useEffect(
+      () => cancelWorkbookDownloads,
+      [draft.id, draft.month, scopeGeneration, active],
+    );
     const demandReadScope = react.useRef(null);
     const checkActive = active && step === 'check';
     if (businessReadsReady && (view.get().tab ?? step) === step && (checkActive || workflowActive))
@@ -2290,16 +2321,32 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const needsWorkflow =
       step !== 'ship' &&
       (Boolean(workflowStep.current.step) || step === 'masterdata' || hasBaseSkuAdjustment);
-    const workflowResult = react.useMemo(
-      () =>
-        needsWorkflow
-          ? buildMpsWorkflow(draft, currentRelations, currentShipment, undefined, categorySources)
-          : null,
-      [needsWorkflow, draft, currentRelations, currentShipment, categorySources],
-    );
+    const calculationDraft = draft;
     const lastWorkflowResult = react.useRef(null);
+    const workflowPreview = react.useRef(null);
+    if (!workflowPreview.current) workflowPreview.current = createMpsWorkflowPreview();
+    const workflowResult = react.useMemo(() => {
+      if (!needsWorkflow) return null;
+      return workflowPreview.current(
+        calculationDraft,
+        currentRelations,
+        currentShipment,
+        categorySources,
+        workflowScope,
+      );
+    }, [
+      needsWorkflow,
+      workflowScope,
+      calculationDraft,
+      currentRelations,
+      currentShipment,
+      categorySources,
+    ]);
     if (workflowResult)
-      lastWorkflowResult.current = { scope: workflowScope, result: workflowResult };
+      lastWorkflowResult.current = {
+        scope: workflowScope,
+        result: workflowResult,
+      };
     const retainedWorkflowResult =
       lastWorkflowResult.current?.scope === workflowScope
         ? lastWorkflowResult.current.result
@@ -2318,7 +2365,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const categoryComputation = react.useMemo(() => {
       const result =
         workflowResult?.categoryComputation ??
-        buildCategoryDemand(draft, currentShipment, undefined, categorySources);
+        buildCategoryDemand(calculationDraft, currentShipment, undefined, categorySources);
       if (!hasBaseSkuAdjustment || !workflowResult) return result;
       return {
         ...result,
@@ -2331,7 +2378,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             : row;
         }),
       };
-    }, [draft, currentShipment, categorySources, hasBaseSkuAdjustment, workflowResult]);
+    }, [calculationDraft, currentShipment, categorySources, hasBaseSkuAdjustment, workflowResult]);
     const calculatedRows = categoryComputation.rows.filter((row) => row.quantity !== null).length;
     const demandBlocked =
       governedCheck &&
@@ -2385,10 +2432,18 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         draft.month,
       ],
     );
-    const categoryProducts = productViews.filter(
-      ({ display }) =>
-        canonicalBaseName(display['基地']) !== 'ODM' &&
-        matchesCategories(display['大类'], selectedCategories),
+    const categoryProducts = react.useMemo(
+      () =>
+        sortBusinessRows(
+          productViews.filter(
+            ({ display }) =>
+              canonicalBaseName(display['基地']) !== 'ODM' &&
+              matchesCategories(display['大类'], selectedCategories),
+          ),
+          undefined,
+          (entry) => entry.display,
+        ),
+      [productViews, selectedCategories],
     );
     const exportedProductSourceRows = react.useMemo(
       () =>
@@ -2397,17 +2452,20 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         ),
       [draft.productRaw, selectedCategories],
     );
-    const filteredProducts = [...categoryProducts]
-      .sort((left, right) => compareBusinessRows(left.display, right.display))
-      .filter(({ display, labels, replacementCodes, targetBases, sourcePeriods }) =>
-        [
-          ...Object.values(display),
-          ...labels,
-          ...replacementCodes,
-          ...targetBases,
-          ...sourcePeriods,
-        ].some((value) => value.includes(search)),
-      );
+    const filteredProducts = react.useMemo(
+      () =>
+        categoryProducts.filter(
+          ({ display, labels, replacementCodes, targetBases, sourcePeriods }) =>
+            [
+              ...Object.values(display),
+              ...labels,
+              ...replacementCodes,
+              ...targetBases,
+              ...sourcePeriods,
+            ].some((value) => value.includes(search)),
+        ),
+      [categoryProducts, search],
+    );
     const selectedProduct = productDetails === null ? null : productViews[productDetails];
     react.useEffect(
       () => setProductPage(0),
@@ -2421,6 +2479,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       if (editing === null) normalized['基地'] = '';
       if (productColumns.slice(1, 6).some((column) => !normalized[column])) {
         setError('产品编码、产品名称、大类、系列和物料组不能为空；全国产品基地可留空。');
+        const column = productColumns.slice(1, 6).find((column) => !normalized[column]);
+        event.currentTarget.closest('dialog')?.querySelector(`[aria-label="${column}"]`)?.focus();
         return;
       }
       const replacementErrors = productReplacementErrors(
@@ -2513,8 +2573,16 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                       sourceTable:
                         amountRead?.sourceTable ?? 'ai_db.agents_scm_dws_scm_cust_plan_exe_di',
                       rowCount: amountRows.length,
-                      initialPlan: sumSourceAmounts(amountRows, '月初计划金额'),
-                      finalPlan: sumSourceAmounts(amountRows, '最终计划金额'),
+                      initialPlan: sumSourceAmounts(
+                        amountRows,
+                        '月初计划金额',
+                        amountRead?.status === 'ready',
+                      ),
+                      finalPlan: sumSourceAmounts(
+                        amountRows,
+                        '最终计划金额',
+                        amountRead?.status === 'ready',
+                      ),
                       missingDimensions: amountRows.filter((row) => row['缺项原因']).length,
                       error: amountRead?.error ?? null,
                     }
@@ -2809,7 +2877,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 {
                   'aria-label': '评估版本选择',
                   className: 'dc-version-select',
-                  title: versionLabel(draft.name),
+                  title: monthLabel(draft),
                   disabled: adjusting,
                   value: draft.id,
                   onChange: (event) => {
@@ -2819,11 +2887,9 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                     resetEditor();
                   },
                 },
-                drafts
-                  .filter((entry) => entry.month === draft.month)
-                  .map((entry) =>
-                    h('option', { key: entry.id, value: entry.id }, versionLabel(entry.name)),
-                  ),
+                monthDrafts.map((entry) =>
+                  h('option', { key: entry.id, value: entry.id }, monthLabel(entry)),
+                ),
               ),
             ),
             h(
@@ -2980,7 +3046,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           },
           h(
             'div',
-            { className: 'dc-product-form' },
+            { className: 'dc-version-form' },
             h(MonthPicker, {
               label: '评估月份',
               name: 'evaluationMonth',
@@ -3031,52 +3097,46 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           Dialog,
           {
             title: '版本对比',
+            className: 'dc-version-compare',
             close: () => setCompareOpen(false),
           },
-          h('p', {}, '仅对比本地草稿输入，不代表业务版本快照或已确认计划。'),
-          h(
-            'label',
-            {},
-            '对比版本',
-            h(
-              'select',
-              {
-                'aria-label': '对比版本选择',
-                value: compareId,
-                onChange: (event) => setCompareId(event.target.value),
-              },
-              drafts.map((entry) =>
-                h('option', { key: entry.id, value: entry.id }, candidateLabel(entry)),
-              ),
-            ),
-          ),
-          h(
-            'p',
-            {},
-            `当前：${draft.name}；参考：${drafts.find((entry) => entry.id === compareId)?.name}`,
-          ),
           table(
             ['项目', '当前版本', '参考版本'],
-            ['month', 'products', 'annual', 'report', 'forecast', 'history'].map((key) => ({
-              项目: {
-                month: '评估月份',
-                products: '产品关系数量',
-                annual: '年度计划记录',
-                report: '计划提报记录',
-                forecast: '模型预测记录',
-                history: '历史发货记录',
-              }[key],
-              当前版本: key === 'month' ? draft.month : draft[key].length,
-              参考版本:
-                key === 'month'
-                  ? drafts.find((entry) => entry.id === compareId)?.month
-                  : drafts.find((entry) => entry.id === compareId)?.[key].length,
-            })),
+            [
+              {
+                项目: '本地草稿',
+                当前版本: monthLabel(draft),
+                参考版本: h(
+                  'select',
+                  {
+                    'aria-label': '对比版本选择',
+                    value: compareId,
+                    title: referenceDraft && monthLabel(referenceDraft),
+                    onChange: (event) => setCompareId(event.target.value),
+                  },
+                  drafts.map((entry) =>
+                    h('option', { key: entry.id, value: entry.id }, monthLabel(entry)),
+                  ),
+                ),
+              },
+              { 项目: '评估月份', 当前版本: draft.month, 参考版本: referenceDraft?.month },
+              ...[
+                ['产品关系数量', 'products'],
+                ['年度计划记录', 'annual'],
+                ['计划提报记录', 'report'],
+                ['模型预测记录', 'forecast'],
+                ['历史发货记录', 'history'],
+              ].map(([项目, key]) => ({
+                项目,
+                当前版本: draft[key].length,
+                参考版本: referenceDraft?.[key].length,
+              })),
+            ],
           ),
         ),
       masterOpen &&
         h(MasterData, {
-          key: draft.id,
+          key: `master-data-${draft.id}`,
           month: draft.month,
           productMonth: draft.productMonth ?? draft.month,
           productPeriod: activeProductPeriod,
@@ -3108,13 +3168,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           infoTarget: step === 'ship' ? shipmentInfoTarget : null,
         }),
       ),
-      step === 'masterdata' &&
-        h(ProductScopeReport, {
-          key: draft.id,
-          result: workflowResult,
-          productReadFailed: draft.productsRead?.status === 'failed',
-          selectedCategories,
-        }),
       h(
         'div',
         { hidden: step !== 'masterdata' },
@@ -3125,6 +3178,13 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           openSource: hasMpsSource() ? () => setMasterOpen(true) : undefined,
         }),
       ),
+      step === 'masterdata' &&
+        h(ProductScopeReport, {
+          key: `product-scope-${draft.id}`,
+          result: workflowResult,
+          productReadFailed: draft.productsRead?.status === 'failed',
+          selectedCategories,
+        }),
       h(
         'div',
         { hidden: !workflowActive },
@@ -3323,6 +3383,26 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 ),
               ),
             ),
+            deletedProduct?.draftId === draft.id &&
+              deletedProduct.remaining === draft.products &&
+              h(
+                'div',
+                { className: 'dc-product-feedback', role: 'status' },
+                h('span', null, `已删除产品 ${deletedProduct.code}。`),
+                h(
+                  'button',
+                  {
+                    onClick: () => {
+                      update({
+                        products: deletedProduct.products,
+                        productSource: deletedProduct.source,
+                      });
+                      setDeletedProduct(null);
+                    },
+                  },
+                  '撤销删除',
+                ),
+              ),
             productPeriodNote &&
               h('p', { role: 'status', className: 'dc-report-message' }, productPeriodNote),
             errors.products &&
@@ -3443,9 +3523,17 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                                 className: 'dc-link dc-danger',
                                 'aria-label': `删除 ${row['产品编码']}`,
                                 onClick: () => {
-                                  editProducts(
-                                    draft.products.filter((_row, rowIndex) => rowIndex !== index),
+                                  const remaining = draft.products.filter(
+                                    (_row, rowIndex) => rowIndex !== index,
                                   );
+                                  setDeletedProduct({
+                                    draftId: draft.id,
+                                    products: draft.products,
+                                    source: draft.productSource,
+                                    remaining,
+                                    code: row['产品编码'],
+                                  });
+                                  editProducts(remaining);
                                   resetEditor();
                                 },
                               },
@@ -3497,34 +3585,50 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 h(
                   'div',
                   { className: 'dc-product-form' },
-                  productColumns
-                    .filter((column) => editing !== null || column !== '基地')
-                    .map((column) =>
-                      h(
-                        'label',
-                        { key: column },
-                        column === '基地'
-                          ? '基地名称'
-                          : column === '老品编码'
-                            ? '替换物料编码'
-                            : column === '老品名称'
-                              ? '替换品名称'
-                              : column,
-                        h('input', {
-                          'aria-label':
-                            column === '基地'
-                              ? '基地名称'
-                              : column === '老品编码'
-                                ? '替换物料编码'
-                                : column === '老品名称'
-                                  ? '替换品名称'
-                                  : column,
-                          value: product[column],
-                          onChange: (event) =>
-                            setProduct({ ...product, [column]: event.target.value }),
-                        }),
+                  [
+                    ['产品信息', ['产品编码', '产品名称', ...(editing === null ? [] : ['基地'])]],
+                    ['分类与物料组', ['大类', '系列', '物料组', '物料组名称']],
+                    ['替换关系（可选）', ['老品编码', '老品名称']],
+                  ].map(([title, columns]) =>
+                    h(
+                      'fieldset',
+                      { key: title, className: 'dc-product-fields' },
+                      h('legend', null, title),
+                      columns.map((column) =>
+                        h(
+                          'label',
+                          { key: column, 'data-product-field': column },
+                          column === '基地'
+                            ? '基地名称'
+                            : column === '老品编码'
+                              ? '替换物料编码'
+                              : column === '老品名称'
+                                ? '替换品名称'
+                                : column,
+                          h('input', {
+                            'aria-label':
+                              column === '基地'
+                                ? '基地名称'
+                                : column === '老品编码'
+                                  ? '替换物料编码'
+                                  : column === '老品名称'
+                                    ? '替换品名称'
+                                    : column,
+                            value: product[column],
+                            'aria-invalid': Boolean(
+                              error &&
+                              productColumns.slice(1, 6).includes(column) &&
+                              !product[column].trim(),
+                            ),
+                            onChange: (event) => {
+                              setProduct({ ...product, [column]: event.target.value });
+                              setError('');
+                            },
+                          }),
+                        ),
                       ),
                     ),
+                  ),
                 ),
                 editing === null &&
                   h(
@@ -3534,9 +3638,14 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                   ),
                 error && h('p', { role: 'alert' }, error),
                 h(
-                  'p',
-                  { className: 'dc-muted' },
-                  '历史量为同基地同财年的当前SKU自身历史加替换品历史×替换系数。缺源行不覆盖另一品已有历史，同码只计一次、不递归；已有源行数量空值仍待补，原始记录保留。',
+                  'details',
+                  { className: 'dc-product-rule' },
+                  h('summary', null, '替换品历史合并说明'),
+                  h(
+                    'p',
+                    null,
+                    '历史量为同基地同财年的当前SKU自身历史加替换品历史×替换系数。缺源行不覆盖另一品已有历史，同码只计一次、不递归；已有源行数量空值仍待补，原始记录保留。',
+                  ),
                 ),
               ),
           ),

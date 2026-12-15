@@ -1,5 +1,5 @@
 import { chromium } from '@playwright/test';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from '../tests/helpers/prepared-assets.mjs';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 const evidence = resolve(process.env.APS_EVIDENCE_DIR ?? '.runtime/aps-theme');

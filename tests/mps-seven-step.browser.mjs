@@ -112,7 +112,7 @@ test('旧版评估恢复保留结果与导入，重新评估可生成产能明�
   );
   const step = (title) => frame.locator('.ap-page-tab').filter({ hasText: title });
   const capacity = '产能评估与缺口';
-  const series = frame.getByRole('table', { name: '隧道系列明细', exact: true });
+  const equipment = frame.getByRole('table', { name: '设备范围明细', exact: true });
   const legacyNotice = frame.getByRole('alert').filter({ hasText: '重新评估后可查看产能明细' });
   await frame.getByLabel('选择产品关系CSV或Excel', { exact: true }).setInputFiles({
     name: '评估产品.csv',
@@ -130,7 +130,7 @@ test('旧版评估恢复保留结果与导入，重新评估可生成产能明�
   await expect(frame.getByRole('button', { name: '执行评估', exact: true })).toBeEnabled();
   const initialReads = relationReads();
   await frame.getByRole('button', { name: '执行评估', exact: true }).click();
-  await expect(series).toBeVisible();
+  await expect(equipment).toBeVisible();
   assert.equal(relationReads(), initialReads);
   const before = await page.evaluate(() => window.readView());
   const savedAt = await page.evaluate(async () => {
@@ -161,7 +161,7 @@ test('旧版评估恢复保留结果与导入，重新评估可生成产能明�
   await page.evaluate((view) => window.openAuthor('mps', 1200, view), before);
   await expect(frame.getByRole('heading', { name: capacity, exact: true, level: 1 })).toBeVisible();
   await expect(legacyNotice).toBeVisible();
-  await expect(series).toHaveCount(0);
+  await expect(equipment).toHaveCount(0);
   await expect(frame.getByText(new RegExp(savedAt))).toBeVisible();
   assert.deepEqual(await page.evaluate(() => window.readView()?.localDrafts), before.localDrafts);
   await step('产销存报告').click();
@@ -171,10 +171,10 @@ test('旧版评估恢复保留结果与导入，重新评估可生成产能明�
   ).toBeVisible();
   await step(capacity).click();
   await frame.getByRole('button', { name: '重新评估', exact: true }).click();
-  await expect(series).toBeVisible();
+  await expect(equipment).toBeVisible();
   await expect(legacyNotice).toHaveCount(0);
   await page.evaluate(() => window.openAuthor('mps', 1200, window.readView()));
-  await expect(series).toBeVisible();
+  await expect(equipment).toBeVisible();
   await expect(legacyNotice).toHaveCount(0);
 });
 
@@ -323,7 +323,13 @@ test('Tab1 is read only and leaf edits cancel or save atomically at either width
     await expect(actions.getByLabel('批量调整原因', { exact: true })).toBeFocused();
     if (width === 600)
       await actions.getByRole('button', { name: '取消', exact: true }).press('Enter');
-    else await actions.getByLabel('批量调整原因', { exact: true }).press('Escape');
+    else {
+      await actions.getByLabel('批量调整原因', { exact: true }).press('Escape');
+      await frame
+        .getByRole('alertdialog', { name: '取消本次调整', exact: true })
+        .getByRole('button', { name: '放弃调整', exact: true })
+        .click();
+    }
     await expect(leafView.locator('tbody input')).toHaveCount(0);
     await expect(actions.getByRole('button', { name: '调整', exact: true })).toBeFocused();
     await expect(frame.getByLabel('评估版本选择')).toBeEnabled();

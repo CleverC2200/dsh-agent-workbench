@@ -149,6 +149,7 @@ export type StockPageContext = {
   stockMonth: string;
   stockDate: string;
   configVersion: string | undefined;
+  summaryBatchId?: string;
 };
 type ResolvedStockScope = { context: StockPageContext; scope: SafetyStockScope };
 let readCycle:
@@ -198,42 +199,40 @@ async function resolveStockContext(
   const load = async () => {
     const readSignal = cycle?.signal ?? signal;
     const month = end.slice(0, 7) + '-01';
-    if (client.config.dailySummary) {
-      const summary = await client.snapshot({ signal: readSignal });
-      if (
-        summary.kind === 'ready' &&
-        summary.planScopeLocked &&
-        summary.businessDate <= end &&
-        summary.defaultInventoryVersion
-      ) {
-        const version = summary.defaultInventoryVersion;
-        const targetMonth = summary.targetMonth;
-        const [targetYear, targetMonthNumber] = targetMonth.split('-');
-        const targetMonthLabel = `${targetYear}年${Number(targetMonthNumber)}月`;
-        const scope: SafetyStockScope = {
+    const snapshot = client.config.dailySummary
+      ? await client.snapshot({ signal: readSignal })
+      : undefined;
+    const summary =
+      snapshot?.kind === 'ready' && snapshot.businessDate <= end ? snapshot : undefined;
+    if (summary?.planScopeLocked && summary.defaultInventoryVersion) {
+      const version = summary.defaultInventoryVersion;
+      const targetMonth = summary.targetMonth;
+      const [targetYear, targetMonthNumber] = targetMonth.split('-');
+      const targetMonthLabel = `${targetYear}年${Number(targetMonthNumber)}月`;
+      const scope: SafetyStockScope = {
+        targetMonth,
+        targetMonthLabel,
+        requestedTargetMonth: targetMonth,
+        requestedTargetMonthLabel: targetMonthLabel,
+        versions: [version],
+        versionLabel: version,
+        selectionRule: `本批次按${targetMonthLabel}有效计划选定${version}版`,
+        missingVersions: [],
+        published: true,
+        fallbackUsed: version !== (targetMonth === month ? '纠偏' : '月初'),
+      };
+      return {
+        scope,
+        context: {
+          asOf: end,
           targetMonth,
-          targetMonthLabel,
-          requestedTargetMonth: targetMonth,
-          requestedTargetMonthLabel: targetMonthLabel,
-          versions: [version],
-          versionLabel: version,
-          selectionRule: `本批次按${targetMonthLabel}有效计划选定${version}版`,
-          missingVersions: [],
-          published: true,
-          fallbackUsed: version !== (targetMonth === month ? '纠偏' : '月初'),
-        };
-        return {
-          scope,
-          context: {
-            asOf: end,
-            targetMonth,
-            version,
-            stockMonth: summary.stockDate.slice(0, 7) + '-01',
-            stockDate: summary.stockDate,
-            configVersion: summary.configVersion,
-          },
-        };
-      }
+          version,
+          stockMonth: summary.stockDate.slice(0, 7) + '-01',
+          stockDate: summary.stockDate,
+          configVersion: summary.configVersion,
+          summaryBatchId: summary.batchId,
+        },
+      };
     }
     const [versions, latest] = await Promise.all([
       readConfiguredTargetCalendar(client, end, readSignal),
@@ -261,12 +260,22 @@ async function resolveStockContext(
         stockMonth: month,
         stockDate: day,
         configVersion: latest.configVersion,
+        summaryBatchId:
+          summary?.stockDate === day &&
+          summary.targetMonth === scope.targetMonth &&
+          summary.configVersion === latest.configVersion
+            ? summary.batchId
+            : undefined,
       },
     };
   };
   if (cycle && (cycle.day !== end || !cycle.pending)) {
     cycle.day = end;
-    cycle.pending = load();
+    const pending = load();
+    cycle.pending = pending;
+    pending.catch(() => {
+      if (cycle.pending === pending) cycle.pending = undefined;
+    });
   }
   const result = await (cycle?.pending ?? load());
   cycle?.signal.throwIfAborted();
@@ -713,66 +722,120 @@ export async function readConfiguredStockSummary(
   return { ...summary, ...over60Result };
 }
 
-export async function readTurnoverCandidates(bases: string[], signal: AbortSignal) {
-  const config = agentSqlConfig(sqlConfiguration);
-  const client = createAgentQueries(config);
-  const snapshot = await client.snapshot({ signal });
-  if (snapshot.kind !== 'ready' || !snapshot.stockDate || !snapshot.batchId)
-    throw Error('库存汇总尚无可用批次');
-  const stockMonth = snapshot.stockDate.slice(0, 7) + '-01';
-  if (stockMonth !== snapshot.targetMonth) throw Error('库存日期与需求计划月份不一致');
-  const queryId = 'snapshot.page.base-stock';
-  const query = config.queries[queryId];
-  const values = Object.fromEntries(
-    Object.entries(query.parameterSpec).map(([key, spec]: any) => [
-      spec.name,
-      structuredClone(query.request.parameters[key]),
-    ]),
-  );
+export async function readTurnoverCandidates(
+  bases: string[],
+  signal: AbortSignal,
+  options: {
+    execute?: Parameters<typeof createAgentQueries>[1];
+    now?: Date;
+    includeBelowThreshold?: boolean;
+    skuFilter?: string[];
+    onStockRead?: () => void;
+  } = {},
+) {
   if (!bases.length) throw Error('缺少可查询的基地');
-  Object.assign(values, {
-    summary_batch_id: snapshot.batchId,
-    month: stockMonth,
-    inventory_version: '纠偏',
-    stock_date: snapshot.stockDate,
-    stock_month: stockMonth,
-    bases_enabled: true,
+  const config = agentSqlConfig(sqlConfiguration);
+  const client = createAgentQueries(config, options.execute, {
+    individualReads: !!options.skuFilter,
+  });
+  const { context } = await resolveStockContext(client, options.now ?? new Date(), signal);
+  if (!context.summaryBatchId) throw Error('当前库存快照和目标月份暂无对应的汇总批次');
+  const scope = {
+    summary_batch_id: context.summaryBatchId,
+    month: context.targetMonth,
+    inventory_version: context.version,
+    stock_date: context.stockDate,
+    stock_month: context.stockMonth,
     bases: bases.map((base) => base.replace(/基地$/u, '')),
-    offset: 0,
-    page_size: 200,
-  });
-  const result = await client.readAll(queryId, values, {
-    keyFields: ['base', 'sku'],
-    requiredColumns: query.resultColumns,
-    signal,
-    maxRows: 50000,
-  });
-  return { date: snapshot.stockDate, rows: result.rows.flatMap(turnoverCandidate) };
+  };
+  signal.throwIfAborted();
+  options.onStockRead?.();
+  const skus = options.skuFilter;
+  let result;
+  if (skus) {
+    const id = 'snapshot.freeze-stock';
+    if (!skus.length || scope.bases.length * skus.length >= 200)
+      throw Error('冻结产品查询范围异常，请重新读取');
+    result = await client.read(
+      id,
+      { ...scope, skus },
+      {
+        signal,
+        priority: 80,
+        requiredColumns: config.queries[id].resultColumns,
+      },
+    );
+    const keys = new Set(result.rows.map((row) => JSON.stringify([row.base, row.sku])));
+    if (
+      keys.size !== result.rows.length ||
+      result.rows.some((row) => !scope.bases.includes(row.base) || !skus.includes(row.sku))
+    )
+      throw Error('冻结产品明细重复或超出查询范围，请重新读取');
+  } else {
+    const queryId = 'snapshot.page.base-stock';
+    const query = config.queries[queryId];
+    const values = Object.fromEntries(
+      Object.entries(query.parameterSpec).map(([key, spec]: any) => [
+        spec.name,
+        structuredClone(query.request.parameters[key]),
+      ]),
+    );
+    Object.assign(values, {
+      ...scope,
+      bases_enabled: true,
+      offset: 0,
+      page_size: 200,
+    });
+    result = await client.readAll(queryId, values, {
+      keyFields: ['base', 'sku'],
+      requiredColumns: query.resultColumns,
+      signal,
+      maxRows: 50000,
+    });
+  }
+  if (result.configVersion !== context.configVersion)
+    throw Object.assign(Error('配置已变化，请刷新重读'), { code: 'QUERY_CONFIG_CHANGED' });
+  const threshold = freezeThreshold(context.asOf);
+  return {
+    date: context.stockDate,
+    businessDate: context.asOf,
+    threshold,
+    plan: { month: context.targetMonth, version: context.version },
+    rows: result.rows.flatMap((row) =>
+      turnoverCandidate(row, options.includeBelowThreshold ? null : threshold),
+    ),
+  };
 }
 
-export function turnoverCandidate(row: Record<string, unknown>) {
-  const inventory = knownNumber(row.inventory),
-    demand = knownNumber(row.daily_demand);
-  if (
-    inventory == null ||
-    demand == null ||
-    demand <= 0 ||
-    inventory / demand < 14 ||
-    !['纠偏', '月初'].includes(String(row.effective_version))
-  )
-    return [];
-  const target = knownNumber(row.target);
+export function freezeThreshold(businessDate: string) {
+  const [year, month, day] = businessDate.split('-').map(Number);
+  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  return [22, 21, 20, 19, 25, 24, 23][weekday];
+}
+
+export function turnoverCandidate(row: Record<string, unknown>, threshold: number | null) {
+  const sku = String(row.sku ?? '').trim();
+  if (!sku) return [];
+  const inventory = Number(row.stock_source_rows) === 0 ? null : knownNumber(row.inventory);
+  const dailyDemand = knownNumber(row.daily_demand);
+  const demand = dailyDemand != null && dailyDemand > 0 ? dailyDemand : null;
+  const target = Number(row.target_source_rows) === 0 ? null : knownNumber(row.target);
+  const days = inventory == null || demand == null ? null : inventory / demand;
+  const targetDays = target == null || demand == null ? null : target / demand;
+  if (threshold != null && days != null && targetDays != null && days < threshold) return [];
   return [
     {
-      base: String(row.base),
-      sku: String(row.sku),
+      base: String(row.base)
+        .trim()
+        .replace(/基地$/u, ''),
+      sku,
       name: String(row.material_name ?? ''),
       inventory,
       demand,
-      days: inventory / demand,
+      days,
       target,
-      targetDays: target == null ? null : target / demand,
-      gap: target == null ? null : inventory - target,
+      targetDays,
+      gap: target == null || inventory == null ? null : inventory - target,
     },
   ];
 }

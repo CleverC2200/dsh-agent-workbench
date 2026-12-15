@@ -159,7 +159,7 @@ const forbidden=async()=>{writes.push('write');throw Error('LOCAL_RENDER_ACTION_
 const drafts=new Map();
 if(comparison==='overview-draft')drafts.set('p1:v1',{role:'region',adjustments:[{skuCode:'1001',adjustQty:'5'}]});
 const host={salesPlan:{
-  periods:{invoke:async()=>({records:[{periodId:'period-1',periodMonth:'2026-10',planTypeCode:'Y',status:'OPEN'}],total:1,size:100,current:1,pages:1})},
+  periods:{invoke:async(q)=>{(window.periodRequests??=[]).push({forceRefresh:q?.forceRefresh});if(comparison==='period-loading')await new Promise(resolve=>{window.finishPeriodRead=resolve});if(comparison==='period-error'&&window.periodRequests.length===1)throw Error('fixture failure');const records=['period-empty','period-loading'].includes(comparison)?[]:[{periodId:'period-1',periodMonth:'2026-10',planTypeCode:'Y',status:'OPEN'}];return {records,total:records.length,size:100,current:1,pages:records.length?1:0}}},
   list:{invoke:async(q)=>{window.performanceReads.lists.push({status:q?.status,pageSize:q?.pageSize});if(comparison==='sku-review-performance'&&q?.pageSize===1)await new Promise(resolve=>setTimeout(resolve,80));if(comparison==='loading'||comparison==='quick-loading') await new Promise(resolve=>setTimeout(resolve,4000));const records=(comparison?.startsWith('single-')?(q?.status===undefined||q.status===4):(continued||comparison==='return-unavailable'||q?.status===undefined||q.status===1))?plans:[];return {records:window.queueGone?[]:records,total:window.queueGone?0:records.length,size:200,current:1,pages:1,...(comparison==='confirmed-monthly'?{summary:{planAmount:'689800',planQty:'8586',targetAmount:'714400'}}:comparison?.startsWith('overview-correction')?{summary:{planAmount:'600',planQty:'60',targetAmount:'1200'}}:{})}}},
   detail:{invoke:async({planId})=>{const plan=plans.find(row=>row.planId===planId);return {currentVersion:{...plan,id:plan.versionId,effective:true,...(window.autoBlock==='version'?{id:'new-version'}:{}),...(window.autoBlock==='status'?{status:2}:{}),...(window.returnConfirmed?{status:6}:{}),...(window.autoBlock==='period'?{periodId:'new-period'}:{})},skus:window.autoBlock==='sku'?skusFor(plan.versionId).map(s=>({...s,price:'11'})):skusFor(plan.versionId),versions:versionsFor(plan),logs:window.returnConfirmed?window.sentReturns.filter(c=>c.planId===planId).map(c=>({planId,versionId:c.versionId,actionCode:'REJECT',fromStatus:c.request.expectedStatus,toStatus:6,requestId:c.requestId})):continued?[{planId,versionId:plan.versionId,actionCode:'APPROVE',fromStatus:continued[2],toStatus:continued[0]-5}]:[],actionContext:{versionId:plan.versionId,status:plan.status,nodeOrder:comparison?.startsWith('single-')?4:2,allowedActions:window.autoBlock==='role'?[]:continued||['returned','return-unavailable'].includes(comparison)?['REJECT']:['APPROVE','REJECT'],snapshotHash:'a'.repeat(64)}}}},
   versions:{invoke:async({planId})=>{readCalls.push({history:planId});const plan=plans.find(row=>row.planId===planId);return versionsFor(plan)}},
@@ -291,6 +291,51 @@ async function openWorkbench(t, grouped = false, comparison) {
   if (grouped && comparison !== 'quick-loading') await expect(groupBox).toBeVisible();
   return { frame: page, page, groupBox };
 }
+
+test('empty plan months explain the account scope and disable month selection', async (t) => {
+  const { page } = await openWorkbench(t, false, 'period-empty');
+  await expect(page.getByText('当前账号暂无可查看的销售计划', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('有可查看的销售计划后，可在右上角选择计划月份。', { exact: true }),
+  ).toBeVisible();
+  const input = page.getByRole('combobox', { name: '销售计划周期' }).locator('input');
+  await expect(input).toHaveAttribute('placeholder', '暂无可选月份');
+  await expect(input).toBeVisible();
+  await expect(input).toBeDisabled();
+  assert.deepEqual(await page.evaluate(() => window.performanceReads.lists), []);
+  if (process.env.DSH_REVIEW_EVIDENCE)
+    await page.screenshot({ path: process.env.DSH_REVIEW_EVIDENCE + '/empty-plan-months.png' });
+});
+
+test('empty approval queues retain selectable plan months', async (t) => {
+  const { page } = await openWorkbench(t, false, 'empty');
+  const month = page.getByRole('combobox', { name: '销售计划周期' });
+  await expect(month).toBeEnabled();
+  await expect(page.getByText('当前账号暂无可查看的销售计划', { exact: true })).toHaveCount(0);
+  await month.click();
+  await expect(page.getByRole('option', { name: '2026年10月' })).toBeVisible();
+});
+
+test('loading plan months waits before showing the empty state', async (t) => {
+  const { page } = await openWorkbench(t, false, 'period-loading');
+  const input = page.getByRole('combobox', { name: '销售计划周期' }).locator('input');
+  await expect(input).toHaveAttribute('placeholder', '请稍候...');
+  await expect(input).toBeVisible();
+  await expect(page.getByText('暂无可选月份', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('当前账号暂无可查看的销售计划', { exact: true })).toHaveCount(0);
+  await page.evaluate(() => window.finishPeriodRead());
+  await expect(input).toHaveAttribute('placeholder', '暂无可选月份');
+});
+
+test('failed plan months retain an error and retry refreshes the month list', async (t) => {
+  const { page } = await openWorkbench(t, false, 'period-error');
+  await expect(page.getByText('周期读取失败', { exact: true })).toBeVisible();
+  await expect(page.getByText('当前账号暂无可查看的销售计划', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '重试', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: '销售计划周期' })).toBeEnabled();
+  await expect(page.getByText('周期读取失败', { exact: true })).toHaveCount(0);
+  assert.equal(await page.evaluate(() => window.periodRequests[1].forceRefresh), true);
+});
 
 test('sales performance: hidden statistics do not query and independent SKU reads overlap', async (t) => {
   const { page } = await openWorkbench(t, true, 'performance');
@@ -1018,7 +1063,7 @@ for (const orderType of ['M', 'Z']) {
           'SKU 编码 / 物料描述',
           '月计划',
           '确认计划量',
-          ...(orderType === 'Z' ? ['追加/追减'] : []),
+          ...(orderType === 'Z' ? ['确认量差额', '调整汇总'] : []),
         ]);
         assert.ok(
           (await page.evaluate(() => window.readCalls)).every(
@@ -1260,7 +1305,7 @@ test('月初隐藏发货实绩，纠偏保留缺失状态及期间原因', { tim
   await expect(page.locator('[data-sales-plan-shipment]')).toHaveCount(0);
   await expect(page.getByText('发货实绩未取得', { exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: '纠偏', exact: true }).click();
-  const status = page.getByText('发货实绩未取得', { exact: true });
+  const status = page.getByText('发货数量未取得', { exact: true }).first();
   await expect(status).toBeVisible();
   await expect(status).toHaveAttribute('title', '未取得该客户 2026-10 的发货数据');
 });
@@ -1737,7 +1782,8 @@ for (const [scenario, reason] of [
       await expect(
         dialog.locator('textarea,input,[role=combobox],label.arco-checkbox'),
       ).toHaveCount(0);
-      await expect(dialog).toContainText('p1');
+      await expect(dialog.getByText('客户1', { exact: true })).toBeVisible();
+      await expect(dialog).not.toContainText('p1');
       await expect(dialog.locator('.arco-alert-error')).toHaveCount(1);
       assert.equal(await page.evaluate(() => window.sentDirect.length), 1);
       if (scenario === 'single-dms' && process.env.GEA_RESULT_EVIDENCE) {
@@ -1794,7 +1840,8 @@ test('single uncertain approval keeps its original intent and does not create an
   await dialog.getByRole('button', { name: '核对提交结果', exact: true }).click();
   await expect(dialog.getByText(/尚未查到/)).toBeVisible();
   assert.equal(await page.evaluate(() => window.sentDirect.length), 1);
-  await expect(dialog).toContainText('客户1：');
+  await expect(dialog.getByText('客户1', { exact: true })).toBeVisible();
+  await expect(dialog).not.toContainText('p1');
   await page.evaluate(() => window.completePlan());
   await dialog.getByRole('button', { name: '核对提交结果', exact: true }).click();
   await expect(dialog).toContainText('提交成功');
@@ -1899,6 +1946,10 @@ test('batch return retains an unknown attempt while successful plans are not sen
   await dialog.getByLabel('批量审批备注').fill('请核对');
   await dialog.getByRole('button', { name: '确认批量退回', exact: true }).click();
   await expect(dialog).toContainText('待核对 1 笔');
+  const result = dialog.getByTestId('regional-approval-batch-result');
+  await expect(result).toContainText('客户1');
+  await expect(result).toContainText('客户2');
+  await expect(result).not.toContainText(/p1|p2/);
   await expect(dialog.locator('textarea,input,[role=combobox]')).toHaveCount(0);
   if (process.env.GEA_RESULT_EVIDENCE) {
     await expect.poll(() => dialog.evaluate((el) => getComputedStyle(el).transform)).toBe('none');

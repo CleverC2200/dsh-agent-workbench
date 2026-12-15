@@ -24,7 +24,20 @@ def replace_cte(tree,name,replacement):
  assert found,name
  return eliminate_ctes(tree)
 def persist_query(q,tree):
+ anchor=q.get('stockSnapshotAsOfParameter')
+ if anchor:
+  cutoff=(f"i.month_date >= REPLACE(CAST(CAST(:{anchor} AS DATE) - INTERVAL '6' DAY AS VARCHAR(10)), '-', '')"
+          f" AND i.month_date <= REPLACE(CAST(:{anchor} AS VARCHAR(10)), '-', '')")
+  for cte in tree.find_all(exp.CTE):
+   if cte.alias == 'customer_stock_date' and ':'+anchor not in render(cte.this):
+    cte.this.where(cutoff,copy=False)
+   if cte.alias == 'customer_stock':
+    for join in cte.this.args.get('joins',[]):
+     if join.this.name == 'customer_stock_date' and ':'+anchor not in render(join):
+      join.on(cutoff,copy=False)
  sql=render(tree);used=set(re.findall(r':(gea_p\d+)',sql));missing=set(q['parameterSpec'])-used
+ if anchor and anchor not in used:
+  q.pop('stockSnapshotAsOfParameter')
  if missing:
   cols=[("CASE WHEN '' IN (:"+k+") THEN 1 ELSE 0 END" if q['parameterSpec'][k]['type']=='array' else ':'+k)+' AS bind_'+k for k in sorted(missing)]
   wit=tree.args.get(WITH)

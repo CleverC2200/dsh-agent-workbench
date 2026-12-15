@@ -516,7 +516,13 @@ export async function readShipmentInputs(cutoff, signal, priority) {
         group: text(row.product_item),
         ...quantities,
         openingStockDate: sourceDate(row.open_date),
-        monthOrder: row.month_order_qty == null ? null : number(row.month_order_qty),
+        monthOrder:
+          row.month_order_qty == null
+            ? number(row.duplicate_days) > 0
+              ? null
+              : 0
+            : number(row.month_order_qty),
+        monthOrderMissing: row.month_order_qty == null,
         rawAverage: row.raw_average === null ? null : number(row.raw_average),
         transferIn: transferIn.value,
         transferOut: transferOut.value,
@@ -526,9 +532,11 @@ export async function readShipmentInputs(cutoff, signal, priority) {
         transferOutDate: transferOut.date,
         transferIssues: [transferIn, transferOut].filter((plan) => plan.conflictingDays > 0),
         remaining:
-          quantities.inbound == null || passed <= 1
+          quantities.inbound == null
             ? null
-            : Math.round((quantities.inbound / (passed - 1)) * (totalDays - passed)),
+            : passed <= 1
+              ? 0
+              : Math.round((quantities.inbound / (passed - 1)) * (totalDays - passed)),
         shipmentMissingAsZero: true,
         sourceDays: number(row.source_days),
         duplicateDays: number(row.duplicate_days),

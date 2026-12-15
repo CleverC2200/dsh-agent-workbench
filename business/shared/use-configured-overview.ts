@@ -19,6 +19,7 @@ export function useConfiguredOverview(
   warehouseCodes?: string[],
   enabled = true,
   batchId?: string,
+  branchOrdersAsOf?: string,
 ) {
   const identity = useQueryIdentity();
   const previousRevision = useRef(revision);
@@ -35,6 +36,7 @@ export function useConfiguredOverview(
     viewIds,
     date,
     batchId,
+    branchOrdersAsOf,
     customer,
     cycleDays,
     fcCycleRules,
@@ -78,6 +80,7 @@ export function useConfiguredOverview(
       warehouseCodes,
       fcCycleWarehouse,
       viewIds,
+      branchOrdersAsOf,
       onProgress: (parts) => {
         if (controller.signal.aborted) return;
         clearRetained(parts);
@@ -156,6 +159,8 @@ export function useConfiguredOverview(
     JSON.stringify(warehouseCodes),
     fcCycleWarehouse,
     enabled,
+    batchId,
+    branchOrdersAsOf,
   ]);
   return state.key === scopeKey ? state : { parts: {}, busy: true, errors: [] };
 }

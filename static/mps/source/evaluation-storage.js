@@ -23,7 +23,10 @@ export function useMpsEvaluation(react, view, draft, scopeGeneration, active) {
       (snapshot) => {
         if (!reading) return;
         const report = snapshot?.result.plan.capacityReport;
-        const legacyReport = report && !Array.isArray(report.tunnelSeries);
+        const legacyReport =
+          report &&
+          (!Array.isArray(report.tunnelSeries) ||
+            !report.productDetails?.every((row) => Array.isArray(row.equipment)));
         const result = legacyReport
           ? {
               ...snapshot.result,

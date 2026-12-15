@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWarningExecutor } from '../services/warning-executor/server.mjs';
 
-test('XXL-JOB registration, ownership, duplicate triggers and client receipts', async () => {
+test('XXL-JOB registration, ownership, duplicate triggers and client receipts', async (t) => {
+  const startedAt = Date.now();
+  let now = startedAt;
+  t.mock.method(Date, 'now', () => now);
   const jobs = [],
     callbacks = [],
     registrations = [];
@@ -17,8 +20,24 @@ test('XXL-JOB registration, ownership, duplicate triggers and client receipts', 
         result: { userInfo: { id: options.headers['X-Access-Token'], username: 'test' } },
       });
     }
-    if (path === '/ai/gateway/agent/session')
+    if (path === '/ai/gateway/agent/session') {
+      const who = options.headers['X-Access-Token'];
+      if (who === 'missing') return json({});
+      if (['denied', 'failure', 'other-denial'].includes(who))
+        return Response.json(
+          {
+            success: true,
+            result: {
+              accessDecision: {
+                allowed: false,
+                code: who === 'other-denial' ? 'OTHER' : 'AGENT_ACCESS_DENIED',
+              },
+            },
+          },
+          { status: who === 'failure' ? 503 : 200 },
+        );
       return json({ result: { accessDecision: { allowed: true } } });
+    }
     if (path === '/login')
       return json({ code: 200 }, { 'set-cookie': 'XXL_JOB_LOGIN_IDENTITY=test; HttpOnly' });
     if (path === '/jobgroup/pageList')
@@ -85,6 +104,12 @@ test('XXL-JOB registration, ownership, duplicate triggers and client receipts', 
       403,
     );
     assert.equal(identityChecks, 0);
+    for (const who of ['denied', 'missing', 'failure', 'other-denial']) {
+      const rejected = await client({ operation: 'poll' }, who);
+      assert.equal(rejected.status, 403);
+      assert.equal(rejected.body.ok, false);
+      assert.equal(rejected.body.reason, who === 'denied' ? 'AGENT_ACCESS_DENIED' : undefined);
+    }
     assert.equal(jobs.length, 0);
     assert.equal(registrations[0].registryKey, 'gea-warning-executor');
     const data = {
@@ -147,6 +172,52 @@ test('XXL-JOB registration, ownership, duplicate triggers and client receipts', 
     assert.equal(
       (await client({ operation: 'complete', logId: 100, code: 500, message: '覆盖回执' })).status,
       409,
+    );
+
+    for (const [jobId, logId, taskId] of [
+      [11, 101, 'monitor-test'],
+      [12, 102, 'monitor-branch'],
+      [13, 103, 'monitor-offline'],
+    ]) {
+      const ownerKey = JSON.stringify(['production', 't', logId === 103 ? 'offline' : 'me']);
+      const payload = {
+        ...trigger,
+        jobId,
+        logId,
+        executorParams: JSON.stringify({ taskId, ownerKey }),
+      };
+      assert.equal(
+        (await request('/run', payload, { 'XXL-JOB-ACCESS-TOKEN': 'xxl-private' })).body.code,
+        200,
+      );
+    }
+    now += 20 * 60_000;
+    await service.sweep();
+    assert.equal(callbacks.length, 1);
+    assert.equal((await client({ operation: 'poll', busy: false })).body.value.job?.logId, 101);
+    now += 2 * 60_000;
+    await client({ operation: 'poll', busy: true });
+    await service.sweep();
+    assert.deepEqual(
+      callbacks.slice(1).map((x) => [x.logId, x.handleCode]),
+      [],
+    );
+    await client({ operation: 'complete', logId: 101, code: 200, message: '同批首项完成' });
+    assert.equal((await client({ operation: 'poll', busy: false })).body.value.job?.logId, 102);
+    now += 9 * 60_000;
+    await service.sweep();
+    assert.equal(
+      (await client({ operation: 'complete', logId: 102, code: 200, message: '分仓检测完成' })).body
+        .value?.accepted,
+      true,
+    );
+    assert.deepEqual(
+      callbacks.slice(1).map((x) => [x.logId, x.handleCode]),
+      [
+        [101, 200],
+        [103, 500],
+        [102, 200],
+      ],
     );
   } finally {
     await service.close();

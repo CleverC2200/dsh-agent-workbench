@@ -1,4 +1,10 @@
-import { warningMetricInfo, warningMetricContext } from '../business/shared/warning-metrics.mjs';
+import {
+  automaticWarningScopes,
+  warningMetricAgent,
+  warningMetricContext,
+  warningMetricInfo,
+  warningScopeError,
+} from '../business/shared/warning-metrics.mjs';
 import { validateTaskRule, displayRule, displayValue } from './task-rules.mjs';
 import { warningOwner, ownsWarningTask, createOwnerScopedApi } from './warning-ownership.mjs';
 import { deleteDetectionTask } from './task-management.mjs';
@@ -11,6 +17,7 @@ import {
 } from './feishu-warning-transport.mjs';
 import {
   baseOwners,
+  branchOwners,
   categoryOwners,
   resolveWarningRoutes,
   warningOwnerDirectory,
@@ -18,6 +25,7 @@ import {
 import { validateOwnerDirectory } from './warning-owner-directory.mjs';
 import { normalizeDetectionScope, parseDetectionOutput } from './detection-output.mjs';
 import { detectionNullPolicy } from './detection-null-policy.mjs';
+import { planningWarningEvents } from './planning-warning-events.mjs';
 export const normalizeCutoff = (value) =>
   String(value || '')
     .trim()
@@ -145,9 +153,9 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 const ROOT =
   process.env.GEA_WARNING_HOME || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'warning');
+const WARNING_POLL_MS = 20 * 60_000;
 const DETECTION_TIMEOUT_MS = 9 * 60_000;
 
-const scopes = ['品类', '基地', '品类*基地', '大区', '省区'];
 export function cron(s) {
   const [h, m] = (s.time || '09:00').split(':').map(Number);
   if (!Number.isInteger(h) || h < 0 || h > 23 || !Number.isInteger(m) || m < 0 || m > 59)
@@ -306,6 +314,7 @@ export function merge(state, task, results, run) {
       old.checkCount = (old.checkCount || old.history.length) + 1;
       old.history.push({
         ...h,
+        retainedCutoff: earlierCutoff ? 'older' : 'same',
         result: earlierCutoff ? '数据截止早于当前记录，保留原预警' : '数据截止未变化，保留原预警',
       });
       run.unchanged = (run.unchanged || 0) + 1;
@@ -377,7 +386,7 @@ export function merge(state, task, results, run) {
         enabled: task.enabled,
       },
       confidence: null,
-      dimension: task.scope === '基地' ? 'base' : 'category',
+      dimension: task.scope === '基地' ? 'base' : task.scope === '分仓' ? 'warehouse' : 'category',
     };
     if (old) Object.assign(old, event);
     else state.events.unshift(event);
@@ -406,6 +415,20 @@ export async function installDetection(ctx) {
     serial = p.catch(() => {});
     return p;
   };
+  async function updateLatestState(update) {
+    for (let attempt = 0; ; attempt++) {
+      const latest = await store.load();
+      const { value, changed } = update(latest);
+      try {
+        if (changed) await save(latest);
+      } catch (error) {
+        if (attempt < 2 && error.code === 'WARNING_WRITE_CONFLICT') continue;
+        throw error;
+      }
+      Object.assign(state, latest);
+      return value;
+    }
+  }
   async function currentOwner() {
     const response = await ctx.connection
       .createSharedFetchHandler('/api')
@@ -482,14 +505,26 @@ export async function installDetection(ctx) {
     };
     if (edit) body.id = String(t.jobId);
     const id = await xxl(edit ? '/jobinfo/update' : '/jobinfo/add', body);
-    if (!edit) t.jobId = Number(id);
+    if (!edit) {
+      const jobId = Number(id);
+      if (!Number.isSafeInteger(jobId) || jobId <= 0) throw Error('未取得有效的调度任务编号');
+      t.jobId = jobId;
+    }
+  }
+  async function setTaskEnabled(task, enabled) {
+    await xxl(enabled ? '/jobinfo/start' : '/jobinfo/stop', { id: String(task.jobId) });
+    const updated = { ...task, enabled };
+    const tasks = state.tasks.map((entry) => (entry.id === task.id ? updated : entry));
+    await save({ ...state, tasks });
+    state.tasks = tasks;
+    return updated;
   }
   const DEFAULT_AGENT = 'gea-html-inventory-apsplan';
   async function availableAgents() {
     const registry = ctx.get('agentPresets');
     if (!registry) throw Error('Agent列表暂不可用');
     return (await registry.list())
-      .filter((x) => x.id.startsWith('gea-html-inventory-'))
+      .filter((x) => x.id.startsWith('gea-html-inventory-') || x.id === 'gea-readonly')
       .map((x) => ({ id: x.id, name: x.name || x.id, broken: x.broken || null }));
   }
   async function metricInfo(name) {
@@ -497,6 +532,10 @@ export async function installDetection(ctx) {
   }
 
   async function ai(t, run, signal) {
+    const metric = warningMetricInfo(t.metric);
+    const scopeError = warningScopeError(metric, t.scope);
+    if (scopeError) throw Error(scopeError + '，请在检测任务中修改后重新执行');
+
     const requestedAgent = t.agentPreset || DEFAULT_AGENT;
     const agents = await availableAgents();
     const chosen = agents.find((x) => x.id === requestedAgent);
@@ -519,18 +558,13 @@ export async function installDetection(ctx) {
         id: created.agentPreset,
         name: agents.find((x) => x.id === created.agentPreset)?.name || created.agentPreset,
       };
-    await locked(save);
-    const metric = await metricInfo(t.metric);
-
-    if (metric.status !== 'available')
-      run.metricLibraryIssue = metric.message || '指标库口径需通过授权工具核对';
     const metricContext = warningMetricContext(metric);
     run.context = { metricContext, scope: t.scope, description: t.description };
     const prompt = `指标：${t.metric}
 检测范围：${t.scope}
 任务说明：${t.description}
 已固定的V0.6指标口径：${JSON.stringify(metricContext)}
-以上定义、公式、排除项、统计期间与单位须在取数和汇总中一致执行，不得另查其他版本覆盖。阈值未维护时不能自行推断健康线。实际数据仍使用当前授权工具查询。
+以上定义、公式、排除项、统计期间与单位须在取数和汇总中一致执行，不得另查其他版本覆盖。阈值未维护时不能自行推断健康线。实际数据仍使用当前授权工具查询。${t.scope === '分仓' ? '\n分仓检测按有权限查询的分仓逐仓分组，以分仓编码或仓名识别；不能用实际发货基地、大区或省区替代。' : ''}
 当前上海时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}
 空值处理补充：${detectionNullPolicy(t)}
 
@@ -542,7 +576,6 @@ export async function installDetection(ctx) {
 {"complete":true,"results":[{"scope":"检测范围","objectKey":"稳定对象编码或名称","objectName":"对象名称","value":0,"unit":"单位","period":"统计期间","cutoff":"业务数据截止时间","status":"健康或预警或严重","evidence":"取数及规则依据","analysis":"事实及待核查原因","rule":{"id":"规则编号或未登记","version":"规则版本或未登记","source":"规则来源","direction":"higher或lower","healthy":0,"healthyOperator":"gt或gte或lt或lte","severe":0}}]}
 无法完整可靠检测时返回 {"complete":false,"error":"具体原因"}。`;
     run.prompt = prompt;
-    await locked(save);
     await ctx.sessionController.prompt(
       {
         requestId: 'request-' + randomUUID(),
@@ -601,7 +634,6 @@ export async function installDetection(ctx) {
                   ? { reasoningEffort: String(config.reasoningEffort) }
                   : {}),
               };
-              await locked(save);
             }
           }
           if (e.type === 'assistant/message') {
@@ -645,36 +677,35 @@ export async function installDetection(ctx) {
   async function startTask(id, runKey) {
     const owner = await currentOwner();
     return locked(async () => {
-      const t = state.tasks.find((t) => t.id === id);
-      if (!t || !t.enabled || t.deletedAt) throw Error('检测任务不存在或已停用');
-      if (!ownsWarningTask(t, owner)) throw Error('请使用预警设置人的账号执行检测');
-      const previous = state.runs.find((r) => r.runKey === runKey);
-      if (previous) {
-        if (previous.status === '执行中') throw Error('上次执行状态仍待核实，请勿重复执行');
-        return { run: previous, completion: Promise.resolve(previous) };
-      }
-      if (running.has(id)) throw Error('上一次检测仍在执行');
+      const { task, run, started } = await updateLatestState((latest) => {
+        const task = latest.tasks.find((entry) => entry.id === id);
+        if (!task || !task.enabled || task.deletedAt) throw Error('检测任务不存在或已停用');
+        if (!ownsWarningTask(task, owner)) throw Error('请使用预警设置人的账号执行检测');
+        const previous = latest.runs.find(
+          (entry) => entry.runKey === runKey && entry.taskId === id,
+        );
+        if (previous) {
+          if (previous.status === '执行中') throw Error('上次执行状态仍待核实，请勿重复执行');
+          return { value: { task, run: previous, started: false }, changed: false };
+        }
+        if (running.has(id)) throw Error('上一次检测仍在执行');
+        const run = {
+          id: 'run-' + randomUUID(),
+          runKey,
+          taskId: id,
+          name: task.name,
+          at: new Date().toISOString(),
+          status: '执行中',
+          created: 0,
+          updated: 0,
+          recovered: 0,
+        };
+        latest.runs.unshift(run);
+        return { value: { task, run, started: true }, changed: true };
+      });
+      if (!started) return { run, completion: Promise.resolve(run) };
       running.add(id);
-      const run = {
-        id: 'run-' + randomUUID(),
-        runKey,
-        taskId: id,
-        name: t.name,
-        at: new Date().toISOString(),
-        status: '执行中',
-        created: 0,
-        updated: 0,
-        recovered: 0,
-      };
-      state.runs.unshift(run);
-      try {
-        await save();
-      } catch (error) {
-        state.runs = state.runs.filter((entry) => entry !== run);
-        running.delete(id);
-        throw error;
-      }
-      return { run, completion: executeTask(t, run) };
+      return { run, completion: executeTask(task, run) };
     });
   }
 
@@ -684,14 +715,12 @@ export async function installDetection(ctx) {
 
   async function startManualRun(id) {
     const { run, completion } = await startTask(id, 'manual-' + randomUUID());
-    void completion.catch(() => {});
+    void completion.then(() => deliver()).catch(() => {});
     return run;
   }
 
-  async function persistFailedRun(task, run, result) {
-    const completedAt = new Date().toISOString();
-    for (let attempt = 0; ; attempt++) {
-      const latest = await store.load();
+  function completeRun(task, run, complete) {
+    return updateLatestState((latest) => {
       if (
         !ownsWarningTask(
           latest.tasks.find((entry) => entry.id === task.id),
@@ -701,40 +730,28 @@ export async function installDetection(ctx) {
         throw Error('登录身份已变化，检测回执待核实');
       const stored = latest.runs.find((entry) => entry.id === run.id && entry.taskId === task.id);
       if (!stored) throw Error('无法核对原执行记录');
-      const failed = { ...stored, ...run, status: '失败', completedAt, result };
-      try {
-        if (stored.status === '执行中') {
-          latest.runs = latest.runs.map((entry) => (entry === stored ? failed : entry));
-          await save(latest);
-        }
-      } catch (error) {
-        if (attempt === 0 && error.code === 'WARNING_WRITE_CONFLICT') continue;
-        throw error;
-      }
-      const active = new Map(
-        state.runs
-          .filter(
-            (entry) =>
-              entry.id !== run.id && running.has(entry.taskId) && entry.status === '执行中',
-          )
-          .map((entry) => [entry.id, entry]),
-      );
-      latest.runs = latest.runs.map((entry) =>
-        entry.status === '执行中' ? (active.get(entry.id) ?? entry) : entry,
-      );
-      Object.assign(state, latest);
-      return stored.status === '执行中' ? failed : stored;
-    }
+      if (stored.status !== '执行中') return { value: stored, changed: false };
+      Object.assign(stored, run, { completedAt: new Date().toISOString() });
+      complete(latest, stored);
+      return { value: stored, changed: true };
+    });
   }
 
-  async function executeTask(t, run) {
+  async function executeTask(t, started) {
+    const run = { ...started };
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), DETECTION_TIMEOUT_MS);
     try {
       const result = await ai(t, run, ac.signal);
       run.response = result;
-      await locked(save);
       const rows = validate(result, t);
+      const resolvedAccounts = new Map();
+      async function resolveRecipient(account) {
+        if (resolvedAccounts.has(account)) return resolvedAccounts.get(account);
+        const config = await notificationConfig(account);
+        if (config) resolvedAccounts.set(account, config);
+        return config;
+      }
       const automatic = t.notifyStrategy === 'automatic' || t.notifyStrategy === 'combined';
       const recipients =
         t.notifyStrategy === 'automatic' || t.notifyStrategy === 'off' ? [] : taskRecipients(t);
@@ -742,7 +759,7 @@ export async function installDetection(ctx) {
       if (automatic) {
         try {
           const directory = await store.ownerDirectory.load();
-          routing = await resolveWarningRoutes(rows, t.scope, notificationConfig, directory.owners);
+          routing = await resolveWarningRoutes(rows, t.scope, resolveRecipient, directory.owners);
           run.notificationRouting = {
             strategy: t.notifyStrategy,
             directoryRevision: directory.revision,
@@ -762,9 +779,7 @@ export async function installDetection(ctx) {
           };
         }
       }
-      const resolved = await Promise.allSettled(
-        recipients.map((recipient) => notificationConfig(recipient)),
-      );
+      const resolved = await Promise.allSettled(recipients.map(resolveRecipient));
       const deliveryConfig = resolved.flatMap((result) =>
         result.status === 'fulfilled' && result.value ? [result.value] : [],
       );
@@ -779,54 +794,85 @@ export async function installDetection(ctx) {
           account: person.receiveId,
         }));
       }
-      await locked(async () => {
-        const previous = new Map(
-          state.events.map((e) => [e.id, { level: e.level, eventStatus: e.eventStatus }]),
-        );
-        merge(state, t, rows, run);
-        if (routing) enqueueChanges(state, previous, run, routing.routes, t);
-        if (deliveryConfig.length) enqueueChanges(state, previous, run, deliveryConfig, t);
-        run.status = '成功';
-        run.completedAt = new Date().toISOString();
-        run.result = `新增${run.created}，更新${run.updated}，恢复${run.recovered}，数据未更新${run.unchanged || 0}`;
-        if (run.notificationIssue) run.result += '；通知待处理：' + run.notificationIssue;
-        const task = state.tasks.find((entry) => entry.id === t.id);
-        if (task) task.lastRun = run.at;
-        await save();
-      });
+      return await locked(() =>
+        completeRun(t, run, (latest, receipt) => {
+          const previous = new Map(
+            latest.events.map((e) => [e.id, { level: e.level, eventStatus: e.eventStatus }]),
+          );
+          merge(
+            latest,
+            t,
+            rows.map((row) => ({ ...row })),
+            receipt,
+          );
+          if (routing) enqueueChanges(latest, previous, receipt, routing.routes, t);
+          if (deliveryConfig.length) enqueueChanges(latest, previous, receipt, deliveryConfig, t);
+          receipt.status = '成功';
+          receipt.result = `新增${receipt.created}，更新${receipt.updated}，恢复${receipt.recovered}，数据未更新${receipt.unchanged || 0}`;
+          if (receipt.notificationIssue)
+            receipt.result += '；通知待处理：' + receipt.notificationIssue;
+          const task = latest.tasks.find((entry) => entry.id === t.id);
+          if (!task.lastRun || task.lastRun < receipt.at) task.lastRun = receipt.at;
+        }),
+      );
     } catch (e) {
       const result = ac.signal.aborted
         ? '检测超过9分钟未完成，请检查问数及工具授权状态'
         : e.message;
-      const receipt = await locked(() => persistFailedRun(t, run, result));
+      const receipt = await locked(() =>
+        completeRun(t, run, (_latest, failed) => {
+          failed.status = '失败';
+          failed.result = result;
+        }),
+      );
       if (receipt.status === '成功') return receipt;
       throw Error(receipt.result || result, { cause: e });
     } finally {
       clearTimeout(timer);
       running.delete(t.id);
     }
-    return run;
   }
+  let editingDirectoryId;
   async function api(input) {
     switch (input.op) {
-      case 'owner-directory':
+      case 'owner-directory': {
+        const directory = await store.ownerDirectory.load();
+        editingDirectoryId = directory.directoryId;
         return {
-          ...(await store.ownerDirectory.load()),
+          ...directory,
           defaults: warningOwnerDirectory(),
           bases: Object.keys(baseOwners),
           categories: Object.keys(categoryOwners),
+          branches: Object.keys(branchOwners),
         };
+      }
       case 'owner-directory-save': {
         const owners = validateOwnerDirectory(input.owners);
+        const prior = await store.ownerDirectory.load();
+        if (prior.directoryId !== editingDirectoryId || prior.revision !== input.revision)
+          throw Error('负责人配置或登录账号已变化，请刷新后重试');
+        const existing = new Set(
+          prior.owners.map(({ type, scope, name, employeeNo }) =>
+            JSON.stringify([type, scope, name, employeeNo]),
+          ),
+        );
         const identities = new Map();
         for (const row of owners) {
-          if (!identities.has(row.employeeNo))
-            identities.set(row.employeeNo, await notificationConfig('gea:' + row.employeeNo));
+          if (existing.has(JSON.stringify([row.type, row.scope, row.name, row.employeeNo])))
+            continue;
+          const label = row.scope + ' · ' + row.name + '（' + row.employeeNo + '）';
+          if (!identities.has(row.employeeNo)) {
+            try {
+              identities.set(row.employeeNo, await notificationConfig('gea:' + row.employeeNo));
+            } catch (error) {
+              throw Error(label + ' 校验失败：' + error.message, { cause: error });
+            }
+          }
           const identity = identities.get(row.employeeNo);
           if (!identity || identity.mapped === false || identity.recipientName !== row.name)
-            throw Error('工号 ' + row.employeeNo + ' 与飞书姓名不匹配或账号不可用，请核对后保存');
+            throw Error(label + ' 与飞书姓名不匹配或账号不可用，请核对后保存');
         }
-        return store.ownerDirectory.save(input.revision, owners);
+        return store.ownerDirectory.save(input.revision, owners, prior.directoryId);
       }
       case 'agents':
         return await availableAgents();
@@ -844,7 +890,7 @@ export async function installDetection(ctx) {
           job = enqueueNotification(event, 'test', 'manual-personal-test-v1', config);
           await save();
         });
-        await deliver();
+        await deliver(true);
         return {
           id: job.id,
           status: job.status,
@@ -865,22 +911,32 @@ export async function installDetection(ctx) {
           return { status: '待发送' };
         });
       case 'close-event':
-        return locked(async () => {
-          const e = state.events.find((x) => x.id === input.id);
-          if (
-            !e ||
-            !['活跃', '已恢复'].includes(e.eventStatus) ||
-            (e.eventStatus === '已恢复' && !e.pendingClose)
-          )
-            throw Error('预警不存在或已关闭');
-          e.closedRisk = e.eventStatus;
-          e.eventStatus = '已关闭';
-          e.pendingClose = false;
-          e.closedAt = new Date().toISOString();
-          e.closedBy = null;
-          await save();
-          return { id: e.id, status: e.eventStatus };
-        });
+        return locked(() =>
+          updateLatestState((latest) => {
+            const e = latest.events.find((x) => x.id === input.id);
+            if (
+              !e ||
+              !ownsWarningTask(
+                latest.tasks.find((task) => task.id === e.monitorId),
+                input.owner,
+              )
+            )
+              throw Error('预警不存在或不属于当前用户');
+            if (e.eventStatus === '已关闭')
+              return { value: { id: e.id, status: e.eventStatus }, changed: false };
+            if (
+              !['活跃', '已恢复'].includes(e.eventStatus) ||
+              (e.eventStatus === '已恢复' && !e.pendingClose)
+            )
+              throw Error('预警不存在或已关闭');
+            e.closedRisk = e.eventStatus;
+            e.eventStatus = '已关闭';
+            e.pendingClose = false;
+            e.closedAt = new Date().toISOString();
+            e.closedBy = null;
+            return { value: { id: e.id, status: e.eventStatus }, changed: true };
+          }),
+        );
       case 'metric':
         return metricInfo(String(input.metric || ''));
       case 'list':
@@ -895,13 +951,21 @@ export async function installDetection(ctx) {
       case 'save': {
         const { task, runImmediately } = await locked(async () => {
           const v = input.task;
-          if (!v || !scopes.includes(v.scope) || !v.metric?.trim() || !v.description?.trim())
-            throw Error('指标、范围或任务说明无效');
+          if (
+            typeof v?.metric !== 'string' ||
+            !v.metric.trim() ||
+            typeof v.description !== 'string' ||
+            !v.description.trim()
+          )
+            throw Error('指标或任务说明无效');
+          const metric = warningMetricInfo(v.metric);
+          const scopeError = warningScopeError(metric, v.scope);
+          if (scopeError) throw Error(scopeError);
           cron(v.schedule);
-          const selectedAgent = v.agentPreset || DEFAULT_AGENT;
+          const selectedAgent = warningMetricAgent(metric)?.id;
           const eligibleAgents = await availableAgents();
           if (!eligibleAgents.some((x) => x.id === selectedAgent && !x.broken))
-            throw Error('所选Agent不可用，请重新选择');
+            throw Error('该指标关联的执行数字人暂不可用');
           v.agentPreset = selectedAgent;
           const createdId =
             typeof v.requestKey === 'string' && /^[a-f0-9]{32}$/.test(v.requestKey)
@@ -915,9 +979,9 @@ export async function installDetection(ctx) {
             throw Error('请选择有效的接收人策略');
           if (
             ['automatic', 'combined'].includes(notifyStrategy) &&
-            !['品类', '基地', '品类*基地'].includes(v.scope)
+            !automaticWarningScopes.includes(v.scope)
           )
-            throw Error('自动匹配仅支持品类、基地及品类×基地');
+            throw Error('自动匹配仅支持品类、基地、品类×基地和分仓');
           const recipients = !['specified', 'combined'].includes(notifyStrategy)
             ? []
             : (v.notifyRecipients ??
@@ -947,7 +1011,7 @@ export async function installDetection(ctx) {
             old?.definedBy || (typeof v.definedBy === 'string' ? v.definedBy.trim() : '');
           if (!definedBy || definedBy.length > 120)
             throw Error('无法记录预警设置人，请重新登录后保存');
-          const t = {
+          let t = {
             ...old,
             ...(!old && { createdAt: new Date().toISOString() }),
             id: old?.id || createdId || 'monitor-' + randomUUID(),
@@ -964,7 +1028,7 @@ export async function installDetection(ctx) {
             owner: old?.owner || v.owner,
             schedule: v.schedule,
             frequency: v.frequency,
-            enabled: old?.enabled ?? true,
+            enabled: old?.enabled ?? false,
           };
           if (
             state.tasks.some(
@@ -977,13 +1041,31 @@ export async function installDetection(ctx) {
             )
           )
             throw Error('已有相同指标与检测范围的启用任务');
-          await configure(t, Boolean(old));
+          try {
+            await configure(t, Boolean(old));
+          } catch (error) {
+            throw Error('检测调度配置失败：' + error.message, { cause: error });
+          }
           const tasks = old
             ? state.tasks.map((entry) => (entry === old ? t : entry))
             : [t, ...state.tasks];
-          await save({ ...state, tasks });
+          try {
+            await save({ ...state, tasks });
+          } catch (error) {
+            if (error.code === 'WARNING_WRITE_CONFLICT') throw error;
+            throw Error('检测任务写入失败：' + error.message, { cause: error });
+          }
           state.tasks = tasks;
-          if (!old) await xxl('/jobinfo/start', { id: String(t.jobId) });
+          if (!old) {
+            try {
+              t = await setTaskEnabled(t, true);
+            } catch (error) {
+              return {
+                task: { ...t, scheduleActivationError: error.message },
+                runImmediately: false,
+              };
+            }
+          }
           return { task: t, runImmediately: !old && v.runImmediately === true };
         });
         if (!runImmediately) return task;
@@ -1007,10 +1089,7 @@ export async function installDetection(ctx) {
         return locked(async () => {
           const t = state.tasks.find((t) => t.id === input.id);
           if (!t || t.deletedAt) throw Error('任务不存在或已删除');
-          await xxl(t.enabled ? '/jobinfo/stop' : '/jobinfo/start', { id: String(t.jobId) });
-          t.enabled = !t.enabled;
-          await save();
-          return t;
+          return setTaskEnabled(t, !t.enabled);
         });
       case 'run':
         return { accepted: true, run: await startManualRun(input.id) };
@@ -1026,6 +1105,7 @@ export async function installDetection(ctx) {
     });
   let requests = Promise.resolve();
   const scopedApi = (input) => {
+    if (input.op === 'recheck-warning-access') return recheckAccess();
     const pending = requests.then(async () => {
       await reloadIdleState();
       const result = await ownedApi(input);
@@ -1059,11 +1139,20 @@ export async function installDetection(ctx) {
       },
     }),
   );
-  async function deliver() {
-    if (delivering) return;
+  async function deliver(manual = false) {
+    if (disposed || delivering) return;
+    if (
+      !manual &&
+      !state.events.some((event) => event.notifications?.some((job) => job.status === '待发送'))
+    )
+      return;
     delivering = true;
     try {
-      if ((await scheduler({ operation: 'feishu-status' })).enabled === true)
+      const status = await scheduler({
+        operation: 'feishu-status',
+        ...(manual ? { manual: true } : {}),
+      });
+      if (!status.paused && status.enabled === true)
         await drainNotifications({ state, save, locked, send: sendNotification });
     } finally {
       delivering = false;
@@ -1075,48 +1164,70 @@ export async function installDetection(ctx) {
         n.status = '待核实';
         n.error = '宿主重启，发送结果需核实，不自动重发';
       }
-  const deliveryTimer = setInterval(() => {
-    void deliver().catch(() => {});
-  }, 15000);
-  deliveryTimer.unref();
-  ctx.effect(() => () => clearInterval(deliveryTimer));
   let pollTimer;
   let disposed = false;
   let polling = false;
+  async function recheckAccess() {
+    const status = await scheduler({
+      operation: 'feishu-status',
+      recheck: true,
+    });
+    if (status.resumed && !disposed) {
+      clearTimeout(pollTimer);
+      void pollExecutor();
+    }
+    return { paused: status.paused === true };
+  }
   async function pollExecutor() {
     if (disposed || polling) return;
     polling = true;
-    let delay = 3000;
+    const nextPoll = Date.now() + WARNING_POLL_MS;
     try {
-      const { job } = await scheduler({ operation: 'poll', busy: running.size > 0 });
-      if (job && !disposed) {
+      while (!disposed) {
+        const { job, paused, receiptSession } = await scheduler({
+          operation: 'poll',
+          busy: running.size > 0,
+        });
+        if (paused || disposed) return;
+        if (!job) {
+          await deliver();
+          return;
+        }
         await requests;
         await reloadIdleState();
-        void runTask(job.taskId, job.runKey)
+        await runTask(job.taskId, job.runKey)
           .then(
             (result) =>
               scheduler({
                 operation: 'complete',
+                receiptSession,
                 logId: job.logId,
                 code: result.status === '成功' ? 200 : 500,
                 message: result.result || '检测状态待核实',
+                ...(job.planningCapture === true
+                  ? {
+                      planningWarnings: planningWarningEvents(state.events, job.taskId, result),
+                    }
+                  : {}),
               }),
             (error) =>
               scheduler({
                 operation: 'complete',
+                receiptSession,
                 logId: job.logId,
                 code: 500,
                 message: error.message,
               }),
           )
           .catch(() => {});
+        if (!disposed) await deliver().catch(() => {});
       }
     } catch {
-      delay = 15000;
+      return;
     } finally {
       polling = false;
       if (!disposed) {
-        pollTimer = setTimeout(() => void pollExecutor(), delay);
+        pollTimer = setTimeout(() => void pollExecutor(), Math.max(0, nextPoll - Date.now()));
         pollTimer.unref();
       }
     }

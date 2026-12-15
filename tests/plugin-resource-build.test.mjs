@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto';
 
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-test('the plugin build assembles current inventory Agent resources without recompiling those pages', async (t) => {
+test('a cold plugin build produces complete pages and only reuses verified HTML', async (t) => {
   const source = process.cwd();
   await mkdir('.runtime', { recursive: true });
   const fixture = await mkdtemp(resolve('.runtime/plugin-resource-build-'));
@@ -50,29 +50,35 @@ test('the plugin build assembles current inventory Agent resources without recom
       cwd,
       stdio: 'pipe',
     });
-  const pages = await Promise.all(
-    ['fc', 'aqkc'].map((id) =>
-      readFile(join(workbench, `lib/business/inventory-${id}/index.html`)),
-    ),
-  );
+  const page = (id) => join(workbench, 'lib/business/inventory-' + id + '/index.html');
+  const pages = new Map();
+  for (const id of ['fc', 'aqkc']) await assert.rejects(access(page(id)), { code: 'ENOENT' });
   const obsoleteType = join(workbench, 'lib/types/removed-module.d.ts');
   const obsoleteSkill = join(workbench, 'lib/business/inventory-fc/skills/removed-skill.md');
   for (const script of ['build:plugin', 'build:core']) {
+    await mkdir(join(workbench, 'lib/types'), { recursive: true });
+    await mkdir(join(workbench, 'lib/business/inventory-fc/skills'), { recursive: true });
+    if (pages.size) await writeFile(page('aqkc'), 'corrupted');
     await writeFile(obsoleteType, 'export declare const retired: true;\n');
     await writeFile(obsoleteSkill, 'retired Skill\n');
-    execFileSync('npm', ['run', script], {
+    const log = execFileSync('npm', ['run', script], {
       cwd: workbench,
       stdio: 'pipe',
       env: { ...process.env, APS_BUILD_MODE: 'mock' },
     });
     await assert.rejects(access(obsoleteType), { code: 'ENOENT' });
     await assert.rejects(access(obsoleteSkill), { code: 'ENOENT' });
-    for (const [index, id] of ['fc', 'aqkc'].entries()) {
-      assert.deepEqual(
-        await readFile(join(workbench, `lib/business/inventory-${id}/index.html`)),
-        pages[index],
-        `${id}: plugin target retains the existing page compilation`,
-      );
+    assert.equal(log.toString().includes('Reused verified inventory-fc page'), pages.size > 0);
+    assert.doesNotMatch(log.toString(), /Reused verified inventory-aqkc/);
+    for (const id of ['fc', 'aqkc']) {
+      const html = await readFile(page(id));
+      if (pages.has(id)) assert.deepEqual(html, pages.get(id));
+      else pages.set(id, html);
+      for (const file of ['sql.config.json', 'plugin.json', 'page.json'])
+        assert.deepEqual(
+          await readFile(join(workbench, 'lib/business/inventory-' + id, file)),
+          await readFile(join(workbench, 'business/inventory-' + id, file)),
+        );
       for (const file of ['capability.json', 'prompt.json', 'mcp.json', `skills/${id}/SKILL.md`])
         assert.deepEqual(
           digest(await readFile(join(workbench, `lib/business/inventory-${id}`, file))),

@@ -1018,6 +1018,49 @@
 .sales-plan-metric + .sales-plan-metric {
   border-inline-start: 1px solid #eceef1;
 }
+.sales-plan-turnover-categories {
+  grid-column: 1 / -1;
+  padding: 8px 12px;
+}
+.sales-plan-turnover-categories summary,
+.sales-plan-columns summary {
+  cursor: pointer;
+}
+.sales-plan-detail-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--sales-border, #e3e6ea);
+}
+.sales-plan-detail-tabs button {
+  padding: 10px 8px;
+  color: var(--sales-body, #555d68);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+}
+.sales-plan-detail-tabs button[aria-selected='true'] {
+  border-bottom-color: #df1732;
+  color: #df1732;
+}
+.sales-plan-table-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+}
+.sales-plan-columns {
+  padding: 6px;
+}
+.sales-plan-columns[open] {
+  flex: 1 0 100%;
+}
+.sales-plan-columns label {
+  display: inline-flex;
+  margin: 6px 10px 0 0;
+}
 .sales-plan-metric progress {
   display: block;
   appearance: none;

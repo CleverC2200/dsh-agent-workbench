@@ -5,9 +5,17 @@ import { WorkbenchLoading } from '../dsh-ui/workbench-loading';
 import { createRoot } from 'react-dom/client';
 import Page from '@business-page';
 import { mountBusinessFetch, clearBusinessCache } from './api';
-import { action, ready } from '../channel.js';
+import { action, call, ready } from '../channel.js';
 import { updateContext, clearContext } from './context';
 import '@business-style';
+import type { ChangeSapStatus, ReadSapStatus, SapCatalog } from '../pages/freeze-products';
+
+const readSapStatus: ReadSapStatus = (items, signal) =>
+  call('sap-freeze-status', items, { signal });
+const sapCatalog: SapCatalog = (signal) =>
+  call('sap-freeze-status', { operation: 'catalog' }, { signal });
+const changeSapStatus: ChangeSapStatus = (action, item, signal) =>
+  call('sap-freeze-change', { action, item }, { signal });
 
 class Boundary extends React.Component<any, { error: string }> {
   state = { error: '' };
@@ -55,7 +63,12 @@ function App() {
     <>
       <QueryErrors errors={warnings} scope="inventory-aqkc" />
       <Boundary key={revision}>
-        <Page readRevision={readRevision} />
+        <Page
+          readRevision={readRevision}
+          readSapStatus={readSapStatus}
+          sapCatalog={sapCatalog}
+          changeSapStatus={changeSapStatus}
+        />
       </Boundary>
     </>
   );

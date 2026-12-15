@@ -258,13 +258,16 @@ test('池内金额缺项显示已知小计，池外缺基地金额排除，刷�
   const section = frame.getByRole('region', { name: '销售提报', exact: true });
   await expect(section.getByText('业务来源', { exact: true })).toBeVisible();
   await section.locator('.dc-card-head').scrollIntoViewIfNeeded();
-  await expect(section).toContainText('月初计划总金额：待补；最终计划总金额：4.00元');
+  await expect(section).toContainText('月初计划总金额：1.25元；最终计划总金额：4.00元');
   await expect(section.locator('.dc-source-body').getByText(/月初金额缺1条/)).toBeVisible();
   await expect(section).toContainText('已知小计分别为1.25、4.00元');
   await expect
     .poll(() => contexts.at(-1)?.parts?.check?.sourceSummaries?.report?.amounts?.finalPlan?.amount)
     .toBe('4.00');
-  assert.equal(contexts.at(-1).parts.check.sourceSummaries.report.amounts.initialPlan.amount, null);
+  assert.equal(
+    contexts.at(-1).parts.check.sourceSummaries.report.amounts.initialPlan.amount,
+    '1.25',
+  );
   assert.equal(
     contexts.at(-1).parts.check.sourceSummaries.report.amounts.initialPlan.knownAmount,
     '1.25',

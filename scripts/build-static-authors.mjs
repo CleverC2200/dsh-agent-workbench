@@ -1,10 +1,11 @@
 import { readFile, writeFile, cp, mkdir } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compileHtmlAuthor } from './html-author.mjs';
 import { verifyFixedAuthoredData } from './static-author-provenance.mjs';
-import { syncAgentResources } from './build-output.mjs';
+import { syncAgentResources, outputPath } from './build-output.mjs';
 import { mpsComputePlugin } from './mps-compute-build.mjs';
 import { maxHtmlBytes } from '../src/html-document.ts';
 const questionStyles = await readFile(
@@ -12,11 +13,11 @@ const questionStyles = await readFile(
   'utf8',
 );
 const hash = (value) => createHash('sha256').update(value).digest('hex');
-const outputs = new URL('../lib/static/', import.meta.url);
+const outputs = pathToFileURL(outputPath('static') + '/');
 await mkdir(outputs, { recursive: true });
 await cp(new URL('../static/', import.meta.url), outputs, {
   recursive: true,
-  filter: (source) => !source.endsWith('/source'),
+  filter: (source) => !['source', 'index.html'].includes(basename(source)),
 });
 const mpsConfig = JSON.parse(
   await readFile(new URL('../static/mps/sql.config.json', import.meta.url), 'utf8'),

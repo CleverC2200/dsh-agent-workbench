@@ -6,13 +6,18 @@ import taskStyles from './task-inbox.css';
 import { TaskDuePicker } from './task-due-picker.tsx';
 
 const states = ['待派发', '进行中', '待验收', '已完成', '已取消'] as const;
+const nativeStatusOptions = ['', '待办理', '进行中', '已完成'].map((value) => ({
+  value,
+  label: value || '所有状态',
+}));
 const scopes = { mine: '我的待办', sent: '我派发的', review: '待我验收', history: '我已办理' };
 const statusOptions = ['', ...states].map((value) => ({ value, label: value || '所有状态' }));
 const historyStatusOptions = statusOptions.filter(
   ({ value }) => value !== '待派发' && value !== '待验收',
 );
 const actionLabels = {
-  restore_review: '送回待验收人',
+  start: '开始办理',
+  restore_review: '重提验收',
   progress: '保存进展',
   submit: '提交验收',
   delegate: '继续指派',
@@ -178,7 +183,7 @@ function TaskSelect<Value extends string>({
 type Task = {
   id: string;
   task_name: string;
-  status: (typeof states)[number];
+  status: (typeof states)[number] | '待办理';
   owner: string | null;
   dispatcher: string | null;
   due_date: string | null;
@@ -191,6 +196,7 @@ type TaskPage = {
   total_rows: number;
   total_pages: number;
   native?: boolean;
+  can_create?: boolean;
 };
 type TaskDetail = Task & {
   version: number;
@@ -199,6 +205,8 @@ type TaskDetail = Task & {
   current_node?: string;
   progress?: string | number;
   has_next_reviewer?: boolean;
+  next_assignee?: 'optional' | 'required';
+  rework_reason?: string;
   instruction: string;
   issue_id: string | null;
   dispatch_source?: {
@@ -220,7 +228,8 @@ type View = {
 type Result = { view: View; page?: TaskPage; detail?: TaskDetail; error?: string };
 
 const noteLabels: Record<TaskAction, string> = {
-  restore_review: '交接说明',
+  start: '办理说明',
+  restore_review: '重办修改说明',
   progress: '处理进展',
   submit: '实际处置结果',
   delegate: '指派说明',
@@ -233,7 +242,8 @@ const noteLabels: Record<TaskAction, string> = {
   cancel: '取消原因',
 };
 const successMessages: Record<TaskAction, string> = {
-  restore_review: '已送回待验收人。',
+  start: '已开始办理。',
+  restore_review: '已重提给原退回人。',
   progress: '进展已保存。',
   submit: '已提交验收。',
   delegate: '已指派给新负责人。',
@@ -252,7 +262,10 @@ const confirmations: Partial<Record<TaskAction, string>> = {
   withdraw: '确认撤回验收？已提交的内容会保留在办理记录中。',
   cancel: '确认取消这条任务？',
 };
-type DirectoryPerson = Awaited<ReturnType<typeof searchWarningPeople>>['people'][number];
+type DirectoryPerson = Awaited<ReturnType<typeof searchWarningPeople>>['people'][number] & {
+  member_id?: string;
+};
+type DirectorySearch = { people: DirectoryPerson[]; hasMore: boolean };
 type ActionDraft = {
   note: string;
   evidence: string;
@@ -267,24 +280,28 @@ function TaskAssignee({
   disabled,
   onChange,
   label = '新负责人',
+  nativeRequest,
+  optional = false,
 }: {
   value?: DirectoryPerson;
   disabled: boolean;
   onChange: (person?: DirectoryPerson) => void;
   label?: string;
+  nativeRequest?: typeof requestTaskService;
+  optional?: boolean;
 }) {
   const [keyword, setKeyword] = useState('');
-  const [results, setResults] = useState<Awaited<ReturnType<typeof searchWarningPeople>>>();
+  const [results, setResults] = useState<DirectorySearch>();
   const [error, setError] = useState('');
   const search = keyword.trim();
   useEffect(() => {
     if (!search || value) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void searchWarningPeople(
-        { op: 'people', keyword: search, pageSize: 10 },
-        controller.signal,
-      ).then(
+      const pending = nativeRequest
+        ? nativeRequest<DirectorySearch>('assignees', { q: search }, controller.signal)
+        : searchWarningPeople({ op: 'people', keyword: search, pageSize: 10 }, controller.signal);
+      void pending.then(
         (result) => {
           if (!controller.signal.aborted) setResults(result);
         },
@@ -297,7 +314,7 @@ function TaskAssignee({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [search, value]);
+  }, [nativeRequest, search, value]);
 
   return (
     <div className="gea-task-person">
@@ -313,12 +330,12 @@ function TaskAssignee({
       ) : (
         <>
           <label>
-            {label} *
+            {label} {optional ? '（选填）' : '*'}
             <input
               placeholder="输入姓名或 GEA 账号"
-              maxLength={80}
+              maxLength={nativeRequest ? 64 : 80}
               disabled={disabled}
-              aria-required="true"
+              aria-required={!optional}
               value={keyword}
               onChange={(event) => {
                 if (event.target.value.trim() !== search) {
@@ -369,10 +386,12 @@ function TaskAssignee({
 
 function CreateTask({
   request,
+  native,
   onClose,
   onCreated,
 }: {
   request: typeof requestTaskService;
+  native: boolean;
   onClose: () => void;
   onCreated: (id: string, title: string) => void;
 }) {
@@ -380,10 +399,16 @@ function CreateTask({
   const heading = useId();
   const [due, setDue] = useState('');
   const [person, setPerson] = useState<DirectoryPerson>();
+  const [nodes, setNodes] = useState<{ key: string; name: string; person?: DirectoryPerson }[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resultUnknown, setResultUnknown] = useState(false);
   const pending = useRef(false);
   const key = useRef(crypto.randomUUID());
+  const editNode = (key: string, changes: { name?: string; person?: DirectoryPerson }) =>
+    setNodes((current) =>
+      current.map((node) => (node.key === key ? { ...node, ...changes } : node)),
+    );
   useEffect(() => {
     const el = dialog.current!;
     el.showModal();
@@ -403,12 +428,13 @@ function CreateTask({
         className="gea-task-handling"
         onSubmit={async (event) => {
           event.preventDefault();
-          if (pending.current) return;
+          if (pending.current || resultUnknown) return;
           const data = new FormData(event.currentTarget);
           const title = String(data.get('title')).trim();
           const instruction = String(data.get('instruction')).trim();
           if (!title || !instruction) return setError('请填写任务名称和办理要求。');
-          if (!person) return setError('请选择负责人。');
+          if (nodes.length ? nodes.some((node) => !node.name.trim() || !node.person) : !person)
+            return setError(nodes.length ? '请填写每个环节名称并选择处理人。' : '请选择负责人。');
           if (!due) return setError('请选择截止日期。');
           pending.current = true;
           setBusy(true);
@@ -417,13 +443,32 @@ function CreateTask({
             const result = await request<{ id: string }>('dispatch', {
               title,
               instruction,
-              owner_username: person.username,
+              ...(nodes.length
+                ? {
+                    nodes: nodes.map((node) => ({
+                      name: node.name.trim(),
+                      owner_username: node.person?.username,
+                    })),
+                  }
+                : { owner_username: person?.username }),
               due_date: due,
               request_key: key.current,
             });
             onCreated(result.id, title);
           } catch (e) {
             const code = e instanceof Error ? e.message : '';
+            if (
+              native &&
+              ![
+                'AGED_TASK_HTTP_400',
+                'AGED_TASK_HTTP_401',
+                'AGED_TASK_HTTP_403',
+                'AGED_TASK_HTTP_422',
+                'AGED_TASK_NOT_CONFIGURED',
+                'LOGIN_REQUIRED',
+              ].includes(code)
+            )
+              setResultUnknown(true);
             setError(
               code === 'AGED_TASK_HTTP_403'
                 ? '当前账号没有创建任务权限。'
@@ -445,7 +490,80 @@ function CreateTask({
           办理要求 *
           <textarea name="instruction" rows={3} required maxLength={2000} disabled={busy} />
         </label>
-        <TaskAssignee label="负责人" value={person} disabled={busy} onChange={setPerson} />
+        {native && (
+          <label className="gea-task-sequence-toggle">
+            <input
+              type="checkbox"
+              checked={nodes.length > 0}
+              disabled={busy}
+              onChange={(event) =>
+                setNodes(
+                  event.target.checked
+                    ? [
+                        { key: crypto.randomUUID(), name: '办理' },
+                        { key: crypto.randomUUID(), name: '验收' },
+                      ]
+                    : [],
+                )
+              }
+            />
+            逐级办理与验收
+          </label>
+        )}
+        {nodes.length ? (
+          <>
+            {nodes.map((node, index) => (
+              <fieldset className="gea-task-sequence-stage" key={node.key}>
+                <legend>第 {index + 1} 环节</legend>
+                <label>
+                  环节名称 *
+                  <input
+                    required
+                    maxLength={64}
+                    disabled={busy}
+                    value={node.name}
+                    onChange={(event) => editNode(node.key, { name: event.target.value })}
+                  />
+                </label>
+                <TaskAssignee
+                  label={'第 ' + (index + 1) + ' 环节处理人'}
+                  value={node.person}
+                  disabled={busy}
+                  nativeRequest={request}
+                  onChange={(selected) => editNode(node.key, { person: selected })}
+                />
+                {nodes.length > 2 && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      setNodes((current) => current.filter((item) => item.key !== node.key))
+                    }
+                  >
+                    移除第 {index + 1} 环节
+                  </button>
+                )}
+              </fieldset>
+            ))}
+            <button
+              type="button"
+              disabled={busy || nodes.length >= 20}
+              onClick={() =>
+                setNodes((current) => [...current, { key: crypto.randomUUID(), name: '' }])
+              }
+            >
+              添加环节
+            </button>
+          </>
+        ) : (
+          <TaskAssignee
+            label="负责人"
+            value={person}
+            disabled={busy}
+            onChange={setPerson}
+            nativeRequest={native ? request : undefined}
+          />
+        )}
         <TaskDuePicker
           minimum={new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(
             new Date(),
@@ -463,7 +581,7 @@ function CreateTask({
           <button type="button" disabled={busy} onClick={onClose}>
             取消
           </button>
-          <button type="submit" disabled={busy} className="gea-task-primary">
+          <button type="submit" disabled={busy || resultUnknown} className="gea-task-primary">
             {busy ? '正在创建…' : '创建任务'}
           </button>
         </div>
@@ -493,9 +611,15 @@ function TaskHandling({
   const actions = detail.actions ?? [];
   const action = selected && actions.includes(selected) ? selected : actions[0];
   const submitted = detail.timeline.find((entry) => entry.action === '提交验收');
-  const assignee = action === 'assign' || action === 'delegate';
+  const nextAssignee = (action === 'advance' || action === 'accept') && detail.next_assignee;
+  const assignee = action === 'assign' || action === 'delegate' || nextAssignee;
   const evidenceField = !detail.native && (action === 'progress' || action === 'submit');
-  const noteRequired = action !== 'accept' && action !== 'withdraw';
+  const noteRequired = detail.native
+    ? action === 'progress' ||
+      action === 'restore_review' ||
+      action === 'return' ||
+      action === 'cancel'
+    : action !== 'accept' && action !== 'withdraw';
   const draft: ActionDraft = (action && drafts[action]) || {
     note: action === 'submit' ? submitted?.note || '' : '',
     evidence: action === 'submit' ? submitted?.evidence || '' : '',
@@ -530,7 +654,8 @@ function TaskHandling({
     setError('');
     if (save) {
       if (!action) return;
-      if (assignee && !draft.person) return setError('请从 GEA 人员目录选择新负责人。');
+      if (assignee && nextAssignee !== 'optional' && !draft.person)
+        return setError('请从 GEA 人员目录选择新负责人。');
       if (action === 'assign' && (!draft.instruction.trim() || !draft.dueDate))
         return setError('请填写处理要求和截止日期。');
       if (noteRequired && !draft.note.trim()) return setError('请填写' + noteLabels[action] + '。');
@@ -560,7 +685,11 @@ function TaskHandling({
           ...(detail.native && action === 'progress' && draft.progress
             ? { progress: Number(draft.progress) }
             : {}),
-          ...(assignee ? { owner_username: draft.person?.username } : {}),
+          ...(assignee && draft.person
+            ? detail.native && draft.person.member_id
+              ? { assignee_id: draft.person.member_id }
+              : { owner_username: draft.person.username }
+            : {}),
           ...(action === 'assign'
             ? { instruction: draft.instruction, due_date: draft.dueDate }
             : {}),
@@ -627,6 +756,8 @@ function TaskHandling({
             <TaskAssignee
               key={action}
               value={draft.person}
+              nativeRequest={detail.native ? request : undefined}
+              optional={nextAssignee === 'optional'}
               disabled={busy || refreshNeeded}
               onChange={(person) => edit({ person })}
             />
@@ -874,6 +1005,7 @@ export function TaskInbox({
       {creating && (
         <CreateTask
           request={request}
+          native={native}
           onClose={() => setCreating(false)}
           onCreated={(id, title) => {
             setCreating(false);
@@ -933,7 +1065,7 @@ export function TaskInbox({
                     </button>
                   ))}
               </div>
-              {native && (
+              {native && page && page.can_create !== false && (
                 <button
                   type="button"
                   className="gea-task-primary"
@@ -953,7 +1085,13 @@ export function TaskInbox({
           >
             <TaskSelect
               label="状态"
-              options={view.query.scope === 'history' ? historyStatusOptions : statusOptions}
+              options={
+                native
+                  ? nativeStatusOptions
+                  : view.query.scope === 'history'
+                    ? historyStatusOptions
+                    : statusOptions
+              }
               value={view.query.status}
               onChange={(status) => query({ status })}
             />
@@ -972,7 +1110,7 @@ export function TaskInbox({
               <input
                 type="search"
                 aria-label="关键词"
-                maxLength={200}
+                maxLength={native ? 160 : 200}
                 value={keyword}
                 placeholder="搜索待办"
                 onChange={(event) => {
@@ -1137,6 +1275,12 @@ export function TaskInbox({
                 <div>
                   <dt>当前环节</dt>
                   <dd>{detail.current_node}</dd>
+                </div>
+              )}
+              {detail.rework_reason && (
+                <div>
+                  <dt>退回原因</dt>
+                  <dd>{detail.rework_reason}</dd>
                 </div>
               )}
               {(typeof detail.progress === 'number' || typeof detail.progress === 'string') && (

@@ -55,3 +55,27 @@ export function readBaseInventoryMetrics(
     ) => Promise<unknown>;
   },
 ): Promise<unknown>;
+
+export function readSalesPlanDashboard(
+  config: unknown,
+  input: {
+    section: string;
+    asOf: string;
+    warehouse: string;
+    cycleDays: number;
+    page: number;
+    pageSize: number;
+    search: string;
+    filter: string;
+    orderNo?: string;
+    customerCode?: string;
+  },
+  options: {
+    signal: AbortSignal;
+    freshAfter?: number;
+    execute: (
+      request: unknown,
+      call: { queryId: string; values: Record<string, unknown>; signal?: AbortSignal },
+    ) => Promise<unknown>;
+  },
+): Promise<unknown>;

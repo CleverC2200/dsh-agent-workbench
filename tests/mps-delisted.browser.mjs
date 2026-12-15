@@ -48,9 +48,9 @@ test('下市品报告及需求和产销存下载保留人工有效修正、日�
     exact: true,
   });
   await expect(report).toBeVisible();
-  await expect(report).toContainText('下市品人工正需求');
+  await expect(report).toContainText('下市品人工修正按0');
   await expect(report).toContainText('下市品日均缺失');
-  await expect(report).toContainText('保留人工原值');
+  await expect(report).toContainText('人工修正原值');
   await page.getByLabel('月份筛选', { exact: true }).selectOption('2027-01');
   await report.getByRole('button', { name: '下载下市品异常明细', exact: true }).click();
   const issues = await page.evaluate(() => window.downloads.at(-1));
@@ -67,7 +67,7 @@ test('下市品报告及需求和产销存下载保留人工有效修正、日�
   const demand = await page.evaluate(() => window.downloads.at(-1));
   const retired = demand.rows.find((row) => row.产品编码 === '0');
   assert.equal(retired.需求数量, 0);
-  assert.equal(retired.下市品处理, '停止自动新增需求及补货');
+  assert.equal(retired.下市品处理, '需求、发货和补货按0');
   assert.equal(retired.预计发货量, 0);
   await page.evaluate(() => window.showReport());
   await page.getByLabel('月份筛选', { exact: true }).selectOption('2026-12');
@@ -76,10 +76,11 @@ test('下市品报告及需求和产销存下载保留人工有效修正、日�
   const workbook = XLSX.read(await readFile(await (await download).path()), { type: 'buffer' });
   const planned = XLSX.utils.sheet_to_json(workbook.Sheets['产销存结果']);
   const manual = planned.find((row) => row.产品编码 === '0');
-  assert.equal(manual.需求数量, 120);
-  assert.equal(manual.下市品处理, '有效人工正需求继续计算');
-  assert.ok(manual.内部实际排产量 > 0);
-  assert.equal(manual.预计发货量, 120);
+  assert.equal(manual.需求数量, 0);
+  assert.equal(manual.下市品处理, '需求、发货和补货按0');
+  assert.equal(manual.下市品人工修正原值, 120);
+  assert.equal(manual.内部实际排产量, 0);
+  assert.equal(manual.预计发货量, 0);
   assert.deepEqual(
     await page.evaluate(() => window.adjustments),
     await page.evaluate(() => window.originalAdjustments),

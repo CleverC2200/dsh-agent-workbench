@@ -4,10 +4,11 @@ import {
   salesPlanConfirmedQuantity,
 } from './models/salesPlanQuantityModel.ts';
 import {
-  correctionConfirmedQuantity,
+  correctionDisplayedQuantity,
   isZeroCorrectionSku,
 } from './models/salesPlanCorrectionModel.ts';
 import { SkuQuantityAmount } from './SkuQuantityAmount.tsx';
+import type { PreviousSkuAdjustments } from './models/salesPlanPreviousAdjustmentModel.ts';
 import { SalesPlanSkuAdditionEditor } from './SalesPlanSkuAdditionEditor.tsx';
 import styles from './InlineSkuDetails.module.css';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -22,7 +23,6 @@ import {
   type GeaSalesPlanSkuQuote,
 } from '../../bridge.ts';
 import {
-  addExactDecimals,
   formatExactDecimal,
   multiplyExactDecimals,
   salesPlanSkuCategoryName,
@@ -55,7 +55,6 @@ export function InlineSkuDetails({
   additionFocusRequest,
   approvalRole,
   categoryName,
-  onMetricsChange,
   onPendingValuesChange,
   draftPatch,
   onElementsChange,
@@ -65,10 +64,12 @@ export function InlineSkuDetails({
   onAdditionsChange,
   onPricedAdditionsChange,
   selectedSkus,
+  previousAdjustments,
   unavailable = false,
   loading = false,
 }: {
   selectedSkus?: GeaSalesPlanSku[];
+  previousAdjustments?: PreviousSkuAdjustments;
   unavailable?: boolean;
   loading?: boolean;
   row: RegionalApprovalLiveRow;
@@ -80,7 +81,6 @@ export function InlineSkuDetails({
   additionFocusRequest?: number;
   approvalRole?: ApprovalStageId;
   categoryName?: string;
-  onMetricsChange?: (metrics?: { quantity: string; amount: string }) => void;
 
   onPendingValuesChange?: (values: Record<string, string>) => void;
   initialInputValues?: Record<string, string>;
@@ -88,7 +88,7 @@ export function InlineSkuDetails({
   onInputChange?: (changes: Record<string, string>) => void;
   initialAdditions?: GeaSalesPlanAddedSku[];
   onAdditionsChange?: (items: GeaSalesPlanAddedSku[]) => void;
-  onPricedAdditionsChange?: (items: SalesPlanQuotedAddition[]) => void;
+  onPricedAdditionsChange?: (items: SalesPlanQuotedAddition[] | null) => void;
 
   draftPatch?: { at: number; quantity: string; skuCodes?: string[] };
 
@@ -241,6 +241,7 @@ export function InlineSkuDetails({
   }, [draftState]);
   const baselineFor = (sku: GeaSalesPlanSku) =>
     salesPlanEditableQuantity(sku, row.status, row.planTypeCode, approvalRole) ?? String(sku.qty);
+  const cityCorrection = orderType === 'Z' && approvalRole === 'region';
   const effectiveValues = useMemo(
     () =>
       Object.fromEntries(
@@ -249,14 +250,12 @@ export function InlineSkuDetails({
           return [
             code,
             orderType === 'Z'
-              ? roundPlanQuantity(
-                  confirmedValues[code] ??
-                    correctionConfirmedQuantity(
-                      sku,
-                      row.status,
-                      row.planTypeCode,
-                      approvalRole === 'customer' ? undefined : approvalRole,
-                    ),
+              ? correctionDisplayedQuantity(
+                  sku,
+                  row.status,
+                  row.planTypeCode,
+                  approvalRole,
+                  confirmedValues[code],
                 )
               : salesPlanConfirmedQuantity(
                   sku,
@@ -281,39 +280,38 @@ export function InlineSkuDetails({
     [addedSkus, quotes],
   );
   useEffect(() => {
-    onPricedAdditionsChange?.(pricedAdditions);
-  }, [pricedAdditions, onPricedAdditionsChange]);
-  const confirmedMetrics = useMemo(() => {
-    if (!skus || skus.length === 0) return undefined;
-    const quantities = skus.map((sku) => effectiveValues[String(sku.skuCode)]);
-    const amounts = skus.map((sku) =>
-      multiplyExactDecimals(effectiveValues[String(sku.skuCode)], String(sku.price)),
+    onPricedAdditionsChange?.(
+      orderType === 'Z' && pricedAdditions.length !== addedSkus.length ? null : pricedAdditions,
     );
-    return amounts.every((amount): amount is string => amount !== undefined)
-      ? { quantity: addExactDecimals(quantities), amount: addExactDecimals(amounts) }
-      : undefined;
-  }, [effectiveValues, skus]);
-  useEffect(() => {
-    onMetricsChange?.(confirmedMetrics);
-  }, [confirmedMetrics, onMetricsChange]);
+  }, [pricedAdditions, addedSkus.length, orderType, onPricedAdditionsChange]);
   const draftAdjustments = useMemo(
     () =>
       (skus ?? [])
         .map((sku) => {
           const code = String(sku.skuCode),
             value = effectiveValues[code];
+          if (cityCorrection && confirmedValues[code] === undefined) return undefined;
           if (value === undefined || value.trim() === '') return undefined;
           const adjustQty = subtractExactDecimals(value, baselineFor(sku));
-          return DECIMAL.test(adjustQty) && !/^[-+]?0(?:\.0{1,3})?$/.test(adjustQty)
+          return DECIMAL.test(adjustQty) &&
+            (cityCorrection || !/^[-+]?0(?:\.0{1,3})?$/.test(adjustQty))
             ? { skuCode: code, adjustQty }
             : undefined;
         })
         .filter((item): item is { skuCode: string; adjustQty: string } => Boolean(item)),
-    [effectiveValues, skus, row.status, row.planTypeCode, approvalRole],
+    [
+      effectiveValues,
+      skus,
+      row.status,
+      row.planTypeCode,
+      approvalRole,
+      cityCorrection,
+      confirmedValues,
+    ],
   );
   useEffect(() => {
-    onPendingValuesChange?.(effectiveValues);
-  }, [effectiveValues, onPendingValuesChange]);
+    onPendingValuesChange?.(cityCorrection ? confirmedValues : effectiveValues);
+  }, [cityCorrection, confirmedValues, effectiveValues, onPendingValuesChange]);
 
   useEffect(() => {
     if (!onElementsChange) return;
@@ -507,15 +505,23 @@ export function InlineSkuDetails({
   }, [savedDraft]);
   const text = (key: string) => t(`common.assistantSurface.regionalApproval.skuDetails.${key}`);
   const correction = orderType === 'Z';
-  const columns = correction ? ['plan', 'confirmed', 'adjustment'] : ['plan', 'confirmed'];
+  const columns = correction
+    ? ['plan', 'confirmed', 'confirmationDelta', 'adjustmentSummary']
+    : ['plan', 'confirmed'];
   const rows = (displayedSkus ?? []).flatMap((sku) => {
     const code = String(sku.skuCode);
     const confirmed = effectiveValues[code] ?? editableQuantityText(baselineFor(sku));
     const adjustment = subtractExactDecimals(confirmed, String(sku.corrBaseQty ?? sku.qty));
-    if (correction && code !== editingSku?.code && isZeroCorrectionSku(confirmed, adjustment))
+    const previousAdjustment = previousAdjustments?.get(code)?.delta;
+    if (
+      correction &&
+      code !== editingSku?.code &&
+      isZeroCorrectionSku(confirmed, adjustment) &&
+      isZeroCorrectionSku('0', previousAdjustment ?? '0')
+    )
       return [];
     const categoryName = sku.productCategName.trim() || '其他';
-    return [{ sku, code, confirmed, adjustment, categoryName }];
+    return [{ sku, code, confirmed, adjustment, previousAdjustment, categoryName }];
   });
   const sections = salesPlanSkuDetailSections(
     rows,
@@ -589,7 +595,9 @@ export function InlineSkuDetails({
                     key={key}
                     aria-sort={correction && key === 'confirmed' ? 'descending' : undefined}
                   >
-                    {key === 'adjustment' ? t('common.correction.adjustment') : text(key)}
+                    {key === 'confirmationDelta' || key === 'adjustmentSummary'
+                      ? t(`common.correction.${key}`)
+                      : text(key)}
                   </th>
                 ))}
                 <th aria-hidden="true" />
@@ -604,7 +612,9 @@ export function InlineSkuDetails({
                     </th>
                   </tr>
                 )}
-                {items.map(({ sku, code, confirmed, adjustment, categoryName }) => {
+                {items.map((item) => {
+                  const { sku, code, confirmed, adjustment, previousAdjustment, categoryName } =
+                    item;
                   const changed =
                     formatExactDecimal(
                       row.orderType === 'Z' ? (sku.corrBaseQty ?? sku.qty) : sku.baseQty,
@@ -722,6 +732,13 @@ export function InlineSkuDetails({
                             amount={multiplyExactDecimals(adjustment, String(sku.price))}
                             signed
                           />
+                        </td>
+                      )}
+                      {correction && (
+                        <td>
+                          {previousAdjustment === undefined
+                            ? '—'
+                            : formatExactDecimal(previousAdjustment)}
                         </td>
                       )}
                       <td aria-hidden="true" />

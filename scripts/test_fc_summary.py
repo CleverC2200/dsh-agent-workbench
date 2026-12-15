@@ -9,6 +9,7 @@ from sqlglot import exp
 
 CONFIG = json.loads((Path(__file__).resolve().parents[1] / 'business/inventory-fc/sql.config.json').read_text())
 QUERY = CONFIG['queries']['snapshot-default.replenishment.summary']
+OVERVIEW = CONFIG['queries']['snapshot-default.replenishment.overview']
 
 class Summary(unittest.TestCase):
     def setUp(self):
@@ -16,8 +17,8 @@ class Summary(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.row_factory = sqlite3.Row
         self.db.create_function('CONCAT', -1, lambda *v: ''.join(str(x) for x in v if x is not None))
-        tree = sqlglot.parse_one(QUERY['request']['sql'])
-        columns = sorted({c.name for c in tree.find_all(exp.Column) if c.table == 'm'})
+        trees = [sqlglot.parse_one(q['request']['sql']) for q in [QUERY, OVERVIEW]]
+        columns = sorted({c.name for tree in trees for c in tree.find_all(exp.Column) if c.table == 'm'})
         for table in ['agents_inv_branch_sku_day', 'agents_inv_order_summary_day']:
             self.db.execute('CREATE TABLE '+table+' ('+', '.join(columns)+')')
         for warehouse, sku, qty, stock, available, daily in [
@@ -30,8 +31,8 @@ class Summary(unittest.TestCase):
         self.db.execute('INSERT INTO agents_inv_branch_sku_day (inv_batch_id,inv_variant_id,warehouseid,sku,warehouse_name,inv_business_date,month_out_plan,cycle_days,inventory_qty,available_qty,rolling_ship_daily,current_order_shortage,open_transfer_reported_qty,calculation_order_remaining) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                         ('batch','BRANCH_DEFAULT',warehouse,sku,'沈阳分仓','2026-10-19',0,7,stock,available,daily,shortage,0,5))
 
-    def read(self, **overrides):
-        values = {**{s['name']: QUERY['request']['parameters'].get(k) for k,s in QUERY['parameterSpec'].items()},
+    def read(self, query=QUERY, **overrides):
+        values = {**{s['name']: query['request']['parameters'].get(k) for k,s in query['parameterSpec'].items()},
                   'summary_batch_id':'batch','warehouse_code_mode':'equal','warehouse_code':'A110',
                   'sku_mode':'all','category_mode':'all','search_pattern':None,'warehouse_search_pattern':None,
                   'needed_only':False,'business_only':False,'positive_actual_keys':[''],
@@ -42,7 +43,7 @@ class Summary(unittest.TestCase):
             if isinstance(v,bool): return str(v).upper()
             if isinstance(v,(int,float)): return str(v)
             return "'"+str(v).replace("'","''")+"'"
-        sql = re.sub(r':(gea_p\d+)\b', lambda m:literal(values[QUERY['parameterSpec'][m[1]]['name']]), QUERY['request']['sql'])
+        sql = re.sub(r':(gea_p\d+)\b', lambda m:literal(values[query['parameterSpec'][m[1]]['name']]), query['request']['sql'])
         return dict(self.db.execute(sql).fetchone())
 
     def test_same_branch_pool_and_unknowns(self):
@@ -56,6 +57,18 @@ class Summary(unittest.TestCase):
         self.assertEqual(self.read(needed_only=True)['row_count'],1)
         self.assertEqual(self.read(needed_only=True,positive_actual_keys=['4:A110unknown'])['row_count'],2)
         self.assertEqual(self.read(needed_only=True,zero_plan_keys=['4:A110yes'])['row_count'],0)
+
+    def test_dashboard_urgent_totals_use_only_shortage_skus(self):
+        self.add_stock('A110', 'routine', 0, 0, 0, 1)
+        self.db.execute("UPDATE agents_inv_branch_sku_day SET month_out_plan=310 WHERE sku='routine'")
+        row = self.read(OVERVIEW)
+        self.assertEqual((row['urgent_replenishment_count'], row['urgent_replenishment_qty']), (1, 10))
+        self.assertGreater(row['recommended_qty'], row['urgent_replenishment_qty'])
+        self.db.execute("UPDATE agents_inv_branch_sku_day SET calculation_order_remaining=NULL WHERE sku='yes'")
+        row = self.read(OVERVIEW)
+        self.assertEqual((row['urgent_replenishment_count'], row['urgent_replenishment_qty']), (1, None))
+        empty = self.read(OVERVIEW, warehouse_code='missing')
+        self.assertEqual((empty['urgent_replenishment_count'], empty['urgent_replenishment_qty']), (0, 0))
 
     def test_empty_scope_does_not_become_zero_inventory(self):
         r=self.read(warehouse_code='missing')

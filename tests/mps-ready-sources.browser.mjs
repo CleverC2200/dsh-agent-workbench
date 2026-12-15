@@ -228,7 +228,8 @@ for (const saveData of [false, true]) {
       .poll(() => calls.some((call) => call.queryId === 'category-history.detail'))
       .toBe(true);
     history.resolve();
-    await expect(progress.getByRole('progressbar')).toHaveJSProperty('value', 7);
+    await expect(progress.getByRole('status').first()).toContainText('数据已核对');
+    await expect(progress.getByRole('progressbar')).toHaveCount(0);
     assert.deepEqual(reportMonths(), ['2026-11-01']);
     assert.equal(longHistory(), false);
     assert.equal(attempts(), 0);
@@ -726,8 +727,7 @@ test('大类测算展示同环比异常及替代值，基地发货源异常仅�
   const anomalyReport = frame.locator('details[aria-label="同比环比异常报告"]:visible');
   await expect(anomalyReport.locator('summary')).toContainText('同比环比异常报告');
   await anomalyReport.locator('summary').click();
-  await expect(anomalyReport).toContainText('使用前三个月有效环比均值');
-  await expect(anomalyReport).toContainText('2025-10、2025-09、2025-08');
+  await expect(anomalyReport).toContainText('试算倍率用1');
   const download = anomalyReport.getByRole('button', { name: '下载同比环比异常报告' });
   await expect(download).toHaveClass(/mps-download/);
   await expect(
@@ -745,7 +745,7 @@ test('大类测算展示同环比异常及替代值，基地发货源异常仅�
   await expect(anomalyReport).toHaveAttribute('open', '');
   const csv = await mpsDownloadText(await (await waiting).path());
   assert.match(csv, /原增长率.*采用增长率.*计算倍率.*采用月份/);
-  assert.match(csv, /2025-11.*历史环比.*99.*2025-10、2025-09、2025-08/);
+  assert.match(csv, /2025-11.*历史环比.*99,0,1,,/);
   const delivery = frame.getByRole('region', { name: '基地多维发货指标', exact: true });
   await delivery.locator('details > summary').click();
   await expect(
@@ -1052,7 +1052,7 @@ test(
       '验证环比独立',
     );
     await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
-    await expect(result.locator('td').nth(2).locator('.dc-demand-amount')).toHaveText('1117');
+    await expect(result.locator('td').nth(2).locator('.dc-demand-amount')).toHaveText('1234');
     await expect(result.locator('td').nth(3).locator('.dc-demand-amount')).toHaveText('695');
     const updatedDownload = page.waitForEvent('download');
     await frame.getByRole('button', { name: '下载测算明细', exact: true }).click();
@@ -1062,7 +1062,7 @@ test(
     assert.equal(updated[0]['本月有效预估发货'], 900);
     assert.equal(updated[0]['销售提报量'], 80);
     assert.equal(updated[0]['加权'], 275);
-    assert.equal(updated[1]['大类预估需求数量'], 1116.5);
+    assert.equal(updated[1]['大类预估需求数量'], 999 + 470 / 2);
     assert.equal(updated[1]['系统需求数量'], 470);
     assert.equal(updated[2]['① 环比法'], 1350);
     if (process.env.MPS05_EVIDENCE_DIR)
@@ -1173,7 +1173,7 @@ test(
     const [summaryRow] = XLSX.utils.sheet_to_json(summaryBook.Sheets[summaryBook.SheetNames[0]]);
     assert.equal(summaryRow['M+1 2026-10 有效需求'], 275);
     assert.equal(summaryRow['M+2 2026-11 有效需求'], 470);
-    assert.equal(summaryRow['M+2 2026-11 最终预测（可调整）'], 1116.5);
+    assert.equal(summaryRow['M+2 2026-11 最终预测（可调整）'], 999 + 470 / 2);
     assert.equal(summaryRow['M+3 2026-12 需求'], 695);
     if (process.env.MPS05_EVIDENCE_DIR)
       await copyFile(summaryPath, `${process.env.MPS05_EVIDENCE_DIR}/processed-demand.csv`);

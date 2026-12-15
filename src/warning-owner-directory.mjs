@@ -1,4 +1,4 @@
-import { baseOwners, categoryOwners } from './warning-recipient-routing.mjs';
+import { baseOwners, branchOwners, categoryOwners } from './warning-recipient-routing.mjs';
 
 export function validateOwnerDirectory(rows) {
   if (!Array.isArray(rows) || rows.length > 500) throw Error('责任关系最多维护500条');
@@ -16,10 +16,12 @@ export function validateOwnerDirectory(rows) {
         ? Object.hasOwn(baseOwners, scope)
         : type === '品类'
           ? Object.hasOwn(categoryOwners, scope)
-          : type === '基地×品类' &&
-            scope === base + ' × ' + category &&
-            Object.hasOwn(baseOwners, base) &&
-            Object.hasOwn(categoryOwners, category);
+          : type === '分仓'
+            ? Object.hasOwn(branchOwners, scope)
+            : type === '基地×品类' &&
+              scope === base + ' × ' + category &&
+              Object.hasOwn(baseOwners, base) &&
+              Object.hasOwn(categoryOwners, category);
     if (!valid || !name || name.length > 80 || !/^\d{5,20}$/.test(employeeNo))
       throw Error('请填写有效的责任范围、姓名和工号');
     const key = JSON.stringify([type, scope, employeeNo]);

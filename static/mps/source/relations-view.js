@@ -5,6 +5,7 @@ import { call, ready } from '../../../business/shared/channel.js';
 import { sourceNames } from './master-data.js';
 import { readRelations } from './relations.js';
 import { createProductNameLookup, createProductScopeMatcher } from './source-projections.js';
+import { navigateTabs } from './tab-navigation.js';
 
 const groups = [
   {
@@ -280,7 +281,12 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
       { className: 'mps-relations', 'aria-label': '主数据关系核对' },
       h(
         'div',
-        { className: 'ap-grid-3 mps-relation-groups', role: 'tablist', 'aria-label': '关系分组' },
+        {
+          className: 'ap-grid-3 mps-relation-groups',
+          role: 'tablist',
+          'aria-label': '关系分组',
+          onKeyDown: navigateTabs,
+        },
         groups.map((group) => {
           const rows = state.records?.[group.key]?.filter((row) => inCategory(row, group.key));
           const missing = rows?.filter((row) => row.missing.length || row.pending?.length).length;
@@ -289,6 +295,7 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
             {
               key: group.key,
               role: 'tab',
+              tabIndex: kind === group.key ? 0 : -1,
               type: 'button',
               className: 'ap-board-card ap-source-card',
               'aria-selected': kind === group.key,

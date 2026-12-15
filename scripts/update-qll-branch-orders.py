@@ -147,7 +147,8 @@ if __name__ == '__main__':
     path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + '\n')
     source = parse(config['queries']['current-shortage.summary']['request']['sql'])
     for parameter in list(source.find_all(exp.Placeholder)):
-        parameter.replace(exp.Null())
+        if parameter.name != config['queries']['current-shortage.summary'].get('stockSnapshotAsOfParameter'):
+            parameter.replace(exp.Null())
     names = dict(zip(FIELDS, ('stat_date location_type location_code location_name belong_base '
                              'warehouseid material_code material_name product_categ_name material_group_name '
                              'demand_qty allocated_qty remaining_qty available_qty shortage_qty invalid_sku').split()))

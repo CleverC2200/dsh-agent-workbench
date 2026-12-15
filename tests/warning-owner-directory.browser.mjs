@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { warningOwnerDirectory } from '../src/warning-recipient-routing.mjs';
+import { branchOwners, warningOwnerDirectory } from '../src/warning-recipient-routing.mjs';
 import { chromium, expect } from '@playwright/test';
 const bundle = await build({
   stdin: {
@@ -53,6 +53,7 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
     window.allowWrite = true;
     window.detection = async (input) => {
       window.calls.push(input);
+      if (input.op === 'recheck-warning-access') return { paused: !window.granted };
       if (input.op === 'list')
         return {
           tasks: window.savedTask ? [window.savedTask] : [],
@@ -61,7 +62,12 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
           capabilities: { write: window.allowWrite, reason: window.allowWrite ? '' : '仅可读取' },
         };
       if (input.op === 'owner-directory')
-        return { owners: window.owners, revision: window.revision, defaults: window.packageOwners };
+        return {
+          owners: window.owners,
+          revision: window.revision,
+          defaults: window.packageOwners,
+          branches: window.branches,
+        };
       if (input.op === 'owner-directory-save') {
         if (window.saveError) throw Error(window.saveError);
         if (input.revision !== window.revision) throw Error('已被其他窗口修改');
@@ -70,7 +76,13 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
         return { owners: window.owners, revision: window.revision, defaults: window.packageOwners };
       }
       if (input.op === 'agents')
-        return [{ id: 'gea-html-inventory-apsplan', name: '产销协同Agent' }];
+        return [
+          { id: 'gea-html-inventory-apsplan', name: '产销协同Agent' },
+          { id: 'gea-html-inventory-qll', name: '全链库存Agent' },
+          { id: 'gea-html-inventory-aqkc', name: '基地库存Agent' },
+          { id: 'gea-html-inventory-fc', name: '分仓库存Agent' },
+          { id: 'gea-html-inventory-orderworkbench', name: '订单工作台 Agent' },
+        ];
       if (input.op === 'feishu-status') return { enabled: true };
       if (input.op === 'people')
         return { people: [{ username: '10008732', realname: '张慧丽' }], hasMore: false };
@@ -87,6 +99,7 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
       throw Error('unhandled ' + input.op);
     };
   });
+  await page.evaluate((branches) => (window.branches = branches), Object.keys(branchOwners));
   if (bundle.outputFiles.find((file) => file.path.endsWith('.css')))
     await page.addStyleTag({
       content: bundle.outputFiles.find((file) => file.path.endsWith('.css')).text,
@@ -97,6 +110,37 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
   await page.evaluate(() => window.openManagement());
   return page;
 }
+async function choose(page, label, name) {
+  await page.getByRole('button', { name: label, exact: true }).click();
+  await page
+    .getByRole('listbox', { name: label, exact: true })
+    .getByRole('option', { name, exact: true })
+    .press('Enter');
+}
+test('分仓负责人表单显示并保存对应仓名', async (t) => {
+  const page = await setup(t, 1280, { sandboxed: true });
+  await page.getByRole('tab', { name: '通知负责人' }).click();
+  await page.getByRole('button', { name: '新增责任人' }).click();
+  await choose(page, '责任类型', '分仓');
+  await expect(page.getByRole('button', { name: '基地', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: '品类', exact: true })).toBeHidden();
+  const branch = page.getByRole('button', { name: '分仓', exact: true });
+  await expect(branch).toBeVisible();
+  await branch.click();
+  const options = page.getByRole('listbox', { name: '分仓', exact: true });
+  await expect(options.getByRole('option', { name: '成都分仓', exact: true })).toBeVisible();
+  await expect(options.getByRole('option', { name: '郑州DC仓', exact: true })).toBeVisible();
+  await options.getByRole('option', { name: '郑州配送中心', exact: true }).press('Enter');
+  await page.getByLabel('责任人姓名').fill('测试负责人');
+  await page.getByLabel('工号').fill('10000001');
+  await page.getByRole('button', { name: '保存责任关系' }).click();
+  await expect(page.locator('tbody')).toContainText('郑州配送中心');
+  const owners = await page.evaluate(() => window.owners);
+  assert.deepEqual(owners, [
+    { type: '分仓', scope: '郑州配送中心', name: '测试负责人', employeeNo: '10000001' },
+  ]);
+});
+
 test('owner directory CRUD retains form on server error, validates fields and reloads persisted cross scope', async (t) => {
   const page = await setup(t);
   await page.getByRole('tab', { name: '通知负责人' }).click();
@@ -108,9 +152,9 @@ test('owner directory CRUD retains form on server error, validates fields and re
       .length,
     0,
   );
-  await page.getByLabel('责任类型', { exact: true }).selectOption('基地×品类');
-  await page.getByLabel('基地', { exact: true }).selectOption('遂平');
-  await page.getByLabel('品类', { exact: true }).selectOption('饺子');
+  await choose(page, '责任类型', '基地×品类');
+  await choose(page, '基地', '遂平');
+  await choose(page, '品类', '饺子');
   await page.getByLabel('责任人姓名').fill('测试负责人');
   await page.getByLabel('工号').fill('10000001');
   await page.evaluate(() => (window.saveError = '工号与飞书姓名不匹配'));
@@ -123,12 +167,12 @@ test('owner directory CRUD retains form on server error, validates fields and re
   await page.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(page.locator('tbody')).toContainText('测试负责人');
   await page.getByRole('button', { name: '修改', exact: true }).click();
-  await page.getByLabel('责任类型', { exact: true }).selectOption('品类');
-  await expect(page.getByLabel('基地', { exact: true })).toBeHidden();
+  await choose(page, '责任类型', '品类');
+  await expect(page.getByRole('button', { name: '基地', exact: true })).toBeHidden();
   await page.getByRole('button', { name: '保存责任关系' }).click();
   assert.equal((await page.evaluate(() => window.owners))[0].type, '品类');
-  page.on('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: '删除', exact: true }).click();
+  await page.getByRole('button', { name: '确认删除' }).click();
   await expect(page.locator('[data-count]')).toContainText('共 0 条');
 });
 test('read only directory cannot mutate and narrow layout remains within the panel', async (t) => {
@@ -230,10 +274,74 @@ test('supplementing built-in owners preserves existing assignments and supports 
   }, warningOwnerDirectory());
   await page.getByRole('tab', { name: '通知负责人' }).click();
   await page.getByRole('button', { name: '补充内置负责人' }).click();
-  await expect(page.locator('[data-count]')).toContainText('共 16 条');
+  await expect(page.locator('[data-count]')).toContainText('共 44 条');
   await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await choose(page, '责任类型', '分仓');
+  await expect(page.locator('tbody tr')).toHaveCount(28);
+  await choose(page, '责任类型', '基地');
   await page.getByRole('searchbox').fill('郑州');
   await expect(page.locator('tbody tr')).toHaveCount(3);
   await expect(page.locator('tbody')).toContainText('张慧丽');
   await expect(page.getByRole('button', { name: '补充内置负责人' })).toBeHidden();
+});
+
+test('沙箱内筛选后删除责任关系，取消和 Esc 不写入，失败可重试', async (t) => {
+  const frame = await setup(t, 640, { sandboxed: true });
+  const owners = [
+    { type: '基地', scope: '郑州', name: '测试甲', employeeNo: '12345' },
+    { type: '基地', scope: '遂平', name: '测试乙', employeeNo: '23456' },
+  ];
+  await frame.evaluate((rows) => {
+    window.owners = rows;
+  }, owners);
+  await frame.getByRole('tab', { name: '通知负责人' }).click();
+  await frame.locator('[data-search]').fill('遂平');
+  const remove = frame.getByRole('button', { name: '删除', exact: true });
+  const modal = frame.getByRole('dialog', { name: '删除责任关系' });
+  const confirm = modal.getByRole('button', { name: '确认删除' });
+  await remove.click();
+  await expect(modal).toContainText('遂平 · 测试乙', { timeout: 2000 });
+  const cancel = modal.getByRole('button', { name: '取消' });
+  await expect(cancel).toBeFocused();
+  await cancel.click();
+  await expect(remove).toBeFocused();
+  await remove.click();
+  await cancel.press('Escape');
+  await expect(modal).toBeHidden();
+  await expect(remove).toBeVisible();
+  assert.equal(
+    await frame.evaluate(() => window.calls.filter((c) => c.op === 'owner-directory-save').length),
+    0,
+  );
+  await frame.evaluate(() => {
+    window.saveError = '版本冲突，请刷新';
+  });
+  await remove.click();
+  await confirm.click();
+  await expect(frame.locator('[data-status]')).toContainText('版本冲突');
+  assert.deepEqual(await frame.evaluate(() => window.owners), owners);
+  await frame.evaluate(() => {
+    window.saveError = '';
+  });
+  await remove.click();
+  await confirm.click();
+  await expect(frame.locator('[data-count]')).toContainText('共 1 条');
+  assert.deepEqual(await frame.evaluate(() => window.owners), owners.slice(0, 1));
+  assert.equal(await frame.evaluate(() => window.revision), 1);
+});
+
+test('预警管理只在打开和主动刷新时核验，普通切换不核验', async (t) => {
+  const page = await setup(t, 1280, { sandboxed: true });
+  const status = page.locator('[data-access-status]');
+  await expect(status).toContainText('已暂停');
+  await page.getByRole('tab', { name: '执行记录' }).click();
+  const count = () =>
+    page.evaluate(() => window.calls.filter((x) => x.op === 'recheck-warning-access').length);
+  assert.equal(await count(), 1);
+  await page.evaluate(() => {
+    window.granted = true;
+  });
+  await page.getByRole('button', { name: '刷新预警' }).click();
+  await expect(status).toHaveText('已刷新');
+  assert.equal(await count(), 2);
 });

@@ -228,8 +228,10 @@ function projectShipment(draft, cutoff, month, sourceKind, inputRows, coefficien
         average: 0,
         rawAverage: null,
         open: 0,
-        inbound: null,
-        remaining: null,
+        inbound: planRow ? planRow.inbound : 0,
+        remaining: planRow ? planRow.remaining : 0,
+        monthOrder: 0,
+        monthOrderMissing: true,
         transferIn: planRow?.transferIn ?? 0,
         transferOut: planRow?.transferOut ?? 0,
         transferInDate: planRow?.transferInDate ?? null,
@@ -1945,8 +1947,8 @@ export function createShipment(
                   `(${calculation.hold ?? '待定'} ÷ (${passed} + ${calculation.shipDays ?? '待定'})) × ${calculation.shipmentFactor} × max(0, ${totalDays} − ${passed} − ${calculation.shipDays ?? '待定'}) + ${calculation.hold ?? '待定'}；预测日均${raw('forecastAverage')}，中间值不舍入。${fallback}`,
                 ],
           monthOrder: [
-            '月下单量 = 同发货基月、截止日、基地和SKU库存日报的 month_order_qty；0保留，空值或缺截止日记录待补',
-            `${cutoff}；表内取值 ${raw('monthOrder')}`,
+            '月下单量取同发货基月、截止日、基地和SKU库存日报的 month_order_qty。来源读取成功但缺值时用0。',
+            `${cutoff}；表内取值 ${raw('monthOrder')}${row.monthOrderMissing ? (row.monthOrder == null ? '（日报日期重复，待核）' : '（来源缺项，按0计算）') : ''}`,
           ],
           shipped: [
             sourceKind === 'business'
@@ -1975,7 +1977,7 @@ export function createShipment(
           ],
           inbound: [
             sourceKind === 'business'
-              ? '本月生产入库取日度计划明细的 in_qty，按月初至截止日逐日合计。保留负数冲销，无记录、重复日或缺值时待定。'
+              ? '本月生产入库取日度计划明细的 in_qty，按月初至截止日逐日合计。保留负数冲销，无记录或数量为空按0，重复日待核。'
               : '本月生产入库 = 当前输入原值',
             `${cutoff}；表内取值 ${raw('inbound')}`,
           ],
@@ -1986,7 +1988,7 @@ export function createShipment(
                 ? '演示推算：本月生产入库 ÷ 22 × 8，逐SKU四舍五入'
                 : sourceKind === 'business'
                   ? passed <= 1
-                    ? '截止日日号减1为0，入库日均和剩余入库待补'
+                    ? '截止日日号减1为0，无法推算日均，剩余入库按0'
                     : `${raw('inbound')} ÷ ${passed - 1} × ${totalDays - passed}，逐SKU四舍五入`
                   : '本地CSV输入，BI排产未核齐'),
           ],
@@ -2214,7 +2216,7 @@ export function createShipment(
               h(
                 'p',
                 {},
-                `${month}调拨计划取库存日报截止日前最新适用快照，优先用纠偏计划，再用初版计划。完整读取后确认无该基地SKU记录时按0。`,
+                `${month}调拨计划取日度计划明细截至统计日最近有效值，优先用纠偏计划，再用初版计划。完整读取后确认无该基地SKU记录时按0。`,
               ),
               h(
                 'p',
@@ -2229,7 +2231,7 @@ export function createShipment(
               h(
                 'p',
                 {},
-                '近30天日均发货直接读取截止日avg_30d_send。累计生产入库为月初至截止日produce_in_qty逐日合计，保留负数冲销；重复日或缺值时待定；入库日均=累计生产入库÷(截止日日号−1)，剩余自然天数保持原算法。',
+                '近30天日均发货直接读取截止日avg_30d_send。累计生产入库取日度计划明细 in_qty，保留负数冲销。无记录或数量为空按0，重复日待核。入库日均=累计生产入库÷(截止日日号−1)，剩余自然天数保持原算法。',
               ),
             ),
           ),
@@ -2345,23 +2347,40 @@ export function createShipment(
                   className: 'mps-download',
                   onClick: () =>
                     downloadCsv(
-                      `发货人工预测-${calculationMonth}-模板.csv`,
+                      `发货人工预测-${calculationMonth}-空白模板.csv`,
                       forecastColumns,
-                      [
-                        ['郑州', '示例SKU001', 120],
-                        ['华东', '示例SKU002', 80],
-                        ['遂平', '示例SKU003', 60],
-                      ].map(([base, code, quantity]) => ({
-                        月份: calculationMonth,
-                        基地: base,
-                        产品编码: code,
-                        人工预测: quantity,
-                      })),
+                      [],
                     ),
                 },
-                '下载模板',
+                '下载空白模板',
               ),
-              h('small', null, '模板含虚拟示例，导入前替换或删除。'),
+              h(
+                CalculationHelp,
+                { title: '人工预测模板', label: '示例模板' },
+                h('p', null, '模板含虚拟示例，导入前替换或删除。'),
+                h(
+                  'button',
+                  {
+                    className: 'mps-download',
+                    onClick: () =>
+                      downloadCsv(
+                        `发货人工预测-${calculationMonth}-模板.csv`,
+                        forecastColumns,
+                        [
+                          ['郑州', '示例SKU001', 120],
+                          ['华东', '示例SKU002', 80],
+                          ['遂平', '示例SKU003', 60],
+                        ].map(([base, code, quantity]) => ({
+                          月份: calculationMonth,
+                          基地: base,
+                          产品编码: code,
+                          人工预测: quantity,
+                        })),
+                      ),
+                  },
+                  '下载模板',
+                ),
+              ),
             ),
             h(
               'button',
@@ -2604,7 +2623,7 @@ export function createShipment(
                 h(
                   'p',
                   {},
-                  `源数据${business.metadata.incompleteRows}个单品存在缺值或日记录不齐，缺值保留待定`,
+                  `源数据${business.metadata.incompleteRows}个单品的来源记录不完整，请查看发货与库存异常报告`,
                 ),
               business?.metadata.duplicateRows > 0 &&
                 h(

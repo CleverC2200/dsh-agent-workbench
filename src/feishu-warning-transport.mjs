@@ -99,11 +99,49 @@ const notificationNumber = new Intl.NumberFormat('zh-CN', {
   maximumFractionDigits: 1,
   useGrouping: false,
 });
-export function warningCard(e, kind, senderName = '未记录', runNote = '') {
+const groupedNotificationNumber = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+function formatNotificationDecimals(content, evidence = false) {
+  const decimals =
+    /`+[^`\n]+`+|(?:版本|SKU(?:编码)?|产品编码|工号|编号|模型(?:ID)?)\s*[:：]?\s*[A-Z0-9_.-]+|(?<![\w.])(?<relation>(?<![<>=!])(?<!&lt;)(?<!&gt;)[=＝]\s*(?:\*\*)?)?(?<value>[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d+)(?!\d|\.\d|(?!(?:pp|kg|km)\b)[A-Z_])/giu;
+  return content.replace(decimals, (original, relation, value) => {
+    if (value === undefined) return original;
+    const number = Number(value.replaceAll(',', ''));
+    if (!Number.isFinite(number)) return original;
+    const formatted = notificationNumber.format(number);
+    const prefix =
+      evidence && relation && Number(formatted) !== number
+        ? relation.replace(/^[=＝]/, '≈')
+        : (relation ?? '');
+    const display = value.includes(',') ? groupedNotificationNumber.format(number) : formatted;
+    return `${prefix}${value.startsWith('+') ? '+' : ''}${display}`;
+  });
+}
+function notificationText(value, length) {
+  const content = String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!content || content === '—') return '';
+  return text(content.length > length ? content.slice(0, length - 1) + '…' : content);
+}
+function notificationDetail(value, length, evidence = false) {
+  return notificationText(formatNotificationDecimals(String(value ?? ''), evidence), length);
+}
+export function warningCard(e, kind, senderName = '未记录', runNote = '', taskDescription = '') {
+  const details = [
+    runNote && text(formatNotificationDecimals(runNote)),
+    taskDescription && `**任务要求**\n${notificationDetail(taskDescription, 400)}`,
+    `**触发规则**\n${text(formatNotificationDecimals(String(e.range ?? '—')))}`,
+    `**变化趋势**\n${text(formatNotificationDecimals(String(e.trend ?? '—')))}${e.history?.at(-1)?.result?.includes('数据截止未变化') ? '（数据尚未更新）' : ''}`,
+    e.evidence && `**数据依据**\n${notificationDetail(e.evidence, 500, true)}`,
+    `**分析与处置建议 · 待核实**\n${text(formatNotificationDecimals(String(e.diagnosis || '暂无分析')).slice(0, 1800))}`,
+  ].filter(Boolean);
   const metric =
     e.metricName && Number.isFinite(e.value)
       ? `${e.metricName} ${notificationNumber.format(e.value)}${e.unit ?? ''}`
-      : e.metric;
+      : formatNotificationDecimals(String(e.metric ?? '—'));
   return {
     config: { wide_screen_mode: true },
     header: {
@@ -138,7 +176,7 @@ export function warningCard(e, kind, senderName = '未记录', runNote = '') {
         tag: 'div',
         text: {
           tag: 'lark_md',
-          content: `${runNote ? text(runNote) + '\n\n' : ''}**触发规则**\n${text(e.range)}\n\n**变化趋势**\n${text(e.trend)}${e.history?.at(-1)?.result?.includes('数据截止未变化') ? '（数据尚未更新）' : ''}\n\n**分析线索 · 待核实**\n${text(String(e.diagnosis || '暂无分析').slice(0, 1800))}`,
+          content: details.join('\n\n'),
         },
       },
       {
@@ -182,7 +220,15 @@ export function enqueueNotification(event, kind, runId, config) {
     recipientName: config.recipientName,
     receiveId: config.receiveId,
     receiveIdType: config.receiveIdType,
-    card: warningCard(event, kind, config.senderName, config.runNote),
+    card: warningCard(event, kind, config.senderName, config.runNote, config.taskDescription),
+    digestDetail: {
+      task: notificationDetail(config.taskDescription, 400),
+      rule: notificationDetail(event.range, 200),
+      cutoff: notificationText(event.cutoff, 64),
+      evidence: notificationDetail(event.evidence, 320, true),
+      analysis: notificationDetail(event.diagnosis, 520),
+      runNote: notificationDetail(config.runNote, 120),
+    },
   };
   event.notifications.push(job);
   return job;
@@ -192,6 +238,7 @@ export function enqueueChanges(state, before, run, config, task) {
   const routes = config instanceof Map ? config : null;
   const specified = Array.isArray(config) ? config : [config];
   const senderName = task?.definedBy || '未记录';
+  const taskDescription = typeof task?.description === 'string' ? task.description.trim() : '';
   for (const event of state.events) {
     if (run.taskId && event.monitorId !== run.taskId) continue;
     const active = event.eventStatus === '活跃';
@@ -201,6 +248,12 @@ export function enqueueChanges(state, before, run, config, task) {
     if (routes && !observation) continue;
     const recipients = routes ? routes.get(event.objectKey) || [] : specified;
     const old = before.get(event.id);
+    const retainedNote =
+      observation?.retainedCutoff === 'older'
+        ? '本轮数据截止时间早于已有记录，沿用上次结果。'
+        : observation?.retainedCutoff === 'same'
+          ? '本轮数据截止时间未变化，沿用上次结果。'
+          : '';
     if (task?.notifyMode === 'once') {
       if (!active || !observation || observation.status === '健康') continue;
 
@@ -213,7 +266,13 @@ export function enqueueChanges(state, before, run, config, task) {
             job.receiveIdType === recipient.receiveIdType &&
             (job.credentialProfile || 'default') === (recipient.credentialProfile || 'default'),
         );
-        if (!notified) enqueueNotification(event, 'new', run.id, { ...recipient, senderName });
+        if (!notified)
+          enqueueNotification(event, 'new', run.id, {
+            ...recipient,
+            senderName,
+            taskDescription,
+            runNote: retainedNote,
+          });
       }
       continue;
     }
@@ -232,7 +291,12 @@ export function enqueueChanges(state, before, run, config, task) {
         ? '指标已恢复，预警待关闭。'
         : '';
     for (const recipient of recipients) {
-      enqueueNotification(event, kind, run.id, { ...recipient, senderName, runNote });
+      enqueueNotification(event, kind, run.id, {
+        ...recipient,
+        senderName,
+        runNote: retainedNote + runNote,
+        taskDescription,
+      });
     }
   }
 }
@@ -329,6 +393,9 @@ export function requeueFailedNotification(state, taskId, runId, batchId) {
       : event,
   );
 }
+function formatNotificationField(content) {
+  return content.startsWith('**当前指标**\n') ? formatNotificationDecimals(content) : content;
+}
 export function notificationDigest(entries) {
   const counts = { severe: 0, warning: 0, recovered: 0 };
   const rows = entries.map(({ job }) => {
@@ -336,9 +403,18 @@ export function notificationDigest(entries) {
     counts[template === 'green' ? 'recovered' : template === 'red' ? 'severe' : 'warning']++;
     return {
       title: String(job.card.header?.title?.content || '指标预警'),
+      template,
+      detail: Object.fromEntries(
+        Object.entries(job.digestDetail ?? {}).map(([key, value]) => [
+          key,
+          key === 'cutoff' || typeof value !== 'string'
+            ? value
+            : formatNotificationDecimals(value, key === 'evidence'),
+        ]),
+      ),
       fields: (job.card.elements?.[0]?.fields || [])
         .slice(0, 5)
-        .map((field) => String(field.text?.content || '')),
+        .map((field) => formatNotificationField(String(field.text?.content || ''))),
     };
   });
   const commonFields = rows[0].fields.filter(
@@ -355,7 +431,16 @@ export function notificationDigest(entries) {
       ({ title, fields }) =>
         title.endsWith(metricSuffix) && fields.some((field) => field.startsWith(metricPrefix)),
     );
-  const lines = rows.map(({ title, fields }, index) => {
+  const extraFields = [
+    ['task', '任务要求'],
+    ['rule', '触发规则'],
+    ['cutoff', '数据截止'],
+  ];
+  const sharedExtras = extraFields.filter(([key]) => {
+    const value = rows[0].detail[key];
+    return value && rows.every(({ detail }) => detail[key] === value);
+  });
+  const lines = rows.map(({ title, fields, detail }, index) => {
     const objectTitle = sharedMetric ? title.slice(0, -metricSuffix.length) : title;
     const details = fields
       .filter((field) => !commonFields.includes(field))
@@ -367,7 +452,7 @@ export function notificationDigest(entries) {
       )
       .join('；')
       .replaceAll('\n', ' ');
-    return `${index + 1}. ${objectTitle.slice(0, 180)}\n${details}`;
+    return `${index + 1}. ${objectTitle.slice(0, 180)}\n${detail.runNote ? detail.runNote + '\n' : ''}${details}`;
   });
   const card = {
     config: { wide_screen_mode: true },
@@ -392,23 +477,74 @@ export function notificationDigest(entries) {
     `严重 ${counts.severe} 项 · 预警 ${counts.warning} 项 · 已恢复 ${counts.recovered} 项`,
     ...(sharedMetric ? [`**指标** ${text(metricName).slice(0, 180)}`] : []),
     ...commonFields.map((field) => field.slice(0, 200).replaceAll('\n', ' ')),
+    ...sharedExtras.map(([key, label]) => `**${label}** ${rows[0].detail[key]}`),
   ].join('\n');
   const shown = [];
+  const apply = (content) => {
+    card.elements[0].text.content =
+      summary +
+      '\n\n' +
+      content.join('\n\n') +
+      (content.length < entries.length
+        ? `\n\n其余 ${entries.length - content.length} 项请在 GEA 查看本次执行记录。`
+        : '');
+    return Buffer.byteLength(JSON.stringify({ content: JSON.stringify(card) })) <= 22000;
+  };
   for (const line of lines) {
-    if (shown.length >= 30) break;
-    const candidate = summary + '\n\n' + [...shown, line].join('\n\n');
-    card.elements[0].text.content = candidate;
-    if (Buffer.byteLength(JSON.stringify({ content: JSON.stringify(card) })) > 22000) break;
+    if (shown.length >= 30 || !apply([...shown, line])) break;
     shown.push(line);
   }
-  card.elements[0].text.content =
-    summary +
-    '\n\n' +
-    shown.join('\n\n') +
-    (shown.length < entries.length
-      ? `\n\n其余 ${entries.length - shown.length} 项请在 GEA 查看本次执行记录。`
-      : '');
+  const priority = rows
+    .slice(0, shown.length)
+    .map(({ template }, index) => ({ urgent: template === 'red', index }))
+    .sort((a, b) => Number(b.urgent) - Number(a.urgent));
+  const shared = new Set(sharedExtras.map(([key]) => key));
+  for (const { index } of priority) {
+    const { detail } = rows[index];
+    const additions = [
+      ...extraFields
+        .filter(([key]) => !shared.has(key) && detail[key])
+        .map(([key, label]) => `**${label}** ${detail[key]}`),
+      ...(detail.evidence ? [`**数据依据** ${detail.evidence}`] : []),
+      ...(detail.analysis ? [`**分析与处置建议 · 待核实** ${detail.analysis}`] : []),
+    ];
+    for (const addition of additions) {
+      const next = shown.slice();
+      next[index] += '\n' + addition;
+      if (apply(next)) shown[index] = next[index];
+    }
+  }
+  apply(shown);
   return card;
+}
+function singleNotificationCard(card) {
+  if (!Array.isArray(card.elements)) return card;
+  const elements = card.elements.map((element) => {
+    if (Array.isArray(element.fields))
+      return {
+        ...element,
+        fields: element.fields.map((field) => {
+          const content = field.text?.content;
+          const formatted =
+            typeof content === 'string' ? formatNotificationField(content) : content;
+          return formatted === content
+            ? field
+            : { ...field, text: { ...field.text, content: formatted } };
+        }),
+      };
+    const content = element.text?.content;
+    if (element.tag !== 'div' || typeof content !== 'string') return element;
+    const formatted = formatNotificationDecimals(
+      content.replace(
+        /^(\*\*数据依据\*\*\n)([^\n]+)/gm,
+        (_, label, evidence) => label + formatNotificationDecimals(evidence, true),
+      ),
+    );
+    return formatted === content
+      ? element
+      : { ...element, text: { ...element.text, content: formatted } };
+  });
+  return { ...card, elements };
 }
 export async function drainNotifications({ state, save, locked, send = sendPersonalNotification }) {
   const groups = new Set();
@@ -439,7 +575,8 @@ export async function drainNotifications({ state, save, locked, send = sendPerso
       const delivery = {
         ...first,
         uuid: first.kind === 'test' ? first.uuid : uuid,
-        card: entries.length === 1 ? first.card : notificationDigest(entries),
+        card:
+          entries.length === 1 ? singleNotificationCard(first.card) : notificationDigest(entries),
       };
       for (const { job } of entries)
         Object.assign(job, {
@@ -469,7 +606,13 @@ export async function drainNotifications({ state, save, locked, send = sendPerso
       };
     }
     await locked(async () => {
-      for (const { job } of batch.entries) Object.assign(job, outcome);
+      for (const { event, job } of batch.entries) {
+        const current = state.events
+          .find((entry) => entry.id === event.id)
+          ?.notifications?.find((entry) => entry.id === job.id);
+        if (current?.status === '发送中' && current.batchId === batch.delivery.uuid)
+          Object.assign(current, outcome);
+      }
       await save();
     });
   }

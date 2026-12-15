@@ -598,10 +598,17 @@ function metricStandardName(name: OverviewMetricName): keyof typeof frozenMetric
   return name;
 }
 
-function FrozenMetricHelp({ name }: { name: OverviewMetricName }) {
+function FrozenMetricHelp({
+  name,
+  orderStockBasis = false,
+}: {
+  name: OverviewMetricName;
+  orderStockBasis?: boolean;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const standard = metricStandardName(name);
   const record = frozenMetrics[standard];
+  const basis = orderStockBasis && name === '可发货天数';
   return (
     <div
       className="editable-help compact"
@@ -622,7 +629,7 @@ function FrozenMetricHelp({ name }: { name: OverviewMetricName }) {
           <header className="metric-help-heading">
             <div>
               <h2>{standard}</h2>
-              <small>核心指标问数 V0.3 · 冻结版</small>
+              <small>{basis ? '订单工作台口径' : '核心指标问数 V0.3 · 冻结版'}</small>
             </div>
             <button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}>
               ×
@@ -631,18 +638,33 @@ function FrozenMetricHelp({ name }: { name: OverviewMetricName }) {
           <div className="metric-help-body">
             <section>
               <h3>指标定义</h3>
-              <p>{record.definition || '冻结版未填写'}</p>
+              <p>
+                {basis
+                  ? '按所选期间内的最新库存快照，计算基地现存库存可支撑的计划天数。'
+                  : record.definition || '冻结版未填写'}
+              </p>
             </section>
             <section className="metric-help-formula">
               <h3>指标公式</h3>
-              <p>{record.formula || '冻结版未填写'}</p>
+              <p>
+                {basis
+                  ? '现存库存合计 ÷ 同范围计划日均需求。按库存快照对应节点选择计划，全国及品项取销售计划，基地范围加计同版本调拨出库计划的 50%。'
+                  : record.formula || '冻结版未填写'}
+              </p>
             </section>
-            <section>
-              <h3>系统截图</h3>
-              {record.images.map((src, index) => (
-                <img key={src} src={src} loading="lazy" alt={`${standard}系统截图 ${index + 1}`} />
-              ))}
-            </section>
+            {!basis && (
+              <section>
+                <h3>系统截图</h3>
+                {record.images.map((src, index) => (
+                  <img
+                    key={src}
+                    src={src}
+                    loading="lazy"
+                    alt={`${standard}系统截图 ${index + 1}`}
+                  />
+                ))}
+              </section>
+            )}
           </div>
         </dialog>,
         document.body,
@@ -5575,7 +5597,12 @@ export default function Home({
         : metricStatisticType(name);
   const snapshotDateLabel = (name: string) =>
     liveData && ['库存量', '可发货天数'].includes(name)
-      ? readSourceDateLabel(live.data, 'stock')
+      ? readSourceDateLabel(
+          live.data,
+          name === '可发货天数' && live.data?.shippableBasis === 'order-workbench'
+            ? 'shippable'
+            : 'stock',
+        )
       : dataCutoff;
   const stockSnapshotPeriod = (name: string) => {
     const day = snapshotDateLabel(name);
@@ -6098,7 +6125,9 @@ export default function Home({
           ? planProductionObservation
           : kpi.name === '销售预算达成率'
             ? planBudgetObservation
-            : kpi.name === '可发货天数' && stockObservation?.shippable?.days != null
+            : kpi.name === '可发货天数' &&
+                live.data?.shippableBasis !== 'order-workbench' &&
+                stockObservation?.shippable?.days != null
               ? { value: stockObservation.shippable.days }
               : null
         : null;
@@ -6128,7 +6157,10 @@ export default function Home({
         }}
         key={kpi.name}
       >
-        <FrozenMetricHelp name={kpi.name} />
+        <FrozenMetricHelp
+          name={kpi.name}
+          orderStockBasis={live.data?.shippableBasis === 'order-workbench'}
+        />
         <div className="kpi-name">
           <span>{metricLabel(kpi.name)}</span>
           <i
@@ -6162,7 +6194,16 @@ export default function Home({
           {metricPeriod(kpi.name)}
         </div>
         <div className="kpi-value">
-          <strong>{Number.isFinite(displayValue) ? formatNumber(displayValue, 2) : '-'}</strong>
+          <strong>
+            {Number.isFinite(displayValue)
+              ? formatNumber(
+                  displayValue,
+                  kpi.name === '可发货天数' && live.data?.shippableBasis === 'order-workbench'
+                    ? 1
+                    : 2,
+                )
+              : '-'}
+          </strong>
           {Number.isFinite(displayValue) && <span>{kpi.unit}</span>}
         </div>
         {kpi.name === '销售预算达成率' && budgetMissingNote && (
@@ -9172,7 +9213,9 @@ export default function Home({
                       {activeCrossMode === 'stock' && (
                         <div className="matrix-format-note">
                           {liveData
-                            ? '可发货天数 = 可用库存 ÷ 计划日均需求 · 快照指标'
+                            ? live.data?.shippableBasis === 'order-workbench'
+                              ? '可发货天数 = 现存库存 ÷ 计划日均需求 · 快照指标'
+                              : '可发货天数 = 可用库存 ÷ 计划日均需求 · 快照指标'
                             : `格式：可发货天数 / 剔除大日期 · 目标 ≤12天，挑战 ≤10天 · ${periodMeta.label}`}
                         </div>
                       )}

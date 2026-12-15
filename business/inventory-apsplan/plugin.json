@@ -6,6 +6,7 @@
   "html": "index.html",
   "skills": [
     "skills/plan-operations-weekly-report/SKILL.md",
+    "skills/plan-operations-daily-report/SKILL.md",
     "skills/answer-visualization/SKILL.md",
     "skills/order-satisfaction-analysis/SKILL.md"
   ],

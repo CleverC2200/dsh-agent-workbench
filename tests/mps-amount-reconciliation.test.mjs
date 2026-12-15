@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reconcileDemandAmounts } from '../static/mps/source/amount-reconciliation.js';
+import { sumSourceAmounts } from '../static/mps/source/source-money.js';
+
+test('已读提报金额缺项按0汇总，保留来源缺项计数', () => {
+  assert.deepEqual(sumSourceAmounts([{ 金额: '8.20' }, { 金额: '' }], '金额', true), {
+    amount: '8.20',
+    knownAmount: '8.20',
+    missing: 1,
+  });
+  assert.equal(sumSourceAmounts([{ 金额: '' }], '金额', true).amount, '0.00');
+  assert.equal(sumSourceAmounts([], '金额').amount, null);
+});
 
 const setup = () => ({
   month: '2026-12',

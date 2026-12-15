@@ -7,6 +7,7 @@ import React, {
   type CSSProperties,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { salesPlanToday } from './sales-plan-data.ts';
 
 const dayInMilliseconds = 86_400_000;
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
@@ -36,12 +37,7 @@ export function SalesPlanDatePicker({
   const [month, setMonth] = useState('');
   const [focused, setFocused] = useState('');
   const open = position !== null;
-  const today = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Asia/Shanghai',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
+  const today = salesPlanToday();
   const first = month ? new Date(month + '-01T00:00:00Z') : null;
   const start = first ? first.getTime() - ((first.getUTCDay() + 6) % 7) * dayInMilliseconds : 0;
   const actionLabel = `选择${label}`;

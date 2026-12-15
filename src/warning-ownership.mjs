@@ -68,7 +68,9 @@ export function createOwnerScopedApi({ state, currentOwner, api }) {
     const request =
       input.op === 'save'
         ? { ...input, task: { ...input.task, owner, definedBy: owner.name } }
-        : input;
+        : input.op === 'close-event'
+          ? { ...input, owner }
+          : input;
     return api(request);
   };
 }

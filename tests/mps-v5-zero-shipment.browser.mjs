@@ -7,6 +7,7 @@ import * as XLSX from 'xlsx-republish';
 import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
 import { openCategoryCalculation, workflowStep } from './helpers/mps-edit.mjs';
+import { expandShipmentBase } from './helpers/mps-shipment.mjs';
 import { workflowExportRows } from './helpers/mps-workflow-export.mjs';
 
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
@@ -63,7 +64,7 @@ const dailyPlans = [
       material_code === 'PACE' && total_sales_qty ? 35 : (total_sales_qty ?? 0),
     ),
   ),
-  dailyPlan('PLAN_ONLY', '2026-11-23', 450),
+  { ...dailyPlan('PLAN_ONLY', '2026-11-23', 450), in_qty: 22 },
   dailyPlan('OUTSIDE_POOL', '2026-11-23', 900),
 ];
 function shipmentSql(query) {
@@ -214,7 +215,14 @@ test('成功查询的缺日报和缺发货指标补0，近三天30件除3；重�
   const missing = rows.find((row) => row.产品编码 === 'MISSING');
   assert.equal(missing.整月预估发货, '0');
   assert.equal(missing['月初 1 号库存'], '0');
-  for (const field of ['本月生产入库', '剩余天数入库']) assert.equal(missing[field], '', field);
+  await expandShipmentBase(frame, '郑州');
+  const table = frame.getByRole('table', { name: '本月预估发货明细', exact: true });
+  for (const field of ['本月生产入库', '月下单量', '剩余天数入库']) {
+    assert.equal(missing[field], '0', field);
+    await expect(
+      table.getByRole('button', { name: `郑州 MISSING ${field} 计算过程`, exact: true }),
+    ).toHaveText('0');
+  }
   assert.equal(missing.调入计划, '0');
   assert.equal(missing.调出计划, '0');
   assert.equal(missing.预计月末结存, '0');
@@ -226,7 +234,10 @@ test('成功查询的缺日报和缺发货指标补0，近三天30件除3；重�
   assert.equal(planOnly.本月已发货, '450');
   assert.equal(planOnly.已备, '0');
   assert.equal(planOnly['月初 1 号库存'], '0');
-  assert.equal(planOnly.本月生产入库, '');
+  assert.equal(planOnly.本月生产入库, '22');
+  assert.equal(planOnly.剩余天数入库, '7');
+  assert.equal(planOnly.月下单量, '0');
+  assert.equal(duplicate.本月生产入库, '');
   assert.equal(planOnly.调入计划, '7');
   assert.equal(planOnly.调出计划, '2');
   assert.ok(!rows.some((row) => row.产品编码 === 'OUTSIDE_POOL'));

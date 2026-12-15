@@ -186,6 +186,22 @@ section.gea-task-inbox .task-calendar button[aria-pressed='true'] {
   padding: 20px;
   background: var(--task-surface);
 }
+.gea-task-handling .gea-task-sequence-toggle {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
+section.gea-task-inbox .gea-task-sequence-toggle input {
+  width: auto;
+}
+.gea-task-sequence-stage {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid #e3e6ea;
+  border-radius: 8px;
+}
 .gea-task-list-title {
   margin: 0 0 12px;
   font-size: 18px;

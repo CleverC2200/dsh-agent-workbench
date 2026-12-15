@@ -136,7 +136,7 @@ test('base changes and closed details cannot retain or publish obsolete query re
   const bundle = await build({
     stdin: {
       contents:
-        "export {InventoryOperationsWorkbench} from './business/inventory-aqkc/source/inventory-light-plugins/src/pages/aqkc.tsx';export {mountBusinessFetch} from './business/inventory-aqkc/source/inventory-light-plugins/src/native/api.ts';export * from './business/inventory-aqkc/source/inventory-light-plugins/src/native/context.ts';",
+        "export {freezeGroups} from './business/inventory-aqkc/source/inventory-light-plugins/src/pages/freeze-products.tsx';export {InventoryOperationsWorkbench} from './business/inventory-aqkc/source/inventory-light-plugins/src/pages/aqkc.tsx';export {mountBusinessFetch} from './business/inventory-aqkc/source/inventory-light-plugins/src/native/api.ts';export * from './business/inventory-aqkc/source/inventory-light-plugins/src/native/context.ts';",
       resolveDir: process.cwd(),
     },
     bundle: true,
@@ -186,6 +186,24 @@ test('base changes and closed details cannot retain or publish obsolete query re
         'base64',
       )
   );
+  const row = { base: '示例基地', sku: 'SKU' };
+  const plant = (plant, code = '') => ({ plant, code, kind: 'confirmed', canChange: true });
+  const pair = [
+    { ...row, plant: '3001' },
+    { ...row, plant: 'S101' },
+  ];
+  assert.deepEqual(page.freezeGroups(row, [plant('3001'), plant('S101')]), [
+    { action: 'freeze', items: pair },
+  ]);
+  assert.deepEqual(page.freezeGroups(row, [plant('3001', '04'), plant('S101', '04')]), [
+    { action: 'unfreeze', items: pair },
+  ]);
+  assert.deepEqual(page.freezeGroups(row, [plant('3001'), plant('S101', '04')]), [
+    { action: 'freeze', items: [pair[0]] },
+    { action: 'unfreeze', items: [pair[1]] },
+  ]);
+  assert.deepEqual(page.freezeGroups(row, [plant('3001'), { plant: 'S101', kind: 'failed' }]), []);
+  assert.deepEqual(page.freezeGroups(row, [plant('3001'), plant('S101', 'Z2')]), []);
   root = createRoot(container);
   const settle = () =>
     React.act(async () => {
@@ -348,6 +366,8 @@ test('base changes and closed details cannot retain or publish obsolete query re
     await settle();
     const cards = container.querySelector('[data-overview-cards="aqkc"]');
     assert.equal(cards.getAttribute('aria-busy'), 'true');
+    assert.equal(container.querySelectorAll('progress').length, 0);
+    assert.doesNotMatch(container.textContent, /正在加载基地库存指标/);
     assert.match(cards.textContent, /100件/);
     assert.equal(page.pageContext().parts.queryState.state, 'loading');
     assert.equal(page.pageContext().parts.stockOverview.rows, undefined);
@@ -415,6 +435,8 @@ test('base changes and closed details cannot retain or publish obsolete query re
     await React.act(async () => refreshing.onProgress(updated, 'overview'));
     assert.match(refreshedCards().textContent, /200件/);
     assert.equal(refreshedCards().getAttribute('aria-busy'), 'true');
+    assert.equal(container.querySelectorAll('progress').length, 0);
+    assert.doesNotMatch(container.textContent, /正在加载基地库存指标/);
     await React.act(async () => refreshing.onProgress(updated, 'over60-skus'));
     assert.match(refreshedCards().textContent, /300件/);
     assert.equal(refreshedCards().getAttribute('aria-busy'), 'false');
@@ -422,5 +444,27 @@ test('base changes and closed details cannot retain or publish obsolete query re
     await React.act(async () => stockRangeTest.overviewWaiters.shift()(updated));
     await settle();
     assert.equal(page.pageContext().parts.queryState.state, 'ready');
+    const freezeTab = () => container.querySelector('[id="inventory-tab-周转天数冻结产品"]');
+    const checkVisibility = async (sapCatalog) => {
+      await React.act(async () =>
+        root.render(
+          React.createElement(page.InventoryOperationsWorkbench, { readRevision: 1, sapCatalog }),
+        ),
+      );
+      await settle();
+    };
+    assert.equal(freezeTab(), null);
+    await checkVisibility(async () => ({ mode: 'turnover' }));
+    assert.equal(freezeTab(), null);
+    await checkVisibility(async () => ({ mode: 'catalog', products: [], visible: true }));
+    assert.equal(freezeTab()?.getAttribute('role'), 'tab');
+    await checkVisibility(async () => {
+      throw Error('无权限');
+    });
+    assert.equal(freezeTab(), null);
+    assert.equal(
+      container.querySelector('[role="tab"][aria-selected="true"]').textContent,
+      '基地结构',
+    );
   }
 });

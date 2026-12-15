@@ -3,7 +3,7 @@ WITH base_latest_inventory AS (
     MAX(agents_scm_inventory_sku_data_d.month_date) AS month_date
   FROM agents_scm_inventory_sku_data_d AS agents_scm_inventory_sku_data_d
   WHERE
-    agents_scm_inventory_sku_data_d.warehouse_classify IN ('01', '02', '20')
+    (agents_scm_inventory_sku_data_d.warehouse_classify IN ('01', '02', '20')) AND agents_scm_inventory_sku_data_d.month_date >= REPLACE(CAST(CAST(:gea_p90300 AS DATE) - INTERVAL '6' DAY AS VARCHAR(10)), '-', '') AND agents_scm_inventory_sku_data_d.month_date <= REPLACE(CAST(:gea_p90300 AS VARCHAR(10)), '-', '')
 ), base_warehouse_points AS (
   SELECT
     agents_scm_material_in_out_summary_d.warehouseid AS warehouseid,
@@ -35,7 +35,7 @@ WITH base_latest_inventory AS (
     CASE WHEN i.warehouse_classify = '20' THEN i.warehouse_name ELSE i.belong_base END AS location_name
   FROM agents_scm_inventory_sku_data_d AS i
   INNER JOIN base_latest_inventory AS s
-    ON i.month_date = s.month_date
+    ON i.month_date = s.month_date AND i.month_date >= REPLACE(CAST(CAST(:gea_p90300 AS DATE) - INTERVAL '6' DAY AS VARCHAR(10)), '-', '') AND i.month_date <= REPLACE(CAST(:gea_p90300 AS VARCHAR(10)), '-', '')
   LEFT JOIN base_warehouse_points AS w
     ON i.warehouseid = w.warehouseid
   WHERE
@@ -467,7 +467,7 @@ WITH base_latest_inventory AS (
     MAX(i.month_date) AS month_date
   FROM agents_scm_inventory_sku_data_d AS i
   WHERE
-    i.warehouse_classify IN ('01', '02', '20')
+    (i.warehouse_classify IN ('01', '02', '20')) AND i.month_date >= REPLACE(CAST(CAST(:gea_p90300 AS DATE) - INTERVAL '6' DAY AS VARCHAR(10)), '-', '') AND i.month_date <= REPLACE(CAST(:gea_p90300 AS VARCHAR(10)), '-', '')
 ), branch_latest_inventory AS (
   SELECT
     s.month_date AS month_date
@@ -478,7 +478,7 @@ WITH base_latest_inventory AS (
     MAX(i.warehouse_name) AS warehouse_name
   FROM agents_scm_inventory_sku_data_d AS i
   INNER JOIN branch_upstream_snapshot AS s
-    ON i.month_date = s.month_date
+    ON i.month_date = s.month_date AND i.month_date >= REPLACE(CAST(CAST(:gea_p90300 AS DATE) - INTERVAL '6' DAY AS VARCHAR(10)), '-', '') AND i.month_date <= REPLACE(CAST(:gea_p90300 AS VARCHAR(10)), '-', '')
   WHERE
     (
       i.warehouse_classify = '20' OR i.warehouseid = 'N436'
@@ -501,7 +501,7 @@ WITH base_latest_inventory AS (
     CASE WHEN COUNT(*) = 1 AND COUNT(i.available_qty) = 1 THEN SUM(i.available_qty) END AS available
   FROM agents_scm_inventory_sku_data_d AS i
   INNER JOIN branch_upstream_snapshot AS s
-    ON i.month_date = s.month_date
+    ON i.month_date = s.month_date AND i.month_date >= REPLACE(CAST(CAST(:gea_p90300 AS DATE) - INTERVAL '6' DAY AS VARCHAR(10)), '-', '') AND i.month_date <= REPLACE(CAST(:gea_p90300 AS VARCHAR(10)), '-', '')
   WHERE
     i.warehouse_classify IN ('01', '02') AND i.warehouseid <> 'N436'
   GROUP BY

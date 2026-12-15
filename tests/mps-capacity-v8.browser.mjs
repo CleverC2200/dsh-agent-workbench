@@ -51,16 +51,24 @@ test('第6步按源系列均分天数，件数汇总含未分配需求，筛选�
   await page.goto('https://mps-v8.test/');
   await page.addScriptTag({ content: output.outputFiles[0].text });
   const series = page.getByRole('table', { name: '隧道系列明细', exact: true });
-  await expect(series.locator('tbody tr')).toHaveCount(3);
-  for (const [index, capacity] of [
-    [0, '80'],
-    [1, '160'],
-    [2, '240'],
-  ]) {
-    const cells = series.locator('tbody tr').nth(index).locator('td');
-    await expect(cells.nth(6)).toHaveText('8');
-    await expect(cells.nth(9)).toHaveText(capacity);
-    await expect(cells.nth(5)).toHaveText('主数据产品' + index);
+  await expect(series).toHaveCount(0);
+  const scope = page.getByRole('table', { name: '所选设备范围汇总', exact: true });
+  const check = async (table, field, expected) => {
+    const columns = await table.getByRole('columnheader').allTextContents();
+    assert.ok(columns.includes(field), field);
+    await expect(
+      table.locator('tbody tr').first().locator('td').nth(columns.indexOf(field)),
+    ).toHaveText(expected);
+  };
+  for (const table of [scope, page.getByRole('table', { name: '设备范围明细', exact: true })]) {
+    for (const [field, value] of [
+      ['总需求（件）', '300'],
+      ['自产需求（件）', '300'],
+      ['调拨需求（件）', '0'],
+      ['月产能（件）', '480'],
+      ['产能结余（件）', '180'],
+    ])
+      await check(table, field, value);
   }
   const rccp = page.getByRole('table', { name: '基地大类RCCP', exact: true });
   const point = rccp.locator('tbody tr').filter({ hasText: '点心' }).first();
@@ -76,6 +84,19 @@ test('第6步按源系列均分天数，件数汇总含未分配需求，筛选�
   await page.getByRole('button', { name: '下载设备范围与产品占用', exact: true }).click();
   const file = await pending;
   const book = XLSX.read(await readFile(await file.path()), { type: 'buffer' });
+  const [line] = XLSX.utils.sheet_to_json(book.Sheets['设备范围']);
+  assert.deepEqual(
+    [line.总需求件数, line.自产需求件数, line.调拨需求件数, line.产能件数, line.结余件数],
+    [300, 300, 0, 480, 180],
+  );
+  const categories = XLSX.utils.sheet_to_json(book.Sheets['产品占用']);
+  assert.deepEqual(
+    categories.map((row) => [row.大类, row.月产能吨数, row.产能结余吨数]),
+    [
+      ['点心', 14, -6],
+      ['饺子', 10, 0],
+    ],
+  );
   const rows = XLSX.utils.sheet_to_json(book.Sheets['隧道系列明细']);
   assert.deepEqual(
     rows.map((row) => [row.源系列, row.分配生产天数, row.产能件数, row.产品名称]),
@@ -86,8 +107,7 @@ test('第6步按源系列均分天数，件数汇总含未分配需求，筛选�
     ],
   );
   await page.evaluate(() => window.show({ category: '饺子' }));
-  await expect(series.locator('tbody tr')).toHaveCount(1);
-  await expect(series.locator('tbody tr td').nth(6)).toHaveText('8');
-  const scope = page.getByRole('table', { name: '所选设备范围汇总', exact: true });
-  await expect(scope.locator('tbody tr td').nth(4)).toHaveText('24');
+  await expect(series).toHaveCount(0);
+  await check(scope, '月产能（吨）', '10');
+  await check(scope, '月产能（件）', '160');
 });

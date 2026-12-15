@@ -123,10 +123,29 @@ export type RegionalApprovalQueryScope = Pick<
   'dealerCode' | 'areaCode' | 'provinceCode' | 'orgCode' | 'baseName' | 'status'
 >;
 
+export function correctedProgress(
+  row: Pick<GeaSalesPlanListItem, 'shipAmount' | 'corrPlanAmount' | 'shipmentPending'>,
+  returned: boolean,
+  confirmed: boolean,
+) {
+  if (returned) return { reason: 'returnedPlan' } as const;
+  if (!confirmed) return { reason: 'missingConfirmation' } as const;
+  if (row.shipmentPending) return { reason: 'shipmentLoading' } as const;
+  if (row.shipAmount == null || !/^-?\d+(?:\.\d+)?$/.test(row.shipAmount))
+    return { reason: 'missingShipAmount' } as const;
+  if (row.corrPlanAmount == null || !/^\d+(?:\.\d+)?$/.test(row.corrPlanAmount))
+    return { reason: 'missingPlanAmount' } as const;
+  if (Number(row.corrPlanAmount) === 0) return { reason: 'zeroPlanAmount' } as const;
+  return { percent: (Number(row.shipAmount) / Number(row.corrPlanAmount)) * 100 };
+}
+
 export type RegionalApprovalLiveRow = GeaSalesPlanListItem & {
   source: 'gea';
   approvalState: 'pending' | 'approved' | 'returned';
 };
+
+export const approvalCustomerName = (row: RegionalApprovalLiveRow, t: TFunction): string =>
+  row.dealerName?.trim() || t('common.assistantSurface.regionalApproval.missingCustomerName');
 
 const normalizeSalesPlanDecimal = (value: unknown): string => {
   if (typeof value === 'string') return value;
@@ -306,13 +325,7 @@ export const groupRegionalApprovalLiveRows = (
     ];
     const sum = (
       rows: readonly RegionalApprovalLiveRow[],
-      field:
-        | 'shipQty'
-        | 'shipAmount'
-        | 'prevAdjAddQty'
-        | 'prevAdjCutQty'
-        | 'corrPlanQty'
-        | 'corrPlanAmount',
+      field: 'shipQty' | 'shipAmount' | 'corrPlanQty' | 'corrPlanAmount',
     ) =>
       rows.every((row) => /^-?\d+(?:\.\d+)?$/.test(row[field] ?? ''))
         ? addExactDecimals(rows.map((row) => row[field]!))
@@ -340,14 +353,9 @@ export const groupRegionalApprovalLiveRows = (
               shipQty,
               shipmentPending: members.some((row) => row.shipmentPending),
               shipmentError: members.find((row) => row.shipmentError)?.shipmentError,
-              prevAdjAddQty: sum(members, 'prevAdjAddQty'),
-              prevAdjCutQty: sum(members, 'prevAdjCutQty'),
               corrPlanQty: sum(members, 'corrPlanQty'),
               corrPlanAmount,
-              correctionProgress:
-                corrPlanAmount != null && Number(targetAmount) > 0
-                  ? String((Number(corrPlanAmount) / Number(targetAmount)) * 100)
-                  : undefined,
+              shipmentQueryFailed: members.some((row) => row.shipmentQueryFailed),
               mPlanAmount: members.every((row) => /^-?\d+(?:\.\d+)?$/.test(row.mPlanAmount ?? ''))
                 ? addExactDecimals(members.map((row) => row.mPlanAmount!))
                 : undefined,

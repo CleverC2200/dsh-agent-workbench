@@ -15,7 +15,9 @@ const owners = [
 async function setup(
   t,
   {
+    schedulerReply,
     directoryError = false,
+    unavailableEmployee,
     notifyStrategy = 'automatic',
     notifyRecipients = ['self'],
     answerGate,
@@ -23,7 +25,12 @@ async function setup(
     enabled = true,
     runs = [],
     beforeSave,
+    afterSessionCreated,
+    beforeModelHeader,
     approvalDenied = false,
+    failScheduleStart = () => false,
+    metric = '订单满足率',
+    answerRows = (rows) => rows,
   } = {},
 ) {
   let state = {
@@ -31,7 +38,7 @@ async function setup(
       {
         id: 'task',
         owner: warningOwner(status),
-        metric: '订单满足率',
+        metric,
         scope: '品类',
         description: '低于95预警',
         enabled,
@@ -76,17 +83,39 @@ async function setup(
   }));
   const service = await installDetection({
     get: () => ({
-      list: async () => [{ id: 'gea-html-inventory-apsplan', name: '产销协同Agent' }],
+      list: async () => [
+        { id: 'gea-html-inventory-apsplan', name: '产销协同Agent' },
+        { id: 'gea-html-inventory-qll', name: '全链库存Agent' },
+        { id: 'gea-html-inventory-fc', name: '分仓库存Agent' },
+        { id: 'gea-html-inventory-aqkc', name: '基地库存Agent' },
+      ],
     }),
     effect(fn) {
       const cleanup = fn();
       if (cleanup) cleanups.push(cleanup);
     },
     sessionController: {
-      create: async () => ({ sessionId: 'fixture-session' }),
+      create: async () => {
+        if (afterSessionCreated) {
+          afterSessionCreated(state);
+          revision++;
+        }
+        return { sessionId: 'fixture-session' };
+      },
       prompt: async ({ content }) => calls.push({ path: 'detection-prompt', body: content[0] }),
       async *follow() {
         await answerGate;
+        if (beforeModelHeader) {
+          beforeModelHeader(state);
+          revision++;
+          yield {
+            type: 'event',
+            event: {
+              type: 'request/header',
+              data: { header: { config: { provider: 'fixture', model: 'test-model' } } },
+            },
+          };
+        }
         yield {
           type: 'event',
           event: {
@@ -96,7 +125,7 @@ async function setup(
                 content: [
                   {
                     type: 'text',
-                    text: answer ?? JSON.stringify({ complete: true, results: rows }),
+                    text: answer ?? JSON.stringify({ complete: true, results: answerRows(rows) }),
                   },
                 ],
               },
@@ -134,6 +163,12 @@ async function setup(
           }
           const body = await request.json();
           calls.push({ path, body });
+          if (
+            path.endsWith('/warning/scheduler') &&
+            schedulerReply &&
+            ['poll', 'complete', 'feishu-status'].includes(body.operation)
+          )
+            return Response.json({ ok: true, value: schedulerReply(body) });
           if (path.endsWith('/warning/storage')) {
             if (body.operation === 'load')
               return Response.json({
@@ -171,7 +206,12 @@ async function setup(
                 value: { directoryId: 'fixture-dir', revision: 4, owners: body.owners },
               });
           }
-          if (path.endsWith('/warning/scheduler') && body.operation === 'feishu-recipient')
+          if (path.endsWith('/warning/scheduler') && body.operation === 'feishu-recipient') {
+            if (body.username === unavailableEmployee)
+              return Response.json(
+                { ok: false, error: { message: '所选GEA账号不存在、未启用或当前无权查询' } },
+                { status: 403 },
+              );
             return Response.json({
               ok: true,
               value: {
@@ -182,10 +222,14 @@ async function setup(
                 recipientName: '测试负责人',
               },
             });
+          }
           if (path.endsWith('/warning/scheduler') && body.operation === 'xxl') {
+            if (body.path === '/jobinfo/add') return Response.json({ ok: true, value: 43 });
             if (body.path === '/jobinfo/update') return Response.json({ ok: true, value: null });
             if (body.path === '/jobinfo/start')
-              return Response.json({ ok: false, error: { message: '调度任务已启动' } });
+              return failScheduleStart()
+                ? Response.json({ ok: false, error: { message: '调度服务暂不可用' } })
+                : Response.json({ ok: true, value: null });
           }
           throw Error('Unexpected request ' + path + ' ' + body.operation);
         },
@@ -313,6 +357,87 @@ test('a saved terminal receipt is authoritative if the client loses the save ack
   assert.ok(!f.calls.some((call) => call.body.state?.runs[0]?.status === '失败'));
 });
 
+test('a concurrent settings save during Agent session creation does not stop a scheduled detection', async (t) => {
+  const f = await setup(t, {
+    afterSessionCreated(current) {
+      current.tasks[0].description = '其他客户端保存的新设置';
+    },
+  });
+
+  const receipt = await f.service.runTask('task', 'scheduled-0900');
+
+  assert.equal(receipt.status, '成功');
+  assert.equal(receipt.sessionId, 'fixture-session');
+  assert.match(receipt.prompt, /低于95预警/);
+  assert.equal(f.calls.filter((call) => call.path === 'detection-prompt').length, 1);
+  assert.equal(f.state().runs.length, 1);
+  assert.equal(f.state().tasks[0].description, '其他客户端保存的新设置');
+  assert.ok(f.state().events.every((event) => event.notifications?.length === 1));
+});
+
+test('a concurrent settings save while reading the model header does not interrupt detection', async (t) => {
+  const f = await setup(t, {
+    beforeModelHeader(current) {
+      current.tasks[0].description = '另一会话在问数发出后保存';
+    },
+  });
+
+  const receipt = await f.service.runTask('task', 'scheduled-model-header');
+
+  assert.equal(receipt.status, '成功');
+  assert.deepEqual(receipt.actualModel, { provider: 'fixture', model: 'test-model' });
+  assert.equal(f.calls.filter((call) => call.path === 'detection-prompt').length, 1);
+  assert.equal(f.state().runs.length, 1);
+  assert.equal(f.state().tasks[0].description, '另一会话在问数发出后保存');
+  assert.equal(f.state().events.length, 2);
+  assert.ok(f.state().events.every((event) => event.notifications?.length === 1));
+});
+
+test('a concurrent settings save does not fail a completed detection or duplicate notifications', async (t) => {
+  const conflicts = new Set();
+  const f = await setup(t, {
+    beforeSave(current, incoming) {
+      const status = incoming.runs[0]?.status;
+      if (!['执行中', '成功'].includes(status) || conflicts.has(status)) return false;
+      conflicts.add(status);
+      current.tasks[0].description = '低于95预警 · 其他客户端保存于' + status;
+      return true;
+    },
+  });
+  const receipt = await f.service.runTask('task', 'success-with-conflict');
+  assert.deepEqual([...conflicts], ['执行中', '成功']);
+  assert.equal(receipt.status, '成功');
+  assert.equal(receipt.created, 2);
+  assert.equal(f.state().tasks[0].description, '低于95预警 · 其他客户端保存于成功');
+  assert.equal(f.state().runs.length, 1);
+  assert.equal(f.state().events.length, 2);
+  assert.ok(f.state().events.every((event) => event.notifications?.length === 1));
+});
+
+test('closing a warning preserves concurrent writes and can be repeated with the original receipt', async (t) => {
+  let conflict = false;
+  const f = await setup(t, {
+    beforeSave(current, incoming) {
+      if (conflict || !incoming.events.some((event) => event.eventStatus === '已关闭'))
+        return false;
+      conflict = true;
+      current.tasks[0].description = '其他客户端保存的设置';
+      return true;
+    },
+  });
+  await f.service.runTask('task', 'close-with-conflict');
+  const id = f.state().events[0].id;
+  const close = () => f.service.api({ op: 'close-event', id });
+  assert.deepEqual(await close(), { id, status: '已关闭' });
+  const closedAt = f.state().events[0].closedAt;
+  assert.deepEqual(await close(), { id, status: '已关闭' });
+  assert.equal(conflict, true);
+  assert.ok(closedAt);
+  assert.equal(f.state().events[0].closedAt, closedAt);
+  assert.equal(f.state().events[1].eventStatus, '活跃');
+  assert.equal(f.state().tasks[0].description, '其他客户端保存的设置');
+});
+
 test('an overdue run with no final receipt is shown as pending verification without rewriting history', async (t) => {
   const started = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
   const f = await setup(t, {
@@ -330,6 +455,31 @@ test('an overdue run with no final receipt is shown as pending verification with
   assert.match(runs[0].result, /超过9分钟.*最终回执/);
   assert.equal(f.state().runs[0].status, '执行中');
   assert.ok(!f.calls.some((call) => call.body.operation === 'save'));
+});
+
+test('a failed scheduler activation keeps the saved task disabled and does not start detection', async (t) => {
+  let starts = 0;
+  const f = await setup(t, { failScheduleStart: () => starts++ === 0 });
+  const { id: _id, jobId: _jobId, ...template } = f.state().tasks[0];
+  const task = await f.service.api({
+    op: 'save',
+    task: {
+      ...template,
+      scope: '基地',
+      definedBy: '测试设置人',
+      runImmediately: true,
+    },
+  });
+  assert.match(task.scheduleActivationError, /调度服务暂不可用/);
+  assert.equal(task.enabled, false);
+  assert.equal(f.state().tasks.find(({ id }) => id === task.id).enabled, false);
+  assert.equal(f.state().runs.length, 0);
+  const activated = await f.service.api({ op: 'toggle', id: task.id });
+  assert.equal(activated.enabled, true);
+  assert.equal(activated.jobId, task.jobId);
+  assert.equal(starts, 2);
+  assert.equal(f.calls.filter((call) => call.body.path === '/jobinfo/add').length, 1);
+  assert.equal(f.state().runs.length, 0);
 });
 
 test('editing an enabled scheduled task saves its new schedule without restarting the job', async (t) => {
@@ -452,6 +602,37 @@ test('saving owners verifies the employee and name through the shared service be
   assert.equal(saves[0].body.directoryId, 'fixture-dir');
 });
 
+test('saving a new owner does not revalidate unchanged unavailable accounts', async (t) => {
+  const f = await setup(t, { unavailableEmployee: '10000001' });
+  await f.service.api({ op: 'owner-directory' });
+  const newOwner = {
+    type: '分仓',
+    scope: '北京五环分仓',
+    name: '测试负责人',
+    employeeNo: '10000002',
+  };
+  const result = await f.service.api({
+    op: 'owner-directory-save',
+    revision: 3,
+    owners: [...owners, newOwner],
+  });
+  assert.deepEqual(result.owners, [...owners, newOwner]);
+  assert.deepEqual(
+    f.calls
+      .filter((call) => call.body.operation === 'feishu-recipient')
+      .map((x) => x.body.username),
+    ['10000002'],
+  );
+  await assert.rejects(
+    f.service.api({
+      op: 'owner-directory-save',
+      revision: 3,
+      owners: [...owners, { ...newOwner, employeeNo: '10000001' }],
+    }),
+    /北京五环分仓.*10000001.*所选GEA账号/,
+  );
+});
+
 test('combined routing delivers to owners and named recipients, with one digest per recipient', async (t) => {
   const f = await setup(t);
   const task = f.state().tasks[0];
@@ -463,7 +644,16 @@ test('combined routing delivers to owners and named recipients, with one digest 
       notifyRecipients: ['gea:10000001', 'gea:10000002'],
     },
   });
+  const start = f.calls.length;
   const result = await f.service.runTask('task', 'combined');
+  assert.deepEqual(
+    f.calls
+      .slice(start)
+      .filter(({ body }) => body.operation === 'feishu-recipient')
+      .map(({ body }) => body.username)
+      .sort(),
+    ['10000001', '10000002'],
+  );
   assert.equal(result.notificationRouting.strategy, 'combined');
   const state = f.state();
   for (const event of state.events)
@@ -500,4 +690,170 @@ test('combined routing retains explicit recipients when the owner directory is u
           event.notifications.length === 1 && event.notifications[0].receiveId === '10000002',
       ),
   );
+});
+
+test('branch fill-rate scope is enforced at save and used for each warehouse during detection', async (t) => {
+  let validScope = false;
+  const metric = '订单满足率（分仓库存）';
+  const f = await setup(t, {
+    metric,
+    notifyStrategy: 'off',
+    answerRows: (rows) =>
+      validScope
+        ? rows.map((row, index) => {
+            const warehouse = ['济南分仓', '沈阳分仓'][index];
+            return { ...row, scope: '分仓', objectKey: warehouse, objectName: warehouse };
+          })
+        : rows,
+  });
+  const task = f.state().tasks[0];
+  await assert.rejects(f.service.api({ op: 'save', task }), /检测范围可选 分仓/);
+  assert.equal(f.calls.filter((call) => call.body?.operation === 'xxl').length, 0);
+
+  await assert.rejects(f.service.runTask(task.id, 'old-task'), /请在检测任务中修改后重新执行/);
+  assert.ok(f.calls.every((call) => call.path !== 'detection-prompt'));
+
+  const saved = await f.service.api({
+    op: 'save',
+    task: { ...task, scope: '分仓', agentPreset: 'gea-html-inventory-apsplan' },
+  });
+  assert.equal(saved.agentPreset, 'gea-html-inventory-fc');
+  assert.equal(saved.scope, '分仓');
+  await assert.rejects(f.service.runTask(task.id, 'wrong-result-scope'), /检测颗粒度/);
+  const prompt = f.calls.find((call) => call.path === 'detection-prompt').body.text;
+  assert.match(prompt, /检测范围：分仓\n/);
+  assert.match(prompt, /按有权限查询的分仓逐仓分组/);
+  assert.equal(f.state().events.length, 0);
+
+  validScope = true;
+  assert.equal((await f.service.runTask(task.id, 'warehouse-results')).status, '成功');
+  assert.deepEqual(
+    f
+      .state()
+      .events.map((event) => event.scope)
+      .sort(),
+    ['沈阳分仓', '济南分仓'],
+  );
+  assert.ok(f.state().events.every((event) => event.scopeType === '分仓'));
+});
+
+test('后台暂停跳过通知，主动恢复只启动一次领取并带原会话回执', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  let paused = true;
+  let claimed = false;
+  const requests = [];
+  const { service } = await setup(t, {
+    notifyRecipients: [],
+    schedulerReply(input) {
+      requests.push(input);
+      if (input.recheck) {
+        paused = false;
+        return { resumed: true };
+      }
+      if (paused) return { paused: true };
+      if (input.operation === 'poll' && !claimed) {
+        claimed = true;
+        return {
+          job: { taskId: 'task', logId: 123, runKey: 'xxl-123' },
+          receiptSession: 'first-login',
+        };
+      }
+      return { enabled: false, job: null };
+    },
+  });
+  const tick = async (ms) => {
+    t.mock.timers.tick(ms);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await tick(1000);
+  await tick(14000);
+  assert.deepEqual(
+    requests.map((x) => x.operation),
+    ['poll'],
+  );
+  await service.api({ op: 'list' });
+  assert.equal(requests.length, 1);
+  await service.api({ op: 'recheck-warning-access' });
+  for (let i = 0; i < 50 && requests.filter((x) => x.operation === 'poll').length < 3; i++)
+    await tick(0);
+  await tick(1000);
+  assert.equal(requests.filter((x) => x.operation === 'poll').length, 3);
+  const receipts = requests.filter((x) => x.operation === 'complete');
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].receiptSession, 'first-login');
+  assert.equal(receipts[0].logId, 123);
+  assert.equal(receipts[0].code, 200);
+  await tick(20 * 60_000 - 1001);
+  assert.equal(requests.filter((x) => x.operation === 'poll').length, 3);
+  await tick(1);
+  assert.equal(requests.filter((x) => x.operation === 'poll').length, 4);
+});
+
+test('空队列不查询飞书，有待发送时继续检查，暂停时不发送', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const requests = [];
+  const f = await setup(t, {
+    schedulerReply(input) {
+      requests.push(input.operation);
+      return input.operation === 'poll' ? { job: null } : { paused: true };
+    },
+  });
+  const tick = async (ms) => {
+    t.mock.timers.tick(ms);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await tick(1000);
+  assert.deepEqual(requests, ['poll']);
+  await f.service.runTask('task', 'one');
+  await tick(20 * 60_000 - 1);
+  assert.deepEqual(requests, ['poll']);
+  await tick(1);
+  assert.deepEqual(requests, ['poll', 'poll', 'feishu-status']);
+  assert.ok(f.state().events.every((e) => e.notifications[0].status === '待发送'));
+  assert.equal(f.calls.filter((c) => c.body.operation === 'feishu-send').length, 0);
+});
+
+test('重复通知保留旧值并在合并卡片说明截止时间未更新或回退', async (t) => {
+  let cutoff = '2026-11-16';
+  const f = await setup(t, { answerRows: (rows) => rows.map((row) => ({ ...row, cutoff })) });
+  await f.service.runTask('task', 'first');
+  await f.service.runTask('task', 'same');
+  cutoff = '2026-11-15';
+  await f.service.runTask('task', 'older');
+  const state = f.state();
+  const sent = [];
+  await drainNotifications({
+    state,
+    save: async () => {},
+    locked: (fn) => fn(),
+    send: async (job) => {
+      sent.push(JSON.stringify(job.card));
+      return { messageId: 'om_test' };
+    },
+  });
+  assert.equal(sent.length, 3);
+  assert.doesNotMatch(sent[0], /沿用上次/);
+  assert.match(sent[1], /数据截止时间未变化，沿用上次/);
+  assert.match(sent[2], /数据截止时间早于已有记录，沿用上次/);
+  assert.ok(state.events.every((e) => e.cutoff.startsWith('2026-11-16')));
+});
+
+test('预警轮询网络失败后等满20分钟再重试', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let polls = 0;
+  await setup(t, {
+    schedulerReply(input) {
+      if (input.operation === 'poll') polls++;
+      throw Error('offline');
+    },
+  });
+  for (const [ms, expected] of [
+    [1000, 1],
+    [20 * 60_000 - 1, 1],
+    [1, 2],
+  ]) {
+    t.mock.timers.tick(ms);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(polls, expected);
+  }
 });

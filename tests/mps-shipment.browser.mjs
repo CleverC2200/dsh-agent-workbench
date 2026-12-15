@@ -123,15 +123,13 @@ test('MPS shipment totals corrected SKU forecasts and explains the SKU calculati
     const actions = head.getByRole('group', { name: group, exact: true });
     await expect(actions.getByRole('button', { name: uploadLabel, exact: true })).toBeVisible();
     const help = actions.locator('[popover]');
-    if (group === '发货输入') {
-      await expect(help).toBeHidden();
-      await actions.getByRole('button', { name: template, exact: true }).click();
-      await expect(help).toBeVisible();
-    }
-    const pending = page.waitForEvent('download');
-    await (group === '发货输入' ? help : actions)
-      .getByRole('button', { name: '下载模板', exact: true })
+    await expect(help).toBeHidden();
+    await actions
+      .getByRole('button', { name: group === '发货输入' ? template : '示例模板', exact: true })
       .click();
+    await expect(help).toBeVisible();
+    const pending = page.waitForEvent('download');
+    await help.getByRole('button', { name: '下载模板', exact: true }).click();
     const result = await pending;
     assert.equal(result.suggestedFilename(), filename);
     assert.equal((await mpsDownloadText(await result.path())).trim().split(/\r?\n/)[0], header);
@@ -148,7 +146,7 @@ test('MPS shipment totals corrected SKU forecasts and explains the SKU calculati
   await expect(help).toBeHidden();
   await frame.getByRole('button', { name: '口径说明', exact: true }).click();
   await expect(help).toBeVisible();
-  await expect(help).toContainText('2026-09调拨计划取库存日报截止日前最新适用快照');
+  await expect(help).toContainText('2026-09调拨计划取日度计划明细截至统计日最近有效值');
   await frame.getByRole('heading', { name: '本月预估发货', level: 3, exact: true }).click();
   await expect(help).toBeHidden();
   await expect(
@@ -371,13 +369,25 @@ test('MPS shipment distinguishes missing input from zero, uses the recent30 fall
   await expect(frame.getByRole('alert')).toContainText('非零目标的分摊口径待确认');
   await expect(table.getByLabel('西南 整月预估发货', { exact: true })).toHaveValue('1');
   await table.getByLabel('西南 整月预估发货', { exact: true }).press('Escape');
+  await frame
+    .getByRole('alertdialog', { name: '取消本次调整', exact: true })
+    .getByRole('button', { name: '放弃调整', exact: true })
+    .click();
   await expectShipment(table, '西南 整月预估发货', '0');
   await edit(table, '西南 剩余天数入库', 1);
   await expect(frame.getByRole('alert')).toContainText('非零目标的分摊口径待确认');
   await table.getByLabel('西南 剩余天数入库', { exact: true }).press('Escape');
+  await frame
+    .getByRole('alertdialog', { name: '取消本次调整', exact: true })
+    .getByRole('button', { name: '放弃调整', exact: true })
+    .click();
   await edit(table, '郑州 剩余天数入库', -1);
   await expect(frame.getByRole('alert')).toContainText('不能小于0');
   await table.getByLabel('郑州 剩余天数入库', { exact: true }).press('Escape');
+  await frame
+    .getByRole('alertdialog', { name: '取消本次调整', exact: true })
+    .getByRole('button', { name: '放弃调整', exact: true })
+    .click();
   await table
     .getByRole('button', { name: '郑州 F 已备未备预估发运天数 计算过程', exact: true })
     .click();
@@ -728,7 +738,7 @@ test('MPS shipment loads every warehouse input from the stock table and derives 
   await expect(frame.getByRole('dialog', { name: /计算过程/ })).toContainText('200 ÷ 21 × 8');
   await frame.getByRole('button', { name: '关闭弹窗', exact: true }).click();
   const csv = await exported(page, frame);
-  assert.match(csv, /100,0,0,200,,220,10,10,10,12.5/);
+  assert.match(csv, /100,0,0,200,0,220,10,10,10,12.5/);
   assert.match(csv, /近 30 天日均发货/);
   assert.match(csv, /12.5/);
   assert.match(csv, /ai_db.agents_scm_stock_detail_d/);
@@ -896,7 +906,7 @@ test('MPS cutoff snapshots keep zero and missing averages distinct and do not in
   await expandShipmentBase(frame, '郑州');
   await expectShipment(table, '郑州 A 近 30 天日均发货', '0');
   await expectShipment(table, '郑州 A 本月生产入库', '210');
-  await expectShipment(table, '郑州 A 剩余天数入库', '');
+  await expectShipment(table, '郑州 A 剩余天数入库', '0');
   await table.getByRole('button', { name: '郑州 A 剩余天数入库 计算过程', exact: true }).click();
   await expect(frame.getByRole('dialog', { name: /计算过程/ })).toContainText('截止日日号减1为0');
   await frame.getByRole('button', { name: '关闭弹窗', exact: true }).click();
@@ -1018,7 +1028,7 @@ test('MPS stock inputs preserve paging, zero, NULL and incomplete source status'
   const region = frame.getByRole('region', { name: '发货本地核对' });
   await region.getByText('发货与库存异常报告', { exact: true }).click();
   await expect(region).toContainText('源数据1条缺基地或产品编码');
-  await expect(region).toContainText('1个单品存在缺值或日记录不齐');
+  await expect(region).toContainText('源数据1个单品的来源记录不完整');
   await expandShipmentBase(frame, '郑州');
   for (const [code, value] of [
     ['00000', '0'],
@@ -1174,6 +1184,10 @@ test('shipment requires an explicit save and expands all category SKUs without c
   await expect(table.getByLabel('全国合计 整月预估发货', { exact: true })).toHaveValue('15900');
   await expect(frame.getByRole('button', { name: '保存调整', exact: true })).toBeVisible();
   await input.press('Escape');
+  await frame
+    .getByRole('alertdialog', { name: '取消本次调整', exact: true })
+    .getByRole('button', { name: '放弃调整', exact: true })
+    .click();
   await expectShipment(table, '郑州 P52 整月预估发货', '300');
   await beginAdjustment(frame);
   await input.fill('400');
@@ -1492,7 +1506,7 @@ test('无有效调拨量按0计算结存，报告保留冲突日和读取失败'
   await expandShipmentBase(frame, '郑州');
   await expectShipment(table, '郑州 C 调入计划', '0');
   await expectShipment(table, '郑州 C 调出计划', '0');
-  await expectShipment(table, '郑州 E 本月生产入库', '');
+  await expectShipment(table, '郑州 E 本月生产入库', '0');
   await expectShipment(table, '郑州 E 调入计划', '0');
   await expectShipment(table, '郑州 E 调出计划', '0');
   await expectShipment(table, '郑州 E 预计月末结存', '0');
@@ -1700,7 +1714,7 @@ test('V6 发货偏差正负边界、零系统、待补系统与部分导入共�
   ).toHaveText('130');
 });
 
-test('V6 同版月下单量显示零与待补，月末结存采用人工值且同步保留手调', async (t) => {
+test('V6 同版月下单量缺值按零，月末结存采用人工值且同步保留手调', async (t) => {
   let monthOrder = 0;
   const { frame, table } = await businessShipment(t, (query) => {
     const result = shipmentFacts(query);
@@ -1725,7 +1739,7 @@ test('V6 同版月下单量显示零与待补，月末结存采用人工值且�
   await frame.getByRole('button', { name: '同步实际发货', exact: true }).click();
   await expect(
     table.getByRole('button', { name: '郑州 A 月下单量 计算过程', exact: true }),
-  ).toHaveText('待补');
+  ).toHaveText('0');
   await expectShipment(table, '郑州 A 整月预估发货', '220');
   await expectShipment(table, '郑州 A 预计月末结存', '156');
   await expect(
@@ -1785,12 +1799,17 @@ test('剩余日均按整月采用量减已发货和截止日后的自然日计�
     }),
   );
   const imports = frame.getByRole('group', { name: '人工预测', exact: true });
+  await imports.getByRole('button', { name: '示例模板', exact: true }).click();
   const pending = page.waitForEvent('download');
   await imports.getByRole('button', { name: '下载模板', exact: true }).click();
   const csv = await mpsDownloadText(await (await pending).path());
   assert.equal(csv.trim().split(/\r?\n/).length, 4);
   assert.match(csv, /月份,基地,产品编码,人工预测/);
   await expect(imports).toContainText('导入前替换或删除');
+  const blankPending = page.waitForEvent('download');
+  await imports.getByRole('button', { name: '下载空白模板', exact: true }).click();
+  const blank = await mpsDownloadText(await (await blankPending).path());
+  assert.equal(blank.trim(), '月份,基地,产品编码,人工预测');
   await frame.getByLabel('数据截止日').fill('2026-11-30');
   await upload(frame, ['2026-11,郑州,A,产品A,汤圆,系列,组,100,0,0,10,1000,0,0,10']);
   await expandShipmentBase(frame, '郑州');

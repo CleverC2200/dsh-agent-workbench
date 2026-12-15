@@ -113,6 +113,80 @@ async function save(frame) {
     .click();
 }
 
+test('分屏批量编辑让焦点字段可见，Esc 先确认并保留未保存输入', async (t) => {
+  const { page, frame } = await setup(t);
+  await seedLeafQuantities(frame, [
+    {
+      month: '2026-12',
+      base: '郑州',
+      code: 'A',
+      category: '汤圆',
+      group: '组',
+      quantity: 60,
+      systemValue: null,
+    },
+  ]);
+  await step(frame, '需求加工与收敛');
+  await page.locator('#root').evaluate((root) => {
+    root.style.width = '980px';
+  });
+  await begin(frame);
+  const field = frame.locator('.mps-batch-input:focus');
+  await expect(field).toHaveCount(1);
+  assert.ok(
+    await field.evaluate((input) => {
+      const bounds = input.getBoundingClientRect();
+      const scroll = input
+        .closest('.wf-table-scroll, .sp-scroll, .dc-table-scroll')
+        .getBoundingClientRect();
+      const identity = input
+        .closest('tr')
+        .querySelector('th:first-child, td:first-child')
+        .getBoundingClientRect();
+      const heading = input
+        .closest('table')
+        .querySelector('thead th:first-child')
+        .getBoundingClientRect();
+      return (
+        bounds.left >= scroll.left &&
+        bounds.right <= scroll.right &&
+        identity.left >= scroll.left - 1 &&
+        identity.right < bounds.left &&
+        heading.left >= scroll.left - 1
+      );
+    }),
+    '首次编辑的字段完整显示在表格滚动范围内',
+  );
+  const name = await field.getAttribute('aria-label');
+  const originalText = await field.inputValue();
+  await field.fill(originalText);
+  await field.press('Escape');
+  await expect(frame.getByRole('alertdialog', { name: '取消本次调整', exact: true })).toHaveCount(
+    0,
+  );
+  await expect(frame.locator('.mps-batch-input')).toHaveCount(0);
+  await begin(frame);
+  if (process.env.MPS_BATCH_SCREENSHOTS)
+    await page.screenshot({ path: `${process.env.MPS_BATCH_SCREENSHOTS}/focus-680.png` });
+  await field.fill('321');
+  await field.press('Escape');
+  const confirmation = frame.getByRole('alertdialog', { name: '取消本次调整', exact: true });
+  await expect(confirmation).toBeVisible();
+  if (process.env.MPS_BATCH_SCREENSHOTS)
+    await page.screenshot({
+      path: `${process.env.MPS_BATCH_SCREENSHOTS}/cancel-confirmation-680.png`,
+    });
+  await expect(confirmation.getByRole('button', { name: '继续调整', exact: true })).toBeFocused();
+  await confirmation.getByRole('button', { name: '继续调整', exact: true }).click();
+  await expect(frame.getByLabel(name, { exact: true })).toHaveValue('321');
+  await frame.getByLabel(name, { exact: true }).press('Escape');
+  await confirmation.getByRole('button', { name: '放弃调整', exact: true }).click();
+  await expect(
+    frame.locator('.dc-adjustment-actions').getByRole('button', { name: '调整', exact: true }),
+  ).toBeFocused();
+  await expect(frame.locator('.mps-batch-input')).toHaveCount(0);
+});
+
 test('shipment stages multiple hierarchy edits atomically, cancels across pages and preserves source precision', async (t) => {
   const { page, frame } = await setup(t);
   await step(frame, '本月预估发货');
@@ -484,4 +558,38 @@ test('主数据缺名称时第三步和结果下载补显同编码销售提报�
     )['产品名称'],
     '产品甲（来源：销售提报）',
   );
+});
+
+test('保存后的下一帧保留用户已选择的搜索和树焦点，未移焦时恢复调整按钮', async (t) => {
+  const { frame } = await setup(t);
+  const view = await step(frame, '需求加工与收敛');
+  await view.getByLabel('需求层级视角').selectOption('base');
+  for (const target of ['search', 'tree', 'unchanged']) {
+    await begin(frame);
+    const retained = await view.evaluate(async (element, target) => {
+      const actions = element.querySelector('.dc-adjustment-actions');
+      const save = [...actions.querySelectorAll('button')].find(
+        (button) => button.textContent.trim() === '保存调整',
+      );
+      save.click();
+      const next =
+        target === 'search'
+          ? element.querySelector('input[aria-label="搜索当前步骤"]')
+          : target === 'tree'
+            ? [...element.querySelectorAll('button')].find(
+                (button) => button.textContent.trim() === '基地 · 郑州',
+              )
+            : null;
+      if (target !== 'unchanged' && !next) throw Error('缺少用户要聚焦的控件');
+      next?.focus();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const expected =
+        next ??
+        [...actions.querySelectorAll('button')].find(
+          (button) => button.textContent.trim() === '调整',
+        );
+      return document.activeElement === expected;
+    }, target);
+    assert.equal(retained, true, target);
+  }
 });

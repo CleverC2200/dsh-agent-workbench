@@ -221,6 +221,8 @@ export interface PageBusinessGrant {
 
   branchStorage?(input: any, signal: AbortSignal): Promise<unknown>;
   branchDms?(input: any, signal: AbortSignal): Promise<unknown>;
+  sapFreezeStatus?(input: unknown, signal: AbortSignal): Promise<unknown>;
+  changeSapFreezeStatus?(input: unknown, signal: AbortSignal): Promise<unknown>;
   readSql?(input: any, signal: AbortSignal): Promise<unknown>;
 
   insight?(input: unknown, signal: AbortSignal): Promise<unknown>;
@@ -525,6 +527,16 @@ export class PageRuntime {
         case 'branch-storage':
           if (!owner.grant.branchStorage) throw Error('METHOD_NOT_ALLOWED');
           value = await owner.grant.branchStorage(input.parameters, signal);
+          break;
+        case 'sap-freeze-status':
+          if (!owner.grant.sapFreezeStatus || !owner.grant.allowsEffect('view'))
+            throw Error('METHOD_NOT_ALLOWED');
+          value = await owner.grant.sapFreezeStatus(input.parameters, signal);
+          break;
+        case 'sap-freeze-change':
+          if (!owner.grant.changeSapFreezeStatus || !owner.grant.allowsEffect('view'))
+            throw Error('METHOD_NOT_ALLOWED');
+          value = await owner.grant.changeSapFreezeStatus(input.parameters, signal);
           break;
         case 'branch-dms':
           if (!owner.grant.branchDms) throw Error('METHOD_NOT_ALLOWED');
