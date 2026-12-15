@@ -121,8 +121,6 @@ test('candidate-quality accepts only intended skips and fails closed for failed,
     PLAN_RESULT: 'success',
     CHECK_RESULT: 'skipped',
     DEPENDENCY_RESULT: 'skipped',
-    CODEQL_RESULT: 'skipped',
-    HAS_CODEQL: 'true',
   };
   assert.equal(docs.run('final', skipped).status, 0);
   for (const result of ['failure', 'cancelled', '', 'unknown']) {
@@ -145,11 +143,9 @@ test('candidate-quality accepts only intended skips and fails closed for failed,
     PLAN_RESULT: 'success',
     CHECK_RESULT: 'success',
     DEPENDENCY_RESULT: 'success',
-    CODEQL_RESULT: 'success',
-    HAS_CODEQL: 'true',
   };
   assert.equal(code.run('final', success).status, 0);
-  for (const key of ['CHECK_RESULT', 'DEPENDENCY_RESULT', 'CODEQL_RESULT'])
+  for (const key of ['CHECK_RESULT', 'DEPENDENCY_RESULT'])
     for (const result of ['skipped', 'failure', 'cancelled', '', 'unknown'])
       assert.notEqual(
         code.run('final', { ...success, [key]: result }).status,
@@ -281,7 +277,7 @@ test('pull requests compare their merge-base while push events retain the pushed
   assert.equal(JSON.parse(push.stdout).mode, 'code');
 });
 
-test('JavaScript resources retain security scanning without unrelated engineering preparation', (t) => {
+test('JavaScript resources require resource checks without engineering preparation', (t) => {
   const repo = fixture(
     t,
     { 'business-resources/demo/scripts/run.mjs': 'export const value = 1;\n' },
@@ -293,16 +289,13 @@ test('JavaScript resources retain security scanning without unrelated engineerin
   assert.equal(plan.mode, 'resources');
   assert.equal(plan.engineering, false);
   assert.equal(plan['dependency-review'], false);
-  assert.equal(plan.codeql, true);
   const results = {
     PLAN_RESULT: 'success',
     CHECK_RESULT: 'success',
     DEPENDENCY_RESULT: 'skipped',
-    CODEQL_RESULT: 'success',
-    HAS_CODEQL: 'true',
   };
   assert.equal(repo.run('final', results).status, 0);
-  assert.notEqual(repo.run('final', { ...results, CODEQL_RESULT: 'skipped' }).status, 0);
+  assert.notEqual(repo.run('final', { ...results, CHECK_RESULT: 'skipped' }).status, 0);
 });
 
 test('ordinary JavaScript changes check only current changed sources', (t) => {

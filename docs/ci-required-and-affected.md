@@ -2,9 +2,9 @@
 
 PR 与 main push 由 `.github/workflows/source-quality.yml` 按实际 Git 差异选择检查。纯说明文档只完成适用性判断与必需状态汇总；包内 Prompt、Skill、资源声明及其资产走资源检查；代码与未知输入保留工程检查。`candidate-quality` 拒绝失败、取消、缺失或非预期跳过的适用检查。冷分类与资源检查只需本仓；代码检查核固定 peer 后复用共享 `sourceChecks` 计划，按适用需求准备材料和运行检查。联合检查显式传入候选输入原字节摘要与已核 Workbench 源码读取器路径，交由现有候选准入验证。
 
-`scripts/source-quality.mjs --phase plan|check|final` 是冷目录入口，不要求安装依赖。`plan` 从事件文件读取 PR 的 base/head 或 push 的 before/after，校验检出 HEAD，PR 按 merge-base 比较，push 按实际推送区间比较。未提供差异范围时保守选择代码检查；已提供的基线无法解析或 HEAD 不符时拒绝继续。输出 `mode=docs|resources|code` 与 `engineering`、`dependency-review`、`codeql`，供 workflow 选择适用 job；`final` 重算分类并核实际结果，不修改分支保护。
+`scripts/source-quality.mjs --phase plan|check|final` 是冷目录入口，不要求安装依赖。`plan` 从事件文件读取 PR 的 base/head 或 push 的 before/after，校验检出 HEAD，PR 按 merge-base 比较，push 按实际推送区间比较。未提供差异范围时保守选择代码检查；已提供的基线无法解析或 HEAD 不符时拒绝继续。输出 `mode=docs|resources|code` 与 `engineering`、`dependency-review`，供 workflow 选择适用 job。`final` 重算分类并核实际结果。
 
-资源检查覆盖变更资源组的 JSON、JS/Python 语法、Skill 元数据、相对文件引用与声明的打包字节摘要。Skill 删除或改名时同时核包内 Prompt/能力声明的 Skill 引用。资源组中的依赖清单和锁仍按代码处理。Markdown 双空格换行不再参与差分空白阻断。CodeQL 开关独立于资源分类；已有 CodeQL 的仓在资源中新增、修改或删除 JavaScript/TypeScript 源码时仍需执行现有扫描。Python 资源执行语法检查，现有 CodeQL 语言配置不覆盖 Python。工程检查的具体集合由 workflow 维护。
+资源检查覆盖变更资源组的 JSON、JS/Python 语法、Skill 元数据、相对文件引用与声明的打包字节摘要。Skill 删除或改名时同时核包内 Prompt/能力声明的 Skill 引用。资源组中的依赖清单和锁仍按代码处理。Markdown 双空格换行不再参与差分空白阻断。工程检查的具体集合由 workflow 维护。
 
 日常代码路径通过 `affected-plan|affected-prepare|affected-check` 消费同一计划。非联合路径执行适用的知识、lint、format、类型和选中测试；需要联合消费者时进入既有联合 quality 入口。显式冻结三仓入口仍由 `.github/workflows/quality.yml` 的手动 `workflow_dispatch` 提供，alpha compatibility 保持独立。日常绿灯只证明实际选择和执行的范围，不能表示客户端或业务验收通过。
 
@@ -60,7 +60,7 @@ GEA 日常最终 job 将功能结果与 `source-budget.json` 的性能结果分�
 
 质量汇总继续拒绝失败、取消、缺失和必需任务跳过。普通 source 事件按 PR/分支取消过期运行；手动冻结运行按 run ID 隔离。原失败和原输入保留。
 
-三仓 source-quality 的 dependency review 当前适用于代码分类的 PR，检查 high 及以上依赖风险，最终汇总要求真实成功。纯说明、资源分类及 main push 记为不适用。该检查不代替现有 CodeQL，也不证明安装或发行完成。
+三仓 source-quality 的 dependency review 适用于代码分类的 PR，检查变更的依赖是否引入 high 及以上风险，最终汇总要求成功。纯说明、资源分类及 main push 记为不适用。
 
 十分钟是 PR 的实测验收目标，不能用提前超时失败、截断受影响集合或未执行的全量结果代替。冷准备、缓存命中、实际测试文件与端到端时间须分别记录。CI 通过不证明正式客户端、Native、真实业务、模型或发行验收。
 
@@ -76,4 +76,4 @@ GEA 日常最终 job 将功能结果与 `source-budget.json` 的性能结果分�
 
 工具路径在实际影响计划生成后尝试复用同仓已合并PR的最新完整成功source-quality结果。回执绑定相同源码树、比较基线、固定peer、原锁、完整Node/ABI、原包管理器、平台/架构、runner镜像及实际检查集合，并核当前attempt的GitHub artifact摘要与required jobs。校验实现变更、真实类型、SDK、业务、联合和浏览器路径重新执行。凭证仅在24小时内有效，缺失、输入不同或读取异常时走原检查。
 
-分类、影响选择、workflow语义与最终candidate汇总每次重新运行。dependency review保持PR职责，Manage CodeQL保持原运行。复用决策保存在 `.runtime/source-result-reuse.json`，引用原run/attempt和artifact；它不表示在main再次执行了测试，也不授予客户端或业务运行通过。
+分类、影响选择、workflow 语义与最终 candidate 汇总每次重新运行。dependency review 保持 PR 职责。复用决策保存在 `.runtime/source-result-reuse.json`，引用原 run、attempt 和 artifact。复用结果的验证范围沿用原回执。
