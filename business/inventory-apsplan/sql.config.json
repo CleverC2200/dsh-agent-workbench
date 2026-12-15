@@ -39397,15 +39397,8 @@
       "pagination": {
         "countQuery": "drill.organization.sales-budget-groups.count"
       },
-      "notes": [
-        "按月、大区、省区、销售组汇总。"
-      ],
-      "grain": [
-        "month",
-        "region",
-        "province",
-        "sales_group"
-      ]
+      "notes": ["按月、大区、省区、销售组汇总。"],
+      "grain": ["month", "region", "province", "sales_group"]
     },
     "drill.organization.sales-budget-groups.count": {
       "title": "产销协同销售组织预算与实绩",
@@ -39452,18 +39445,9 @@
         },
         "includeTotal": false
       },
-      "resultColumns": [
-        "total"
-      ],
-      "notes": [
-        "按月、大区、省区、销售组汇总。"
-      ],
-      "grain": [
-        "month",
-        "region",
-        "province",
-        "sales_group"
-      ]
+      "resultColumns": ["total"],
+      "notes": ["按月、大区、省区、销售组汇总。"],
+      "grain": ["month", "region", "province", "sales_group"]
     },
     "drill.organization.sales-accuracy-groups": {
       "title": "产销协同销售组织提报准确率",
@@ -39539,15 +39523,8 @@
       "pagination": {
         "countQuery": "drill.organization.sales-accuracy-groups.count"
       },
-      "notes": [
-        "按月、大区、省区、销售组汇总。"
-      ],
-      "grain": [
-        "month",
-        "region",
-        "province",
-        "sales_group"
-      ]
+      "notes": ["按月、大区、省区、销售组汇总。"],
+      "grain": ["month", "region", "province", "sales_group"]
     },
     "drill.organization.sales-accuracy-groups.count": {
       "title": "产销协同销售组织提报准确率",
@@ -39586,18 +39563,9 @@
         },
         "includeTotal": false
       },
-      "resultColumns": [
-        "total"
-      ],
-      "notes": [
-        "按月、大区、省区、销售组汇总。"
-      ],
-      "grain": [
-        "month",
-        "region",
-        "province",
-        "sales_group"
-      ]
+      "resultColumns": ["total"],
+      "notes": ["按月、大区、省区、销售组汇总。"],
+      "grain": ["month", "region", "province", "sales_group"]
     },
     "drill.organization.sales-accuracy": {
       "title": "页面数据：sales-accuracy",
@@ -56349,33 +56317,21 @@
     "organization": {
       "stock": {
         "queryId": "drill.organization.stock",
-        "keyFields": [
-          "base",
-          "category"
-        ],
+        "keyFields": ["base", "category"],
         "overrides": {},
         "pageSize": 200,
         "singlePageFirst": true
       },
       "shippable": {
         "queryId": "drill.organization.stock",
-        "keyFields": [
-          "base",
-          "category"
-        ],
+        "keyFields": ["base", "category"],
         "overrides": {},
         "pageSize": 200,
         "singlePageFirst": true
       },
       "orders": {
         "queryId": "drill.organization.orders",
-        "keyFields": [
-          "base",
-          "category",
-          "region",
-          "province",
-          "sales_group"
-        ],
+        "keyFields": ["base", "category", "region", "province", "sales_group"],
         "overrides": {
           "date_basis": "created"
         },
@@ -56384,13 +56340,7 @@
       },
       "orders-month": {
         "queryId": "drill.organization.orders-month",
-        "keyFields": [
-          "base",
-          "category",
-          "region",
-          "province",
-          "sales_group"
-        ],
+        "keyFields": ["base", "category", "region", "province", "sales_group"],
         "overrides": {
           "date_basis": "order_month"
         },
@@ -56399,10 +56349,7 @@
       },
       "orders-products": {
         "queryId": "drill.organization.orders-products",
-        "keyFields": [
-          "base",
-          "category"
-        ],
+        "keyFields": ["base", "category"],
         "overrides": {
           "date_basis": "created"
         },
@@ -56411,10 +56358,7 @@
       },
       "orders-month-products": {
         "queryId": "drill.organization.orders-month-products",
-        "keyFields": [
-          "base",
-          "category"
-        ],
+        "keyFields": ["base", "category"],
         "overrides": {
           "date_basis": "order_month"
         },
@@ -56423,41 +56367,21 @@
       },
       "forecast": {
         "queryId": "drill.organization.forecast",
-        "keyFields": [
-          "month",
-          "base",
-          "category",
-          "region",
-          "province",
-          "sales_group"
-        ],
+        "keyFields": ["month", "base", "category", "region", "province", "sales_group"],
         "overrides": {},
         "pageSize": 200,
         "singlePageFirst": false
       },
       "forecast-products": {
         "queryId": "drill.organization.forecast-products",
-        "keyFields": [
-          "month",
-          "base",
-          "category",
-          "region",
-          "province",
-          "sales_group"
-        ],
+        "keyFields": ["month", "base", "category", "region", "province", "sales_group"],
         "overrides": {},
         "pageSize": 200,
         "singlePageFirst": true
       },
       "demand-accuracy": {
         "queryId": "drill.organization.demand-accuracy",
-        "keyFields": [
-          "month",
-          "base",
-          "category",
-          "region",
-          "province"
-        ],
+        "keyFields": ["month", "base", "category", "region", "province"],
         "overrides": {
           "source_flag": "基地口径"
         },
@@ -56466,87 +56390,49 @@
       },
       "sales-accuracy": {
         "queryId": "drill.organization.sales-accuracy-groups",
-        "keyFields": [
-          "month",
-          "region",
-          "province",
-          "sales_group"
-        ],
+        "keyFields": ["month", "region", "province", "sales_group"],
         "overrides": {},
         "pageSize": 200,
         "singlePageFirst": true
       },
       "plans-source": {
         "queryId": "drill.organization.plans-source",
-        "keyFields": [
-          "month",
-          "base",
-          "category",
-          "region",
-          "province",
-          "sales_group"
-        ],
+        "keyFields": ["month", "base", "category", "region", "province", "sales_group"],
         "overrides": {},
         "pageSize": 200,
         "singlePageFirst": true
       },
       "plans-source-year": {
         "queryId": "drill.organization.plans-source-year",
-        "keyFields": [
-          "month",
-          "base",
-          "category",
-          "region",
-          "province",
-          "sales_group"
-        ],
+        "keyFields": ["month", "base", "category", "region", "province", "sales_group"],
         "overrides": {},
         "pageSize": 200,
         "singlePageFirst": true
       },
       "delivery-daily": {
         "queryId": "drill.organization.delivery-daily",
-        "keyFields": [
-          "base",
-          "category",
-          "region",
-          "province",
-          "sales_group"
-        ],
+        "keyFields": ["base", "category", "region", "province", "sales_group"],
         "overrides": {},
         "pageSize": 200,
         "singlePageFirst": false
       },
       "production": {
         "queryId": "drill.organization.production",
-        "keyFields": [
-          "base",
-          "category"
-        ],
+        "keyFields": ["base", "category"],
         "overrides": {},
         "pageSize": 200,
         "singlePageFirst": true
       },
       "finance": {
         "queryId": "drill.organization.sales-budget-groups",
-        "keyFields": [
-          "month",
-          "region",
-          "province",
-          "sales_group"
-        ],
+        "keyFields": ["month", "region", "province", "sales_group"],
         "overrides": {},
         "pageSize": 200,
         "singlePageFirst": true
       },
       "sales-budget": {
         "queryId": "drill.organization.sales-budget-groups",
-        "keyFields": [
-          "month",
-          "region",
-          "province",
-          "sales_group"
-        ],
+        "keyFields": ["month", "region", "province", "sales_group"],
         "overrides": {},
         "pageSize": 200,
         "singlePageFirst": true
