@@ -5647,7 +5647,11 @@ export default function Home({
           add((parent.children ??= []), row.sales_group);
       }
     }
-    return regions.length ? regions : salesOrgHierarchy;
+    if (!regions.length) return salesOrgHierarchy;
+    for (const region of salesOrgHierarchy) {
+      if (!regions.some((node) => node.name === region.name)) regions.push(region);
+    }
+    return regions;
   }, [liveData, live.data]);
   const visibleSalesCounts =
     visibleSalesOrgs === salesOrgHierarchy
@@ -7776,7 +7780,7 @@ export default function Home({
       <button
         className="date-button date-picker-button"
         title={periodMeta.range}
-        aria-haspopup="dialog"
+        aria-haspopup="menu"
         aria-expanded={dateOpen}
         onClick={() => {
           setDateOpen((value) => !value);
@@ -7798,7 +7802,7 @@ export default function Home({
       {dateOpen && (
         <div
           className="month-menu period-filter-menu date-picker-menu"
-          role="dialog"
+          role="menu"
           aria-label="统计日期筛选"
         >
           <small>

@@ -1199,7 +1199,11 @@ for (const deniedBudget of [false, true])
       'apsplan',
       1280,
       (query, result) => {
-        if (query.queryId === 'page.budget-performance') {
+        if (
+          ['page.budget-performance', 'drill.organization.sales-budget-groups'].includes(
+            query.queryId,
+          )
+        ) {
           if (deniedBudget)
             return {
               failure: {
@@ -1220,14 +1224,14 @@ for (const deniedBudget of [false, true])
                     invalid: 2,
                     base: null,
                     category: null,
-                    region: null,
+                    region: query.queryId.startsWith('drill.') ? '华北' : null,
                     province: null,
                     sales_group: null,
                   },
                 ]
               : [];
         }
-        if (/^(page|overview|drill\.organization)\.sales-accuracy$/.test(query.queryId)) {
+        if (/^(page|overview|drill\.organization)\.sales-accuracy(-groups)?$/.test(query.queryId)) {
           result.rows =
             query.parameters.start_month === '2026-10-01'
               ? [
@@ -1239,6 +1243,8 @@ for (const deniedBudget of [false, true])
                     initial_deviation: 25,
                     adjusted_deviation: 25,
                     actual: 75,
+                    shipped_qty: 75,
+                    region: query.queryId.startsWith('drill.') ? '华北' : null,
                     invalid: 2,
                     missing_actual: 1,
                   },

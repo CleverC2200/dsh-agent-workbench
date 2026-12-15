@@ -200,7 +200,9 @@ export function createGeaWorkspace(transport: SqlTransport) {
     const primary = usesConfiguredSql()
       ? [
           'finance',
-          ...(input.detailMode === 'organization' ? ['sales-accuracy', 'sales-budget'] : []),
+          ...(!input.summary && input.detailMode === 'organization'
+            ? ['sales-accuracy', 'sales-budget']
+            : []),
           'stock',
           'orders',
           ...(input.detailMode === 'product' && input.productScope?.categories.length
@@ -209,7 +211,9 @@ export function createGeaWorkspace(transport: SqlTransport) {
           'production',
           'plans',
           'demand-accuracy',
-          ...(input.detailMode === 'organization' ? [] : ['sales-accuracy', 'sales-budget']),
+          ...(!input.summary && input.detailMode === 'organization'
+            ? []
+            : ['sales-accuracy', 'sales-budget']),
         ]
       : primarySources;
     const values: Row = {
