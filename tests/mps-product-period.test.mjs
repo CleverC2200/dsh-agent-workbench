@@ -108,6 +108,25 @@ test('December adopts the complete November month and retains source dates', asy
   assert.deepEqual(result.raw.map((row) => row.stat_period).sort(), ['2026-11-01', '2026-11-26']);
 });
 
+test('斜杠统计期按月份选取产品，计数和明细合并同一天的两种写法', async (t) => {
+  fixture(t, [
+    ['2026/11/26', 'OLD'],
+    ['2026/12/15', 'A'],
+    ['2026-12-15', 'A'],
+    ['2026/12/15', 'B'],
+    ['2027/01/01', 'NEW'],
+  ]);
+  const result = await source.readProducts('2026-12');
+  assert.equal(result.period.adoptedMonth, '2026-12');
+  assert.deepEqual(
+    result.raw.map((row) => [row.material_code, row.stat_period, row.source_rows]),
+    [
+      ['A', '2026-12-15', 2],
+      ['B', '2026-12-15', 1],
+    ],
+  );
+});
+
 test('invalid period responses fail instead of being treated as an empty month', async (t) => {
   const { query } = fixture(t, [['2026-11-26', 'A']]);
   for (const invalid of [
