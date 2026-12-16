@@ -1,3 +1,5 @@
+import { businessDay } from './business-day';
+import { parseDailySummarySnapshot } from './daily-summary';
 import { createAgentQueries } from './agent-query';
 import { agentSqlConfig, type AgentSqlConfig } from './sql-config';
 
@@ -30,6 +32,58 @@ export async function readWorkspaceQuery(
   const client = createAgentQueries(config, options.execute, {
     retryHeadlineTransport: productionHeadline || input.headline === 'sales',
   });
+  if (name === 'stock' && input.latestInventory && options.allowPreviousStock && !input.base) {
+    const batchId = 'overview.inventory-batch';
+    const stockId = 'overview.current-stock';
+    const batch = parseDailySummarySnapshot(
+      await client.read(
+        batchId,
+        {},
+        {
+          signal: options.signal,
+          requiredColumns: config.queries[batchId].resultColumns,
+        },
+      ),
+    );
+    if (
+      batch.kind !== 'ready' ||
+      !batch.planScopeLocked ||
+      !batch.defaultInventoryVersion ||
+      batch.businessDate > businessDay()
+    )
+      throw Object.assign(Error('没有已完成的基地库存快照'), { code: 'SOURCE_NOT_AVAILABLE' });
+    const { mode, categories = [], items = [] } = input.productScope ?? {};
+    const result = await client.readAll(
+      stockId,
+      {
+        summary_batch_id: batch.batchId,
+        month: batch.targetMonth,
+        stock_date: batch.stockDate,
+        inventory_version: batch.defaultInventoryVersion,
+        product_group_mode: mode ?? 'category',
+        product_categories_enabled: categories.length > 0,
+        product_categories: categories.length ? categories : [''],
+        product_items_enabled: items.length > 0,
+        product_items: items.length ? items : [''],
+        page_size: 200,
+        offset: 0,
+      },
+      {
+        signal: options.signal,
+        keyFields: ['base', 'category', 'item', 'material'],
+        requiredColumns: config.queries[stockId].resultColumns,
+        maxRows: 100000,
+        priority: productionHeadline ? 20 : undefined,
+        singlePageFirst: true,
+      },
+    );
+    if (
+      batch.configVersion !== result.configVersion ||
+      result.rows.some((row: Record<string, unknown>) => row.source_date !== batch.stockDate)
+    )
+      throw Object.assign(Error('库存批次发生变化，请刷新重读'), { code: 'QUERY_CONFIG_CHANGED' });
+    return result.rows;
+  }
   const end = input.end;
   const snapshotOptions = { signal: options.signal, requiredColumns: ['day'] };
   const readSnapshot = async (month: unknown) => {

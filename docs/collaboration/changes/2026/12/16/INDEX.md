@@ -8,3 +8,4 @@
 | CHANGE-20261216-sap-complete-list-w | 基地库存 | 待发布 | [周转产品全范围核对与失败项重查](CHANGE-20261216-sap-complete-list-w.md) |
 | CHANGE-20261216-sap-auto-page-w | 基地库存 | 待发布 | [周转产品自动补查并支持跨基地翻页](CHANGE-20261216-sap-auto-page-w.md) |
 | CHANGE-20261216-inventory-w | 基地库存与预警 | 待发布 | [对齐基地展望周转、动态候选与预警展示](CHANGE-20261216-inventory-w.md) |
+| CHANGE-20261216-lsb-alert-stock-w | 产销协同与基地库存 | 待发布 | [统一产销协同与基地库存快照，修正预警显示](CHANGE-20261216-lsb-alert-stock-w.md) |

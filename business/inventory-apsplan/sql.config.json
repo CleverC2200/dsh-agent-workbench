@@ -5,6 +5,225 @@
   "source": "ai_db",
   "dialect": "GEA PostgreSQL subset",
   "queries": {
+    "overview.inventory-batch": {
+      "title": "完整日汇总读取版本",
+      "grain": ["batch_id"],
+      "parameterSpec": {},
+      "request": {
+        "sql": "SELECT m.inv_batch_id AS batch_id, MAX(m.inv_business_date) AS business_date, MAX(m.stock_date) AS stock_date, MAX(m.month) AS target_month, MAX(m.effective_version) AS default_inventory_version, CASE WHEN m.inv_variant_id = '__AQKC_PLAN_READY__' THEN 1 ELSE 0 END AS plan_scope_locked FROM agents_inv_base_sku_day AS m WHERE m.inv_variant_id IN ('__AQKC_PLAN_READY__', '__BASE_READY__') AND m.inv_rule_version='inventory-daily-v5-20261103' AND m.belong_base IS NOT NULL GROUP BY m.inv_batch_id, m.inv_variant_id HAVING COUNT(m.stock_date)=COUNT(*) AND MIN(m.stock_date)=MAX(m.stock_date) AND COUNT(m.month)=COUNT(*) AND MIN(m.month)=MAX(m.month) AND COUNT(m.inv_business_date)=COUNT(*) AND MIN(m.inv_business_date)=MAX(m.inv_business_date) AND COUNT(m.effective_version)=COUNT(*) AND MIN(m.effective_version)=MAX(m.effective_version) ORDER BY batch_id DESC, plan_scope_locked DESC LIMIT 1",
+        "parameters": {},
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "batch_id",
+        "business_date",
+        "stock_date",
+        "target_month",
+        "default_inventory_version",
+        "plan_scope_locked"
+      ]
+    },
+    "overview.current-stock": {
+      "title": "最新已完成基地库存批次按产品层级汇总",
+      "grain": ["base", "category", "item", "material"],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "month",
+          "type": "string",
+          "example": "2026-10-01",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p2": {
+          "name": "inventory_version",
+          "type": "string",
+          "example": "滚动",
+          "required": true,
+          "nullable": false,
+          "enum": ["月初", "滚动", "纠偏"]
+        },
+        "gea_p3": {
+          "name": "stock_date",
+          "type": "string",
+          "example": "2026-10-13",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p1001": {
+          "name": "page_size",
+          "type": "integer",
+          "nullable": false,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "gea_p1002": {
+          "name": "offset",
+          "type": "integer",
+          "nullable": false,
+          "minimum": 0
+        },
+        "gea_p2001": {
+          "name": "product_group_mode",
+          "type": "string",
+          "enum": ["category", "base"],
+          "nullable": false
+        },
+        "gea_p2002": {
+          "name": "product_categories_enabled",
+          "type": "boolean",
+          "nullable": false
+        },
+        "gea_p2003": {
+          "name": "product_categories",
+          "type": "array",
+          "items": "string",
+          "minItems": 1,
+          "nullable": false
+        },
+        "gea_p2004": {
+          "name": "product_items_enabled",
+          "type": "boolean",
+          "nullable": false
+        },
+        "gea_p2005": {
+          "name": "product_items",
+          "type": "array",
+          "items": "string",
+          "minItems": 1,
+          "nullable": false
+        },
+        "gea_p90001": {
+          "name": "summary_batch_id",
+          "type": "string",
+          "nullable": false
+        }
+      },
+      "request": {
+        "sql": "SELECT g.base AS base, g.category AS category, CASE WHEN (:gea_p2002 = TRUE AND (CASE WHEN :gea_p2001 = 'base' THEN CONCAT(g.base, '::', g.category) ELSE g.category END) IN (:gea_p2003)) THEN g.item ELSE NULL END AS item, CASE WHEN ((:gea_p2002 = TRUE AND (CASE WHEN :gea_p2001 = 'base' THEN CONCAT(g.base, '::', g.category) ELSE g.category END) IN (:gea_p2003)) AND :gea_p2004 = TRUE AND (CASE WHEN :gea_p2001 = 'base' THEN CONCAT(g.base, '::', g.category, '::', g.item) ELSE CONCAT(g.category, '::', g.item) END) IN (:gea_p2005)) THEN g.material ELSE NULL END AS material, COALESCE(SUM(g.records), 0) AS records, COALESCE(SUM(g.demand), 0) AS demand, MAX(g.source_date) AS source_date, COALESCE(SUM(g.inventory), 0) AS inventory, COALESCE(SUM(g.target), 0) AS target, COALESCE(SUM(g.missing_demand), 0) AS missing_demand, COALESCE(SUM(g.missing_target), 0) AS missing_target, MAX(g.target_month) AS target_month, COALESCE(SUM(g.available), 0) AS available, COALESCE(SUM(g.invalid), 0) AS invalid, CASE WHEN COUNT(g.covered_support_count) = COUNT(*) AND SUM(CASE WHEN g.covered_support_count > 0 AND g.covered_support_quantity IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_support_count = 0 THEN 0 ELSE g.covered_support_quantity END) ELSE NULL END AS covered_support_quantity, CASE WHEN COUNT(g.covered_support_count) = COUNT(*) AND SUM(CASE WHEN g.covered_support_count > 0 AND g.covered_support_demand IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_support_count = 0 THEN 0 ELSE g.covered_support_demand END) ELSE NULL END AS covered_support_demand, COALESCE(SUM(g.covered_support_count), 0) AS covered_support_count, CASE WHEN COUNT(g.covered_shippable_count) = COUNT(*) AND SUM(CASE WHEN g.covered_shippable_count > 0 AND g.covered_shippable_quantity IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_shippable_count = 0 THEN 0 ELSE g.covered_shippable_quantity END) ELSE NULL END AS covered_shippable_quantity, CASE WHEN COUNT(g.covered_shippable_count) = COUNT(*) AND SUM(CASE WHEN g.covered_shippable_count > 0 AND g.covered_shippable_demand IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_shippable_count = 0 THEN 0 ELSE g.covered_shippable_demand END) ELSE NULL END AS covered_shippable_demand, COALESCE(SUM(g.covered_shippable_count), 0) AS covered_shippable_count FROM (SELECT fact.base AS base, fact.category AS category, fact.item AS item, fact.series AS material, COUNT(*) AS records, COALESCE(SUM(fact.daily_demand), 0) AS demand, MAX(fact.stock_date) AS source_date, COALESCE(SUM(fact.inventory), 0) AS inventory, COALESCE(SUM(fact.target), 0) AS target, SUM(CASE WHEN fact.daily_demand IS NULL THEN 1 ELSE 0 END) AS missing_demand, SUM(CASE WHEN fact.target IS NULL THEN 1 ELSE 0 END) AS missing_target, MAX(fact.month) AS target_month, COALESCE(SUM(fact.available), 0) AS available, SUM(CASE WHEN fact.available IS NULL OR fact.available < 0 OR fact.daily_demand IS NULL OR fact.daily_demand < 0 THEN 1 ELSE 0 END) AS invalid, SUM(CASE WHEN fact.inventory >= 0 AND fact.daily_demand >= 0 THEN fact.inventory ELSE NULL END) AS covered_support_quantity, SUM(CASE WHEN fact.inventory >= 0 AND fact.daily_demand >= 0 THEN fact.daily_demand ELSE NULL END) AS covered_support_demand, COUNT(CASE WHEN fact.inventory >= 0 AND fact.daily_demand >= 0 THEN 1 ELSE NULL END) AS covered_support_count, SUM(CASE WHEN fact.available >= 0 AND fact.daily_demand >= 0 THEN fact.available ELSE NULL END) AS covered_shippable_quantity, SUM(CASE WHEN fact.available >= 0 AND fact.daily_demand >= 0 THEN fact.daily_demand ELSE NULL END) AS covered_shippable_demand, COUNT(CASE WHEN fact.available >= 0 AND fact.daily_demand >= 0 THEN 1 ELSE NULL END) AS covered_shippable_count FROM (SELECT m.belong_base AS base, m.category AS category, m.item AS item, m.series AS series, m.stock_date AS stock_date, m.month AS month, m.daily_demand AS daily_demand, m.inventory AS inventory, m.available AS available, m.target AS target, m.stock_source_rows AS stock_source_rows FROM agents_inv_base_sku_day AS m WHERE m.inv_batch_id = :gea_p90001 AND m.inv_variant_id = CONCAT('BASE_STOCK:', :gea_p2) AND m.month = :gea_p1 AND m.stock_date = :gea_p3 AND m.belong_base IS NOT NULL) AS fact WHERE fact.stock_source_rows > 0 GROUP BY fact.base, fact.category, fact.item, fact.series) AS g GROUP BY g.base, g.category, CASE WHEN (:gea_p2002 = TRUE AND (CASE WHEN :gea_p2001 = 'base' THEN CONCAT(g.base, '::', g.category) ELSE g.category END) IN (:gea_p2003)) THEN g.item ELSE NULL END, CASE WHEN ((:gea_p2002 = TRUE AND (CASE WHEN :gea_p2001 = 'base' THEN CONCAT(g.base, '::', g.category) ELSE g.category END) IN (:gea_p2003)) AND :gea_p2004 = TRUE AND (CASE WHEN :gea_p2001 = 'base' THEN CONCAT(g.base, '::', g.category, '::', g.item) ELSE CONCAT(g.category, '::', g.item) END) IN (:gea_p2005)) THEN g.material ELSE NULL END ORDER BY base, category, item, material LIMIT :gea_p1001 OFFSET :gea_p1002",
+        "parameters": {
+          "gea_p1": "2026-10-01",
+          "gea_p2": "滚动",
+          "gea_p3": "2026-10-13",
+          "gea_p1001": 10,
+          "gea_p1002": 0,
+          "gea_p2001": "category",
+          "gea_p2002": false,
+          "gea_p2003": [""],
+          "gea_p2004": false,
+          "gea_p2005": [""],
+          "gea_p90001": "UNPUBLISHED_BATCH"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": [
+        "base",
+        "category",
+        "item",
+        "material",
+        "records",
+        "demand",
+        "source_date",
+        "inventory",
+        "target",
+        "missing_demand",
+        "missing_target",
+        "target_month",
+        "available",
+        "invalid",
+        "covered_support_quantity",
+        "covered_support_demand",
+        "covered_support_count",
+        "covered_shippable_quantity",
+        "covered_shippable_demand",
+        "covered_shippable_count"
+      ],
+      "pagination": {
+        "countQuery": "overview.current-stock.count"
+      }
+    },
+    "overview.current-stock.count": {
+      "title": "最新已完成基地库存批次行数",
+      "grain": ["total"],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "month",
+          "type": "string",
+          "example": "2026-10-01",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p2": {
+          "name": "inventory_version",
+          "type": "string",
+          "example": "滚动",
+          "required": true,
+          "nullable": false,
+          "enum": ["月初", "滚动", "纠偏"]
+        },
+        "gea_p3": {
+          "name": "stock_date",
+          "type": "string",
+          "example": "2026-10-13",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p2001": {
+          "name": "product_group_mode",
+          "type": "string",
+          "enum": ["category", "base"],
+          "nullable": false
+        },
+        "gea_p2002": {
+          "name": "product_categories_enabled",
+          "type": "boolean",
+          "nullable": false
+        },
+        "gea_p2003": {
+          "name": "product_categories",
+          "type": "array",
+          "items": "string",
+          "minItems": 1,
+          "nullable": false
+        },
+        "gea_p2004": {
+          "name": "product_items_enabled",
+          "type": "boolean",
+          "nullable": false
+        },
+        "gea_p2005": {
+          "name": "product_items",
+          "type": "array",
+          "items": "string",
+          "minItems": 1,
+          "nullable": false
+        },
+        "gea_p90001": {
+          "name": "summary_batch_id",
+          "type": "string",
+          "nullable": false
+        }
+      },
+      "request": {
+        "sql": "WITH grouped_stock AS (SELECT g.base AS base, g.category AS category, CASE WHEN (:gea_p2002 = TRUE AND (CASE WHEN :gea_p2001 = 'base' THEN CONCAT(g.base, '::', g.category) ELSE g.category END) IN (:gea_p2003)) THEN g.item ELSE NULL END AS item, CASE WHEN ((:gea_p2002 = TRUE AND (CASE WHEN :gea_p2001 = 'base' THEN CONCAT(g.base, '::', g.category) ELSE g.category END) IN (:gea_p2003)) AND :gea_p2004 = TRUE AND (CASE WHEN :gea_p2001 = 'base' THEN CONCAT(g.base, '::', g.category, '::', g.item) ELSE CONCAT(g.category, '::', g.item) END) IN (:gea_p2005)) THEN g.material ELSE NULL END AS material, COALESCE(SUM(g.records), 0) AS records, COALESCE(SUM(g.demand), 0) AS demand, MAX(g.source_date) AS source_date, COALESCE(SUM(g.inventory), 0) AS inventory, COALESCE(SUM(g.target), 0) AS target, COALESCE(SUM(g.missing_demand), 0) AS missing_demand, COALESCE(SUM(g.missing_target), 0) AS missing_target, MAX(g.target_month) AS target_month, COALESCE(SUM(g.available), 0) AS available, COALESCE(SUM(g.invalid), 0) AS invalid, CASE WHEN COUNT(g.covered_support_count) = COUNT(*) AND SUM(CASE WHEN g.covered_support_count > 0 AND g.covered_support_quantity IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_support_count = 0 THEN 0 ELSE g.covered_support_quantity END) ELSE NULL END AS covered_support_quantity, CASE WHEN COUNT(g.covered_support_count) = COUNT(*) AND SUM(CASE WHEN g.covered_support_count > 0 AND g.covered_support_demand IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_support_count = 0 THEN 0 ELSE g.covered_support_demand END) ELSE NULL END AS covered_support_demand, COALESCE(SUM(g.covered_support_count), 0) AS covered_support_count, CASE WHEN COUNT(g.covered_shippable_count) = COUNT(*) AND SUM(CASE WHEN g.covered_shippable_count > 0 AND g.covered_shippable_quantity IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_shippable_count = 0 THEN 0 ELSE g.covered_shippable_quantity END) ELSE NULL END AS covered_shippable_quantity, CASE WHEN COUNT(g.covered_shippable_count) = COUNT(*) AND SUM(CASE WHEN g.covered_shippable_count > 0 AND g.covered_shippable_demand IS NULL THEN 1 ELSE 0 END) = 0 THEN SUM(CASE WHEN g.covered_shippable_count = 0 THEN 0 ELSE g.covered_shippable_demand END) ELSE NULL END AS covered_shippable_demand, COALESCE(SUM(g.covered_shippable_count), 0) AS covered_shippable_count FROM (SELECT fact.base AS base, fact.category AS category, fact.item AS item, fact.series AS material, COUNT(*) AS records, COALESCE(SUM(fact.daily_demand), 0) AS demand, MAX(fact.stock_date) AS source_date, COALESCE(SUM(fact.inventory), 0) AS inventory, COALESCE(SUM(fact.target), 0) AS target, SUM(CASE WHEN fact.daily_demand IS NULL THEN 1 ELSE 0 END) AS missing_demand, SUM(CASE WHEN fact.target IS NULL THEN 1 ELSE 0 END) AS missing_target, MAX(fact.month) AS target_month, COALESCE(SUM(fact.available), 0) AS available, SUM(CASE WHEN fact.available IS NULL OR fact.available < 0 OR fact.daily_demand IS NULL OR fact.daily_demand < 0 THEN 1 ELSE 0 END) AS invalid, SUM(CASE WHEN fact.inventory >= 0 AND fact.daily_demand >= 0 THEN fact.inventory ELSE NULL END) AS covered_support_quantity, SUM(CASE WHEN fact.inventory >= 0 AND fact.daily_demand >= 0 THEN fact.daily_demand ELSE NULL END) AS covered_support_demand, COUNT(CASE WHEN fact.inventory >= 0 AND fact.daily_demand >= 0 THEN 1 ELSE NULL END) AS covered_support_count, SUM(CASE WHEN fact.available >= 0 AND fact.daily_demand >= 0 THEN fact.available ELSE NULL END) AS covered_shippable_quantity, SUM(CASE WHEN fact.available >= 0 AND fact.daily_demand >= 0 THEN fact.daily_demand ELSE NULL END) AS covered_shippable_demand, COUNT(CASE WHEN fact.available >= 0 AND fact.daily_demand >= 0 THEN 1 ELSE NULL END) AS covered_shippable_count FROM (SELECT m.belong_base AS base, m.category AS category, m.item AS item, m.series AS series, m.stock_date AS stock_date, m.month AS month, m.daily_demand AS daily_demand, m.inventory AS inventory, m.available AS available, m.target AS target, m.stock_source_rows AS stock_source_rows FROM agents_inv_base_sku_day AS m WHERE m.inv_batch_id = :gea_p90001 AND m.inv_variant_id = CONCAT('BASE_STOCK:', :gea_p2) AND m.month = :gea_p1 AND m.stock_date = :gea_p3 AND m.belong_base IS NOT NULL) AS fact WHERE fact.stock_source_rows > 0 GROUP BY fact.base, fact.category, fact.item, fact.series) AS g GROUP BY g.base, g.category, CASE WHEN (:gea_p2002 = TRUE AND (CASE WHEN :gea_p2001 = 'base' THEN CONCAT(g.base, '::', g.category) ELSE g.category END) IN (:gea_p2003)) THEN g.item ELSE NULL END, CASE WHEN ((:gea_p2002 = TRUE AND (CASE WHEN :gea_p2001 = 'base' THEN CONCAT(g.base, '::', g.category) ELSE g.category END) IN (:gea_p2003)) AND :gea_p2004 = TRUE AND (CASE WHEN :gea_p2001 = 'base' THEN CONCAT(g.base, '::', g.category, '::', g.item) ELSE CONCAT(g.category, '::', g.item) END) IN (:gea_p2005)) THEN g.material ELSE NULL END) SELECT COUNT(*) AS total FROM grouped_stock AS g",
+        "parameters": {
+          "gea_p1": "2026-10-01",
+          "gea_p2": "滚动",
+          "gea_p3": "2026-10-13",
+          "gea_p2001": "category",
+          "gea_p2002": false,
+          "gea_p2003": [""],
+          "gea_p2004": false,
+          "gea_p2005": [""],
+          "gea_p90001": "UNPUBLISHED_BATCH"
+        },
+        "includeTotal": false
+      },
+      "resultColumns": ["total"]
+    },
     "source.production-date": {
       "title": "默认进入：最新可用生产日期",
       "grain": ["day"],

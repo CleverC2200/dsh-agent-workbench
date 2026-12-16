@@ -5459,6 +5459,7 @@ export default function Home({
           },
     {
       paused: defaultProductionDate.pending,
+      latestInventory: defaultCalendarCutoff,
       headline: dashboardHeadline,
       drillRequested,
     },

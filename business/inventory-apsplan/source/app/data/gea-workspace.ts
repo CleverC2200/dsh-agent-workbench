@@ -14,6 +14,7 @@ type Input = {
   orderType: string;
   stage?: string;
   comparison?: boolean;
+  latestInventory?: boolean;
   fullCalendarMonth?: boolean;
   summary?: boolean;
   headline?: DashboardHeadline;
@@ -193,6 +194,7 @@ export function createGeaWorkspace(transport: SqlTransport) {
     const [start, end] = bounds,
       kind = input.granularity;
     const allowPreviousStock = !input.comparison;
+    const latestInventory = !!input.latestInventory && !input.comparison && usesConfiguredSql();
     const orderStockShippable =
       usesConfiguredSql() && agentSqlConfig(sqlConfiguration).orderStockShippable === true;
 
@@ -217,6 +219,7 @@ export function createGeaWorkspace(transport: SqlTransport) {
         ]
       : primarySources;
     const values: Row = {
+      latestInventory,
       summary: input.summary,
       headline: input.headline,
       detailMode: input.detailMode,
@@ -299,6 +302,7 @@ export function createGeaWorkspace(transport: SqlTransport) {
           values.version,
           values.order_type,
           allowPreviousStock,
+          latestInventory,
           grouped ? values.productScope : null,
         ]);
         const permissionKey = 'configured:' + key;
@@ -496,7 +500,11 @@ export function createGeaWorkspace(transport: SqlTransport) {
         if (
           usesConfiguredSql() &&
           ['stock', 'shippable'].includes(key) &&
-          !snapshotMatchesDate(rows, end, allowPreviousStock)
+          !snapshotMatchesDate(
+            rows,
+            latestInventory && key === 'stock' ? today() : end,
+            allowPreviousStock,
+          )
         )
           return {
             ...result,
