@@ -331,7 +331,6 @@ export function FreezeProducts({
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState(emptyFilters);
   const [checked, setChecked] = useState<string[]>([]);
-  const [scanStart, setScanStart] = useState(0);
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(10);
   const [pending, setPending] = useState<{
@@ -348,6 +347,7 @@ export function FreezeProducts({
   const dialogTitle = useId();
   const dialogDescription = useId();
   const queryId = useId();
+  const summaryId = useId();
   useEffect(() => {
     if (pending && !dialog.current?.open) dialog.current?.showModal();
   }, [pending]);
@@ -412,10 +412,7 @@ export function FreezeProducts({
                 : stock;
         }
         if (controller.signal.aborted) return;
-        if (!operations) {
-          setScanStart(0);
-          setPage(1);
-        }
+        if (!operations) setPage(1);
         setSnapshot(next);
         setError('');
       } catch (reason) {
@@ -475,8 +472,8 @@ export function FreezeProducts({
   const inspected = statuses?.rows.size ?? 0;
   const remaining = useLiveStatus && inspected < matchingRows.length;
   const hasNext = rows.length > page * size;
-  const statusPending =
-    remaining && !statuses?.failed && !hasNext && inspected < scanStart + size + statusBatchSize;
+  const statusPending = remaining && !statuses?.failed && !hasNext && !writing;
+  const fillingPage = statusPending && rows.length < page * size;
   const uncertain =
     statuses &&
     Array.from(statuses.rows.values()).some(
@@ -487,10 +484,15 @@ export function FreezeProducts({
     () => rows.slice((pageNumber - 1) * size, pageNumber * size),
     [rows, pageNumber, size],
   );
-  const forecastPage = useMemo(
-    () => (data?.managed && !statusPending ? { ...data, rows: visibleRows } : undefined),
-    [data, visibleRows, statusPending],
-  );
+  const forecastKeys =
+    data?.managed && !fillingPage && visibleRows.length
+      ? JSON.stringify(visibleRows.map(stockKey))
+      : undefined;
+  const forecastPage = useMemo(() => {
+    if (!data || !forecastKeys) return;
+    const keys = new Set<string>(JSON.parse(forecastKeys));
+    return { ...data, rows: data.rows.filter((row) => keys.has(stockKey(row))) };
+  }, [data, forecastKeys]);
   const projection = useForecast(forecastPage);
   useEffect(() => {
     if (!data || !readSapStatus || !statusPending) return;
@@ -539,7 +541,7 @@ export function FreezeProducts({
     state !== filters.state ||
     skus.length !== filters.skus.length ||
     skus.some((sku, i) => sku !== filters.skus[i]);
-  const batchDisabled = writing || statusPending || statuses?.failed || filtersChanged;
+  const batchDisabled = writing || fillingPage || statuses?.failed || filtersChanged;
   const eligible = new Map<string, ReturnType<typeof freezeGroups>>();
   if (showBatch && !batchDisabled) {
     for (const row of visibleRows) {
@@ -574,7 +576,6 @@ export function FreezeProducts({
     setQuery('');
     setState('');
     setSapRead(undefined);
-    setScanStart(0);
     setFilters(emptyFilters);
     setPage(1);
   };
@@ -675,7 +676,6 @@ export function FreezeProducts({
       setAttempt((current) => current + 1);
     }
     setSapRead(undefined);
-    setScanStart(0);
     setFilters({ base, skus, state });
     setPage(1);
   };
@@ -763,49 +763,29 @@ export function FreezeProducts({
           </button>
         )}
       </div>
-      <p>
-        {data && <>库存快照 {data.date} · </>}
-        {data?.plan && (
-          <>
-            计划 {data.plan.month.slice(0, 7)} {data.plan.version} ·{' '}
-          </>
-        )}
-        {data?.threshold != null && (
-          <>
-            {data.businessDate} 展望周转 ≥ {data.threshold} 天，含周转缺失项。{' '}
-          </>
-        )}
-        {data?.managed
-          ? '仅显示 SAP 状态为空（未冻结）或 04（已冻结）的产品。'
-          : operations
-            ? 'SAP 冻结和解冻记录'
-            : 'SAP 状态只读查询。'}
-        {!!batch?.issueCount && ` · ${batch.issueCount} 条候选物料处理失败`}
-      </p>
+      {data && (
+        <p id={summaryId}>
+          库存快照 {data.date}
+          {data.plan && (
+            <>
+              {' '}
+              · 计划 {data.plan.month.slice(0, 7)} {data.plan.version}
+            </>
+          )}
+          {data.threshold != null && (
+            <>
+              {' '}
+              · {data.businessDate} 展望周转 ≥ {data.threshold} 天，含周转缺失项。
+            </>
+          )}
+          {!data.managed && (operations ? ' · SAP 冻结和解冻记录' : ' · SAP 状态只读查询')}
+          {!!batch?.issueCount && ` · ${batch.issueCount} 条候选物料处理失败`}
+        </p>
+      )}
       <div role="status">
         {notice && <p>{notice}</p>}
-        {remaining && !statusPending && !statuses?.failed && !hasNext && (
-          <p>
-            已核对 {inspected} 条候选，另有产品待核对。{' '}
-            <button type="button" onClick={() => setScanStart(inspected)}>
-              继续查询
-            </button>
-          </p>
-        )}
-        {showBatch && (
-          <p>
-            {filtersChanged ? (
-              '筛选条件已变化，请重新查询。'
-            ) : (
-              <>
-                本页已选 {selected.length} 行，可冻结 {selectedItems.freeze.length} 条、可解冻{' '}
-                {selectedItems.unfreeze.length} 条工厂物料记录。翻页或重新查询将清空勾选。
-              </>
-            )}
-          </p>
-        )}
-        {statuses?.failed && <p>SAP 状态查询失败，可重新点击查询。</p>}
-        {uncertain && <p>部分 SAP 状态无法确认，已隐藏相关产品。请点击查询重试。</p>}
+        {showBatch && selected.length > 0 && <p>本页已选 {selected.length} 行</p>}
+        {statuses?.failed && <p>SAP 状态查询失败，请重新查询。</p>}
       </div>
       {failures.length > 0 && (
         <div role="alert">
@@ -822,9 +802,9 @@ export function FreezeProducts({
         tabIndex={0}
         role="region"
         aria-label="周转产品明细，可横向滚动"
-        aria-busy={loading || statusPending}
+        aria-busy={loading || fillingPage}
       >
-        <table>
+        <table aria-describedby={data ? summaryId : undefined}>
           <thead>
             <tr>
               {[
@@ -996,6 +976,14 @@ export function FreezeProducts({
             </p>
           )
         ))}
+      <div role="status">
+        {statusPending &&
+          visibleRows.length > 0 &&
+          (fillingPage ? '正在加载本页…' : '正在检查下一页…')}
+        {uncertain && !statusPending && !statuses?.failed && (
+          <p>部分 SAP 状态无法确认，相关产品未显示。</p>
+        )}
+      </div>
       {data && (
         <DataPagination
           ariaLabel="周转产品分页"
@@ -1004,12 +992,8 @@ export function FreezeProducts({
           totalCount={remaining ? null : rows.length}
           hasNext={hasNext}
           pageSizeOptions={[10, 20, 50]}
-          onPageChange={(next: number) => {
-            setScanStart(inspected);
-            setPage(next);
-          }}
+          onPageChange={setPage}
           onPageSizeChange={(next: number) => {
-            setScanStart(inspected);
             setSize(next);
             setPage(1);
           }}
