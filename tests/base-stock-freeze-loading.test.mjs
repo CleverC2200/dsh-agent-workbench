@@ -151,12 +151,13 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
     assert.equal(confirm.open, false);
   }
   assert.deepEqual(writes, ['unfreeze']);
+  const allBases = ['华东', '华南', '西南', '遂平', '郑州'];
   const liveCatalog = async () => ({ mode: 'turnover', visible: true, managed: true });
   await act(async () =>
     root.render(
       React.createElement(mod.exports.FreezeProducts, {
         key: 'managed',
-        bases: ['华东'],
+        bases: allBases,
         sapCatalog: liveCatalog,
         readSapStatus,
         changeSapStatus,
@@ -165,12 +166,14 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
     ),
   );
   const latest = calls.at(-1);
+  assert.deepEqual(latest.bases, allBases);
   assert.equal(latest.options.managed, true);
   assert.equal(latest.options.skuFilter, undefined);
   assert.equal(latest.options.includeBelowThreshold, false);
   const rows = Array.from({ length: 25 }, (_, i) => ({
     ...product,
-    sku: String(20000000 + i),
+    base: allBases[Math.floor(i / 5)],
+    sku: String(20000000 + (i % 5)),
     inventory: i === 0 ? null : 200,
     target: 100,
     targetDays: 10,
@@ -178,9 +181,25 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
     days: i < 3 ? null : 25,
   }));
   await act(async () =>
-    latest.resolve({ rows, threshold: 20, date: '2026-12-15', businessDate: '2026-12-15' }),
+    latest.resolve({
+      rows,
+      threshold: 20,
+      date: '2026-12-14',
+      businessDate: '2026-12-15',
+      plan: { month: '2026-12-01', version: '按基地选版' },
+    }),
   );
-  assert.match(document.body.textContent, /展望周转 ≥ 20 天/);
+  const table = document.querySelector('.freeze-scroll > table');
+  const summary = document.getElementById(table.getAttribute('aria-describedby'));
+  assert.ok(
+    summary && summary.compareDocumentPosition(table) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  assert.match(
+    summary.textContent,
+    /库存快照 2026-12-14 · 计划 2026-12 按基地选版 · 2026-12-15 展望周转 ≥ 20 天，含周转缺失项。/,
+  );
+  assert.doesNotMatch(document.body.textContent, /仅显示 SAP 状态|继续查询|本页已选 0 行/);
+  assert.equal(document.querySelector('select[name=base]').value, '');
   assert.match(document.body.textContent, /缺库存记录 · 按规则不可下单/);
   assert.match(document.body.textContent, /缺有效需求计划 · 按规则不可下单/);
   assert.match(document.body.textContent, /日均需求为零 · 按规则不可下单/);
@@ -190,6 +209,7 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
   assert.equal(pagination.at(-1).hasNext, true);
   await act(async () => pagination.at(-1).onPageChange(2));
   assert.equal(pagination.at(-1).totalCount, 25);
+  assert.deepEqual(forecasts.at(-1), rows.slice(10, 20));
   await act(async () => pagination.at(-1).onPageChange(3));
   assert.deepEqual(forecasts.at(-1), rows.slice(20));
   assert.equal(document.querySelectorAll('tbody button.freeze-action').length, 5);
