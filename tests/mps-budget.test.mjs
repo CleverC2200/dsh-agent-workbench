@@ -69,8 +69,8 @@ test('SKU budget and income reconcile to the company query and use one contempor
     ('20261130','C3','C',90),('20261130','C1',NULL,40),('20261201','C1','A',9999);
     INSERT INTO agents_dim_product_list_mi VALUES
     ('2026-10-01','A','上一月','OLD'),('2026-11-01','A','水饺','G'),('2026-11-30','A','水饺','G'),
-    ('2026-12-01','A','未来分类','NEW'),('2026-10-01','B','汤圆','B'),
-    ('2026-11-01','C','点心','C'),('2026-11-02','C','汤圆','C');`);
+    ('2026-12-01','A','未来分类','NEW'),('2026/10/01','B','汤圆','B'),
+    ('2026-11-01','C','点心','C'),('2026/11/02','C','汤圆','C');`);
   const scope = { gea_p1: '202611', gea_p3: '2026-11-30', gea_p4: '20261101', gea_p5: '20261201' };
   const rows = db.prepare(config.queries['budget-skus.detail'].request.sql).all({
     ...scope,

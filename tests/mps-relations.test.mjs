@@ -1,6 +1,8 @@
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import {
+  latestTransferSnapshot,
   relationRecords,
   readRelations,
   readPlanRelations,
@@ -241,6 +243,33 @@ test('source series and categories remain missing even when the exact product is
   assert.deepEqual(result.transfers[0].pending, []);
 });
 
+test('调拨按统一日期选最新快照，分页计数一致且非法日期仍报错', (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(`CREATE TABLE agents_dim_transfer_direction_mi (
+    stat_period TEXT, material_code TEXT, sap_category TEXT, old_category TEXT,
+    production_category TEXT, material_name TEXT, series TEXT, target_base TEXT,
+    transfer_tag TEXT, transfer_direction TEXT, update_time TEXT
+  );
+  INSERT INTO agents_dim_transfer_direction_mi (stat_period, material_code) VALUES
+    ('2026/11/26','OLD'), ('2026/12/15','A'), ('2026-12-15','A'), ('2026-12-15','B');`);
+  const count = db.prepare(config.queries['transfers.count'].request.sql);
+  const detail = db.prepare(config.queries['transfers.detail'].request.sql);
+  const page = (offset) => detail.all({ gea_p98: 1, gea_p99: offset });
+  assert.equal(count.get().total, 2);
+  const snapshot = latestTransferSnapshot([...page(0), ...page(1)]);
+  assert.equal(snapshot.period, '2026-12-15');
+  assert.deepEqual(
+    snapshot.rows.map((row) => [row.material_code, row.source_rows]),
+    [
+      ['A', 2],
+      ['B', 1],
+    ],
+  );
+  db.exec("INSERT INTO agents_dim_transfer_direction_mi (stat_period) VALUES ('2027/02/29')");
+  assert.throws(() => latestTransferSnapshot(page(0)), /调拨关系来源日期无效/);
+});
+
 test('求解只读取最新调拨快照，三个需求月共用并拒绝混合来源日期', async () => {
   const periods = [];
   let mixedPeriods = false;
@@ -276,8 +305,6 @@ test('求解只读取最新调拨快照，三个需求月共用并拒绝混合�
     ['2026-11'],
   );
   assert.ok(periods.every((period) => period === undefined));
-  assert.match(config.queries['transfers.detail'].request.sql, /MAX\(stat_period\)/);
-  assert.match(config.queries['transfers.count'].request.sql, /MAX\(stat_period\)/);
   latestPeriod = '2026-11-26';
   const daily = await readPlanRelations(config, execute, months);
   assert.equal(daily.transferSourcePeriod, latestPeriod);
