@@ -988,4 +988,42 @@ FROM (VALUES ('A','月初','20271225',0),('B','月初','20271225',0),('B','纠�
     ],
   );
   assert.equal(run('.count').get(params).total, rows.length);
+  const withUndated = fixture.replace(
+    "('A','纠偏','20280121',900)",
+    "('A','纠偏','20280121',900),('B','纠偏',NULL,150),('C','月初',NULL,200)",
+  );
+  const query = (source) =>
+    db
+      .prepare(config.queries['snapshot.turnover-stock'].request.sql.replace(/^WITH\s+/i, source))
+      .all({ ...params, gea_p20: 200, gea_p21: 0 });
+  assert.deepEqual(query(withUndated), rows);
+  const single =
+    fixture.slice(0, fixture.lastIndexOf('FROM (VALUES')) +
+    `FROM (VALUES
+  ('A','纠偏','20280118',210),('A','纠偏',NULL,0),('B','纠偏',NULL,100),
+  ('B','纠偏',NULL,100),('C','纠偏','',0),('B','月初','20271225',900)) AS x
+), `;
+  assert.deepEqual(
+    query(single).map((r) => [r.sku, r.monthly_demand]),
+    [
+      ['A', 310],
+      ['B', 200],
+      ['C', 100],
+    ],
+  );
+  const forecastSql = config.queries['forecast.plan'].request.sql;
+  const plan = db.prepare(forecastSql.replace(/^WITH\s+/i, single)).all({
+    gea_p1: params.gea_p8,
+    gea_p2: '华东',
+    gea_p3: params.gea_p9,
+    gea_p4: 'B',
+    gea_p5: '华东:B',
+  });
+  assert.equal(plan.find((r) => r.version_name === '纠偏').monthly_demand, 200);
+  assert.equal(
+    query(single.replace("('B','纠偏',NULL,100)", "('B','纠偏',NULL,90)")).find(
+      (r) => r.sku === 'B',
+    ).monthly_demand,
+    null,
+  );
 });

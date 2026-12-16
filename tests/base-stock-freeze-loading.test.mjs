@@ -171,12 +171,19 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
   const rows = Array.from({ length: 25 }, (_, i) => ({
     ...product,
     sku: String(20000000 + i),
-    days: 25,
+    inventory: i === 0 ? null : 200,
+    target: 100,
+    targetDays: 10,
+    demand: i === 1 ? 0 : i === 2 ? null : 8,
+    days: i < 3 ? null : 25,
   }));
   await act(async () =>
     latest.resolve({ rows, threshold: 20, date: '2026-12-15', businessDate: '2026-12-15' }),
   );
   assert.match(document.body.textContent, /展望周转 ≥ 20 天/);
+  assert.match(document.body.textContent, /缺库存记录 · 按规则不可下单/);
+  assert.match(document.body.textContent, /缺有效需求计划 · 按规则不可下单/);
+  assert.match(document.body.textContent, /日均需求为零 · 按规则不可下单/);
   assert.equal(document.querySelectorAll('button.freeze-action').length, 10);
   assert.deepEqual(forecasts.at(-1), rows.slice(0, 10));
   assert.equal(pagination.at(-1).totalCount, 25);

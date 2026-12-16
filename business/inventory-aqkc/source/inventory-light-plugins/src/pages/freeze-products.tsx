@@ -152,6 +152,20 @@ function useForecast(data?: ReadySnapshot) {
     retry: () => retry((n) => n + 1),
   };
 }
+function turnoverIssues(row: Candidate) {
+  const reasons: string[] = [];
+  if (row.days == null) {
+    if (row.inventory == null) reasons.push('缺库存记录');
+    if (row.demand == null) reasons.push('缺有效需求计划');
+    else if (row.demand === 0) reasons.push('日均需求为零');
+    if (!reasons.length) reasons.push('当前周转天数缺失');
+  }
+  if (row.targetDays == null) {
+    reasons.push(row.target == null ? '缺目标库存' : '目标日均计划量无效');
+  }
+  return reasons;
+}
+
 function ForecastChart({
   row,
   projection,
@@ -161,6 +175,7 @@ function ForecastChart({
 }) {
   const details = useRef<HTMLDialogElement>(null);
   const title = useId();
+  const issues = turnoverIssues(row);
   const future = projection.state?.result?.get(productKey(row));
   const values = [row.days, ...(future?.slice(0, 3).map((d) => d.days) ?? [null, null, null])];
   const max = Math.max(1, ...values.map((v) => v ?? 0));
@@ -198,6 +213,7 @@ function ForecastChart({
         <p>
           {row.name} · 当前库存 {format(row.inventory)} 件 · 当前周转 {format(row.days)} 天
         </p>
+        {issues.length > 0 && <p>无法计算的原因 · {issues.join('、')}</p>}
         {row.version && row.monthlyDemand != null && (
           <p>
             本基地{row.version}版 · 月度需求加 50% 调拨需求 {format(row.monthlyDemand)} 件 ÷{' '}
@@ -222,7 +238,12 @@ function ForecastChart({
               计划月自然天数计算。按 SAP 基本完成日计排产，现有调入基地的在途总量仅在第 1
               天计入，后续逐日结转。缺少计划、日均计划量为零或净库存为负时不显示周转天数。
             </p>
-            <div className="forecast-grid">
+            <div
+              className="forecast-grid"
+              role="region"
+              aria-label="未来十天预测明细，可横向滚动"
+              tabIndex={0}
+            >
               <table aria-label="未来十天预测明细">
                 <thead>
                   <tr>
@@ -916,7 +937,7 @@ export function FreezeProducts({
                   <td>{row.frozenAt ? timeFormat.format(new Date(row.frozenAt)) : '—'}</td>
                   <td>
                     {row.days == null || row.targetDays == null ? (
-                      <div>周转天数缺失 · 按规则不可下单</div>
+                      <div>{turnoverIssues(row)[0]} · 按规则不可下单</div>
                     ) : null}
                     {useLiveStatus ? (
                       <SapStatusCell

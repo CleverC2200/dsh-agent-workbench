@@ -15,28 +15,42 @@ const bases = new Map([
   ['5001', '遂平'],
   ['S101', '郑州'],
 ]);
-const candidatesSql = `WITH plan_revisions AS (
- SELECT t.belong_base AS base,
- MAX(CASE WHEN t.inventory_version=:gea_p10 THEN t.start_date END) AS preferred_date,
- MAX(CASE WHEN t.inventory_version=:gea_p11 THEN t.start_date END) AS fallback_date
+const candidatesSql = `WITH plan_dates AS (
+ SELECT t.belong_base AS base,t.year_month AS plan_month,t.inventory_version AS version_name,
+ t.material_code AS sku, MIN(NULLIF(TRIM(t.start_date),'')) AS first_date,
+ MAX(NULLIF(TRIM(t.start_date),'')) AS last_date,
+ MAX(CASE WHEN t.start_date <> '' AND t.start_date <= :gea_p9 THEN t.start_date END) AS active_date
  FROM agents_scm_goods_inventory_turnover_data_m AS t
- WHERE t.year_month=:gea_p8 AND t.belong_base IN (:gea_p1)
- AND t.start_date <> '' AND t.start_date <= :gea_p9 AND NULLIF(TRIM(t.material_code), '') IS NOT NULL
- AND t.inventory_version IN (:gea_p10,:gea_p11)
- GROUP BY t.belong_base
+ WHERE t.year_month=:gea_p8 AND t.belong_base IN (:gea_p1) AND t.inventory_version IN (:gea_p10,:gea_p11)
+ AND NULLIF(TRIM(t.material_code),'') IS NOT NULL
+ GROUP BY t.belong_base,t.year_month,t.inventory_version,t.material_code
+), revisions AS (
+ SELECT k.base AS base,k.plan_month AS plan_month,k.version_name AS version_name,
+ MAX(k.active_date) AS revision,CASE WHEN MIN(k.first_date)=MAX(k.last_date) THEN 1 ELSE 0 END AS single_date
+ FROM plan_dates AS k
+ GROUP BY k.base,k.plan_month,k.version_name HAVING MAX(k.active_date) IS NOT NULL
+), eligible_skus AS (
+ SELECT k.base AS base,k.plan_month AS plan_month,k.version_name AS version_name,k.sku AS sku,k.active_date AS active_date
+ FROM plan_dates AS k INNER JOIN revisions AS r
+ ON k.base=r.base AND k.plan_month=r.plan_month AND k.version_name=r.version_name
+ WHERE k.active_date=r.revision OR (k.last_date IS NULL AND r.single_date=1)
 ), selected_plan AS (
- SELECT r.base AS base, CASE WHEN r.preferred_date IS NOT NULL THEN :gea_p10 ELSE :gea_p11 END AS plan_version,
- COALESCE(r.preferred_date,r.fallback_date) AS revision FROM plan_revisions AS r
+ SELECT r.base AS base,CASE WHEN MAX(CASE WHEN r.version_name=:gea_p10 THEN 1 ELSE 0 END)=1
+ THEN :gea_p10 ELSE :gea_p11 END AS plan_version FROM revisions AS r GROUP BY r.base
 ), inputs AS (
- SELECT t.belong_base AS base,t.material_code AS sku,CASE WHEN t.inventory_version = '月初' THEN t.main_sales_plan_v1
+ SELECT k.base AS base,k.sku AS sku,
+ CASE WHEN t.inventory_version = '月初' THEN t.main_sales_plan_v1
       WHEN t.inventory_version = '纠偏' THEN t.main_sales_plan_adj
       WHEN t.inventory_version = '滚动' THEN t.roll_sales_plan ELSE NULL END AS sales_plan,
     CASE WHEN t.inventory_version = '月初' THEN t.transfer_out_plan_v1
       WHEN t.inventory_version = '纠偏' THEN t.transfer_out_plan_adj
       WHEN t.inventory_version = '滚动' THEN t.transfer_out_plan_roll ELSE NULL END AS transfer_plan
- FROM agents_scm_goods_inventory_turnover_data_m AS t INNER JOIN selected_plan AS v
- ON t.belong_base=v.base AND t.inventory_version=v.plan_version AND t.start_date=v.revision
- WHERE t.year_month=:gea_p8 AND t.belong_base IN (:gea_p1) AND t.material_code IN (:gea_p2)
+ FROM eligible_skus AS k INNER JOIN selected_plan AS v
+ ON k.base=v.base AND k.version_name=v.plan_version AND k.sku IN (:gea_p2)
+ INNER JOIN agents_scm_goods_inventory_turnover_data_m AS t
+ ON t.belong_base=k.base AND t.year_month=k.plan_month AND t.inventory_version=k.version_name
+ AND t.material_code=k.sku AND (t.start_date=k.active_date OR (k.active_date IS NULL AND NULLIF(TRIM(t.start_date),'') IS NULL))
+ AND t.year_month=:gea_p8 AND t.belong_base IN (:gea_p1)
 ), demand_plan AS (
  SELECT i.base AS base,i.sku AS sku, CASE WHEN MIN(COALESCE(i.sales_plan,0))=MAX(COALESCE(i.sales_plan,0))
  AND MIN(COALESCE(i.transfer_plan,0))=MAX(COALESCE(i.transfer_plan,0))
