@@ -33,7 +33,11 @@ async function openList(t, count = 12) {
           if(window.incomplete) return [];
           return items.map(row=>({...row,plants:status(row)}));
         }}
-        changeSapStatus={(...args)=>window.changes.push(args)} />)
+        changeSapStatus={async (action,item)=>{
+          window.changes.push([action,item.plant,item.sku]);
+          if(item.plant==='S101') throw new Error('模拟工厂失败');
+          return {...item,kind:'updated',code:action==='freeze'?'04':''};
+        }} />)
     `,
       loader: 'tsx',
       resolveDir: process.cwd(),
@@ -108,9 +112,9 @@ test('多 SKU 查询仅勾选本页已确认且有权限的冻结工厂，取消
   const page = await openList(t);
   const query = page.getByRole('button', { name: '查询', exact: true });
   const batch = page.getByRole('button', { name: '批量解冻' });
-  const checks = page.getByRole('checkbox');
-  await expect(page.locator('button.freeze-action').first()).toBeVisible();
-  await expect(batch).toHaveCount(0);
+  const checks = page.locator('tbody').getByRole('checkbox');
+  await expect(page.locator('tbody button.freeze-action').first()).toBeVisible();
+  await expect(batch).toBeDisabled();
   const sku = page.getByLabel('产品编码', { exact: true });
   const rows = page.locator('.freeze-products tbody tr');
   await expect(page.locator('.freeze-products input[list], .freeze-products datalist')).toHaveCount(
@@ -133,7 +137,7 @@ test('多 SKU 查询仅勾选本页已确认且有权限的冻结工厂，取消
   await query.click();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('10000002');
-  await expect(batch).toHaveCount(0);
+  await expect(batch).toBeDisabled();
   await page.getByRole('button', { name: '重置' }).click();
   await expect(sku).toHaveValue('');
   await expect(rows).toHaveCount(10);
@@ -142,7 +146,8 @@ test('多 SKU 查询仅勾选本页已确认且有权限的冻结工厂，取消
   await query.click();
   await expect(checks).toHaveCount(10);
   await expect(batch).toBeDisabled();
-  for (const i of [2, 3]) await expect(checks.nth(i)).toBeDisabled();
+  await expect(checks.nth(2)).toBeEnabled();
+  await expect(checks.nth(3)).toBeDisabled();
   await checks.first().check();
   await checks.nth(1).check();
   await expect(batch).toHaveCSS('background-color', 'rgb(255, 255, 255)');
@@ -165,7 +170,7 @@ test('多 SKU 查询仅勾选本页已确认且有权限的冻结工厂，取消
   await expect(batch).toBeDisabled();
   await expect(page.locator('progress')).toHaveCount(0);
   await expect(page.locator('[aria-current="page"]')).toHaveCSS('justify-content', 'center');
-  await expect(page.locator('button[data-action="freeze"]').first()).toHaveCSS(
+  await expect(page.locator('tbody button[data-action="freeze"]').first()).toHaveCSS(
     'background-color',
     'rgb(221, 18, 60)',
   );
@@ -180,4 +185,78 @@ test('多 SKU 查询仅勾选本页已确认且有权限的冻结工厂，取消
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('10000004');
   expect(await page.evaluate(() => window.changes)).toEqual([]);
+});
+
+test('默认列表全选限当前页，批量操作按工厂状态分组，选中和取消均不写入', async (t) => {
+  const page = await openList(t);
+  const all = page.getByRole('checkbox', { name: '全选本页可操作产品' });
+  const freeze = page.getByRole('button', { name: '批量冻结', exact: true });
+  const unfreeze = page.getByRole('button', { name: '批量解冻', exact: true });
+  const one = page.getByRole('checkbox', { name: '选择 郑州 10000004' });
+  await expect(all).toBeEnabled();
+  await expect(freeze).toBeDisabled();
+  await one.focus();
+  await page.keyboard.press('Space');
+  await expect(all).toHaveJSProperty('indeterminate', true);
+  await expect(freeze).toBeEnabled();
+  await expect(unfreeze).toBeDisabled();
+  await all.check();
+  await expect(all).toBeChecked();
+  await expect(page.locator('tbody input:checked')).toHaveCount(9);
+  await expect(page.getByText(/本页已选 9 行/)).toBeVisible();
+  await freeze.click();
+  const dlg = page.getByRole('dialog');
+  await expect(dlg).toContainText('确认冻结');
+  await expect(dlg.getByRole('listitem')).toHaveCount(1);
+  await expect(dlg).toContainText('3001 / 10000004');
+  await page.keyboard.press('Escape');
+  await expect(freeze).toBeFocused();
+  await unfreeze.click();
+  await expect(dlg).toContainText('确认解冻');
+  await expect(dlg.getByRole('listitem')).toHaveCount(9);
+  await expect(dlg).toContainText('S101 / 10000002');
+  await expect(dlg).not.toContainText(/1000000[345]|10000012/);
+  await dlg.getByRole('button', { name: '取消' }).click();
+  await all.uncheck();
+  await expect(freeze).toBeDisabled();
+  await expect(unfreeze).toBeDisabled();
+  await page.setViewportSize({ width: 530, height: 840 });
+  await expect(all).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(await page.evaluate(() => window.changes)).toEqual([]);
+});
+
+test('本地模拟批量确认只提交对应方向，每个工厂只提交一次，逐条反馈失败', async (t) => {
+  const page = await openList(t);
+  const all = page.getByRole('checkbox', { name: '全选本页可操作产品' });
+  const sku = page.getByLabel('产品编码', { exact: true });
+  await sku.fill('10000002，10000002、10000004');
+  await sku.press('Enter');
+  await expect(page.locator('tbody tr')).toHaveCount(2);
+  for (const action of ['解冻', '冻结']) {
+    await all.check();
+    await page.getByRole('button', { name: '批量' + action }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog
+      .locator('button')
+      .last()
+      .evaluate((button) => {
+        button.click();
+        button.click();
+      });
+    await expect(dialog).not.toBeVisible();
+    await expect(
+      page.getByText(action + '成功 1 条，失败 ' + (action === '冻结' ? 0 : 1) + ' 条。', {
+        exact: true,
+      }),
+    ).toBeVisible();
+    if (action === '解冻')
+      await expect(page.getByRole('alert')).toContainText('S101 / 10000002 · 模拟工厂失败');
+    await expect(all).not.toBeChecked();
+  }
+  expect(await page.evaluate(() => window.changes)).toEqual([
+    ['unfreeze', '3001', '10000002'],
+    ['unfreeze', 'S101', '10000002'],
+    ['freeze', '3001', '10000004'],
+  ]);
 });

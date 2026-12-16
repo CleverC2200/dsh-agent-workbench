@@ -533,27 +533,31 @@ export function FreezeProducts({
   }, [data, readSapStatus, statusPending, matchingRows, inspected, statuses]);
   const skus = [...new Set(tokens(query))];
   const loading = bases.length ? !data && !error : scopeLoading;
-  const showBatch = Boolean(
-    data?.managed && changeSapStatus && useLiveStatus && filters.skus.length > 1,
-  );
+  const showBatch = Boolean(data?.managed && changeSapStatus && useLiveStatus);
   const filtersChanged =
     base !== filters.base ||
     state !== filters.state ||
     skus.length !== filters.skus.length ||
     skus.some((sku, i) => sku !== filters.skus[i]);
   const batchDisabled = writing || statusPending || statuses?.failed || filtersChanged;
-  const eligible = new Map<string, FreezeItem[]>();
+  const eligible = new Map<string, ReturnType<typeof freezeGroups>>();
   if (showBatch && !batchDisabled) {
     for (const row of visibleRows) {
-      if (!filters.skus.includes(row.sku)) continue;
       const key = stockKey(row);
-      const group = freezeGroups(row, statuses?.rows.get(key)?.plants).find(
-        (group) => group.action === 'unfreeze',
-      );
-      if (group) eligible.set(key, group.items);
+      const groups = freezeGroups(row, statuses?.rows.get(key)?.plants);
+      if (groups.length) eligible.set(key, groups);
     }
   }
-  const checkedItems = checked.flatMap((key) => eligible.get(key) ?? []);
+  const selected = checked.filter((key) => eligible.has(key));
+  const selectedItems: Record<FreezeAction, FreezeItem[]> = { freeze: [], unfreeze: [] };
+  for (const key of selected) {
+    for (const group of eligible.get(key) ?? []) selectedItems[group.action].push(...group.items);
+  }
+  const selectAll = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAll.current)
+      selectAll.current.indeterminate = selected.length > 0 && selected.length < eligible.size;
+  }, [selected.length, eligible.size, showBatch]);
   useEffect(() => {
     setChecked([]);
   }, [data, filters, pageNumber, size, filtersChanged, writing]);
@@ -590,28 +594,36 @@ export function FreezeProducts({
     setNotice('');
     setFailures([]);
     try {
-      const receipts = operations
+      const receipts: FreezeReceipt[] = operations
         ? await operations.change({ batchDay, action, items })
-        : await Promise.all(
-            items.map(async ({ base, plant, sku }): Promise<FreezeReceipt> => {
-              try {
-                if (!base || !changeSapStatus) throw Error('缺少 SAP 工厂授权');
-                return await changeSapStatus(
-                  action,
-                  { base, plant, sku },
-                  AbortSignal.timeout(20000),
-                );
-              } catch (error) {
-                return {
-                  kind: 'failed',
-                  plant,
-                  sku,
-                  message: error instanceof Error ? error.message : 'SAP 未返回结果',
-                };
-              }
-            }),
+        : [];
+      if (!operations) {
+        for (let start = 0; start < items.length; start += 4) {
+          const results = await Promise.all(
+            items
+              .slice(start, start + 4)
+              .map(async ({ base, plant, sku }): Promise<FreezeReceipt> => {
+                try {
+                  if (!base || !changeSapStatus) throw Error('缺少 SAP 工厂授权');
+                  return await changeSapStatus(
+                    action,
+                    { base, plant, sku },
+                    AbortSignal.timeout(20000),
+                  );
+                } catch (error) {
+                  return {
+                    kind: 'failed',
+                    plant,
+                    sku,
+                    message: error instanceof Error ? error.message : 'SAP 未返回结果',
+                  };
+                }
+              }),
           );
-      if (!operations) setSapRead(undefined);
+          receipts.push(...results);
+        }
+        setSapRead(undefined);
+      }
       const byItem = new Map(receipts.map((receipt) => [keyOf(receipt), receipt]));
       const nextFailures = items.flatMap((entry) => {
         const receipt = byItem.get(keyOf(entry));
@@ -728,17 +740,19 @@ export function FreezeProducts({
         <button type="button" onClick={reset}>
           重置
         </button>
-        {showBatch && (
-          <button
-            type="button"
-            className="freeze-action"
-            data-action="unfreeze"
-            disabled={!checkedItems.length}
-            onClick={() => confirm('unfreeze', checkedItems)}
-          >
-            批量解冻
-          </button>
-        )}
+        {showBatch &&
+          (['freeze', 'unfreeze'] as const).map((action) => (
+            <button
+              key={action}
+              type="button"
+              className="freeze-action"
+              data-action={action}
+              disabled={!selectedItems[action].length}
+              onClick={() => confirm(action, selectedItems[action])}
+            >
+              批量{actionLabel[action]}
+            </button>
+          ))}
         {filters.skus.length > 1 && !data?.managed && (
           <button
             type="button"
@@ -780,9 +794,14 @@ export function FreezeProducts({
         )}
         {showBatch && (
           <p>
-            {filtersChanged
-              ? '筛选条件已变化，请重新查询。'
-              : '仅可勾选本页精确匹配且有权解冻的已冻结产品，翻页或重新查询将清空勾选。'}
+            {filtersChanged ? (
+              '筛选条件已变化，请重新查询。'
+            ) : (
+              <>
+                本页已选 {selected.length} 行，可冻结 {selectedItems.freeze.length} 条、可解冻{' '}
+                {selectedItems.unfreeze.length} 条工厂物料记录。翻页或重新查询将清空勾选。
+              </>
+            )}
           </p>
         )}
         {statuses?.failed && <p>SAP 状态查询失败，可重新点击查询。</p>}
@@ -823,7 +842,24 @@ export function FreezeProducts({
                 '操作',
               ].map((h) => (
                 <th key={h} scope="col">
-                  {h}
+                  {showBatch && h === '基地' ? (
+                    <label className="freeze-select">
+                      <input
+                        ref={selectAll}
+                        type="checkbox"
+                        className="freeze-check"
+                        aria-label="全选本页可操作产品"
+                        disabled={!eligible.size}
+                        checked={eligible.size > 0 && selected.length === eligible.size}
+                        onChange={(event) =>
+                          setChecked(event.currentTarget.checked ? [...eligible.keys()] : [])
+                        }
+                      />
+                      {h}
+                    </label>
+                  ) : (
+                    h
+                  )}
                 </th>
               ))}
             </tr>
@@ -835,23 +871,27 @@ export function FreezeProducts({
               visibleRows.map((row) => (
                 <tr key={row.plant ? keyOf(row) : JSON.stringify([row.base, row.sku])}>
                   <th scope="row">
-                    {showBatch && (
-                      <input
-                        className="freeze-check"
-                        type="checkbox"
-                        aria-label={`选择解冻 ${row.base} ${row.sku}`}
-                        disabled={!eligible.has(stockKey(row))}
-                        checked={eligible.has(stockKey(row)) && checked.includes(stockKey(row))}
-                        onChange={(event) => {
-                          const key = stockKey(row);
-                          const on = event.currentTarget.checked;
-                          setChecked((current) =>
-                            on ? [...current, key] : current.filter((value) => value !== key),
-                          );
-                        }}
-                      />
+                    {showBatch ? (
+                      <label className="freeze-select">
+                        <input
+                          className="freeze-check"
+                          type="checkbox"
+                          aria-label={`选择 ${row.base} ${row.sku}`}
+                          disabled={!eligible.has(stockKey(row))}
+                          checked={eligible.has(stockKey(row)) && checked.includes(stockKey(row))}
+                          onChange={(event) => {
+                            const key = stockKey(row);
+                            const on = event.currentTarget.checked;
+                            setChecked((current) =>
+                              on ? [...current, key] : current.filter((value) => value !== key),
+                            );
+                          }}
+                        />
+                        {row.base}
+                      </label>
+                    ) : (
+                      row.base
                     )}
-                    {row.base}
                   </th>
                   <td>{row.sku}</td>
                   <td>{row.name || '—'}</td>

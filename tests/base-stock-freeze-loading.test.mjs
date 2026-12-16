@@ -143,7 +143,7 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
   };
   const buttons = confirm.querySelectorAll('button');
   for (const button of buttons) {
-    await act(async () => document.querySelector('button.freeze-action').click());
+    await act(async () => document.querySelector('tbody button.freeze-action').click());
     assert.equal(confirm.open, true);
     assert.equal(button.type, 'button');
     assert.deepEqual(writes, []);
@@ -184,7 +184,7 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
   assert.match(document.body.textContent, /缺库存记录 · 按规则不可下单/);
   assert.match(document.body.textContent, /缺有效需求计划 · 按规则不可下单/);
   assert.match(document.body.textContent, /日均需求为零 · 按规则不可下单/);
-  assert.equal(document.querySelectorAll('button.freeze-action').length, 10);
+  assert.equal(document.querySelectorAll('tbody button.freeze-action').length, 10);
   assert.deepEqual(forecasts.at(-1), rows.slice(0, 10));
   assert.equal(pagination.at(-1).totalCount, null);
   assert.equal(pagination.at(-1).hasNext, true);
@@ -192,6 +192,6 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
   assert.equal(pagination.at(-1).totalCount, 25);
   await act(async () => pagination.at(-1).onPageChange(3));
   assert.deepEqual(forecasts.at(-1), rows.slice(20));
-  assert.equal(document.querySelectorAll('button.freeze-action').length, 5);
+  assert.equal(document.querySelectorAll('tbody button.freeze-action').length, 5);
   assert.deepEqual(writes, ['unfreeze']);
 });
