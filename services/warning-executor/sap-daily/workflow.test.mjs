@@ -4,9 +4,7 @@ import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { createWorkflow, routes } from './workflow.mjs';
 
-const sample = JSON.parse(
-  await readFile(new URL('../../../tests/fixtures/sap-daily-sample.json', import.meta.url)),
-);
+const sample = JSON.parse(await readFile(new URL('./sample.json', import.meta.url)));
 const pairs = Object.entries(sample).flatMap(([base, skus]) => skus.map((sku) => ({ base, sku })));
 test('工厂范围由基地和品类确定', () => {
   assert.equal(pairs.length, 17);
