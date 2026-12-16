@@ -1,3 +1,4 @@
+import { warningUnit, warningText, warningTime } from '../business/shared/warning-format.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
@@ -106,7 +107,7 @@ const groupedNotificationNumber = new Intl.NumberFormat('zh-CN', {
 function formatNotificationDecimals(content, evidence = false) {
   const decimals =
     /`+[^`\n]+`+|(?:版本|SKU(?:编码)?|产品编码|工号|编号|模型(?:ID)?)\s*[:：]?\s*[A-Z0-9_.-]+|(?<![\w.])(?<relation>(?<![<>=!])(?<!&lt;)(?<!&gt;)[=＝]\s*(?:\*\*)?)?(?<value>[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d+)(?!\d|\.\d|(?!(?:pp|kg|km)\b)[A-Z_])/giu;
-  return content.replace(decimals, (original, relation, value) => {
+  return warningText(content).replace(decimals, (original, relation, value) => {
     if (value === undefined) return original;
     const number = Number(value.replaceAll(',', ''));
     if (!Number.isFinite(number)) return original;
@@ -130,30 +131,28 @@ function notificationDetail(value, length, evidence = false) {
   return notificationText(formatNotificationDecimals(String(value ?? ''), evidence), length);
 }
 export function warningCard(e, kind, senderName = '未记录', runNote = '', taskDescription = '') {
+  const recovered = kind === 'recovered' || e.eventStatus === '已恢复';
+  const firstPeriod = e.history?.[0]?.period;
+  const first = warningTime(e.first, e.first);
   const details = [
     runNote && text(formatNotificationDecimals(runNote)),
     taskDescription && `**任务要求**\n${notificationDetail(taskDescription, 400)}`,
     `**触发规则**\n${text(formatNotificationDecimals(String(e.range ?? '—')))}`,
     `**变化趋势**\n${text(formatNotificationDecimals(String(e.trend ?? '—')))}${e.history?.at(-1)?.result?.includes('数据截止未变化') ? '（数据尚未更新）' : ''}`,
     e.evidence && `**数据依据**\n${notificationDetail(e.evidence, 500, true)}`,
-    `**分析与处置建议 · 待核实**\n${text(formatNotificationDecimals(String(e.diagnosis || '暂无分析')).slice(0, 1800))}`,
+    `**${recovered ? '恢复情况' : '分析与处置建议 · 待核实'}**\n${text(formatNotificationDecimals(String(e.diagnosis || '暂无分析')).slice(0, 1800))}`,
   ].filter(Boolean);
   const metric =
     e.metricName && Number.isFinite(e.value)
-      ? `${e.metricName} ${notificationNumber.format(e.value)}${e.unit ?? ''}`
+      ? `${e.metricName} ${notificationNumber.format(e.value)}${warningUnit(e.unit)}`
       : formatNotificationDecimals(String(e.metric ?? '—'));
   return {
     config: { wide_screen_mode: true },
     header: {
-      template:
-        kind === 'recovered' || e.level === '健康'
-          ? 'green'
-          : e.level === '严重'
-            ? 'red'
-            : 'orange',
+      template: recovered || e.level === '健康' ? 'green' : e.level === '严重' ? 'red' : 'orange',
       title: {
         tag: 'plain_text',
-        content: `${kind === 'recovered' ? '预警已恢复' : kind === 'escalated' ? '预警升级' : kind === 'test' ? '预警通知联调测试' : kind === 'feedback' ? '预警检测反馈' : '指标预警'}｜${e.scope} · ${e.metricName}`,
+        content: `${recovered ? '预警已恢复' : kind === 'escalated' ? '预警升级' : kind === 'test' ? '预警通知联调测试' : kind === 'feedback' ? '预警检测反馈' : '指标预警'}｜${e.scope} · ${e.metricName}`,
       },
     },
     elements: [
@@ -165,8 +164,13 @@ export function warningCard(e, kind, senderName = '未记录', runNote = '', tas
           ['风险 / 状态', e.level + ' / ' + e.eventStatus],
           ['检测范围', e.scopeType],
           ['统计期间', e.period],
-          ['数据截止', e.cutoff],
-          ['首次触发', e.first],
+          ['数据截止', warningTime(e.cutoffNote, warningTime(e.cutoff, e.cutoff))],
+          [
+            '首次触发',
+            first && firstPeriod && firstPeriod !== e.period
+              ? `${first}（当时统计期间 ${firstPeriod}）`
+              : first,
+          ],
         ].map(([k, v]) => ({
           is_short: true,
           text: { tag: 'lark_md', content: `**${k}**\n${text(v)}` },
@@ -224,7 +228,10 @@ export function enqueueNotification(event, kind, runId, config) {
     digestDetail: {
       task: notificationDetail(config.taskDescription, 400),
       rule: notificationDetail(event.range, 200),
-      cutoff: notificationText(event.cutoff, 64),
+      cutoff: notificationText(
+        warningTime(event.cutoffNote, warningTime(event.cutoff, event.cutoff)),
+        64,
+      ),
       evidence: notificationDetail(event.evidence, 320, true),
       analysis: notificationDetail(event.diagnosis, 520),
       runNote: notificationDetail(config.runNote, 120),
@@ -458,7 +465,10 @@ export function notificationDigest(entries) {
     config: { wide_screen_mode: true },
     header: {
       template: counts.severe ? 'red' : counts.warning ? 'orange' : 'green',
-      title: { tag: 'plain_text', content: `预警检测汇总｜${entries.length} 项` },
+      title: {
+        tag: 'plain_text',
+        content: `${counts.recovered === entries.length ? '预警已恢复' : '预警检测汇总'}｜${entries.length} 项`,
+      },
     },
     elements: [
       { tag: 'div', text: { tag: 'lark_md', content: '' } },
@@ -506,7 +516,11 @@ export function notificationDigest(entries) {
         .filter(([key]) => !shared.has(key) && detail[key])
         .map(([key, label]) => `**${label}** ${detail[key]}`),
       ...(detail.evidence ? [`**数据依据** ${detail.evidence}`] : []),
-      ...(detail.analysis ? [`**分析与处置建议 · 待核实** ${detail.analysis}`] : []),
+      ...(detail.analysis
+        ? [
+            `**${rows[index].template === 'green' ? '恢复情况' : '分析与处置建议 · 待核实'}** ${detail.analysis}`,
+          ]
+        : []),
     ];
     for (const addition of additions) {
       const next = shown.slice();

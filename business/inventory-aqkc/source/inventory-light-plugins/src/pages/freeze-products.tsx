@@ -20,7 +20,7 @@ type ReadySnapshot = {
   businessDate?: string;
   threshold?: number;
   plan?: { month: string; version: string };
-  catalogMode?: true;
+  managed?: true;
 };
 type StockItem = { base: string; sku: string };
 type PlantStatus =
@@ -30,7 +30,7 @@ type StatusRow = StockItem & { plants: PlantStatus[] };
 export type ReadSapStatus = (items: StockItem[], signal: AbortSignal) => Promise<StatusRow[]>;
 export type SapCatalog = (signal: AbortSignal) => Promise<
   { visible?: boolean } & (
-    | { mode: 'turnover' }
+    | { mode: 'turnover'; managed?: true }
     | {
         mode: 'catalog';
         skuFilter?: string[];
@@ -152,6 +152,20 @@ function useForecast(data?: ReadySnapshot) {
     retry: () => retry((n) => n + 1),
   };
 }
+function turnoverIssues(row: Candidate) {
+  const reasons: string[] = [];
+  if (row.days == null) {
+    if (row.inventory == null) reasons.push('缺库存记录');
+    if (row.demand == null) reasons.push('缺有效需求计划');
+    else if (row.demand === 0) reasons.push('日均需求为零');
+    if (!reasons.length) reasons.push('当前周转天数缺失');
+  }
+  if (row.targetDays == null) {
+    reasons.push(row.target == null ? '缺目标库存' : '目标日均计划量无效');
+  }
+  return reasons;
+}
+
 function ForecastChart({
   row,
   projection,
@@ -161,6 +175,7 @@ function ForecastChart({
 }) {
   const details = useRef<HTMLDialogElement>(null);
   const title = useId();
+  const issues = turnoverIssues(row);
   const future = projection.state?.result?.get(productKey(row));
   const values = [row.days, ...(future?.slice(0, 3).map((d) => d.days) ?? [null, null, null])];
   const max = Math.max(1, ...values.map((v) => v ?? 0));
@@ -198,6 +213,13 @@ function ForecastChart({
         <p>
           {row.name} · 当前库存 {format(row.inventory)} 件 · 当前周转 {format(row.days)} 天
         </p>
+        {issues.length > 0 && <p>无法计算的原因 · {issues.join('、')}</p>}
+        {row.version && row.monthlyDemand != null && (
+          <p>
+            本基地{row.version}版 · 月度需求加 50% 调拨需求 {format(row.monthlyDemand)} 件 ÷{' '}
+            {row.planDays} 天 = 日均需求 {format(row.demand)} 件/天
+          </p>
+        )}
         {!future ? (
           projection.state?.error ? (
             <p role="alert">
@@ -212,11 +234,16 @@ function ForecastChart({
         ) : (
           <>
             <p>
-              当前和预测均使用对应计划版本的日均计划量。按 SAP
-              基本完成日计排产，现有调入基地的在途总量仅在第 1
+              当前和预测的日均需求均按（月度需求计划量 + 调拨需求计划量 × 50%）÷
+              计划月自然天数计算。按 SAP 基本完成日计排产，现有调入基地的在途总量仅在第 1
               天计入，后续逐日结转。缺少计划、日均计划量为零或净库存为负时不显示周转天数。
             </p>
-            <div className="forecast-grid">
+            <div
+              className="forecast-grid"
+              role="region"
+              aria-label="未来十天预测明细，可横向滚动"
+              tabIndex={0}
+            >
               <table aria-label="未来十天预测明细">
                 <thead>
                   <tr>
@@ -308,12 +335,14 @@ export function FreezeProducts({
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [filters, setFilters] = useState(emptyFilters);
+  const [checked, setChecked] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(10);
   const [pending, setPending] = useState<{
     action: FreezeAction;
     items: FreezeItem[];
     batchDay: string;
+    source?: ReadySnapshot;
   }>();
   const [writing, setWriting] = useState(false);
   const writingRef = useRef(false);
@@ -358,6 +387,7 @@ export function FreezeProducts({
           startStage('库存汇总批次');
           const stock = await readTurnoverCandidates(scope, controller.signal, {
             onStockRead: () => startStage('冻结产品明细'),
+            managed: settings.mode === 'turnover' && settings.managed,
             includeBelowThreshold: settings.mode === 'catalog',
             skuFilter: settings.mode === 'catalog' ? settings.skuFilter : undefined,
           });
@@ -373,13 +403,18 @@ export function FreezeProducts({
             const stockByProduct = new Map(stock.rows.map((row) => [stockKey(row), row]));
             next = {
               ...stock,
-              catalogMode: true,
+              managed: true,
+              threshold: undefined,
               rows: catalog.products.flatMap((product) => {
                 const row = stockByProduct.get(stockKey(product));
                 return row ? [{ ...row, name: product.name }] : [];
               }),
             };
-          } else next = stock;
+          } else
+            next =
+              settings.mode === 'turnover' && settings.managed
+                ? { ...stock, managed: true }
+                : stock;
         }
         if (controller.signal.aborted) return;
         setSnapshot(next);
@@ -447,7 +482,11 @@ export function FreezeProducts({
     () => rows.slice((pageNumber - 1) * size, pageNumber * size),
     [rows, pageNumber, size],
   );
-  const projection = useForecast(data?.catalogMode ? data : undefined);
+  const forecastPage = useMemo(
+    () => (data?.managed ? { ...data, rows: visibleRows } : undefined),
+    [data, visibleRows],
+  );
+  const projection = useForecast(forecastPage);
   const requestedStatuses = filters.state && !statusScopeTooBroad ? matchingRows : visibleRows;
   const statusPending =
     useLiveStatus &&
@@ -532,6 +571,31 @@ export function FreezeProducts({
     return next;
   };
   const loading = bases.length ? !data && !error : scopeLoading;
+  const showBatch = Boolean(
+    data?.managed && changeSapStatus && useLiveStatus && filters.skus.length > 1,
+  );
+  const filtersChanged =
+    base !== filters.base ||
+    state !== filters.state ||
+    !!query.trim() ||
+    selected.length !== filters.skus.length ||
+    selected.some((sku, i) => sku !== filters.skus[i]);
+  const batchDisabled = writing || statusPending || statuses?.failed || filtersChanged;
+  const eligible = new Map<string, FreezeItem[]>();
+  if (showBatch && !batchDisabled) {
+    for (const row of visibleRows) {
+      if (!filters.skus.includes(row.sku)) continue;
+      const key = stockKey(row);
+      const group = freezeGroups(row, statuses?.rows.get(key)?.plants).find(
+        (group) => group.action === 'unfreeze',
+      );
+      if (group) eligible.set(key, group.items);
+    }
+  }
+  const checkedItems = checked.flatMap((key) => eligible.get(key) ?? []);
+  useEffect(() => {
+    setChecked([]);
+  }, [data, filters, pageNumber, size, filtersChanged, writing]);
   const batchItems = (batch?.rows ?? [])
     .filter(
       (row) =>
@@ -549,11 +613,11 @@ export function FreezeProducts({
   const confirm = (action: FreezeAction, items: FreezeItem[]) => {
     if (writingRef.current || !items.length) return;
     const batchDay = batch?.batchDay ?? (changeSapStatus && data?.date);
-    if (batchDay) setPending({ action, items, batchDay });
+    if (batchDay) setPending({ action, items, batchDay, source: data?.managed ? data : undefined });
   };
-  const apply = async ({ action, items, batchDay }: NonNullable<typeof pending>) => {
+  const apply = async ({ action, items, batchDay, source }: NonNullable<typeof pending>) => {
     if ((!operations && !changeSapStatus) || writingRef.current) return;
-    if ((batch?.batchDay ?? data?.date) !== batchDay) {
+    if ((batch?.batchDay ?? data?.date) !== batchDay || (source && source !== data)) {
       setFailures(['冻结清单已换批，请按当前清单重新选择。']);
       return;
     }
@@ -654,26 +718,28 @@ export function FreezeProducts({
         </label>
         <div className="freeze-sku-search">
           <label htmlFor={queryId}>产品编码</label>
-          <input
-            id={queryId}
-            name="sku"
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                search();
-              }
-            }}
-            autoCapitalize="none"
-            spellCheck={false}
-            list={suggestionsId}
-            value={query}
-            placeholder="支持输入多个sku或以、隔开输入"
-            onChange={(e) => {
-              const value = e.target.value;
-              if (suggestions.includes(value) || /[、，,\s]$/u.test(value)) choose(tokens(value));
-              else setQuery(value);
-            }}
-          />
+          <span className="freeze-sku-input">
+            <input
+              id={queryId}
+              name="sku"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  search();
+                }
+              }}
+              autoCapitalize="none"
+              spellCheck={false}
+              list={suggestionsId}
+              value={query}
+              placeholder="多个 SKU 用逗号隔开"
+              onChange={(e) => {
+                const value = e.target.value;
+                if (suggestions.includes(value) || /[、，,\s]$/u.test(value)) choose(tokens(value));
+                else setQuery(value);
+              }}
+            />
+          </span>
         </div>
         <datalist id={suggestionsId}>
           {suggestions.map((sku) => (
@@ -710,7 +776,18 @@ export function FreezeProducts({
         <button type="button" onClick={reset}>
           重置
         </button>
-        {selected.length > 1 && !data?.catalogMode && (
+        {showBatch && (
+          <button
+            type="button"
+            className="freeze-action"
+            data-action="unfreeze"
+            disabled={!checkedItems.length}
+            onClick={() => confirm('unfreeze', checkedItems)}
+          >
+            批量解冻
+          </button>
+        )}
+        {selected.length > 1 && !data?.managed && (
           <button
             type="button"
             disabled={!operations || !batchItems.length || writing}
@@ -741,12 +818,12 @@ export function FreezeProducts({
             计划 {data.plan.month.slice(0, 7)} {data.plan.version} ·{' '}
           </>
         )}
-        {data?.threshold != null && !data.catalogMode && (
+        {data?.threshold != null && (
           <>
             {data.businessDate} 展望周转 ≥ {data.threshold} 天，含周转缺失项。{' '}
           </>
         )}
-        {data?.catalogMode
+        {data?.managed
           ? '显示当前账号可查询的 SAP 产品清单。'
           : operations
             ? 'SAP 冻结和解冻记录'
@@ -758,9 +835,11 @@ export function FreezeProducts({
         {statusScopeTooBroad && (
           <p>请缩小范围至 {maxStatusFilterRows} 条以内，再按 SAP 状态筛选。</p>
         )}
-        {statusPending && (
+        {showBatch && (
           <p>
-            <progress aria-label="正在查询 SAP 状态" /> 正在查询 SAP 状态
+            {filtersChanged
+              ? '筛选条件已变化，请重新查询。'
+              : '仅可勾选本页精确匹配且有权解冻的已冻结产品，翻页或重新查询将清空勾选。'}
           </p>
         )}
         {statuses?.failed && <p>SAP 状态查询失败，可重新点击查询。</p>}
@@ -788,7 +867,7 @@ export function FreezeProducts({
         tabIndex={0}
         role="region"
         aria-label="周转产品明细，可横向滚动"
-        aria-busy={loading}
+        aria-busy={loading || statusPending}
       >
         <table>
           <thead>
@@ -819,11 +898,29 @@ export function FreezeProducts({
             ) : (
               visibleRows.map((row) => (
                 <tr key={row.plant ? keyOf(row) : JSON.stringify([row.base, row.sku])}>
-                  <th scope="row">{row.base}</th>
+                  <th scope="row">
+                    {showBatch && (
+                      <input
+                        className="freeze-check"
+                        type="checkbox"
+                        aria-label={`选择解冻 ${row.base} ${row.sku}`}
+                        disabled={!eligible.has(stockKey(row))}
+                        checked={eligible.has(stockKey(row)) && checked.includes(stockKey(row))}
+                        onChange={(event) => {
+                          const key = stockKey(row);
+                          const on = event.currentTarget.checked;
+                          setChecked((current) =>
+                            on ? [...current, key] : current.filter((value) => value !== key),
+                          );
+                        }}
+                      />
+                    )}
+                    {row.base}
+                  </th>
                   <td>{row.sku}</td>
                   <td>{row.name || '—'}</td>
                   <td>
-                    {data?.catalogMode ? (
+                    {data?.managed ? (
                       <ForecastChart row={row} projection={projection} />
                     ) : (
                       format(row.days)
@@ -840,7 +937,7 @@ export function FreezeProducts({
                   <td>{row.frozenAt ? timeFormat.format(new Date(row.frozenAt)) : '—'}</td>
                   <td>
                     {row.days == null || row.targetDays == null ? (
-                      <div>周转天数缺失 · 按规则不可下单</div>
+                      <div>{turnoverIssues(row)[0]} · 按规则不可下单</div>
                     ) : null}
                     {useLiveStatus ? (
                       <SapStatusCell
@@ -854,12 +951,13 @@ export function FreezeProducts({
                     )}
                   </td>
                   <td>
-                    {data?.catalogMode ? (
+                    {data?.managed ? (
                       changeSapStatus &&
                       freezeGroups(row, statuses?.rows.get(stockKey(row))?.plants).map(
                         ({ action, items }) => (
                           <button
                             key={action}
+                            data-action={action}
                             className="freeze-action"
                             type="button"
                             disabled={writing}
@@ -873,6 +971,7 @@ export function FreezeProducts({
                     ) : (
                       <button
                         className="freeze-action"
+                        data-action={row.sapState === 'frozen' ? 'unfreeze' : 'freeze'}
                         type="button"
                         disabled={
                           !operations ||
@@ -917,7 +1016,7 @@ export function FreezeProducts({
             <p role="status">
               {!bases.length
                 ? scopeError || '当前没有已选的可见基地。'
-                : data?.catalogMode
+                : data?.managed
                   ? '当前范围内没有可查询的 SAP 产品。'
                   : '当前范围内没有符合条件的高周转产品。'}
             </p>
@@ -957,7 +1056,7 @@ export function FreezeProducts({
             <ul className="freeze-confirm-items">
               {pending.items.map((entry) => (
                 <li key={keyOf(entry)}>
-                  {entry.plant} / {entry.sku}
+                  {entry.base} {entry.plant} / {entry.sku}
                 </li>
               ))}
             </ul>

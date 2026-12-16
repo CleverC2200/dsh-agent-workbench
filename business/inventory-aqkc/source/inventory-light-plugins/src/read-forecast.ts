@@ -27,35 +27,41 @@ export async function readForecast(
     西南: ['8001'],
     遂平: ['5001', '9001'],
   };
-  const bases = [...new Set(items.map((r) => r.base))];
-  const scope = {
-    skus: [...new Set(items.map((r) => r.sku))],
-    pairs: items.map(productKey),
-  };
-  if (items.length > 17 || bases.some((b) => !plants[b])) throw Error('未匹配预测工厂');
-  const [plans, production, inbound] = await Promise.all([
-    read('forecast.plan', {
-      ...scope,
-      months: [...new Set(calendar.map((d) => d.month))],
-      bases,
-      as_of: start.replaceAll('-', ''),
-    }),
-    read('forecast.production', {
-      ...scope,
-      plants: bases.flatMap((b) => plants[b]),
-      days: calendar.map((d) => d.date.replaceAll('-', '')),
-    }),
-    read('forecast.inbound', {
-      ...scope,
-      stock_day: stock.replaceAll('-', ''),
-    }),
-  ]);
-  if (new Set([plans, production, inbound].map((r) => r.configVersion)).size !== 1)
-    throw Error('预测配置已变更');
-  return new Map(
-    items.map((item) => [
-      productKey(item),
-      forecast(item, calendar, plans.rows, production.rows, inbound.rows),
-    ]),
-  );
+  const result = new Map<string, ReturnType<typeof forecast>>();
+  const versions = new Set<string>();
+  for (let offset = 0; offset < items.length; offset += 10) {
+    signal.throwIfAborted();
+    const batch = items.slice(offset, offset + 10);
+    const bases = [...new Set(batch.map((r) => r.base))];
+    const scope = {
+      skus: [...new Set(batch.map((r) => r.sku))],
+      pairs: batch.map(productKey),
+    };
+    if (bases.some((b) => !plants[b])) throw Error('未匹配预测工厂');
+    const [plans, production, inbound] = await Promise.all([
+      read('forecast.plan', {
+        ...scope,
+        months: [...new Set(calendar.map((d) => d.month))],
+        bases,
+        as_of: start.replaceAll('-', ''),
+      }),
+      read('forecast.production', {
+        ...scope,
+        plants: bases.flatMap((b) => plants[b]),
+        days: calendar.map((d) => d.date.replaceAll('-', '')),
+      }),
+      read('forecast.inbound', {
+        ...scope,
+        stock_day: stock.replaceAll('-', ''),
+      }),
+    ]);
+    for (const part of [plans, production, inbound]) versions.add(part.configVersion);
+    if (versions.size !== 1) throw Error('预测配置已变更');
+    for (const item of batch)
+      result.set(
+        productKey(item),
+        forecast(item, calendar, plans.rows, production.rows, inbound.rows),
+      );
+  }
+  return result;
 }

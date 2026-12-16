@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { enqueueChanges, drainNotifications } from '../src/feishu-warning-transport.mjs';
+import {
+  warningCard,
+  enqueueChanges,
+  drainNotifications,
+} from '../src/feishu-warning-transport.mjs';
 const recipient = {
   transport: 'shared-feishu-app',
   receiveId: '10000001',
@@ -260,4 +264,28 @@ test('merged warehouse warning carries task requirements and the analysis captur
   assert.match(kunming, /缺货 119 件/);
   assert.match(kunming, /调拨明细暂不可用/);
   assert.doesNotMatch(content, /另一轮检测的分析/);
+});
+
+test('恢复卡片区分跨月首次触发与本轮期间，统一北京时间及百分号', () => {
+  const card = warningCard(
+    {
+      scope: '济南',
+      metricName: '作废率',
+      value: 2.3,
+      unit: '百分比',
+      eventStatus: '已恢复',
+      level: '健康',
+      first: '2026-11-30T07:53:42.010Z',
+      history: [{ period: '2026-11' }],
+      period: '2026-12',
+      cutoff: '2026-12-14',
+      trend: '7.2百分比 → 2.3百分比',
+    },
+    'feedback',
+  );
+  const body = JSON.stringify(card);
+  assert.match(card.header.title.content, /预警已恢复/);
+  assert.match(body, /7.2% → 2.3%/);
+  assert.match(body, /2026-11-30 15:53:42（当时统计期间 2026-11）/);
+  assert.doesNotMatch(body, /百分比|T07:|分析与处置建议/);
 });

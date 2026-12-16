@@ -1,3 +1,4 @@
+import { warningText } from '../../../shared/warning-format.mjs';
 import { mountPagination } from './mount-pagination';
 import { renderOwnerDirectory } from './warning-owner-directory.js';
 import {
@@ -432,15 +433,15 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               '<tr><td>' +
               esc(x.scope) +
               '<small>' +
-              esc(x.metric) +
+              esc(warningText(x.metric)) +
               '</small></td><td>' +
               esc(x.source || '示例') +
               '</td><td>' +
-              esc(x.range) +
+              esc(warningText(x.range)) +
               '</td><td>' +
-              esc(x.first || '模拟') +
+              esc(displayTime(x.first, '模拟')) +
               '<small>' +
-              esc(x.cutoff || '模拟') +
+              esc(displayTime(x.cutoff, x.cutoff || '模拟')) +
               '</small></td><td>' +
               esc(x.eventStatus || '活跃') +
               ' / ' +
@@ -1110,8 +1111,9 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     const savedTime = (edit?.schedule?.time || '09:00').split(':');
     f.elements.timeHour.value = savedTime[0];
     f.elements.timeMinute.value = savedTime[1];
-    f.querySelectorAll('select[name]:not([name=agentPreset],[name=scope])').forEach((select) =>
-      enhanceSelect(select, select.name === 'metric'),
+    const metricPicker = enhanceSelect(f.elements.metric, true);
+    f.querySelectorAll('select[name]:not([name=agentPreset],[name=scope],[name=metric])').forEach(
+      (select) => enhanceSelect(select, false),
     );
     const scope = f.elements.scope;
     const scopeStatus = f.querySelector('[data-scope-status]');
@@ -1123,9 +1125,22 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       scopeStatus.textContent =
         message || (scope.value === '分仓' ? '按当前账号可查询的分仓逐仓检测。' : '');
     };
-    scope.addEventListener('change', () => updateScopeStatus());
+    const branchOrderMetric = '订单满足率（分仓库存）';
+    scope.addEventListener('change', () => {
+      if (scope.value === '分仓' && f.elements.metric.value === '订单满足率') {
+        f.elements.metric.value = branchOrderMetric;
+        metricPicker.sync();
+        loadMetric('分仓');
+        return;
+      }
+      updateScopeStatus();
+    });
     const loadScopes = (metric, previous) => {
       const choices = warningDetectionScopes(metric);
+      if (metric.selectionName === '订单满足率' && formCatalog.includes(branchOrderMetric)) {
+        if (previous === '分仓') previous = '';
+        if (!choices.includes('分仓')) choices.push('分仓');
+      }
       scope.replaceChildren(new Option(metric.name ? '请选择范围' : '请先选择指标', ''));
       for (const value of choices) scope.add(new Option(value.replace('*', '×'), value));
       scope.disabled = choices.length === 0;

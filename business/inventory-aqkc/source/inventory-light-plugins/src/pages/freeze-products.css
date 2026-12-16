@@ -15,7 +15,7 @@
 .freeze-products [role='search'] {
   gap: 16px;
 }
-.freeze-products :is(select, input, button) {
+.freeze-products :is(select, input, button):not(:where([data-plan-pagination] *)) {
   font: inherit;
   color: inherit;
   background: white;
@@ -23,7 +23,7 @@
   padding: 7px 12px;
   border-radius: 7px;
 }
-.freeze-products input {
+.freeze-products .freeze-sku-search input {
   width: min(260px, 65vw);
   min-height: 36px;
   border-radius: 8px;
@@ -36,6 +36,86 @@
   background: #dd123c;
   color: white;
   border-color: #dd123c;
+}
+.freeze-products button.freeze-action[data-action='unfreeze']:not(:disabled) {
+  background: white;
+  border-color: #d7dbe2;
+  color: #626b78;
+}
+.freeze-products button.freeze-action[data-action='unfreeze']:not(:disabled):hover {
+  color: #3f4752;
+  background: #f3f4f6;
+}
+.freeze-products input.freeze-check {
+  accent-color: #dd123c;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0 8px 0 0;
+  vertical-align: middle;
+}
+.freeze-products [data-plan-pagination] button:is([aria-current='page'], [aria-label^='第 ']) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.freeze-sku-input {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.freeze-sku-input input[list]::-webkit-calendar-picker-indicator {
+  opacity: 0;
+  cursor: pointer;
+  margin: 0;
+}
+.freeze-sku-input:has(input[list]:not(:disabled))::after {
+  content: '';
+  position: absolute;
+  right: 16px;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+  pointer-events: none;
+}
+.freeze-products [role='search'] select {
+  min-width: 7.5em;
+  min-height: 36px;
+}
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  .freeze-products select,
+  .freeze-products select::picker(select) {
+    appearance: base-select;
+  }
+  .freeze-products select {
+    align-items: center;
+    cursor: pointer;
+  }
+  .freeze-products select::picker(select) {
+    background: white;
+    color: #20242e;
+    border: 1px solid #d8dde5;
+    border-radius: 8px;
+    box-shadow: 0 6px 20px #20242e1f;
+    padding: 4px;
+  }
+  .freeze-products select option {
+    padding: 7px 10px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .freeze-products select option:is(:focus-visible, :hover) {
+    background: #f3f4f6;
+  }
+  .freeze-products select option:checked {
+    background: #fff1f3;
+    color: #b00d32;
+  }
 }
 .freeze-products :disabled {
   color: #727884;

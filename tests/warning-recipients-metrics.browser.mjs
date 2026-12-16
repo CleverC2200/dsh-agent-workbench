@@ -530,7 +530,13 @@ test('changing the selected metric shows its detection dimensions and saves only
   await expect(scope).toBeDisabled();
   await expect(page.getByText('此指标暂无可配置的检测范围，请选择其他指标')).toBeVisible();
 
-  await selectMetric('订单满足率（分仓库存）');
+  await selectMetric('订单满足率');
+  await scope.press('ArrowDown');
+  await page.getByRole('option', { name: '分仓', exact: true }).press('Enter');
+  await expect(page.getByRole('button', { name: '选择指标', exact: true })).toHaveText(
+    '订单满足率（分仓库存）',
+  );
+  await expect(scope).toHaveText('分仓');
   await page.getByLabel('指定接收人').uncheck();
   await page.getByLabel('任务说明').fill('逐仓检查订单满足率');
   const save = page.getByRole('button', { name: '保存检测任务', exact: true });

@@ -1,3 +1,4 @@
+import { warningUnit } from '../business/shared/warning-format.mjs';
 import {
   automaticWarningScopes,
   warningMetricAgent,
@@ -299,11 +300,12 @@ export function merge(state, task, results, run) {
     const now = run.at;
     const earlierCutoff = old && compareCutoffs(x.cutoff, old.cutoff) < 0;
     const changed = !old || (!earlierCutoff && old.cutoff !== x.cutoff);
+    const unit = warningUnit(x.unit);
     const h = {
       at: now,
       period: x.period,
       cutoff: x.cutoff,
-      value: displayValue(x.value, x.unit),
+      value: displayValue(x.value, unit),
       status: x.status,
       result: x.status === '健康' ? '指标恢复' : old ? '持续异常，更新原卡片' : '首次发现异常',
       runId: run.id,
@@ -320,6 +322,29 @@ export function merge(state, task, results, run) {
       run.unchanged = (run.unchanged || 0) + 1;
       continue;
     }
+    const reading = {
+      metric: task.metric + ' ' + h.value,
+      value: x.value,
+      unit,
+      rule: x.rule,
+      period: x.period,
+      cutoff: x.cutoff,
+      cutoffNote: x.cutoffNote,
+      lastChecked: now,
+      evidence: x.evidence,
+      trend: old ? displayValue(old.value, warningUnit(old.unit)) + ' → ' + h.value : '首次检测',
+      range: displayRule(x.rule, unit),
+      target:
+        x.rule.kind === 'range' ? `${x.rule.min}—${x.rule.max}${unit}` : `${x.rule.healthy}${unit}`,
+      gap:
+        x.value === null
+          ? '空值按任务规则正常'
+          : x.rule.kind === 'range'
+            ? x.status === '健康'
+              ? '处于任务正常区间'
+              : '超出任务正常区间'
+            : `距健康线 ${(x.value - x.rule.healthy).toFixed(2)}${unit === '%' ? 'pp' : unit}`,
+    };
     if (x.status === '健康') {
       if (old.eventStatus !== '已恢复') {
         old.recoveredAt = now;
@@ -327,17 +352,10 @@ export function merge(state, task, results, run) {
       }
       old.eventStatus = '已恢复';
       old.pendingClose = true;
-      old.lastChecked = now;
+      Object.assign(old, reading);
       old.checkCount = (old.checkCount || 0) + 1;
       old.history.push(h);
-      old.cutoff = x.cutoff;
-      old.period = x.period;
-      old.cutoffNote = x.cutoffNote;
-      old.value = x.value;
-      old.metric = task.metric + ' ' + displayValue(x.value, x.unit);
-      old.diagnosis = x.analysis || old.diagnosis;
-      old.evidence = x.evidence;
-      old.gap = x.value === null ? '空值按任务规则正常' : old.gap;
+      old.diagnosis = x.analysis || '本次检测已恢复正常';
       old.level = '健康';
       continue;
     }
@@ -349,35 +367,17 @@ export function merge(state, task, results, run) {
       scope: x.objectName,
       scopeType: task.scope,
       objectKey: x.objectKey,
-      metric: `${task.metric} ${x.value}${x.unit}`,
+      ...reading,
       metricName: task.metric,
-      value: x.value,
-      unit: x.unit,
-      period: x.period,
       source: run.runKey?.startsWith('manual-') ? '手动执行 · GEA问数' : 'XXL-JOB · GEA问数',
-      range: displayRule(x.rule, x.unit),
-      target:
-        x.rule.kind === 'range'
-          ? `${x.rule.min}—${x.rule.max}${x.unit}`
-          : `${x.rule.healthy}${x.unit}`,
-      gap:
-        x.rule.kind === 'range'
-          ? '超出任务正常区间'
-          : `距健康线 ${(x.value - x.rule.healthy).toFixed(2)}${x.unit === '%' ? 'pp' : x.unit}`,
       first: old?.first || now,
-      cutoff: x.cutoff,
-      lastChecked: now,
       eventStatus: '活跃',
       pendingClose: true,
       level: x.status,
-      evidence: x.evidence,
       diagnosis: x.analysis || '暂无分析说明',
-      trend: old ? `${old.value}${old.unit} → ${x.value}${x.unit}` : '首次检测',
       hits: (old?.hits || 0) + 1,
       checkCount: (old?.checkCount || 0) + 1,
-      cutoffNote: x.cutoffNote,
       history: [...(old?.history || []), h],
-      rule: x.rule,
       task: {
         name: task.name,
         scope: task.scope,
@@ -571,6 +571,7 @@ export async function installDetection(ctx) {
 请使用已授权的问数和知识库工具完成检测，按指标定义、统计期间和规则查询该范围的全部对象，包括健康对象。区分事实与待核查原因；任务说明中明确的阈值、区间和空值处理规则优先于指标库，规则来源标为任务自定义；缺少指标库编号、版本或严重阈值不能单独作为失败理由。任务未指定的规则使用上面的V0.6固定配置，不再查询外部指标库；任务说明可补充阈值和空值判定，但不改变本指标的定义、公式和排除范围。成功查询且返回空值时，若任务明确指定空值算正常，则按正常返回；不得将工具报错、查询失败或遗漏对象当成空值。其余无法核实维度、规则、数据覆盖或指标值时，不要猜测，返回完整性失败，避免错误判断预警恢复。仅执行只读查询。无人值守任务不得请求权限升级或等待人工审批；所需工具不可用时立即返回完整性失败并说明具体错误。
 
 面向用户的说明（如 analysis）中，指标值、比率、差值等数字按原单位四舍五入保留 1 位小数，例如 13.7841 天写为 13.8 天，12 天写为 12.0 天。业务日期、统计期间、编号以及引用的规则原文保持原样。结构化 value、规则阈值和风险判断使用原始精度。
+百分比的 unit 统一返回 %。若按自然日累计，period 写实际包含的首末日期，cutoff 写最后纳入的业务日期，不把次日零点的开区间边界当成多一天。非日粒度保留实际截至时刻。evidence 和 analysis 使用业务名称与实际数量，保留可复核的计算依据，不重复统计期间，不输出技术字段、内部参数、版本号或查询语句。健康时只说明本次达标的事实，不沿用异常处置建议。
 
 最终回复只输出一个完整的 JSON 对象。使用以下格式；字段值必须依据实际查询，不得照抄示例或编造。每个对象必须具有唯一且稳定的 objectKey；优先使用来源系统稳定编码，若只能用名称，直接用 objectName，不拼接检测范围。value 为数值，百分比用 0 至 100 的数值；仅在成功查询返回空值且任务明确允许空值正常时，value 返回 null，dataStatus 返回 queried-null，status 返回健康，analysis 注明空值按任务规则视为正常，不得伪造为0。scope 必须与检测范围一致，period 为实际统计期间，cutoff 为业务数据截止时间。rule 的健康线比较符 healthyOperator 只能为 gt、gte、lt、lte，direction 只能为 higher 或 lower。status 按规则返回健康、预警或严重。规则编号或版本未登记时请明确标注，不得编造。任务自定义规则使用 sourceType:"task"；taskQuote 逐字引用“任务说明”中的原文，包含其中实际写明的阈值和空值条款，不添加标题或系统的“空值处理补充”。仅当任务原文明示空值正常时使用 nullPolicy:"healthy"；id 和 version 由系统记录。没有严重阈值时 severe:null，异常只判预警。双侧区间使用 kind:"range"、min、max（含边界为正常）；例如偏离目标超过±20%，min=目标×0.8，max=目标×1.2，计算须有工具证据，保留原指标值和单位。不要硬套单侧阈值结构。
 {"complete":true,"results":[{"scope":"检测范围","objectKey":"稳定对象编码或名称","objectName":"对象名称","value":0,"unit":"单位","period":"统计期间","cutoff":"业务数据截止时间","status":"健康或预警或严重","evidence":"取数及规则依据","analysis":"事实及待核查原因","rule":{"id":"规则编号或未登记","version":"规则版本或未登记","source":"规则来源","direction":"higher或lower","healthy":0,"healthyOperator":"gt或gte或lt或lte","severe":0}}]}

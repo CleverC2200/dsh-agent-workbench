@@ -90,13 +90,14 @@ test('预警筛选、检测任务操作列及执行记录在桌面和窄屏可�
         {
           id: 'event-1',
           scope: '汤圆',
-          metric: '订单满足率 94%',
+          metric: '订单满足率 86.04百分比',
           metricName: '订单满足率',
-          value: 94,
-          unit: '%',
+          value: 86.04,
+          unit: '百分比',
+          target: '95百分比',
           level: '预警',
           eventStatus: '活跃',
-          first: '2026-11-12T01:00:00Z',
+          first: '2026-12-09T07:53:42.010Z',
           period: '2026-11',
           cutoff: '2026-11-11',
           range: '健康>95%',
@@ -114,6 +115,9 @@ test('预警筛选、检测任务操作列及执行记录在桌面和窄屏可�
   await page.addStyleTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.css')).text });
   await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.js')).text });
   await expect(page.getByText('汤圆', { exact: true })).toBeVisible();
+  await expect(page.getByText('86.04%', { exact: true })).toBeVisible();
+  await expect(page.getByText('目标 95%', { exact: true })).toBeVisible();
+  await expect(page.getByText('首次触发 2026-12-09 15:53:42')).toBeVisible();
   await page.locator('.warning-status-filter summary').click();
   await page.getByRole('button', { name: '已关闭（含历史恢复）', exact: true }).click();
   await expect(page.getByText('饺子', { exact: true })).toBeVisible();
@@ -124,6 +128,8 @@ test('预警筛选、检测任务操作列及执行记录在桌面和窄屏可�
   await page.getByRole('button', { name: '列表', exact: true }).click();
   await expect(page.getByRole('columnheader', { name: '预警状态', exact: true })).toBeVisible();
 
+  await expect(page.locator('.warning-view-table')).toContainText('86.04%');
+  await expect(page.locator('.warning-view-table')).toContainText('2026-12-09 15:53:42');
   await page.evaluate(() => window.openManagement());
   const dialog = page.getByRole('dialog', { name: '预警管理' });
   await expect(dialog).toBeVisible();

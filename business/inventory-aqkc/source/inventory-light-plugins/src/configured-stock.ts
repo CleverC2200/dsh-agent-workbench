@@ -1,3 +1,4 @@
+import { forecastCalendar, planDailyDemand } from './turnover-forecast';
 import { inventoryAverageAge } from '../../../../shared/inventory-age';
 import { unpackAtomicPage } from '../../../../shared/atomic-page';
 import sqlConfiguration from '../../../sql.config.json';
@@ -728,6 +729,7 @@ export async function readTurnoverCandidates(
   options: {
     execute?: Parameters<typeof createAgentQueries>[1];
     now?: Date;
+    managed?: boolean;
     includeBelowThreshold?: boolean;
     skuFilter?: string[];
     onStockRead?: () => void;
@@ -736,11 +738,16 @@ export async function readTurnoverCandidates(
   if (!bases.length) throw Error('缺少可查询的基地');
   const config = agentSqlConfig(sqlConfiguration);
   const client = createAgentQueries(config, options.execute, {
-    individualReads: !!options.skuFilter,
+    individualReads: !!options.managed || !!options.skuFilter,
   });
   const { context } = await resolveStockContext(client, options.now ?? new Date(), signal);
   if (!context.summaryBatchId) throw Error('当前库存快照和目标月份暂无对应的汇总批次');
+  const plan = forecastCalendar(context.asOf)[0];
   const scope = {
+    plan_month: plan.month,
+    as_of: context.asOf.replaceAll('-', ''),
+    preferred_version: plan.versions[0],
+    fallback_version: plan.versions[1],
     summary_batch_id: context.summaryBatchId,
     month: context.targetMonth,
     inventory_version: context.version,
@@ -750,9 +757,35 @@ export async function readTurnoverCandidates(
   };
   signal.throwIfAborted();
   options.onStockRead?.();
+  const threshold = freezeThreshold(context.asOf);
   const skus = options.skuFilter;
   let result;
-  if (skus) {
+  if (!skus || options.managed) {
+    const id = 'snapshot.turnover-stock';
+    const supported = !options.managed
+      ? scope.bases
+      : scope.bases.filter((base) => ['郑州', '华东', '华南', '西南', '遂平'].includes(base));
+    if (!supported.length) throw Error('当前没有支持 SAP 查询的基地');
+    result = await client.readAll(
+      id,
+      {
+        ...scope,
+        bases: supported,
+        threshold,
+        plan_days: plan.planDays,
+        offset: 0,
+        page_size: 200,
+      },
+      {
+        keyFields: ['base', 'sku'],
+        requiredColumns: config.queries[id].resultColumns,
+        signal,
+        maxRows: 50000,
+      },
+    );
+    if (result.rows.some((row) => !supported.includes(row.base)))
+      throw Error('周转产品超出查询范围');
+  } else {
     const id = 'snapshot.freeze-stock';
     if (!skus.length || scope.bases.length * skus.length >= 200)
       throw Error('冻结产品查询范围异常，请重新读取');
@@ -771,39 +804,22 @@ export async function readTurnoverCandidates(
       result.rows.some((row) => !scope.bases.includes(row.base) || !skus.includes(row.sku))
     )
       throw Error('冻结产品明细重复或超出查询范围，请重新读取');
-  } else {
-    const queryId = 'snapshot.page.base-stock';
-    const query = config.queries[queryId];
-    const values = Object.fromEntries(
-      Object.entries(query.parameterSpec).map(([key, spec]: any) => [
-        spec.name,
-        structuredClone(query.request.parameters[key]),
-      ]),
-    );
-    Object.assign(values, {
-      ...scope,
-      bases_enabled: true,
-      offset: 0,
-      page_size: 200,
-    });
-    result = await client.readAll(queryId, values, {
-      keyFields: ['base', 'sku'],
-      requiredColumns: query.resultColumns,
-      signal,
-      maxRows: 50000,
-    });
   }
   if (result.configVersion !== context.configVersion)
     throw Object.assign(Error('配置已变化，请刷新重读'), { code: 'QUERY_CONFIG_CHANGED' });
-  const threshold = freezeThreshold(context.asOf);
+  const versions = new Set(result.rows.map((row) => row.plan_version).filter(Boolean));
+  const rows = result.rows.flatMap((row) =>
+    turnoverCandidate(row, options.includeBelowThreshold ? null : threshold, plan.planDays),
+  );
   return {
     date: context.stockDate,
     businessDate: context.asOf,
-    threshold,
-    plan: { month: context.targetMonth, version: context.version },
-    rows: result.rows.flatMap((row) =>
-      turnoverCandidate(row, options.includeBelowThreshold ? null : threshold),
-    ),
+    threshold: options.includeBelowThreshold ? undefined : threshold,
+    plan: {
+      month: plan.month,
+      version: versions.size > 1 ? '按基地选版' : String([...versions][0] ?? '暂无计划'),
+    },
+    rows,
   };
 }
 
@@ -813,16 +829,28 @@ export function freezeThreshold(businessDate: string) {
   return [22, 21, 20, 19, 25, 24, 23][weekday];
 }
 
-export function turnoverCandidate(row: Record<string, unknown>, threshold: number | null) {
+export function turnoverCandidate(
+  row: Record<string, unknown>,
+  threshold: number | null,
+  planDays: number,
+) {
   const sku = String(row.sku ?? '').trim();
   if (!sku) return [];
   const inventory = Number(row.stock_source_rows) === 0 ? null : knownNumber(row.inventory);
-  const dailyDemand = knownNumber(row.daily_demand);
-  const demand = dailyDemand != null && dailyDemand > 0 ? dailyDemand : null;
+  const demand = planDailyDemand(row.monthly_demand, planDays);
+  const targetDemand = knownNumber(row.target_daily_demand);
   const target = Number(row.target_source_rows) === 0 ? null : knownNumber(row.target);
-  const days = inventory == null || demand == null ? null : inventory / demand;
-  const targetDays = target == null || demand == null ? null : target / demand;
-  if (threshold != null && days != null && targetDays != null && days < threshold) return [];
+  const days = inventory == null || demand == null || demand <= 0 ? null : inventory / demand;
+  const targetDays =
+    target == null || targetDemand == null || targetDemand <= 0 ? null : target / targetDemand;
+  if (
+    threshold != null &&
+    inventory != null &&
+    days != null &&
+    targetDays != null &&
+    inventory * planDays < Number(row.monthly_demand) * threshold
+  )
+    return [];
   return [
     {
       base: String(row.base)
@@ -832,6 +860,9 @@ export function turnoverCandidate(row: Record<string, unknown>, threshold: numbe
       name: String(row.material_name ?? ''),
       inventory,
       demand,
+      planDays,
+      monthlyDemand: knownNumber(row.monthly_demand),
+      version: String(row.plan_version ?? ''),
       days,
       target,
       targetDays,

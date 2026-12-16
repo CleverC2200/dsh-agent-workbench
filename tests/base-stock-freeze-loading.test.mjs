@@ -35,13 +35,16 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
       {
         name: 'stock',
         setup(api) {
-          api.onResolve({ filter: /configured-stock$|dsh-ui\/controls$/ }, (args) => ({
-            path: args.path,
-            namespace: 'mock',
-          }));
+          api.onResolve(
+            { filter: /read-forecast$|configured-stock$|dsh-ui\/controls$/ },
+            (args) => ({
+              path: args.path,
+              namespace: 'mock',
+            }),
+          );
           api.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({
             contents:
-              'export const DataPagination=()=>null; export const readTurnoverCandidates=(...args)=>readStock(...args);',
+              'export const readForecast=async rows=>{forecasts.push(rows);return new Map()};export const DataPagination=(props)=>{pagination.push(props);return null}; export const readTurnoverCandidates=(...args)=>readStock(...args);',
           }));
         },
       },
@@ -51,11 +54,16 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
   const calls = [];
   const readStock = (bases, signal, options) =>
     new Promise((resolve) => calls.push({ bases, signal, options, resolve }));
-  new Function('module', 'require', 'readStock', bundle.outputFiles[0].text)(
-    mod,
-    createRequire(import.meta.url),
-    readStock,
-  );
+  const pagination = [];
+  const forecasts = [];
+  new Function(
+    'module',
+    'require',
+    'readStock',
+    'pagination',
+    'forecasts',
+    bundle.outputFiles[0].text,
+  )(mod, createRequire(import.meta.url), readStock, pagination, forecasts);
   const product = { base: '华东', sku: '10000055', name: '汤圆' };
   const sapCatalog = async () => ({
     visible: true,
@@ -142,5 +150,45 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
     await act(async () => button.click());
     assert.equal(confirm.open, false);
   }
+  assert.deepEqual(writes, ['unfreeze']);
+  const liveCatalog = async () => ({ mode: 'turnover', visible: true, managed: true });
+  await act(async () =>
+    root.render(
+      React.createElement(mod.exports.FreezeProducts, {
+        key: 'managed',
+        bases: ['华东'],
+        sapCatalog: liveCatalog,
+        readSapStatus,
+        changeSapStatus,
+        readRevision: 1,
+      }),
+    ),
+  );
+  const latest = calls.at(-1);
+  assert.equal(latest.options.managed, true);
+  assert.equal(latest.options.skuFilter, undefined);
+  assert.equal(latest.options.includeBelowThreshold, false);
+  const rows = Array.from({ length: 25 }, (_, i) => ({
+    ...product,
+    sku: String(20000000 + i),
+    inventory: i === 0 ? null : 200,
+    target: 100,
+    targetDays: 10,
+    demand: i === 1 ? 0 : i === 2 ? null : 8,
+    days: i < 3 ? null : 25,
+  }));
+  await act(async () =>
+    latest.resolve({ rows, threshold: 20, date: '2026-12-15', businessDate: '2026-12-15' }),
+  );
+  assert.match(document.body.textContent, /展望周转 ≥ 20 天/);
+  assert.match(document.body.textContent, /缺库存记录 · 按规则不可下单/);
+  assert.match(document.body.textContent, /缺有效需求计划 · 按规则不可下单/);
+  assert.match(document.body.textContent, /日均需求为零 · 按规则不可下单/);
+  assert.equal(document.querySelectorAll('button.freeze-action').length, 10);
+  assert.deepEqual(forecasts.at(-1), rows.slice(0, 10));
+  assert.equal(pagination.at(-1).totalCount, 25);
+  await act(async () => pagination.at(-1).onPageChange(3));
+  assert.deepEqual(forecasts.at(-1), rows.slice(20));
+  assert.equal(document.querySelectorAll('button.freeze-action').length, 5);
   assert.deepEqual(writes, ['unfreeze']);
 });
