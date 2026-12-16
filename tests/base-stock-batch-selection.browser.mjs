@@ -1,8 +1,10 @@
 import test from 'node:test';
+import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 import { chromium, expect } from '@playwright/test';
 
 test('多 SKU 查询仅勾选本页已确认且有权限的冻结工厂，取消和翻页均不执行操作', async (t) => {
+  const resolver = createRequire(import.meta.url);
   const { outputFiles } = await build({
     stdin: {
       contents: `
@@ -29,6 +31,9 @@ test('多 SKU 查询仅勾选本页已确认且有权限的冻结工厂，取消
       {
         name: 'fixture',
         setup(api) {
+          api.onResolve({ filter: /^react(?:-dom)?(?:\/|$)/ }, (args) => ({
+            path: resolver.resolve(args.path),
+          }));
           api.onResolve({ filter: /configured-stock$/ }, (args) => ({
             path: args.path,
             namespace: 'fixture',
