@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import css from '../../business/shared/plan-pagination.module.css';
 
@@ -6,6 +6,8 @@ type Props = {
   ariaLabel?: string;
   maxPageSize?: number;
   totalCount?: number;
+  loadedCount?: number;
+  countSummary?: ReactNode;
   hasNext?: boolean;
   pageSizeOptions?: number[];
   page: number;
@@ -38,6 +40,8 @@ export function PlanPagination({
   hasNext,
   pageSizeOptions = [10, 20, 50, 100],
   totalCount,
+  loadedCount,
+  countSummary,
   page,
   pageSize,
   loading,
@@ -56,12 +60,13 @@ export function PlanPagination({
   const sizes = [...new Set([...pageSizeOptions, pageSize])]
     .filter((size) => size <= maxPageSize)
     .sort((a, b) => a - b);
+  const available = totalCount ?? loadedCount;
   const pages = Math.max(
     1,
-    totalCount == null ? page + Number(Boolean(hasNext)) : Math.ceil(totalCount / pageSize),
+    available == null ? page + Number(Boolean(hasNext)) : Math.ceil(available / pageSize),
   );
-  const current = totalCount === 0 ? 0 : Math.min(Math.max(1, page), pages);
-  const visiblePages = pageWindow(current, pages, totalCount != null);
+  const current = available === 0 ? 0 : Math.min(Math.max(1, page), pages);
+  const visiblePages = pageWindow(current, pages, available != null);
   const startPageEdit = () => {
     setOpen(false);
     setPageDraft(String(current));
@@ -147,8 +152,12 @@ export function PlanPagination({
 
   return (
     <nav className={css.footer} aria-label={ariaLabel} data-plan-pagination>
-      {totalCount != null && (
-        <span className={css.total}>共 {totalCount.toLocaleString('zh-CN')} 条</span>
+      {countSummary != null ? (
+        <div className={css.total}>{countSummary}</div>
+      ) : (
+        totalCount != null && (
+          <span className={css.total}>共 {totalCount.toLocaleString('zh-CN')} 条</span>
+        )
       )}
       <div className={css.controls}>
         {onPageSizeChange ? (

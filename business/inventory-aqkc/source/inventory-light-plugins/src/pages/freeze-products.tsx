@@ -181,22 +181,39 @@ function ForecastChart({
   const future = projection.state?.result?.get(productKey(row));
   const values = [row.days, ...(future?.slice(0, 3).map((d) => d.days) ?? [null, null, null])];
   const max = Math.max(1, ...values.map((v) => v ?? 0));
+  const missing = values.every((value) => value == null) && issues.length > 0;
   return (
     <>
       <button
         type="button"
         className="freeze-days"
         aria-haspopup="dialog"
-        aria-label={row.base + ' ' + row.sku + ' 查看未来10天周转预测'}
+        aria-label={
+          row.base +
+          ' ' +
+          row.sku +
+          ' 查看未来10天周转预测' +
+          (missing ? '，' + issues.join('、') : '')
+        }
         onClick={() => details.current?.showModal()}
       >
-        {['当前', '未来1天', '未来2天', '未来3天'].map((label, i) => (
-          <span key={label}>
-            <b>{format(values[i])}</b>
-            <i aria-hidden="true" style={{ height: Math.max(0, (22 * (values[i] ?? 0)) / max) }} />
-            {label}
+        {missing ? (
+          <span className="freeze-missing">
+            {issues.slice(0, 2).join(' · ')}
+            <small>查看明细</small>
           </span>
-        ))}
+        ) : (
+          ['当前', '未来1天', '未来2天', '未来3天'].map((label, i) => (
+            <span key={label}>
+              <b>{format(values[i])}</b>
+              <i
+                aria-hidden="true"
+                style={{ height: Math.max(0, (22 * (values[i] ?? 0)) / max) }}
+              />
+              {label}
+            </span>
+          ))
+        )}
       </button>
       {projection.state?.error && (
         <button type="button" onClick={projection.retry}>
@@ -324,6 +341,7 @@ export function FreezeProducts({
     data: ReadySnapshot;
     rows: ReadonlyMap<string, StatusRow>;
     failed?: boolean;
+    retry?: StockItem[];
   }>();
   const [attempt, setAttempt] = useState(0);
   const [base, setBase] = useState('');
@@ -346,6 +364,7 @@ export function FreezeProducts({
   const dialog = useRef<HTMLDialogElement>(null);
   const dialogTitle = useId();
   const dialogDescription = useId();
+  const scroll = useRef<HTMLDivElement>(null);
   const queryId = useId();
   const summaryId = useId();
   useEffect(() => {
@@ -456,71 +475,106 @@ export function FreezeProducts({
   );
   const useLiveStatus = !!readSapStatus && !operations;
   const statuses = sapRead?.data === data ? sapRead : undefined;
-  const rows = useMemo(
-    () =>
-      (useLiveStatus ? matchingRows.slice(0, statuses?.rows.size ?? 0) : matchingRows).filter(
-        (row) => {
-          if (useLiveStatus) return matchesStatus(statuses?.rows.get(stockKey(row)), filters.state);
-          return (
-            (row.sapState === 'frozen' || row.sapState === 'unfrozen') &&
-            (!filters.state || filters.state === row.sapState)
-          );
-        },
-      ),
-    [matchingRows, filters.state, useLiveStatus, statuses],
+  const candidates = useMemo(
+    () => new Map(matchingRows.map((row) => [stockKey(row), row])),
+    [matchingRows],
   );
-  const inspected = statuses?.rows.size ?? 0;
-  const remaining = useLiveStatus && inspected < matchingRows.length;
+  const { rows, unread, uncertain } = useMemo(() => {
+    const unread: StockItem[] = [];
+    const uncertain: StockItem[] = [];
+    if (!useLiveStatus) {
+      const rows = matchingRows.filter(
+        (row) =>
+          (row.sapState === 'frozen' || row.sapState === 'unfrozen') &&
+          (!filters.state || filters.state === row.sapState),
+      );
+      return { rows, unread, uncertain };
+    }
+    const rows: FreezeRow[] = [];
+    for (const [key, row] of candidates) {
+      if (!statuses?.rows.has(key)) unread.push(row);
+    }
+    for (const [key, status] of statuses?.rows ?? []) {
+      const row = candidates.get(key);
+      if (!row) continue;
+      if (!status.plants.length || status.plants.some((plant) => plant.kind !== 'confirmed'))
+        uncertain.push(row);
+      else if (matchesStatus(status, filters.state)) rows.push(row);
+    }
+    return { rows, unread, uncertain };
+  }, [candidates, matchingRows, filters.state, useLiveStatus, statuses]);
+  const remaining = unread.length > 0;
   const hasNext = rows.length > page * size;
-  const statusPending = remaining && !statuses?.failed && !hasNext && !writing;
-  const fillingPage = statusPending && rows.length < page * size;
-  const uncertain =
-    statuses &&
-    Array.from(statuses.rows.values()).some(
-      (row) => !row.plants.length || row.plants.some((plant) => plant.kind !== 'confirmed'),
-    );
+  const retryItems = statuses?.retry;
+  const statusPending = (remaining || !!retryItems?.length) && !statuses?.failed && !writing;
+  const fillingPage = statusPending && remaining && rows.length < page * size;
+  const retryStatus = () => {
+    if (!statuses || writing || pending || statusPending) return;
+    setChecked([]);
+    setSapRead({
+      ...statuses,
+      failed: false,
+      retry: statuses.retry ?? (remaining ? undefined : uncertain),
+    });
+  };
   const pageNumber = Math.min(page, Math.max(1, Math.ceil(rows.length / size)));
   const visibleRows = useMemo(
     () => rows.slice((pageNumber - 1) * size, pageNumber * size),
     [rows, pageNumber, size],
   );
+  useEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = 0;
+  }, [pageNumber, size, filters]);
   const forecastKeys =
-    data?.managed && !fillingPage && visibleRows.length
-      ? JSON.stringify(visibleRows.map(stockKey))
-      : undefined;
+    data?.managed && visibleRows.length ? JSON.stringify(visibleRows.map(stockKey)) : undefined;
   const forecastPage = useMemo(() => {
     if (!data || !forecastKeys) return;
     const keys = new Set<string>(JSON.parse(forecastKeys));
     return { ...data, rows: data.rows.filter((row) => keys.has(stockKey(row))) };
   }, [data, forecastKeys]);
-  const projection = useForecast(forecastPage);
+  const [settledPage, setSettledPage] = useState<ReadySnapshot>();
+  useEffect(() => {
+    if (!fillingPage || !forecastPage) return;
+    const timer = setTimeout(() => setSettledPage(forecastPage), 600);
+    return () => clearTimeout(timer);
+  }, [forecastPage, fillingPage]);
+  const projection = useForecast(
+    fillingPage && settledPage !== forecastPage ? undefined : forecastPage,
+  );
   useEffect(() => {
     if (!data || !readSapStatus || !statusPending) return;
     const controller = new AbortController();
-    const items = matchingRows
-      .slice(inspected, inspected + statusBatchSize)
+    const items = (retryItems ?? unread)
+      .slice(0, statusBatchSize)
       .map(({ base, sku }) => ({ base, sku }));
     const fail = () => {
       if (controller.signal.aborted) return;
       controller.abort();
-      setSapRead({ data, rows: statuses?.rows ?? new Map(), failed: true });
+      setSapRead({ data, rows: statuses?.rows ?? new Map(), failed: true, retry: retryItems });
     };
     const timeout = setTimeout(fail, 30000);
     const read = async () => {
       try {
         const results = await readSapStatus(items, controller.signal);
         controller.signal.throwIfAborted();
-        if (
-          results.length !== items.length ||
-          !items.every((item) =>
-            results.some((row) => stockKey(row) === stockKey(item) && Array.isArray(row.plants)),
+        const received = new Map<string, StatusRow>();
+        for (const row of results) {
+          const key = stockKey(row);
+          if (
+            !items.some((item) => stockKey(item) === key) ||
+            received.has(key) ||
+            !Array.isArray(row.plants)
           )
-        )
-          throw Error('SAP 状态返回不完整');
+            throw Error('SAP 状态返回范围异常');
+          received.set(key, row);
+        }
         const next = new Map(statuses?.rows);
-        for (const row of results) next.set(stockKey(row), row);
-        if (next.size !== inspected + items.length) throw Error('SAP 状态返回重复');
-        setSapRead({ data, rows: next });
+        for (const item of items) {
+          const key = stockKey(item);
+          next.set(key, received.get(key) ?? { ...item, plants: [] });
+        }
+        const retry = retryItems?.slice(items.length);
+        setSapRead({ data, rows: next, retry: retry?.length ? retry : undefined });
       } catch {
         fail();
       } finally {
@@ -532,16 +586,14 @@ export function FreezeProducts({
       controller.abort();
       clearTimeout(timeout);
     };
-  }, [data, readSapStatus, statusPending, matchingRows, inspected, statuses]);
+  }, [data, readSapStatus, statusPending, unread, statuses, retryItems]);
   const skus = [...new Set(tokens(query))];
   const loading = bases.length ? !data && !error : scopeLoading;
   const showBatch = Boolean(data?.managed && changeSapStatus && useLiveStatus);
-  const filtersChanged =
-    base !== filters.base ||
-    state !== filters.state ||
-    skus.length !== filters.skus.length ||
-    skus.some((sku, i) => sku !== filters.skus[i]);
-  const batchDisabled = writing || fillingPage || statuses?.failed || filtersChanged;
+  const skusChanged =
+    skus.length !== filters.skus.length || skus.some((sku, i) => sku !== filters.skus[i]);
+  const filtersChanged = skusChanged || base !== filters.base || state !== filters.state;
+  const batchDisabled = writing || statuses?.failed || filtersChanged || !!retryItems;
   const eligible = new Map<string, ReturnType<typeof freezeGroups>>();
   if (showBatch && !batchDisabled) {
     for (const row of visibleRows) {
@@ -575,7 +627,7 @@ export function FreezeProducts({
     setBase('');
     setQuery('');
     setState('');
-    setSapRead(undefined);
+    if (filters.skus.length || statuses?.failed || retryItems) setSapRead(undefined);
     setFilters(emptyFilters);
     setPage(1);
   };
@@ -675,7 +727,7 @@ export function FreezeProducts({
       setError('');
       setAttempt((current) => current + 1);
     }
-    setSapRead(undefined);
+    if (skusChanged || !filtersChanged || statuses?.failed || retryItems) setSapRead(undefined);
     setFilters({ base, skus, state });
     setPage(1);
   };
@@ -785,7 +837,10 @@ export function FreezeProducts({
       <div role="status">
         {notice && <p>{notice}</p>}
         {showBatch && selected.length > 0 && <p>本页已选 {selected.length} 行</p>}
-        {statuses?.failed && <p>SAP 状态查询失败，请重新查询。</p>}
+        {statuses?.failed && <p>SAP 状态查询中断，已保留查询结果。</p>}
+        {!remaining && !rows.length && uncertain.length > 0 && !statuses?.failed && (
+          <p>暂无匹配产品，仍有 {uncertain.length} 条 SAP 状态待核实。</p>
+        )}
       </div>
       {failures.length > 0 && (
         <div role="alert">
@@ -798,6 +853,7 @@ export function FreezeProducts({
         </div>
       )}
       <div
+        ref={scroll}
         className="freeze-scroll"
         tabIndex={0}
         role="region"
@@ -913,7 +969,7 @@ export function FreezeProducts({
                             data-action={action}
                             className="freeze-action"
                             type="button"
-                            disabled={writing}
+                            disabled={writing || !!retryItems || statuses?.failed || filtersChanged}
                             aria-label={actionLabel[action] + ' ' + row.base + ' ' + row.sku}
                             onClick={() => confirm(action, items)}
                           >
@@ -966,7 +1022,7 @@ export function FreezeProducts({
         ) : (
           !rows.length &&
           !remaining &&
-          !uncertain && (
+          !uncertain.length && (
             <p role="status">
               {!bases.length
                 ? scopeError || '当前没有已选的可见基地。'
@@ -976,20 +1032,35 @@ export function FreezeProducts({
             </p>
           )
         ))}
-      <div role="status">
-        {statusPending &&
-          visibleRows.length > 0 &&
-          (fillingPage ? '正在加载本页…' : '正在检查下一页…')}
-        {uncertain && !statusPending && !statuses?.failed && (
-          <p>部分 SAP 状态无法确认，相关产品未显示。</p>
-        )}
-      </div>
       {data && (
         <DataPagination
           ariaLabel="周转产品分页"
           pageNumber={pageNumber}
           pageSize={size}
-          totalCount={remaining ? null : rows.length}
+          totalCount={remaining || uncertain.length ? null : rows.length}
+          loadedCount={rows.length}
+          countSummary={
+            remaining || uncertain.length || statuses?.failed ? (
+              <div className="freeze-count">
+                <span>已匹配 {rows.length} 条</span>
+                {statusPending ? (
+                  <span>
+                    {retryItems
+                      ? '重新核对中'
+                      : `已核对 ${matchingRows.length - unread.length} / ${matchingRows.length}`}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={writing || !!pending || filtersChanged}
+                    onClick={retryStatus}
+                  >
+                    {statuses?.failed ? '重试查询' : `重试 ${uncertain.length} 条未确认状态`}
+                  </button>
+                )}
+              </div>
+            ) : undefined
+          }
           hasNext={hasNext}
           pageSizeOptions={[10, 20, 50]}
           onPageChange={setPage}

@@ -170,6 +170,7 @@
   background: #f5f6f8;
 }
 .freeze-days {
+  min-inline-size: 158px;
   display: flex;
   align-items: end;
   gap: 5px;
@@ -273,4 +274,36 @@
   width: auto;
   text-align: right;
   white-space: nowrap;
+}
+
+.freeze-products .freeze-count {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #596477;
+}
+.freeze-products .freeze-count button {
+  border: 0;
+  background: transparent;
+  min-height: 32px;
+  padding-inline: 4px;
+  color: #b91637;
+  font: inherit;
+  cursor: pointer;
+}
+.freeze-products .freeze-count button:disabled {
+  color: #677182;
+  cursor: default;
+}
+.freeze-days .freeze-missing {
+  align-content: center;
+  min-block-size: 64px;
+  font-size: 12px;
+  color: #596477;
+  gap: 4px;
+}
+.freeze-missing small {
+  color: #b91637;
+  font-size: inherit;
 }
