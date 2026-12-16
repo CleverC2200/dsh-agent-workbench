@@ -243,6 +243,7 @@ export function createSapProxy({ environment, geaBase, sap }, request = fetch) {
     });
     check(res.ok);
     if (target !== undefined) {
+      if (sap.daily) return (await res.json()).EV_SUCCESS === 'S';
       await res.body?.cancel();
       return;
     }
@@ -254,12 +255,31 @@ export function createSapProxy({ environment, geaBase, sap }, request = fetch) {
     );
     return data.EV_MMSTA.trim();
   }
+  let daily;
   return async (req, input) => {
     const { plant, sku, operation, action } = input;
     const write = operation === 'sap-change';
     let actor;
     let outcome = 'unconfirmed';
     try {
+      if (sap?.daily) {
+        check(
+          [
+            'sap-daily-list',
+            'sap-daily-change',
+            'sap-daily-start',
+            'sap-daily-bootstrap',
+            'sap-daily-progress',
+          ].includes(operation),
+        );
+        const session = await access(req, true);
+        daily ??= import('./sap-daily/service.mjs').then(({ dailyService }) =>
+          dailyService({ sap, call, request, geaBase }),
+        );
+        return await (
+          await daily
+        )(session, input);
+      }
       check(
         bases.has(plant) &&
           typeof sku === 'string' &&
