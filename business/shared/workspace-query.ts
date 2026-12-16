@@ -59,6 +59,7 @@ export async function readWorkspaceQuery(
         summary_batch_id: batch.batchId,
         month: batch.targetMonth,
         stock_date: batch.stockDate,
+        stock_month: batch.stockDate.slice(0, 7) + '-01',
         inventory_version: batch.defaultInventoryVersion,
         product_group_mode: mode ?? 'category',
         product_categories_enabled: categories.length > 0,

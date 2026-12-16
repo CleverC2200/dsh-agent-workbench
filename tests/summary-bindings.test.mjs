@@ -136,6 +136,8 @@ test('产销协同首页按已完成库存批次读取，历史日期不跟随�
     if (options.queryId === 'overview.current-stock') {
       assert.equal(options.values.summary_batch_id, batch.batch_id);
       assert.equal(options.values.stock_date, batch.stock_date);
+      assert.equal(options.values.stock_month, batch.stock_date.slice(0, 7) + '-01');
+      assert.equal(options.values.month, batch.target_month);
       assert.equal(options.values.inventory_version, '纠偏');
       r.rows[0].source_date = actualDay;
     }
@@ -143,6 +145,9 @@ test('产销协同首页按已完成库存批次读取，历史日期不跟随�
   };
   const read = () => readWorkspaceQuery(aps, 'stock', input, { allowPreviousStock: true, execute });
   assert.equal((await read())[0].source_date, '2026-10-19');
+  batch.target_month = '2026-11-01';
+  batch.stock_date = batch.business_date = actualDay = '2026-10-25';
+  assert.equal((await read())[0].source_date, actualDay);
   actualDay = input.end;
   await assert.rejects(read, { code: 'QUERY_CONFIG_CHANGED' });
   batch.plan_scope_locked = 0;

@@ -174,6 +174,17 @@ async function mount(t, id, width, override, insight, restoredState = { version:
     if (message.method === 'sql') {
       calls.push(message.parameters);
       const result = wire(message.parameters);
+      if (id === 'apsplan' && message.parameters.queryId === 'overview.inventory-batch')
+        result.rows = [
+          {
+            batch_id: 'inventory_1019',
+            business_date: '2026-10-19',
+            stock_date: '2026-10-19',
+            target_month: '2026-10-01',
+            default_inventory_version: '纠偏',
+            plan_scope_locked: 1,
+          },
+        ];
       return override ? override(message.parameters, result) : result;
     }
     if (message.method === 'insight') {
@@ -292,6 +303,7 @@ for (const width of [1280, 900, 760]) {
       }
       if (
         [
+          'overview.current-stock',
           'overview.stock',
           'overview.stock-with-date',
           'page.stock-overview',
@@ -577,7 +589,7 @@ test('APS monthly comparisons distinguish unavailable cutoff from empty history'
 
 test('APS query diagnostics stay in logs while other sources finish', async (t) => {
   const { frame, calls, errors, diagnostics } = await mount(t, 'apsplan', 1280, (query, result) => {
-    if (query.queryId === 'source.stock-date')
+    if (query.queryId === 'overview.inventory-batch')
       return { failure: { reasonCode: 'NO_RETURN_COLUMN_ALLOWED', message: '库存读取权限不足' } };
     return result;
   });
@@ -1123,6 +1135,7 @@ for (const [quantity, demand, expected] of [
         };
       if (
         [
+          'overview.current-stock',
           'overview.stock',
           'overview.stock-with-date',
           'page.stock-overview',
@@ -1296,10 +1309,15 @@ for (const deniedBudget of [false, true])
 test('APS cards and list share the fallback snapshot, latest monthly forecasts and annual budget gaps', async (t) => {
   const { frame, calls, errors } = await mount(t, 'apsplan', 760, (query, result) => {
     const { queryId, parameters } = query;
+    if (queryId === 'overview.inventory-batch')
+      Object.assign(result.rows[0], {
+        batch_id: 'inventory_0930',
+        stock_date: '2026-09-30',
+      });
     if (queryId === 'source.stock-date')
       result.rows = [{ day: parameters.as_of === '2026-10-19' ? null : parameters.as_of }];
     if (queryId === 'source.previous-stock-date') result.rows = [{ day: '2026-09-30' }];
-    if (/^(overview|page)\.(stock|inventory|stock-overview)$/.test(queryId))
+    if (/^(overview|page)\.(current-stock|stock|inventory|stock-overview)$/.test(queryId))
       Object.assign(result.rows[0], {
         inventory: 123400,
         source_date: parameters.stock_date,
@@ -1357,9 +1375,12 @@ test('APS cards and list share the fallback snapshot, latest monthly forecasts a
   assert.ok(
     calls.some(
       ({ queryId, parameters }) =>
-        queryId === 'overview.stock' &&
+        queryId === 'overview.current-stock' &&
+        parameters.summary_batch_id === 'inventory_0930' &&
+        parameters.stock_month === '2026-09-01' &&
         parameters.stock_date === '2026-09-30' &&
-        parameters.stock_month === '2026-09-01',
+        parameters.month === '2026-10-01' &&
+        parameters.inventory_version === '纠偏',
     ),
   );
   await frame.getByRole('tab', { name: '年度视角', exact: true }).click();
