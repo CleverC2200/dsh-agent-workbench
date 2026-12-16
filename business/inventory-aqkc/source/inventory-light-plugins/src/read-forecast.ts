@@ -8,10 +8,11 @@ export async function readForecast(
   start: string,
   stock: string,
   signal: AbortSignal,
+  execute?: Parameters<typeof createAgentQueries>[1],
 ) {
   const calendar = forecastCalendar(start);
   const config = agentSqlConfig(sqlConfiguration);
-  const client = createAgentQueries(config);
+  const client = createAgentQueries(config, execute, { individualReads: !!execute });
   const read = async (id: string, values: Record<string, unknown>) => {
     const result = await client.read(id, values, {
       signal,
