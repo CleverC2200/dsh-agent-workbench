@@ -5,8 +5,7 @@
 .freeze-products [role='search'],
 .freeze-dialog-actions,
 .freeze-products label,
-.freeze-sku-search,
-.freeze-chips {
+.freeze-sku-search {
   display: flex;
   gap: 10px;
   align-items: center;
@@ -62,27 +61,6 @@
   line-height: 1;
   text-box: trim-both cap alphabetic;
 }
-.freeze-sku-input {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-.freeze-sku-input input[list]::-webkit-calendar-picker-indicator {
-  opacity: 0;
-  cursor: pointer;
-  margin: 0;
-}
-.freeze-sku-input:has(input[list]:not(:disabled))::after {
-  content: '';
-  position: absolute;
-  right: 16px;
-  width: 7px;
-  height: 7px;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: translateY(-2px) rotate(45deg);
-  pointer-events: none;
-}
 .freeze-products [role='search'] select {
   min-width: 7.5em;
   min-height: 36px;
@@ -136,11 +114,8 @@
     outline-offset: 2px;
   }
 }
-.freeze-products p,
-.freeze-chips {
-  margin: 10px 0;
-}
 .freeze-products p {
+  margin: 10px 0;
   font-size: 13px;
   color: #586172;
 }

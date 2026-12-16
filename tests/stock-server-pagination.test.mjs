@@ -957,7 +957,9 @@ FROM (VALUES ('A','产品A','面点'),('B','产品B','面点'),('C','产品C','�
 ),agents_scm_goods_inventory_turnover_data_m AS (
 SELECT '华东' AS belong_base,x.column1 AS material_code,x.column2 AS inventory_version,x.column3 AS start_date,
 '2028-01-01' AS year_month,900 AS main_sales_plan_v1,x.column4 AS main_sales_plan_adj,900 AS roll_sales_plan,
-0 AS transfer_out_plan_v1,200 AS transfer_out_plan_adj,0 AS transfer_out_plan_roll
+0 AS transfer_out_plan_v1,200 AS transfer_out_plan_adj,0 AS transfer_out_plan_roll,
+CASE WHEN x.column2='纠偏' THEN 177.42 ELSE 0 END AS final_target_inventory,
+CASE WHEN x.column2='纠偏' THEN 16.13 ELSE 0 END AS avg_daily_planned_demand
 FROM (VALUES ('A','月初','20271225',0),('B','月初','20271225',0),('B','纠偏','20280116',500),
 ('A','纠偏','20280118',210),('A','纠偏','20280118',210),('C','纠偏','20280118',211),('A','纠偏','20280121',900)) AS x
 ), `;
@@ -987,6 +989,13 @@ FROM (VALUES ('A','月初','20271225',0),('B','月初','20271225',0),('B','纠�
       ['B', '纠偏', null],
     ],
   );
+  assert.deepEqual(
+    rows.map((r) => [r.sku, r.target, r.target_daily_demand, r.target_source_rows]),
+    [
+      ['A', 177.42, 16.13, 2],
+      ['B', null, null, 0],
+    ],
+  );
   assert.equal(run('.count').get(params).total, rows.length);
   const withUndated = fixture.replace(
     "('A','纠偏','20280121',900)",
@@ -996,6 +1005,21 @@ FROM (VALUES ('A','月初','20271225',0),('B','月初','20271225',0),('B','纠�
     db
       .prepare(config.queries['snapshot.turnover-stock'].request.sql.replace(/^WITH\s+/i, source))
       .all({ ...params, gea_p20: 200, gea_p21: 0 });
+  assert.deepEqual(
+    query(fixture.replace('7 AS daily_demand,140 AS target', '0 AS daily_demand,0 AS target')),
+    rows,
+  );
+  const noTarget = query(fixture.replace('THEN 16.13 ELSE 0', 'THEN 0 ELSE 0'));
+  assert.deepEqual(
+    noTarget.map((r) => r.sku),
+    ['A', 'B', 'C'],
+  );
+  const conflict = query(
+    fixture
+      .replace("WHEN x.column2='纠偏' THEN 16.13", "WHEN x.column2='纠偏' THEN x.column4")
+      .replace("('A','纠偏','20280118',210)", "('A','纠偏','20280118',209)"),
+  );
+  assert.equal(conflict[0].target_daily_demand, null);
   assert.deepEqual(query(withUndated), rows);
   const single =
     fixture.slice(0, fixture.lastIndexOf('FROM (VALUES')) +

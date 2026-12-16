@@ -186,6 +186,9 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
   assert.match(document.body.textContent, /日均需求为零 · 按规则不可下单/);
   assert.equal(document.querySelectorAll('button.freeze-action').length, 10);
   assert.deepEqual(forecasts.at(-1), rows.slice(0, 10));
+  assert.equal(pagination.at(-1).totalCount, null);
+  assert.equal(pagination.at(-1).hasNext, true);
+  await act(async () => pagination.at(-1).onPageChange(2));
   assert.equal(pagination.at(-1).totalCount, 25);
   await act(async () => pagination.at(-1).onPageChange(3));
   assert.deepEqual(forecasts.at(-1), rows.slice(20));

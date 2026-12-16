@@ -44,7 +44,8 @@ const candidatesSql = `WITH plan_dates AS (
       WHEN t.inventory_version = '滚动' THEN t.roll_sales_plan ELSE NULL END AS sales_plan,
     CASE WHEN t.inventory_version = '月初' THEN t.transfer_out_plan_v1
       WHEN t.inventory_version = '纠偏' THEN t.transfer_out_plan_adj
-      WHEN t.inventory_version = '滚动' THEN t.transfer_out_plan_roll ELSE NULL END AS transfer_plan
+      WHEN t.inventory_version = '滚动' THEN t.transfer_out_plan_roll ELSE NULL END AS transfer_plan,
+    t.final_target_inventory AS target_stock, t.avg_daily_planned_demand AS target_daily
  FROM eligible_skus AS k INNER JOIN selected_plan AS v
  ON k.base=v.base AND k.version_name=v.plan_version AND k.sku IN (:gea_p2)
  INNER JOIN agents_scm_goods_inventory_turnover_data_m AS t
@@ -55,7 +56,12 @@ const candidatesSql = `WITH plan_dates AS (
  SELECT i.base AS base,i.sku AS sku, CASE WHEN MIN(COALESCE(i.sales_plan,0))=MAX(COALESCE(i.sales_plan,0))
  AND MIN(COALESCE(i.transfer_plan,0))=MAX(COALESCE(i.transfer_plan,0))
  AND MIN(COALESCE(i.sales_plan,0))>=0 AND MIN(COALESCE(i.transfer_plan,0))>=0
- THEN MAX(COALESCE(i.sales_plan,0)) + 0.5 * MAX(COALESCE(i.transfer_plan,0)) END AS monthly_demand
+ THEN MAX(COALESCE(i.sales_plan,0)) + 0.5 * MAX(COALESCE(i.transfer_plan,0)) END AS monthly_demand,
+ COUNT(*) AS target_source_rows,
+ CASE WHEN COUNT(i.target_stock)=COUNT(*) AND MIN(i.target_stock)=MAX(i.target_stock)
+ THEN MAX(i.target_stock) END AS target_stock,
+ CASE WHEN COUNT(i.target_daily)=COUNT(*) AND MIN(i.target_daily)=MAX(i.target_daily)
+ THEN MAX(i.target_daily) END AS target_daily
  FROM inputs AS i GROUP BY i.base,i.sku
 ), current_batch AS (
 SELECT m.inv_batch_id AS batch_id,
@@ -86,8 +92,8 @@ INNER JOIN current_batch AS b ON m.inv_batch_id = b.batch_id
 LEFT JOIN demand_plan AS p ON p.base=m.belong_base AND p.sku=m.sku
 WHERE b.plan_scope_locked = 1 AND b.business_date <= :gea_p3
   AND m.belong_base IN (:gea_p1) AND m.sku IN (:gea_p2)
- AND (m.stock_source_rows = 0 OR m.target_source_rows = 0
-    OR m.inventory IS NULL OR m.target IS NULL OR m.daily_demand IS NULL OR m.daily_demand <= 0
+ AND (m.stock_source_rows = 0 OR COALESCE(p.target_source_rows,0) = 0
+    OR m.inventory IS NULL OR p.target_stock IS NULL OR p.target_daily IS NULL OR p.target_daily <= 0
     OR p.monthly_demand IS NULL OR p.monthly_demand <= 0
     OR CAST(m.inventory AS DECIMAL(38, 1)) * :gea_p12 >= p.monthly_demand * :gea_p7)
   AND TRIM(m.belong_base) NOT IN ('濮阳','濮阳基地')

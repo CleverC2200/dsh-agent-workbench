@@ -619,6 +619,7 @@ export function DataPagination({
   pageNumber = 1,
   pageSize = 10,
   totalCount = 0,
+  hasNext,
   onPageChange,
   onPageSizeChange,
   pageSizeOptions = [10, 20, 50, 100],
@@ -628,7 +629,8 @@ export function DataPagination({
   return (
     <PlanPagination
       ariaLabel={ariaLabel}
-      totalCount={totalCount}
+      totalCount={totalCount ?? undefined}
+      hasNext={hasNext}
       page={pageNumber}
       pageSize={pageSize}
       loading={Boolean(disabled)}
