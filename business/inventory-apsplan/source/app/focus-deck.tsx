@@ -1,5 +1,5 @@
 import { warningTime } from './warning-time.js';
-import { warningText } from '../../../shared/warning-format.mjs';
+import { warningPresentation, warningText } from '../../../shared/warning-format.mjs';
 import { PlanPagination } from '../../../shared/plan-pagination';
 import * as React from 'react';
 import { useState, type ReactNode } from 'react';
@@ -142,7 +142,7 @@ export function FocusDeck({
                 </thead>
                 <tbody>
                   {warningRows.length ? (
-                    warningRows.map((item) => (
+                    warningRows.map(warningPresentation).map((item) => (
                       <tr
                         key={item.id}
                         className={selected?.id === item.id ? 'selected' : ''}

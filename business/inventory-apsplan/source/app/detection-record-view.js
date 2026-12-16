@@ -1,4 +1,4 @@
-import { warningText, warningUnit } from '../../../shared/warning-format.mjs';
+import { warningPresentation, warningText, warningUnit } from '../../../shared/warning-format.mjs';
 import { mountPagination } from './mount-pagination';
 import { call, ask } from '../../../shared/channel.js';
 import { openWarningDetail } from './warning-detail.js';
@@ -108,6 +108,7 @@ function detectionDetails(run) {
   return `<h3>AI 检测明细</h3>
     <p>共检测 ${rows.length} 个对象，异常 ${rows.length - healthyCount} 个，健康 ${healthyCount} 个。</p>
     <ul class="audit-detection-results">${orderedRows
+      .map(warningPresentation)
       .map((row) => {
         const rule = row.rule || run.response.rule;
         const operator = { gt: '>', gte: '≥', lt: '<', lte: '≤' }[rule?.healthyOperator];

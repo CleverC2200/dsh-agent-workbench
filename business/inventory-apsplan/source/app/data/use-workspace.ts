@@ -1,3 +1,7 @@
+import { sourceDateLabel } from './product-hierarchy';
+import { refreshConfiguredQueries } from '../../../../shared/query-cache';
+import { watchInventoryBatch } from '../../../../shared/inventory-freshness';
+import sqlConfiguration from '../../../sql.config.json';
 import { useEffect, useRef, useState } from 'react';
 import { calendarDay } from 'dsh-agent-manage/aps-compute/period';
 import { request, setLiveContext, onRefresh } from './host-bridge';
@@ -46,19 +50,27 @@ export function useWorkspace(
   detailMode?: 'organization' | 'product',
   productScope?: ProductScope,
   {
+    latestInventory = false,
     paused = false,
     headline,
     drillRequested = false,
-  }: { paused?: boolean; headline?: DashboardHeadline; drillRequested?: boolean } = {},
+  }: {
+    latestInventory?: boolean;
+    paused?: boolean;
+    headline?: DashboardHeadline;
+    drillRequested?: boolean;
+  } = {},
 ) {
   const periodKey = JSON.stringify([
     date,
+    latestInventory,
     granularity,
     summary,
     detailMode,
     productScope?.mode,
     headline,
   ]);
+  const refreshInventory = useRef<(() => void) | null>(null);
   const [headlineReady, setHeadlineReady] = useState('');
   const compact = !!headline && (!drillRequested || headlineReady !== periodKey);
 
@@ -121,6 +133,7 @@ export function useWorkspace(
     const monthDay = granularity === 'month' ? calendarDay(date) : null;
     const input = {
       date,
+      latestInventory,
       granularity,
       fullCalendarMonth: !!monthDay && monthDay.day === monthDay.daysInMonth,
       summary: summary || compact,
@@ -371,9 +384,11 @@ export function useWorkspace(
     window.addEventListener('gea-session-changing', logout);
     window.addEventListener('gea-session-changed', sessionChanged);
     const releaseRefresh = onRefresh((signal) => load(true, signal));
+    refreshInventory.current = () => void load(true);
     void load();
     return () => {
       active = false;
+      refreshInventory.current = null;
       releaseRefresh();
       controller?.abort();
       ++generation.current;
@@ -381,7 +396,26 @@ export function useWorkspace(
       window.removeEventListener('gea-session-changing', logout);
       window.removeEventListener('gea-session-changed', sessionChanged);
     };
-  }, [enabled, key, date, granularity, summary, detailMode, paused, compact, headline]);
+  }, [
+    enabled,
+    key,
+    date,
+    granularity,
+    summary,
+    detailMode,
+    paused,
+    compact,
+    headline,
+    latestInventory,
+  ]);
+  const displayedDay = sourceDateLabel(result.data, 'stock');
+  useEffect(() => {
+    if (!enabled || paused || !latestInventory || APS_MOCK || result.busy || result.error) return;
+    return watchInventoryBatch(sqlConfiguration, 'overview.inventory-batch', displayedDay, () => {
+      refreshConfiguredQueries();
+      refreshInventory.current?.();
+    });
+  }, [enabled, paused, latestInventory, displayedDay, result.busy, result.error]);
   const visible =
     result.key === key
       ? result

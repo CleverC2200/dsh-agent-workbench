@@ -1,4 +1,9 @@
-import { warningUnit, warningText, warningTime } from '../business/shared/warning-format.mjs';
+import {
+  warningPresentation,
+  warningUnit,
+  warningText,
+  warningTime,
+} from '../business/shared/warning-format.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
@@ -130,9 +135,16 @@ function notificationText(value, length) {
 function notificationDetail(value, length, evidence = false) {
   return notificationText(formatNotificationDecimals(String(value ?? ''), evidence), length);
 }
-export function warningCard(e, kind, senderName = '未记录', runNote = '', taskDescription = '') {
+export function warningCard(
+  event,
+  kind,
+  senderName = '未记录',
+  runNote = '',
+  taskDescription = '',
+) {
+  const e = warningPresentation(event);
   const recovered = kind === 'recovered' || e.eventStatus === '已恢复';
-  const firstPeriod = e.history?.[0]?.period;
+  const firstPeriod = e.firstPeriod;
   const first = warningTime(e.first, e.first);
   const details = [
     runNote && text(formatNotificationDecimals(runNote)),
@@ -207,6 +219,7 @@ export function enqueueNotification(event, kind, runId, config) {
   ].join('|');
   const old = event.notifications.find((n) => n.key === key);
   if (old) return old;
+  const view = warningPresentation(event);
   const job = {
     id: 'delivery-' + randomUUID(),
     key,
@@ -229,11 +242,11 @@ export function enqueueNotification(event, kind, runId, config) {
       task: notificationDetail(config.taskDescription, 400),
       rule: notificationDetail(event.range, 200),
       cutoff: notificationText(
-        warningTime(event.cutoffNote, warningTime(event.cutoff, event.cutoff)),
+        warningTime(view.cutoffNote, warningTime(event.cutoff, event.cutoff)),
         64,
       ),
-      evidence: notificationDetail(event.evidence, 320, true),
-      analysis: notificationDetail(event.diagnosis, 520),
+      evidence: notificationDetail(view.evidence, 320, true),
+      analysis: notificationDetail(view.diagnosis, 520),
       runNote: notificationDetail(config.runNote, 120),
     },
   };
