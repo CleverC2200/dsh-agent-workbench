@@ -10,7 +10,7 @@ async function openList(t, count = 12, delaySecondBatch = false) {
       contents: `
       import {createRoot} from 'react-dom/client';
       import {FreezeProducts} from './business/inventory-aqkc/source/inventory-light-plugins/src/pages/freeze-products';
-      const rows = Array.from({length:${count}},(_,i)=>({sku:String(10000001+i),base:'郑州', name:'测试产品',days:25}));
+      const rows = Array.from({length:${count}},(_,i)=>({sku:String(10000001+i),base:${count}===32 && i>=20?'华东':'郑州', name:'测试产品',days:25}));
       window.stock = {date:'2026-12-15',rows};
       window.changes = [];
       window.reads = [];
@@ -19,6 +19,7 @@ async function openList(t, count = 12, delaySecondBatch = false) {
           code:row.sku==='10000003'?'Z2':row.sku==='10000004'?'':'04',canChange:row.sku!=='10000005'},
           ...(row.sku==='10000002'?[{kind:'confirmed',code:'04',plant:'S101',canChange:true}]:[])];
         const plant = {kind:'confirmed',plant:'3001',code:'04',canChange:true};
+        if (rows.length === 32) return [plant];
         if (rows.length === 65) return Number(row.sku)<=10000010 || ['10000041','10000065'].includes(row.sku)
           ? [plant] : [{...plant,code:'Z2'}];
         if (row.sku==='10000021') return [plant,{...plant,plant:'S101',code:'Z2'}];
@@ -28,7 +29,7 @@ async function openList(t, count = 12, delaySecondBatch = false) {
         if (row.sku==='10000025') return [{...plant,code:''}];
         return [{...plant,code:'Z2'}];
       };
-      createRoot(document.getElementById('root')).render(<FreezeProducts bases={['郑州']} readRevision={0}
+      createRoot(document.getElementById('root')).render(<FreezeProducts bases={['郑州','华东']} readRevision={0}
         sapCatalog={async()=>({visible:true,mode:'catalog',products:rows,skuFilter:rows.map(row=>row.sku)})}
         readSapStatus={async (items,signal)=>{
           window.reads.push(items.length);
@@ -36,7 +37,13 @@ async function openList(t, count = 12, delaySecondBatch = false) {
             signal.addEventListener('abort',()=>{window.cancelled=true});
             await new Promise(resolve=>{window.resume=resolve});
           }
+          if (window.pauseReturn && !signal.aborted) {
+            window.pauseReturn=false;
+            await new Promise(resolve=>{window.finishReturn=resolve});
+          }
           if(window.incomplete) return [];
+          if(window.restore) return items.map(row=>({...row,plants:[{plant:'3001',kind:'confirmed',code:'',canChange:true}]}));
+          if(window.missing) return items.slice(1).map(row=>({...row,plants:status(row)}));
           return items.map(row=>({...row,plants:status(row)}));
         }}
         changeSapStatus={async (action,item)=>{
@@ -81,7 +88,7 @@ async function openList(t, count = 12, delaySecondBatch = false) {
   return page;
 }
 
-test('自动跨过连续受限批次，查到下一页首条即暂停，不将每页条数当作总数', async (t) => {
+test('自动跨过连续受限批次，无需翻页就能查完并显示总数，不将每页条数当作总数', async (t) => {
   const page = await openList(t, 65);
   const rows = page.locator('.freeze-products tbody tr');
   const next = page.getByRole('button', { name: '下一页' });
@@ -89,9 +96,15 @@ test('自动跨过连续受限批次，查到下一页首条即暂停，不将�
   await expect(rows).toHaveCount(10);
   await expect(page.getByText('继续查询')).toHaveCount(0);
   await expect(page.getByText(/本页已选 0 行|共 10 条/)).toHaveCount(0);
-  expect(await page.evaluate(() => window.reads)).toEqual([10, 10, 10, 10, 10]);
+  await expect(page.getByText('共 12 条')).toBeVisible();
+  const scroll = page.locator('.freeze-scroll');
+  await scroll.evaluate((el) => {
+    el.style.maxHeight = '160px';
+    el.scrollTop = 200;
+  });
   await next.click();
   await expect(rows).toHaveCount(2);
+  await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBe(0);
   await expect(rows.first()).toContainText('10000041');
   await expect(rows.last()).toContainText('10000065');
   await expect(page.getByText('共 12 条')).toBeVisible();
@@ -131,8 +144,9 @@ test('只显示已确认的空状态或 04，混合限制、无工厂和失败�
   await expect(rows.first()).toContainText('已冻结');
   await expect(rows.last()).toContainText('10000025');
   await expect(rows.last()).toContainText('未冻结');
-  await expect(page.getByText(/部分 SAP 状态无法确认/)).toBeVisible();
-  await expect(page.getByText('共 2 条')).toBeVisible();
+  await expect(page.getByText(/部分 SAP 状态无法确认/)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '重试 2 条未确认状态' })).toBeVisible();
+  await expect(page.getByText('已匹配 2 条')).toBeVisible();
   expect(await page.evaluate(() => window.reads)).toEqual([10, 10, 5]);
   const query = page.getByRole('button', { name: '查询', exact: true });
   await page.getByLabel('产品编码').fill('10000024');
@@ -140,7 +154,7 @@ test('只显示已确认的空状态或 04，混合限制、无工厂和失败�
     window.incomplete = true;
   });
   await query.click();
-  await expect(page.getByText(/SAP 状态查询失败/)).toBeVisible();
+  await expect(page.getByText(/仍有 1 条 SAP 状态待核实/)).toBeVisible();
   await expect(rows).toHaveCount(0);
   await page.evaluate(() => {
     window.incomplete = false;
@@ -302,4 +316,53 @@ test('本地模拟批量确认只提交对应方向，每个工厂只提交一�
     ['unfreeze', 'S101', '10000002'],
     ['freeze', '3001', '10000004'],
   ]);
+});
+
+test('只重查未确认项，切换状态复用本轮结果，缺项不会让后续页消失', async (t) => {
+  const page = await openList(t, 25);
+  const retry = page.getByRole('button', { name: '重试 2 条未确认状态' });
+  await expect(retry).toBeVisible();
+  await page.evaluate(() => {
+    window.restore = true;
+  });
+  await retry.click();
+  await expect(page.getByText('共 4 条')).toBeVisible();
+  await page.locator('select[name=status]').selectOption('frozen');
+  const search = page.getByRole('button', { name: '查询', exact: true });
+  await search.click();
+  await expect(page.getByText('共 1 条')).toBeVisible();
+  expect(await page.evaluate(() => window.reads)).toEqual([10, 10, 5, 2]);
+  await page.evaluate(() => {
+    window.restore = false;
+    window.missing = true;
+  });
+  await search.click();
+  await expect(page.getByRole('button', { name: '重试 5 条未确认状态' })).toBeVisible();
+  await expect(page.locator('.freeze-scroll tbody tr')).toContainText('10000024');
+  expect(await page.evaluate(() => window.changes)).toEqual([]);
+});
+
+test('切换基地后返回全部，保留已确认的数据并仅补查未读产品', async (t) => {
+  const page = await openList(t, 32, true);
+  await page.waitForFunction(() => typeof window.resume === 'function');
+  const rows = page.locator('.freeze-scroll tbody tr');
+  const search = page.getByRole('button', { name: '查询', exact: true });
+  await page.locator('select[name=base]').selectOption('华东');
+  await search.click();
+  await expect(page.getByText('共 12 条')).toBeVisible();
+  await expect(rows.first()).toContainText('10000021');
+  await page.evaluate(() => {
+    window.pauseReturn = true;
+    window.resume();
+  });
+  await page.getByRole('button', { name: '重置' }).click();
+  await page.waitForFunction(() => typeof window.finishReturn === 'function');
+  await expect(page.getByText('已匹配 22 条')).toBeVisible();
+  await page.getByRole('button', { name: '下一页' }).click();
+  await expect(rows.first()).toContainText('10000021');
+  await page.evaluate(() => window.finishReturn());
+  await expect(page.getByText('共 32 条')).toBeVisible();
+  await expect(rows.first()).toContainText('10000021');
+  expect(await page.evaluate(() => window.reads)).toEqual([10, 10, 10, 2, 10]);
+  expect(await page.evaluate(() => window.changes)).toEqual([]);
 });
