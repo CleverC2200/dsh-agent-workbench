@@ -900,6 +900,19 @@ export async function installDetection(ctx) {
           recipientName: job.recipientName,
         };
       }
+      case 'delete-run':
+        return locked(() =>
+          updateLatestState((latest) => {
+            const run = latest.runs.find((entry) => entry.id === input.runId);
+            const task = latest.tasks.find((entry) => entry.id === run?.taskId);
+            if (!run || !ownsWarningTask(task, input.owner))
+              throw Error('执行记录不存在或不属于当前用户');
+            if (run.status !== '失败') throw Error('只能删除失败的执行记录，请刷新后重试');
+            const changed = !run.deletedAt;
+            if (changed) run.deletedAt = new Date().toISOString();
+            return { value: { id: run.id, deletedAt: run.deletedAt }, changed };
+          }),
+        );
       case 'retry-notification':
         return locked(async () => {
           const run = state.runs.find((entry) => entry.id === input.runId);
@@ -911,31 +924,44 @@ export async function installDetection(ctx) {
           state.events = events;
           return { status: '待发送' };
         });
+      case 'close-events':
       case 'close-event':
         return locked(() =>
           updateLatestState((latest) => {
-            const e = latest.events.find((x) => x.id === input.id);
-            if (
-              !e ||
-              !ownsWarningTask(
-                latest.tasks.find((task) => task.id === e.monitorId),
-                input.owner,
+            const batch = input.op === 'close-events';
+            const selected = batch ? input.events : [{ id: input.id }];
+            const events = new Map(latest.events.map((event) => [event.id, event]));
+            const tasks = new Map(latest.tasks.map((task) => [task.id, task]));
+            const closedIds = [];
+            const closedAt = new Date().toISOString();
+            for (const item of selected) {
+              const event = events.get(item.id);
+              if (!event || !ownsWarningTask(tasks.get(event.monitorId), input.owner))
+                throw Error('预警不存在或不属于当前用户');
+              if (
+                batch &&
+                (event.eventStatus !== item.eventStatus || event.lastChecked !== item.lastChecked)
               )
-            )
-              throw Error('预警不存在或不属于当前用户');
-            if (e.eventStatus === '已关闭')
-              return { value: { id: e.id, status: e.eventStatus }, changed: false };
-            if (
-              !['活跃', '已恢复'].includes(e.eventStatus) ||
-              (e.eventStatus === '已恢复' && !e.pendingClose)
-            )
-              throw Error('预警不存在或已关闭');
-            e.closedRisk = e.eventStatus;
-            e.eventStatus = '已关闭';
-            e.pendingClose = false;
-            e.closedAt = new Date().toISOString();
-            e.closedBy = null;
-            return { value: { id: e.id, status: e.eventStatus }, changed: true };
+                continue;
+              if (event.eventStatus === '已关闭') continue;
+              if (
+                event.eventStatus !== '活跃' &&
+                !(event.eventStatus === '已恢复' && event.pendingClose)
+              ) {
+                if (batch) continue;
+                throw Error('预警不存在或已关闭');
+              }
+              event.closedRisk = event.eventStatus;
+              event.eventStatus = '已关闭';
+              event.pendingClose = false;
+              event.closedAt = closedAt;
+              event.closedBy = null;
+              closedIds.push(item.id);
+            }
+            return {
+              value: batch ? { closedIds, closedAt } : { id: input.id, status: '已关闭' },
+              changed: closedIds.length > 0,
+            };
           }),
         );
       case 'metric':
@@ -944,6 +970,7 @@ export async function installDetection(ctx) {
         return {
           ...state,
           tasks: state.tasks.filter((t) => !t.deletedAt),
+          runs: state.runs.filter((run) => !run.deletedAt),
           events: state.events.map((e) => ({
             ...e,
             task: state.tasks.find((t) => t.id === e.monitorId) || e.task,
