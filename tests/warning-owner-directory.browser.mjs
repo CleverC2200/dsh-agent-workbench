@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { branchOwners, warningOwnerDirectory } from '../src/warning-recipient-routing.mjs';
+import {
+  branchOwners,
+  ownerCategories,
+  warningOwnerDirectory,
+} from '../src/warning-recipient-routing.mjs';
 import { chromium, expect } from '@playwright/test';
 const bundle = await build({
   stdin: {
@@ -67,6 +71,7 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
           revision: window.revision,
           defaults: window.packageOwners,
           branches: window.branches,
+          categories: window.categories,
         };
       if (input.op === 'owner-directory-save') {
         if (window.saveError) throw Error(window.saveError);
@@ -99,6 +104,7 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
       throw Error('unhandled ' + input.op);
     };
   });
+  await page.evaluate((categories) => (window.categories = categories), ownerCategories);
   await page.evaluate((branches) => (window.branches = branches), Object.keys(branchOwners));
   if (bundle.outputFiles.find((file) => file.path.endsWith('.css')))
     await page.addStyleTag({
@@ -344,4 +350,94 @@ test('预警管理只在打开和主动刷新时核验，普通切换不核验',
   await page.getByRole('button', { name: '刷新预警' }).click();
   await expect(status).toHaveText('已刷新');
   assert.equal(await count(), 2);
+});
+
+test('窄屏下按姓名区分同名人员，回填工号并保存基地全品类，编辑可切换到品类', async (t) => {
+  const page = await setup(t, 600, { sandboxed: true });
+  await page.evaluate(() => {
+    const original = window.detection;
+    window.detection = async (input) => {
+      if (input.op !== 'people') return original(input);
+      window.calls.push(input);
+      return {
+        people: [
+          { username: '10000001', realname: '李琳', orgCodeTxt: '一部' },
+          { username: '10000002', realname: '李琳', orgCodeTxt: '二部' },
+        ],
+        hasMore: false,
+      };
+    };
+  });
+  await page.getByRole('tab', { name: '通知负责人' }).click();
+  await page.getByRole('button', { name: '新增责任人' }).click();
+  await choose(page, '责任类型', '基地×品类');
+  await choose(page, '品类', '全品类');
+  const name = page.getByLabel('责任人姓名');
+  const employee = page.getByLabel('工号');
+  await name.fill('琳');
+  const first = page.getByRole('button', { name: '李琳 · 10000001 · 一部' });
+  await expect(first).toBeVisible();
+  await name.press('Enter');
+  await expect(first).toBeFocused();
+  await expect(employee).toHaveValue('');
+  await first.press('Tab');
+  await page.getByRole('button', { name: '李琳 · 10000002 · 二部' }).press('Enter');
+  await expect(name).toHaveValue('李琳');
+  await expect(employee).toHaveValue('10000002');
+  await expect(first).toBeHidden();
+  assert.deepEqual(await page.evaluate(() => window.owners), []);
+  await page.getByRole('button', { name: '保存责任关系' }).click();
+  await expect(page.locator('tbody')).toContainText('华东 × 全品类');
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await page.getByRole('button', { name: '修改', exact: true }).click();
+  await expect(page.locator('#am-owner-category')).toHaveValue('全品类');
+  await choose(page, '责任类型', '品类');
+  await name.fill('0000');
+  await expect(employee).toHaveValue('');
+  await expect(first).toBeVisible();
+  await first.click();
+  await page.getByRole('button', { name: '保存责任关系' }).click();
+  assert.deepEqual(await page.evaluate(() => window.owners), [
+    { type: '品类', scope: '全品类', name: '李琳', employeeNo: '10000001' },
+  ]);
+  assert.deepEqual(
+    await page.evaluate(() => window.calls.filter((c) => c.op === 'people').map((c) => c.keyword)),
+    ['琳', '0000'],
+  );
+});
+
+test('人员搜索忽略过期响应，支持翻页、取消和无匹配时手填', async (t) => {
+  const page = await setup(t);
+  await page.evaluate(() => {
+    const original = window.detection;
+    window.detection = async (input) => {
+      if (input.op !== 'people') return original(input);
+      if (input.keyword === '旧')
+        return new Promise((resolve) => {
+          window.old = () => resolve({ people: [{ username: '10000000', realname: '旧结果' }] });
+        });
+      if (input.keyword === '张' && input.pageNo === 1)
+        return { people: [{ username: '10000001', realname: '张三' }], hasMore: true };
+      if (input.keyword === '张') return original(input);
+      return { people: [], hasMore: false };
+    };
+  });
+  await page.getByRole('tab', { name: '通知负责人' }).click();
+  await page.getByRole('button', { name: '新增责任人' }).click();
+  const name = page.getByLabel('责任人姓名');
+  await name.fill('旧');
+  await page.waitForFunction(() => !!window.old);
+  await name.fill('张');
+  await expect(page.getByRole('button', { name: '张三 · 10000001' })).toBeVisible();
+  await page.evaluate(() => window.old());
+  await page.getByRole('button', { name: '加载更多' }).click();
+  await expect(page.getByRole('button', { name: '张慧丽 · 10008732' })).toBeVisible();
+  await expect(page.locator('[data-people-results]')).not.toContainText('旧结果');
+  await name.press('Escape');
+  await expect(page.locator('[data-people-menu]')).toBeHidden();
+  await name.fill('手填姓名');
+  await expect(page.locator('[data-people-status]')).toContainText('没有匹配');
+  await page.getByLabel('工号').fill('10000099');
+  await page.getByRole('button', { name: '保存责任关系' }).click();
+  await expect(page.locator('tbody')).toContainText('手填姓名');
 });

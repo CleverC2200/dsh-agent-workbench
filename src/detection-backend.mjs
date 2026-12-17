@@ -19,7 +19,7 @@ import {
 import {
   baseOwners,
   branchOwners,
-  categoryOwners,
+  ownerCategories,
   resolveWarningRoutes,
   warningOwnerDirectory,
 } from './warning-recipient-routing.mjs';
@@ -843,7 +843,7 @@ export async function installDetection(ctx) {
           ...directory,
           defaults: warningOwnerDirectory(),
           bases: Object.keys(baseOwners),
-          categories: Object.keys(categoryOwners),
+          categories: ownerCategories,
           branches: Object.keys(branchOwners),
         };
       }

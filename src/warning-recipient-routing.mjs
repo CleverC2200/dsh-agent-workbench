@@ -5,7 +5,7 @@ export const baseOwners = Object.freeze({
   遂平: true,
   郑州: true,
 });
-export const categoryOwners = Object.freeze({
+const categoryOwners = Object.freeze({
   汤圆: true,
   饺子: true,
   调理肉制品: true,
@@ -16,6 +16,9 @@ export const categoryOwners = Object.freeze({
   火锅: true,
   其余: true,
 });
+
+const allCategories = '全品类';
+export const ownerCategories = Object.freeze([allCategories, ...Object.keys(categoryOwners)]);
 
 const branchOwnerGroups = [
   ['成变桃', '10000419', ['北京五环分仓', '沈阳分仓', '哈尔滨分仓', '济南分仓', '乌鲁木齐分仓']],
@@ -89,11 +92,13 @@ export function matchWarningOwners(scope, objectName, directory = [], objectKey)
   const categories = parts
     .map((part) => ({ 水饺: '饺子', 火锅料: '火锅' })[part] ?? part)
     .filter((part) => Object.hasOwn(categoryOwners, part));
+  const categoryMatch = (row) =>
+    row.type === '品类' && (row.scope === categories[0] || row.scope === allCategories);
   let matches = [];
   if (scope === '基地' && parts.length === 1 && bases.length === 1)
     matches = directory.filter((row) => row.type === '基地' && row.scope === bases[0]);
   if (scope === '品类' && parts.length === 1 && categories.length === 1)
-    matches = directory.filter((row) => row.type === '品类' && row.scope === categories[0]);
+    matches = directory.filter(categoryMatch);
   if (scope === '分仓') {
     const warehouseName = normalizedName.toUpperCase();
     const warehouseCode = String(objectKey ?? '')
@@ -118,13 +123,14 @@ export function matchWarningOwners(scope, objectName, directory = [], objectKey)
     categories.length === 1
   ) {
     matches = directory.filter(
-      (row) => row.type === '基地×品类' && row.scope === bases[0] + ' × ' + categories[0],
+      (row) =>
+        row.type === '基地×品类' &&
+        (row.scope === bases[0] + ' × ' + categories[0] ||
+          row.scope === bases[0] + ' × ' + allCategories),
     );
     if (!matches.length)
       matches = directory.filter(
-        (row) =>
-          (row.type === '基地' && row.scope === bases[0]) ||
-          (row.type === '品类' && row.scope === categories[0]),
+        (row) => (row.type === '基地' && row.scope === bases[0]) || categoryMatch(row),
       );
   }
   return [...new Set(matches.map((row) => 'gea:' + row.employeeNo))];

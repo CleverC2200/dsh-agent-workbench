@@ -1,3 +1,4 @@
+import { bindPeopleSearch } from './warning-people-search.js';
 import { warningText } from '../../../shared/warning-format.mjs';
 import { mountPagination } from './mount-pagination';
 import { renderOwnerDirectory } from './warning-owner-directory.js';
@@ -864,19 +865,12 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     picker.querySelector('label').htmlFor = keyword.id;
     const status = picker.querySelector('[data-people-status]');
     const results = picker.querySelector('[data-people-results]');
-    const menu = picker.querySelector('[data-people-menu]');
-    const more = picker.querySelector('[data-people-more]');
     const chips = picker.querySelector('[data-people-selected]');
     const saved =
       task?.notifyRecipients ??
       (task && task.notifyRecipient !== 'none' ? [task.notifyRecipient || 'self'] : []);
     const recipients = new Map(saved.map((id) => [id, id === 'self' ? '我' : id.slice(4)]));
     const pending = new Set();
-    let people = [],
-      page = 0,
-      sequence = 0,
-      timer;
-
     function drawRecipients() {
       chips.replaceChildren();
       for (const [id, name] of recipients) {
@@ -899,7 +893,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       }
     }
 
-    function drawResults() {
+    function renderPeople(people) {
       results.replaceChildren();
       for (const person of people) {
         const id = 'gea:' + person.username;
@@ -944,79 +938,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       }
     }
 
-    function resetSearch() {
-      clearTimeout(timer);
-      sequence++;
-      people = [];
-      page = 0;
-      results.replaceChildren();
-      more.hidden = true;
-      menu.hidden = true;
-      status.textContent = '';
-    }
-
-    async function search(nextPage) {
-      const current = ++sequence;
-      menu.hidden = false;
-      status.textContent = '正在查询内部人员…';
-      more.disabled = true;
-      try {
-        const response = await api({
-          op: 'people',
-          keyword: keyword.value.trim(),
-          pageNo: nextPage,
-          pageSize: 10,
-        });
-        if (current !== sequence || !form.isConnected) return;
-        for (const person of response.people) {
-          if (!people.some((item) => item.username === person.username)) people.push(person);
-        }
-        page = nextPage;
-        drawResults();
-        more.hidden = !response.hasMore;
-        status.textContent = people.length ? '' : '没有匹配的内部人员';
-      } catch (error) {
-        if (current === sequence && form.isConnected)
-          status.textContent = error.message || '人员查询失败，请重新输入';
-      } finally {
-        if (current === sequence) more.disabled = false;
-      }
-    }
-
-    function queueSearch(event) {
-      resetSearch();
-      if (event?.isComposing || !keyword.value.trim()) return;
-      timer = setTimeout(() => void search(1), 280);
-    }
-
-    keyword.addEventListener('input', queueSearch);
-    keyword.addEventListener('compositionend', queueSearch);
-    keyword.addEventListener('focus', () => {
-      if (keyword.value.trim() && (people.length || status.textContent)) menu.hidden = false;
-    });
-    picker.addEventListener('focusout', (event) => {
-      if (!picker.contains(event.relatedTarget)) menu.hidden = true;
-    });
-    picker.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.stopPropagation();
-        if (event.target === keyword && !event.isComposing) {
-          event.preventDefault();
-          results.querySelector('button:not([disabled])')?.click();
-        }
-      }
-      if (event.key === 'ArrowDown' && event.target === keyword && !menu.hidden) {
-        event.preventDefault();
-        results.querySelector('button:not([disabled])')?.focus();
-      }
-      if (event.key === 'Escape' && !menu.hidden) {
-        event.preventDefault();
-        event.stopPropagation();
-        keyword.focus();
-        menu.hidden = true;
-      }
-    });
-    more.onclick = () => void search(page + 1);
+    const { resetSearch, drawResults } = bindPeopleSearch(picker, api, renderPeople);
     drawRecipients();
 
     void Promise.all(

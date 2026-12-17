@@ -85,3 +85,31 @@ test('分仓负责人按对应仓匹配并保留同仓多位负责人', () => {
   assert.deepEqual(matchWarningOwners('分仓', '郑州', defaults), []);
   assert.throws(() => validateOwnerDirectory([{ ...branches[0], scope: '未知分仓' }]), /有效/);
 });
+
+test('全品类与单品类同时匹配，按工号去重，组合负责人仍优先且不跨基地', () => {
+  const directory = validateOwnerDirectory([
+    { type: '品类', scope: '全品类', name: '甲', employeeNo: '10001' },
+    { type: '品类', scope: '饺子', name: '甲', employeeNo: '10001' },
+    { type: '品类', scope: '饺子', name: '乙', employeeNo: '10002' },
+    { type: '基地×品类', scope: '华东 × 全品类', name: '丙', employeeNo: '10003' },
+    { type: '基地×品类', scope: '华东 × 饺子', name: '丙', employeeNo: '10003' },
+    { type: '基地×品类', scope: '华东 × 饺子', name: '丁', employeeNo: '10004' },
+  ]);
+  assert.deepEqual(matchWarningOwners('品类', '水饺', directory), ['gea:10001', 'gea:10002']);
+  assert.deepEqual(matchWarningOwners('品类', '火锅料', directory), ['gea:10001']);
+  assert.deepEqual(matchWarningOwners('基地×品类', '华东 × 水饺', directory), [
+    'gea:10003',
+    'gea:10004',
+  ]);
+  assert.deepEqual(matchWarningOwners('品类×基地', '面点-华东基地', directory), ['gea:10003']);
+  assert.deepEqual(matchWarningOwners('基地×品类', '郑州-面点', directory), ['gea:10001']);
+  for (const [scope, name] of [
+    ['基地', '华东'],
+    ['分仓', '成都分仓'],
+    ['品类', '未知'],
+    ['基地×品类', '华东-未知'],
+    ['基地×品类', '未知-饺子'],
+  ]) {
+    assert.deepEqual(matchWarningOwners(scope, name, directory), []);
+  }
+});
