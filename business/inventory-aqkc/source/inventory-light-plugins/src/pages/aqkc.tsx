@@ -2086,6 +2086,9 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
           {result.rows.length || (loading && columns.length > 0) ? (
             <div
               ref={skuTableRef}
+              tabIndex={0}
+              role="region"
+              aria-label={detail.base + ' ' + detail.category + ' SKU 明细，可横向滚动'}
               className={`${styles.inlineDetailTable} ${styles.skuPagedTable}`}
             >
               <table>
