@@ -1072,8 +1072,18 @@ test('冻结清单和 SKU 明细共用纠偏日均出库量，按库存日前 30
     'snapshot.page.sku-detail.atomic',
   ]) {
     const sql = config.queries[name].request.sql;
-    assert.ok(sql.includes(history.slice(history.indexOf('outbound AS ('))), name);
-    assert.ok(sql.includes(calculation.slice(0, calculation.indexOf(' FROM stock_rows'))), name);
+    const normalized = (text) =>
+      text.replace(/\s+/g, ' ').replace(/\( /g, '(').replace(/ \)/g, ')');
+    assert.ok(
+      normalized(sql).includes(normalized(history.slice(history.indexOf('outbound AS (')))),
+      name,
+    );
+    assert.ok(
+      normalized(sql).includes(
+        normalized(calculation.slice(0, calculation.indexOf(' FROM stock_rows'))),
+      ),
+      name,
+    );
   }
   const sql = statement.replace(
     /^WITH /,
