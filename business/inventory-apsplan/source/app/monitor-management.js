@@ -250,27 +250,44 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     }
     void refresh().catch(() => {});
   }
-  async function removeTask(task) {
-    if (!task || deletePending || !canWrite) return;
-    deletePending = task.id;
+  async function removeEntry(request) {
+    if (deletePending || !canWrite) return;
+    const isRun = request.op === 'delete-run';
+    deletePending = request;
     deleteError = '';
     runNotice = '';
     render();
     try {
-      await api({ op: 'delete', id: task.id });
+      const receipt = await api(request);
+      if (isRun && (receipt?.id !== request.runId || !receipt.deletedAt))
+        throw Error('未收到删除回执，请刷新后核对');
       stateVersion++;
-      monitors = monitors.filter((m) => m.id !== task.id);
-      runNotice = '检测任务已删除，后续调度已停止；历史预警和执行记录已保留。';
+      if (isRun) {
+        logs = logs.filter((entry) => entry.id !== request.runId);
+        runNotice = '已删除这条失败记录。';
+      } else {
+        monitors = monitors.filter((m) => m.id !== request.id);
+        runNotice = '检测任务已删除，后续调度已停止；历史预警和执行记录已保留。';
+      }
       window.dispatchEvent(new Event('gea-detection-updated'));
     } catch (error) {
-      deleteError = '删除检测任务失败：' + (error instanceof Error ? error.message : String(error));
+      deleteError =
+        (isRun ? '删除执行记录失败：' : '删除检测任务失败：') +
+        (error instanceof Error ? error.message : String(error));
     } finally {
       deletePending = null;
       if (mask.isConnected && !main.classList.contains('am-editing')) {
         render();
-        if (tab === 'monitors') {
+        if (isRun && tab === 'logs') {
+          const retry = [...main.querySelectorAll('[data-delete-run]')].find(
+            (b) => b.dataset.deleteRun === request.runId,
+          );
+          (retry || main.querySelector('.am-run-table'))?.focus({ preventScroll: true });
+        } else if (!isRun && tab === 'monitors') {
           const focusTarget = deleteError
-            ? [...main.querySelectorAll('[data-delete]')].find((b) => b.dataset.delete === task.id)
+            ? [...main.querySelectorAll('[data-delete]')].find(
+                (b) => b.dataset.delete === request.id,
+              )
             : main.querySelector('[data-new]');
           focusTarget?.focus();
         }
@@ -336,7 +353,11 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       void renderOwnerDirectory(main, api, { canWrite, writeReason, enhanceSelect, confirmDelete });
       return;
     }
-    const actionNotice = deletePending ? '正在删除检测任务…' : runNotice;
+    const actionNotice = deletePending
+      ? deletePending.op === 'delete-run'
+        ? '正在删除失败记录…'
+        : '正在删除检测任务…'
+      : runNotice;
     main.innerHTML =
       (writeReason
         ? '<div class="am-run-notice" role="status">' + esc(writeReason) + '</div>'
@@ -418,7 +439,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               '" ' +
               (deletePending ? 'disabled' : '') +
               '>' +
-              (deletePending === m.id ? '正在删除…' : '删除') +
+              (deletePending?.id === m.id ? '正在删除…' : '删除') +
               '</button></td></tr>',
           )
           .join('') +
@@ -465,6 +486,15 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
             (x) =>
               '<tr><td>' +
               esc(displayTime(timestamp(x.at))) +
+              (x.status === '失败' && x.id && canWrite
+                ? '<button type="button" class="am-result-more" data-delete-run="' +
+                  esc(x.id) +
+                  '" ' +
+                  (deletePending ? 'disabled' : '') +
+                  '>' +
+                  (deletePending?.runId === x.id ? '正在删除…' : '删除失败记录') +
+                  '</button>'
+                : '') +
               '</td><td>' +
               (x.taskId && taskIds.has(x.taskId)
                 ? '<button type="button" class="am-run-task-link" data-locate-task="' +
@@ -581,6 +611,21 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     main
       .querySelectorAll('[data-run]')
       .forEach((b) => (b.onclick = () => run(monitors.find((m) => m.id === b.dataset.run))));
+    main.querySelectorAll('[data-delete-run]').forEach((button) => {
+      button.onclick = () => {
+        const entry = logs.find((run) => run.id === button.dataset.deleteRun);
+        if (!entry || entry.status !== '失败' || deletePending) return;
+        confirmDelete(
+          '删除失败记录',
+          '确认删除“' +
+            (entry.name || '历史检测') +
+            '”在 ' +
+            displayTime(entry.at) +
+            ' 的失败记录？仅从执行记录列表移除，保留检测任务和预警。',
+          () => removeEntry({ op: 'delete-run', runId: entry.id }),
+        );
+      };
+    });
     main.querySelectorAll('[data-delete]').forEach(
       (b) =>
         (b.onclick = () => {
@@ -593,7 +638,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               ' · ' +
               task.scope +
               '”？删除后停止后续检测，保留历史预警和执行记录。',
-            () => removeTask(task),
+            () => removeEntry({ op: 'delete', id: task.id }),
           );
         }),
     );

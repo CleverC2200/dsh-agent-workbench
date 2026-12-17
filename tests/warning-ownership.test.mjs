@@ -66,10 +66,20 @@ test('所有跨用户写操作在调用业务逻辑前被拒绝', async () => {
   });
   for (const input of [
     { op: 'delete', id: 'b' },
+    { op: 'delete-run', runId: 'rb', owner: b },
+    { op: 'delete-run' },
     { op: 'toggle', id: 'b' },
     { op: 'run', id: 'b' },
     { op: 'save', task: { id: 'b', owner: a } },
     { op: 'close-event', id: 'eb' },
+    {
+      op: 'close-events',
+      owner: b,
+      events: [
+        { id: 'ea', eventStatus: '活跃' },
+        { id: 'eb', eventStatus: '活跃' },
+      ],
+    },
     { op: 'notify-test', eventId: 'eb' },
     { op: 'retry-notification', runId: 'rb', batchId: 'f'.repeat(32) },
     { op: 'retry-notification', batchId: 'f'.repeat(32) },

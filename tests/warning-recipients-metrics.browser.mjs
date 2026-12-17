@@ -54,6 +54,12 @@ const output = await build({
           task.enabled=!task.enabled;
           return task;
         }
+        if(input.op==='delete-run'){
+          await new Promise(resolve=>window.finishDelete=resolve);
+          if(window.deleteError)throw Error(window.deleteError);
+          window.warningRuns=window.warningRuns.filter(run=>run.id!==input.runId);
+          return {id:input.runId,deletedAt:new Date().toISOString()};
+        }
         if(input.op==='delete'){
           await new Promise(resolve=>window.finishDelete=resolve);
           if(window.deleteError)throw Error(window.deleteError);
@@ -687,4 +693,67 @@ test('沙箱内启停失败可见，重试后状态可往返切换', async (t) =
   await frame.getByRole('button', { name: '启用', exact: true }).click();
   await expect(stop).toBeEnabled();
   await expect(frame.getByRole('alert')).toHaveCount(0);
+});
+
+test('执行记录在沙箱内只提供失败记录删除，支持取消、重试及末页回退', async (t) => {
+  const frame = await warningPage(t, [], { sandboxed: true });
+  await frame.evaluate(() => {
+    window.warningRuns = Array.from({ length: 11 }, (_, i) => ({
+      id: 'log-' + i,
+      taskId: 'old',
+      name: '历史检测' + i,
+      at: new Date(Date.UTC(2026, 11, 11 - i, 1)).toISOString(),
+      status: i === 10 ? '失败' : i === 1 ? '执行中' : i === 2 ? '待核实' : '成功',
+      notificationIssue: '发送失败',
+    }));
+    return window.openWarning(false);
+  });
+  const logs = frame.getByRole('tab', { name: '执行记录' });
+  const button = frame.getByRole('button', { name: '删除失败记录' });
+  const dialog = frame.getByRole('dialog', { name: '删除失败记录' });
+  const confirm = dialog.getByRole('button', { name: '确认删除' });
+  const next = frame.getByRole('button', { name: '下一页' });
+  await logs.click();
+  await expect(button).toHaveCount(0);
+  await next.click();
+  await expect(button).toBeInViewport();
+  await frame.page().setViewportSize({ width: 540, height: 900 });
+  await expect(button).toBeInViewport();
+  await button.click();
+  await expect(dialog).toContainText('历史检测10');
+  await expect(dialog).toContainText('2026-12-01 09:00:00');
+  await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
+  await frame.page().keyboard.press('Escape');
+  await expect(button).toBeFocused();
+  const deletes = () =>
+    frame.evaluate(() =>
+      window.calls.map((c) => c.input).filter((input) => input.op.startsWith('delete')),
+    );
+  assert.deepEqual(await deletes(), []);
+  await frame.evaluate(() => {
+    window.deleteError = '写入异常';
+  });
+  await button.click();
+  await confirm.click();
+  await expect(frame.getByRole('button', { name: '正在删除…' })).toBeDisabled();
+  await frame.evaluate(() => window.finishDelete());
+  await expect(frame.getByRole('alert')).toContainText('写入异常');
+  await expect(button).toBeFocused();
+  await frame.evaluate(() => {
+    window.deleteError = '';
+  });
+  await button.click();
+  await confirm.click();
+  await expect(frame.getByRole('button', { name: '正在删除…' })).toBeDisabled();
+  await frame.evaluate(() => window.finishDelete());
+  await expect(frame.getByRole('status')).toContainText('已删除这条失败记录');
+  await expect(button).toHaveCount(0);
+  await expect(frame.locator('.am-run-table tbody tr')).toHaveCount(10);
+  await expect(frame.locator('.am-run-table')).toBeFocused();
+  assert.deepEqual(await deletes(), Array(2).fill({ op: 'delete-run', runId: 'log-10' }));
+  await frame.page().keyboard.press('Escape');
+  await frame.evaluate(() => window.openWarning(false));
+  await logs.click();
+  await expect(frame.locator('.am-run-table tbody tr')).toHaveCount(10);
+  await expect(next).toBeDisabled();
 });

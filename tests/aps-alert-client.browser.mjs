@@ -48,7 +48,7 @@ const bundle = await build({
           namespace: 'detection-fixture',
         }));
         api.onLoad({ filter: /.*/, namespace: 'detection-fixture' }, () => ({
-          contents: `export const call=async(method,input)=>{window.calls.push({method,input});if(window.pendingDetection)return new Promise(resolve=>window.pendingReads.push(resolve));if(window.backendUnavailable)throw Error('预警后台尚未配置');if(input?.op==='retry-notification'&&window.retryNotification)return window.retryNotification(input);return window.fixture};export const ask=async()=>{};export const draft=async()=>{};export const publish=async()=>{};export const action=()=>()=>{};export const reportElements=()=>()=>{};export const ready=Promise.resolve();`,
+          contents: `export const call=async(method,input)=>{window.calls.push({method,input});if(window.pendingDetection)return new Promise(resolve=>window.pendingReads.push(resolve));if(window.backendUnavailable)throw Error('预警后台尚未配置');if(input?.op==='close-events'&&window.closeBatch)return window.closeBatch(input);if(input?.op==='retry-notification'&&window.retryNotification)return window.retryNotification(input);return window.fixture};export const ask=async()=>{};export const draft=async()=>{};export const publish=async()=>{};export const action=()=>()=>{};export const reportElements=()=>()=>{};export const ready=Promise.resolve();`,
         }));
       },
     },
@@ -563,4 +563,160 @@ test('后台等待时可关闭，重复点击不叠窗，重新连接后进入�
   await expect(dialog.getByRole('button', { name: '选择指标', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+});
+
+test('预警批量关闭可跨页、切换视图、取消和重试，历史记录不可选', async (t) => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const host = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  host.setDefaultTimeout(5000);
+  const attached = host.waitForEvent('frameattached');
+  await host.setContent(
+    '<iframe sandbox="allow-scripts allow-downloads" style="position:fixed;inset:0;width:100%;height:100%;border:0" srcdoc="<!doctype html><html class=aps-plugin-host lang=zh-CN><body><div id=root></div></body></html>"></iframe>',
+  );
+  const page = await attached;
+  await page.waitForSelector('#root', { state: 'attached' });
+  await page.evaluate(() => {
+    window.testHome = true;
+    window.calls = [];
+    const events = Array.from({ length: 16 }, (_, i) => ({
+      id: 'alert-' + i,
+      metric: '订单满足率 92%',
+      metricName: '订单满足率（分仓库存）',
+      scope: '分仓' + i,
+      value: 92,
+      unit: '%',
+      target: '95%',
+      first: '2026-12-09T07:53:42.010Z',
+      lastChecked: '2026-12-10T07:53:42.010Z',
+      eventStatus: i < 13 ? '活跃' : i === 15 ? '已关闭' : '已恢复',
+      pendingClose: i <= 13,
+    }));
+    window.fixture = { events, tasks: [], runs: [] };
+    window.closeBatch = async ({ events: rows }) => {
+      if (!window.allowClose) throw Error('模拟写入失败');
+      const closedIds = rows.map((row) => row.id).slice(1);
+      for (const event of events) if (closedIds.includes(event.id)) event.eventStatus = '已关闭';
+      return { closedIds, closedAt: '2026-12-17T02:00:00Z' };
+    };
+  });
+  await page.addStyleTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.css')).text });
+  for (const path of [
+    resolve(ui, 'reference/provided-board.css'),
+    resolve(ui, 'app/data/plugin-host.css'),
+    resolve('theme/tokens.css'),
+    resolve(ui, '../theme.css'),
+  ])
+    await page.addStyleTag({ path });
+  await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.js')).text });
+  const panel = page.locator('.warning-views').first();
+  const all = panel.getByRole('checkbox', { name: '全选本页' });
+  const boxes = panel.getByRole('checkbox', { name: /选择 分仓/ });
+  const batch = panel.getByRole('button', { name: /批量关闭/ });
+  const modal = panel.getByRole('dialog');
+  const requests = () =>
+    page.evaluate(() =>
+      window.calls.filter((c) => c.input?.op === 'close-events').map((c) => c.input.events),
+    );
+  const filter = async (name) => {
+    await panel.locator('.warning-status-filter summary').click();
+    await panel.getByRole('button', { name, exact: true }).click();
+  };
+  await expect(boxes).toHaveCount(12);
+  await expect(batch).toBeDisabled();
+  await boxes.first().focus();
+  await host.keyboard.press('Space');
+  assert.equal(await all.evaluate((node) => node.indeterminate), true);
+  await panel.getByRole('button', { name: '列表', exact: true }).click();
+  await expect(boxes.first()).toBeChecked();
+  await panel.getByRole('button', { name: '下一页' }).click();
+  await expect(boxes).toHaveCount(1);
+  await all.check();
+  await expect(batch).toContainText('2');
+  await batch.click();
+  await expect(modal.getByRole('button', { name: '取消' })).toBeFocused();
+  await expect(modal.getByRole('listitem')).toHaveCount(2);
+  await host.keyboard.press('Escape');
+  await expect(modal).not.toBeVisible();
+  await expect(batch).toBeFocused();
+  await filter('全部状态');
+  await expect(batch).toBeDisabled();
+  await panel.getByRole('button', { name: '下一页' }).click();
+  await expect(boxes).toHaveCount(2);
+  await panel.getByRole('button', { name: /全选筛选结果/ }).click();
+  await expect(batch).toContainText('14');
+  await batch.click();
+  await modal.getByRole('button', { name: '取消' }).click();
+  assert.deepEqual(await requests(), []);
+  await panel.getByRole('button', { name: '清空选择' }).click();
+  await expect(batch).toBeDisabled();
+  await filter('异常中');
+  await panel.getByRole('button', { name: '平铺', exact: true }).click();
+  await all.check();
+  await panel.getByRole('button', { name: /全选筛选结果/ }).click();
+  await expect(batch).toContainText('13');
+  await mkdir('.runtime/alert-client-evidence', { recursive: true });
+  for (const width of [1280, 420]) {
+    await host.setViewportSize({ width, height: 900 });
+    const bar = panel.locator('.warning-batch-bar');
+    await boxes
+      .last()
+      .evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await expect(batch).toBeInViewport();
+    assert.equal(
+      await bar.evaluate(
+        (n) => n.scrollWidth <= n.clientWidth && n.getBoundingClientRect().right <= innerWidth,
+      ),
+      true,
+    );
+    await host.screenshot({ path: '.runtime/alert-client-evidence/batch-' + width + '.png' });
+    await panel
+      .locator('.warning-views-toolbar')
+      .evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await host.screenshot({ path: '.runtime/alert-client-evidence/selection-' + width + '.png' });
+    await batch.click();
+    await expect(modal).toBeVisible();
+    assert.equal(
+      await modal.evaluate(
+        (n) => n.scrollWidth <= n.clientWidth && n.getBoundingClientRect().right <= innerWidth,
+      ),
+      true,
+    );
+    await modal.screenshot({ path: '.runtime/alert-client-evidence/close-' + width + '.png' });
+    if (width === 1280) await host.keyboard.press('Escape');
+  }
+  const confirm = modal.getByRole('button', { name: '确认关闭' });
+  await confirm.click();
+  await expect(panel).toContainText('模拟写入失败');
+  await expect(batch).toContainText('13');
+  await page.evaluate(() => {
+    window.allowClose = true;
+  });
+  await batch.click();
+  await confirm.click();
+  await expect(panel).toContainText('已关闭 12 条预警，另有 1 条已更新');
+  await expect(boxes).toHaveCount(1);
+  await expect(batch).toBeDisabled();
+  const writes = await requests();
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[0], writes[1]);
+  assert.deepEqual(
+    writes[0].map((row) => row.id),
+    Array.from({ length: 13 }, (_, i) => 'alert-' + i),
+  );
+  await filter('已恢复待关闭');
+  await expect(boxes).toHaveCount(1);
+  await all.check();
+  await batch.click();
+  await page.evaluate(() => {
+    window.fixture.events[13].lastChecked = '2026-12-17T02:30:00Z';
+    window.dispatchEvent(new Event('gea-detection-updated'));
+  });
+  await expect(batch).toBeDisabled();
+  await confirm.click();
+  await expect(panel).toContainText('所选预警已有更新');
+  assert.equal((await requests()).length, 2);
+  await filter('已关闭（含历史恢复）');
+  await expect(panel.getByRole('checkbox')).toHaveCount(0);
+  await expect(batch).toHaveCount(0);
 });

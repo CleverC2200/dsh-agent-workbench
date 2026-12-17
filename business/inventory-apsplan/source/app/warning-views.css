@@ -235,3 +235,158 @@
 .suggestion-view-table td:nth-child(2) {
   overflow-wrap: anywhere;
 }
+
+.warning-batch-bar,
+.warning-batch-actions,
+.warning-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#intelligent-warning-panel .intelligent-alert-panel {
+  overflow: visible;
+}
+@media (min-height: 540px) {
+  .warning-batch-header {
+    position: sticky;
+    top: var(--gea-business-toolbar-height, 56px);
+    z-index: 3;
+    container-type: scroll-state;
+    container-name: warning-selection;
+  }
+  .warning-views :is(input, button, summary) {
+    scroll-margin-top: calc(var(--gea-business-toolbar-height, 56px) + 140px);
+  }
+}
+@container warning-selection scroll-state(stuck: top) {
+  .warning-batch-bar {
+    box-shadow: 0 8px 20px #20273312;
+  }
+}
+.warning-batch-bar {
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 4px 12px;
+  border-radius: 10px;
+  border: 1px solid #e3e6ea;
+  background: #fff;
+  color: #555d68;
+  font-size: 12px;
+}
+.warning-check {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  justify-content: center;
+  cursor: pointer;
+}
+.warning-check input[type='checkbox'] {
+  margin: 0;
+  inline-size: 1.25em;
+  block-size: 1.25em;
+  accent-color: #df1732;
+  cursor: pointer;
+}
+.warning-check input:focus-visible,
+.warning-views .warning-batch-primary:focus-visible,
+.warning-views .warning-batch-dialog button:focus-visible {
+  outline: 2px solid #df1732;
+  outline-offset: 2px;
+}
+.warning-tile footer .warning-check {
+  margin: -5px auto -10px -12px;
+}
+.warning-view-table .warning-select-col {
+  width: 44px;
+  padding: 0;
+  text-align: center;
+}
+.warning-tile[data-selected='true'],
+.warning-view-table tr[data-selected='true'] {
+  background: #fff0f2;
+  border-color: #df1732;
+}
+.warning-batch-bar .warning-batch-primary {
+  margin-left: auto;
+}
+.warning-batch-dialog button,
+.warning-batch-bar .warning-batch-primary {
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.warning-views .warning-batch-primary {
+  background: #df1732;
+  border: 1px solid #df1732;
+  color: #fff;
+}
+.warning-views .warning-batch-primary:enabled:hover {
+  background: #c91029;
+}
+.warning-views .warning-check input:disabled,
+.warning-check:has(input:disabled),
+.warning-batch-bar button:disabled,
+.warning-view-detail:disabled,
+.warning-batch-dialog button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.warning-batch-result:not(:empty) {
+  padding: 8px 12px;
+  background: #fff;
+  border-radius: 8px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: #555d68;
+  overflow-wrap: anywhere;
+}
+.warning-batch-dialog:modal {
+  margin: auto;
+  overscroll-behavior: contain;
+  width: min(440px, 90vw);
+  box-sizing: border-box;
+  padding: 20px;
+  border: 1px solid #e3e6ea;
+  border-radius: 10px;
+  color: #20232a;
+  background: #fff;
+  box-shadow: 0 12px 32px #1d20281a;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.warning-batch-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: #20232a66;
+}
+.warning-batch-dialog h1 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  line-height: 1.35;
+}
+.warning-batch-dialog ul {
+  margin-top: 12px;
+  max-height: 35vh;
+  overflow: auto;
+  padding: 8px 12px 8px 28px;
+  background: #f5f6f8;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.warning-batch-actions {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+.warning-batch-dialog button[value='cancel'] {
+  background: #fff;
+  color: #555d68;
+  border: 1px solid #d9dde3;
+}
+.warning-batch-dialog button[value='cancel']:hover {
+  background: #fffafb;
+  border-color: #efabb4;
+  color: #df1732;
+}

@@ -438,6 +438,59 @@ test('closing a warning preserves concurrent writes and can be repeated with the
   assert.equal(f.state().tasks[0].description, '其他客户端保存的设置');
 });
 
+test('批量关闭只写一次，保留检测记录和任务，跳过历史恢复并防止重复提交', async (t) => {
+  const f = await setup(t);
+  await f.service.runTask('task', 'close-batch');
+  const [active, recovered] = f.state().events;
+  Object.assign(recovered, { eventStatus: '已恢复', pendingClose: true });
+  const historical = { ...recovered, id: 'historical', pendingClose: false };
+  f.state().events.push(historical);
+  const events = f
+    .state()
+    .events.map(({ id, eventStatus, lastChecked }) => ({ id, eventStatus, lastChecked }));
+  const saved = () => f.calls.filter(({ body }) => body.operation === 'save').length;
+  const before = saved();
+  const close = (rows) => f.service.api({ op: 'close-events', events: rows });
+  await assert.rejects(close([]), /请先选择/);
+  await assert.rejects(close([events[0], events[0]]), /选择无效/);
+  const receipt = await close(events);
+  assert.deepEqual(receipt.closedIds, [active.id, recovered.id]);
+  assert.equal(saved(), before + 1);
+  for (const original of [active, recovered]) {
+    const updated = f.state().events.find((e) => e.id === original.id);
+    assert.equal(updated.closedRisk, original.eventStatus);
+    assert.equal(updated.closedAt, receipt.closedAt);
+    assert.equal(updated.eventStatus, '已关闭');
+    assert.equal(updated.pendingClose, false);
+    assert.deepEqual(updated.history, original.history);
+  }
+  assert.equal(f.state().tasks[0].enabled, true);
+  assert.equal(f.state().events.find((e) => e.id === historical.id).eventStatus, '已恢复');
+  assert.deepEqual((await close(events)).closedIds, []);
+  assert.equal(saved(), before + 1);
+});
+
+test('批量关闭遇到并发写入时重读，只关闭未更新的预警', async (t) => {
+  let conflicted = false;
+  const f = await setup(t, {
+    beforeSave(current, incoming) {
+      if (conflicted || !incoming.events.some((e) => e.eventStatus === '已关闭')) return false;
+      conflicted = true;
+      current.events[0].lastChecked = '2030-01-01T00:00:00Z';
+      return true;
+    },
+  });
+  await f.service.runTask('task', 'batch-conflict');
+  const events = f
+    .state()
+    .events.map(({ id, eventStatus, lastChecked }) => ({ id, eventStatus, lastChecked }));
+  const receipt = await f.service.api({ op: 'close-events', events });
+  assert.equal(conflicted, true);
+  assert.deepEqual(receipt.closedIds, [events[1].id]);
+  assert.equal(f.state().events[0].eventStatus, '活跃');
+  assert.equal(f.state().events[1].eventStatus, '已关闭');
+});
+
 test('an overdue run with no final receipt is shown as pending verification without rewriting history', async (t) => {
   const started = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
   const f = await setup(t, {
@@ -856,4 +909,66 @@ test('预警轮询网络失败后等满20分钟再重试', async (t) => {
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(polls, expected);
   }
+});
+
+test('删除失败记录只影响自己的执行列表，保留任务、预警和调度去重', async (t) => {
+  const failed = { id: 'failed', status: '失败', taskId: 'task', runKey: 'first' };
+  const f = await setup(t, { runs: [failed] });
+  await f.service.runTask('task', 'second');
+  const before = structuredClone(f.state());
+  const remove = () =>
+    f.service.api({ op: 'delete-run', runId: failed.id, owner: { key: 'forged' } });
+  await remove();
+  const list = await f.service.api({ op: 'list' });
+  assert.deepEqual(
+    list.runs,
+    before.runs.filter((r) => r.id !== failed.id),
+  );
+  assert.deepEqual(f.state().events, before.events);
+  assert.deepEqual(f.state().tasks, before.tasks);
+  const deleted = f.state().runs.find((r) => r.id === failed.id);
+  assert.ok(Date.parse(deleted.deletedAt));
+  await remove();
+  assert.equal((await f.service.runTask('task', failed.runKey)).id, failed.id);
+  assert.deepEqual((await f.service.api({ op: 'list' })).runs, list.runs);
+  assert.equal(f.state().runs.length, before.runs.length);
+});
+
+test('已删除任务的历史失败记录可删除，成功、待核实和正在执行的记录不能删', async (t) => {
+  const f = await setup(t, {
+    runs: ['失败', '成功', '执行中', '待核实'].map((status) => ({
+      id: status,
+      taskId: 'task',
+      status,
+      runKey: status,
+      notificationIssue: '发送失败',
+    })),
+  });
+  f.state().tasks[0].deletedAt = new Date().toISOString();
+  for (const runId of ['执行中', '成功', '待核实']) {
+    await assert.rejects(
+      f.service.api({ op: 'delete-run', runId, status: '失败' }),
+      /只能删除失败/,
+    );
+  }
+  await f.service.api({ op: 'delete-run', runId: '失败' });
+  assert.deepEqual(
+    (await f.service.api({ op: 'list' })).runs.map((run) => run.id),
+    ['成功', '执行中', '待核实'],
+  );
+});
+
+test('并发写入导致状态变化后重新校验，不覆盖最新回执', async (t) => {
+  const f = await setup(t, {
+    runs: [{ id: 'failed', taskId: 'task', status: '失败', runKey: 'first' }],
+    beforeSave(current, incoming) {
+      if (incoming.runs[0].deletedAt && current.runs[0].status === '失败') {
+        current.runs[0].status = '成功';
+        return true;
+      }
+    },
+  });
+  await assert.rejects(f.service.api({ op: 'delete-run', runId: 'failed' }), /只能删除失败/);
+  const list = await f.service.api({ op: 'list' });
+  assert.equal(list.runs[0].status, '成功');
 });
