@@ -3,4 +3,5 @@
 
 | 编号 | 模块 | 状态 | 详情 |
 |---|---|---|---|
+| CHANGE-20261217-fc-chengdu-w | 分仓库存 | 待发布 | [成都分仓归入分仓库存的基地仓属性](CHANGE-20261217-fc-chengdu-w.md) |
 | CHANGE-20261217-aps-batch-close-w | 产销协同预警 | 待发布 | [产销协同支持批量关闭预警和清理失败记录](CHANGE-20261217-aps-batch-close-w.md) |

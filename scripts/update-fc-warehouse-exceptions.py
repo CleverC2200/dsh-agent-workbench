@@ -14,6 +14,8 @@ for agent in parser.parse_args().agents:
     config = json.loads(path.read_text())
     changed = []
     for query_id, query in config['queries'].items():
+        if agent == 'fc' and query_id.startswith('base-warehouse.'):
+            continue
         original = query['request']['sql']
         sql = warehouse_scope(original)
         if agent == 'fc':

@@ -11,9 +11,9 @@ class Movement(unittest.TestCase):
   self.db.executescript('''CREATE TABLE agents_scm_inventory_sku_data_d(month_date TEXT,warehouse_classify TEXT,warehouseid TEXT);
   CREATE TABLE agents_scm_execute_detail_d(warehouseid TEXT,executeorderno TEXT,executeorderlineno TEXT,material_code TEXT,delivery_qty REAL,wms_close_time TEXT,load_time TEXT);
   CREATE TABLE agents_scm_material_in_out_summary_d(warehouseid TEXT,warehouse_classify TEXT,transactiontime TEXT,in_qty REAL);
-  INSERT INTO agents_scm_inventory_sku_data_d VALUES('20261030','20','Y204'),('20261030','20','A030'),('20261030','20','A020'),('20261030','02','N436'),('20261030','01','BASE');
-  INSERT INTO agents_scm_execute_detail_d VALUES('Y204','EXCLUDED','1','SKU',1000,'2026-10-20','2026-10-30'),('A030','O1','1','SKU',9,'2026-10-20','2026-10-30'),('A020','O2','1','SKU',20,'2026-10-20','2026-10-30'),('N436','O3','1','SKU',30,'2026-10-20','2026-10-30'),('BASE','O4','1','SKU',400,'2026-10-20','2026-10-30');
-  INSERT INTO agents_scm_material_in_out_summary_d VALUES('Y204','20','2026-10-01',1000),('A030','20','2026-10-01',10),('A030','20','2026-10-30',5),('A030','20','2026-09-30',1000),('A030','20','2026-10-31',2000),('A020','20','2026-10-10',20),('N436','02','2026-10-10',30),('BASE','01','2026-10-10',400);
+  INSERT INTO agents_scm_inventory_sku_data_d VALUES('20261030','20','Y204'),('20261030','20','A030'),('20261030','20','A020'),('20261030','02','A170'),('20261030','02','N436'),('20261030','01','BASE');
+  INSERT INTO agents_scm_execute_detail_d VALUES('Y204','EXCLUDED','1','SKU',1000,'2026-10-20','2026-10-30'),('A030','O1','1','SKU',9,'2026-10-20','2026-10-30'),('A020','O2','1','SKU',20,'2026-10-20','2026-10-30'),('A170','O5','1','SKU',42,'2026-10-20','2026-10-30'),('N436','O3','1','SKU',30,'2026-10-20','2026-10-30'),('BASE','O4','1','SKU',400,'2026-10-20','2026-10-30');
+  INSERT INTO agents_scm_material_in_out_summary_d VALUES('Y204','20','2026-10-01',1000),('A030','20','2026-10-01',10),('A030','20','2026-10-30',5),('A030','20','2026-09-30',1000),('A030','20','2026-10-31',2000),('A020','20','2026-10-10',20),('A170','02','2026-10-10',52),('N436','02','2026-10-10',30),('BASE','01','2026-10-10',400);
   ''')
  def read(self,warehouse,as_of='2026-10-30'):
   return dict(self.db.execute(self.sql,{'gea_p1':'2026-10-01','gea_p2':'2026-10-31','gea_p3':as_of,'gea_p4':warehouse}).fetchone())
@@ -43,11 +43,11 @@ class Movement(unittest.TestCase):
   base='WAREHOUSE_BASE:BRANCH_WAREHOUSE_DIRECTORY'
   self.db.executemany("INSERT INTO agents_inv_branch_sku_day VALUES(?,?,?,?)",[
    ('current','2026-10-30',normal,code) for code in ('A030','A020','A020','Y204','A540')
-  ]+[('current','2026-10-30',base,code) for code in ('Y204','N436','A221')]
+  ]+[('current','2026-10-30',base,code) for code in ('Y204','N436','A221','A170')]
     +[('previous','2026-10-30',normal,'BASE'),('current','2026-10-29',normal,'BASE')])
-  for warehouse in (None,'A030','A020','Y204','N436','A221'):
+  for warehouse in (None,'A030','A020','Y204','N436','A221','A170'):
    with self.subTest(warehouse=warehouse):
-    prefix='base-warehouse.' if warehouse in ('Y204','N436','A221') else ''
+    prefix='base-warehouse.' if warehouse in ('Y204','N436','A221','A170') else ''
     source=queries[prefix+'warehouse-outbound.summary']
     snapshot=queries[source['summaryRoute']['queryId']]
     args={'gea_p1':'2026-10-01','gea_p2':'2026-10-31','gea_p3':'2026-10-30','gea_p4':warehouse,'gea_p90001':'current'}

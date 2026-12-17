@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 const config = JSON.parse(await readFile('business/inventory-fc/sql.config.json', 'utf8'));
 const sqliteWarehouseDirectory = (sql) =>
   sql.replace(/CAST\((:gea_p\d+) AS DATE\) - INTERVAL '(\d+)' DAY/g, "DATE($1, '-$2 days')");
-test('N436, Y204, A221 and A540 are excluded while closed branches remain available', () => {
+test('N436, Y204, A221, A170 and A540 are excluded while closed branches remain available', () => {
   const db = new DatabaseSync(':memory:');
   try {
     db.exec(
@@ -17,6 +17,7 @@ test('N436, Y204, A221 and A540 are excluded while closed branches remain availa
       ['20261029', '20', 'N436', '郑州DC仓', '郑州'],
       ['20261029', '20', 'Y204', '上海分仓', '郑州'],
       ['20261029', '20', 'A540', '中冷虚拟仓', '郑州'],
+      ['20261029', '20', 'A170', '成都分仓', '西南'],
       ['20261029', '20', 'A221', '重庆前置仓', '西南'],
       ['20261029', '20', 'A052', '西安分仓', '郑州'],
       ['20261029', '02', 'Y302', '成都配送中心仓', '西南'],
@@ -123,7 +124,20 @@ test('FC age buckets match the original boundaries at 30, 60 and 90 days', () =>
   }
 });
 
-test('base directory returns exactly the three confirmed warehouses using each warehouse latest day', () => {
+test('base warehouse routes and registered parameters use the same authorized directory codes', () => {
+  const codes = config.warehouseGroups.base.map(({ code }) => code);
+  assert.deepEqual(codes, ['Y204', 'N436', 'A221', 'A170']);
+  for (const route of config.scopedQueryRoutes) {
+    assert.deepEqual(route.values, codes);
+    for (const [id, query] of Object.entries(config.queries)) {
+      if (!id.startsWith(route.prefix)) continue;
+      const spec = Object.values(query.parameterSpec).find((p) => p.name === route.parameter);
+      if (spec?.enum) assert.deepEqual(spec.enum, codes, id);
+    }
+  }
+});
+
+test('base directory returns exactly the four confirmed warehouses using each warehouse latest day', () => {
   const db = new DatabaseSync(':memory:');
   try {
     db.exec(
@@ -133,6 +147,7 @@ test('base directory returns exactly the three confirmed warehouses using each w
     for (const row of [
       ['20261117', '02', 'Y204', '上海分仓', '华东'],
       ['20261116', '02', 'N436', '郑州DC仓', '郑州'],
+      ['20261117', '02', 'A170', '成都分仓', '西南'],
       ['20261117', '02', 'A221', '重庆前置仓', '西南'],
       ['20261115', '20', 'Y204', '旧名称', '华东'],
       ['20261118', '02', 'N436', '未来名称', '郑州'],
@@ -147,6 +162,7 @@ test('base directory returns exactly the three confirmed warehouses using each w
     assert.deepEqual(
       rows.map((row) => [row.warehouse_code, row.warehouse_name]),
       [
+        ['A170', '成都分仓'],
         ['A221', '重庆前置仓'],
         ['N436', '郑州DC仓'],
         ['Y204', '上海分仓'],
@@ -180,7 +196,7 @@ test('base warehouse snapshot uses authorized readiness markers and rejects inva
         'inventory-daily-v5-20261103',
         warehouse,
       );
-    for (const warehouse of ['Y204', 'N436', 'A221']) ready('01', warehouse, '2026-11-26');
+    for (const warehouse of ['Y204', 'N436', 'A221', 'A170']) ready('01', warehouse, '2026-11-26');
     ready('02', 'Y204', '2026-11-26', 'WAREHOUSE_BASE:BRANCH_WAREHOUSE_DIRECTORY');
     ready('03', 'Y204', null);
     ready('04', 'Y204', '2026-11-26');
@@ -191,6 +207,8 @@ test('base warehouse snapshot uses authorized readiness markers and rejects inva
     assert.deepEqual(query.all(), []);
     grant.run('A160');
     assert.deepEqual(query.all(), []);
+    grant.run('A170');
+    assert.equal(query.get()?.batch_id, '01');
     grant.run('Y204');
     assert.equal(query.get()?.batch_id, '01');
     grant.run('N436');

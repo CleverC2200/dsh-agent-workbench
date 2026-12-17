@@ -1,3 +1,4 @@
+import argparse
 import copy
 import json
 import re
@@ -7,8 +8,11 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
-BASE_WAREHOUSES = ['Y204', 'N436', 'A221']
-MARKER = 'fc-base-warehouses:Y204,N436,A221'
+from inventory_warehouse_scope import FC_BASE_NAMES as BASE_NAMES, FC_EXCLUDED
+
+BASE_WAREHOUSES = list(BASE_NAMES)
+BASE_LIST = '(' + ', '.join(map(repr, BASE_WAREHOUSES)) + ')'
+MARKER = 'fc-base-warehouses:' + ','.join(BASE_WAREHOUSES)
 
 
 def base_scope(sql, parameter):
@@ -134,13 +138,38 @@ def complete_stock_quantities(sql):
     return re.sub(r'%\((gea_p\d+)\)s', r':\1', tree.sql(dialect='postgres')).replace(' AS DOUBLE PRECISION)', ' AS DOUBLE)')
 
 
-def update(path):
-    config = json.loads(path.read_text())
+def update_groups(config):
+    previous = [row['code'] for row in config.get('warehouseGroups', {}).get('base', [])]
+    previous_list = '(' + ', '.join(map(repr, previous)) + ')'
+    previous_marker = 'fc-base-warehouses:' + ','.join(previous)
     for key, query in config['queries'].items():
-        if not key.startswith('base-warehouse.'):
-            query['request']['sql'] = query['request']['sql'].replace(
-                "'N436', 'Y204', 'A540'", "'N436', 'Y204', 'A221', 'A540'"
-            )
+        if key.startswith('base-warehouse.'):
+            if previous:
+                query['request']['sql'] = query['request']['sql'].replace(
+                    previous_list, BASE_LIST
+                ).replace(previous_marker + ' */', MARKER + ' */')
+            for spec in query['parameterSpec'].values():
+                if spec.get('name') in ('warehouse_code', 'warehouse_id') and 'enum' in spec:
+                    spec['enum'] = BASE_WAREHOUSES
+        else:
+            for old in ("'N436', 'Y204', 'A540'", "'N436', 'Y204', 'A221', 'A540'"):
+                query['request']['sql'] = query['request']['sql'].replace(old, ', '.join(map(repr, FC_EXCLUDED)))
+    config['warehouseGroups'] = {
+        'base': [{'code': code, 'name': name} for code, name in BASE_NAMES.items()]
+    }
+    config['scopedQueryRoutes'] = [{
+        'parameter': 'warehouse_code', 'values': BASE_WAREHOUSES, 'prefix': 'base-warehouse.'
+    }, {
+        'parameter': 'warehouse_id', 'values': BASE_WAREHOUSES, 'prefix': 'base-warehouse.'
+    }]
+
+
+def update(path, groups_only=False):
+    config = json.loads(path.read_text())
+    update_groups(config)
+    if groups_only:
+        path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + '\n')
+        return
     for key, query in config['queries'].items():
         sql = query['request']['sql']
         if key.startswith('base-warehouse.') or 'agents_scm_branch_cost_m' not in sql or 'fc-branch-operation-warehouse-scope' in sql:
@@ -149,20 +178,8 @@ def update(path):
         for scope in traverse_scope(tree) or []:
             for alias, source in scope.sources.items():
                 if isinstance(source, exp.Table) and source.name == 'agents_scm_branch_cost_m':
-                    scope.expression.where(f"{alias}.warehouseid IS NULL OR {alias}.warehouseid NOT IN ('N436', 'Y204', 'A221', 'A540')", copy=False)
+                    scope.expression.where(f"{alias}.warehouseid IS NULL OR {alias}.warehouseid NOT IN {FC_EXCLUDED}", copy=False)
         query['request']['sql'] = '/* fc-branch-operation-warehouse-scope */\n' + re.sub(r'%\((gea_p\d+)\)s', r':\1', tree.sql(dialect='postgres'))
-    config['warehouseGroups'] = {
-        'base': [
-            {'code': 'Y204', 'name': '上海分仓'},
-            {'code': 'N436', 'name': '郑州DC仓'},
-            {'code': 'A221', 'name': '重庆前置仓'},
-        ]
-    }
-    config['scopedQueryRoutes'] = [{
-        'parameter': 'warehouse_code', 'values': BASE_WAREHOUSES, 'prefix': 'base-warehouse.'
-    }, {
-        'parameter': 'warehouse_id', 'values': BASE_WAREHOUSES, 'prefix': 'base-warehouse.'
-    }]
     for key, query in list(config['queries'].items()):
         if key.startswith(('snapshot.', 'snapshot-default.', 'summary.', 'base-warehouse.')):
             continue
@@ -203,16 +220,18 @@ def update(path):
     directory = copy.deepcopy(config['queries']['branch-warehouse.directory'])
     directory.pop('summaryRoute', None)
     directory['title'] = '基地仓目录'
-    directory['request']['sql'] = f"WITH latest AS (SELECT b.warehouseid AS warehouse_code, MAX(b.month_date) AS day FROM agents_scm_inventory_sku_data_d AS b WHERE b.warehouseid IN ('Y204', 'N436', 'A221') AND {directory_dates} GROUP BY b.warehouseid), warehouses AS (SELECT b.warehouseid AS warehouse_code, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(b.warehouse_name),'')) = 1 THEN MAX(NULLIF(TRIM(b.warehouse_name),'')) END AS warehouse_name, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(b.belong_base),'')) = 1 THEN MAX(NULLIF(TRIM(b.belong_base),'')) END AS base FROM agents_scm_inventory_sku_data_d AS b INNER JOIN latest AS l ON l.warehouse_code = b.warehouseid AND l.day = b.month_date WHERE {directory_dates} GROUP BY b.warehouseid) SELECT w.warehouse_code AS warehouse_code, w.warehouse_name AS warehouse_name, w.base AS base FROM warehouses AS w ORDER BY w.warehouse_code LIMIT :gea_p2 OFFSET :gea_p3"
+    directory['request']['sql'] = f"WITH latest AS (SELECT b.warehouseid AS warehouse_code, MAX(b.month_date) AS day FROM agents_scm_inventory_sku_data_d AS b WHERE b.warehouseid IN {BASE_LIST} AND {directory_dates} GROUP BY b.warehouseid), warehouses AS (SELECT b.warehouseid AS warehouse_code, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(b.warehouse_name),'')) = 1 THEN MAX(NULLIF(TRIM(b.warehouse_name),'')) END AS warehouse_name, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(b.belong_base),'')) = 1 THEN MAX(NULLIF(TRIM(b.belong_base),'')) END AS base FROM agents_scm_inventory_sku_data_d AS b INNER JOIN latest AS l ON l.warehouse_code = b.warehouseid AND l.day = b.month_date WHERE {directory_dates} GROUP BY b.warehouseid) SELECT w.warehouse_code AS warehouse_code, w.warehouse_name AS warehouse_name, w.base AS base FROM warehouses AS w ORDER BY w.warehouse_code LIMIT :gea_p2 OFFSET :gea_p3"
     directory['pagination'] = {**directory['pagination'], 'countQuery': 'base-warehouse.directory.count'}
     config['queries']['base-warehouse.directory'] = directory
     count = copy.deepcopy(config['queries']['branch-warehouse.directory.count'])
     count.pop('summaryRoute', None)
     count['title'] = '基地仓数量'
-    count['request']['sql'] = f"SELECT COUNT(DISTINCT b.warehouseid) AS total FROM agents_scm_inventory_sku_data_d AS b WHERE b.warehouseid IN ('Y204', 'N436', 'A221') AND {directory_dates}"
+    count['request']['sql'] = f"SELECT COUNT(DISTINCT b.warehouseid) AS total FROM agents_scm_inventory_sku_data_d AS b WHERE b.warehouseid IN {BASE_LIST} AND {directory_dates}"
     config['queries']['base-warehouse.directory.count'] = count
     path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + '\n')
 
 
 if __name__ == '__main__':
-    update(Path(__file__).resolve().parents[1] / 'business/inventory-fc/sql.config.json')
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--groups-only', action='store_true')
+    update(Path(__file__).resolve().parents[1] / 'business/inventory-fc/sql.config.json', parser.parse_args().groups_only)
