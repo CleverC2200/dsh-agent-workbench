@@ -15,11 +15,7 @@ import {
 } from '../../../../../shared/full-chain-display';
 import { readFcWarehouseDirectory, type FcWarehouse } from './fc-warehouse-directory';
 import { WarehouseGroupTabs, type FcWarehouseGroup } from './fc/components/warehouse-group-tabs';
-import {
-  fcBaseWarehouses,
-  fcWarehouseOption,
-  presentFcWarehouses,
-} from './fc-warehouse-presentation';
+import { fcWarehouseOption, presentFcWarehouses } from './fc-warehouse-presentation';
 import { refreshConfiguredQueries } from '../../../../../shared/query-cache';
 import { inventoryAverageAge } from '../../../../../shared/inventory-age';
 import { FcPersistencePanel } from './fc-persistence-panel';
@@ -214,7 +210,7 @@ function WorkbenchBody({
   const warehouseGroupId = useId();
   const groupWarehouses = useRef<Record<FcWarehouseGroup, string>>({
     branch: '',
-    base: fcBaseWarehouses[0].code,
+    base: '',
   });
   const [warehouse, setWarehouse] = useState('');
   const [selectedWarehouses, setSelectedWarehouses] = useState<string[]>([]);
@@ -248,6 +244,10 @@ function WorkbenchBody({
   );
   const directoryCache = useRef(new Map<string, { at: number; rows: FcWarehouse[] }>());
   const [warehouseLoading, setWarehouseLoading] = useState(true);
+  const hasWarehouseScope =
+    warehouseGroup === 'branch' ||
+    (!warehouseLoading && scopedWarehouses.some((item) => item.warehouse_code === warehouse));
+  const dataReady = scopeReady && hasWarehouseScope;
   const [warehouseRevision, reloadWarehouses] = useState(0);
   const [warehouseError, setWarehouseError] = useState('');
   const [tab, setTab] = useState('replenishment'),
@@ -265,7 +265,7 @@ function WorkbenchBody({
     const plans = planningPlans;
     setTrial(null);
     setPlanningError('');
-    if (!scopeReady || !plans?.length || !warehouse) return;
+    if (!dataReady || !plans?.length || !warehouse) return;
     const controller = new AbortController();
     void readFcActionRows(
       {
@@ -309,7 +309,7 @@ function WorkbenchBody({
     revision,
     planningPlans,
     setTrial,
-    scopeReady,
+    dataReady,
     batchId,
   ]);
   useEffect(
@@ -361,7 +361,7 @@ function WorkbenchBody({
       directoryCache.current.clear();
       setWarehouse('');
       onWarehouseGroupChange('branch');
-      groupWarehouses.current = { branch: '', base: fcBaseWarehouses[0].code };
+      groupWarehouses.current = { branch: '', base: '' };
       setSelectedWarehouses([]);
       setOperationSearch('');
       listStates.current = {};
@@ -380,17 +380,27 @@ function WorkbenchBody({
   );
   useEffect(() => {
     if (
-      warehouseGroup === 'branch' &&
-      management === 'actions' &&
-      !warehouseLoading &&
-      !selectedDirectory.some((item) => item.warehouse_code === warehouse)
-    ) {
-      changeWarehouse(selectedDirectory[0]?.warehouse_code ?? '');
+      !scopeReady ||
+      warehouseLoading ||
+      (warehouseGroup === 'branch' && management !== 'actions')
+    )
+      return;
+    const options = warehouseGroup === 'base' ? scopedWarehouses : selectedDirectory;
+    if (!options.some((item) => item.warehouse_code === warehouse)) {
+      changeWarehouse(options[0]?.warehouse_code ?? '');
     }
-  }, [warehouseGroup, management, warehouseLoading, selectedDirectory, warehouse]);
-  const showOverview = scopeReady && management === 'overview';
+  }, [
+    scopeReady,
+    warehouseGroup,
+    management,
+    warehouseLoading,
+    scopedWarehouses,
+    selectedDirectory,
+    warehouse,
+  ]);
+  const showOverview = dataReady && management === 'overview';
   const showBusinessList =
-    scopeReady &&
+    dataReady &&
     (management === 'overview' ||
       (!!warehouse && selectedDirectory.some((item) => item.warehouse_code === warehouse)));
   const multiWarehouseCodes =
@@ -464,7 +474,7 @@ function WorkbenchBody({
   });
   const modelInsight = useDashboardInsight(
     insightEvidence,
-    scopeReady && !busy && Object.keys(parts).length > 0,
+    dataReady && !busy && Object.keys(parts).length > 0,
   );
   const insightAnswer = modelInsight.status === 'ready' ? modelInsight.answer : undefined;
   useEffect(() => {
@@ -575,15 +585,14 @@ function WorkbenchBody({
                   setSelectedWarehouses(values);
                   if (values.length === 1) changeWarehouse(values[0]);
                 }}
-                disabled={!scopeReady || warehouseLoading}
+                disabled={
+                  !scopeReady ||
+                  warehouseLoading ||
+                  (warehouseGroup === 'base' && !scopedWarehouses.length)
+                }
                 options={[
                   ...(warehouseGroup === 'branch'
                     ? [{ id: '', name: warehouseLoading ? '分仓加载中…' : '全部分仓' }]
-                    : []),
-                  ...(warehouseGroup === 'base' &&
-                  warehouse &&
-                  !scopedWarehouses.some((item) => item.warehouse_code === warehouse)
-                    ? [fcWarehouseOption({ warehouse_code: warehouse })]
                     : []),
                   ...scopedWarehouses.map(fcWarehouseOption),
                 ]}
@@ -662,11 +671,16 @@ function WorkbenchBody({
               ) : (
                 <WorkbenchLoading compact />
               ))}
-            {scopeReady && (
+            {scopeReady &&
+              warehouseGroup === 'base' &&
+              !warehouseLoading &&
+              !warehouseError &&
+              !scopedWarehouses.length && <div role="status">当前账号暂无可见基地仓</div>}
+            {dataReady && (
               <QueryErrors errors={[...errors, ...(planningError ? [planningError] : [])]} />
             )}
             {refreshError && <div role="status">{refreshError}</div>}
-            {scopeReady && (
+            {dataReady && (
               <FcPersistencePanel
                 showControls={false}
                 plans={planningPlans}
