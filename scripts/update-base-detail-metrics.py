@@ -141,7 +141,7 @@ def update(config):
                     for case in list(where.find_all(exp.Case)):
                         if any(c.name == 'target' for c in case.find_all(exp.Column)):
                             case.replace(exp.column('risk', table='s'))
-            if table in ['stock_rows', 'sku_rows'] and 'total' not in select.named_selects:
+            if table in ['stock_rows', 'sku_rows'] and 'inventory' in select.named_selects and 'total' not in select.named_selects:
                 alias = source_from.this.alias_or_name
                 for field in ['current_demand', 'current_allocated', 'current_shortage']:
                     add(select, f'{alias}.{field} AS {field}')

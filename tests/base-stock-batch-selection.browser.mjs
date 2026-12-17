@@ -72,7 +72,7 @@ async function openList(t, count = 12, delaySecondBatch = false) {
           }));
           api.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
             contents:
-              'export const readTurnoverCandidates=async()=>window.stock;export const turnoverCandidate=()=>[];',
+              'export const readFreezeMetrics=async()=>{throw Error()};export const readTurnoverCandidates=async()=>window.stock;export const turnoverCandidate=()=>[];',
           }));
         },
       },

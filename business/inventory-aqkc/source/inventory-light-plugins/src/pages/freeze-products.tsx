@@ -1,7 +1,7 @@
 import { readForecast } from '../read-forecast';
 import { productKey } from '../turnover-forecast';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { readTurnoverCandidates, turnoverCandidate } from '../configured-stock';
+import { readFreezeMetrics, readTurnoverCandidates, turnoverCandidate } from '../configured-stock';
 import { DataPagination } from '../dsh-ui/controls';
 import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import './freeze-products.css';
@@ -138,6 +138,48 @@ export function freezeGroups(row: StockItem, plants: PlantStatus[] = []) {
 }
 
 type Projection = Awaited<ReturnType<typeof readForecast>>;
+function useInventoryPage(page?: ReadySnapshot) {
+  const [state, setState] = useState<{
+    source: ReadySnapshot;
+    result?: ReadySnapshot;
+    error?: string;
+  }>();
+  const [revision, retry] = useState(0);
+  useEffect(() => {
+    if (!page?.batchId) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+      setState({ source: page, error: '库存指标读取超时' });
+    }, 35000);
+    readFreezeMetrics(page.rows, controller.signal)
+      .then(
+        (result) => {
+          if (!controller.signal.aborted) setState({ source: page, result });
+        },
+        () => {
+          if (!controller.signal.aborted) setState({ source: page, error: '库存指标读取失败' });
+        },
+      )
+      .finally(() => clearTimeout(timer));
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [page, revision]);
+  const active = state?.source === page ? state : undefined;
+  return {
+    result: active?.result,
+    error: active?.error,
+    retry: () => {
+      setState(undefined);
+      retry((n) => n + 1);
+    },
+  };
+}
+
+const daysText = (value: number | null | undefined) => (value == null ? '—' : value.toFixed(1));
+
 function useForecast(data?: ReadySnapshot) {
   const [state, setState] = useState<{
     source: ReadySnapshot;
@@ -147,12 +189,6 @@ function useForecast(data?: ReadySnapshot) {
   const [revision, retry] = useState(0);
   useEffect(() => {
     if (!data?.businessDate || !data.rows.length) return;
-    if (data.batchId) {
-      const result: Projection = new Map();
-      for (const row of data.rows) if (row.forecast) result.set(productKey(row), row.forecast);
-      setState({ source: data, result });
-      return;
-    }
     const controller = new AbortController();
     setState(undefined);
     const limit = setTimeout(() => {
@@ -180,30 +216,33 @@ function useForecast(data?: ReadySnapshot) {
     retry: () => retry((n) => n + 1),
   };
 }
-function turnoverIssues(row: Candidate) {
+function turnoverIssues(row: Candidate, outbound = false) {
   const reasons: string[] = [];
   if (row.days == null) {
     if (row.inventory == null) reasons.push('缺库存记录');
-    if (row.demand == null) reasons.push('缺有效需求计划');
-    else if (row.demand === 0) reasons.push('日均需求为零');
+    if (row.demand == null) reasons.push(outbound ? '缺日均出库数据' : '缺有效需求计划');
+    else if (row.demand === 0) reasons.push(outbound ? '日均出库为零' : '日均需求为零');
     if (!reasons.length) reasons.push('当前周转天数缺失');
   }
   if (row.targetDays == null) {
-    reasons.push(row.target == null ? '缺目标库存' : '目标日均计划量无效');
+    if (row.target == null) reasons.push('缺目标库存');
+    else if (!outbound) reasons.push('目标日均计划量无效');
   }
   return reasons;
 }
 
 function ForecastChart({
   row,
+  outbound,
   projection,
 }: {
   row: FreezeRow;
+  outbound: boolean;
   projection: ReturnType<typeof useForecast>;
 }) {
   const details = useRef<HTMLDialogElement>(null);
   const title = useId();
-  const issues = turnoverIssues(row);
+  const issues = turnoverIssues(row, outbound);
   const future = projection.state?.result?.get(productKey(row));
   const values = [row.days, ...(future?.slice(0, 3).map((d) => d.days) ?? [null, null, null])];
   const max = Math.max(1, ...values.map((v) => v ?? 0));
@@ -231,7 +270,7 @@ function ForecastChart({
         ) : (
           ['当前', '未来1天', '未来2天', '未来3天'].map((label, i) => (
             <span key={label}>
-              <b>{format(values[i])}</b>
+              <b>{i === 0 && outbound ? daysText(values[i]) : format(values[i])}</b>
               <i
                 aria-hidden="true"
                 style={{ height: Math.max(0, (22 * (values[i] ?? 0)) / max) }}
@@ -256,10 +295,17 @@ function ForecastChart({
           </button>
         </div>
         <p>
-          {row.name} · 当前库存 {format(row.inventory)} 件 · 当前周转 {format(row.days)} 天
+          {row.name} · 当前库存 {format(row.inventory)} 件 · 当前周转{' '}
+          {outbound ? daysText(row.days) : format(row.days)} 天
         </p>
         {issues.length > 0 && <p>无法计算的原因 · {issues.join('、')}</p>}
-        {row.version && row.monthlyDemand != null && (
+        {outbound && (
+          <p>
+            {row.version && '本基地' + row.version + '版 · '}日均出库量 {format(row.demand)}{' '}
+            件/天，按日均计划与近30天日均发货（含50%调拨出库）各占一半计算。当前周转和目标天数分别用当前库存和最终目标库存除以日均出库量。
+          </p>
+        )}
+        {!outbound && row.version && row.monthlyDemand != null && (
           <p>
             本基地{row.version}版 · 月度需求加 50% 调拨需求 {format(row.monthlyDemand)} 件 ÷{' '}
             {row.planDays} 天 = 日均需求 {format(row.demand)} 件/天
@@ -279,8 +325,9 @@ function ForecastChart({
         ) : (
           <>
             <p>
-              当前和预测的日均需求均按（月度需求计划量 + 调拨需求计划量 × 50%）÷
-              计划月自然天数计算。按 SAP 基本完成日计排产，现有调入基地的在途总量仅在第 1
+              {outbound ? '未来预测的日均需求按' : '当前和预测的日均需求均按'}（月度需求计划量 +
+              调拨需求计划量 × 50%）÷ 计划月自然天数计算。按 SAP
+              基本完成日计排产，现有调入基地的在途总量仅在第 1
               天计入，后续逐日结转。缺少计划、日均计划量为零或净库存为负时不显示周转天数。
             </p>
             <div
@@ -602,7 +649,7 @@ export function FreezeProducts({
     });
   };
   const pageNumber = Math.min(page, Math.max(1, Math.ceil(rows.length / size)));
-  const visibleRows = useMemo(
+  const pageRows = useMemo(
     () => rows.slice((pageNumber - 1) * size, pageNumber * size),
     [rows, pageNumber, size],
   );
@@ -610,7 +657,7 @@ export function FreezeProducts({
     if (scroll.current) scroll.current.scrollTop = 0;
   }, [pageNumber, size, filters]);
   const forecastKeys =
-    data?.managed && visibleRows.length ? JSON.stringify(visibleRows.map(stockKey)) : undefined;
+    data?.managed && pageRows.length ? JSON.stringify(pageRows.map(stockKey)) : undefined;
   const forecastPage = useMemo(() => {
     if (!data || !forecastKeys) return;
     const keys = new Set<string>(JSON.parse(forecastKeys));
@@ -622,8 +669,16 @@ export function FreezeProducts({
     const timer = setTimeout(() => setSettledPage(forecastPage), 600);
     return () => clearTimeout(timer);
   }, [forecastPage, fillingPage]);
+  const metrics = useInventoryPage(forecastPage);
+  const outbound = !!data?.batchId;
+  const visibleRows = outbound ? (metrics.result?.rows ?? []) : pageRows;
+  const metricsLoading = outbound && pageRows.length > 0 && !metrics.result && !metrics.error;
   const projection = useForecast(
-    fillingPage && settledPage !== forecastPage ? undefined : forecastPage,
+    outbound
+      ? metrics.result
+      : fillingPage && settledPage !== forecastPage
+        ? undefined
+        : forecastPage,
   );
   useEffect(() => {
     if (!data || data.batchId || !readSapStatus || !statusPending) return;
@@ -672,7 +727,8 @@ export function FreezeProducts({
     };
   }, [data, readSapStatus, statusPending, unread, statuses, retryItems]);
   const skus = [...new Set(tokens(query))];
-  const loading = bases.length ? !data && !error && !batchMessage : scopeLoading;
+  const loading =
+    metricsLoading || (bases.length ? !data && !error && !batchMessage : scopeLoading);
   const showBatch = Boolean(data?.managed && changeSapStatus && useLiveStatus);
   const skusChanged =
     skus.length !== filters.skus.length || skus.some((sku, i) => sku !== filters.skus[i]);
@@ -914,14 +970,27 @@ export function FreezeProducts({
       </div>
       {data && (
         <p id={summaryId}>
-          库存快照 {data.date}
-          {data.plan && (
+          {outbound ? (
+            <>
+              SAP 清单 {data.businessDate ?? data.date}
+              {metrics.result && (
+                <>
+                  {' '}
+                  · 库存快照 {metrics.result.date} · 计划 {metrics.result.plan?.month.slice(0, 7)}{' '}
+                  {metrics.result.plan?.version}
+                </>
+              )}
+            </>
+          ) : (
+            <>库存快照 {data.date}</>
+          )}
+          {!outbound && data.plan && (
             <>
               {' '}
               · 计划 {data.plan.month.slice(0, 7)} {data.plan.version}
             </>
           )}
-          {data.threshold != null && (
+          {!outbound && data.threshold != null && (
             <>
               {' '}
               · {data.businessDate} 展望周转 ≥ {data.threshold} 天，含周转缺失项。
@@ -933,6 +1002,14 @@ export function FreezeProducts({
         </p>
       )}
       <div role="status">
+        {metrics.error && (
+          <p>
+            {metrics.error}{' '}
+            <button type="button" onClick={metrics.retry}>
+              重试
+            </button>
+          </p>
+        )}
         {notice && <p>{notice}</p>}
         {showBatch && selected.length > 0 && <p>本页已选 {selected.length} 行</p>}
         {statuses?.failed && <p>SAP 状态查询中断，已保留查询结果。</p>}
@@ -965,9 +1042,9 @@ export function FreezeProducts({
                 '基地',
                 'SKU',
                 '产品名称',
-                '基地展望周转天数',
+                outbound ? '当前及预测周转天数' : '基地展望周转天数',
                 '目标天数',
-                '日均需求量（件/天）',
+                outbound ? '日均出库量（件/天）' : '日均需求量（件/天）',
                 '当前库存',
                 '目标库存',
                 '库存差额',
@@ -991,6 +1068,12 @@ export function FreezeProducts({
                       />
                       {h}
                     </label>
+                  ) : h === '当前及预测周转天数' ? (
+                    <>
+                      {h}
+                      <br />
+                      <small>当前按日均出库量，预测按日均计划量</small>
+                    </>
                   ) : (
                     h
                   )}
@@ -1031,7 +1114,7 @@ export function FreezeProducts({
                   <td>{row.name || '—'}</td>
                   <td>
                     {data?.managed ? (
-                      <ForecastChart row={row} projection={projection} />
+                      <ForecastChart row={row} outbound={outbound} projection={projection} />
                     ) : (
                       format(row.days)
                     )}
@@ -1040,14 +1123,14 @@ export function FreezeProducts({
                     (value, i) => (
                       <td key={i}>
                         {i === 4 && value != null && value > 0 ? '+' : ''}
-                        {format(value)}
+                        {outbound && i === 0 ? daysText(value) : format(value)}
                       </td>
                     ),
                   )}
                   <td>{row.frozenAt ? timeFormat.format(new Date(row.frozenAt)) : '—'}</td>
                   <td>
                     {row.days == null || row.targetDays == null ? (
-                      <div>{turnoverIssues(row)[0]} · 按规则不可下单</div>
+                      <div>{turnoverIssues(row, outbound)[0]} · 按规则不可下单</div>
                     ) : null}
                     {useLiveStatus ? (
                       <SapStatusCell status={statuses?.rows.get(stockKey(row))} />
