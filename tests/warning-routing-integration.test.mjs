@@ -637,6 +637,20 @@ test('unavailable directory leaves detection successful and records an explicit 
   assert.ok(f.state().events.every((event) => !event.notifications?.length));
   assert.equal(f.calls.filter((call) => call.body.operation === 'feishu-recipient').length, 0);
 });
+test('全品类范围通过同一人员校验后按一条责任关系保存', async (t) => {
+  const f = await setup(t);
+  const directory = await f.service.api({ op: 'owner-directory' });
+  assert.ok(directory.categories.includes('全品类'));
+  const rows = [{ ...owners[0], type: '基地×品类', scope: '华东 × 全品类' }];
+  const result = await f.service.api({
+    op: 'owner-directory-save',
+    revision: directory.revision,
+    owners: rows,
+  });
+  assert.deepEqual(result.owners, rows);
+  assert.equal(f.calls.filter((call) => call.body.operation === 'feishu-recipient').length, 1);
+});
+
 test('saving owners verifies the employee and name through the shared service before any whitelist write', async (t) => {
   const f = await setup(t);
   await f.service.api({ op: 'owner-directory' });
