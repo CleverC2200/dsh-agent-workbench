@@ -611,7 +611,7 @@ export async function installDetection(ctx) {
 检测范围：${t.scope}
 任务说明：${t.description}
 已固定的V0.6指标口径：${JSON.stringify(metricContext)}
-以上定义、公式、排除项、统计期间与单位须在取数和汇总中一致执行，不得另查其他版本覆盖。阈值未维护时不能自行推断健康线。实际数据仍使用当前授权工具查询。查询前按模型名核对已发布字段及口径，分页查完并核实完整性。协同工作台的订单满足率、作废率、改单率分别核对 workbench_fulfillment_qa、workbench_cancellation_qa、workbench_amendment_qa，不套用于基地或分仓库存同名指标。产销进度偏差率不得用需求量与实际产量之比代替；缺少同口径指标或缺少分子、分母时，指出缺少的数据及检测范围。${t.scope === '分仓' ? '\n分仓检测按有权限查询的分仓逐仓分组，以分仓编码或仓名识别；不能用实际发货基地、大区或省区替代。' : ''}
+以上定义、公式、排除项、统计期间与单位须在取数和汇总中一致执行，不得另查其他版本覆盖。阈值未维护时不能自行推断健康线。实际数据仍使用当前授权工具查询。查询前按模型名核对已发布字段及口径，查询 Cube 时在每个 query 中指定 total: true，分页查完并核实完整性。协同工作台的订单满足率、作废率、改单率分别核对 workbench_fulfillment_qa、workbench_cancellation_qa、workbench_amendment_qa，不套用于基地或分仓库存同名指标。产销进度偏差率不得用需求量与实际产量之比代替；缺少同口径指标或缺少分子、分母时，指出缺少的数据及检测范围。${t.scope === '分仓' ? '\n分仓检测按有权限查询的分仓逐仓分组，以分仓编码或仓名识别；不能用实际发货基地、大区或省区替代。' : ''}
 当前上海时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}
 空值处理补充：${detectionNullPolicy(t)}
 

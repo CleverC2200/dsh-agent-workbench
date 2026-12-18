@@ -33,6 +33,12 @@ async function setup(
     answerRows = (rows) => rows,
   } = {},
 ) {
+  const previousCwd = process.env.GEA_DETECTION_SESSION_CWD;
+  process.env.GEA_DETECTION_SESSION_CWD = process.cwd();
+  t.after(() => {
+    if (previousCwd === undefined) delete process.env.GEA_DETECTION_SESSION_CWD;
+    else process.env.GEA_DETECTION_SESSION_CWD = previousCwd;
+  });
   let state = {
     tasks: [
       {
@@ -608,6 +614,7 @@ test('actual detection orchestration matches configured owners, queues one diges
   assert.equal(f.calls.filter((call) => call.body.operation === 'feishu-recipient').length, 1);
   assert.ok(f.calls.every((call) => call.body.username !== 'self'));
   const prompt = f.calls.find((call) => call.path === 'detection-prompt').body.text;
+  assert.match(prompt, /total: true/);
   assert.match(prompt, /四舍五入保留 1 位小数/);
   assert.match(prompt, /结构化 value、规则阈值和风险判断使用原始精度/);
   const persisted = f.state();
