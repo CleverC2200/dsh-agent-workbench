@@ -5,5 +5,6 @@
 |---|---|---|---|
 | CHANGE-20261218-warning-receipts-w | 产销协同预警 | 待发布 | [修复预警定时领取与手动执行结果提示](CHANGE-20261218-warning-receipts-w.md) |
 | CHANGE-20261218-mps-v9-w | MPS | 待发布 | [MPS 有效需求与产品统计期核对](CHANGE-20261218-mps-v9-w.md) |
+| CHANGE-20261218-mps-split-w | MPS | 待发布 | [按商品校验 MPS 占比归属](CHANGE-20261218-mps-split-w.md) |
 | CHANGE-20261218-mps-catalog-w | MPS | 待发布 | [MPS 产品清单与分类按评估月份对齐](CHANGE-20261218-mps-catalog-w.md) |
 | CHANGE-20261218-aqkc-outbound-w | 基地库存 | 待发布 | [冻结清单按日均出库量预测周转天数](CHANGE-20261218-aqkc-outbound-w.md) |

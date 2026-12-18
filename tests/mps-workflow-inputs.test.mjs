@@ -2327,3 +2327,86 @@ test('同步预览关系来源的空读取和无关关系不重算，能力与�
   assert.notStrictEqual(updated, first);
   assert.deepEqual(updated, buildMpsWorkflow(source, changed, null));
 });
+
+test('按编码核对系列后归入当前物料组，不重复投放父级权重，冲突不覆盖直接匹配', () => {
+  const source = draft();
+  source.products[0].物料组 = 'G1';
+  source.products[1].物料组 = 'G2';
+  const rates = [
+    { 维度类型: '大类+物料组', 大类: '点心', 物料组名称: '系列', 历史占比: 1 },
+    { 维度类型: '物料组+产品', 产品编码: 'A', 物料组名称: '系列', 历史占比: 0.6 },
+    { 维度类型: '物料组+产品', 产品编码: 'B', 物料组名称: '系列', 历史占比: 0.4 },
+    { 维度类型: '基地+产品', 产品编码: 'A', 基地: '甲', 历史占比: 1 },
+    { 维度类型: '基地+产品', 产品编码: 'B', 基地: '乙', 历史占比: 1 },
+  ].map((row) => ({ ...row, 月份: source.month }));
+  source.historyAnnual.periods[0].rates = rates;
+  const run = () => buildMpsWorkflow(source).rows.filter((row) => row.month === source.month);
+  const rows = run();
+  assert.deepEqual(
+    rows.map((row) => row.rawHistoryLayers.groupShare),
+    [0.6, 0.4],
+  );
+  assert.deepEqual(
+    rows.map((row) => Math.round(row.demand)),
+    [54, 66],
+  );
+  rates.push({ ...rates[0], 大类: '其他' });
+  assert.deepEqual(
+    run().map((row) => row.rawHistoryLayers.groupShare),
+    [null, null],
+  );
+  rates.pop();
+  rates.push({ ...rates[0], 物料组名称: 'G1', 历史占比: 0.2 });
+  assert.equal(run()[0].rawHistoryLayers.groupShare, 0.2);
+});
+
+test('财年占比的系列、SKU、月份缺失或错位时保留可用提报，禁止按名称误分', () => {
+  const source = draft();
+  const rates = [
+    { 维度类型: '大类+物料组', 大类: '点心', 物料组名称: '系列', 历史占比: 1 },
+    { 维度类型: '物料组+产品', 产品编码: 'A', 物料组名称: '系列', 历史占比: 0.8 },
+    { 维度类型: '物料组+产品', 产品编码: 'B', 物料组名称: '系列', 历史占比: 0.2 },
+  ].map((row) => ({ ...row, 月份: source.month }));
+  source.historyAnnual.periods[0].rates = rates;
+  const run = () => buildMpsWorkflow(source).rows.filter((row) => row.month === source.month);
+  assert.deepEqual(
+    run().map((row) => row.rawHistoryLayers.skuShare),
+    [0.8, 0.2],
+  );
+  rates[2].月份 = '2026-11';
+  rates[1].物料组名称 = '其他系列';
+  assert.deepEqual(
+    run().map((row) => row.rawHistoryLayers.skuShare),
+    [null, null],
+  );
+  assert.deepEqual(
+    run().map((row) => row.demand),
+    [36, 84],
+  );
+});
+
+test('计划占比表缺行与有量纠偏分开核对，不改变正常商品分配或使用未确认的来源', () => {
+  const source = draft();
+  source.reportSource = 'business';
+  source.planRatesRead = { status: 'ready', month: source.month };
+  source.planRates = [
+    { 月份: source.month, 维度类型: '基地+产品', 基地: '甲', 产品编码: 'A', 当前维度计划量: 30 },
+  ];
+  source.historyAnnual.periods[0].rates = [];
+  const result = buildMpsWorkflow(source);
+  const rows = result.rows.filter((row) => row.month === source.month);
+  assert.deepEqual(
+    rows.map((row) => row.demand),
+    [120, 0],
+  );
+  assert.equal(rows[0].reportRateIssue, undefined);
+  assert.match(rows[1].reportRateIssue, /纠偏提报有量/);
+  assert.ok(result.missing.some((message) => message.includes('计划占比表缺行')));
+  source.report[1].纠偏数量 = 0;
+  const zero = buildMpsWorkflow(source).rows.filter((row) => row.month === source.month);
+  assert.equal(zero[1].reportRateIssue, undefined);
+  assert.deepEqual(
+    zero.map((row) => row.demand),
+    [120, 0],
+  );
+});
