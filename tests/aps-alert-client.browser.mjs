@@ -719,4 +719,22 @@ test('预警批量关闭可跨页、切换视图、取消和重试，历史记�
   await filter('已关闭（含历史恢复）');
   await expect(panel.getByRole('checkbox')).toHaveCount(0);
   await expect(batch).toHaveCount(0);
+  await page.evaluate(() => {
+    window.fixture.events.push({
+      ...window.fixture.events[0],
+      id: 'old-alert',
+      scope: '已删任务历史分仓',
+      eventStatus: '已归档',
+      pendingClose: false,
+    });
+    window.dispatchEvent(new Event('gea-detection-updated'));
+  });
+  await filter('已归档');
+  await expect(panel).toContainText('已删任务历史分仓');
+  await expect(panel).toContainText('已归档 · 任务已删除');
+  await expect(panel.getByRole('checkbox')).toHaveCount(0);
+  await expect(batch).toHaveCount(0);
+  await filter('异常中');
+  await expect(boxes).toHaveCount(1);
+  await expect(panel).not.toContainText('已删任务历史分仓');
 });
