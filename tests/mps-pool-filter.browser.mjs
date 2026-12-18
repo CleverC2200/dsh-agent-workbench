@@ -347,7 +347,15 @@ test(
     await expect(
       section.getByRole('button', { name: '查看明细（355条异常）', exact: true }),
     ).toBeEnabled();
-    await expect(frame.getByText('1286 个产品', { exact: true })).toBeVisible();
+    assert.equal(draft.products.length, 1286);
+    assert.equal(expected.products.length, 1217);
+    await expect(frame.getByText('1217 个产品', { exact: true })).toBeVisible();
+    const saved = await page.evaluate(
+      (id) =>
+        window.readView().localDrafts.drafts.find((row) => row.id === id).inputs.products.rows,
+      draft.id,
+    );
+    assert.deepEqual(saved, draft.products);
     const button = section.getByRole('button', { name: '下载源值核对', exact: true });
     assertReplayValues(await downloadRows(page, button, '池外待补'), expected.excluded);
     assertReplayValues(await downloadRows(page, button, '来源明细'), expected.details);

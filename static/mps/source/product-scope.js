@@ -15,6 +15,10 @@ const normalize = (row) => ({
   period: text(row.stat_period),
 });
 
+export function productCatalogMonth(draft) {
+  return (draft.productReadPeriod ?? draft.productPeriod)?.adoptedMonth ?? draft.month;
+}
+
 export function buildProductScope(draft, products, result, exclusions) {
   const productTargetMonth = draft.productMonth ?? draft.month;
   const period = draft.productReadPeriod ?? draft.productPeriod;

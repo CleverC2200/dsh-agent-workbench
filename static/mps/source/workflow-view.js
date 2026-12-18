@@ -1,3 +1,4 @@
+import { productCatalogMonth } from './product-scope.js';
 import { categoryHistoryComparisons } from './category-history-periods.js';
 import { createCalculationHelp } from './calculation-help.js';
 import {
@@ -382,7 +383,8 @@ export function createWorkflow(
         const config = JSON.parse(document.getElementById('agent-sql-config').textContent);
         const [weights, sourceRead, annual, inventory] = await Promise.all([
           weightRead ? Promise.resolve(weightRead) : syncWeights(controller.signal),
-          (relations?.scopeKey === JSON.stringify([draft.id, draft.month, scopeGeneration]) &&
+          (relations?.scopeKey ===
+            JSON.stringify([draft.id, draft.month, scopeGeneration, productCatalogMonth(draft)]) &&
           !relations.busy &&
           !relations.error &&
           relations.configSignature === JSON.stringify(config) &&
@@ -402,6 +404,7 @@ export function createWorkflow(
                   ),
                 result.months.slice(0, 3),
                 controller.signal,
+                productCatalogMonth(draft),
               )
           ).then(
             (value) => ({ value }),
@@ -419,6 +422,7 @@ export function createWorkflow(
                 shipmentSnapshot,
                 result.months.slice(0, 3),
                 controller.signal,
+                productCatalogMonth(draft),
               )
             : null,
         ]);

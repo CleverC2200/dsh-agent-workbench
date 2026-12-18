@@ -34,11 +34,17 @@ const reportAmountPriority = -1;
 const standardFactPageSize = 200;
 const historyPageSize = 500;
 
-export async function readFactMonth(type, month, signal, priority, { largerPages = false } = {}) {
+export async function readFactMonth(
+  type,
+  month,
+  signal,
+  priority,
+  { largerPages = false, catalogMonth = month } = {},
+) {
   if (!['report', 'history', 'plan-quantity'].includes(type)) throw Error('该事实来源尚未接入');
   return readFacts(
     'facts.' + type,
-    { month: month + '-01' },
+    { month: month + '-01', ...(type === 'report' ? { catalog_month: catalogMonth } : {}) },
     signal,
     type,
     month,

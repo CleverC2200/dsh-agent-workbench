@@ -421,12 +421,13 @@ test('reported quantities retain partial NULL independently and preserve real ze
   ])
     insert.run('2026-10-01', 'customer', '基地甲', code, plan, correction);
   db.exec(
-    "INSERT INTO agents_dim_product_list_mi VALUES ('2026/10/01','A','旧产品','旧大类','过期','甲系列','G','甲组'), ('2026-11','A','产品甲','旧大类','汤圆','甲系列','G','甲组')",
+    "INSERT INTO agents_dim_product_list_mi VALUES ('2026/10/01','A','当月产品','旧大类','汤圆','甲系列','G','甲组'), ('2026/10/01','B','排除品','粽子','粽子','粽子','Z','粽子'), ('2026-11','A','未来产品','旧大类','水饺','甲系列','G','甲组')",
   );
   const query = db.prepare(config.queries['facts.report'].request.sql);
-  const first = query.all({ month: '2026-10-01', gea_p98: 2, gea_p99: 0 });
-  const second = query.all({ month: '2026-10-01', gea_p98: 2, gea_p99: 2 });
+  const first = query.all({ month: '2026-10-01', gea_p6: '2026-10', gea_p98: 2, gea_p99: 0 });
+  const second = query.all({ month: '2026-10-01', gea_p6: '2026-10', gea_p98: 2, gea_p99: 2 });
   assert.equal([...first, ...second].find((row) => row.material_code === 'A').sub_category, '汤圆');
+  assert.equal([...first, ...second].find((row) => row.material_code === 'B').sub_category, '粽子');
   assert.equal(
     db.prepare(config.queries['facts.report.count'].request.sql).get({ month: '2026-10-01' }).total,
     4,

@@ -465,6 +465,8 @@ test('两个评估月的完整来源驱动系统有效需求，期间切换与�
       demand.every((row) => row.评估月份 === month && row.数量调整状态 === '系统拆分或占比调整'),
     );
     const monthCalls = calls.slice(before);
+    for (const call of monthCalls.filter((row) => row.queryId === 'facts.report'))
+      assert.equal(call.parameters.catalog_month, month);
     assert.ok(
       monthCalls.some(
         (call) => call.queryId === 'facts.report' && call.parameters.month === `${month}-01`,

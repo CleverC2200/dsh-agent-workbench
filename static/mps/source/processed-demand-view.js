@@ -1,3 +1,4 @@
+import { productCatalogMonth } from './product-scope.js';
 import { createProductNameLookup } from './source-projections.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { isClosedBusinessMonth } from './business-date.js';
@@ -124,17 +125,19 @@ export function createProcessedDemand(
         ),
       ].join('；');
     };
+    const catalogMonth = productCatalogMonth(draft);
     const budgetScope = JSON.stringify([
       draft.id,
       draft.month,
       result.shipmentMonth,
+      catalogMonth,
       scopeGeneration,
     ]);
     const {
       company: budget,
       details: budgetDetails,
       retry: retryBudget,
-    } = useMonthlyBudget(react, view, budgetScope, result.shipmentMonth);
+    } = useMonthlyBudget(react, view, budgetScope, result.shipmentMonth, catalogMonth);
     const breakdown = react.useMemo(
       () => monthlyBudgetBreakdown(budgetDetails, budget),
       [budgetDetails, budget],
@@ -203,7 +206,7 @@ export function createProcessedDemand(
           `预算明细：${budgetDetails.error}`,
         budgetDetails?.rows?.length > 0 &&
           breakdown.categories.size === 0 &&
-          `按 ${result.shipmentMonth} 及以前的产品清单未能匹配任何大类，请核对历史清单和产品编码。`,
+          `按 ${catalogMonth} 产品清单未能匹配任何大类，请核对当月清单和产品编码。`,
         unclassified && `未归类的${unclassified}计入全国合计。`,
       ),
       (budget?.status === 'error' || budgetDetails?.status === 'error') &&
@@ -1299,7 +1302,7 @@ export function createProcessedDemand(
           h(
             'p',
             null,
-            `${result.shipmentMonth}销售月度预算采用产销协同的全公司本币汇总金额，达成率为对应范围的未税实绩除以预算。全国树按大类、物料组和SKU展示。`,
+            `${result.shipmentMonth}销售月度预算采用产销协同的全公司本币汇总金额，达成率为对应范围的未税实绩除以预算。全国树按 ${catalogMonth} 产品清单的大类、物料组和SKU展示。`,
           ),
         ),
       ),

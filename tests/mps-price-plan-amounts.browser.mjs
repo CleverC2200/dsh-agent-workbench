@@ -125,7 +125,7 @@ test('提报金额独立汇总全部分页，产品关联不放大，预览和�
   const registered = structuredClone(config);
   registered.queries['facts.report-amounts'] = {
     grain: ['belong_base', 'material_code'],
-    parameterSpec: config.queries['facts.report'].parameterSpec,
+    parameterSpec: config.queries['facts.report-amounts'].parameterSpec,
     request: { sql: 'SELECT approved_amount_projection' },
     columns: ['belong_base', 'material_code', 'ycplanamount', 'monthamount'],
     pagination: { countQuery: 'facts.report-amounts.count' },
