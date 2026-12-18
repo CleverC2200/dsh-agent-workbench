@@ -3,6 +3,7 @@ import {
   computeWorkbenchMetrics,
   metricDelta,
   metricComparisonNote,
+  metricCoverageSummary,
   metricValue,
   dayOffset,
 } from './metric-model.mjs';
@@ -16,6 +17,10 @@ const quantity = (value) =>
   Number.isFinite(value) ? value.toLocaleString('zh-CN', { maximumFractionDigits: 6 }) : '—';
 const cell = (text, title) => ({ text, title });
 const groups = (columns) => columns.map((label) => ({ label, rowspan: true }));
+const geographyLabels = (province, region) => [
+  cell(province || '省区待补全', province ? '' : '源数据省区字段为空，未用所属大区代替省区。'),
+  cell(region || '大区待补全', region ? '' : '源数据所属大区字段为空。'),
+];
 
 export function provinceAnalysisContext(analysis) {
   return {
@@ -28,6 +33,7 @@ export function provinceAnalysisContext(analysis) {
       title: table.title,
       groups: table.groups,
       loading: table.loading,
+      ...(table.failedPeriods?.length ? { failedPeriods: table.failedPeriods } : {}),
       rows: table.rows.map((row) => row.map((value) => value?.text ?? value)),
     })),
   };
@@ -102,6 +108,138 @@ function amount(period, name, field, loading) {
   );
 }
 
+function deliveryTable(name, data) {
+  const orders = name === '订单满足率';
+  const rates = new Map();
+  const periods = { month: '本期', yearMonth: '去年同期', previousMonth: '上月同期' };
+  const failedPeriods = Object.keys(periods)
+    .filter((key) => data?.[key]?.status === 'error')
+    .map((key) => periods[key]);
+  const loading = !data || Object.keys(periods).some((key) => data[key]?.status === 'loading');
+  const index = (period) => new Map((period?.rows ?? []).map((row) => [groupKey(row), row.current]));
+  const comparisons = { yearMonth: index(data?.yearMonth), previousMonth: index(data?.previousMonth) };
+  const measure = (metric, field) => {
+    if (!metric || (orders && metric.value == null && metric.pending > 0)) return null;
+    if (field !== 'shortage') return metric[field];
+    return Number.isFinite(metric.denominator) && Number.isFinite(metric.numerator)
+      ? metric.denominator - metric.numerator : null;
+  };
+  const rows = [...(data?.month?.rows ?? [])]
+    .sort((a, b) => (a.current.value ?? Infinity) - (b.current.value ?? Infinity) ||
+      groupKey(a).localeCompare(groupKey(b), 'zh'))
+    .map((row) => {
+      const key = groupKey(row);
+      const current = row.current;
+      const sample = orders && current.sample;
+      const note = orders
+        ? `下单量 ${quantity(measure(current, 'denominator'))} 件，缺货量 ${quantity(measure(current, 'shortage'))} 件。${current.coverageNote ?? ''}`
+        : `准交 ${quantity(current.numerator)} 张 / 应统计执行单 ${quantity(current.denominator)} 张，含待判定 ${quantity(current.pending)} 张。待判定计入分母，暂不计准交。`;
+      const delta = (period, field) => {
+        const source = data[period];
+        if (source?.status === 'loading') return cell('加载中', periods[period] + '数据正在读取。');
+        if (source?.status === 'error') return cell('—', periods[period] + '读取失败，请重新读取。');
+        const rate = field === 'value';
+        const other = comparisons[period].get(key);
+        const a = measure(current, field);
+        const b = measure(other, field);
+        if (!Number.isFinite(a) || !Number.isFinite(b))
+          return cell('—', '本期或' + periods[period] + '缺少该省区的有效数据。');
+        if (!rate && b === 0) return cell('—', periods[period] + '数量为零，无法计算增长率。');
+        const diff = rate ? a - b : ((a - b) / b) * 100;
+        const coverage = orders && (sample || other.sample)
+          ? `样本比较，本期：${metricCoverageSummary(current)}；比较期：${metricCoverageSummary(other)}。`
+          : '';
+        return cell(
+          (diff >= 0 ? '+' : '') + diff.toFixed(2) + '%' + (coverage ? '*' : ''),
+          `${periods[period]}：${rate ? b.toFixed(2) + '%' : quantity(b) + (orders ? ' 件' : ' 张')}。${coverage}`,
+        );
+      };
+      const text = Number.isFinite(current.value)
+        ? current.value.toFixed(2) + '%' + (sample ? '*' : '')
+        : '—';
+      const styled = performanceCurrentCell(name, current.value, text);
+      const value = { ...cell(text, current.missingReason || note), ...(typeof styled === 'object' ? styled : {}) };
+      const year = delta('yearMonth', 'value');
+      const previous = delta('previousMonth', 'value');
+      rates.set(key, { value, year, previous });
+      const amountCell = (value) => cell(
+        quantity(value) + (sample && Number.isFinite(value) ? '*' : ''),
+        current.missingReason || note,
+      );
+      return [
+        ...geographyLabels(row.province, row.region),
+        value,
+        year,
+        previous,
+        amountCell(measure(current, 'denominator')),
+        ...(orders ? [delta('yearMonth', 'denominator')] : []),
+        delta('previousMonth', 'denominator'),
+        ...(orders ? [
+          amountCell(measure(current, 'shortage')),
+          delta('yearMonth', 'shortage'),
+          delta('previousMonth', 'shortage'),
+        ] : []),
+      ];
+    });
+  const table = {
+    title: '省区' + name,
+    groups: groups([
+      '省区', '所属大区', name, '同比', '环比',
+      ...(orders ? ['下单量（件）', '同比', '环比', '缺货量（件）', '同比', '环比'] : ['订单张数', '环比']),
+    ]),
+    rows,
+    loading,
+    failedPeriods,
+    emptyText: data?.month?.status === 'error' ? '本期数据读取失败。'
+      : loading ? '加载中…' : '当前授权范围和统计周期内暂无省区数据。',
+  };
+  return { table, rates };
+}
+
+function provinceSummary(records, orders, ontime, loading, emptyText) {
+  const changes = new Map(records.map(record => [record.key, record]));
+  const keys = [...new Set([...changes.keys(), ...orders.rates.keys(), ...ontime.rates.keys()])]
+    .sort((a, b) => a.localeCompare(b, 'zh'));
+  const names = new Set(), repeated = new Set();
+  for (const key of keys) {
+    const [province] = JSON.parse(key);
+    if (names.has(province)) repeated.add(province);
+    names.add(province);
+  }
+  const missing = (pending, failed) => pending
+    ? cell('加载中', '正在读取该指标的本期数据。')
+    : cell('—', failed ? '本期数据读取失败，请重新读取。' : '本期该省区暂无该指标的有效数据。');
+  const orderGap = missing(orders.table.loading, orders.table.failedPeriods.includes('本期'));
+  const ontimeGap = missing(ontime.table.loading, ontime.table.failedPeriods.includes('本期'));
+  const changeGap = missing(loading, false);
+  const pending = loading || orders.table.loading || ontime.table.loading;
+  return {
+    title: '省区达成汇总',
+    groups: groups([
+      '省区', '订单满足率', '同比', '环比', '准交率', '环比',
+      '改单率', '同比', '环比', '作废率', '同比', '环比',
+    ]),
+    frozenColumns: 1,
+    loading: pending,
+    emptyText: pending ? '加载中…' : emptyText,
+    rows: keys.map(key => {
+      const [province, region] = JSON.parse(key);
+      const name = province || '省区待补全';
+      const area = region || '大区待补全';
+      const order = orders.rates.get(key);
+      const arrival = ontime.rates.get(key);
+      const { amendment, cancellation } = changes.get(key) ?? {};
+      return [
+        cell(repeated.has(province) ? `${name}（${area}）` : name, '所属大区：' + area),
+        order?.value ?? orderGap, order?.year ?? orderGap, order?.previous ?? orderGap,
+        arrival?.value ?? ontimeGap, arrival?.previous ?? ontimeGap,
+        amendment?.value ?? changeGap, amendment?.year ?? changeGap, amendment?.previous ?? changeGap,
+        cancellation?.value ?? changeGap, cancellation?.year ?? changeGap, cancellation?.previous ?? changeGap,
+      ];
+    }),
+  };
+}
+
 export function provinceAnalysis(facts) {
   const periods = facts.periods ?? {},
     loading = facts.complete === false;
@@ -125,10 +263,7 @@ export function provinceAnalysis(facts) {
   }
   const records = keys.map((key) => {
     const [province, region] = JSON.parse(key);
-    const labels = [
-      cell(province || '省区待补全', province ? '' : '源数据省区字段为空，未用所属大区代替省区。'),
-      cell(region || '大区待补全', region ? '' : '源数据所属大区字段为空。'),
-    ];
+    const labels = geographyLabels(province, region);
     const current = scopedPeriod(periods.month, key),
       previous = scopedPeriod(periods.previousMonth, key),
       year = scopedPeriod(periods.yearMonth, key),
@@ -137,6 +272,7 @@ export function provinceAnalysis(facts) {
       denominator: amount(current, name, 'denominator', loading),
       numerator: amount(current, name, 'numerator', loading),
       value: rate(current, name, loading),
+      year: comparison(current, year, name, loading),
       previous: comparison(current, previous, name, loading),
       week: rate(week, name, loading),
     });
@@ -174,7 +310,6 @@ export function provinceAnalysis(facts) {
                 : '原因合计与本期作废量尚未一致，暂不显示占比。',
       );
     });
-    cancellation.year = comparison(current, year, '作废率', loading);
     const amendmentSource = metricSection(current, 'changes', '改单率');
     const count =
       counts?.status === 'ready' &&
@@ -238,6 +373,8 @@ export function provinceAnalysis(facts) {
       ? '省区数据读取失败，请检查查询状态后重试。'
       : '当前授权范围和统计周期内暂无省区数据。';
   const table = (title, headers, rows) => ({ title, groups: headers, rows, loading, emptyText });
+  const orders = deliveryTable('订单满足率', facts.provinceMetrics?.orders);
+  const ontime = deliveryTable('准交率', facts.provinceMetrics?.ontime);
   return {
     title: '省区维度达成分析',
     periodNote: ['month', 'week']
@@ -247,6 +384,7 @@ export function provinceAnalysis(facts) {
       })
       .join('；'),
     tables: [
+      provinceSummary(records, orders, ontime, loading, emptyText),
       table(
         '省区作废率',
         groups([
@@ -297,6 +435,8 @@ export function provinceAnalysis(facts) {
             a.week,
           ]),
       ),
+      orders.table,
+      ontime.table,
       table(
         '省区改单和作废综合排名',
         [

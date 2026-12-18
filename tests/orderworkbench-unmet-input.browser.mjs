@@ -61,6 +61,7 @@ test('unmet form input and lifecycle regression on the complete page', async (t)
                export const loadWorkbenchFacts = unexpectedQuery;
                export const loadWorkbenchSkuPage = unexpectedQuery;
                export const loadWorkbenchProvinceOrderCounts = unexpectedQuery;
+               export const loadWorkbenchProvinceMetric = unexpectedQuery;
                export const loadWorkbenchProvinceCancellationReasons = unexpectedQuery;`,
             loader: 'js',
           }));
@@ -209,10 +210,10 @@ test('unmet form input and lifecycle regression on the complete page', async (t)
       el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '原因' }));
     });
     await unchanged({ ReasonInput: '原因' });
-    await field('ReasonInput').press('Control+A');
+    await field('ReasonInput').press('ControlOrMeta+A');
     await page.keyboard.insertText('粘贴内容\n第二行');
-    await field('ReasonInput').press('Control+Z');
-    await field('ReasonInput').press('Control+Y');
+    await field('ReasonInput').press('ControlOrMeta+Z');
+    await field('ReasonInput').press(process.platform === 'darwin' ? 'Meta+Shift+Z' : 'Control+Y');
     await field('ReasonInput').press('Tab');
     await page.locator('#wbUnmetAddTitle').click();
     await page.locator('#wbUnmetAddForm').click({ position: { x: 5, y: 5 } });
@@ -243,8 +244,8 @@ test('unmet form input and lifecycle regression on the complete page', async (t)
     ]) {
       await page.evaluate(() => navigator.clipboard.writeText('文'.repeat(3000)));
       await field(id).focus();
-      await field(id).press('Control+A');
-      await field(id).press('Control+V');
+      await field(id).press('ControlOrMeta+A');
+      await field(id).press('ControlOrMeta+V');
       assert.equal(await field(id).inputValue(), '文'.repeat(length));
     }
     await unchanged({
@@ -257,7 +258,7 @@ test('unmet form input and lifecycle regression on the complete page', async (t)
     const { page, field, fill, unchanged } = await fixture(t);
     await fill();
     for (let i = 0; i < 30; i++) {
-      await field('ReasonInput').press('Control+A');
+      await field('ReasonInput').press('ControlOrMeta+A');
       await field('ReasonInput').press('Backspace');
       await page.keyboard.insertText(`第${i}次修改：原因与措施`);
     }
