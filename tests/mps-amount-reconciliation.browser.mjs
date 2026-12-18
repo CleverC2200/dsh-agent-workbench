@@ -46,7 +46,7 @@ async function setup(t, extra = {}) {
     })),
     ...extra,
   };
-  const result = await mpsPage(t, config, ({ queryId, parameters }) => {
+  const execute = ({ queryId, parameters }) => {
     const sourceId =
       Object.keys(config.queries).find(
         (key) => config.queries[key].pagination?.countQuery === queryId,
@@ -81,7 +81,8 @@ async function setup(t, extra = {}) {
           }
         : {}),
     };
-  });
+  };
+  const result = await mpsPage(t, config, execute, { time: '2026-12-15T12:00:00+08:00' });
   const { frame } = result;
   await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
   const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });

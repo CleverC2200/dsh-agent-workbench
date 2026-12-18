@@ -189,7 +189,7 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
     if (id === 'branch-warehouse.directory.count') rows = [{ total: 2 }];
     else if (id === 'branch-warehouse.directory')
       rows = [
-        { warehouse_code: 'A170', warehouse_name: '成都分仓', base: '西南' },
+        { warehouse_code: 'A190', warehouse_name: '贵阳分仓', base: '西南' },
         { warehouse_code: 'N417', warehouse_name: '郑州配送中心', base: '郑州' },
       ];
     else if (id === 'warehouse-outbound.summary')
@@ -334,7 +334,7 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
           (call) =>
             call.id === 'replenishment.detail.atomic' &&
             call.values.warehouse_search_pattern === '%' + term + '%' &&
-            call.values.warehouse_code === 'A170',
+            call.values.warehouse_code === 'A190',
         ),
       )
       .toBe(true);
@@ -343,7 +343,7 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
   const initialDirectoryReads = calls.filter((c) => c.id === 'branch-warehouse.directory').length;
   const freshAfter = await page.evaluate(() => window.queryFreshAfter());
   await picker.click();
-  await page.locator('[role=option][data-value="A170"]').click();
+  await page.locator('[role=option][data-value="A190"]').click();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '运营管理', exact: true }).click();
 
@@ -352,15 +352,15 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
     .locator('[data-overview-cards="fc"] article')
     .filter({ hasText: '平均货龄' });
   await expect(ageCard.locator('.kpi-value')).toContainText('20');
-  assert.ok(calls.some((c) => c.id === 'health.cards' && c.values.warehouse_code === 'A170'));
+  assert.ok(calls.some((c) => c.id === 'health.cards' && c.values.warehouse_code === 'A190'));
   assert.ok(!calls.some((c) => c.id === 'health.summary'));
   await expect(page.locator('[data-overview-cards="fc"] article').last()).toContainText('23');
   await expect
-    .poll(() => calls.some((c) => c.id === 'orders.summary' && c.values.warehouse_code === 'A170'))
+    .poll(() => calls.some((c) => c.id === 'orders.summary' && c.values.warehouse_code === 'A190'))
     .toBe(true);
   await expect
     .poll(() =>
-      calls.some((c) => c.id === 'replenishment.overview' && c.values.warehouse_code === 'A170'),
+      calls.some((c) => c.id === 'replenishment.overview' && c.values.warehouse_code === 'A190'),
     )
     .toBe(true);
   await expect
@@ -368,7 +368,7 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
       calls.some(
         (c) =>
           ['current-shortage.summary', 'current-shortage.overview'].includes(c.id) &&
-          c.values.warehouse_code === 'A170',
+          c.values.warehouse_code === 'A190',
       ),
     )
     .toBe(true);
@@ -377,26 +377,26 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
   await expect
     .poll(() =>
       calls.some(
-        (c) => c.id === 'branch-current-orders.page' && c.values.warehouse_code === 'A170',
+        (c) => c.id === 'branch-current-orders.page' && c.values.warehouse_code === 'A190',
       ),
     )
     .toBe(true);
   await page.getByRole('button', { name: '清空筛选', exact: true }).click();
-  await expect(picker).toContainText('A170');
+  await expect(picker).toContainText('A190');
   const orderCalls = calls.filter((c) => c.id === 'branch-current-orders.page');
-  assert.ok(orderCalls.every((c) => c.values.warehouse_code === 'A170'));
+  assert.ok(orderCalls.every((c) => c.values.warehouse_code === 'A190'));
   await page.getByRole('button', { name: '运营管理', exact: true }).click();
 
   const outboundCard = page.locator('.resource-card').filter({ hasText: '本月出库' });
   await expect(outboundCard).toContainText('4.47万件');
   assert.ok(
-    calls.some((c) => c.id === 'warehouse-outbound.summary' && c.values.warehouse_code === 'A170'),
+    calls.some((c) => c.id === 'warehouse-outbound.summary' && c.values.warehouse_code === 'A190'),
   );
   await page.getByRole('button', { name: '操作管理', exact: true }).click();
   await page.getByRole('button', { name: '分仓计划', exact: true }).click();
   await expect
     .poll(() =>
-      calls.some((c) => c.id === 'branch-plan.detail.atomic' && c.values.warehouse_code === 'A170'),
+      calls.some((c) => c.id === 'branch-plan.detail.atomic' && c.values.warehouse_code === 'A190'),
     )
     .toBe(true);
   await mkdir('.scratch', { recursive: true });
@@ -1480,7 +1480,7 @@ test('identity changes reload cards and lists even when both accounts select all
   assert.ok(calls.some((c) => c.id === 'source.branch-stock-date' && c.identity === 'scoped'));
 });
 
-test('warehouse type tabs separate three base warehouses and preserve branch selection with manual keyboard activation', async (t) => {
+test('warehouse type tabs separate four base warehouses and preserve branch selection with manual keyboard activation', async (t) => {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -1496,10 +1496,13 @@ test('warehouse type tabs separate three base warehouses and preserve branch sel
     );
   });
   page.on('pageerror', (error) => errors.push(error.message));
+  let chengduOnly = false;
+  let noAccess = false;
   const directory = [
     { warehouse_code: 'Y204', warehouse_name: '上海分仓', base: '华东' },
     { warehouse_code: 'N436', warehouse_name: '郑州DC仓', base: '郑州' },
     { warehouse_code: 'A221', warehouse_name: '重庆前置仓', base: '西南' },
+    { warehouse_code: 'A170', warehouse_name: '成都分仓', base: '西南' },
   ];
   await page.route('http://127.0.0.1:19503/**', async (route) => {
     if (route.request().method() !== 'POST')
@@ -1513,11 +1516,18 @@ test('warehouse type tabs separate three base warehouses and preserve branch sel
     assert.ok(q, id);
     let rows = [];
     const warehouse = values.warehouse_code || 'A160';
-    const inventory = { A160: 1234, Y204: 39447, N436: 63461, A221: 39065 }[warehouse];
+    const inventory = { A160: 1234, Y204: 39447, N436: 63461, A221: 39065, A170: 49963 }[warehouse];
     const sourceId = id.replace(/^base-warehouse\.(?!(directory))/u, '');
     if (id === 'branch-warehouse.directory')
-      rows = [{ warehouse_code: 'A160', warehouse_name: '南京分仓', base: '郑州' }];
-    else if (id === 'base-warehouse.directory') rows = directory;
+      rows = chengduOnly
+        ? []
+        : [{ warehouse_code: 'A160', warehouse_name: '南京分仓', base: '郑州' }];
+    else if (id === 'base-warehouse.directory')
+      rows = noAccess
+        ? []
+        : chengduOnly
+          ? directory.filter((row) => row.warehouse_code === 'A170')
+          : directory;
     else if (sourceId.startsWith('source.'))
       rows = [
         {
@@ -1602,6 +1612,7 @@ test('warehouse type tabs separate three base warehouses and preserve branch sel
     /上海分仓（Y204）/,
     /郑州DC仓（N436）/,
     /重庆前置仓（A221）/,
+    /成都分仓（A170）/,
   ]);
   await page.locator('[role=option][data-value="N436"]').click();
   await expect
@@ -1654,6 +1665,16 @@ test('warehouse type tabs separate three base warehouses and preserve branch sel
           .warehouse_code,
     )
     .toBe('A221');
+  await picker.click();
+  await page.locator('[role=option][data-value="A170"]').click();
+  await expect(picker).toContainText('成都分仓');
+  await expect
+    .poll(
+      () =>
+        requests.filter((row) => row.id === 'replenishment.detail.atomic').at(-1)?.values
+          .warehouse_code,
+    )
+    .toBe('A170');
   assert.equal(requests.filter((row) => row.id === 'branch-warehouse.directory').length, 1);
   assert.equal(requests.filter((row) => row.id === 'base-warehouse.directory').length, 1);
   await page.setViewportSize({ width: 640, height: 900 });
@@ -1664,5 +1685,25 @@ test('warehouse type tabs separate three base warehouses and preserve branch sel
   );
   await mkdir('.runtime/fc-warehouse-groups', { recursive: true });
   await page.screenshot({ path: '.runtime/fc-warehouse-groups/base-narrow.png', fullPage: true });
+  chengduOnly = true;
+  requests.length = 0;
+  await page.reload();
+  await expect(branch).toHaveAttribute('aria-selected', 'true');
+  await base.click();
+  await expect(picker).toContainText('成都分仓');
+  await picker.click();
+  await expect(page.getByRole('option')).toHaveText([/成都分仓（A170）/]);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => requests.some((row) => row.values.warehouse_code === 'A170')).toBe(true);
+  assert.ok(!requests.some((row) => ['A221', 'N436', 'Y204'].includes(row.values.warehouse_code)));
+  noAccess = true;
+  requests.length = 0;
+  await page.evaluate(() => window.dispatchEvent(new Event('gea-identity-changed')));
+  await expect(branch).toHaveAttribute('aria-selected', 'true');
+  await base.click();
+  await expect(page.getByText('当前账号暂无可见基地仓')).toBeVisible();
+  await expect(picker).toBeDisabled();
+  await expect(picker).not.toContainText('成都分仓');
+  assert.ok(!requests.some((row) => row.values.warehouse_code));
   assert.deepEqual(errors, []);
 });

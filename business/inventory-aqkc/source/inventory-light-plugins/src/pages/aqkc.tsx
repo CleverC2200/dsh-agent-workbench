@@ -3,6 +3,8 @@ import { InventoryListHeading } from '../../../../../shared/inventory-list-headi
 import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import { formatInventoryMetricTextParts } from '../../../../../shared/full-chain-display';
 import { QueryErrors } from '../../../../../shared/query-errors';
+import { watchInventoryBatch } from '../../../../../shared/inventory-freshness';
+import sqlConfiguration from '../../../../sql.config.json';
 import { InventorySnapshotTime } from '../../../../../shared/inventory-snapshot-time';
 import { BusinessToolbar } from '../../../../../shared/business-toolbar';
 import { useDashboardInsight } from '../../../../../shared/use-dashboard-insight';
@@ -267,6 +269,7 @@ export function InventoryOperationsWorkbench({
     workspace: WorkspaceState | null;
     error: string | null;
   } | null>(null);
+  const [stockRevision, refreshStock] = useState(0);
   const [refreshWarning, setRefreshWarning] = useState('');
   const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [dashboardLoading, setDashboardLoading] = useState(true);
@@ -438,7 +441,7 @@ export function InventoryOperationsWorkbench({
       controller.abort();
       window.removeEventListener('aqkc-dashboard-progress', progress);
     };
-  }, [readRevision]);
+  }, [readRevision, stockRevision]);
   const loadDashboardTab = useCallback(
     (requestedTab: DashboardTabName, interactive: boolean) => {
       if (!paths.length) return Promise.resolve();
@@ -1078,9 +1081,25 @@ export function InventoryOperationsWorkbench({
       setScopedPending((pending) => (pending?.key === overviewKey ? null : pending));
       window.removeEventListener('aqkc-dashboard-progress', progress);
     };
-  }, [allBasesSelected, hasDashboardWorkspace, overviewKey, readRevision]);
+  }, [allBasesSelected, hasDashboardWorkspace, overviewKey, readRevision, stockRevision]);
   const stockSnapshots =
     overviewWorkspace?.workbench?.inventoryInsight?.sources?.inventorySnapshots ?? [];
+  const displayedDay = stockSnapshots.length === 1 ? stockSnapshots[0] : '';
+  useEffect(() => {
+    if (dashboardLoading || overviewLoading || refreshWarning || dashboardError || overviewError)
+      return;
+    return watchInventoryBatch(sqlConfiguration, 'summary.snapshot', displayedDay, () => {
+      window.dispatchEvent(new Event('light-refresh'));
+      refreshStock((n) => n + 1);
+    });
+  }, [
+    displayedDay,
+    dashboardLoading,
+    overviewLoading,
+    refreshWarning,
+    dashboardError,
+    overviewError,
+  ]);
   return (
     <div className={styles.shell}>
       <section ref={boardRef} className={styles.boardPanel} aria-label="业务看板">
@@ -2067,6 +2086,9 @@ function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSp
           {result.rows.length || (loading && columns.length > 0) ? (
             <div
               ref={skuTableRef}
+              tabIndex={0}
+              role="region"
+              aria-label={detail.base + ' ' + detail.category + ' SKU 明细，可横向滚动'}
               className={`${styles.inlineDetailTable} ${styles.skuPagedTable}`}
             >
               <table>

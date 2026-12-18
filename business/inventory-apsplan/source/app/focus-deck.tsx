@@ -1,3 +1,5 @@
+import { warningTime } from './warning-time.js';
+import { warningPresentation, warningText } from '../../../shared/warning-format.mjs';
 import { PlanPagination } from '../../../shared/plan-pagination';
 import * as React from 'react';
 import { useState, type ReactNode } from 'react';
@@ -140,7 +142,7 @@ export function FocusDeck({
                 </thead>
                 <tbody>
                   {warningRows.length ? (
-                    warningRows.map((item) => (
+                    warningRows.map(warningPresentation).map((item) => (
                       <tr
                         key={item.id}
                         className={selected?.id === item.id ? 'selected' : ''}
@@ -180,11 +182,11 @@ export function FocusDeck({
                                 : '已恢复'
                               : '展示中'}
                         </td>
-                        <td>{item.metric}</td>
-                        <td className="warning-table-gap">{item.gap || '—'}</td>
-                        <td>{item.range || '—'}</td>
-                        <td>{item.trend || '暂无对比'}</td>
-                        <td>{item.first || '—'}</td>
+                        <td>{kind === 'warning' ? warningText(item.metric) : item.metric}</td>
+                        <td className="warning-table-gap">{warningText(item.gap) || '—'}</td>
+                        <td>{warningText(item.range) || '—'}</td>
+                        <td>{warningText(item.trend) || '暂无对比'}</td>
+                        <td>{warningTime(item.first, '—')}</td>
                         <td>
                           {item.diagnosis && item.diagnosis.length > 38 ? (
                             <details className="warning-table-analysis">
@@ -236,7 +238,7 @@ export function FocusDeck({
                   <span className="focus-row-content">
                     <strong>{item.scope}</strong>
                     <small>
-                      {item.metric}
+                      {kind === 'warning' ? warningText(item.metric) : item.metric}
                       {kind === 'warning' && item.period ? ` · ${item.period}` : ''}
                     </small>
                   </span>

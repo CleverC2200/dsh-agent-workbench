@@ -262,13 +262,24 @@ async function fixture(
           window.pluginChecks = (window.pluginChecks ?? 0) + 1;
         });
       }
+      const operationId = '22222222-2222-4222-8222-222222222222';
+      let result = {};
       if (action === 'update-all') {
-        phase = 'installing';
-        await page.evaluate(() => {
+        const payload = route.request().postDataJSON();
+        await page.evaluate((body) => {
           window.pluginUpdateClicks = (window.pluginUpdateClicks ?? 0) + 1;
-        });
+          window.pluginUpdatePayload = body;
+        }, payload);
+        if (payload.latest && phase === 'current') {
+          result = { current: true };
+        } else {
+          phase = 'installing';
+          result = { id: operationId };
+        }
       }
       const status = {
+        restartReady: phase === 'pending-restart',
+        operationId: phase === 'pending-restart' ? operationId : null,
         revision: ++revision,
         hostProcessIdentity: 'fixture-host',
         challenge: 'fixture-nonce',
@@ -291,7 +302,7 @@ async function fixture(
       };
       await route.fulfill({
         contentType: 'application/json',
-        body: JSON.stringify({ ok: true, value: action === 'status' ? status : {} }),
+        body: JSON.stringify({ ok: true, value: action === 'status' ? status : result }),
       });
     });
   }
@@ -386,7 +397,8 @@ async function fixture(
             listeners.add(fn);
             return () => listeners.delete(fn);
           },
-          open: async () => {
+          open: async (version) => {
+            window.desktopOpenVersion = version;
             window.desktopUpdateClicks = (window.desktopUpdateClicks ?? 0) + 1;
           },
         },
@@ -542,10 +554,21 @@ test('the software update card remains dismissible and offers a later update', a
   await page.evaluate(() => window.emitNative({ phase: 'available', version: '0.1.61' }));
   await expect(card).toContainText('0.1.61');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await card.getByRole('button', { name: '重启更新', exact: true }).click();
-  assert.deepEqual(await page.evaluate(() => window.nativeUpdateRequests), [
-    { kind: 'desktop', version: '0.1.61' },
-  ]);
+  await card.getByRole('button', { name: '更新全部', exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.nativeUpdateRequests.length + (window.desktopUpdateClicks ?? 0)),
+    )
+    .toBe(1);
+  if (await page.evaluate(() => window.desktopUpdateClicks)) {
+    assert.equal(await page.evaluate(() => window.desktopOpenVersion), '0.1.61');
+    assert.equal(await page.evaluate(() => window.pluginUpdateClicks ?? 0), 0);
+  } else {
+    assert.deepEqual(await page.evaluate(() => window.pluginUpdatePayload), { latest: true });
+    assert.deepEqual(await page.evaluate(() => window.nativeUpdateRequests), [
+      { kind: 'desktop', version: '0.1.61' },
+    ]);
+  }
 });
 
 test('only explicit confirmation starts manual client and plugin version checks', async (t) => {
@@ -591,24 +614,25 @@ test('plugin-only update uses the existing desktop takeover with the verified su
   const page = await fixture(t, 'win32', true, signedIn, 'plugins-available');
   const card = page.getByRole('region', { name: '更新提醒', exact: true });
   const plugins = card.getByRole('region', { name: '公司插件', exact: true });
-  await plugins.getByRole('button', { name: '重启更新', exact: true }).click();
+  await card.getByRole('button', { name: '更新全部', exact: true }).click();
   await expect
-    .poll(() => page.evaluate(() => window.nativeUpdateRequests))
-    .toEqual([
-      {
-        kind: 'plugins',
-        plans: [
-          '@cleverc2200/dsh-agent-workbench',
-          'dsh-agent-manage',
-          '@cleverc2200/gea-dsh-prototype',
-        ].map((packageName) => ({ packageName, planId: 'fixture-plan' })),
-      },
-    ]);
-  await page.evaluate(() => {
-    window.pluginFixturePhase = 'installing';
-  });
+    .poll(() => page.evaluate(() => window.pluginUpdatePayload))
+    .toEqual({
+      plans: [
+        '@cleverc2200/dsh-agent-workbench',
+        'dsh-agent-manage',
+        '@cleverc2200/gea-dsh-prototype',
+      ].map((packageName) => ({ packageName, planId: 'fixture-plan' })),
+    });
   await expect(plugins.getByText('正在安装', { exact: true })).toBeVisible({ timeout: 8000 });
-  assert.equal(await page.evaluate(() => window.pluginUpdateClicks ?? 0), 0);
+  assert.deepEqual(await page.evaluate(() => window.nativeUpdateRequests), []);
+  await page.evaluate(() => {
+    window.pluginFixturePhase = 'pending-restart';
+  });
+  await expect
+    .poll(() => page.evaluate(() => window.nativeUpdateRequests), { timeout: 10000 })
+    .toEqual([{ kind: 'plugins-restart' }]);
+  assert.equal(await page.evaluate(() => window.pluginUpdateClicks), 1);
 });
 
 test('Test environment badge stays beside the brand subtitle without covering the inbox in either theme', async (t) => {

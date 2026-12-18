@@ -42,7 +42,7 @@ class WarehouseScope(unittest.TestCase):
         with sqlite3.connect(':memory:') as db:
             for table in ['agents_scm_warehouse_transfer_plan_data_d', 'agents_scm_warehouse_total_data_d', 'agents_inv_branch_sku_day']:
                 db.execute(f'CREATE TABLE {table}(warehouseid TEXT, qty REAL)')
-                db.executemany(f'INSERT INTO {table} VALUES (?,?)', [('A540',99999),('N436',999),('Y204',999),('A052',5),('A110',10)])
+                db.executemany(f'INSERT INTO {table} VALUES (?,?)', [('A170',4321),('A540',99999),('N436',999),('Y204',999),('A052',5),('A110',10)])
                 sql = f'SELECT SUM(t.qty) AS quantity FROM {table} AS t'
                 scoped = fc_warehouse_scope(sql)
                 self.assertEqual(db.execute(scoped).fetchone(), (15,))
@@ -51,13 +51,13 @@ class WarehouseScope(unittest.TestCase):
     def test_fc_upgrades_existing_scope_without_removing_source_based_base_inventory(self):
         with sqlite3.connect(':memory:') as db:
             db.execute('CREATE TABLE stock(warehouseid TEXT,warehouse_classify TEXT)')
-            db.executemany('INSERT INTO stock VALUES (?,?)',[('A540','20'),('A540','02'),('A052','20'),('A110','20')])
+            db.executemany('INSERT INTO stock VALUES (?,?)',[('A170','20'),('A170','02'),('A540','20'),('A540','02'),('A052','20'),('A110','20')])
             raw = "SELECT s.warehouseid AS warehouseid FROM stock AS s WHERE s.warehouse_classify='20' ORDER BY s.warehouseid"
             scoped = fc_warehouse_scope(warehouse_scope(raw))
             self.assertEqual(db.execute(scoped).fetchall(), [('A052',),('A110',)])
             plain = re.sub(r'/\*.*?\*/', '', scoped)
             self.assertEqual(fc_warehouse_scope(plain), plain)
             base = "SELECT s.warehouseid AS warehouseid FROM stock AS s WHERE s.warehouse_classify IN ('01','02')"
-            self.assertEqual(db.execute(fc_warehouse_scope(base)).fetchall(), [('A540',)])
+            self.assertEqual(db.execute(fc_warehouse_scope(base)).fetchall(), [('A170',),('A540',)])
 
 if __name__=='__main__':unittest.main()

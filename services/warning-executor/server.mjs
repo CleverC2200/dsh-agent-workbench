@@ -322,7 +322,17 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
   }
   const sapProxy = createSapProxy({ environment, geaBase, sap: config.sap }, fetchImpl);
   async function client(req, input) {
-    if (input.operation === 'sap-status' || input.operation === 'sap-change')
+    if (
+      [
+        'sap-status',
+        'sap-change',
+        'sap-daily-list',
+        'sap-daily-change',
+        'sap-daily-start',
+        'sap-daily-bootstrap',
+        'sap-daily-progress',
+      ].includes(input.operation)
+    )
       return sapProxy(req, input);
     const owner = await identity(req);
     if (input.operation === 'feishu-status')

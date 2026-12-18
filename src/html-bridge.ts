@@ -17,6 +17,7 @@ export function connectHtmlFrame(
   onConnected?: () => void,
   onConversation?: () => void,
   onQuickQuestions?: (snapshot: unknown) => void,
+  onTaskDraft?: (draft: unknown) => void,
 ): { (): void; sendTheme(): void } {
   const lifetime = new AbortController();
   const channel = new MessageChannel();
@@ -192,6 +193,11 @@ export function connectHtmlFrame(
           );
           if (alive() && !task.signal.aborted) onConversation?.();
           result = { sent: true };
+        } else if (message.method === 'aps-task-draft') {
+          if (connection.page.id !== 'inventory-apsplan' || !onTaskDraft || !alive())
+            throw Error('TASK_DRAFT_NOT_ALLOWED');
+          onTaskDraft(message.parameters);
+          result = { opened: true };
         } else if (message.method === 'detection') {
           if (connection.page.id !== 'inventory-apsplan') throw Error('DETECTION_PAGE_NOT_ALLOWED');
           const body = message.parameters;

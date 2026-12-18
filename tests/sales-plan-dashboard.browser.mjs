@@ -118,6 +118,28 @@ test('sales dashboard uses the selected warehouse and live pages without showing
   await page.addScriptTag({
     content: bundle.outputFiles.find((file) => file.path.endsWith('.js')).text,
   });
+  const arrows = page.locator('.sales-plan-toolbar .sales-plan-chevron');
+  await expect(arrows).toHaveCount(3);
+  for (const arrow of await arrows.all()) {
+    const trigger = arrow.locator('..');
+    for (const expanded of [false, true]) {
+      await expect(trigger).toHaveAttribute('aria-expanded', String(expanded));
+      const offset = await arrow.evaluate((el) => {
+        const icon = el.getBoundingClientRect();
+        const box = el.parentElement.getBoundingClientRect();
+        const mark = getComputedStyle(el, '::before');
+        return [
+          Math.abs(icon.y + icon.height / 2 - box.y - box.height / 2),
+          Math.abs(parseFloat(mark.marginTop) - parseFloat(mark.marginBottom)),
+          mark.clipPath,
+        ];
+      });
+      assert.ok(offset[0] <= 0.5 && offset[1] <= 0.5 && offset[2] !== 'none');
+      if (!expanded) await trigger.click();
+      else await page.keyboard.press('Escape');
+    }
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  }
   await expect(page.getByText('4,256件', { exact: true })).toBeVisible();
   await expect(page.getByText('78%', { exact: true })).toBeVisible();
   await expect(page.getByText('0%', { exact: true })).toBeVisible();

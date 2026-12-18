@@ -52,8 +52,10 @@ const dictionary = `SELECT material_code AS sku,
   CASE WHEN COUNT(DISTINCT material_group_name)=1 THEN MAX(material_group_name) END AS item
   FROM agents_scm_material_in_out_summary_d GROUP BY material_code`;
 
-const stockProjection = `SELECT COALESCE(s.belong_base,b.belong_base) AS base,COALESCE(s.material_code,b.material_code) AS sku,
-      d.category,COALESCE(s.item,b.item) AS item,COALESCE(s.name,b.name) AS name,
+const stockProjection = (
+  includeMaterial = false,
+) => `SELECT COALESCE(s.belong_base,b.belong_base) AS base,COALESCE(s.material_code,b.material_code) AS sku,
+      d.category,${includeMaterial ? 'd.item AS material,' : ''}COALESCE(s.item,b.item) AS item,COALESCE(s.name,b.name) AS name,
       COALESCE(b.stock_date,s.stock_date) AS stock_date,s.plan_month_offset,s.source_rows,b.available,b.inventory,b.aged,s.sales_plan,s.transfer_plan,
       NULL AS daily_demand,
       b.inventory AS national_inventory,s.sales_plan AS national_sales_plan,
@@ -101,8 +103,8 @@ const stockBatches = `SELECT belong_base,material_code,MAX(material_name) AS nam
           FROM agents_scm_stock_detail_d) production_sales
         WHERE month_date=REPLACE(CAST((SELECT MAX(the_date) FROM agents_scm_stock_detail_d WHERE the_date>=:gea_p1 AND the_date<:gea_p2) AS CHAR),'-','')
         GROUP BY belong_base,material_code`;
-const stockJoin = (inventoryOnly = false, scoped = false) =>
-  stockProjection +
+const stockJoin = (inventoryOnly = false, scoped = false, includeMaterial = false) =>
+  stockProjection(includeMaterial) +
   (inventoryOnly
     ? ` FROM stock_batches b LEFT JOIN stock_plans s`
     : ` FROM stock_plans s LEFT JOIN stock_batches b`) +
@@ -389,7 +391,7 @@ export const workbenchQueries = {
   },
 };
 
-export function addWorkbenchQueries(config) {
+export function addWorkbenchQueries(config, includeMaterial = false) {
   const definitions = {
     ...workbenchQueries,
     'province.cancellation.reasons': {
@@ -438,10 +440,12 @@ export function addWorkbenchQueries(config) {
           : ['directors', 'items'].includes(name)
             ? 'd.'
             : '';
+    if (name === 'stock' && includeMaterial)
+      definition.columns = [...definition.columns, 'material'];
     if (name === 'stock')
       definition.sql = definition.sql
-        .replace(stockJoin(), stockJoin(false, true))
-        .replace(stockJoin(true), stockJoin(true, true));
+        .replace(stockJoin(), stockJoin(false, true, includeMaterial))
+        .replace(stockJoin(true), stockJoin(true, true, includeMaterial));
     else if (!definition.scoped)
       definition.sql = definition.sql.replace(
         name === 'stock'

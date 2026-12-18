@@ -808,3 +808,17 @@ html.aps-plugin-host dialog.frozen-metric-help {
   border-radius: 6px;
   box-sizing: border-box;
 }
+
+html.aps-plugin-host [data-business-toolbar-actions] .date-picker-menu {
+  padding: 12px;
+  top: calc(100% + 8px);
+  overscroll-behavior: contain;
+}
+@media (max-width: 480px) {
+  html.aps-plugin-host [data-business-toolbar-actions] .date-picker-menu {
+    position: fixed;
+    inset: auto 12px 12px auto;
+    width: min(264px, calc(100vw - 24px));
+    max-width: 264px;
+  }
+}

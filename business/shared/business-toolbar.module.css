@@ -106,14 +106,14 @@
   color: var(--toolbar-brand);
 }
 .header .actions :global(.date-picker-wrap) {
-  position: static;
+  position: relative;
 }
 .header .actions :global(.date-picker-menu) {
   top: calc(100% + 4px);
-  right: 16px;
+  right: 0;
   left: auto;
   box-sizing: border-box;
-  max-width: calc(100% - 32px);
+  max-width: calc(100vw - 32px);
   max-height: min(520px, calc(100dvh - 120px));
   overflow-y: auto;
 }

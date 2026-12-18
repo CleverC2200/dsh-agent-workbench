@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { enqueueChanges, drainNotifications } from '../src/feishu-warning-transport.mjs';
+import {
+  warningCard,
+  enqueueChanges,
+  drainNotifications,
+} from '../src/feishu-warning-transport.mjs';
 const recipient = {
   transport: 'shared-feishu-app',
   receiveId: '10000001',
@@ -260,4 +264,60 @@ test('merged warehouse warning carries task requirements and the analysis captur
   assert.match(kunming, /缺货 119 件/);
   assert.match(kunming, /调拨明细暂不可用/);
   assert.doesNotMatch(content, /另一轮检测的分析/);
+});
+
+test('恢复卡片区分跨月首次触发与本轮期间，统一北京时间及百分号', () => {
+  const card = warningCard(
+    {
+      scope: '济南',
+      metricName: '作废率',
+      value: 2.3,
+      unit: '百分比',
+      eventStatus: '已恢复',
+      level: '健康',
+      first: '2026-11-30T07:53:42.010Z',
+      history: [{ period: '2026-11' }],
+      period: '2026-12',
+      cutoff: '2026-12-14',
+      trend: '7.2百分比 → 2.3百分比',
+    },
+    'feedback',
+  );
+  const body = JSON.stringify(card);
+  assert.match(card.header.title.content, /预警已恢复/);
+  assert.match(body, /7.2% → 2.3%/);
+  assert.match(body, /2026-11-30 15:53:42（当时统计期间 2026-11）/);
+  assert.doesNotMatch(body, /百分比|T07:|分析与处置建议/);
+});
+
+test('历史恢复事件统一统计日期、趋势和证据，保留原始审计值', () => {
+  const original = {
+    scope: '西南',
+    metricName: '作废率',
+    value: 2.3,
+    unit: '百分比',
+    level: '健康',
+    eventStatus: '已恢复',
+    period: '2026-12-01 至 2026-12-15（左闭右开，实际含 12-01 至 12-14）',
+    cutoffNote: '2026-12-15 00:00',
+    first: '2026-11-30 12:00:00',
+    history: [{ period: '2026-11' }],
+    trend: '7.2% → 7.2%',
+    diagnosis:
+      '勾稽通过。896 条明细未确认、覆盖率 92.9% 为五个基地最低。暂算=false；recordId core-v0.6-row-2',
+    evidence:
+      'V0.6 口径；结果表版本 145656960853753；scope_base=西南，dataStatus=ok；有效 12,000 条。',
+  };
+  const body = JSON.stringify(warningCard(Object.freeze(original), 'feedback'));
+  assert.match(body, /预警已恢复/);
+  assert.match(body, /7.2% → 2.3%/);
+  assert.match(body, /2026-12-01 至 2026-12-14/);
+  assert.match(body, /当时统计期间 2026-11/);
+  assert.match(body, /896 条明细未确认、覆盖率 92.9%.*勾稽通过/);
+  assert.match(body, /有效 12,000 条/);
+  assert.doesNotMatch(body, /左闭右开|12-15|暂算|recordId|scope_base|dataStatus|V0.6|结果表版本/);
+  assert.match(
+    JSON.stringify(warningCard({ ...original, cutoffNote: '2026-12-15 09:00' }, 'feedback')),
+    /12-15 09:00/,
+  );
 });

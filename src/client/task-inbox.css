@@ -845,3 +845,39 @@ section.gea-task-inbox button.gea-task-danger {
   border-color: #efabb4;
   color: #c8112a;
 }
+
+section.gea-task-inbox.aps-dispatch {
+  position: fixed;
+  inset: 12px auto auto 50%;
+  transform: translateX(-50%);
+  padding: 0;
+  container-type: normal;
+  z-index: 120;
+}
+.aps-dispatch > [role='status'] {
+  background: var(--task-surface);
+  border-radius: 10px;
+  padding: 12px;
+  box-shadow: 0 4px 20px #20232a22;
+}
+.aps-dispatch .aps-dispatch-metric {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.aps-dispatch .aps-dispatch-metric legend {
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+section.aps-dispatch .aps-dispatch-metric button[aria-pressed='true'] {
+  background: #fff1f3;
+  color: var(--task-brand);
+  border-color: currentColor;
+}
+.aps-dispatch .gea-task-create {
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}

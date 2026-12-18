@@ -108,3 +108,53 @@ test('product expansion is bound as scope parameters, and collapsed scope reques
     assert.ok(!calls.some((q) => q === 'page.stock'));
   }
 });
+
+test('产销协同首页按已完成库存批次读取，历史日期不跟随当前批次', async () => {
+  const calls = [];
+  const fixture = executor(aps, calls);
+  const input = {
+    summary: true,
+    version: '滚动',
+    order_type: 'M',
+    start: '2026-10-01',
+    end: '2026-10-18',
+    latestInventory: true,
+  };
+  const batch = {
+    batch_id: 'inventory_1019',
+    business_date: '2026-10-19',
+    stock_date: '2026-10-19',
+    target_month: '2026-10-01',
+    default_inventory_version: '纠偏',
+    plan_scope_locked: 1,
+  };
+  let actualDay = batch.stock_date;
+  const execute = async (request, options) => {
+    if (options.queryId === 'overview.inventory-batch')
+      return { rows: [batch], configVersion: 'test-v1' };
+    const r = await fixture(request, options);
+    if (options.queryId === 'overview.current-stock') {
+      assert.equal(options.values.summary_batch_id, batch.batch_id);
+      assert.equal(options.values.stock_date, batch.stock_date);
+      assert.equal(options.values.stock_month, batch.stock_date.slice(0, 7) + '-01');
+      assert.equal(options.values.month, batch.target_month);
+      assert.equal(options.values.inventory_version, '纠偏');
+      r.rows[0].source_date = actualDay;
+    }
+    return r;
+  };
+  const read = () => readWorkspaceQuery(aps, 'stock', input, { allowPreviousStock: true, execute });
+  assert.equal((await read())[0].source_date, '2026-10-19');
+  batch.target_month = '2026-11-01';
+  batch.stock_date = batch.business_date = actualDay = '2026-10-25';
+  assert.equal((await read())[0].source_date, actualDay);
+  actualDay = input.end;
+  await assert.rejects(read, { code: 'QUERY_CONFIG_CHANGED' });
+  batch.plan_scope_locked = 0;
+  await assert.rejects(read, { code: 'SOURCE_NOT_AVAILABLE' });
+  calls.length = 0;
+  input.latestInventory = false;
+  await read();
+  assert.ok(calls.includes(aps.workspaceSummaryBindings.stock.queryId));
+  assert.ok(!calls.includes('overview.current-stock'));
+});
