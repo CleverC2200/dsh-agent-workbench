@@ -1,4 +1,9 @@
-import { forecastCalendar, planDailyDemand, productKey } from './turnover-forecast';
+import {
+  blocksOrderingByTarget,
+  forecastCalendar,
+  planDailyDemand,
+  productKey,
+} from './turnover-forecast';
 import { inventoryAverageAge } from '../../../../shared/inventory-age';
 import { unpackAtomicPage } from '../../../../shared/atomic-page';
 import sqlConfiguration from '../../../sql.config.json';
@@ -915,10 +920,10 @@ export function turnoverCandidate(
     target == null || targetDemand == null || targetDemand <= 0 ? null : target / targetDemand;
   if (
     threshold != null &&
-    inventory != null &&
-    days != null &&
-    targetDays != null &&
-    inventory * planDays < Number(row.monthly_demand) * threshold
+    !blocksOrderingByTarget(targetDays) &&
+    (inventory == null ||
+      days == null ||
+      inventory * planDays < Number(row.monthly_demand) * threshold)
   )
     return [];
   return [

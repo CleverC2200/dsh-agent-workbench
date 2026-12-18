@@ -585,7 +585,10 @@ export async function drainNotifications({ state, save, locked, send = sendPerso
       for (const event of state.events)
         for (const job of event.notifications || []) {
           if (job.status !== '待发送' || deliveryGroup(event, job) !== key) continue;
-          if (job.kind !== 'test' && ['已关闭', '已合并'].includes(event.eventStatus)) {
+          if (
+            state.tasks?.some((task) => task.id === event.monitorId && task.deletedAt) ||
+            (job.kind !== 'test' && ['已关闭', '已合并'].includes(event.eventStatus))
+          ) {
             job.status = '已取消';
             cancelled.push(job);
           } else entries.push({ event, job });

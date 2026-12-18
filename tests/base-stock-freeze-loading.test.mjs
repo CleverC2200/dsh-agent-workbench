@@ -176,7 +176,7 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
     sku: String(20000000 + (i % 5)),
     inventory: i === 0 ? null : 200,
     target: 100,
-    targetDays: 10,
+    targetDays: i === 1 ? 0 : i === 2 ? null : 10,
     demand: i === 1 ? 0 : i === 2 ? null : 8,
     days: i < 3 ? null : 25,
   }));
@@ -196,13 +196,13 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
   );
   assert.match(
     summary.textContent,
-    /库存快照 2026-12-14 · 计划 2026-12 按基地选版 · 2026-12-15 展望周转 ≥ 20 天，含周转缺失项。/,
+    /库存快照 2026-12-14 · 计划 2026-12 按基地选版 · 2026-12-15 展望周转 ≥ 20 天，或目标周转天数为 0 或空。/,
   );
   assert.doesNotMatch(document.body.textContent, /仅显示 SAP 状态|继续查询|本页已选 0 行/);
   assert.equal(document.querySelector('select[name=base]').value, '');
-  assert.match(document.body.textContent, /缺库存记录 · 按规则不可下单/);
-  assert.match(document.body.textContent, /缺有效需求计划 · 按规则不可下单/);
-  assert.match(document.body.textContent, /日均需求为零 · 按规则不可下单/);
+  assert.doesNotMatch(table.querySelector('tbody tr').textContent, /不可下单/);
+  assert.match(document.body.textContent, /目标周转天数为空 · 按规则不可下单/);
+  assert.match(document.body.textContent, /目标周转天数为 0 · 按规则不可下单/);
   assert.equal(document.querySelectorAll('tbody button.freeze-action').length, 10);
   assert.deepEqual(forecasts.at(-1), rows.slice(0, 10));
   assert.equal(pagination.at(-1).totalCount, 25);

@@ -335,6 +335,60 @@ test('run now shows a new execution record immediately for an enabled scheduled 
   await expect(page.getByText(/最近执行.*手动失败/)).toBeVisible();
   await expect(page.getByRole('button', { name: '立即执行' })).toBeEnabled();
 });
+test('定时失败与待核实可在检测任务查看本次原因，不触发重跑', async (t) => {
+  const frame = await warningPage(
+    t,
+    [
+      { id: 'progress', metric: '产销进度偏差率', enabled: true, frequency: '每天 09:00' },
+      { id: 'stock', metric: '基地展望周转天数', enabled: true, frequency: '每天 09:00' },
+    ],
+    { sandboxed: true },
+  );
+  await frame.evaluate(() => {
+    window.warningRuns = [
+      {
+        id: 'old',
+        taskId: 'stock',
+        at: '2026-12-17T01:00:00Z',
+        status: '失败',
+        result: '历史原因',
+      },
+      {
+        id: 'late',
+        taskId: 'stock',
+        at: '2026-12-18T01:36:02Z',
+        runKey: 'xxl-2',
+        status: '待核实',
+        result: '检测已超过9分钟，尚未收到最终回执。',
+      },
+      {
+        id: 'failed',
+        taskId: 'progress',
+        at: '2026-12-18T01:43:41Z',
+        runKey: 'xxl-1',
+        status: '失败',
+        result: '缺少同口径的计划数据',
+      },
+    ];
+    return window.openWarning(false);
+  });
+  for (const [name, reason] of [
+    ['查看失败原因 · 产销进度偏差率', '缺少同口径的计划数据'],
+    ['查看待核实说明 · 基地展望周转天数', '尚未收到最终回执'],
+  ]) {
+    const button = frame.getByRole('button', { name });
+    await button.press('Enter', { timeout: 2500 });
+    const result = frame.getByRole('dialog', { name: '执行结果' });
+    await expect(result).toContainText(reason);
+    await expect(result.getByRole('button', { name: '关闭执行结果' })).toBeFocused();
+    await frame.page().keyboard.press('Escape');
+    await expect(button).toBeFocused();
+  }
+  assert.equal(
+    await frame.evaluate(() => window.calls.some(({ input }) => input.op === 'run')),
+    false,
+  );
+});
 test('the warning dialog shows the registered gap definition and selects the verified named recipient', async (t) => {
   const page = await warningPage(t);
   await page.evaluate(() => window.openWarning());

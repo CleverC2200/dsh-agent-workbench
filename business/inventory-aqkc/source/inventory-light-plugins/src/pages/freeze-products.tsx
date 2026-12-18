@@ -1,5 +1,5 @@
 import { readForecast } from '../read-forecast';
-import { productKey } from '../turnover-forecast';
+import { blocksOrderingByTarget, productKey } from '../turnover-forecast';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { readFreezeMetrics, readTurnoverCandidates, turnoverCandidate } from '../configured-stock';
 import { DataPagination } from '../dsh-ui/controls';
@@ -994,7 +994,7 @@ export function FreezeProducts({
           {!outbound && data.threshold != null && (
             <>
               {' '}
-              · {data.businessDate} 展望周转 ≥ {data.threshold} 天，含周转缺失项。
+              · {data.businessDate} 展望周转 ≥ {data.threshold} 天，或目标周转天数为 0 或空。
             </>
           )}
           {!data.managed && (operations ? ' · SAP 冻结和解冻记录' : ' · SAP 状态只读查询')}
@@ -1130,8 +1130,10 @@ export function FreezeProducts({
                   )}
                   <td>{row.frozenAt ? timeFormat.format(new Date(row.frozenAt)) : '—'}</td>
                   <td>
-                    {row.days == null || row.targetDays == null ? (
-                      <div>{turnoverIssues(row, outbound)[0]} · 按规则不可下单</div>
+                    {blocksOrderingByTarget(row.targetDays) ? (
+                      <div>
+                        目标周转天数{row.targetDays === 0 ? '为 0' : '为空'} · 按规则不可下单
+                      </div>
                     ) : null}
                     {useLiveStatus ? (
                       <SapStatusCell status={statuses?.rows.get(stockKey(row))} />

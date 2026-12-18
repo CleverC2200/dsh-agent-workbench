@@ -28,13 +28,19 @@ export function migrateWarningOwners(state, mappings) {
 
 export function ownerWarningState(state, owner) {
   const owned = state.tasks.filter((t) => ownsWarningTask(t, owner));
-  const ids = new Set(owned.map((t) => t.id));
+  const tasks = new Map(owned.map((t) => [t.id, t]));
   return {
     tasks: owned.filter((t) => !t.deletedAt),
     events: state.events
-      .filter((e) => ids.has(e.monitorId))
-      .map((e) => ({ ...e, task: owned.find((t) => t.id === e.monitorId) })),
-    runs: state.runs.filter((r) => !r.deletedAt && ids.has(r.taskId)),
+      .filter((e) => tasks.has(e.monitorId))
+      .map((e) => {
+        const task = tasks.get(e.monitorId);
+        const open = e.eventStatus === '活跃' || (e.eventStatus === '已恢复' && e.pendingClose);
+        return task.deletedAt && open
+          ? { ...e, task, eventStatus: '已归档', archivedFrom: e.eventStatus, pendingClose: false }
+          : { ...e, task };
+      }),
+    runs: state.runs.filter((r) => !r.deletedAt && tasks.has(r.taskId)),
   };
 }
 

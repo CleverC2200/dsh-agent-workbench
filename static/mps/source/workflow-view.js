@@ -1096,7 +1096,8 @@ export function createWorkflow(
               }[adjustment?.kind] ?? '人工调整')
             : '系统拆分或占比调整',
           Top1托底: row.fallback ? '是' : '否',
-          提报数量口径: row.reportMissingAsZero ? '完整读取后未提报按0' : '源记录数量',
+          提报数量口径:
+            row.reportRateIssue ?? (row.reportMissingAsZero ? '完整读取后未提报按0' : '源记录数量'),
           需求拆分口径:
             row.splitBasis === 'history-only-zero-report'
               ? '整类提报为0，历史占比100%'

@@ -118,7 +118,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   const mask = document.createElement('div');
   mask.className = 'am-mask';
   mask.innerHTML =
-    '<section class="am-panel" role="dialog" aria-modal="true" aria-label="预警管理"><header><div><small>工作台运营</small><h2>预警管理</h2></div><button data-close>×</button></header><div class="am-notice">通过 XXL-JOB 定时执行 GEA 问数；风险规则沿用指标库。缺少规则或数据时记录失败。<button type="button" data-access-refresh>刷新预警</button><span aria-live="polite" data-access-status></span></div><nav role="tablist" aria-label="预警管理内容"><button role="tab" data-tab="monitors">检测任务</button><button role="tab" data-tab="logs">执行记录</button><button role="tab" data-tab="owners">通知负责人</button></nav><main role="tabpanel"></main></section>';
+    '<section class="am-panel" role="dialog" aria-modal="true" aria-label="预警管理"><header><div><small>工作台运营</small><h2>预警管理</h2></div><button data-close>×</button></header><div class="am-notice">预警按指标库规则检测，缺少规则或数据时记录失败。<button type="button" data-access-refresh>刷新预警</button><span aria-live="polite" data-access-status></span></div><nav role="tablist" aria-label="预警管理内容"><button role="tab" data-tab="monitors">检测任务</button><button role="tab" data-tab="logs">执行记录</button><button role="tab" data-tab="owners">通知负责人</button></nav><main role="tabpanel"></main></section>';
   document.body.append(mask);
   const main = mask.querySelector('main');
   const nav = mask.querySelector('nav');
@@ -386,7 +386,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         : '') +
       '<div class="am-toolbar"><span>' +
       (tab === 'monitors'
-        ? '定时任务由设置人的在线 GEA 客户端领取，多个任务依次执行。'
+        ? 'XXL-JOB 按上海时间调度，设置人的 GEA 客户端需在线领取任务。多个任务依次执行。'
         : tab === 'events'
           ? '同一指标、范围和周期持续异常时更新原事件。'
           : '每次执行单独留痕，包括持续异常的重复检查。') +
@@ -407,13 +407,25 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       const lastRunLabel = (task) => {
         const run = lastRunByTask.get(task.id);
         const label = '最近执行 ' + displayTime(lastRunTime(task));
-        if (!run?.status || timestamp(run.at) < lastRunTime(task)) return label;
+        if (!run?.status || timestamp(run.at) < lastRunTime(task)) return esc(label);
         const source = run.runKey?.startsWith('manual-')
           ? '手动'
           : run.runKey?.startsWith('xxl-')
             ? '定时'
             : '';
-        return label + ' · ' + source + run.status;
+        const summary = esc(label + ' · ' + source + run.status);
+        if (!run.id || !run.result || !['失败', '待核实'].includes(run.status)) return summary;
+        const action = run.status === '失败' ? '查看失败原因' : '查看待核实说明';
+        return (
+          summary +
+          '<button type="button" class="am-result-more" data-result="' +
+          esc(run.id) +
+          '" aria-label="' +
+          esc(action + ' · ' + task.metric) +
+          '">' +
+          action +
+          '</button>'
+        );
       };
       const taskTime = (task) => {
         const lastRun = lastRunTime(task);
@@ -437,13 +449,11 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               '</td><td>' +
               esc(m.frequency) +
               '<small>' +
-              esc(
-                Number.isFinite(lastRunTime(m))
-                  ? lastRunLabel(m)
-                  : Number.isFinite(timestamp(m.createdAt))
-                    ? '尚未执行 · 创建于 ' + displayTime(timestamp(m.createdAt))
-                    : '尚未执行 · 创建时间未记录',
-              ) +
+              (Number.isFinite(lastRunTime(m))
+                ? lastRunLabel(m)
+                : Number.isFinite(timestamp(m.createdAt))
+                  ? '尚未执行 · 创建于 ' + esc(displayTime(timestamp(m.createdAt)))
+                  : '尚未执行 · 创建时间未记录') +
               '</small></td><td>' +
               esc(m.description) +
               '</td><td>' +
@@ -663,7 +673,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               task.metric +
               ' · ' +
               task.scope +
-              '”？删除后停止后续检测，保留历史预警和执行记录。',
+              '”？删除后停止检测，未关闭的预警将归档，历史预警和执行记录保留。',
             () => removeEntry({ op: 'delete', id: task.id }),
           );
         }),

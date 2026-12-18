@@ -26,6 +26,9 @@ function quantity(value: unknown) {
   const n = Number(value);
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
+export function blocksOrderingByTarget(targetDays: number | null | undefined) {
+  return targetDays == null || targetDays === 0;
+}
 export function planDailyDemand(value: unknown, planDays: number) {
   const monthly = quantity(value);
   return monthly !== null && planDays > 0 ? monthly / planDays : null;

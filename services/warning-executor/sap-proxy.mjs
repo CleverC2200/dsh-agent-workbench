@@ -92,10 +92,10 @@ INNER JOIN current_batch AS b ON m.inv_batch_id = b.batch_id
 LEFT JOIN demand_plan AS p ON p.base=m.belong_base AND p.sku=m.sku
 WHERE b.plan_scope_locked = 1 AND b.business_date <= :gea_p3
   AND m.belong_base IN (:gea_p1) AND m.sku IN (:gea_p2)
- AND (m.stock_source_rows = 0 OR COALESCE(p.target_source_rows,0) = 0
-    OR m.inventory IS NULL OR p.target_stock IS NULL OR p.target_daily IS NULL OR p.target_daily <= 0
-    OR p.monthly_demand IS NULL OR p.monthly_demand <= 0
-    OR CAST(m.inventory AS DECIMAL(38, 1)) * :gea_p12 >= p.monthly_demand * :gea_p7)
+ AND (COALESCE(p.target_source_rows,0) = 0
+    OR p.target_stock IS NULL OR p.target_stock = 0 OR p.target_daily IS NULL OR p.target_daily <= 0
+    OR (m.stock_source_rows > 0 AND p.monthly_demand > 0
+      AND CAST(m.inventory AS DECIMAL(38, 1)) * :gea_p12 >= p.monthly_demand * :gea_p7))
   AND TRIM(m.belong_base) NOT IN ('濮阳','濮阳基地')
   AND TRIM(m.sku) NOT LIKE '19%'
   AND TRIM(COALESCE(m.material_name,'')) NOT LIKE 'C%'

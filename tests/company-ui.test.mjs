@@ -1539,7 +1539,7 @@ test('account QR login uses only GEA authority, refresh cancels the old challeng
   assert.equal(polls[0].id, 'challenge-1');
   await React.act(async () =>
     [...document.querySelectorAll('[role="dialog"] button')]
-      .find((button) => button.textContent === '刷新二维码')
+      .find((button) => button.getAttribute('aria-label') === '刷新二维码')
       .click(),
   );
   assert.equal(starts[0].aborted, true);
@@ -1971,7 +1971,7 @@ test('login environment controls follow Host choices, replace QR and reject late
   );
   await React.act(async () =>
     [...document.querySelectorAll('[role="dialog"] button')]
-      .find((button) => button.textContent === '刷新二维码')
+      .find((button) => button.getAttribute('aria-label') === '刷新二维码')
       .click(),
   );
   assert.equal(starts[2].signal.aborted, true);
@@ -1979,7 +1979,7 @@ test('login environment controls follow Host choices, replace QR and reject late
   assert.equal(snapshot.status.authenticated, false, 'presentation does not create authentication');
 });
 
-test('login displays only configured Host environments', async (t) => {
+test('login uses a single configured Host environment without showing a selector', async (t) => {
   const { root } = await mountedDom(t);
   const snapshot = {
     state: 'confirmed',
@@ -2019,10 +2019,8 @@ test('login displays only configured Host environments', async (t) => {
       .find((button) => button.textContent === '登录 GEA')
       .click(),
   );
-  assert.deepEqual(
-    [...document.querySelectorAll('input[type="radio"]')].map((input) => input.value),
-    ['production'],
-  );
+  assert.equal(document.querySelector('.gea-environments'), null);
+  assert.equal(document.querySelector('[role="dialog"] aside, [role="dialog"] footer'), null);
   assert.deepEqual(targets, ['production']);
 });
 
