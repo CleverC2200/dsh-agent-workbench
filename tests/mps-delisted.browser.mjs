@@ -16,6 +16,7 @@ const compiled = await build({
       import {delistedInput} from './tests/helpers/mps-delisted.mjs';
       const sample=delistedInput();sample.shipment.rows[0].average=null;
       sample.draft.adjustments={quantities:[{kind:'base-sku',month:'2026-12',category:'点心',group:'包点',code:'0',base:'甲',quantity:120,reason:'人工确认',at:'2026-11-17T08:00:00Z',systemValue:50}]};
+      sample.draft.adjustments.quantities.push({...sample.draft.adjustments.quantities[0],code:'1',quantity:80,systemValue:100});
       window.downloads=[];window.originalAdjustments=structuredClone(sample.draft.adjustments);
       window.runFailedWorker=()=>computeWorkflow(sample.draft,sample.relations,{...sample.shipment,status:'failed',error:'库存源访问拒绝'},sample.evaluation,new AbortController().signal);
       const Workflow=createWorkflow(React,()=>{},{downloadCsv:(name,columns,rows)=>window.downloads.push({name,columns,rows}),downloadAmounts:()=>{},Dialog:()=>null,Upload:()=>null});
@@ -48,6 +49,19 @@ test('下市品报告及需求和产销存下载保留人工有效修正、日�
     exact: true,
   });
   await expect(report).toBeVisible();
+  const effective = await page.evaluate(
+    () =>
+      window.result.categoryComputation.rows.find(
+        (row) => row.month === '2026-12' && row.category === '点心',
+      ).quantity,
+  );
+  assert.equal(effective, 80);
+  const summary = page.getByRole('table', { name: '大类需求总表', exact: true });
+  const cells = summary.getByRole('row').filter({ hasText: '点心' }).getByRole('cell');
+  await expect(cells.nth(6)).toHaveText(String(effective));
+  await page.getByRole('button', { name: '下载大类需求总表', exact: true }).click();
+  const totals = await page.evaluate(() => window.downloads.at(-1).rows);
+  assert.equal(totals.find((row) => row.大类 === '点心')['M+1 2026-12 有效需求'], effective);
   await expect(report).toContainText('下市品人工修正按0');
   await expect(report).toContainText('下市品日均缺失');
   await expect(report).toContainText('人工修正原值');

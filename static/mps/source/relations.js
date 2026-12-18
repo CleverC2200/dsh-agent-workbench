@@ -1,5 +1,20 @@
 import { createQueryClient } from '../../../business/shared/configured-query-client.mjs';
 
+export function excludedCategory(row) {
+  return [
+    row.responsible_item,
+    row.production_category,
+    row.product_categ_name,
+    row.category_name,
+    row.sub_category,
+    row.category,
+    row.series,
+    row['大类'],
+    row['系列'],
+    row['源大类'],
+  ].some((value) => value?.trim?.() === '粽子');
+}
+
 export function latestTransferSnapshot(rows) {
   const periods = [...new Set(rows.map((row) => row.stat_period))];
   if (
@@ -44,7 +59,22 @@ export async function readRelations(config, execute, month, signal) {
   );
   if (results.some((result) => result.configVersion !== results[0].configVersion))
     throw Error('数据源配置版本不一致，请重新读取');
-  const sources = Object.fromEntries(kinds.map((kind, index) => [kind, results[index].rows]));
+  const excluded = new Set(
+    results.flatMap(({ rows }) =>
+      rows
+        .filter(excludedCategory)
+        .map((row) => row.material_code)
+        .filter(Boolean),
+    ),
+  );
+  const sources = Object.fromEntries(
+    kinds.map((kind, index) => [
+      kind,
+      results[index].rows.filter(
+        (row) => !excludedCategory(row) && !excluded.has(row.material_code),
+      ),
+    ]),
+  );
   const transferSnapshot = latestTransferSnapshot(sources.transfers);
   if (transferSnapshot.rows.length !== sources.transfers.length)
     throw Error('调拨关系来源日期在读取期间变化，请重新读取');

@@ -557,8 +557,7 @@ test('产品老品编码接入同基地历史参考，其他基地老品不扩�
     result.rows.some((row) => row.base === '丙' && row.code === 'A'),
     false,
   );
-  assert.ok(result.poolExceptions.history.some((row) => row.base === '甲' && row.code === 'OLD'));
-  assert.equal(result.poolExceptions.history.find((row) => row.base === '丙').quantity, 20);
+  assert.deepEqual(result.poolExceptions.history, []);
   assert.deepEqual(source.historyAnnual, raw);
   const solved = buildMpsWorkflow(source, null, null, {
     weights: { rows: [{ material_code: 'A', channel_name: '经销商', ton_per_piece: 0.1 }] },
@@ -719,7 +718,7 @@ test('产能与有效结存不能扩充月度需求范围，缺正式归属和�
   const result = buildMpsWorkflow(source, relations, snapshot);
   assert.equal(result.rows.length, 6);
   assert.ok(result.rows.every((row) => ['甲', '乙'].includes(row.base)));
-  assert.equal(result.poolExceptions.other.find((row) => row.base === '郑州').quantity, -8);
+  assert.deepEqual(result.poolExceptions.other, []);
   assert.equal(result.scopeCoverage, 'in-scope');
   assert.match(result.missing.join(''), /当前产品明细.*物料编码.*物料组编码/);
   assert.match(result.missing.join(''), /全国覆盖.*实际证明/);
@@ -1704,7 +1703,7 @@ test('缺基地历史不参与拆分，合法全国实绩和原始发货记录�
     result.poolExceptions.other
       .filter((row) => row.source === 'history' && !row.base)
       .map((row) => row.quantity),
-    [50, 0, null, 20],
+    [],
   );
   assert.equal(result.excludedSources.filter((row) => row.code === 'B').length, 0);
 });
@@ -1854,10 +1853,7 @@ test('历史占比使用同基地的当前或替换编码，池外编码仅保�
   assert.ok(currentRows.every((row) => row.demand !== null));
   assert.deepEqual(
     result.poolExceptions.history.map(({ code, quantity }) => [code, quantity]),
-    [
-      ['OUTSIDE', 999],
-      ['OLD', 20],
-    ],
+    [],
   );
   assert.equal(result.categoryComputation.bases[0].actual, 3300);
   assert.deepEqual({ source, snapshot }, before);

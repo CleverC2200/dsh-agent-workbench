@@ -1,4 +1,4 @@
-import { canonicalBaseName } from './relations.js';
+import { canonicalBaseName, excludedCategory } from './relations.js';
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 const key = (row) => JSON.stringify([row.base, row.code]);
@@ -22,7 +22,7 @@ export function buildProductScope(draft, products, result, exclusions) {
   const raw = draft.productRaw ?? [];
   const source = (raw.length ? raw : (draft.products ?? []))
     .map(normalize)
-    .filter((row) => row.category !== '粽子' && row.base !== 'ODM');
+    .filter((row) => !excludedCategory(row) && row.base !== 'ODM');
   const adopted = products.map(normalize);
   const actual = [...new Map(result.rows.map((row) => [key(row), normalize(row)])).values()];
   const bySource = Map.groupBy(source, key);

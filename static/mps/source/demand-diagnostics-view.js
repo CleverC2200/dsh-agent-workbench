@@ -39,6 +39,7 @@ export function createDemandDiagnostics(react, { downloadCsv }) {
       拆分前大类需求: row.sourceQuantity,
       有效大类需求: row.effectiveQuantity,
       基地SKU已知小计: row.knownQuantity,
+      未分配需求: row.unallocatedQuantity,
       应算条数: row.expected,
       已算条数: row.computed,
       待补条数: row.missing,
@@ -94,6 +95,8 @@ export function createDemandDiagnostics(react, { downloadCsv }) {
             '统计基月',
             '拆分前大类需求',
             '有效大类需求',
+            '已分配需求',
+            '未分配需求',
             '基地SKU已算／应算',
             '待补条数',
             '参与／排除发货记录',
@@ -106,6 +109,12 @@ export function createDemandDiagnostics(react, { downloadCsv }) {
             row.baseMonth,
             format(row.sourceQuantity),
             format(row.effectiveQuantity),
+            format(
+              row.effectiveQuantity == null || row.unallocatedQuantity == null
+                ? row.knownQuantity
+                : row.effectiveQuantity - row.unallocatedQuantity,
+            ),
+            format(row.unallocatedQuantity),
             `${row.computed} / ${row.expected}`,
             row.missing,
             `${row.includedShipments} / ${row.excludedShipments}`,

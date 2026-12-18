@@ -1,3 +1,4 @@
+import { excludedCategory } from './relations.js';
 import { months, normalizedMonth } from './normalized-month.js';
 export { normalizedMonth } from './normalized-month.js';
 import { createMpsQueryClient } from './mps-read.js';
@@ -50,21 +51,23 @@ const text = (value) => {
   return value;
 };
 export function annualRows(rows) {
-  const records = rows.map((row) => {
-    const month = normalizedMonth(row.stat_month);
-    if (!month) throw Error(`年度需求月份无法识别：${text(row.stat_month)}`);
-    return {
-      基地: text(row.belong_base),
-      ...(Object.hasOwn(row, 'material_code') ? { 产品编码: text(row.material_code) } : {}),
-      月份: month,
-      大类: text(row.sub_category),
-      数量: number(row.missing_qty) || number(row.duplicate_rows) ? '' : number(row.demand_qty),
-      源月份: text(row.stat_month),
-      源记录数: number(row.source_rows),
-      缺失数量: number(row.missing_qty),
-      重复记录数: number(row.duplicate_rows),
-    };
-  });
+  const records = rows
+    .filter((row) => !excludedCategory(row))
+    .map((row) => {
+      const month = normalizedMonth(row.stat_month);
+      if (!month) throw Error(`年度需求月份无法识别：${text(row.stat_month)}`);
+      return {
+        基地: text(row.belong_base),
+        ...(Object.hasOwn(row, 'material_code') ? { 产品编码: text(row.material_code) } : {}),
+        月份: month,
+        大类: text(row.sub_category),
+        数量: number(row.missing_qty) || number(row.duplicate_rows) ? '' : number(row.demand_qty),
+        源月份: text(row.stat_month),
+        源记录数: number(row.source_rows),
+        缺失数量: number(row.missing_qty),
+        重复记录数: number(row.duplicate_rows),
+      };
+    });
   const keys = records.map((row) =>
     JSON.stringify([row['基地'], row['产品编码'] ?? row['大类'], row['月份']]),
   );
@@ -175,8 +178,21 @@ export async function readProductSnapshot(period, signal) {
   );
   requireProductSnapshot(result, month, period.configVersion);
   period = productPeriod(period.targetMonth, month, result.configVersion);
-  const raw = result.rows.filter((row) => row.responsible_item?.trim() !== '粽子');
-  return { rows: productRows(raw), raw, period, metadata: period };
+  const excludedCodes = [
+    ...new Set(
+      result.rows
+        .filter(excludedCategory)
+        .map((row) => row.material_code)
+        .filter(Boolean),
+    ),
+  ];
+  const raw = result.rows.filter((row) => !excludedCategory(row));
+  return {
+    rows: productRows(raw),
+    raw,
+    period,
+    metadata: excludedCodes.length ? { ...period, excludedCodes } : period,
+  };
 }
 export async function readProductPrices(signal) {
   try {

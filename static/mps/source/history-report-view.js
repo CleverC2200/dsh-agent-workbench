@@ -11,6 +11,8 @@ export const historyColumns = [
   '计算用历史数量',
   '补0状态',
   '历史分类',
+  '原始历史占比',
+  '原始历史基地占比',
   '历史占比',
   '销售提报占比',
   '历史占比处理',
@@ -75,13 +77,17 @@ export function historyExportRows(
         计算用历史数量: row.historyQuantity,
         补0状态: row.historyAudit?.zeroFilled ? '缺失数量补0' : '原始有效数量',
         历史分类: row.historyAudit?.classification,
+        原始历史占比: row.rawHistoryLayers?.product,
+        原始历史基地占比: row.rawHistoryLayers?.baseShare,
         历史占比: row.historyShare,
         销售提报占比: row.reportShare,
-        历史占比处理: row.historyAudit?.shareZeroed
-          ? '最近三个月确认零发货，历史占比归0'
-          : row.missing.historyShare.length
-            ? '历史占比待核'
-            : '按有效历史拆分',
+        历史占比处理: row.delisted
+          ? '下市品归0'
+          : row.historyAudit?.shareZeroed
+            ? '最近三个月确认零发货，历史占比归0'
+            : row.missing.historyShare.length
+              ? '历史占比待核'
+              : '按有效历史拆分',
         历史占比调整说明: [
           ...(row.coefficientFallback ?? []).filter((reason) => /^(历史SKU|最近三个)/.test(reason)),
           ...row.missing.historyShare,
@@ -93,7 +99,9 @@ export function historyExportRows(
             : row.historyQuantity === null
               ? '数量或替换依据待补'
               : '只用有效数量计算占比，缺失数量补0仅供核对',
-        来源: 'ai_db.agents_scm_cust_deliv_daily_di.act_dl_qty_total',
+        来源: row.rawHistoryLayers
+          ? '占比取 ai_db.agents_scm_dimension_rate_mi.dimension_rate，数量取 agents_scm_cust_deliv_daily_di.act_dl_qty_total'
+          : 'ai_db.agents_scm_cust_deliv_daily_di.act_dl_qty_total',
         原因: reason(row),
       },
       ...(includeMonths

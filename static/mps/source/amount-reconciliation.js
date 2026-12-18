@@ -27,7 +27,10 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
   const read = draft.reportRead?.periods?.[month] ?? draft.reportRead;
   const amounts = draft.reportAmounts?.[month];
   const ready = read?.status === 'ready' && amounts?.status === 'ready' && amounts.period === month;
-  const sources = ready ? amounts.rows.filter((row) => row['月份'] === month) : [];
+  const excludedCodes = new Set(draft.excludedCodes);
+  const sources = ready
+    ? amounts.rows.filter((row) => row['月份'] === month && !excludedCodes.has(row['产品编码']))
+    : [];
   const products = draft.products ?? [];
   const matchProduct = createSourceProductMatcher(products);
   const productsByCode = new Map();

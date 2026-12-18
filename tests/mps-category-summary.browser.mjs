@@ -44,7 +44,10 @@ const holidayRows = (categories) =>
     }),
   );
 
-test('category monthly totals retain missing inputs and real zero, and filters match calculations and downloads', async (t) => {
+test('拆分依据不足时仍展示步骤一的大类有效需求并单列未分配量', (t) => checkSummary(t, true));
+test('category monthly totals retain missing inputs and real zero, and filters match calculations and downloads', (t) =>
+  checkSummary(t, false));
+async function checkSummary(t, missingShare) {
   const shipmentRead = Promise.withResolvers();
   t.after(shipmentRead.resolve);
   const { page, frame } = await mpsPage(t, config, async ({ queryId, parameters }) => {
@@ -110,7 +113,7 @@ test('category monthly totals retain missing inputs and real zero, and filters m
       totalRowCount: rows.length,
       offset: 0,
       hasMorePages: false,
-      dataStatus: 'ok',
+      dataStatus: missingShare && queryId === 'facts.history-annual' ? 'partial' : 'ok',
       warnings: [],
     };
   });
@@ -126,7 +129,10 @@ test('category monthly totals retain missing inputs and real zero, and filters m
     name: '大类.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(
-      '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,甲产品,甲类,系列,组,,\n郑州,B,乙产品,乙类,系列,组,,\n郑州,C,丙产品,丙类,系列,组,,',
+      '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,甲产品,甲类,系列,组,,\n郑州,B,乙产品,乙类,系列,组,,\n郑州,C,丙产品,丙类,系列,组,,'.replace(
+        '丙类',
+        missingShare ? '甲类' : '丙类',
+      ),
     ),
   });
   const matrix = frame.getByRole('region', { name: '大类预估需求数量', exact: true });
@@ -163,6 +169,32 @@ test('category monthly totals retain missing inputs and real zero, and filters m
   ).toHaveText('100');
   await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
   await expect(total().locator('.dc-demand-amount')).toHaveText(['100', '100', '待补', '待补']);
+  if (missingShare) {
+    const help = frame.getByRole('button', { name: '上一财年发运占比缺失明细与影响' });
+    await help.click();
+    const panel = frame.getByRole('region', { name: '上一财年发运占比缺失明细与影响' });
+    await expect(panel).toContainText('郑州 · A');
+    await expect(panel).toContainText('步骤③');
+    await page.keyboard.press('Escape');
+    await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+    const summary = frame.getByRole('table', { name: '大类需求总表', exact: true });
+    const cells = summary.getByRole('row').filter({ hasText: '甲类' }).getByRole('cell');
+    await expect(cells.nth(6)).toHaveText('100');
+    await expect(cells.nth(9)).toHaveText('0');
+    await expect(summary.locator('tbody tr').first().getByRole('cell').nth(6)).toHaveText('100');
+    const pending = page.waitForEvent('download');
+    await frame.getByRole('button', { name: '下载大类需求总表', exact: true }).click();
+    const book = XLSX.read(await mpsDownloadText(await (await pending).path()), {
+      type: 'string',
+      raw: true,
+    });
+    const row = XLSX.utils
+      .sheet_to_json(book.Sheets[book.SheetNames[0]])
+      .find((row) => row.大类 === '甲类');
+    assert.equal(Number(row['M+1 2026-12 有效需求']), 100);
+    assert.equal(Number(row['2026-12 大类未分配需求']), 100);
+    return;
+  }
   await expect(total().getByRole('cell').nth(1)).toContainText('已知小计 · 1项待补');
   await openCategoryCalculation(frame);
   const calculation = frame.getByRole('region', { name: '逐月测算', exact: true });
@@ -292,7 +324,10 @@ test('category monthly totals retain missing inputs and real zero, and filters m
   assert.equal(checkedMissingSku['首个断点原因'], checkedMissing['首个断点原因']);
   assert.match(checkedMissingSku['首个断点原因'], /发货/);
   await missingCheck.getByRole('button', { name: '查看原因', exact: true }).click();
-  const reason = frame.getByRole('region', { name: '丙类 2026-12 · 首个断点原因', exact: true });
+  const reason = frame.getByRole('region', {
+    name: '丙类 2026-12 · 首个断点原因',
+    exact: true,
+  });
   await expect(reason).toContainText(checkedMissing['首个断点原因']);
   await page.keyboard.press('Escape');
   await expect(reason).toBeHidden();
@@ -341,11 +376,11 @@ test('category monthly totals retain missing inputs and real zero, and filters m
     ),
   });
   await frame.getByRole('button', { name: '确认应用修正', exact: true }).click();
-  await expect(firstSummary.getByRole('cell').nth(6)).toHaveText('100');
+  await expect(firstSummary.getByRole('cell').nth(6)).toHaveText('130');
   await expect(firstSummary.getByRole('cell').nth(7)).toHaveText('130');
   await expect(firstSummary.getByRole('cell').nth(8)).toHaveText('+30');
   await expect(firstSummary.getByRole('cell').nth(9)).toHaveText('130');
-  await expect(firstSummary.getByRole('cell').nth(11)).toHaveText('100');
+  await expect(firstSummary.getByRole('cell').nth(11)).toHaveText('140');
   await expect(firstSummary.getByRole('cell').nth(12)).toHaveText('140');
   await expect(firstSummary.getByRole('cell').nth(13)).toHaveText('+40');
   await expect(firstSummary.getByRole('cell').nth(14)).toHaveText('140');
@@ -353,6 +388,7 @@ test('category monthly totals retain missing inputs and real zero, and filters m
   await expect(firstSummary.getByRole('cell').nth(17)).toHaveText('');
   await expect(firstSummary.getByRole('cell').nth(18)).toHaveText('150');
   await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
+  await expect(total().locator('.dc-demand-amount').first()).toHaveText('130');
   await frame.getByRole('button', { name: '读取三年同比源值', exact: true }).click();
   await expect(frame.getByRole('button', { name: '读取三年同比源值', exact: true })).toBeEnabled();
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
@@ -383,7 +419,7 @@ test('category monthly totals retain missing inputs and real zero, and filters m
   }
   if (process.env.MPS03_EVIDENCE_DIR)
     await page.screenshot({ path: `${process.env.MPS03_EVIDENCE_DIR}/category-summary.png` });
-});
+}
 
 for (const mode of ['traceable', 'failed', 'partial', 'partial-year', 'missing-year']) {
   test(`节日窗口按池内基地SKU计算并逐组补齐自然月：${mode}`, async (t) => {

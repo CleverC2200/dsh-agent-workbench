@@ -1,4 +1,4 @@
-import { categoryHistoryMonths } from './category-history-periods.js';
+import { historyFiscalMonths, categoryHistoryMonths } from './category-history-periods.js';
 import { sourceDimensions } from './source-projections.js';
 import { createMpsQueryClient } from './mps-read.js';
 import { annualRows, normalizedMonth, sourceMonthValues } from './master-data.js';
@@ -97,6 +97,8 @@ export function sourceTableParameters(kind, month, requestedHistoryMonths) {
         month.replace('-', ''),
       ],
     };
+  if (kind === 'history-rate')
+    return { fiscal_year: historyFiscalMonths(monthOffset(month, -12))[0].slice(2, 4) + '财年' };
   if (kind === 'plan-rate')
     return {
       months: [month.replace('-', '')],
@@ -309,9 +311,26 @@ export async function readSourceTable(
                     基地财年源月份数: decimal(row.base_fiscal_month_count ?? null),
                     基地财年有效月份数: decimal(row.base_fiscal_quantity_month_count ?? null),
                   }))
-              : kind === 'plan-rate'
-                ? planRateRows(result.rows, month)
-                : deliveryRows(result.rows, month),
+              : kind === 'history-rate'
+                ? result.rows.map((row) => {
+                    if (row.fiscal_year !== parameters.fiscal_year)
+                      throw Error('历史占比来源财年与请求不一致');
+                    return {
+                      月份: month,
+                      维度类型: text(row.dimension_type),
+                      大类: text(row.category_name),
+                      物料组名称: text(row.material_group_name),
+                      基地: text(row.belong_base),
+                      产品编码: text(row.material_code),
+                      历史占比: decimal(row.dimension_rate),
+                      产品名称: text(row.product_name),
+                      数量: decimal(row.dimension_act_dl_qty),
+                      父级数量: decimal(row.parent_act_dl_qty),
+                    };
+                  })
+                : kind === 'plan-rate'
+                  ? planRateRows(result.rows, month)
+                  : deliveryRows(result.rows, month),
     metadata: {
       period: month,
       ...(useCalculation ? { projection: 'calculation' } : {}),
@@ -323,11 +342,13 @@ export async function readSourceTable(
           ? 'agents_scm_sales_forecast_mi'
           : kind === 'annual-pool'
             ? 'agents_dim_demand_annual_mi'
-            : kind === 'plan-rate'
-              ? 'agents_scm_dimension_plan_rate_mi'
-              : kind === 'festival-history'
-                ? 'agents_scm_base_festival_mi'
-                : 'agents_scm_base_dimension_delivery_mi',
+            : kind === 'history-rate'
+              ? 'agents_scm_dimension_rate_mi'
+              : kind === 'plan-rate'
+                ? 'agents_scm_dimension_plan_rate_mi'
+                : kind === 'festival-history'
+                  ? 'agents_scm_base_festival_mi'
+                  : 'agents_scm_base_dimension_delivery_mi',
       total: result.rows.length,
       configVersion: result.configVersion,
       units: 'unconfirmed',

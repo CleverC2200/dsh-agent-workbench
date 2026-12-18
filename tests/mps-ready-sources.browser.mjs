@@ -1,3 +1,4 @@
+import { fiscalRates } from './helpers/mps-fixtures.mjs';
 import {
   beginAdjustment,
   saveAdjustment,
@@ -98,6 +99,17 @@ function fixture({ queryId, parameters }) {
         demand_qty: 100 * (index + 1),
       }),
     );
+  if (queryId.startsWith('history-rate.'))
+    return fiscalRates(config, { queryId, parameters }, '汤圆', '郑州', [
+      [
+        '物料组甲',
+        1,
+        [
+          ['A', 0.5],
+          ['B', 0.5],
+        ],
+      ],
+    ]);
   if (queryId.startsWith('plan-rate.'))
     rows = ['大类+物料组', '物料组+产品', '基地+产品'].map((dimension_type, index) =>
       record('plan-rate.detail', {
@@ -1099,7 +1111,7 @@ test(
       .allTextContents();
     assert.ok(historyQuantities.every((value) => !value.includes('%')));
     await previewToolbar.getByLabel('计算月份').selectOption('2026-11');
-    await expect(steps.getByRole('row').filter({ hasText: '有效大类需求' })).toContainText('470');
+    await expect(steps.getByRole('row').filter({ hasText: '有效大类需求' })).toContainText('1,234');
     await expect(steps.getByRole('row').filter({ hasText: '最终两次平均' })).toContainText(
       '不适用',
     );
@@ -1116,7 +1128,7 @@ test(
     const tracePath = await (await traceWaiting).path();
     const traceBook = XLSX.read(await readFile(tracePath), { type: 'buffer', raw: true });
     const trace = XLSX.utils.sheet_to_json(traceBook.Sheets[traceBook.SheetNames[0]]);
-    assert.equal(Number(trace.find((row) => row['步骤'] === '有效大类需求')['数值']), 470);
+    assert.equal(Number(trace.find((row) => row['步骤'] === '有效大类需求')['数值']), 1234);
     assert.equal(Number(trace.find((row) => row['步骤'] === '2026-09 预估发货')['数值']), 900);
     assert.deepEqual([...new Set(trace.map((row) => row['月份']))], ['2026-11']);
     if (process.env.MPS07_EVIDENCE_DIR) {
@@ -1172,7 +1184,7 @@ test(
     const summaryBook = XLSX.read(await readFile(summaryPath), { type: 'buffer' });
     const [summaryRow] = XLSX.utils.sheet_to_json(summaryBook.Sheets[summaryBook.SheetNames[0]]);
     assert.equal(summaryRow['M+1 2026-10 有效需求'], 275);
-    assert.equal(summaryRow['M+2 2026-11 有效需求'], 470);
+    assert.equal(summaryRow['M+2 2026-11 有效需求'], 999 + 470 / 2);
     assert.equal(summaryRow['M+2 2026-11 最终预测（可调整）'], 999 + 470 / 2);
     assert.equal(summaryRow['M+3 2026-12 需求'], 695);
     if (process.env.MPS05_EVIDENCE_DIR)

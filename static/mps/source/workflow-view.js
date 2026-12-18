@@ -768,6 +768,26 @@ export function createWorkflow(
         )
           expression = `部分原始数量缺项，保留原值。按源计划占比与Top1剩余占比拆分：物料组占比 ${percent(layer.groupShare)}；SKU占比 ${percent(layer.skuShare)}；基地占比 ${percent(layer.baseShare)}；有效提报系数 ${percent(row.reportShare)}`;
       }
+      if (field === 'historyShare' && row.rawHistoryLayers) {
+        const source = row.rawHistoryLayers;
+        expression =
+          '上一财年 agents_scm_dimension_rate_mi 的物料组占比' +
+          percent(source.groupShare) +
+          '、产品占比' +
+          percent(source.skuShare) +
+          '、基地占比' +
+          percent(source.baseShare) +
+          '连乘，原始占比' +
+          percent(source.product) +
+          '，采用占比' +
+          percent(row.historyShare) +
+          '。' +
+          (row.delisted
+            ? '下市品归零'
+            : row.historyAudit.shareZeroed
+              ? '近三个完整月零发货归零'
+              : missing.join('、'));
+      }
       if ((field === 'reportShare' || field === 'historyShare') && row.layerMissing?.length)
         expression += `；${row.layerMissing.join('、')}`;
       if (field === 'systemShare')
