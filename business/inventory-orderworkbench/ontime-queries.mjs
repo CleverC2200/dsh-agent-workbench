@@ -174,7 +174,8 @@ export function createOntimeQueries(productsSql, executionRows) {
       HAVING MAX(CASE WHEN h.is_virtual IN (1,2) THEN 1 ELSE 0 END)=0
     ), province_executions AS (
       SELECT period_index,region,province,executeorderno,MIN(ontime) AS ontime,
-        MAX(CASE WHEN invalid<>0 OR ontime IS NULL OR executeorderno='' OR cust_code='' THEN 1 ELSE 0 END) AS pending
+        MAX(CASE WHEN invalid<>0 OR ontime IS NULL OR NULLIF(TRIM(executeorderno),'') IS NULL
+          OR NULLIF(TRIM(cust_code),'') IS NULL THEN 1 ELSE 0 END) AS pending
       FROM eligible_arrivals GROUP BY period_index,region,province,executeorderno
     )
     SELECT period_index,region,province,

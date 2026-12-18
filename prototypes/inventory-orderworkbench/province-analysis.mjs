@@ -3,6 +3,7 @@ import {
   computeWorkbenchMetrics,
   metricDelta,
   metricComparisonNote,
+  metricCoverageSummary,
   metricValue,
   dayOffset,
 } from './metric-model.mjs';
@@ -145,10 +146,12 @@ function deliveryTable(name, data) {
           return cell('—', '本期或' + periods[period] + '缺少该省区的有效数据。');
         if (!rate && b === 0) return cell('—', periods[period] + '数量为零，无法计算增长率。');
         const diff = rate ? a - b : ((a - b) / b) * 100;
-        const partial = orders && (sample || other.sample);
+        const coverage = orders && (sample || other.sample)
+          ? `样本比较，本期：${metricCoverageSummary(current)}；比较期：${metricCoverageSummary(other)}。`
+          : '';
         return cell(
-          (diff >= 0 ? '+' : '') + diff.toFixed(2) + '%' + (partial ? '*' : ''),
-          `${periods[period]}：${rate ? b.toFixed(2) + '%' : quantity(b) + (orders ? ' 件' : ' 张')}。${partial ? '比较包含样本数据。' : ''}`,
+          (diff >= 0 ? '+' : '') + diff.toFixed(2) + '%' + (coverage ? '*' : ''),
+          `${periods[period]}：${rate ? b.toFixed(2) + '%' : quantity(b) + (orders ? ' 件' : ' 张')}。${coverage}`,
         );
       };
       const text = Number.isFinite(current.value)

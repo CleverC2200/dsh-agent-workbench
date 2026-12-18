@@ -16,6 +16,8 @@ export function achievementWorkbook({ dimension, period, tables, frozenColumns: 
     !tables.some((table) => table.rows.length)
   )
     throw Error('当前维度暂无可下载的表格数据，请待加载完成后重试。');
+  const failed = tables.find((table) => table.failedPeriods?.length);
+  if (failed) throw Error(`${failed.title}的${failed.failedPeriods.join('、')}读取失败，请重新读取后再下载。`);
   const workbook = utils.book_new(),
     cellStyles = [];
   const usedNames = new Set();

@@ -69,7 +69,7 @@ test('execution arrival cohort, all exclusions, missing evidence and summary par
         ...overrides,
       };
       put.run(...fields.map((f) => row[f]));
-      product.run('SHARED-ORIGINAL', 'C', 'S', id, '郑州', 10, '1', 'dumplings', virtual);
+      product.run('SHARED-ORIGINAL', row.cust_code, 'S', id, '郑州', 10, '1', 'dumplings', virtual);
     };
     add('E-boundary');
     product.run('SHARED-ORIGINAL', 'C', 'T', 'E-boundary', '郑州', 10, '1', 'buns', 0);
@@ -215,13 +215,15 @@ test('execution arrival cohort, all exclusions, missing evidence and summary par
     add('year', { gpsisinraildate_to: '2025-09-21 08:00:00' });
     add('virtual', {}, 1);
     product.run('OTHER', 'C', 'S', 'virtual', '郑州', 10, '1', 'item', 0);
-    const grouped = db.prepare(translate(provinceOntimeSql)).all({
+    const provinceParams = {
       ...params,
       gea_p3: '2025-09-21',
       gea_p4: '2025-09-22',
       gea_p5: '2026-08-21',
       gea_p6: '2026-08-22',
-    });
+    };
+    const provinceStatement = db.prepare(translate(provinceOntimeSql));
+    const grouped = provinceStatement.all(provinceParams);
     assert.deepEqual(
       grouped
         .sort((a, b) => a.period_index - b.period_index)
@@ -239,6 +241,19 @@ test('execution arrival cohort, all exclusions, missing evidence and summary par
         [2, '华东大区', '华东省区', 1, 1, 0],
       ],
     );
+    for (const [id, customer] of [
+      ['   ', 'C'],
+      ['blank-customer', '   '],
+    ]) {
+      db.exec('DELETE FROM agents_scm_order_trace_final_di');
+      db.exec('DELETE FROM agents_scm_execute_detail_hourly_d');
+      add(id, { cust_code: customer, gpsisinraildate_to: '2026-09-21 08:59:59' });
+      for (const record of [
+        db.prepare(translate(ontimeAgentSummarySql)).get(params),
+        provinceStatement.get(provinceParams),
+      ])
+        assert.deepEqual([record.numerator, record.denominator, record.pending], [0, 1, 1]);
+    }
   } finally {
     db.close();
   }

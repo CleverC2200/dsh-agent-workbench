@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
+import { achievementWorkbook } from '../prototypes/inventory-orderworkbench/achievement-workbook.mjs';
 import {
   provinceAnalysis,
   provinceAnalysisContext,
@@ -193,7 +194,7 @@ test('province fulfillment and on-time comparisons use their own rows and units'
     provinceMetrics: {
       orders: {
         month: ready(
-          group('甲', 100, 30, 30, { sample: { known: 1, total: 2 } }),
+          group('甲', 100, 30, 30, { sample: { known: 1, total: 2, unit: '组', coverage: 50 } }),
           group('乙', null, 0, 0, { pending: 1 }),
           group('丙', 96, 10000, 9600),
         ),
@@ -621,4 +622,58 @@ test('province reasons recover a transient failure and do not retry denied or pe
     );
     assert.equal(calls, expected);
   }
+});
+
+test('province comparisons describe partial coverage in the reference period', () => {
+  const group = (sample) => ({
+    status: 'ready',
+    rows: [
+      {
+        province: '河南',
+        region: '华中',
+        current: { value: 90, denominator: 100, numerator: 90, sample },
+      },
+    ],
+  });
+  const orders = {
+    month: group(),
+    yearMonth: group({ known: 1, total: 4, unit: '组', coverage: 25 }),
+    previousMonth: group({ known: 3, total: 4, unit: '组', coverage: 75 }),
+  };
+  const { tables } = provinceAnalysis({ complete: true, periods: {}, provinceMetrics: { orders } });
+  for (const comparison of [tables[0].rows[0][2], tables[3].rows[0][3], tables[3].rows[0][6]]) {
+    assert.match(comparison.text, /[*]$/);
+    assert.match(comparison.title, /比较期.*1\/4组.*25\.0%/);
+  }
+  for (const comparison of [tables[0].rows[0][3], tables[3].rows[0][4], tables[3].rows[0][7]])
+    assert.match(comparison.title, /比较期.*3\/4组.*75\.0%/);
+});
+
+test('a failed province metric cannot silently export an empty worksheet', () => {
+  const periods = (status, rows = []) => ({
+    month: { status, rows },
+    yearMonth: { status, rows: [] },
+    previousMonth: { status, rows: [] },
+  });
+  const provinceMetrics = {
+    orders: periods('error'),
+    ontime: periods('ready', [
+      {
+        province: '河南',
+        region: '华中',
+        current: { value: 100, numerator: 1, denominator: 1, pending: 0 },
+      },
+    ]),
+  };
+  const report = () => provinceAnalysis({ complete: true, periods: {}, provinceMetrics }).tables;
+  const download = () =>
+    achievementWorkbook({
+      dimension: '省区',
+      period: '2026-09',
+      tables: report(),
+      frozenColumns: 2,
+    });
+  assert.throws(download, /省区订单满足率.*读取失败/);
+  provinceMetrics.orders = periods('ready');
+  assert.ok(download().content.length > 0);
 });
