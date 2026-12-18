@@ -67,6 +67,16 @@ test('order workbench reference interactions', async () => {
   Object.assign(window, {
     provinceAnalysis,
     provinceAnalysisContext,
+    provinceMetricReads: 0,
+    loadWorkbenchProvinceMetric: async () => {
+      window.provinceMetricReads++;
+      return Object.fromEntries(
+        ['month', 'yearMonth', 'previousMonth'].map((name) => [
+          name,
+          { status: 'ready', rows: [] },
+        ]),
+      );
+    },
     loadWorkbenchProvinceCancellationReasons: async () => ({ status: 'ready', rows: [] }),
     loadWorkbenchProvinceOrderCounts: async () => ({ status: 'ready', rows: [] }),
     mountReportImport,
@@ -449,6 +459,7 @@ test('order workbench reference interactions', async () => {
       'the current month remains available after selecting older months',
     );
     const readCount = window.pendingReads.length;
+    const provinceReadCount = window.provinceMetricReads;
     const loadsBeforeCache = window.reportLoads;
     window.cacheClockOffset = 19 * 60 * 1000;
     click('[data-period-month="2026-08"]');
@@ -481,6 +492,8 @@ test('order workbench reference interactions', async () => {
       readCount,
       'cross-page reconnect must not restart metric queries',
     );
+    assert.ok(provinceReadCount > 0);
+    assert.equal(window.provinceMetricReads, provinceReadCount);
     assert.equal(
       document.querySelector('[data-wb-summary-content="positive"]').textContent,
       '对比加载时编辑的摘要',

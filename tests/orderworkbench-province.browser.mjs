@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from './helpers/prepared-assets.mjs';
 import { chromium, expect } from '@playwright/test';
+import { read, CFB } from 'xlsx-republish';
 
 async function provinceRecovery(t, reasonFailures) {
   const browser = await chromium.launch({
@@ -38,6 +39,8 @@ async function provinceRecovery(t, reasonFailures) {
       const channel = new MessageChannel();
       window.provinceReads = 0;
       window.reasonReads = 0;
+      window.deliveryReads = [];
+      window.failOrders = reasonFailures === 2;
       window.reasonFailuresRemaining = reasonFailures;
       window.savedWrites = 0;
       window.countFailure = true;
@@ -95,7 +98,55 @@ async function provinceRecovery(t, reasonFailures) {
               ),
             ];
           else if (id.endsWith('.count')) rows = [{ total: 0 }];
-          else if (id === 'workbench.province.cancellation.reasons') {
+          else if (
+            id === 'workbench.province.orders.periods' ||
+            id === 'workbench.province.ontime.periods'
+          ) {
+            window.deliveryReads.push([id, parameters]);
+            const orders = id === 'workbench.province.orders.periods';
+            if (orders && window.failOrders) {
+              window.failOrders = false;
+              channel.port1.postMessage({
+                type: 'response',
+                id: data.id,
+                result: {
+                  success: false,
+                  failure: { reasonCode: 'QUERY_FAILED', message: 'fixture orders failure' },
+                },
+              });
+              return;
+            }
+            const records = [
+              parameters.start,
+              parameters.year_start,
+              parameters.previous_start,
+            ].flatMap((start, i) => {
+              const current = start === '2026-10-01';
+              const year = start === '2025-10-01';
+              if (!orders)
+                return [
+                  [i, '华中', '河南', 2, current ? 4 : year ? 3 : 2, current ? 1 : 0],
+                  [i, '华中', '湖南', current ? 120 : 100, current ? 120 : 100, 0],
+                ];
+              const demand = current ? 10000 : year ? 8000 : 9000;
+              const shortage = current ? 400 : year ? 480 : 450;
+              const gap = current ? 180 : year ? 200 : 150;
+              return [
+                [i, '华中', '湖北', demand, shortage, demand, shortage, 1, 1, 0],
+                [i, '华中', '湖南', 6000, gap, 6000, gap, 1, 1, 0],
+              ];
+            });
+            const encode = (value) =>
+              'V' + new TextEncoder().encode(String(value)).length + ':' + value;
+            rows = [
+              {
+                packet_index: 0,
+                packet_count: records.length,
+                packet_scope_total: records.length,
+                packet_rows: records.map((row, i) => [i + 1, ...row].map(encode).join('')),
+              },
+            ];
+          } else if (id === 'workbench.province.cancellation.reasons') {
             window.reasonReads++;
             if (window.reasonFailuresRemaining-- > 0) {
               channel.port1.postMessage({
@@ -212,29 +263,135 @@ async function provinceRecovery(t, reasonFailures) {
     .toBe(1);
   assert.equal(await page.evaluate(() => window.provinceReads), 0);
   assert.equal(await page.evaluate(() => window.reasonReads), 0);
+  assert.equal(await page.evaluate(() => window.deliveryReads.length), 0);
   const tab = page.getByRole('tab', { name: '省区维度达成分析', exact: true });
   await tab.click();
   const panel = page.locator('#wbDimensionPanel');
-  await expect(panel.locator('table')).toHaveCount(3);
+  await expect(panel.locator('table')).toHaveCount(6);
+  const summary = panel.locator('table').first();
+  await expect(panel.locator('.wb-performance-period h3').first()).toHaveText('省区达成汇总');
+  await expect(summary.locator('thead th')).toHaveText([
+    '省区',
+    '订单满足率',
+    '同比',
+    '环比',
+    '准交率',
+    '环比',
+    '改单率',
+    '同比',
+    '环比',
+    '作废率',
+    '同比',
+    '环比',
+  ]);
+  await expect(summary.locator('thead [data-frozen-column]')).toHaveCount(1);
+  await expect(panel.locator('table').nth(1).locator('thead [data-frozen-column]')).toHaveCount(2);
+  const orders = panel.locator('table').nth(3);
+  const ontime = panel.locator('table').nth(4);
+  await expect(orders.locator('thead th')).toHaveText([
+    '省区',
+    '所属大区',
+    '订单满足率',
+    '同比',
+    '环比',
+    '下单量（件）',
+    '同比',
+    '环比',
+    '缺货量（件）',
+    '同比',
+    '环比',
+  ]);
+  await expect(ontime.locator('thead th')).toHaveText([
+    '省区',
+    '所属大区',
+    '准交率',
+    '同比',
+    '环比',
+    '订单张数',
+    '环比',
+  ]);
+  await expect(ontime.locator('tbody tr').first().locator('td')).toHaveText([
+    '河南',
+    '华中',
+    '●50.00%',
+    '-16.67%',
+    '-50.00%',
+    '4',
+    '+100.00%',
+  ]);
+  await expect(ontime.locator('tbody tr').last().locator('td').nth(4)).toHaveText('+0.00%');
+  if (reasonFailures === 2) {
+    await expect(orders.locator('tbody td')).toHaveText('本期数据读取失败。');
+    await expect(
+      summary.locator('tbody tr').filter({ hasText: '湖南' }).locator('td').nth(1),
+    ).toHaveText('—');
+    await panel.getByRole('button', { name: '重新读取失败数据' }).click();
+  }
+  await expect(orders.locator('tbody tr').first().locator('td')).toHaveText([
+    '湖北',
+    '华中',
+    '96.00%',
+    '+2.00%',
+    '+1.00%',
+    '10,000',
+    '+25.00%',
+    '+11.11%',
+    '400',
+    '-16.67%',
+    '-11.11%',
+  ]);
+  await expect(summary.locator('tbody tr')).toHaveCount(21);
+  await expect(summary.locator('tbody tr').filter({ hasText: '湖南' }).locator('td')).toHaveText([
+    '湖南',
+    '97.00%',
+    '+0.33%',
+    '-0.50%',
+    '100.00%',
+    '+0.00%',
+    '●3.00%',
+    '+0.00%',
+    '+0.00%',
+    '5.00%',
+    '+0.00%',
+    '+0.00%',
+  ]);
+  const deliveryReads = await page.evaluate(() => window.deliveryReads);
+  assert.equal(deliveryReads.length, reasonFailures === 2 ? 3 : 2);
+  assert.equal(
+    deliveryReads.filter(([id]) => id === 'workbench.province.ontime.periods').length,
+    1,
+  );
+  for (const [id, parameters] of deliveryReads) {
+    assert.match(id, /^workbench\.province\.(orders|ontime)\.periods$/);
+    assert.deepEqual(parameters, {
+      start: '2026-10-01',
+      end_exclusive: '2026-10-23',
+      report_base: '',
+      year_start: '2025-10-01',
+      year_end: '2025-10-23',
+      previous_start: '2026-09-01',
+      previous_end: '2026-09-23',
+    });
+  }
   await expect(panel.getByRole('heading', { name: '省区作废率' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: '省区改单率' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: '省区改单和作废综合排名' })).toBeVisible();
-  await expect(panel.locator('table').nth(0).locator('tbody tr')).toHaveCount(20);
+  await expect(panel.locator('table').nth(1).locator('tbody tr')).toHaveCount(20);
   if (reasonFailures === 2) {
     await expect(panel.getByRole('button', { name: '重新读取作废原因' })).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
   }
   await expect(
-    panel.locator('table').nth(0).locator('tbody tr').filter({ hasText: '河南' }).first(),
+    panel.locator('table').nth(1).locator('tbody tr').filter({ hasText: '河南' }).first(),
   ).toContainText('10.00%');
   await expect(
-    panel.locator('table').nth(2).locator('tbody tr').filter({ hasText: '河南' }).first(),
+    panel.locator('table').nth(5).locator('tbody tr').filter({ hasText: '河南' }).first(),
   ).toContainText('13.00%');
-  await expect(panel.locator('table').nth(2).locator('tbody tr')).toHaveCount(20);
+  await expect(panel.locator('table').nth(5).locator('tbody tr')).toHaveCount(20);
   await expect(
     panel
       .locator('table')
-      .nth(0)
+      .nth(1)
       .locator('tbody tr')
       .filter({ hasText: '河南' })
       .locator('td')
@@ -255,7 +412,7 @@ async function provinceRecovery(t, reasonFailures) {
   await expect(
     panel
       .locator('table')
-      .nth(1)
+      .nth(2)
       .locator('tbody tr')
       .filter({ hasText: '河南' })
       .first()
@@ -273,7 +430,7 @@ async function provinceRecovery(t, reasonFailures) {
   await expect(
     panel
       .locator('table')
-      .nth(1)
+      .nth(2)
       .locator('tbody tr')
       .filter({ hasText: '河南' })
       .first()
@@ -281,8 +438,49 @@ async function provinceRecovery(t, reasonFailures) {
       .nth(6),
   ).toHaveText('2');
   assert.equal(await page.evaluate(() => window.provinceReads), reads);
-  await expect(panel.locator('table').nth(0).locator('thead tr')).toHaveCount(1);
-  await expect(panel.locator('table').nth(2).locator('thead tr')).toHaveCount(2);
+  await expect(panel.locator('table').nth(1).locator('thead tr')).toHaveCount(1);
+  await expect(panel.locator('table').nth(5).locator('thead tr')).toHaveCount(2);
+  assert.deepEqual(await page.evaluate(() => window.deliveryReads), deliveryReads);
+  await page.evaluate(() => {
+    window.showSaveFilePicker = async () => ({
+      createWritable: async () => ({
+        write: async (blob) => {
+          window.exported = [...new Uint8Array(await blob.arrayBuffer())];
+        },
+        close: async () => {},
+      }),
+    });
+  });
+  await page.locator('#wbDimensionDownload').click();
+  await page.waitForFunction(() => window.exported);
+  const bytes = await page.evaluate(() => window.exported);
+  const book = read(bytes, { type: 'array' });
+  assert.deepEqual(book.SheetNames, [
+    '省区达成汇总',
+    '省区作废率',
+    '省区改单率',
+    '省区订单满足率',
+    '省区准交率',
+    '省区改单和作废综合排名',
+  ]);
+  const overview = book.Sheets['省区达成汇总'];
+  assert.equal(overview.A3.v, '省区');
+  assert.equal(overview.L3.v, '环比');
+  assert.equal(overview.M3, undefined);
+  const zip = CFB.read(bytes, { type: 'array' });
+  const sheetXML = (i) =>
+    new TextDecoder().decode(
+      zip.FileIndex[zip.FullPaths.findIndex((path) => path.endsWith('/sheet' + i + '.xml'))]
+        .content,
+    );
+  assert.match(sheetXML(1), /xSplit="1" ySplit="3" topLeftCell="B4"/);
+  assert.match(sheetXML(2), /xSplit="2" ySplit="3" topLeftCell="C4"/);
+  assert.equal(book.Sheets['省区订单满足率'].D4.v, '+2.00%');
+  assert.equal(book.Sheets['省区订单满足率'].E4.v, '+1.00%');
+  assert.equal(book.Sheets['省区订单满足率'].K4.v, '-11.11%');
+  assert.equal(book.Sheets['省区准交率'].D4.v, '-16.67%');
+  assert.equal(book.Sheets['省区准交率'].E4.v, '-50.00%');
+  assert.equal(book.Sheets['省区准交率'].F4.v, '4');
   await tab.focus();
   await page.keyboard.press('ArrowLeft');
   await expect(page.getByRole('tab', { name: '品项维度达成分析', exact: true })).toBeFocused();
@@ -293,7 +491,7 @@ async function provinceRecovery(t, reasonFailures) {
   assert.ok(
     await panel
       .locator('.wb-performance-table-wrap')
-      .nth(2)
+      .nth(3)
       .evaluate((element) => element.scrollWidth > element.clientWidth),
   );
   assert.equal(await page.evaluate(() => window.savedWrites), 0);
@@ -301,6 +499,7 @@ async function provinceRecovery(t, reasonFailures) {
     panel.getByRole('heading', { name: '省区未达成项：原因分析与改善措施' }),
   ).toBeVisible();
   await panel.locator('[data-wb-add-unmet="province"]').click();
+  await expect(page.locator('#wbUnmetEntity option').filter({ hasText: '湖北' })).toHaveCount(1);
   const option = await page.locator('#wbUnmetEntity option').nth(1).getAttribute('value');
   await page.locator('#wbUnmetEntity').selectOption(option);
   await page.locator('#wbUnmetTitleInput').fill('省区联调');
@@ -340,11 +539,34 @@ async function provinceRecovery(t, reasonFailures) {
     '郑州基地｜货龄改善跟进',
   );
   await tab.click();
+  await page.locator('#periodPickerTrigger').click();
+  await page.locator('[data-period-month="2026-09"]').click();
+  await expect(orders.locator('tbody td').nth(5)).toHaveText('9,000');
+  await expect(ontime.locator('tbody td').nth(5)).toHaveText('2');
+  await page.locator('#periodPickerTrigger').click();
+  await page.locator('[data-period-month="2026-10"]').click();
+  await page.locator('#periodPickerTrigger').click();
+  await page.locator('[data-period-week="2026-10-19"]').click();
+  await expect(orders.locator('tbody td').nth(5)).toHaveText('10,000');
+  await expect(ontime.locator('tbody td').nth(5)).toHaveText('4');
   assert.deepEqual(errors, []);
   if (process.env.PROVINCE_PREVIEW_SCREENSHOT) {
     await page.setViewportSize({ width: 1680, height: 1150 });
-    await panel.scrollIntoViewIfNeeded();
-    await panel.screenshot({ path: process.env.PROVINCE_PREVIEW_SCREENSHOT });
+    const sections = panel.locator('.wb-performance-period');
+    await sections
+      .nth(3)
+      .evaluate((element) => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const first = await sections.nth(3).boundingBox();
+    const last = await sections.nth(4).boundingBox();
+    await page.screenshot({
+      path: process.env.PROVINCE_PREVIEW_SCREENSHOT,
+      clip: {
+        x: first.x - 12,
+        y: first.y - 2,
+        width: first.width + 24,
+        height: last.y + last.height - first.y + 14,
+      },
+    });
   }
 }
 

@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
+import { achievementWorkbook } from '../prototypes/inventory-orderworkbench/achievement-workbook.mjs';
 import {
   provinceAnalysis,
   provinceAnalysisContext,
@@ -72,19 +73,164 @@ test('province tables use quantity denominators, month-to-date comparisons and a
     },
   };
   const tables = provinceAnalysis(facts).tables;
-  assert.equal(tables.length, 3);
   assert.deepEqual(
-    tables[0].rows[0].map((cell) => cell.text),
-    ['河南', '大区一', '300', '30', '10.00%', '—', '—', '—', '—', '—', '+5.00%', '-5.00%', '2.00%'],
+    tables.map((table) => table.title),
+    [
+      '省区达成汇总',
+      '省区作废率',
+      '省区改单率',
+      '省区订单满足率',
+      '省区准交率',
+      '省区改单和作废综合排名',
+    ],
   );
   assert.deepEqual(
     tables[1].rows[0].map((cell) => cell.text),
+    ['河南', '大区一', '300', '30', '10.00%', '—', '—', '—', '—', '—', '+5.00%', '-5.00%', '2.00%'],
+  );
+  assert.deepEqual(
+    tables[2].rows[0].map((cell) => cell.text),
     ['河南', '大区一', '400', '12', '3.00%', '-2.00%', '2', '4.00%'],
   );
-  assert.equal(tables[2].rows[0].length, 14);
-  assert.equal(tables[2].rows[0][2].text, '作废 300 / 改单 400');
-  assert.equal(tables[2].rows[0][13].text, '13.00%');
-  assert.match(tables[0].rows[0][4].title, /分子 30 件 \/ 分母 300 件/);
+  assert.equal(tables[5].rows[0].length, 14);
+  assert.equal(tables[5].rows[0][2].text, '作废 300 / 改单 400');
+  assert.equal(tables[5].rows[0][13].text, '13.00%');
+  assert.match(tables[1].rows[0][4].title, /分子 30 件 \/ 分母 300 件/);
+});
+
+test('province overview joins the four current metrics by province and region in month, year, previous order', () => {
+  const ready = (...rows) => ({ status: 'ready', rows });
+  const group = (province, value, region = '大区一') => ({
+    province,
+    region,
+    current: { value, denominator: 100, numerator: value, pending: 0 },
+  });
+  const facts = {
+    complete: true,
+    periods: {
+      month: period([
+        row('河南', '1', 10, 100),
+        row('河南', '2', 3, 100),
+        row('安徽', '2', 1, 100),
+      ]),
+      yearMonth: period([row('河南', '1', 15, 100), row('河南', '2', 1, 100)]),
+      previousMonth: period([row('河南', '1', 5, 100), row('河南', '2', 5, 100)]),
+    },
+    provinceMetrics: {
+      orders: {
+        month: ready(group('河南', 96), group('湖南', 91)),
+        yearMonth: ready(group('河南', 94)),
+        previousMonth: ready(group('河南', 95)),
+      },
+      ontime: {
+        month: ready(group('河南', 99), group('湖北', 98)),
+        yearMonth: ready(group('河南', 92)),
+        previousMonth: ready(group('河南', 97)),
+      },
+    },
+  };
+  const view = provinceAnalysis(facts);
+  const [summary] = provinceAnalysisContext(view).tables;
+  assert.deepEqual(
+    summary.groups.map((g) => g.label),
+    [
+      '省区',
+      '订单满足率',
+      '同比',
+      '环比',
+      '准交率',
+      '环比',
+      '改单率',
+      '同比',
+      '环比',
+      '作废率',
+      '同比',
+      '环比',
+    ],
+  );
+  assert.deepEqual(
+    summary.rows.map((r) => r[0]),
+    ['安徽', '河南', '湖北', '湖南'],
+  );
+  assert.deepEqual(summary.rows[1], [
+    '河南',
+    '96.00%',
+    '+2.00%',
+    '+1.00%',
+    '99.00%',
+    '+2.00%',
+    '3.00%',
+    '+2.00%',
+    '-2.00%',
+    '10.00%',
+    '-5.00%',
+    '+5.00%',
+  ]);
+  assert.equal(view.tables[0].rows[1][6].state, 'bad');
+  assert.equal(view.tables[0].rows[1][1].state, 'good');
+  assert.equal(summary.rows[0][1], '—');
+  assert.equal(summary.rows[2][4], '98.00%');
+  assert.equal(summary.rows[3][1], '91.00%');
+  assert.equal(summary.rows[2][6], '—');
+  facts.provinceMetrics.ontime.month = ready(group('河南', 99, '大区二'));
+  const distinct = provinceAnalysis(facts).tables[0].rows.filter((r) =>
+    r[0].text.startsWith('河南'),
+  );
+  assert.equal(distinct.length, 2);
+  assert.ok(distinct.every((r) => r[1].text === '—' || r[4].text === '—'));
+  assert.match(distinct.find((r) => r[4].text === '99.00%')[0].title, /大区二/);
+});
+
+test('province fulfillment and on-time comparisons use their own rows and units', () => {
+  const ready = (...rows) => ({ status: 'ready', rows });
+  const group = (region, value, denominator, numerator, extra = {}) => ({
+    province: '河南',
+    region,
+    current: { value, denominator, numerator, ...extra },
+  });
+  const view = provinceAnalysis({
+    complete: true,
+    periods: {},
+    provinceMetrics: {
+      orders: {
+        month: ready(
+          group('甲', 100, 30, 30, { sample: { known: 1, total: 2, unit: '组', coverage: 50 } }),
+          group('乙', null, 0, 0, { pending: 1 }),
+          group('丙', 96, 10000, 9600),
+        ),
+        yearMonth: ready(group('丙', 94, 8000, 7520), group('甲', 100, 20, 20)),
+        previousMonth: ready(group('丙', 95, 9000, 8550)),
+      },
+      ontime: {
+        month: ready(group('丙', 97.5, 200, 195, { pending: 2, sample: { value: 98.48 } })),
+        yearMonth: ready(group('丙', 95, 180, 171)),
+        previousMonth: ready(group('丙', 95, 160, 152)),
+      },
+    },
+  });
+  const [, , , orders, ontime] = provinceAnalysisContext(view).tables;
+  assert.deepEqual(orders.rows[0], [
+    '河南',
+    '丙',
+    '96.00%',
+    '+2.00%',
+    '+1.00%',
+    '10,000',
+    '+25.00%',
+    '+11.11%',
+    '400',
+    '-16.67%',
+    '-11.11%',
+  ]);
+  assert.equal(orders.rows[1][2], '100.00%*');
+  assert.equal(orders.rows[1][4], '—');
+  assert.equal(orders.rows[1][9], '—');
+  assert.ok(orders.rows[2].slice(2).every((text) => text === '—'));
+  assert.deepEqual(ontime.rows[0], ['河南', '丙', '97.50%', '+2.50%', '+2.50%', '200', '+25.00%']);
+  assert.match(view.tables[4].rows[0][2].title, /待判定.*2.*张/);
+  assert.equal(view.tables[4].rows[0][2].state, 'bad');
+  assert.equal(view.tables[3].rows[0][2].state, 'good');
+  assert.equal(view.tables[5].rows.length, 0);
 });
 
 test('ranking retains all geography groups and places unavailable scores last', () => {
@@ -100,16 +246,16 @@ test('ranking retains all geography groups and places unavailable scores last', 
     row(null, '2', 1, 100),
   );
   const result = provinceAnalysis({ complete: true, periods: { month: period(rows) } });
-  assert.equal(result.tables[0].rows.filter((row) => row[0].text === '省11').length, 2);
-  assert.equal(result.tables[2].rows.length, 15);
+  assert.equal(result.tables[1].rows.filter((row) => row[0].text === '省11').length, 2);
+  assert.equal(result.tables[5].rows.length, 15);
   assert.deepEqual(
-    result.tables[2].rows[0].slice(0, 2).map((cell) => cell.text),
+    result.tables[5].rows[0].slice(0, 2).map((cell) => cell.text),
     ['省11', '大区二'],
   );
-  assert.equal(result.tables[2].rows[0].at(-1).text, '91.00%');
+  assert.equal(result.tables[5].rows[0].at(-1).text, '91.00%');
   assert.equal(result.unrankedCount, 1);
-  assert.ok(result.tables[0].rows.some((row) => row[0].text === '省区待补全'));
-  assert.equal(result.tables[1].rows.find((row) => row[0].text === '缺改单')[4].text, '—');
+  assert.ok(result.tables[1].rows.some((row) => row[0].text === '省区待补全'));
+  assert.equal(result.tables[2].rows.find((row) => row[0].text === '缺改单')[4].text, '—');
 });
 
 test('province Agent context retains all rows without repeating large tooltip contracts', () => {
@@ -122,10 +268,11 @@ test('province Agent context retains all rows without repeating large tooltip co
   assert.equal(context.tables[0].rows.length, 60);
   assert.equal(context.tables[1].rows.length, 60);
   assert.equal(context.tables[2].rows.length, 60);
-  assert.equal(context.tables[0].rows[0][4], '1.00%');
+  assert.equal(context.tables[5].rows.length, 60);
+  assert.equal(context.tables[1].rows[0][4], '1.00%');
   assert.equal(JSON.stringify(context).includes('tooltip'), false);
   assert.ok(Buffer.byteLength(JSON.stringify(context)) < 35000);
-  assert.ok(view.tables[0].rows[0][4].title.length > 100);
+  assert.ok(view.tables[1].rows[0][4].title.length > 100);
 });
 
 test('failed cancellation and failed order counts do not hide amendment values or become zero', () => {
@@ -137,11 +284,11 @@ test('failed cancellation and failed order counts do not hide amendment values o
     periods: { month: p },
     provinceOrders: { status: 'error', code: 'COUNT_FAILED', rows: [] },
   });
-  assert.equal(result.tables[0].rows[0][4].text, '—');
-  assert.equal(result.tables[1].rows[0][4].text, '2.00%');
-  assert.equal(result.tables[1].rows[0][6].text, '—');
-  assert.match(result.tables[1].rows[0][6].title, /COUNT_FAILED/);
-  assert.equal(result.tables[2].rows.length, 1);
+  assert.equal(result.tables[1].rows[0][4].text, '—');
+  assert.equal(result.tables[2].rows[0][4].text, '2.00%');
+  assert.equal(result.tables[2].rows[0][6].text, '—');
+  assert.match(result.tables[2].rows[0][6].title, /COUNT_FAILED/);
+  assert.equal(result.tables[5].rows.length, 1);
   assert.equal(result.ordersStatus, 'error');
 });
 
@@ -256,15 +403,18 @@ test('province tables independently sort current rates and reconcile reason shar
   };
   const result = provinceAnalysis(facts);
   assert.deepEqual(
-    result.tables.map((t) => t.rows[0][0].text),
+    result.tables
+      .slice(1)
+      .filter((t) => t.rows.length)
+      .map((t) => t.rows[0][0].text),
     ['甲', '乙', '乙'],
   );
   assert.deepEqual(
-    result.tables[0].rows[0].slice(5, 10).map((c) => c.text),
+    result.tables[1].rows[0].slice(5, 10).map((c) => c.text),
     ['60.00%', '30.00%', '10.00%', '0.00%', '0.00%'],
   );
-  assert.ok(result.tables[0].rows[1].slice(5, 10).every((c) => c.text === '—'));
-  assert.equal(result.tables[2].rows.length, 2);
+  assert.ok(result.tables[1].rows[1].slice(5, 10).every((c) => c.text === '—'));
+  assert.equal(result.tables[5].rows.length, 2);
 });
 
 test('province reasons deduplicate daily/hourly copies, classify expiry and retain unknown conflicts', () => {
@@ -355,9 +505,9 @@ test('province reason reader scopes the month/base and rejects unknown quantitie
     periods: { month: period([row('河南', '1', 10, 100)]) },
     provinceReasons: { status: 'error', code: 'REASON_FAILED', rows: [] },
   });
-  assert.equal(failed.tables[0].rows[0][4].text, '10.00%');
+  assert.equal(failed.tables[1].rows[0][4].text, '10.00%');
   assert.ok(
-    failed.tables[0].rows[0]
+    failed.tables[1].rows[0]
       .slice(5, 10)
       .every((cell) => cell.text === '—' && cell.title.includes('REASON_FAILED')),
   );
@@ -472,4 +622,58 @@ test('province reasons recover a transient failure and do not retry denied or pe
     );
     assert.equal(calls, expected);
   }
+});
+
+test('province comparisons describe partial coverage in the reference period', () => {
+  const group = (sample) => ({
+    status: 'ready',
+    rows: [
+      {
+        province: '河南',
+        region: '华中',
+        current: { value: 90, denominator: 100, numerator: 90, sample },
+      },
+    ],
+  });
+  const orders = {
+    month: group(),
+    yearMonth: group({ known: 1, total: 4, unit: '组', coverage: 25 }),
+    previousMonth: group({ known: 3, total: 4, unit: '组', coverage: 75 }),
+  };
+  const { tables } = provinceAnalysis({ complete: true, periods: {}, provinceMetrics: { orders } });
+  for (const comparison of [tables[0].rows[0][2], tables[3].rows[0][3], tables[3].rows[0][6]]) {
+    assert.match(comparison.text, /[*]$/);
+    assert.match(comparison.title, /比较期.*1\/4组.*25\.0%/);
+  }
+  for (const comparison of [tables[0].rows[0][3], tables[3].rows[0][4], tables[3].rows[0][7]])
+    assert.match(comparison.title, /比较期.*3\/4组.*75\.0%/);
+});
+
+test('a failed province metric cannot silently export an empty worksheet', () => {
+  const periods = (status, rows = []) => ({
+    month: { status, rows },
+    yearMonth: { status, rows: [] },
+    previousMonth: { status, rows: [] },
+  });
+  const provinceMetrics = {
+    orders: periods('error'),
+    ontime: periods('ready', [
+      {
+        province: '河南',
+        region: '华中',
+        current: { value: 100, numerator: 1, denominator: 1, pending: 0 },
+      },
+    ]),
+  };
+  const report = () => provinceAnalysis({ complete: true, periods: {}, provinceMetrics }).tables;
+  const download = () =>
+    achievementWorkbook({
+      dimension: '省区',
+      period: '2026-09',
+      tables: report(),
+      frozenColumns: 2,
+    });
+  assert.throws(download, /省区订单满足率.*读取失败/);
+  provinceMetrics.orders = periods('ready');
+  assert.ok(download().content.length > 0);
 });

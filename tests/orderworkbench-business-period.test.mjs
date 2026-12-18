@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { ordersSql } from '../business/inventory-orderworkbench/document-queries.mjs';
+import {
+  ordersSql,
+  provinceOrdersSql,
+} from '../business/inventory-orderworkbench/document-queries.mjs';
 import { workbenchQueries } from '../business/inventory-orderworkbench/queries.mjs';
 import { nationalStockDays } from '../prototypes/inventory-orderworkbench/metric-model.mjs';
 import { missingPlanPolicySql } from '../business/inventory-orderworkbench/plan-policy.mjs';
@@ -209,6 +212,40 @@ test('normal splits sum quantities and use the final original-order shipment per
     assert.equal(
       scoped.reduce((sum, row) => sum + row.sample_demand, 0),
       80,
+    );
+    db.exec(`ALTER TABLE agents_order_execute_isontime_mi ADD COLUMN region_name DEFAULT '华中';
+      ALTER TABLE agents_order_execute_isontime_mi ADD COLUMN province_region_name DEFAULT '河南';
+      UPDATE agents_order_execute_isontime_mi SET province_region_name='山东' WHERE belong_base='华东';
+      INSERT INTO agents_order_execute_isontime_mi
+        (fromorderno,cust_code,new_material_code,belong_base,need_qty_origin,qtyshipped,executeorderno,fromorderno_month,exp_flag,order_qty_origin,pickup_point_kpi)
+      VALUES ('year','C','S','郑州',50,40,'Y','2025-11-01','否',50,'郑州'),
+        ('prev','C','S','郑州',90,90,'P','2026-10-04','否',90,'郑州'),
+        ('prev-bad','C','S','郑州',80,NULL,'N','2026-10-04','否',80,'郑州'),
+        ('later','C','S','郑州',50,0,'L','2026-11-03','否',50,'郑州'),
+        ('later','C','T','华东',60,0,'M','2026-11-15','否',60,'华东');`);
+    const province = (base) =>
+      db.prepare(provinceOrdersSql).all({
+        gea_p1: '2026-11-01',
+        gea_p2: '2026-11-12',
+        gea_p3: '2025-11-01',
+        gea_p4: '2025-11-12',
+        gea_p5: '2026-10-01',
+        gea_p6: '2026-10-12',
+        gea_p900: base,
+      });
+    const national = province('');
+    assert.equal(national.length, 4);
+    assert.equal(national.find((r) => r.province === null).demand, 100);
+    assert.equal(national.find((r) => r.period_index === 0 && r.province === '河南').shortage, 0);
+    assert.deepEqual(
+      province('郑州')
+        .sort((a, b) => a.period_index - b.period_index)
+        .map((r) => [r.province, r.records, r.invalid, r.sample_demand, r.sample_shortage]),
+      [
+        ['河南', 2, 0, 80, 10],
+        ['河南', 1, 0, 50, 10],
+        ['河南', 2, 1, 90, 0],
+      ],
     );
   } finally {
     db.close();
