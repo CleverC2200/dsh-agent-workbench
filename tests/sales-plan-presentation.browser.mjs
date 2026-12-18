@@ -294,6 +294,7 @@ async function openWorkbench(t, grouped = false, comparison) {
 
 test('empty plan months explain the account scope and disable month selection', async (t) => {
   const { page } = await openWorkbench(t, false, 'period-empty');
+  await expect(page.getByRole('button', { name: '导出月度计划报表', exact: true })).toBeDisabled();
   await expect(page.getByText('当前账号暂无可查看的销售计划', { exact: true })).toBeVisible();
   await expect(
     page.getByText('有可查看的销售计划后，可在右上角选择计划月份。', { exact: true }),
@@ -318,6 +319,7 @@ test('empty approval queues retain selectable plan months', async (t) => {
 
 test('loading plan months waits before showing the empty state', async (t) => {
   const { page } = await openWorkbench(t, false, 'period-loading');
+  await expect(page.getByRole('button', { name: '导出月度计划报表', exact: true })).toBeDisabled();
   const input = page.getByRole('combobox', { name: '销售计划周期' }).locator('input');
   await expect(input).toHaveAttribute('placeholder', '请稍候...');
   await expect(input).toBeVisible();

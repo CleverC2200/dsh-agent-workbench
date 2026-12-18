@@ -15,7 +15,7 @@ import type { GeaSalesPlanAddedSku, GeaSalesPlanDetail } from '../../contracts.t
 import { salesPlanQueueStatusText, salesPlanStatusText } from './regionalApprovalQueryModel.ts';
 import { SALES_PLAN_RETURN_CODES } from '../../salesPlanWorkflow.ts';
 import {
-  readAllSalesPlanMonthlyReport,
+  readSalesPlanMonthlyReport,
   salesPlanReportScopeDenied,
 } from './models/salesPlanMonthlyReportModel.ts';
 import { isBackendHttpError } from '../../http-error.ts';
@@ -2270,18 +2270,20 @@ const RegionalApprovalWorkbench: React.FC<{
     })();
   }, [toolCall]);
 
+  const month = liveQuery.selectedPeriodMonth;
   const exportRequestRef = useRef<AbortController | null>(null);
   const [exporting, setExporting] = useState(false);
   const exportMountedRef = useRef(true);
   useEffect(() => {
     exportMountedRef.current = true;
+    setExportFeedback(undefined);
     return () => {
       exportMountedRef.current = false;
       exportRequestRef.current?.abort();
     };
-  }, [scopedState, currentUserId, reportClient]);
+  }, [scopedState, currentUserId, reportClient, month]);
   const exportQueue = async () => {
-    if (exportRequestRef.current) return;
+    if (!month || exportRequestRef.current) return;
     const request = new AbortController();
     const timeout = AbortSignal.timeout(120_000);
     const signal = AbortSignal.any([request.signal, timeout]);
@@ -2293,7 +2295,8 @@ const RegionalApprovalWorkbench: React.FC<{
     });
     try {
       const { rows, skippedScope, omittedFacts } = await Promise.race([
-        readAllSalesPlanMonthlyReport(reportClient ?? salesPlan, {
+        readSalesPlanMonthlyReport(reportClient ?? salesPlan, {
+          month,
           signal,
           statusText: (plan) => salesPlanStatusText(plan.status, plan.planTypeCode, t),
         }),
@@ -2306,14 +2309,16 @@ const RegionalApprovalWorkbench: React.FC<{
           message: t(
             skippedScope
               ? 'common.assistantSurface.regionalApproval.exportFeedback.emptyRestricted'
-              : 'common.assistantSurface.regionalApproval.exportFeedback.emptyAll',
+              : 'common.assistantSurface.regionalApproval.exportFeedback.emptyMonth',
+            { month: formatPlanMonthLabel(month) },
           ),
         });
         return;
       }
-      await Promise.race([downloadSalesPlanMonthlyReport(rows, { signal }), cancelled]);
+      await Promise.race([downloadSalesPlanMonthlyReport(rows, { month, signal }), cancelled]);
       const messages = [
-        t('common.assistantSurface.regionalApproval.exportFeedback.successAll', {
+        t('common.assistantSurface.regionalApproval.exportFeedback.successMonth', {
+          month: formatPlanMonthLabel(month),
           count: rows.length,
         }),
       ];
@@ -2409,7 +2414,6 @@ const RegionalApprovalWorkbench: React.FC<{
 
   const now = new Date();
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  const month = liveQuery.selectedPeriodMonth;
   const timeProgress =
     orderType !== 'Z' || !month || !/^\d{4}-\d{2}$/.test(month)
       ? undefined
@@ -3687,6 +3691,7 @@ const RegionalApprovalWorkbench: React.FC<{
                   icon={<Download size={14} />}
                   onClick={() => void exportQueue()}
                   loading={exporting}
+                  disabled={!month}
                   aria-label={t('common.assistantSurface.regionalApproval.toolbar.exportAll')}
                   title={t('common.assistantSurface.regionalApproval.toolbar.exportAll')}
                 />

@@ -21,10 +21,10 @@ const spreadsheetNumber = (value: string | number): string | number => {
 
 export async function downloadSalesPlanMonthlyReport(
   rows: readonly SalesPlanMonthlyReportRow[],
-  { month, signal }: { month?: string; signal: AbortSignal },
+  { month, signal }: { month: string; signal: AbortSignal },
 ): Promise<void> {
   signal.throwIfAborted();
-  if ((month !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) || !rows.length)
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !rows.length)
     throw new SalesPlanMonthlyReportError('EMPTY_OR_INVALID_REPORT');
   const keys = new Set<string>();
   const cells = rows.map((row) => {
@@ -34,9 +34,7 @@ export async function downloadSalesPlanMonthlyReport(
         (value) =>
           typeof value !== 'string' && (typeof value !== 'number' || !Number.isFinite(value)),
       ) ||
-      typeof row[17] !== 'string' ||
-      !/^\d{4}-(0[1-9]|1[0-2])$/.test(row[17]) ||
-      (month !== undefined && row[17] !== month)
+      row[17] !== month
     )
       throw new SalesPlanMonthlyReportError('INCOMPLETE_REPORT_ROW');
     const key = JSON.stringify([row[8], row[13], row[17]]);
@@ -71,7 +69,7 @@ export async function downloadSalesPlanMonthlyReport(
   try {
     const link = document.createElement('a');
     link.href = url;
-    link.download = `月度计划报表${month ?? ''}.xlsx`;
+    link.download = '月度计划报表.xlsx';
     link.click();
   } finally {
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
