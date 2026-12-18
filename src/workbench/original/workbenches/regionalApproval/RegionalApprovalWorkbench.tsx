@@ -3333,11 +3333,12 @@ const RegionalApprovalWorkbench: React.FC<{
             onClick={() => setStageLaneOpen((open) => !open)}
           >
             <span>
-              {t('common.assistantSurface.regionalApproval.stageLaneToggle.current', {
-                stage: stageIndicatorStage
+              {t('common.assistantSurface.regionalApproval.stageLaneToggle.currentLabel')}
+              <strong>
+                {stageIndicatorStage
                   ? t(stageLabelKey(stageIndicatorStage))
-                  : t('common.assistantSurface.regionalApproval.stages.all'),
-              })}
+                  : t('common.assistantSurface.regionalApproval.stages.all')}
+              </strong>
             </span>
             {stageLaneOpen ? <Up size={12} /> : <Down size={12} />}
           </Button>

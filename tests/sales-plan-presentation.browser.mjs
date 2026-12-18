@@ -982,6 +982,7 @@ test(
     await expect(toggle).toBeVisible();
     await expect(lane).toBeHidden();
     await expect(toggle).toContainText('当前节点：城市经理审批');
+    await expect(toggle.getByText('城市经理审批', { exact: true })).toHaveCSS('font-weight', '700');
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     await expect(frame.getByTestId('regional-approval-queue-footer')).toBeVisible();
 
@@ -995,6 +996,7 @@ test(
     await expect(toggle).toContainText('当前节点：城市经理审批');
     await frame.getByTestId('regional-approval-stage-region').click();
     await expect(toggle).toContainText('当前节点：全部节点');
+    await expect(toggle.getByText('全部节点', { exact: true })).toHaveCSS('font-weight', '700');
     await frame.getByTestId('regional-approval-stage-region').click();
     await expect(toggle).toContainText('当前节点：城市经理审批');
 
