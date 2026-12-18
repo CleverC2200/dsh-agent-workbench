@@ -6,6 +6,8 @@ from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope, Scope
 
 EXCLUDED = ('N436', 'Y204')
+FC_BASE_NAMES = {'Y204': '上海分仓', 'N436': '郑州DC仓', 'A221': '重庆前置仓', 'A170': '成都分仓'}
+FC_EXCLUDED = (*EXCLUDED, *(code for code in FC_BASE_NAMES if code not in EXCLUDED), 'A540')
 MARKER = '/* inventory-branch-exclusions:N436,Y204 */'
 
 
@@ -120,5 +122,8 @@ def branch_read_scope(sql, excluded=EXCLUDED, branch_sources=False):
 
 
 def fc_warehouse_scope(sql):
-    scoped = warehouse_scope(sql).replace("('N436', 'Y204')", "('N436', 'Y204', 'A221', 'A540')").replace("('N436', 'Y204', 'A540')", "('N436', 'Y204', 'A221', 'A540')")
-    return branch_read_scope(scoped, excluded=(*EXCLUDED, 'A221', 'A540'), branch_sources=True)
+    excluded = FC_EXCLUDED
+    scoped = warehouse_scope(sql)
+    for old in (EXCLUDED, (*EXCLUDED, 'A540'), (*EXCLUDED, 'A221', 'A540')):
+        scoped = scoped.replace(str(old), str(excluded))
+    return branch_read_scope(scoped, excluded=excluded, branch_sources=True)

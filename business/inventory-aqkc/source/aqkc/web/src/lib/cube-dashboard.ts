@@ -2401,7 +2401,7 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
     }));
   const computed = aggregateDrillMetricRows(result.rows, null, orders, 'sku', null, {
     retainZeroRows: true,
-  }).map((row) => ({ ...row, turnoverGap: '-' }));
+  }).map((row) => ({ ...row, turnoverGap: '-', dailyOutbound: '-' }));
 
   const order = new Map<string, number>(
     result.facts.map((row: any, index: number) => [String(row.sku), index]),
@@ -2416,6 +2416,15 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
     row.shortageQuantity = quantity('current_shortage');
     row.allocatedQuantity = quantity('current_allocated');
     row.risk = row.warning = fact.risk ?? '-';
+    const precise = (key: string) => {
+      const value = numeric(fact[key]);
+      return value === null ? '-' : displayDailyMovement(value);
+    };
+    row.dailyOutbound = precise('daily_outbound');
+    row.dailyDemand = precise('daily_demand');
+    row.current = precise('inventory');
+    row.target = precise('final_target');
+    row.gap = precise('gap');
     const turn = numeric(fact.current_days);
     const target = numeric(fact.target_days);
     row.currentTurnover = coveredDays(turn, false);
@@ -2432,8 +2441,12 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
   return {
     table: {
       columns: sourceColumns(
-        CATEGORY_COLUMNS.filter((c) => c.key !== 'skuCount').map((c) =>
-          c.key === 'warning' ? { ...c, label: '库存状态' } : c,
+        CATEGORY_COLUMNS.filter((c) => c.key !== 'skuCount').flatMap((c) =>
+          c.key === 'dailyDemand'
+            ? [{ key: 'dailyOutbound', label: '日均出库量' }, c]
+            : c.key === 'warning'
+              ? { ...c, label: '库存状态' }
+              : c,
         ),
       ),
       rows: computed,

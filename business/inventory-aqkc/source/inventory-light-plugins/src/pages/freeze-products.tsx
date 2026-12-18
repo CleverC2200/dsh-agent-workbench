@@ -1,17 +1,19 @@
 import { readForecast } from '../read-forecast';
 import { productKey } from '../turnover-forecast';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { readTurnoverCandidates, turnoverCandidate } from '../configured-stock';
+import { readFreezeMetrics, readTurnoverCandidates, turnoverCandidate } from '../configured-stock';
 import { DataPagination } from '../dsh-ui/controls';
 import { TableLoadingRows } from '../../../../../shared/table-loading-rows';
 import './freeze-products.css';
 
 type Candidate = ReturnType<typeof turnoverCandidate>[number];
-type FreezeState = 'frozen' | 'unfrozen' | 'restricted';
+type FreezeState = 'frozen' | 'unfrozen';
 type FreezeAction = 'freeze' | 'unfreeze';
 type FreezeRow = Candidate & {
   plant?: string;
-  sapState?: FreezeState;
+  plants?: PlantStatus[];
+  forecast?: Projection extends Map<string, infer V> ? V : never;
+  sapState?: FreezeState | 'restricted';
   frozenAt?: string;
 };
 type ReadySnapshot = {
@@ -20,24 +22,35 @@ type ReadySnapshot = {
   businessDate?: string;
   threshold?: number;
   plan?: { month: string; version: string };
-  catalogMode?: true;
+  managed?: true;
+  batchId?: string;
+  issueCount?: number;
 };
 type StockItem = { base: string; sku: string };
 type PlantStatus =
-  | { plant: string; kind: 'confirmed'; code: string; canChange?: true }
+  | { plant: string; kind: 'confirmed'; code: string; canChange?: true; version?: string }
   | { plant: string; kind: 'unavailable' | 'failed' };
 type StatusRow = StockItem & { plants: PlantStatus[] };
 export type ReadSapStatus = (items: StockItem[], signal: AbortSignal) => Promise<StatusRow[]>;
-export type SapCatalog = (signal: AbortSignal) => Promise<
+type DailyResult =
+  | (ReadySnapshot & { kind: 'ready'; batchId: string; revision: string })
+  | { kind: 'same' | 'updating' | 'empty' | 'failed' };
+export type SapCatalog = ((signal: AbortSignal) => Promise<
   { visible?: boolean } & (
-    | { mode: 'turnover' }
+    | { mode: 'turnover'; managed?: true; daily?: true }
     | {
         mode: 'catalog';
         skuFilter?: string[];
         products: (StockItem & { name: string })[];
       }
   )
->;
+>) & {
+  loadDaily?: (
+    bases: string[],
+    revision: string | undefined,
+    signal: AbortSignal,
+  ) => Promise<DailyResult>;
+};
 export type ChangeSapStatus = (
   action: FreezeAction,
   item: FreezeItem & { base: string },
@@ -46,7 +59,7 @@ export type ChangeSapStatus = (
 type FreezeSnapshot =
   | (ReadySnapshot & { kind: 'ready'; batchDay: string; issueCount: number })
   | { kind: 'updating' };
-type FreezeItem = { plant: string; sku: string; base?: string };
+type FreezeItem = { plant: string; sku: string; base?: string; version?: string; batchId?: string };
 type FreezeReceipt = FreezeItem &
   (
     | { kind: 'updated' | 'unchanged'; code: '' | '04'; frozenAt?: string }
@@ -72,7 +85,7 @@ const tokens = (value: string) =>
     .split(/[、，,\s]+/u)
     .filter(Boolean);
 const snapshotPollMs = 30_000;
-const maxStatusFilterRows = 20;
+const statusBatchSize = 10;
 const timeFormat = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai',
   month: '2-digit',
@@ -84,7 +97,6 @@ const timeFormat = new Intl.DateTimeFormat('zh-CN', {
 const stateLabel: Record<FreezeState, string> = {
   frozen: '已冻结',
   unfrozen: '未冻结',
-  restricted: '其他状态',
 };
 const actionLabel: Record<FreezeAction, string> = {
   freeze: '冻结',
@@ -93,29 +105,81 @@ const actionLabel: Record<FreezeAction, string> = {
 const item = (row: FreezeRow) => (row.plant ? { plant: row.plant, sku: row.sku } : undefined);
 const keyOf = (value: { plant?: string; sku: string }) => JSON.stringify([value.plant, value.sku]);
 const stockKey = ({ base, sku }: StockItem) => JSON.stringify([base, sku]);
-const sapState = (code: string): FreezeState =>
-  code === '04' ? 'frozen' : code === '' ? 'unfrozen' : 'restricted';
+function sapState(plant: PlantStatus) {
+  if (plant.kind !== 'confirmed') return;
+  if (plant.code === '') return 'unfrozen';
+  if (plant.code === '04') return 'frozen';
+}
+function matchesStatus(status: StatusRow | undefined, filter: Filters['state']) {
+  const plants = status?.plants;
+  if (!plants?.length || !plants.every((plant) => sapState(plant) !== undefined)) return false;
+  return !filter || plants.some((plant) => sapState(plant) === filter);
+}
 export function freezeGroups(row: StockItem, plants: PlantStatus[] = []) {
   const groups = new Map<FreezeAction, FreezeItem[]>();
   const seen = new Set<string>();
   for (const plant of plants) {
-    if (
-      plant.kind !== 'confirmed' ||
-      !plant.canChange ||
-      (plant.code !== '' && plant.code !== '04') ||
-      seen.has(plant.plant)
-    )
+    if (plant.kind === 'confirmed' && plant.version && plant.code === '04' && !plant.canChange)
+      continue;
+    if (plant.kind !== 'confirmed' || !plant.canChange || !sapState(plant) || seen.has(plant.plant))
       return [];
     seen.add(plant.plant);
     const action = plant.code === '04' ? 'unfreeze' : 'freeze';
     const items = groups.get(action) ?? [];
-    items.push({ base: row.base, sku: row.sku, plant: plant.plant });
+    items.push({
+      base: row.base,
+      sku: row.sku,
+      plant: plant.plant,
+      ...(plant.version ? { version: plant.version } : {}),
+    });
     groups.set(action, items);
   }
   return Array.from(groups, ([action, items]) => ({ action, items }));
 }
 
 type Projection = Awaited<ReturnType<typeof readForecast>>;
+function useInventoryPage(page?: ReadySnapshot) {
+  const [state, setState] = useState<{
+    source: ReadySnapshot;
+    result?: ReadySnapshot;
+    error?: string;
+  }>();
+  const [revision, retry] = useState(0);
+  useEffect(() => {
+    if (!page?.batchId) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+      setState({ source: page, error: '库存指标读取超时' });
+    }, 35000);
+    readFreezeMetrics(page.rows, controller.signal)
+      .then(
+        (result) => {
+          if (!controller.signal.aborted) setState({ source: page, result });
+        },
+        () => {
+          if (!controller.signal.aborted) setState({ source: page, error: '库存指标读取失败' });
+        },
+      )
+      .finally(() => clearTimeout(timer));
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [page, revision]);
+  const active = state?.source === page ? state : undefined;
+  return {
+    result: active?.result,
+    error: active?.error,
+    retry: () => {
+      setState(undefined);
+      retry((n) => n + 1);
+    },
+  };
+}
+
+const daysText = (value: number | null | undefined) => (value == null ? '—' : value.toFixed(1));
+
 function useForecast(data?: ReadySnapshot) {
   const [state, setState] = useState<{
     source: ReadySnapshot;
@@ -152,34 +216,69 @@ function useForecast(data?: ReadySnapshot) {
     retry: () => retry((n) => n + 1),
   };
 }
+function turnoverIssues(row: Candidate, outbound = false) {
+  const reasons: string[] = [];
+  if (row.days == null) {
+    if (row.inventory == null) reasons.push('缺库存记录');
+    if (row.demand == null) reasons.push(outbound ? '缺日均出库数据' : '缺有效需求计划');
+    else if (row.demand === 0) reasons.push(outbound ? '日均出库为零' : '日均需求为零');
+    if (!reasons.length) reasons.push('当前周转天数缺失');
+  }
+  if (row.targetDays == null) {
+    if (row.target == null) reasons.push('缺目标库存');
+    else if (!outbound) reasons.push('目标日均计划量无效');
+  }
+  return reasons;
+}
+
 function ForecastChart({
   row,
+  outbound,
   projection,
 }: {
   row: FreezeRow;
+  outbound: boolean;
   projection: ReturnType<typeof useForecast>;
 }) {
   const details = useRef<HTMLDialogElement>(null);
   const title = useId();
+  const issues = turnoverIssues(row, outbound);
   const future = projection.state?.result?.get(productKey(row));
   const values = [row.days, ...(future?.slice(0, 3).map((d) => d.days) ?? [null, null, null])];
   const max = Math.max(1, ...values.map((v) => v ?? 0));
+  const missing = values.every((value) => value == null) && issues.length > 0;
   return (
     <>
       <button
         type="button"
         className="freeze-days"
         aria-haspopup="dialog"
-        aria-label={row.base + ' ' + row.sku + ' 查看未来10天周转预测'}
+        aria-label={
+          row.base +
+          ' ' +
+          row.sku +
+          ' 查看未来10天周转预测' +
+          (missing ? '，' + issues.join('、') : '')
+        }
         onClick={() => details.current?.showModal()}
       >
-        {['当前', '未来1天', '未来2天', '未来3天'].map((label, i) => (
-          <span key={label}>
-            <b>{format(values[i])}</b>
-            <i aria-hidden="true" style={{ height: Math.max(0, (22 * (values[i] ?? 0)) / max) }} />
-            {label}
+        {missing ? (
+          <span className="freeze-missing">
+            {issues.slice(0, 2).join(' · ')}
+            <small>查看明细</small>
           </span>
-        ))}
+        ) : (
+          ['当前', '未来1天', '未来2天', '未来3天'].map((label, i) => (
+            <span key={label}>
+              <b>{i === 0 && outbound ? daysText(values[i]) : format(values[i])}</b>
+              <i
+                aria-hidden="true"
+                style={{ height: Math.max(0, (22 * (values[i] ?? 0)) / max) }}
+              />
+              {label}
+            </span>
+          ))
+        )}
       </button>
       {projection.state?.error && (
         <button type="button" onClick={projection.retry}>
@@ -196,8 +295,22 @@ function ForecastChart({
           </button>
         </div>
         <p>
-          {row.name} · 当前库存 {format(row.inventory)} 件 · 当前周转 {format(row.days)} 天
+          {row.name} · 当前库存 {format(row.inventory)} 件 · 当前周转{' '}
+          {outbound ? daysText(row.days) : format(row.days)} 天
         </p>
+        {issues.length > 0 && <p>无法计算的原因 · {issues.join('、')}</p>}
+        {outbound && (
+          <p>
+            {row.version && '本基地' + row.version + '版 · '}日均出库量 {format(row.demand)}{' '}
+            件/天，按日均计划与近30天日均发货（含50%调拨出库）各占一半计算。当前周转和目标天数分别用当前库存和最终目标库存除以日均出库量。
+          </p>
+        )}
+        {!outbound && row.version && row.monthlyDemand != null && (
+          <p>
+            本基地{row.version}版 · 月度需求加 50% 调拨需求 {format(row.monthlyDemand)} 件 ÷{' '}
+            {row.planDays} 天 = 日均需求 {format(row.demand)} 件/天
+          </p>
+        )}
         {!future ? (
           projection.state?.error ? (
             <p role="alert">
@@ -212,11 +325,17 @@ function ForecastChart({
         ) : (
           <>
             <p>
-              当前和预测均使用对应计划版本的日均计划量。按 SAP
+              {outbound ? '未来预测的日均需求按' : '当前和预测的日均需求均按'}（月度需求计划量 +
+              调拨需求计划量 × 50%）÷ 计划月自然天数计算。按 SAP
               基本完成日计排产，现有调入基地的在途总量仅在第 1
               天计入，后续逐日结转。缺少计划、日均计划量为零或净库存为负时不显示周转天数。
             </p>
-            <div className="forecast-grid">
+            <div
+              className="forecast-grid"
+              role="region"
+              aria-label="未来十天预测明细，可横向滚动"
+              tabIndex={0}
+            >
               <table aria-label="未来十天预测明细">
                 <thead>
                   <tr>
@@ -256,21 +375,16 @@ function ForecastChart({
     </>
   );
 }
-function SapStatusCell({ status, failed }: { status?: StatusRow; failed?: boolean }) {
-  if (!status) return failed ? '查询失败' : '查询中';
-  if (!status.plants.length) return '无可核实工厂';
-  return status.plants.map((plant) => (
-    <div key={plant.plant}>
-      {plant.plant}{' '}
-      {plant.kind === 'confirmed'
-        ? plant.code && plant.code !== '04'
-          ? `其他状态（${plant.code}）`
-          : stateLabel[sapState(plant.code)]
-        : plant.kind === 'unavailable'
-          ? '查询服务未配置'
-          : '查询失败'}
-    </div>
-  ));
+function SapStatusCell({ status }: { status?: StatusRow }) {
+  return status?.plants.map((plant) => {
+    const state = sapState(plant);
+    return state ? (
+      <div key={plant.plant}>
+        {plant.plant} {stateLabel[state]}
+        {plant.kind === 'confirmed' && plant.version && !plant.canChange ? '（只读）' : ''}
+      </div>
+    ) : null;
+  });
 }
 
 export function FreezeProducts({
@@ -297,23 +411,27 @@ export function FreezeProducts({
     snapshot && (!('kind' in snapshot) || snapshot.kind === 'ready') ? snapshot : undefined;
   const batch = data && 'batchDay' in data ? data : undefined;
   const [error, setError] = useState('');
+  const [batchMessage, setBatchMessage] = useState('');
+  const [sync, syncNow] = useState(0);
   const [sapRead, setSapRead] = useState<{
     data: ReadySnapshot;
     rows: ReadonlyMap<string, StatusRow>;
     failed?: boolean;
+    retry?: StockItem[];
   }>();
   const [attempt, setAttempt] = useState(0);
   const [base, setBase] = useState('');
   const [state, setState] = useState<FreezeState | ''>('');
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState<string[]>([]);
   const [filters, setFilters] = useState(emptyFilters);
+  const [checked, setChecked] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(10);
   const [pending, setPending] = useState<{
     action: FreezeAction;
     items: FreezeItem[];
     batchDay: string;
+    source?: ReadySnapshot;
   }>();
   const [writing, setWriting] = useState(false);
   const writingRef = useRef(false);
@@ -322,8 +440,9 @@ export function FreezeProducts({
   const dialog = useRef<HTMLDialogElement>(null);
   const dialogTitle = useId();
   const dialogDescription = useId();
-  const suggestionsId = useId();
+  const scroll = useRef<HTMLDivElement>(null);
   const queryId = useId();
+  const summaryId = useId();
   useEffect(() => {
     if (pending && !dialog.current?.open) dialog.current?.showModal();
   }, [pending]);
@@ -343,9 +462,14 @@ export function FreezeProducts({
       deadline = setTimeout(() => {
         controller.abort();
         setSnapshot(undefined);
+        setBatchMessage('');
+        setPending(undefined);
+        if (dialog.current?.open) dialog.current.close('cancel');
         setError(label + '读取超时，请重新读取');
       }, 35000);
     };
+    let daily = false;
+    let revision: string | undefined;
     const load = async () => {
       try {
         let next: ReadySnapshot | FreezeSnapshot;
@@ -355,9 +479,39 @@ export function FreezeProducts({
           const settings = sapCatalog && (await sapCatalog(controller.signal));
           controller.signal.throwIfAborted();
           if (!settings?.visible) throw Error('当前账号无权查看周转天数冻结产品');
+          if (settings.mode === 'turnover' && settings.daily) {
+            daily = true;
+            startStage('冻结清单');
+            if (!sapCatalog?.loadDaily) throw Error('请更新公司插件');
+            const result = await sapCatalog.loadDaily(scope, revision, controller.signal);
+            controller.signal.throwIfAborted();
+            if (result.kind === 'same') return;
+            setPending(undefined);
+            if (dialog.current?.open) dialog.current.close('cancel');
+            setChecked([]);
+            setError('');
+            if (result.kind === 'ready') {
+              if (!revision) setPage(1);
+              revision = result.revision;
+              setBatchMessage('');
+              setSnapshot({ ...result, managed: true });
+            } else {
+              revision = undefined;
+              setSnapshot(undefined);
+              setBatchMessage(
+                result.kind === 'updating'
+                  ? '正在核对 SAP 状态，处理完成后自动显示清单。'
+                  : result.kind === 'empty'
+                    ? '暂无已完成批次。'
+                    : '本次批次未完成，操作已暂停，请联系管理员。',
+              );
+            }
+            return;
+          }
           startStage('库存汇总批次');
           const stock = await readTurnoverCandidates(scope, controller.signal, {
             onStockRead: () => startStage('冻结产品明细'),
+            managed: settings.mode === 'turnover' && settings.managed,
             includeBelowThreshold: settings.mode === 'catalog',
             skuFilter: settings.mode === 'catalog' ? settings.skuFilter : undefined,
           });
@@ -373,25 +527,37 @@ export function FreezeProducts({
             const stockByProduct = new Map(stock.rows.map((row) => [stockKey(row), row]));
             next = {
               ...stock,
-              catalogMode: true,
+              managed: true,
+              threshold: undefined,
               rows: catalog.products.flatMap((product) => {
                 const row = stockByProduct.get(stockKey(product));
                 return row ? [{ ...row, name: product.name }] : [];
               }),
             };
-          } else next = stock;
+          } else
+            next =
+              settings.mode === 'turnover' && settings.managed
+                ? { ...stock, managed: true }
+                : stock;
         }
         if (controller.signal.aborted) return;
+        if (!operations) setPage(1);
         setSnapshot(next);
         setError('');
       } catch (reason) {
         if (controller.signal.aborted) return;
+        revision = undefined;
+        setPending(undefined);
+        if (dialog.current?.open) dialog.current.close('cancel');
+        setBatchMessage('');
         setSnapshot(undefined);
         setError(
           reason instanceof Error && reason.message.trim() ? reason.message : '库存明细读取失败',
         );
       } finally {
         clearTimeout(deadline);
+        if (daily && !controller.signal.aborted)
+          timer = setTimeout(() => void load(), revision ? snapshotPollMs : 10000);
       }
       if (operations) timer = setTimeout(() => void load(), snapshotPollMs);
     };
@@ -401,7 +567,7 @@ export function FreezeProducts({
       clearTimeout(deadline);
       clearTimeout(timer);
     };
-  }, [baseKey, attempt, operations, readRevision, sapCatalog, writing]);
+  }, [baseKey, attempt, operations, readRevision, sapCatalog, writing, sync]);
   const exactSkus = useMemo(
     () =>
       new Set(
@@ -424,136 +590,195 @@ export function FreezeProducts({
     [data, exactSkus, filters],
   );
   const useLiveStatus = !!readSapStatus && !operations;
-  const statuses = sapRead?.data === data ? sapRead : undefined;
-  const statusScopeTooBroad =
-    useLiveStatus && !!filters.state && matchingRows.length > maxStatusFilterRows;
-  const rows = useMemo(
+  const saved = useMemo<typeof sapRead>(
     () =>
-      !filters.state || statusScopeTooBroad
-        ? matchingRows
-        : matchingRows.filter((row) =>
-            useLiveStatus
-              ? statuses?.rows
-                  .get(stockKey(row))
-                  ?.plants.some(
-                    (plant) => plant.kind === 'confirmed' && sapState(plant.code) === filters.state,
-                  )
-              : row.sapState === filters.state,
-          ),
-    [matchingRows, filters.state, useLiveStatus, statuses, statusScopeTooBroad],
+      data?.batchId
+        ? {
+            data,
+            rows: new Map(
+              data.rows.map((r) => [
+                stockKey(r),
+                { base: r.base, sku: r.sku, plants: r.plants ?? [] },
+              ]),
+            ),
+          }
+        : undefined,
+    [data],
   );
+  const statuses = saved ?? (sapRead?.data === data ? sapRead : undefined);
+  const candidates = useMemo(
+    () => new Map(matchingRows.map((row) => [stockKey(row), row])),
+    [matchingRows],
+  );
+  const { rows, unread, uncertain } = useMemo(() => {
+    const unread: StockItem[] = [];
+    const uncertain: StockItem[] = [];
+    if (!useLiveStatus) {
+      const rows = matchingRows.filter(
+        (row) =>
+          (row.sapState === 'frozen' || row.sapState === 'unfrozen') &&
+          (!filters.state || filters.state === row.sapState),
+      );
+      return { rows, unread, uncertain };
+    }
+    const rows: FreezeRow[] = [];
+    for (const [key, row] of candidates) {
+      if (!statuses?.rows.has(key)) unread.push(row);
+    }
+    for (const [key, status] of statuses?.rows ?? []) {
+      const row = candidates.get(key);
+      if (!row) continue;
+      if (!status.plants.length || status.plants.some((plant) => plant.kind !== 'confirmed'))
+        uncertain.push(row);
+      else if (matchesStatus(status, filters.state)) rows.push(row);
+    }
+    return { rows, unread, uncertain };
+  }, [candidates, matchingRows, filters.state, useLiveStatus, statuses]);
+  const remaining = unread.length > 0;
+  const hasNext = rows.length > page * size;
+  const retryItems = statuses?.retry;
+  const statusPending = (remaining || !!retryItems?.length) && !statuses?.failed && !writing;
+  const fillingPage = statusPending && remaining && rows.length < page * size;
+  const retryStatus = () => {
+    if (!statuses || writing || pending || statusPending) return;
+    setChecked([]);
+    setSapRead({
+      ...statuses,
+      failed: false,
+      retry: statuses.retry ?? (remaining ? undefined : uncertain),
+    });
+  };
   const pageNumber = Math.min(page, Math.max(1, Math.ceil(rows.length / size)));
-  const visibleRows = useMemo(
+  const pageRows = useMemo(
     () => rows.slice((pageNumber - 1) * size, pageNumber * size),
     [rows, pageNumber, size],
   );
-  const projection = useForecast(data?.catalogMode ? data : undefined);
-  const requestedStatuses = filters.state && !statusScopeTooBroad ? matchingRows : visibleRows;
-  const statusPending =
-    useLiveStatus &&
-    !statuses?.failed &&
-    requestedStatuses.some((row) => !statuses?.rows.has(stockKey(row)));
-  const latestStatus = useRef(sapRead);
   useEffect(() => {
-    latestStatus.current = sapRead;
-  }, [sapRead]);
+    if (scroll.current) scroll.current.scrollTop = 0;
+  }, [pageNumber, size, filters]);
+  const forecastKeys =
+    data?.managed && pageRows.length ? JSON.stringify(pageRows.map(stockKey)) : undefined;
+  const forecastPage = useMemo(() => {
+    if (!data || !forecastKeys) return;
+    const keys = new Set<string>(JSON.parse(forecastKeys));
+    return { ...data, rows: data.rows.filter((row) => keys.has(stockKey(row))) };
+  }, [data, forecastKeys]);
+  const [settledPage, setSettledPage] = useState<ReadySnapshot>();
   useEffect(() => {
-    if (!data || !readSapStatus || operations || !requestedStatuses.length) return;
-    const snapshot = data;
-    const query = readSapStatus;
+    if (!fillingPage || !forecastPage) return;
+    const timer = setTimeout(() => setSettledPage(forecastPage), 600);
+    return () => clearTimeout(timer);
+  }, [forecastPage, fillingPage]);
+  const metrics = useInventoryPage(forecastPage);
+  const outbound = !!data?.batchId;
+  const visibleRows = outbound ? (metrics.result?.rows ?? []) : pageRows;
+  const metricsLoading = outbound && pageRows.length > 0 && !metrics.result && !metrics.error;
+  const projection = useForecast(
+    outbound
+      ? metrics.result
+      : fillingPage && settledPage !== forecastPage
+        ? undefined
+        : forecastPage,
+  );
+  useEffect(() => {
+    if (!data || data.batchId || !readSapStatus || !statusPending) return;
     const controller = new AbortController();
-    const cache = latestStatus.current;
-    const cached = cache?.data === snapshot ? cache.rows : undefined;
-    const missing = requestedStatuses.filter((row) => !cached?.has(stockKey(row)));
-    setSapRead((current) => ({
-      data,
-      rows: current?.data === data ? current.rows : new Map(),
-    }));
+    const items = (retryItems ?? unread)
+      .slice(0, statusBatchSize)
+      .map(({ base, sku }) => ({ base, sku }));
     const fail = () => {
       if (controller.signal.aborted) return;
       controller.abort();
-      setSapRead((current) => ({
-        data: snapshot,
-        rows: current?.data === snapshot ? current.rows : new Map(),
-        failed: true,
-      }));
+      setSapRead({ data, rows: statuses?.rows ?? new Map(), failed: true, retry: retryItems });
     };
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    async function read() {
+    const timeout = setTimeout(fail, 30000);
+    const read = async () => {
       try {
-        for (let offset = 0; offset < missing.length; offset += 10) {
-          const items = missing.slice(offset, offset + 10).map(({ base, sku }) => ({ base, sku }));
-          timeout = setTimeout(fail, 30000);
-          const results = await query(items, controller.signal);
-          clearTimeout(timeout);
-          if (!items.every((item) => results.some((row) => stockKey(row) === stockKey(item))))
-            throw Error('SAP 状态返回不完整');
-          controller.signal.throwIfAborted();
-          setSapRead((current) => ({
-            data: snapshot,
-            rows: new Map([
-              ...(current?.data === snapshot ? current.rows : []),
-              ...results.map((row) => [stockKey(row), row] as const),
-            ]),
-          }));
+        const results = await readSapStatus(items, controller.signal);
+        controller.signal.throwIfAborted();
+        const received = new Map<string, StatusRow>();
+        for (const row of results) {
+          const key = stockKey(row);
+          if (
+            !items.some((item) => stockKey(item) === key) ||
+            received.has(key) ||
+            !Array.isArray(row.plants)
+          )
+            throw Error('SAP 状态返回范围异常');
+          received.set(key, row);
         }
+        const next = new Map(statuses?.rows);
+        for (const item of items) {
+          const key = stockKey(item);
+          next.set(key, received.get(key) ?? { ...item, plants: [] });
+        }
+        const retry = retryItems?.slice(items.length);
+        setSapRead({ data, rows: next, retry: retry?.length ? retry : undefined });
       } catch {
         fail();
       } finally {
         clearTimeout(timeout);
       }
-    }
+    };
     void read();
     return () => {
       controller.abort();
       clearTimeout(timeout);
     };
-  }, [data, readSapStatus, operations, requestedStatuses]);
-  const suggestions = useMemo(
-    () =>
-      [
-        ...new Set(
-          (data?.rows ?? [])
-            .filter(
-              (row) =>
-                (!base || row.base === base) &&
-                row.sku.includes(query.trim().toUpperCase()) &&
-                !selected.includes(row.sku),
-            )
-            .map((row) => row.sku),
-        ),
-      ].slice(0, 30),
-    [data, base, query, selected],
-  );
-  const choose = (values: string[]) => {
-    const next = [...new Set([...selected, ...values])];
-    setSelected(next);
-    setQuery('');
-    return next;
-  };
-  const loading = bases.length ? !data && !error : scopeLoading;
+  }, [data, readSapStatus, statusPending, unread, statuses, retryItems]);
+  const skus = [...new Set(tokens(query))];
+  const loading =
+    metricsLoading || (bases.length ? !data && !error && !batchMessage : scopeLoading);
+  const showBatch = Boolean(data?.managed && changeSapStatus && useLiveStatus);
+  const skusChanged =
+    skus.length !== filters.skus.length || skus.some((sku, i) => sku !== filters.skus[i]);
+  const filtersChanged = skusChanged || base !== filters.base || state !== filters.state;
+  const batchDisabled = writing || statuses?.failed || filtersChanged || !!retryItems;
+  const eligible = new Map<string, ReturnType<typeof freezeGroups>>();
+  if (showBatch && !batchDisabled) {
+    for (const row of visibleRows) {
+      const key = stockKey(row);
+      const groups = freezeGroups(row, statuses?.rows.get(key)?.plants);
+      if (groups.length) eligible.set(key, groups);
+    }
+  }
+  const selected = checked.filter((key) => eligible.has(key));
+  const selectedItems: Record<FreezeAction, FreezeItem[]> = { freeze: [], unfreeze: [] };
+  for (const key of selected) {
+    for (const group of eligible.get(key) ?? []) selectedItems[group.action].push(...group.items);
+  }
+  const selectAll = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAll.current)
+      selectAll.current.indeterminate = selected.length > 0 && selected.length < eligible.size;
+  }, [selected.length, eligible.size, showBatch]);
+  useEffect(() => {
+    setChecked([]);
+  }, [data, filters, pageNumber, size, filtersChanged, writing]);
   const batchItems = (batch?.rows ?? [])
     .filter(
       (row) =>
-        (!base || row.base === base) && selected.includes(row.sku) && row.sapState === 'frozen',
+        (!filters.base || row.base === filters.base) &&
+        filters.skus.includes(row.sku) &&
+        row.sapState === 'frozen',
     )
     .flatMap((row) => item(row) ?? []);
   const reset = () => {
     setBase('');
     setQuery('');
-    setSelected([]);
     setState('');
+    if (filters.skus.length || statuses?.failed || retryItems) setSapRead(undefined);
     setFilters(emptyFilters);
     setPage(1);
   };
   const confirm = (action: FreezeAction, items: FreezeItem[]) => {
     if (writingRef.current || !items.length) return;
     const batchDay = batch?.batchDay ?? (changeSapStatus && data?.date);
-    if (batchDay) setPending({ action, items, batchDay });
+    if (batchDay) setPending({ action, items, batchDay, source: data?.managed ? data : undefined });
   };
-  const apply = async ({ action, items, batchDay }: NonNullable<typeof pending>) => {
+  const apply = async ({ action, items, batchDay, source }: NonNullable<typeof pending>) => {
     if ((!operations && !changeSapStatus) || writingRef.current) return;
-    if ((batch?.batchDay ?? data?.date) !== batchDay) {
+    if ((batch?.batchDay ?? data?.date) !== batchDay || (source && source !== data)) {
       setFailures(['冻结清单已换批，请按当前清单重新选择。']);
       return;
     }
@@ -562,28 +787,42 @@ export function FreezeProducts({
     setNotice('');
     setFailures([]);
     try {
-      const receipts = operations
+      const receipts: FreezeReceipt[] = operations
         ? await operations.change({ batchDay, action, items })
-        : await Promise.all(
-            items.map(async ({ base, plant, sku }): Promise<FreezeReceipt> => {
-              try {
-                if (!base || !changeSapStatus) throw Error('缺少 SAP 工厂授权');
-                return await changeSapStatus(
-                  action,
-                  { base, plant, sku },
-                  AbortSignal.timeout(20000),
-                );
-              } catch (error) {
-                return {
-                  kind: 'failed',
-                  plant,
-                  sku,
-                  message: error instanceof Error ? error.message : 'SAP 未返回结果',
-                };
-              }
-            }),
+        : [];
+      if (!operations) {
+        for (let start = 0; start < items.length; start += 4) {
+          const results = await Promise.all(
+            items
+              .slice(start, start + 4)
+              .map(async ({ base, plant, sku, version }): Promise<FreezeReceipt> => {
+                try {
+                  if (!base || !changeSapStatus) throw Error('缺少 SAP 工厂授权');
+                  return await changeSapStatus(
+                    action,
+                    {
+                      base,
+                      plant,
+                      sku,
+                      ...(data?.batchId ? { batchId: data.batchId, version } : {}),
+                    },
+                    AbortSignal.timeout(30000),
+                  );
+                } catch (error) {
+                  return {
+                    kind: 'failed',
+                    plant,
+                    sku,
+                    message: error instanceof Error ? error.message : 'SAP 未返回结果',
+                  };
+                }
+              }),
           );
-      if (!operations) setSapRead(undefined);
+          receipts.push(...results);
+        }
+        setSapRead(undefined);
+        if (data?.batchId) setSnapshot(undefined);
+      }
       const byItem = new Map(receipts.map((receipt) => [keyOf(receipt), receipt]));
       const nextFailures = items.flatMap((entry) => {
         const receipt = byItem.get(keyOf(entry));
@@ -630,14 +869,21 @@ export function FreezeProducts({
     }
   };
   const search = () => {
+    if (data?.batchId) syncNow((n) => n + 1);
     if (!data && !operations) {
       setError('');
       setAttempt((current) => current + 1);
     }
-    setSapRead(undefined);
-    setFilters({ base, skus: choose(tokens(query)), state });
+    if (skusChanged || !filtersChanged || statuses?.failed || retryItems) setSapRead(undefined);
+    setFilters({ base, skus, state });
     setPage(1);
   };
+  if (batchMessage)
+    return (
+      <section className="freeze-products" aria-label="周转天数冻结产品清单">
+        <p role="status">{batchMessage}</p>
+      </section>
+    );
   return (
     <section className="freeze-products" aria-label="周转天数冻结产品清单">
       <div role="search" aria-label="冻结产品筛选">
@@ -658,28 +904,23 @@ export function FreezeProducts({
             id={queryId}
             name="sku"
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                search();
-              }
+              if (
+                event.key !== 'Enter' ||
+                event.nativeEvent.isComposing ||
+                event.nativeEvent.keyCode === 229
+              )
+                return;
+              event.preventDefault();
+              search();
             }}
+            autoComplete="off"
             autoCapitalize="none"
             spellCheck={false}
-            list={suggestionsId}
             value={query}
-            placeholder="支持输入多个sku或以、隔开输入"
-            onChange={(e) => {
-              const value = e.target.value;
-              if (suggestions.includes(value) || /[、，,\s]$/u.test(value)) choose(tokens(value));
-              else setQuery(value);
-            }}
+            placeholder="多个 SKU 用逗号隔开"
+            onChange={(event) => setQuery(event.target.value)}
           />
         </div>
-        <datalist id={suggestionsId}>
-          {suggestions.map((sku) => (
-            <option key={sku} value={sku} />
-          ))}
-        </datalist>
         <label>
           状态
           <select
@@ -687,13 +928,7 @@ export function FreezeProducts({
             value={state}
             onChange={(event) => {
               const value = event.target.value;
-              if (
-                value === '' ||
-                value === 'frozen' ||
-                value === 'unfrozen' ||
-                value === 'restricted'
-              )
-                setState(value);
+              if (value === '' || value === 'frozen' || value === 'unfrozen') setState(value);
             }}
           >
             <option value="">全部状态</option>
@@ -710,68 +945,77 @@ export function FreezeProducts({
         <button type="button" onClick={reset}>
           重置
         </button>
-        {selected.length > 1 && !data?.catalogMode && (
+        {showBatch &&
+          (['freeze', 'unfreeze'] as const).map((action) => (
+            <button
+              key={action}
+              type="button"
+              className="freeze-action"
+              data-action={action}
+              disabled={!selectedItems[action].length}
+              onClick={() => confirm(action, selectedItems[action])}
+            >
+              批量{actionLabel[action]}
+            </button>
+          ))}
+        {filters.skus.length > 1 && !data?.managed && (
           <button
             type="button"
-            disabled={!operations || !batchItems.length || writing}
+            disabled={!operations || !batchItems.length || writing || filtersChanged}
             onClick={() => confirm('unfreeze', batchItems)}
           >
             批量解冻
           </button>
         )}
       </div>
-      {selected.length > 0 && (
-        <div className="freeze-chips">
-          {selected.map((sku) => (
-            <button
-              key={sku}
-              type="button"
-              aria-label={'移除 ' + sku}
-              onClick={() => setSelected(selected.filter((value) => value !== sku))}
-            >
-              {sku} ×
-            </button>
-          ))}
-        </div>
+      {data && (
+        <p id={summaryId}>
+          {outbound ? (
+            <>
+              SAP 清单 {data.businessDate ?? data.date}
+              {metrics.result && (
+                <>
+                  {' '}
+                  · 库存快照 {metrics.result.date} · 计划 {metrics.result.plan?.month.slice(0, 7)}{' '}
+                  {metrics.result.plan?.version}
+                </>
+              )}
+            </>
+          ) : (
+            <>库存快照 {data.date}</>
+          )}
+          {!outbound && data.plan && (
+            <>
+              {' '}
+              · 计划 {data.plan.month.slice(0, 7)} {data.plan.version}
+            </>
+          )}
+          {!outbound && data.threshold != null && (
+            <>
+              {' '}
+              · {data.businessDate} 展望周转 ≥ {data.threshold} 天，含周转缺失项。
+            </>
+          )}
+          {!data.managed && (operations ? ' · SAP 冻结和解冻记录' : ' · SAP 状态只读查询')}
+          {!!data.batchId && !!data.issueCount && ` · ${data.issueCount} 条工厂物料待核对`}
+          {!!batch?.issueCount && ` · ${batch.issueCount} 条候选物料处理失败`}
+        </p>
       )}
-      <p>
-        {data && <>库存快照 {data.date} · </>}
-        {data?.plan && (
-          <>
-            计划 {data.plan.month.slice(0, 7)} {data.plan.version} ·{' '}
-          </>
-        )}
-        {data?.threshold != null && !data.catalogMode && (
-          <>
-            {data.businessDate} 展望周转 ≥ {data.threshold} 天，含周转缺失项。{' '}
-          </>
-        )}
-        {data?.catalogMode
-          ? '显示当前账号可查询的 SAP 产品清单。'
-          : operations
-            ? 'SAP 冻结和解冻记录'
-            : 'SAP 状态只读查询。'}
-        {!!batch?.issueCount && ` · ${batch.issueCount} 条候选物料处理失败`}
-      </p>
       <div role="status">
-        {notice && <p>{notice}</p>}
-        {statusScopeTooBroad && (
-          <p>请缩小范围至 {maxStatusFilterRows} 条以内，再按 SAP 状态筛选。</p>
-        )}
-        {statusPending && (
+        {metrics.error && (
           <p>
-            <progress aria-label="正在查询 SAP 状态" /> 正在查询 SAP 状态
+            {metrics.error}{' '}
+            <button type="button" onClick={metrics.retry}>
+              重试
+            </button>
           </p>
         )}
-        {statuses?.failed && <p>SAP 状态查询失败，可重新点击查询。</p>}
-        {filters.state &&
-          !statusScopeTooBroad &&
-          !statusPending &&
-          requestedStatuses.some((row) => {
-            const plants = statuses?.rows.get(stockKey(row))?.plants;
-            return !plants?.length || plants.some((plant) => plant.kind !== 'confirmed');
-          }) &&
-          useLiveStatus && <p>部分 SAP 状态无法确认，筛选结果仅含已确认的匹配项。</p>}
+        {notice && <p>{notice}</p>}
+        {showBatch && selected.length > 0 && <p>本页已选 {selected.length} 行</p>}
+        {statuses?.failed && <p>SAP 状态查询中断，已保留查询结果。</p>}
+        {!remaining && !rows.length && uncertain.length > 0 && !statuses?.failed && (
+          <p>暂无匹配产品，仍有 {uncertain.length} 条 SAP 状态待核实。</p>
+        )}
       </div>
       {failures.length > 0 && (
         <div role="alert">
@@ -784,22 +1028,23 @@ export function FreezeProducts({
         </div>
       )}
       <div
+        ref={scroll}
         className="freeze-scroll"
         tabIndex={0}
         role="region"
         aria-label="周转产品明细，可横向滚动"
-        aria-busy={loading}
+        aria-busy={loading || fillingPage}
       >
-        <table>
+        <table aria-describedby={data ? summaryId : undefined}>
           <thead>
             <tr>
               {[
                 '基地',
                 'SKU',
                 '产品名称',
-                '基地展望周转天数',
+                outbound ? '当前及预测周转天数' : '基地展望周转天数',
                 '目标天数',
-                '日均需求量（件/天）',
+                outbound ? '日均出库量（件/天）' : '日均需求量（件/天）',
                 '当前库存',
                 '目标库存',
                 '库存差额',
@@ -808,23 +1053,68 @@ export function FreezeProducts({
                 '操作',
               ].map((h) => (
                 <th key={h} scope="col">
-                  {h}
+                  {showBatch && h === '基地' ? (
+                    <label className="freeze-select">
+                      <input
+                        ref={selectAll}
+                        type="checkbox"
+                        className="freeze-check"
+                        aria-label="全选本页可操作产品"
+                        disabled={!eligible.size}
+                        checked={eligible.size > 0 && selected.length === eligible.size}
+                        onChange={(event) =>
+                          setChecked(event.currentTarget.checked ? [...eligible.keys()] : [])
+                        }
+                      />
+                      {h}
+                    </label>
+                  ) : h === '当前及预测周转天数' ? (
+                    <>
+                      {h}
+                      <br />
+                      <small>当前按日均出库量，预测按日均计划量</small>
+                    </>
+                  ) : (
+                    h
+                  )}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {loading ? (
+            {loading || (statusPending && !visibleRows.length) ? (
               <TableLoadingRows columns={12} label="数据更新中，请稍作等待" />
             ) : (
               visibleRows.map((row) => (
                 <tr key={row.plant ? keyOf(row) : JSON.stringify([row.base, row.sku])}>
-                  <th scope="row">{row.base}</th>
+                  <th scope="row">
+                    {showBatch ? (
+                      <label className="freeze-select">
+                        <input
+                          className="freeze-check"
+                          type="checkbox"
+                          aria-label={`选择 ${row.base} ${row.sku}`}
+                          disabled={!eligible.has(stockKey(row))}
+                          checked={eligible.has(stockKey(row)) && checked.includes(stockKey(row))}
+                          onChange={(event) => {
+                            const key = stockKey(row);
+                            const on = event.currentTarget.checked;
+                            setChecked((current) =>
+                              on ? [...current, key] : current.filter((value) => value !== key),
+                            );
+                          }}
+                        />
+                        {row.base}
+                      </label>
+                    ) : (
+                      row.base
+                    )}
+                  </th>
                   <td>{row.sku}</td>
                   <td>{row.name || '—'}</td>
                   <td>
-                    {data?.catalogMode ? (
-                      <ForecastChart row={row} projection={projection} />
+                    {data?.managed ? (
+                      <ForecastChart row={row} outbound={outbound} projection={projection} />
                     ) : (
                       format(row.days)
                     )}
@@ -833,36 +1123,34 @@ export function FreezeProducts({
                     (value, i) => (
                       <td key={i}>
                         {i === 4 && value != null && value > 0 ? '+' : ''}
-                        {format(value)}
+                        {outbound && i === 0 ? daysText(value) : format(value)}
                       </td>
                     ),
                   )}
                   <td>{row.frozenAt ? timeFormat.format(new Date(row.frozenAt)) : '—'}</td>
                   <td>
                     {row.days == null || row.targetDays == null ? (
-                      <div>周转天数缺失 · 按规则不可下单</div>
+                      <div>{turnoverIssues(row, outbound)[0]} · 按规则不可下单</div>
                     ) : null}
                     {useLiveStatus ? (
-                      <SapStatusCell
-                        status={statuses?.rows.get(stockKey(row))}
-                        failed={statuses?.failed}
-                      />
-                    ) : row.sapState ? (
+                      <SapStatusCell status={statuses?.rows.get(stockKey(row))} />
+                    ) : row.sapState && row.sapState !== 'restricted' ? (
                       stateLabel[row.sapState]
                     ) : (
                       '待核实'
                     )}
                   </td>
                   <td>
-                    {data?.catalogMode ? (
+                    {data?.managed ? (
                       changeSapStatus &&
                       freezeGroups(row, statuses?.rows.get(stockKey(row))?.plants).map(
                         ({ action, items }) => (
                           <button
                             key={action}
+                            data-action={action}
                             className="freeze-action"
                             type="button"
-                            disabled={writing}
+                            disabled={writing || !!retryItems || statuses?.failed || filtersChanged}
                             aria-label={actionLabel[action] + ' ' + row.base + ' ' + row.sku}
                             onClick={() => confirm(action, items)}
                           >
@@ -873,6 +1161,7 @@ export function FreezeProducts({
                     ) : (
                       <button
                         className="freeze-action"
+                        data-action={row.sapState === 'frozen' ? 'unfreeze' : 'freeze'}
                         type="button"
                         disabled={
                           !operations ||
@@ -913,12 +1202,13 @@ export function FreezeProducts({
           </p>
         ) : (
           !rows.length &&
-          !statusPending && (
+          !remaining &&
+          !uncertain.length && (
             <p role="status">
               {!bases.length
                 ? scopeError || '当前没有已选的可见基地。'
-                : data?.catalogMode
-                  ? '当前范围内没有可查询的 SAP 产品。'
+                : matchingRows.length
+                  ? '没有符合 SAP 状态条件的产品。'
                   : '当前范围内没有符合条件的高周转产品。'}
             </p>
           )
@@ -928,7 +1218,31 @@ export function FreezeProducts({
           ariaLabel="周转产品分页"
           pageNumber={pageNumber}
           pageSize={size}
-          totalCount={rows.length}
+          totalCount={remaining || uncertain.length ? null : rows.length}
+          loadedCount={rows.length}
+          countSummary={
+            remaining || uncertain.length || statuses?.failed ? (
+              <div className="freeze-count">
+                <span>已匹配 {rows.length} 条</span>
+                {statusPending ? (
+                  <span>
+                    {retryItems
+                      ? '重新核对中'
+                      : `已核对 ${matchingRows.length - unread.length} / ${matchingRows.length}`}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={writing || !!pending || filtersChanged}
+                    onClick={retryStatus}
+                  >
+                    {statuses?.failed ? '重试查询' : `重试 ${uncertain.length} 条未确认状态`}
+                  </button>
+                )}
+              </div>
+            ) : undefined
+          }
+          hasNext={hasNext}
           pageSizeOptions={[10, 20, 50]}
           onPageChange={setPage}
           onPageSizeChange={(next: number) => {
@@ -957,7 +1271,7 @@ export function FreezeProducts({
             <ul className="freeze-confirm-items">
               {pending.items.map((entry) => (
                 <li key={keyOf(entry)}>
-                  {entry.plant} / {entry.sku}
+                  {entry.base} {entry.plant} / {entry.sku}
                 </li>
               ))}
             </ul>

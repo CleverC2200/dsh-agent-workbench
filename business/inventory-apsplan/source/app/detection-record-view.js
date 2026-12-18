@@ -1,3 +1,4 @@
+import { warningPresentation, warningText, warningUnit } from '../../../shared/warning-format.mjs';
 import { mountPagination } from './mount-pagination';
 import { call, ask } from '../../../shared/channel.js';
 import { openWarningDetail } from './warning-detail.js';
@@ -107,10 +108,11 @@ function detectionDetails(run) {
   return `<h3>AI 检测明细</h3>
     <p>共检测 ${rows.length} 个对象，异常 ${rows.length - healthyCount} 个，健康 ${healthyCount} 个。</p>
     <ul class="audit-detection-results">${orderedRows
+      .map(warningPresentation)
       .map((row) => {
         const rule = row.rule || run.response.rule;
         const operator = { gt: '>', gte: '≥', lt: '<', lte: '≤' }[rule?.healthyOperator];
-        const unit = row.unit || '';
+        const unit = warningUnit(row.unit);
         const healthLine =
           operator && Number.isFinite(rule.healthy)
             ? ` · 健康条件 ${operator} ${rule.healthy}${unit}`
@@ -118,7 +120,7 @@ function detectionDetails(run) {
         return `<li>
         <strong>${esc(row.objectName || row.objectKey)} · ${esc(row.status)}</strong>
         <p>检测值 ${esc(row.value)}${esc(unit)}${esc(healthLine)}</p>
-        <p>统计期间 ${esc(row.period)} · 数据截止 ${esc(row.cutoffNote || row.cutoff)}</p>
+        <p>统计期间 ${esc(row.period)} · 数据截止 ${esc(warningTime(row.cutoffNote || row.cutoff, row.cutoffNote || row.cutoff))}</p>
         ${row.analysis ? `<p><b>AI 分析</b> ${esc(row.analysis)}</p>` : ''}
         ${row.evidence ? `<p><b>检测依据</b> ${esc(row.evidence)}</p>` : ''}
       </li>`;
@@ -132,7 +134,7 @@ function warningChanges(run, events) {
       .filter((entry) => entry.runId === run.id && entry.result)
       .map(
         (entry) =>
-          `<li><strong>${esc(event.scope)}</strong><p>${esc(entry.result)} · ${esc(entry.value)}</p></li>`,
+          `<li><strong>${esc(event.scope)}</strong><p>${esc(entry.result)} · ${esc(warningText(entry.value))}</p></li>`,
       ),
   );
   return changes.length
@@ -300,7 +302,7 @@ export async function openWarningList(board, context) {
         .includes(query.toLowerCase()),
     );
     const rows = all.slice(page * pageSize, (page + 1) * pageSize);
-    view.main.innerHTML = `<div class="audit-tabs"><button data-tab="active" class="${tab === 'active' ? 'active' : ''}">当前预警 <b>${current.length}</b></button><button data-tab="history" class="${tab === 'history' ? 'active' : ''}">历史预警</button></div><div class="audit-tools"><input type="search" placeholder="搜索指标、对象或统计期间" aria-label="搜索预警" value="${esc(query)}">${tab === 'history' ? `<label><input type="checkbox" data-merged ${showMerged ? 'checked' : ''}>显示合并留痕</label>` : ''}<span>共 ${all.length} 条</span></div><div class="am-table audit-event-table"><table><thead><tr><th>异常对象 / 指标</th><th>检测范围 / 期间</th><th>风险 / 状态</th><th>来源</th><th>最近检测 / 恢复时间</th><th>操作</th></tr></thead><tbody>${rows.map((e) => `<tr><td><strong>${esc(e.scope)}</strong><small>${esc(e.metric)}</small></td><td>${esc(e.scopeType)}<small>${esc(e.period)}</small></td><td><span class="audit-status ${e.level === '严重' ? 'risk' : e.level === '健康' ? 'healthy' : 'warning'}">${esc(e.level || '预警')}</span><small>${esc(e.isSnapshot ? '即时风险' : e.eventStatus)}</small></td><td>${esc(e.source || '指标检测')}</td><td>${esc(date(e.recoveredAt || e.lastChecked || e.first))}</td><td><button data-detail="${esc(e.id)}">查看详情</button></td></tr>`).join('')}</tbody></table>${rows.length ? '' : `<div class="am-empty">${tab === 'active' ? '暂无活跃预警。检测到异常后将在这里展示。' : '暂无已关闭的历史预警。失败执行请在“执行记录”中查看。'}</div>`}</div><div data-audit-pager></div>`;
+    view.main.innerHTML = `<div class="audit-tabs"><button data-tab="active" class="${tab === 'active' ? 'active' : ''}">当前预警 <b>${current.length}</b></button><button data-tab="history" class="${tab === 'history' ? 'active' : ''}">历史预警</button></div><div class="audit-tools"><input type="search" placeholder="搜索指标、对象或统计期间" aria-label="搜索预警" value="${esc(query)}">${tab === 'history' ? `<label><input type="checkbox" data-merged ${showMerged ? 'checked' : ''}>显示合并留痕</label>` : ''}<span>共 ${all.length} 条</span></div><div class="am-table audit-event-table"><table><thead><tr><th>异常对象 / 指标</th><th>检测范围 / 期间</th><th>风险 / 状态</th><th>来源</th><th>最近检测 / 恢复时间</th><th>操作</th></tr></thead><tbody>${rows.map((e) => `<tr><td><strong>${esc(e.scope)}</strong><small>${esc(warningText(e.metric))}</small></td><td>${esc(e.scopeType)}<small>${esc(e.period)}</small></td><td><span class="audit-status ${e.level === '严重' ? 'risk' : e.level === '健康' ? 'healthy' : 'warning'}">${esc(e.level || '预警')}</span><small>${esc(e.isSnapshot ? '即时风险' : e.eventStatus)}</small></td><td>${esc(e.source || '指标检测')}</td><td>${esc(date(e.recoveredAt || e.lastChecked || e.first))}</td><td><button data-detail="${esc(e.id)}">查看详情</button></td></tr>`).join('')}</tbody></table>${rows.length ? '' : `<div class="am-empty">${tab === 'active' ? '暂无活跃预警。检测到异常后将在这里展示。' : '暂无已关闭的历史预警。失败执行请在“执行记录”中查看。'}</div>`}</div><div data-audit-pager></div>`;
     view.main.querySelectorAll('[data-tab]').forEach(
       (b) =>
         (b.onclick = () => {

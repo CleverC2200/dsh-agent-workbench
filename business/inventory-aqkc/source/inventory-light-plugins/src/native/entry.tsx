@@ -14,6 +14,8 @@ const readSapStatus: ReadSapStatus = (items, signal) =>
   call('sap-freeze-status', items, { signal });
 const sapCatalog: SapCatalog = (signal) =>
   call('sap-freeze-status', { operation: 'catalog' }, { signal });
+sapCatalog.loadDaily = (bases, revision, signal) =>
+  call('sap-freeze-status', { operation: 'daily', bases, revision }, { signal });
 const changeSapStatus: ChangeSapStatus = (action, item, signal) =>
   call('sap-freeze-change', { action, item }, { signal });
 

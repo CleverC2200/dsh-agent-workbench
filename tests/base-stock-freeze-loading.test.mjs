@@ -35,13 +35,16 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
       {
         name: 'stock',
         setup(api) {
-          api.onResolve({ filter: /configured-stock$|dsh-ui\/controls$/ }, (args) => ({
-            path: args.path,
-            namespace: 'mock',
-          }));
+          api.onResolve(
+            { filter: /read-forecast$|configured-stock$|dsh-ui\/controls$/ },
+            (args) => ({
+              path: args.path,
+              namespace: 'mock',
+            }),
+          );
           api.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({
             contents:
-              'export const DataPagination=()=>null; export const readTurnoverCandidates=(...args)=>readStock(...args);',
+              'export const readForecast=async rows=>{forecasts.push(rows);return new Map()};export const DataPagination=(props)=>{pagination.push(props);return null}; export const readFreezeMetrics=(...args)=>readStock(...args);export const readTurnoverCandidates=(...args)=>readStock(...args);',
           }));
         },
       },
@@ -51,11 +54,16 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
   const calls = [];
   const readStock = (bases, signal, options) =>
     new Promise((resolve) => calls.push({ bases, signal, options, resolve }));
-  new Function('module', 'require', 'readStock', bundle.outputFiles[0].text)(
-    mod,
-    createRequire(import.meta.url),
-    readStock,
-  );
+  const pagination = [];
+  const forecasts = [];
+  new Function(
+    'module',
+    'require',
+    'readStock',
+    'pagination',
+    'forecasts',
+    bundle.outputFiles[0].text,
+  )(mod, createRequire(import.meta.url), readStock, pagination, forecasts);
   const product = { base: '华东', sku: '10000055', name: '汤圆' };
   const sapCatalog = async () => ({
     visible: true,
@@ -135,12 +143,143 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
   };
   const buttons = confirm.querySelectorAll('button');
   for (const button of buttons) {
-    await act(async () => document.querySelector('button.freeze-action').click());
+    await act(async () => document.querySelector('tbody button.freeze-action').click());
     assert.equal(confirm.open, true);
     assert.equal(button.type, 'button');
     assert.deepEqual(writes, []);
     await act(async () => button.click());
     assert.equal(confirm.open, false);
   }
+  assert.deepEqual(writes, ['unfreeze']);
+  const allBases = ['华东', '华南', '西南', '遂平', '郑州'];
+  const liveCatalog = async () => ({ mode: 'turnover', visible: true, managed: true });
+  await act(async () =>
+    root.render(
+      React.createElement(mod.exports.FreezeProducts, {
+        key: 'managed',
+        bases: allBases,
+        sapCatalog: liveCatalog,
+        readSapStatus,
+        changeSapStatus,
+        readRevision: 1,
+      }),
+    ),
+  );
+  const latest = calls.at(-1);
+  assert.deepEqual(latest.bases, allBases);
+  assert.equal(latest.options.managed, true);
+  assert.equal(latest.options.skuFilter, undefined);
+  assert.equal(latest.options.includeBelowThreshold, false);
+  const rows = Array.from({ length: 25 }, (_, i) => ({
+    ...product,
+    base: allBases[Math.floor(i / 5)],
+    sku: String(20000000 + (i % 5)),
+    inventory: i === 0 ? null : 200,
+    target: 100,
+    targetDays: 10,
+    demand: i === 1 ? 0 : i === 2 ? null : 8,
+    days: i < 3 ? null : 25,
+  }));
+  await act(async () =>
+    latest.resolve({
+      rows,
+      threshold: 20,
+      date: '2026-12-14',
+      businessDate: '2026-12-15',
+      plan: { month: '2026-12-01', version: '按基地选版' },
+    }),
+  );
+  const table = document.querySelector('.freeze-scroll > table');
+  const summary = document.getElementById(table.getAttribute('aria-describedby'));
+  assert.ok(
+    summary && summary.compareDocumentPosition(table) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  assert.match(
+    summary.textContent,
+    /库存快照 2026-12-14 · 计划 2026-12 按基地选版 · 2026-12-15 展望周转 ≥ 20 天，含周转缺失项。/,
+  );
+  assert.doesNotMatch(document.body.textContent, /仅显示 SAP 状态|继续查询|本页已选 0 行/);
+  assert.equal(document.querySelector('select[name=base]').value, '');
+  assert.match(document.body.textContent, /缺库存记录 · 按规则不可下单/);
+  assert.match(document.body.textContent, /缺有效需求计划 · 按规则不可下单/);
+  assert.match(document.body.textContent, /日均需求为零 · 按规则不可下单/);
+  assert.equal(document.querySelectorAll('tbody button.freeze-action').length, 10);
+  assert.deepEqual(forecasts.at(-1), rows.slice(0, 10));
+  assert.equal(pagination.at(-1).totalCount, 25);
+  assert.equal(pagination.at(-1).hasNext, true);
+  await act(async () => pagination.at(-1).onPageChange(2));
+  assert.equal(pagination.at(-1).totalCount, 25);
+  assert.deepEqual(forecasts.at(-1), rows.slice(10, 20));
+  await act(async () => pagination.at(-1).onPageChange(3));
+  assert.deepEqual(forecasts.at(-1), rows.slice(20));
+  assert.equal(document.querySelectorAll('tbody button.freeze-action').length, 5);
+  assert.deepEqual(writes, ['unfreeze']);
+
+  const old = {
+    ...product,
+    inventory: 6050,
+    days: 23.74,
+    target: 2200,
+    demand: 200,
+    targetDays: 8.22,
+    plants: [{ plant: '6001', kind: 'confirmed', code: '04', version: 'v1' }],
+    forecast: [{ days: 22.9 }],
+  };
+  const catalog = Object.assign(async () => ({ mode: 'turnover', visible: true, daily: true }), {
+    loadDaily: async () => ({
+      kind: 'ready',
+      batchId: 'old',
+      revision: 'v1',
+      date: '2026-12-16',
+      rows: [old],
+    }),
+  });
+  const beforeMetrics = reads;
+  await act(async () =>
+    root.render(
+      React.createElement(mod.exports.FreezeProducts, {
+        key: 'daily',
+        bases: ['华东'],
+        sapCatalog: catalog,
+        readSapStatus,
+        changeSapStatus,
+        readRevision: 2,
+      }),
+    ),
+  );
+  assert.doesNotMatch(document.body.textContent, /6,050|23\.74/);
+  const fresh = {
+    ...old,
+    inventory: 5406,
+    days: 54.00599,
+    target: 1201.2,
+    demand: 100.1,
+    targetDays: 12,
+    gap: 4204.8,
+    forecast: undefined,
+    version: '纠偏',
+  };
+  await act(async () =>
+    calls.at(-1).resolve({
+      date: '2026-12-17',
+      businessDate: '2026-12-17',
+      plan: { month: '2026-12-01', version: '纠偏' },
+      rows: [fresh],
+    }),
+  );
+  assert.match(document.body.textContent, /SAP 清单 2026-12-16.*库存快照 2026-12-17.*纠偏/);
+  assert.match(document.body.textContent, /当前按日均出库量，预测按日均计划量/);
+  assert.equal(document.querySelector('.freeze-days b').textContent, '54.0');
+  assert.deepEqual(
+    [...document.querySelectorAll('.freeze-scroll > table > tbody > tr > td')]
+      .slice(3, 8)
+      .map((cell) => cell.textContent),
+    ['12.0', '100.1', '5,406', '1,201.2', '+4,204.8'],
+  );
+  assert.match(document.body.textContent, /已冻结（只读）/);
+  assert.doesNotMatch(document.body.textContent, /6,050|23\.74|22\.9/);
+  assert.equal(document.querySelectorAll('tbody button.freeze-action').length, 0);
+  assert.equal(reads, beforeMetrics);
+  assert.deepEqual(forecasts.at(-1), [fresh]);
   assert.deepEqual(writes, ['unfreeze']);
 });

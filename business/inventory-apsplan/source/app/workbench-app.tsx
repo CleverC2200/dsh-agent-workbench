@@ -1,6 +1,6 @@
 import frozenMetrics from './metric-help-v03.json';
 import { WarningViews, type WarningEvent } from './warning-views';
-import { parseWarningState } from './warning-state';
+import { parseWarningState, parseWarningCloseReceipt } from './warning-state';
 import { ActionSuggestionViews } from './action-suggestion-views';
 import { combineWarnings } from './detection-record-view.js';
 import { openWarningDetail } from './warning-detail.js';
@@ -3074,9 +3074,15 @@ function IntelligentWorkbenchPage({
   useEffect(() => {
     let disposed = false;
     let pending = false;
+    let queued = false;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
-      if (disposed || pending) return;
+      if (disposed) return;
+      if (pending) {
+        queued = true;
+        return;
+      }
+      queued = false;
       clearTimeout(timer);
       pending = true;
       let failed = false;
@@ -3091,7 +3097,7 @@ function IntelligentWorkbenchPage({
         if (!disposed) setMonitorAvailable(false);
       } finally {
         pending = false;
-        if (!disposed) timer = setTimeout(refresh, failed ? 60000 : 5000);
+        if (!disposed) timer = setTimeout(refresh, queued ? 0 : failed ? 60000 : 5000);
       }
     };
     void refresh();
@@ -3606,6 +3612,32 @@ function IntelligentWorkbenchPage({
               <WarningViews
                 items={[...warningEvents, ...closedWarningEvents]}
                 openCount={warningEvents.length}
+                onCloseBatch={
+                  monitorAvailable
+                    ? async (selected) => {
+                        const events = selected.map(({ id, eventStatus, lastChecked }) => ({
+                          id,
+                          eventStatus,
+                          lastChecked,
+                        }));
+                        try {
+                          const receipt = await call('detection', { op: 'close-events', events });
+                          const { closedIds, closedAt } = parseWarningCloseReceipt(receipt);
+                          const closed = new Set(closedIds);
+                          setMonitorAlerts((current) =>
+                            current.map((event) =>
+                              closed.has(event.id)
+                                ? { ...event, eventStatus: '已关闭', pendingClose: false, closedAt }
+                                : event,
+                            ),
+                          );
+                          return closed.size;
+                        } finally {
+                          window.dispatchEvent(new Event('gea-detection-updated'));
+                        }
+                      }
+                    : undefined
+                }
                 onDetail={(item: WarningEvent) => {
                   openWarningDetail(
                     item,
@@ -3618,7 +3650,7 @@ function IntelligentWorkbenchPage({
                         period: item.period || periodLabel,
                       }).catch(() => setNotice('AI分析暂不可用，请稍后重试'));
                     },
-                    monitorAvailable && monitorAlerts.some((event) => event.id === item.id)
+                    monitorAvailable && warningEvents.some((event) => event.id === item.id)
                       ? async () => {
                           await call('detection', { op: 'close-event', id: item.id });
                           window.dispatchEvent(new Event('gea-detection-updated'));
@@ -5459,6 +5491,7 @@ export default function Home({
           },
     {
       paused: defaultProductionDate.pending,
+      latestInventory: defaultCalendarCutoff,
       headline: dashboardHeadline,
       drillRequested,
     },

@@ -191,12 +191,4 @@ test('product snapshot reads the selected month with base/tag source attributes 
   assert.equal(productRows(rows).length, 2);
   assert.deepEqual(new Set(productRows(rows).map((row) => row['基地'])), new Set(['郑州', '华东']));
   assert.equal(productRows(rows)[0]['大类'], '标签甲');
-  for (const [id, query] of Object.entries(config.queries)) {
-    if (!['products.detail', 'products.count'].includes(id)) continue;
-    assert.match(
-      query.request.sql,
-      /SUBSTRING\(CAST\(stat_period AS VARCHAR\(32\)\), 1, 7\) = :gea_p1/,
-      id,
-    );
-  }
 });

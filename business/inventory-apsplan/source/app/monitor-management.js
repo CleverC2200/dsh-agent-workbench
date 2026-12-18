@@ -1,3 +1,5 @@
+import { bindPeopleSearch } from './warning-people-search.js';
+import { warningText } from '../../../shared/warning-format.mjs';
 import { mountPagination } from './mount-pagination';
 import { renderOwnerDirectory } from './warning-owner-directory.js';
 import {
@@ -249,27 +251,44 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     }
     void refresh().catch(() => {});
   }
-  async function removeTask(task) {
-    if (!task || deletePending || !canWrite) return;
-    deletePending = task.id;
+  async function removeEntry(request) {
+    if (deletePending || !canWrite) return;
+    const isRun = request.op === 'delete-run';
+    deletePending = request;
     deleteError = '';
     runNotice = '';
     render();
     try {
-      await api({ op: 'delete', id: task.id });
+      const receipt = await api(request);
+      if (isRun && (receipt?.id !== request.runId || !receipt.deletedAt))
+        throw Error('未收到删除回执，请刷新后核对');
       stateVersion++;
-      monitors = monitors.filter((m) => m.id !== task.id);
-      runNotice = '检测任务已删除，后续调度已停止；历史预警和执行记录已保留。';
+      if (isRun) {
+        logs = logs.filter((entry) => entry.id !== request.runId);
+        runNotice = '已删除这条失败记录。';
+      } else {
+        monitors = monitors.filter((m) => m.id !== request.id);
+        runNotice = '检测任务已删除，后续调度已停止；历史预警和执行记录已保留。';
+      }
       window.dispatchEvent(new Event('gea-detection-updated'));
     } catch (error) {
-      deleteError = '删除检测任务失败：' + (error instanceof Error ? error.message : String(error));
+      deleteError =
+        (isRun ? '删除执行记录失败：' : '删除检测任务失败：') +
+        (error instanceof Error ? error.message : String(error));
     } finally {
       deletePending = null;
       if (mask.isConnected && !main.classList.contains('am-editing')) {
         render();
-        if (tab === 'monitors') {
+        if (isRun && tab === 'logs') {
+          const retry = [...main.querySelectorAll('[data-delete-run]')].find(
+            (b) => b.dataset.deleteRun === request.runId,
+          );
+          (retry || main.querySelector('.am-run-table'))?.focus({ preventScroll: true });
+        } else if (!isRun && tab === 'monitors') {
           const focusTarget = deleteError
-            ? [...main.querySelectorAll('[data-delete]')].find((b) => b.dataset.delete === task.id)
+            ? [...main.querySelectorAll('[data-delete]')].find(
+                (b) => b.dataset.delete === request.id,
+              )
             : main.querySelector('[data-new]');
           focusTarget?.focus();
         }
@@ -335,7 +354,11 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       void renderOwnerDirectory(main, api, { canWrite, writeReason, enhanceSelect, confirmDelete });
       return;
     }
-    const actionNotice = deletePending ? '正在删除检测任务…' : runNotice;
+    const actionNotice = deletePending
+      ? deletePending.op === 'delete-run'
+        ? '正在删除失败记录…'
+        : '正在删除检测任务…'
+      : runNotice;
     main.innerHTML =
       (writeReason
         ? '<div class="am-run-notice" role="status">' + esc(writeReason) + '</div>'
@@ -417,7 +440,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               '" ' +
               (deletePending ? 'disabled' : '') +
               '>' +
-              (deletePending === m.id ? '正在删除…' : '删除') +
+              (deletePending?.id === m.id ? '正在删除…' : '删除') +
               '</button></td></tr>',
           )
           .join('') +
@@ -432,15 +455,15 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               '<tr><td>' +
               esc(x.scope) +
               '<small>' +
-              esc(x.metric) +
+              esc(warningText(x.metric)) +
               '</small></td><td>' +
               esc(x.source || '示例') +
               '</td><td>' +
-              esc(x.range) +
+              esc(warningText(x.range)) +
               '</td><td>' +
-              esc(x.first || '模拟') +
+              esc(displayTime(x.first, '模拟')) +
               '<small>' +
-              esc(x.cutoff || '模拟') +
+              esc(displayTime(x.cutoff, x.cutoff || '模拟')) +
               '</small></td><td>' +
               esc(x.eventStatus || '活跃') +
               ' / ' +
@@ -464,6 +487,15 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
             (x) =>
               '<tr><td>' +
               esc(displayTime(timestamp(x.at))) +
+              (x.status === '失败' && x.id && canWrite
+                ? '<button type="button" class="am-result-more" data-delete-run="' +
+                  esc(x.id) +
+                  '" ' +
+                  (deletePending ? 'disabled' : '') +
+                  '>' +
+                  (deletePending?.runId === x.id ? '正在删除…' : '删除失败记录') +
+                  '</button>'
+                : '') +
               '</td><td>' +
               (x.taskId && taskIds.has(x.taskId)
                 ? '<button type="button" class="am-run-task-link" data-locate-task="' +
@@ -580,6 +612,21 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     main
       .querySelectorAll('[data-run]')
       .forEach((b) => (b.onclick = () => run(monitors.find((m) => m.id === b.dataset.run))));
+    main.querySelectorAll('[data-delete-run]').forEach((button) => {
+      button.onclick = () => {
+        const entry = logs.find((run) => run.id === button.dataset.deleteRun);
+        if (!entry || entry.status !== '失败' || deletePending) return;
+        confirmDelete(
+          '删除失败记录',
+          '确认删除“' +
+            (entry.name || '历史检测') +
+            '”在 ' +
+            displayTime(entry.at) +
+            ' 的失败记录？仅从执行记录列表移除，保留检测任务和预警。',
+          () => removeEntry({ op: 'delete-run', runId: entry.id }),
+        );
+      };
+    });
     main.querySelectorAll('[data-delete]').forEach(
       (b) =>
         (b.onclick = () => {
@@ -592,7 +639,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               ' · ' +
               task.scope +
               '”？删除后停止后续检测，保留历史预警和执行记录。',
-            () => removeTask(task),
+            () => removeEntry({ op: 'delete', id: task.id }),
           );
         }),
     );
@@ -818,19 +865,12 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     picker.querySelector('label').htmlFor = keyword.id;
     const status = picker.querySelector('[data-people-status]');
     const results = picker.querySelector('[data-people-results]');
-    const menu = picker.querySelector('[data-people-menu]');
-    const more = picker.querySelector('[data-people-more]');
     const chips = picker.querySelector('[data-people-selected]');
     const saved =
       task?.notifyRecipients ??
       (task && task.notifyRecipient !== 'none' ? [task.notifyRecipient || 'self'] : []);
     const recipients = new Map(saved.map((id) => [id, id === 'self' ? '我' : id.slice(4)]));
     const pending = new Set();
-    let people = [],
-      page = 0,
-      sequence = 0,
-      timer;
-
     function drawRecipients() {
       chips.replaceChildren();
       for (const [id, name] of recipients) {
@@ -853,7 +893,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       }
     }
 
-    function drawResults() {
+    function renderPeople(people) {
       results.replaceChildren();
       for (const person of people) {
         const id = 'gea:' + person.username;
@@ -898,79 +938,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       }
     }
 
-    function resetSearch() {
-      clearTimeout(timer);
-      sequence++;
-      people = [];
-      page = 0;
-      results.replaceChildren();
-      more.hidden = true;
-      menu.hidden = true;
-      status.textContent = '';
-    }
-
-    async function search(nextPage) {
-      const current = ++sequence;
-      menu.hidden = false;
-      status.textContent = '正在查询内部人员…';
-      more.disabled = true;
-      try {
-        const response = await api({
-          op: 'people',
-          keyword: keyword.value.trim(),
-          pageNo: nextPage,
-          pageSize: 10,
-        });
-        if (current !== sequence || !form.isConnected) return;
-        for (const person of response.people) {
-          if (!people.some((item) => item.username === person.username)) people.push(person);
-        }
-        page = nextPage;
-        drawResults();
-        more.hidden = !response.hasMore;
-        status.textContent = people.length ? '' : '没有匹配的内部人员';
-      } catch (error) {
-        if (current === sequence && form.isConnected)
-          status.textContent = error.message || '人员查询失败，请重新输入';
-      } finally {
-        if (current === sequence) more.disabled = false;
-      }
-    }
-
-    function queueSearch(event) {
-      resetSearch();
-      if (event?.isComposing || !keyword.value.trim()) return;
-      timer = setTimeout(() => void search(1), 280);
-    }
-
-    keyword.addEventListener('input', queueSearch);
-    keyword.addEventListener('compositionend', queueSearch);
-    keyword.addEventListener('focus', () => {
-      if (keyword.value.trim() && (people.length || status.textContent)) menu.hidden = false;
-    });
-    picker.addEventListener('focusout', (event) => {
-      if (!picker.contains(event.relatedTarget)) menu.hidden = true;
-    });
-    picker.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.stopPropagation();
-        if (event.target === keyword && !event.isComposing) {
-          event.preventDefault();
-          results.querySelector('button:not([disabled])')?.click();
-        }
-      }
-      if (event.key === 'ArrowDown' && event.target === keyword && !menu.hidden) {
-        event.preventDefault();
-        results.querySelector('button:not([disabled])')?.focus();
-      }
-      if (event.key === 'Escape' && !menu.hidden) {
-        event.preventDefault();
-        event.stopPropagation();
-        keyword.focus();
-        menu.hidden = true;
-      }
-    });
-    more.onclick = () => void search(page + 1);
+    const { resetSearch, drawResults } = bindPeopleSearch(picker, api, renderPeople);
     drawRecipients();
 
     void Promise.all(
@@ -1110,8 +1078,9 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     const savedTime = (edit?.schedule?.time || '09:00').split(':');
     f.elements.timeHour.value = savedTime[0];
     f.elements.timeMinute.value = savedTime[1];
-    f.querySelectorAll('select[name]:not([name=agentPreset],[name=scope])').forEach((select) =>
-      enhanceSelect(select, select.name === 'metric'),
+    const metricPicker = enhanceSelect(f.elements.metric, true);
+    f.querySelectorAll('select[name]:not([name=agentPreset],[name=scope],[name=metric])').forEach(
+      (select) => enhanceSelect(select, false),
     );
     const scope = f.elements.scope;
     const scopeStatus = f.querySelector('[data-scope-status]');
@@ -1123,9 +1092,22 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       scopeStatus.textContent =
         message || (scope.value === '分仓' ? '按当前账号可查询的分仓逐仓检测。' : '');
     };
-    scope.addEventListener('change', () => updateScopeStatus());
+    const branchOrderMetric = '订单满足率（分仓库存）';
+    scope.addEventListener('change', () => {
+      if (scope.value === '分仓' && f.elements.metric.value === '订单满足率') {
+        f.elements.metric.value = branchOrderMetric;
+        metricPicker.sync();
+        loadMetric('分仓');
+        return;
+      }
+      updateScopeStatus();
+    });
     const loadScopes = (metric, previous) => {
       const choices = warningDetectionScopes(metric);
+      if (metric.selectionName === '订单满足率' && formCatalog.includes(branchOrderMetric)) {
+        if (previous === '分仓') previous = '';
+        if (!choices.includes('分仓')) choices.push('分仓');
+      }
       scope.replaceChildren(new Option(metric.name ? '请选择范围' : '请先选择指标', ''));
       for (const value of choices) scope.add(new Option(value.replace('*', '×'), value));
       scope.disabled = choices.length === 0;

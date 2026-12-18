@@ -35,7 +35,7 @@ const bundle = await build({
           namespace: 'workspace',
         }));
         api.onLoad({ filter: /.*/, namespace: 'workspace' }, () => ({
-          contents: `export function useWorkspace(enabled,date,granularity,summary,detailMode,productScope,{paused=false}={}){window.periodReads.push({enabled,date,paused});return {data:window.reportData?{...window.reportData,end:date,granularity,readAt:date,limitations:[]}:{start:date,end:date,granularity:'day',sections:[],readAt:date,limitations:[]},previous:null,annual:null,busy:false,comparisonBusy:false,error:''};}`,
+          contents: `export function useWorkspace(enabled,date,granularity,summary,detailMode,productScope,{paused=false,latestInventory}={}){window.periodReads.push({enabled,date,paused,latestInventory});return {data:window.reportData?{...window.reportData,end:date,granularity,readAt:date,limitations:[]}:{start:date,end:date,granularity:'day',sections:[],readAt:date,limitations:[]},previous:null,annual:null,busy:false,comparisonBusy:false,error:''};}`,
         }));
         api.onResolve({ filter: /\/agent-query$/ }, ({ path }) => ({
           path,
@@ -137,6 +137,7 @@ test('default uses yesterday; manual day and restored selection stay exact', asy
   await expect(page.locator('.date-picker-button')).toHaveText('2026年11月16日');
   const reads = await page.evaluate(() => window.periodReads.filter((x) => x.enabled && !x.paused));
   assert.ok(reads.length > 0);
+  assert.equal(reads.at(-1).latestInventory, true);
   assert.ok(
     reads.every((x) => x.date === '2026-11-16'),
     'Default must not query an empty date first',
@@ -152,6 +153,12 @@ test('default uses yesterday; manual day and restored selection stay exact', asy
       page.evaluate(() => window.periodReads.filter((x) => x.enabled && !x.paused).at(-1)?.date),
     )
     .toBe('2026-11-09');
+  assert.equal(
+    await page.evaluate(
+      () => window.periodReads.filter((x) => x.enabled && !x.paused).at(-1).latestInventory,
+    ),
+    false,
+  );
   const restored = await pageFor(false, true);
   await expect(restored.locator('.date-picker-button')).toHaveText('2026年11月9日');
   await expect

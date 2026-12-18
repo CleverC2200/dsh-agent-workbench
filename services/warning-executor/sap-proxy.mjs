@@ -6,15 +6,106 @@ const principals = new Set([
   '9523fe80f1ba47c90a5ae7c7ca4d8123bb1f4c10a1df5939b1603c91f69f8622',
   '4c570d362b9d8d7680d7dbecfeaa8e5c6e3eaeb49f443633f48ce6298f32ee25',
 ]);
-const materials = new Map([
-  ['3001', ['10006994', '10006467', '10007158', '10006286', '10005626', '10005604']],
-  ['6001', ['10000055', '10004808', '10007122', '10004807']],
-  ['7001', ['10007061']],
-  ['8001', ['10004431', '10002805', '10004999', '10004157', '10005664']],
-  ['9001', ['10003243']],
-  ['5001', ['10003243']],
-  ['S101', ['10006994', '10007158']],
+const bases = new Map([
+  ['3001', '郑州'],
+  ['6001', '华东'],
+  ['7001', '华南'],
+  ['8001', '西南'],
+  ['9001', '遂平'],
+  ['5001', '遂平'],
+  ['S101', '郑州'],
 ]);
+const candidatesSql = `WITH plan_dates AS (
+ SELECT t.belong_base AS base,t.year_month AS plan_month,t.inventory_version AS version_name,
+ t.material_code AS sku, MIN(NULLIF(TRIM(t.start_date),'')) AS first_date,
+ MAX(NULLIF(TRIM(t.start_date),'')) AS last_date,
+ MAX(CASE WHEN t.start_date <> '' AND t.start_date <= :gea_p9 THEN t.start_date END) AS active_date
+ FROM agents_scm_goods_inventory_turnover_data_m AS t
+ WHERE t.year_month=:gea_p8 AND t.belong_base IN (:gea_p1) AND t.inventory_version IN (:gea_p10,:gea_p11)
+ AND NULLIF(TRIM(t.material_code),'') IS NOT NULL
+ GROUP BY t.belong_base,t.year_month,t.inventory_version,t.material_code
+), revisions AS (
+ SELECT k.base AS base,k.plan_month AS plan_month,k.version_name AS version_name,
+ MAX(k.active_date) AS revision,CASE WHEN MIN(k.first_date)=MAX(k.last_date) THEN 1 ELSE 0 END AS single_date
+ FROM plan_dates AS k
+ GROUP BY k.base,k.plan_month,k.version_name HAVING MAX(k.active_date) IS NOT NULL
+), eligible_skus AS (
+ SELECT k.base AS base,k.plan_month AS plan_month,k.version_name AS version_name,k.sku AS sku,k.active_date AS active_date
+ FROM plan_dates AS k INNER JOIN revisions AS r
+ ON k.base=r.base AND k.plan_month=r.plan_month AND k.version_name=r.version_name
+ WHERE k.active_date=r.revision OR (k.last_date IS NULL AND r.single_date=1)
+), selected_plan AS (
+ SELECT r.base AS base,CASE WHEN MAX(CASE WHEN r.version_name=:gea_p10 THEN 1 ELSE 0 END)=1
+ THEN :gea_p10 ELSE :gea_p11 END AS plan_version FROM revisions AS r GROUP BY r.base
+), inputs AS (
+ SELECT k.base AS base,k.sku AS sku,
+ CASE WHEN t.inventory_version = '月初' THEN t.main_sales_plan_v1
+      WHEN t.inventory_version = '纠偏' THEN t.main_sales_plan_adj
+      WHEN t.inventory_version = '滚动' THEN t.roll_sales_plan ELSE NULL END AS sales_plan,
+    CASE WHEN t.inventory_version = '月初' THEN t.transfer_out_plan_v1
+      WHEN t.inventory_version = '纠偏' THEN t.transfer_out_plan_adj
+      WHEN t.inventory_version = '滚动' THEN t.transfer_out_plan_roll ELSE NULL END AS transfer_plan,
+    t.final_target_inventory AS target_stock, t.avg_daily_planned_demand AS target_daily
+ FROM eligible_skus AS k INNER JOIN selected_plan AS v
+ ON k.base=v.base AND k.version_name=v.plan_version AND k.sku IN (:gea_p2)
+ INNER JOIN agents_scm_goods_inventory_turnover_data_m AS t
+ ON t.belong_base=k.base AND t.year_month=k.plan_month AND t.inventory_version=k.version_name
+ AND t.material_code=k.sku AND (t.start_date=k.active_date OR (k.active_date IS NULL AND NULLIF(TRIM(t.start_date),'') IS NULL))
+ AND t.year_month=:gea_p8 AND t.belong_base IN (:gea_p1)
+), demand_plan AS (
+ SELECT i.base AS base,i.sku AS sku, CASE WHEN MIN(COALESCE(i.sales_plan,0))=MAX(COALESCE(i.sales_plan,0))
+ AND MIN(COALESCE(i.transfer_plan,0))=MAX(COALESCE(i.transfer_plan,0))
+ AND MIN(COALESCE(i.sales_plan,0))>=0 AND MIN(COALESCE(i.transfer_plan,0))>=0
+ THEN MAX(COALESCE(i.sales_plan,0)) + 0.5 * MAX(COALESCE(i.transfer_plan,0)) END AS monthly_demand,
+ COUNT(*) AS target_source_rows,
+ CASE WHEN COUNT(i.target_stock)=COUNT(*) AND MIN(i.target_stock)=MAX(i.target_stock)
+ THEN MAX(i.target_stock) END AS target_stock,
+ CASE WHEN COUNT(i.target_daily)=COUNT(*) AND MIN(i.target_daily)=MAX(i.target_daily)
+ THEN MAX(i.target_daily) END AS target_daily
+ FROM inputs AS i GROUP BY i.base,i.sku
+), current_batch AS (
+SELECT m.inv_batch_id AS batch_id,
+  MAX(m.inv_business_date) AS business_date,
+  MAX(m.stock_date) AS stock_date,
+  MAX(m.month) AS target_month,
+  MAX(m.effective_version) AS default_inventory_version, CASE WHEN m.inv_variant_id = '__AQKC_PLAN_READY__' THEN 1 ELSE 0 END AS plan_scope_locked
+FROM agents_inv_base_sku_day AS m
+WHERE m.inv_variant_id IN ('__AQKC_PLAN_READY__', '__BASE_READY__')
+  AND m.inv_rule_version='inventory-daily-v5-20261103'
+  AND m.belong_base IS NOT NULL
+GROUP BY m.inv_batch_id, m.inv_variant_id
+HAVING COUNT(m.stock_date)=COUNT(*)
+  AND MIN(m.stock_date)=MAX(m.stock_date)
+  AND COUNT(m.month)=COUNT(*)
+  AND MIN(m.month)=MAX(m.month)
+  AND COUNT(m.inv_business_date)=COUNT(*)
+  AND MIN(m.inv_business_date)=MAX(m.inv_business_date)
+  AND COUNT(m.effective_version)=COUNT(*)
+  AND MIN(m.effective_version)=MAX(m.effective_version)
+ORDER BY batch_id DESC, plan_scope_locked DESC LIMIT 1
+)
+SELECT m.belong_base AS base, m.sku AS sku, m.category AS category
+FROM agents_inv_base_sku_day AS m
+INNER JOIN current_batch AS b ON m.inv_batch_id = b.batch_id
+  AND m.stock_date = b.stock_date AND m.month = b.target_month
+  AND m.inv_variant_id = CONCAT('BASE_STOCK:', b.default_inventory_version)
+LEFT JOIN demand_plan AS p ON p.base=m.belong_base AND p.sku=m.sku
+WHERE b.plan_scope_locked = 1 AND b.business_date <= :gea_p3
+  AND m.belong_base IN (:gea_p1) AND m.sku IN (:gea_p2)
+ AND (m.stock_source_rows = 0 OR COALESCE(p.target_source_rows,0) = 0
+    OR m.inventory IS NULL OR p.target_stock IS NULL OR p.target_daily IS NULL OR p.target_daily <= 0
+    OR p.monthly_demand IS NULL OR p.monthly_demand <= 0
+    OR CAST(m.inventory AS DECIMAL(38, 1)) * :gea_p12 >= p.monthly_demand * :gea_p7)
+  AND TRIM(m.belong_base) NOT IN ('濮阳','濮阳基地')
+  AND TRIM(m.sku) NOT LIKE '19%'
+  AND TRIM(COALESCE(m.material_name,'')) NOT LIKE 'C%'
+  AND COALESCE(m.material_name,'') NOT LIKE '%中试%'
+  AND COALESCE(m.material_name,'') NOT LIKE '%饺鲜说%'
+  AND COALESCE(m.material_name,'') NOT LIKE '%满嘴鲜%'
+  AND TRIM(COALESCE(m.category,'')) NOT IN ('饺鲜说','满嘴鲜')
+  AND (m.stock_source_rows > 0 OR m.target_source_rows > 0)
+ORDER BY m.belong_base, m.sku LIMIT 200`;
+const shanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' });
 function check(ok) {
   if (!ok) throw Error('SAP 请求未通过校验');
 }
@@ -48,7 +139,8 @@ export function createSapProxy({ environment, geaBase, sap }, request = fetch) {
       conversationId: randomUUID(),
     });
     check(session?.accessDecision?.allowed === true);
-    return actor;
+    check(typeof session.delegationToken === 'string' && session.delegationToken.length > 0);
+    return { actor, delegationToken: session.delegationToken };
   }
   async function access(req, write) {
     const token = req.headers['x-access-token'];
@@ -69,6 +161,69 @@ export function createSapProxy({ environment, geaBase, sap }, request = fetch) {
       );
     return checks.get(token);
   }
+  async function candidates(session, items) {
+    const today = shanghai.format(new Date());
+    const date = new Date(today);
+    const next = date.getUTCDate() > 20;
+    const end = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + (next ? 2 : 1), 0));
+    const response = await request(geaBase + '/ai/gateway/sql/execute', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Delegation-Token': session.delegationToken,
+        'X-Request-Id': randomUUID(),
+      },
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({
+        sql: candidatesSql,
+        parameters: {
+          gea_p1: [...new Set(items.map((item) => item.base))],
+          gea_p2: [...new Set(items.map((item) => item.sku))],
+          gea_p3: today,
+          gea_p8: end.toISOString().slice(0, 7) + '-01',
+          gea_p9: today.replaceAll('-', ''),
+          gea_p10: next ? '月初' : '纠偏',
+          gea_p11: next ? '滚动' : '月初',
+          gea_p12: end.getUTCDate(),
+          gea_p7: [22, 21, 20, 19, 25, 24, 23][new Date(today).getUTCDay()],
+        },
+        includeTotal: false,
+      }),
+    });
+    const { success, result } = await response.json();
+    check(
+      response.ok &&
+        success === true &&
+        result &&
+        !result.failure &&
+        !result.hasMore &&
+        !result.truncated &&
+        result.complete !== false &&
+        Array.isArray(result.rows) &&
+        result.rows.length < 200 &&
+        Array.isArray(result.returnedColumns) &&
+        Array.isArray(result.rejectedColumns) &&
+        ['base', 'sku', 'category'].every(
+          (column) =>
+            result.returnedColumns.includes(column) && !result.rejectedColumns.includes(column),
+        ),
+    );
+    return result.rows;
+  }
+  async function checkProduct(session, plant, sku) {
+    const base = bases.get(plant);
+    if (!session.group || session.group.items.length >= 10) {
+      const items = [];
+      session.group = { items, rows: Promise.resolve().then(() => candidates(session, items)) };
+    }
+    session.group.items.push({ base, sku });
+    const matches = (await session.group.rows).filter(
+      (row) => row.base === base && row.sku === sku,
+    );
+    check(matches.length === 1);
+    if (plant === 'S101') check(['调理肉', '调理肉制品'].includes(matches[0].category?.trim()));
+  }
   async function call(plant, sku, target) {
     const sys = plant === 'S101' || plant === '5001' ? 'p99' : 'p01';
     const account = sap?.[sys];
@@ -88,6 +243,7 @@ export function createSapProxy({ environment, geaBase, sap }, request = fetch) {
     });
     check(res.ok);
     if (target !== undefined) {
+      if (sap.daily) return (await res.json()).EV_SUCCESS === 'S';
       await res.body?.cancel();
       return;
     }
@@ -99,19 +255,45 @@ export function createSapProxy({ environment, geaBase, sap }, request = fetch) {
     );
     return data.EV_MMSTA.trim();
   }
+  let daily;
   return async (req, input) => {
     const { plant, sku, operation, action } = input;
     const write = operation === 'sap-change';
     let actor;
     let outcome = 'unconfirmed';
     try {
-      check(materials.get(plant)?.includes(sku) && Object.keys(input).length === (write ? 4 : 3));
+      if (sap?.daily) {
+        check(
+          [
+            'sap-daily-list',
+            'sap-daily-change',
+            'sap-daily-start',
+            'sap-daily-bootstrap',
+            'sap-daily-progress',
+          ].includes(operation),
+        );
+        const session = await access(req, true);
+        daily ??= import('./sap-daily/service.mjs').then(({ dailyService }) =>
+          dailyService({ sap, call, request, geaBase }),
+        );
+        return await (
+          await daily
+        )(session, input);
+      }
+      check(
+        bases.has(plant) &&
+          typeof sku === 'string' &&
+          /^[A-Z0-9_-]{1,40}$/u.test(sku) &&
+          Object.keys(input).length === (write ? 4 : 3),
+      );
       check(
         write
           ? sap?.changeEnabled === true && ['freeze', 'unfreeze'].includes(action)
           : operation === 'sap-status' && action === undefined,
       );
-      actor = await access(req, write);
+      const session = await access(req, write);
+      actor = session.actor;
+      await checkProduct(session, plant, sku);
       const key = plant + ':' + sku;
       check(!pending.has(key));
       if (write) pending.add(key);

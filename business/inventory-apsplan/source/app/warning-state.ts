@@ -27,3 +27,9 @@ const warningState = z.object({ events: z.array(warningEvent) });
 export function parseWarningState(value: unknown) {
   return warningState.parse(value);
 }
+
+const closeReceipt = z.object({ closedIds: z.array(z.string()), closedAt: z.string() });
+
+export function parseWarningCloseReceipt(value: unknown) {
+  return closeReceipt.parse(value);
+}

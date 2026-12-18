@@ -190,6 +190,8 @@ class StockObservationRollupTests(unittest.TestCase):
             'drill.product.stock.count',
             'overview.shippable',
             'overview.shippable.count',
+            'overview.current-stock',
+            'overview.current-stock.count',
             'overview.stock',
             'overview.stock.count',
             'overview.stock-with-date',

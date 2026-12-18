@@ -65,12 +65,12 @@ test('multi selection separates aggregate metrics and per warehouse actions', as
     assert.ok(q, id);
     let rows = [];
     const quantity =
-      values.warehouse_code === 'A110' ? 100 : values.warehouse_code === 'A170' ? 300 : 900;
+      values.warehouse_code === 'A110' ? 100 : values.warehouse_code === 'A190' ? 300 : 900;
     if (id === 'branch-warehouse.directory.count') rows = [{ total: 23 }];
     else if (id === 'branch-warehouse.directory')
       rows = [
         { warehouse_code: 'A110', warehouse_name: '沈阳分仓', base: '郑州' },
-        { warehouse_code: 'A170', warehouse_name: '成都分仓', base: '西南' },
+        { warehouse_code: 'A190', warehouse_name: '贵阳分仓', base: '西南' },
         { warehouse_code: 'N417', warehouse_name: '郑州配送中心', base: '郑州' },
         ...Array.from({ length: 20 }, (_, i) => ({
           warehouse_code: 'TEST' + i,
@@ -177,7 +177,7 @@ test('multi selection separates aggregate metrics and per warehouse actions', as
   await expect(page.getByRole('navigation', { name: '运营步骤' })).toHaveCount(0);
   await page.getByRole('button', { name: '选择分仓', exact: true }).click();
   await page.locator('[role=option][data-value="A110"]').click();
-  await page.locator('[role=option][data-value="A170"]').click();
+  await page.locator('[role=option][data-value="A190"]').click();
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-overview-cards="fc"] .kpi-card').first()).toContainText('400');
   await expect(page.locator('[data-overview-cards="fc"] .kpi-card').nth(1)).toContainText('25');
@@ -200,15 +200,15 @@ test('multi selection separates aggregate metrics and per warehouse actions', as
   await expect(branchSearch).toBeFocused();
   await expect(nav.getByRole('button')).toHaveCount(2);
   await expect(page.locator('[data-overview-cards="fc"]')).toHaveCount(0);
-  await nav.getByRole('button', { name: '成都分仓', exact: true }).click();
-  await expect(nav.getByRole('button', { name: '成都分仓', exact: true })).toHaveAttribute(
+  await nav.getByRole('button', { name: '贵阳分仓', exact: true }).click();
+  await expect(nav.getByRole('button', { name: '贵阳分仓', exact: true })).toHaveAttribute(
     'aria-current',
     'page',
   );
   await expect
     .poll(() =>
       calls.some(
-        (c) => c.id === 'replenishment.detail.atomic' && c.values.warehouse_code === 'A170',
+        (c) => c.id === 'replenishment.detail.atomic' && c.values.warehouse_code === 'A190',
       ),
     )
     .toBe(true);
@@ -230,7 +230,7 @@ test('multi selection separates aggregate metrics and per warehouse actions', as
   await page.keyboard.press('Enter');
   await expect(page.getByRole('listbox')).toHaveCount(0);
   await page.getByRole('button', { name: '选择分仓', exact: true }).click();
-  await page.locator('[role=option][data-value="A170"]').click();
+  await page.locator('[role=option][data-value="A190"]').click();
   await page.keyboard.press('Escape');
   await expect(nav.getByRole('button')).toHaveCount(1);
   await expect(nav.getByRole('button', { name: '沈阳分仓', exact: true })).toHaveAttribute(

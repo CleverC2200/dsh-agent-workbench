@@ -1,11 +1,10 @@
+import { bindPeopleSearch } from './warning-people-search.js';
 const escape = (value) =>
   String(value ?? '').replace(
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 const bases = ['华东', '华南', '西南', '遂平', '郑州'];
-const categories = ['汤圆', '饺子', '调理肉制品', '面点', '休闲', '馄饨', '饼类', '火锅', '其余'];
-
 export async function renderOwnerDirectory(
   main,
   api,
@@ -19,6 +18,7 @@ export async function renderOwnerDirectory(
   let owners = [],
     defaults = [],
     branches = [],
+    categories = [],
     revision = 0,
     filter = '',
     keyword = '',
@@ -32,6 +32,7 @@ export async function renderOwnerDirectory(
       owners = result.owners;
       defaults = result.defaults ?? [];
       branches = result.branches ?? [];
+      categories = result.categories;
       revision = result.revision;
       render();
     } catch (error) {
@@ -62,7 +63,7 @@ export async function renderOwnerDirectory(
   function render() {
     view.innerHTML =
       (writeReason ? '<p role="status">' + escape(writeReason) + '</p>' : '') +
-      '<div class="am-toolbar"><div><h3>责任人清单</h3><p>用于当前账号的自动预警推送，修改后从下次检测生效。</p></div><button class="am-primary" data-add>＋ 新增责任人</button></div><div class="am-owner-guide">组合专属负责人优先；未配置时匹配基地及品类负责人。同次检测中，同一人收到一条汇总消息。</div><search class="am-owner-filters"><label for="am-owner-filter">责任类型<select id="am-owner-filter" name="ownerFilter" data-filter><option value="">全部类型</option><option>基地</option><option>品类</option><option>基地×品类</option><option>分仓</option></select></label><label for="am-owner-search">搜索<input id="am-owner-search" name="ownerSearch" data-search type="search" placeholder="范围、姓名或工号"></label><button type="button" data-refresh>刷新</button><button type="button" data-add-defaults hidden>补充内置负责人</button></search><p data-status role="status"></p><div class="am-table am-owner-table"><table><thead><tr><th>责任类型</th><th>责任范围</th><th>责任人</th><th>工号</th><th>操作</th></tr></thead><tbody></tbody></table></div><p data-count class="am-owner-count"></p>';
+      '<div class="am-toolbar"><div><h3>责任人清单</h3><p>用于当前账号的自动预警推送，修改后从下次检测生效。</p></div><button class="am-primary" data-add>＋ 新增责任人</button></div><div class="am-owner-guide">基地与品类组合优先，含该基地的全品类负责人。未配置组合时匹配基地及品类负责人。同次检测按工号去重。</div><search class="am-owner-filters"><label for="am-owner-filter">责任类型<select id="am-owner-filter" name="ownerFilter" data-filter><option value="">全部类型</option><option>基地</option><option>品类</option><option>基地×品类</option><option>分仓</option></select></label><label for="am-owner-search">搜索<input id="am-owner-search" name="ownerSearch" data-search type="search" placeholder="范围、姓名或工号"></label><button type="button" data-refresh>刷新</button><button type="button" data-add-defaults hidden>补充内置负责人</button></search><p data-status role="status"></p><div class="am-table am-owner-table"><table><thead><tr><th>责任类型</th><th>责任范围</th><th>责任人</th><th>工号</th><th>操作</th></tr></thead><tbody></tbody></table></div><p data-count class="am-owner-count"></p>';
     view.querySelector('[data-filter]').value = filter;
     enhanceSelect?.(view.querySelector('[data-filter]'), false);
     view.querySelector('[data-search]').value = keyword;
@@ -168,11 +169,12 @@ export async function renderOwnerDirectory(
       '</h3></div><form class="am-owner-form" method="post" aria-labelledby="am-owner-heading"><div><label for="am-owner-type">责任类型</label><select id="am-owner-type" name="type"><option>基地</option><option>品类</option><option>基地×品类</option><option>分仓</option></select></div><div data-base><label for="am-owner-base">基地</label><select id="am-owner-base" name="base">' +
       bases.map((value) => '<option>' + value + '</option>').join('') +
       '</select></div><div data-category><label for="am-owner-category">品类</label><select id="am-owner-category" name="category">' +
-      categories.map((value) => '<option>' + value + '</option>').join('') +
+      categories.map((value) => '<option>' + escape(value) + '</option>').join('') +
       '</select></div><div data-branch hidden><label for="am-owner-branch">分仓</label><select id="am-owner-branch" name="branch" required disabled><option value="" disabled selected>请选择分仓</option>' +
       branches.map((value) => '<option>' + escape(value) + '</option>').join('') +
-      '</select></div><label for="am-owner-name">责任人姓名（必填）<input id="am-owner-name" name="name" aria-describedby="am-owner-hint am-owner-status" maxlength="80" required placeholder="与飞书登记姓名一致"></label><label for="am-owner-employee">工号（必填，5—20位数字）<input id="am-owner-employee" name="employeeNo" aria-describedby="am-owner-hint am-owner-status" autocapitalize="off" spellcheck="false" inputmode="numeric" pattern="[0-9]{5,20}" maxlength="20" required placeholder="输入员工工号"></label><p id="am-owner-hint" class="am-owner-hint">保存时核验工号与飞书姓名。相同范围可以配置多位责任人。</p><p id="am-owner-status" data-status role="status" aria-live="polite"></p><footer><button type="button" data-cancel>取消</button><button class="am-primary" type="submit">保存责任关系</button></footer></form>';
+      '</select></div><div class="am-recipient-picker"><label for="am-owner-name">责任人姓名（必填）<input id="am-owner-name" name="name" aria-describedby="am-owner-hint am-owner-status" maxlength="80" required data-people-keyword autocomplete="off" spellcheck="false" placeholder="输入姓名或工号搜索"></label><div class="am-recipient-menu" data-people-menu hidden><p data-people-status aria-live="polite"></p><div data-people-results></div><button type="button" data-people-more hidden>加载更多</button></div></div><label for="am-owner-employee">工号（必填，5—20位数字）<input id="am-owner-employee" name="employeeNo" aria-describedby="am-owner-hint am-owner-status" autocapitalize="off" spellcheck="false" inputmode="numeric" pattern="[0-9]{5,20}" maxlength="20" required placeholder="输入员工工号"></label><p id="am-owner-hint" class="am-owner-hint">从 GEA 选择人员后自动填写工号，也可手动填写。保存时核验工号与飞书姓名。</p><p id="am-owner-status" data-status role="status" aria-live="polite"></p><footer><button type="button" data-cancel>取消</button><button class="am-primary" type="submit">保存责任关系</button></footer></form>';
     const form = view.querySelector('form');
+    form.elements.category.value = '汤圆';
     if (row) {
       form.elements.type.value = row.type;
       form.elements.name.value = row.name;
@@ -186,6 +188,46 @@ export async function renderOwnerDirectory(
         form.elements.category.value = parts[1];
       }
     }
+    const picker = form.querySelector('.am-recipient-picker');
+    const results = picker.querySelector('[data-people-results]');
+    const { name, employeeNo } = form.elements;
+    let linkedName = row?.name;
+    name.addEventListener('input', () => {
+      if (linkedName && name.value !== linkedName) {
+        employeeNo.value = '';
+        linkedName = undefined;
+      }
+    });
+    const { resetSearch } = bindPeopleSearch(
+      picker,
+      api,
+      (people) => {
+        results.replaceChildren();
+        for (const person of people) {
+          const option = document.createElement('button');
+          option.type = 'button';
+          option.textContent = [person.realname, person.username, person.orgCodeTxt]
+            .filter(Boolean)
+            .join(' · ');
+          option.onclick = () => {
+            if (busy) return;
+            linkedName = person.realname;
+            name.value = linkedName;
+            employeeNo.value = person.username;
+            name.removeAttribute('aria-invalid');
+            employeeNo.removeAttribute('aria-invalid');
+            form.querySelector('[data-status]').textContent = '';
+            resetSearch();
+            name.focus();
+          };
+          results.append(option);
+        }
+      },
+      {
+        accept: (person) => person.realname.trim() && /^\d{5,20}$/.test(person.username),
+        selectFirstOnEnter: false,
+      },
+    );
     const selects = [...form.querySelectorAll('select')].map((select) =>
       enhanceSelect?.(select, false),
     );
@@ -216,6 +258,7 @@ export async function renderOwnerDirectory(
     const submit = async (event) => {
       event.preventDefault();
       if (busy || !form.reportValidity()) return;
+      resetSearch();
       const type = form.elements.type.value;
       if (type === '分仓' && !form.elements.branch.value) {
         view.querySelector('[data-status]').textContent = '请选择分仓。';

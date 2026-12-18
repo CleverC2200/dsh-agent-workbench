@@ -5,8 +5,7 @@
 .freeze-products [role='search'],
 .freeze-dialog-actions,
 .freeze-products label,
-.freeze-sku-search,
-.freeze-chips {
+.freeze-sku-search {
   display: flex;
   gap: 10px;
   align-items: center;
@@ -15,7 +14,7 @@
 .freeze-products [role='search'] {
   gap: 16px;
 }
-.freeze-products :is(select, input, button) {
+.freeze-products :is(select, input, button):not(:where([data-plan-pagination] *)) {
   font: inherit;
   color: inherit;
   background: white;
@@ -23,12 +22,12 @@
   padding: 7px 12px;
   border-radius: 7px;
 }
-.freeze-products input {
+.freeze-products .freeze-sku-search input {
   width: min(260px, 65vw);
   min-height: 36px;
   border-radius: 8px;
 }
-.freeze-products .freeze-action + .freeze-action {
+.freeze-scroll .freeze-action + .freeze-action {
   margin-inline-start: 8px;
 }
 .freeze-products button.freeze-action:not(:disabled),
@@ -36,6 +35,79 @@
   background: #dd123c;
   color: white;
   border-color: #dd123c;
+}
+.freeze-products button.freeze-action[data-action='unfreeze']:not(:disabled) {
+  background: white;
+  border-color: #d7dbe2;
+  color: #626b78;
+}
+.freeze-products button.freeze-action[data-action='unfreeze']:not(:disabled):hover {
+  color: #3f4752;
+  background: #f3f4f6;
+}
+.freeze-products label.freeze-select {
+  min-height: 44px;
+  min-width: 44px;
+  flex-wrap: nowrap;
+  gap: 8px;
+  cursor: pointer;
+}
+.freeze-products label.freeze-select:has(:disabled) {
+  cursor: not-allowed;
+}
+.freeze-products input.freeze-check:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.freeze-products input.freeze-check {
+  accent-color: #dd123c;
+  width: 1rem;
+  height: 1rem;
+  padding: 0;
+  margin: 0;
+  vertical-align: middle;
+}
+.freeze-products [data-plan-pagination] button:is([aria-current='page'], [aria-label^='第 ']) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.freeze-products [role='search'] select {
+  min-width: 7.5em;
+  min-height: 36px;
+}
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  .freeze-products select,
+  .freeze-products select::picker(select) {
+    appearance: base-select;
+  }
+  .freeze-products select {
+    align-items: center;
+    cursor: pointer;
+  }
+  .freeze-products select::picker(select) {
+    background: white;
+    color: #20242e;
+    border: 1px solid #d8dde5;
+    border-radius: 8px;
+    box-shadow: 0 6px 20px #20242e1f;
+    padding: 4px;
+  }
+  .freeze-products select option {
+    padding: 7px 10px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .freeze-products select option:is(:focus-visible, :hover) {
+    background: #f3f4f6;
+  }
+  .freeze-products select option:checked {
+    background: #fff1f3;
+    color: #b00d32;
+  }
 }
 .freeze-products :disabled {
   color: #727884;
@@ -56,11 +128,8 @@
     outline-offset: 2px;
   }
 }
-.freeze-products p,
-.freeze-chips {
-  margin: 10px 0;
-}
 .freeze-products p {
+  margin: 10px 0;
   font-size: 13px;
   color: #586172;
 }
@@ -101,6 +170,7 @@
   background: #f5f6f8;
 }
 .freeze-days {
+  min-inline-size: 158px;
   display: flex;
   align-items: end;
   gap: 5px;
@@ -204,4 +274,36 @@
   width: auto;
   text-align: right;
   white-space: nowrap;
+}
+
+.freeze-products .freeze-count {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #596477;
+}
+.freeze-products .freeze-count button {
+  border: 0;
+  background: transparent;
+  min-height: 32px;
+  padding-inline: 4px;
+  color: #b91637;
+  font: inherit;
+  cursor: pointer;
+}
+.freeze-products .freeze-count button:disabled {
+  color: #677182;
+  cursor: default;
+}
+.freeze-days .freeze-missing {
+  align-content: center;
+  min-block-size: 64px;
+  font-size: 12px;
+  color: #596477;
+  gap: 4px;
+}
+.freeze-missing small {
+  color: #b91637;
+  font-size: inherit;
 }
