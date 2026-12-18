@@ -39,6 +39,9 @@ function run(fault = '', day = '2026-12-18') {
     async ({ sql }) => {
       let rows;
       if (sql.includes('daily_outbound')) rows = facts;
+      else if (sql.includes('AS production_day'))
+        rows = [{ base: '华东', sku: '99000001', production_day: '20261219', qty: 20 }];
+      else if (sql.includes('FROM lines AS t')) rows = [{ base: '华东', sku: '99000001', qty: 50 }];
       else if (sql.includes('bundle_part')) rows = [{ ...meta, bundle_part: '0' }];
       else if (sql.includes('plan_scope_locked')) {
         reads++;
@@ -79,4 +82,16 @@ test('陈旧快照、同基地混版、明细漏行、读取期间切换批次�
   await assert.rejects(run('mix'), /基地计划版本异常/);
   await assert.rejects(run('missing'), /未完整返回/);
   await assert.rejects(run('replace'), /批次已变化/);
+});
+
+test('日批明细从已选快照取出库量，仅补读排产和在途', async () => {
+  const data = await run();
+  const projections = await data.forecast(data.rows);
+  const first = projections.get('华东:99000001');
+  assert.deepEqual(
+    first.slice(0, 3).map((d) => d.days),
+    [28, 29, 28],
+  );
+  assert.ok(first.every((d) => d.demand === 10 && d.version === '纠偏'));
+  assert.equal(projections.get('华南:99000002')[0].days, 23);
 });

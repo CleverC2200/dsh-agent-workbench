@@ -3,114 +3,94 @@ import assert from 'node:assert/strict';
 import {
   forecast,
   forecastCalendar,
+  planDailyDemand,
 } from '../business/inventory-aqkc/source/inventory-light-plugins/src/turnover-forecast.ts';
-const item = { base: '华东', sku: '10000055', inventory: 100 };
-const plan = { ...item, plan_month: '2026-12-01', version_name: '月初', monthly_demand: 310 };
+const item = { base: '华东', sku: 'A', inventory: 100, demand: 10, version: '纠偏' };
 const calendar = forecastCalendar('2026-12-20');
-const next = { ...plan, plan_month: '2027-01-01', monthly_demand: 620 };
-test('跨21日按基地选版，排产与调入仅计算一次，逐日结转', () => {
-  const result = forecast(
-    item,
-    calendar,
-    [plan, next, { ...next, version_name: '滚动', monthly_demand: 100 }],
-    [{ ...item, production_day: '20261220', qty: 30 }],
-    [{ ...item, arrival_day: '2026-12-21', qty: 10 }],
-  );
+
+test('当前及未来十天使用同一日均出库量，跨选版日不改分母', () => {
+  const row = { ...item, inventory: 208, demand: 3.3 };
+  const result = forecast(row, forecastCalendar('2026-12-18'), [], [{ ...row, qty: 118 }]);
   assert.equal(result.length, 10);
+  assert.equal((row.inventory / row.demand).toFixed(1), '63.0');
   assert.deepEqual(
-    result.slice(0, 3).map((x) => x.days),
-    [13, 5.5, 4.5],
+    result.slice(0, 3).map((d) => d.days.toFixed(1)),
+    ['97.8', '96.8', '95.8'],
   );
-  assert.equal(result.at(-1).days, null);
-  assert.equal(forecastCalendar('2028-01-21')[0].month, '2028-02-01');
-});
-test('纠偏版本在其他商品时不混用，真实零不换版，缺数不猜测', () => {
-  for (const row of [
-    { sku: 'other' },
-    { monthly_demand: 0 },
-    { monthly_demand: -1 },
-    { monthly_demand: null },
-  ]) {
-    const result = forecast(
-      item,
-      calendar,
-      [plan, { ...plan, version_name: '纠偏', ...row }],
-      [],
-      [],
-    );
-    assert.equal(result[0].version, '纠偏');
-    assert.equal(result[0].days, null);
+  for (const [i, d] of result.entries()) {
+    assert.equal(d.demand, row.demand);
+    assert.equal(d.version, '纠偏');
+    assert.equal(d.month, '2026-12-01');
+    assert.ok(Math.abs(d.balance - (326 - 3.3 * (i + 1))) < 1e-9);
+    assert.equal(d.days, d.balance / row.demand);
   }
-  assert.equal(forecast(item, calendar, [plan, plan], [], [])[0].days, null);
-  assert.equal(
-    forecast(item, calendar, [plan], [], [{ ...item, arrival_day: null, qty: null }])[0].days,
-    null,
-  );
-  assert.equal(
-    forecast(item, calendar, [plan, { ...next, version_name: '滚动' }], [], [])[1].days,
-    3.5,
-  );
 });
 
-test('全部调入在途仅在首日计入，不依赖预约日期，不串基地或商品', () => {
+test('出库量为零或无效不切换计划，库存或调入量缺失不猜测', () => {
+  for (const demand of [0, -1, null, undefined, NaN, Infinity, '']) {
+    const result = forecast({ ...item, demand, monthlyDemand: 310 }, calendar, [], []);
+    assert.ok(result.every((d) => d.days === null));
+    assert.equal(result[0].balance, demand === 0 ? 100 : null);
+  }
+  assert.equal(forecast({ ...item, inventory: null }, calendar, [], [])[0].days, null);
+  assert.equal(forecast(item, calendar, [], [{ ...item, qty: null }])[0].days, null);
+  const order = { ...item, production_day: '20261221', qty: 5 };
+  assert.equal(forecast(item, calendar, [order, order], [])[1].days, null);
+});
+
+test('全部调入在途只计首日，排产按日计入，不串基地或商品', () => {
   const result = forecast(
     item,
     calendar,
-    [plan, next],
-    [],
+    [{ ...item, production_day: '20261221', qty: 30 }],
     [
       { ...item, qty: 3 },
       { ...item, arrival_day: '2027-01-10', qty: 7 },
       { ...item, base: '西南', qty: 20 },
-      { ...item, sku: '10000056', qty: 30 },
+      { ...item, sku: 'B', qty: 30 },
     ],
   );
   assert.deepEqual(
-    result.map((day) => day.transit),
+    result.map((d) => d.transit),
     [10, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   );
-  assert.equal(result[0].balance, 100);
-  assert.equal(result[1].balance, 80);
+  assert.deepEqual(
+    result.slice(0, 3).map((d) => d.balance),
+    [100, 120, 110],
+  );
+  assert.deepEqual(
+    result.slice(0, 3).map((d) => d.days),
+    [10, 12, 11],
+  );
 });
 
-test('预测的日均与当前展望一致，按计划月自然天数折算', () => {
-  for (const [base, sku, inventory, monthly_demand, expected] of [
-    ['郑州', '10005604', 4724, 8000, [17.31, 16.31, 15.31]],
-    ['华东', '10000055', 32010, 40000, [23.81, 22.81, 21.81]],
-  ]) {
-    const product = { base, sku, inventory };
-    const days = forecast(
-      product,
-      forecastCalendar('2026-12-14'),
-      [{ ...plan, ...product, monthly_demand }],
-      [],
-      [],
-    );
-    assert.deepEqual(
-      days.slice(0, 3).map((d) => Number(d.days.toFixed(2))),
-      expected,
-    );
-  }
+test('跨年没有新增入库时每天减少一天，零结余显示零，负结余不显示天数', () => {
+  const result = forecast(
+    { ...item, inventory: 20, version: '月初' },
+    forecastCalendar('2026-12-31'),
+    [],
+    [],
+  );
+  assert.equal(result[1].date, '2027-01-01');
+  assert.deepEqual(
+    result.slice(0, 3).map((d) => d.days),
+    [1, 0, null],
+  );
 });
-test('21 日切换次月自然天数，闰年和非闰年分别按 29 天和 28 天折算', () => {
+
+test('保留计划日历的 21 日选版和自然月天数，不改变已选快照', () => {
   for (const [year, days] of [
     [2028, 29],
     [2027, 28],
   ]) {
     const dates = forecastCalendar(year + '-01-20');
+    assert.deepEqual(dates[0].versions, ['纠偏', '月初']);
+    assert.deepEqual(dates[1].versions, ['月初', '滚动']);
     assert.equal(dates[0].planDays, 31);
     assert.equal(dates[1].planDays, days);
-    const result = forecast(
-      item,
-      dates,
-      [
-        { ...plan, plan_month: year + '-01-01' },
-        { ...plan, plan_month: year + '-02-01', version_name: '滚动', monthly_demand: days * 10 },
-      ],
-      [],
-      [],
-    );
-    assert.equal(result[1].version, '滚动');
+    assert.equal(planDailyDemand(days * 10, dates[1].planDays), 10);
+    const result = forecast(item, dates, [], []);
+    assert.equal(result[1].version, '纠偏');
     assert.equal(result[1].days, 8);
   }
 });

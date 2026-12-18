@@ -270,7 +270,7 @@ function ForecastChart({
         ) : (
           ['当前', '未来1天', '未来2天', '未来3天'].map((label, i) => (
             <span key={label}>
-              <b>{i === 0 && outbound ? daysText(values[i]) : format(values[i])}</b>
+              <b>{outbound ? daysText(values[i]) : format(values[i])}</b>
               <i
                 aria-hidden="true"
                 style={{ height: Math.max(0, (22 * (values[i] ?? 0)) / max) }}
@@ -320,15 +320,16 @@ function ForecastChart({
               </button>
             </p>
           ) : (
-            <p role="status">正在读取计划、排产和调拨在途数据…</p>
+            <p role="status">正在读取排产和调拨在途数据…</p>
           )
         ) : (
           <>
             <p>
-              {outbound ? '未来预测的日均需求按' : '当前和预测的日均需求均按'}（月度需求计划量 +
-              调拨需求计划量 × 50%）÷ 计划月自然天数计算。按 SAP
-              基本完成日计排产，现有调入基地的在途总量仅在第 1
-              天计入，后续逐日结转。缺少计划、日均计划量为零或净库存为负时不显示周转天数。
+              {outbound
+                ? '每天从结余中扣减本次快照的日均出库量，再用当日预计结余除以该日均出库量计算周转天数。'
+                : '每天按当前日均需求量扣减库存，并用预计结余除以该日均需求量计算周转天数。'}
+              排产按 SAP 基本完成日计入，调入基地的在途总量仅在第 1 天计入，后续逐日结转。
+              {outbound ? '日均出库量' : '日均需求量'}缺失、为零或预计结余为负时不显示周转天数。
             </p>
             <div
               className="forecast-grid"
@@ -344,7 +345,7 @@ function ForecastChart({
                       '计划版本',
                       '排产（件）',
                       '调入（件）',
-                      '日均计划（件）',
+                      outbound ? '日均出库量（件/天）' : '日均需求量（件/天）',
                       '预计结余（件）',
                       '周转（天）',
                     ].map((h) => (
@@ -362,7 +363,7 @@ function ForecastChart({
                         {d.month.slice(0, 7)} {d.version ?? '缺计划'}
                       </td>
                       {[d.scheduled, d.transit, d.demand, d.balance, d.days].map((x, i) => (
-                        <td key={i}>{format(x)}</td>
+                        <td key={i}>{outbound && i === 4 ? daysText(x) : format(x)}</td>
                       ))}
                     </tr>
                   ))}
@@ -1072,7 +1073,7 @@ export function FreezeProducts({
                     <>
                       {h}
                       <br />
-                      <small>当前按日均出库量，预测按日均计划量</small>
+                      <small>当前和预测均按日均出库量计算</small>
                     </>
                   ) : (
                     h
