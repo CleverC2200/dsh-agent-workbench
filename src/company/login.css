@@ -33,8 +33,11 @@
 .gea-account-login-backdrop button:disabled {
   cursor: default;
 }
+.gea-account-login-backdrop .gea-account-login-dialog:focus {
+  outline: none;
+}
 .gea-account-login-backdrop :focus-visible {
-  outline: 2px solid #ed4348;
+  outline: 2px solid #6478ad;
   outline-offset: 3px;
 }
 .gea-account-login-backdrop .gea-account-login-close {
@@ -96,51 +99,6 @@
   color: #b42318;
   overflow-wrap: anywhere;
 }
-.gea-account-login-backdrop .gea-login-qr {
-  position: relative;
-  width: 236px;
-  height: 236px;
-  max-width: 100%;
-  display: grid;
-  place-items: center;
-  margin: 20px auto 0;
-  padding: 8px;
-  border: 1px solid #e4e6ed;
-  border-radius: 12px;
-  background: white;
-}
-.gea-account-login-backdrop .gea-login-qr img {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  opacity: 1;
-  transition: opacity 180ms ease;
-}
-.gea-account-login-backdrop .gea-login-qr.is-expired img {
-  opacity: 0.08;
-}
-.gea-account-login-backdrop .gea-qr-placeholder,
-.gea-account-login-backdrop .gea-qr-expired {
-  display: flex;
-  align-items: center;
-  flex-direction: column;
-  justify-content: center;
-  gap: 16px;
-  color: #596173;
-  font-size: 13px;
-  text-align: center;
-}
-.gea-account-login-backdrop .gea-qr-expired {
-  position: absolute;
-  inset: 0;
-  padding: 20px;
-  gap: 4px;
-}
-.gea-account-login-backdrop .gea-qr-expired p {
-  margin: 0;
-  color: #242936;
-  font-weight: 600;
-}
 .gea-account-login-backdrop .gea-wait-dots {
   display: flex;
   gap: 6px;
@@ -171,21 +129,6 @@
     transform: scaleY(1);
     opacity: 1;
   }
-}
-.gea-account-login-backdrop .gea-login-status {
-  min-height: 24px;
-  margin: 10px 0 18px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  font-size: 13px;
-}
-.gea-account-login-backdrop .gea-ready-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #7264cf;
 }
 .gea-account-login-backdrop .gea-environments {
   margin: 16px 0 12px;
@@ -239,7 +182,6 @@
   .gea-account-login-backdrop .gea-wait-dots i {
     animation: none;
   }
-  .gea-account-login-backdrop .gea-login-qr img,
   .gea-account-login-backdrop .gea-login-submit {
     transition: none;
   }

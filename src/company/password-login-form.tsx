@@ -245,19 +245,6 @@ export function PasswordLoginForm({
                   )}
                 </span>
               )}
-              <svg
-                width="17"
-                height="17"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M20 10a8 8 0 1 0-.7 6M20 4v6h-6" />
-              </svg>
             </button>
           </div>
         </div>
@@ -321,6 +308,8 @@ function loginFailure(failure: unknown): PasswordLoginCopyKey {
       return 'savedInvalid';
     case 'GEA_LOGIN_STORAGE_UNAVAILABLE':
       return 'storageFailed';
+    case 'GEA_LOGIN_PASSWORD_CHANGE_REQUIRED':
+      return 'passwordChangeRequired';
     case 'GEA_LOGIN_REJECTED':
       return 'loginRejected';
     case 'GEA_LOGIN_RATE_LIMITED':

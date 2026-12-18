@@ -21,7 +21,7 @@ type LoginCopyKey =
       | 'qrPreparing'
       | 'qrExpired'
       | 'qrWaiting'
-      | 'qrExpiredHint'
+      | 'qrRefreshHint'
       | 'environment'
       | 'production'
       | 'test'
@@ -70,10 +70,10 @@ export function LoginSurface({
     identity.status?.environments.filter(
       (value): value is BusinessEnvironment => value === 'production' || value === 'test',
     ) ?? [];
-  const close = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (presentation.state === 'preparing') close.current?.focus();
-  }, [presentation.state]);
+    dialog.current?.focus();
+  }, []);
   useEffect(() => {
     if (!environment || method !== 'qr') return;
     const controller = new AbortController();
@@ -106,11 +106,19 @@ export function LoginSurface({
             }
             timer = setTimeout(poll, 1000);
           } catch (failure) {
-            if (!controller.signal.aborted)
-              setPresentation({
-                state: 'error',
-                message: failure instanceof Error ? failure.message : t('failure'),
-              });
+            if (controller.signal.aborted) return;
+            if (
+              failure instanceof Error &&
+              'code' in failure &&
+              failure.code === 'GEA_QR_EXPIRED'
+            ) {
+              setPresentation({ state: 'expired', image: challenge.image });
+              return;
+            }
+            setPresentation({
+              state: 'error',
+              message: failure instanceof Error ? failure.message : t('failure'),
+            });
           }
         };
         timer = setTimeout(poll, 500);
@@ -141,6 +149,8 @@ export function LoginSurface({
       }}
     >
       <section
+        ref={onClose ? dialog : undefined}
+        tabIndex={onClose ? -1 : undefined}
         role={onClose ? 'dialog' : undefined}
         aria-modal={onClose ? true : undefined}
         aria-label={t('login')}
@@ -160,13 +170,13 @@ export function LoginSurface({
                 !control.closest('fieldset')?.disabled &&
                 (!control.matches('input[type=radio]') || control.matches(':checked')),
             );
+            const current = controls.indexOf(document.activeElement as HTMLElement);
             const next =
-              controls[
-                (controls.indexOf(document.activeElement as HTMLElement) +
-                  (event.shiftKey ? -1 : 1) +
-                  controls.length) %
-                  controls.length
-              ];
+              current < 0
+                ? controls.at(event.shiftKey ? -1 : 0)
+                : controls[
+                    (current + (event.shiftKey ? -1 : 1) + controls.length) % controls.length
+                  ];
             event.preventDefault();
             next?.focus();
           }
@@ -174,7 +184,6 @@ export function LoginSurface({
       >
         {onClose && (
           <button
-            ref={close}
             type="button"
             className="gea-account-login-close"
             aria-label={t('close')}
@@ -210,42 +219,57 @@ export function LoginSurface({
           <PasswordLoginForm key={environment} account={account} environment={environment} t={t} />
         )}
         {method === 'qr' && (
-          <>
-            <div
+          <div className="gea-qr-panel">
+            <button
+              type="button"
               className={`gea-account-login-qr gea-login-qr${presentation.state === 'expired' ? ' is-expired' : ''}`}
+              aria-label={t('refreshQr')}
+              title={t('refreshQr')}
               aria-busy={presentation.state === 'preparing'}
+              disabled={presentation.state === 'preparing'}
+              onClick={() => setRevision((value) => value + 1)}
             >
-              {image ? (
-                <img src={image} alt={t('login')} width="220" height="220" />
-              ) : (
-                <div className="gea-qr-placeholder" role="status">
-                  {presentation.state === 'preparing' && (
-                    <span className="gea-wait-dots" aria-hidden="true">
-                      <i />
-                      <i />
-                      <i />
-                    </span>
-                  )}
-                  <span>{t(presentation.state === 'error' ? 'qrUnavailable' : 'qrPreparing')}</span>
-                </div>
+              {image && <img src={image} alt={t('scanLogin')} width="220" height="220" />}
+              {presentation.state === 'preparing' && (
+                <span className="gea-qr-placeholder" role="status">
+                  <span className="gea-wait-dots" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  {t('qrPreparing')}
+                </span>
               )}
-              {presentation.state === 'expired' && (
-                <div className="gea-qr-expired">
-                  <p>{t('qrExpired')}</p>
-                </div>
+              {(presentation.state === 'expired' || presentation.state === 'error') && (
+                <span className="gea-qr-retry" role="status">
+                  <strong>
+                    {t(presentation.state === 'expired' ? 'qrExpired' : 'qrUnavailable')}
+                  </strong>
+                  <span>{t('qrRefreshHint')}</span>
+                </span>
               )}
-            </div>
-            <p className="gea-login-status" role="status" aria-live="polite">
-              {presentation.state === 'waiting' && (
-                <span className="gea-ready-dot" aria-hidden="true" />
-              )}
-              {presentation.state === 'waiting'
-                ? t('qrWaiting')
-                : presentation.state === 'expired'
-                  ? t('qrExpiredHint')
-                  : null}
-            </p>
-          </>
+            </button>
+            {presentation.state === 'error' ? (
+              <p role="alert">{presentation.message}</p>
+            ) : (
+              <p className="gea-login-status" role="status">
+                <svg
+                  aria-hidden="true"
+                  width="17"
+                  height="17"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M3 9V5a2 2 0 0 1 2-2h4m6 0h4a2 2 0 0 1 2 2v4m0 6v4a2 2 0 0 1-2 2h-4m-6 0H5a2 2 0 0 1-2-2v-4M3 12h18" />
+                </svg>
+                {t('qrWaiting')}
+              </p>
+            )}
+          </div>
         )}
         {environments.length > 1 && (
           <fieldset
@@ -266,19 +290,6 @@ export function LoginSurface({
               </label>
             ))}
           </fieldset>
-        )}
-        {method === 'qr' && (
-          <>
-            <button
-              type="button"
-              className="gea-login-submit"
-              disabled={presentation.state === 'preparing'}
-              onClick={() => setRevision((value) => value + 1)}
-            >
-              {t(presentation.state === 'preparing' ? 'qrPreparing' : 'refreshQr')}
-            </button>
-            {presentation.state === 'error' && <p role="alert">{presentation.message}</p>}
-          </>
         )}
       </section>
     </Container>

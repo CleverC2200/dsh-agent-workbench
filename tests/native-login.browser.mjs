@@ -195,7 +195,7 @@ test(
       .poll(() => f.calls.filter((c) => c.path.endsWith('login/start')).at(-1)?.payload.environment)
       .toBe('production');
     await expect(f.page.locator('.gea-login-qr img')).toBeVisible();
-    await f.page.getByRole('button', { name: '刷新二维码', exact: true }).click();
+    await f.page.locator('.gea-login-qr img').click();
     await expect.poll(() => f.calls.filter((c) => c.path.endsWith('login/start')).length).toBe(3);
     await f.publish({
       state: 'unknown',
@@ -223,7 +223,8 @@ test(
   { timeout: 30000 },
   async (t) => {
     const f = await open(t, false, { pollStatus: 'expired', clock: true });
-    await expect(f.page.getByRole('alert')).toHaveText('二维码已过期，请重新登录。');
+    await expect(f.page.locator('.gea-qr-retry')).toContainText('二维码已过期');
+    await expect(f.page.locator('.gea-qr-retry')).toContainText('点击刷新');
     const pollCount = () => f.calls.filter((c) => c.path.endsWith('login/poll')).length;
     assert.equal(pollCount(), 1);
     await f.page.clock.fastForward(5000);
@@ -312,6 +313,13 @@ test(
         code && refresh && code.x + code.width <= refresh.x && Math.abs(code.y - refresh.y) < 2,
       );
       assert.ok(refresh.x + refresh.width <= width);
+      await expect(f.page.locator('.gea-captcha-row svg')).toHaveCount(0);
+      const [first, second] = await f.page
+        .locator('.gea-login-remember label')
+        .evaluateAll((labels) => labels.map((l) => l.getBoundingClientRect().toJSON()));
+      assert.equal(first.y, second.y);
+      assert.ok(second.x - first.right >= 12 && second.x - first.right <= 24);
+      assert.ok(Math.abs(first.x - code.x) < 2);
     }
     await expect(f.page.locator('.gea-login-card aside, .gea-login-card footer')).toHaveCount(0);
     await expect(f.page.getByText('使用 GEA 账号、密码和图形验证码登录。')).toHaveCount(0);
@@ -326,8 +334,9 @@ test(
     await account.check();
     const count = () => f.calls.filter((c) => c.path.endsWith('login/password/prepare')).length;
     assert.equal(count(), 1);
-    await f.page.getByRole('button', { name: '刷新验证码', exact: true }).last().click();
+    await f.page.locator('.gea-captcha-image img').click();
     await expect.poll(count).toBe(2);
+    await expect(f.page.locator('input[name="captcha"]')).toHaveValue('');
     await expect(f.page.locator('.gea-captcha-image img')).toBeVisible();
     await f.page.locator('input[name="captcha"]').fill('a1B2');
     await f.page.getByRole('button', { name: '显示密码', exact: true }).click();
@@ -409,7 +418,8 @@ test(
 );
 
 for (const [code, message] of [
-  ['GEA_LOGIN_REJECTED', '账号或验证码无效，请核对输入与账号状态。'],
+  ['GEA_LOGIN_REJECTED', '请核对账号和密码。若仍无法登录，请联系管理员确认账号状态。'],
+  ['GEA_LOGIN_PASSWORD_CHANGE_REQUIRED', '账号长期未登录，请先修改密码再登录。'],
   ['GEA_LOGIN_CAPTCHA_INVALID', '验证码错误或失效'],
   ['GEA_LOGIN_RATE_LIMITED', '认证尝试过多'],
 ]) {
@@ -470,4 +480,24 @@ test('account edits and image refresh cannot reuse another account password', as
   await page.locator('input[name=captcha]').fill('a1B2');
   await expect(page.getByRole('button', { name: '登录 GEA', exact: true })).toBeDisabled();
   await expect(page.getByRole('checkbox', { name: '记住密码' })).not.toBeChecked();
+});
+
+test('both login images refresh by keyboard without moving the single-environment tabs', async (t) => {
+  const f = await open(t, false, { single: true, clock: true });
+  const page = f.page;
+  await page.setViewportSize({ width: 375, height: 720 });
+  const tab = page.getByRole('button', { name: '账号密码', exact: true });
+  const qr = page.getByRole('button', { name: '刷新二维码', exact: true });
+  await expect(qr.locator('img')).toBeVisible();
+  const top = (await tab.boundingBox()).y;
+  await qr.press('Space');
+  await expect.poll(() => f.calls.filter((c) => c.path.endsWith('login/start')).length).toBe(2);
+  await tab.click();
+  await expect(page.locator('.gea-captcha-image img')).toBeVisible();
+  assert.ok(Math.abs((await tab.boundingBox()).y - top) < 3);
+  await page.getByRole('button', { name: '刷新验证码', exact: true }).press('Enter');
+  await expect
+    .poll(() => f.calls.filter((c) => c.path.endsWith('login/password/prepare')).length)
+    .toBe(2);
+  assert.equal(f.calls.filter((c) => c.path.endsWith('login/password')).length, 0);
 });

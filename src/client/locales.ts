@@ -108,9 +108,9 @@ const copy = {
   qrPreparing: ['正在准备二维码…', 'Preparing your QR code…'],
   loading: ['正在加载…', 'Loading…'],
   qrUnavailable: ['二维码暂未就绪', 'QR code unavailable'],
-  qrWaiting: ['等待扫码', 'Ready to scan'],
+  qrWaiting: ['使用飞书扫码登录', 'Scan with Lark to sign in'],
   qrExpired: ['二维码已过期', 'QR code expired'],
-  qrExpiredHint: ['点下方按钮，换一张新的二维码', 'Use the button below to get a new code.'],
+  qrRefreshHint: ['点击刷新', 'Click to refresh'],
   loginTip: [
     '扫码后，请在手机飞书中确认登录；无需在这里输入密码。',
     'After scanning, confirm sign-in in Lark. No password is needed here.',

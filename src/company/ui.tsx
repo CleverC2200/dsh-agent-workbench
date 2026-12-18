@@ -41,6 +41,7 @@ import css from './shell.css';
 import layoutCss from './layout.css';
 import loginCss from './login.css';
 import passwordLoginCss from './password-login.css';
+import qrLoginCss from './qr-login.css';
 import staticControlsCss from './formal-static-controls.css';
 
 const INBOX = 'gea-inbox' as MainPanelId;
@@ -161,7 +162,17 @@ export function mountCompanyUI(
     style.dataset.plugin = '@cleverc2200/dsh-agent-workbench';
     style.dataset.companyWorkbench = 'formal-508feea';
     style.textContent =
-      staticControlsCss + '\n' + css + '\n' + layoutCss + '\n' + loginCss + '\n' + passwordLoginCss;
+      staticControlsCss +
+      '\n' +
+      css +
+      '\n' +
+      layoutCss +
+      '\n' +
+      loginCss +
+      '\n' +
+      passwordLoginCss +
+      '\n' +
+      qrLoginCss;
     document.head.append(style);
     return () => style.remove();
   });
