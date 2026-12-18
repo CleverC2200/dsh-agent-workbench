@@ -300,3 +300,31 @@ test('category history bounds cover every evaluation month without broadening ot
   assert.equal(Math.max(...counts), 26);
   assert.equal(Math.min(...counts), 15);
 });
+
+test('占比支持数仓科学计数写法，保留十二位精度并区分空值', () => {
+  const read = (dimension_rate) =>
+    planRateRows(
+      [
+        {
+          dimension_type: '基地+产品',
+          stat_month: '202612',
+          belong_base: '甲',
+          category_name: '汤圆',
+          material_group_name: '甲组',
+          material_code: 'A',
+          product_name: '甲产品',
+          dimension_allnum: 0,
+          parent_allnum: 100,
+          dimension_rate,
+        },
+      ],
+      '2026-12',
+    )[0].计划占比;
+  assert.equal(read('0E-12'), '0.000000000000');
+  assert.equal(read('1.00000E-7'), '0.000000100000');
+  assert.equal(read('1e-12'), '0.000000000001');
+  assert.equal(read(null), '');
+  assert.equal(read(0), 0);
+  for (const invalid of ['1E-99', '1E-', '1E+8', '1.23E-12', 'NaN'])
+    assert.throws(() => read(invalid), /无效数值/);
+});

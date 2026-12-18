@@ -134,6 +134,32 @@ test('a late previous-version budget cannot populate the newly selected month', 
   await expect(summary).toContainText('0.08');
 });
 
+test('预算明细全部无法归类时说明历史产品清单范围，保留全国金额', async (t) => {
+  const { frame } = await mpsPage(t, config, (request) => {
+    const response = fixture(request);
+    if (request.queryId === 'budget-skus.detail')
+      response.rows = [
+        {
+          sku: 'A',
+          category: null,
+          material_group: null,
+          budget: 300,
+          actual: 150,
+          income_rows: 1,
+          budget_keys: 1,
+          missing_budget_keys: 0,
+          missing_income_records: 0,
+        },
+      ];
+    return response;
+  });
+  await openProcess(frame);
+  const card = frame.getByRole('region', { name: '大类需求总表', exact: true });
+  await expect(card).toContainText('按 2026-11 及以前的产品清单未能匹配任何大类');
+  await expect(card).toContainText('未归类的预算300元、实绩150元计入全国合计');
+  await expect(card.getByRole('table')).toContainText('50.00%');
+});
+
 test('monthly budget fills the national category, material group and SKU rows while bases stay blank', async (t) => {
   const { page, frame } = await mpsPage(t, config, (request) => {
     const response = fixture(request);
