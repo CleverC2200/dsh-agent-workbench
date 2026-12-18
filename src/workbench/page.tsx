@@ -24,6 +24,7 @@ import type { NativeBusinessStatus as Status } from './business-contract.ts';
 import type { CopyKey } from '../client/locales.ts';
 import './workbench.css';
 import '../company/password-login.css';
+import '../company/qr-login.css';
 import { LoginSurface } from '../company/login-dialog.tsx';
 import { mountPicker } from '../page-interaction/picker.ts';
 import { ApiLogCenter } from './api-log-center.tsx';
@@ -379,7 +380,8 @@ const nativeLogin = {
     ),
   pollLogin: async (loginId: string, signal: AbortSignal) => {
     const result = await rpc<{ status: string }>('login/poll', { loginId }, signal);
-    if (result.status === 'expired') throw Error('二维码已过期，请重新登录。');
+    if (result.status === 'expired')
+      throw Object.assign(Error('二维码已过期，请重新登录。'), { code: 'GEA_QR_EXPIRED' });
     return result.status === 'authenticated';
   },
 };

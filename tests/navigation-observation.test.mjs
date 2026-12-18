@@ -135,13 +135,14 @@ test('navigation waits for page capabilities during slow startup then opens the 
 test('navigation waits for the shared initial identity and does not duplicate its observation errors', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
   const reader = createBusinessIdentityReader();
+  let offline = false;
   let identityRequests = 0,
     polls = 0,
     opens = 0,
     finish = 0;
   const fetch = async (path) => {
     if (path === '/api/gea-html/identity') {
-      if (++identityRequests === 1) throw new TypeError('connection unavailable');
+      if (++identityRequests === 1 || offline) throw new TypeError('connection unavailable');
       return Response.json({
         scope: 'A',
         subject: 'user-A',
@@ -176,13 +177,19 @@ test('navigation waits for the shared initial identity and does not duplicate it
   assert.equal(opens, 0);
   assert.equal(finish, 0);
   assert.equal(document.querySelector('[role="alert"]'), null);
+  offline = true;
+  const beforeRefresh = identityRequests;
   await React.act(async () => {
-    globalThis.fetch = async () => {
-      throw new TypeError('offline');
-    };
-    await assert.rejects(reader.refresh());
+    const refresh = assert.rejects(reader.refresh(), { code: 'IDENTITY_TRANSPORT_ERROR' });
+    await new Promise(setImmediate);
+    assert.equal(identityRequests, beforeRefresh + 1);
+    assert.equal(reader.getSnapshot().error, undefined);
+    t.mock.timers.tick(1000);
+    await new Promise(setImmediate);
+    assert.equal(identityRequests, beforeRefresh + 2);
+    await refresh;
   });
-  assert.ok(reader.getSnapshot().error);
+  assert.equal(reader.getSnapshot().errorCode, 'IDENTITY_TRANSPORT_ERROR');
   assert.equal(document.querySelector('[role="alert"]'), null);
   await tick(t, 1500);
   assert.equal(polls, 1, 'identity observation failure pauses navigation without its own error');
