@@ -7,5 +7,6 @@
 | CHANGE-20261218-mps-v9-w | MPS | 待发布 | [MPS 有效需求与产品统计期核对](CHANGE-20261218-mps-v9-w.md) |
 | CHANGE-20261218-mps-split-w | MPS | 待发布 | [按商品校验 MPS 占比归属](CHANGE-20261218-mps-split-w.md) |
 | CHANGE-20261218-mps-catalog-w | MPS | 待发布 | [MPS 产品清单与分类按评估月份对齐](CHANGE-20261218-mps-catalog-w.md) |
+| CHANGE-20261218-monthly-login-workbench | 销售计划与登录 | 待发布 | [月度报表批量导出与登录体验更新](CHANGE-20261218-monthly-login-workbench.md) |
 | CHANGE-20261218-aqkc-outbound-w | 基地库存 | 待发布 | [冻结清单按日均出库量预测周转天数](CHANGE-20261218-aqkc-outbound-w.md) |
 | CHANGE-20261218-alerts-sap-w | 产销协同 | 待发布 | [归档已删任务预警，展示执行异常原因，调整 SAP 冻结条件](CHANGE-20261218-alerts-sap-w.md) |
