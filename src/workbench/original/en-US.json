@@ -430,7 +430,7 @@
       },
       "stageLane": "Per-node data status",
       "stageLaneToggle": {
-        "current": "Current node: {{stage}}",
+        "currentLabel": "Current node: ",
         "expand": "Expand approval flow",
         "collapse": "Collapse approval flow"
       },
