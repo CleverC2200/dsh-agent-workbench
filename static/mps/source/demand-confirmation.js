@@ -1364,6 +1364,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const [sharedCategories, setSharedCategories] = react.useState([]);
     const [productPage, setProductPage] = react.useState(0);
     const [productPageSize, setProductPageSize] = react.useState(10);
+    const productDisclosure = react.useRef(null);
     const [productsExpanded, setProductsExpanded] = react.useState(false);
     const [deletedProduct, setDeletedProduct] = react.useState(null);
     const [productDetails, setProductDetails] = react.useState(null);
@@ -1853,8 +1854,16 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const productMonth = draft.productMonth ?? draft.month;
     const activeProductPeriod = draft.productReadPeriod ?? draft.productPeriod;
     const adoptedMonth = activeProductPeriod?.adoptedMonth;
+    const missingAdoptedProducts =
+      draft.productSource === 'business' &&
+      draft.productsRead?.status === 'ready' &&
+      Boolean(adoptedMonth && adoptedMonth !== activeProductPeriod.targetMonth) &&
+      draft.productRaw?.length === 0 &&
+      !draft.products.length;
     let productPeriodNote;
-    if (activeProductPeriod && productMonth !== activeProductPeriod.targetMonth) {
+    if (missingAdoptedProducts) {
+      productPeriodNote = `原采用月 ${adoptedMonth} 未返回产品。请先保留人工调整，确认产品统计期为 ${productMonth} 后点击“同步产品”。如需保留原月份，请勿同步。`;
+    } else if (activeProductPeriod && productMonth !== activeProductPeriod.targetMonth) {
       productPeriodNote = `待同步 ${productMonth}，当前显示上次同步的清单`;
     } else if (adoptedMonth === null) {
       productPeriodNote = `目标 ${productMonth}，无可用产品清单`;
@@ -2266,6 +2275,14 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       currentShipment,
       sourceProgress?.scope === workflowScope ? sourceProgress : {},
       {
+        reviewProductPeriod: missingAdoptedProducts
+          ? () => {
+              const details = productDisclosure.current;
+              details.open = true;
+              details.querySelector('summary').focus();
+              details.scrollIntoView({ block: 'start' });
+            }
+          : undefined,
         products: () =>
           void sync('products', undefined, {
             restoreProducts:
@@ -3283,6 +3300,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           h(
             'details',
             {
+              ref: productDisclosure,
               className: 'dc-card dc-products mps-report-details',
               onToggle: (event) => {
                 if (event.target === event.currentTarget)

@@ -52,20 +52,34 @@ export function demandLoadingItems(draft, shipment, groups, retry) {
             draft.shipment?.activeSource === 'local-file'
           ? { status: 'missing' }
           : undefined;
+  const productItem = retry.reviewProductPeriod
+    ? {
+        ...loadingItem(
+          '产品清单',
+          { status: 'missing' },
+          `原采用月 ${productMonth} 未返回产品，请核对产品统计期后再同步。`,
+          retry.reviewProductPeriod,
+          '核对产品统计期',
+        ),
+        showWhilePending: true,
+      }
+    : loadingItem(
+        '产品清单',
+        products,
+        !isReading(products) && products.status !== 'failed'
+          ? [
+              productMonth,
+              draft.products.length
+                ? countRows(draft.products.length, '产品记录')
+                : '本期未返回记录',
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : '核对评估月份与产品统计期',
+        retry.products,
+      );
   return [
-    loadingItem(
-      '产品清单',
-      products,
-      !isReading(products) && products.status !== 'failed'
-        ? [
-            productMonth,
-            draft.products.length ? countRows(draft.products.length, '产品记录') : '本期未返回记录',
-          ]
-            .filter(Boolean)
-            .join(' · ')
-        : '核对评估月份与产品统计期',
-      retry.products,
-    ),
+    productItem,
     loadingItem(
       '发货快照',
       shipState,
@@ -126,6 +140,7 @@ export function createLoadingProgress(react) {
     const unresolved = items.filter(
       (item) => item.issue || ['缺少输入', '部分可用', '读取失败'].includes(item.status),
     );
+    const visibleIssues = pending ? unresolved.filter((item) => item.showWhilePending) : unresolved;
     const issues = unresolved.length;
     const summary = !connected
       ? '正在连接页面能力'
@@ -145,12 +160,11 @@ export function createLoadingProgress(react) {
           value: items.length - pending,
           'aria-label': '数据核对总进度',
         }),
-      !pending &&
-        unresolved.length > 0 &&
+      visibleIssues.length > 0 &&
         h(
           'ul',
           { className: 'dc-loading-issues', 'aria-label': '待处理来源' },
-          unresolved.map((item) =>
+          visibleIssues.map((item) =>
             h(
               'li',
               { key: item.name },

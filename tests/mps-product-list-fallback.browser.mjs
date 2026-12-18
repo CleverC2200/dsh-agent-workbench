@@ -261,3 +261,54 @@ test('新评估首次读取中断后重开仍保存成功采用月份，历史�
     .poll(() => page.evaluate(() => window.readView().localDrafts.drafts.at(-1).productPeriod))
     .toEqual({ targetMonth: '2026-12', adoptedMonth: '2026-11' });
 });
+
+test('旧评估采用月已无产品时直接提示，核对后手动同步到目标月', async (t) => {
+  let available = '2026-11';
+  const { page, frame, calls } = await mpsPage(
+    t,
+    config,
+    ({ queryId, parameters }) => {
+      const rows =
+        queryId === 'products.period'
+          ? [{ month: available }]
+          : ['products.detail', 'products.count'].includes(queryId) &&
+              parameters.month === available
+            ? [product(available, available)]
+            : [];
+      return {
+        rows: queryId.endsWith('.count') ? [{ total: rows.length }] : rows,
+        returnedColumns: config.queries[queryId].columns ?? ['total'],
+        configVersion: 'locked-period',
+        totalRowCount: rows.length,
+        offset: parameters.offset ?? 0,
+        hasMorePages: false,
+      };
+    },
+    { time: '2026-12-15T12:00:00+08:00' },
+  );
+  const products = await openMpsProductDetails(frame);
+  await expect(products).toContainText('产品2026-11');
+  await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
+  await frame.getByRole('dialog').getByLabel('评估月份', { exact: true }).fill('2026-12');
+  await frame.getByRole('button', { name: '创建本地版本', exact: true }).click();
+  const period = () =>
+    page.evaluate(() => window.readView().localDrafts.drafts.at(-1).productPeriod);
+  await expect.poll(period).toEqual({ targetMonth: '2026-12', adoptedMonth: '2026-11' });
+  const action = frame.getByRole('button', { name: '核对产品统计期', exact: true });
+  await expect(action).toHaveCount(0);
+  const lookups = () => calls.filter((q) => q.queryId === 'products.period').length;
+  const before = lookups();
+  available = '2026-12';
+  await page.evaluate(() => window.openAuthor('mps', 1200, structuredClone(window.readView())));
+  await expect(action).toBeVisible();
+  await action.click();
+  await expect(products.getByLabel('产品统计期', { exact: true })).toHaveValue('2026-12');
+  await expect(products).toContainText('原采用月 2026-11 未返回产品');
+  await expect(products).not.toContainText('2026-12 无产品清单');
+  assert.equal(lookups(), before);
+  assert.equal((await period()).adoptedMonth, '2026-11');
+  await products.getByRole('button', { name: '同步产品', exact: true }).click();
+  await expect(products).toContainText('产品2026-12');
+  await expect(action).toHaveCount(0);
+  await expect.poll(period).toEqual({ targetMonth: '2026-12', adoptedMonth: '2026-12' });
+});
