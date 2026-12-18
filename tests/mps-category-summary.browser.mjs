@@ -44,10 +44,11 @@ const holidayRows = (categories) =>
     }),
   );
 
-test('拆分依据不足时仍展示步骤一的大类有效需求并单列未分配量', (t) => checkSummary(t, true));
+test('缺行保留可核实的提报拆分，最终预测和导出不再整组归零', (t) => checkSummary(t, true));
+test('两侧均无可用拆分依据时保留步骤一大类需求并单列未分配量', (t) => checkSummary(t, true, true));
 test('category monthly totals retain missing inputs and real zero, and filters match calculations and downloads', (t) =>
   checkSummary(t, false));
-async function checkSummary(t, missingShare) {
+async function checkSummary(t, missingShare, noBasis = false) {
   const shipmentRead = Promise.withResolvers();
   t.after(shipmentRead.resolve);
   const { page, frame } = await mpsPage(t, config, async ({ queryId, parameters }) => {
@@ -146,7 +147,10 @@ async function checkSummary(t, missingShare) {
     name: '计划.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(
-      '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-12,郑州,A,甲产品,甲类,系列,组,100,100\n2026-12,郑州,B,乙产品,乙类,系列,组,100,100',
+      '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-12,郑州,A,甲产品,甲类,系列,组,100,100\n2026-12,郑州,B,乙产品,乙类,系列,组,100,100'.replace(
+        '组,100,100',
+        noBasis ? '组,0,0' : '组,100,100',
+      ),
     ),
   });
   await frame.getByRole('button', { name: '读取三年同比源值', exact: true }).click();
@@ -168,7 +172,8 @@ async function checkSummary(t, missingShare) {
     frame.getByRole('button', { name: '全国合计 整月预估发货 计算过程', exact: true }),
   ).toHaveText('100');
   await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
-  await expect(total().locator('.dc-demand-amount')).toHaveText(['100', '100', '待补', '待补']);
+  const expected = noBasis ? '50' : '100';
+  await expect(total().locator('.dc-demand-amount')).toHaveText([expected, '100', '待补', '待补']);
   if (missingShare) {
     const help = frame.getByRole('button', { name: '上一财年发运占比缺失明细与影响' });
     await help.click();
@@ -179,9 +184,9 @@ async function checkSummary(t, missingShare) {
     await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
     const summary = frame.getByRole('table', { name: '大类需求总表', exact: true });
     const cells = summary.getByRole('row').filter({ hasText: '甲类' }).getByRole('cell');
-    await expect(cells.nth(6)).toHaveText('100');
-    await expect(cells.nth(9)).toHaveText('0');
-    await expect(summary.locator('tbody tr').first().getByRole('cell').nth(6)).toHaveText('100');
+    await expect(cells.nth(6)).toHaveText(expected);
+    await expect(cells.nth(9)).toHaveText(noBasis ? '0' : '100');
+    await expect(summary.locator('tbody tr').first().getByRole('cell').nth(6)).toHaveText(expected);
     const pending = page.waitForEvent('download');
     await frame.getByRole('button', { name: '下载大类需求总表', exact: true }).click();
     const book = XLSX.read(await mpsDownloadText(await (await pending).path()), {
@@ -191,8 +196,9 @@ async function checkSummary(t, missingShare) {
     const row = XLSX.utils
       .sheet_to_json(book.Sheets[book.SheetNames[0]])
       .find((row) => row.大类 === '甲类');
-    assert.equal(Number(row['M+1 2026-12 有效需求']), 100);
-    assert.equal(Number(row['2026-12 大类未分配需求']), 100);
+    assert.equal(Number(row['M+1 2026-12 有效需求']), Number(expected));
+    assert.equal(Number(row['2026-12 大类未分配需求']), noBasis ? Number(expected) : 0);
+    assert.equal(Number(row['M+1 2026-12 最终预测（可调整）']), noBasis ? 0 : 100);
     return;
   }
   await expect(total().getByRole('cell').nth(1)).toContainText('已知小计 · 1项待补');

@@ -1,3 +1,4 @@
+import { seriesRatios } from './source-ratios.js';
 import { delistedReportIssues } from './delisted-report.js';
 import { historyMonthOffset } from './category-history-periods.js';
 import { excludedCategory, canonicalBaseName, latestTransferSnapshot } from './relations.js';
@@ -207,9 +208,8 @@ function sourceRatios(draft, rows, field) {
   const ratios = [];
   const productsByCategory = Map.groupBy(draft.products ?? [], (product) => product['大类']);
   const productsByCode = Map.groupBy(draft.products ?? [], (product) => product['产品编码']);
-  for (const row of rows) {
-    if (row['月份'] !== draft.month) continue;
-    if (!Object.hasOwn(row, field)) continue;
+  const currentRows = rows.filter((row) => row.月份 === draft.month && Object.hasOwn(row, field));
+  for (const row of currentRows) {
     const byCategory = row['维度类型'] === '大类+物料组';
     const candidates = byCategory
       ? productsByCategory.get(row['大类'])
@@ -239,10 +239,15 @@ function sourceRatios(draft, rows, field) {
         kind: 'base',
         code: row['产品编码'],
         base: canonicalBaseName(row['基地']),
+        ...(field === '历史占比'
+          ? { quantity: number(row.数量), parentQuantity: number(row.父级数量) }
+          : {}),
       });
   }
 
-  return ratios;
+  return ratios.concat(
+    seriesRatios(currentRows, productsByCode, ratios, (row) => number(row[field])),
+  );
 }
 export function submittedPoolExceptions(draft) {
   return mpsPoolExceptions({
@@ -441,6 +446,14 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
       ? draft.planRatesRead
       : (draft.reportRead?.periods?.[draft.month] ?? draft.reportRead);
   const reportMissingAsZero = new Set();
+  const reportedWithoutRate = new Set();
+  const corrections = new Set(
+    draft.reportSource === 'business' && !sourceIssues(draft, 'report', draft.month).length
+      ? (draft.report ?? [])
+          .filter((row) => row.月份 === draft.month && number(row.纠偏数量) > 0)
+          .map((row) => rowKey({ base: canonicalBaseName(row.基地), code: text(row.产品编码) }))
+      : [],
+  );
   if (
     reportRead?.status === 'ready' &&
     (!reportRead.month || reportRead.month === draft.month) &&
@@ -929,6 +942,11 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
   }
   for (const row of result.rows) {
     row.reportMissingAsZero = reportMissingAsZero.has(rowKey(row));
+    if (!row.delisted && row.reportMissingAsZero && corrections.has(rowKey(row))) {
+      reportedWithoutRate.add(rowKey(row));
+      row.reportRateIssue = '纠偏提报有量，计划占比表缺少该基地商品记录';
+      row.coefficientFallback = [...row.coefficientFallback, row.reportRateIssue];
+    }
     for (const source of ['report', 'history']) {
       const issues = source === 'report' ? reportIssues : annualIssues;
       for (const field of [source + 'Quantity', source + 'Share'])
@@ -944,6 +962,10 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
   result.summary.missing.push(...readIssues);
   result.missing.push(...readIssues);
   result.missing.push(...productIssues);
+  if (reportedWithoutRate.size)
+    result.missing.push(
+      `${reportedWithoutRate.size} 个基地与商品组合有纠偏提报，但计划占比表缺行。详见需求拆分导出的提报数量口径。`,
+    );
   result.missing.push(
     '占比按当前产品明细的物料编码、物料组编码和基地逐层计算。缺一侧时整组用另一侧，两侧都不可用时拆分为0，未分配量单列。池外记录单列。',
   );
