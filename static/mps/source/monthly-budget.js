@@ -96,7 +96,7 @@ export function monthlyBudgetBreakdown(details, company) {
   };
 }
 
-export function useMonthlyBudget(react, view, scope, month) {
+export function useMonthlyBudget(react, view, scope, month, catalogMonth) {
   const [stored, setStored] = useStepViewField(react, view, 'salesBudgetRead', null);
   const [attempt, setAttempt] = react.useState(0);
   const current = stored?.scope === scope ? stored : null;
@@ -168,7 +168,7 @@ export function useMonthlyBudget(react, view, scope, month) {
         void readPart('details', async () => {
           const { rows } = await client.readAll(
             'budget-skus.detail',
-            { ...period, catalog_month: month, page_size: 5000, offset: 0 },
+            { ...period, catalog_month: catalogMonth, page_size: 5000, offset: 0 },
             {
               signal,
               keyFields: ['sku'],

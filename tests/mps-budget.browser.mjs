@@ -49,6 +49,10 @@ test('third step shows full-company monthly budget once in both national tables 
   await help.press('Enter');
   await expect(panel).toBeVisible();
   await expect(panel).toContainText('未税实绩除以预算');
+  await expect(panel).toContainText('2026-12 产品清单');
+  const detail = calls.find((row) => row.queryId === 'budget-skus.detail');
+  assert.equal(detail.parameters.catalog_month, '2026-12');
+  assert.equal(detail.parameters.start_month, '202611');
   await help.press('Escape');
   await expect(panel).toBeHidden();
   await expect(summary).toContainText('50.00%');
@@ -134,7 +138,7 @@ test('a late previous-version budget cannot populate the newly selected month', 
   await expect(summary).toContainText('0.08');
 });
 
-test('预算明细全部无法归类时说明历史产品清单范围，保留全国金额', async (t) => {
+test('预算明细全部无法归类时说明评估采用月，保留全国金额', async (t) => {
   const { frame } = await mpsPage(t, config, (request) => {
     const response = fixture(request);
     if (request.queryId === 'budget-skus.detail')
@@ -155,7 +159,7 @@ test('预算明细全部无法归类时说明历史产品清单范围，保留�
   });
   await openProcess(frame);
   const card = frame.getByRole('region', { name: '大类需求总表', exact: true });
-  await expect(card).toContainText('按 2026-11 及以前的产品清单未能匹配任何大类');
+  await expect(card).toContainText('按 2026-12 产品清单未能匹配任何大类');
   await expect(card).toContainText('未归类的预算300元、实绩150元计入全国合计');
   await expect(card.getByRole('table')).toContainText('50.00%');
 });

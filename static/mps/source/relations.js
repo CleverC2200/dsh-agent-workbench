@@ -33,7 +33,7 @@ export function latestTransferSnapshot(rows) {
   return { period, rows: rows.filter((row) => row.stat_period === period) };
 }
 
-export async function readRelations(config, execute, month, signal) {
+export async function readRelations(config, execute, month, signal, catalogMonth = month) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw Error('评估月份无效');
   const configSignature = JSON.stringify(config);
   const query = createQueryClient(config, execute);
@@ -44,7 +44,7 @@ export async function readRelations(config, execute, month, signal) {
       return query.readAll(
         kind + '.detail',
         {
-          ...(kind === 'products' ? { month } : {}),
+          ...(kind === 'products' ? { month: catalogMonth } : {}),
           page_size: 5000,
           offset: 0,
         },
@@ -87,8 +87,8 @@ export async function readRelations(config, execute, month, signal) {
   };
 }
 
-export async function readPlanRelations(config, execute, months, signal) {
-  return readRelations(config, execute, months[0], signal);
+export async function readPlanRelations(config, execute, months, signal, catalogMonth = months[0]) {
+  return readRelations(config, execute, months[0], signal, catalogMonth);
 }
 
 const emptySourceField = (value) => value == null || (typeof value === 'string' && !value.trim());

@@ -101,6 +101,7 @@ test('产品清单回退贯通新建评估、锁月浏览、恢复与主动重�
   assert.equal(download.suggestedFilename(), '产品清单-2026-11-第1页.xlsx');
   assert.match(await mpsDownloadText(await download.path()), /2026-11-26/);
   await source.getByRole('button', { name: '关闭弹窗', exact: true }).click();
+  filled = false;
   const before = calls.filter(
     (call) => call.queryId === 'products.period' && call.parameters.month === '2027-01',
   ).length;
@@ -117,8 +118,9 @@ test('产品清单回退贯通新建评估、锁月浏览、恢复与主动重�
     calls.filter(
       (call) => call.queryId === 'products.period' && call.parameters.month === '2027-01',
     ).length,
-    before,
+    before + 1,
   );
+  filled = true;
   const monthField = products.getByLabel('产品统计期', { exact: true });
   const monthPanel = products.locator('.mps-month-panel');
   await monthField.press('ArrowDown');
@@ -262,7 +264,7 @@ test('新评估首次读取中断后重开仍保存成功采用月份，历史�
     .toEqual({ targetMonth: '2026-12', adoptedMonth: '2026-11' });
 });
 
-test('旧评估采用月已无产品时直接提示，核对后手动同步到目标月', async (t) => {
+test('重开旧评估时自动从回退月恢复到已有产品的评估月', async (t) => {
   let available = '2026-11';
   const { page, frame, calls } = await mpsPage(
     t,
@@ -300,15 +302,19 @@ test('旧评估采用月已无产品时直接提示，核对后手动同步到�
   const before = lookups();
   available = '2026-12';
   await page.evaluate(() => window.openAuthor('mps', 1200, structuredClone(window.readView())));
-  await expect(action).toBeVisible();
-  await action.click();
-  await expect(products.getByLabel('产品统计期', { exact: true })).toHaveValue('2026-12');
-  await expect(products).toContainText('原采用月 2026-11 未返回产品');
-  await expect(products).not.toContainText('2026-12 无产品清单');
-  assert.equal(lookups(), before);
-  assert.equal((await period()).adoptedMonth, '2026-11');
-  await products.getByRole('button', { name: '同步产品', exact: true }).click();
+  await openMpsProductDetails(frame);
   await expect(products).toContainText('产品2026-12');
   await expect(action).toHaveCount(0);
+  assert.equal(lookups(), before + 1);
   await expect.poll(period).toEqual({ targetMonth: '2026-12', adoptedMonth: '2026-12' });
+  const saved = await page.evaluate(() => structuredClone(window.readView()));
+  const manual = saved.localDrafts.drafts.at(-1);
+  manual.productMonth = '2026-11';
+  manual.productPeriod = { targetMonth: '2026-11', adoptedMonth: '2026-11' };
+  available = '2026-11';
+  await page.evaluate((seed) => window.openAuthor('mps', 1200, seed), saved);
+  await openMpsProductDetails(frame);
+  await expect(products).toContainText('产品2026-11');
+  await expect.poll(period).toEqual(manual.productPeriod);
+  assert.equal(lookups(), before + 1);
 });

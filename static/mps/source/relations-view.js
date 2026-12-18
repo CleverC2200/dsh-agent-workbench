@@ -151,7 +151,12 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
     const [onlyMissing, setOnlyMissing] = react.useState(false);
     const [page, setPage] = react.useState(0);
     const [loaded, setLoaded] = react.useState({});
-    const scopeKey = JSON.stringify([scope?.id, scope?.month, scope?.generation]);
+    const scopeKey = JSON.stringify([
+      scope?.id,
+      scope?.month,
+      scope?.generation,
+      scope?.catalogMonth,
+    ]);
     const state = loaded.scopeKey === scopeKey ? loaded : { busy: true };
     react.useEffect(() => {
       onResult?.({ ...state, scopeKey });
@@ -181,6 +186,7 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
             ),
           scope.month,
           controller.signal,
+          scope.catalogMonth,
         );
       })().then(
         (result) => {

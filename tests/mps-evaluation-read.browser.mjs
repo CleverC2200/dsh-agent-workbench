@@ -16,7 +16,7 @@ const output = await build({
       const root=createRoot(document.getElementById('root'));
       const draft={id:'test',name:'测试',month:'2026-12',pull:'monthly',productSource:'local-file',
         products:[{基地:'甲',产品编码:'A',产品名称:'A',大类:'点心',系列:'系列',物料组:'包点'}]};
-      const scopeKey=JSON.stringify([draft.id,draft.month,1]);
+      const scopeKey=JSON.stringify([draft.id,draft.month,1,draft.month]);
       window.completed=[];
       window.show=async(state='ready')=>{
         const config=JSON.parse(document.getElementById('agent-sql-config').textContent);
