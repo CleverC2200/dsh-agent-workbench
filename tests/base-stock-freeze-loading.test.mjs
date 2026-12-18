@@ -268,7 +268,7 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
     }),
   );
   assert.match(document.body.textContent, /SAP 清单 2026-12-16.*库存快照 2026-12-17.*纠偏/);
-  assert.match(document.body.textContent, /当前按日均出库量，预测按日均计划量/);
+  assert.match(document.body.textContent, /当前和预测均按日均出库量计算/);
   assert.equal(document.querySelector('.freeze-days b').textContent, '54.0');
   assert.deepEqual(
     [...document.querySelectorAll('.freeze-scroll > table > tbody > tr > td')]

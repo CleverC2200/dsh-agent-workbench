@@ -39,13 +39,7 @@ export async function readForecast(
       pairs: batch.map(productKey),
     };
     if (bases.some((b) => !plants[b])) throw Error('未匹配预测工厂');
-    const [plans, production, inbound] = await Promise.all([
-      read('forecast.plan', {
-        ...scope,
-        months: [...new Set(calendar.map((d) => d.month))],
-        bases,
-        as_of: start.replaceAll('-', ''),
-      }),
+    const [production, inbound] = await Promise.all([
       read('forecast.production', {
         ...scope,
         plants: bases.flatMap((b) => plants[b]),
@@ -56,13 +50,10 @@ export async function readForecast(
         stock_day: stock.replaceAll('-', ''),
       }),
     ]);
-    for (const part of [plans, production, inbound]) versions.add(part.configVersion);
+    for (const part of [production, inbound]) versions.add(part.configVersion);
     if (versions.size !== 1) throw Error('预测配置已变更');
     for (const item of batch)
-      result.set(
-        productKey(item),
-        forecast(item, calendar, plans.rows, production.rows, inbound.rows),
-      );
+      result.set(productKey(item), forecast(item, calendar, production.rows, inbound.rows));
   }
   return result;
 }

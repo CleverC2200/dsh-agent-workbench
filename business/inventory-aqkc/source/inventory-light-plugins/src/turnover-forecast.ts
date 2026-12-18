@@ -1,5 +1,11 @@
 type RecordRow = Record<string, unknown>;
-type Product = { base: string; sku: string; inventory: number | null };
+type Product = {
+  base: string;
+  sku: string;
+  inventory: number | null;
+  demand: number | null;
+  version: string;
+};
 export const productKey = (item: Pick<Product, 'base' | 'sku'>) => item.base + ':' + item.sku;
 export function forecastCalendar(start: string) {
   const first = Date.parse(start + 'T00:00:00Z');
@@ -27,7 +33,6 @@ export function planDailyDemand(value: unknown, planDays: number) {
 export function forecast(
   item: Product,
   calendar: ReturnType<typeof forecastCalendar>,
-  plans: RecordRow[],
   production: RecordRow[],
   inbound: RecordRow[],
 ) {
@@ -38,11 +43,10 @@ export function forecast(
     const qty = quantity(row.qty);
     return total === null || qty === null ? null : total + qty;
   }, 0);
-  return calendar.map(({ date, month, versions, planDays }, index) => {
-    const available = plans.filter((r) => r.base === item.base && r.plan_month === month);
-    const version = versions.find((v) => available.some((r) => r.version_name === v));
-    const rows = available.filter((r) => matches(r) && version && r.version_name === version);
-    const demand = rows.length === 1 ? planDailyDemand(rows[0].monthly_demand, planDays) : null;
+  const demand = quantity(item.demand);
+  const version = item.version || undefined;
+  return calendar.map(({ date }, index) => {
+    const month = calendar[0].month;
     const orders = production.filter(
       (r) => matches(r) && r.production_day === date.replaceAll('-', ''),
     );
