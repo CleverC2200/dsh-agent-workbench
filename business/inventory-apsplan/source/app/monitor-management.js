@@ -104,6 +104,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     tab = 'monitors',
     runPending = null,
     runNotice = '',
+    watchedRunId = null,
     runPage = 0;
   let pageSize = 10,
     unmountPager;
@@ -225,10 +226,20 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     monitors = state.tasks;
     runEvents = state.events || [];
     logs = readRunLogs(state);
+    const watched = watchedRunId && logs.find((entry) => entry.id === watchedRunId);
+    if (watched && watched.status !== '执行中') {
+      runNotice =
+        (watched.name || '本次检测') +
+        ' · ' +
+        watched.status +
+        (watched.result ? ' · ' + watched.result : '');
+      watchedRunId = null;
+    }
     window.dispatchEvent(new Event('gea-detection-updated'));
     if (tab !== 'owners' && !main.hidden && before !== JSON.stringify([monitors, logs])) render();
   }
   function showNewRun(run) {
+    watchedRunId = run?.id ?? null;
     if (run) logs = [runLog(run), ...logs.filter((entry) => entry.id !== run.id)];
     tab = 'logs';
     runPage = 0;
@@ -236,6 +247,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   async function run(m) {
     if (!m || runPending) return;
     runPending = m.id;
+    watchedRunId = null;
     runNotice = '正在启动检测…';
     render();
     try {
@@ -257,6 +269,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     deletePending = request;
     deleteError = '';
     runNotice = '';
+    watchedRunId = null;
     render();
     try {
       const receipt = await api(request);
@@ -373,7 +386,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         : '') +
       '<div class="am-toolbar"><span>' +
       (tab === 'monitors'
-        ? '按最近执行时间排序，尚未执行的任务按创建时间排序。'
+        ? '定时任务由设置人的在线 GEA 客户端领取，多个任务依次执行。'
         : tab === 'events'
           ? '同一指标、范围和周期持续异常时更新原事件。'
           : '每次执行单独留痕，包括持续异常的重复检查。') +
@@ -383,13 +396,25 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     let html = '';
     if (tab === 'monitors') {
       const lastRunByTask = new Map();
+      const activeTasks = new Set();
       for (const run of logs) {
-        const time = timestamp(run.at);
-        if (time > (lastRunByTask.get(run.taskId) ?? -Infinity))
-          lastRunByTask.set(run.taskId, time);
+        if (run.status === '执行中') activeTasks.add(run.taskId);
+        if (timestamp(run.at) > timestamp(lastRunByTask.get(run.taskId)?.at))
+          lastRunByTask.set(run.taskId, run);
       }
       const lastRunTime = (task) =>
-        Math.max(timestamp(task.lastRun), lastRunByTask.get(task.id) ?? -Infinity);
+        Math.max(timestamp(task.lastRun), timestamp(lastRunByTask.get(task.id)?.at));
+      const lastRunLabel = (task) => {
+        const run = lastRunByTask.get(task.id);
+        const label = '最近执行 ' + displayTime(lastRunTime(task));
+        if (!run?.status || timestamp(run.at) < lastRunTime(task)) return label;
+        const source = run.runKey?.startsWith('manual-')
+          ? '手动'
+          : run.runKey?.startsWith('xxl-')
+            ? '定时'
+            : '';
+        return label + ' · ' + source + run.status;
+      };
       const taskTime = (task) => {
         const lastRun = lastRunTime(task);
         return Number.isFinite(lastRun) ? lastRun : timestamp(task.createdAt);
@@ -414,7 +439,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               '<small>' +
               esc(
                 Number.isFinite(lastRunTime(m))
-                  ? '最近执行 ' + displayTime(lastRunTime(m))
+                  ? lastRunLabel(m)
                   : Number.isFinite(timestamp(m.createdAt))
                     ? '尚未执行 · 创建于 ' + displayTime(timestamp(m.createdAt))
                     : '尚未执行 · 创建时间未记录',
@@ -432,9 +457,9 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               '</button> <button data-run="' +
               m.id +
               '" ' +
-              (!m.enabled || runPending ? 'disabled' : '') +
+              (!m.enabled || runPending || activeTasks.has(m.id) ? 'disabled' : '') +
               '>' +
-              (runPending === m.id ? '提交中…' : '立即执行') +
+              (runPending === m.id ? '提交中…' : activeTasks.has(m.id) ? '执行中' : '立即执行') +
               '</button><button type="button" data-delete="' +
               esc(m.id) +
               '" ' +
