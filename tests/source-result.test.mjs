@@ -326,3 +326,98 @@ test('receipt archive accepts only the digest-bound bounded JSON member', (t) =>
   const invalid = readFileSync(archive);
   assert.throws(() => readSourceArchive(invalid, digest(invalid)), /ARCHIVE_CONTENTS/);
 });
+
+function executedCandidate(size) {
+  const f = producer();
+  const workers = Array.from({ length: size }, (_, i) =>
+    size === 1 ? 'source-checks' : 'source-checks (' + (i + 1) + ')',
+  );
+  const run = f.state.runs[0];
+  run.run_attempt = 1;
+  run.pull_requests = [];
+  run.repository = { full_name: repository };
+  const identity = f.identity;
+  identity.checks = {
+    execution: { workers, core: 'core', selection: 'selection', workflow: 'workflow' },
+  };
+  const step = (name) => ({ name, conclusion: 'success' });
+  const names = [
+    'source-plan',
+    'dependency-review',
+    'candidate-quality',
+    ...workers,
+    ...(size > 1 ? ['dependency-policy'] : []),
+  ];
+  const jobs = names.map((name, i) => ({
+    name,
+    id: i + 1,
+    run_id: 12,
+    run_attempt: 1,
+    head_sha: 'head',
+    status: 'completed',
+    conclusion: 'success',
+    steps:
+      name === 'candidate-quality'
+        ? ['Require successful applicable checks', 'Require complete source-check execution'].map(
+            step,
+          )
+        : [
+            'Check applicable repository source',
+            'Run affected behavior and real TypeScript checks',
+            'Store reusable tool-check receipt',
+          ].map(step),
+  }));
+  f.state.jobs = jobs;
+  const artifact = f.state.artifacts[0];
+  artifact.name = 'source-result-1';
+  artifact.workflow_run = { id: 12, head_sha: 'head' };
+  f.receipt.attempt = 1;
+  f.receipt.identity = structuredClone(identity);
+  const request = async (path) => {
+    if (path.includes('/jobs?filter=latest')) return { jobs, total_count: jobs.length };
+    if (path.endsWith('/pulls?per_page=10')) return f.state.prs;
+    if (path.includes('/git/commits/')) return f.state.commit;
+    if (path.endsWith('/workflows/source-quality.yml')) return f.state.workflow;
+    if (path.includes('/runs?event=')) return { workflow_runs: f.state.runs };
+    if (path.includes('/artifacts?')) return { artifacts: f.state.artifacts };
+    throw Error(path);
+  };
+  return {
+    ...f,
+    check: () =>
+      reusableSource(identity, f.context, request, async () => JSON.stringify(f.receipt)),
+  };
+}
+
+test('only successful formal execution with all exact workers can authorize a heavy result', async () => {
+  for (const size of [1, 40]) {
+    assert.equal((await executedCandidate(size).check()).hit, true);
+    for (const mutate of [
+      (f) => f.state.jobs.splice(3, 1),
+      (f) => f.state.jobs.push(f.state.jobs[3]),
+      (f) => (f.state.jobs[3].steps[1].conclusion = 'skipped'),
+      (f) => (f.state.jobs[3].steps[2].conclusion = 'skipped'),
+      (f) => (f.state.jobs[2].steps[0].conclusion = 'skipped'),
+      (f) => (f.state.jobs[1].conclusion = 'cancelled'),
+      (f) => (f.state.jobs[3].head_sha = 'other'),
+      (f) => (f.state.artifacts[0].workflow_run.id = 777),
+      (f) => (f.state.artifacts[0].workflow_run.head_sha = 'other'),
+      (f) => (f.state.runs[0].repository.full_name = 'foreign'),
+      (f) => (f.receipt.identity.checks.execution.core = 'other'),
+      (f) => (f.receipt.identity.checks.execution.selection = 'other'),
+      (f) => (f.receipt.identity.checks.execution.workflow = 'other'),
+      (f) => f.receipt.identity.checks.execution.workers.pop(),
+      (f) => (f.receipt.identity.tree = 'other'),
+    ]) {
+      const f = executedCandidate(size);
+      mutate(f);
+      assert.equal((await f.check()).hit, false, mutate.toString());
+    }
+  }
+  const f = executedCandidate(40);
+  f.state.jobs[2].steps[1].conclusion = 'skipped';
+  assert.equal((await f.check()).hit, false);
+  const g = executedCandidate(40);
+  g.state.jobs.at(-1).conclusion = 'failure';
+  assert.equal((await g.check()).hit, false);
+});

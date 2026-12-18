@@ -20,18 +20,19 @@ export function sourceIdentity(root, env = process.env) {
   if (
     !modules.includes(repo) ||
     env.GITHUB_REPOSITORY !== `CleverC2200/${repo}` ||
-    !Array.isArray(plan.tools) ||
+    !env.ImageOS ||
+    !env.ImageVersion
+  )
+    return null;
+  const heavy =
     plan.core !== false ||
     plan.sdk !== false ||
     plan.typecheck !== false ||
     plan.joint !== false ||
     plan.runtime !== false ||
     plan.browser !== false ||
-    plan.build !== false ||
-    !env.ImageOS ||
-    !env.ImageVersion
-  )
-    return null;
+    plan.build !== false;
+  if (!heavy && !Array.isArray(plan.tools)) return null;
   const event = read(env.GITHUB_EVENT_PATH);
   const base = event.pull_request?.base?.sha || event.before;
   const head = event.pull_request?.head?.sha || event.after;
@@ -42,10 +43,54 @@ export function sourceIdentity(root, env = process.env) {
     .split('\n')
     .filter(Boolean)
     .sort();
-  if (!files.length || files.some(gate)) return null;
+  if (
+    !files.length ||
+    files.some((file) => gate(file) && !(heavy && file === 'scripts/quality-peer-baseline.json'))
+  )
+    return null;
   const peers = read(join(root, 'scripts/quality-peer-baseline.json'))
     .repositories.filter((entry) => entry.repo !== repo)
     .sort((a, b) => a.repo.localeCompare(b.repo));
+  let execution;
+  if (heavy) {
+    if (
+      plan.mode !== 'source-affected' ||
+      plan.workingTree ||
+      plan.repo !== repo ||
+      plan.head !== head ||
+      plan.base !== base ||
+      !Array.isArray(plan.files) ||
+      !plan.files.length ||
+      plan.applicability !== 'source' ||
+      !modules
+        .filter((name) => name !== repo)
+        .every((name) => peers.some((p) => p.repo === name && /^[a-f0-9]{40}$/.test(p.head))) ||
+      peers.length !== 2 ||
+      !/^[a-f0-9]{64}$/.test(plan.policySha256)
+    )
+      return null;
+    const ids = repo === 'dsh-gea-plugin' ? JSON.parse(env.SOURCE_ORIGINAL_SHARDS) : ['single'];
+    if (
+      !Array.isArray(ids) ||
+      !ids.length ||
+      ids.length > 40 ||
+      (ids.length === 1 ? ids[0] !== 'single' : ids.some((id, index) => id !== String(index + 1)))
+    )
+      return null;
+    const gea = repo === 'dsh-gea-plugin' ? root : join(root, '../dsh-gea-plugin');
+    const core = read(join(gea, 'scripts/ci-core-policy.json')).required;
+    if (core?.length !== 1 || !/^[a-f0-9]{40}$/.test(core[0].head)) return null;
+    if (env.GITHUB_EVENT_NAME === 'push' && git(root, 'rev-parse', head + '^1') !== base)
+      return null;
+    const selection = { ...plan };
+    delete selection.head;
+    execution = {
+      selection: digest(JSON.stringify(selection)),
+      core: core[0].head,
+      workflow: git(root, 'rev-parse', 'HEAD:.github/workflows/source-quality.yml'),
+      workers: ids.map((id) => (id === 'single' ? 'source-checks' : 'source-checks (' + id + ')')),
+    };
+  }
   const lockFiles = git(root, 'ls-files')
     .split('\n')
     .filter((file) =>
@@ -97,8 +142,52 @@ export function sourceIdentity(root, env = process.env) {
       imageOS: env.ImageOS,
       imageVersion: env.ImageVersion,
     },
-    checks,
+    checks: execution ? { execution } : checks,
   };
+}
+
+function checkedAttempt(jobs, run, execution) {
+  const workers = execution.workers;
+  const names = ['source-plan', 'dependency-review', 'candidate-quality', ...workers];
+  if (workers.length > 1) names.push('dependency-policy');
+  const success = (steps, name) =>
+    steps?.filter((step) => step.name === name).length === 1 &&
+    steps.find((step) => step.name === name).conclusion === 'success';
+  if (
+    !names.every((name) => success(jobs, name)) ||
+    jobs.filter((job) => job.name.startsWith('source-checks')).length !== workers.length
+  )
+    return;
+  const selected = names.map((name) => jobs.find((job) => job.name === name));
+  if (
+    !selected.every(
+      (job) =>
+        job.run_id === run.id &&
+        Number.isSafeInteger(job.run_attempt) &&
+        job.run_attempt >= 1 &&
+        job.run_attempt <= run.run_attempt &&
+        job.status === 'completed',
+    )
+  )
+    return;
+  const final = selected[2];
+  if (
+    !success(final.steps, 'Require successful applicable checks') ||
+    (workers.length > 1 && !success(final.steps, 'Require complete source-check execution')) ||
+    selected.some((job) => job.run_attempt > final.run_attempt)
+  )
+    return;
+  const checks = selected.slice(3, 3 + workers.length);
+  if (
+    !checks.every(
+      (job) =>
+        success(job.steps, 'Run affected behavior and real TypeScript checks') &&
+        success(job.steps, 'Check applicable repository source'),
+    ) ||
+    !success(checks[0].steps, 'Store reusable tool-check receipt')
+  )
+    return;
+  return checks[0].run_attempt;
 }
 
 async function findSource(identity, context, request, artifactText) {
@@ -137,19 +226,79 @@ async function findSource(identity, context, request, artifactText) {
     !Number.isFinite(Date.parse(run.updated_at))
   )
     return { hit: false, reason: 'successful-current-run-missing' };
-  const { jobs } = await request(
-    `${prefix}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
-  );
-  const required = ['source-plan', 'source-checks', 'dependency-review', 'candidate-quality'];
-  if (
-    required.some((name) => !jobs.some((job) => job.name === name && job.conclusion === 'success'))
-  )
-    return { hit: false, reason: 'required-job-missing' };
+  const execution = identity.checks.execution;
+  const latest = execution
+    ? 'jobs?filter=latest&per_page=100'
+    : 'attempts/' + run.run_attempt + '/jobs?per_page=100';
+  const { jobs, total_count } = await request(prefix + '/actions/runs/' + run.id + '/' + latest);
+  let producer = run.run_attempt;
+  if (execution) {
+    if (
+      !Number.isSafeInteger(run.id) ||
+      !Number.isSafeInteger(run.run_attempt) ||
+      run.run_attempt < 1 ||
+      total_count !== jobs.length ||
+      run.repository?.full_name !== identity.repository ||
+      !Number.isSafeInteger(pr.number) ||
+      !Array.isArray(run.pull_requests) ||
+      (run.pull_requests.length > 0 &&
+        !run.pull_requests.some(
+          (entry) =>
+            entry.number === pr.number &&
+            entry.head.sha === pr.head.sha &&
+            entry.base.ref === 'main',
+        )) ||
+      new Set(jobs.map((job) => job.id)).size !== jobs.length ||
+      jobs.some((job) => !Number.isSafeInteger(job.id) || job.head_sha !== pr.head.sha)
+    )
+      return { hit: false, reason: 'source-run-mismatch' };
+    producer = checkedAttempt(jobs, run, execution);
+    if (!producer) return { hit: false, reason: 'required-job-missing' };
+    if (run.run_attempt > 1 && execution.workers.length > 1) {
+      if (run.run_attempt > 5 || identity.repository !== 'CleverC2200/dsh-gea-plugin')
+        return { hit: false, reason: 'retry-history-unavailable' };
+      const { hostedProducerAttempt, readHostedProducerJobs } = await import(
+        pathToFileURL(join(context.root, 'scripts/quality-hosted-run.mjs'))
+      );
+      const expected = {
+        repository: identity.repository,
+        runId: run.id,
+        runAttempt: run.run_attempt,
+        headSha: pr.head.sha,
+      };
+      const snapshot = {
+        schemaVersion: 1,
+        expected,
+        jobFilter: 'latest',
+        run,
+        jobs,
+        pagination: { complete: true, totalCount: total_count, pageCount: 1, perPage: 100 },
+        producerJobs: await readHostedProducerJobs(request, expected),
+      };
+      const attempts = execution.workers.map((name) => hostedProducerAttempt(snapshot, name));
+      producer = attempts[0];
+    }
+  } else {
+    const required = ['source-plan', 'source-checks', 'dependency-review', 'candidate-quality'];
+    if (
+      required.some(
+        (name) => !jobs.some((job) => job.name === name && job.conclusion === 'success'),
+      )
+    )
+      return { hit: false, reason: 'required-job-missing' };
+  }
   const { artifacts } = await request(`${prefix}/actions/runs/${run.id}/artifacts?per_page=100`);
-  const matches = artifacts.filter((entry) => entry.name === `source-result-${run.run_attempt}`);
+  const matches = artifacts.filter((entry) => entry.name === `source-result-${producer}`);
   const artifact = matches[0];
   if (
     matches.length !== 1 ||
+    (execution &&
+      (artifact.expired !== false ||
+        !Number.isSafeInteger(artifact.id) ||
+        artifact.workflow_run?.id !== run.id ||
+        artifact.workflow_run.head_sha !== pr.head.sha ||
+        !Number.isSafeInteger(artifact.size_in_bytes) ||
+        artifact.size_in_bytes < 1)) ||
     artifact.expired ||
     artifact.size_in_bytes > 65536 ||
     !/^sha256:[a-f0-9]{64}$/.test(artifact.digest || '')
@@ -159,7 +308,7 @@ async function findSource(identity, context, request, artifactText) {
   if (
     receipt.schemaVersion !== 1 ||
     receipt.runId !== run.id ||
-    receipt.attempt !== run.run_attempt ||
+    receipt.attempt !== producer ||
     receipt.pr !== pr.number ||
     receipt.head !== pr.head.sha ||
     receipt.status !== 'success' ||
@@ -261,8 +410,9 @@ async function main() {
       return;
     }
     decision = await reusableSource(
-      identity,
+      process.env.GEA_SOURCE_CHECK_SHARD ? null : identity,
       {
+        root,
         eventName: process.env.GITHUB_EVENT_NAME,
         ref: process.env.GITHUB_REF,
         sha: process.env.GITHUB_SHA,
