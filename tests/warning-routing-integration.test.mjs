@@ -33,6 +33,12 @@ async function setup(
     answerRows = (rows) => rows,
   } = {},
 ) {
+  const previousCwd = process.env.GEA_DETECTION_SESSION_CWD;
+  process.env.GEA_DETECTION_SESSION_CWD = process.cwd();
+  t.after(() => {
+    if (previousCwd === undefined) delete process.env.GEA_DETECTION_SESSION_CWD;
+    else process.env.GEA_DETECTION_SESSION_CWD = previousCwd;
+  });
   let state = {
     tasks: [
       {
@@ -608,6 +614,7 @@ test('actual detection orchestration matches configured owners, queues one diges
   assert.equal(f.calls.filter((call) => call.body.operation === 'feishu-recipient').length, 1);
   assert.ok(f.calls.every((call) => call.body.username !== 'self'));
   const prompt = f.calls.find((call) => call.path === 'detection-prompt').body.text;
+  assert.match(prompt, /total: true/);
   assert.match(prompt, /四舍五入保留 1 位小数/);
   assert.match(prompt, /结构化 value、规则阈值和风险判断使用原始精度/);
   const persisted = f.state();
@@ -985,4 +992,99 @@ test('并发写入导致状态变化后重新校验，不覆盖最新回执', as
   await assert.rejects(f.service.api({ op: 'delete-run', runId: 'failed' }), /只能删除失败/);
   const list = await f.service.api({ op: 'list' });
   assert.equal(list.runs[0].status, '成功');
+});
+
+test('上海时间同一时刻的任务只唤醒一次，执行确认后恢复20分钟空闲间隔', async (t) => {
+  t.mock.timers.enable({
+    apis: ['Date', 'setTimeout'],
+    now: Date.parse('2026-12-18T08:55:00+08:00'),
+  });
+  const polls = [],
+    receipts = [];
+  const f = await setup(t, {
+    notifyRecipients: [],
+    schedulerReply(input) {
+      if (input.operation === 'complete') receipts.push(input);
+      if (input.operation === 'poll') {
+        polls.push(Date.now());
+        if (polls.length === 2)
+          return { job: { taskId: 'task', logId: 18, runKey: 'xxl-18' }, receiptSession: 'owner' };
+      }
+      return { job: null, enabled: false };
+    },
+  });
+  const tick = async (n) => {
+    t.mock.timers.tick(n);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await tick(1000);
+  await tick(299000);
+  assert.equal(polls.length, 1);
+  await tick(5000);
+  for (let i = 0; i < 20 && polls.length < 3; i++) await tick(0);
+  assert.equal(polls.length, 3);
+  assert.deepEqual(
+    receipts.map((x) => [x.logId, x.code]),
+    [[18, 200]],
+  );
+  assert.equal(f.state().runs.length, 1);
+  await tick(20 * 60_000 - 1);
+  assert.equal(polls.length, 3);
+  await tick(1);
+  assert.equal(polls.length, 4);
+});
+
+test('手动任务占用领取时段，结束后立即再次领取而不重复手动执行', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const gate = Promise.withResolvers();
+  const polls = [];
+  const f = await setup(t, {
+    answerGate: gate.promise,
+    notifyRecipients: [],
+    schedulerReply(input) {
+      if (input.operation === 'poll') polls.push(input.busy);
+      return { job: null, enabled: false };
+    },
+  });
+  await f.service.api({ op: 'run', id: 'task' });
+  t.mock.timers.tick(1000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(polls, [true]);
+  gate.resolve();
+  await f.finished;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(polls, [true, false]);
+  assert.equal(f.state().runs.length, 1);
+});
+
+test('缺值列出多个对象并保留失败回执，重领同一调度不重复取数', async (t) => {
+  const f = await setup(t, {
+    notifyRecipients: [],
+    answerRows: (rows) => rows.map((row) => ({ ...row, value: null, evidence: '日均需求为零' })),
+  });
+  await assert.rejects(
+    f.service.runTask('task', 'xxl-missing'),
+    /2 个对象.*汤圆.*日均需求为零.*饺子/,
+  );
+  const receipt = await f.service.runTask('task', 'xxl-missing');
+  assert.equal(receipt.status, '失败');
+  assert.equal(f.state().runs.length, 1);
+  assert.deepEqual(f.state().events, []);
+});
+
+test('手动检测取数失败可见明确原因，不产生预警或飞书发送', async (t) => {
+  const f = await setup(t, {
+    answer: JSON.stringify({ complete: false, error: '当前范围没有已发布的同口径指标' }),
+  });
+  const { run } = await f.service.api({ op: 'run', id: 'task' });
+  for (let i = 0; i < 20 && f.state().runs[0].status === '执行中'; i++)
+    await new Promise((resolve) => setImmediate(resolve));
+  const saved = (await f.service.api({ op: 'list' })).runs.find((x) => x.id === run.id);
+  assert.equal(saved.status, '失败');
+  assert.match(saved.result, /没有已发布的同口径指标/);
+  assert.ok(saved.completedAt);
+  assert.equal(
+    f.calls.some((x) => x.body.operation === 'feishu-send'),
+    false,
+  );
 });

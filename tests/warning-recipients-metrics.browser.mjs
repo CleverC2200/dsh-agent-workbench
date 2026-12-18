@@ -69,7 +69,7 @@ const output = await build({
         }
         if(input.op==='run'){
           const task=window.warningTasks.find(task=>task.id===input.id);
-          const run={id:'run-manual',taskId:task.id,name:task.metric+'检测',at:new Date().toISOString(),status:'执行中'};
+          const run={id:'run-manual',runKey:'manual-test',taskId:task.id,name:task.metric+'检测',at:new Date().toISOString(),status:'执行中'};
           window.warningRuns.unshift(run);
           return{accepted:true,run};
         }
@@ -325,6 +325,15 @@ test('run now shows a new execution record immediately for an enabled scheduled 
   assert.equal(calls.length, 1);
   await page.getByRole('tab', { name: '检测任务' }).click();
   await expect(page.getByText('每天 09:00')).toBeVisible();
+  await expect(page.getByText(/最近执行.*手动执行中/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '执行中', exact: true })).toBeDisabled();
+  await page.evaluate(() =>
+    Object.assign(window.warningRuns[0], { status: '失败', result: '日均需求为零' }),
+  );
+  await page.getByRole('button', { name: '刷新预警' }).click();
+  await expect(page.getByRole('status')).toContainText('日均需求为零');
+  await expect(page.getByText(/最近执行.*手动失败/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '立即执行' })).toBeEnabled();
 });
 test('the warning dialog shows the registered gap definition and selects the verified named recipient', async (t) => {
   const page = await warningPage(t);

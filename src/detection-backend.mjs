@@ -6,7 +6,7 @@ import {
   warningMetricInfo,
   warningScopeError,
 } from '../business/shared/warning-metrics.mjs';
-import { validateTaskRule, displayRule, displayValue } from './task-rules.mjs';
+import { permitsNullHealthy, validateTaskRule, displayRule, displayValue } from './task-rules.mjs';
 import { warningOwner, ownsWarningTask, createOwnerScopedApi } from './warning-ownership.mjs';
 import { deleteDetectionTask } from './task-management.mjs';
 import {
@@ -157,6 +157,30 @@ const ROOT =
 const WARNING_POLL_MS = 20 * 60_000;
 const DETECTION_TIMEOUT_MS = 9 * 60_000;
 
+function nextPickup(tasks, now, deadline) {
+  const local = new Date(now + 8 * 3600000);
+  for (const { enabled, deletedAt, schedule } of tasks) {
+    if (!enabled || deletedAt || !schedule || schedule.frequency === 'interval') continue;
+    const [hour, minute] = String(schedule.time || '09:00')
+      .split(':')
+      .map(Number);
+    const slot = new Date(local);
+    slot.setUTCHours(hour, minute, 5, 0);
+    if (slot <= local) slot.setUTCDate(slot.getUTCDate() + 1);
+    const time = slot.getTime() - 8 * 3600000;
+    if (!(time > now && time < deadline)) continue;
+    const day = slot.getUTCDay() || 7;
+    if (
+      schedule.frequency === 'daily' ||
+      (schedule.frequency === 'workdays' && day <= 5) ||
+      (schedule.frequency === 'weekly' && schedule.days?.map(Number).includes(day)) ||
+      (schedule.frequency === 'monthly' && Number(schedule.monthday) === slot.getUTCDate())
+    )
+      deadline = time;
+  }
+  return deadline;
+}
+
 export function cron(s) {
   const [h, m] = (s.time || '09:00').split(':').map(Number);
   if (!Number.isInteger(h) || h < 0 || h > 23 || !Number.isInteger(m) || m < 0 || m > 59)
@@ -193,6 +217,23 @@ export function validate(result, task) {
     result.results = result.results.map((x) => ({ ...x, rule: x.rule || result.rule }));
   if (result.complete !== true || !Array.isArray(result.results) || !result.results.length)
     throw Error(result.error || '问数结果不完整，不能判定恢复');
+  if (!permitsNullHealthy(task.description)) {
+    const missing = result.results.filter((row) => row?.value === null);
+    if (missing.length) {
+      const details = missing
+        .slice(0, 3)
+        .map(
+          (row) =>
+            String(row.objectName || row.objectKey || '未标明对象') +
+            '（' +
+            String(row.evidence || '未返回取数依据').slice(0, 160) +
+            '）',
+        );
+      throw Error(
+        '有 ' + missing.length + ' 个对象的指标值为空，未更新预警。' + details.join('、'),
+      );
+    }
+  }
   const seen = new Set();
   const nullPolicyText = detectionNullPolicy(task);
   for (const x of result.results) {
@@ -217,6 +258,12 @@ export function validate(result, task) {
         throw Error('任务检测缺少对象、期间、截止时间或取数证据');
       if (validateTaskRule(x, task, nullPolicyText)) continue;
     }
+    if (x.value === null)
+      throw Error(
+        String(x.objectName || x.objectKey) +
+          ' 的指标值为空，未满足空值判定规则。' +
+          String(x.evidence || '').slice(0, 160),
+      );
     if (
       !x.unit ||
       typeof x.objectName !== 'string' ||
@@ -564,7 +611,7 @@ export async function installDetection(ctx) {
 检测范围：${t.scope}
 任务说明：${t.description}
 已固定的V0.6指标口径：${JSON.stringify(metricContext)}
-以上定义、公式、排除项、统计期间与单位须在取数和汇总中一致执行，不得另查其他版本覆盖。阈值未维护时不能自行推断健康线。实际数据仍使用当前授权工具查询。${t.scope === '分仓' ? '\n分仓检测按有权限查询的分仓逐仓分组，以分仓编码或仓名识别；不能用实际发货基地、大区或省区替代。' : ''}
+以上定义、公式、排除项、统计期间与单位须在取数和汇总中一致执行，不得另查其他版本覆盖。阈值未维护时不能自行推断健康线。实际数据仍使用当前授权工具查询。查询前按模型名核对已发布字段及口径，查询 Cube 时在每个 query 中指定 total: true，分页查完并核实完整性。协同工作台的订单满足率、作废率、改单率分别核对 workbench_fulfillment_qa、workbench_cancellation_qa、workbench_amendment_qa，不套用于基地或分仓库存同名指标。产销进度偏差率不得用需求量与实际产量之比代替；缺少同口径指标或缺少分子、分母时，指出缺少的数据及检测范围。${t.scope === '分仓' ? '\n分仓检测按有权限查询的分仓逐仓分组，以分仓编码或仓名识别；不能用实际发货基地、大区或省区替代。' : ''}
 当前上海时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}
 空值处理补充：${detectionNullPolicy(t)}
 
@@ -575,7 +622,7 @@ export async function installDetection(ctx) {
 
 最终回复只输出一个完整的 JSON 对象。使用以下格式；字段值必须依据实际查询，不得照抄示例或编造。每个对象必须具有唯一且稳定的 objectKey；优先使用来源系统稳定编码，若只能用名称，直接用 objectName，不拼接检测范围。value 为数值，百分比用 0 至 100 的数值；仅在成功查询返回空值且任务明确允许空值正常时，value 返回 null，dataStatus 返回 queried-null，status 返回健康，analysis 注明空值按任务规则视为正常，不得伪造为0。scope 必须与检测范围一致，period 为实际统计期间，cutoff 为业务数据截止时间。rule 的健康线比较符 healthyOperator 只能为 gt、gte、lt、lte，direction 只能为 higher 或 lower。status 按规则返回健康、预警或严重。规则编号或版本未登记时请明确标注，不得编造。任务自定义规则使用 sourceType:"task"；taskQuote 逐字引用“任务说明”中的原文，包含其中实际写明的阈值和空值条款，不添加标题或系统的“空值处理补充”。仅当任务原文明示空值正常时使用 nullPolicy:"healthy"；id 和 version 由系统记录。没有严重阈值时 severe:null，异常只判预警。双侧区间使用 kind:"range"、min、max（含边界为正常）；例如偏离目标超过±20%，min=目标×0.8，max=目标×1.2，计算须有工具证据，保留原指标值和单位。不要硬套单侧阈值结构。
 {"complete":true,"results":[{"scope":"检测范围","objectKey":"稳定对象编码或名称","objectName":"对象名称","value":0,"unit":"单位","period":"统计期间","cutoff":"业务数据截止时间","status":"健康或预警或严重","evidence":"取数及规则依据","analysis":"事实及待核查原因","rule":{"id":"规则编号或未登记","version":"规则版本或未登记","source":"规则来源","direction":"higher或lower","healthy":0,"healthyOperator":"gt或gte或lt或lte","severe":0}}]}
-无法完整可靠检测时返回 {"complete":false,"error":"具体原因"}。`;
+无法完整可靠检测时返回 {"complete":false,"error":"指标、范围、缺失对象数量、示例及具体原因"}。`;
     run.prompt = prompt;
     await ctx.sessionController.prompt(
       {
@@ -831,6 +878,10 @@ export async function installDetection(ctx) {
     } finally {
       clearTimeout(timer);
       running.delete(t.id);
+      if (!running.size && waitingForIdle && !disposed && !polling) {
+        clearTimeout(pollTimer);
+        void pollExecutor();
+      }
     }
   }
   let editingDirectoryId;
@@ -1137,6 +1188,10 @@ export async function installDetection(ctx) {
     const pending = requests.then(async () => {
       await reloadIdleState();
       const result = await ownedApi(input);
+      if (['list', 'toggle', 'save', 'delete'].includes(input.op)) {
+        scheduleLoaded = true;
+        armPickup();
+      }
       if (input.op !== 'list') return result;
       const cutoff = Date.now() - DETECTION_TIMEOUT_MS;
       return {
@@ -1195,6 +1250,17 @@ export async function installDetection(ctx) {
   let pollTimer;
   let disposed = false;
   let polling = false;
+  let waitingForIdle = false;
+  let scheduleLoaded = false;
+  let idleUntil = 0;
+  function armPickup() {
+    if (disposed || polling || !idleUntil) return;
+    clearTimeout(pollTimer);
+    const now = Date.now();
+    const due = nextPickup(state.tasks, now, idleUntil);
+    pollTimer = setTimeout(() => void pollExecutor(), Math.max(0, due - now));
+    pollTimer.unref();
+  }
   async function recheckAccess() {
     const status = await scheduler({
       operation: 'feishu-status',
@@ -1209,20 +1275,36 @@ export async function installDetection(ctx) {
   async function pollExecutor() {
     if (disposed || polling) return;
     polling = true;
+    waitingForIdle = false;
+    idleUntil = 0;
+    let connected = false;
     const nextPoll = Date.now() + WARNING_POLL_MS;
     try {
       while (!disposed) {
+        const busy = running.size > 0;
         const { job, paused, receiptSession } = await scheduler({
           operation: 'poll',
-          busy: running.size > 0,
+          busy,
         });
-        if (paused || disposed) return;
+        if (paused || disposed) {
+          connected = false;
+          return;
+        }
+        connected = true;
         if (!job) {
+          if (busy) {
+            if (!running.size) continue;
+            waitingForIdle = true;
+            return;
+          }
+          if (!scheduleLoaded) {
+            await reloadIdleState();
+            scheduleLoaded = true;
+          }
           await deliver();
           return;
         }
         await requests;
-        await reloadIdleState();
         await runTask(job.taskId, job.runKey)
           .then(
             (result) =>
@@ -1255,8 +1337,13 @@ export async function installDetection(ctx) {
     } finally {
       polling = false;
       if (!disposed) {
-        pollTimer = setTimeout(() => void pollExecutor(), Math.max(0, nextPoll - Date.now()));
-        pollTimer.unref();
+        if (connected) {
+          idleUntil = nextPoll;
+          armPickup();
+        } else {
+          pollTimer = setTimeout(() => void pollExecutor(), Math.max(0, nextPoll - Date.now()));
+          pollTimer.unref();
+        }
       }
     }
   }
