@@ -172,18 +172,6 @@
   row-gap: 6px;
 }
 
-.stageLaneToggle {
-  flex: 0 0 auto;
-  gap: 4px;
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-
-.stageLaneToggle:hover,
-.stageLaneToggle:focus-visible {
-  color: rgb(var(--primary-6));
-}
-
 .stageLane {
   display: flex;
   width: 100%;
@@ -1985,12 +1973,31 @@
   padding-inline: 12px;
 }
 .root .stageLaneToggle:global(.arco-btn-text) {
-  color: var(--workbench-body);
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  padding-inline: 6px;
+  font-size: 12px;
 }
-.root .stageLaneToggle:global(.arco-btn-text):hover,
-.root .stageLaneToggle:global(.arco-btn-text):focus-visible {
-  color: var(--workbench-brand);
-  background: var(--workbench-hover);
+.root .stageLaneToggle:global(.arco-btn-text),
+.root .stageLaneToggle:global(.arco-btn-text):is(:hover, :active, :focus-visible) {
+  background: transparent;
+  color: var(--workbench-body);
+  outline-color: #165dff;
+}
+.stageIndicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 12px;
+  border-radius: 6px;
+  background: #165dff;
+  color: #fff;
+  font-size: 14px;
+  line-height: 20px;
+}
+.stageLaneToggle:is(:hover, :focus-visible, [aria-expanded='true']) .stageIndicator {
+  background: #0e42d2;
 }
 .root
   .stageLane[data-live-status='true']

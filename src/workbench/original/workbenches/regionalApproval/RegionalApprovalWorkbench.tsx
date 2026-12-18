@@ -3334,13 +3334,15 @@ const RegionalApprovalWorkbench: React.FC<{
           >
             <span>
               {t('common.assistantSurface.regionalApproval.stageLaneToggle.currentLabel')}
+            </span>
+            <span className={styles.stageIndicator}>
               <strong>
                 {stageIndicatorStage
                   ? t(stageLabelKey(stageIndicatorStage))
                   : t('common.assistantSurface.regionalApproval.stages.all')}
               </strong>
+              {stageLaneOpen ? <Up size={14} /> : <Down size={14} />}
             </span>
-            {stageLaneOpen ? <Up size={12} /> : <Down size={12} />}
           </Button>
           <div
             className={styles.scope}

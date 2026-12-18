@@ -982,13 +982,20 @@ test(
     await expect(toggle).toBeVisible();
     await expect(lane).toBeHidden();
     await expect(toggle).toContainText('当前节点：城市经理审批');
-    await expect(toggle.getByText('城市经理审批', { exact: true })).toHaveCSS('font-weight', '700');
+    const stage = toggle.getByText('城市经理审批', { exact: true });
+    await expect(stage).toHaveCSS('font-weight', '700');
+    await expect(stage).toHaveCSS('font-size', '14px');
+    await expect(stage).toHaveCSS('color', 'rgb(255, 255, 255)');
+    const indicator = stage.locator('..');
+    await expect(indicator).toHaveCSS('background-color', 'rgb(22, 93, 255)');
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     await expect(frame.getByTestId('regional-approval-queue-footer')).toBeVisible();
 
     await toggle.click();
     await expect(lane).toBeVisible();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await page.mouse.move(0, 0);
+    await expect(indicator).toHaveCSS('background-color', 'rgb(14, 66, 210)');
     await expect(frame.locator('[data-testid^="regional-approval-stage-"]')).toHaveCount(5);
     await expect(frame.getByTestId('regional-approval-stage-region')).toBeEnabled();
     for (const stage of ['customer', 'province', 'area', 'category'])
