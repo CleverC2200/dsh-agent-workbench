@@ -642,11 +642,7 @@ export function createProcessedDemand(
     const confirmedDemand = (category, month, selected) => {
       if (filters.base || filters.search || filters.onlyMissing)
         return sourceSummary(selected.map((row) => row.systemDemand));
-      const inputs =
-        draft.categoryDemand && !draft.festivalBasis
-          ? draft.categoryDemand
-          : result.categoryComputation.rows;
-      const matching = inputs.filter(
+      const matching = result.categoryComputation.rows.filter(
         (row) =>
           row.month === month &&
           (category === null ? categories.includes(row.category) : row.category === category),
