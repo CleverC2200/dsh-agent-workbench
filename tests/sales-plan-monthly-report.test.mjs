@@ -1,3 +1,4 @@
+import { reportBatchFixture } from './helpers/sales-plan-report.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
@@ -91,7 +92,7 @@ const sources = () => {
 
 function reportClient(readFacts) {
   const inputs = sources();
-  return {
+  const client = {
     inputs,
     periods: {
       invoke: async () => ({
@@ -138,6 +139,8 @@ function reportClient(readFacts) {
       },
     },
   };
+  client.reportBatch = reportBatchFixture(client);
+  return client;
 }
 
 test('unified report reads authorized version facts before final scope verification and prefers monthly dimensions', async () => {
@@ -271,7 +274,7 @@ test('version changes during report enrichment fail the final scope check', asyn
 
 test('missing, denied or incomplete report facts cannot become a report of zeros', async () => {
   const client = reportClient();
-  delete client.reportFacts;
+  delete client.reportBatch;
   await assert.rejects(
     m.readSalesPlanMonthlyReport(client, {
       month: '2026-11',
@@ -280,6 +283,7 @@ test('missing, denied or incomplete report facts cannot become a report of zeros
     }),
     { code: 'REPORT_HOST_UPDATE_REQUIRED' },
   );
+  client.reportBatch = reportBatchFixture(client);
   for (const invoke of [
     async () => {
       throw Error('FIELD_NOT_PUBLISHED');
@@ -452,10 +456,13 @@ test('report collection reads both plan types across every API page without node
       invoke: async ({ versionId }) => [sku(all.find((p) => p.versionId === versionId))],
     },
   };
-  const result = await m.readSalesPlanMonthlyReportSources(client, {
-    month: '2026-11',
-    signal: new AbortController().signal,
-  });
+  const result = await m.readSalesPlanMonthlyReportSources(
+    { ...client, reportBatch: reportBatchFixture(client) },
+    {
+      month: '2026-11',
+      signal: new AbortController().signal,
+    },
+  );
   assert.deepEqual(result.map((x) => x.plan.planId).sort(), ['M1', 'M2', 'Z1']);
   assert.equal(calls.filter((q) => q.orderType === 'M' && q.pageNo === 2).length, 2);
   assert.ok(
@@ -667,10 +674,13 @@ test('collection rejects a version changed while details were being read, includ
     },
   };
   await assert.rejects(
-    m.readSalesPlanMonthlyReportSources(client, {
-      month: '2026-11',
-      signal: new AbortController().signal,
-    }),
+    m.readSalesPlanMonthlyReportSources(
+      { ...client, reportBatch: reportBatchFixture(client) },
+      {
+        month: '2026-11',
+        signal: new AbortController().signal,
+      },
+    ),
     { code: 'REPORT_VERSION_CHANGED' },
   );
 });
@@ -691,7 +701,10 @@ test('collector fails on missing pages, wrong identities, permission denial and 
     ...overrides,
   });
   const read = (c, signal = new AbortController().signal) =>
-    m.readSalesPlanMonthlyReportSources(c, { month: '2026-11', signal });
+    m.readSalesPlanMonthlyReportSources(
+      { ...c, reportBatch: reportBatchFixture(c) },
+      { month: '2026-11', signal },
+    );
   await assert.rejects(
     read(client({ list: { invoke: async () => ({ ...page([p]), size: 1, pages: 2, total: 2 }) } })),
     { code: 'INCOMPLETE_REPORT_PAGE' },
@@ -751,10 +764,13 @@ test('unrelated shipment enrichment changes do not invalidate a stable report ve
   };
   assert.equal(
     (
-      await m.readSalesPlanMonthlyReportSources(client, {
-        month: '2026-11',
-        signal: new AbortController().signal,
-      })
+      await m.readSalesPlanMonthlyReportSources(
+        { ...client, reportBatch: reportBatchFixture(client) },
+        {
+          month: '2026-11',
+          signal: new AbortController().signal,
+        },
+      )
     ).length,
     1,
   );
@@ -943,4 +959,68 @@ test('completed correction requires read category confirmation and baseline whil
     () => '',
   );
   assert.deepEqual(row.slice(18).map(Number), [300, -200, 0, 300, 34512, 34512]);
+});
+
+test('report batches only selected versions and rejects swapped or incomplete results', async () => {
+  const client = reportClient();
+  const invoke = client.reportBatch.invoke;
+  const calls = [];
+  const list = client.list.invoke;
+  client.list.invoke = async (q) => {
+    assert.equal(q.forReport, true);
+    return list(q);
+  };
+  client.reportBatch.invoke = async (input) => {
+    calls.push(input);
+    return invoke(input);
+  };
+  await readReport(client);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].month, '2026-11');
+  assert.deepEqual(
+    calls[0].plans,
+    client.inputs.map(({ plan: { planId, versionId } }) => ({ planId, versionId })),
+  );
+  client.reportBatch.invoke = async (input) => (await invoke(input)).reverse();
+  await assert.rejects(readReport(client), { code: 'INVALID_REPORT_PLAN_IDENTITY' });
+  client.reportBatch.invoke = async (input) => (await invoke(input)).slice(1);
+  await assert.rejects(readReport(client), { code: 'INCOMPLETE_REPORT_BATCH' });
+});
+
+test('report fetches 201 plans in bounded batches and rechecks the month and workflow before export', async () => {
+  const client = reportClient();
+  client.inputs.length = 0;
+  for (let i = 0; i < 201; i++) {
+    const item = plan('M', String(i + 1));
+    client.inputs.push({ plan: item, skus: [sku(item)] });
+  }
+  const scans = [];
+  const periods = client.periods.invoke;
+  client.periods.invoke = async (query) => {
+    scans.push([query.periodMonth, query.periodsOnly, query.forceRefresh]);
+    return periods(query);
+  };
+  const list = client.list.invoke;
+  client.list.invoke = async (q) => {
+    const page = await list(q);
+    return {
+      ...page,
+      records: page.records.slice((q.pageNo - 1) * q.pageSize, q.pageNo * q.pageSize),
+      pages: Math.ceil(page.total / q.pageSize),
+      current: q.pageNo,
+    };
+  };
+  const invoke = client.reportBatch.invoke;
+  const batches = [];
+  client.reportBatch.invoke = async (query) => {
+    batches.push(query.plans.length);
+    return invoke(query);
+  };
+  const { rows } = await readReport(client);
+  assert.deepEqual(batches, [200, 1]);
+  assert.deepEqual(scans, [
+    ['2026-11', true, undefined],
+    ['2026-11', undefined, true],
+  ]);
+  assert.equal(rows.length, 201);
 });

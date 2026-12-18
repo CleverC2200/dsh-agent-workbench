@@ -46,6 +46,7 @@ export type GeaSalesPlanPeriod = {
 };
 
 export type GeaSalesPlanPeriodQuery = {
+  periodsOnly?: true;
   forceRefresh?: boolean;
   periodMonth?: string;
   planType?: string;
@@ -105,6 +106,7 @@ export type GeaSalesPlanListItem = {
 };
 
 export type GeaSalesPlanPageQuery = {
+  forReport?: true;
   approvalRole?: GeaSalesPlanApprovalRole;
   versionIds?: string[];
   summaryOnly?: boolean;
@@ -307,6 +309,21 @@ export type GeaSalesPlanReportFacts = {
     materialGroupName: string | null;
   }>;
 };
+
+export type GeaSalesPlanReportRequest = {
+  planId: string;
+  versionId: string;
+  resolveAreaName?: true;
+};
+
+export type GeaSalesPlanReportResult = {
+  planId: string;
+  versionId: string;
+} & (
+  | { status: 'denied' }
+  | { status: 'restricted'; skus: GeaSalesPlanSku[] }
+  | { status: 'complete'; skus: GeaSalesPlanSku[]; facts: GeaSalesPlanReportFacts }
+);
 
 export type GeaSalesPlanSubmitItem = {
   useLatestSkuPrice?: true;

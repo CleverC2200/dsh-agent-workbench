@@ -294,19 +294,24 @@ function salesPlanStartupReads(
 ): Pick<WorkbenchHost['salesPlan'], 'periods' | 'list'> {
   return {
     periods: {
-      invoke: ({ forceRefresh, signal, ...input } = {}) =>
-        loadWorkflowAndPeriods(
-          (signal) =>
-            query(
-              'periods',
-              { ...input, signal },
-              { startupScope, reusePeriodIndex: Boolean(startupScope && !forceRefresh) },
+      invoke: ({ periodsOnly, forceRefresh, signal, ...input } = {}) =>
+        periodsOnly
+          ? query('periods', { ...input, signal })
+          : loadWorkflowAndPeriods(
+              (signal) =>
+                query(
+                  'periods',
+                  { ...input, signal },
+                  { startupScope, reusePeriodIndex: Boolean(startupScope && !forceRefresh) },
+                ),
+              signal,
+              startupScope,
             ),
-          signal,
-          startupScope,
-        ),
     },
-    list: { invoke: (input, onPlanPage) => query('list', input, { onPlanPage, startupScope }) },
+    list: {
+      invoke: ({ forReport, ...input } = {}, onPlanPage) =>
+        forReport ? query('reportList', input) : query('list', input, { onPlanPage, startupScope }),
+    },
   };
 }
 export const workbenchHost: WorkbenchHost = {
@@ -331,7 +336,7 @@ export const workbenchHost: WorkbenchHost = {
       invoke: ({ signal, ...query }) =>
         rpc('workbench/query', { kind: 'skuQuotes', query }, signal),
     },
-    reportFacts: { invoke: (input) => query('reportFacts', input) },
+    reportBatch: { invoke: (input) => query('reportBatch', input) },
     compare: { invoke: (input) => query('compare', input) },
     action: { invoke: (input) => rpc('sales-plan/action', input) },
     submit: { invoke: (input) => rpc('sales-plan/submit', input) },

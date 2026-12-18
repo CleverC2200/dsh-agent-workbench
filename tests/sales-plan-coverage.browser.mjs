@@ -16,6 +16,7 @@ import {createRoot} from 'react-dom/client';
 import i18next from 'i18next';
 import zh from './src/workbench/original/zh-CN.json';
 import {RegionalApprovalResubmitDialog} from './src/workbench/original/workbenches/regionalApproval/RegionalApprovalResubmitDialog.tsx';
+import {reportBatchFixture} from './tests/helpers/sales-plan-report.mjs';
 import Workbench from './src/workbench/original/workbenches/regionalApproval/RegionalApprovalWorkbench.tsx';
 import {WorkbenchHostProvider} from './src/workbench/original/bridge.ts';
 import {salesPlanDraftSnapshot} from './src/workbench/original/workbenches/regionalApproval/models/salesPlanLocalDraftModel.ts';
@@ -79,6 +80,7 @@ function App(){
   }},
   action:{invoke:batchRoles?async(command)=>{window.batchActions.push(command);throw Error('fixture action recorded');}:forbid},submit:{invoke:forbid}
  }),[mode]);
+ salesPlan.reportBatch=reportBatchFixture(salesPlan);
  const host=useMemo(()=>({salesPlan,modelInference:{invoke:async()=>{window.coverageCalls.model++;throw Error('fixture model forbidden')}}}),[salesPlan]);
  return <><button onClick={()=>setMode('complete')}>切换到完整读取的测试上下文</button><button onClick={()=>setMode('pending')}>切换到等待中的测试上下文</button><button onClick={()=>{rows[0].versionId='v1-new'}}>模拟后台计划换版</button><WorkbenchHostProvider value={host}><Workbench submissionRefreshRequest={submissionRefreshRequest} onSubmitBatch={setSubmissionItems} stateScope="coverage-test" t={i18n.t.bind(i18n)} onContextChange={noop} approvalStages={batchRoles?['region','category']:['region']} liveActionsEnabled={new URL(location.href).searchParams.has('fixtureAccess')}/></WorkbenchHostProvider>{submissionItems&&<RegionalApprovalResubmitDialog items={submissionItems} client={{...salesPlan,currentUser:{invoke:async()=>({id:'test',username:'test'})}}} connected t={i18n.t.bind(i18n)} onClose={()=>setSubmissionItems(undefined)} onRefresh={ids=>{setSubmissionItems(undefined);setSubmissionRefreshRequest(ids)}}/>}</>;
 }
