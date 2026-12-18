@@ -2891,6 +2891,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.am-panel .am-task-table .am-result-more {
+  min-height: 24px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.am-panel .am-task-table .am-result-more,
 .am-panel .am-run-table .am-result-more {
   flex: none;
   padding: 3px 7px;
@@ -2905,6 +2911,7 @@
   min-height: 24px;
   margin-left: -7px;
 }
+.am-panel .am-task-table .am-result-more:hover,
 .am-panel .am-run-table .am-result-more:hover {
   background: #fff1f3;
 }
