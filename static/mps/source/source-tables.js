@@ -20,6 +20,14 @@ const decimal = (value) => {
     throw Error('新来源返回了无效数值');
   return value;
 };
+function dimensionRate(value) {
+  const match = typeof value === 'string' && /^(-?)(\d)(?:\.(\d+))?[Ee]-(\d{1,2})$/.exec(value);
+  if (!match) return decimal(value);
+  const [, sign, digit, fraction = '', exponent] = match;
+  const places = Number(exponent);
+  if (places < 1 || places + fraction.length > 12) throw Error('占比来源返回了无效数值');
+  return sign + '0.' + '0'.repeat(places - 1) + digit + fraction;
+}
 const quantity = (value) => {
   const parsed = decimal(value);
   if (parsed === '') return '';
@@ -231,9 +239,11 @@ export function planRateRows(rows, month) {
       ...Object.fromEntries(
         Object.entries(planRateColumns).map(([field, name]) => [
           name,
-          ['dimension_allnum', 'parent_allnum', 'dimension_rate'].includes(field)
-            ? decimal(row[field])
-            : text(row[field]),
+          field === 'dimension_rate'
+            ? dimensionRate(row[field])
+            : ['dimension_allnum', 'parent_allnum'].includes(field)
+              ? decimal(row[field])
+              : text(row[field]),
         ]),
       ),
     };
@@ -322,7 +332,7 @@ export async function readSourceTable(
                       物料组名称: text(row.material_group_name),
                       基地: text(row.belong_base),
                       产品编码: text(row.material_code),
-                      历史占比: decimal(row.dimension_rate),
+                      历史占比: dimensionRate(row.dimension_rate),
                       产品名称: text(row.product_name),
                       数量: decimal(row.dimension_act_dl_qty),
                       父级数量: decimal(row.parent_act_dl_qty),

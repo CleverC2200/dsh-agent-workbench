@@ -201,6 +201,9 @@ export function createProcessedDemand(
         budgetDetails?.status === 'error' &&
           budgetDetails.error !== budget?.error &&
           `预算明细：${budgetDetails.error}`,
+        budgetDetails?.rows?.length > 0 &&
+          breakdown.categories.size === 0 &&
+          `按 ${result.shipmentMonth} 及以前的产品清单未能匹配任何大类，请核对历史清单和产品编码。`,
         unclassified && `未归类的${unclassified}计入全国合计。`,
       ),
       (budget?.status === 'error' || budgetDetails?.status === 'error') &&
