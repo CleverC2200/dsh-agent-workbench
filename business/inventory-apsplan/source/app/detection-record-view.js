@@ -178,7 +178,7 @@ function notificationDetails(run, events, canRetry) {
             (job) =>
               job.status === '发送失败' &&
               !job.messageId &&
-              !['已关闭', '已合并'].includes(job.eventStatus),
+              !['已关闭', '已合并', '已归档'].includes(job.eventStatus),
           );
         const receipt = batch.find((job) => job.messageId);
         const time = first.sentAt || first.attemptedAt || first.at;
@@ -287,6 +287,7 @@ export async function openWarningList(board, context) {
     const history = state.events
       .filter(
         (e) =>
+          e.eventStatus === '已归档' ||
           e.eventStatus === '已关闭' ||
           (e.eventStatus === '已恢复' && !e.pendingClose) ||
           (showMerged && e.eventStatus === '已合并'),

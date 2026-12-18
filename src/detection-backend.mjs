@@ -939,6 +939,8 @@ export async function installDetection(ctx) {
         await locked(async () => {
           const event = state.events.find((e) => e.id === input.eventId);
           if (!event) throw Error('预警事件不存在');
+          if (state.tasks.find((task) => task.id === event.monitorId)?.deletedAt)
+            throw Error('检测任务已删除，历史预警不可发送');
           job = enqueueNotification(event, 'test', 'manual-personal-test-v1', config);
           await save();
         });
@@ -987,8 +989,13 @@ export async function installDetection(ctx) {
             const closedAt = new Date().toISOString();
             for (const item of selected) {
               const event = events.get(item.id);
-              if (!event || !ownsWarningTask(tasks.get(event.monitorId), input.owner))
+              const task = event && tasks.get(event.monitorId);
+              if (!event || !ownsWarningTask(task, input.owner))
                 throw Error('预警不存在或不属于当前用户');
+              if (task.deletedAt) {
+                if (batch) continue;
+                throw Error('检测任务已删除，历史预警无需关闭');
+              }
               if (
                 batch &&
                 (event.eventStatus !== item.eventStatus || event.lastChecked !== item.lastChecked)
@@ -1017,16 +1024,6 @@ export async function installDetection(ctx) {
         );
       case 'metric':
         return metricInfo(String(input.metric || ''));
-      case 'list':
-        return {
-          ...state,
-          tasks: state.tasks.filter((t) => !t.deletedAt),
-          runs: state.runs.filter((run) => !run.deletedAt),
-          events: state.events.map((e) => ({
-            ...e,
-            task: state.tasks.find((t) => t.id === e.monitorId) || e.task,
-          })),
-        };
       case 'save': {
         const { task, runImmediately } = await locked(async () => {
           const v = input.task;

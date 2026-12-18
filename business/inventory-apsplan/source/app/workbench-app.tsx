@@ -3116,7 +3116,9 @@ function IntelligentWorkbenchPage({
   const closedWarningEvents = monitorAlerts
     .filter(
       (event) =>
-        event.eventStatus === '已关闭' || (event.eventStatus === '已恢复' && !event.pendingClose),
+        event.eventStatus === '已归档' ||
+        event.eventStatus === '已关闭' ||
+        (event.eventStatus === '已恢复' && !event.pendingClose),
     )
     .sort((a, b) =>
       String(b.closedAt || b.recoveredAt || b.lastChecked || '').localeCompare(

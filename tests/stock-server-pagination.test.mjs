@@ -669,7 +669,7 @@ test('a selected base retains its final scope while remaining eligible for the d
   assert.equal(routed?.queryId, 'snapshot.page.sku-detail.atomic');
 });
 
-test('正式 SAP 清单按实际库存与当日门槛分页，允许新增物料和周转缺失项', async () => {
+test('正式 SAP 清单按实际库存与当日门槛分页，允许新增物料和目标周转缺失项', async () => {
   const calls = [];
   const result = await readTurnoverCandidates(['华东基地', '濮阳'], new AbortController().signal, {
     managed: true,
@@ -847,7 +847,7 @@ test('基地冻结候选跟随基地库存的发布批次和月初回退版本',
   }
 });
 
-test('冻结清单使用上海业务日期的星期门槛，保留周转缺值且区分目标零值', () => {
+test('冻结清单使用上海业务日期的星期门槛，只缺当前周转不入选，目标为零或空入选', () => {
   assert.deepEqual(
     ['07', '08', '09', '10', '11', '12', '13'].map((day) => freezeThreshold('2026-12-' + day)),
     [21, 20, 19, 25, 24, 23, 22],
@@ -884,18 +884,25 @@ test('冻结清单使用上海业务日期的星期门槛，保留周转缺值�
     0,
   );
   for (const monthly_demand of [null, '', 0, -1]) {
-    const [missing] = turnoverCandidate({ ...fact, monthly_demand }, threshold, 31);
-    assert.equal(missing.days, null);
-    assert.equal(missing.targetDays, 30);
+    assert.deepEqual(turnoverCandidate({ ...fact, monthly_demand }, threshold, 31), []);
+    assert.equal(turnoverCandidate({ ...fact, monthly_demand }, null, 31)[0].days, null);
     assert.equal(
       turnoverCandidate({ ...fact, target_daily_demand: monthly_demand }, threshold, 31)[0]
         .targetDays,
       null,
     );
   }
+  assert.deepEqual(
+    turnoverCandidate({ ...fact, inventory: 0, stock_source_rows: 0 }, threshold, 31),
+    [],
+  );
   assert.equal(
-    turnoverCandidate({ ...fact, inventory: 0, stock_source_rows: 0 }, threshold, 31)[0].days,
-    null,
+    turnoverCandidate({ ...fact, inventory: 1, target: 0 }, threshold, 31)[0].targetDays,
+    0,
+  );
+  assert.equal(
+    turnoverCandidate({ ...fact, inventory: null, target: null }, threshold, 31).length,
+    1,
   );
   assert.equal(
     turnoverCandidate(
@@ -1009,6 +1016,27 @@ FROM (VALUES ('A','月初','20271225',0),('B','月初','20271225',0),('B','纠�
     query(fixture.replace('7 AS daily_demand,140 AS target', '0 AS daily_demand,0 AS target')),
     rows,
   );
+  for (const [source, expected] of [
+    [fixture.replace('200 AS inventory', 'NULL AS inventory'), ['B']],
+    [fixture.replace('1 AS stock_source_rows', '0 AS stock_source_rows'), ['B']],
+    [fixture.replace('THEN 177.42 ELSE 0', 'THEN 0 ELSE 0'), ['A', 'B', 'C']],
+    [
+      fixture
+        .replace('200 AS transfer_out_plan_adj', '0 AS transfer_out_plan_adj')
+        .replace('x.column4 AS main_sales_plan_adj', '0 AS main_sales_plan_adj'),
+      ['B'],
+    ],
+  ]) {
+    assert.deepEqual(
+      query(source).map((row) => row.sku),
+      expected,
+    );
+    const count = config.queries['snapshot.turnover-stock.count'].request.sql.replace(
+      /^WITH\s+/i,
+      source,
+    );
+    assert.equal(db.prepare(count).get(params).total, expected.length);
+  }
   const noTarget = query(fixture.replace('THEN 16.13 ELSE 0', 'THEN 0 ELSE 0'));
   assert.deepEqual(
     noTarget.map((r) => r.sku),
@@ -1044,12 +1072,13 @@ FROM (VALUES ('A','月初','20271225',0),('B','月初','20271225',0),('B','纠�
     gea_p5: '华东:B',
   });
   assert.equal(plan.find((r) => r.version_name === '纠偏').monthly_demand, 200);
+  const missingDemand = single.replace("('B','纠偏',NULL,100)", "('B','纠偏',NULL,90)");
   assert.equal(
-    query(single.replace("('B','纠偏',NULL,100)", "('B','纠偏',NULL,90)")).find(
-      (r) => r.sku === 'B',
-    ).monthly_demand,
-    null,
+    query(missingDemand).some((r) => r.sku === 'B'),
+    false,
   );
+  const zeroTarget = missingDemand.replace('THEN 177.42 ELSE 0', 'THEN 0 ELSE 0');
+  assert.equal(query(zeroTarget).find((r) => r.sku === 'B').monthly_demand, null);
 });
 
 test('冻结清单和 SKU 明细共用纠偏日均出库量，按库存日前 30 天核对调拨', async (t) => {

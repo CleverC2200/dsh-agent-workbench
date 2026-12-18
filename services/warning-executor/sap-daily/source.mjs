@@ -4,7 +4,10 @@ import {
   freezeThreshold,
   readFreezeMetrics,
 } from '../../../business/inventory-aqkc/source/inventory-light-plugins/src/configured-stock.ts';
-import { forecastCalendar } from '../../../business/inventory-aqkc/source/inventory-light-plugins/src/turnover-forecast.ts';
+import {
+  blocksOrderingByTarget,
+  forecastCalendar,
+} from '../../../business/inventory-aqkc/source/inventory-light-plugins/src/turnover-forecast.ts';
 import { readForecast } from '../../../business/inventory-aqkc/source/inventory-light-plugins/src/read-forecast.ts';
 
 const bases = ['华东', '华南', '西南', '遂平', '郑州'];
@@ -56,7 +59,7 @@ const dailyConfig = {
   },
 };
 export function eligible(row, threshold) {
-  return row.days == null || row.targetDays == null || row.days >= threshold;
+  return blocksOrderingByTarget(row.targetDays) || (row.days != null && row.days >= threshold);
 }
 export async function loadSource(query, now, signal) {
   const day = shanghai.format(now);
@@ -121,14 +124,12 @@ export async function loadSource(query, now, signal) {
   const valid = new Set();
   const versions = new Map();
   for (let i = 0; i < products.rows.length; i += 50) {
-    const items = products.rows
-      .slice(i, i + 50)
-      .map(({ base, sku, category, material_name }) => ({
-        base,
-        sku: String(sku),
-        category,
-        name: material_name ?? '',
-      }));
+    const items = products.rows.slice(i, i + 50).map(({ base, sku, category, material_name }) => ({
+      base,
+      sku: String(sku),
+      category,
+      name: material_name ?? '',
+    }));
     if (items.some((r) => !bases.includes(r.base))) throw Error('日批产品超出授权基地');
     const result = await readFreezeMetrics(items, signal, { execute, now });
     for (const row of result.rows) {
