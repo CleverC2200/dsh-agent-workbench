@@ -663,7 +663,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               task.metric +
               ' · ' +
               task.scope +
-              '”？删除后停止后续检测，保留历史预警和执行记录。',
+              '”？删除后停止检测，未关闭的预警将归档，历史预警和执行记录保留。',
             () => removeEntry({ op: 'delete', id: task.id }),
           );
         }),

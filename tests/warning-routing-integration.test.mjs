@@ -230,6 +230,7 @@ async function setup(
             });
           }
           if (path.endsWith('/warning/scheduler') && body.operation === 'xxl') {
+            if (body.path === '/jobinfo/stop') return Response.json({ ok: true, value: null });
             if (body.path === '/jobinfo/add') return Response.json({ ok: true, value: 43 });
             if (body.path === '/jobinfo/update') return Response.json({ ok: true, value: null });
             if (body.path === '/jobinfo/start')
@@ -1087,4 +1088,38 @@ test('手动检测取数失败可见明确原因，不产生预警或飞书发�
     f.calls.some((x) => x.body.operation === 'feishu-send'),
     false,
   );
+});
+
+test('已删除任务的旧预警保留历史，不再计入活跃、关闭或通知，停用任务不受影响', async (t) => {
+  const f = await setup(t);
+  await f.service.runTask('task', 'before-delete');
+  const { tasks, events } = f.state();
+  const [active, recovered] = events;
+  Object.assign(recovered, { eventStatus: '已恢复', pendingClose: true });
+  events.push({ ...active, id: 'closed', eventStatus: '已关闭', closedAt: active.first });
+  tasks[0].enabled = false;
+  const list = () => f.service.api({ op: 'list' });
+  assert.equal((await list()).events.find((e) => e.id === active.id).eventStatus, '活跃');
+  await f.service.api({ op: 'delete', id: 'task' });
+  const selected = [{ id: active.id, eventStatus: '活跃', lastChecked: active.lastChecked }];
+  const visible = await list();
+  assert.equal(visible.tasks.length, 0);
+  assert.equal(visible.runs.length, 1);
+  assert.equal(visible.events.filter((e) => e.eventStatus === '已归档').length, 2);
+  assert.equal(visible.events.find((e) => e.id === 'closed').eventStatus, '已关闭');
+  assert.equal(visible.events.find((e) => e.id === recovered.id).archivedFrom, '已恢复');
+  assert.equal(active.eventStatus, '活跃');
+  assert.equal(active.closedAt, undefined);
+  assert.ok(visible.events.every((e) => e.eventStatus !== '已归档' || !e.pendingClose));
+  assert.deepEqual((await f.service.api({ op: 'close-events', events: selected })).closedIds, []);
+  await assert.rejects(f.service.api({ op: 'close-event', id: active.id }), /已删除/);
+  await assert.rejects(f.service.api({ op: 'notify-test', eventId: active.id }), /已删除/);
+  await drainNotifications({
+    state: f.state(),
+    save: async () => {},
+    locked: (fn) => fn(),
+    send: async () => assert.fail('不应发送已删除任务的历史通知'),
+  });
+  assert.equal(f.state().events.find((e) => e.id === active.id).notifications[0].status, '已取消');
+  assert.equal((await list()).events.filter((e) => e.eventStatus === '已归档').length, 2);
 });

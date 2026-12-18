@@ -32,9 +32,11 @@ const statusOptions = [
   ['active', '异常中'],
   ['recovered', '已恢复待关闭'],
   ['closed', '已关闭（含历史恢复）'],
+  ['archived', '已归档'],
 ] as const;
 
 function warningStatus(item: WarningEvent) {
+  if (item.eventStatus === '已归档') return 'archived';
   if (item.eventStatus === '已恢复' && item.pendingClose) return 'recovered';
   if (item.eventStatus === '已关闭' || item.eventStatus === '已恢复') return 'closed';
   return 'active';
@@ -42,6 +44,12 @@ function warningStatus(item: WarningEvent) {
 
 function WarningBadge({ item }: { item: WarningEvent }) {
   const status = warningStatus(item);
+  if (status === 'archived')
+    return (
+      <span className="warning-view-badge" data-tone="neutral">
+        已归档 · 任务已删除
+      </span>
+    );
   const recovered = status === 'recovered';
   const closed = status === 'closed';
   return (

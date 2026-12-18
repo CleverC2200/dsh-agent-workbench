@@ -36,6 +36,7 @@ export function openWarningDetail(event, context, onAnalyze, onCloseEvent) {
      ['异常对象', item.scope],
      ['风险等级', item.level || '预警'],
      ['预警状态', item.eventStatus || '当前异常'],
+     ...(item.archivedFrom ? [['归档前状态', item.archivedFrom]] : []),
      ['检测范围', task?.scope || item.scopeType || '品类'],
      ['统计期间', item.period || context.period],
      ['数据截止', warningTime(item.cutoffNote, warningTime(item.cutoff || context.cutoff, '—'))],
@@ -65,7 +66,9 @@ export function openWarningDetail(event, context, onAnalyze, onCloseEvent) {
        ? [['首次触发统计期间', item.firstPeriod]]
        : []),
      ['最近检测', warningTime(item.lastChecked)],
-     ['结束时间', warningTime(item.closedAt, '尚未关闭')],
+     item.eventStatus === '已归档'
+       ? ['归档时间', warningTime(task?.deletedAt)]
+       : ['结束时间', warningTime(item.closedAt, '尚未关闭')],
      ['异常数据次数', item.hits ?? '待接入'],
      ['累计检查次数', item.checkCount ?? item.history?.length ?? '待接入'],
      ['持续时间', '待接入事件时间记录'],
@@ -85,7 +88,9 @@ export function openWarningDetail(event, context, onAnalyze, onCloseEvent) {
      ],
      [
        '当前恢复结果',
-       item.eventStatus === '已恢复' || item.closedRisk === '已恢复'
+       item.eventStatus === '已恢复' ||
+       item.closedRisk === '已恢复' ||
+       item.archivedFrom === '已恢复'
          ? '已恢复'
          : item.recoveredAt
            ? '曾恢复'
@@ -101,7 +106,7 @@ export function openWarningDetail(event, context, onAnalyze, onCloseEvent) {
      ? grid([
          ['任务名称', task.name],
          ['执行频次', task.frequency],
-         ['任务状态', task.enabled ? '已启用' : '已停用'],
+         ['任务状态', task.deletedAt ? '已删除' : task.enabled ? '已启用' : '已停用'],
          ['任务说明', task.description],
        ])
      : '<p class="wd-empty">来自产销协同看板风险汇总，尚未关联自定义检测任务。</p>',
