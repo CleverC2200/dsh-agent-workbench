@@ -17,7 +17,6 @@ type LoginCopyKey =
       | 'close'
       | 'login'
       | 'welcomeLogin'
-      | 'scanInstructions'
       | 'qrUnavailable'
       | 'qrPreparing'
       | 'qrExpired'
@@ -28,9 +27,6 @@ type LoginCopyKey =
       | 'test'
       | 'refreshQr'
       | 'failure'
-      | 'loginTipTitle'
-      | 'loginTip'
-      | 'loginFooter'
     >;
 
 export function LoginDialog({
@@ -210,7 +206,6 @@ export function LoginSurface({
             {t('passwordLogin')}
           </button>
         </div>
-        <p>{t(method === 'qr' ? 'scanInstructions' : 'passwordInstructions')}</p>
         {method === 'password' && environment && (
           <PasswordLoginForm key={environment} account={account} environment={environment} t={t} />
         )}
@@ -252,24 +247,26 @@ export function LoginSurface({
             </p>
           </>
         )}
-        <fieldset
-          disabled={method === 'qr' && presentation.state === 'preparing'}
-          className="gea-environments"
-        >
-          <legend>{t('environment')}</legend>
-          {environments.map((value) => (
-            <label key={value}>
-              <input
-                type="radio"
-                name="gea-login-environment"
-                value={value}
-                checked={environment === value}
-                onChange={() => setRequestedEnvironment(value)}
-              />
-              <span>{t(value === 'production' ? 'production' : 'test')}</span>
-            </label>
-          ))}
-        </fieldset>
+        {environments.length > 1 && (
+          <fieldset
+            disabled={method === 'qr' && presentation.state === 'preparing'}
+            className="gea-environments"
+          >
+            <legend>{t('environment')}</legend>
+            {environments.map((value) => (
+              <label key={value}>
+                <input
+                  type="radio"
+                  name="gea-login-environment"
+                  value={value}
+                  checked={environment === value}
+                  onChange={() => setRequestedEnvironment(value)}
+                />
+                <span>{t(value === 'production' ? 'production' : 'test')}</span>
+              </label>
+            ))}
+          </fieldset>
+        )}
         {method === 'qr' && (
           <>
             <button
@@ -283,11 +280,6 @@ export function LoginSurface({
             {presentation.state === 'error' && <p role="alert">{presentation.message}</p>}
           </>
         )}
-        <aside className="gea-login-tip">
-          <strong>{t('loginTipTitle')}</strong>
-          <p>{t(method === 'qr' ? 'loginTip' : 'passwordTip')}</p>
-        </aside>
-        <footer>{t('loginFooter')}</footer>
       </section>
     </Container>
   );

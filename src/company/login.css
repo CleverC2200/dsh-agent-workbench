@@ -187,10 +187,6 @@
   border-radius: 50%;
   background: #7264cf;
 }
-.gea-account-login-backdrop .gea-login-tip {
-  margin-top: 18px;
-  text-align: left;
-}
 .gea-account-login-backdrop .gea-environments {
   margin: 16px 0 12px;
   padding: 0;
@@ -227,22 +223,6 @@
 }
 .gea-account-login-backdrop .gea-environments:disabled label {
   cursor: default;
-}
-.gea-account-login-backdrop .gea-login-tip strong {
-  color: #414b5e;
-  font-size: 13px;
-  font-weight: 600;
-}
-.gea-account-login-backdrop .gea-login-tip p {
-  margin: 4px 0 0;
-  font-size: 13px;
-}
-.gea-account-login-backdrop footer {
-  color: #687084;
-  font-size: 12px;
-  border-top: 0;
-  margin-top: 20px;
-  padding-top: 0;
 }
 @media (max-width: 480px) {
   .gea-account-login-backdrop {

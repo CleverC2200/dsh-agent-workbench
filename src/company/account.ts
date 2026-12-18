@@ -1,12 +1,17 @@
 export type BusinessEnvironment = 'production' | 'test';
 
-export type PasswordLoginChallenge = { challengeId: string; image: string; expiresIn: number };
+export type PasswordLoginChallenge = {
+  challengeId: string;
+  image: string;
+  expiresIn: number;
+  remembered?: { username?: string; hasPassword: boolean };
+};
 export type PasswordLoginInput = {
   challengeId: string;
   username: string;
-  password: string;
   captcha: string;
-};
+  remember?: 'none' | 'account' | 'password';
+} & ({ password: string; useSavedPassword?: never } | { useSavedPassword: true; password?: never });
 
 export interface BusinessAccount {
   getSnapshot(): Readonly<{

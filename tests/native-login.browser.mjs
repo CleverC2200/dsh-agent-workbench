@@ -28,7 +28,15 @@ window.publishIdentity=(snapshot)=>window.dispatchEvent(new MessageEvent('messag
 async function open(
   t,
   authenticated,
-  { pollStatus = 'authenticated', clock = false, dark = false, passwordFailure, holdPassword } = {},
+  {
+    pollStatus = 'authenticated',
+    clock = false,
+    dark = false,
+    passwordFailure,
+    holdPassword,
+    remembered = { hasPassword: false },
+    single = false,
+  } = {},
 ) {
   const assets = new Map(bundle.outputFiles.map((x) => [x.path.split('/').at(-1), x.text]));
   assets.set('theme.css', await readFile('theme/tokens.css', 'utf8'));
@@ -76,8 +84,8 @@ async function open(
   let external = 0;
   page.on('pageerror', (e) => errors.push(e.message));
   const status = {
-    environment: 'test',
-    environments: ['production', 'test'],
+    environment: single ? 'production' : 'test',
+    environments: single ? ['production'] : ['production', 'test'],
     authenticated,
     pageScope: null,
     loginState: authenticated ? 'authenticated' : 'anonymous',
@@ -98,7 +106,12 @@ async function open(
     if (url.pathname.endsWith('login/start'))
       value = { image: 'data:image/png;base64,AA==', loginId: 'qr', expiresIn: 120 };
     if (url.pathname.endsWith('login/password/prepare'))
-      value = { challengeId: 'captcha-' + calls.length, image: captchaImage, expiresIn: 60 };
+      value = {
+        challengeId: 'captcha-' + calls.length,
+        image: captchaImage,
+        expiresIn: 60,
+        remembered,
+      };
     if (url.pathname.endsWith('login/password')) {
       if (holdPassword) await holdPassword;
       if (passwordFailure)
@@ -288,8 +301,29 @@ test(
   'Native password login renders, refreshes, preserves exact password and waits for Host identity',
   { timeout: 30000 },
   async (t) => {
-    const f = await open(t, false, { clock: true });
+    const f = await open(t, false, { clock: true, single: true });
     await passwordForm(f);
+    await expect(f.page.getByRole('radio')).toHaveCount(0);
+    for (const width of [375, 1024]) {
+      await f.page.setViewportSize({ width, height: 720 });
+      const code = await f.page.locator('input[name="captcha"]').boundingBox();
+      const refresh = await f.page.getByRole('button', { name: '刷新验证码' }).boundingBox();
+      assert.ok(
+        code && refresh && code.x + code.width <= refresh.x && Math.abs(code.y - refresh.y) < 2,
+      );
+      assert.ok(refresh.x + refresh.width <= width);
+    }
+    await expect(f.page.locator('.gea-login-card aside, .gea-login-card footer')).toHaveCount(0);
+    await expect(f.page.getByText('使用 GEA 账号、密码和图形验证码登录。')).toHaveCount(0);
+    const account = f.page.getByRole('checkbox', { name: '记住账号' });
+    const password = f.page.getByRole('checkbox', { name: '记住密码' });
+    await expect(account).not.toBeChecked();
+    await expect(password).not.toBeChecked();
+    await password.check();
+    await expect(account).toBeChecked();
+    await account.uncheck();
+    await expect(password).not.toBeChecked();
+    await account.check();
     const count = () => f.calls.filter((c) => c.path.endsWith('login/password/prepare')).length;
     assert.equal(count(), 1);
     await f.page.getByRole('button', { name: '刷新验证码', exact: true }).last().click();
@@ -322,6 +356,7 @@ test(
       .poll(() => f.calls.filter((c) => c.path.endsWith('login/password')).length)
       .toBe(1);
     const sent = f.calls.find((c) => c.path.endsWith('login/password')).payload;
+    assert.equal(sent.remember, 'account');
     assert.equal(sent.password, '  synthetic-password  ');
     assert.match(sent.challengeId, /^captcha-/);
     await expect(f.page.locator('.gea-original-workbench')).toHaveCount(0);
@@ -374,6 +409,7 @@ test(
 );
 
 for (const [code, message] of [
+  ['GEA_LOGIN_REJECTED', '账号或验证码无效，请核对输入与账号状态。'],
   ['GEA_LOGIN_CAPTCHA_INVALID', '验证码错误或失效'],
   ['GEA_LOGIN_RATE_LIMITED', '认证尝试过多'],
 ]) {
@@ -385,9 +421,53 @@ for (const [code, message] of [
       await passwordForm(f);
       await f.page.getByRole('button', { name: '登录 GEA', exact: true }).click();
       await expect(f.page.getByRole('alert')).toContainText(message);
+      if (code === 'GEA_LOGIN_REJECTED') {
+        await expect(f.page.locator('input[name="username"]')).toHaveValue('employee');
+        await expect(f.page.locator('input[name="captcha"]')).toHaveValue('');
+        await expect(f.page.locator('.gea-captcha-image img')).toBeVisible();
+        assert.equal(f.calls.filter((c) => c.path.endsWith('login/password/prepare')).length, 2);
+      }
       assert.equal(f.calls.filter((c) => c.path.endsWith('login/password')).length, 1);
       await expect(f.page.locator('input[name="password"]')).toHaveValue('');
       assert.deepEqual(f.errors, []);
     },
   );
 }
+
+test('saved login still requires a fresh image code and never fills the password into the page', async (t) => {
+  const f = await open(t, false, {
+    single: true,
+    remembered: { username: 'employee', hasPassword: true },
+  });
+  const page = f.page;
+  await page.getByRole('button', { name: '账号密码', exact: true }).click();
+  await expect(page.locator('input[name=username]')).toHaveValue('employee');
+  await expect(page.locator('input[name=password]')).toHaveValue('');
+  await expect(page.getByRole('checkbox', { name: '记住密码' })).toBeChecked();
+  const submit = page.getByRole('button', { name: '登录 GEA', exact: true });
+  await expect(submit).toBeDisabled();
+  await page.locator('input[name=captcha]').fill('a1B2');
+  await page.getByRole('checkbox', { name: '记住密码' }).uncheck();
+  await submit.click();
+  await expect.poll(() => f.calls.filter((c) => c.path.endsWith('login/password')).length).toBe(1);
+  const sent = f.calls.find((c) => c.path.endsWith('login/password')).payload;
+  assert.equal(sent.remember, 'account');
+  assert.equal(sent.useSavedPassword, true);
+  assert.equal('password' in sent, false);
+});
+test('account edits and image refresh cannot reuse another account password', async (t) => {
+  const f = await open(t, false, {
+    single: true,
+    remembered: { username: 'employee', hasPassword: true },
+  });
+  const page = f.page;
+  await page.getByRole('button', { name: '账号密码', exact: true }).click();
+  await expect(page.locator('input[name=username]')).toHaveValue('employee');
+  await page.locator('input[name=username]').fill('other');
+  await page.getByRole('button', { name: '刷新验证码' }).click();
+  await expect(page.locator('.gea-captcha-image img')).toBeVisible();
+  await expect(page.locator('input[name=username]')).toHaveValue('other');
+  await page.locator('input[name=captcha]').fill('a1B2');
+  await expect(page.getByRole('button', { name: '登录 GEA', exact: true })).toBeDisabled();
+  await expect(page.getByRole('checkbox', { name: '记住密码' })).not.toBeChecked();
+});
