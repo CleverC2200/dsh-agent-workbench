@@ -31,6 +31,12 @@ function run(fault = '', day = '2026-12-18') {
   }));
   facts[5].current_days = 23.99999;
   facts[6].target_days = null;
+  if (fault === 'boundary') {
+    Object.assign(facts[5], { inventory: null, current_days: null });
+    Object.assign(facts[6], { inventory: 10, current_days: 1, final_target: 0, target_days: 0 });
+  } else if (fault === 'both-null') {
+    Object.assign(facts[6], { inventory: null, current_days: null, final_target: null });
+  }
   if (fault === 'mix') facts[5].effective_version = '月初';
   if (fault === 'missing') facts.pop();
   if (fault === 'stale') meta.stock_date = '2026-12-16';
@@ -59,7 +65,7 @@ function run(fault = '', day = '2026-12-18') {
     AbortSignal.timeout(5000),
   );
 }
-test('按页面出库口径比较未舍入周转，等于周五门槛和业务缺值均入选', async () => {
+test('按页面出库口径比较未舍入周转，等于周五门槛和目标周转缺失均入选', async () => {
   const data = await run();
   assert.equal(data.threshold, 24);
   assert.equal(data.rows.length, 6);
@@ -70,6 +76,16 @@ test('按页面出库口径比较未舍入周转，等于周五门槛和业务�
     data.rows.some((row) => row.sku === '99000006'),
     false,
   );
+});
+test('日批只缺当前周转时排除，目标为零或两项都为空时入选', async () => {
+  const data = await run('boundary');
+  assert.equal(
+    data.rows.some((row) => row.sku === '99000006'),
+    false,
+  );
+  assert.equal(data.rows.find((row) => row.sku === '99000007')?.targetDays, 0);
+  const missing = await run('both-null');
+  assert.equal(missing.rows.find((row) => row.sku === '99000007')?.days, null);
 });
 test('21日起选次月，跨年允许不同基地分别取月初和滚动', async () => {
   const data = await run('', '2026-12-21');
