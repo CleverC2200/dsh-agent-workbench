@@ -629,6 +629,8 @@ test(
     await month.click();
     const menu = page.locator('.arco-select-popup-inner').filter({ hasText: '2026年10月' });
     await expect(menu).toBeVisible();
+    await expect(month.locator('.arco-select-suffix')).toHaveCSS('transform', 'none');
+    await menu.locator('.arco-select-option-selected').hover();
     const option = await menu.locator('.arco-select-option-selected').evaluate((node) => ({
       color: getComputedStyle(node).color,
       background: getComputedStyle(node).backgroundColor,
@@ -972,6 +974,23 @@ test('table headers are bold without a darker background', { timeout: 30000 }, a
     }
   }
 });
+test('月初和纠偏切换时仅当前页签高亮', async (t) => {
+  const { page } = await openWorkbench(t);
+  const monthly = page.getByRole('tab', { name: '月初', exact: true });
+  const correction = page.getByRole('tab', { name: '纠偏', exact: true });
+  for (const [current, other] of [
+    [monthly, correction],
+    [correction, monthly],
+  ]) {
+    await other.hover();
+    await expect(current).toHaveAttribute('aria-selected', 'true');
+    await expect(current).toHaveCSS('color', 'rgb(208, 19, 44)');
+    await expect(other).toHaveCSS('color', 'rgb(32, 35, 42)');
+    await other.click();
+    await expect(other).toHaveAttribute('aria-selected', 'true');
+  }
+});
+
 test(
   'approval flow lane is collapsed by default and toggles from the title row',
   { timeout: 30000 },
@@ -985,9 +1004,9 @@ test(
     const stage = toggle.getByText('城市经理审批', { exact: true });
     await expect(stage).toHaveCSS('font-weight', '700');
     await expect(stage).toHaveCSS('font-size', '14px');
-    await expect(stage).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(stage).toHaveCSS('color', 'rgb(208, 19, 44)');
     const indicator = stage.locator('..');
-    await expect(indicator).toHaveCSS('background-color', 'rgb(22, 93, 255)');
+    await expect(indicator).toHaveCSS('background-color', 'rgb(255, 240, 242)');
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     await expect(frame.getByTestId('regional-approval-queue-footer')).toBeVisible();
 
@@ -995,16 +1014,31 @@ test(
     await expect(lane).toBeVisible();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
     await page.mouse.move(0, 0);
-    await expect(indicator).toHaveCSS('background-color', 'rgb(14, 66, 210)');
+    await expect(indicator).toHaveCSS('border-top-color', 'rgb(223, 23, 50)');
     await expect(frame.locator('[data-testid^="regional-approval-stage-"]')).toHaveCount(5);
-    await expect(frame.getByTestId('regional-approval-stage-region')).toBeEnabled();
+    const region = frame.getByTestId('regional-approval-stage-region');
+    await expect(region).toBeEnabled();
+    await expect(region).toHaveCSS('background-color', 'rgb(255, 240, 242)');
+    await page.setViewportSize({ width: 650, height: 820 });
+    const labels = lane.locator('strong');
+    await expect(labels).toHaveCount(5);
+    assert.ok(
+      await labels.evaluateAll((nodes) =>
+        nodes.every((node) => node.scrollWidth <= node.clientWidth),
+      ),
+    );
     for (const stage of ['customer', 'province', 'area', 'category'])
       await expect(frame.getByTestId(`regional-approval-stage-${stage}`)).toBeDisabled();
     await expect(toggle).toContainText('当前节点：城市经理审批');
-    await frame.getByTestId('regional-approval-stage-region').click();
+    await region.click();
     await expect(toggle).toContainText('当前节点：全部节点');
+    await expect(region).toHaveAttribute('aria-pressed', 'false');
+    await expect(toggle.getByText('全部节点', { exact: true })).toHaveCSS(
+      'color',
+      'rgb(32, 35, 42)',
+    );
     await expect(toggle.getByText('全部节点', { exact: true })).toHaveCSS('font-weight', '700');
-    await frame.getByTestId('regional-approval-stage-region').click();
+    await region.click();
     await expect(toggle).toContainText('当前节点：城市经理审批');
 
     await page.reload();

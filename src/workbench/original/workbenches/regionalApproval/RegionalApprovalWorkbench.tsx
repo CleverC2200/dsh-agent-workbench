@@ -3335,7 +3335,7 @@ const RegionalApprovalWorkbench: React.FC<{
             <span>
               {t('common.assistantSurface.regionalApproval.stageLaneToggle.currentLabel')}
             </span>
-            <span className={styles.stageIndicator}>
+            <span className={styles.stageIndicator} data-all={!stageIndicatorStage}>
               <strong>
                 {stageIndicatorStage
                   ? t(stageLabelKey(stageIndicatorStage))
@@ -3434,14 +3434,7 @@ const RegionalApprovalWorkbench: React.FC<{
                     {state === 'completed' ? <CheckOne size={14} /> : index + 1}
                   </span>
                   <span className={styles.stageCopy}>
-                    <strong>
-                      {stage.id === displayStage ? (
-                        <span style={{ color: 'rgb(var(--warning-6))' }} aria-hidden>
-                          {'➜'}{' '}
-                        </span>
-                      ) : null}
-                      {t(stageLabelKey(stage.id))}
-                    </strong>
+                    <strong>{t(stageLabelKey(stage.id))}</strong>
                     <small title={stageProgressDetail(stage.id)}>
                       {t('common.assistantSurface.regionalApproval.stageProgress', {
                         progress: liveStageProgress[stage.id],
@@ -4304,12 +4297,7 @@ const SalesPlanWorkbench: React.FC<React.ComponentProps<typeof RegionalApprovalW
     setOrderType(value);
   };
   const headerControls = (
-    <div
-      role="tablist"
-      aria-label={props.t('common.correction.tabs')}
-      className={styles.orderTabs}
-      style={{ '--plan-tab-index': orderType === 'M' ? 0 : 1 } as React.CSSProperties}
-    >
+    <div role="tablist" aria-label={props.t('common.correction.tabs')} className={styles.orderTabs}>
       {(['M', 'Z'] as const).map((value) => (
         <Button
           size="small"
