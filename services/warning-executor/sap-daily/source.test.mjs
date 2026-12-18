@@ -1,0 +1,82 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import './build.mjs';
+const { loadSource } = await import('./dist/source.mjs');
+function run(fault = '', day = '2026-12-18') {
+  const next = day.endsWith('21');
+  const version = next ? '月初' : '纠偏';
+  const meta = {
+    batch_id: 'inventory_20261218090000000000',
+    business_date: day,
+    stock_date: day,
+    target_month: next ? '2027-01-01' : '2026-12-01',
+    default_inventory_version: version,
+    plan_scope_locked: 1,
+  };
+  const products = ['华东', '华南', '西南', '遂平', '郑州', '华东', '华东'].map((base, i) => ({
+    base,
+    sku: String(99000001 + i),
+    material_name: '测试',
+    category: '汤圆',
+  }));
+  const facts = products.map(({ base, sku }, i) => ({
+    base,
+    sku,
+    effective_version: i === 1 ? (next ? '滚动' : '月初') : version,
+    inventory: 240,
+    final_target: 120,
+    daily_outbound: 10,
+    current_days: 24,
+    target_days: 12,
+  }));
+  facts[5].current_days = 23.99999;
+  facts[6].target_days = null;
+  if (fault === 'mix') facts[5].effective_version = '月初';
+  if (fault === 'missing') facts.pop();
+  if (fault === 'stale') meta.stock_date = '2026-12-16';
+  let reads = 0;
+  return loadSource(
+    async ({ sql }) => {
+      let rows;
+      if (sql.includes('daily_outbound')) rows = facts;
+      else if (sql.includes('bundle_part')) rows = [{ ...meta, bundle_part: '0' }];
+      else if (sql.includes('plan_scope_locked')) {
+        reads++;
+        rows = [
+          fault === 'replace' && reads > 1
+            ? { ...meta, batch_id: 'inventory_20261218095500000000' }
+            : meta,
+        ];
+      } else if (sql.startsWith('SELECT COUNT(*) AS total')) rows = [{ total: products.length }];
+      else if (sql.includes('m.material_name AS material_name')) rows = products;
+      else throw Error(sql.slice(0, 100));
+      return { rows, returnedColumns: Object.keys(rows[0]), rejectedColumns: [] };
+    },
+    new Date(day + 'T10:00:00+08:00'),
+    AbortSignal.timeout(5000),
+  );
+}
+test('按页面出库口径比较未舍入周转，等于周五门槛和业务缺值均入选', async () => {
+  const data = await run();
+  assert.equal(data.threshold, 24);
+  assert.equal(data.rows.length, 6);
+  assert.equal(data.rows[0].demand, 10);
+  assert.equal(data.rows[0].days, 24);
+  assert.equal(data.rows.at(-1).targetDays, null);
+  assert.equal(
+    data.rows.some((row) => row.sku === '99000006'),
+    false,
+  );
+});
+test('21日起选次月，跨年允许不同基地分别取月初和滚动', async () => {
+  const data = await run('', '2026-12-21');
+  assert.equal(data.plan.month, '2027-01-01');
+  assert.equal(data.threshold, 21);
+  assert.equal(data.rows.length, 7);
+});
+test('陈旧快照、同基地混版、明细漏行、读取期间切换批次均中止', async () => {
+  await assert.rejects(run('stale'), /未就绪/);
+  await assert.rejects(run('mix'), /基地计划版本异常/);
+  await assert.rejects(run('missing'), /未完整返回/);
+  await assert.rejects(run('replace'), /批次已变化/);
+});

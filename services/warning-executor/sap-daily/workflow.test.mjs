@@ -43,6 +43,7 @@ test(
     const protectedKeys = new Set(codes.keys());
     const writes = [];
     const signal = AbortSignal.timeout(20000);
+    let broken = false;
     let day = '2026-12-16',
       failRead = false;
     const flow = createWorkflow({
@@ -63,6 +64,7 @@ test(
         assert.equal((await flow.list(bases)).kind, 'updating');
         assert.equal((await flow.run('scheduler', signal)).kind, 'updating');
         await assert.rejects(flow.change('user', { action: 'invalid' }, signal));
+        if (broken) throw Error('快照不完整');
         return {
           date: day,
           businessDate: day,
@@ -102,6 +104,12 @@ test(
     assert.equal(fresh.rows.find((r) => r.sku === '99000001').plants[0].code, '');
     await change(fresh, '99000001', 'freeze');
     day = '2026-12-17';
+    broken = true;
+    const priorWrites = writes.length;
+    await assert.rejects(flow.run('scheduler', signal), /快照不完整/);
+    assert.equal(writes.length, priorWrites);
+    assert.equal((await flow.list(bases)).batchId, list.batchId);
+    broken = false;
     const next = await flow.run('scheduler', signal);
     assert.deepEqual([next.unfrozen, next.frozen], [10, 5]);
     await assert.rejects(change(list, '99000003', 'unfreeze'));

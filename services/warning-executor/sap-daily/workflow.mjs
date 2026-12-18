@@ -151,18 +151,19 @@ export function createWorkflow({
         signal.throwIfAborted();
         if (shanghai.format(now()) !== day) throw Error('批次跨日');
       };
+      const data = await load(started, signal);
+      if (data.businessDate !== day || data.date !== day || !data.rows.length)
+        throw Error('当日快照不可用');
+      const items = data.rows.flatMap((r) =>
+        routes(r).map((plant) => ({ plant, sku: r.sku, details: r })),
+      );
+      if (new Set(items.map(key)).size !== items.length) throw Error('工厂与产品组合重复');
+      check();
       await db.query(
         "INSERT INTO data_service.sap_turnover_snapshot (plant,sku,batch_id,business_day,state,actor,details) VALUES ('','',$1,$2,'running',$3,'{}') ON CONFLICT (plant,sku) DO UPDATE SET state='running',business_day=$2,batch_id=$1,actor=$3,details='{}',updated_at=now()",
         [batch, day, actor],
       );
       try {
-        const data = await load(started, signal);
-        if (data.businessDate !== day || data.date !== day || !data.rows.length)
-          throw Error('当日快照不可用');
-        const items = data.rows.flatMap((r) =>
-          routes(r).map((plant) => ({ plant, sku: r.sku, details: r })),
-        );
-        if (new Set(items.map(key)).size !== items.length) throw Error('工厂与产品组合重复');
         const stats = {
           candidates: data.rows.length,
           materials: items.length,
