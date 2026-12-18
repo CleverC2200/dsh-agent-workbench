@@ -1,10 +1,18 @@
 import { provinceCancellationReasonsSql } from './province-cancellation-reasons.mjs';
+import { rowPacketSql } from '../shared/row-packets.mjs';
+import {
+  provinceColumns,
+  provinceKeys,
+  workbenchPeriodPacketSize,
+} from './period-summary-contract.mjs';
 import {
   baseChangesSql,
   baseCancellationChangesSql,
   baseAmendmentChangesSql,
   customersSql,
   ordersSql,
+  provinceOrdersSql,
+  provinceOntimeSql,
   fulfillmentGroupSql,
   ontimeSql,
   ontimeAgentSummarySql,
@@ -392,8 +400,21 @@ export const workbenchQueries = {
 };
 
 export function addWorkbenchQueries(config, includeMaterial = false) {
+  const provincePeriods = (sql, columns) => ({
+    scoped: true,
+    columns: ['packet_index', 'packet_count', 'packet_scope_total', 'packet_rows'],
+    sql: rowPacketSql(sql, columns, provinceKeys, workbenchPeriodPacketSize),
+    extra: {
+      gea_p3: { name: 'year_start', type: 'string', required: true, format: 'YYYY-MM-DD' },
+      gea_p4: { name: 'year_end', type: 'string', required: true, format: 'YYYY-MM-DD' },
+      gea_p5: { name: 'previous_start', type: 'string', required: true, format: 'YYYY-MM-DD' },
+      gea_p6: { name: 'previous_end', type: 'string', required: true, format: 'YYYY-MM-DD' },
+    },
+  });
   const definitions = {
     ...workbenchQueries,
+    'province.orders.periods': provincePeriods(provinceOrdersSql, provinceColumns.orders),
+    'province.ontime.periods': provincePeriods(provinceOntimeSql, provinceColumns.ontime),
     'province.cancellation.reasons': {
       scoped: true,
       keys: ['region', 'province', 'reason'],

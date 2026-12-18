@@ -43,6 +43,12 @@ export function createCapacityScopeView(react) {
       'CapacityScope.problemPages',
       {},
     );
+    const [expandedTunnel, setExpandedTunnel] = useStepViewField(
+      react,
+      view,
+      'CapacityScope.expandedTunnel',
+      '',
+    );
     const report = plan.capacityReport;
     if (!report?.productDetails) return null;
     const lines = report.lines.filter(
@@ -307,6 +313,13 @@ export function createCapacityScopeView(react) {
       分配生产天数: row.days,
       标准日产件数: row.dailyPieces,
       需求件数: row.demandPieces,
+      自产需求件数: row.ownPieces.value,
+      调拨需求件数: row.transferPieces.value,
+      需求吨数: row.demandTons,
+      自产需求吨数: row.ownDemand.value,
+      调拨需求吨数: row.transferDemand.value,
+      月产能吨数: row.capacity,
+      结余吨数: capacityBalance(row.capacity, row.demandTons),
       产能件数: row.capacityPieces,
       结余件数: row.balancePieces,
     }));
@@ -446,7 +459,20 @@ export function createCapacityScopeView(react) {
           selected.lines.map((row, index) => [
             row.base,
             equipmentRows[index].车间,
-            equipmentRows[index].隧道号,
+            selected.tunnelSeries.some((series) => series.resourceId === row.resourceId)
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'wf-series-toggle',
+                    'aria-label': row.base + ' ' + row.workshop + ' ' + row.tunnel + ' 系列对比',
+                    'aria-expanded': expandedTunnel === row.resourceId,
+                    onClick: () =>
+                      setExpandedTunnel(expandedTunnel === row.resourceId ? '' : row.resourceId),
+                  },
+                  (expandedTunnel === row.resourceId ? '▾ ' : '▸ ') + equipmentRows[index].隧道号,
+                )
+              : equipmentRows[index].隧道号,
             numberText(row.dailyTons),
             row.days ?? '待补',
             numberText(row.capacity),
@@ -458,6 +484,41 @@ export function createCapacityScopeView(react) {
           ]),
           odmDemandFooter(odmDemand, 6, numberText),
         ),
+        selected.tunnelSeries.some((row) => row.resourceId === expandedTunnel) &&
+          scopeTable(
+            '隧道系列明细',
+            [
+              '基地',
+              '车间',
+              '隧道号',
+              '系列',
+              '分配生产天数',
+              ...pieceColumns,
+              ...demandColumns,
+              '月产能（吨）',
+              capacityBalanceColumn,
+            ],
+            selected.tunnelSeries
+              .filter((row) => row.resourceId === expandedTunnel)
+              .map((row) => [
+                row.base,
+                row.workshop,
+                row.tunnel,
+                row.series || '系列待核对',
+                numberText(row.days),
+                ...pieceCells({
+                  ...row,
+                  demandPieces: {
+                    value: row.demandPieces,
+                    known: row.demandPieces,
+                    missing: row.demandPieces == null ? 1 : 0,
+                  },
+                }),
+                ...demandCells(row),
+                numberText(row.capacity),
+                numberText(capacityBalance(row.capacity, row.demandTons)),
+              ]),
+          ),
         issues.length
           ? problemTable('设备归属问题', ['基地', '资源', '问题', '来源'], issues, (row) => [
               row.base,

@@ -1,3 +1,4 @@
+import { provinceWindows, inProvinceMonths } from './period-summary-contract.mjs';
 import { createOntimeQueries } from './ontime-queries.mjs';
 export { ontimeTraceHeadersSql } from './ontime-queries.mjs';
 import { skuAmendmentEventsSql, aggregateAmendmentSql } from './sku-amendments.mjs';
@@ -138,22 +139,45 @@ export const executionProductsSql = `SELECT cust_order_no,cust_code,material_cod
   WHERE detailstatus=10 AND is_stat='1' AND (:gea_p900='' OR belong_base=:gea_p900)
   GROUP BY cust_order_no,cust_code,material_code,executeorderno,belong_base,detailstatus`;
 
-const mergedProducts = `SELECT fromorderno,cust_code,new_material_code AS sku,
-  MAX(belong_base) AS base,MAX(product_categ_name) AS category,MAX(pinxiang) AS item,
-  MAX(new_material_name) AS name,SUM(need_qty_origin) AS demand,SUM(qtyshipped) AS sent,
+const fulfillmentScope = `exp_flag='否' AND (order_qty_origin>0 OR need_qty_origin>0)
+        AND pickup_point_kpi IN ('郑州','华东','西南','华南','遂平')`;
+const provinceOrderCandidates = `INNER JOIN (
+        SELECT DISTINCT COALESCE(fromorderno,'') AS matched_order
+        FROM agents_order_execute_isontime_mi
+        WHERE ${inProvinceMonths('fromorderno_month')} AND ${fulfillmentScope}
+      ) eligible ON eligible.matched_order=COALESCE(m.fromorderno,'')`;
+const geographyWindow = (field, alias) => {
+  const scoped = `CASE WHEN (:gea_p900='' OR belong_base=:gea_p900)
+    AND fromorderno IS NOT NULL AND cust_code IS NOT NULL AND new_material_code IS NOT NULL
+    THEN COALESCE(TRIM(${field}),'') END`;
+  const partition = 'OVER (PARTITION BY fromorderno,cust_code,new_material_code)';
+  return `MIN(${scoped}) ${partition} AS min_${alias},MAX(${scoped}) ${partition} AS max_${alias}`;
+};
+const mergedProductsSql = (province) => `SELECT fromorderno,cust_code,new_material_code AS sku,
+  ${
+    province
+      ? `MAX(CASE WHEN min_region=max_region THEN NULLIF(min_region,'') END) AS region,
+  MAX(CASE WHEN min_province=max_province THEN NULLIF(min_province,'') END) AS province,`
+      : `MAX(belong_base) AS base,MAX(product_categ_name) AS category,MAX(pinxiang) AS item,
+  MAX(new_material_name) AS name,`
+  }SUM(need_qty_origin) AS demand,SUM(qtyshipped) AS sent,
   MAX(final_period) AS period_start,MAX(final_period) AS period_end,
   CASE WHEN COUNT(need_qty_origin)=COUNT(*) AND COUNT(qtyshipped)=COUNT(*)
     AND COUNT(fromorderno_month)=COUNT(*) AND MIN(need_qty_origin)>=0 AND MIN(qtyshipped)>=0
     AND NULLIF(TRIM(fromorderno),'') IS NOT NULL AND NULLIF(TRIM(cust_code),'') IS NOT NULL
     AND NULLIF(TRIM(new_material_code),'') IS NOT NULL THEN 0 ELSE 1 END AS invalid
   FROM (SELECT DISTINCT fromorderno,cust_code,new_material_code,belong_base,product_categ_name,pinxiang,
-    new_material_name,need_qty_origin,qtyshipped,executeorderno,fromorderno_month,final_period
+    new_material_name,need_qty_origin,qtyshipped,executeorderno,fromorderno_month,final_period${province ? ',min_region,max_region,min_province,max_province' : ''}
     FROM (SELECT m.*,MAX(fromorderno_month) OVER (PARTITION BY fromorderno,cust_code) AS final_period,
-        MAX(fromorderno_month) OVER (PARTITION BY fromorderno,cust_code,new_material_code) AS product_period
-      FROM agents_order_execute_isontime_mi m
-      WHERE exp_flag='否' AND (order_qty_origin>0 OR need_qty_origin>0)
-        AND pickup_point_kpi IN ('郑州','华东','西南','华南','遂平')) observations
-    WHERE (fromorderno_month=product_period OR fromorderno_month IS NULL)
+        MAX(fromorderno_month) OVER (PARTITION BY fromorderno,cust_code,new_material_code) AS product_period${
+          province
+            ? `,
+        ${geographyWindow('region_name', 'region')},${geographyWindow('province_region_name', 'province')}`
+            : ''
+        }
+      FROM agents_order_execute_isontime_mi m${province ? ' ' + provinceOrderCandidates : ''}
+      WHERE ${fulfillmentScope}) observations
+    WHERE ${province ? inProvinceMonths('final_period') + ' AND ' : ''}(fromorderno_month=product_period OR fromorderno_month IS NULL)
       AND (:gea_p900='' OR belong_base=:gea_p900)) cleaned
   GROUP BY fromorderno,cust_code,new_material_code`;
 
@@ -171,6 +195,18 @@ export const fulfillmentShippingSql = `SELECT e.fromorderno,e.cust_code,e.new_ma
     ON t.executeorderno=e.executeorderno AND t.cust_code=e.cust_code
   GROUP BY e.fromorderno,e.cust_code,e.new_material_code`;
 
+const fulfillmentAmounts = `SUM(m.demand) AS demand,
+  SUM(GREATEST(m.demand-LEAST(m.sent,m.demand),0)) AS shortage,
+  SUM(CASE WHEN m.invalid=0 THEN m.demand ELSE 0 END) AS sample_demand,
+  SUM(CASE WHEN m.invalid=0 THEN GREATEST(m.demand-LEAST(m.sent,m.demand),0) ELSE 0 END) AS sample_shortage,
+  SUM(CASE WHEN m.invalid=0 THEN 1 ELSE 0 END) AS sample_records,
+  COUNT(*) AS records,SUM(m.invalid) AS invalid`;
+
+export const provinceOrdersSql = `SELECT rw.period_index,m.region,m.province,${fulfillmentAmounts}
+  FROM (${mergedProductsSql(true)}) m INNER JOIN (${provinceWindows}) rw
+  ON m.period_end>=rw.start_date AND m.period_end<rw.end_date
+  GROUP BY rw.period_index,m.region,m.province`;
+
 export function fulfillmentGroupSql(customer = false) {
   const geography = `SELECT fromorderno,cust_code,new_material_code,
     ${['region_name', 'province_region_name'].map((field, index) => `CASE WHEN COUNT(NULLIF(TRIM(${field}),''))=COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(${field}),''))=1 THEN MAX(NULLIF(TRIM(${field}),'')) END AS ${index === 0 ? 'region' : 'province'}`).join(',')}
@@ -178,40 +214,37 @@ export function fulfillmentGroupSql(customer = false) {
       AND pickup_point_kpi IN ('郑州','华东','西南','华南','遂平') AND (:gea_p900='' OR belong_base=:gea_p900)
     GROUP BY fromorderno,cust_code,new_material_code`;
   return `SELECT m.base,m.category,m.item,m.sku,${customer ? 'm.cust_code AS customer,g.region,g.province,' : ''}MAX(m.name) AS name,
-  SUM(m.demand) AS demand,
-  SUM(GREATEST(m.demand-LEAST(m.sent,m.demand),0)) AS shortage,
-  SUM(CASE WHEN m.invalid=0 THEN m.demand ELSE 0 END) AS sample_demand,
-  SUM(CASE WHEN m.invalid=0 THEN GREATEST(m.demand-LEAST(m.sent,m.demand),0) ELSE 0 END) AS sample_shortage,
-  SUM(CASE WHEN m.invalid=0 THEN 1 ELSE 0 END) AS sample_records,
-  COUNT(*) AS records,SUM(m.invalid) AS invalid,
+  ${fulfillmentAmounts},
   0 AS missing_ship_date,0 AS unmatched_order,0 AS missing_trace,0 AS missing_ship_time
-  FROM (${mergedProducts}) m
+  FROM (${mergedProductsSql(false)}) m
   ${customer ? `LEFT JOIN (${geography}) g ON g.fromorderno=m.fromorderno AND g.cust_code=m.cust_code AND g.new_material_code=m.sku` : ''}
   WHERE m.period_end>=:gea_p1 AND m.period_end<:gea_p2
   GROUP BY m.base,m.category,m.item,m.sku${customer ? ',m.cust_code,g.region,g.province' : ''}`;
 }
 export const ordersSql = fulfillmentGroupSql();
 
+const ontimeExecutionRows = executionRows
+  .replace(
+    'belong_base,detailstatus,is_stat,product_item FROM',
+    'belong_base,detailstatus,is_stat,product_item,is_virtual FROM',
+  )
+  .replace(
+    'd.belong_base,d.detailstatus,d.is_stat,d.product_item FROM',
+    'd.belong_base,d.detailstatus,d.is_stat,d.product_item,d.is_virtual FROM',
+  );
 export const ontimeExecutionProductsSql = `SELECT cust_order_no,cust_code,material_code,executeorderno,
   belong_base,detailstatus,
   CASE WHEN COUNT(DISTINCT NULLIF(TRIM(product_item),''))=1 THEN MAX(NULLIF(TRIM(product_item),'')) END AS product_item,
   MAX(CASE WHEN is_virtual IN (1,2) THEN 1 ELSE 0 END) AS virtual_excluded
-  FROM (${executionRows
-    .replace(
-      'belong_base,detailstatus,is_stat,product_item FROM',
-      'belong_base,detailstatus,is_stat,product_item,is_virtual FROM',
-    )
-    .replace(
-      'd.belong_base,d.detailstatus,d.is_stat,d.product_item FROM',
-      'd.belong_base,d.detailstatus,d.is_stat,d.product_item,d.is_virtual FROM',
-    )}) execution_rows
+  FROM (${ontimeExecutionRows}) execution_rows
   WHERE (:gea_p900='' OR belong_base=:gea_p900)
   GROUP BY cust_order_no,cust_code,material_code,executeorderno,belong_base,detailstatus`;
 export const {
+  provinceOntimeSql,
   ontimeGeographySummarySql,
   ontimeSql,
   ontimeSummarySql,
   ontimePeriodSummarySql,
   ontimeAgentSummarySql,
   ontimeAgentDetailsSql,
-} = createOntimeQueries(ontimeExecutionProductsSql);
+} = createOntimeQueries(ontimeExecutionProductsSql, ontimeExecutionRows);

@@ -1,3 +1,4 @@
+import { fiscalRates } from './helpers/mps-fixtures.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
 import {
   shipmentSourceRow,
@@ -68,6 +69,39 @@ async function workflowPage(t, { transfers = [] } = {}) {
         hasMorePages: offset + pageSize < transfers.length,
         dataStatus: 'ok',
       };
+    }
+    if (query.queryId.startsWith('history-rate.')) {
+      const total = (rows) =>
+        rows.reduce((sum, row) => sum + row['agents_scm_cust_deliv_daily_di.act_dl_qty_total'], 0);
+      const groups = [];
+      for (const [category, products] of Map.groupBy(
+        state.rows,
+        (row) => row['agents_scm_cust_deliv_daily_di.product_categ_name'],
+      )) {
+        for (const [group, items] of Map.groupBy(
+          products,
+          (row) => row['agents_scm_cust_deliv_daily_di.material_group_name'],
+        )) {
+          const codes = Map.groupBy(
+            items,
+            (row) => row['agents_scm_cust_deliv_daily_di.material_code'],
+          );
+          groups.push([
+            group,
+            total(items) / total(products),
+            [...codes].map(([code, rows]) => [
+              code,
+              total(rows) / total(items),
+              rows.map((row) => [
+                row['agents_scm_cust_deliv_daily_di.belong_base'],
+                row['agents_scm_cust_deliv_daily_di.act_dl_qty_total'] / total(rows),
+              ]),
+            ]),
+            category,
+          ]);
+        }
+      }
+      return fiscalRates(config, query, null, null, groups);
     }
     if (query.queryId !== 'facts.history-annual') return emptySource(query);
     const rows = state.rows.slice(
@@ -559,6 +593,7 @@ async function upload(frame, label, text) {
         'agents_scm_cust_deliv_daily_di.material_code': value('产品编码'),
         'agents_scm_cust_deliv_daily_di.material_name': value('产品名称'),
         'agents_scm_cust_deliv_daily_di.product_categ_name': value('大类'),
+        'agents_scm_cust_deliv_daily_di.material_group_name': value('物料组'),
         'agents_scm_cust_deliv_daily_di.act_dl_qty_total': quantity,
       });
     }

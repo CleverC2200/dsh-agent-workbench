@@ -2,7 +2,7 @@ import { createProductNameLookup } from './source-projections.js';
 import { renderTablePagination } from './report-page.js';
 import { matchesCategories } from './category-filter.js';
 import { useStepViewField } from './step-view-state.js';
-import { previousFiscalYear } from 'dsh-agent-manage/mps-compute/workflow';
+import { historyMonthOffset } from './category-history-periods.js';
 import { canonicalBaseName, latestTransferSnapshot } from './relations.js';
 
 const kinds = {
@@ -14,9 +14,6 @@ const kinds = {
 const sources = {
   history: '历史发货',
   report: '销售提报',
-  'opening-inventory': '期初库存',
-  capacity: '产能',
-  'product-list': '产品清单',
 };
 const columns = [
   '异常类别',
@@ -40,7 +37,7 @@ export function poolSubmissionRows(exceptions, products, relations, categories) 
   return (exceptions?.report ?? [])
     .filter(
       (row) =>
-        row.quantity !== 0 &&
+        row.quantity > 0 &&
         matchesCategories(row.category || row.sourceCategory, categories) &&
         !(tags.get(JSON.stringify([row.base, row.code])) ?? []).some((source) =>
           ['新品', '下市品'].includes(source.transfer_tag?.trim()),
@@ -68,7 +65,7 @@ export function createPoolExceptionReport(react, { downloadCsv }) {
   }) {
     const [kind, setKind] = useStepViewField(react, view, 'poolExceptions.kind', 'total');
     const [page, setPage] = useStepViewField(react, view, 'poolExceptions.page', 0);
-    const period = previousFiscalYear(draft.month);
+    const period = { start: historyMonthOffset(draft.month, -3), end: draft.month };
     const records = (result.poolExceptions?.total ?? [])
       .filter(
         (row) =>
@@ -94,6 +91,10 @@ export function createPoolExceptionReport(react, { downloadCsv }) {
     const nameFor = createProductNameLookup(draft.products, [
       { rows: draft.report, label: '销售提报' },
       { rows: draft.history, label: '历史发货' },
+      {
+        rows: (draft.historyWindow?.periods ?? []).flatMap((period) => period.rows ?? []),
+        label: '近期发货',
+      },
       {
         rows: (draft.historyAnnual?.periods ?? []).flatMap((period) => period.rows ?? []),
         label: '财年历史发货',

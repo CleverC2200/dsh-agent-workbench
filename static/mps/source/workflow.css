@@ -1,3 +1,12 @@
+.wf-series-toggle {
+  cursor: pointer;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .ap-app:is(
     [data-step='process'],
     [data-step='constraints'],

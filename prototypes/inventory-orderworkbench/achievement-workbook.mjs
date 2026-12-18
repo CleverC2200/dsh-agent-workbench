@@ -9,17 +9,20 @@ const xf = (fontId, fillId = 0, borderId = 1, horizontal = 'center') =>
   `<xf numFmtId="0" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0" applyAlignment="1"><alignment horizontal="${horizontal}" vertical="center" wrapText="1"/></xf>`;
 const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="7">${font('4F5967')}${font('4D5765', true)}${font('20232A', true)}${font('C8112A', true)}${font('956900', true)}${font('303844', true, 14)}${font('858C96', false, 10)}</fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF2F3F5"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map((side) => `<${side} style="thin"><color rgb="FFE3E6EA"/></${side}>`).join('')}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="7">${xf(0)}${xf(1, 2)}${xf(2)}${xf(3)}${xf(4)}${xf(5, 0, 0, 'left')}${xf(6, 0, 0, 'left')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
-export function achievementWorkbook({ dimension, period, tables, frozenColumns = 1 }) {
+export function achievementWorkbook({ dimension, period, tables, frozenColumns: defaultFrozenColumns = 1 }) {
   if (
     !tables.length ||
     tables.some((table) => table.loading) ||
     !tables.some((table) => table.rows.length)
   )
     throw Error('当前维度暂无可下载的表格数据，请待加载完成后重试。');
+  const failed = tables.find((table) => table.failedPeriods?.length);
+  if (failed) throw Error(`${failed.title}的${failed.failedPeriods.join('、')}读取失败，请重新读取后再下载。`);
   const workbook = utils.book_new(),
     cellStyles = [];
   const usedNames = new Set();
   for (const table of tables) {
+    const frozenColumns = table.frozenColumns ?? defaultFrozenColumns;
     const width = table.groups.reduce(
       (total, group) => total + (group.rowspan ? 1 : group.columns.length),
       0,
@@ -83,7 +86,7 @@ export function achievementWorkbook({ dimension, period, tables, frozenColumns =
     while (usedNames.has(name)) name = initial.slice(0, 27) + '-' + count++;
     usedNames.add(name);
     utils.book_append_sheet(workbook, sheet, name);
-    cellStyles.push({ styleMap, firstDataRow });
+    cellStyles.push({ styleMap, firstDataRow, frozenColumns });
   }
   const zip = CFB.read(new Uint8Array(write(workbook, { type: 'array', bookType: 'xlsx' })), {
     type: 'array',
@@ -96,7 +99,7 @@ export function achievementWorkbook({ dimension, period, tables, frozenColumns =
     entry.size = entry.content.length;
   };
   replace('xl/styles.xml', styles);
-  cellStyles.forEach(({ styleMap, firstDataRow }, index) => {
+  cellStyles.forEach(({ styleMap, firstDataRow, frozenColumns }, index) => {
     const path = `xl/worksheets/sheet${index + 1}.xml`;
     const entry = zip.FileIndex[zip.FullPaths.findIndex((name) => name.endsWith('/' + path))];
     let xml = decoder.decode(entry.content);

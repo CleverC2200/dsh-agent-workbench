@@ -1,6 +1,6 @@
 import { renderTablePagination } from './report-page.js';
 import { readMasterPage, resolveProductPeriod, sourceNames } from './master-data.js';
-import { canonicalBaseName } from './relations.js';
+import { canonicalBaseName, excludedCategory } from './relations.js';
 import { navigateTabs } from './tab-navigation.js';
 const labels = {
   belong_base: '基地',
@@ -104,7 +104,9 @@ export function createMasterData(react, { Dialog, table, downloadCsv, useMpsPart
       (column) => !demandOnly || column !== 'transfer_tag',
     );
     const sourceRows = (state.rows ?? []).filter(
-      (row) => !demandOnly || canonicalBaseName(row.target_base ?? row.belong_base) !== 'ODM',
+      (row) =>
+        !excludedCategory(row) &&
+        (!demandOnly || canonicalBaseName(row.target_base ?? row.belong_base) !== 'ODM'),
     );
     const columns = sourceColumns.map((column) => columnLabels[column] ?? column);
     const rows = sourceRows.map((row) =>

@@ -92,6 +92,15 @@ export function makeRequest(config, id, values) {
     if (own(values, start) && own(values, end) && !(values[start] < values[end]))
       fail('INVALID_PERIOD', '日期范围须左闭右开');
   if (
+    config.agentId === 'inventory-aqkc' &&
+    ['snapshot.freeze-metrics', 'daily.products', 'daily.products.count'].includes(id)
+  ) {
+    const [year, month, day] = values.stock_date.split('-').map(Number);
+    const expected = year * 12 + month - 1 + (day > 20 ? 1 : 0);
+    const [planYear, planMonth] = values.month.split('-').map(Number);
+    if (planYear * 12 + planMonth - 1 !== expected)
+      fail('INVALID_PERIOD', '周转计划月份与库存日期不匹配');
+  } else if (
     own(values, 'stock_date') &&
     values.stock_date.slice(0, 7) !== (values.stock_month ?? values.month).slice(0, 7)
   )

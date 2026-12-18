@@ -1,5 +1,6 @@
 import { mergeCancellationPartitions } from './change-partitions.mjs';
 import { changesSection } from './metric-sections.mjs';
+import { orderMetricGroups } from './metric-groups.mjs';
 import { readWithTransientRetry } from './query-retry.mjs';
 import { applyPeriodAttributions, collectDirectorMembers } from './period-attributions.mjs';
 import { createAgentQueries } from '../../business/shared/agent-query.ts';
@@ -7,6 +8,9 @@ import { workbenchQueries } from '../../business/inventory-orderworkbench/querie
 import { normalizeWorkbenchBase } from '../../business/inventory-orderworkbench/base-scope.mjs';
 import { decodeScalarArray, unpackRowPackets } from '../../business/shared/row-packets.mjs';
 import {
+  provinceColumns,
+  provinceKeys,
+  provinceMonths,
   workbenchPeriodPacketSize,
   workbenchDirectorPeriodColumns,
 } from '../../business/inventory-orderworkbench/period-summary-contract.mjs';
@@ -915,6 +919,55 @@ export async function loadWorkbenchReport(start, end, signal, options = {}) {
   signal?.throwIfAborted();
   return snapshot(true);
 }
+export async function loadWorkbenchProvinceMetric(id, periods, signal, base = '', options = {}) {
+  const config = options.config ?? defaultConfig;
+  if (!config) throw Error('ORDER_METRIC_CONFIG_REQUIRED');
+  if (id !== 'orders' && id !== 'ontime') throw Error('INVALID_PROVINCE_METRIC');
+  const results = Object.fromEntries(provinceMonths.map(name => [name, { status: 'ready', rows: [] }]));
+  const { month, yearMonth, previousMonth } = periods;
+  if (month.start >= month.end) return results;
+  const queryId = 'workbench.province.' + id + '.periods';
+  const scope = normalizeWorkbenchBase(base);
+  const result = await createAgentQueries(config, options.execute).read(queryId, {
+    report_base: scope, start: month.start, end_exclusive: month.end,
+    year_start: yearMonth.start, year_end: yearMonth.end,
+    previous_start: previousMonth.start, previous_end: previousMonth.end,
+  }, { signal, priority: 20, requiredColumns: config.queries[queryId].resultColumns });
+  const columns = provinceColumns[id];
+  const rows = unpackRowPackets(result.rows, columns, provinceKeys, 100000, workbenchPeriodPacketSize);
+  for (const row of rows) {
+    const period = provinceMonths[row.period_index];
+    if (!Object.hasOwn(results, period)) throw Error('INVALID_PROVINCE_PERIOD');
+    for (const field of columns.slice(provinceKeys.length)) {
+      if (row[field] === null || row[field].trim() === '') {
+        if (id === 'orders' && ['demand', 'shortage'].includes(field)) continue;
+        throw Error('INVALID_PROVINCE_QUANTITY');
+      }
+      row[field] = Number(row[field]);
+      if (!Number.isFinite(row[field])) throw Error('INVALID_PROVINCE_QUANTITY');
+    }
+    if (id === 'orders') {
+      results[period].rows.push(row);
+    } else {
+      const { region, province, numerator, denominator, pending } = row;
+      if (![numerator, denominator, pending].every(Number.isSafeInteger) ||
+          denominator < 1 || numerator < 0 || pending < 0 || numerator + pending > denominator)
+        throw Error('INVALID_PROVINCE_EXECUTIONS');
+      const value = pending ? (100 * numerator) / denominator : (numerator / denominator) * 100;
+      results[period].rows.push({ province, region, current: { numerator, denominator, pending, value } });
+    }
+  }
+  if (id === 'orders') {
+    for (const name of provinceMonths) {
+      const period = { ...periods[name], sections: [{ id, ...results[name] }] };
+      results[name].rows = orderMetricGroups(period, '订单满足率', {
+        base: scope, dimensions: ['province', 'region'],
+      }).rows;
+    }
+  }
+  return results;
+}
+
 export async function loadWorkbenchProvinceOrderCounts(start, end, signal, base = '', options = {}) {
   const config = options.config ?? defaultConfig;
   if (!config) throw Error('ORDER_METRIC_CONFIG_REQUIRED');

@@ -1,3 +1,4 @@
+import { fiscalRates } from './helpers/mps-fixtures.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -40,9 +41,21 @@ test('第3步按三月实际归零历史占比并在业务CSV核对同组承接�
     t,
     config,
     ({ queryId, parameters }) => {
+      if (queryId.startsWith('history-rate.'))
+        return fiscalRates(config, { queryId, parameters }, '点心', '西南', [
+          [
+            '包点',
+            0.5,
+            [
+              ['A', 0.6],
+              ['B', 0.4],
+            ],
+          ],
+          ['其他', 0.5, [['C', 1]]],
+        ]);
       const rows =
         queryId === 'facts.history-annual'
-          ? ['A', 'B', 'C'].map((code, index) => raw(queryId, code, [60, 40, 100][index]))
+          ? ['A', 'B', 'C'].map((code, index) => raw(queryId, code, [61, 39, 100][index]))
           : queryId === 'facts.history'
             ? ['A', 'B', 'C'].map((code) => raw(queryId, code, code === 'A' ? 0 : 1))
             : [];
@@ -82,12 +95,12 @@ test('第3步按三月实际归零历史占比并在业务CSV核对同组承接�
             .map((call) => call.parameters.month),
         ).size,
     )
-    .toBe(24);
+    .toBe(25);
   const rows = await download(page, frame);
   const annual = rows.filter((row) => row.粒度 === '财年历史');
   assert.deepEqual(
     annual.map((row) => row.计算用历史数量),
-    ['60', '40', '100'],
+    ['61', '39', '100'],
   );
   assert.deepEqual(
     annual.map((row) => row.历史占比),
@@ -97,8 +110,13 @@ test('第3步按三月实际归零历史占比并在业务CSV核对同组承接�
     annual.map((row) => row.销售提报占比),
     ['0.3', '0.2', '0.5'],
   );
+  assert.equal(annual[0].原始历史占比, '0.3');
+  assert.equal(annual[0].原始历史基地占比, '1');
+  assert.ok(
+    calls.some((c) => c.queryId === 'history-rate.detail' && c.parameters.fiscal_year === '25财年'),
+  );
   assert.match(annual[0].历史占比处理, /三个月.*归0/);
-  assert.match(annual[1].历史占比调整说明, /历史SKU.*承接.*0.6/);
+  assert.match(annual[1].历史占比调整说明, /历史SKU.*承接/);
   assert.equal(
     rows.find(
       (row) => row.粒度 === '完整历史月' && row.产品编码 === 'A' && row.历史期间 === '2026-10',
@@ -107,7 +125,7 @@ test('第3步按三月实际归零历史占比并在业务CSV核对同组承接�
   );
   assert.equal(
     calls.some(
-      (call) => call.queryId === 'facts.history' && call.parameters.month === '2026-11-01',
+      (call) => call.queryId === 'facts.history' && call.parameters.month === '2026-12-01',
     ),
     false,
   );

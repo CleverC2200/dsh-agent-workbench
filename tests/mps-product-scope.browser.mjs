@@ -37,7 +37,8 @@ async function downloadRows(page, button) {
 test('三类池外报告保留双来源和池外老品，基地筛选同步且池内SKU继续计算', async (t) => {
   const { page, frame } = await mpsPage(t, config, ({ queryId, parameters }) => {
     const rows =
-      queryId === 'facts.history-annual'
+      queryId === 'facts.history-annual' ||
+      (queryId === 'facts.history' && parameters.month === '2026-09-01')
         ? history.map(([base, code, quantity]) => ({
             ...Object.fromEntries(config.queries[queryId].columns.map((column) => [column, null])),
             [prefix + 'belong_base']: base,
@@ -98,13 +99,13 @@ test('三类池外报告保留双来源和池外老品，基地筛选同步且�
   await expect(download).toBeHidden();
   await expect(filters.first()).toBeHidden();
   await title.click();
-  await report.getByRole('button', { name: '总异常清单（4项）', exact: true }).click();
+  await report.getByRole('button', { name: '总异常清单（3项）', exact: true }).click();
   const scroll = report.getByRole('region', { name: '总异常清单明细，可横向滚动', exact: true });
   await scroll.focus();
   await scroll.press('ArrowRight');
   await expect.poll(() => scroll.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
   const total = await downloadRows(page, download);
-  assert.equal(total.length, 4);
+  assert.equal(total.length, 3);
   assert.ok(total.every((row) => !['A', 'B'].includes(row.SKU)));
   assert.match(total.find((row) => row.SKU === 'OLD').来源, /历史发货.*销售提报/);
   const out = total.find((row) => row.基地 === '甲' && row.SKU === 'OUT');
@@ -126,16 +127,16 @@ test('三类池外报告保留双来源和池外老品，基地筛选同步且�
     report.getByRole('button', { name: '下载当前池外异常明细', exact: true }),
   );
   assert.equal(sales.find((row) => row.SKU === 'OUT').原始值, '8');
-  await report.getByRole('button', { name: '其他（1条）', exact: true }).click();
-  await expect(report.getByRole('table')).toContainText('真实零发货');
-  await report.getByRole('button', { name: '总异常清单（4项）', exact: true }).click();
+  await report.getByRole('button', { name: '其他（0条）', exact: true }).click();
+  await expect(report.getByRole('table')).not.toContainText('ZERO');
+  await report.getByRole('button', { name: '总异常清单（3项）', exact: true }).click();
   await view.getByLabel('基地筛选', { exact: true }).selectOption('甲');
-  await expect(report.getByRole('table').locator('tbody tr')).toHaveCount(3);
+  await expect(report.getByRole('table').locator('tbody tr')).toHaveCount(2);
   const filtered = await downloadRows(
     page,
     report.getByRole('button', { name: '下载当前池外异常明细', exact: true }),
   );
-  assert.equal(filtered.length, 3);
+  assert.equal(filtered.length, 2);
   assert.ok(filtered.every((row) => row.基地 === '甲'));
   const demand = await workflowExportRows(frame);
   assert.ok(
@@ -237,7 +238,7 @@ test('实际提报池外项即使缺占比仍出现在产销存报告和下载',
     .getByRole('region', { name: '产销存报告', exact: true })
     .getByRole('region', { name: '产品范围与池外异常', exact: true });
   await expect(
-    report.getByRole('button', { name: '历史有发货SKU（1条）', exact: true }),
+    report.getByRole('button', { name: '历史有发货SKU（0条）', exact: true }),
   ).toBeVisible();
   await expect(
     report.getByRole('button', { name: '销售提报SKU（1条）', exact: true }),
@@ -247,5 +248,5 @@ test('实际提报池外项即使缺占比仍出现在产销存报告和下载',
     report.getByRole('button', { name: '下载当前池外异常明细', exact: true }),
   );
   assert.equal(downloaded.length, 1);
-  assert.equal(downloaded[0].来源, '历史发货；销售提报');
+  assert.equal(downloaded[0].来源, '销售提报');
 });

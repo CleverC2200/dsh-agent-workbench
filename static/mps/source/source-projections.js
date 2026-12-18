@@ -1,9 +1,55 @@
-import { canonicalBaseName } from './relations.js';
+import { excludedCategory, canonicalBaseName } from './relations.js';
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 const values = (rows, field) => [...new Set(rows.map((row) => text(row[field])).filter(Boolean))];
 const key = (code, group) => JSON.stringify([code, group]);
 const productCategoryField = 'responsible_item';
+
+export function excludedProductCodes(draft, ...additional) {
+  const excluded = new Set([
+    ...(draft.excludedCodes ?? []),
+    ...(draft.productsRead?.metadata?.excludedCodes ?? []),
+  ]);
+  for (const rows of [
+    draft.products,
+    draft.productRaw,
+    draft.planRates,
+    draft.report,
+    draft.history,
+    draft.annual,
+    draft.forecast,
+    ...additional,
+  ]) {
+    for (const row of rows ?? []) {
+      const code = row['产品编码'] ?? row.material_code;
+      if (code && excludedCategory(row)) excluded.add(code);
+    }
+  }
+  return excluded;
+}
+export function scopedDraft(draft) {
+  const excluded = excludedProductCodes(draft);
+  const filtered = { ...draft };
+  for (const key of [
+    'products',
+    'productRaw',
+    'report',
+    'history',
+    'annual',
+    'forecast',
+    'planRates',
+    'categoryDemand',
+  ]) {
+    const rows = draft[key];
+    if (!rows) continue;
+    const keep = rows.filter(
+      (row) => !excludedCategory(row) && !excluded.has(row['产品编码'] ?? row.material_code),
+    );
+    if (keep.length !== rows.length) filtered[key] = keep;
+  }
+  if (excluded.size) filtered.excludedCodes = [...excluded];
+  return filtered;
+}
 
 export function createProductNameLookup(products, sources = []) {
   const master = new Map(),
@@ -240,10 +286,7 @@ function aggregate(rows, column, knownColumn) {
 
 export function productRows(rows) {
   const products = rows
-    .filter(
-      (row) =>
-        text(row[productCategoryField]) !== '粽子' && canonicalBaseName(row.target_base) !== 'ODM',
-    )
+    .filter((row) => !excludedCategory(row) && canonicalBaseName(row.target_base) !== 'ODM')
     .map((row) => ({
       基地: canonicalBaseName(row.target_base),
       产品编码: text(row.material_code),
@@ -261,7 +304,7 @@ export function productRows(rows) {
 export function createProductScopeMatcher(products) {
   const domain = new Set(
     (products ?? [])
-      .filter((row) => text(row['大类'] ?? row.responsible_item) !== '粽子')
+      .filter((row) => !excludedCategory(row))
       .map((row) => [
         canonicalBaseName(row['基地'] ?? row.target_base ?? row.base),
         text(row['产品编码'] ?? row.material_code ?? row.code),
@@ -286,9 +329,7 @@ export function sourceProductMappings(products, raw = []) {
     sourcesByCode.get(code).push(row);
   }
   return products
-    .filter(
-      (product) => text(product['大类']) !== '粽子' && canonicalBaseName(product['基地']) !== 'ODM',
-    )
+    .filter((product) => !excludedCategory(product) && canonicalBaseName(product['基地']) !== 'ODM')
     .flatMap((product) => {
       if (text(product['基地'])) return [{ ...product, 基地: canonicalBaseName(product['基地']) }];
       const code = text(product['产品编码']);

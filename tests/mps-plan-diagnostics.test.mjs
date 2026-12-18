@@ -37,33 +37,44 @@ const diagnose = (tag, sourceMonth = '2026-11', demandMonth = '2026-11') => {
     {
       planCandidates: [],
       unitWeights: [],
-      transferRoutes: [{ from: '乙', to: '甲', code: 'A', sourceMonth: '2026-11' }],
+      transferRoutes:
+        tag === null ? [] : [{ from: '乙', to: '甲', code: 'A', sourceMonth: '2026-11' }],
     },
     {
       sources: {
         sku_capacity: [],
-        transfers: [
-          {
-            stat_period: '2026-11',
-            target_base: '甲',
-            material_code: 'A',
-            transfer_tag: '调拨品',
-            transfer_direction: '从乙调拨',
-          },
-          {
-            stat_period: sourceMonth,
-            target_base: '乙',
-            material_code: 'A',
-            transfer_tag: tag,
-            transfer_direction: '从丙调拨',
-          },
-        ],
+        transfers:
+          tag === null
+            ? []
+            : [
+                {
+                  stat_period: '2026-11',
+                  target_base: '甲',
+                  material_code: 'A',
+                  transfer_tag: '调拨品',
+                  transfer_direction: '从乙调拨',
+                },
+                {
+                  stat_period: sourceMonth,
+                  target_base: '乙',
+                  material_code: 'A',
+                  transfer_tag: tag,
+                  transfer_direction: '从丙调拨',
+                },
+              ],
       },
     },
   );
   return plan;
 };
 
+test('池内需求缺少调拨关系时先提示补全关系', () => {
+  const plan = diagnose(null);
+  assert.deepEqual(
+    plan.reportIssues.map((row) => row.kind),
+    ['缺调拨关系'],
+  );
+});
 test('旧计算结果从ODM标签基地调入时提示重新生成外部收货计划，不要求补内部产线', () => {
   const plan = diagnose('ODM代工品');
   assert.equal(plan.reportIssues.length, 1);

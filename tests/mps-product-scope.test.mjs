@@ -50,7 +50,7 @@ test('产品范围采用产品清单目标基地，替换引用不扩张基地�
   );
   assert.equal(result.rows.find((row) => row.code === 'A').historyQuantity, 100);
   assert.equal(result.rows.find((row) => row.code === 'B').historyQuantity, 40);
-  assert.equal(result.poolExceptions.history.find((row) => row.base === '乙').code, 'B');
+  assert.equal(result.poolExceptions.history.length, 0);
   assert.equal(result.poolExceptions.report.find((row) => row.base === '乙').code, 'A');
 });
 
@@ -59,9 +59,10 @@ test('本地产品清单缺基地时报告缺项，不由历史或提报扩张�
   draft.products = [{ ...draft.products[0], 基地: '' }];
   const result = buildMpsWorkflow(draft);
   assert.equal(result.rows.length, 0);
-  const issue = result.poolExceptions.other.find((row) => row.source === 'product-list');
-  assert.equal(issue.code, 'A');
-  assert.match(issue.reason, /缺基地/);
+  assert.equal(result.poolExceptions.other.length, 0);
+  assert.ok(
+    result.productScope.rows.some((row) => row.issues.some((issue) => issue.includes('缺基地'))),
+  );
   assert.ok(result.poolExceptions.total.some((row) => row.base === '甲' && row.code === 'A'));
 });
 
@@ -83,7 +84,12 @@ test('业务提报池外项保留大类，与同大类历史合并时保留双�
       当前维度计划量: 8,
     },
   ];
-  draft.historyAnnual.periods[0].rows.push({ 基地: '甲', 产品编码: 'OUT', 大类: '点心', 数量: 20 });
+  draft.historyWindowRead = { status: 'ready' };
+  draft.historyWindow = {
+    periods: [
+      { month: '2026-09', rows: [{ 基地: '甲', 产品编码: 'OUT', 大类: '点心', 数量: 20 }] },
+    ],
+  };
   const result = buildMpsWorkflow(draft);
   const records = result.poolExceptions.total
     .find((row) => row.code === 'OUT')
@@ -172,4 +178,37 @@ test('范围对账能定位同基地替换系数冲突，不把待核的已参�
     inPool.productScope.rows.find((row) => row.base === '甲' && row.code === 'A').issues.join('；'),
     /替换系数.*冲突/,
   );
+});
+
+test('池外只看含评估月的四个月发货和本期提报，排除下市、粽子、仅产能、零值和空值', () => {
+  const draft = workflowDraft();
+  draft.historyWindowRead = { status: 'ready' };
+  draft.historyWindow = {
+    periods: ['2026-08', '2026-09', '2026-10', '2026-11', '2026-12', '2027-01'].map((month, i) => ({
+      month,
+      rows: [{ 基地: '甲', 产品编码: 'H' + i, 数量: [8, 3, 0, null, 5, 10][i] }],
+    })),
+  };
+  draft.report.push(
+    ...['SALE', 'Z', 'END', 'EMPTY', 'ZERO'].map((code, i) => ({
+      月份: draft.month,
+      基地: '甲',
+      产品编码: code,
+      大类: code === 'Z' ? '粽子' : '点心',
+      月初数量: [8, 8, 8, '', 0][i],
+    })),
+  );
+  const result = buildMpsWorkflow(draft, {
+    sources: {
+      transfers: [
+        { stat_period: '2026-12', target_base: '甲', material_code: 'END', transfer_tag: '下市品' },
+      ],
+      sku_capacity: [{ belong_base: '甲', material_code: 'OUTSIDE' }],
+    },
+  });
+  assert.deepEqual(
+    result.poolExceptions.total.map((row) => row.code),
+    ['H1', 'H4', 'SALE'],
+  );
+  assert.ok(!result.rows.some((row) => row.code === 'SALE'));
 });

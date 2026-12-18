@@ -87,3 +87,32 @@ export async function seedUnitWeights(frame, rows) {
   }, rows);
   await expect(frame.getByLabel('评估月份选择', { exact: true })).toBeVisible();
 }
+
+export function fiscalRates(config, { queryId, parameters }, category, base, groups) {
+  const rows = [];
+  const add = (dimension_type, dimension_rate, values) =>
+    rows.push({
+      ...Object.fromEntries(
+        config.queries['history-rate.detail'].columns.map((key) => [key, null]),
+      ),
+      dimension_type,
+      dimension_rate,
+      source_rows: 1,
+      fiscal_year: parameters.fiscal_year,
+      ...values,
+    });
+  for (const [material_group_name, share, products, groupCategory = category] of groups) {
+    add('大类+物料组', share, { category_name: groupCategory, material_group_name });
+    for (const [material_code, rate, bases = [[base, 1]]] of products) {
+      add('物料组+产品', rate, { material_code, material_group_name });
+      for (const [belong_base, part] of bases)
+        add('基地+产品', part, { material_code, belong_base });
+    }
+  }
+  const count = queryId.endsWith('.count');
+  return {
+    rows: count ? [{ total: rows.length }] : rows,
+    returnedColumns: count ? ['total'] : config.queries[queryId].columns,
+    configVersion: 'fiscal-rate-fixture',
+  };
+}

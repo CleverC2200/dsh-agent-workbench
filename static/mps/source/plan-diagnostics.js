@@ -406,6 +406,18 @@ export function attachPlanReport(
             weightFields,
             '核对发出与接收基地适用渠道及吨/件',
           );
+      } else if (
+        !records.length &&
+        Array.isArray(raw?.transfers) &&
+        !capacities.has(pair(row.base, row.code))
+      ) {
+        add(
+          '缺调拨关系',
+          '本期产品没有对应的供货关系，无法确认自产或调拨。',
+          'ai_db.agents_dim_transfer_direction_mi',
+          'stat_period / target_base / material_code / transfer_tag / transfer_direction',
+          '先核对步骤四的产品调拨关系',
+        );
       } else if (tags.length === 1 && tags[0] === '调拨品') {
         add(
           '缺调拨关系',

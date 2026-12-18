@@ -80,6 +80,13 @@ test('第6步按源系列均分天数，件数汇总含未分配需求，筛选�
     ['结余件数', '20'],
   ])
     await expect(point.locator('td').nth(columns.indexOf(column))).toHaveText(value);
+  const toggle = page.getByRole('button', { name: '甲 一车间 T1 系列对比' });
+  await toggle.click();
+  await expect(series.locator('tbody tr')).toHaveCount(3);
+  await check(series, '总需求（件）', '100');
+  await check(series, '产能结余（件）', '-20');
+  await expect(series).not.toContainText('主数据产品');
+  await toggle.click();
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: '下载设备范围与产品占用', exact: true }).click();
   const file = await pending;
