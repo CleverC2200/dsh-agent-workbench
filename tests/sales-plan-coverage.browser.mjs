@@ -16,6 +16,7 @@ import {createRoot} from 'react-dom/client';
 import i18next from 'i18next';
 import zh from './src/workbench/original/zh-CN.json';
 import {RegionalApprovalResubmitDialog} from './src/workbench/original/workbenches/regionalApproval/RegionalApprovalResubmitDialog.tsx';
+import {reportBatchFixture} from './tests/helpers/sales-plan-report.mjs';
 import Workbench from './src/workbench/original/workbenches/regionalApproval/RegionalApprovalWorkbench.tsx';
 import {WorkbenchHostProvider} from './src/workbench/original/bridge.ts';
 import {salesPlanDraftSnapshot} from './src/workbench/original/workbenches/regionalApproval/models/salesPlanLocalDraftModel.ts';
@@ -29,6 +30,7 @@ window.batchActions=[];
 window.exportBehavior='normal';
 window.fixtureRows=rows;
 window.localDrafts=JSON.parse(localStorage.getItem('coverage-host-drafts')??'{}');
+window.exportMonths=[];
 window.exportReads=[];
 window.exportReleases=[];
 const sku=(versionId)=>({id:'s'+versionId,versionId,skuCode:'sku'+versionId,productCategName:'汤圆',skuName:'汤圆',qty:'20',amt:'200',baseQty:'10',amtBase:'100',price:'10',regionConfirmedQty:null,regionConfirmedAmount:null,provinceConfirmedQty:null,provinceConfirmedAmount:null,areaConfirmedQty:null,areaConfirmedAmount:null,categoryConfirmedQty:null,categoryConfirmedAmount:null});
@@ -44,8 +46,12 @@ function App(){
  const [submissionItems,setSubmissionItems]=useState();
  const [submissionRefreshRequest,setSubmissionRefreshRequest]=useState();
  const salesPlan=useMemo(()=>({
-  periods:{invoke:async()=>({records:[{periodId:'period',periodMonth:'2026-10',planTypeCode:'Y',status:'OPEN'}],total:1,size:100,current:1,pages:1})},
-  list:{invoke:async(q)=>{const records=q?.orderType==='Z'?[]:q?.status===undefined?rows:rows.filter(row=>row.status===q.status);return {records,total:records.length,size:q?.pageSize??200,current:q?.pageNo??1,pages:records.length?1:0}}},
+  periods:{invoke:async(q)=>{
+    if(q.pageSize===200)window.exportMonths.push(q.periodMonth);
+    const records=[{periodId:'period',periodMonth:'2026-10',planTypeCode:'Y',status:'OPEN'},{periodId:'empty',periodMonth:'2027-01',planTypeCode:'Y',status:'OPEN'}].filter(p=>!q.periodMonth||p.periodMonth===q.periodMonth);
+    return {records,total:records.length,size:100,current:1,pages:1}
+  }},
+  list:{invoke:async(q)=>{const records=q?.periodId==='empty'||q?.orderType==='Z'?[]:q?.status===undefined?rows:rows.filter(row=>row.status===q.status);return {records,total:records.length,size:q?.pageSize??200,current:q?.pageNo??1,pages:records.length?1:0}}},
   detail:{invoke:async({planId})=>{window.coverageCalls.detail.push(planId);return detailFor(rows.find(row=>row.planId===planId));}},
   draft:{invoke:async(query)=>{window.coverageCalls.draft++;if(query.draft){window.coverageCalls.draftWrite++;window.localDrafts[query.versionId]=query.draft;}return {draft:window.localDrafts[query.versionId]??null}}},
   versions:{invoke:async()=>[]},logs:{invoke:async()=>[]},compare:{invoke:async()=>[]},
@@ -74,6 +80,7 @@ function App(){
   }},
   action:{invoke:batchRoles?async(command)=>{window.batchActions.push(command);throw Error('fixture action recorded');}:forbid},submit:{invoke:forbid}
  }),[mode]);
+ salesPlan.reportBatch=reportBatchFixture(salesPlan);
  const host=useMemo(()=>({salesPlan,modelInference:{invoke:async()=>{window.coverageCalls.model++;throw Error('fixture model forbidden')}}}),[salesPlan]);
  return <><button onClick={()=>setMode('complete')}>切换到完整读取的测试上下文</button><button onClick={()=>setMode('pending')}>切换到等待中的测试上下文</button><button onClick={()=>{rows[0].versionId='v1-new'}}>模拟后台计划换版</button><WorkbenchHostProvider value={host}><Workbench submissionRefreshRequest={submissionRefreshRequest} onSubmitBatch={setSubmissionItems} stateScope="coverage-test" t={i18n.t.bind(i18n)} onContextChange={noop} approvalStages={batchRoles?['region','category']:['region']} liveActionsEnabled={new URL(location.href).searchParams.has('fixtureAccess')}/></WorkbenchHostProvider>{submissionItems&&<RegionalApprovalResubmitDialog items={submissionItems} client={{...salesPlan,currentUser:{invoke:async()=>({id:'test',username:'test'})}}} connected t={i18n.t.bind(i18n)} onClose={()=>setSubmissionItems(undefined)} onRefresh={ids=>{setSubmissionItems(undefined);setSubmissionRefreshRequest(ids)}}/>}</>;
 }
@@ -281,6 +288,39 @@ test(
   },
 );
 
+test('month selection cancels an old export and an empty month never reads other plans', async (t) => {
+  const { page, pageErrors } = await openWorkbench(t);
+  await page.getByRole('button', { name: '切换到完整读取的测试上下文' }).click();
+  await expect(
+    page.locator('[data-testid^="regional-approval-month-plan-"]').first(),
+  ).toContainText('¥200');
+  const downloads = [];
+  page.on('download', (file) => downloads.push(file.suggestedFilename()));
+  const button = page.getByRole('button', { name: '导出月度计划报表', exact: true });
+  await page.evaluate(() => {
+    window.exportBehavior = 'held';
+  });
+  await button.click();
+  await expect.poll(() => page.evaluate(() => window.exportReads.length)).toBe(3);
+  assert.deepEqual(await page.evaluate(() => window.exportMonths), ['2026-10']);
+  await page.getByLabel('销售计划周期').first().click();
+  await page.getByRole('option', { name: '2027年1月' }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.exportReads.every((r) => r.aborted)))
+    .toBe(true);
+  await page.evaluate(() => window.exportReleases.forEach((release) => release()));
+  await button.click();
+  await expect(page.getByRole('alert')).toContainText('2027年1月没有可导出的月度计划');
+  assert.equal(await page.evaluate(() => window.exportReads.length), 3);
+  assert.deepEqual(await page.evaluate(() => window.exportMonths), [
+    '2026-10',
+    '2027-01',
+    '2027-01',
+  ]);
+  assert.deepEqual(downloads, []);
+  assert.deepEqual(pageErrors, []);
+});
+
 test(
   'unified XLSX downloads all 23 readable plans and retains exact large values',
   { timeout: 30000 },
@@ -333,7 +373,7 @@ test(
       ]);
     }
     await expect(
-      page.getByText('已导出全部可读月份，共 23 条客户商品计划。', { exact: true }),
+      page.getByText('已导出 2026年10月，共 23 条客户商品计划。', { exact: true }),
     ).toBeVisible();
     assert.deepEqual(
       (await page.evaluate(() => window.exportReads.map((x) => x.versionId))).sort(),

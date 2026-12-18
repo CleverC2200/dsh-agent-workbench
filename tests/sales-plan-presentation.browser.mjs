@@ -19,6 +19,7 @@ import './theme/tokens.css';
 import './src/frame-presenter.css';
 import zh from './src/workbench/original/zh-CN.json';
 import {BackendHttpError} from './src/workbench/original/http-error.ts';
+import {reportBatchFixture} from './tests/helpers/sales-plan-report.mjs';
 import Workbench from './src/workbench/original/workbenches/regionalApproval/RegionalApprovalWorkbench.tsx';
 import {QuickQuestions,QuickQuestionsContext} from './src/company/quick-questions-view.tsx';
 import { InlineSkuDetails } from './src/workbench/original/workbenches/regionalApproval/InlineSkuDetails.tsx';
@@ -190,6 +191,7 @@ const host={salesPlan:{
     return [{skuCode:'1001',changeType:'UPDATED',before:{...skuFor(fromVersionId),qty:'10',amt:'100'},after:skuFor(toVersionId),qtyDelta:'10',amountDelta:'100'}];
   }},action:{invoke:async(command)=>{if(comparison?.startsWith('single-')){window.sentDirect.push(command);const status=comparison==='single-permission'?403:comparison==='single-conflict'?409:502;const error=comparison.startsWith('single-dms')?'DMS回写失败[ITEM_DISABLED]：产品编码TEST-ITEM已停用,不能填报':comparison==='single-permission'?'当前用户没有品类审批权限':comparison==='single-conflict'?'计划版本已变化，请刷新后重试':'GEA_HTTP_502';throw new BackendHttpError({method:'POST',path:'/sales-plan/plans/versions/'+command.versionId+'/actions',status,body:{error:window.directRejection??error,details:{...(comparison.startsWith('single-dms')?{retryable:false,upstreamCode:'SALES_PLAN_DMS_WRITEBACK_FAILED'}:{}),requestId:'hidden-error-reference',traceId:'hidden-trace-reference'}}});}if(comparison!=='return-edits'&&!continued)return forbidden();window.sentReturns.push(command);if(window.returnUnknown && command.planId==='p1')throw new TypeError('offline');return {planId:command.planId,versionId:command.versionId,fromStatus:command.request.expectedStatus,toStatus:continued?continued[2]+5:6,replayed:false,requestId:command.requestId,traceId:'fixture'};}},submit:{invoke:forbidden}
 },modelInference:{invoke:forbidden}};
+host.salesPlan.reportBatch=reportBatchFixture(host.salesPlan);
 window.reportFactRequests=0;
 if(['sku-review','report-unpublished','report-cancel'].includes(comparison))for(const plan of plans)plan.baseName='郑州';
 host.salesPlan.reportFacts={invoke:async({planId,versionId,signal})=>{
@@ -294,6 +296,7 @@ async function openWorkbench(t, grouped = false, comparison) {
 
 test('empty plan months explain the account scope and disable month selection', async (t) => {
   const { page } = await openWorkbench(t, false, 'period-empty');
+  await expect(page.getByRole('button', { name: '导出月度计划报表', exact: true })).toBeDisabled();
   await expect(page.getByText('当前账号暂无可查看的销售计划', { exact: true })).toBeVisible();
   await expect(
     page.getByText('有可查看的销售计划后，可在右上角选择计划月份。', { exact: true }),
@@ -318,6 +321,7 @@ test('empty approval queues retain selectable plan months', async (t) => {
 
 test('loading plan months waits before showing the empty state', async (t) => {
   const { page } = await openWorkbench(t, false, 'period-loading');
+  await expect(page.getByRole('button', { name: '导出月度计划报表', exact: true })).toBeDisabled();
   const input = page.getByRole('combobox', { name: '销售计划周期' }).locator('input');
   await expect(input).toHaveAttribute('placeholder', '请稍候...');
   await expect(input).toBeVisible();

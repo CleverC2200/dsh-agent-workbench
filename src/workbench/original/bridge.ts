@@ -58,13 +58,12 @@ export interface WorkbenchHost {
     skuQuotes?: {
       invoke(query: Api.GeaSalesPlanSkuQuoteQuery): Promise<Api.GeaSalesPlanSkuQuote[]>;
     };
-    reportFacts?: {
+    reportBatch?: {
       invoke(query: {
-        planId: string;
-        versionId: string;
-        resolveAreaName?: true;
-        signal?: AbortSignal;
-      }): Promise<Api.GeaSalesPlanReportFacts>;
+        month: string;
+        plans: Api.GeaSalesPlanReportRequest[];
+        signal: AbortSignal;
+      }): Promise<Api.GeaSalesPlanReportResult[]>;
     };
     compare: {
       invoke(query: Api.GeaSalesPlanCompareQuery): Promise<Api.GeaSalesPlanSkuDiff[]>;

@@ -1,3 +1,4 @@
+import { reportBatchFixture } from './helpers/sales-plan-report.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
@@ -91,7 +92,7 @@ const sources = () => {
 
 function reportClient(readFacts) {
   const inputs = sources();
-  return {
+  const client = {
     inputs,
     periods: {
       invoke: async () => ({
@@ -138,12 +139,15 @@ function reportClient(readFacts) {
       },
     },
   };
+  client.reportBatch = reportBatchFixture(client);
+  return client;
 }
 
 test('unified report reads authorized version facts before final scope verification and prefers monthly dimensions', async () => {
   const calls = [];
   const client = reportClient(async (query) => calls.push(query));
-  const { rows, skippedScope, omittedFacts } = await m.readAllSalesPlanMonthlyReport(client, {
+  const { rows, skippedScope, omittedFacts } = await m.readSalesPlanMonthlyReport(client, {
+    month: '2026-11',
     signal: new AbortController().signal,
     statusText: () => '审批完成',
   });
@@ -164,7 +168,8 @@ test('unified report requests a fallback area only for an unnamed plan and prese
     fallbackAreaName: query.planId.startsWith('M') ? '华南经销大区' : '华东经销大区',
   });
   const read = () =>
-    m.readAllSalesPlanMonthlyReport(client, {
+    m.readSalesPlanMonthlyReport(client, {
+      month: '2026-11',
       signal: new AbortController().signal,
       statusText: () => '审批完成',
     });
@@ -189,7 +194,8 @@ const backendFailure = (status, code) =>
   Object.assign(new Error(code), { name: 'BackendHttpError', status, code });
 
 const readReport = (client) =>
-  m.readAllSalesPlanMonthlyReport(client, {
+  m.readSalesPlanMonthlyReport(client, {
+    month: '2026-11',
     signal: new AbortController().signal,
     statusText: () => '审批完成',
   });
@@ -257,7 +263,8 @@ test('version changes during report enrichment fail the final scope check', asyn
     if (query.planId.startsWith('M')) inputs[0].plan.versionId = 'new-version';
   });
   await assert.rejects(
-    m.readAllSalesPlanMonthlyReport(client, {
+    m.readSalesPlanMonthlyReport(client, {
+      month: '2026-11',
       signal: new AbortController().signal,
       statusText: () => '',
     }),
@@ -267,14 +274,16 @@ test('version changes during report enrichment fail the final scope check', asyn
 
 test('missing, denied or incomplete report facts cannot become a report of zeros', async () => {
   const client = reportClient();
-  delete client.reportFacts;
+  delete client.reportBatch;
   await assert.rejects(
-    m.readAllSalesPlanMonthlyReport(client, {
+    m.readSalesPlanMonthlyReport(client, {
+      month: '2026-11',
       signal: new AbortController().signal,
       statusText: () => '',
     }),
     { code: 'REPORT_HOST_UPDATE_REQUIRED' },
   );
+  client.reportBatch = reportBatchFixture(client);
   for (const invoke of [
     async () => {
       throw Error('FIELD_NOT_PUBLISHED');
@@ -283,7 +292,8 @@ test('missing, denied or incomplete report facts cannot become a report of zeros
   ]) {
     client.reportFacts = { invoke };
     await assert.rejects(
-      m.readAllSalesPlanMonthlyReport(client, {
+      m.readSalesPlanMonthlyReport(client, {
+        month: '2026-11',
         signal: new AbortController().signal,
         statusText: () => '',
       }),
@@ -446,10 +456,13 @@ test('report collection reads both plan types across every API page without node
       invoke: async ({ versionId }) => [sku(all.find((p) => p.versionId === versionId))],
     },
   };
-  const result = await m.readSalesPlanMonthlyReportSources(client, {
-    month: '2026-11',
-    signal: new AbortController().signal,
-  });
+  const result = await m.readSalesPlanMonthlyReportSources(
+    { ...client, reportBatch: reportBatchFixture(client) },
+    {
+      month: '2026-11',
+      signal: new AbortController().signal,
+    },
+  );
   assert.deepEqual(result.map((x) => x.plan.planId).sort(), ['M1', 'M2', 'Z1']);
   assert.equal(calls.filter((q) => q.orderType === 'M' && q.pageNo === 2).length, 2);
   assert.ok(
@@ -459,102 +472,111 @@ test('report collection reads both plan types across every API page without node
   );
 });
 
-test('all readable months retain separate customer SKU rows across period and plan pages', async () => {
-  const calls = [];
+test('only selected-month periods and versions are read, including multiple periods and the final check', async () => {
+  const client = reportClient();
   const periods = [
-    { periodId: 'october', periodMonth: '2026-10' },
-    { periodId: 'november', periodMonth: '2026-11' },
+    { periodId: 'older', periodMonth: '2026-10' },
+    { periodId: 'period', periodMonth: '2026-11' },
+    { periodId: 'second', periodMonth: '2026-11' },
   ];
-  const all = [
-    { ...plan('M', '1', 1), periodId: 'october' },
-    { ...plan('M', '2', 8), periodId: 'october' },
-    { ...plan('Z', '1', 4), periodId: 'october' },
-    { ...plan('M', '1', 5), planId: 'nov-M1', versionId: 'nov-v1', periodId: 'november' },
-  ];
-  const page = (records, q) => ({
-    records: records.slice(q.pageNo - 1, q.pageNo),
-    total: records.length,
-    current: q.pageNo,
-    size: 1,
-    pages: records.length,
-  });
-  const client = {
-    periods: {
-      invoke: async (q) => {
-        calls.push(['periods', q]);
-        return page(periods, q);
-      },
-    },
-    list: {
-      invoke: async (q) => {
-        calls.push(['list', q]);
-        return page(
-          all.filter((p) => p.periodId === q.periodId && p.orderType === q.orderType),
-          q,
-        );
-      },
-    },
-    versionSkus: {
-      invoke: async ({ versionId }) => [sku(all.find((p) => p.versionId === versionId))],
-    },
+  client.inputs[1].plan.periodId = 'second';
+  const requested = [];
+  client.periods.invoke = async ({ periodMonth, pageNo }) => {
+    requested.push(periodMonth);
+    const matching = periods.filter((p) => p.periodMonth === periodMonth);
+    return {
+      records: matching.slice(pageNo - 1, pageNo),
+      total: matching.length,
+      current: pageNo,
+      size: 1,
+      pages: matching.length,
+    };
   };
-  const sources = await m.readAllSalesPlanMonthlyReportSources(client, {
-    signal: new AbortController().signal,
-  });
-  assert.deepEqual(
-    sources.map((source) => [source.month, source.plan.planId]),
-    [
-      ['2026-10', 'M1'],
-      ['2026-10', 'M2'],
-      ['2026-10', 'Z1'],
-      ['2026-11', 'nov-M1'],
-    ],
-  );
-  const rows = m.salesPlanAllMonthlyReportRows(
-    sources,
-    () => dimensions,
-    () => '审批完成',
-  );
-  assert.deepEqual(
-    rows.map((row) => [row[17], row[8]]),
-    [
-      ['2026-10', '1'],
-      ['2026-10', '2'],
-      ['2026-11', '1'],
-    ],
-  );
-  assert.equal(rows[2][18], '300');
-  assert.ok(
-    calls
-      .filter(([kind]) => kind === 'periods')
-      .every(([, query]) => !Object.hasOwn(query, 'periodMonth')),
-  );
-  assert.equal(calls.filter(([kind, q]) => kind === 'periods' && q.pageNo === 2).length, 2);
-  assert.equal(
-    calls.filter(
-      ([kind, q]) =>
-        kind === 'list' && q.periodId === 'october' && q.orderType === 'M' && q.pageNo === 2,
-    ).length,
-    2,
-  );
-  assert.ok(
-    calls.every(
-      ([, q]) =>
-        q.status === undefined && q.approvalRole === undefined && q.versionIds === undefined,
-    ),
-  );
+  const list = client.list.invoke;
+  const lists = [];
+  client.list.invoke = async (q) => {
+    lists.push([q.periodId, q.orderType]);
+    const result = await list(q);
+    const records = result.records.filter((p) => p.periodId === q.periodId);
+    return { ...result, records, total: records.length, pages: records.length };
+  };
+  const { rows } = await readReport(client);
+  assert.deepEqual(requested, Array(4).fill('2026-11'));
+  const scan = [
+    ['period', 'M'],
+    ['period', 'Z'],
+    ['second', 'M'],
+    ['second', 'Z'],
+  ];
+  assert.deepEqual(lists, [...scan, ...scan]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0][17], '2026-11');
+  assert.deepEqual(rows[0].slice(18).map(Number), [300, -200, -150, 150, 34512, 17256]);
   const readSkus = client.versionSkus.invoke;
   client.versionSkus.invoke = async (query) => {
-    const skus = await readSkus(query);
-    if (query.versionId === 'nov-v1') periods[0].periodMonth = '2026-09';
-    return skus;
+    periods[2].periodMonth = '2026-12';
+    return readSkus(query);
   };
-  await assert.rejects(
-    m.readAllSalesPlanMonthlyReportSources(client, {
-      signal: new AbortController().signal,
-    }),
-    { code: 'REPORT_VERSION_CHANGED' },
-  );
+  await assert.rejects(readReport(client), { code: 'REPORT_VERSION_CHANGED' });
+});
+
+test('missing or invalid month cannot start an unrestricted report and other months fail closed', async () => {
+  const client = reportClient();
+  const periods = client.periods.invoke;
+  client.periods.invoke = async () => assert.fail('invalid month must not query any period');
+  for (const month of [undefined, '', '2027-13', '2027-1']) {
+    await assert.rejects(
+      m.readSalesPlanMonthlyReport(client, {
+        month,
+        signal: new AbortController().signal,
+        statusText: () => '',
+      }),
+      { code: 'INVALID_REPORT_MONTH' },
+    );
+  }
+  client.periods.invoke = periods;
+  const facts = client.reportFacts.invoke;
+  client.reportFacts.invoke = async (q) => ({ ...(await facts(q)), month: '2026-10' });
+  await assert.rejects(readReport(client), { code: 'INCOMPLETE_REPORT_FACTS' });
+  client.list.invoke = async () => assert.fail('foreign periods must never trigger plan reads');
+  client.periods.invoke = async () => ({
+    ...(await periods()),
+    records: [{ periodId: 'other', periodMonth: '2027-01' }],
+  });
+  await assert.rejects(readReport(client), { code: 'INVALID_REPORT_PERIOD' });
+});
+
+test('duplicate or foreign supplemental SKUs fail the report despite a matching count', async () => {
+  const client = reportClient();
+  const source = client.inputs[0];
+  source.plan.skuCount = 2;
+  source.skus.push(sku(source.plan, { id: 'second', skuCode: '009' }));
+  const facts = client.reportFacts.invoke;
+  for (const skuCode of ['10006285', 'unknown']) {
+    client.reportFacts.invoke = async (q) => {
+      const result = await facts(q);
+      if (q.planId === source.plan.planId) result.rows.push({ ...dimensions, skuCode });
+      return result;
+    };
+    await assert.rejects(readReport(client), { code: 'INCOMPLETE_REPORT_FACTS' });
+  }
+});
+
+test('monthly and correction lists start together and a failed list cancels its sibling', async () => {
+  const client = reportClient();
+  const calls = [];
+  let active;
+  client.list.invoke = async ({ orderType, signal }) => {
+    calls.push(orderType);
+    if (orderType === 'M') throw Error('failed monthly list');
+    active = signal;
+    return new Promise((_, reject) =>
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+    );
+  };
+  await assert.rejects(readReport(client), /failed monthly list/);
+  assert.deepEqual(calls, ['M', 'Z']);
+  assert.equal(active.aborted, true);
 });
 
 test('new SKUs with two empty predecessor fields use the saved confirmation and the corresponding price', () => {
@@ -652,10 +674,13 @@ test('collection rejects a version changed while details were being read, includ
     },
   };
   await assert.rejects(
-    m.readSalesPlanMonthlyReportSources(client, {
-      month: '2026-11',
-      signal: new AbortController().signal,
-    }),
+    m.readSalesPlanMonthlyReportSources(
+      { ...client, reportBatch: reportBatchFixture(client) },
+      {
+        month: '2026-11',
+        signal: new AbortController().signal,
+      },
+    ),
     { code: 'REPORT_VERSION_CHANGED' },
   );
 });
@@ -675,52 +700,49 @@ test('collector fails on missing pages, wrong identities, permission denial and 
     versionSkus: { invoke: async () => [sku(p)] },
     ...overrides,
   });
-  for (const collect of [
-    (c, signal) => m.readSalesPlanMonthlyReportSources(c, { month: '2026-11', signal }),
-    (c, signal) => m.readAllSalesPlanMonthlyReportSources(c, { signal }),
-  ]) {
-    const read = (c, signal = new AbortController().signal) => collect(c, signal);
-    await assert.rejects(
-      read(
-        client({ list: { invoke: async () => ({ ...page([p]), size: 1, pages: 2, total: 2 }) } }),
-      ),
-      { code: 'INCOMPLETE_REPORT_PAGE' },
+  const read = (c, signal = new AbortController().signal) =>
+    m.readSalesPlanMonthlyReportSources(
+      { ...c, reportBatch: reportBatchFixture(c) },
+      { month: '2026-11', signal },
     );
-    await assert.rejects(read(client({ versionSkus: { invoke: async () => [] } })), {
-      code: 'INCOMPLETE_REPORT_SKUS',
-    });
-    await assert.rejects(
-      read(client({ versionSkus: { invoke: async () => [{ ...sku(p), versionId: 'foreign' }] } })),
-      { code: 'INCOMPLETE_REPORT_SKUS' },
-    );
-    await assert.rejects(
-      read(
-        client({
-          list: {
-            invoke: async () => {
-              throw new Error('PERMISSION_DENIED');
-            },
+  await assert.rejects(
+    read(client({ list: { invoke: async () => ({ ...page([p]), size: 1, pages: 2, total: 2 }) } })),
+    { code: 'INCOMPLETE_REPORT_PAGE' },
+  );
+  await assert.rejects(read(client({ versionSkus: { invoke: async () => [] } })), {
+    code: 'INCOMPLETE_REPORT_SKUS',
+  });
+  await assert.rejects(
+    read(client({ versionSkus: { invoke: async () => [{ ...sku(p), versionId: 'foreign' }] } })),
+    { code: 'INCOMPLETE_REPORT_SKUS' },
+  );
+  await assert.rejects(
+    read(
+      client({
+        list: {
+          invoke: async () => {
+            throw new Error('PERMISSION_DENIED');
           },
-        }),
-      ),
-      /PERMISSION_DENIED/,
-    );
-    const controller = new AbortController();
-    await assert.rejects(
-      read(
-        client({
-          versionSkus: {
-            invoke: async () => {
-              controller.abort();
-              return [sku(p)];
-            },
+        },
+      }),
+    ),
+    /PERMISSION_DENIED/,
+  );
+  const controller = new AbortController();
+  await assert.rejects(
+    read(
+      client({
+        versionSkus: {
+          invoke: async () => {
+            controller.abort();
+            return [sku(p)];
           },
-        }),
-        controller.signal,
-      ),
-      { name: 'AbortError' },
-    );
-  }
+        },
+      }),
+      controller.signal,
+    ),
+    { name: 'AbortError' },
+  );
 });
 
 test('unrelated shipment enrichment changes do not invalidate a stable report version', async () => {
@@ -742,10 +764,13 @@ test('unrelated shipment enrichment changes do not invalidate a stable report ve
   };
   assert.equal(
     (
-      await m.readSalesPlanMonthlyReportSources(client, {
-        month: '2026-11',
-        signal: new AbortController().signal,
-      })
+      await m.readSalesPlanMonthlyReportSources(
+        { ...client, reportBatch: reportBatchFixture(client) },
+        {
+          month: '2026-11',
+          signal: new AbortController().signal,
+        },
+      )
     ).length,
     1,
   );
@@ -934,4 +959,68 @@ test('completed correction requires read category confirmation and baseline whil
     () => '',
   );
   assert.deepEqual(row.slice(18).map(Number), [300, -200, 0, 300, 34512, 34512]);
+});
+
+test('report batches only selected versions and rejects swapped or incomplete results', async () => {
+  const client = reportClient();
+  const invoke = client.reportBatch.invoke;
+  const calls = [];
+  const list = client.list.invoke;
+  client.list.invoke = async (q) => {
+    assert.equal(q.forReport, true);
+    return list(q);
+  };
+  client.reportBatch.invoke = async (input) => {
+    calls.push(input);
+    return invoke(input);
+  };
+  await readReport(client);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].month, '2026-11');
+  assert.deepEqual(
+    calls[0].plans,
+    client.inputs.map(({ plan: { planId, versionId } }) => ({ planId, versionId })),
+  );
+  client.reportBatch.invoke = async (input) => (await invoke(input)).reverse();
+  await assert.rejects(readReport(client), { code: 'INVALID_REPORT_PLAN_IDENTITY' });
+  client.reportBatch.invoke = async (input) => (await invoke(input)).slice(1);
+  await assert.rejects(readReport(client), { code: 'INCOMPLETE_REPORT_BATCH' });
+});
+
+test('report fetches 201 plans in bounded batches and rechecks the month and workflow before export', async () => {
+  const client = reportClient();
+  client.inputs.length = 0;
+  for (let i = 0; i < 201; i++) {
+    const item = plan('M', String(i + 1));
+    client.inputs.push({ plan: item, skus: [sku(item)] });
+  }
+  const scans = [];
+  const periods = client.periods.invoke;
+  client.periods.invoke = async (query) => {
+    scans.push([query.periodMonth, query.periodsOnly, query.forceRefresh]);
+    return periods(query);
+  };
+  const list = client.list.invoke;
+  client.list.invoke = async (q) => {
+    const page = await list(q);
+    return {
+      ...page,
+      records: page.records.slice((q.pageNo - 1) * q.pageSize, q.pageNo * q.pageSize),
+      pages: Math.ceil(page.total / q.pageSize),
+      current: q.pageNo,
+    };
+  };
+  const invoke = client.reportBatch.invoke;
+  const batches = [];
+  client.reportBatch.invoke = async (query) => {
+    batches.push(query.plans.length);
+    return invoke(query);
+  };
+  const { rows } = await readReport(client);
+  assert.deepEqual(batches, [200, 1]);
+  assert.deepEqual(scans, [
+    ['2026-11', true, undefined],
+    ['2026-11', undefined, true],
+  ]);
+  assert.equal(rows.length, 201);
 });
