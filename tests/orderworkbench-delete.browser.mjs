@@ -55,7 +55,7 @@ test('report deletions confirm and persist inside the production iframe sandbox'
             contents:
               path === 'channel'
                 ? `export const ready=new Promise(()=>{});export const call=(method,request)=>window.testWorkspace(method,request);export const ask=async()=>{};export const draft=async()=>{};export const currentSessionId=()=> 'delete-test';export const reportElements=()=>()=>{};`
-                : `export const loadWorkbenchFacts=async()=>{};export const loadWorkbenchSkuPage=async()=>{};export const loadWorkbenchProvinceOrderCounts=async()=>{};export const loadWorkbenchProvinceCancellationReasons=async()=>{};`,
+                : `export const loadWorkbenchFacts=async()=>{};export const loadWorkbenchSkuPage=async()=>{};export const loadWorkbenchProvinceOrderCounts=async()=>{};export const loadWorkbenchProvinceCancellationReasons=async()=>{};export const loadWorkbenchProvinceMetric=async()=>{};`,
           }));
         },
       },
