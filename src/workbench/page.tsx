@@ -547,6 +547,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
   }>();
   const conversationContext = pageSnapshot?.context;
   const [workbenchToolCall, setWorkbenchToolCall] = useState<{
+    owner: string;
     toolCallId: string;
     command: Record<string, unknown>;
   }>();
@@ -635,7 +636,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
     };
   }, [pageSnapshot, sessionId, owner, disconnect]);
   useEffect(() => {
-    if (!sessionId) return;
+    if (!sessionId || !owner) return;
 
     return startPageBridgeClient({
       endpoint: 'catalog',
@@ -659,6 +660,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
             },
           };
           setWorkbenchToolCall({
+            owner,
             toolCallId: meta.toolCallId,
             command: (args ?? {}) as Record<string, unknown>,
           });
@@ -761,11 +763,12 @@ export function WorkbenchPage({ t }: { t: Translate }) {
                   onCatalogChange={(elements) => {
                     catalogElements.current = elements;
                   }}
-                  toolCall={workbenchToolCall}
+                  toolCall={workbenchToolCall?.owner === owner ? workbenchToolCall : undefined}
                   onToolResult={(toolCallId, applied, error) => {
                     const pending = pendingToolResult.current;
                     if (!pending || pending.toolCallId !== toolCallId) return;
                     pendingToolResult.current = undefined;
+                    setWorkbenchToolCall(undefined);
                     pending.resolve({ applied, error });
                   }}
                 />

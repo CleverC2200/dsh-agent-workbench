@@ -92,7 +92,7 @@ export function InlineSkuDetails({
   onAdditionsChange?: (items: GeaSalesPlanAddedSku[]) => void;
   onPricedAdditionsChange?: (items: SalesPlanQuotedAddition[] | null) => void;
 
-  draftPatch?: { at: number; quantity: string; skuCodes?: string[] };
+  draftPatch?: { at: number; quantity: string; skuCodes?: string[]; writeSignal?: AbortSignal };
 
   onElementsChange?: (
     fields: Array<{ id: string; label: string; value: string; editable: boolean }>,
@@ -161,6 +161,7 @@ export function InlineSkuDetails({
 
   useEffect(() => {
     if (!draftPatch || !canEdit || !skus || skus.length === 0) return;
+    if (draftPatch.writeSignal !== writeSignal || writeSignal?.aborted) return;
     if (orderType === 'Z' && !isPlanQuantityInput(draftPatch.quantity)) return;
     if (appliedPatch.current === draftPatch.at) return;
     appliedPatch.current = draftPatch.at;
@@ -168,7 +169,7 @@ export function InlineSkuDetails({
       ? skus.filter((sku) => draftPatch.skuCodes!.includes(String(sku.skuCode)))
       : skus;
     if (target.length === 0) return;
-    userEdited.current = { writeSignal };
+    userEdited.current = { writeSignal: draftPatch.writeSignal };
     const changes = Object.fromEntries(
       target.map((sku) => [String(sku.skuCode), roundPlanQuantity(draftPatch.quantity)]),
     );

@@ -414,7 +414,7 @@ const RegionalApprovalWorkbench: React.FC<{
   const queryClient = salesPlan;
   const detailClient = salesPlan;
   const liveActionClient = salesPlan;
-  const { conversationId, writeUnavailableReason } = useBusinessSurfaceSession();
+  const { conversationId, writeUnavailableReason, writeSignal } = useBusinessSurfaceSession();
   const lastInputSession = useRef<{ scope: typeof stateScope; id: string }>();
   useEffect(() => {
     if (conversationId) lastInputSession.current = { scope: stateScope, id: conversationId };
@@ -618,8 +618,22 @@ const RegionalApprovalWorkbench: React.FC<{
   const [liveActionBusy, setLiveActionBusy] = useState(false);
   const [batchActionVisible, setBatchActionVisible] = useState(true);
 
-  const [approvalSubmitRequest, setApprovalSubmitRequest] = useState<{ at: number }>();
-  const [approvalRemarkPatch, setApprovalRemarkPatch] = useState<{ at: number; remark: string }>();
+  const currentCommand = <T extends { writeSignal?: AbortSignal }>(command: T | undefined) =>
+    command &&
+    command.writeSignal === writeSignal &&
+    !writeSignal?.aborted &&
+    !writeUnavailableReason
+      ? command
+      : undefined;
+  const [approvalSubmitRequest, setApprovalSubmitRequest] = useState<{
+    at: number;
+    writeSignal?: AbortSignal;
+  }>();
+  const [approvalRemarkPatch, setApprovalRemarkPatch] = useState<{
+    at: number;
+    remark: string;
+    writeSignal?: AbortSignal;
+  }>();
   const [liveActionReceipts, setLiveActionReceipts] = useState(initialState.liveActionReceipts);
   const [liveAuthorityContext, setLiveAuthorityContext] = useState<SalesPlanAuthorityContext>();
   const handleLivePendingValues = useCallback((planId: string, values: Record<string, string>) => {
@@ -1095,6 +1109,7 @@ const RegionalApprovalWorkbench: React.FC<{
   );
 
   const [draftPatch, setDraftPatch] = useState<{
+    writeSignal?: AbortSignal;
     at: number;
     planId: string;
     quantity: string;
@@ -1437,6 +1452,8 @@ const RegionalApprovalWorkbench: React.FC<{
   }, [submissionOutcomes]);
   const activeLiveActionRow = liveAction?.row;
   const openLiveAction = (row: RegionalApprovalLiveRow, kind: LiveActionKind) => {
+    setApprovalSubmitRequest(undefined);
+    setApprovalRemarkPatch(undefined);
     setLiveAction({
       row,
       evidence: liveAccess.entries[row.versionId],
@@ -2131,6 +2148,7 @@ const RegionalApprovalWorkbench: React.FC<{
       const action = typeof args.action === 'string' ? args.action : undefined;
       const rejectWith = (error: string) => settled(false, error);
 
+      if (writeSignal?.aborted || writeUnavailableReason) return rejectWith('PAGE_DISCONNECTED');
       switch (kind) {
         case 'invoke': {
           for (const id of targets) {
@@ -2151,7 +2169,7 @@ const RegionalApprovalWorkbench: React.FC<{
             }
             if (id === 'dialog:approval') {
               if (action === 'confirm') {
-                setApprovalSubmitRequest({ at: Date.now() });
+                setApprovalSubmitRequest({ at: Date.now(), writeSignal });
                 continue;
               }
               if (action === 'cancel') {
@@ -2225,7 +2243,7 @@ const RegionalApprovalWorkbench: React.FC<{
               continue;
             }
             if (id === 'dialog:approval:remark') {
-              setApprovalRemarkPatch({ at: Date.now(), remark: value });
+              setApprovalRemarkPatch({ at: Date.now(), remark: value, writeSignal });
               continue;
             }
             if (id.startsWith('field:') || id.startsWith('collection:')) {
@@ -2240,17 +2258,19 @@ const RegionalApprovalWorkbench: React.FC<{
               setExpandedLiveGroups((current) =>
                 current.includes(row.planId) ? current : [...current, row.planId],
               );
-              setDraftPatch({
+              const patch = {
+                writeSignal,
                 at: Date.now(),
                 planId: row.planId,
                 quantity: value,
                 ...(skuCode === undefined ? {} : { skuCodes: [skuCode] }),
-              });
-
+              };
+              setDraftPatch(patch);
               const landedDeadline = Date.now() + 4000;
               let landed = false;
               while (Date.now() < landedDeadline) {
                 await new Promise((resolve) => setTimeout(resolve, 150));
+                if (writeSignal?.aborted) return rejectWith('PAGE_DISCONNECTED');
                 const reported = inlineElementsRef.current[row.planId]?.fields ?? [];
                 const target = skuCode
                   ? reported.filter((field) => field.id.endsWith(`:${skuCode}:qty`))
@@ -2260,6 +2280,7 @@ const RegionalApprovalWorkbench: React.FC<{
                   break;
                 }
               }
+              setDraftPatch((current) => (current === patch ? undefined : current));
               if (!landed) return rejectWith('VALUE_NOT_APPLIED');
               continue;
             }
@@ -3138,8 +3159,8 @@ const RegionalApprovalWorkbench: React.FC<{
         onPermissionDenied={(versionId) =>
           setPermissionDeniedVersions((current) => new Set(current).add(versionId))
         }
-        remarkPatch={approvalRemarkPatch}
-        submitRequest={approvalSubmitRequest}
+        remarkPatch={currentCommand(approvalRemarkPatch)}
+        submitRequest={currentCommand(approvalSubmitRequest)}
         onSucceeded={async (receipt, request) => {
           setLivePendingValues((current) => {
             if (!(activeLiveActionRow.planId in current)) return current;
@@ -4086,7 +4107,7 @@ const RegionalApprovalWorkbench: React.FC<{
                               }
                               draftPatch={
                                 draftPatch && draftPatch.planId === record.plan.planId
-                                  ? draftPatch
+                                  ? currentCommand(draftPatch)
                                   : undefined
                               }
                               onElementsChange={(fields, collection) =>
