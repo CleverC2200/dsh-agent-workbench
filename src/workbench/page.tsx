@@ -525,7 +525,11 @@ export function WorkbenchPage({ t }: { t: Translate }) {
   const contextSequence = useRef(0);
   const questionSequence = useRef(0);
   const contextRef = useRef('');
-  const [conversationContext, setConversationContext] = useState<VisibleWorkbenchContext>();
+  const [pageSnapshot, setPageSnapshot] = useState<{
+    sequence: number;
+    context: VisibleWorkbenchContext | undefined;
+  }>();
+  const conversationContext = pageSnapshot?.context;
   const [workbenchToolCall, setWorkbenchToolCall] = useState<{
     toolCallId: string;
     command: Record<string, unknown>;
@@ -557,7 +561,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
     if (nextKey !== contextRef.current) {
       contextRef.current = nextKey;
       contextSequence.current = nextSequence;
-      setConversationContext(nextContext);
+      setPageSnapshot({ sequence: nextSequence, context: nextContext });
     }
   }, []);
   useEffect(() => {
@@ -578,8 +582,12 @@ export function WorkbenchPage({ t }: { t: Translate }) {
   }, [conversationContext, sessionId, owner, status?.authenticated, apiLogOpen]);
   useEffect(() => {
     if (!sessionId) return;
-    if (!conversationContext) return;
-    const { quickQuestions: _quickQuestions, ...parameters } = conversationContext;
+    if (!pageSnapshot) return;
+    const { quickQuestions: _quickQuestions, ...snapshot } = pageSnapshot.context ?? {};
+    const available = pageSnapshot.context && JSON.stringify(snapshot).length <= 100000;
+    const parameters = available
+      ? snapshot
+      : { format: 'gea-workbench-unavailable-v1', sequence: pageSnapshot.sequence };
     let controller = new AbortController();
     const sync = () => {
       controller.abort();
@@ -592,7 +600,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
           [
             'INVALID_WORKBENCH_CONTEXT',
             'INVALID_PAYLOAD',
-            'PAGE_CONTEXT_TOO_LARGE',
+            'INVALID_QUERY',
             'INVALID_SELECTION',
           ].includes(error.message)
         ) {
@@ -604,12 +612,12 @@ export function WorkbenchPage({ t }: { t: Translate }) {
     };
     sync();
 
-    const heartbeat = setInterval(sync, 15_000);
+    const heartbeat = available ? setInterval(sync, 15_000) : undefined;
     return () => {
       clearInterval(heartbeat);
       controller.abort();
     };
-  }, [conversationContext, sessionId, owner, disconnect]);
+  }, [pageSnapshot, sessionId, owner, disconnect]);
   useEffect(() => {
     if (!sessionId) return;
 
