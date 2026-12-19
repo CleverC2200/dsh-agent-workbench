@@ -4,6 +4,7 @@ export interface NativeBusinessStatus {
   authenticated: boolean;
   pageScope: string | null;
   salesPlanStartupReads?: boolean;
+  salesPlanDetailReads?: boolean;
   resubmitConnected: boolean;
   resubmitUnavailableReason?: 'signed-out' | 'configuration' | 'tenant' | 'credential';
   loginState: string;

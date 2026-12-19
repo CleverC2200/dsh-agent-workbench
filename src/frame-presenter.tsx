@@ -188,6 +188,8 @@ const inventoryAgentPages = new Set([
 ]);
 
 export type FrameCopyKey =
+  | 'salesReconnect'
+  | 'salesDisconnected'
   | 'pageReconnect'
   | 'pageReconnecting'
   | 'pageReconnected'
@@ -396,6 +398,8 @@ export function mountFramePresentation(
       interpreters,
       selectInterpreter,
       newConversation,
+      salesConnection,
+      reconnectSalesPlan,
       associateCurrent,
     } = usePageSessionCoordination({
       ctx,
@@ -644,6 +648,7 @@ export function mountFramePresentation(
           reference.sessionId,
           page.resourceId!,
           controller.signal,
+          salesConnection?.(fetch),
         );
         if (!alive()) {
           await closeConnection();
@@ -711,6 +716,7 @@ export function mountFramePresentation(
             { type: 'workbench:session', sessionId: selection!.sessionId, owner: connection.owner },
             window.location.origin,
           );
+          if (salesConnection) setConnectionState('connected');
         }
         disposeReference = interaction.bindFrame({
           mode: 'business',
@@ -759,6 +765,7 @@ export function mountFramePresentation(
     }, [
       associated,
       selection,
+      salesConnection,
       session?.openState,
       loaded,
       currentExecution,
@@ -806,6 +813,8 @@ export function mountFramePresentation(
         reference.release();
       };
     }, [page.resourceId, associated, session?.openState, selection, inputActions, loaded, title]);
+    const salesDisconnected =
+      salesConnection && error && (!associated || connectionState === 'failed');
     const toolbar = (
       <div className="gea-page-toolbar-seat">
         <ConversationToolbar
@@ -819,7 +828,8 @@ export function mountFramePresentation(
             !sessionId || session?.openState !== 'open' || currentPreset === undefined
           }
           error={
-            page.id === 'plan-category-production' && connectionState === 'failed'
+            salesDisconnected ||
+            (page.id === 'plan-category-production' && connectionState === 'failed')
               ? ''
               : pageError || navigationError || ''
           }
@@ -828,6 +838,22 @@ export function mountFramePresentation(
           onCloseTools={closeTools}
           toolsExpanded={toolsExpanded}
         >
+          {salesDisconnected && (
+            <>
+              <span className="gea-conversation-toolbar-error" role="alert" title={error}>
+                {t('salesDisconnected')}
+              </span>
+              <button
+                type="button"
+                className="gea-conversation-toolbar-action gea-conversation-toolbar-reconnect"
+                title={t('salesReconnect')}
+                disabled={busy}
+                onClick={reconnectSalesPlan}
+              >
+                {t('salesReconnect')}
+              </button>
+            </>
+          )}
           {page.id === 'plan-category-production' && page.kind === 'html' && page.resourceId && (
             <>
               {(connectionState === 'failed' ||
@@ -1099,8 +1125,9 @@ function createExecution(
   const request = createPageRequest();
   return {
     identity: account,
-    async open(page, sessionId, resourceId, signal) {
-      const result = await request('open', { pageId: page.id, sessionId, resourceId }, signal);
+    async open(page, sessionId, resourceId, signal, fetcher) {
+      const openRequest = fetcher ? createPageRequest(fetcher) : request;
+      const result = await openRequest('open', { pageId: page.id, sessionId, resourceId }, signal);
       return { page, sessionId, resourceId, owner: result.owner, binding: result.binding };
     },
     call: (connection, operation, parameters, signal) =>

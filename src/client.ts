@@ -42,6 +42,8 @@ export const inject = [
   'workspaces',
 ];
 const zh = {
+  salesReconnect: '重连对话',
+  salesDisconnected: '对话未连接，可继续查看销售计划。',
   pageReconnect: '重新连接页面能力',
   pageReconnecting: '连接中…',
   pageReconnected: '页面已重新连接',
@@ -63,6 +65,8 @@ const zh = {
   pageIdentityFailed: '无法确认 GEA 身份，请稍后重试。',
 };
 const en = {
+  salesReconnect: 'Reconnect chat',
+  salesDisconnected: 'Chat is disconnected. You can still view sales plans.',
   pageReconnect: 'Reconnect page',
   pageReconnecting: 'Connecting…',
   pageReconnected: 'Page reconnected',

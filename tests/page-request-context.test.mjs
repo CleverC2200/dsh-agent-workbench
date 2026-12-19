@@ -55,6 +55,37 @@ test('page request context uses the existing owner and stops with page or identi
       release: () => {},
     }),
   );
+  for (const [reason, status] of [
+    ['PAGE_AGENT_NOT_READY', 503],
+    ['PAGE_AGENT_SESSION_MISMATCH', 400],
+    ['PAGE_REFERENCE_LOGIN_REQUIRED', 400],
+  ]) {
+    pages.registerBusinessPage(
+      {
+        id: reason,
+        kind: 'native',
+        label: 'Sales',
+        resourceId: 'sales',
+        catalog: { surface: reason },
+      },
+      async () => {
+        throw Error(reason);
+      },
+    );
+    const response = await routes.get('/api/agent-workbench/page').fetch(
+      new Request('http://local/page', {
+        method: 'POST',
+        body: JSON.stringify({
+          operation: 'open',
+          pageId: reason,
+          resourceId: 'sales',
+          sessionId: 'session-10000000-0000-4000-8000-000000000001',
+        }),
+      }),
+    );
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), { error: reason });
+  }
   const call = async (value) => {
     const res = await routes
       .get('/api/agent-workbench/page')

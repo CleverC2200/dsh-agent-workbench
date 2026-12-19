@@ -158,29 +158,6 @@ async function pageRpc<T>(operation: string, payload: object, signal?: AbortSign
 }
 
 let requestOwner: string | undefined;
-const requestOwnerEvents = new EventTarget();
-async function pageRequestOwner(signal?: AbortSignal): Promise<string> {
-  if (requestOwner) return requestOwner;
-  return new Promise((resolve, reject) => {
-    const cleanup = () => {
-      requestOwnerEvents.removeEventListener('change', changed);
-      signal?.removeEventListener('abort', aborted);
-    };
-    const changed = () => {
-      if (requestOwner) {
-        cleanup();
-        resolve(requestOwner);
-      }
-    };
-    const aborted = () => {
-      cleanup();
-      reject(signal?.reason);
-    };
-    requestOwnerEvents.addEventListener('change', changed);
-    signal?.addEventListener('abort', aborted, { once: true });
-    if (signal?.aborted) aborted();
-  });
-}
 async function readProgressiveResult<T>(
   response: Response,
   onPlanPage: (page: T) => void,
@@ -231,7 +208,9 @@ async function rpc<T>(
     /^(workbench\/query|workflow\/config|sales-plan\/|approval\/roles|model\/advice)/.test(
       endpoint,
     );
-  const owner = owned ? (startupScope ? requestOwner : await pageRequestOwner(signal)) : undefined;
+  signal?.throwIfAborted();
+  const owner = owned ? requestOwner : undefined;
+  if (owned && !owner && !startupScope) throw Error('对话尚未连接，请重新连接后再操作。');
   const response = await fetch('/api/gea-proof/' + endpoint, {
     method: 'POST',
     credentials: 'same-origin',
@@ -290,14 +269,13 @@ function query<T>(
 const loadWorkflowAndPeriods = createWorkflowPeriodLoader((signal, startupScope) =>
   rpc('workflow/config', {}, signal, { startupScope }),
 );
-function salesPlanStartupReads(
-  startupScope?: string,
-): Pick<WorkbenchHost['salesPlan'], 'periods' | 'list'> {
+function salesPlanClient(startupScope?: string, detailScope?: string): WorkbenchHost['salesPlan'] {
+  const detailOptions = { startupScope: detailScope };
   return {
     periods: {
       invoke: ({ periodsOnly, forceRefresh, signal, ...input } = {}) =>
         periodsOnly
-          ? query('periods', { ...input, signal })
+          ? query('periods', { ...input, signal }, { startupScope })
           : loadWorkflowAndPeriods(
               (signal) =>
                 query(
@@ -311,38 +289,43 @@ function salesPlanStartupReads(
     },
     list: {
       invoke: ({ forReport, ...input } = {}, onPlanPage) =>
-        forReport ? query('reportList', input) : query('list', input, { onPlanPage, startupScope }),
+        forReport
+          ? query('reportList', input, detailOptions)
+          : query('list', input, { onPlanPage, startupScope }),
     },
-  };
-}
-export const workbenchHost: WorkbenchHost = {
-  salesPlan: {
     draft: {
       invoke: ({ signal, detailLoadId, priority, ...input }) =>
-        rpc('sales-plan/draft', input, signal, { detailLoadId, priority }),
+        rpc('sales-plan/draft', input, signal, {
+          detailLoadId,
+          priority,
+          startupScope: input.draft === undefined ? detailScope : undefined,
+        }),
     },
-    ...salesPlanStartupReads(),
-    detail: { invoke: (input) => query('detail', input) },
-    versions: { invoke: (input) => query('versions', input) },
-    logs: { invoke: (input) => query('logs', input) },
-    versionSkus: { invoke: (input) => query('versionSkus', input) },
+    detail: { invoke: (input) => query('detail', input, detailOptions) },
+    versions: { invoke: (input) => query('versions', input, detailOptions) },
+    logs: { invoke: (input) => query('logs', input, detailOptions) },
+    versionSkus: { invoke: (input) => query('versionSkus', input, detailOptions) },
     skuReview: {
       invoke: ({ signal, detailLoadId, ...query }) =>
         rpc('workbench/query', { kind: 'skuReview', query }, signal, {
+          ...detailOptions,
           detailLoadId,
           priority: 'high',
         }),
     },
     skuQuotes: {
       invoke: ({ signal, ...query }) =>
-        rpc('workbench/query', { kind: 'skuQuotes', query }, signal),
+        rpc('workbench/query', { kind: 'skuQuotes', query }, signal, detailOptions),
     },
-    reportBatch: { invoke: (input) => query('reportBatch', input) },
-    compare: { invoke: (input) => query('compare', input) },
+    reportBatch: { invoke: (input) => query('reportBatch', input, detailOptions) },
+    compare: { invoke: (input) => query('compare', input, detailOptions) },
     action: { invoke: (input) => rpc('sales-plan/action', input) },
     submit: { invoke: (input) => rpc('sales-plan/submit', input) },
     approvalRoles: { invoke: (input) => rpc('approval/roles', {}, input?.signal) },
-  },
+  };
+}
+export const workbenchHost: WorkbenchHost = {
+  salesPlan: salesPlanClient(),
   modelInference: {
     invoke: ({ signal, ...input }) => rpc('model/advice', input, signal),
   },
@@ -439,12 +422,13 @@ export function WorkbenchPage({ t }: { t: Translate }) {
     status?.authenticated && status.salesPlanStartupReads
       ? (status.pageScope ?? undefined)
       : undefined;
+  const detailScope = status?.salesPlanDetailReads ? startupScope : undefined;
   const salesPlanHost = useMemo(
     () => ({
       ...workbenchHost,
-      salesPlan: { ...workbenchHost.salesPlan, ...salesPlanStartupReads(startupScope) },
+      salesPlan: salesPlanClient(startupScope, detailScope),
     }),
-    [startupScope],
+    [startupScope, detailScope],
   );
   const directApiLog = new URLSearchParams(window.location.search).get('view') === 'api-log';
   const [apiLogOpen, setApiLogOpen] = useState(directApiLog);
@@ -519,7 +503,6 @@ export function WorkbenchPage({ t }: { t: Translate }) {
         typeof event.data.owner === 'string'
       ) {
         requestOwner = event.data.owner;
-        requestOwnerEvents.dispatchEvent(new Event('change'));
         setPageConnection({ sessionId: value, owner: event.data.owner });
       }
     };

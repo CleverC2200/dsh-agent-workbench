@@ -47,6 +47,7 @@ export interface WorkbenchPageExecution {
     sessionId: string,
     resourceId: string,
     signal: AbortSignal,
+    fetcher?: typeof fetch,
   ): Promise<PageExecutionConnection>;
   call(
     connection: PageExecutionConnection,

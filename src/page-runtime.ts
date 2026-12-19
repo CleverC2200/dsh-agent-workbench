@@ -608,9 +608,13 @@ export class PageRuntime {
       signal.throwIfAborted();
       return Response.json(value, { headers: { 'cache-control': 'no-store' } });
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       return Response.json(
-        { error: error instanceof Error ? error.message : String(error) },
-        { status: 400, headers: { 'cache-control': 'no-store' } },
+        { error: message },
+        {
+          status: message === 'PAGE_AGENT_NOT_READY' ? 503 : 400,
+          headers: { 'cache-control': 'no-store' },
+        },
       );
     }
   }
