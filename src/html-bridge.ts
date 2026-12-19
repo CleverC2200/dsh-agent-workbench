@@ -39,7 +39,7 @@ export function connectHtmlFrame(
     fontSize: number;
   },
   signal: AbortSignal,
-  failed: (error: unknown) => void,
+  failed: (error: unknown, stage?: 'events' | 'catalog' | 'register' | 'context') => void,
   onConnected?: () => void,
   onConversation?: () => void,
   onQuickQuestions?: (snapshot: unknown) => void,
@@ -119,6 +119,7 @@ export function connectHtmlFrame(
       return;
     clearTimeout(handshake);
     connected = true;
+    if (view) onConnected?.();
     frame.contentWindow?.postMessage({ protocol: 'gea-html-v2', type: 'connect', context }, '*', [
       channel.port2,
     ]);
@@ -127,8 +128,9 @@ export function connectHtmlFrame(
   const attach = (
     connection: PageExecutionConnection,
     ownerSignal: AbortSignal,
-    onFailure: (error: unknown) => void,
+    onFailure: (error: unknown, stage?: 'events' | 'catalog' | 'register' | 'context') => void,
     questions?: (snapshot: unknown) => void,
+    confirm?: (stage: 'events' | 'catalog') => void,
   ) => {
     agent?.stop();
     ownerSignal.throwIfAborted();
@@ -143,16 +145,20 @@ export function connectHtmlFrame(
         parameters,
         AbortSignal.any([running, AbortSignal.timeout(15000)]),
       );
-    const fail = (failure: unknown) => {
+    const fail = (failure: unknown, stage: 'events' | 'catalog' | 'register' | 'context') => {
       if (running.aborted) return;
       stop();
-      onFailure(failure);
+      onFailure(failure, stage);
     };
     const pageBridge = startPageBridgeClient({
       endpoint: 'page-bridge',
-      request: (_endpoint, payload) => request('page-bridge', payload),
+      request: async (_endpoint, payload) => {
+        const response = await request('page-bridge', payload);
+        if (!running.aborted) confirm?.('catalog');
+        return response;
+      },
       closeOnDispose: false,
-      onError: fail,
+      onError: (error) => fail(error, 'catalog'),
       sessionId: connection.sessionId,
       catalog: () => (elements === null ? null : { elements }),
       apply: (args, meta, applySignal) =>
@@ -186,6 +192,7 @@ export function connectHtmlFrame(
       try {
         const events = await request('events', undefined);
         if (running.aborted) return;
+        confirm?.('events');
         for (const event of events) {
           if (event.type === 'invoke') invocations.add(event.id);
           if (event.type === 'cancel') invocations.delete(event.id);
@@ -193,7 +200,7 @@ export function connectHtmlFrame(
         }
         pollTimer = setTimeout(poll, 1000);
       } catch (error) {
-        fail(error);
+        fail(error, 'events');
       }
     };
     function stop() {
@@ -209,6 +216,7 @@ export function connectHtmlFrame(
     }
     agent = { connection, signal: running, stop, questions };
     ownerSignal.addEventListener('abort', stop, { once: true });
+    let syncing: 'register' | 'context' = 'register';
     void (async () => {
       for (const item of registrations.values()) {
         running.throwIfAborted();
@@ -216,12 +224,13 @@ export function connectHtmlFrame(
       }
       if (observation !== undefined) {
         running.throwIfAborted();
+        syncing = 'context';
         await request('context', observation);
         if (!running.aborted)
           questions?.((observation as { quickQuestions?: unknown } | null)?.quickQuestions ?? null);
       }
       if (!running.aborted) void poll();
-    })().catch(fail);
+    })().catch((error) => fail(error, syncing));
     return stop;
   };
   channel.port1.onmessage = async (event) => {
@@ -243,7 +252,7 @@ export function connectHtmlFrame(
       )
         throw Error('PAGE_SESSION_CHANGED');
       if (message.type === 'theme:subscribe') {
-        if (!themeRequested) onConnected?.();
+        if (!view && !themeRequested) onConnected?.();
         themeRequested = true;
         sendTheme();
         return;
@@ -443,8 +452,8 @@ export function connectHtmlFrame(
     attach(
       initial,
       signal,
-      (error) => {
-        failed(error);
+      (error, stage) => {
+        failed(error, stage);
         dispose();
       },
       onQuickQuestions,

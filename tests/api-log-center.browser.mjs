@@ -31,7 +31,7 @@ const ui = await build({
       if(!result.ok)throw Error(result.error);
       return result.value;
     };
-    createRoot(document.getElementById('root')).render(<ApiLogCenter environment="test" request={request} onClose={()=>document.body.dataset.closed='true'}/>);`,
+    createRoot(document.getElementById('root')).render(<ApiLogCenter pageLabel={id=>id==='gea-proof'?'销售计划':id} environment="test"  request={request} onClose={()=>document.body.dataset.closed='true'}/>);`,
     resolveDir: process.cwd(),
     loader: 'tsx',
   },
@@ -42,7 +42,7 @@ const ui = await build({
 });
 const css = await readFile(new URL('../src/workbench/api-log.css', import.meta.url), 'utf8');
 
-async function openCenter(t) {
+async function openCenter(t, connections = []) {
   const upstream = [];
   let center;
   const server = createServer(async (req, res) => {
@@ -91,7 +91,7 @@ async function openCenter(t) {
       try {
         const value =
           endpoint === 'api-log/snapshot'
-            ? center.snapshot()
+            ? { ...center.snapshot(), connections }
             : endpoint === 'api-log/clear'
               ? center.clear()
               : endpoint === 'api-log/replay'
@@ -151,7 +151,7 @@ test('original log page opens Interface, Permission and Agent tabs without issui
     'aria-selected',
     'true',
   );
-  assert.equal(await page.getByRole('tab').count(), 3);
+  assert.equal(await page.getByRole('tab').count(), 4);
   await expect(page.getByRole('heading', { name: '接口日志中心', exact: true })).toBeVisible();
   await page.getByRole('tab', { name: '权限', exact: true }).click();
   await expect(page.getByRole('tabpanel')).toContainText('权限测试暂未接入');
@@ -411,4 +411,53 @@ test('interface definitions stay available for captured calls and catalog entrie
       detail.locator('.gea-api-field-list').getByText(field, { exact: true }),
     ).toBeVisible();
   assert.equal(upstream.length, 1);
+});
+
+test('connection history keeps recovered incidents searchable and copies the first failure with no replay', async (t) => {
+  const at = Date.now();
+  const recovered = {
+    id: crypto.randomUUID(),
+    page: 'gea-proof',
+    trigger: 'open',
+    startedAt: at,
+    steps: [
+      {
+        stage: 'open',
+        at,
+        result: 'retry',
+        code: 'PAGE_AGENT_NOT_READY',
+        status: 503,
+        delayMs: 500,
+      },
+      { stage: 'bind', at: at + 600, result: 'connected' },
+    ],
+  };
+  const { page, upstream } = await openCenter(t, [
+    recovered,
+    { ...recovered, id: crypto.randomUUID(), page: 'inventory-fc', steps: [recovered.steps[1]] },
+  ]);
+  await page.getByRole('tab', { name: '页面连接' }).click();
+  const panel = page.getByRole('tabpanel');
+  await expect(panel.locator('details')).toHaveCount(2);
+  await panel.getByRole('button', { name: '只看发生过失败的连接' }).click();
+  await expect(panel.locator('details')).toHaveCount(1);
+  await expect(panel).toContainText('已自动恢复');
+  await expect(panel).toContainText('智能体尚未就绪');
+  await expect(panel).toContainText('销售计划');
+  const filter = panel.getByRole('textbox');
+  await filter.fill('inventory-fc');
+  await expect(panel.locator('details')).toHaveCount(0);
+  await filter.fill('page_agent_not_ready');
+  await panel.locator('summary').click();
+  await expect(panel).toContainText('HTTP 503');
+  await expect(panel).toContainText('等待 500 ms 后重试');
+  await panel.getByRole('button', { name: '复制诊断' }).click();
+  assert.deepEqual(
+    JSON.parse(await page.evaluate(() => navigator.clipboard.readText())),
+    recovered,
+  );
+  await expect(panel.getByRole('button', { name: /重发/ })).toHaveCount(0);
+  assert.equal(upstream.length, 1);
+  if (process.env.DSH_CONNECTION_EVIDENCE)
+    await page.screenshot({ path: process.env.DSH_CONNECTION_EVIDENCE + '/log.png' });
 });

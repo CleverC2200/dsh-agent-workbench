@@ -46,11 +46,15 @@ export function createPageRequest(fetcher?: typeof fetch) {
         const value = await response.json().catch(() => null);
         throw Object.assign(Error(value?.error ?? 'PAGE_REQUEST_FAILED'), {
           temporaryConnection: true,
+          status: response.status,
         });
       }
       const value = await response.json();
       if (operation !== 'open' && operation !== 'open-view') signal.throwIfAborted();
-      if (!response.ok) throw Error(value.error ?? 'PAGE_REQUEST_FAILED');
+      if (!response.ok)
+        throw Object.assign(Error(value.error ?? 'PAGE_REQUEST_FAILED'), {
+          status: response.status,
+        });
       return value;
     };
     return operation === 'sql' ||

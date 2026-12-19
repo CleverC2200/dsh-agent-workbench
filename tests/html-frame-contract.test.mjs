@@ -52,7 +52,8 @@ window.bind=id=>{mainSession=id;workbench.associateSession(page.id,{sessionId:id
 window.suspend=()=>workbench.forgetSession(page.id);
 window.publishTheme=next=>{snapshot=next;for(const listener of themeListeners)listener();};
 window.themeListenerCount=()=>themeListeners.size;
-mountFramePresentation(ctx,()=>undefined,key=>window.testFrameTranslations?.[key]??key,workbench);
+window.diagnostics=[];
+mountFramePresentation(ctx,()=>undefined,key=>window.testFrameTranslations?.[key]??key,workbench,(_,record)=>window.diagnostics.push(record));
 const root=createRoot(document.getElementById('app'));
 const inputActions={setDraft:text=>{document.querySelector('[aria-label="public draft fixture"]').value=text;window.calls.push({draft:text});},captureInsertion:()=>({start:0,end:0,draftRev:0}),insertText:()=>true,persistDraft:()=>{}};
 function Main(){
@@ -746,6 +747,17 @@ test('an interrupted independent channel reconnects only twice and keeps its rea
   });
   await expect(page.getByRole('button', { name: 'reconnectConversation' })).toBeVisible();
   assert.deepEqual(await page.evaluate(() => opens), ['session-1', 'session-1', 'session-1']);
+  const records = await page.evaluate(() => window.diagnostics);
+  assert.ok(records.some((record) => record.steps.at(-1).stage === 'handshake'));
+  assert.deepEqual(
+    records.at(-1).steps.map((step) => [step.stage, step.result, step.status]),
+    [
+      ['events', 'retry', 503],
+      ['events', 'retry', 503],
+      ['events', 'failed', 503],
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(records), /session-1|read-owner|principal-a|user|token/i);
   await child.evaluate(() => request('still-readable', 'sql'));
   await child.waitForFunction(() =>
     messages.some((m) => m.id === 'still-readable' && m.result?.rows[0].amount === 42),
@@ -795,4 +807,66 @@ test('changing the conversation acquires a distinct read grant for the new sessi
     true,
   );
   assert.deepEqual(errors, []);
+});
+
+test('HTML recovery is confirmed by a successful event poll and preserves the first failure', async (t) => {
+  const { page, child } = await fixture(t, 'inventory-fc', undefined, undefined, true);
+  await child.waitForFunction(() => window.context?.session?.startsWith('view-'));
+  await page.evaluate(() => {
+    window.failEvents = true;
+    window.bind('session-1');
+    window.finishOpen('session-1');
+  });
+  await page.waitForFunction(() =>
+    window.diagnostics.some((record) => record.steps[0].result === 'retry'),
+  );
+  await page.evaluate(() => {
+    window.failEvents = false;
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.diagnostics.at(-1).steps.map((step) => [step.stage, step.result])),
+    )
+    .toEqual([
+      ['events', 'retry'],
+      ['events', 'connected'],
+    ]);
+});
+
+test('native reattachment keeps the first failure until the new channel acknowledges it', async (t) => {
+  const { page, child } = await fixture(
+    t,
+    'gea-proof',
+    `<script>
+ addEventListener('message',({data})=>{if(data?.type==='workbench:session'&&data.owner)window.grant=data});
+ </script>`,
+  );
+  await page.evaluate(() => window.finishOpen('session-1'));
+  await child.waitForFunction(() => !!window.grant);
+  await child.evaluate(() =>
+    parent.postMessage(
+      {
+        ...window.grant,
+        type: 'workbench:disconnected',
+        stage: 'catalog',
+        temporary: true,
+        code: 'NETWORK_ERROR',
+        status: 502,
+        body: 'forbidden',
+      },
+      location.origin,
+    ),
+  );
+  await expect.poll(() => page.evaluate(() => opens.length)).toBe(2);
+  await expect.poll(() => page.evaluate(() => diagnostics.at(-1).steps[0].result)).toBe('retry');
+  await child.evaluate(() =>
+    parent.postMessage({ ...window.grant, type: 'workbench:connected' }, location.origin),
+  );
+  await expect
+    .poll(() => page.evaluate(() => diagnostics.at(-1).steps.map((step) => step.result)))
+    .toEqual(['retry', 'connected']);
+  const record = await page.evaluate(() => diagnostics.at(-1));
+  assert.equal(record.steps[0].code, 'NETWORK_ERROR');
+  assert.equal(record.steps[0].stage, 'catalog');
+  assert.doesNotMatch(JSON.stringify(record), /forbidden|session-1|principal-a|owner-/);
 });

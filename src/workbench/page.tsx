@@ -1,3 +1,4 @@
+import { connectionFailure } from '../page-connection-log.ts';
 import { temporaryConnectionFailure } from '../business-page-connection.ts';
 import { createPageRequest } from '../page-request.ts';
 import {
@@ -463,7 +464,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
     writeSignal: AbortSignal;
   } | null>(null);
   const disconnect = useCallback(
-    (failure: unknown) => {
+    (failure: unknown, stage: 'context' | 'catalog') => {
       if (!pageConnection || requestOwner !== pageConnection.owner) return;
       writeLifetime.current?.abort();
       requestOwner = undefined;
@@ -471,6 +472,8 @@ export function WorkbenchPage({ t }: { t: Translate }) {
       window.parent.postMessage(
         {
           type: 'workbench:disconnected',
+          stage,
+          ...connectionFailure(failure),
           owner: pageConnection.owner,
           sessionId: pageConnection.sessionId,
           temporary: temporaryConnectionFailure(failure),
@@ -624,7 +627,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
           clearInterval(heartbeat);
           return;
         }
-        disconnect(error);
+        disconnect(error, 'context');
       });
     };
     sync();
@@ -638,11 +641,22 @@ export function WorkbenchPage({ t }: { t: Translate }) {
   useEffect(() => {
     if (!sessionId || !owner) return;
 
+    let confirmed = false;
     return startPageBridgeClient({
       endpoint: 'catalog',
-      onError: disconnect,
+      onError: (error) => disconnect(error, 'catalog'),
       closeOnDispose: false,
-      request: (endpoint, payload) => pageRpc(endpoint, { owner, parameters: payload }),
+      request: async <T,>(endpoint: string, payload: object) => {
+        const result = await pageRpc<T>(endpoint, { owner, parameters: payload });
+        if (!confirmed && requestOwner === owner) {
+          confirmed = true;
+          window.parent.postMessage(
+            { type: 'workbench:connected', owner, sessionId },
+            window.location.origin,
+          );
+        }
+        return result;
+      },
       sessionId,
       apply: (args, meta, signal) =>
         new Promise<PageBridgeApplyResult>((resolve) => {

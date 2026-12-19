@@ -19,7 +19,7 @@ import apiLogCss from './workbench/api-log.css';
 const PANEL = 'gea-proof' as MainPanelId,
   INBOX = 'gea-inbox' as MainPanelId,
   API_LOG_PANEL = 'gea-api-log' as MainPanelId;
-export function mountBusinessViews(ctx: Context) {
+export function mountBusinessViews(ctx: Context, pageLabel?: (id: string) => string) {
   ctx.effect(() => ctx.locale.register('geaProof', { zh, en }));
   const t = ctx.locale.bind('geaProof');
   ctx.inject(['businessAccount'], (scope) => {
@@ -106,6 +106,7 @@ export function mountBusinessViews(ctx: Context) {
           <ApiLogCenter
             key={account.scope ?? 'unconfirmed'}
             environment={environment}
+            pageLabel={pageLabel}
             request={request}
             onClose={() => void ctx.agentWorkbench.open(PANEL)}
           />

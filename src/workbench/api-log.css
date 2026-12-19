@@ -833,3 +833,62 @@
   background: var(--api-accent-soft);
   border-radius: 4px;
 }
+.gea-connections {
+  min-height: 0;
+  overflow: auto;
+  padding: 0 16px 16px;
+}
+.gea-connections-heading,
+.gea-connection summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 0;
+}
+.gea-connections time,
+.gea-connection code {
+  font-variant-numeric: tabular-nums;
+}
+.gea-connections-heading strong,
+.gea-connection strong {
+  color: var(--api-ink);
+  font-size: 13px;
+}
+.gea-connection {
+  border-top: 1px solid var(--api-line);
+  overflow-wrap: anywhere;
+}
+.gea-connection summary {
+  cursor: pointer;
+}
+.gea-connection summary::before {
+  content: '›';
+  font-size: 17px;
+  line-height: 1;
+}
+.gea-connection[open] summary::before {
+  transform: rotate(90deg);
+}
+.gea-connection summary strong {
+  min-width: 110px;
+}
+.gea-connection summary span:last-child {
+  margin-left: auto;
+}
+.gea-connection summary:hover {
+  background: #fffafb;
+}
+.gea-connection-details {
+  padding: 12px 16px;
+  background: #f8f9fb;
+}
+.gea-connection-details ol {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  line-height: 2;
+}
+.gea-connection-details .gea-api-code-heading {
+  flex-wrap: wrap;
+  gap: 8px;
+}

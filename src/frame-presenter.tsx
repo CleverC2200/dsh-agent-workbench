@@ -1,3 +1,5 @@
+import { connectionErrorCode, type ConnectionReporter } from './page-connection-log.ts';
+import type { ConnectionStage } from './workbench/api-log-contract.ts';
 import { temporaryConnectionFailure } from './business-page-connection.ts';
 import { ApsTaskDraft, parseApsDraft } from './client/task-inbox.tsx';
 import { insertPageFeedbackDraft } from './page-feedback-draft.ts';
@@ -214,6 +216,7 @@ export function mountFramePresentation(
   resources: () => NativeResourceSelection | undefined,
   t: (key: FrameCopyKey) => string,
   workbench: WorkbenchController,
+  report?: ConnectionReporter,
 ): PageSessionRestore {
   ctx.effect(() => {
     const style = document.createElement('style');
@@ -402,6 +405,7 @@ export function mountFramePresentation(
       selectInterpreter,
       newConversation,
       connectionRetry,
+      pageLink,
       reconnectConversation,
       associateCurrent,
     } = usePageSessionCoordination({
@@ -415,6 +419,7 @@ export function mountFramePresentation(
       currentCwd,
       currentExecution,
       resources,
+      report,
       t,
     });
     const associated =
@@ -651,12 +656,16 @@ export function mountFramePresentation(
       const controller = new AbortController();
       const signal = controller.signal;
       const request = createPageRequest();
-      const open = createPageRequest(retryTransport.current?.(fetch, 75000));
+      const transport = retryTransport.current;
+      const open = createPageRequest(transport?.(fetch, 75000, 'open-view'));
       let close = () => {};
       let dispose = () => {};
       setViewError('');
       const failed = (cause: unknown) => {
-        if (!signal.aborted) setViewError(cause instanceof Error ? cause.message : String(cause));
+        if (!signal.aborted) {
+          transport?.view.failed(cause);
+          setViewError(cause instanceof Error ? cause.message : String(cause));
+        }
       };
       void open('open-view', { pageId: page.id, scope }, signal)
         .then(({ owner }) => {
@@ -668,6 +677,7 @@ export function mountFramePresentation(
             close();
             return;
           }
+          transport?.view.start('handshake');
           const bridge = connectHtmlFrame(
             target,
             {
@@ -680,7 +690,7 @@ export function mountFramePresentation(
             () => ctx.theme.getTheme(),
             signal,
             failed,
-            undefined,
+            () => transport?.view.connected('handshake'),
             () => changeView('split'),
             undefined,
             (value) => {
@@ -750,8 +760,9 @@ export function mountFramePresentation(
           });
       };
       let interrupted = false;
-      const failed = (failure: unknown) => {
+      const failed = (failure: unknown, stage: ConnectionStage = 'bridge') => {
         if (interrupted || !alive()) return;
+        connectionRetry?.link.start(stage);
         interrupted = true;
         void closeConnection();
         disposeReference();
@@ -759,6 +770,7 @@ export function mountFramePresentation(
         setQuickQuestions(null);
         const stop = () => {
           if (!alive()) return;
+          connectionRetry?.link.failed(failure);
           setError(failure instanceof Error ? failure.message : String(failure));
           setConnectionState('failed');
         };
@@ -769,7 +781,7 @@ export function mountFramePresentation(
         )
           return stop();
         setConnectionState('connecting');
-        void connectionRetry.backoff(controller.signal).then((allowed) => {
+        void connectionRetry.backoff(controller.signal, failure).then((allowed) => {
           if (!alive()) return;
           if (allowed) resumeConnection((value) => value + 1);
           else stop();
@@ -778,6 +790,7 @@ export function mountFramePresentation(
       setConnectionState('connecting');
       const setup = connectionTransition.current.then(async () => {
         controller.signal.throwIfAborted();
+        connectionRetry?.link.start('retain');
         reference = ctx.sessions.retain(selection!.sessionId, {
           source: 'agentResourceSelection',
           signal: controller.signal,
@@ -786,6 +799,7 @@ export function mountFramePresentation(
         controller.signal.throwIfAborted();
         if (currentView)
           viewBinding.current = { owner: currentView.owner, session: reference.sessionId };
+        connectionRetry?.link.start('open');
         connection = await currentExecution.open(
           page,
           reference.sessionId,
@@ -810,6 +824,7 @@ export function mountFramePresentation(
               controller.signal,
               failed,
               questions,
+              connectionRetry?.link.confirm,
             );
             setConnectionState('connected');
           } else {
@@ -852,18 +867,33 @@ export function mountFramePresentation(
               event.data &&
               typeof event.data === 'object' &&
               'type' in event.data &&
-              event.data.type === 'workbench:disconnected' &&
+              (event.data.type === 'workbench:disconnected' ||
+                event.data.type === 'workbench:connected') &&
               'owner' in event.data &&
               'sessionId' in event.data &&
-              'temporary' in event.data &&
               connection &&
               event.data.owner === connection.owner &&
               event.data.sessionId === connection.sessionId
             ) {
+              if (event.data.type === 'workbench:connected') {
+                if (!interrupted) connectionRetry?.link.confirm('catalog');
+                return;
+              }
+              const code =
+                'code' in event.data && typeof event.data.code === 'string'
+                  ? connectionErrorCode(Error(event.data.code))
+                  : 'PAGE_CONNECTION_LOST';
+              const stage =
+                'stage' in event.data &&
+                (event.data.stage === 'catalog' || event.data.stage === 'context')
+                  ? event.data.stage
+                  : 'bridge';
               failed(
-                Object.assign(Error('PAGE_CONNECTION_LOST'), {
-                  temporaryConnection: event.data.temporary === true,
+                Object.assign(Error(code), {
+                  temporaryConnection: 'temporary' in event.data && event.data.temporary === true,
+                  status: 'status' in event.data ? event.data.status : undefined,
                 }),
+                stage,
               );
               return;
             }
@@ -886,6 +916,7 @@ export function mountFramePresentation(
           );
           if (connectionRetry) setConnectionState('connected');
         }
+        connectionRetry?.link.start('bind');
         disposeReference = interaction.bindFrame({
           mode: 'business',
           frame: target,
@@ -896,10 +927,12 @@ export function mountFramePresentation(
           tool: connection.binding.tool,
           owner: connection.owner,
         });
+        connectionRetry?.link.connected('bind');
         setError('');
       });
       connectionTransition.current = setup.catch((failure) => {
         if (alive()) {
+          connectionRetry?.link.failed(failure);
           setError(failure instanceof Error ? failure.message : String(failure));
           setConnectionState('failed');
           void closeConnection();
@@ -955,6 +988,7 @@ export function mountFramePresentation(
       )
         return;
       const controller = new AbortController();
+      pageLink?.start('retain');
       const reference = ctx.sessions.retain(selection!.sessionId, {
         source: 'agentResourceSelection',
         signal: controller.signal,
@@ -963,6 +997,7 @@ export function mountFramePresentation(
       void reference.ready
         .then(() => {
           controller.signal.throwIfAborted();
+          pageLink?.start('bind');
           unbind = interaction.bindFrame({
             mode: 'quote',
             frame: frame.current!,
@@ -973,17 +1008,29 @@ export function mountFramePresentation(
               ctx.sessions.retainInfo(reference.sessionId).getSnapshot().retainedBy.mainView !==
               undefined,
           });
+          pageLink?.connected('bind');
         })
         .catch((failure) => {
-          if (!controller.signal.aborted)
+          if (!controller.signal.aborted) {
+            pageLink?.failed(failure);
             setError(failure instanceof Error ? failure.message : String(failure));
+          }
         });
       return () => {
         controller.abort();
         unbind();
         reference.release();
       };
-    }, [page.resourceId, associated, session?.openState, selection, inputActions, loaded, title]);
+    }, [
+      page.resourceId,
+      associated,
+      session?.openState,
+      selection,
+      inputActions,
+      loaded,
+      title,
+      pageLink,
+    ]);
     const conversationDisconnected =
       connectionRetry &&
       error &&
@@ -1310,6 +1357,7 @@ export function mountFramePresentation(
     ctx,
     workbench,
     identity: () => execution?.identity.getSnapshot(),
+    report,
   });
 }
 
