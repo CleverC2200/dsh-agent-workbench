@@ -3924,7 +3924,7 @@ const RegionalApprovalWorkbench: React.FC<{
                           if (record.members)
                             return (
                               <GroupSkuSummary
-                                key={`${record.tableRowId}:${liveStageFilter ?? 'all'}`}
+                                key={`${inputSessionId ?? 'view'}:${record.tableRowId}:${liveStageFilter ?? 'all'}`}
                                 members={record.members.map((member) => ({
                                   ...member,
                                   versionId:

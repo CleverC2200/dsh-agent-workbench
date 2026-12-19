@@ -235,7 +235,13 @@ function QuickQuestionFixture(){
  return <WorkbenchHostProvider value={host}><div style={{display:'flex',height:'100%'}}><div className="gea-original-workbench" style={{width:'75%',height:'100%'}}><Workbench stateScope="local-render" t={translate} onContextChange={observe} approvalStages={[approvalRole]} liveActionsEnabled/></div><aside style={{width:'25%',padding:12,boxSizing:'border-box'}}><QuickQuestionsContext.Provider value={snapshot}><QuickQuestions onFill={setDraft}/></QuickQuestionsContext.Provider><textarea aria-label="Agent输入框" value={draft} onChange={event=>setDraft(event.target.value)}/></aside></div></WorkbenchHostProvider>;
 }
 let session={conversationId:null};
-window.setSession=value=>{session=value;renderWorkbench()};
+let writeConnection;
+window.setSession=value=>{
+ writeConnection?.abort();
+ writeConnection=value.conversationId ? new AbortController() : undefined;
+ session={...value,writeSignal:writeConnection?.signal};
+ renderWorkbench()
+};
 const renderWorkbench=toolCall=>root.render(<WorkbenchSessionProvider value={session}>{comparison?.startsWith('quick-') ? <QuickQuestionFixture/> : <WorkbenchHostProvider value={host}><div className="gea-original-workbench"><Workbench stateScope="local-render" t={translate} onContextChange={context=>{window.approvalContext=context}} approvalStages={[approvalRole]} onSubmitBatch={(items)=>{window.approvalItems=items}} toolCall={toolCall} automaticAnalysisEnabled={comparison==='shared-list-analysis'} liveActionsEnabled/></div></WorkbenchHostProvider>}</WorkbenchSessionProvider>);
 window.selectOverviewRows=targets=>renderWorkbench({toolCallId:crypto.randomUUID(),command:{kind:'select',targets}});
 renderWorkbench();
@@ -1168,6 +1174,10 @@ test('temporary disconnection keeps unsaved grouped quantities without changing 
   await page.evaluate(() => window.setSession({ conversationId: 'chat-a' }));
   await expect(input).toBeEnabled();
   await expect(input).toHaveValue('92');
+  await page.waitForTimeout(650);
+  assert.equal(await page.evaluate(() => window.savedDrafts.length), 0);
+  await input.fill('94');
+  await expect.poll(() => page.evaluate(() => window.savedDrafts.length)).toBe(2);
 });
 
 test(
@@ -1633,6 +1643,21 @@ test(
     assert.deepEqual(await page.evaluate(() => window.writes), []);
   },
 );
+
+test('switching conversation cancels pending single-plan draft saves', async (t) => {
+  const { page } = await openWorkbench(t, false, 'integer');
+  await page.evaluate(() => window.setSession({ conversationId: 'chat-a' }));
+  await page
+    .getByRole('button', { name: /宝阳销售组/ })
+    .first()
+    .click();
+  const input = page.getByRole('spinbutton', { name: '确认计划量 1001', exact: true }).first();
+  await expect(input).toBeEnabled();
+  await input.fill('555');
+  await page.evaluate(() => window.setSession({ conversationId: 'chat-b' }));
+  await page.waitForTimeout(650);
+  assert.equal(await page.evaluate(() => window.savedDrafts.length), 0);
+});
 
 test(
   'monthly confirmation rounds visible values and persisted deltas while viewing remains read-only',

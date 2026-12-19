@@ -1,3 +1,4 @@
+import { scheduleDraftSave } from './scheduleDraftSave.ts';
 import { useBusinessSurfaceSession } from '../../session-context.tsx';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Input, Spin } from '@arco-design/web-react';
@@ -54,7 +55,7 @@ export function GroupSkuSummary(props: {
   onValidityChange: (invalid: boolean) => void;
   t: TFunction;
 }) {
-  const { writeUnavailableReason } = useBusinessSurfaceSession();
+  const { writeUnavailableReason, writeSignal } = useBusinessSurfaceSession();
   const { members, approvalRole, pendingValues, skusByPlan, t } = props;
   const { salesPlan } = useWorkbenchHost();
   const latest = useRef(props);
@@ -64,7 +65,11 @@ export function GroupSkuSummary(props: {
   const [draftReadFailed, setDraftReadFailed] = useState(false);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [editingSku, setEditingSku] = useState<{ code: string; quantity: string }>();
-  const [save, setSave] = useState<{ values: PendingValues; revision: number }>();
+  const [save, setSave] = useState<{
+    values: PendingValues;
+    revision: number;
+    writeSignal?: AbortSignal;
+  }>();
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -143,59 +148,58 @@ export function GroupSkuSummary(props: {
 
   useEffect(() => {
     if (!save) return;
-    const controller = new AbortController();
     setSaveState('saving');
     const context = latest.current;
-    const timer = setTimeout(() => {
-      void Promise.all(
-        Object.entries(save.values).map(async ([planId, values]) => {
-          const plan = context.members.find((row) => row.planId === planId);
-          const detail = context.detailsByPlan[planId];
-          if (!plan || !detail || !context.editablePlans.has(planId))
-            throw new Error('GROUP_PLAN_READ_ONLY');
-          const snapshot = salesPlanDraftSnapshot(plan, detail);
-          if (!snapshot) throw new Error('STALE_GROUP_PLAN');
-          const adjustments = detail.skus.flatMap((sku) => {
-            const value = values[String(sku.skuCode)];
-            if (value === undefined) return [];
-            const baseline =
-              salesPlanEditableQuantity(sku, plan.status, plan.planTypeCode, approvalRole) ??
-              String(sku.qty);
-            const adjustQty = subtractExactDecimals(value, baseline);
-            const keepManualZero = plan.orderType === 'Z' && approvalRole === 'region';
-            return !keepManualZero && /^-?0(?:\.0+)?$/.test(adjustQty)
-              ? []
-              : [{ skuCode: String(sku.skuCode), adjustQty }];
+    return scheduleDraftSave(
+      save.writeSignal,
+      () => setSaveState('failed'),
+      (signal) => {
+        return Promise.all(
+          Object.entries(save.values).map(async ([planId, values]) => {
+            const plan = context.members.find((row) => row.planId === planId);
+            const detail = context.detailsByPlan[planId];
+            if (!plan || !detail || !context.editablePlans.has(planId))
+              throw new Error('GROUP_PLAN_READ_ONLY');
+            const snapshot = salesPlanDraftSnapshot(plan, detail);
+            if (!snapshot) throw new Error('STALE_GROUP_PLAN');
+            const adjustments = detail.skus.flatMap((sku) => {
+              const value = values[String(sku.skuCode)];
+              if (value === undefined) return [];
+              const baseline =
+                salesPlanEditableQuantity(sku, plan.status, plan.planTypeCode, approvalRole) ??
+                String(sku.qty);
+              const adjustQty = subtractExactDecimals(value, baseline);
+              const keepManualZero = plan.orderType === 'Z' && approvalRole === 'region';
+              return !keepManualZero && /^-?0(?:\.0+)?$/.test(adjustQty)
+                ? []
+                : [{ skuCode: String(sku.skuCode), adjustQty }];
+            });
+            const draft: SalesPlanLocalDraft = {
+              planId,
+              versionId: plan.versionId,
+              status: plan.status,
+              sourceSnapshot: snapshot,
+              adjustments,
+              remark: storedDrafts.current[planId]?.remark ?? '',
+              ...(approvalRole ? { role: approvalRole } : {}),
+            };
+            await salesPlan.draft!.invoke({
+              planId,
+              versionId: plan.versionId,
+              approvalRole,
+              draft,
+              signal,
+            });
+          }),
+        )
+          .then(() => {
+            if (!signal.aborted) setSaveState('saved');
+          })
+          .catch(() => {
+            if (!signal.aborted) setSaveState('failed');
           });
-          const draft: SalesPlanLocalDraft = {
-            planId,
-            versionId: plan.versionId,
-            status: plan.status,
-            sourceSnapshot: snapshot,
-            adjustments,
-            remark: storedDrafts.current[planId]?.remark ?? '',
-            ...(approvalRole ? { role: approvalRole } : {}),
-          };
-          await salesPlan.draft!.invoke({
-            planId,
-            versionId: plan.versionId,
-            approvalRole,
-            draft,
-            signal: controller.signal,
-          });
-        }),
-      )
-        .then(() => {
-          if (!controller.signal.aborted) setSaveState('saved');
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setSaveState('failed');
-        });
-    }, 500);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
+      },
+    );
   }, [salesPlan, save, approvalRole]);
 
   const sources = useMemo(
@@ -286,7 +290,9 @@ export function GroupSkuSummary(props: {
               size="small"
               disabled={Boolean(writeUnavailableReason)}
               onClick={() =>
-                setSave((value) => (value ? { ...value, revision: value.revision + 1 } : value))
+                setSave((value) =>
+                  value ? { ...value, writeSignal, revision: value.revision + 1 } : value,
+                )
               }
             >
               {text('allocationRetry')}
@@ -428,6 +434,7 @@ export function GroupSkuSummary(props: {
                                 setSave((current) => ({
                                   values: { ...current?.values, ...next },
                                   revision: (current?.revision ?? 0) + 1,
+                                  writeSignal,
                                 }));
                               }}
                             />

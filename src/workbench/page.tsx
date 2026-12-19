@@ -456,18 +456,23 @@ export function WorkbenchPage({ t }: { t: Translate }) {
     status?.pageScope,
   ]);
   const [statusError, setError] = useState('');
-  const [pageConnection, setPageConnection] = useState<{ sessionId: string; owner: string } | null>(
-    null,
-  );
+  const writeLifetime = useRef<AbortController>();
+  const [pageConnection, setPageConnection] = useState<{
+    sessionId: string;
+    owner: string;
+    writeSignal: AbortSignal;
+  } | null>(null);
   const disconnect = useCallback(
     (failure: unknown) => {
       if (!pageConnection || requestOwner !== pageConnection.owner) return;
+      writeLifetime.current?.abort();
       requestOwner = undefined;
       setPageConnection(null);
       window.parent.postMessage(
         {
           type: 'workbench:disconnected',
-          ...pageConnection,
+          owner: pageConnection.owner,
+          sessionId: pageConnection.sessionId,
           temporary: temporaryConnectionFailure(failure),
         },
         window.location.origin,
@@ -507,6 +512,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
         return;
       const value = event.data.sessionId;
       if (value === null) {
+        writeLifetime.current?.abort();
         requestOwner = undefined;
         setPageConnection(null);
       } else if (
@@ -514,13 +520,21 @@ export function WorkbenchPage({ t }: { t: Translate }) {
         /^session-[0-9a-f-]{36}$/.test(value) &&
         typeof event.data.owner === 'string'
       ) {
+        if (requestOwner === event.data.owner) return;
+        writeLifetime.current?.abort();
+        writeLifetime.current = new AbortController();
         requestOwner = event.data.owner;
-        setPageConnection({ sessionId: value, owner: event.data.owner });
+        setPageConnection({
+          sessionId: value,
+          owner: event.data.owner,
+          writeSignal: writeLifetime.current.signal,
+        });
       }
     };
     window.addEventListener('message', onMessage);
     return () => {
       window.removeEventListener('message', onMessage);
+      writeLifetime.current?.abort();
       requestOwner = undefined;
     };
   }, []);
@@ -699,7 +713,13 @@ export function WorkbenchPage({ t }: { t: Translate }) {
         />
       ) : (
         <section className="gea-center-surface" aria-label="插件内容">
-          <WorkbenchSessionProvider value={{ conversationId: sessionId, writeUnavailableReason }}>
+          <WorkbenchSessionProvider
+            value={{
+              conversationId: sessionId,
+              writeUnavailableReason,
+              writeSignal: pageConnection?.writeSignal,
+            }}
+          >
             <div className="gea-original-workbench">
               {resubmit?.pending && !resubmit.visible && (
                 <Alert
