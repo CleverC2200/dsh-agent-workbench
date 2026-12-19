@@ -477,6 +477,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
   );
   const sessionId = pageConnection?.sessionId ?? null;
   const owner = pageConnection?.owner;
+  const writeUnavailableReason = sessionId ? undefined : writeUnavailable;
   useEffect(() => {
     if (!businessStatus) return;
     window.parent.postMessage(
@@ -698,7 +699,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
         />
       ) : (
         <section className="gea-center-surface" aria-label="插件内容">
-          <WorkbenchSessionProvider value={{ conversationId: sessionId }}>
+          <WorkbenchSessionProvider value={{ conversationId: sessionId, writeUnavailableReason }}>
             <div className="gea-original-workbench">
               {resubmit?.pending && !resubmit.visible && (
                 <Alert
@@ -729,7 +730,6 @@ export function WorkbenchPage({ t }: { t: Translate }) {
                   currentUserId={status.user?.id}
                   approvalStages={salesPlanStagesForRoles(status.roles)}
                   liveActionsEnabled={true}
-                  writeUnavailableReason={sessionId ? undefined : writeUnavailable}
                   onSubmitBatch={(items) =>
                     setResubmit((current) =>
                       current?.pending
@@ -761,6 +761,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
           visible={resubmit.visible && !apiLogOpen}
           onPendingChange={updateResubmitPending}
           client={resubmitClient}
+          writeUnavailableReason={writeUnavailableReason}
           connected={status?.resubmitConnected === true}
           unavailableReason={status?.resubmitUnavailableReason}
           t={locale.t.bind(locale)}

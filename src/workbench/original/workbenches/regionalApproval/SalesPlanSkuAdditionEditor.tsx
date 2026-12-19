@@ -1,3 +1,4 @@
+import { useBusinessSurfaceSession } from '../../session-context.tsx';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { TFunction } from 'i18next';
 import type {
@@ -31,6 +32,7 @@ export function SalesPlanSkuAdditionEditor({
   onQuote: (quote: GeaSalesPlanSkuQuote) => void;
   t: TFunction;
 }) {
+  const { writeUnavailableReason } = useBusinessSurfaceSession();
   const id = useId();
   const codeInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -109,7 +111,7 @@ export function SalesPlanSkuAdditionEditor({
               setCode(event.target.value);
               setError('');
             }}
-            disabled={busy}
+            disabled={busy || Boolean(writeUnavailableReason)}
           />
         </label>
         <label htmlFor={id + '-qty'}>
@@ -126,10 +128,10 @@ export function SalesPlanSkuAdditionEditor({
               setQty(event.target.value);
               setError('');
             }}
-            disabled={busy}
+            disabled={busy || Boolean(writeUnavailableReason)}
           />
         </label>
-        <button type="submit" disabled={busy}>
+        <button type="submit" disabled={busy || Boolean(writeUnavailableReason)}>
           {label(busy ? 'loading' : 'title')}
         </button>
       </form>
@@ -147,7 +149,7 @@ export function SalesPlanSkuAdditionEditor({
               <span>{quotes[item.skuCode]?.price ?? label('missingPrice')}</span>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || Boolean(writeUnavailableReason)}
                 onClick={() => {
                   setCode(item.skuCode);
                   setQty(item.qty);
@@ -158,7 +160,7 @@ export function SalesPlanSkuAdditionEditor({
               </button>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || Boolean(writeUnavailableReason)}
                 onClick={() => onChange(additions.filter((row) => row.skuCode !== item.skuCode))}
               >
                 {label('remove')}

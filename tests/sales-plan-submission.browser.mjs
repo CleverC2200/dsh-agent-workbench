@@ -48,7 +48,9 @@ const client={
  action:{invoke:async(request)=>{window.actions.push(request);if(completionScenarios.includes(scenario)){if(['dms-unknown-complete','pending-check','pending-version'].includes(scenario))throw new TypeError('connection closed');return {planId:request.planId,versionId:request.versionId,fromStatus:4,toStatus:scenario==='dms-progressed'?5:10,approvalRole:'category',approvedRoles:['region','province','area','category'],requestId:request.requestId,traceId:'fixture',replayed:false};}if(['readback','readback-mixed'].includes(scenario))return {planId:request.planId,versionId:request.versionId,fromStatus:1,toStatus:2,approvalRole:'region',requestId:request.requestId,traceId:'fixture',replayed:false};if(['dms','unknown'].includes(scenario))throw new BackendHttpError({method:'POST',path:'/actions',status:502,body:scenario==='dms'?{error:'GEA_HTTP_502：'+dmsRejection,details:{upstreamCode:'SALES_PLAN_DMS_WRITEBACK_FAILED',retryable:false,requestId:'dms-rejected'}}:{error:'GEA_HTTP_502',details:{}}});if(scenario==='permission')throw new BackendHttpError({method:'POST',path:'/actions',status:403,body:{error:'denied'}});throw Error('fixture-refusal');}},
  submit:{invoke:async(request)=>{window.submissions.push(request);if(scenario==='resubmit-unknown')throw new TypeError('connection closed');throw Error('fixture-refusal');}},
 };
-createRoot(document.getElementById('root')).render(<RegionalApprovalResubmitDialog items={items} client={client} connected={!['channel','signed-out-source'].includes(scenario)} unavailableReason={query.get('reason')??undefined} t={i18n.t.bind(i18n)} onRefresh={(ids)=>window.refreshes.push(ids)} onClose={(pending)=>window.closedPending=pending} onPendingChange={(pending,message)=>{window.pending=pending;window.pendingMessage=message}} onSucceeded={()=>{}} onCompleted={(outcomes)=>window.outcomes.push(outcomes)} />);
+const root=createRoot(document.getElementById('root'));
+window.setWriteBlock=writeUnavailableReason=>root.render(<RegionalApprovalResubmitDialog writeUnavailableReason={writeUnavailableReason} items={items} client={client} connected={!['channel','signed-out-source'].includes(scenario)} unavailableReason={query.get('reason')??undefined} t={i18n.t.bind(i18n)} onRefresh={(ids)=>window.refreshes.push(ids)} onClose={(pending)=>window.closedPending=pending} onPendingChange={(pending,message)=>{window.pending=pending;window.pendingMessage=message}} onSucceeded={()=>{}} onCompleted={(outcomes)=>window.outcomes.push(outcomes)} />);
+window.setWriteBlock();
 `,
   },
   bundle: true,
@@ -104,6 +106,18 @@ async function openConfirmation(t, scenario, { language = 'zh-CN', reason, block
     ).toBeEnabled();
   return { page, dialog };
 }
+
+test('a confirmation already open cannot submit during disconnection or replay after recovery', async (t) => {
+  const { page, dialog } = await openConfirmation(t, 'approve');
+  const submit = dialog.getByRole('button', { name: '确认提交', exact: true });
+  await dialog.getByLabel('批量审批备注').fill('保留');
+  await page.evaluate(() => window.setWriteBlock('offline'));
+  await expect(submit).toBeDisabled();
+  await page.evaluate(() => window.setWriteBlock());
+  await expect(submit).toBeEnabled();
+  await expect(dialog.getByLabel('批量审批备注')).toHaveValue('保留');
+  assert.equal(await page.evaluate(() => window.actions.length + window.submissions.length), 0);
+});
 
 for (const scenario of ['approve', 'mixed'])
   test(

@@ -1,3 +1,4 @@
+import { useBusinessSurfaceSession } from '../../session-context.tsx';
 import {
   isPlanQuantityInput,
   roundPlanQuantity,
@@ -97,6 +98,7 @@ export function InlineSkuDetails({
     collection?: { id: string; label: string; members: string[] },
   ) => void;
 }) {
+  const { writeUnavailableReason } = useBusinessSurfaceSession();
   const { salesPlan } = useWorkbenchHost();
   const skuRows = useRef(new Map<string, HTMLTableRowElement>());
   const [skus, setSkus] = useState<GeaSalesPlanSku[]>();
@@ -655,6 +657,8 @@ export function InlineSkuDetails({
                           {canEdit ? (
                             <div className={styles.quantityCell}>
                               <Input
+                                title={writeUnavailableReason}
+                                disabled={Boolean(writeUnavailableReason)}
                                 className={styles.quantityInput}
                                 type="number"
                                 step={1}
@@ -709,6 +713,7 @@ export function InlineSkuDetails({
                                     {tr('draft.failedShort')}
                                   </span>
                                   <button
+                                    disabled={Boolean(writeUnavailableReason)}
                                     type="button"
                                     className={styles.draftRetry}
                                     onClick={() => setSaveRetry((value) => value + 1)}

@@ -153,6 +153,7 @@ export function RegionalApprovalResubmitDialog({
   items,
   client,
   connected,
+  writeUnavailableReason,
   unavailableReason,
   visible = true,
   onPendingChange,
@@ -165,6 +166,7 @@ export function RegionalApprovalResubmitDialog({
   items: readonly SalesPlanSubmissionItem[];
   client: SubmissionClient;
   connected: boolean;
+  writeUnavailableReason?: string;
   unavailableReason?: NativeBusinessStatus['resubmitUnavailableReason'];
   visible?: boolean;
   onPendingChange?: (pending: boolean, message: string) => void;
@@ -448,6 +450,7 @@ export function RegionalApprovalResubmitDialog({
     }
   };
   const submit = async () => {
+    if (writeUnavailableReason) return;
     if (!rows || submitting.current || !actionable || (initial && !valid)) return;
     submitting.current = true;
     setAttempted(true);
@@ -714,7 +717,14 @@ export function RegionalApprovalResubmitDialog({
           <Button
             type="primary"
             loading={busy}
-            disabled={serviceBlocked || !rows || (initial && !valid) || !actionable}
+            title={writeUnavailableReason}
+            disabled={
+              Boolean(writeUnavailableReason) ||
+              serviceBlocked ||
+              !rows ||
+              (initial && !valid) ||
+              !actionable
+            }
             onClick={() => void submit()}
           >
             {tr(

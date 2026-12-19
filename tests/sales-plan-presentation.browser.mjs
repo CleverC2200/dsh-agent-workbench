@@ -23,6 +23,7 @@ import {reportBatchFixture} from './tests/helpers/sales-plan-report.mjs';
 import Workbench from './src/workbench/original/workbenches/regionalApproval/RegionalApprovalWorkbench.tsx';
 import {QuickQuestions,QuickQuestionsContext} from './src/company/quick-questions-view.tsx';
 import { InlineSkuDetails } from './src/workbench/original/workbenches/regionalApproval/InlineSkuDetails.tsx';
+import { WorkbenchSessionProvider } from './src/workbench/original/session-context.tsx';
 import { WorkbenchHostProvider } from './src/workbench/original/bridge.ts';
 const i18n=i18next.createInstance();
 await i18n.init({lng:'zh-CN',resources:{'zh-CN':{translation:{common:zh}}},interpolation:{escapeValue:false}});
@@ -233,7 +234,9 @@ function QuickQuestionFixture(){
  const observe=React.useCallback(context=>{window.quickQuestionSnapshot=context.quickQuestions;setSnapshot(context.quickQuestions)},[]);
  return <WorkbenchHostProvider value={host}><div style={{display:'flex',height:'100%'}}><div className="gea-original-workbench" style={{width:'75%',height:'100%'}}><Workbench stateScope="local-render" t={translate} onContextChange={observe} approvalStages={[approvalRole]} liveActionsEnabled/></div><aside style={{width:'25%',padding:12,boxSizing:'border-box'}}><QuickQuestionsContext.Provider value={snapshot}><QuickQuestions onFill={setDraft}/></QuickQuestionsContext.Provider><textarea aria-label="Agent输入框" value={draft} onChange={event=>setDraft(event.target.value)}/></aside></div></WorkbenchHostProvider>;
 }
-const renderWorkbench=toolCall=>root.render(comparison?.startsWith('quick-') ? <QuickQuestionFixture/> : <WorkbenchHostProvider value={host}><div className="gea-original-workbench"><Workbench stateScope="local-render" t={translate} onContextChange={context=>{window.approvalContext=context}} approvalStages={[approvalRole]} onSubmitBatch={(items)=>{window.approvalItems=items}} toolCall={toolCall} automaticAnalysisEnabled={comparison==='shared-list-analysis'} liveActionsEnabled/></div></WorkbenchHostProvider>);
+let session={conversationId:null};
+window.setSession=value=>{session=value;renderWorkbench()};
+const renderWorkbench=toolCall=>root.render(<WorkbenchSessionProvider value={session}>{comparison?.startsWith('quick-') ? <QuickQuestionFixture/> : <WorkbenchHostProvider value={host}><div className="gea-original-workbench"><Workbench stateScope="local-render" t={translate} onContextChange={context=>{window.approvalContext=context}} approvalStages={[approvalRole]} onSubmitBatch={(items)=>{window.approvalItems=items}} toolCall={toolCall} automaticAnalysisEnabled={comparison==='shared-list-analysis'} liveActionsEnabled/></div></WorkbenchHostProvider>}</WorkbenchSessionProvider>);
 window.selectOverviewRows=targets=>renderWorkbench({toolCallId:crypto.randomUUID(),command:{kind:'select',targets}});
 renderWorkbench();
 `,
@@ -1145,6 +1148,26 @@ test('无可读计划不显示版本对比，只读来源仍能查看当前明�
     });
   await expect(page.getByRole('dialog')).toHaveCount(0);
   assert.deepEqual(await page.evaluate(() => window.writes), []);
+});
+
+test('temporary disconnection keeps unsaved grouped quantities without changing row permissions', async (t) => {
+  const { page, groupBox } = await openWorkbench(t, true, 'inline');
+  await page.evaluate(() => window.setSession({ conversationId: 'chat-a' }));
+  await groupBox.locator('xpath=ancestor::tr').getByRole('button').first().click();
+  const input = page
+    .getByTestId('regional-approval-group-sku-summary')
+    .first()
+    .getByRole('spinbutton', { name: '确认计划量 1001', exact: true });
+  await expect(input).toBeEnabled();
+  await input.fill('92');
+  await page.evaluate(() =>
+    window.setSession({ conversationId: null, writeUnavailableReason: 'offline' }),
+  );
+  await expect(input).toBeDisabled();
+  await expect(input).toHaveValue('92');
+  await page.evaluate(() => window.setSession({ conversationId: 'chat-a' }));
+  await expect(input).toBeEnabled();
+  await expect(input).toHaveValue('92');
 });
 
 test(

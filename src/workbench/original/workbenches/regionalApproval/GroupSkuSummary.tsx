@@ -1,3 +1,4 @@
+import { useBusinessSurfaceSession } from '../../session-context.tsx';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Input, Spin } from '@arco-design/web-react';
 import type { TFunction } from 'i18next';
@@ -53,6 +54,7 @@ export function GroupSkuSummary(props: {
   onValidityChange: (invalid: boolean) => void;
   t: TFunction;
 }) {
+  const { writeUnavailableReason } = useBusinessSurfaceSession();
   const { members, approvalRole, pendingValues, skusByPlan, t } = props;
   const { salesPlan } = useWorkbenchHost();
   const latest = useRef(props);
@@ -282,6 +284,7 @@ export function GroupSkuSummary(props: {
           action={
             <Button
               size="small"
+              disabled={Boolean(writeUnavailableReason)}
               onClick={() =>
                 setSave((value) => (value ? { ...value, revision: value.revision + 1 } : value))
               }
@@ -375,6 +378,8 @@ export function GroupSkuSummary(props: {
                         <SkuQuantityAmount quantity={row.qty} amount={row.amount}>
                           {editable ? (
                             <Input
+                              title={writeUnavailableReason}
+                              disabled={Boolean(writeUnavailableReason)}
                               type="number"
                               step={1}
                               size="small"

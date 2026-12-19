@@ -2,6 +2,7 @@ import React, { createContext, useContext } from 'react';
 
 export interface WorkbenchSession {
   conversationId: string | null;
+  writeUnavailableReason?: string;
   startAnalysis?: () => void;
   preparingAnalysis?: boolean;
 }

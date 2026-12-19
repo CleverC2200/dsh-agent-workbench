@@ -378,7 +378,6 @@ const RegionalApprovalWorkbench: React.FC<{
     conversationId: string | null,
   ) => void;
   liveActionsEnabled?: boolean;
-  writeUnavailableReason?: string;
   automaticAnalysisEnabled?: boolean;
   currentUserId?: string;
   onSubmitBatch?: (items: readonly SalesPlanSubmissionItem[]) => void;
@@ -400,7 +399,6 @@ const RegionalApprovalWorkbench: React.FC<{
   t,
   onContextChange,
   liveActionsEnabled = false,
-  writeUnavailableReason,
   automaticAnalysisEnabled = false,
   onSubmitBatch,
   submissionOutcomes,
@@ -416,7 +414,16 @@ const RegionalApprovalWorkbench: React.FC<{
   const queryClient = salesPlan;
   const detailClient = salesPlan;
   const liveActionClient = salesPlan;
-  const { conversationId } = useBusinessSurfaceSession();
+  const { conversationId, writeUnavailableReason } = useBusinessSurfaceSession();
+  const lastInputSession = useRef<{ scope: typeof stateScope; id: string }>();
+  useEffect(() => {
+    if (conversationId) lastInputSession.current = { scope: stateScope, id: conversationId };
+  }, [conversationId, stateScope]);
+  const inputSessionId =
+    conversationId ??
+    (lastInputSession.current && lastInputSession.current.scope === stateScope
+      ? lastInputSession.current.id
+      : null);
   const scopedState = getAssistantSurfaceWorkbenchScope(stateScope);
   const [initialState] = useState<PersistedApprovalWorkbenchState>(() => {
     const saved = readAssistantSurfaceState<
@@ -3256,14 +3263,13 @@ const RegionalApprovalWorkbench: React.FC<{
       role: canResubmit
         ? draftRoleFor(row)
         : (editableRole?.candidate ?? liveStageFilter ?? roleStages[0]),
-      canEdit:
-        !writeUnavailableReason &&
-        Boolean(editableRole || actionContextAllowsEdit || returnedDraftEditable || canResubmit),
+      canEdit: Boolean(
+        editableRole || actionContextAllowsEdit || returnedDraftEditable || canResubmit,
+      ),
       canAdd:
-        !writeUnavailableReason &&
-        (canResubmit ||
-          (!returned &&
-            Boolean(submitActions?.some((action) => action === 'APPROVE' || action === 'REJECT')))),
+        canResubmit ||
+        (!returned &&
+          Boolean(submitActions?.some((action) => action === 'APPROVE' || action === 'REJECT'))),
     };
   };
 
@@ -3279,8 +3285,8 @@ const RegionalApprovalWorkbench: React.FC<{
     for (const [planId, values] of Object.entries(changes)) {
       const row = liveRows.find((plan) => plan.planId === planId);
       if (!row) continue;
-      if (conversationId) {
-        const key = liveInputKey(conversationId, planId, row.versionId, inlineSkuAccess(row).role);
+      if (inputSessionId) {
+        const key = liveInputKey(inputSessionId, planId, row.versionId, inlineSkuAccess(row).role);
         setViewState((current) => ({
           ...current,
           liveInputs: { ...current.liveInputs, [key]: { ...current.liveInputs?.[key], ...values } },
@@ -4010,9 +4016,9 @@ const RegionalApprovalWorkbench: React.FC<{
                                   ?.previousAdjustments
                               }
                               key={
-                                conversationId
+                                inputSessionId
                                   ? liveInputKey(
-                                      conversationId,
+                                      inputSessionId,
                                       record.plan.planId,
                                       versionMetrics[record.plan.planId]?.versionId ??
                                         record.plan.versionId,
@@ -4021,10 +4027,10 @@ const RegionalApprovalWorkbench: React.FC<{
                                   : `${record.plan.planId}:${versionMetrics[record.plan.planId]?.versionId ?? record.plan.versionId}:${access.role ?? 'view'}`
                               }
                               initialInputValues={
-                                conversationId
+                                inputSessionId
                                   ? viewState.liveInputs?.[
                                       liveInputKey(
-                                        conversationId,
+                                        inputSessionId,
                                         record.plan.planId,
                                         versionMetrics[record.plan.planId]?.versionId ??
                                           record.plan.versionId,
@@ -4037,10 +4043,10 @@ const RegionalApprovalWorkbench: React.FC<{
                                 orderType === 'M'
                                   ? (changes) =>
                                       handleGroupPendingValues({ [record.plan.planId]: changes })
-                                  : conversationId
+                                  : inputSessionId
                                     ? (changes) => {
                                         const key = liveInputKey(
-                                          conversationId,
+                                          inputSessionId,
                                           record.plan.planId,
                                           versionMetrics[record.plan.planId]?.versionId ??
                                             record.plan.versionId,
