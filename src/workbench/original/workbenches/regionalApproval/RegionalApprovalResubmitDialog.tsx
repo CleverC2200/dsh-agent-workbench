@@ -153,6 +153,8 @@ export function RegionalApprovalResubmitDialog({
   items,
   client,
   connected,
+  writeUnavailableReason,
+  writeSignal,
   unavailableReason,
   visible = true,
   onPendingChange,
@@ -165,6 +167,8 @@ export function RegionalApprovalResubmitDialog({
   items: readonly SalesPlanSubmissionItem[];
   client: SubmissionClient;
   connected: boolean;
+  writeUnavailableReason?: string;
+  writeSignal?: AbortSignal;
   unavailableReason?: NativeBusinessStatus['resubmitUnavailableReason'];
   visible?: boolean;
   onPendingChange?: (pending: boolean, message: string) => void;
@@ -448,6 +452,7 @@ export function RegionalApprovalResubmitDialog({
     }
   };
   const submit = async () => {
+    if (writeUnavailableReason) return;
     if (!rows || submitting.current || !actionable || (initial && !valid)) return;
     submitting.current = true;
     setAttempted(true);
@@ -526,6 +531,8 @@ export function RegionalApprovalResubmitDialog({
             if (row.item.kind === 'approve') approvalAccessForSubmission(row.item, fresh);
           }
           if (!mounted.current) break;
+          if (!row.receipt && writeSignal?.aborted)
+            throw new SubmissionSourceError('accessChanged');
           if (row.item.kind === 'resubmit') {
             if (!input) throw new Error('validation');
             let value: GeaSalesPlanSubmitReceipt;
@@ -714,7 +721,14 @@ export function RegionalApprovalResubmitDialog({
           <Button
             type="primary"
             loading={busy}
-            disabled={serviceBlocked || !rows || (initial && !valid) || !actionable}
+            title={writeUnavailableReason}
+            disabled={
+              Boolean(writeUnavailableReason) ||
+              serviceBlocked ||
+              !rows ||
+              (initial && !valid) ||
+              !actionable
+            }
             onClick={() => void submit()}
           >
             {tr(

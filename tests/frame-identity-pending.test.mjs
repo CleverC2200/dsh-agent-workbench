@@ -38,6 +38,8 @@ async function fixture(
     delaySelectionRequests = [],
     delayList = false,
     selectionFails = false,
+    salesPage = false,
+    catalogResponses = [],
     localBody = false,
     available = true,
     nativeTools = false,
@@ -180,6 +182,8 @@ async function fixture(
         return Response.json(noWorkspace ? {} : { cwd: '/owned/workspace' });
       if (path.includes('/resources?')) {
         listRequests++;
+        const response = catalogResponses.shift();
+        if (response) return Response.json({}, { status: response });
         if (delayList)
           return new Promise((resolve) =>
             waiting.push({ kind: 'list', resolve, signal: options.signal }),
@@ -356,7 +360,7 @@ async function fixture(
         resourceId: 'original',
       }
     : {
-        id: 'native',
+        id: salesPage ? 'gea-proof' : 'native',
         label: 'Original page',
         src: 'https://host.example/document',
         kind: 'native',
@@ -377,6 +381,7 @@ async function fixture(
   if (staticDocument) delete page.resourceId;
   workbench.registerFrame(page);
   if (!restoredPage) await workbench.open(page.id);
+  const inputActions = salesPage ? { setDraft: () => {} } : undefined;
   function Main() {
     const sessionId = useSyncExternalStore(
       (listener) => {
@@ -387,6 +392,7 @@ async function fixture(
     );
     const state = useSyncExternalStore(workbench.subscribe, workbench.getSnapshot);
     return createElement(Document, {
+      inputActions,
       page,
       active: state.selectedDocument?.id === page.id,
       sessionId,
@@ -1573,4 +1579,77 @@ test('cold page startup waits for Host page capabilities then restores without a
   assert.equal(f.counts().selectionRequests, 1);
   assert.equal(f.counts().sessions, 1);
   assert.equal(f.dom.window.document.querySelector('[title="PAGE_RESOURCE_NOT_ALLOWED"]'), null);
+});
+
+test('sales connection stops after two retries and recovers only on explicit reconnect', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = await fixture(t, { salesPage: true, catalogResponses: [503, 502, 504] });
+  const advance = (ms) => act(async () => t.mock.timers.tick(ms));
+  assert.equal(f.counts().listRequests, 1);
+  await advance(600);
+  assert.equal(f.counts().listRequests, 2);
+  await advance(1200);
+  await advance(60000);
+  await act(async () => f.render());
+  assert.deepEqual(f.counts(), { sessions: 0, listRequests: 3, selectionRequests: 0 });
+  const reconnect = f.dom.window.document.querySelector('.gea-conversation-toolbar-reconnect');
+  assert.ok(reconnect);
+  await act(async () => reconnect.click());
+  assert.deepEqual(f.counts(), { sessions: 1, listRequests: 4, selectionRequests: 1 });
+});
+test('sales connection cancels backoff on leave and never retries access refusal', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = await fixture(t, { salesPage: true, catalogResponses: [503, 403] });
+  await f.hide();
+  await act(async () => t.mock.timers.tick(60000));
+  assert.equal(f.counts().listRequests, 1);
+  await f.show();
+  await act(async () => t.mock.timers.tick(60000));
+  assert.deepEqual(f.counts(), { sessions: 0, listRequests: 2, selectionRequests: 0 });
+});
+
+test('sales reconnection shares the catalog budget, reuses the same session and can recover manually', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const opened = [];
+  const statuses = [503, 503, 200];
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    if (url === '/api/page-interaction/binding') return Response.json({ generation: 'fixture' });
+    assert.equal(url, '/api/agent-workbench/page');
+    const data = JSON.parse(body);
+    if (data.operation === 'close') return Response.json({});
+    assert.equal(data.operation, 'open');
+    opened.push(data.sessionId);
+    const status = statuses.shift();
+    return Response.json(
+      status === 200
+        ? { owner: 'page-owner', binding: { surface: 'sales', tool: 'read' } }
+        : { error: 'PAGE_AGENT_NOT_READY' },
+      { status },
+    );
+  });
+  const f = await fixture(t, { salesPage: true, nativeResourceSdk: true, catalogResponses: [503] });
+  const advance = (ms) => act(async () => t.mock.timers.tick(ms));
+  await advance(600);
+  await f.load();
+  await advance(1200);
+  await advance(60000);
+  assert.deepEqual(opened, ['session-1', 'session-1']);
+  assert.equal(f.counts().sessions, 1);
+  const reconnect = f.dom.window.document.querySelector('.gea-conversation-toolbar-reconnect');
+  assert.ok(reconnect);
+  await act(async () => reconnect.click());
+  assert.deepEqual(opened, ['session-1', 'session-1', 'session-1']);
+  assert.equal(f.counts().listRequests, 2);
+  assert.equal(f.counts().sessions, 1);
+  assert.ok(f.calls.some(([kind, msg]) => kind === 'frame-message' && msg.owner === 'page-owner'));
+  assert.equal(f.dom.window.document.querySelector('.gea-conversation-toolbar-reconnect'), null);
+});
+
+test('sales reconnect budget is revoked with the old identity during backoff', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = await fixture(t, { salesPage: true, catalogResponses: [503] });
+  await f.changeIdentity();
+  await act(async () => t.mock.timers.tick(60000));
+  assert.deepEqual(f.counts(), { sessions: 1, listRequests: 2, selectionRequests: 1 });
+  assert.equal(f.association().ownerScope, 'principal-b');
 });

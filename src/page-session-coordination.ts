@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createBusinessPageConnection } from './business-page-connection.ts';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
@@ -73,7 +74,21 @@ export function usePageSessionCoordination({
     execution: WorkbenchPageExecution;
     host: NativeResourceSelection;
   }>();
-  const resourceHost = resources();
+  const [reconnectAttempt, setReconnectAttempt] = useState(0);
+  const connectionRetry = useMemo(
+    () => (active && page.resourceId && identityReady ? createBusinessPageConnection() : undefined),
+    [active, page.id, page.resourceId, identityReady, identity.scope, reconnectAttempt],
+  );
+  const rawHost = resources();
+  const resourceHost = useMemo(() => {
+    if (!connectionRetry || !rawHost) return rawHost;
+    const read = connectionRetry(rawHost.fetch);
+    return {
+      ...rawHost,
+      fetch: (url, init) =>
+        (init?.method ?? 'GET') === 'GET' ? read(url, init) : rawHost.fetch(url, init),
+    } satisfies NativeResourceSelection;
+  }, [rawHost, connectionRetry]);
   const pending = useRef<{ controller: AbortController; scope: string | null }>();
   const preparationOwner = useRef<string>();
   const preparation = useRef<AbortController>();
@@ -178,7 +193,7 @@ export function usePageSessionCoordination({
     reuse = true,
   ) => {
     if (!ownerSignal) preparation.current?.abort();
-    const host = resources();
+    const host = resourceHost;
     if (!host || !currentExecution || !page.resourceId) {
       setError(t('pageWait'));
       return;
@@ -268,7 +283,7 @@ export function usePageSessionCoordination({
       catalogOwner.pageId === page.id &&
       catalogOwner.resourceId === page.resourceId &&
       catalogOwner.execution === currentExecution &&
-      catalogOwner.host === host
+      catalogOwner.host === rawHost
     )
       return;
     setInterpreters([]);
@@ -304,7 +319,7 @@ export function usePageSessionCoordination({
         resourceId: page.resourceId!,
         scope: identity.scope!,
         execution: currentExecution,
-        host,
+        host: rawHost ?? host,
       };
       const resource = rows.find((row) => row.id === page.resourceId);
       const allowed = resource?.interpreters ?? [page.resourceId];
@@ -331,6 +346,7 @@ export function usePageSessionCoordination({
     identityReady,
     currentExecution,
     resourceHost,
+    rawHost,
     page.id,
     page.resourceId,
     restoredWithoutSession,
@@ -346,6 +362,11 @@ export function usePageSessionCoordination({
     interpreters,
     associateCurrent,
     selectInterpreter: (id: string) => connect(undefined, undefined, id),
+    connectionRetry,
+    reconnectConversation: () => {
+      setError('');
+      setReconnectAttempt((value) => value + 1);
+    },
     newConversation: () => {
       workbench.cancelHistory();
       return page.resourceId

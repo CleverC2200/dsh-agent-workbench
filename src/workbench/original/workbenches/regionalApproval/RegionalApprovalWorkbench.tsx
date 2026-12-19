@@ -414,7 +414,16 @@ const RegionalApprovalWorkbench: React.FC<{
   const queryClient = salesPlan;
   const detailClient = salesPlan;
   const liveActionClient = salesPlan;
-  const { conversationId } = useBusinessSurfaceSession();
+  const { conversationId, writeUnavailableReason, writeSignal } = useBusinessSurfaceSession();
+  const lastInputSession = useRef<{ scope: typeof stateScope; id: string }>();
+  useEffect(() => {
+    if (conversationId) lastInputSession.current = { scope: stateScope, id: conversationId };
+  }, [conversationId, stateScope]);
+  const inputSessionId =
+    conversationId ??
+    (lastInputSession.current && lastInputSession.current.scope === stateScope
+      ? lastInputSession.current.id
+      : null);
   const scopedState = getAssistantSurfaceWorkbenchScope(stateScope);
   const [initialState] = useState<PersistedApprovalWorkbenchState>(() => {
     const saved = readAssistantSurfaceState<
@@ -609,8 +618,22 @@ const RegionalApprovalWorkbench: React.FC<{
   const [liveActionBusy, setLiveActionBusy] = useState(false);
   const [batchActionVisible, setBatchActionVisible] = useState(true);
 
-  const [approvalSubmitRequest, setApprovalSubmitRequest] = useState<{ at: number }>();
-  const [approvalRemarkPatch, setApprovalRemarkPatch] = useState<{ at: number; remark: string }>();
+  const currentCommand = <T extends { writeSignal?: AbortSignal }>(command: T | undefined) =>
+    command &&
+    command.writeSignal === writeSignal &&
+    !writeSignal?.aborted &&
+    !writeUnavailableReason
+      ? command
+      : undefined;
+  const [approvalSubmitRequest, setApprovalSubmitRequest] = useState<{
+    at: number;
+    writeSignal?: AbortSignal;
+  }>();
+  const [approvalRemarkPatch, setApprovalRemarkPatch] = useState<{
+    at: number;
+    remark: string;
+    writeSignal?: AbortSignal;
+  }>();
   const [liveActionReceipts, setLiveActionReceipts] = useState(initialState.liveActionReceipts);
   const [liveAuthorityContext, setLiveAuthorityContext] = useState<SalesPlanAuthorityContext>();
   const handleLivePendingValues = useCallback((planId: string, values: Record<string, string>) => {
@@ -1086,6 +1109,7 @@ const RegionalApprovalWorkbench: React.FC<{
   );
 
   const [draftPatch, setDraftPatch] = useState<{
+    writeSignal?: AbortSignal;
     at: number;
     planId: string;
     quantity: string;
@@ -1428,6 +1452,8 @@ const RegionalApprovalWorkbench: React.FC<{
   }, [submissionOutcomes]);
   const activeLiveActionRow = liveAction?.row;
   const openLiveAction = (row: RegionalApprovalLiveRow, kind: LiveActionKind) => {
+    setApprovalSubmitRequest(undefined);
+    setApprovalRemarkPatch(undefined);
     setLiveAction({
       row,
       evidence: liveAccess.entries[row.versionId],
@@ -2122,6 +2148,7 @@ const RegionalApprovalWorkbench: React.FC<{
       const action = typeof args.action === 'string' ? args.action : undefined;
       const rejectWith = (error: string) => settled(false, error);
 
+      if (writeSignal?.aborted || writeUnavailableReason) return rejectWith('PAGE_DISCONNECTED');
       switch (kind) {
         case 'invoke': {
           for (const id of targets) {
@@ -2142,7 +2169,7 @@ const RegionalApprovalWorkbench: React.FC<{
             }
             if (id === 'dialog:approval') {
               if (action === 'confirm') {
-                setApprovalSubmitRequest({ at: Date.now() });
+                setApprovalSubmitRequest({ at: Date.now(), writeSignal });
                 continue;
               }
               if (action === 'cancel') {
@@ -2216,7 +2243,7 @@ const RegionalApprovalWorkbench: React.FC<{
               continue;
             }
             if (id === 'dialog:approval:remark') {
-              setApprovalRemarkPatch({ at: Date.now(), remark: value });
+              setApprovalRemarkPatch({ at: Date.now(), remark: value, writeSignal });
               continue;
             }
             if (id.startsWith('field:') || id.startsWith('collection:')) {
@@ -2231,17 +2258,19 @@ const RegionalApprovalWorkbench: React.FC<{
               setExpandedLiveGroups((current) =>
                 current.includes(row.planId) ? current : [...current, row.planId],
               );
-              setDraftPatch({
+              const patch = {
+                writeSignal,
                 at: Date.now(),
                 planId: row.planId,
                 quantity: value,
                 ...(skuCode === undefined ? {} : { skuCodes: [skuCode] }),
-              });
-
+              };
+              setDraftPatch(patch);
               const landedDeadline = Date.now() + 4000;
               let landed = false;
               while (Date.now() < landedDeadline) {
                 await new Promise((resolve) => setTimeout(resolve, 150));
+                if (writeSignal?.aborted) return rejectWith('PAGE_DISCONNECTED');
                 const reported = inlineElementsRef.current[row.planId]?.fields ?? [];
                 const target = skuCode
                   ? reported.filter((field) => field.id.endsWith(`:${skuCode}:qty`))
@@ -2251,6 +2280,7 @@ const RegionalApprovalWorkbench: React.FC<{
                   break;
                 }
               }
+              setDraftPatch((current) => (current === patch ? undefined : current));
               if (!landed) return rejectWith('VALUE_NOT_APPLIED');
               continue;
             }
@@ -3015,6 +3045,7 @@ const RegionalApprovalWorkbench: React.FC<{
           size="small"
           status="danger"
           disabled={
+            Boolean(writeUnavailableReason) ||
             selectedLiveRows.length === 0 ||
             liveActionPlanId !== undefined ||
             batchAction !== undefined ||
@@ -3022,11 +3053,12 @@ const RegionalApprovalWorkbench: React.FC<{
             batchDisabledReason('REJECT') !== undefined
           }
           title={
-            batchDisabledReason('REJECT')
+            writeUnavailableReason ??
+            (batchDisabledReason('REJECT')
               ? t(
                   `common.assistantSurface.regionalApproval.liveAction.disabled.${batchDisabledReason('REJECT')}`,
                 )
-              : undefined
+              : undefined)
           }
           onClick={() => {
             if (!selectedLiveRows.length) return;
@@ -3047,12 +3079,13 @@ const RegionalApprovalWorkbench: React.FC<{
           type="primary"
           size="small"
           disabled={
+            Boolean(writeUnavailableReason) ||
             Boolean(resubmitDisabledReason) ||
             liveActionPlanId !== undefined ||
             batchAction !== undefined ||
             submissionPending
           }
-          title={resubmitDisabledReason}
+          title={writeUnavailableReason ?? resubmitDisabledReason}
           onClick={() => {
             if (resubmitDisabledReason) return;
             onSubmitBatch?.(selectedSubmissionItems);
@@ -3068,6 +3101,7 @@ const RegionalApprovalWorkbench: React.FC<{
           size="small"
           loading={liveAction !== undefined && liveActionKind === 'APPROVE' && liveActionBusy}
           disabled={
+            Boolean(writeUnavailableReason) ||
             selectedLiveRows.length === 0 ||
             liveActionPlanId !== undefined ||
             batchAction !== undefined ||
@@ -3075,11 +3109,12 @@ const RegionalApprovalWorkbench: React.FC<{
             primaryActionDisabledReason !== undefined
           }
           title={
-            primaryActionDisabledReason
+            writeUnavailableReason ??
+            (primaryActionDisabledReason
               ? t(
                   `common.assistantSurface.regionalApproval.liveAction.disabled.${primaryActionDisabledReason}`,
                 )
-              : undefined
+              : undefined)
           }
           onClick={() => {
             if (!selectedLiveRows.length || primaryActionDisabledReason) return;
@@ -3124,8 +3159,8 @@ const RegionalApprovalWorkbench: React.FC<{
         onPermissionDenied={(versionId) =>
           setPermissionDeniedVersions((current) => new Set(current).add(versionId))
         }
-        remarkPatch={approvalRemarkPatch}
-        submitRequest={approvalSubmitRequest}
+        remarkPatch={currentCommand(approvalRemarkPatch)}
+        submitRequest={currentCommand(approvalSubmitRequest)}
         onSucceeded={async (receipt, request) => {
           setLivePendingValues((current) => {
             if (!(activeLiveActionRow.planId in current)) return current;
@@ -3271,8 +3306,8 @@ const RegionalApprovalWorkbench: React.FC<{
     for (const [planId, values] of Object.entries(changes)) {
       const row = liveRows.find((plan) => plan.planId === planId);
       if (!row) continue;
-      if (conversationId) {
-        const key = liveInputKey(conversationId, planId, row.versionId, inlineSkuAccess(row).role);
+      if (inputSessionId) {
+        const key = liveInputKey(inputSessionId, planId, row.versionId, inlineSkuAccess(row).role);
         setViewState((current) => ({
           ...current,
           liveInputs: { ...current.liveInputs, [key]: { ...current.liveInputs?.[key], ...values } },
@@ -3910,7 +3945,7 @@ const RegionalApprovalWorkbench: React.FC<{
                           if (record.members)
                             return (
                               <GroupSkuSummary
-                                key={`${record.tableRowId}:${liveStageFilter ?? 'all'}`}
+                                key={`${inputSessionId ?? 'view'}:${record.tableRowId}:${liveStageFilter ?? 'all'}`}
                                 members={record.members.map((member) => ({
                                   ...member,
                                   versionId:
@@ -4002,9 +4037,9 @@ const RegionalApprovalWorkbench: React.FC<{
                                   ?.previousAdjustments
                               }
                               key={
-                                conversationId
+                                inputSessionId
                                   ? liveInputKey(
-                                      conversationId,
+                                      inputSessionId,
                                       record.plan.planId,
                                       versionMetrics[record.plan.planId]?.versionId ??
                                         record.plan.versionId,
@@ -4013,10 +4048,10 @@ const RegionalApprovalWorkbench: React.FC<{
                                   : `${record.plan.planId}:${versionMetrics[record.plan.planId]?.versionId ?? record.plan.versionId}:${access.role ?? 'view'}`
                               }
                               initialInputValues={
-                                conversationId
+                                inputSessionId
                                   ? viewState.liveInputs?.[
                                       liveInputKey(
-                                        conversationId,
+                                        inputSessionId,
                                         record.plan.planId,
                                         versionMetrics[record.plan.planId]?.versionId ??
                                           record.plan.versionId,
@@ -4029,10 +4064,10 @@ const RegionalApprovalWorkbench: React.FC<{
                                 orderType === 'M'
                                   ? (changes) =>
                                       handleGroupPendingValues({ [record.plan.planId]: changes })
-                                  : conversationId
+                                  : inputSessionId
                                     ? (changes) => {
                                         const key = liveInputKey(
-                                          conversationId,
+                                          inputSessionId,
                                           record.plan.planId,
                                           versionMetrics[record.plan.planId]?.versionId ??
                                             record.plan.versionId,
@@ -4072,7 +4107,7 @@ const RegionalApprovalWorkbench: React.FC<{
                               }
                               draftPatch={
                                 draftPatch && draftPatch.planId === record.plan.planId
-                                  ? draftPatch
+                                  ? currentCommand(draftPatch)
                                   : undefined
                               }
                               onElementsChange={(fields, collection) =>

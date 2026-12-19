@@ -1,3 +1,4 @@
+import { transientConnectionResponse } from './business-page-connection.ts';
 let activeReads = 0;
 const queuedReads: Array<() => void> = [];
 
@@ -41,11 +42,20 @@ export function createPageRequest(fetcher?: typeof fetch) {
         body: JSON.stringify({ operation, ...input }),
         signal,
       });
+      if (!response.ok && transientConnectionResponse(response)) {
+        const value = await response.json().catch(() => null);
+        throw Object.assign(Error(value?.error ?? 'PAGE_REQUEST_FAILED'), {
+          temporaryConnection: true,
+        });
+      }
       const value = await response.json();
-      if (operation !== 'open') signal.throwIfAborted();
+      if (operation !== 'open' && operation !== 'open-view') signal.throwIfAborted();
       if (!response.ok) throw Error(value.error ?? 'PAGE_REQUEST_FAILED');
       return value;
     };
-    return operation === 'sql' ? scheduleRead(execute, signal) : execute();
+    return operation === 'sql' ||
+      (operation === 'read-view' && 'method' in input && input.method === 'sql')
+      ? scheduleRead(execute, signal)
+      : execute();
   };
 }

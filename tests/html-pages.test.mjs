@@ -166,8 +166,18 @@ test('the received MPS keeps one original menu entry with its original selectabl
   const pages = new HtmlPages(context(t), '', async () => '<picker-fixture>');
   await pages.registerHtml([assetPath('static/mps')]);
   assert.deepEqual(
-    pages.list().map((page) => ({ id: page.id, resourceId: page.resourceId })),
-    [{ id: 'plan-category-production', resourceId: 'gea-html-inventory-mps' }],
+    pages.list().map((page) => ({
+      id: page.id,
+      resourceId: page.resourceId,
+      independentView: page.independentView,
+    })),
+    [
+      {
+        id: 'plan-category-production',
+        resourceId: 'gea-html-inventory-mps',
+        independentView: true,
+      },
+    ],
   );
   assert.equal(
     (

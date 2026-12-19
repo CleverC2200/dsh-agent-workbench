@@ -1,12 +1,38 @@
 import { openBranchDms } from './html-dms-navigation.ts';
-import type { PageExecutionConnection, WorkbenchPageExecution } from './frame.ts';
+import type {
+  PageExecutionConnection,
+  WorkbenchPageExecution,
+  WorkbenchFramePage,
+} from './frame.ts';
 import { startPageBridgeClient } from './page-interaction/page-bridge/client.ts';
 import { fulfillmentSimulationRequest } from './fulfillment-simulation-transport.ts';
 import { searchWarningPeople } from './warning-people-request.ts';
 
+export interface HtmlViewConnection {
+  page: WorkbenchFramePage;
+  channelId: string;
+  read: (method: string, parameters: unknown, signal: AbortSignal) => Promise<unknown>;
+}
+function pageRead(method: string, parameters: any) {
+  if (method === 'sql' || method === 'access' || method === 'sap-freeze-status') return true;
+  if (method === 'branch-storage') return parameters?.operation === 'load';
+  if (method === 'branch-dms') return parameters?.operation === 'resolve-target';
+  return (
+    method === 'workspace' &&
+    [
+      'load',
+      'settings_get',
+      'capabilities',
+      'participants',
+      'status',
+      'lookup',
+      'lookup_batch',
+    ].includes(parameters?.operation)
+  );
+}
 export function connectHtmlFrame(
   frame: HTMLIFrameElement,
-  connection: PageExecutionConnection,
+  initial: PageExecutionConnection | HtmlViewConnection,
   execution: WorkbenchPageExecution,
   theme: () => {
     active: { colorScheme: string; tokens: Record<string, string> };
@@ -18,7 +44,24 @@ export function connectHtmlFrame(
   onConversation?: () => void,
   onQuickQuestions?: (snapshot: unknown) => void,
   onTaskDraft?: (draft: unknown) => void,
-): { (): void; sendTheme(): void } {
+) {
+  const view = 'channelId' in initial ? initial : undefined;
+  const page = initial.page;
+  const invocations = new Set<string>();
+  const registrations = new Map<string, { name: string; description: string }>();
+  let observation: unknown;
+  let agent:
+    | {
+        connection: PageExecutionConnection;
+        signal: AbortSignal;
+        stop: () => void;
+        questions?: (value: unknown) => void;
+      }
+    | undefined;
+  const requireAgent = () => {
+    if (!agent || agent.signal.aborted) throw Error('请先连接页面对话，再执行此操作。');
+    return agent;
+  };
   const lifetime = new AbortController();
   const channel = new MessageChannel();
   const tasks = new Map<string, AbortController>();
@@ -26,16 +69,26 @@ export function connectHtmlFrame(
   let connected = false,
     themeRequested = false;
   let elements: unknown[] | null = null;
-  let pollTimer: ReturnType<typeof setTimeout> | undefined;
-  const context = { plugin: connection.page.pluginId, session: connection.sessionId };
+  const context = {
+    plugin: page.pluginId,
+    session: 'channelId' in initial ? initial.channelId : initial.sessionId,
+  };
   const alive = () => !lifetime.signal.aborted && !signal.aborted;
-  const call = (method: string, parameters: unknown, requestSignal = lifetime.signal) =>
-    execution.call(
-      connection,
+  const call = (method: string, parameters: unknown, requestSignal = lifetime.signal) => {
+    if (view && pageRead(method, parameters))
+      return view.read(
+        method,
+        parameters,
+        AbortSignal.any([signal, lifetime.signal, requestSignal]),
+      );
+    const current = requireAgent();
+    return execution.call(
+      current.connection,
       method,
       parameters,
-      AbortSignal.any([signal, lifetime.signal, requestSignal]),
+      AbortSignal.any([signal, lifetime.signal, current.signal, requestSignal]),
     );
+  };
   const sendTheme = () => {
     if (!alive() || !connected || !themeRequested) return;
     const snapshot = theme();
@@ -48,6 +101,13 @@ export function connectHtmlFrame(
       tokens: snapshot.active.tokens,
     });
   };
+  const handshake = view
+    ? setTimeout(() => {
+        if (!alive() || connected) return;
+        failed(Error('PAGE_HANDSHAKE_TIMEOUT'));
+        dispose();
+      }, 8000)
+    : undefined;
   const ready = (event: MessageEvent) => {
     if (
       !alive() ||
@@ -57,44 +117,113 @@ export function connectHtmlFrame(
       connected
     )
       return;
+    clearTimeout(handshake);
     connected = true;
     frame.contentWindow?.postMessage({ protocol: 'gea-html-v2', type: 'connect', context }, '*', [
       channel.port2,
     ]);
   };
   window.addEventListener('message', ready);
-  const pageBridge = startPageBridgeClient({
-    endpoint: 'page-bridge',
-    request: (_endpoint, payload) => call('page-bridge', payload),
-    sessionId: connection.sessionId,
-    catalog: () => (elements === null ? null : { elements }),
-    apply: (args, meta, applySignal) =>
-      new Promise((resolve) => {
-        const settle = (result: { applied: boolean; error?: string }) => {
-          applies.delete(meta.toolCallId);
-          applySignal.removeEventListener('abort', cancel);
-          resolve(result);
-        };
-        const cancel = () => {
+  const attach = (
+    connection: PageExecutionConnection,
+    ownerSignal: AbortSignal,
+    onFailure: (error: unknown) => void,
+    questions?: (snapshot: unknown) => void,
+  ) => {
+    agent?.stop();
+    ownerSignal.throwIfAborted();
+    lifetime.signal.throwIfAborted();
+    const controller = new AbortController();
+    const running = AbortSignal.any([controller.signal, ownerSignal, lifetime.signal, signal]);
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    const request = (method: string, parameters: unknown) =>
+      execution.call(
+        connection,
+        method,
+        parameters,
+        AbortSignal.any([running, AbortSignal.timeout(15000)]),
+      );
+    const fail = (failure: unknown) => {
+      if (running.aborted) return;
+      stop();
+      onFailure(failure);
+    };
+    const pageBridge = startPageBridgeClient({
+      endpoint: 'page-bridge',
+      request: (_endpoint, payload) => request('page-bridge', payload),
+      closeOnDispose: false,
+      onError: fail,
+      sessionId: connection.sessionId,
+      catalog: () => (elements === null ? null : { elements }),
+      apply: (args, meta, applySignal) =>
+        new Promise((resolve) => {
+          const settle = (result: { applied: boolean; error?: string }) => {
+            applies.delete(meta.toolCallId);
+            applySignal.removeEventListener('abort', cancel);
+            resolve(result);
+          };
+          const cancel = () => {
+            channel.port1.postMessage({
+              type: 'cancel',
+              session: context.session,
+              toolCallId: meta.toolCallId,
+            });
+            settle({ applied: false, error: 'PAGE_ACTION_CANCELLED' });
+          };
+          applies.set(meta.toolCallId, settle);
+          if (!alive() || applySignal.aborted) return cancel();
+          applySignal.addEventListener('abort', cancel, { once: true });
           channel.port1.postMessage({
-            type: 'cancel',
-            session: connection.sessionId,
+            type: 'apply',
+            session: context.session,
             toolCallId: meta.toolCallId,
+            toolCallName: meta.toolCallName,
+            args,
           });
-          settle({ applied: false, error: 'PAGE_ACTION_CANCELLED' });
-        };
-        applies.set(meta.toolCallId, settle);
-        if (!alive() || applySignal.aborted) return cancel();
-        applySignal.addEventListener('abort', cancel, { once: true });
-        channel.port1.postMessage({
-          type: 'apply',
-          session: connection.sessionId,
-          toolCallId: meta.toolCallId,
-          toolCallName: meta.toolCallName,
-          args,
-        });
-      }),
-  });
+        }),
+    });
+    const poll = async () => {
+      try {
+        const events = await request('events', undefined);
+        if (running.aborted) return;
+        for (const event of events) {
+          if (event.type === 'invoke') invocations.add(event.id);
+          if (event.type === 'cancel') invocations.delete(event.id);
+          channel.port1.postMessage(view ? { ...event, session: context.session } : event);
+        }
+        pollTimer = setTimeout(poll, 1000);
+      } catch (error) {
+        fail(error);
+      }
+    };
+    function stop() {
+      if (controller.signal.aborted) return;
+      controller.abort();
+      ownerSignal.removeEventListener('abort', stop);
+      if (pollTimer) clearTimeout(pollTimer);
+      pageBridge();
+      for (const id of invocations)
+        channel.port1.postMessage({ type: 'cancel', id, session: context.session });
+      invocations.clear();
+      if (agent?.connection === connection) agent = undefined;
+    }
+    agent = { connection, signal: running, stop, questions };
+    ownerSignal.addEventListener('abort', stop, { once: true });
+    void (async () => {
+      for (const item of registrations.values()) {
+        running.throwIfAborted();
+        await request('register', item);
+      }
+      if (observation !== undefined) {
+        running.throwIfAborted();
+        await request('context', observation);
+        if (!running.aborted)
+          questions?.((observation as { quickQuestions?: unknown } | null)?.quickQuestions ?? null);
+      }
+      if (!running.aborted) void poll();
+    })().catch(fail);
+    return stop;
+  };
   channel.port1.onmessage = async (event) => {
     if (!alive()) return;
     const message = event.data;
@@ -110,7 +239,7 @@ export function connectHtmlFrame(
           'cancel',
           'theme:subscribe',
         ].includes(message.type) &&
-        message.session !== connection.sessionId
+        message.session !== context.session
       )
         throw Error('PAGE_SESSION_CHANGED');
       if (message.type === 'theme:subscribe') {
@@ -136,17 +265,40 @@ export function connectHtmlFrame(
         return;
       }
       if (message.type === 'register') {
-        await call('register', { name: message.name, description: message.description });
+        if (!['refresh', 'filter', 'draft'].includes(message.name))
+          throw Error('ACTION_NOT_ALLOWED');
+        const registration = { name: message.name, description: message.description };
+        registrations.set(message.name, registration);
+        if (agent) await call('register', registration);
         return;
       }
       if (message.type === 'invoked') {
-        await call('reply', message);
+        if (invocations.delete(message.id)) await call('reply', message);
         return;
       }
       if (message.type !== 'request' || typeof message.id !== 'string') return;
       const task = new AbortController();
       tasks.set(message.id, task);
+      let unbind = () => {};
       try {
+        const read =
+          view &&
+          (pageRead(message.method, message.parameters) ||
+            message.method === 'context' ||
+            (message.method === 'detection' && message.parameters?.op === 'list'));
+        const owner = read ? undefined : requireAgent();
+        const cancel = () => {
+          if (task.signal.aborted) return;
+          task.abort();
+          if (alive())
+            channel.port1.postMessage({
+              type: 'response',
+              id: message.id,
+              error: '对话已断开，请先核对操作结果。',
+            });
+        };
+        owner?.signal.addEventListener('abort', cancel, { once: true });
+        unbind = () => owner?.signal.removeEventListener('abort', cancel);
         let result: unknown;
         if (message.method === 'draft') {
           const input = message.parameters;
@@ -159,14 +311,14 @@ export function connectHtmlFrame(
           )
             throw Error('INVALID_PAGE_DRAFT');
           await execution.draft(
-            connection,
+            requireAgent().connection,
             input.text,
             AbortSignal.any([signal, lifetime.signal, task.signal]),
           );
           result = { drafted: true };
         } else if (message.method === 'branch-dms-open') {
           result = await openBranchDms(
-            connection.page.id,
+            page.id,
             message.parameters,
             () => call('branch-dms', { operation: 'login' }, task.signal),
             () => alive() && !task.signal.aborted,
@@ -187,19 +339,19 @@ export function connectHtmlFrame(
             await call('context', message.parameters.context, task.signal);
           if (!alive() || task.signal.aborted) return;
           await execution.prompt(
-            connection,
+            requireAgent().connection,
             text,
             AbortSignal.any([signal, lifetime.signal, task.signal]),
           );
           if (alive() && !task.signal.aborted) onConversation?.();
           result = { sent: true };
         } else if (message.method === 'aps-task-draft') {
-          if (connection.page.id !== 'inventory-apsplan' || !onTaskDraft || !alive())
+          if (page.id !== 'inventory-apsplan' || !onTaskDraft || !alive())
             throw Error('TASK_DRAFT_NOT_ALLOWED');
           onTaskDraft(message.parameters);
           result = { opened: true };
         } else if (message.method === 'detection') {
-          if (connection.page.id !== 'inventory-apsplan') throw Error('DETECTION_PAGE_NOT_ALLOWED');
+          if (page.id !== 'inventory-apsplan') throw Error('DETECTION_PAGE_NOT_ALLOWED');
           const body = message.parameters;
           const op = body?.op;
           if (op === 'people') {
@@ -217,7 +369,7 @@ export function connectHtmlFrame(
           }
         } else if (message.method === 'fulfillment-simulation') {
           result = await fulfillmentSimulationRequest(
-            connection.page.id,
+            page.id,
             message.parameters,
             AbortSignal.any([signal, lifetime.signal, task.signal]),
           );
@@ -234,14 +386,30 @@ export function connectHtmlFrame(
             'branch-storage',
           ].includes(message.method)
         ) {
-          if (message.method === 'context')
-            onQuickQuestions?.(message.parameters?.quickQuestions ?? null);
-          result = await call(message.method, message.parameters, task.signal);
+          if (message.method === 'context') {
+            if (
+              message.parameters !== null &&
+              (!message.parameters ||
+                typeof message.parameters !== 'object' ||
+                Array.isArray(message.parameters))
+            )
+              throw Error('INVALID_PAGE_CONTEXT');
+            if (JSON.stringify(message.parameters).length > 100000)
+              throw Error('PAGE_CONTEXT_TOO_LARGE');
+            observation = message.parameters;
+            agent?.questions?.(message.parameters?.quickQuestions ?? null);
+            result = agent
+              ? await call('context', message.parameters, task.signal)
+              : { received: true };
+          } else result = await call(message.method, message.parameters, task.signal);
         } else throw Error('HTML_METHOD_NOT_ALLOWED');
         if (alive() && !task.signal.aborted)
           channel.port1.postMessage({ type: 'response', id: message.id, result });
+      } catch (error) {
+        if (!task.signal.aborted) throw error;
       } finally {
         tasks.delete(message.id);
+        unbind();
       }
     } catch (error) {
       if (alive())
@@ -254,24 +422,12 @@ export function connectHtmlFrame(
   };
   channel.port1.start();
   frame.contentWindow?.postMessage({ protocol: 'gea-html-v2', type: 'request-ready' }, '*');
-  const poll = async () => {
-    try {
-      const events = await call('events', undefined);
-      if (alive()) for (const event of events) channel.port1.postMessage(event);
-    } catch (error) {
-      if (alive()) {
-        failed(error);
-        dispose();
-      }
-    }
-    if (alive()) pollTimer = setTimeout(poll, 1000);
-  };
   const dispose = () => {
     if (lifetime.signal.aborted) return;
+    clearTimeout(handshake);
     lifetime.abort();
     signal.removeEventListener('abort', dispose);
-    pageBridge();
-    if (pollTimer) clearTimeout(pollTimer);
+    agent?.stop();
     for (const task of tasks.values()) task.abort();
     tasks.clear();
     for (const settle of Array.from(applies.values()))
@@ -283,7 +439,16 @@ export function connectHtmlFrame(
   };
   signal.addEventListener('abort', dispose, { once: true });
   if (signal.aborted) dispose();
-  else void poll();
+  else if ('sessionId' in initial)
+    attach(
+      initial,
+      signal,
+      (error) => {
+        failed(error);
+        dispose();
+      },
+      onQuickQuestions,
+    );
 
-  return Object.assign(dispose, { sendTheme });
+  return Object.assign(dispose, { sendTheme, attach });
 }

@@ -1,3 +1,5 @@
+import { temporaryConnectionFailure } from '../business-page-connection.ts';
+import { createPageRequest } from '../page-request.ts';
 import {
   RegionalApprovalResubmitDialog,
   type SalesPlanSubmissionItem,
@@ -144,43 +146,13 @@ void locale.init({
   interpolation: { escapeValue: false },
 });
 
+const requestPage = createPageRequest();
 async function pageRpc<T>(operation: string, payload: object, signal?: AbortSignal): Promise<T> {
-  const response = await fetch('/api/agent-workbench/page', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ operation, ...payload }),
-    signal,
-  });
-  const result = await response.json();
-  if (!response.ok) throw Error(result.error ?? 'PAGE_REQUEST_FAILED');
-  return result;
+  const timeout = AbortSignal.timeout(15000);
+  return requestPage(operation, payload, signal ? AbortSignal.any([signal, timeout]) : timeout);
 }
-
+const writeUnavailable = '对话尚未连接，请重新连接后再操作。';
 let requestOwner: string | undefined;
-const requestOwnerEvents = new EventTarget();
-async function pageRequestOwner(signal?: AbortSignal): Promise<string> {
-  if (requestOwner) return requestOwner;
-  return new Promise((resolve, reject) => {
-    const cleanup = () => {
-      requestOwnerEvents.removeEventListener('change', changed);
-      signal?.removeEventListener('abort', aborted);
-    };
-    const changed = () => {
-      if (requestOwner) {
-        cleanup();
-        resolve(requestOwner);
-      }
-    };
-    const aborted = () => {
-      cleanup();
-      reject(signal?.reason);
-    };
-    requestOwnerEvents.addEventListener('change', changed);
-    signal?.addEventListener('abort', aborted, { once: true });
-    if (signal?.aborted) aborted();
-  });
-}
 async function readProgressiveResult<T>(
   response: Response,
   onPlanPage: (page: T) => void,
@@ -231,7 +203,9 @@ async function rpc<T>(
     /^(workbench\/query|workflow\/config|sales-plan\/|approval\/roles|model\/advice)/.test(
       endpoint,
     );
-  const owner = owned ? (startupScope ? requestOwner : await pageRequestOwner(signal)) : undefined;
+  signal?.throwIfAborted();
+  const owner = owned && !startupScope ? requestOwner : undefined;
+  if (owned && !owner && !startupScope) throw Error(writeUnavailable);
   const response = await fetch('/api/gea-proof/' + endpoint, {
     method: 'POST',
     credentials: 'same-origin',
@@ -290,14 +264,13 @@ function query<T>(
 const loadWorkflowAndPeriods = createWorkflowPeriodLoader((signal, startupScope) =>
   rpc('workflow/config', {}, signal, { startupScope }),
 );
-function salesPlanStartupReads(
-  startupScope?: string,
-): Pick<WorkbenchHost['salesPlan'], 'periods' | 'list'> {
+function salesPlanClient(startupScope?: string, detailScope?: string): WorkbenchHost['salesPlan'] {
+  const detailOptions = { startupScope: detailScope };
   return {
     periods: {
       invoke: ({ periodsOnly, forceRefresh, signal, ...input } = {}) =>
         periodsOnly
-          ? query('periods', { ...input, signal })
+          ? query('periods', { ...input, signal }, { startupScope })
           : loadWorkflowAndPeriods(
               (signal) =>
                 query(
@@ -311,58 +284,59 @@ function salesPlanStartupReads(
     },
     list: {
       invoke: ({ forReport, ...input } = {}, onPlanPage) =>
-        forReport ? query('reportList', input) : query('list', input, { onPlanPage, startupScope }),
+        forReport
+          ? query('reportList', input, detailOptions)
+          : query('list', input, { onPlanPage, startupScope }),
     },
-  };
-}
-export const workbenchHost: WorkbenchHost = {
-  salesPlan: {
     draft: {
       invoke: ({ signal, detailLoadId, priority, ...input }) =>
-        rpc('sales-plan/draft', input, signal, { detailLoadId, priority }),
+        rpc('sales-plan/draft', input, signal, {
+          detailLoadId,
+          priority,
+          startupScope: input.draft === undefined ? detailScope : undefined,
+        }),
     },
-    ...salesPlanStartupReads(),
-    detail: { invoke: (input) => query('detail', input) },
-    versions: { invoke: (input) => query('versions', input) },
-    logs: { invoke: (input) => query('logs', input) },
-    versionSkus: { invoke: (input) => query('versionSkus', input) },
+    detail: { invoke: (input) => query('detail', input, detailOptions) },
+    versions: { invoke: (input) => query('versions', input, detailOptions) },
+    logs: { invoke: (input) => query('logs', input, detailOptions) },
+    versionSkus: { invoke: (input) => query('versionSkus', input, detailOptions) },
     skuReview: {
       invoke: ({ signal, detailLoadId, ...query }) =>
         rpc('workbench/query', { kind: 'skuReview', query }, signal, {
+          ...detailOptions,
           detailLoadId,
           priority: 'high',
         }),
     },
     skuQuotes: {
       invoke: ({ signal, ...query }) =>
-        rpc('workbench/query', { kind: 'skuQuotes', query }, signal),
+        rpc('workbench/query', { kind: 'skuQuotes', query }, signal, detailOptions),
     },
-    reportBatch: { invoke: (input) => query('reportBatch', input) },
-    compare: { invoke: (input) => query('compare', input) },
+    reportBatch: { invoke: (input) => query('reportBatch', input, detailOptions) },
+    compare: { invoke: (input) => query('compare', input, detailOptions) },
     action: { invoke: (input) => rpc('sales-plan/action', input) },
     submit: { invoke: (input) => rpc('sales-plan/submit', input) },
-    approvalRoles: { invoke: (input) => rpc('approval/roles', {}, input?.signal) },
-  },
+    approvalRoles: { invoke: (input) => rpc('approval/roles', {}, input?.signal, detailOptions) },
+  };
+}
+export const workbenchHost: WorkbenchHost = {
+  salesPlan: salesPlanClient(),
   modelInference: {
     invoke: ({ signal, ...input }) => rpc('model/advice', input, signal),
   },
 };
-const host = workbenchHost;
-const resubmitClient = {
-  action: host.salesPlan.action,
-  draft: host.salesPlan.draft,
-  detail: host.salesPlan.detail,
-  versionSkus: host.salesPlan.versionSkus,
-  skuQuotes: host.salesPlan.skuQuotes,
-  submit: host.salesPlan.submit,
-  currentUser: {
-    invoke: async () => {
-      const state = await rpc<Status>('status');
-      if (!state.user) throw new Error('LOGIN_REQUIRED');
-      return { id: state.user.id, username: state.user.username };
+function createResubmitClient(salesPlan: WorkbenchHost['salesPlan']) {
+  return {
+    ...salesPlan,
+    currentUser: {
+      invoke: async () => {
+        const state = await rpc<Status>('status');
+        if (!state.user) throw new Error('LOGIN_REQUIRED');
+        return { id: state.user.id, username: state.user.username };
+      },
     },
-  },
-};
+  };
+}
 
 const nativeLogin = {
   preparePasswordLogin: (signal: AbortSignal, environment: Status['environment']) =>
@@ -439,12 +413,17 @@ export function WorkbenchPage({ t }: { t: Translate }) {
     status?.authenticated && status.salesPlanStartupReads
       ? (status.pageScope ?? undefined)
       : undefined;
+  const detailScope = status?.salesPlanDetailReads ? startupScope : undefined;
   const salesPlanHost = useMemo(
     () => ({
       ...workbenchHost,
-      salesPlan: { ...workbenchHost.salesPlan, ...salesPlanStartupReads(startupScope) },
+      salesPlan: salesPlanClient(startupScope, detailScope),
     }),
-    [startupScope],
+    [startupScope, detailScope],
+  );
+  const resubmitClient = useMemo(
+    () => createResubmitClient(salesPlanHost.salesPlan),
+    [salesPlanHost],
   );
   const directApiLog = new URLSearchParams(window.location.search).get('view') === 'api-log';
   const [apiLogOpen, setApiLogOpen] = useState(directApiLog);
@@ -477,11 +456,33 @@ export function WorkbenchPage({ t }: { t: Translate }) {
     status?.pageScope,
   ]);
   const [statusError, setError] = useState('');
-  const [pageConnection, setPageConnection] = useState<{ sessionId: string; owner: string } | null>(
-    null,
+  const writeLifetime = useRef<AbortController>();
+  const [pageConnection, setPageConnection] = useState<{
+    sessionId: string;
+    owner: string;
+    writeSignal: AbortSignal;
+  } | null>(null);
+  const disconnect = useCallback(
+    (failure: unknown) => {
+      if (!pageConnection || requestOwner !== pageConnection.owner) return;
+      writeLifetime.current?.abort();
+      requestOwner = undefined;
+      setPageConnection(null);
+      window.parent.postMessage(
+        {
+          type: 'workbench:disconnected',
+          owner: pageConnection.owner,
+          sessionId: pageConnection.sessionId,
+          temporary: temporaryConnectionFailure(failure),
+        },
+        window.location.origin,
+      );
+    },
+    [pageConnection],
   );
   const sessionId = pageConnection?.sessionId ?? null;
   const owner = pageConnection?.owner;
+  const writeUnavailableReason = sessionId ? undefined : writeUnavailable;
   useEffect(() => {
     if (!businessStatus) return;
     window.parent.postMessage(
@@ -511,6 +512,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
         return;
       const value = event.data.sessionId;
       if (value === null) {
+        writeLifetime.current?.abort();
         requestOwner = undefined;
         setPageConnection(null);
       } else if (
@@ -518,22 +520,34 @@ export function WorkbenchPage({ t }: { t: Translate }) {
         /^session-[0-9a-f-]{36}$/.test(value) &&
         typeof event.data.owner === 'string'
       ) {
+        if (requestOwner === event.data.owner) return;
+        writeLifetime.current?.abort();
+        writeLifetime.current = new AbortController();
         requestOwner = event.data.owner;
-        requestOwnerEvents.dispatchEvent(new Event('change'));
-        setPageConnection({ sessionId: value, owner: event.data.owner });
+        setPageConnection({
+          sessionId: value,
+          owner: event.data.owner,
+          writeSignal: writeLifetime.current.signal,
+        });
       }
     };
     window.addEventListener('message', onMessage);
     return () => {
       window.removeEventListener('message', onMessage);
+      writeLifetime.current?.abort();
       requestOwner = undefined;
     };
   }, []);
   const contextSequence = useRef(0);
   const questionSequence = useRef(0);
   const contextRef = useRef('');
-  const [conversationContext, setConversationContext] = useState<VisibleWorkbenchContext>();
+  const [pageSnapshot, setPageSnapshot] = useState<{
+    sequence: number;
+    context: VisibleWorkbenchContext | undefined;
+  }>();
+  const conversationContext = pageSnapshot?.context;
   const [workbenchToolCall, setWorkbenchToolCall] = useState<{
+    owner: string;
     toolCallId: string;
     command: Record<string, unknown>;
   }>();
@@ -564,7 +578,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
     if (nextKey !== contextRef.current) {
       contextRef.current = nextKey;
       contextSequence.current = nextSequence;
-      setConversationContext(nextContext);
+      setPageSnapshot({ sequence: nextSequence, context: nextContext });
     }
   }, []);
   useEffect(() => {
@@ -585,30 +599,49 @@ export function WorkbenchPage({ t }: { t: Translate }) {
   }, [conversationContext, sessionId, owner, status?.authenticated, apiLogOpen]);
   useEffect(() => {
     if (!sessionId) return;
-    if (!conversationContext) return;
+    if (!pageSnapshot) return;
+    const { quickQuestions: _quickQuestions, ...snapshot } = pageSnapshot.context ?? {};
+    const available = pageSnapshot.context && JSON.stringify(snapshot).length <= 100000;
+    const parameters = available
+      ? snapshot
+      : { format: 'gea-workbench-unavailable-v1', sequence: pageSnapshot.sequence };
     let controller = new AbortController();
     const sync = () => {
       controller.abort();
       controller = new AbortController();
-      void pageRpc(
-        'context',
-        { owner, parameters: conversationContext ?? null },
-        controller.signal,
-      ).catch(() => {});
+      const request = controller;
+      void pageRpc('context', { owner, parameters }, request.signal).catch((error) => {
+        if (request.signal.aborted) return;
+        if (
+          error instanceof Error &&
+          [
+            'INVALID_WORKBENCH_CONTEXT',
+            'INVALID_PAYLOAD',
+            'INVALID_QUERY',
+            'INVALID_SELECTION',
+          ].includes(error.message)
+        ) {
+          clearInterval(heartbeat);
+          return;
+        }
+        disconnect(error);
+      });
     };
     sync();
 
-    const heartbeat = setInterval(sync, 15_000);
+    const heartbeat = available ? setInterval(sync, 15_000) : undefined;
     return () => {
       clearInterval(heartbeat);
       controller.abort();
     };
-  }, [conversationContext, sessionId, owner]);
+  }, [pageSnapshot, sessionId, owner, disconnect]);
   useEffect(() => {
-    if (!sessionId) return;
+    if (!sessionId || !owner) return;
 
     return startPageBridgeClient({
       endpoint: 'catalog',
+      onError: disconnect,
+      closeOnDispose: false,
       request: (endpoint, payload) => pageRpc(endpoint, { owner, parameters: payload }),
       sessionId,
       apply: (args, meta, signal) =>
@@ -627,6 +660,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
             },
           };
           setWorkbenchToolCall({
+            owner,
             toolCallId: meta.toolCallId,
             command: (args ?? {}) as Record<string, unknown>,
           });
@@ -634,7 +668,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
 
       catalog: () => workbenchCatalog(catalogElements.current),
     });
-  }, [sessionId, owner]);
+  }, [sessionId, owner, disconnect]);
 
   useEffect(() => {
     if (!sessionId) return;
@@ -681,7 +715,13 @@ export function WorkbenchPage({ t }: { t: Translate }) {
         />
       ) : (
         <section className="gea-center-surface" aria-label="插件内容">
-          <WorkbenchSessionProvider value={{ conversationId: sessionId }}>
+          <WorkbenchSessionProvider
+            value={{
+              conversationId: sessionId,
+              writeUnavailableReason,
+              writeSignal: pageConnection?.writeSignal,
+            }}
+          >
             <div className="gea-original-workbench">
               {resubmit?.pending && !resubmit.visible && (
                 <Alert
@@ -723,11 +763,12 @@ export function WorkbenchPage({ t }: { t: Translate }) {
                   onCatalogChange={(elements) => {
                     catalogElements.current = elements;
                   }}
-                  toolCall={workbenchToolCall}
+                  toolCall={workbenchToolCall?.owner === owner ? workbenchToolCall : undefined}
                   onToolResult={(toolCallId, applied, error) => {
                     const pending = pendingToolResult.current;
                     if (!pending || pending.toolCallId !== toolCallId) return;
                     pendingToolResult.current = undefined;
+                    setWorkbenchToolCall(undefined);
                     pending.resolve({ applied, error });
                   }}
                 />
@@ -743,6 +784,8 @@ export function WorkbenchPage({ t }: { t: Translate }) {
           visible={resubmit.visible && !apiLogOpen}
           onPendingChange={updateResubmitPending}
           client={resubmitClient}
+          writeSignal={pageConnection?.writeSignal}
+          writeUnavailableReason={writeUnavailableReason}
           connected={status?.resubmitConnected === true}
           unavailableReason={status?.resubmitUnavailableReason}
           t={locale.t.bind(locale)}

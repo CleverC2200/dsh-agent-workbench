@@ -13,6 +13,7 @@ export interface HtmlPage {
   order: number;
   url: string;
   resourceId?: string;
+  independentView?: boolean;
 }
 
 export interface HtmlPackage {
@@ -26,7 +27,11 @@ export interface WorkbenchPages {
   registerHtml(roots: readonly string[]): Promise<readonly HtmlPackage[]>;
   packages(): readonly HtmlPackage[];
   requestContext(owner: string): { sessionId: string; signal: AbortSignal };
-  registerBusinessPage(page: BusinessPage, authorize: AuthorizeBusinessPage): () => void;
+  registerBusinessPage(
+    page: BusinessPage,
+    authorize: AuthorizeBusinessPage,
+    view?: import('./page-runtime.ts').AuthorizePageView,
+  ): () => void;
 }
 
 const idPattern = /^[a-z][a-z0-9-]{0,119}$/;
@@ -138,7 +143,7 @@ export class HtmlPages extends PageRuntime implements WorkbenchPages {
           order: typeof page.order === 'number' ? page.order : 20,
           url: `/api/agent-workbench/html?id=${encodeURIComponent(page.id)}&page=${encodeURIComponent(page.view)}`,
           ...(item.manifest.gea?.contract === 'gea-html-v2'
-            ? { resourceId: `gea-html-${item.manifest.id}` }
+            ? { resourceId: `gea-html-${item.manifest.id}`, independentView: true }
             : {}),
         })),
       );

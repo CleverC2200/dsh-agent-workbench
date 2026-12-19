@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const { outputFiles } = await build({
   stdin: {
     contents:
-      "export {InlineSkuDetails} from './src/workbench/original/workbenches/regionalApproval/InlineSkuDetails.tsx';export {default as RegionalApprovalWorkbench} from './src/workbench/original/workbenches/regionalApproval/RegionalApprovalWorkbench.tsx';export * from './src/workbench/original/storage.ts';export {WorkbenchHostProvider} from './src/workbench/original/bridge.ts';",
+      "export {WorkbenchSessionProvider} from './src/workbench/original/session-context.tsx';export {InlineSkuDetails} from './src/workbench/original/workbenches/regionalApproval/InlineSkuDetails.tsx';export {default as RegionalApprovalWorkbench} from './src/workbench/original/workbenches/regionalApproval/RegionalApprovalWorkbench.tsx';export * from './src/workbench/original/storage.ts';export {WorkbenchHostProvider} from './src/workbench/original/bridge.ts';",
     resolveDir: process.cwd(),
   },
   bundle: true,
@@ -22,6 +22,7 @@ const module = { exports: {} };
 new Function('module', 'exports', 'require', outputFiles[0].text)(module, module.exports, require);
 const {
   InlineSkuDetails,
+  WorkbenchSessionProvider,
   WorkbenchHostProvider,
   RegionalApprovalWorkbench,
   writeAssistantSurfaceState,
@@ -432,24 +433,30 @@ test('opening an original plan name publishes the same displayed inline SKU fiel
     }
   });
   const translate = (key, values) => values?.name ?? values?.organization ?? key;
+  const owner = new AbortController();
+  let session = { conversationId: 'chat-a', writeSignal: owner.signal };
   const render = () =>
     act(async () =>
       root.render(
         React.createElement(
-          WorkbenchHostProvider,
-          { value: host },
-          React.createElement(RegionalApprovalWorkbench, {
-            stateScope: 'fixture-account',
-            approvalStages: ['area'],
-            t: translate,
-            onContextChange: (value) => contexts.push(value),
-            onCatalogChange: (value) => {
-              catalogue = value;
-            },
-            liveActionsEnabled: true,
-            toolCall,
-            onToolResult: (...value) => results.push(value),
-          }),
+          WorkbenchSessionProvider,
+          { value: session },
+          React.createElement(
+            WorkbenchHostProvider,
+            { value: host },
+            React.createElement(RegionalApprovalWorkbench, {
+              stateScope: 'fixture-account',
+              approvalStages: ['area'],
+              t: translate,
+              onContextChange: (value) => contexts.push(value),
+              onCatalogChange: (value) => {
+                catalogue = value;
+              },
+              liveActionsEnabled: true,
+              toolCall,
+              onToolResult: (...value) => results.push(value),
+            }),
+          ),
         ),
       ),
     );
@@ -495,6 +502,14 @@ test('opening an original plan name publishes the same displayed inline SKU fiel
   await render();
   assert.deepEqual(results[0], ['fixture-readonly', false, 'READ_ONLY_FIELD']);
   assert.equal(document.querySelector('input[aria-label$="10001"]')?.value, '3');
+  owner.abort();
+  const before = writes.length;
+  session = { conversationId: 'chat-b', writeSignal: new AbortController().signal };
+  await render();
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 650)));
+  assert.equal(writes.length, before, 'switching sessions cannot replay an Agent fill');
+  assert.notEqual(document.querySelector('input[aria-label$="10001"]')?.value, '3');
 });
 
 test('RegionalApproval restores scoped filters and displays unknown customer identity without granting or replaying actions', async (t) => {

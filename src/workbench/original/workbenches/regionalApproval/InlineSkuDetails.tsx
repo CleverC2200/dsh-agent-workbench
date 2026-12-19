@@ -1,3 +1,5 @@
+import { scheduleDraftSave } from './scheduleDraftSave.ts';
+import { useBusinessSurfaceSession } from '../../session-context.tsx';
 import {
   isPlanQuantityInput,
   roundPlanQuantity,
@@ -90,13 +92,14 @@ export function InlineSkuDetails({
   onAdditionsChange?: (items: GeaSalesPlanAddedSku[]) => void;
   onPricedAdditionsChange?: (items: SalesPlanQuotedAddition[] | null) => void;
 
-  draftPatch?: { at: number; quantity: string; skuCodes?: string[] };
+  draftPatch?: { at: number; quantity: string; skuCodes?: string[]; writeSignal?: AbortSignal };
 
   onElementsChange?: (
     fields: Array<{ id: string; label: string; value: string; editable: boolean }>,
     collection?: { id: string; label: string; members: string[] },
   ) => void;
 }) {
+  const { writeUnavailableReason, writeSignal } = useBusinessSurfaceSession();
   const { salesPlan } = useWorkbenchHost();
   const skuRows = useRef(new Map<string, HTMLTableRowElement>());
   const [skus, setSkus] = useState<GeaSalesPlanSku[]>();
@@ -120,7 +123,7 @@ export function InlineSkuDetails({
         .map(([code, value]) => [code, roundPlanQuantity(value)]),
     ),
   );
-  const userEdited = useRef(false);
+  const userEdited = useRef<{ writeSignal?: AbortSignal }>();
   const [draftState, setDraftState] = useState<'idle' | 'loading' | 'saved' | 'saving' | 'failed'>(
     'idle',
   );
@@ -158,6 +161,7 @@ export function InlineSkuDetails({
 
   useEffect(() => {
     if (!draftPatch || !canEdit || !skus || skus.length === 0) return;
+    if (draftPatch.writeSignal !== writeSignal || writeSignal?.aborted) return;
     if (orderType === 'Z' && !isPlanQuantityInput(draftPatch.quantity)) return;
     if (appliedPatch.current === draftPatch.at) return;
     appliedPatch.current = draftPatch.at;
@@ -165,7 +169,7 @@ export function InlineSkuDetails({
       ? skus.filter((sku) => draftPatch.skuCodes!.includes(String(sku.skuCode)))
       : skus;
     if (target.length === 0) return;
-    userEdited.current = true;
+    userEdited.current = { writeSignal: draftPatch.writeSignal };
     const changes = Object.fromEntries(
       target.map((sku) => [String(sku.skuCode), roundPlanQuantity(draftPatch.quantity)]),
     );
@@ -437,45 +441,44 @@ export function InlineSkuDetails({
       setDraftState('failed');
       return;
     }
-    const controller = new AbortController();
     setDraftState('saving');
-    const timer = setTimeout(() => {
-      const draft: SalesPlanLocalDraft = {
-        planId: row.planId,
-        versionId: row.versionId,
-        status: row.status,
-        sourceSnapshot: snapshot,
-        remark: '',
-        adjustments: draftAdjustments,
-        ...(addedSkus.length ? { addedSkus } : {}),
-        ...(approvalRole ? { role: approvalRole } : {}),
-      };
-      void salesPlan
-        .draft!.invoke({
+    return scheduleDraftSave(
+      userEdited.current?.writeSignal,
+      () => setDraftState('failed'),
+      (signal) => {
+        const draft: SalesPlanLocalDraft = {
           planId: row.planId,
           versionId: row.versionId,
-          approvalRole,
-          draft,
-          signal: controller.signal,
-        })
-        .then(() => {
-          if (!controller.signal.aborted) {
-            setSavedDraft(serialized);
-            setSavedAdditions(serializedAdditions);
-            setDraftState('saved');
-          }
-        })
-        .catch((error: unknown) => {
-          if (!controller.signal.aborted) {
-            draftLog('暂存失败（服务端拒绝）', error);
-            setDraftState('failed');
-          }
-        });
-    }, 500);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
+          status: row.status,
+          sourceSnapshot: snapshot,
+          remark: '',
+          adjustments: draftAdjustments,
+          ...(addedSkus.length ? { addedSkus } : {}),
+          ...(approvalRole ? { role: approvalRole } : {}),
+        };
+        return salesPlan
+          .draft!.invoke({
+            planId: row.planId,
+            versionId: row.versionId,
+            approvalRole,
+            draft,
+            signal,
+          })
+          .then(() => {
+            if (!signal.aborted) {
+              setSavedDraft(serialized);
+              setSavedAdditions(serializedAdditions);
+              setDraftState('saved');
+            }
+          })
+          .catch((error: unknown) => {
+            if (!signal.aborted) {
+              draftLog('暂存失败（服务端拒绝）', error);
+              setDraftState('failed');
+            }
+          });
+      },
+    );
   }, [
     addedSkus,
     approvalRole,
@@ -554,7 +557,7 @@ export function InlineSkuDetails({
             row?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
           }}
           onChange={(items) => {
-            userEdited.current = true;
+            userEdited.current = { writeSignal };
             setAddedSkus(items);
             onAdditionsChange?.(items);
           }}
@@ -655,6 +658,8 @@ export function InlineSkuDetails({
                           {canEdit ? (
                             <div className={styles.quantityCell}>
                               <Input
+                                title={writeUnavailableReason}
+                                disabled={Boolean(writeUnavailableReason)}
                                 className={styles.quantityInput}
                                 type="number"
                                 step={1}
@@ -690,7 +695,7 @@ export function InlineSkuDetails({
                                     }));
                                     if (!isPlanQuantityInput(value)) return;
                                   }
-                                  userEdited.current = true;
+                                  userEdited.current = { writeSignal };
                                   setConfirmedValues((current) => ({
                                     ...current,
                                     [code]: value,
@@ -709,9 +714,13 @@ export function InlineSkuDetails({
                                     {tr('draft.failedShort')}
                                   </span>
                                   <button
+                                    disabled={Boolean(writeUnavailableReason)}
                                     type="button"
                                     className={styles.draftRetry}
-                                    onClick={() => setSaveRetry((value) => value + 1)}
+                                    onClick={() => {
+                                      userEdited.current = { writeSignal };
+                                      setSaveRetry((value) => value + 1);
+                                    }}
                                   >
                                     {tr('draft.retryShort')}
                                   </button>

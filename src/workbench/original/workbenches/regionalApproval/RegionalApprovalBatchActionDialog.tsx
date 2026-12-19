@@ -1,3 +1,4 @@
+import { useBusinessSurfaceSession } from '../../session-context.tsx';
 import { Alert, Button, Input, Modal, Spin } from '@arco-design/web-react';
 import type { TFunction } from 'i18next';
 import React, { useEffect, useRef, useState } from 'react';
@@ -85,6 +86,7 @@ const RegionalApprovalBatchActionDialog: React.FC<{
   onClose,
   onPendingChange,
 }) => {
+  const { writeUnavailableReason, writeSignal } = useBusinessSurfaceSession();
   const { salesPlan } = useWorkbenchHost();
   const submitting = useRef(false);
   const attempts = useRef(new Map<string, SalesPlanActionAttempt>());
@@ -179,6 +181,7 @@ const RegionalApprovalBatchActionDialog: React.FC<{
   };
 
   const submit = async () => {
+    if (writeUnavailableReason) return;
     setAttempted(true);
     if (invalid || busy || submitting.current) return;
     submitting.current = true;
@@ -289,6 +292,7 @@ const RegionalApprovalBatchActionDialog: React.FC<{
           );
           if (adjustments.length) request.adjustments = adjustments;
         }
+        if (writeSignal?.aborted) throw new SubmissionSourceError('accessChanged');
         actionSubmitted = true;
 
         attempts.current.set(item.row.planId, attempt);
@@ -369,7 +373,9 @@ const RegionalApprovalBatchActionDialog: React.FC<{
             type="primary"
             status={kind === 'REJECT' ? 'danger' : undefined}
             loading={busy}
+            title={writeUnavailableReason}
             disabled={
+              Boolean(writeUnavailableReason) ||
               invalid ||
               busy ||
               Boolean(

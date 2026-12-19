@@ -1,3 +1,4 @@
+import { useBusinessSurfaceSession } from '../../session-context.tsx';
 import {
   useWorkbenchHost,
   type GeaSalesPlanActionReceipt,
@@ -181,6 +182,7 @@ const RegionalApprovalLiveActionDialog: React.FC<{
   remarkPatch,
   submitRequest,
 }) => {
+  const { writeUnavailableReason, writeSignal } = useBusinessSurfaceSession();
   const { salesPlan } = useWorkbenchHost();
   const customerName = approvalCustomerName(row, t);
   const [snapshot] = useState(evidence);
@@ -208,6 +210,7 @@ const RegionalApprovalLiveActionDialog: React.FC<{
   const [kind, setKind] = useState<LiveActionKind>(initialAction);
   const directApproval = autoSubmitApproval && initialAction === 'APPROVE';
   const directSubmissionStarted = useRef(false);
+  const initialWriteSignal = useRef(writeSignal);
   const [remark, setRemark] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [attempted, setAttempted] = useState(false);
@@ -583,6 +586,7 @@ const RegionalApprovalLiveActionDialog: React.FC<{
   };
 
   const submit = async () => {
+    if (writeUnavailableReason) return;
     setAttempted(true);
     if (
       invalid ||
@@ -676,6 +680,7 @@ const RegionalApprovalLiveActionDialog: React.FC<{
           ? undefined
           : stored.draft?.addedSkus);
       if (kind !== 'SAVE' && additions?.length) request.addedSkus = additions;
+      if (writeSignal?.aborted) throw new SubmissionSourceError('accessChanged');
       submittedRequest.current = request;
       await complete(
         action.execute({
@@ -731,6 +736,13 @@ const RegionalApprovalLiveActionDialog: React.FC<{
       action.state.status !== 'idle'
     )
       return;
+    if (initialWriteSignal.current?.aborted || initialWriteSignal.current !== writeSignal) {
+      directSubmissionStarted.current = true;
+      setPreflightError(
+        t('common.assistantSurface.regionalApproval.liveSubmit.errors.accessChanged'),
+      );
+      return;
+    }
     if (draftError || preflightError) {
       directSubmissionStarted.current = true;
       return;
@@ -836,7 +848,7 @@ const RegionalApprovalLiveActionDialog: React.FC<{
                 )}
               </Button>
             ) : action.state.status === 'error' && action.state.error.retrySameIntent ? (
-              <Button type="primary" onClick={retry}>
+              <Button type="primary" disabled={Boolean(writeUnavailableReason)} onClick={retry}>
                 {t('common.assistantSurface.regionalApproval.liveAction.retry')}
               </Button>
             ) : draftError ||
@@ -855,7 +867,9 @@ const RegionalApprovalLiveActionDialog: React.FC<{
             ) : (
               <Button
                 type="primary"
+                title={writeUnavailableReason}
                 disabled={
+                  Boolean(writeUnavailableReason) ||
                   loading ||
                   invalid ||
                   (action.state.status === 'error' &&
@@ -995,7 +1009,11 @@ const RegionalApprovalLiveActionDialog: React.FC<{
                   )}
                 </Button>
               ) : action.state.status === 'error' && action.state.error.retrySameIntent ? (
-                <Button type="primary" disabled={loading} onClick={retry}>
+                <Button
+                  type="primary"
+                  disabled={loading || Boolean(writeUnavailableReason)}
+                  onClick={retry}
+                >
                   {t(
                     `common.assistantSurface.regionalApproval.liveAction.${kind === 'SAVE' ? 'retrySave' : 'retry'}`,
                   )}
@@ -1013,7 +1031,9 @@ const RegionalApprovalLiveActionDialog: React.FC<{
               ) : (
                 <Button
                   type="primary"
+                  title={writeUnavailableReason}
                   disabled={
+                    Boolean(writeUnavailableReason) ||
                     invalid ||
                     loading ||
                     action.state.status === 'success' ||

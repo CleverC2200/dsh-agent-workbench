@@ -2,6 +2,7 @@ import type { WorkbenchPage } from './workbench.ts';
 
 export type WorkbenchFramePage = WorkbenchPage & {
   readonly pluginId?: string;
+  readonly independentView?: boolean;
   readonly resourceId?: string;
 
   readonly visibleRequest?: import('@deepseek-ai/dsh-client-store').ObservableSnapshot<
@@ -47,6 +48,8 @@ export interface WorkbenchPageExecution {
     sessionId: string,
     resourceId: string,
     signal: AbortSignal,
+    fetcher?: typeof fetch,
+    viewOwner?: string,
   ): Promise<PageExecutionConnection>;
   call(
     connection: PageExecutionConnection,
