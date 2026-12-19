@@ -440,9 +440,20 @@ export function mountFramePresentation(
       bridge: ReturnType<typeof connectHtmlFrame>;
       signal: AbortSignal;
     }>();
+    const viewBinding = useRef<{ owner: string; session: string }>();
+    const changedSession = Boolean(
+      associated &&
+      pageView &&
+      viewBinding.current?.owner === pageView.owner &&
+      viewBinding.current.session !== sessionId,
+    );
+    useEffect(() => {
+      if (changedSession) retryView((value) => value + 1);
+    }, [changedSession]);
     const currentView =
       standaloneView &&
       pageView &&
+      !changedSession &&
       !pageView.signal.aborted &&
       pageView.loaded === loaded &&
       pageView.scope === identity.scope
@@ -773,6 +784,8 @@ export function mountFramePresentation(
         });
         await reference.ready;
         controller.signal.throwIfAborted();
+        if (currentView)
+          viewBinding.current = { owner: currentView.owner, session: reference.sessionId };
         connection = await currentExecution.open(
           page,
           reference.sessionId,

@@ -192,6 +192,16 @@ test('read handles cannot act as chat owners, bind another page or return data a
     'PAGE_VIEW_MISMATCH',
   );
   assert.deepEqual(await invoke('read-view', { owner, method: 'access' }), { trusted: true });
+  const attach = (sessionId) =>
+    invoke('open', { pageId: 'first', viewOwner: owner, resourceId: 'one', sessionId });
+  assert.equal(
+    (await attach('session-10000000-0000-4000-8000-000000000003')).error,
+    'UNEXPECTED_AGENT',
+  );
+  assert.equal(
+    (await attach('session-10000000-0000-4000-8000-000000000004')).error,
+    'PAGE_VIEW_SESSION_MISMATCH',
+  );
   const late = invoke('read-view', { owner, method: 'sql' });
   const active = await started.promise;
   await invoke('close-view', { owner });

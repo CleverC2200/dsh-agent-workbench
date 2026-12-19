@@ -203,7 +203,7 @@ async function rpc<T>(
       endpoint,
     );
   signal?.throwIfAborted();
-  const owner = owned ? requestOwner : undefined;
+  const owner = owned && !startupScope ? requestOwner : undefined;
   if (owned && !owner && !startupScope) throw Error('对话尚未连接，请重新连接后再操作。');
   const response = await fetch('/api/gea-proof/' + endpoint, {
     method: 'POST',
@@ -315,7 +315,7 @@ function salesPlanClient(startupScope?: string, detailScope?: string): Workbench
     compare: { invoke: (input) => query('compare', input, detailOptions) },
     action: { invoke: (input) => rpc('sales-plan/action', input) },
     submit: { invoke: (input) => rpc('sales-plan/submit', input) },
-    approvalRoles: { invoke: (input) => rpc('approval/roles', {}, input?.signal) },
+    approvalRoles: { invoke: (input) => rpc('approval/roles', {}, input?.signal, detailOptions) },
   };
 }
 export const workbenchHost: WorkbenchHost = {

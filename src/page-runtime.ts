@@ -271,7 +271,7 @@ export class PageRuntime {
   >();
   private readonly views = new Map<
     string,
-    { page: BusinessPage; grant: PageViewGrant; close(): void }
+    { page: BusinessPage; grant: PageViewGrant; session?: string; close(): void }
   >();
   private readonly owners = new Map<string, OwnedPage>();
   private readonly opening = new Map<string, AbortController>();
@@ -504,7 +504,11 @@ export class PageRuntime {
     if (!/^session-[0-9a-f-]{36}$/.test(sessionId)) throw Error('PAGE_AGENT_MISSING');
     const view = viewToken === undefined ? undefined : this.viewFor(viewToken);
     if (view && view.page !== declaration.page) throw Error('PAGE_VIEW_MISMATCH');
-    if (view) signal = AbortSignal.any([signal, view.grant.signal]);
+    if (view) {
+      if (view.session && view.session !== sessionId) throw Error('PAGE_VIEW_SESSION_MISMATCH');
+      view.session = sessionId;
+      signal = AbortSignal.any([signal, view.grant.signal]);
+    }
     this.opening.get(sessionId)?.abort();
     const transition = new AbortController();
     this.opening.set(sessionId, transition);

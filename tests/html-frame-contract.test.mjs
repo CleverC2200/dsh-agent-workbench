@@ -24,7 +24,7 @@ window.failOpen=id=>{gate(id).resolve({error:'无权访问此页面'});delete wi
 window.fetch=async(url,options)=>{
   if(url!=='/api/agent-workbench/page')throw Error('unexpected fetch '+url);
   const input=JSON.parse(options.body);window.calls.push(input);
-  if(input.operation==='open-view')return Response.json({owner:'read-owner'});
+  if(input.operation==='open-view')return Response.json({owner:'read-owner-'+window.calls.length});
   if(input.operation==='read-view')return Response.json(input.method==='access'?{principalId:'user'}:{rows:[{amount:42}]});
   if(input.operation==='open'){
     window.opens.push(input.sessionId);const denial=await gate(input.sessionId).promise;
@@ -763,5 +763,36 @@ test('an interrupted independent channel reconnects only twice and keeps its rea
     1,
   );
   assert.equal(loads(), 1);
+  assert.deepEqual(errors, []);
+});
+
+test('changing the conversation acquires a distinct read grant for the new session', async (t) => {
+  const { page, errors } = await fixture(t, 'inventory-aqkc', undefined, undefined, true);
+  for (const session of ['session-1', 'session-2']) {
+    await page.evaluate((s) => {
+      window.bind(s);
+      window.finishOpen(s);
+    }, session);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          (s) => calls.some((c) => c.operation === 'events' && c.owner === 'owner-' + s),
+          session,
+        ),
+      )
+      .toBe(true);
+  }
+  const owners = await page.evaluate(() =>
+    calls.filter((c) => c.operation === 'open').map((c) => c.viewOwner),
+  );
+  assert.equal(owners.length, 2);
+  assert.notEqual(owners[0], owners[1]);
+  assert.equal(
+    await page.evaluate(
+      (first) => calls.some((c) => c.operation === 'close-view' && c.owner === first),
+      owners[0],
+    ),
+    true,
+  );
   assert.deepEqual(errors, []);
 });
