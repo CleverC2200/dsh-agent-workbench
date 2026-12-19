@@ -185,7 +185,7 @@ const host={salesPlan:{
     if(comparison==='category-loading'||comparison==='quick-category-loading') await new Promise(resolve=>setTimeout(resolve,5000));
     if(comparison==='forbidden'&&versionId.includes('previous'))throw Object.assign(Error('forbidden'),{status:403});return skusFor(versionId);
   }},
-  draft:{invoke:async(q)=>{if(window.autoBlock==='draft')return {draft:null,stale:true};if(window.sentDirect.length){if(comparison==='single-dms-stale-second')return {draft:null,stale:true};if(comparison==='single-dms-unreadable-second')throw Error('fixture draft read failed');}const key=q.planId+':'+q.versionId;if(q.draft){writes.push('draft');window.savedDrafts.push(q.draft);drafts.set(key,q.draft);}return {draft:drafts.get(key)??null}}},
+  draft:{invoke:async(q)=>{if(window.holdDraft && !q.draft)await new Promise(resolve=>{window.releaseDraft=resolve});if(window.autoBlock==='draft')return {draft:null,stale:true};if(window.sentDirect.length){if(comparison==='single-dms-stale-second')return {draft:null,stale:true};if(comparison==='single-dms-unreadable-second')throw Error('fixture draft read failed');}const key=q.planId+':'+q.versionId;if(q.draft){writes.push('draft');window.savedDrafts.push(q.draft);drafts.set(key,q.draft);}return {draft:drafts.get(key)??null}}},
   logs:{invoke:async()=>[]},compare:{invoke:async({planId,fromVersionId,toVersionId})=>{
     readCalls.push({planId,fromVersionId,toVersionId});
     if(comparison==='forbidden')throw Object.assign(Error('forbidden'),{status:403});
@@ -2098,6 +2098,24 @@ for (const [block, reason] of [
       assert.equal(await page.evaluate(() => window.sentDirect.length), 0);
     },
   );
+
+test('single approval cannot cross a connection change during its draft check', async (t) => {
+  const { page } = await openWorkbench(t, false, 'single-dms');
+  await page.evaluate(() => window.setSession({ conversationId: 'chat-a' }));
+  await page.locator('tbody label.arco-checkbox:visible').first().click();
+  const approve = page.getByRole('button', { name: '通过', exact: true });
+  await expect(approve).toBeEnabled();
+  await page.evaluate(() => (window.holdDraft = true));
+  await approve.click();
+  await page.waitForFunction(() => !!window.releaseDraft);
+  await page.evaluate(() => {
+    window.setSession({ conversationId: 'chat-b' });
+    window.holdDraft = false;
+    window.releaseDraft();
+  });
+  await expect(page.getByRole('dialog')).toBeVisible();
+  assert.equal(await page.evaluate(() => window.sentDirect.length), 0);
+});
 
 test('actual toolbar retains terminal members as skipped in a mixed organization selection', async (t) => {
   const { page, groupBox } = await openWorkbench(t, true, 'mixed-terminal');

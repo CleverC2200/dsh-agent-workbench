@@ -86,7 +86,7 @@ const RegionalApprovalBatchActionDialog: React.FC<{
   onClose,
   onPendingChange,
 }) => {
-  const { writeUnavailableReason } = useBusinessSurfaceSession();
+  const { writeUnavailableReason, writeSignal } = useBusinessSurfaceSession();
   const { salesPlan } = useWorkbenchHost();
   const submitting = useRef(false);
   const attempts = useRef(new Map<string, SalesPlanActionAttempt>());
@@ -292,6 +292,7 @@ const RegionalApprovalBatchActionDialog: React.FC<{
           );
           if (adjustments.length) request.adjustments = adjustments;
         }
+        if (writeSignal?.aborted) throw new SubmissionSourceError('accessChanged');
         actionSubmitted = true;
 
         attempts.current.set(item.row.planId, attempt);

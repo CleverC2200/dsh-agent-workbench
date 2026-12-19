@@ -784,6 +784,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
           visible={resubmit.visible && !apiLogOpen}
           onPendingChange={updateResubmitPending}
           client={resubmitClient}
+          writeSignal={pageConnection?.writeSignal}
           writeUnavailableReason={writeUnavailableReason}
           connected={status?.resubmitConnected === true}
           unavailableReason={status?.resubmitUnavailableReason}

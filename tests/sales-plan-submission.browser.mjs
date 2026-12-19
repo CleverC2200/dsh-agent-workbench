@@ -42,14 +42,16 @@ const skusFor=v=>[sku(v),{...sku(v),id:'unchanged',skuCode:'790'}];
 let detailReads=0;
 const client={
  currentUser:{invoke:async()=>{if(scenario==='signed-out-source')throw new BackendHttpError({method:'GET',path:'/user',status:401,body:{}});return {id:'user',username:'user',roles:[{code:'sales_plan_region_approver'}]}}},
- detail:{invoke:async({planId})=>{detailReads++;if((scenario==='readback'||scenario==='readback-mixed'&&planId===items[0].planId)&&window.actions.length&&!window.readbackReady)throw new TypeError('readback offline');const v={...versions[planId]};if(completionScenarios.includes(scenario)&&window.actions.length&&(scenario!=='pending-check'||window.readbackReady)) {v.status=10;if(scenario==='pending-version')v.id='different-version';}if(['readback','readback-mixed'].includes(scenario)&&window.actions.some(a=>a.planId===planId))v.status=2;if(scenario==='old-version'||(scenario==='late-version'&&detailReads>items.length))v.id+='-new';if(scenario==='status-changed')v.status=2;if(scenario==='inactive-version')v.effective=false;if(scenario==='period-changed')v.periodId='20261101';if(scenario==='resubmit-unknown'&&window.submissions.length&&window.resubmitReady){const command=window.submissions[0];return {currentVersion:{...v,id:v.id+'-new',seq:2,status:10},skus:skusFor(v),versions:[{...v,effective:false}],logs:[{planId,versionId:v.id+'-new',actionCode:'RESUBMIT',requestId:command.requestId}],actionContext:access(v)};}return {currentVersion:v,skus:skusFor(v),versions:[],logs:[],actionContext:scenario==='access-changed'?{...access(v),policy:undefined,nodeOrder:1,allowedActions:[]}:access(v)}}},
+ detail:{invoke:async({planId})=>{detailReads++;if(window.holdDetail)await new Promise(resolve=>window.releaseDetail=resolve);if((scenario==='readback'||scenario==='readback-mixed'&&planId===items[0].planId)&&window.actions.length&&!window.readbackReady)throw new TypeError('readback offline');const v={...versions[planId]};if(completionScenarios.includes(scenario)&&window.actions.length&&(scenario!=='pending-check'||window.readbackReady)) {v.status=10;if(scenario==='pending-version')v.id='different-version';}if(['readback','readback-mixed'].includes(scenario)&&window.actions.some(a=>a.planId===planId))v.status=2;if(scenario==='old-version'||(scenario==='late-version'&&detailReads>items.length))v.id+='-new';if(scenario==='status-changed')v.status=2;if(scenario==='inactive-version')v.effective=false;if(scenario==='period-changed')v.periodId='20261101';if(scenario==='resubmit-unknown'&&window.submissions.length&&window.resubmitReady){const command=window.submissions[0];return {currentVersion:{...v,id:v.id+'-new',seq:2,status:10},skus:skusFor(v),versions:[{...v,effective:false}],logs:[{planId,versionId:v.id+'-new',actionCode:'RESUBMIT',requestId:command.requestId}],actionContext:access(v)};}return {currentVersion:v,skus:skusFor(v),versions:[],logs:[],actionContext:scenario==='access-changed'?{...access(v),policy:undefined,nodeOrder:1,allowedActions:[]}:access(v)}}},
  versionSkus:{invoke:async({versionId})=>{const v=Object.values(versions).find(v=>v.id===versionId);return scenario==='sku-format'?skusFor(v).map(s=>({...s,price:'12.34',qty:'2.0',amt:'24.680',adjAddQty:'0.000'})):scenario==='sku-version'?skusFor(v).map(s=>({...s,versionId:'other-version'})):scenario==='sku-price'?skusFor(v).map(s=>({...s,price:'13.00'})):skusFor(v)}},
  draft:{invoke:async({planId})=>{const v=versions[planId];return {stale:scenario==='stale-draft',draft:scenario==='stored'?{planId,versionId:v.id,status:v.status,role:'region',sourceSnapshot:salesPlanDraftSnapshot({...v,versionId:v.id},{currentVersion:v,skus:skusFor(v)}),adjustments:[{skuCode:'789',adjustQty:'1.750'}],remark:''}:null}}},
  action:{invoke:async(request)=>{window.actions.push(request);if(completionScenarios.includes(scenario)){if(['dms-unknown-complete','pending-check','pending-version'].includes(scenario))throw new TypeError('connection closed');return {planId:request.planId,versionId:request.versionId,fromStatus:4,toStatus:scenario==='dms-progressed'?5:10,approvalRole:'category',approvedRoles:['region','province','area','category'],requestId:request.requestId,traceId:'fixture',replayed:false};}if(['readback','readback-mixed'].includes(scenario))return {planId:request.planId,versionId:request.versionId,fromStatus:1,toStatus:2,approvalRole:'region',requestId:request.requestId,traceId:'fixture',replayed:false};if(['dms','unknown'].includes(scenario))throw new BackendHttpError({method:'POST',path:'/actions',status:502,body:scenario==='dms'?{error:'GEA_HTTP_502：'+dmsRejection,details:{upstreamCode:'SALES_PLAN_DMS_WRITEBACK_FAILED',retryable:false,requestId:'dms-rejected'}}:{error:'GEA_HTTP_502',details:{}}});if(scenario==='permission')throw new BackendHttpError({method:'POST',path:'/actions',status:403,body:{error:'denied'}});throw Error('fixture-refusal');}},
  submit:{invoke:async(request)=>{window.submissions.push(request);if(scenario==='resubmit-unknown')throw new TypeError('connection closed');throw Error('fixture-refusal');}},
 };
 const root=createRoot(document.getElementById('root'));
-window.setWriteBlock=writeUnavailableReason=>root.render(<RegionalApprovalResubmitDialog writeUnavailableReason={writeUnavailableReason} items={items} client={client} connected={!['channel','signed-out-source'].includes(scenario)} unavailableReason={query.get('reason')??undefined} t={i18n.t.bind(i18n)} onRefresh={(ids)=>window.refreshes.push(ids)} onClose={(pending)=>window.closedPending=pending} onPendingChange={(pending,message)=>{window.pending=pending;window.pendingMessage=message}} onSucceeded={()=>{}} onCompleted={(outcomes)=>window.outcomes.push(outcomes)} />);
+let writes=new AbortController();
+window.rotateOwner=()=>{writes.abort();writes=new AbortController();window.setWriteBlock()};
+window.setWriteBlock=writeUnavailableReason=>root.render(<RegionalApprovalResubmitDialog writeSignal={writes.signal} writeUnavailableReason={writeUnavailableReason} items={items} client={client} connected={!['channel','signed-out-source'].includes(scenario)} unavailableReason={query.get('reason')??undefined} t={i18n.t.bind(i18n)} onRefresh={(ids)=>window.refreshes.push(ids)} onClose={(pending)=>window.closedPending=pending} onPendingChange={(pending,message)=>{window.pending=pending;window.pendingMessage=message}} onSucceeded={()=>{}} onCompleted={(outcomes)=>window.outcomes.push(outcomes)} />);
 window.setWriteBlock();
 `,
   },
@@ -118,6 +120,29 @@ test('a confirmation already open cannot submit during disconnection or replay a
   await expect(dialog.getByLabel('批量审批备注')).toHaveValue('保留');
   assert.equal(await page.evaluate(() => window.actions.length + window.submissions.length), 0);
 });
+
+for (const scenario of ['approve', 'mixed', 'resubmit'])
+  test(
+    'changing owner during preflight prevents the old confirmation from writing ' + scenario,
+    async (t) => {
+      const { page, dialog } = await openConfirmation(t, scenario);
+      const confirm = dialog.getByRole('button', {
+        name: scenario === 'resubmit' ? '确认重提' : '确认提交',
+        exact: true,
+      });
+      await page.evaluate(() => (window.holdDetail = true));
+      await confirm.click();
+      await page.waitForFunction(() => !!window.releaseDetail);
+      await page.evaluate(() => {
+        window.rotateOwner();
+        window.holdDetail = false;
+        window.releaseDetail();
+      });
+      await expect(dialog.locator('.arco-btn-loading')).toHaveCount(0);
+      await expect(dialog.getByRole('button', { name: '关闭', exact: true })).toBeEnabled();
+      assert.equal(await page.evaluate(() => window.actions.length + window.submissions.length), 0);
+    },
+  );
 
 for (const scenario of ['approve', 'mixed'])
   test(

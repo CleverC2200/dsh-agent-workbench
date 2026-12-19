@@ -182,7 +182,7 @@ const RegionalApprovalLiveActionDialog: React.FC<{
   remarkPatch,
   submitRequest,
 }) => {
-  const { writeUnavailableReason } = useBusinessSurfaceSession();
+  const { writeUnavailableReason, writeSignal } = useBusinessSurfaceSession();
   const { salesPlan } = useWorkbenchHost();
   const customerName = approvalCustomerName(row, t);
   const [snapshot] = useState(evidence);
@@ -210,6 +210,7 @@ const RegionalApprovalLiveActionDialog: React.FC<{
   const [kind, setKind] = useState<LiveActionKind>(initialAction);
   const directApproval = autoSubmitApproval && initialAction === 'APPROVE';
   const directSubmissionStarted = useRef(false);
+  const initialWriteSignal = useRef(writeSignal);
   const [remark, setRemark] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [attempted, setAttempted] = useState(false);
@@ -679,6 +680,7 @@ const RegionalApprovalLiveActionDialog: React.FC<{
           ? undefined
           : stored.draft?.addedSkus);
       if (kind !== 'SAVE' && additions?.length) request.addedSkus = additions;
+      if (writeSignal?.aborted) throw new SubmissionSourceError('accessChanged');
       submittedRequest.current = request;
       await complete(
         action.execute({
@@ -734,6 +736,13 @@ const RegionalApprovalLiveActionDialog: React.FC<{
       action.state.status !== 'idle'
     )
       return;
+    if (initialWriteSignal.current?.aborted || initialWriteSignal.current !== writeSignal) {
+      directSubmissionStarted.current = true;
+      setPreflightError(
+        t('common.assistantSurface.regionalApproval.liveSubmit.errors.accessChanged'),
+      );
+      return;
+    }
     if (draftError || preflightError) {
       directSubmissionStarted.current = true;
       return;
