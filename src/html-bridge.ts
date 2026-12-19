@@ -130,7 +130,7 @@ export function connectHtmlFrame(
     ownerSignal: AbortSignal,
     onFailure: (error: unknown, stage?: 'events' | 'catalog' | 'register' | 'context') => void,
     questions?: (snapshot: unknown) => void,
-    confirm?: (stage: 'events' | 'catalog') => void,
+    confirm?: (stage: 'events' | 'catalog' | 'register' | 'context') => void,
   ) => {
     agent?.stop();
     ownerSignal.throwIfAborted();
@@ -222,10 +222,12 @@ export function connectHtmlFrame(
         running.throwIfAborted();
         await request('register', item);
       }
+      if (!running.aborted && registrations.size) confirm?.('register');
       if (observation !== undefined) {
         running.throwIfAborted();
         syncing = 'context';
         await request('context', observation);
+        if (!running.aborted) confirm?.('context');
         if (!running.aborted)
           questions?.((observation as { quickQuestions?: unknown } | null)?.quickQuestions ?? null);
       }

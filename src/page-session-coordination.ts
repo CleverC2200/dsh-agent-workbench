@@ -93,6 +93,7 @@ export function usePageSessionCoordination({
     manual.current = false;
     return () => connection?.cancel();
   }, [connection]);
+  useEffect(() => () => connection?.link.cancel(), [connection, selection?.sessionId]);
   const rawHost = resources();
   const resourceHost = useMemo(() => {
     if (!connectionRetry || !rawHost) return rawHost;

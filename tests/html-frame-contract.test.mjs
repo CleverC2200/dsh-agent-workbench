@@ -870,3 +870,36 @@ test('native reattachment keeps the first failure until the new channel acknowle
   assert.equal(record.steps[0].stage, 'catalog');
   assert.doesNotMatch(JSON.stringify(record), /forbidden|session-1|principal-a|owner-/);
 });
+
+test('changing the session during backoff cancels the previous trace without crediting recovery', async (t) => {
+  const { page, child } = await fixture(t, 'inventory-fc', undefined, undefined, true);
+  await child.waitForFunction(() => window.context?.session?.startsWith('view-'));
+  await page.evaluate(() => {
+    window.failEvents = true;
+    window.bind('session-1');
+    window.finishOpen('session-1');
+  });
+  await page.waitForFunction(() =>
+    window.diagnostics.some((record) => record.steps[0].result === 'retry'),
+  );
+  const old = await page.evaluate(
+    () => window.diagnostics.find((record) => record.steps[0].result === 'retry').id,
+  );
+  await page.evaluate(() => {
+    window.failEvents = false;
+    window.bind('session-2');
+    window.finishOpen('session-2');
+  });
+  await page.waitForFunction(() =>
+    window.calls.some((c) => c.operation === 'events' && c.owner === 'owner-session-2'),
+  );
+  const steps = await page.evaluate(
+    (id) =>
+      window.diagnostics
+        .filter((record) => record.id === id)
+        .at(-1)
+        .steps.map((step) => step.result),
+    old,
+  );
+  assert.deepEqual(steps, ['retry', 'cancelled']);
+});

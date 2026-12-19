@@ -139,3 +139,19 @@ test('diagnostic failure cannot block or retry a successful business connection'
   connection.link.connected('bind');
   assert.equal(count, 1);
 });
+
+for (const stage of ['context', 'register', 'catalog', 'events'])
+  test('only the failed ' + stage + ' stage can confirm automatic recovery', () => {
+    const logs = [];
+    const connection = createBusinessPageConnection((record) => logs.push(record), 'inventory-fc');
+    connection.link.start(stage);
+    connection.link.retry(new TypeError('Failed to fetch'), 500);
+    connection.link.connected('bind');
+    connection.link.confirm(stage === 'catalog' ? 'events' : 'catalog');
+    assert.equal(logs.at(-1).steps.length, 1);
+    connection.link.confirm(stage);
+    assert.deepEqual(
+      logs.at(-1).steps.map((step) => step.result),
+      ['retry', 'connected'],
+    );
+  });

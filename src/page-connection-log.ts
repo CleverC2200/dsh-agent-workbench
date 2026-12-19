@@ -36,6 +36,11 @@ export const connectionReasons: Readonly<Record<string, string>> = {
   PAGE_IDENTITY_CHANGED: '登录身份已变化',
   PAGE_REFERENCE_LOGIN_REQUIRED: '页面引用需要重新登录',
   BUSINESS_PAGE_RELEASED: '业务页面已释放',
+  GEA_AGENT_RESOURCE_MISSING: '智能体资源不存在',
+  GEA_AGENT_RESOURCE_UNAVAILABLE: '智能体资源不可用',
+  GEA_CAPABILITY_DISABLED: '当前业务能力已停用',
+  GEA_CAPABILITY_MOCK_ONLY: '当前能力只提供模拟数据',
+  GEA_CAPABILITY_EFFECT_NOT_ALLOWED: '当前能力不允许此操作',
   GEA_AGENT_RESOURCE_DISABLED: '智能体资源已停用',
   GEA_IDENTITY_INCOMPLETE: '登录身份信息不完整',
   AGENT_ACCESS_DENIED: '当前账号未获智能体授权',
@@ -89,30 +94,22 @@ export function createConnectionTrace(
     if (report && !current && typeof globalThis.crypto?.randomUUID === 'function')
       current = { id: crypto.randomUUID(), page, trigger, startedAt: Date.now(), steps: [] };
   };
+  const pending = new Set<ConnectionStage>();
   const record = (step: Omit<ConnectionStep, 'at' | 'stage'>) => {
     if (!report) return;
     start(stage);
     if (!current) return;
     const next = { ...current, steps: [...current.steps, { stage, at: Date.now(), ...step }] };
     current = step.result === 'retry' ? next : undefined;
+    pending.clear();
     try {
       report(next);
     } catch {}
   };
-  const bridgeFailure = () =>
-    current?.steps.find((step) =>
-      ['events', 'catalog', 'register', 'context', 'bridge'].includes(step.stage),
-    );
   return {
     start,
     confirm(stage: ConnectionStage) {
-      const failure = bridgeFailure();
-      if (
-        !failure ||
-        (failure.stage === 'catalog' && stage !== 'catalog') ||
-        (failure.stage === 'events' && stage !== 'events')
-      )
-        return;
+      if (!pending.delete(stage) || pending.size) return;
       start(stage);
       record({ result: 'connected' });
     },
@@ -123,11 +120,24 @@ export function createConnectionTrace(
       record({ result: 'failed', ...connectionFailure(error) });
     },
     connected(next: ConnectionStage) {
-      if (next === 'bind' && bridgeFailure()) return;
+      if (next === 'bind' && current) {
+        for (const { stage } of current.steps) {
+          if (stage === 'bridge') pending.add('catalog');
+          if (
+            stage === 'events' ||
+            stage === 'catalog' ||
+            stage === 'register' ||
+            stage === 'context'
+          )
+            pending.add(stage);
+        }
+        if (pending.size) return;
+      }
       start(next);
       record({ result: 'connected' });
     },
     cancel() {
+      pending.clear();
       if (current?.steps.length) record({ result: 'cancelled' });
       current = undefined;
     },

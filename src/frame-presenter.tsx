@@ -876,7 +876,10 @@ export function mountFramePresentation(
               event.data.sessionId === connection.sessionId
             ) {
               if (event.data.type === 'workbench:connected') {
-                if (!interrupted) connectionRetry?.link.confirm('catalog');
+                if (!interrupted)
+                  connectionRetry?.link.confirm(
+                    'stage' in event.data && event.data.stage === 'context' ? 'context' : 'catalog',
+                  );
                 return;
               }
               const code =

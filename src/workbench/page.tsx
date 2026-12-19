@@ -485,6 +485,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
   );
   const sessionId = pageConnection?.sessionId ?? null;
   const owner = pageConnection?.owner;
+  const confirmedContextOwner = useRef<string>();
   const writeUnavailableReason = sessionId ? undefined : writeUnavailable;
   useEffect(() => {
     if (!businessStatus) return;
@@ -613,22 +614,37 @@ export function WorkbenchPage({ t }: { t: Translate }) {
       controller.abort();
       controller = new AbortController();
       const request = controller;
-      void pageRpc('context', { owner, parameters }, request.signal).catch((error) => {
-        if (request.signal.aborted) return;
-        if (
-          error instanceof Error &&
-          [
-            'INVALID_WORKBENCH_CONTEXT',
-            'INVALID_PAYLOAD',
-            'INVALID_QUERY',
-            'INVALID_SELECTION',
-          ].includes(error.message)
-        ) {
-          clearInterval(heartbeat);
-          return;
-        }
-        disconnect(error, 'context');
-      });
+      void pageRpc('context', { owner, parameters }, request.signal)
+        .then(() => {
+          if (
+            request.signal.aborted ||
+            !owner ||
+            requestOwner !== owner ||
+            confirmedContextOwner.current === owner
+          )
+            return;
+          confirmedContextOwner.current = owner;
+          window.parent.postMessage(
+            { type: 'workbench:connected', stage: 'context', owner, sessionId },
+            window.location.origin,
+          );
+        })
+        .catch((error) => {
+          if (request.signal.aborted) return;
+          if (
+            error instanceof Error &&
+            [
+              'INVALID_WORKBENCH_CONTEXT',
+              'INVALID_PAYLOAD',
+              'INVALID_QUERY',
+              'INVALID_SELECTION',
+            ].includes(error.message)
+          ) {
+            clearInterval(heartbeat);
+            return;
+          }
+          disconnect(error, 'context');
+        });
     };
     sync();
 
@@ -651,7 +667,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
         if (!confirmed && requestOwner === owner) {
           confirmed = true;
           window.parent.postMessage(
-            { type: 'workbench:connected', owner, sessionId },
+            { type: 'workbench:connected', stage: 'catalog', owner, sessionId },
             window.location.origin,
           );
         }
