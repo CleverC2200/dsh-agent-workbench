@@ -378,6 +378,7 @@ const RegionalApprovalWorkbench: React.FC<{
     conversationId: string | null,
   ) => void;
   liveActionsEnabled?: boolean;
+  writeUnavailableReason?: string;
   automaticAnalysisEnabled?: boolean;
   currentUserId?: string;
   onSubmitBatch?: (items: readonly SalesPlanSubmissionItem[]) => void;
@@ -399,6 +400,7 @@ const RegionalApprovalWorkbench: React.FC<{
   t,
   onContextChange,
   liveActionsEnabled = false,
+  writeUnavailableReason,
   automaticAnalysisEnabled = false,
   onSubmitBatch,
   submissionOutcomes,
@@ -3015,6 +3017,7 @@ const RegionalApprovalWorkbench: React.FC<{
           size="small"
           status="danger"
           disabled={
+            Boolean(writeUnavailableReason) ||
             selectedLiveRows.length === 0 ||
             liveActionPlanId !== undefined ||
             batchAction !== undefined ||
@@ -3022,11 +3025,12 @@ const RegionalApprovalWorkbench: React.FC<{
             batchDisabledReason('REJECT') !== undefined
           }
           title={
-            batchDisabledReason('REJECT')
+            writeUnavailableReason ??
+            (batchDisabledReason('REJECT')
               ? t(
                   `common.assistantSurface.regionalApproval.liveAction.disabled.${batchDisabledReason('REJECT')}`,
                 )
-              : undefined
+              : undefined)
           }
           onClick={() => {
             if (!selectedLiveRows.length) return;
@@ -3047,12 +3051,13 @@ const RegionalApprovalWorkbench: React.FC<{
           type="primary"
           size="small"
           disabled={
+            Boolean(writeUnavailableReason) ||
             Boolean(resubmitDisabledReason) ||
             liveActionPlanId !== undefined ||
             batchAction !== undefined ||
             submissionPending
           }
-          title={resubmitDisabledReason}
+          title={writeUnavailableReason ?? resubmitDisabledReason}
           onClick={() => {
             if (resubmitDisabledReason) return;
             onSubmitBatch?.(selectedSubmissionItems);
@@ -3068,6 +3073,7 @@ const RegionalApprovalWorkbench: React.FC<{
           size="small"
           loading={liveAction !== undefined && liveActionKind === 'APPROVE' && liveActionBusy}
           disabled={
+            Boolean(writeUnavailableReason) ||
             selectedLiveRows.length === 0 ||
             liveActionPlanId !== undefined ||
             batchAction !== undefined ||
@@ -3075,11 +3081,12 @@ const RegionalApprovalWorkbench: React.FC<{
             primaryActionDisabledReason !== undefined
           }
           title={
-            primaryActionDisabledReason
+            writeUnavailableReason ??
+            (primaryActionDisabledReason
               ? t(
                   `common.assistantSurface.regionalApproval.liveAction.disabled.${primaryActionDisabledReason}`,
                 )
-              : undefined
+              : undefined)
           }
           onClick={() => {
             if (!selectedLiveRows.length || primaryActionDisabledReason) return;
@@ -3249,13 +3256,14 @@ const RegionalApprovalWorkbench: React.FC<{
       role: canResubmit
         ? draftRoleFor(row)
         : (editableRole?.candidate ?? liveStageFilter ?? roleStages[0]),
-      canEdit: Boolean(
-        editableRole || actionContextAllowsEdit || returnedDraftEditable || canResubmit,
-      ),
+      canEdit:
+        !writeUnavailableReason &&
+        Boolean(editableRole || actionContextAllowsEdit || returnedDraftEditable || canResubmit),
       canAdd:
-        canResubmit ||
-        (!returned &&
-          Boolean(submitActions?.some((action) => action === 'APPROVE' || action === 'REJECT'))),
+        !writeUnavailableReason &&
+        (canResubmit ||
+          (!returned &&
+            Boolean(submitActions?.some((action) => action === 'APPROVE' || action === 'REJECT')))),
     };
   };
 

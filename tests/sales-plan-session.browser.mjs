@@ -190,6 +190,9 @@ test(
     const summary = page.getByTestId('regional-approval-group-sku-summary');
     await expect(summary).toContainText('8 份计划');
     await expect(summary.getByRole('row').filter({ hasText: 'sku1' })).toContainText('160');
+    const approval = page.getByRole('button', { name: '通过', exact: true });
+    await expect(approval).toBeDisabled();
+    await expect(approval).toHaveAttribute('title', /对话尚未连接/);
     const blocked = await page.evaluate(async () =>
       Promise.all(
         ['draft', 'action', 'submit'].map(async (key) => {
@@ -222,6 +225,7 @@ test(
     await expect.poll(() => connected).toBe(true);
     await expect.poll(() => contexts.length).toBeGreaterThan(0);
     assert.ok(contexts.every((context) => !Object.hasOwn(context, 'quickQuestions')));
+    await expect(approval).not.toHaveAttribute('title', /对话尚未连接/);
     hold = true;
     await page.getByRole('button', { name: '刷新数据', exact: true }).click();
     await expect.poll(() => calls.some((c) => c.kind === 'approval/roles')).toBe(true);
@@ -229,6 +233,7 @@ test(
     await page.evaluate(() =>
       window.postMessage({ type: 'workbench:session', sessionId: null }, location.origin),
     );
+    await expect(approval).toHaveAttribute('title', /对话尚未连接/);
     gate.resolve();
     await expect
       .poll(() => calls.filter((c) => c.kind === 'versionSkus').length)

@@ -151,6 +151,7 @@ async function pageRpc<T>(operation: string, payload: object, signal?: AbortSign
   const timeout = AbortSignal.timeout(15000);
   return requestPage(operation, payload, signal ? AbortSignal.any([signal, timeout]) : timeout);
 }
+const writeUnavailable = '对话尚未连接，请重新连接后再操作。';
 let requestOwner: string | undefined;
 async function readProgressiveResult<T>(
   response: Response,
@@ -204,7 +205,7 @@ async function rpc<T>(
     );
   signal?.throwIfAborted();
   const owner = owned && !startupScope ? requestOwner : undefined;
-  if (owned && !owner && !startupScope) throw Error('对话尚未连接，请重新连接后再操作。');
+  if (owned && !owner && !startupScope) throw Error(writeUnavailable);
   const response = await fetch('/api/gea-proof/' + endpoint, {
     method: 'POST',
     credentials: 'same-origin',
@@ -728,6 +729,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
                   currentUserId={status.user?.id}
                   approvalStages={salesPlanStagesForRoles(status.roles)}
                   liveActionsEnabled={true}
+                  writeUnavailableReason={sessionId ? undefined : writeUnavailable}
                   onSubmitBatch={(items) =>
                     setResubmit((current) =>
                       current?.pending
