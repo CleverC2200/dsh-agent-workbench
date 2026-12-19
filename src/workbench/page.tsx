@@ -324,22 +324,18 @@ export const workbenchHost: WorkbenchHost = {
     invoke: ({ signal, ...input }) => rpc('model/advice', input, signal),
   },
 };
-const host = workbenchHost;
-const resubmitClient = {
-  action: host.salesPlan.action,
-  draft: host.salesPlan.draft,
-  detail: host.salesPlan.detail,
-  versionSkus: host.salesPlan.versionSkus,
-  skuQuotes: host.salesPlan.skuQuotes,
-  submit: host.salesPlan.submit,
-  currentUser: {
-    invoke: async () => {
-      const state = await rpc<Status>('status');
-      if (!state.user) throw new Error('LOGIN_REQUIRED');
-      return { id: state.user.id, username: state.user.username };
+function createResubmitClient(salesPlan: WorkbenchHost['salesPlan']) {
+  return {
+    ...salesPlan,
+    currentUser: {
+      invoke: async () => {
+        const state = await rpc<Status>('status');
+        if (!state.user) throw new Error('LOGIN_REQUIRED');
+        return { id: state.user.id, username: state.user.username };
+      },
     },
-  },
-};
+  };
+}
 
 const nativeLogin = {
   preparePasswordLogin: (signal: AbortSignal, environment: Status['environment']) =>
@@ -423,6 +419,10 @@ export function WorkbenchPage({ t }: { t: Translate }) {
       salesPlan: salesPlanClient(startupScope, detailScope),
     }),
     [startupScope, detailScope],
+  );
+  const resubmitClient = useMemo(
+    () => createResubmitClient(salesPlanHost.salesPlan),
+    [salesPlanHost],
   );
   const directApiLog = new URLSearchParams(window.location.search).get('view') === 'api-log';
   const [apiLogOpen, setApiLogOpen] = useState(directApiLog);
@@ -579,17 +579,27 @@ export function WorkbenchPage({ t }: { t: Translate }) {
   useEffect(() => {
     if (!sessionId) return;
     if (!conversationContext) return;
+    const { quickQuestions: _quickQuestions, ...parameters } = conversationContext;
     let controller = new AbortController();
     const sync = () => {
       controller.abort();
       controller = new AbortController();
       const request = controller;
-      void pageRpc(
-        'context',
-        { owner, parameters: conversationContext ?? null },
-        request.signal,
-      ).catch((error) => {
-        if (!request.signal.aborted) disconnect(error);
+      void pageRpc('context', { owner, parameters }, request.signal).catch((error) => {
+        if (request.signal.aborted) return;
+        if (
+          error instanceof Error &&
+          [
+            'INVALID_WORKBENCH_CONTEXT',
+            'INVALID_PAYLOAD',
+            'PAGE_CONTEXT_TOO_LARGE',
+            'INVALID_SELECTION',
+          ].includes(error.message)
+        ) {
+          clearInterval(heartbeat);
+          return;
+        }
+        disconnect(error);
       });
     };
     sync();

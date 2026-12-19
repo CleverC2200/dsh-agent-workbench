@@ -113,6 +113,7 @@ test(
     const gate = Promise.withResolvers();
     const started = Promise.withResolvers();
     let connected = false;
+    const contexts = [];
     await page.route('**/*', async (route) => {
       const req = route.request();
       if (req.isNavigationRequest())
@@ -120,6 +121,11 @@ test(
       const body = req.postDataJSON();
       if (body?.operation) {
         if (body.operation === 'catalog') connected = true;
+        if (body.operation === 'context') {
+          contexts.push(body.parameters);
+          if (contexts.length === 1)
+            return route.fulfill({ status: 400, json: { error: 'INVALID_WORKBENCH_CONTEXT' } });
+        }
         return route.fulfill({ json: { events: [] } });
       }
       const kind = body?.kind ?? new URL(req.url()).pathname.slice('/api/gea-proof/'.length);
@@ -214,6 +220,8 @@ test(
       ),
     );
     await expect.poll(() => connected).toBe(true);
+    await expect.poll(() => contexts.length).toBeGreaterThan(0);
+    assert.ok(contexts.every((context) => !Object.hasOwn(context, 'quickQuestions')));
     hold = true;
     await page.getByRole('button', { name: '刷新数据', exact: true }).click();
     await expect.poll(() => calls.some((c) => c.kind === 'approval/roles')).toBe(true);
