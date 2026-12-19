@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as settle } from 'node:timers/promises';
-import { createSalesPlanConnection } from '../src/sales-plan-connection.ts';
+import { createBusinessPageConnection } from '../src/business-page-connection.ts';
 
 test('transient failures back off with bounded jitter then stop across the connection', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const connection = createSalesPlanConnection();
+  const connection = createBusinessPageConnection();
   const signal = new AbortController().signal;
   let calls = 0;
   const fetcher = connection(async () => {
@@ -35,7 +35,7 @@ test('transient failures back off with bounded jitter then stop across the conne
 test('policy failures, throttling and server-requested pauses never schedule a retry', async () => {
   for (const status of [400, 401, 403, 409, 429, 503]) {
     let calls = 0;
-    const fetcher = createSalesPlanConnection()(async () => {
+    const fetcher = createBusinessPageConnection()(async () => {
       calls++;
       return new Response(null, { status, headers: status === 503 ? { 'Retry-After': '60' } : {} });
     });

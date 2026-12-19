@@ -241,10 +241,17 @@ export interface BusinessPage {
   pluginId?: string;
   catalog: { surface: string; tool: string };
 }
+export interface PageViewGrant {
+  readonly signal: AbortSignal;
+  readonly referenceScope: string;
+  read(method: string, parameters: unknown, signal: AbortSignal): Promise<unknown>;
+}
+export type AuthorizePageView = (scope: string, signal: AbortSignal) => Promise<PageViewGrant>;
 export type AuthorizeBusinessPage = (
   sessionId: string,
   resourceId: string,
   signal: AbortSignal,
+  view?: PageViewGrant,
 ) => Promise<PageBusinessGrant>;
 type OwnedPage = {
   token: string;
@@ -260,7 +267,11 @@ type OwnedPage = {
 export class PageRuntime {
   private readonly declarations = new Map<
     string,
-    { page: BusinessPage; authorize: AuthorizeBusinessPage }
+    { page: BusinessPage; authorize: AuthorizeBusinessPage; view?: AuthorizePageView }
+  >();
+  private readonly views = new Map<
+    string,
+    { page: BusinessPage; grant: PageViewGrant; close(): void }
   >();
   private readonly owners = new Map<string, OwnedPage>();
   private readonly opening = new Map<string, AbortController>();
@@ -328,6 +339,7 @@ export class PageRuntime {
       for (const owner of Array.from(this.owners.values())) this.close(owner.token);
       for (const transition of this.opening.values()) transition.abort();
       this.opening.clear();
+      for (const view of this.views.values()) view.close();
       this.tools.shutdown();
       this.bridge.resetAll();
       this.html.clear();
@@ -402,16 +414,54 @@ export class PageRuntime {
       ),
     );
   }
-  registerBusinessPage(page: BusinessPage, authorize: AuthorizeBusinessPage): () => void {
+  registerBusinessPage(
+    page: BusinessPage,
+    authorize: AuthorizeBusinessPage,
+    view?: AuthorizePageView,
+  ): () => void {
     if (this.declarations.has(page.id)) throw Error('BUSINESS_PAGE_ALREADY_REGISTERED');
-    const declaration = { page, authorize };
+    const declaration = { page, authorize, view };
     this.declarations.set(page.id, declaration);
     return () => {
       if (this.declarations.get(page.id) !== declaration) return;
       this.declarations.delete(page.id);
+      for (const view of this.views.values()) if (view.page === page) view.close();
       for (const owner of Array.from(this.owners.values()))
         if (owner.page.id === page.id) this.close(owner.token);
     };
+  }
+  private async openView(pageId: string, scope: unknown, signal: AbortSignal) {
+    const declaration = this.declarations.get(pageId);
+    if (
+      !declaration?.view ||
+      declaration.page.kind !== 'html' ||
+      typeof scope !== 'string' ||
+      !scope
+    )
+      throw Error('PAGE_VIEW_NOT_ALLOWED');
+    const grant = await declaration.view(scope, signal);
+    signal.throwIfAborted();
+    grant.signal.throwIfAborted();
+    if (this.declarations.get(pageId) !== declaration) throw Error('BUSINESS_PAGE_RELEASED');
+    const owner = randomUUID();
+    const controller = new AbortController();
+    const close = () => {
+      this.views.delete(owner);
+      grant.signal.removeEventListener('abort', close);
+      controller.abort();
+    };
+    this.views.set(owner, {
+      page: declaration.page,
+      grant: { ...grant, signal: AbortSignal.any([grant.signal, controller.signal]) },
+      close,
+    });
+    grant.signal.addEventListener('abort', close, { once: true });
+    return { owner };
+  }
+  private viewFor(token: unknown) {
+    const view = typeof token === 'string' ? this.views.get(token) : undefined;
+    if (!view || view.grant.signal.aborted) throw Error('PAGE_VIEW_RELEASED');
+    return view;
   }
   requestContext(token: string): { sessionId: string; signal: AbortSignal } {
     const owner = this.assert(token);
@@ -441,11 +491,20 @@ export class PageRuntime {
 
     owner.grant.release();
   }
-  private async open(pageId: string, sessionId: string, resourceId: string, signal: AbortSignal) {
+  private async open(
+    pageId: string,
+    sessionId: string,
+    resourceId: string,
+    signal: AbortSignal,
+    viewToken?: unknown,
+  ) {
     const declaration = this.declarations.get(pageId);
     if (!declaration || resourceId !== declaration.page.resourceId)
       throw Error('PAGE_RESOURCE_NOT_ALLOWED');
     if (!/^session-[0-9a-f-]{36}$/.test(sessionId)) throw Error('PAGE_AGENT_MISSING');
+    const view = viewToken === undefined ? undefined : this.viewFor(viewToken);
+    if (view && view.page !== declaration.page) throw Error('PAGE_VIEW_MISMATCH');
+    if (view) signal = AbortSignal.any([signal, view.grant.signal]);
     this.opening.get(sessionId)?.abort();
     const transition = new AbortController();
     this.opening.set(sessionId, transition);
@@ -459,7 +518,7 @@ export class PageRuntime {
       signal.throwIfAborted();
       if (this.declarations.get(pageId) !== declaration) throw Error('BUSINESS_PAGE_RELEASED');
       if ('error' in resolved) throw resolved.error;
-      grant = await declaration.authorize(sessionId, resourceId, signal);
+      grant = await declaration.authorize(sessionId, resourceId, signal, view?.grant);
     } finally {
       if (this.opening.get(sessionId) === transition) this.opening.delete(sessionId);
     }
@@ -467,6 +526,8 @@ export class PageRuntime {
     try {
       signal.throwIfAborted();
       grant.signal.throwIfAborted();
+      if (view && view.grant.referenceScope !== grant.referenceScope)
+        throw Error('PAGE_VIEW_MISMATCH');
       if (this.declarations.get(pageId) !== declaration) throw Error('BUSINESS_PAGE_RELEASED');
     } catch (error) {
       grant.release();
@@ -500,9 +561,29 @@ export class PageRuntime {
     try {
       const input = await request.json();
       assertPageRequestSize(input, () => this.assert(input.owner));
+      if (input.operation === 'open-view')
+        return Response.json(await this.openView(input.pageId, input.scope, request.signal));
+      if (input.operation === 'close-view') {
+        this.views.get(input.owner)?.close();
+        return Response.json({ closed: true });
+      }
+      if (input.operation === 'read-view') {
+        const { grant } = this.viewFor(input.owner);
+        const signal = AbortSignal.any([request.signal, grant.signal]);
+        signal.throwIfAborted();
+        const value = await grant.read(input.method, input.parameters, signal);
+        signal.throwIfAborted();
+        return Response.json(value, { headers: { 'cache-control': 'no-store' } });
+      }
       if (input.operation === 'open')
         return Response.json(
-          await this.open(input.pageId, input.sessionId, input.resourceId, request.signal),
+          await this.open(
+            input.pageId,
+            input.sessionId,
+            input.resourceId,
+            request.signal,
+            input.viewOwner,
+          ),
         );
       if (input.operation === 'close') {
         if (typeof input.owner === 'string') this.close(input.owner);

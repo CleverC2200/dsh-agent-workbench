@@ -119,3 +119,91 @@ test('page request context uses the existing owner and stops with page or identi
   assert.throws(() => pages.requestContext(second.owner), /PAGE_OWNER_RELEASED/);
   for (const dispose of disposers.reverse()) dispose();
 });
+
+test('read handles cannot act as chat owners, bind another page or return data after closure', async () => {
+  const identity = new AbortController();
+  let route;
+  const ctx = {
+    connection: {
+      fetch: {
+        register(r) {
+          route = r;
+          return () => {};
+        },
+      },
+    },
+    effect: (fn) => fn(),
+    on: () => () => {},
+    inject: () => () => {},
+    sessionController: {
+      resolveAgent: () => {
+        throw Error('UNEXPECTED_AGENT');
+      },
+    },
+  };
+  const pages = new PageRuntime(ctx);
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const remove = pages.registerBusinessPage(
+    { id: 'first', kind: 'html', resourceId: 'one' },
+    () => {
+      throw Error('UNEXPECTED_CHAT');
+    },
+    async (scope) => {
+      assert.equal(scope, 'active');
+      return {
+        signal: identity.signal,
+        referenceScope: 'user',
+        read: async (method, parameters, signal) => {
+          if (method === 'access') return { trusted: true };
+          started.resolve(signal);
+          await gate.promise;
+          return { rows: [1] };
+        },
+      };
+    },
+  );
+  pages.registerBusinessPage({ id: 'second', kind: 'html', resourceId: 'two' }, () => {
+    throw Error('UNEXPECTED_CHAT');
+  });
+  const invoke = async (operation, input) => {
+    const result = await route.fetch(
+      new Request('https://host/page', {
+        method: 'POST',
+        body: JSON.stringify({ operation, ...input }),
+      }),
+    );
+    return result.json();
+  };
+  const open = () => invoke('open-view', { pageId: 'first', scope: 'active' });
+  const { owner } = await open();
+  assert.ok(owner);
+  assert.throws(() => pages.requestContext(owner), /PAGE_OWNER_RELEASED/);
+  assert.equal((await invoke('access', { owner })).error, 'PAGE_OWNER_RELEASED');
+  assert.equal(
+    (
+      await invoke('open', {
+        viewOwner: owner,
+        pageId: 'second',
+        resourceId: 'two',
+        sessionId: 'session-10000000-0000-4000-8000-000000000003',
+      })
+    ).error,
+    'PAGE_VIEW_MISMATCH',
+  );
+  assert.deepEqual(await invoke('read-view', { owner, method: 'access' }), { trusted: true });
+  const late = invoke('read-view', { owner, method: 'sql' });
+  const active = await started.promise;
+  await invoke('close-view', { owner });
+  assert.ok(active.aborted);
+  gate.resolve();
+  assert.ok((await late).error);
+  const next = await open();
+  identity.abort();
+  assert.equal(
+    (await invoke('read-view', { ...next, method: 'access' })).error,
+    'PAGE_VIEW_RELEASED',
+  );
+  remove();
+  assert.equal((await open()).error, 'PAGE_VIEW_NOT_ALLOWED');
+});

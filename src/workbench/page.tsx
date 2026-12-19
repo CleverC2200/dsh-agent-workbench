@@ -1,3 +1,5 @@
+import { temporaryConnectionFailure } from '../business-page-connection.ts';
+import { createPageRequest } from '../page-request.ts';
 import {
   RegionalApprovalResubmitDialog,
   type SalesPlanSubmissionItem,
@@ -144,19 +146,11 @@ void locale.init({
   interpolation: { escapeValue: false },
 });
 
+const requestPage = createPageRequest();
 async function pageRpc<T>(operation: string, payload: object, signal?: AbortSignal): Promise<T> {
-  const response = await fetch('/api/agent-workbench/page', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ operation, ...payload }),
-    signal,
-  });
-  const result = await response.json();
-  if (!response.ok) throw Error(result.error ?? 'PAGE_REQUEST_FAILED');
-  return result;
+  const timeout = AbortSignal.timeout(15000);
+  return requestPage(operation, payload, signal ? AbortSignal.any([signal, timeout]) : timeout);
 }
-
 let requestOwner: string | undefined;
 async function readProgressiveResult<T>(
   response: Response,
@@ -464,6 +458,22 @@ export function WorkbenchPage({ t }: { t: Translate }) {
   const [pageConnection, setPageConnection] = useState<{ sessionId: string; owner: string } | null>(
     null,
   );
+  const disconnect = useCallback(
+    (failure: unknown) => {
+      if (!pageConnection || requestOwner !== pageConnection.owner) return;
+      requestOwner = undefined;
+      setPageConnection(null);
+      window.parent.postMessage(
+        {
+          type: 'workbench:disconnected',
+          ...pageConnection,
+          temporary: temporaryConnectionFailure(failure),
+        },
+        window.location.origin,
+      );
+    },
+    [pageConnection],
+  );
   const sessionId = pageConnection?.sessionId ?? null;
   const owner = pageConnection?.owner;
   useEffect(() => {
@@ -573,11 +583,14 @@ export function WorkbenchPage({ t }: { t: Translate }) {
     const sync = () => {
       controller.abort();
       controller = new AbortController();
+      const request = controller;
       void pageRpc(
         'context',
         { owner, parameters: conversationContext ?? null },
-        controller.signal,
-      ).catch(() => {});
+        request.signal,
+      ).catch((error) => {
+        if (!request.signal.aborted) disconnect(error);
+      });
     };
     sync();
 
@@ -586,12 +599,14 @@ export function WorkbenchPage({ t }: { t: Translate }) {
       clearInterval(heartbeat);
       controller.abort();
     };
-  }, [conversationContext, sessionId, owner]);
+  }, [conversationContext, sessionId, owner, disconnect]);
   useEffect(() => {
     if (!sessionId) return;
 
     return startPageBridgeClient({
       endpoint: 'catalog',
+      onError: disconnect,
+      closeOnDispose: false,
       request: (endpoint, payload) => pageRpc(endpoint, { owner, parameters: payload }),
       sessionId,
       apply: (args, meta, signal) =>
@@ -617,7 +632,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
 
       catalog: () => workbenchCatalog(catalogElements.current),
     });
-  }, [sessionId, owner]);
+  }, [sessionId, owner, disconnect]);
 
   useEffect(() => {
     if (!sessionId) return;

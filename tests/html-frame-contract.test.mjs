@@ -24,6 +24,8 @@ window.failOpen=id=>{gate(id).resolve({error:'无权访问此页面'});delete wi
 window.fetch=async(url,options)=>{
   if(url!=='/api/agent-workbench/page')throw Error('unexpected fetch '+url);
   const input=JSON.parse(options.body);window.calls.push(input);
+  if(input.operation==='open-view')return Response.json({owner:'read-owner'});
+  if(input.operation==='read-view')return Response.json(input.method==='access'?{principalId:'user'}:{rows:[{amount:42}]});
   if(input.operation==='open'){
     window.opens.push(input.sessionId);const denial=await gate(input.sessionId).promise;
     if(denial)return Response.json(denial,{status:403});
@@ -44,7 +46,7 @@ const ctx={
   inject:(names,fn)=>{if(names.includes('businessAccount'))fn(ctx);},
 };
 const workbench=new WorkbenchController({panel:()=>{},document:()=>{}});
-const page={id:window.testFramePageId??'inventory-fixture',kind:window.testFramePageId==='gea-proof'?'native':'html',src:'/html',label:'Fixture',pluginId:'inventory-fixture',resourceId:'original'};
+const page={independentView:window.testIndependentView,id:window.testFramePageId??'inventory-fixture',kind:window.testFramePageId==='gea-proof'?'native':'html',src:'/html',label:'Fixture',pluginId:'inventory-fixture',resourceId:'original'};
 workbench.registerFrame(page);void workbench.open(page.id);
 window.bind=id=>{mainSession=id;workbench.associateSession(page.id,{sessionId:id,preset:'original',ownerScope:'principal-a',subject:'fixture-user-a'});for(const notify of sessionListeners)notify();};
 window.suspend=()=>workbench.forgetSession(page.id);
@@ -59,7 +61,7 @@ function Main(){
  return <Document page={page} active={true} useSessions={select=>select({byId:{}})} sessionId={sessionId} inputActions={inputActions} useProjection={()=>'original'} useSession={select=>select({openState:'open'})} renderSlot={()=> <>{['gea-proof','reporting-fixture'].includes(page.id)&&<Conversation page={page.id} renderFactorySlot={(_name,_options,extension)=>{const Views=extension.slots.views;return <Views inputActions={inputActions} useSession={select=>select({blank:false,running:false,promptAttempted:false})} renderSlot={()=> <article>历史消息</article>}/>;}}/>}<textarea aria-label="public draft fixture" defaultValue=""/></>}/>;
 }
 window.unmount=()=>{root.unmount();effects.reverse().forEach(off=>off());};
-root.render(<Main/>);window.bind('session-1');
+root.render(<Main/>);if(!window.testIndependentView)window.bind('session-1');
 `,
     resolveDir: process.cwd(),
     loader: 'tsx',
@@ -86,7 +88,13 @@ addEventListener('message',event=>{
 window.request=(id,method,parameters={},session=context.session)=>port.postMessage({type:'request',id,method,parameters,session});
 </script>`;
 
-async function fixture(t, pageId = 'inventory-fixture', frameHtml, translations) {
+async function fixture(
+  t,
+  pageId = 'inventory-fixture',
+  frameHtml,
+  translations,
+  independentView = false,
+) {
   const browser = await chromium.launch({
     headless: true,
     executablePath: process.env.GEA_TEST_CHROMIUM,
@@ -116,8 +124,13 @@ async function fixture(t, pageId = 'inventory-fixture', frameHtml, translations)
   await page.evaluate((value) => {
     window.testFrameTranslations = value;
   }, translations);
+  await page.evaluate((value) => (window.testIndependentView = value), independentView);
   await page.addScriptTag({ content: outputFiles[0].text });
-  await expect.poll(() => page.evaluate(() => opens)).toEqual(['session-1']);
+  if (independentView)
+    await expect
+      .poll(() => page.evaluate(() => calls.some((c) => c.operation === 'open-view')))
+      .toBe(true);
+  else await expect.poll(() => page.evaluate(() => opens)).toEqual(['session-1']);
   const child = page.frames().find((frame) => frame !== page.mainFrame());
   if (!frameHtml) await child.waitForFunction(() => readyCount > 0);
   return { page, child, errors, loads: () => loads };
@@ -621,5 +634,134 @@ test('HTML page context carries reporting display facts through the common capsu
   assert.deepEqual(await page.evaluate(() => window.prompts), []);
   await child.evaluate(() => window.request('quick-2', 'context', null));
   await expect(capsules).toHaveCount(0);
+  assert.deepEqual(errors, []);
+});
+
+test('independent page reads survive a denied chat and attach later without replacing the view', async (t) => {
+  const { page, child, errors, loads } = await fixture(
+    t,
+    'inventory-qll',
+    undefined,
+    undefined,
+    true,
+  );
+  await child.waitForFunction(() => window.context?.session?.startsWith('view-'));
+  const call = async (id, method, params = {}) => {
+    await child.evaluate(
+      ([id, method, params]) => request(id, method, params),
+      [id, method, params],
+    );
+    await child.waitForFunction((id) => messages.some((m) => m.id === id), id);
+    return child.evaluate((id) => messages.find((m) => m.id === id), id);
+  };
+  assert.equal((await call('access', 'access')).result.principalId, 'user');
+  assert.deepEqual((await call('before', 'sql')).result.rows, [{ amount: 42 }]);
+  for (const method of [
+    'conversation',
+    'draft',
+    'insight',
+    'sap-freeze-change',
+    'workspace',
+    'branch-storage',
+    'branch-dms',
+    'aps-task-draft',
+  ]) {
+    assert.match(
+      (await call(method, method, { text: 'blocked', operation: 'save' })).error,
+      /请先连接/,
+    );
+  }
+  assert.deepEqual(await page.evaluate(() => opens), []);
+  await page.evaluate(() => window.bind('session-1'));
+  await page.evaluate(() => window.failOpen('session-1'));
+  const retry = page.getByRole('button', { name: 'reconnectConversation' });
+  await expect(retry).toBeVisible();
+  assert.deepEqual((await call('after', 'sql')).result.rows, [{ amount: 42 }]);
+  await retry.click();
+  await page.evaluate(() => window.finishOpen('session-1'));
+  await expect
+    .poll(() => page.evaluate(() => calls.some((c) => c.operation === 'events')))
+    .toBe(true);
+  assert.equal((await call('ask', 'conversation', { text: 'question' })).result.sent, true);
+  assert.equal(await page.evaluate(() => prompts.length), 1);
+  assert.equal(
+    await page.evaluate(() => calls.filter((c) => c.operation === 'open-view').length),
+    1,
+  );
+  assert.equal(await child.evaluate(() => connects.length), 1);
+  assert.equal(loads(), 1);
+  await page.evaluate(() => window.suspend());
+  await expect
+    .poll(() => page.evaluate(() => calls.some((c) => c.operation === 'close')))
+    .toBe(true);
+  assert.deepEqual((await call('suspended', 'sql')).result.rows, [{ amount: 42 }]);
+  assert.match((await call('late', 'conversation', { text: 'later' })).error, /请先连接/);
+  assert.equal(await page.evaluate(() => prompts.length), 1);
+  assert.deepEqual(errors, []);
+});
+test('actual MPS product input works before the first conversation and survives attachment', async (t) => {
+  const { page, errors, loads } = await fixture(
+    t,
+    'plan-category-production',
+    await readFile('lib/static/mps/index.html', 'utf8'),
+    undefined,
+    true,
+  );
+  const frame = page.frameLocator('iframe');
+  await frame.getByLabel('选择产品关系CSV或Excel', { exact: true }).setInputFiles({
+    name: 'independent-products.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n,00123,独立产品,汤圆,系列,组,,',
+    ),
+  });
+  const products = frame.getByRole('region', { name: '产品明细', exact: true });
+  await expect(products).toContainText('00123');
+  assert.deepEqual(await page.evaluate(() => opens), []);
+  await page.evaluate(() => {
+    window.bind('session-1');
+    window.finishOpen('session-1');
+  });
+  await expect
+    .poll(() => page.evaluate(() => calls.some((c) => c.operation === 'events')))
+    .toBe(true);
+  await expect(products).toContainText('00123');
+  assert.equal(loads(), 1);
+  assert.deepEqual(errors, []);
+});
+
+test('an interrupted independent channel reconnects only twice and keeps its reads live', async (t) => {
+  const { page, child, errors, loads } = await fixture(
+    t,
+    'inventory-fc',
+    undefined,
+    undefined,
+    true,
+  );
+  await child.waitForFunction(() => window.context?.session?.startsWith('view-'));
+  await page.evaluate(() => {
+    window.failEvents = true;
+    window.bind('session-1');
+    window.finishOpen('session-1');
+  });
+  await expect(page.getByRole('button', { name: 'reconnectConversation' })).toBeVisible();
+  assert.deepEqual(await page.evaluate(() => opens), ['session-1', 'session-1', 'session-1']);
+  await child.evaluate(() => request('still-readable', 'sql'));
+  await child.waitForFunction(() =>
+    messages.some((m) => m.id === 'still-readable' && m.result?.rows[0].amount === 42),
+  );
+  await page.evaluate(() => {
+    window.failEvents = false;
+  });
+  await page.getByRole('button', { name: 'reconnectConversation' }).click();
+  await expect
+    .poll(() => page.evaluate(() => calls.filter((c) => c.operation === 'events').length))
+    .toBeGreaterThan(3);
+  assert.equal(await page.evaluate(() => opens.length), 4);
+  assert.equal(
+    await page.evaluate(() => calls.filter((c) => c.operation === 'open-view').length),
+    1,
+  );
+  assert.equal(loads(), 1);
   assert.deepEqual(errors, []);
 });

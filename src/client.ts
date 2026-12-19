@@ -42,8 +42,9 @@ export const inject = [
   'workspaces',
 ];
 const zh = {
-  salesReconnect: '重连对话',
-  salesDisconnected: '对话未连接，可继续查看销售计划。',
+  viewUnavailable: '业务页面连接失败，请核对登录和权限后重试。',
+  reconnectConversation: '重连对话',
+  conversationDisconnected: '对话未连接，请重试。',
   pageReconnect: '重新连接页面能力',
   pageReconnecting: '连接中…',
   pageReconnected: '页面已重新连接',
@@ -65,8 +66,9 @@ const zh = {
   pageIdentityFailed: '无法确认 GEA 身份，请稍后重试。',
 };
 const en = {
-  salesReconnect: 'Reconnect chat',
-  salesDisconnected: 'Chat is disconnected. You can still view sales plans.',
+  viewUnavailable: 'Unable to open the page. Check sign-in and permissions before retrying.',
+  reconnectConversation: 'Reconnect chat',
+  conversationDisconnected: 'Chat is disconnected. Please retry.',
   pageReconnect: 'Reconnect page',
   pageReconnecting: 'Connecting…',
   pageReconnected: 'Page reconnected',
@@ -230,6 +232,7 @@ export function apply(ctx: Context): void {
             src: page.url,
             kind: 'html',
             pluginId: page.pluginId,
+            independentView: page.independentView,
             resourceId: page.resourceId,
           });
           cleanup.push(dispose);

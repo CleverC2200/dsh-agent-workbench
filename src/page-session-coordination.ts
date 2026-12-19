@@ -1,4 +1,4 @@
-import { createSalesPlanConnection } from './sales-plan-connection.ts';
+import { createBusinessPageConnection } from './business-page-connection.ts';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client';
@@ -75,21 +75,20 @@ export function usePageSessionCoordination({
     host: NativeResourceSelection;
   }>();
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
-  const salesConnection = useMemo(
-    () =>
-      active && page.id === 'gea-proof' && identityReady ? createSalesPlanConnection() : undefined,
-    [active, page.id, identityReady, identity.scope, reconnectAttempt],
+  const connectionRetry = useMemo(
+    () => (active && page.resourceId && identityReady ? createBusinessPageConnection() : undefined),
+    [active, page.id, page.resourceId, identityReady, identity.scope, reconnectAttempt],
   );
   const rawHost = resources();
   const resourceHost = useMemo(() => {
-    if (!salesConnection || !rawHost) return rawHost;
-    const read = salesConnection(rawHost.fetch);
+    if (!connectionRetry || !rawHost) return rawHost;
+    const read = connectionRetry(rawHost.fetch);
     return {
       ...rawHost,
       fetch: (url, init) =>
         (init?.method ?? 'GET') === 'GET' ? read(url, init) : rawHost.fetch(url, init),
     } satisfies NativeResourceSelection;
-  }, [rawHost, salesConnection]);
+  }, [rawHost, connectionRetry]);
   const pending = useRef<{ controller: AbortController; scope: string | null }>();
   const preparationOwner = useRef<string>();
   const preparation = useRef<AbortController>();
@@ -363,8 +362,8 @@ export function usePageSessionCoordination({
     interpreters,
     associateCurrent,
     selectInterpreter: (id: string) => connect(undefined, undefined, id),
-    salesConnection,
-    reconnectSalesPlan: () => {
+    connectionRetry,
+    reconnectConversation: () => {
       setError('');
       setReconnectAttempt((value) => value + 1);
     },

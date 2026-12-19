@@ -1,3 +1,4 @@
+import { temporaryConnectionFailure } from './business-page-connection.ts';
 import { ApsTaskDraft, parseApsDraft } from './client/task-inbox.tsx';
 import { insertPageFeedbackDraft } from './page-feedback-draft.ts';
 import { createPageRequest } from './page-request.ts';
@@ -188,8 +189,9 @@ const inventoryAgentPages = new Set([
 ]);
 
 export type FrameCopyKey =
-  | 'salesReconnect'
-  | 'salesDisconnected'
+  | 'viewUnavailable'
+  | 'reconnectConversation'
+  | 'conversationDisconnected'
   | 'pageReconnect'
   | 'pageReconnecting'
   | 'pageReconnected'
@@ -338,6 +340,7 @@ export function mountFramePresentation(
       splitWidth.set(clampConversationWidth(current.width + current.x - x));
     };
     const [loaded, setLoaded] = useState(0);
+    const [reopen, resumeConnection] = useState(0);
     const [connectionAttempt, setConnectionAttempt] = useState(0);
     const [connectionState, setConnectionState] = useState<
       'idle' | 'connecting' | 'connected' | 'failed'
@@ -398,8 +401,8 @@ export function mountFramePresentation(
       interpreters,
       selectInterpreter,
       newConversation,
-      salesConnection,
-      reconnectSalesPlan,
+      connectionRetry,
+      reconnectConversation,
       associateCurrent,
     } = usePageSessionCoordination({
       ctx,
@@ -427,15 +430,36 @@ export function mountFramePresentation(
             ? '当前账号暂时无法连接此页面，请核对登录与页面权限后重试。'
             : '页面连接失败，请重新连接页面能力；若仍失败，请核对登录状态。'
         : error;
+    const standaloneView = page.kind === 'html' && page.independentView === true;
+    const [viewAttempt, retryView] = useState(0);
+    const [viewError, setViewError] = useState('');
+    const [pageView, setPageView] = useState<{
+      owner: string;
+      scope: string;
+      loaded: number;
+      bridge: ReturnType<typeof connectHtmlFrame>;
+      signal: AbortSignal;
+    }>();
+    const currentView =
+      standaloneView &&
+      pageView &&
+      !pageView.signal.aborted &&
+      pageView.loaded === loaded &&
+      pageView.scope === identity.scope
+        ? pageView
+        : undefined;
     const frameKey =
-      page.id === 'plan-category-production'
+      page.id === 'plan-category-production' && !standaloneView
         ? JSON.stringify([identity.scope, connectionAttempt])
         : page.resourceId && identityReady
           ? (identity.scope ?? undefined)
           : undefined;
     const viewScope =
-      isBusinessViewPage(page.id) && associated && identity.subject && sessionId
-        ? JSON.stringify([identity.subject, sessionId])
+      isBusinessViewPage(page.id) &&
+      identity.subject &&
+      identityReady &&
+      (standaloneView || (associated && sessionId))
+        ? JSON.stringify([identity.subject, associated && sessionId ? sessionId : 'page'])
         : undefined;
     useEffect(() => {
       if (
@@ -521,7 +545,7 @@ export function mountFramePresentation(
     const src = typeof page.src === 'function' ? page.src() : page.src;
     useEffect(() => {
       if (page.id !== 'inventory-customer' || !loaded) return;
-      const failure = error || navigationError || identity.error;
+      const failure = (standaloneView ? viewError : error) || navigationError || identity.error;
       frame.current?.contentWindow?.postMessage(
         {
           protocol: 'customer-inventory-status',
@@ -530,7 +554,7 @@ export function mountFramePresentation(
         },
         '*',
       );
-    }, [page.id, loaded, error, navigationError, identity.error]);
+    }, [page.id, loaded, error, viewError, standaloneView, navigationError, identity.error]);
     useEffect(() => {
       const send = () =>
         frame.current?.contentWindow?.postMessage(
@@ -598,8 +622,88 @@ export function mountFramePresentation(
     useEffect(() => {
       if (active && loaded && identityReady) page.onVisible?.(visibleReceipt);
     }, [active, loaded, identityReady, page, visibleReceipt]);
+    const retryTransport = useRef(connectionRetry);
+    retryTransport.current = connectionRetry;
+    useEffect(() => {
+      const target = frame.current;
+      const scope = identity.scope;
+      if (
+        !active ||
+        !loaded ||
+        !standaloneView ||
+        !target ||
+        !currentExecution ||
+        !scope ||
+        !identityReady
+      )
+        return;
+      const controller = new AbortController();
+      const signal = controller.signal;
+      const request = createPageRequest();
+      const open = createPageRequest(retryTransport.current?.(fetch, 75000));
+      let close = () => {};
+      let dispose = () => {};
+      setViewError('');
+      const failed = (cause: unknown) => {
+        if (!signal.aborted) setViewError(cause instanceof Error ? cause.message : String(cause));
+      };
+      void open('open-view', { pageId: page.id, scope }, signal)
+        .then(({ owner }) => {
+          if (typeof owner !== 'string' || !owner) throw Error('PAGE_VIEW_UNAVAILABLE');
+          close = () => {
+            void request('close-view', { owner }, AbortSignal.timeout(5000)).catch(() => {});
+          };
+          if (signal.aborted) {
+            close();
+            return;
+          }
+          const bridge = connectHtmlFrame(
+            target,
+            {
+              page,
+              channelId: 'view-' + crypto.randomUUID(),
+              read: (method, parameters, current) =>
+                request('read-view', { owner, method, parameters }, current),
+            },
+            currentExecution,
+            () => ctx.theme.getTheme(),
+            signal,
+            failed,
+            undefined,
+            () => changeView('split'),
+            undefined,
+            (value) => {
+              const draft = parseApsDraft(value);
+              setTaskDraft((current) => current ?? draft);
+            },
+          );
+          const off = ctx.on('theme/change', () => bridge.sendTheme());
+          dispose = () => {
+            off();
+            bridge();
+          };
+          setPageView({ scope, owner, loaded, bridge, signal });
+        })
+        .catch(failed);
+      return () => {
+        controller.abort();
+        dispose();
+        close();
+        setPageView(undefined);
+      };
+    }, [
+      active,
+      loaded,
+      page,
+      standaloneView,
+      currentExecution,
+      identity.scope,
+      identityReady,
+      viewAttempt,
+    ]);
     useEffect(() => {
       if (
+        (standaloneView && !currentView) ||
         !associated ||
         session?.openState !== 'open' ||
         !loaded ||
@@ -634,6 +738,32 @@ export function mountFramePresentation(
             snapshot,
           });
       };
+      let interrupted = false;
+      const failed = (failure: unknown) => {
+        if (interrupted || !alive()) return;
+        interrupted = true;
+        void closeConnection();
+        disposeReference();
+        disposeReference = () => {};
+        setQuickQuestions(null);
+        const stop = () => {
+          if (!alive()) return;
+          setError(failure instanceof Error ? failure.message : String(failure));
+          setConnectionState('failed');
+        };
+        if (
+          !connectionRetry ||
+          !temporaryConnectionFailure(failure) ||
+          (page.kind === 'html' && !currentView)
+        )
+          return stop();
+        setConnectionState('connecting');
+        void connectionRetry.backoff(controller.signal).then((allowed) => {
+          if (!alive()) return;
+          if (allowed) resumeConnection((value) => value + 1);
+          else stop();
+        }, stop);
+      };
       setConnectionState('connecting');
       const setup = connectionTransition.current.then(async () => {
         controller.signal.throwIfAborted();
@@ -648,48 +778,54 @@ export function mountFramePresentation(
           reference.sessionId,
           page.resourceId!,
           controller.signal,
-          salesConnection?.(fetch),
+          connectionRetry?.(fetch),
+          currentView?.owner,
         );
         if (!alive()) {
           await closeConnection();
           return;
         }
         if (page.kind === 'html') {
-          const bridge = connectHtmlFrame(
-            target,
-            connection,
-            currentExecution,
-            () => ctx.theme.getTheme(),
-            controller.signal,
-            (failure) => {
-              if (alive()) {
-                setError(failure instanceof Error ? failure.message : String(failure));
-                setConnectionState('failed');
-                void closeConnection();
-              }
-            },
-            () => {
-              if (alive()) setConnectionState('connected');
-            },
-            () => {
-              if (alive()) changeView('split');
-            },
-            (snapshot) => {
-              if (!alive()) return;
-              const parsed = quickQuestionSnapshotSchema.safeParse(snapshot);
-              publishQuickQuestions(parsed.success ? parsed.data : null);
-            },
-            (value) => {
-              if (!alive()) throw Error('PAGE_DISCONNECTED');
-              const draft = parseApsDraft(value);
-              setTaskDraft((current) => current ?? draft);
-            },
-          );
-          disposeBridge = bridge;
-          const off = ctx.on('theme/change', () => bridge.sendTheme());
-          disposeTheme = () => {
-            off();
+          const questions = (snapshot: unknown) => {
+            if (!alive()) return;
+            const parsed = quickQuestionSnapshotSchema.safeParse(snapshot);
+            publishQuickQuestions(parsed.success ? parsed.data : null);
           };
+          if (currentView) {
+            disposeBridge = currentView.bridge.attach(
+              connection,
+              controller.signal,
+              failed,
+              questions,
+            );
+            setConnectionState('connected');
+          } else {
+            const bridge = connectHtmlFrame(
+              target,
+              connection,
+              currentExecution,
+              () => ctx.theme.getTheme(),
+              controller.signal,
+              failed,
+              () => {
+                if (alive()) setConnectionState('connected');
+              },
+              () => {
+                if (alive()) changeView('split');
+              },
+              questions,
+              (value) => {
+                if (!alive()) throw Error('PAGE_DISCONNECTED');
+                const draft = parseApsDraft(value);
+                setTaskDraft((current) => current ?? draft);
+              },
+            );
+            disposeBridge = bridge;
+            const off = ctx.on('theme/change', () => bridge.sendTheme());
+            disposeTheme = () => {
+              off();
+            };
+          }
         } else {
           let sequence = -1;
           const receiveQuestions = (event: MessageEvent<unknown>) => {
@@ -699,6 +835,25 @@ export function mountFramePresentation(
               event.origin !== window.location.origin
             )
               return;
+            if (
+              event.data &&
+              typeof event.data === 'object' &&
+              'type' in event.data &&
+              event.data.type === 'workbench:disconnected' &&
+              'owner' in event.data &&
+              'sessionId' in event.data &&
+              'temporary' in event.data &&
+              connection &&
+              event.data.owner === connection.owner &&
+              event.data.sessionId === connection.sessionId
+            ) {
+              failed(
+                Object.assign(Error('PAGE_CONNECTION_LOST'), {
+                  temporaryConnection: event.data.temporary === true,
+                }),
+              );
+              return;
+            }
             const parsed = quickQuestionMessageSchema.safeParse(event.data);
             if (
               !parsed.success ||
@@ -716,7 +871,7 @@ export function mountFramePresentation(
             { type: 'workbench:session', sessionId: selection!.sessionId, owner: connection.owner },
             window.location.origin,
           );
-          if (salesConnection) setConnectionState('connected');
+          if (connectionRetry) setConnectionState('connected');
         }
         disposeReference = interaction.bindFrame({
           mode: 'business',
@@ -765,7 +920,10 @@ export function mountFramePresentation(
     }, [
       associated,
       selection,
-      salesConnection,
+      connectionRetry,
+      currentView,
+      reopen,
+      standaloneView,
       session?.openState,
       loaded,
       currentExecution,
@@ -813,8 +971,11 @@ export function mountFramePresentation(
         reference.release();
       };
     }, [page.resourceId, associated, session?.openState, selection, inputActions, loaded, title]);
-    const salesDisconnected =
-      salesConnection && error && (!associated || connectionState === 'failed');
+    const conversationDisconnected =
+      connectionRetry &&
+      error &&
+      (!associated || connectionState === 'failed') &&
+      (page.id !== 'plan-category-production' || standaloneView || !associated);
     const toolbar = (
       <div className="gea-page-toolbar-seat">
         <ConversationToolbar
@@ -828,7 +989,7 @@ export function mountFramePresentation(
             !sessionId || session?.openState !== 'open' || currentPreset === undefined
           }
           error={
-            salesDisconnected ||
+            conversationDisconnected ||
             (page.id === 'plan-category-production' && connectionState === 'failed')
               ? ''
               : pageError || navigationError || ''
@@ -838,55 +999,76 @@ export function mountFramePresentation(
           onCloseTools={closeTools}
           toolsExpanded={toolsExpanded}
         >
-          {salesDisconnected && (
+          {standaloneView && viewError && (
             <>
-              <span className="gea-conversation-toolbar-error" role="alert" title={error}>
-                {t('salesDisconnected')}
+              <span role="alert" className="gea-conversation-toolbar-error" title={viewError}>
+                {t('viewUnavailable')}
               </span>
               <button
                 type="button"
                 className="gea-conversation-toolbar-action gea-conversation-toolbar-reconnect"
-                title={t('salesReconnect')}
-                disabled={busy}
-                onClick={reconnectSalesPlan}
+                onClick={() => {
+                  setViewError('');
+                  retryView((value) => value + 1);
+                  reconnectConversation();
+                }}
               >
-                {t('salesReconnect')}
+                {t('pageReconnect')}
               </button>
             </>
           )}
-          {page.id === 'plan-category-production' && page.kind === 'html' && page.resourceId && (
+          {!viewError && conversationDisconnected && (
             <>
-              {(connectionState === 'failed' ||
-                (connectionAttempt > 0 && connectionState === 'connecting')) && (
-                <button
-                  type="button"
-                  className="gea-conversation-toolbar-action gea-conversation-toolbar-reconnect"
-                  aria-label={t('pageReconnect')}
-                  title={t('pageReconnect')}
-                  disabled={
-                    busy || !associated || !identityReady || connectionState === 'connecting'
-                  }
-                  onClick={() => {
-                    setError('');
-                    setConnectionState('connecting');
-                    setConnectionAttempt((attempt) => attempt + 1);
-                  }}
-                >
-                  {t(connectionState === 'connecting' ? 'pageReconnecting' : 'pageReconnect')}
-                </button>
-              )}
-              {reconnectNotice && (
-                <span className="gea-conversation-toolbar-status" role="status">
-                  {t('pageReconnected')}
-                </span>
-              )}
-              {connectionState === 'failed' && error && (
-                <span className="gea-conversation-toolbar-error" role="alert">
-                  {pageError}
-                </span>
-              )}
+              <span className="gea-conversation-toolbar-error" role="alert" title={error}>
+                {t('conversationDisconnected')}
+              </span>
+              <button
+                type="button"
+                className="gea-conversation-toolbar-action gea-conversation-toolbar-reconnect"
+                title={t('reconnectConversation')}
+                disabled={busy}
+                onClick={reconnectConversation}
+              >
+                {t('reconnectConversation')}
+              </button>
             </>
           )}
+          {!standaloneView &&
+            page.id === 'plan-category-production' &&
+            page.kind === 'html' &&
+            page.resourceId && (
+              <>
+                {(connectionState === 'failed' ||
+                  (connectionAttempt > 0 && connectionState === 'connecting')) && (
+                  <button
+                    type="button"
+                    className="gea-conversation-toolbar-action gea-conversation-toolbar-reconnect"
+                    aria-label={t('pageReconnect')}
+                    title={t('pageReconnect')}
+                    disabled={
+                      busy || !associated || !identityReady || connectionState === 'connecting'
+                    }
+                    onClick={() => {
+                      setError('');
+                      setConnectionState('connecting');
+                      setConnectionAttempt((attempt) => attempt + 1);
+                    }}
+                  >
+                    {t(connectionState === 'connecting' ? 'pageReconnecting' : 'pageReconnect')}
+                  </button>
+                )}
+                {reconnectNotice && (
+                  <span className="gea-conversation-toolbar-status" role="status">
+                    {t('pageReconnected')}
+                  </span>
+                )}
+                {connectionState === 'failed' && error && (
+                  <span className="gea-conversation-toolbar-error" role="alert">
+                    {pageError}
+                  </span>
+                )}
+              </>
+            )}
           {page.id !== 'inventory-fc' && identityReady && interpreters.length > 1 && (
             <InterpreterSelect
               label={t('pageInterpreter')}
@@ -1125,9 +1307,13 @@ function createExecution(
   const request = createPageRequest();
   return {
     identity: account,
-    async open(page, sessionId, resourceId, signal, fetcher) {
+    async open(page, sessionId, resourceId, signal, fetcher, viewOwner) {
       const openRequest = fetcher ? createPageRequest(fetcher) : request;
-      const result = await openRequest('open', { pageId: page.id, sessionId, resourceId }, signal);
+      const result = await openRequest(
+        'open',
+        { pageId: page.id, sessionId, resourceId, viewOwner },
+        signal,
+      );
       return { page, sessionId, resourceId, owner: result.owner, binding: result.binding };
     },
     call: (connection, operation, parameters, signal) =>
