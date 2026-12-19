@@ -63,6 +63,8 @@ export type ApiLogRecord = ApiLogContext & {
 };
 
 export type ApiLogSnapshot = {
+  connections?: ConnectionRecord[];
+  connectionLimit?: number;
   revision: number;
   limit: number;
   catalog: ApiCatalogEntry[];
@@ -87,4 +89,39 @@ export type ApiBatchRun = {
   endedAt?: string;
   status: 'running' | 'ended' | 'stopped';
   items: ApiBatchItem[];
+};
+
+export type ConnectionStage =
+  | 'workspace'
+  | 'resources'
+  | 'select'
+  | 'create'
+  | 'session'
+  | 'restore'
+  | 'open-view'
+  | 'handshake'
+  | 'retain'
+  | 'open'
+  | 'bind'
+  | 'catalog'
+  | 'context'
+  | 'events'
+  | 'register'
+  | 'bridge';
+
+export type ConnectionStep = {
+  stage: ConnectionStage;
+  at: number;
+  result: 'retry' | 'connected' | 'failed' | 'cancelled';
+  code?: string;
+  status?: number;
+  delayMs?: number;
+};
+
+export type ConnectionRecord = {
+  id: string;
+  page: string;
+  startedAt: number;
+  trigger: 'open' | 'manual' | 'restore';
+  steps: ConnectionStep[];
 };

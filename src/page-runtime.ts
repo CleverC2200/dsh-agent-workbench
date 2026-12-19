@@ -698,7 +698,12 @@ export class PageRuntime {
         { error: message },
         {
           status: message === 'PAGE_AGENT_NOT_READY' ? 503 : 400,
-          headers: { 'cache-control': 'no-store' },
+          headers: {
+            'cache-control': 'no-store',
+            ...(message === 'PAGE_AGENT_NOT_READY'
+              ? { 'X-Workbench-Connection-Error': message }
+              : {}),
+          },
         },
       );
     }

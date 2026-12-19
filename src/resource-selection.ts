@@ -74,7 +74,10 @@ export async function resourceWorkspace(
     signal,
     cache: 'no-store',
   });
-  if (!configResponse.ok) throw Error('WORKBENCH_WORKSPACE_UNAVAILABLE');
+  if (!configResponse.ok)
+    throw Object.assign(Error('WORKBENCH_WORKSPACE_UNAVAILABLE'), {
+      status: configResponse.status,
+    });
   const config = (await configResponse.json()) as { cwd?: unknown };
   if (typeof config.cwd === 'string' && config.cwd.trim()) return config.cwd;
   signal.throwIfAborted();
@@ -121,7 +124,9 @@ export async function selectResource(
     error?: string;
   };
   if (!response.ok || typeof resource.preset !== 'string')
-    throw Error(resource.error ?? 'RESOURCE_SELECTION_FAILED');
+    throw Object.assign(Error(resource.error ?? 'RESOURCE_SELECTION_FAILED'), {
+      status: response.status,
+    });
   signal.throwIfAborted();
   const { workspaceId, path } = workspace ?? (await host.workspace(cwd));
   signal.throwIfAborted();

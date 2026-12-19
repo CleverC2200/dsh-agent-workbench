@@ -46,3 +46,112 @@ test('policy failures, throttling and server-requested pauses never schedule a r
     assert.equal(calls, 1);
   }
 });
+
+test('the first resource error survives a different retry failure and an automatic recovery', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const logs = [];
+  const connection = createBusinessPageConnection((record) => logs.push(structuredClone(record)));
+  const responses = [503, 502, 200];
+  const fetcher = connection(
+    async () => Response.json({ error: 'sensitive body' }, { status: responses.shift() }),
+    8000,
+    'resources',
+  );
+  const result = fetcher('/api/agent-manage/resources?cwd=/private/file', {
+    signal: new AbortController().signal,
+  });
+  await settle();
+  assert.equal(logs.at(-1)?.steps[0].code, 'HTTP_503');
+  t.mock.timers.tick(600);
+  await settle();
+  t.mock.timers.tick(1200);
+  await settle();
+  assert.equal((await result).status, 200);
+  connection.session.connected('session');
+  assert.deepEqual(
+    logs.at(-1).steps.map((x) => x.code),
+    ['HTTP_503', 'HTTP_502', undefined],
+  );
+  assert.equal(logs.at(-1).steps.at(-1).result, 'connected');
+  assert.equal(new Set(logs.map((r) => r.id)).size, 1);
+  assert.doesNotMatch(JSON.stringify(logs), /sensitive|cwd|private/);
+});
+
+test('page binding reports only a safe host code and never a response body or scope', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const logs = [];
+  const connection = createBusinessPageConnection((record) => logs.push(record), 'inventory-fc');
+  let calls = 0;
+  const open = connection(async () =>
+    ++calls === 1
+      ? Response.json(
+          { token: 'private' },
+          { status: 503, headers: { 'X-Workbench-Connection-Error': 'PAGE_AGENT_NOT_READY' } },
+        )
+      : Response.json({ owner: 'private' }),
+  );
+  const done = open('/api/agent-workbench/page', {
+    signal: new AbortController().signal,
+    body: 'private',
+  });
+  await settle();
+  t.mock.timers.tick(600);
+  await done;
+  connection.link.connected('bind');
+  assert.equal(logs.at(-1).steps[0].code, 'PAGE_AGENT_NOT_READY');
+  assert.equal(logs.at(-1).steps[1].result, 'connected');
+  connection.link.start('context');
+  connection.link.failed(new Error('PRIVATE_TOKEN: sensitive text'));
+  assert.equal(logs.at(-1).steps[0].code, 'UNKNOWN_ERROR');
+  assert.doesNotMatch(JSON.stringify(logs), /private|sensitive|token/i);
+});
+
+test('leaving in backoff closes the original trace without inventing a second error', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const logs = [];
+  const connection = createBusinessPageConnection((record) => logs.push(record), 'inventory-qll');
+  const controller = new AbortController();
+  const done = assert.rejects(
+    connection(async () => {
+      throw TypeError('Failed to fetch');
+    })('/test', { signal: controller.signal }),
+  );
+  await settle();
+  controller.abort();
+  connection.cancel();
+  await done;
+  assert.deepEqual(
+    logs.at(-1).steps.map((step) => step.result),
+    ['retry', 'cancelled'],
+  );
+  assert.equal(logs.at(-1).steps[0].code, 'NETWORK_ERROR');
+});
+
+test('diagnostic failure cannot block or retry a successful business connection', async () => {
+  const connection = createBusinessPageConnection(() => {
+    throw Error('diagnostics unavailable');
+  });
+  let count = 0;
+  await connection(async () => {
+    count++;
+    return Response.json({});
+  })('/test', { signal: new AbortController().signal });
+  connection.link.connected('bind');
+  assert.equal(count, 1);
+});
+
+for (const stage of ['context', 'register', 'catalog', 'events'])
+  test('only the failed ' + stage + ' stage can confirm automatic recovery', () => {
+    const logs = [];
+    const connection = createBusinessPageConnection((record) => logs.push(record), 'inventory-fc');
+    connection.link.start(stage);
+    connection.link.retry(new TypeError('Failed to fetch'), 500);
+    connection.link.connected('bind');
+    connection.link.confirm(stage === 'catalog' ? 'events' : 'catalog');
+    assert.equal(logs.at(-1).steps.length, 1);
+    connection.link.confirm(stage);
+    assert.deepEqual(
+      logs.at(-1).steps.map((step) => step.result),
+      ['retry', 'connected'],
+    );
+  });

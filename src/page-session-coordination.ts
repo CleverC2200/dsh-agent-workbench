@@ -1,3 +1,4 @@
+import { createConnectionTrace, type ConnectionReporter } from './page-connection-log.ts';
 import { createBusinessPageConnection } from './business-page-connection.ts';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
@@ -35,6 +36,7 @@ export function usePageSessionCoordination({
   currentCwd,
   currentExecution,
   resources,
+  report,
   t,
 }: {
   ctx: Context;
@@ -47,6 +49,7 @@ export function usePageSessionCoordination({
   currentCwd?: string;
   currentExecution?: WorkbenchPageExecution;
   resources: () => NativeResourceSelection | undefined;
+  report?: ConnectionReporter;
   t: PageSessionCopy;
 }) {
   const identity = useSyncExternalStore(
@@ -75,18 +78,50 @@ export function usePageSessionCoordination({
     host: NativeResourceSelection;
   }>();
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
-  const connectionRetry = useMemo(
-    () => (active && page.resourceId && identityReady ? createBusinessPageConnection() : undefined),
-    [active, page.id, page.resourceId, identityReady, identity.scope, reconnectAttempt],
-  );
+  const manual = useRef(false);
+  const connection = useMemo(() => {
+    const scope = identity.scope;
+    if (!active || !identityReady) return;
+    return createBusinessPageConnection(
+      report && scope ? (record) => report(scope, record) : undefined,
+      page.id,
+      manual.current ? 'manual' : 'open',
+    );
+  }, [active, page.id, page.resourceId, identityReady, identity.scope, reconnectAttempt, report]);
+  const connectionRetry = page.resourceId ? connection : undefined;
+  useEffect(() => {
+    manual.current = false;
+    return () => connection?.cancel();
+  }, [connection]);
+  useEffect(() => () => connection?.link.cancel(), [connection, selection?.sessionId]);
   const rawHost = resources();
   const resourceHost = useMemo(() => {
     if (!connectionRetry || !rawHost) return rawHost;
-    const read = connectionRetry(rawHost.fetch);
+    const trace = connectionRetry.session;
     return {
       ...rawHost,
-      fetch: (url, init) =>
-        (init?.method ?? 'GET') === 'GET' ? read(url, init) : rawHost.fetch(url, init),
+      fetch: (url, init) => {
+        if ((init?.method ?? 'GET') === 'GET')
+          return connectionRetry(
+            rawHost.fetch,
+            8000,
+            String(url).startsWith('/api/agent-manage/resources?') ? 'resources' : 'workspace',
+          )(url, init);
+        trace.start('select');
+        return rawHost.fetch(url, init);
+      },
+      workspace: (path) => {
+        trace.start('workspace');
+        return rawHost.workspace(path);
+      },
+      create: (options) => {
+        trace.start('create');
+        return rawHost.create(options);
+      },
+      open: (...args) => {
+        trace.start('session');
+        return rawHost.open(...args);
+      },
     } satisfies NativeResourceSelection;
   }, [rawHost, connectionRetry]);
   const pending = useRef<{ controller: AbortController; scope: string | null }>();
@@ -116,8 +151,12 @@ export function usePageSessionCoordination({
       : controller.signal;
     try {
       await select(signal);
+      if (!signal.aborted) connection?.session.connected('session');
     } catch (failure: unknown) {
-      if (!signal.aborted) setError(failure instanceof Error ? failure.message : String(failure));
+      if (!signal.aborted) {
+        connection?.session.failed(failure);
+        setError(failure instanceof Error ? failure.message : String(failure));
+      }
     } finally {
       if (pending.current === flight) {
         pending.current = undefined;
@@ -246,16 +285,20 @@ export function usePageSessionCoordination({
       return;
     }
     await runSelection(undefined, async (signal) => {
+      connection?.session.start('workspace');
       const cwd = await resourceWorkspace(host, signal, selection?.cwd ?? currentCwd);
       const { workspaceId } = await host.workspace(cwd);
       signal.throwIfAborted();
+      connection?.session.start('create');
       const id = await host.create({ workspaceId });
       signal.throwIfAborted();
+      connection?.session.start('session');
       await host.open(id, undefined, signal, (selected) => associate(selected, signal));
     });
   };
   const associateCurrent = () => {
     if (!sessionId || !sessionOpen || currentPreset === undefined) return;
+    connection?.session.connected('session');
     workbench.associateSession(page.id, {
       sessionId,
       preset: currentPreset,
@@ -310,7 +353,8 @@ export function usePageSessionCoordination({
         '/api/agent-manage/resources?' + new URLSearchParams({ cwd }),
         { signal: controller.signal, cache: 'no-store' },
       );
-      if (!response.ok) throw Error('RESOURCE_LIST_UNAVAILABLE');
+      if (!response.ok)
+        throw Object.assign(Error('RESOURCE_LIST_UNAVAILABLE'), { status: response.status });
       const rows = (await response.json()) as ResourceSummary[];
       controller.signal.throwIfAborted();
       resourceRows.current = rows;
@@ -331,9 +375,14 @@ export function usePageSessionCoordination({
       );
       if (prepare && resource?.installed && resource.enabled)
         await connect(cwd, controller.signal, selection ? selection.preset : page.resourceId);
+      else if (!resource?.installed || !resource.enabled)
+        connection?.session.failed(Error('AGENT_RESOURCE_DISABLED_OR_MISSING'));
+      else connection?.session.connected('resources');
     })().catch((failure) => {
-      if (!controller.signal.aborted)
+      if (!controller.signal.aborted) {
+        connection?.session.failed(failure);
         setError(failure instanceof Error ? failure.message : String(failure));
+      }
     });
     return () => {
       controller.abort();
@@ -363,8 +412,10 @@ export function usePageSessionCoordination({
     associateCurrent,
     selectInterpreter: (id: string) => connect(undefined, undefined, id),
     connectionRetry,
+    pageLink: connection?.link,
     reconnectConversation: () => {
       setError('');
+      manual.current = true;
       setReconnectAttempt((value) => value + 1);
     },
     newConversation: () => {
@@ -380,28 +431,43 @@ export function createPageSessionRestorer({
   ctx,
   workbench,
   identity,
+  report,
 }: {
+  report?: ConnectionReporter;
   ctx: Pick<Context, 'sessions'>;
   workbench: WorkbenchController;
   identity: () => PageIdentitySnapshot | undefined;
 }): PageSessionRestore {
   return async (page, id, signal, expected) => {
-    await withReadyPageSession(
-      ctx,
-      id,
-      signal,
-      ({ projection }) => {
-        const account = identity();
-        if (expected?.subject && account?.subject !== expected.subject)
-          throw Error('PAGE_SESSION_IDENTITY_MISMATCH');
-        workbench.associateSession(page, {
-          ...projection,
-          ownerScope: account?.scope ?? null,
-          ...(account?.subject ? { subject: account.subject } : {}),
-        });
-      },
-      expected,
+    const scope = identity()?.scope;
+    const trace = createConnectionTrace(
+      report && scope ? (record) => report(scope, record) : undefined,
+      page,
+      'restore',
     );
+    trace.start('restore');
+    try {
+      await withReadyPageSession(
+        ctx,
+        id,
+        signal,
+        ({ projection }) => {
+          const account = identity();
+          if (expected?.subject && account?.subject !== expected.subject)
+            throw Error('PAGE_SESSION_IDENTITY_MISMATCH');
+          workbench.associateSession(page, {
+            ...projection,
+            ownerScope: account?.scope ?? null,
+            ...(account?.subject ? { subject: account.subject } : {}),
+          });
+        },
+        expected,
+      );
+      if (!signal.aborted) trace.connected('restore');
+    } catch (failure) {
+      if (!signal.aborted) trace.failed(failure);
+      throw failure;
+    }
   };
 }
 
@@ -410,7 +476,9 @@ export function createPageSessionNavigation({
   restore,
   identity,
   openSession,
+  report,
 }: {
+  report?: ConnectionReporter;
   workbench: WorkbenchController;
   restore: PageSessionRestore;
   identity: () => PageIdentitySnapshot | undefined;
@@ -433,13 +501,31 @@ export function createPageSessionNavigation({
       reportError: (message: string) => void,
     ): (() => void) | undefined {
       if (!recovery || catalogue.phase !== 'ready') return;
+      const unavailable = (message: string) => {
+        const account = identity();
+        if (
+          report &&
+          account?.scope &&
+          account.status?.authenticated &&
+          (!recovery.subject || recovery.subject === account.subject)
+        ) {
+          const trace = createConnectionTrace(
+            (record) => report(account.scope!, record),
+            recovery.page,
+            'restore',
+          );
+          trace.start('restore');
+          trace.failed(Error(message));
+        }
+        reportError(message);
+      };
       const saved = catalogue.byId[recovery.sessionId];
       if (!catalogue.ids.includes(recovery.sessionId) || !saved) {
-        reportError(`Session unavailable: ${recovery.sessionId}`);
+        unavailable(`Session unavailable: ${recovery.sessionId}`);
         return;
       }
       if (recovery.cwd && saved.cwd !== recovery.cwd) {
-        reportError('PAGE_SESSION_WORKSPACE_MISMATCH');
+        unavailable('PAGE_SESSION_WORKSPACE_MISMATCH');
         return;
       }
       if (recovery.resourceId) {

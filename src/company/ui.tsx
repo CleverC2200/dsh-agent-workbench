@@ -1,3 +1,4 @@
+import type { ConnectionReporter } from '../page-connection-log.ts';
 import { mountMenuAgentSelection } from './agent-menu-selection.tsx';
 import { PageUnsentHistory } from './unsent-history.tsx';
 import { createConversationStarter } from './new-conversation.ts';
@@ -119,6 +120,7 @@ export function mountCompanyUI(
   ctx: Context,
   workbench: WorkbenchController,
   restorePageSession: PageSessionRestore = async () => {},
+  report?: ConnectionReporter,
 ): void {
   ctx.effect(() => ctx.locale.register('companyWorkbench', { zh, en }));
   const t = ctx.locale.bind('companyWorkbench');
@@ -238,6 +240,7 @@ export function mountCompanyUI(
   const pageSessions = createPageSessionNavigation({
     workbench,
     restore: restorePageSession,
+    report,
     identity: () => account?.getSnapshot(),
     openSession: (id) => ctx.uiWorkspace.openSession(id),
   });

@@ -40,6 +40,7 @@ async function fixture(
     selectionFails = false,
     salesPage = false,
     catalogResponses = [],
+    report,
     localBody = false,
     available = true,
     nativeTools = false,
@@ -349,6 +350,7 @@ async function fixture(
     () => (available ? currentHost : undefined),
     (key) => key,
     workbench,
+    report,
   );
   const root = createRoot(dom.window.document.getElementById('root'));
   const page = localBody
@@ -1583,7 +1585,12 @@ test('cold page startup waits for Host page capabilities then restores without a
 
 test('sales connection stops after two retries and recovers only on explicit reconnect', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const f = await fixture(t, { salesPage: true, catalogResponses: [503, 502, 504] });
+  const logs = [];
+  const f = await fixture(t, {
+    salesPage: true,
+    catalogResponses: [503, 502, 504],
+    report: (scope, record) => logs.push({ scope, record }),
+  });
   const advance = (ms) => act(async () => t.mock.timers.tick(ms));
   assert.equal(f.counts().listRequests, 1);
   await advance(600);
@@ -1594,7 +1601,22 @@ test('sales connection stops after two retries and recovers only on explicit rec
   assert.deepEqual(f.counts(), { sessions: 0, listRequests: 3, selectionRequests: 0 });
   const reconnect = f.dom.window.document.querySelector('.gea-conversation-toolbar-reconnect');
   assert.ok(reconnect);
+  const { scope, record } = logs.at(-1);
+  assert.equal(scope, 'principal-a');
+  assert.equal(record.page, 'gea-proof');
+  assert.deepEqual(
+    record.steps.map((step) => [step.stage, step.result, step.status]),
+    [
+      ['resources', 'retry', 503],
+      ['resources', 'retry', 502],
+      ['resources', 'failed', 504],
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(record), /principal-a|cwd|user|workspace/);
   await act(async () => reconnect.click());
+  assert.equal(logs.at(-1).record.trigger, 'manual');
+  assert.notEqual(record.id, logs.at(-1).record.id);
+  assert.equal(record.steps[0].code, 'HTTP_503');
   assert.deepEqual(f.counts(), { sessions: 1, listRequests: 4, selectionRequests: 1 });
 });
 test('sales connection cancels backoff on leave and never retries access refusal', async (t) => {
@@ -1652,4 +1674,22 @@ test('sales reconnect budget is revoked with the old identity during backoff', a
   await act(async () => t.mock.timers.tick(60000));
   assert.deepEqual(f.counts(), { sessions: 1, listRequests: 2, selectionRequests: 1 });
   assert.equal(f.association().ownerScope, 'principal-b');
+});
+
+test('local business pages record session failures without storing error text or user data', async (t) => {
+  const events = [];
+  const f = await fixture(t, {
+    localBody: true,
+    selectionFails: true,
+    report: (_, record) => events.push(record),
+  });
+  assert.equal(f.counts().selectionRequests, 1);
+  assert.equal(events.at(-1).page, 'gea-inbox');
+  assert.equal(events.at(-1).steps.at(-1).stage, 'select');
+  assert.equal(events.at(-1).steps.at(-1).result, 'failed');
+  assert.equal(events.at(-1).steps.at(-1).status, 400);
+  assert.doesNotMatch(
+    JSON.stringify(events),
+    /ORIGINAL_RESOURCE_FAILURE|principal|owned|workspace/,
+  );
 });

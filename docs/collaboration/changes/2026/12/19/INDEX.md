@@ -3,4 +3,5 @@
 
 | 编号 | 模块 | 状态 | 详情 |
 |---|---|---|---|
+| CHANGE-20261219-page-connection-log-workbench | 业务工作台 | 待发布 | [业务页面连接诊断与首次失败追踪](CHANGE-20261219-page-connection-log-workbench.md) |
 | CHANGE-20261219-business-connection-workbench | 业务工作台 | 待发布 | [业务页面独立读取与对话限次重连](CHANGE-20261219-business-connection-workbench.md) |

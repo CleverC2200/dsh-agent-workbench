@@ -1,3 +1,4 @@
+import { ConnectionLogPanel } from './connection-log-panel.tsx';
 import {
   Api,
   Clear,
@@ -25,12 +26,14 @@ type Props = {
   environment: 'production' | 'test';
   onClose(): void;
   request: Rpc;
+  pageLabel?: (id: string) => string;
 };
 
 type OutcomeFilter = 'all' | 'error';
-type MainTab = 'api' | 'permission' | 'agent';
+type MainTab = 'connections' | 'api' | 'permission' | 'agent';
 const mainTabs = [
   { id: 'api', label: '接口' },
+  { id: 'connections', label: '页面连接' },
   { id: 'permission', label: '权限' },
   { id: 'agent', label: 'Agent' },
 ] satisfies { id: MainTab; label: string }[];
@@ -115,7 +118,7 @@ function ApiDefinition({ entry }: { entry: ApiCatalogEntry }) {
   );
 }
 
-export function ApiLogCenter({ environment, onClose, request }: Props) {
+export function ApiLogCenter({ environment, onClose, request, pageLabel = (id) => id }: Props) {
   const [activeTab, setActiveTab] = useState<MainTab>('api');
   const [snapshot, setSnapshot] = useState<ApiLogSnapshot>();
   const [selectedCatalog, setSelectedCatalog] = useState<string>('all');
@@ -322,6 +325,25 @@ export function ApiLogCenter({ environment, onClose, request }: Props) {
     });
   }, []);
 
+  const refreshControls = (
+    <>
+      {' '}
+      <button
+        type="button"
+        className={live ? 'is-active' : ''}
+        aria-pressed={live}
+        onClick={() => setLive((value) => !value)}
+        title={live ? '暂停实时刷新' : '开启实时刷新'}
+      >
+        <Sync size={16} spin={live && loading} />
+        {live ? '实时' : '已暂停'}
+      </button>
+      <button type="button" onClick={() => void refresh()} disabled={loading}>
+        <Refresh size={16} spin={loading} />
+        刷新
+      </button>
+    </>
+  );
   return (
     <main ref={centerRef} className="gea-api-log-center" tabIndex={-1}>
       <header className="gea-api-main-header">
@@ -360,7 +382,10 @@ export function ApiLogCenter({ environment, onClose, request }: Props) {
         </nav>
         <span className="gea-api-context">
           {environment === 'production' ? '生产环境' : '测试环境'} · 当前缓冲区最多{' '}
-          {snapshot?.limit ?? 500} 条
+          {activeTab === 'connections'
+            ? (snapshot?.connectionLimit ?? 100)
+            : (snapshot?.limit ?? 500)}{' '}
+          条
         </span>
         <button
           type="button"
@@ -432,24 +457,15 @@ export function ApiLogCenter({ environment, onClose, request }: Props) {
               <option value="replay">单次重发</option>
               <option value="api-batch">批量重发</option>
             </select>
-            <button
-              type="button"
-              className={live ? 'is-active' : ''}
-              aria-pressed={live}
-              onClick={() => setLive((value) => !value)}
-              title={live ? '暂停实时刷新' : '开启实时刷新'}
-            >
-              <Sync size={16} spin={live && loading} />
-              {live ? '实时' : '已暂停'}
-            </button>
-            <button type="button" onClick={() => void refresh()} disabled={loading}>
-              <Refresh size={16} spin={loading} />
-              刷新
-            </button>
+            {refreshControls}
             <button
               type="button"
               onClick={() => setConfirmClear(true)}
-              disabled={!snapshot?.records.length || batchBusy || !!busyReplay}
+              disabled={
+                (!snapshot?.records.length && !snapshot?.connections?.length) ||
+                batchBusy ||
+                !!busyReplay
+              }
             >
               <Delete size={16} />
               清空
@@ -459,7 +475,7 @@ export function ApiLogCenter({ environment, onClose, request }: Props) {
 
         {confirmClear && (
           <div className="gea-api-inline-confirm" role="alert">
-            <span>只清空当前进程内的脱敏记录，不影响接口目录和业务数据。</span>
+            <span>只清空当前登录的接口日志和页面连接记录，不影响接口目录和业务数据。</span>
             <button type="button" onClick={() => void clear()}>
               确认清空
             </button>
@@ -801,8 +817,30 @@ export function ApiLogCenter({ environment, onClose, request }: Props) {
           {copied}
         </div>
       </section>
+      <section
+        className="gea-api-panel"
+        role="tabpanel"
+        id="gea-debug-panel-connections"
+        aria-labelledby="gea-debug-tab-connections"
+        hidden={activeTab !== 'connections'}
+      >
+        {error && (
+          <div className="gea-api-error" role="alert">
+            {error}
+          </div>
+        )}
+        <ConnectionLogPanel
+          records={snapshot?.connections ?? []}
+          label={pageLabel}
+          controls={refreshControls}
+          copy={copy}
+        />
+        <div className="gea-api-copy-status" aria-live="polite">
+          {copied}
+        </div>
+      </section>
       {mainTabs
-        .filter((tab) => tab.id !== 'api')
+        .filter((tab) => tab.id !== 'api' && tab.id !== 'connections')
         .map((tab) => (
           <section
             key={tab.id}

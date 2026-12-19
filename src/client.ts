@@ -1,3 +1,4 @@
+import { reportPageConnection } from './page-connection-log.ts';
 import { mountReferenceMessages } from './page-interaction/reference-message.tsx';
 import { mountBusinessViews } from './business-views.tsx';
 import type { Context } from '@deepseek-ai/cordis';
@@ -174,10 +175,11 @@ export function apply(ctx: Context): void {
     () => nativeResources,
     (key) => t(key),
     workbench,
+    reportPageConnection,
   );
 
-  mountCompanyUI(ctx, workbench, restorePageSession);
-  mountBusinessViews(ctx);
+  mountCompanyUI(ctx, workbench, restorePageSession, reportPageConnection);
+  mountBusinessViews(ctx, (id) => workbench.label(id as MainPanelId));
   let discoveryError = '';
   let discoveryRevision = 0;
   const listeners = new Set<() => void>();
