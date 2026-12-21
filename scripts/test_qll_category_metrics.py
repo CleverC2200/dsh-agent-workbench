@@ -67,30 +67,31 @@ class QllCategoryMetrics(unittest.TestCase):
         params.update(gea_p1='2026-11-06', gea_p2=False, gea_p3='郑州', gea_p4=None,
                       gea_p5=None, gea_p8=None, gea_p9='detail', gea_p10=200, gea_p11=0,
                       gea_p12=None, gea_p13='key', gea_p14='asc', gea_p90001='batch')
-        result = [dict(r) for r in db.execute(tree.sql(dialect='sqlite'), params)]
+        result = [dict(r) for r in db.execute(tree.sql(dialect='sqlite').replace('ARRAY_AGG(', 'JSON_GROUP_ARRAY('), params)]
         self.assertEqual(sum(r['total_qty'] for r in result), 160)
         self.assertEqual([round(r['historical_turnover'], 2) if r['historical_turnover'] is not None else None
                           for r in result], [10, None, 1])
 
-    def read(self, layer, rows):
+    def read(self, layer, rows, prefix=""):
         config = json.loads((ROOT / 'business/inventory-qll/sql.config.json').read_text())
-        query = config['queries']['category-tree.' + layer]
+        query = config['queries'][prefix + 'category-tree.' + layer]
         tree = sqlglot.parse_one(query['request']['sql'], read='postgres')
         normalized = next(c for c in tree.ctes if c.alias == 'normalized')
         columns = sorted({c.name for c in normalized.find_all(exp.Column) if c.table == 'r'})
         db = sqlite3.connect(':memory:')
         self.addCleanup(db.close)
         db.row_factory = sqlite3.Row
+        db.create_function('CONCAT', -1, lambda *parts: ''.join(str(part) for part in parts if part is not None))
         db.execute('CREATE TABLE fixture (' + ','.join('"' + c + '"' for c in columns) + ')')
         db.executemany('INSERT INTO fixture VALUES (' + ','.join('?' for _ in columns) + ')',
                        [[row.get(c) for c in columns] for row in rows])
         tree.args.get('with_', tree.args.get('with')).set('expressions', [
             exp.CTE(this=sqlglot.parse_one('SELECT ' + ','.join('"'+c+'" AS "'+c+'"' for c in columns) + ' FROM fixture'),
-                    alias=exp.TableAlias(this=exp.to_identifier('tree_source'))), normalized.copy(),
+                    alias=exp.TableAlias(this=exp.to_identifier('tree_source'))), normalized.copy(), *[c.copy() for c in tree.ctes if c.alias in ("tree_nodes", "tree_size")],
         ])
         params = {**query['request']['parameters'], 'gea_p9100':'category', 'gea_p9101':None,
                   'gea_p9102':None, 'gea_p9103':None, 'gea_p9104':None,'gea_p9105':11,'gea_p9106':0}
-        return [dict(r) for r in db.execute(tree.sql(dialect='sqlite'), params)]
+        return [dict(r) for r in db.execute(tree.sql(dialect='sqlite').replace('ARRAY_AGG(', 'JSON_GROUP_ARRAY('), params)]
 
     def test_channel_negative_stock_does_not_cancel_valid_stock_or_targets(self):
         rows = [dict(category='汤圆', inventory=100, sales30=30, analysis_target_inventory=80),
@@ -118,6 +119,16 @@ class QllCategoryMetrics(unittest.TestCase):
             dict(base='华南', category='汤圆', sku='no-plan', inventory=200, target=50, daily_demand=None)])[0]
         self.assertEqual((result['turnover_qty'], result['daily']), (100, 20))
         self.assertEqual((result['target_turnover_qty'], result['target_daily']), (80, 20))
+
+    def test_snapshot_risk_uses_final_base_target_and_branch_forecast(self):
+        base = self.read("base", [dict(base="华东", category="汤圆", sku="a", inventory=130, target=130,
+                         final_target=100, daily_demand=10)], "snapshot.")[0]
+        self.assertEqual((json.loads(base["sku_risks"]), base["target"], base["gap"]), (["a:1"], 100, 30))
+        branch = self.read("branch", [dict(warehouseid="A", product_categ_name="汤圆", material_code=str(i),
+                           total_qty=100, daily_movement=10, branch_target_qty=100, branch_target_daily=d)
+                           for i, d in enumerate([9, 11, 12, 13, 0, None])], "snapshot.")[0]
+        self.assertEqual(branch["risk_size"], 6)
+        self.assertCountEqual(json.loads(branch["sku_risks"]), ["0:2", "1:3", "2:2", "3:1", "4:4", "5:4"])
 
     def test_branch_turnover_uses_branch_scope_and_physical_stock(self):
         result = self.read('branch', [dict(warehouseid='A', product_categ_name='汤圆', material_code='ok', total_qty=100, available_qty=60, daily_movement=10),

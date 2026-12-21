@@ -1,7 +1,7 @@
 type SkuRow = Record<string, string | number>;
 
 export function defaultSkuRisks(age: boolean): string[] {
-  return age ? ['预警'] : ['缺货', '库存偏低', '库存偏高'];
+  return age ? ['预警'] : ['预警', '严重'];
 }
 
 export type SkuSort = { key: string; direction: 'asc' | 'desc' };

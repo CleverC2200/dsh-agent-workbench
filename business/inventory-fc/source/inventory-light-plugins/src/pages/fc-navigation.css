@@ -172,3 +172,46 @@
     outline-color: Highlight;
   }
 }
+
+.agent-root.fc-redesign [data-business-toolbar-row] {
+  flex-wrap: nowrap;
+  height: 56px;
+  gap: 8px;
+  padding: 6px 12px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
+}
+.agent-root.fc-redesign
+  [data-business-toolbar-row]
+  :is([data-business-toolbar-filters], [data-business-toolbar-actions], form) {
+  flex: none;
+  max-width: none;
+  flex-wrap: nowrap;
+  gap: 6px;
+  font-size: 11px;
+}
+.agent-root.fc-redesign
+  [data-business-toolbar-row]
+  :is(button, select, summary, .warehouse-select-name) {
+  font-size: 12px;
+  min-width: 0;
+}
+.agent-root.fc-redesign [data-business-toolbar-row] :is(button, select, summary) {
+  height: 36px;
+  padding-inline: 8px;
+}
+.agent-root.fc-redesign [data-business-toolbar-row] .warehouse-select-name {
+  display: block;
+  max-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-root.fc-redesign .fc-view-path {
+  margin-inline-start: auto;
+  white-space: nowrap;
+  align-self: center;
+  color: var(--ui-secondary, #596273);
+  font-size: 12px;
+}

@@ -656,7 +656,12 @@ test('FC aging exposes immediate risk filters, leading risk column and ten-row s
   try {
     await expect(list.getByRole('status', { name: '货龄结构加载中' })).toBeVisible();
     await expect(list.getByRole('columnheader', { name: '风险状态' })).toBeVisible();
-    await expect(list.getByRole('heading', { name: /货龄结构/ })).toBeVisible();
+    await expect(list.getByRole('heading', { name: /货龄结构/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '货龄结构', exact: true })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await expect(page.getByText('SKU › 库存批次', { exact: true })).toBeVisible();
     await expect(pager.getByRole('button', { name: '下一页' })).toBeDisabled();
   } finally {
     secondPage.resolve();

@@ -809,6 +809,15 @@ function WorkbenchBody({
                           {label}
                         </button>
                       ))}
+                    {['replenishment', 'orders', 'structure'].includes(tab) && (
+                      <span className="fc-view-path">
+                        {tab === 'orders'
+                          ? '订单 › SKU'
+                          : tab === 'structure'
+                            ? 'SKU › 库存批次'
+                            : 'SKU › 基地资源'}
+                      </span>
+                    )}
                   </nav>
                 )}
                 <div className="business-panel">

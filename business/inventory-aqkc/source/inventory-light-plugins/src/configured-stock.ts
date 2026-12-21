@@ -346,9 +346,7 @@ export async function readConfiguredStockPage(
       Error('缺少批次生产日期和货龄，暂不能按货龄风险筛选；可查看实存及超60天库存'),
       { code: 'FILTER_SOURCE_UNAVAILABLE' },
     );
-  if (
-    risks.some((r) => !['缺货', '库存偏低', '库存偏高', '无目标', '正常', '预警', '-'].includes(r))
-  )
+  if (risks.some((r) => !['缺货', '健康', '严重', '无目标', '正常', '预警', '-'].includes(r)))
     throw Object.assign(Error('风险筛选无效'), { code: 'INVALID_FILTER' });
   if (input.sort && !stockPageSortFields[input.sort.key])
     throw Object.assign(Error('该字段缺少完整来源，暂不能排序'), { code: 'UNAVAILABLE_SORT' });

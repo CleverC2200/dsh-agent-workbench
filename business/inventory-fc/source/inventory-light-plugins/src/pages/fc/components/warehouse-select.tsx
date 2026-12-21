@@ -129,7 +129,17 @@ export function WarehouseSelect({
         }}
       >
         <span className="warehouse-select-label">
-          <span className="warehouse-select-name">
+          <span
+            className="warehouse-select-name"
+            title={
+              values?.length && values.length > 1
+                ? options
+                    .filter((o) => values.includes(o.id))
+                    .map((o) => o.name)
+                    .join('、')
+                : selected?.name
+            }
+          >
             {(values?.length ?? 0) > 1
               ? `已选 ${values?.length} 个分仓`
               : (selected?.name ?? label)}
