@@ -148,27 +148,19 @@ export async function readSalesPlanDashboard(
     if (section === 'stock-plan')
       return facts('replenishment', { ...params, asOf: day }, 'summary', snapshot);
     if (section === 'turnover-categories') {
-      const rows = await Promise.all(
-        ['汤圆', '饺子', '面点'].map(async (category) => {
-          const { summary } = await facts(
-            'replenishment',
-            {
-              ...params,
-              asOf: day,
-              filters: { ...filters, category },
-            },
-            'summary',
-            snapshot,
-          );
-          return {
-            category,
-            review: summary?.historical_turnover_days ?? null,
-            forecast: summary?.forecast_turnover_days ?? null,
-            targetInventory: summary?.target_turn_qty ?? null,
-            targetDaily: summary?.target_turn_daily ?? null,
-          };
-        }),
+      const result = await readConfiguredFacts(
+        config,
+        'replenishment',
+        { ...params, asOf: day },
+        { ...options, turnoverCategories: true, fcStockSnapshot: snapshot },
       );
+      const rows = result.rows.map((row: Row) => ({
+        category: row.category,
+        review: row.historical_turnover_days,
+        forecast: row.forecast_turnover_days,
+        targetInventory: row.target_turn_qty,
+        targetDaily: row.target_turn_daily,
+      }));
       return { rows, total: rows.length };
     }
     if (search) filters.search = search;
@@ -197,6 +189,7 @@ export async function readSalesPlanDashboard(
         Object.hasOwn(row, 'period_current_out') &&
         Object.hasOwn(row, 'period_current_transfer')
           ? {
+              plan_row_count: row.plan_row_count ?? null,
               period_current_out: row.period_current_out,
               period_current_transfer: row.period_current_transfer,
             }

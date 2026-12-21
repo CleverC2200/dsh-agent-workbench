@@ -96,7 +96,12 @@ test('sales dashboard uses the selected warehouse and live pages without showing
                   input.section === 'plan' ? { outgoing_qty: 205, incoming_qty: 190 } : undefined,
                 periodOrderSummary:
                   input.section === 'current-orders' && input.warehouse === 'A190'
-                    ? { fulfillment_rate: 0.92 }
+                    ? {
+                        fulfillment_rate: 0.92,
+                        fulfillment_order_quantity: 100,
+                        fulfillment_shipped_quantity: 92,
+                        shipped: 113,
+                      }
                     : undefined,
                 total:
                   input.section === 'current-orders'
@@ -166,13 +171,16 @@ test('sales dashboard uses the selected warehouse and live pages without showing
   await expect(page.getByText('4,256件', { exact: true })).toHaveCount(0);
   await expect(page.getByText('67,890 件', { exact: true })).toBeVisible();
   await expect(page.getByText('92%', { exact: true })).toBeVisible();
+  await expect(page.getByText('113 件', { exact: true })).toBeVisible();
+  await expect(page.getByText('8 件', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '当前订单明细表' })).toBeVisible();
   await expect(page.getByRole('button', { name: /紧急补货预警.*1.*SKU.*22.*件/ })).toBeVisible();
   assert.deepEqual(
     calls
       .filter((call) => call.warehouse === 'A190')
       .map((call) => call.section)
       .sort(),
-    ['current-orders', 'plan', 'stock-overview'],
+    ['current-orders', 'plan', 'stock-overview', 'turnover-categories'],
   );
   await expect(page.getByText('A190-订单-1', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '下一页', exact: true }).click();

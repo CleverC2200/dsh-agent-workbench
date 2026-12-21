@@ -1445,3 +1445,135 @@
     grid-column: 2 / -1;
   }
 }
+
+.sales-plan-turnover .sales-plan-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  gap: 8px;
+}
+.sales-plan-turnover .sales-plan-value {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: clamp(18px, 2vw, 28px);
+}
+.sales-plan-bars {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}
+.sales-plan-bars li {
+  display: grid;
+  grid-template-columns: minmax(4em, 1fr) minmax(12px, 2fr) auto;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.sales-plan-bars i {
+  display: block;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--ui-accent, #ce1535);
+}
+.sales-plan-risk[data-tone='severe'] {
+  --risk-fg: #b01732;
+  --risk-bg: #fff0f2;
+}
+.sales-plan-risk[data-tone='warning'] {
+  --risk-fg: #855400;
+  --risk-bg: #fff4d6;
+}
+.sales-plan-risk[data-tone] .sales-plan-risk-number,
+.sales-risk-label {
+  color: var(--risk-fg);
+}
+.sales-risk-label {
+  font-size: 12px;
+  border-radius: 5px;
+  padding: 2px 6px;
+  background: var(--risk-bg);
+}
+.sales-plan-warehouse summary {
+  cursor: pointer;
+}
+.sales-plan-table {
+  max-height: 60vh;
+  overflow: auto;
+}
+.sales-plan-table > table > thead th {
+  position: sticky;
+  top: 0;
+  background: var(--ui-muted-surface, #f6f7f9);
+  z-index: 3;
+}
+.sales-plan-table > table > tbody > tr:hover > td {
+  background: var(--ui-hover, #fff6f7);
+}
+
+.sales-plan-table > table > thead th[data-column] {
+  white-space: nowrap;
+}
+.sales-plan-table > table > tbody > tr > td[data-column] {
+  font-variant-numeric: tabular-nums;
+}
+.sales-plan-table > table > tbody > tr > td[data-column='name'] {
+  max-width: 22em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sales-plan-table > table > tbody > tr:focus-within > td {
+  background: var(--sales-surface);
+}
+.sales-plan-table .sales-plan-status[data-risk='严重'],
+.sales-plan-table .sales-plan-status[data-risk='缺货'] {
+  color: #a31024;
+  background: #fff0f2;
+}
+.sales-plan-table .sales-plan-status[data-risk='预警'] {
+  color: #835400;
+  background: #fff5d9;
+}
+.sales-plan-table .sales-plan-status[data-risk='健康'],
+.sales-plan-table .sales-plan-status[data-risk='正常'] {
+  color: #126b42;
+  background: #eaf7ef;
+}
+.sales-plan-table:focus-visible {
+  outline: 2px solid var(--sales-brand);
+  outline-offset: -2px;
+}
+.sales-plan-table > table > tbody > tr > td:has(> .sales-plan-row-action) {
+  text-align: center;
+}
+.sales-plan-table .sales-plan-row-action {
+  display: inline-flex;
+  min-height: 28px;
+}
+.sales-plan-replenishment-table > table > :is(thead, tbody) > tr > [data-column='sku'] {
+  box-sizing: border-box;
+  width: 98px;
+  min-width: 98px;
+  max-width: 98px;
+}
+.sales-plan-replenishment-table {
+  --sales-plan-sku-width: 98px;
+}
+@container (max-width:650px) {
+  .sales-plan-replenishment-table
+    > table
+    > :is(thead, tbody)
+    > tr
+    > :is([data-column='name'], :last-child) {
+    inset-inline-start: auto;
+    inset-inline-end: auto;
+    box-shadow: none;
+  }
+  .sales-plan-replenishment-table > table > tbody > tr > td[data-column='name'] {
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
