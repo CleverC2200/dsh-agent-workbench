@@ -21,7 +21,7 @@ import {
   metricCalculationVersion,
 } from './metric-model.mjs';
 
-const defaultConfig =
+export const defaultConfig =
   typeof ORDER_WORKBENCH_APS_CONFIG === 'undefined' ? null : ORDER_WORKBENCH_APS_CONFIG;
 const numbers = new Set([
   'demand',
