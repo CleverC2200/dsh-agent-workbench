@@ -1478,3 +1478,33 @@ test('人员预警结果持久化失败零发送，中断后仅从已保存批�
   assert.equal(masked.roleResult.metrics[1].objects[0].previousValue, null);
   assert.equal(masked.roleResult.metrics[1].objects[0].actualValue, 78);
 });
+
+test('人员任务拒绝缺键、多键、空范围、重复或错配指标及全局范围，配置和调度不变', async (t) => {
+  const f = await setup(t);
+  const save = (task) => f.service.api({ op: 'save', task });
+  const task = await save(roleDraft);
+  const first = roleDraft.metrics[0];
+  const before = structuredClone(f.state());
+  const offset = f.calls.length;
+  for (const invalid of [
+    { metrics: [{ ...first, dimension: '品类*基地' }] },
+    { metrics: [{ ...first, scope: { 品类: '汤圆', 基地: '华东' } }] },
+    { metrics: [{ ...first, scope: { 品类: null } }] },
+    { metrics: [first, first] },
+    { metrics: [{ ...first, metricId: task.metrics[1].metricId }] },
+    { scope: '全部' },
+  ])
+    await assert.rejects(save({ ...roleDraft, id: task.id, ...invalid }), /范围|指标/);
+  assert.deepEqual(f.state(), before);
+  assert.equal(
+    f.calls
+      .slice(offset)
+      .some(
+        (c) =>
+          c.path === 'detection-prompt' ||
+          c.body?.operation === 'feishu-send' ||
+          c.path?.includes('jobinfo/'),
+      ),
+    false,
+  );
+});

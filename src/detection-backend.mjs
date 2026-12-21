@@ -911,6 +911,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
       throw Error('接收人飞书绑定已失效');
   }
   async function saveRole(v) {
+    if (Object.hasOwn(v, 'scope')) throw Error('人员预警不能设置任务级范围，请按指标分别设置');
     cron(v.schedule);
     const id = String(v.recipient?.id ?? '').trim();
     if (!/^[A-Za-z0-9._@-]{1,100}$/.test(id)) throw Error('请选择接收人');

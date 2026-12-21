@@ -12,7 +12,10 @@ export async function roleMetrics(items, load) {
     cache = new Map();
   const metrics = [];
   for (const item of items) {
+    if (!item || typeof item.metricName !== 'string') throw Error('请选择有效指标');
     const m = warningMetricInfo(item.metricName);
+    if (Object.hasOwn(item, 'metricId') && item.metricId !== m.recordId)
+      throw Error('指标编号与名称不一致，请重新选择');
     const error = warningScopeError(m, item.dimension);
     if (error || item.metricName !== m.selectionName || seen.has(m.recordId))
       throw Error(error || '指标重复或已失效');

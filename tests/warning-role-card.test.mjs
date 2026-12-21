@@ -161,3 +161,13 @@ test('查询失败必须有独立失败凭证和其他可用结果，不将整�
   for (const r of [input, result, evidence]) r.metrics.shift();
   assert.throws(() => verifyRole(input, result, evidence));
 });
+
+test('同一路径可组合，跨路径和相似名称不能扩维，新版品类别名去重', async () => {
+  const { warningDetectionScopes } = await import('../business/shared/warning-metrics.mjs');
+  const scopes = (standardDimensions) =>
+    warningDetectionScopes({ status: 'available', standardDimensions });
+  assert.deepEqual(scopes('全国-基地总-基地仓-全国分仓-区域-客户'), []);
+  assert.deepEqual(scopes('全国-大区-省区'), ['大区', '省区']);
+  assert.deepEqual(scopes('基地 - 品类(新版)，品类、新版未知'), ['品类', '基地', '品类*基地']);
+  assert.deepEqual(scopes('全国-基地,全国-品类'), ['品类', '基地']);
+});
