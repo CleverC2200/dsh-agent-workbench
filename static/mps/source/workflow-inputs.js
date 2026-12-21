@@ -24,7 +24,7 @@ import {
 import { buildCapacityReport } from 'dsh-agent-manage/mps-compute/capacity-report';
 import { productionCalendarDays } from './production-calendar.js';
 import { buildProductScope } from './product-scope.js';
-import { isCalendarMonthEnd, isClosedBusinessMonth } from './business-date.js';
+import { isBusinessDate, isCalendarMonthEnd, isClosedBusinessMonth } from './business-date.js';
 import {
   inventoryMovementFields,
   resolveInventoryMovement,
@@ -256,6 +256,51 @@ export function submittedPoolExceptions(draft) {
     report: workflowReportInputs(draft).poolReport,
     history: [],
   });
+}
+
+function currentMonthClosing(draft, snapshot) {
+  const cutoff = draft.shipment?.cutoff ?? draft.shipment?.business?.cutoff;
+  if (
+    !snapshot ||
+    snapshot.draftId !== draft.id ||
+    snapshot.month !== draft.month ||
+    snapshot.shipmentMonth !== draft.month ||
+    !isBusinessDate(cutoff) ||
+    !cutoff.startsWith(draft.month + '-') ||
+    snapshot.cutoff !== cutoff ||
+    snapshot.sourceKind !== 'business' ||
+    demo(snapshot.source) ||
+    !['ok', 'partial'].includes(snapshot.status)
+  )
+    return undefined;
+  const rows = (snapshot.rows ?? []).map(inventoryIdentity);
+  const accepted = [];
+  for (const matches of Map.groupBy(rows, rowKey).values()) {
+    if (matches.length !== 1) continue;
+    const [row] = matches;
+    const quantity = number(row.end);
+    if (
+      !row.base ||
+      !row.code ||
+      row.month !== draft.month ||
+      row.sourceDays === 0 ||
+      row.sourceDateIssue ||
+      number(row.rawOpen) === null ||
+      number(row.rawOpen) < 0 ||
+      number(row.rawOpen) !== number(row.open) ||
+      quantity === null ||
+      quantity < 0 ||
+      number(row.rawEnd) !== quantity ||
+      row.inventoryIssues?.length ||
+      row.transferIssues?.length ||
+      ['open', 'inbound', 'remaining', 'transferIn', 'transferOut', 'fin'].some(
+        (field) => number(row[field]) === null,
+      )
+    )
+      continue;
+    accepted.push({ base: row.base, code: row.code, quantity });
+  }
+  return { draftId: draft.id, month: draft.month, rows: accepted };
 }
 
 export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation, categorySources) {
@@ -877,6 +922,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
     const planInput = {
       ...workflowInput,
       ...planSources,
+      estimatedClosing: currentMonthClosing(draft, evaluation.closingSnapshot),
       planSourceIssues: [...planSources.planSourceIssues, ...(evaluation.sourceIssues ?? [])],
     };
     result.plan = solveMpsPlan(planInput);
@@ -886,7 +932,9 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
           ? ''
           : row.month === draft.month
             ? (openingSources.get(rowKey(row)) ?? '第二步预计月末结存')
-            : '上月求解实际期末库存';
+            : row.estimatedOpeningFrom
+              ? `第二步 ${row.estimatedOpeningFrom} 预计月末结存（同版，上月缺产线）`
+              : '上月求解实际期末库存';
       const movement = movementByIdentity.get(inventoryKey(row));
       row.inventoryMovementSource = movement?.source ?? '';
       row.inventoryMovementMissing = movement?.missingFields ?? [];

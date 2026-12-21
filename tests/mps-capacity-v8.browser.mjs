@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import * as XLSX from 'xlsx-republish';
 import { mpsComputePlugin } from '../scripts/mps-compute-build.mjs';
 
-test('第6步按源系列均分天数，件数汇总含未分配需求，筛选和下载使用同一结果', async (t) => {
+test('第6步按源系列需求分配天数，件数汇总含未分配需求，筛选和下载使用同一结果', async (t) => {
   const output = await build({
     stdin: {
       resolveDir: process.cwd(),
@@ -31,7 +31,7 @@ test('第6步按源系列均分天数，件数汇总含未分配需求，筛选�
         const {Provider}=createTablePresentation(React);const view=createStepViewState();
         const View=createEvaluationOverview(React,{Dialog:()=>null,downloadCsv});
         const card=(title,body,actions,help)=>h('section',{'aria-label':title},h('h2',null,title),actions,help,body);
-        const table=(name,columns,rows)=>h('div',null,h('table',{'aria-label':name},h('thead',null,h('tr',null,...columns.map((c,i)=>h('th',{key:i,scope:'col'},c)))),h('tbody',null,...rows.map((r,i)=>h('tr',{key:i},...r.map((v,j)=>h('td',{key:j},v?.content??v)))))));
+        const table=(name,columns,rows,detail)=>h('div',{className:"dc-table-scroll wf-table-scroll"},h('table',{'aria-label':name},h('thead',null,h('tr',null,...columns.map((c,i)=>h('th',{key:i,scope:'col'},c)))),h('tbody',null,...rows.map((r,i)=>h(React.Fragment,{key:i},h('tr',null,...r.map((v,j)=>h('td',{key:j},v?.content??v))),detail?.(r,i))))));
         const numberText=value=>value==null?'待补':new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2}).format(value);
         window.show=(filters={})=>root.render(h(Provider,{draft:sample.draft},h(View,{view,step:'capacity',draft:sample.draft,currentEvaluation:{at:'验收',result},filters:{month:'2026-12',...filters},table,card,numberText,onExecute(){}})));
         window.show();`,
@@ -65,8 +65,8 @@ test('第6步按源系列均分天数，件数汇总含未分配需求，筛选�
       ['总需求（件）', '300'],
       ['自产需求（件）', '300'],
       ['调拨需求（件）', '0'],
-      ['月产能（件）', '480'],
-      ['产能结余（件）', '180'],
+      ['月产能（件）', '305'],
+      ['产能结余（件）', '5'],
     ])
       await check(table, field, value);
   }
@@ -76,17 +76,26 @@ test('第6步按源系列均分天数，件数汇总含未分配需求，筛选�
   for (const [column, value] of [
     ['总需求件数', '300'],
     ['未分配需求件数', '140'],
-    ['产能件数', '320'],
-    ['结余件数', '20'],
+    ['产能件数', '205'],
+    ['结余件数', '-95'],
   ])
     await expect(point.locator('td').nth(columns.indexOf(column))).toHaveText(value);
   const toggle = page.getByRole('button', { name: '甲 一车间 T1 系列对比' });
   await toggle.click();
   await expect(series.locator('tbody tr')).toHaveCount(3);
   await check(series, '总需求（件）', '100');
-  await check(series, '产能结余（件）', '-20');
+  await check(series, '产能结余（件）', '0');
+  await check(series, '分配生产天数', '10.0');
+  assert.ok(
+    await toggle.evaluate((button) =>
+      button.closest('tr').nextElementSibling?.querySelector('table[aria-label="隧道系列明细"]'),
+    ),
+  );
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(series).not.toContainText('主数据产品');
   await toggle.click();
+  await expect(series).toHaveCount(0);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: '下载设备范围与产品占用', exact: true }).click();
   const file = await pending;
@@ -94,7 +103,7 @@ test('第6步按源系列均分天数，件数汇总含未分配需求，筛选�
   const [line] = XLSX.utils.sheet_to_json(book.Sheets['设备范围']);
   assert.deepEqual(
     [line.总需求件数, line.自产需求件数, line.调拨需求件数, line.产能件数, line.结余件数],
-    [300, 300, 0, 480, 180],
+    [300, 300, 0, 305, 5],
   );
   const categories = XLSX.utils.sheet_to_json(book.Sheets['产品占用']);
   assert.deepEqual(
@@ -104,17 +113,18 @@ test('第6步按源系列均分天数，件数汇总含未分配需求，筛选�
       ['饺子', 10, 0],
     ],
   );
+  assert.equal(book.Sheets['隧道系列明细'].H2.w, '10.0');
   const rows = XLSX.utils.sheet_to_json(book.Sheets['隧道系列明细']);
   assert.deepEqual(
     rows.map((row) => [row.源系列, row.分配生产天数, row.产能件数, row.产品名称]),
     [
-      ['源系列0', 8, 80, '主数据产品0'],
-      ['源系列1', 8, 160, '主数据产品1'],
-      ['源系列2', 8, 240, '主数据产品2'],
+      ['源系列0', 10, 100, '主数据产品0'],
+      ['源系列1', 5, 100, '主数据产品1'],
+      ['源系列2', 3.5, 105, '主数据产品2'],
     ],
   );
   await page.evaluate(() => window.show({ category: '饺子' }));
   await expect(series).toHaveCount(0);
   await check(scope, '月产能（吨）', '10');
-  await check(scope, '月产能（件）', '160');
+  await check(scope, '月产能（件）', '100');
 });

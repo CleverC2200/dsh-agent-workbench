@@ -2410,3 +2410,86 @@ test('计划占比表缺行与有量纠偏分开核对，不改变正常商品�
     [120, 0],
   );
 });
+
+test('跨年仅在缺产线时使用同版12月有效预估，不覆盖实际期末或库存异常', () => {
+  const { draft, shipment, evaluation } = workflowPerformanceInput(1);
+  draft.id = shipment.draftId = 'dec-v2';
+  draft.shipment = { cutoff: '2026-12-15', calculationCutoff: '2026-11-30' };
+  shipment.cutoff = draft.shipment.calculationCutoff;
+  draft.resources = [];
+  draft.resourceAssignments = [];
+  const balance = {
+    base: '甲',
+    code: '0',
+    month: draft.month,
+    rawOpen: 50,
+    open: 50,
+    inbound: 0,
+    remaining: 0,
+    transferIn: 0,
+    transferOut: 0,
+    fin: 35,
+    end: 15,
+    rawEnd: 15,
+  };
+  const snapshot = {
+    draftId: draft.id,
+    month: draft.month,
+    shipmentMonth: draft.month,
+    cutoff: draft.shipment.cutoff,
+    status: 'ok',
+    sourceKind: 'business',
+    rows: [balance],
+  };
+  const solve = (closingSnapshot) =>
+    buildMpsWorkflow(draft, null, shipment, { ...evaluation, closingSnapshot }).plan;
+  const missing = solve();
+  assert.equal(missing.rows[1].openingInventory, null);
+  assert.ok(
+    missing.reportIssues.some((row) => row.month === '2027-01' && row.kind === '缺期初库存'),
+  );
+  const plan = solve(snapshot);
+  assert.equal(plan.rows[0].closingInventory, null);
+  assert.ok(plan.rows[0].planMissing.includes('无有效产线承接关系或生产日历'));
+  assert.equal(plan.rows[1].openingInventory, 15);
+  assert.match(plan.rows[1].openingInventorySource, /第二步 2026-12 预计月末结存/);
+  assert.equal(plan.rows[1].requiredProduction, 85);
+  assert.equal(plan.rows[2].openingInventory, null);
+  assert.ok(!plan.reportIssues.some((row) => row.month === '2027-01' && row.kind === '缺期初库存'));
+  for (const change of [
+    { draftId: 'dec-v1' },
+    { month: '2027-01' },
+    { shipmentMonth: '2026-11' },
+    { status: 'failed' },
+    { sourceKind: 'demo' },
+    { cutoff: '2026-12-16' },
+    { rows: [balance, balance] },
+    ...[
+      { base: '乙' },
+      { code: '1' },
+      { rawOpen: null },
+      { month: '2026-11' },
+      { sourceDays: 0, shipmentMissingAsZero: true },
+      { sourceDateIssue: '重复日期' },
+      { rawEnd: -1, end: 0 },
+      { end: null },
+      { remaining: null },
+      { inventoryIssues: [{}] },
+      { transferIssues: [{}] },
+    ].map((fields) => ({ rows: [{ ...balance, ...fields }] })),
+  ]) {
+    assert.equal(
+      solve({ ...snapshot, ...change }).rows[1].openingInventory,
+      null,
+      JSON.stringify(change),
+    );
+  }
+  const zero = { ...balance, fin: 50, end: 0, rawEnd: 0 };
+  assert.equal(solve({ ...snapshot, rows: [zero] }).rows[1].openingInventory, 0);
+  shipment.rows[0].end = 100;
+  assert.equal(solve(snapshot).rows[1].openingInventory, 0);
+  shipment.rows[0].end = 170;
+  assert.equal(solve(snapshot).rows[1].openingInventory, 70);
+  shipment.rows[0].end = -5;
+  assert.equal(solve(snapshot).rows[1].openingInventory, null);
+});

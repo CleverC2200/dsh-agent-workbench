@@ -589,7 +589,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                             h(
                               'p',
                               { className: 'wf-note' },
-                              '本表保留物料组吨数参考。源系列件数与固定生产天数见设备范围与产品占用中的隧道系列明细。总需求件数含未分配需求，吨数列保留原归属口径。',
+                              '本表保留物料组吨数参考。在设备范围与产品占用中展开隧道，可查看系列件数和分配生产天数。总需求件数含未分配需求，吨数列保留原归属口径。',
                             ),
                           ),
                           colSpan: rccpColumns.length,
