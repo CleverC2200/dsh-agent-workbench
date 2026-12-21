@@ -7,4 +7,5 @@
 | CHANGE-20261221-role-alerts-w | 产销协同 | 待发布 | [支持人员多指标预警、汇总通知与大区省区匹配](CHANGE-20261221-role-alerts-w.md) |
 | CHANGE-20261221-plan-overview-client-w | 销售计划 | 待发布 | [销售计划增加只读计划概览和月单汇总](CHANGE-20261221-plan-overview-client-w.md) |
 | CHANGE-20261221-mps-tunnel-workbench | MPS | 待发布 | [MPS 原位查看系列、导出缺口与结转追溯](CHANGE-20261221-mps-tunnel-workbench.md) |
+| CHANGE-20261221-mps-delisting-workbench | MPS | 待发布 | [MPS 预下市按下市品计算](CHANGE-20261221-mps-delisting-workbench.md) |
 | CHANGE-20261221-inventory-108-110-w | 产销协同 | 待发布 | [统一库存周转风险、优化分仓工具栏并补充指标排除口径](CHANGE-20261221-inventory-108-110-w.md) |
