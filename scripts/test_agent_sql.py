@@ -228,7 +228,7 @@ class AccuracyBaseSqlTests(unittest.TestCase):
         for cast in list(tree.find_all(sqlglot.exp.Cast)):
             if cast.args['to'].this == sqlglot.exp.DataType.Type.DATE:
                 cast.replace(cast.this.copy())
-        sql = tree.sql(dialect='sqlite')
+        sql = tree.sql(dialect='sqlite').replace('ARRAY_AGG(', 'JSON_GROUP_ARRAY(')
         for key, value in list(params.items()):
             if isinstance(value, list):
                 names = [key + '_' + str(i) for i in range(len(value))]
@@ -703,7 +703,7 @@ class FcReplenishmentCoverageTests(unittest.TestCase):
         for cast in list(tree.find_all(sqlglot.exp.Cast)):
             if cast.args['to'].this == sqlglot.exp.DataType.Type.DATE:
                 cast.replace(cast.this.copy())
-        sql = tree.sql(dialect='sqlite')
+        sql = tree.sql(dialect='sqlite').replace('ARRAY_AGG(', 'JSON_GROUP_ARRAY(')
         for key, value in list(params.items()):
             if isinstance(value, list):
                 names = [key + '_' + str(i) for i in range(len(value))]

@@ -122,32 +122,27 @@ test('QLL 分仓组织列表只在成功返回零条时显示空提示', async (
   t.after(pending.resolve);
   let outcome = 'empty';
   const { frame } = await mount(t, 'qll', 1280, async (query, result) => {
-    if (query.queryId !== 'branch-structure.atomic') return result;
+    if (query.queryId !== 'category-tree.branch' || query.parameters.level !== 'organization')
+      return result;
     await pending.promise;
     if (outcome === 'failure') throw new Error('QUERY_FAILED');
-    if (outcome === 'empty') {
-      return {
-        ...result,
-        rows: [{ ...result.rows[0], page_scope_total: 0, page_row_present: null }],
-      };
-    }
-    return { ...result, rows: [{ ...result.rows[0], warehouse_name: '济南分仓' }] };
+    if (outcome === 'empty') return { ...result, rows: [] };
+    return { ...result, rows: [{ ...result.rows[0], node_name: '济南分仓' }] };
   });
   await frame.getByRole('tab', { name: '组织结构' }).click();
-  await frame.getByRole('button', { name: '分仓库存明细' }).click();
-  const list = frame.getByRole('region', { name: '分仓', exact: true });
+  const list = frame.getByRole('region', { name: '库存结构表格，可横向滚动' });
   const empty = list.getByText('暂无符合条件的数据', { exact: true });
-  await expect(list.getByRole('status', { name: '表格加载中' })).toBeVisible();
+  await expect(list.getByRole('status', { name: '组织明细加载中' }).first()).toBeVisible();
   await expect(empty).toHaveCount(0);
   pending.resolve();
-  await expect(list).toHaveAttribute('aria-busy', 'false');
   await expect(empty).toBeVisible();
   outcome = 'failure';
-  await list.getByRole('button', { name: '查询', exact: true }).click();
+  await frame.getByRole('textbox', { name: '检索 SKU' }).fill('1000');
+  await frame.getByRole('button', { name: '查询', exact: true }).click();
   await expect(list.getByRole('alert')).toBeVisible();
   await expect(empty).toHaveCount(0);
   outcome = 'available';
-  await list.getByRole('button', { name: '重新加载数据' }).click();
+  await list.getByRole('button', { name: '重试' }).click();
   await expect(list.locator('tbody')).toContainText('济南分仓');
   await expect(list.getByRole('alert')).toHaveCount(0);
   await expect(empty).toHaveCount(0);
@@ -671,6 +666,9 @@ for (const id of ['fc', 'qll', 'dealer', 'aqkc', 'apsplan'])
         return {
           header: rect(el),
           row: rect(el.querySelector('[data-business-toolbar-row]')),
+          rowOverflow:
+            el.querySelector('[data-business-toolbar-row]').scrollWidth -
+            el.querySelector('[data-business-toolbar-row]').clientWidth,
           filters: rect(el.querySelector('[data-business-toolbar-filters]')),
           actions: rect(el.querySelector('[data-business-toolbar-actions]')),
           scroll: document.documentElement.scrollWidth,
@@ -678,20 +676,32 @@ for (const id of ['fc', 'qll', 'dealer', 'aqkc', 'apsplan'])
         };
       });
       assert.ok(boxes.scroll <= boxes.viewport + 2, `${id}@${width}: page overflows`);
-      assert.ok(
-        Math.abs(boxes.filters.left - boxes.row.left - 16) <= 1,
-        `${id}@${width}: filter alignment`,
-      );
-      assert.ok(
-        Math.abs(boxes.row.right - boxes.actions.right - 16) <= 1,
-        `${id}@${width}: action alignment`,
-      );
-      if (width === 1280)
-        assert.equal(
-          Math.round(boxes.row.height),
-          id === 'fc' ? 60 : 56,
-          `${id}: primary toolbar height`,
+      if (id === 'fc') {
+        assert.equal(Math.round(boxes.row.height), 56);
+        assert.ok(Math.abs(boxes.filters.left - boxes.row.left - 12) <= 1);
+        assert.ok(
+          Math.abs(
+            boxes.filters.top +
+              boxes.filters.height / 2 -
+              boxes.actions.top -
+              boxes.actions.height / 2,
+          ) <= 2,
         );
+        assert.ok(boxes.actions.right <= boxes.row.right + boxes.rowOverflow + 1);
+        if (width === 1280) assert.equal(boxes.rowOverflow, 0);
+        if (width === 320) assert.ok(boxes.rowOverflow > 0);
+      } else {
+        assert.ok(
+          Math.abs(boxes.filters.left - boxes.row.left - 16) <= 1,
+          `${id}@${width}: filter alignment`,
+        );
+        assert.ok(
+          Math.abs(boxes.row.right - boxes.actions.right - 16) <= 1,
+          `${id}@${width}: action alignment`,
+        );
+        if (width === 1280)
+          assert.equal(Math.round(boxes.row.height), 56, `${id}: primary toolbar height`);
+      }
       const button = await refresh.boundingBox();
       assert.ok(
         button && Math.abs(button.height - 36) <= 1,
@@ -2757,7 +2767,7 @@ test('inventory status and order shortages coexist; SKU risk menu retains select
         daily_demand: 5,
         target_source_rows: 1,
         stock_source_rows: 1,
-        risk: '库存偏高',
+        risk: '严重',
         current_demand: 300,
         current_allocated: 17,
         current_shortage: 183,
@@ -2771,7 +2781,7 @@ test('inventory status and order shortages coexist; SKU risk menu retains select
     await expect(
       base.locator('xpath=ancestor::tr[1]').getByRole('cell', { name: value, exact: true }),
     ).toHaveCount(1);
-  await expect(base.locator('xpath=ancestor::tr[1]')).toContainText('偏高 100%');
+  await expect(base.locator('xpath=ancestor::tr[1]')).toContainText('严重 100%');
   await expect(base.locator('xpath=ancestor::tr[1]')).toContainText('65.0天');
   await base.click();
   const category = frame.getByRole('button', { name: '水饺，查看 SKU 详情', exact: true });
@@ -2779,14 +2789,14 @@ test('inventory status and order shortages coexist; SKU risk menu retains select
     await expect(
       category.locator('xpath=ancestor::tr[1]').getByRole('cell', { name: value, exact: true }),
     ).toHaveCount(1);
-  await expect(category.locator('xpath=ancestor::tr[1]')).toContainText('偏高 100%');
+  await expect(category.locator('xpath=ancestor::tr[1]')).toContainText('严重 100%');
   await expect(category.locator('xpath=ancestor::tr[1]')).toContainText('65.0天');
   await category.click();
   const sku = frame.getByRole('region', { name: '郑州水饺 SKU 明细', exact: true });
   const row = sku.getByRole('row').filter({ hasText: '100001 测试商品' });
   for (const value of ['300', '183', '17'])
     await expect(row.getByRole('cell', { name: value, exact: true })).toHaveCount(1);
-  await expect(row).toContainText('库存偏高');
+  await expect(row).toContainText('严重');
   await expect(row).toContainText('65.0天');
   const trigger = sku.getByRole('button', { name: '库存风险', exact: true });
   await trigger.click();

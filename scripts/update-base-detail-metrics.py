@@ -173,9 +173,10 @@ def update(config):
         for field, test in [
             ('low_stock_count', f'{available} AND (g.inventory <= 0.9 * {target} OR (g.inventory > 1.1 * {target} AND g.inventory <= 1.2 * {target}))'),
             ('high_stock_count', f'{available} AND g.inventory > 1.2 * {target}'),
-            ('missing_target_count', f'CASE WHEN {available} THEN 0 ELSE 1 END = 1'),
+            ('missing_target_count', available),
         ]:
-            value = parse(f'SUM(CASE WHEN {test} THEN 1 ELSE 0 END) AS {field}')
+            yes, no = (0, 1) if field == 'missing_target_count' else (1, 0)
+            value = parse(f'SUM(CASE WHEN {test} THEN {yes} ELSE {no} END) AS {field}')
             if field in tree.named_selects:
                 next(e for e in tree.expressions if e.alias == field).replace(value)
             else:
