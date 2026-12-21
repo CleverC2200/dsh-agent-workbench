@@ -98,7 +98,14 @@ test('Host initializes package resources in a Chinese path and serves the regist
   });
   const { apply } = await import(pathToFileURL(entry).href);
   const routes = new Map();
+  const tools = new Map();
   const context = {
+    tools: {
+      register(tool) {
+        tools.set(tool.name, tool);
+        return () => tools.delete(tool.name);
+      },
+    },
     connection: {
       fetch: {
         register: (route) => {
@@ -115,6 +122,7 @@ test('Host initializes package resources in a Chinese path and serves the regist
     },
   };
   await apply(context, {});
+  assert.equal(typeof tools.get('gea_warning_read')?.execute, 'function');
   await assert.rejects(apply(context, { cwd: 'relative/project' }), /cwd must be absolute/);
   const configuration = await (await routes.get('/api/agent-workbench/config').fetch()).json();
   assert.deepEqual(
