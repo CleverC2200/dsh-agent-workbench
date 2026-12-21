@@ -97,8 +97,8 @@ export function createCapacityScopeView(react) {
         [field]: value,
       }));
     };
-    const scopeTable = (name, columns, rows, footer) =>
-      react.cloneElement(table(name, columns, rows, undefined, footer), {
+    const scopeTable = (name, columns, rows, footer, renderDetail) =>
+      react.cloneElement(table(name, columns, rows, renderDetail, footer), {
         role: 'region',
         'aria-label': `${name}滚动区`,
         tabIndex: 0,
@@ -302,6 +302,7 @@ export function createCapacityScopeView(react) {
         源表: row.sourceTable,
         字段: row.fields,
       }));
+    const seriesByTunnel = Map.groupBy(selected.tunnelSeries, (row) => row.resourceId);
     const seriesRows = selected.tunnelSeries.map((row) => ({
       月份: row.month,
       基地: row.base,
@@ -323,6 +324,68 @@ export function createCapacityScopeView(react) {
       产能件数: row.capacityPieces,
       结余件数: row.balancePieces,
     }));
+    const seriesGaps = seriesRows
+      .filter((row) => row.结余件数 < 0)
+      .map((row) => ({ ...row, 缺口件数: -row.结余件数 }));
+    const equipmentColumns = [
+      '基地',
+      '车间',
+      '隧道号',
+      '日标准产能（吨/日）',
+      '生产天数',
+      '月产能（吨）',
+      ...demandColumns,
+      '隧道利用率',
+      capacityBalanceColumn,
+      ...pieceColumns,
+      '排产占用（吨）',
+      '排产状态',
+    ];
+    const renderSeries = (_, index) => {
+      if (selected.lines[index].resourceId !== expandedTunnel) return null;
+      const series = seriesByTunnel.get(expandedTunnel);
+      if (!series) return null;
+      return h(
+        'tr',
+        { className: 'wf-series-row' },
+        h(
+          'td',
+          { colSpan: equipmentColumns.length },
+          scopeTable(
+            '隧道系列明细',
+            [
+              '基地',
+              '车间',
+              '隧道号',
+              '系列',
+              '分配生产天数',
+              ...pieceColumns,
+              ...demandColumns,
+              '月产能（吨）',
+              capacityBalanceColumn,
+            ],
+            series.map((row) => [
+              row.base,
+              row.workshop,
+              row.tunnel,
+              row.series || '系列待核对',
+              row.days == null ? '待补' : row.days.toFixed(1),
+              ...pieceCells({
+                ...row,
+                demandPieces: {
+                  value: row.demandPieces,
+                  known: row.demandPieces,
+                  missing: row.demandPieces == null ? 1 : 0,
+                },
+              }),
+              ...demandCells(row),
+              numberText(row.capacity),
+              numberText(capacityBalance(row.capacity, row.demandTons)),
+            ]),
+          ),
+        ),
+      );
+    };
     const exportWorkbook = () =>
       downloadWorkbook(
         `${month}-设备范围与产品占用.xlsx`,
@@ -359,6 +422,7 @@ export function createCapacityScopeView(react) {
               : equipmentRows,
           ],
           ['隧道系列明细', seriesRows],
+          ['隧道系列缺口清单', seriesGaps],
           ['设备归属问题', issueRows],
           ['无设备关联需求', unassignedRows],
         ]
@@ -431,7 +495,7 @@ export function createCapacityScopeView(react) {
         h(
           'p',
           { className: 'wf-note' },
-          '需求先由合格隧道均分，超出产能的部分转给有余量的合格隧道。共享隧道的吨产能先按大类均分，再用闲置产能补足缺口。筛选不重新分配。',
+          '需求先由合格隧道均分，超出产能的部分转给有余量的合格隧道。隧道系列按需求件数和标准日产件数分配，向上取整到半天。产能不足时，需求不足半天的系列列入缺口。吨产能按大类分配，筛选不重新分配。',
         ),
         renderTablePagination(h, {
           label: '所选设备范围产品需求',
@@ -442,24 +506,11 @@ export function createCapacityScopeView(react) {
         }),
         scopeTable(
           '设备范围明细',
-          [
-            '基地',
-            '车间',
-            '隧道号',
-            '日标准产能（吨/日）',
-            '生产天数',
-            '月产能（吨）',
-            ...demandColumns,
-            '隧道利用率',
-            capacityBalanceColumn,
-            ...pieceColumns,
-            '排产占用（吨）',
-            '排产状态',
-          ],
+          equipmentColumns,
           selected.lines.map((row, index) => [
             row.base,
             equipmentRows[index].车间,
-            selected.tunnelSeries.some((series) => series.resourceId === row.resourceId)
+            seriesByTunnel.has(row.resourceId)
               ? h(
                   'button',
                   {
@@ -483,42 +534,23 @@ export function createCapacityScopeView(react) {
             equipmentRows[index].排产状态,
           ]),
           odmDemandFooter(odmDemand, 6, numberText),
+          renderSeries,
         ),
-        selected.tunnelSeries.some((row) => row.resourceId === expandedTunnel) &&
-          scopeTable(
-            '隧道系列明细',
-            [
-              '基地',
-              '车间',
-              '隧道号',
-              '系列',
-              '分配生产天数',
-              ...pieceColumns,
-              ...demandColumns,
-              '月产能（吨）',
-              capacityBalanceColumn,
-            ],
-            selected.tunnelSeries
-              .filter((row) => row.resourceId === expandedTunnel)
-              .map((row) => [
-                row.base,
-                row.workshop,
-                row.tunnel,
-                row.series || '系列待核对',
-                numberText(row.days),
-                ...pieceCells({
-                  ...row,
-                  demandPieces: {
-                    value: row.demandPieces,
-                    known: row.demandPieces,
-                    missing: row.demandPieces == null ? 1 : 0,
-                  },
-                }),
-                ...demandCells(row),
-                numberText(row.capacity),
-                numberText(capacityBalance(row.capacity, row.demandTons)),
-              ]),
-          ),
+        seriesGaps.length
+          ? problemTable(
+              '隧道系列缺口清单',
+              ['基地', '车间', '隧道号', '系列', '需求（件）', '缺口（件）'],
+              seriesGaps,
+              (row) => [
+                row.基地,
+                row.车间,
+                row.隧道号,
+                row.源系列,
+                numberText(row.需求件数),
+                numberText(row.缺口件数),
+              ],
+            )
+          : null,
         issues.length
           ? problemTable('设备归属问题', ['基地', '资源', '问题', '来源'], issues, (row) => [
               row.base,
@@ -613,7 +645,7 @@ export function createCapacityScopeView(react) {
         h(
           'p',
           null,
-          '隧道利用率＝总需求吨数÷对应月产能，最高显示100%。产能结余＝对应月产能－总需求。件产能按源系列分配天数和标准日产件数计算。排产占用以本轮实际分配为准。',
+          '隧道利用率＝总需求吨数÷对应月产能，最高显示100%。产能结余＝对应月产能－总需求。系列月产能分别用分配天数乘以标准日产件数和隧道日产吨数。设备月产能吨数仍按可用天数计算。排产占用以本轮实际分配为准。',
         ),
       ),
     );

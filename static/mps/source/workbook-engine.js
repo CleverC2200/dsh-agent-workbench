@@ -29,10 +29,11 @@ function writeWorkbook(tables, onProgress) {
     );
     sheet['!cols'] = columns.map((column) => ({ wch: column.includes('名称') ? 36 : 18 }));
     columns.forEach((column, index) => {
-      if (!column.endsWith('环比')) return;
+      const format = column === '分配生产天数' ? '0.0' : column.endsWith('环比') ? '0.00%' : null;
+      if (!format) return;
       rows.forEach((_row, row) => {
         const cell = sheet['!data'][row + 1]?.[index];
-        if (cell?.t === 'n') cell.z = '0.00%';
+        if (cell?.t === 'n') cell.z = format;
       });
     });
     XLSX.utils.book_append_sheet(book, sheet, name);

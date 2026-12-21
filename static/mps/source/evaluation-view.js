@@ -799,7 +799,15 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
               : `同一求解结果：需求${value(row.demand)}，期初${value(row.openingInventory)}，目标期末${value(row.targetInventory)}，本基地排产${value(row.mainPlan)}，ODM默认计划到货${value(row.odmArrival)}，调入${value(row.transferIn)}，调出${value(row.transferOut)}，已满足需求${value(row.fulfilledDemand)}，实际期末${value(row.closingInventory)}。`;
       setTrace({
         title: `${row.base} ${row.name || row.code} · ${labels[plannedFields.indexOf(field)] || field}`,
-        text: missing || explanation,
+        text:
+          field === 'openingInventory' && row.openingInventorySource
+            ? [
+                row.openingInventorySource + '，期初 ' + value(row.openingInventory) + ' 件',
+                missing,
+              ]
+                .filter(Boolean)
+                .join('；')
+            : missing || explanation,
       });
     };
     const quantityCell = (row, field) =>

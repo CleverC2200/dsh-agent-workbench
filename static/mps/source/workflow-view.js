@@ -180,6 +180,7 @@ export function createWorkflow(
     inventoryTargetsBusy,
     update: persistUpdate,
     relations,
+    closingSnapshot,
     shipmentSnapshot,
     onUndoShareAdjustment,
     onEditingChange,
@@ -270,7 +271,7 @@ export function createWorkflow(
         executionGeneration.current++;
         executionController.current?.abort();
       };
-    }, [evaluationDraft, relations, shipmentSnapshot, scopeGeneration]);
+    }, [evaluationDraft, relations, shipmentSnapshot, closingSnapshot, scopeGeneration]);
 
     const preparingInputs =
       preparingEvaluationSources ||
@@ -367,9 +368,17 @@ export function createWorkflow(
             : currentEvaluation.draft !== evaluationDraft ||
               currentEvaluation.relations !== relations ||
               currentEvaluation.shipmentSnapshot !== shipmentSnapshot ||
+              currentEvaluation.closingSnapshot !== closingSnapshot ||
               (weightRead && weightRead !== currentEvaluation.weights)),
         ),
-      [currentEvaluation, evaluationDraft, relations, shipmentSnapshot, weightRead],
+      [
+        currentEvaluation,
+        evaluationDraft,
+        relations,
+        shipmentSnapshot,
+        closingSnapshot,
+        weightRead,
+      ],
     );
     const executeEvaluation = async () => {
       const ticket = ++executionGeneration.current;
@@ -467,7 +476,13 @@ export function createWorkflow(
           draft,
           sourceRead.value ?? null,
           shipmentSnapshot,
-          { weights, annual, inventory, sourceIssues: sourceRead.error ? [sourceRead.error] : [] },
+          {
+            weights,
+            annual,
+            inventory,
+            closingSnapshot,
+            sourceIssues: sourceRead.error ? [sourceRead.error] : [],
+          },
           controller.signal,
         );
         if (ticket !== executionGeneration.current) return;
@@ -476,6 +491,7 @@ export function createWorkflow(
           draft: evaluationDraft,
           relations,
           shipmentSnapshot,
+          closingSnapshot,
           scopeGeneration,
           weights,
           result: computed,

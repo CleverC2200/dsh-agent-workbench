@@ -1381,6 +1381,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const refreshInProgress = react.useRef(null);
     const [relationsRefresh, refreshRelations] = react.useReducer((attempt) => attempt + 1, 0);
     const [refreshNotice, setRefreshNotice] = react.useState(null);
+    const [closingSnapshot, setClosingSnapshot] = react.useState(null);
     const [shipmentSnapshot, setShipmentSnapshot] = react.useState(null);
     const [sourceProgress, setSourceProgress] = react.useState(null);
     const [retrying, setRetrying] = react.useState(false);
@@ -1389,6 +1390,22 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const workflowStep = react.useRef({ scope: '', step: null });
     const receiveShipment = react.useCallback(
       (snapshot) => {
+        if (snapshot.shipmentMonth === snapshot.month) {
+          const { draftId, month, shipmentMonth, cutoff, status, sourceKind, source, rows } =
+            snapshot;
+          setClosingSnapshot({
+            draftId,
+            month,
+            shipmentMonth,
+            cutoff,
+            status,
+            sourceKind,
+            source,
+            rows,
+            scopeGeneration,
+          });
+          return;
+        }
         if (snapshot.shipmentMonth !== monthOffset(snapshot.month, -1)) return;
         if (snapshot.status === 'cancelled') {
           setShipmentSnapshot((current) =>
@@ -3225,6 +3242,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             result: retainedWorkflowResult,
             evaluation,
             setEvaluation,
+            closingSnapshot:
+              closingSnapshot?.scopeGeneration === scopeGeneration ? closingSnapshot : null,
             evaluationStorageError,
             evaluationLoading,
             syncInventoryTargets,
