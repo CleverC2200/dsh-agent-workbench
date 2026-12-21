@@ -2,12 +2,13 @@ import { warningOwnerDirectory } from './warning-recipient-routing.mjs';
 
 export function createWhitelistStore(ctx) {
   let revision, directoryId;
-  const invoke = async (body) => {
+  const invoke = async (body, signal) => {
     const response = await ctx.connection.createSharedFetchHandler('/api').fetch(
       new Request('http://host/api/gea-proof/warning/storage', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
+        signal,
       }),
     );
     const result = await response.json();
@@ -28,6 +29,7 @@ export function createWhitelistStore(ctx) {
     return result.value;
   };
   return {
+    authority: invoke,
     scopes: (kind) => invoke({ operation: 'scope-directory', kind }),
     ownerDirectory: {
       async load() {

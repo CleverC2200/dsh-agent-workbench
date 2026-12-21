@@ -118,7 +118,7 @@ function Person({ api, recipient, select, disabled }) {
     </fieldset>
   );
 }
-function RoleForm({ api, task, tasks, label, cancel, edit, submit, busy, reason }) {
+function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, busy, reason }) {
   const [person, choose] = useState(task?.recipient),
     [keyword, search] = useState(''),
     [selected, only] = useState(false);
@@ -148,6 +148,8 @@ function RoleForm({ api, task, tasks, label, cancel, edit, submit, busy, reason 
       active = false;
     };
   }, [needed, api]);
+  const scopesFor = (m) =>
+    supported && !supported.includes(m.selectionName) ? [] : warningDetectionScopes(m);
   const duplicate = person && tasks.find((t) => t.recipient.id === person.id && task?.id !== t.id);
   const update = (value) => change({ ...schedule, ...value });
   return (
@@ -174,6 +176,9 @@ function RoleForm({ api, task, tasks, label, cancel, edit, submit, busy, reason 
       )}
       <fieldset>
         <legend>检测指标 · 已选 {rows.length}</legend>
+        {supported && (
+          <small>仅可选择已接入取数核验的指标。保存时校验接收人的 GEA 数据权限。</small>
+        )}
         <search>
           <label>
             查找指标
@@ -188,8 +193,9 @@ function RoleForm({ api, task, tasks, label, cancel, edit, submit, busy, reason 
           {catalog.map((m) => {
             const name = m.selectionName;
             const checked = rows.some((x) => x.metricName === name);
+
             if ((selected && !checked) || !name.includes(keyword.trim())) return null;
-            const scopes = warningDetectionScopes(m);
+            const scopes = scopesFor(m);
             return (
               <div key={m.recordId}>
                 <label>
@@ -207,7 +213,13 @@ function RoleForm({ api, task, tasks, label, cancel, edit, submit, busy, reason 
                   />
                   {name}
                 </label>
-                {!scopes.length && <small>{warningScopeError(m, '')}</small>}
+                {!scopes.length && (
+                  <small>
+                    {warningDetectionScopes(m).length
+                      ? '暂未接入该指标取数核验'
+                      : warningScopeError(m, '')}
+                  </small>
+                )}
                 <details>
                   <summary>指标说明</summary>
                   {[m.definition, m.formula, m.measureRules, m.exclusions, m.source]
@@ -227,14 +239,14 @@ function RoleForm({ api, task, tasks, label, cancel, edit, submit, busy, reason 
           {rows.map((row) => {
             const name = row.metricName;
             const replace = (m) => set(rows.map((x) => (x === row ? m : x)));
-            const scopes = warningDetectionScopes(warningMetricInfo(name));
+            const scopes = scopesFor(warningMetricInfo(name));
             return (
               <div key={name} className="role-line">
                 <strong>{name}</strong>
                 {scopes.length === 1 && row.dimension === scopes[0] ? (
                   <span>维度 · {row.dimension.replace('*', '×')}</span>
                 ) : !scopes.length ? (
-                  <span>{warningScopeError(warningMetricInfo(name), '')}，请移除后重新选择</span>
+                  <span>当前指标没有可核验的取数范围，请移除后重新选择</span>
                 ) : (
                   <label>
                     维度
@@ -385,7 +397,7 @@ function RoleForm({ api, task, tasks, label, cancel, edit, submit, busy, reason 
           !rows.length ||
           rows.some(
             (row) =>
-              !warningDetectionScopes(warningMetricInfo(row.metricName)).includes(row.dimension) ||
+              !scopesFor(warningMetricInfo(row.metricName)).includes(row.dimension) ||
               Object.entries(row.scope).some(
                 ([d, v]) =>
                   !options[kinds[d]]?.some((o) => o.type === d && (v === '全部' || v === o.id)),
@@ -407,6 +419,7 @@ function Manager({
   canWrite,
   confirmDelete,
   reason,
+  supported,
   create,
 }) {
   const [tasks, set] = useState(initial),
@@ -439,7 +452,7 @@ function Manager({
       {task !== undefined ? (
         <RoleForm
           key={task?.id ?? 'new'}
-          {...{ api, task, tasks, label, edit, busy, reason }}
+          {...{ api, task, tasks, label, edit, busy, reason, supported }}
           cancel={() => {
             edit(undefined);
             notice('');
@@ -692,6 +705,12 @@ function RoleHistory({ task, runs }) {
                   {warningTime(run.at)} · {run.status} ·{' '}
                   {item?.actualValue == null ? '—' : item.actualValue + item.unit} {item?.level}
                 </summary>
+                {metric?.outsideDirectory > 0 && (
+                  <p>
+                    有 {metric.outsideDirectory} 个分组不在当前授权组织目录内，未参与判定和推送。
+                  </p>
+                )}
+                {metric?.unassigned?.length > 0 && <p>{metric.unassigned.join('、')}</p>}
                 {item?.change && (
                   <p>
                     {item.change}

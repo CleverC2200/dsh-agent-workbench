@@ -51,7 +51,7 @@ export async function roleMetrics(items, load) {
       dimensions,
       scope,
       labels,
-      unit: m.unit,
+      unit: m.unit === '百分比' ? '%' : m.unit,
       ruleVersion: m.version,
     });
   }
@@ -190,6 +190,8 @@ export function verifyRole(input, result, evidence) {
       ...m,
       level: item.level,
       objects,
+      ...(proof.outsideDirectory ? { outsideDirectory: proof.outsideDirectory } : {}),
+      ...(proof.unassigned?.length ? { unassigned: proof.unassigned } : {}),
       missingReason: objects.length ? null : proof.missingReason,
       queryRef: proof.queryRef,
     };
@@ -197,7 +199,8 @@ export function verifyRole(input, result, evidence) {
   if (evidence.metrics.some((m) => m.queryStatus === 'failed'))
     check(counts.暂无数据 < metrics.length);
   const objectGaps = metrics.reduce(
-    (n, m) => n + m.objects.filter((o) => o.level === '暂无数据').length,
+    (n, m) =>
+      n + (m.unassigned?.length ?? 0) + m.objects.filter((o) => o.level === '暂无数据').length,
     0,
   );
   const unavailable = metrics.filter((m) => !m.objects.length).map((m) => m.metricName);
@@ -207,6 +210,7 @@ export function verifyRole(input, result, evidence) {
     counts,
     metrics,
     objectGaps,
+    outsideDirectory: metrics.reduce((n, m) => n + (m.outsideDirectory ?? 0), 0),
     unavailable,
     abnormal: counts.严重 + counts.预警,
     suggestion:
@@ -324,7 +328,7 @@ export function roleCard(run) {
     ),
     more ? '另有 ' + more + ' 条异常明细' : '',
     suggestion || '核对本次数据明细和目标，确认偏差涉及的对象。',
-    '在工作台「角色预警」查看本次详情 · ' + run.taskId + ' / ' + run.id,
+    '在「预警管理 → 执行记录」搜索以下任务和批次号查看详情\n' + run.taskId + ' / ' + run.id,
   ]
     .filter(Boolean)
     .join('\n');

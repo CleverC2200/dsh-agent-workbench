@@ -16,6 +16,8 @@ async function setup(
   t,
   {
     roleAccess,
+    registerTool,
+    authority,
     roleAnswer,
     roleSend,
     schedulerReply,
@@ -137,7 +139,7 @@ async function setup(
                     {
                       type: 'text',
                       text: roleAnswer
-                        ? JSON.stringify(roleAnswer(state))
+                        ? JSON.stringify(await roleAnswer(state))
                         : (answer ?? JSON.stringify({ complete: true, results: answerRows(rows) })),
                     },
                   ],
@@ -190,6 +192,8 @@ async function setup(
               });
             }
             if (path.endsWith('/warning/storage')) {
+              if (authority && ['warning-access', 'warning-measure'].includes(body.operation))
+                return Response.json({ ok: true, value: authority(body) });
               if (body.operation === 'scope-directory')
                 return Response.json({
                   ok: true,
@@ -267,6 +271,7 @@ async function setup(
       },
     },
     roleAccess,
+    registerTool,
   );
   t.after(() => cleanups.reverse().forEach((cleanup) => cleanup()));
   if (!approvalDenied) await service.api({ op: 'list' });
@@ -1507,4 +1512,71 @@ test('人员任务拒绝缺键、多键、空范围、重复或错配指标及�
       ),
     false,
   );
+});
+
+test('正式桥接按会话核验证据，缺数继续、异常合并、权限收回后不投递', async (t) => {
+  let query,
+    allow = true,
+    calls = 0,
+    forged = false;
+  const f = await setup(t, {
+    registerTool: (q) => {
+      query = q;
+    },
+    authority: (b) => {
+      assert.equal(b.operator, status.user.id);
+      assert.equal(b.recipient, roleDraft.recipient.id);
+      if (b.operation === 'warning-access') return { allowed: allow };
+      calls++;
+      const missing = b.metric === '作废率';
+      return {
+        allowed: allow,
+        code: missing ? 'cancellation' : 'fulfillment',
+        complete: true,
+        queryRef: 'ref',
+        start: b.date.slice(0, 8) + '01',
+        end: new Date(Date.parse(b.date) - 86400000).toISOString().slice(0, 10),
+        rows: [
+          {
+            labels: ['汤圆'],
+            unit: '%',
+            target: missing ? '<6%' : '>95%',
+            denominator: missing ? 0 : 100,
+            value: missing ? null : 83,
+            reason: missing ? '分母为0' : null,
+          },
+        ],
+      };
+    },
+    roleAnswer: async (state) => {
+      const id = state.runs[0].id;
+      await assert.rejects(query('other', id));
+      await assert.rejects(query('fixture-session', id + 'x'));
+      const a = await query('fixture-session', id);
+      assert.equal(await query('fixture-session', id), a);
+      const value = JSON.parse(a);
+      if (forged) value.metrics[0].objects[0].actualValue = 86;
+      return value;
+    },
+  });
+  const draft = {
+    ...roleDraft,
+    metrics: [roleDraft.metrics[0], { ...roleDraft.metrics[0], metricName: '作废率' }],
+  };
+  await assert.rejects(f.service.api({ op: 'save', task: roleDraft }));
+  const task = await f.service.api({ op: 'save', task: draft });
+  const run = await f.service.runTask(task.id, 'manual-pair');
+  assert.equal(run.status, '部分成功', run.result);
+  assert.equal(calls, 2);
+  assert.equal(run.delivery.status, '已发送');
+  assert.match(run.delivery.card.elements[0].text.content, /83%/);
+  await assert.rejects(query('fixture-session', run.id));
+  forged = true;
+  await assert.rejects(f.service.runTask(task.id, 'manual-forged'), /待核实/);
+  allow = false;
+  await assert.rejects(f.service.runTask(task.id, 'manual-denied'), /权限|授权/);
+  const list = await f.service.api({ op: 'list' });
+  assert.ok(!list.runs.find((r) => r.id === run.id)?.roleResult);
+  assert.equal(calls, 4);
+  assert.equal(f.calls.filter((c) => c.body.operation === 'feishu-send').length, 1);
 });

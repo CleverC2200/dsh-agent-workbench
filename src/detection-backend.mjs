@@ -1,3 +1,4 @@
+import { createGeaRoleAccess } from './role-gea.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { warningUnit } from '../business/shared/warning-format.mjs';
 import {
@@ -465,10 +466,14 @@ export function merge(state, task, results, run) {
     old ? run.updated++ : run.created++;
   }
 }
-export async function installDetection(ctx, roleAccess) {
+export async function installDetection(ctx, roleAccess, register) {
   await mkdir(ROOT, { recursive: true });
   const state = { tasks: [], runs: [], events: [] };
   const store = createWhitelistStore(ctx);
+  if (register && !roleAccess) {
+    roleAccess = createGeaRoleAccess(store);
+    register(roleAccess.query);
+  }
   ctx.effect(() => () => {
     void store.close();
   });
@@ -670,6 +675,7 @@ export async function installDetection(ctx, roleAccess) {
     sessionCwd = sessionCwd || ROOT;
     const created = await ctx.sessionController.create({ cwd: sessionCwd, agentPreset: chosen.id });
     run.sessionId = created.sessionId;
+    if (t.kind === 'role') roleAccess?.bind?.(t, run, signal);
     run.sessionCwd = sessionCwd;
     if (created.agentPreset)
       run.actualAgent = {
@@ -680,7 +686,10 @@ export async function installDetection(ctx, roleAccess) {
     run.context = { metricContext, scope: t.scope, description: t.description };
     const prompt =
       t.kind === 'role'
-        ? rolePrompt(roleInput(t, run))
+        ? rolePrompt(roleInput(t, run)) +
+          (roleAccess?.bind
+            ? '\n本次唯一取数入口为 gea_warning_read，传本次 executionId。该工具按任务逐项执行已授权的 GEA 指标查询及规则核对，一次返回所有指标。保留工具原始精度、单位、对象编码、对象名称、目标和缺数原因，按其结果返回完整 JSON。勿在其他工具或历史记录中补数。证据不全返回 review。'
+            : '')
         : `指标：${t.metric}
 检测范围：${t.scope}
 ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该层级的真实业务编码，objectName 返回该层级名称。不得用名称代替编码或跨层级推断。' : ''}
@@ -970,7 +979,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
     if (!old && roleReady) return setTaskEnabled(task, true);
     return task;
   }
-  async function mayReadRole(task, run) {
+  async function mayReadRole(task, run, historyCache) {
     if (
       !roleReady ||
       !task ||
@@ -993,7 +1002,13 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
         scope: run.metrics[0].dimensions.join('*'),
       };
       return (
-        (await roleAccess.authorize({ owner, task: snapshot, stage: 'history', run })) === true
+        (await roleAccess.authorize({
+          owner,
+          task: snapshot,
+          stage: 'history',
+          run,
+          historyCache,
+        })) === true
       );
     } catch {
       return false;
@@ -1044,6 +1059,9 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
           ' 项，异常 ' +
           verified.abnormal +
           ' 项' +
+          (verified.outsideDirectory
+            ? '，授权组织目录外 ' + verified.outsideDirectory + ' 组未纳入'
+            : '') +
           (verified.objectGaps ? '，缺数对象 ' + verified.objectGaps + ' 个' : '') +
           (verified.unavailable.length ? '，未取得结果 ' + verified.unavailable.join('、') : '');
         receipt.delivery = {
@@ -1301,6 +1319,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
       if (usableRun(receipt.status)) return receipt;
       throw Error(receipt.result || result, { cause: e });
     } finally {
+      if (t.kind === 'role') roleAccess?.release?.(run.sessionId);
       clearTimeout(timer);
       running.delete(t.id);
       if (!running.size && waitingForIdle && !disposed && !polling) {
@@ -1647,8 +1666,9 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
       const roleTasks = result.tasks.filter((t) => t.kind === 'role');
       const byId = new Map(roleTasks.map((task) => [task.id, task]));
       const visible = [];
+      const historyCache = new Map();
       for (const run of result.runs) {
-        if (run.kind !== 'role' || (await mayReadRole(byId.get(run.taskId), run))) {
+        if (run.kind !== 'role' || (await mayReadRole(byId.get(run.taskId), run, historyCache))) {
           visible.push(run);
           continue;
         }
@@ -1682,6 +1702,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
       return {
         ...result,
         roleUnavailable: roleReady ? undefined : roleUnavailable,
+        roleMetrics: roleAccess?.supported,
         runs: result.runs.map((run) =>
           run.status === '执行中' && Date.parse(run.at) <= cutoff
             ? { ...run, status: '待核实', result: '检测已超过9分钟，尚未收到最终回执。' }

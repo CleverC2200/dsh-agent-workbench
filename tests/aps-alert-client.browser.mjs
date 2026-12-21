@@ -777,7 +777,8 @@ test('执行记录按人员筛选，缺数不计入异常，角色消息及缺�
         },
         {
           ...base,
-          id: 'role',
+          id: 'role-479',
+          taskId: 'task-5',
           name: '小林的角色预警',
           kind: 'role',
           recipient: { name: '小林', id: '204' },
@@ -786,6 +787,8 @@ test('执行记录按人员筛选，缺数不计入异常，角色消息及缺�
             metrics: [
               {
                 metricName: '展望周转',
+                unassigned: ['未分配品类'],
+                outsideDirectory: 2,
                 level: '暂无数据',
                 objects: [{ ...gap, actualValue: null, level: '暂无数据' }],
               },
@@ -815,8 +818,21 @@ test('执行记录按人员筛选，缺数不计入异常，角色消息及缺�
   await expect(panel.getByRole('row', { name: /周转天数检测/ })).toHaveCount(0);
   const role = panel.getByRole('row', { name: /小林的角色预警/ });
   await expect(role).toContainText('已发送');
+  for (const [input, count] of [
+    ['其他批次', 0],
+    ['展望周转', 1],
+    ['role-479', 1],
+    ['task-5 / role-479', 1],
+  ]) {
+    await panel.getByLabel('搜索接收人').fill(input);
+    await panel.getByRole('button', { name: '筛选记录' }).press('Enter');
+    await expect(role).toHaveCount(count);
+  }
   await role.getByRole('button', { name: '查看', exact: true }).click();
   await expect(result).toContainText('展望周转');
+  await expect(result).toContainText('未分配品类');
+  await expect(result).toContainText('授权组织目录外 2 组');
+  await expect(result).toContainText('role-479');
   await expect(result).toContainText('日均需求为零');
   await expect(result).toContainText('已发送');
 });

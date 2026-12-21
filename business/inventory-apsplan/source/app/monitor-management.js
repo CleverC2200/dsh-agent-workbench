@@ -110,6 +110,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   }
   let roleTasks = [],
     roleReason = '',
+    supportedRoleMetrics,
     createRole = false;
   let monitors = [],
     logs = [],
@@ -199,6 +200,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       if (!mask.isConnected) return;
       roleTasks = state.tasks.filter((t) => t.kind === 'role');
       roleReason = state.roleUnavailable;
+      supportedRoleMetrics = state.roleMetrics;
       monitors = state.tasks.filter((t) => t.kind !== 'role');
       runEvents = state.events || [];
       logs = readRunLogs(state);
@@ -250,6 +252,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     if (!mask.isConnected || version !== stateVersion || deleteDialog.open) return;
     roleTasks = state.tasks.filter((t) => t.kind === 'role');
     roleReason = state.roleUnavailable;
+    supportedRoleMetrics = state.roleMetrics;
     monitors = state.tasks.filter((t) => t.kind !== 'role');
     runEvents = state.events || [];
     logs = readRunLogs(state);
@@ -378,9 +381,14 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         (!recordKind || (r.kind === 'role' ? 'role' : 'metric') === recordKind) &&
         (!recipientSearch ||
           (r.kind === 'role' &&
-            [r.recipient?.name, r.recipient?.id].some(
-              (v) => v && String(v).toLowerCase().includes(recipientSearch.toLowerCase()),
-            ))),
+            [
+              r.recipient?.name,
+              r.recipient?.id,
+              r.id,
+              r.taskId,
+              r.taskId && r.taskId + ' / ' + r.id,
+              ...(r.roleResult?.metrics ?? r.metrics ?? []).map((m) => m.metricName),
+            ].some((v) => v && String(v).toLowerCase().includes(recipientSearch.toLowerCase())))),
     );
     const pageCount = Math.max(1, Math.ceil(visibleLogs.length / pageSize));
     runPage = Math.min(runPage, pageCount - 1);
@@ -420,6 +428,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         },
         tasks: roleTasks,
         reason: roleReason,
+        supported: supportedRoleMetrics,
         create: createRole,
         label: monitorScheduleLabel,
         confirmDelete,
@@ -585,7 +594,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         filters.dataset.logFilters = '';
         filters.className = 'am-log-filters';
         filters.innerHTML =
-          '<label>执行记录类型<select name="kind"><option value="">全部</option><option value="metric">指标预警</option><option value="role">人员预警</option></select></label><label>搜索接收人<input name="recipient" type="search" placeholder="姓名或 GEA 账号"></label><button name="apply" type="submit">筛选记录</button><button type="reset" name="resetFilters">清空筛选</button>';
+          '<label>执行记录类型<select name="kind"><option value="">全部</option><option value="metric">指标预警</option><option value="role">人员预警</option></select></label><label>搜索接收人、指标或批次<input name="recipient" type="search" placeholder="姓名、GEA 账号、指标或批次号"></label><button name="apply" type="submit">筛选记录</button><button type="reset" name="resetFilters">清空筛选</button>';
         main.querySelector('.am-table').before(filters);
         const kind = filters.elements.namedItem('kind'),
           search = filters.elements.namedItem('recipient');

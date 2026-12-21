@@ -98,10 +98,12 @@ export function describeRunResult(run) {
 function roleRunDetails(run) {
   const result = run.roleResult;
   if (!result) return '';
-  return `<h3>人员预警明细</h3><p>${esc(run.recipient?.name)} · ${esc(run.delivery?.status || '尚无回执')} ${esc(run.delivery?.reason || '')}</p>
+  return `<h3>人员预警明细</h3><p>批次号 ${esc(run.id)}</p><p>${esc(run.recipient?.name)} · ${esc(run.delivery?.status || '尚无回执')} ${esc(run.delivery?.reason || '')}</p>
  ${result.metrics
    .map(
      (m) => `<h4>${esc(m.metricName)} · ${esc(m.level)}</h4>
+ ${m.outsideDirectory ? `<p>授权组织目录外 ${esc(m.outsideDirectory)} 组，未参与判定和推送。</p>` : ''}
+ ${m.objects.length && m.unassigned?.length ? `<p>${esc(m.unassigned.join('、'))}</p>` : ''}
  ${m.objects.length ? `<ul class="audit-detection-results">${m.objects.map((o) => `<li><strong>${esc(o.objectName)} · ${esc(o.level)}</strong><p>${o.actualValue === null ? '缺数原因 ' + esc(o.missingReason) : '检测值 ' + esc(o.actualValue) + esc(o.unit) + ' · 数据截止 ' + esc(o.dataDate)}</p></li>`).join('')}</ul>` : `<p>${esc(m.missingReason)}</p>`}`,
    )
    .join('')}`;
