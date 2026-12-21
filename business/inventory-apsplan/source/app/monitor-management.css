@@ -3583,3 +3583,21 @@
 .am-notice [data-access-status] {
   color: #84243a;
 }
+
+.am-panel .am-log-filters {
+  display: flex;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-block-end: 12px;
+}
+.am-panel .am-log-filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-inline-size: 100%;
+}
+.am-panel .am-log-filters :is(input, select) {
+  min-inline-size: 0;
+  inline-size: min(10rem, 43vw);
+}

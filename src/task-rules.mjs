@@ -8,7 +8,7 @@ export function permitsNullHealthy(description = '') {
     .some(
       (clause) =>
         /(?:空值|NULL|null).{0,12}(?:算|视为|按|判为|作为).{0,4}(?:正常|健康)/.test(clause) &&
-        !/(?:不|不能|不得|不要|不可).{0,4}(?:算|视为|按|判为|作为)/.test(clause),
+        !/(?:不|未|勿|禁|非|无权|拒绝).{0,15}(?:正常|健康)/.test(clause),
     );
 }
 export function validateTaskRule(row, task, nullPolicyText) {

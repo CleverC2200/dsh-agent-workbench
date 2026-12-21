@@ -87,6 +87,15 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       }
     }
     return state.runs.map((run) => {
+      if (run.kind === 'role')
+        return {
+          ...run,
+          value: run.roleResult?.metrics?.length
+            ? '检测 ' + run.roleResult.metrics.length + ' 项指标'
+            : '—',
+          sentTo: run.delivery?.messageId ? run.recipient?.name : '',
+          notificationStatus: run.delivery?.status || '',
+        };
       const receipts = notificationsByRun.get(run.id);
       const notices = ['发送失败', '待核实', '发送中', '待发送', '已取消'].filter((status) =>
         receipts?.statuses.has(status),
@@ -108,6 +117,8 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     tab = 'monitors',
     runPending = null,
     runNotice = '',
+    recordKind = '',
+    recipientSearch = '',
     watchedRunId = null,
     runPage = 0;
   let pageSize = 10,
@@ -256,11 +267,14 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       tab !== 'owners' &&
       tab !== 'roles' &&
       !main.hidden &&
+      !main.querySelector('[data-log-filters]')?.contains(document.activeElement) &&
       before !== JSON.stringify([monitors, logs])
     )
       render();
   }
   function showNewRun(run) {
+    recordKind = '';
+    recipientSearch = '';
     watchedRunId = run?.id ?? null;
     if (run) logs = [runLog(run), ...logs.filter((entry) => entry.id !== run.id)];
     tab = 'logs';
@@ -356,7 +370,19 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   function render() {
     unmountPager?.();
     unmountPager = undefined;
-    const pageCount = Math.max(1, Math.ceil(logs.length / pageSize));
+    const focused = main.querySelector('[data-log-filters]')?.contains(document.activeElement)
+      ? document.activeElement.name
+      : '';
+    const visibleLogs = logs.filter(
+      (r) =>
+        (!recordKind || (r.kind === 'role' ? 'role' : 'metric') === recordKind) &&
+        (!recipientSearch ||
+          (r.kind === 'role' &&
+            [r.recipient?.name, r.recipient?.id].some(
+              (v) => v && String(v).toLowerCase().includes(recipientSearch.toLowerCase()),
+            ))),
+    );
+    const pageCount = Math.max(1, Math.ceil(visibleLogs.length / pageSize));
     runPage = Math.min(runPage, pageCount - 1);
     const previousTable = main.querySelector('.am-table');
     const previousScroll = previousTable?.scrollLeft || 0;
@@ -364,7 +390,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     const restoreTableFocus = previousTable === document.activeElement;
     const restoreLocatedFocus =
       main.querySelector('[data-located-task]') === document.activeElement;
-    const showRuns = tab === 'logs' && logs.length > 0;
+    const showRuns = tab === 'logs' && visibleLogs.length > 0;
     if (tab !== 'monitors') locatedTaskId = undefined;
     main.classList.remove('am-editing', 'am-owner-page');
     main.classList.toggle('am-run-list', showRuns);
@@ -452,8 +478,14 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
             ? '定时'
             : '';
         const summary = esc(label + ' · ' + source + run.status);
-        if (!run.id || !run.result || !['失败', '待核实'].includes(run.status)) return summary;
-        const action = run.status === '失败' ? '查看失败原因' : '查看待核实说明';
+        if (!run.id || !run.result || !['失败', '待核实', '已拦截'].includes(run.status))
+          return summary;
+        const action =
+          run.status === '失败'
+            ? '查看失败原因'
+            : run.status === '已拦截'
+              ? '查看拦截原因'
+              : '查看待核实说明';
         return (
           summary +
           '<button type="button" class="am-result-more" data-result="' +
@@ -548,7 +580,38 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           .join('') +
         '</tbody></table>';
     if (tab === 'logs') {
-      const pageLogs = newestFirst(logs, (run) => timestamp(run.at)).slice(
+      if (logs.some((r) => r.kind === 'role') || recordKind || recipientSearch) {
+        const filters = document.createElement('form');
+        filters.dataset.logFilters = '';
+        filters.className = 'am-log-filters';
+        filters.innerHTML =
+          '<label>执行记录类型<select name="kind"><option value="">全部</option><option value="metric">指标预警</option><option value="role">人员预警</option></select></label><label>搜索接收人<input name="recipient" type="search" placeholder="姓名或 GEA 账号"></label><button name="apply" type="submit">筛选记录</button><button type="reset" name="resetFilters">清空筛选</button>';
+        main.querySelector('.am-table').before(filters);
+        const kind = filters.elements.namedItem('kind'),
+          search = filters.elements.namedItem('recipient');
+        kind.value = recordKind;
+        search.value = recipientSearch;
+        search.disabled = kind.value === 'metric';
+        kind.onchange = () => {
+          search.disabled = kind.value === 'metric';
+          if (search.disabled) search.value = '';
+        };
+        filters.onsubmit = (e) => {
+          e.preventDefault();
+          recipientSearch = search.value.trim();
+          recordKind = recipientSearch ? 'role' : kind.value;
+          runPage = 0;
+          render();
+        };
+        filters.onreset = (e) => {
+          e.preventDefault();
+          recordKind = recipientSearch = '';
+          runPage = 0;
+          render();
+        };
+        if (focused) filters.elements.namedItem(focused)?.focus({ preventScroll: true });
+      }
+      const pageLogs = newestFirst(visibleLogs, (run) => timestamp(run.at)).slice(
         runPage * pageSize,
         (runPage + 1) * pageSize,
       );
@@ -615,9 +678,11 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     table.innerHTML =
       tab === 'monitors' && !monitors.length
         ? '<div class="am-empty">暂无检测任务，点击“新增检测”开始。</div>'
-        : tab === 'logs' && !logs.length
-          ? '<div class="am-empty">暂无执行记录。任务执行后将在这里显示。</div>'
-          : html;
+        : tab === 'logs' && !visibleLogs.length && logs.length
+          ? '<div class="am-empty" role="status">没有匹配的执行记录。</div>'
+          : tab === 'logs' && !logs.length
+            ? '<div class="am-empty">暂无执行记录。任务执行后将在这里显示。</div>'
+            : html;
     table.classList.add(tab === 'monitors' ? 'am-task-table' : 'am-run-table');
     if (showRuns) {
       table.tabIndex = 0;
@@ -629,7 +694,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         ariaLabel: '执行记录分页',
         page: runPage + 1,
         pageSize,
-        totalCount: logs.length,
+        totalCount: visibleLogs.length,
         loading: false,
         onPageChange: (n) => {
           runPage = n - 1;

@@ -26,6 +26,7 @@ import {
 } from './warning-recipient-routing.mjs';
 import {
   roleCard,
+  compareRoleReadings,
   rolePrompt,
   roleInput,
   roleUnavailable,
@@ -41,7 +42,7 @@ import {
 } from './warning-scopes.mjs';
 import { validateOwnerDirectory } from './warning-owner-directory.mjs';
 import { normalizeDetectionScope, parseDetectionOutput } from './detection-output.mjs';
-import { detectionNullPolicy } from './detection-null-policy.mjs';
+import { confirmedGap, detectionNullPolicy, usableRun } from './detection-null-policy.mjs';
 import { planningWarningEvents } from './planning-warning-events.mjs';
 export const normalizeCutoff = (value) =>
   String(value || '')
@@ -234,7 +235,7 @@ export function validate(result, task) {
   if (result.complete !== true || !Array.isArray(result.results) || !result.results.length)
     throw Error(result.error || '问数结果不完整，不能判定恢复');
   if (!permitsNullHealthy(task.description)) {
-    const missing = result.results.filter((row) => row?.value === null);
+    const missing = result.results.filter((row) => row?.value === null && !confirmedGap(row));
     if (missing.length) {
       const details = missing
         .slice(0, 3)
@@ -250,6 +251,7 @@ export function validate(result, task) {
       );
     }
   }
+  const allowHealthyNull = permitsNullHealthy(task.description);
   const seen = new Set();
   const nullPolicyText = detectionNullPolicy(task);
   for (const x of result.results) {
@@ -262,6 +264,12 @@ export function validate(result, task) {
     )
       throw Error('检测颗粒度或对象编码无效');
     seen.add(normalizedObjectKey(task.scope, x.objectKey, x.objectName));
+    if (!allowHealthyNull && confirmedGap(x)) {
+      x.analysis = x.missingReason;
+      continue;
+    }
+    if (x.status === '暂无数据' || (x.dataStatus === 'queried-null' && x.value !== null))
+      throw Error('缺数标记与查询结果不一致');
     if (['gt', 'gte', 'lt', 'lte'].includes(x.rule?.healthyOperator)) {
       const direction = ['gt', 'gte'].includes(x.rule.healthyOperator) ? 'higher' : 'lower';
       if (x.rule.direction && x.rule.direction !== direction)
@@ -345,6 +353,7 @@ export function merge(state, task, results, run) {
     row.cutoff = normalizeCutoff(row.cutoff);
   }
   for (const x of results) {
+    if (x.status === '暂无数据') continue;
     const key = eventKey(
       task.metric,
       task.scope,
@@ -582,6 +591,11 @@ export async function installDetection(ctx, roleAccess) {
     )
       throw Object.assign(Error(result?.error || '飞书通知未取得成功回执'), {
         unknown: result?.unknown !== false,
+        retryable:
+          result?.unknown === false &&
+          result?.ok === false &&
+          result?.retryable === true &&
+          !result?.messageId,
       });
     return result;
   }
@@ -675,13 +689,14 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
 以上定义、公式、排除项、统计期间与单位须在取数和汇总中一致执行，不得另查其他版本覆盖。阈值未维护时不能自行推断健康线。实际数据仍使用当前授权工具查询。查询前按模型名核对已发布字段及口径，查询 Cube 时在每个 query 中指定 total: true，分页查完并核实完整性。协同工作台的订单满足率、作废率、改单率分别核对 workbench_fulfillment_qa、workbench_cancellation_qa、workbench_amendment_qa，不套用于基地或分仓库存同名指标。产销进度偏差率不得用需求量与实际产量之比代替；缺少同口径指标或缺少分子、分母时，指出缺少的数据及检测范围。${t.scope === '分仓' ? '\n分仓检测按有权限查询的分仓逐仓分组，以分仓编码或仓名识别；不能用实际发货基地、大区或省区替代。' : ''}
 当前上海时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}
 空值处理补充：${detectionNullPolicy(t)}
+已核实的局部缺数必须继续检测其他对象，保留全部对象和有效异常。已成功查询、分页完整、无漏项，且仅个别或全部对象缺值（含零分母）时仍返回 complete:true。空值按任务规则正常的情形遵循上面的补充。其余已核实缺值的对象必须返回 value:null、dataStatus:"queried-null"、status:"暂无数据"、missingReason 写具体缺数原因，保留对象编码、名称、维度、期间、截止时间、单位和 evidence 取数依据。不得补零、判健康或据此恢复预警。缺失数据源、口径不可用、查询失败、未取全分页或对象漏返时必须返回 complete:false。
 
-请使用已授权的问数和知识库工具完成检测，按指标定义、统计期间和规则查询该范围的全部对象，包括健康对象。区分事实与待核查原因；任务说明中明确的阈值、区间和空值处理规则优先于指标库，规则来源标为任务自定义；缺少指标库编号、版本或严重阈值不能单独作为失败理由。任务未指定的规则使用上面的V0.6固定配置，不再查询外部指标库；任务说明可补充阈值和空值判定，但不改变本指标的定义、公式和排除范围。成功查询且返回空值时，若任务明确指定空值算正常，则按正常返回；不得将工具报错、查询失败或遗漏对象当成空值。其余无法核实维度、规则、数据覆盖或指标值时，不要猜测，返回完整性失败，避免错误判断预警恢复。仅执行只读查询。无人值守任务不得请求权限升级或等待人工审批；所需工具不可用时立即返回完整性失败并说明具体错误。
+请使用已授权的问数和知识库工具完成检测，按指标定义、统计期间和规则查询该范围的全部对象，包括健康对象。区分事实与待核查原因；任务说明中明确的阈值、区间和空值处理规则优先于指标库，规则来源标为任务自定义；缺少指标库编号、版本或严重阈值不能单独作为失败理由。任务未指定的规则使用上面的V0.6固定配置，不再查询外部指标库；任务说明可补充阈值和空值判定，但不改变本指标的定义、公式和排除范围。成功查询且返回空值时，若任务明确指定空值算正常，则按正常返回；不得将工具报错、查询失败或遗漏对象当成空值。除已核实缺数外，无法核实维度、规则、数据覆盖或指标值时，不要猜测，返回完整性失败，避免错误判断预警恢复。仅执行只读查询。无人值守任务不得请求权限升级或等待人工审批；所需工具不可用时立即返回完整性失败并说明具体错误。
 
 面向用户的说明（如 analysis）中，指标值、比率、差值等数字按原单位四舍五入保留 1 位小数，例如 13.7841 天写为 13.8 天，12 天写为 12.0 天。业务日期、统计期间、编号以及引用的规则原文保持原样。结构化 value、规则阈值和风险判断使用原始精度。
 百分比的 unit 统一返回 %。若按自然日累计，period 写实际包含的首末日期，cutoff 写最后纳入的业务日期，不把次日零点的开区间边界当成多一天。非日粒度保留实际截至时刻。evidence 和 analysis 使用业务名称与实际数量，保留可复核的计算依据，不重复统计期间，不输出技术字段、内部参数、版本号或查询语句。健康时只说明本次达标的事实，不沿用异常处置建议。
 
-最终回复只输出一个完整的 JSON 对象。使用以下格式；字段值必须依据实际查询，不得照抄示例或编造。每个对象必须具有唯一且稳定的 objectKey；优先使用来源系统稳定编码，若只能用名称，直接用 objectName，不拼接检测范围。value 为数值，百分比用 0 至 100 的数值；仅在成功查询返回空值且任务明确允许空值正常时，value 返回 null，dataStatus 返回 queried-null，status 返回健康，analysis 注明空值按任务规则视为正常，不得伪造为0。scope 必须与检测范围一致，period 为实际统计期间，cutoff 为业务数据截止时间。rule 的健康线比较符 healthyOperator 只能为 gt、gte、lt、lte，direction 只能为 higher 或 lower。status 按规则返回健康、预警或严重。规则编号或版本未登记时请明确标注，不得编造。任务自定义规则使用 sourceType:"task"；taskQuote 逐字引用“任务说明”中的原文，包含其中实际写明的阈值和空值条款，不添加标题或系统的“空值处理补充”。仅当任务原文明示空值正常时使用 nullPolicy:"healthy"；id 和 version 由系统记录。没有严重阈值时 severe:null，异常只判预警。双侧区间使用 kind:"range"、min、max（含边界为正常）；例如偏离目标超过±20%，min=目标×0.8，max=目标×1.2，计算须有工具证据，保留原指标值和单位。不要硬套单侧阈值结构。
+最终回复只输出一个完整的 JSON 对象。使用以下格式；字段值必须依据实际查询，不得照抄示例或编造。每个对象必须具有唯一且稳定的 objectKey；优先使用来源系统稳定编码，若只能用名称，直接用 objectName，不拼接检测范围。value 为数值，百分比用 0 至 100 的数值；已核实空值按上文逐对象处理。仅任务明确允许空值正常时，空值对象的 status 返回健康，analysis 注明非实测达标。scope 必须与检测范围一致，period 为实际统计期间，cutoff 为业务数据截止时间。rule 的健康线比较符 healthyOperator 只能为 gt、gte、lt、lte，direction 只能为 higher 或 lower。有效值的 status 按规则返回健康、预警或严重。规则编号或版本未登记时请明确标注，不得编造。任务自定义规则使用 sourceType:"task"；taskQuote 逐字引用“任务说明”中的原文，包含其中实际写明的阈值和空值条款，不添加标题或系统的“空值处理补充”。仅当任务原文明示空值正常时使用 nullPolicy:"healthy"；id 和 version 由系统记录。没有严重阈值时 severe:null，异常只判预警。双侧区间使用 kind:"range"、min、max（含边界为正常）；例如偏离目标超过±20%，min=目标×0.8，max=目标×1.2，计算须有工具证据，保留原指标值和单位。不要硬套单侧阈值结构。
 {"complete":true,"results":[{"scope":"检测范围","objectKey":"稳定对象编码或名称","objectName":"对象名称","value":0,"unit":"单位","period":"统计期间","cutoff":"业务数据截止时间","status":"健康或预警或严重","evidence":"取数及规则依据","analysis":"事实及待核查原因","rule":{"id":"规则编号或未登记","version":"规则版本或未登记","source":"规则来源","direction":"higher或lower","healthy":0,"healthyOperator":"gt或gte或lt或lte","severe":0}}]}
 无法完整可靠检测时返回 {"complete":false,"error":"指标、范围、缺失对象数量、示例及具体原因"}。`;
     run.prompt = prompt;
@@ -822,7 +837,20 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
         latest.runs.unshift(run);
         return { value: { task, run, started: true }, changed: true };
       });
-      if (!started) return { run, completion: Promise.resolve(run) };
+      if (!started) {
+        if (
+          task.kind === 'role' &&
+          run.delivery?.status === '待发送' &&
+          roleReady &&
+          !running.has(task.id)
+        ) {
+          return {
+            run,
+            completion: deliverRole(task, run, AbortSignal.timeout(DETECTION_TIMEOUT_MS)),
+          };
+        }
+        return { run, completion: Promise.resolve(run) };
+      }
       running.add(id);
       return { run, completion: executeTask(task, run) };
     });
@@ -837,7 +865,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
     if (role && !/^[a-zA-Z0-9-]{16,64}$/.test(key ?? '')) throw Error('缺少执行请求编号');
     const { run, completion } = await startTask(id, 'manual-' + (role ? key : randomUUID()));
     void completion.then(() => deliver()).catch(() => {});
-    return run;
+    return role ? { id: run.id, taskId: run.taskId, status: run.status, at: run.at } : run;
   }
 
   function completeRun(task, run, complete) {
@@ -867,7 +895,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
       !ownsWarningTask(task, owner) ||
       (await roleAccess.authorize({ owner, task, stage, run })) !== true
     )
-      throw Error('设置人或接收人权限不足');
+      throw Object.assign(Error('设置人或接收人权限不足'), { code: 'ROLE_BLOCKED' });
     const metrics = await roleMetrics(
       task.metrics.map((m) => ({
         metricName: m.metricName,
@@ -941,12 +969,44 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
     if (!old && roleReady) return setTaskEnabled(task, true);
     return task;
   }
+  async function mayReadRole(task, run) {
+    if (
+      !roleReady ||
+      !task ||
+      task.deletedAt ||
+      !run?.metrics ||
+      task.id !== run.taskId ||
+      task.recipient.id !== run.recipient?.id
+    )
+      return false;
+    try {
+      const owner = await currentOwner();
+      if (!ownsWarningTask(task, owner)) return false;
+      const snapshot = {
+        ...task,
+        metrics: run.metrics,
+        recipient: run.recipient,
+        schedule: run.schedule,
+        configVersion: run.configVersion,
+        metric: run.metrics[0].metricName,
+        scope: run.metrics[0].dimensions.join('*'),
+      };
+      return (
+        (await roleAccess.authorize({ owner, task: snapshot, stage: 'history', run })) === true
+      );
+    } catch {
+      return false;
+    }
+  }
   async function executeRole(t, run, signal) {
     await authorizeRole(t, 'run', run);
     const request = roleInput(t, run);
     const answer = await ai(t, run, signal);
     signal.throwIfAborted();
-    if (answer?.status === 'blocked') throw Error('授权不足，已阻止检测');
+    if (answer?.status === 'blocked')
+      throw Object.assign(Error('授权不足，已阻止检测'), { code: 'ROLE_BLOCKED' });
+    if (answer?.status === 'review')
+      throw Object.assign(Error('本次检测范围、规则或取数完整性待核实'), { code: 'ROLE_REVIEW' });
     const evidence = await roleAccess.evidence({
       task: t,
       executionId: run.id,
@@ -954,23 +1014,59 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
       signal,
     });
     const verified = verifyRole(request, answer, evidence);
+    const prior = state.runs
+      .filter((r) => r.taskId === t.id && r.id !== run.id && r.at <= run.at)
+      .sort((a, b) => b.at.localeCompare(a.at))[0];
+    const readable = prior?.roleResult && (await mayReadRole(t, prior));
     signal.throwIfAborted();
     const persisted = await locked(() =>
       completeRun(t, run, (latest, receipt) => {
         const active = latest.tasks.find((x) => x.id === t.id);
         active.lastRun = receipt.at;
-        receipt.roleResult = verified;
+        const previous = latest.runs
+          .filter((r) => r.taskId === t.id && r.id !== run.id && r.at <= run.at)
+          .sort((a, b) => b.at.localeCompare(a.at))[0];
+        receipt.roleResult = structuredClone(verified);
+        const comparable = readable && prior.id === previous?.id;
+        compareRoleReadings(receipt, comparable ? prior : previous ? {} : null);
+        if (
+          comparable &&
+          receipt.roleResult.metrics.some((m) =>
+            m.objects.some((o) => Number.isFinite(o.previousValue)),
+          )
+        )
+          receipt.previousRunId = prior.id;
         receipt.status = verified.status;
         receipt.result =
-          '检测 ' + verified.metrics.length + ' 项，异常 ' + verified.abnormal + ' 项';
+          '检测 ' +
+          verified.metrics.length +
+          ' 项，异常 ' +
+          verified.abnormal +
+          ' 项' +
+          (verified.objectGaps ? '，缺数对象 ' + verified.objectGaps + ' 个' : '') +
+          (verified.unavailable.length ? '，未取得结果 ' + verified.unavailable.join('、') : '');
         receipt.delivery = {
           id: roleHash([t.owner.key, t.id, run.id, t.recipient.id, 'feishu']),
           templateVersion: 'role-alert-v1',
           status: verified.abnormal ? '待发送' : '无需发送',
+          ...(!verified.abnormal
+            ? {
+                reason:
+                  verified.status === '暂无数据'
+                    ? '无有效结果'
+                    : verified.status === '部分成功'
+                      ? '有效对象均健康，部分缺数'
+                      : '全部健康',
+              }
+            : {}),
         };
       }),
     );
+    return deliverRole(t, persisted, signal);
+  }
+  async function deliverRole(t, persisted, signal) {
     if (persisted.delivery?.status !== '待发送') return persisted;
+    const run = persisted;
     return locked(async () => {
       const claim = await updateLatestState((latest) => {
         const row = latest.runs.find((r) => r.id === run.id && r.taskId === t.id);
@@ -980,39 +1076,62 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
           !active?.enabled ||
           active.deletedAt ||
           active.configVersion !== t.configVersion ||
+          row.configVersion !== active.configVersion ||
+          row.recipient?.id !== active.recipient.id ||
           active.recipient.id !== t.recipient.id
         ) {
           row.delivery.status = '配置已变更，取消发送';
           return { value: null, changed: true };
         }
         row.delivery.status = '发送中，待核实';
-        row.delivery.card = roleCard(row);
+        row.delivery.card ??= roleCard(row);
         return { value: row.delivery, changed: true };
       });
       if (!claim) return persisted;
       let outcome;
-      try {
-        await authorizeRole(t, 'send', run);
-        signal.throwIfAborted();
-        const response = await sendNotification({
-          transport: 'shared-feishu-app',
-          taskId: t.id,
-          receiveId: t.recipient.id,
-          uuid: claim.id,
-          card: claim.card,
-        });
-        outcome = {
-          status: '已发送',
-          messageId: response.messageId,
-          sentAt: new Date().toISOString(),
-        };
-      } catch (e) {
-        outcome = { status: e.unknown ? '发送待核实' : '未发送', reason: e.message };
+      const attempts = [];
+      for (let attempt = 0; attempt < 2; attempt++) {
+        let submitted = false;
+        try {
+          await authorizeRole(t, 'send', persisted);
+          if (
+            persisted.previousRunId &&
+            !(await mayReadRole(
+              t,
+              state.runs.find((r) => r.id === persisted.previousRunId),
+            ))
+          )
+            throw Error('历史对比数据授权已变更，已停止投递');
+          signal.throwIfAborted();
+          submitted = true;
+          const response = await sendNotification({
+            transport: 'shared-feishu-app',
+            taskId: t.id,
+            receiveId: t.recipient.id,
+            uuid: claim.id,
+            card: claim.card,
+          });
+          outcome = {
+            status: '已发送',
+            messageId: response.messageId,
+            sentAt: new Date().toISOString(),
+          };
+        } catch (e) {
+          outcome = { status: e.unknown ? '发送待核实' : '未发送', reason: e.message };
+          if (submitted && attempt === 0 && e.retryable === true && !e.unknown) {
+            attempts.push({ ...outcome, submitted, at: new Date().toISOString() });
+            continue;
+          }
+        }
+        attempts.push({ ...outcome, submitted, at: new Date().toISOString() });
+        break;
       }
       return updateLatestState((latest) => {
         const row = latest.runs.find((r) => r.taskId === t.id && r.id === run.id);
         if (row?.delivery?.id !== claim.id) throw Error('发送回执不匹配');
-        Object.assign(row.delivery, outcome);
+        if (row.delivery.messageId || row.delivery.status !== '发送中，待核实')
+          return { value: row, changed: false };
+        Object.assign(row.delivery, outcome, { attempts });
         return { value: row, changed: true };
       });
     });
@@ -1025,7 +1144,9 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
       if (t.kind === 'role') return await executeRole(t, run, ac.signal);
       const result = await ai(t, run, ac.signal);
       run.response = result;
-      const rows = validate(result, t);
+      const checked = validate(result, t);
+      const gaps = checked.filter((row) => row.status === '暂无数据');
+      const rows = checked.filter((row) => row.status !== '暂无数据');
       const resolvedAccounts = new Map();
       async function resolveRecipient(account) {
         if (resolvedAccounts.has(account)) return resolvedAccounts.get(account);
@@ -1037,7 +1158,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
       const validRegions = new Set();
       const regionIssues = [];
       let authorized = new Map();
-      if (regional(t.scope) && t.notifyStrategy !== 'off') {
+      if (rows.length && regional(t.scope) && t.notifyStrategy !== 'off') {
         try {
           authorized = new Map(
             (await regions()).filter((o) => o.type === t.scope).map((o) => [o.id, o]),
@@ -1053,9 +1174,11 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
         }
       }
       const recipients =
-        t.notifyStrategy === 'automatic' || t.notifyStrategy === 'off' ? [] : taskRecipients(t);
+        !rows.length || t.notifyStrategy === 'automatic' || t.notifyStrategy === 'off'
+          ? []
+          : taskRecipients(t);
       let routing;
-      if (automatic) {
+      if (rows.length && automatic) {
         try {
           const directory = await store.ownerDirectory.load();
           let active = directory.owners;
@@ -1103,7 +1226,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
       const issues = [...regionIssues, ...(routing?.unresolved ?? [])];
       if (unavailable) issues.push(unavailable + ' 位指定接收人不可用');
       const regionalBatch =
-        regional(t.scope) && (automatic || deliveryConfig.length)
+        rows.length && regional(t.scope) && (automatic || deliveryConfig.length)
           ? await regionalDeliveries(
               t,
               run.id,
@@ -1140,13 +1263,19 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
             rows.map((row) => ({ ...row })),
             receipt,
           );
+          receipt.status = gaps.length ? (rows.length ? '部分成功' : '暂无数据') : '成功';
           if (regionalBatch) enqueueChanges(latest, previous, receipt, regionalBatch.eligible, t);
           else {
             if (routing) enqueueChanges(latest, previous, receipt, routing.routes, t);
             if (deliveryConfig.length) enqueueChanges(latest, previous, receipt, deliveryConfig, t);
           }
-          receipt.status = '成功';
           receipt.result = `新增${receipt.created}，更新${receipt.updated}，恢复${receipt.recovered}，数据未更新${receipt.unchanged || 0}`;
+          if (gaps.length) {
+            const examples = gaps
+              .slice(0, 3)
+              .map((row) => row.objectName + '（' + row.missingReason.slice(0, 100) + '）');
+            receipt.result += '；缺数 ' + gaps.length + ' 个，保留原预警。' + examples.join('、');
+          }
           if (receipt.notificationIssue)
             receipt.result += '；通知待处理：' + receipt.notificationIssue;
           const task = latest.tasks.find((entry) => entry.id === t.id);
@@ -1159,11 +1288,16 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
         : e.message;
       const receipt = await locked(() =>
         completeRun(t, run, (_latest, failed) => {
-          failed.status = '失败';
+          failed.status =
+            t.kind === 'role' && e.code === 'ROLE_REVIEW'
+              ? '待核实'
+              : t.kind === 'role' && e.code === 'ROLE_BLOCKED'
+                ? '已拦截'
+                : '失败';
           failed.result = result;
         }),
       );
-      if (receipt.status === '成功') return receipt;
+      if (usableRun(receipt.status)) return receipt;
       throw Error(receipt.result || result, { cause: e });
     } finally {
       clearTimeout(timer);
@@ -1510,23 +1644,15 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
       }
       if (input.op !== 'list') return result;
       const roleTasks = result.tasks.filter((t) => t.kind === 'role');
-      const permitted = new Set();
-      if (roleReady)
-        for (const task of roleTasks) {
-          try {
-            await authorizeRole(task, 'history');
-            permitted.add(task.id);
-          } catch {}
+      const byId = new Map(roleTasks.map((task) => [task.id, task]));
+      const visible = [];
+      for (const run of result.runs) {
+        if (run.kind !== 'role' || (await mayReadRole(byId.get(run.taskId), run))) {
+          visible.push(run);
+          continue;
         }
-      result.runs = result.runs.map((run) => {
-        if (run.kind !== 'role') return run;
-        if (
-          permitted.has(run.taskId) &&
-          roleTasks.some((t) => t.id === run.taskId && t.configVersion === run.configVersion)
-        )
-          return run;
         const { id, taskId, name, kind, at, status, configVersion } = run;
-        return {
+        visible.push({
           id,
           taskId,
           name,
@@ -1535,7 +1661,21 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
           status,
           configVersion,
           result: '当前授权无法查看该批次明细',
-        };
+        });
+      }
+      const allowedIds = new Set(
+        visible.filter((r) => r.kind === 'role' && r.roleResult).map((r) => r.id),
+      );
+      result.runs = visible.map((r) => {
+        if (r.kind !== 'role' || !r.previousRunId || allowedIds.has(r.previousRunId)) return r;
+        const safe = structuredClone(r);
+        if (safe.delivery) delete safe.delivery.card;
+        for (const m of safe.roleResult.metrics)
+          for (const o of m.objects) {
+            o.previousValue = null;
+            o.change = null;
+          }
+        return safe;
       });
       const cutoff = Date.now() - DETECTION_TIMEOUT_MS;
       return {
@@ -1657,11 +1797,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
                 operation: 'complete',
                 receiptSession,
                 logId: job.logId,
-                code:
-                  result.status === '成功' ||
-                  (result.kind === 'role' && ['部分成功', '暂无数据'].includes(result.status))
-                    ? 200
-                    : 500,
+                code: usableRun(result.status) ? 200 : 500,
                 message: result.result || '检测状态待核实',
                 ...(job.planningCapture === true
                   ? {

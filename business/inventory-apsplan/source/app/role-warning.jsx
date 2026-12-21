@@ -506,7 +506,19 @@ function RoleHistory({ task, runs }) {
     item: metric?.objects.find((o) => o.objectId === selected),
     metric,
   }));
-  const sent = runs.filter((r) => r.delivery?.messageId);
+  const messagesById = new Map();
+  for (const run of runs) {
+    const d = run.delivery;
+    if (!d || !d.card || !['已发送', '未发送', '发送待核实', '发送中，待核实'].includes(d.status))
+      continue;
+    const key = d.messageId || d.id;
+    if (!messagesById.has(key)) messagesById.set(key, run);
+  }
+  const history = [...messagesById.values()];
+  const sent = history.filter((r) => r.delivery.messageId);
+  const failed = history.filter(
+    (r) => r.delivery.status === '未发送' && r.delivery.attempts?.some((a) => a.submitted),
+  );
   const vals = points.map((p) => p.item?.actualValue).filter(Number.isFinite);
   const min = Math.min(...vals),
     max = Math.max(...vals);
@@ -517,15 +529,37 @@ function RoleHistory({ task, runs }) {
         指标详情
       </button>
       <button aria-pressed={messages} onClick={() => show(true)}>
-        消息记录（{sent.length}）
+        消息记录（{history.length}）
       </button>
       {messages ? (
-        sent.map((r) => (
-          <details key={r.id}>
-            <summary>{warningTime(r.delivery.sentAt)} · 已发送</summary>
-            <p>{r.delivery.card?.elements?.[0]?.text?.content}</p>
-          </details>
-        ))
+        <>
+          <p>
+            成功 {sent.length} 次 · 失败 {failed.length} 次 · 最近成功{' '}
+            {sent.length
+              ? warningTime(
+                  sent
+                    .map((r) => r.delivery.sentAt)
+                    .sort()
+                    .at(-1),
+                )
+              : '—'}
+          </p>
+          {history.map((r) => (
+            <details key={r.id}>
+              <summary>
+                {warningTime(r.delivery.sentAt || r.delivery.attempts?.at(-1)?.at || r.at)} ·{' '}
+                {r.recipient?.name} · {r.delivery.status} ·{' '}
+                {r.delivery.card?.header?.title?.content}
+              </summary>
+              <p>{r.delivery.card?.elements?.[0]?.text?.content}</p>
+              {r.delivery.attempts?.map((a, i) => (
+                <p key={i}>
+                  {warningTime(a.at)} · {a.status} {a.reason} {a.messageId}
+                </p>
+              ))}
+            </details>
+          ))}
+        </>
       ) : (
         <>
           <label>
@@ -633,6 +667,14 @@ function RoleHistory({ task, runs }) {
                   {warningTime(run.at)} · {run.status} ·{' '}
                   {item?.actualValue == null ? '—' : item.actualValue + item.unit} {item?.level}
                 </summary>
+                {item?.change && (
+                  <p>
+                    {item.change}
+                    {Number.isFinite(item.previousValue)
+                      ? ' · 上次 ' + item.previousValue + item.unit
+                      : ''}
+                  </p>
+                )}
                 {item && (
                   <p>
                     目标 {item.targetOperator}
@@ -701,8 +743,12 @@ export function RolePanel({ state, children }) {
                         : (last?.status ?? runs[0]?.status ?? '待执行')}
                   </p>
                   <p>
+                    {runs[0]?.status === '执行中' && last ? '执行中 · ' : ''}
+                    {last?.roleResult?.objectGaps
+                      ? '缺数对象 ' + last.roleResult.objectGaps + ' 个 · '
+                      : ''}
                     最近执行 {runs.length ? warningTime(runs[0].at) : '—'} · 飞书发送{' '}
-                    {all.filter((r) => r.delivery?.messageId).length} 次
+                    {new Set(all.map((r) => r.delivery?.messageId).filter(Boolean)).size} 次
                   </p>
                   <button
                     aria-expanded={detail === t.id}

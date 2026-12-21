@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyRole, roleCard } from '../src/role-warning.mjs';
+import { verifyRole, roleCard, compareRoleReadings } from '../src/role-warning.mjs';
 
 function fixture(levels) {
   const metrics = levels.map((_, i) => ({
@@ -72,7 +72,8 @@ test('角色卡按指标最高等级计数，按对象计算缺口和剩余数',
   const text = card.elements[0].text.content;
   for (const phrase of [
     '收件人，请优先核查品类0的指标1',
-    '严重 2 · 预警 2 · 健康 1 · 暂无数据 0',
+    '严重 2 · 预警 2 · 健康 1',
+    '执行时间 2026-12-21 09:00:00',
     '缺数对象 1 个',
     '另有 2 条异常明细',
     '2026-12-20',
@@ -81,6 +82,7 @@ test('角色卡按指标最高等级计数，按对象计算缺口和剩余数',
   ])
     assert(text.includes(phrase), phrase);
   assert(!text.includes('指标2'));
+  assert(!text.includes('暂无数据 0'));
 });
 test('健康和全部缺数均不构建消息，凭证空白和无效日期不参与判断', () => {
   for (const level of ['健康', '暂无数据']) {
@@ -95,4 +97,67 @@ test('健康和全部缺数均不构建消息，凭证空白和无效日期不�
   evidence.metrics[0].queryRef = 'query';
   evidence.metrics[0].rows[0].dataDate = result.metrics[0].objects[0].dataDate = '2026-02-30';
   assert.throws(() => verifyRole(input, result, evidence), /取数凭证/);
+});
+test('人员预警只采用凭证中的缺数原因，缺少凭证时不接受模型自报', () => {
+  const { input, result, evidence } = fixture([['严重', '暂无数据'], ['健康']]);
+  result.metrics[0].objects[1].missingReason = '编造原因';
+  const receipt = verifyRole(input, result, evidence);
+  assert.equal(receipt.metrics[0].objects[1].missingReason, '数据未同步');
+  delete evidence.metrics[0].rows[1].missingReason;
+  assert.throws(() => verifyRole(input, result, evidence), /取数凭证/);
+});
+test('单指标未命中授权对象要有凭证和原因，仍按其他指标异常发送', () => {
+  const { input, result, evidence } = fixture([['严重'], ['暂无数据']]);
+  const m = result.metrics[1],
+    proof = evidence.metrics[1];
+  m.objects = [];
+  m.missingReason = '未命中对象';
+  proof.rows = [];
+  assert.throws(() => verifyRole(input, result, evidence), /取数凭证/);
+  proof.missingReason = m.missingReason;
+  const receipt = verifyRole(input, result, evidence);
+  assert.equal(receipt.status, '部分成功');
+  assert.equal(receipt.counts.暂无数据, 1);
+  assert.equal(receipt.abnormal, 1);
+});
+
+test('只比较相邻且口径相同的有效结果，缺数不算恢复且下次不跨缺口计算', () => {
+  const reading = (level) => {
+    const { input, result, evidence } = fixture([[level]]);
+    return { roleResult: verifyRole(input, result, evidence), recipient: input.recipient };
+  };
+  const first = reading('严重'),
+    healthy = reading('健康'),
+    gap = reading('暂无数据');
+  const value = (run) => run.roleResult.metrics[0].objects[0];
+  value(first).actualValue = 86;
+  compareRoleReadings(healthy, first);
+  assert.equal(value(healthy).previousValue, 86);
+  assert.equal(value(healthy).change, '已恢复');
+  for (const [a, b] of [
+    [gap, first],
+    [healthy, gap],
+    [healthy, { recipient: first.recipient, status: '失败' }],
+  ]) {
+    compareRoleReadings(a, b);
+    assert.equal(value(a).previousValue, null);
+    assert.equal(value(a).change, null);
+  }
+  first.roleResult.metrics[0].ruleVersion = 'old';
+  compareRoleReadings(healthy, first);
+  assert.equal(value(healthy).previousValue, null);
+});
+test('查询失败必须有独立失败凭证和其他可用结果，不将整体查询失败归为正常缺数', () => {
+  const { input, result, evidence } = fixture([['严重'], ['暂无数据']]);
+  Object.assign(result.metrics[1], { objects: [], missingReason: '查询超时' });
+  Object.assign(evidence.metrics[1], {
+    rows: [],
+    missingReason: '查询超时',
+    queryStatus: 'failed',
+  });
+  assert.throws(() => verifyRole(input, result, evidence));
+  evidence.metrics[1].isolatedFailure = true;
+  assert.equal(verifyRole(input, result, evidence).status, '部分成功');
+  for (const r of [input, result, evidence]) r.metrics.shift();
+  assert.throws(() => verifyRole(input, result, evidence));
 });

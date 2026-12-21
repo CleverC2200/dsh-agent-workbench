@@ -71,7 +71,7 @@ export function showRunContext(run) {
   view.main.innerHTML = `<dl class="audit-summary"><div><dt>检测任务</dt><dd>${esc(run.name)}</dd></div><div><dt>提交时间</dt><dd>${esc(date(run.at))}</dd></div><div><dt>执行状态</dt><dd>${esc(run.status)}</dd></div><div><dt>执行编号</dt><dd>${esc(run.id)}</dd></div></dl>${run.context || run.prompt ? `<h3>任务上下文</h3><pre class="audit-pre">${esc(JSON.stringify(run.context || {}, null, 2))}</pre><h3>实际提交提示词</h3><pre class="audit-pre">${esc(run.prompt || '本次未保存提示词')}</pre>` : '<div class="am-empty">该执行早于上下文留存功能，未保存原始提交内容，不补造历史上下文。</div>'}`;
 }
 export function describeRunResult(run) {
-  if (run.status !== '成功') return run.result || '';
+  if (run.kind === 'role' || run.status !== '成功') return run.result || '';
   const legacyCounts =
     /新增\s*(\d+)\s*[，,]\s*更新\s*(\d+)\s*[，,]\s*恢复\s*(\d+)\s*[，,]\s*数据未更新\s*(\d+)/.exec(
       run.result || '',
@@ -95,8 +95,20 @@ export function describeRunResult(run) {
     : run.result || '检测完成';
 }
 
+function roleRunDetails(run) {
+  const result = run.roleResult;
+  if (!result) return '';
+  return `<h3>人员预警明细</h3><p>${esc(run.recipient?.name)} · ${esc(run.delivery?.status || '尚无回执')} ${esc(run.delivery?.reason || '')}</p>
+ ${result.metrics
+   .map(
+     (m) => `<h4>${esc(m.metricName)} · ${esc(m.level)}</h4>
+ ${m.objects.length ? `<ul class="audit-detection-results">${m.objects.map((o) => `<li><strong>${esc(o.objectName)} · ${esc(o.level)}</strong><p>${o.actualValue === null ? '缺数原因 ' + esc(o.missingReason) : '检测值 ' + esc(o.actualValue) + esc(o.unit) + ' · 数据截止 ' + esc(o.dataDate)}</p></li>`).join('')}</ul>` : `<p>${esc(m.missingReason)}</p>`}`,
+   )
+   .join('')}`;
+}
 function detectionDetails(run) {
-  if (run.status !== '成功') return '';
+  if (run.kind === 'role') return roleRunDetails(run);
+  if (!['成功', '部分成功', '暂无数据'].includes(run.status)) return '';
   const rows = run.response?.results;
   if (!Array.isArray(rows) || !rows.length) {
     return '<p class="audit-pre">本次记录未留存逐对象检测明细。</p>';
@@ -104,9 +116,10 @@ function detectionDetails(run) {
   const orderedRows = [...rows].sort(
     (a, b) => Number(a.status === '健康') - Number(b.status === '健康'),
   );
+  const missingCount = rows.filter((row) => row.status === '暂无数据').length;
   const healthyCount = rows.filter((row) => row.status === '健康').length;
   return `<h3>AI 检测明细</h3>
-    <p>共检测 ${rows.length} 个对象，异常 ${rows.length - healthyCount} 个，健康 ${healthyCount} 个。</p>
+    <p>共检测 ${rows.length} 个对象，异常 ${rows.length - healthyCount - missingCount} 个，健康 ${healthyCount} 个${missingCount ? `，暂无数据 ${missingCount} 个` : ''}。</p>
     <ul class="audit-detection-results">${orderedRows
       .map(warningPresentation)
       .map((row) => {
@@ -119,9 +132,9 @@ function detectionDetails(run) {
             : '';
         return `<li>
         <strong>${esc(row.objectName || row.objectKey)} · ${esc(row.status)}</strong>
-        <p>检测值 ${esc(row.value)}${esc(unit)}${esc(healthLine)}</p>
+        <p>${row.status === '暂无数据' ? '缺数原因 ' + esc(row.missingReason) : row.value === null ? '空值按任务规则正常（非实测达标）' : '检测值 ' + esc(row.value) + esc(unit) + esc(healthLine)}</p>
         <p>统计期间 ${esc(row.period)} · 数据截止 ${esc(warningTime(row.cutoffNote || row.cutoff, row.cutoffNote || row.cutoff))}</p>
-        ${row.analysis ? `<p><b>AI 分析</b> ${esc(row.analysis)}</p>` : ''}
+        ${row.analysis && row.status !== '暂无数据' ? `<p><b>AI 分析</b> ${esc(row.analysis)}</p>` : ''}
         ${row.evidence ? `<p><b>检测依据</b> ${esc(row.evidence)}</p>` : ''}
       </li>`;
       })
@@ -203,7 +216,7 @@ export function showRunResult(
     </dl>
     <h3>${run.status === '失败' ? '失败原因' : '预警处理结果'}</h3>
     <pre class="audit-pre">${esc(describeRunResult(run) || '暂无处理结果')}</pre>
-    ${run.status === '成功' ? warningChanges(run, events) : ''}
+    ${['成功', '部分成功'].includes(run.status) ? warningChanges(run, events) : ''}
     <section data-run-notifications></section>
     <p role="status" data-notification-feedback></p>
     ${detectionDetails(run)}`;

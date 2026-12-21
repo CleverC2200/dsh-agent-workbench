@@ -18,6 +18,12 @@ export async function roleMetrics(items, load) {
       throw Error(error || '指标重复或已失效');
     seen.add(m.recordId);
     const dimensions = item.dimension.split('*');
+    if (
+      !item.scope ||
+      Object.keys(item.scope).length !== dimensions.length ||
+      !dimensions.every((d) => Object.hasOwn(item.scope, d))
+    )
+      throw Error('检测范围和所选维度不匹配');
     const scope = {},
       labels = {};
     for (const dimension of dimensions) {
@@ -69,7 +75,10 @@ export function roleInput(task, run) {
 }
 const levels = ['暂无数据', '健康', '预警', '严重'];
 function check(ok) {
-  if (!ok) throw Error('人员预警的范围、数据或规则与取数凭证不符，待核实');
+  if (!ok)
+    throw Object.assign(Error('人员预警的范围、数据或规则与取数凭证不符，待核实'), {
+      code: 'ROLE_REVIEW',
+    });
 }
 export function verifyRole(input, result, evidence) {
   check(
@@ -104,6 +113,7 @@ export function verifyRole(input, result, evidence) {
         Array.isArray(proof.rows) &&
         proof.rows.length === item.objects.length,
     );
+    if (proof.queryStatus === 'failed') check(proof.isolatedFailure === true && !proof.rows.length);
     const ids = new Set();
     let rank = 0;
     const objects = item.objects.map((o) => {
@@ -133,7 +143,13 @@ export function verifyRole(input, result, evidence) {
       ])
         check(isDeepStrictEqual(o[key], actual[key]));
       check(levels.includes(o.level) && o.objectName && o.unit === m.unit);
-      if (o.level === '暂无数据') check(o.actualValue === null && o.missingReason?.trim());
+      if (o.level === '暂无数据')
+        check(
+          o.actualValue === null &&
+            o.missingReason?.trim() &&
+            typeof actual.missingReason === 'string' &&
+            actual.missingReason.trim(),
+        );
       else
         check(
           Number.isFinite(o.actualValue) &&
@@ -143,30 +159,57 @@ export function verifyRole(input, result, evidence) {
             o.dataDate <= input.executionTime.slice(0, 10),
         );
       rank = Math.max(rank, levels.indexOf(o.level));
-      return { ...actual, missingReason: o.missingReason, analysis: o.analysis };
+      return {
+        objectType: actual.objectType,
+        objectId: actual.objectId,
+        objectName: actual.objectName,
+        dimensionIds: actual.dimensionIds,
+        level: actual.level,
+        actualValue: actual.actualValue,
+        unit: actual.unit,
+        targetOperator: actual.targetOperator,
+        targetValue: actual.targetValue,
+        dataDate: actual.dataDate,
+        missingReason: o.level === '暂无数据' ? actual.missingReason : null,
+        analysis:
+          o.level === '暂无数据' || typeof actual.analysis !== 'string' ? null : actual.analysis,
+      };
     });
-    check(levels[rank] === item.level && (objects.length || item.missingReason?.trim()));
+    check(
+      levels[rank] === item.level &&
+        (objects.length ||
+          (item.missingReason?.trim() &&
+            typeof proof.missingReason === 'string' &&
+            proof.missingReason.trim())),
+    );
     counts[item.level]++;
     return {
       ...m,
       level: item.level,
       objects,
-      missingReason: item.missingReason,
+      missingReason: objects.length ? null : proof.missingReason,
       queryRef: proof.queryRef,
     };
   });
+  if (evidence.metrics.some((m) => m.queryStatus === 'failed'))
+    check(counts.暂无数据 < metrics.length);
   const objectGaps = metrics.reduce(
     (n, m) => n + m.objects.filter((o) => o.level === '暂无数据').length,
     0,
   );
   const unavailable = metrics.filter((m) => !m.objects.length).map((m) => m.metricName);
   return {
+    period: input.period,
+    executionTime: input.executionTime,
     counts,
     metrics,
     objectGaps,
     unavailable,
     abnormal: counts.严重 + counts.预警,
-    suggestion: typeof result.suggestion === 'string' ? result.suggestion.trim().slice(0, 300) : '',
+    suggestion:
+      typeof evidence.suggestion === 'string' && evidence.suggestion === result.suggestion
+        ? evidence.suggestion.trim().slice(0, 300)
+        : '',
     status:
       counts.暂无数据 === metrics.length
         ? '暂无数据'
@@ -174,6 +217,62 @@ export function verifyRole(input, result, evidence) {
           ? '部分成功'
           : '成功',
   };
+}
+export function compareRoleReadings(current, previous) {
+  const comparable =
+    previous?.recipient?.id === current.recipient.id &&
+    previous?.roleResult?.period === current.roleResult.period;
+  for (const m of current.roleResult.metrics) {
+    const last =
+      comparable &&
+      previous?.roleResult?.metrics?.find(
+        (p) =>
+          p.metricId === m.metricId &&
+          p.ruleVersion === m.ruleVersion &&
+          p.unit === m.unit &&
+          isDeepStrictEqual(p.dimensions, m.dimensions) &&
+          isDeepStrictEqual(p.scope, m.scope),
+      );
+    for (const o of m.objects) {
+      const prior =
+        last &&
+        last.objects.find(
+          (p) => p.objectId === o.objectId && isDeepStrictEqual(p.dimensionIds, o.dimensionIds),
+        );
+      o.previousValue =
+        Number.isFinite(o.actualValue) && Number.isFinite(prior?.actualValue)
+          ? prior.actualValue
+          : null;
+      o.change = null;
+      if (o.previousValue !== null) {
+        const delta = levels.indexOf(o.level) - levels.indexOf(prior.level);
+        o.change =
+          o.level === '健康'
+            ? prior.level === '健康'
+              ? null
+              : '已恢复'
+            : prior.level === '健康'
+              ? '首次异常'
+              : delta > 0
+                ? '风险升级'
+                : delta < 0
+                  ? '风险降低'
+                  : '持续异常';
+      } else if (!previous && ['严重', '预警'].includes(o.level)) o.change = '首次异常';
+    }
+  }
+}
+function movement(o) {
+  if (!Number.isFinite(o.previousValue)) return '';
+  const delta = o.actualValue - o.previousValue;
+  if (!delta) return ' 较上次持平。';
+  return (
+    ' 较上次' +
+    (delta > 0 ? '上升' : '下降') +
+    Number(Math.abs(delta).toFixed(4)) +
+    (o.unit === '%' ? ' 个百分点' : o.unit) +
+    '。'
+  );
 }
 export function roleCard(run) {
   const { counts, metrics, abnormal, objectGaps, unavailable, suggestion } = run.roleResult;
@@ -209,11 +308,16 @@ export function roleCard(run) {
     '共 ' +
       metrics.length +
       ' 项 · ' +
-      ['严重', '预警', '健康', '暂无数据'].map((k) => k + ' ' + counts[k]).join(' · '),
+      ['严重', '预警', '健康', '暂无数据']
+        .filter((k) => k !== '暂无数据' || counts[k] > 0)
+        .map((k) => k + ' ' + counts[k])
+        .join(' · '),
+    '执行时间 ' + run.roleResult.executionTime.slice(0, 19).replace('T', ' ') + '（上海时间）',
     objectGaps ? '缺数对象 ' + objectGaps + ' 个' : '',
     unavailable?.length ? '未取得结果的指标有' + unavailable.join('、') : '',
     ...overview.map(
-      ({ m, o, line }) => m.dimensions.join('×') + ' · ' + line + ' 数据截至 ' + o.dataDate,
+      ({ m, o, line }) =>
+        m.dimensions.join('×') + ' · ' + line + movement(o) + ' 数据截至 ' + o.dataDate,
     ),
     more ? '另有 ' + more + ' 条异常明细' : '',
     suggestion || '核对本次数据明细和目标，确认偏差涉及的对象。',
