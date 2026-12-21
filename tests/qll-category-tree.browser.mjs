@@ -157,7 +157,7 @@ test(
     await expect(leaf).toHaveCount(2);
     assert.equal(calls.at(-1).offset, 10);
     await rows.getByRole('button', { name: '状态快捷筛选' }).click();
-    await page.getByRole('option', { name: '缺货', exact: true }).click();
+    await page.getByRole('option', { name: '严重', exact: true }).click();
     await expect(leaf).toHaveCount(1);
     assert.equal(calls.at(-1).offset, 0);
     assert.equal(calls.at(-1).parent_organization, '郑州');
@@ -240,8 +240,9 @@ test(
     ).toBeVisible();
     await page.getByRole('button', { name: '清空筛选', exact: true }).click();
     await expect(page.getByRole('cell', { name: '24.69万件', exact: true }).first()).toBeVisible();
-    await page.getByRole('button', { name: '层级', exact: true }).click();
-    await page.getByRole('option', { name: '基地', exact: true }).click();
+    await expect(page.getByRole('button', { name: '层级', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: '组织', exact: true }).click();
+    await page.getByRole('option', { name: '郑州', exact: true }).click();
     await page.getByRole('button', { name: '查询', exact: true }).click();
     await expect(
       rows.getByRole('columnheader', { name: /分仓库存|分仓目标|分仓大日期/ }),

@@ -14,7 +14,7 @@ const output = await build({
   format: 'esm',
 });
 globalThis.window = new EventTarget();
-const { categorySummary, categoryTreeReader, treeRatio } = await import(
+const { turnoverRanks, categorySummary, categoryTreeReader, treeRatio } = await import(
   'data:text/javascript;base64,' + Buffer.from(output.outputFiles[0].text).toString('base64')
 );
 
@@ -367,4 +367,23 @@ test('latest published company snapshot keeps a later as-of read out of raw perm
   assert.equal(values.shipment_end_exclusive, '20261107');
   assert.equal(values.rolling_start, '20261008');
   assert.equal(values.inventory_version, '月初');
+});
+
+test('跨仓同 SKU 只计一次，全无目标保留灰色，不完整结果不能统计', () => {
+  assert.equal(turnoverRanks([{ sku_risks: '[', risk_size: 1 }]), null);
+  assert.equal(turnoverRanks([{ sku_risks: [null], risk_size: 1 }]), null);
+  const ranks = turnoverRanks([
+    { sku_risks: '["a:4", "b:3", "c:4", "d:3"]', risk_size: 4 },
+    { sku_risks: ['a:4', 'b:2', 'c:3', 'd:1'], risk_size: 4 },
+  ]);
+  assert.deepEqual(
+    [...ranks],
+    [
+      ['a', 4],
+      ['b', 2],
+      ['c', 3],
+      ['d', 1],
+    ],
+  );
+  assert.equal(turnoverRanks([{ sku_risks: ['a:1'], risk_size: 2 }]), null);
 });

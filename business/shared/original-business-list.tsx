@@ -483,19 +483,12 @@ export function OriginalBusinessList({
       aria-label={view.title}
       aria-busy={loading}
     >
-      {(fc || aqkc || qll) && (
-        <InventoryListHeading
-          title={view.title}
-          count={result?.total}
-          path={
-            fc && view.id === 'inventory'
-              ? 'SKU › 库存批次'
-              : fc && view.id === 'replenishment'
-                ? 'SKU › 基地资源'
-                : undefined
-          }
-        />
-      )}
+      {(aqkc ||
+        qll ||
+        (fc &&
+          !['inventory', 'replenishment', 'plan', 'base-resources', 'orders'].includes(
+            view.id,
+          ))) && <InventoryListHeading title={view.title} count={result?.total} />}
       {fc && (
         <div className={css.quickBar}>
           {quickFilters}

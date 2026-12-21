@@ -334,27 +334,23 @@ function categoryName(value: unknown) {
   return String(value ?? '').trim() || '未分类';
 }
 
-function skuRisk(current: number, target: number | null, shortage?: number | null) {
-  if (shortage != null && shortage > 0) return '缺货';
-  return target === null
-    ? '无目标'
-    : current < target
-      ? '库存偏低'
-      : current > target
-        ? '库存偏高'
-        : '正常';
+function skuRisk(current: number, target: number | null, _shortage?: number | null) {
+  if (target === null || target <= 0 || !(current >= 0)) return '无目标';
+  const ratio = current / target;
+  return ratio > 1.2 ? '严重' : ratio <= 0.9 || ratio > 1.1 ? '预警' : '健康';
 }
 
-export function stockGroupRisk(rows: Record<string, any>[], shortage: number | null) {
-  const sum = (key: string) => rows.reduce((n, row) => n + (numeric(row[key]) ?? 0), 0);
-  if (shortage != null && shortage > 0) return '缺货';
-  if (sum('low_stock_count') > 0) return '库存偏低';
-  if (sum('high_stock_count') > 0) return '库存偏高';
-  if (sum('missing_target_count') > 0) return '无目标';
-  const n = sum('row_count');
-  return n > 0 && sum('inventory_count') === n && sum('target_count') === n && shortage === 0
-    ? '正常'
-    : '-';
+export function stockGroupRisk(rows: Record<string, any>[], _shortage: number | null) {
+  const counts = stockStatusCounts(rows);
+  return counts.stockHigh
+    ? '严重'
+    : counts.stockLow
+      ? '预警'
+      : counts.stockNormal
+        ? '健康'
+        : counts.stockNoTarget
+          ? '无目标'
+          : '-';
 }
 
 function stockStatusCounts(rows: Record<string, unknown>[]) {

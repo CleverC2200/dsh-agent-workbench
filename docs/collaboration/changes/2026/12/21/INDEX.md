@@ -6,3 +6,4 @@
 | CHANGE-20261221-sales-plan-w | 产销协同 | 待发布 | [销售计划工作台优化订单、品类周转及补货列表](CHANGE-20261221-sales-plan-w.md) |
 | CHANGE-20261221-role-alerts-w | 产销协同 | 待发布 | [支持人员多指标预警、汇总通知与大区省区匹配](CHANGE-20261221-role-alerts-w.md) |
 | CHANGE-20261221-mps-tunnel-workbench | MPS | 待发布 | [MPS 原位查看系列、导出缺口与结转追溯](CHANGE-20261221-mps-tunnel-workbench.md) |
+| CHANGE-20261221-inventory-108-110-w | 产销协同 | 待发布 | [统一库存周转风险、优化分仓工具栏并补充指标排除口径](CHANGE-20261221-inventory-108-110-w.md) |

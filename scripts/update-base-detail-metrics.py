@@ -90,10 +90,10 @@ def update(config):
           FROM detail_shortage_source AS d WHERE d.location_type='基地'
           GROUP BY d.belong_base,d.material_code)
         SELECT 1 AS marker""").args[WITH_KEY].expressions
-    risk = """CASE WHEN s.inventory >= 0 AND s.target > 0 AND s.daily_demand > 0 THEN
-        CASE WHEN s.inventory - s.target < -3 * s.daily_demand THEN '库存偏低'
-             WHEN s.inventory - s.target > 3 * s.daily_demand THEN '库存偏高'
-             ELSE '正常' END ELSE '无目标' END"""
+    risk = """CASE WHEN s.inventory >= 0 AND s.final_target > 0 AND s.daily_demand > 0 THEN
+        CASE WHEN s.inventory > 1.2 * s.final_target THEN '严重'
+             WHEN s.inventory <= 0.9 * s.final_target OR s.inventory > 1.1 * s.final_target THEN '预警'
+             ELSE '健康' END ELSE '无目标' END"""
 
     for name in ['page.sku-detail', 'page.sku-detail.count', 'page.sku-detail.atomic']:
         query = config['queries'][name]
@@ -168,13 +168,19 @@ def update(config):
         age_statistics(tree)
         add(tree, 'SUM(g.age_weighted_sum) AS age_weighted_sum')
         add(tree, 'SUM(g.age_qty) AS age_qty')
-        available = 'g.inventory >= 0 AND g.target > 0 AND g.daily_demand > 0'
+        target = 'g.risk_target' if name == 'page.dashboard-groups' else 'g.final_target'
+        available = f'g.inventory >= 0 AND {target} > 0 AND g.daily_demand > 0'
         for field, test in [
-            ('low_stock_count', f'{available} AND g.inventory - g.target < -3 * g.daily_demand'),
-            ('high_stock_count', f'{available} AND g.inventory - g.target > 3 * g.daily_demand'),
-            ('missing_target_count', f'CASE WHEN {available} THEN 0 ELSE 1 END = 1'),
+            ('low_stock_count', f'{available} AND (g.inventory <= 0.9 * {target} OR (g.inventory > 1.1 * {target} AND g.inventory <= 1.2 * {target}))'),
+            ('high_stock_count', f'{available} AND g.inventory > 1.2 * {target}'),
+            ('missing_target_count', available),
         ]:
-            add(tree, f'SUM(CASE WHEN {test} THEN 1 ELSE 0 END) AS {field}')
+            yes, no = (0, 1) if field == 'missing_target_count' else (1, 0)
+            value = parse(f'SUM(CASE WHEN {test} THEN {yes} ELSE {no} END) AS {field}')
+            if field in tree.named_selects:
+                next(e for e in tree.expressions if e.alias == field).replace(value)
+            else:
+                tree.select(value, append=True, copy=False)
         query['request']['sql'] = render(tree)
         query['resultColumns'] = tree.named_selects
     return config
