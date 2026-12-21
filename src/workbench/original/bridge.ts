@@ -8,6 +8,10 @@ export type * from './contracts.ts';
 
 export interface WorkbenchHost {
   salesPlan: {
+    authorizedDealers?: (
+      month: string,
+      signal: AbortSignal,
+    ) => Promise<import('../overview/model.ts').AuthorizedDealers>;
     draft?: {
       invoke(params: {
         planId: string;
