@@ -204,7 +204,7 @@ test('monthly reads use only multiple pages of periods and report lists, rejecti
           'signal',
         ]);
         assert.equal(q.forReport, true);
-        assert.equal(Object.hasOwn(q, "includeApprovalProgress"), false);
+        assert.equal(Object.hasOwn(q, 'includeApprovalProgress'), false);
         assert.equal(q.orderType, 'M');
         assert.equal(q.periodId, 'period');
         return page(q.pageNo, plan(q.pageNo));
