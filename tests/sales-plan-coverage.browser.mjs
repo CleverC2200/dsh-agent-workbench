@@ -22,6 +22,7 @@ import {WorkbenchHostProvider} from './src/workbench/original/bridge.ts';
 import {salesPlanDraftSnapshot} from './src/workbench/original/workbenches/regionalApproval/models/salesPlanLocalDraftModel.ts';
 const i18n=i18next.createInstance();
 await i18n.init({lng:'zh-CN',resources:{'zh-CN':{translation:{common:zh}}},interpolation:{escapeValue:false}});
+const overviewFixture=new URL(location.href).searchParams.get('overviewFixture');
 const rowCount=Number(new URL(location.href).searchParams.get('fixtureRows')??3);
 const batchRoles=new URL(location.href).searchParams.has('batchRoles');
 const rows=Array.from({length:rowCount},(_,index)=>index+1).map(n=>({planId:'p'+n,versionId:'v'+n,seq:1,periodId:'period',planTypeCode:'Y',orderType:'M',dealerCode:'d'+n,dealerName:'客户'+n,orgCode:'org'+n,orgName:'销售组'+n,areaCode:'area'+n,areaName:'大区'+n,provinceCode:'province'+n,provinceName:'省区'+n,baseName:'基地'+n,status:batchRoles?[1,4,3][n-1]:1,updatedAt:'2026-10-'+String(31-n).padStart(2,'0'),currentQty:'20',currentAmount:'200',targetQty:'0',targetAmount:'400',skuCount:1}));
@@ -80,6 +81,58 @@ function App(){
   }},
   action:{invoke:batchRoles?async(command)=>{window.batchActions.push(command);throw Error('fixture action recorded');}:forbid},submit:{invoke:forbid}
  }),[mode]);
+ const withProgress=row=>({...row,approvalProgress:{versionId:row.versionId,state:row.status===10?'APPROVED':'PENDING',nodes:['REGION','PROVINCE','AREA','CATEGORY'].map((r,i)=>({code:r+'_APPROVAL',state:row.status>i+1?'APPROVED':row.status===i+1?'PENDING':'NOT_REACHED'}))}});
+ if(['lazy','missing','slowLogs','failedPlans','staleDirectory','logError'].includes(overviewFixture)){
+   window.logRequests=[];
+   window.cancelledLogs=[];
+   const list=salesPlan.list;
+   if(overviewFixture==='failedPlans')salesPlan.list={invoke:async q=>{
+     if(q.forReport)throw Error('INCOMPLETE_PLAN_OVERVIEW');
+     return list.invoke(q);
+   }};
+   salesPlan.authorizedDealers=async month=>({month,total:2,dealers:rows.slice(0,2).map(r=>({...r,dealerStatus:'启用'}))});
+   if(overviewFixture==='staleDirectory')salesPlan.authorizedDealers=async()=>{throw Object.assign(Error('stale'),{code:'STALE_LOGIN'})};
+   if(overviewFixture==='missing')salesPlan.authorizedDealers=async()=>{throw Object.assign(Error('blocked'),{code:'FIELD_NOT_PUBLISHED'})};
+   salesPlan.logs={invoke:async({planId,signal})=>{
+     const row=rows.find(r=>r.planId===planId);
+     window.logRequests.push(planId);
+     if(overviewFixture==='logError')throw Error('GEA_NETWORK_ERROR');
+     if(overviewFixture==='slowLogs')await new Promise(resolve=>signal.addEventListener('abort',()=>{window.cancelledLogs.push(planId);resolve()},{once:true}));
+     return [{planId,versionId:row.versionId,actionCode:'SUBMIT',fromStatus:0,toStatus:1}];
+   }};
+ }else if(overviewFixture==='mixed'){
+   const list=salesPlan.list;
+   salesPlan.list={invoke:async q=>{const page=await list.invoke(q);return q.forReport?{...page,records:page.records.map(withProgress)}:page}};
+
+   salesPlan.authorizedDealers=async month=>({month,total:month==='2027-01'?0:rows.length,dealers:month==='2027-01'?[]:rows.map(r=>({...r,dealerStatus:'启用'}))});
+ }else if(overviewFixture){
+   const dealers=Array.from({length:414},(_,index)=>{
+     const group=index<100?'郑州':index<300?'上海':'广州';
+     return {dealerStatus:index%2?'启用':'解冻',dealerCode:'D'+String(index+1).padStart(3,'0'),dealerName:'测试客户 '+(index+1),baseName:group+'基地',areaName:group+'大区',provinceName:group+'省区',orgName:group+'区域'};
+   });
+   if(overviewFixture==='hierarchy')dealers.forEach((dealer,index)=>Object.assign(dealer,{
+    baseName:index===413?'乙基地':'甲基地',areaName:'共享大区',provinceName:'同名省区',orgName:'组'+String(index%36).padStart(2,'0')
+   }));
+   if(overviewFixture==='regional'){
+     dealers[331].monthlyTargetAmount='500.25';
+     dealers[332].targetIssue='INVALID';
+     dealers[316].monthlyTargetAmount='999.00';
+   }
+   const scopedDealers=overviewFixture==='regional'?dealers.slice(316,336):dealers;
+   salesPlan.authorizedDealers=async (month,signal)=>{
+     window.directoryReads=(window.directoryReads??0)+1;
+     if(overviewFixture==='progressive')await new Promise(resolve=>{window.finishDirectory=resolve;signal.addEventListener('abort',resolve,{once:true})});
+     return {month,total:scopedDealers.length,dealers:scopedDealers};
+   };
+   const list=salesPlan.list;
+   salesPlan.list={invoke:async q=>{
+     if(!q.forReport)return list.invoke(q);
+     const records=dealers.slice(0,331).map((dealer,index)=>({...rows[0],...dealer,orgCode:dealer.orgName,provinceCode:dealer.provinceName,areaCode:dealer.areaName,planId:'P'+index,status:index<3?4:10}));
+     records.push({...rows[0],dealerName:'清单外测试客户',status:10});
+     const start=(q.pageNo-1)*q.pageSize;
+     return {records:records.slice(start,start+q.pageSize).map(r=>q.forReport?withProgress(r):r),current:q.pageNo,total:records.length,pages:Math.ceil(records.length/q.pageSize),size:q.pageSize};
+   }};
+ }
  salesPlan.reportBatch=reportBatchFixture(salesPlan);
  const host=useMemo(()=>({salesPlan,modelInference:{invoke:async()=>{window.coverageCalls.model++;throw Error('fixture model forbidden')}}}),[salesPlan]);
  return <><button onClick={()=>setMode('complete')}>切换到完整读取的测试上下文</button><button onClick={()=>setMode('pending')}>切换到等待中的测试上下文</button><button onClick={()=>{rows[0].versionId='v1-new'}}>模拟后台计划换版</button><WorkbenchHostProvider value={host}><Workbench submissionRefreshRequest={submissionRefreshRequest} onSubmitBatch={setSubmissionItems} stateScope="coverage-test" t={i18n.t.bind(i18n)} onContextChange={noop} approvalStages={batchRoles?['region','category']:['region']} liveActionsEnabled={new URL(location.href).searchParams.has('fixtureAccess')}/></WorkbenchHostProvider>{submissionItems&&<RegionalApprovalResubmitDialog items={submissionItems} client={{...salesPlan,currentUser:{invoke:async()=>({id:'test',username:'test'})}}} connected t={i18n.t.bind(i18n)} onClose={()=>setSubmissionItems(undefined)} onRefresh={ids=>{setSubmissionItems(undefined);setSubmissionRefreshRequest(ids)}}/>}</>;
@@ -97,7 +150,13 @@ createRoot(document.getElementById('root')).render(<App/>);
   loader: { '.svg': 'dataurl', '.png': 'dataurl' },
 });
 
-async function openWorkbench(t, fixtureRows = 3, fixtureAccess = false, batchRoles = false) {
+async function openWorkbench(
+  t,
+  fixtureRows = 3,
+  fixtureAccess = false,
+  batchRoles = false,
+  overviewFixture = false,
+) {
   const assets = new Map(bundle.outputFiles.map((x) => [x.path.split(/[\\/]/).at(-1), x.text]));
   const server = createServer((req, res) => {
     const name = req.url.slice(1);
@@ -133,7 +192,7 @@ async function openWorkbench(t, fixtureRows = 3, fixtureAccess = false, batchRol
     return route.continue();
   });
   await page.goto(
-    `http://127.0.0.1:${server.address().port}?fixtureRows=${fixtureRows}${fixtureAccess ? '&fixtureAccess=1' : ''}${batchRoles ? '&batchRoles=1' : ''}`,
+    `http://127.0.0.1:${server.address().port}?fixtureRows=${fixtureRows}${fixtureAccess ? '&fixtureAccess=1' : ''}${batchRoles ? '&batchRoles=1' : ''}${overviewFixture ? '&overviewFixture=' + overviewFixture : ''}`,
   );
   return { page, pageErrors, externalRequests: () => externalRequests };
 }
@@ -664,3 +723,461 @@ test(
     assert.deepEqual(pageErrors, []);
   },
 );
+
+test(
+  'monthly sales opens read-only overview with scoped drilldown and no write controls',
+  { timeout: 30000 },
+  async (t) => {
+    const { page, pageErrors, externalRequests } = await openWorkbench(t, 23, true, false, 'mixed');
+    await page.getByRole('button', { name: '计划概览', exact: true }).click();
+    const view = page.getByRole('main', { name: '计划概览' });
+    await expect(view.getByRole('navigation')).toBeVisible();
+    await expect(view.getByRole('note')).toHaveCount(0);
+    if (process.env.SALES_OVERVIEW_EVIDENCE) {
+      await page.addStyleTag({
+        content:
+          'body{margin:0}#root{height:100vh}#root>button{display:none}*{box-sizing:border-box}main>header::after{content:"隔离测试数据";color:#875200}',
+      });
+      await page.screenshot({ path: process.env.SALES_OVERVIEW_EVIDENCE + '/unverified.png' });
+    }
+    await expect(view.locator('tbody tr')).toHaveCount(20);
+    await expect(view.getByRole('checkbox')).toHaveCount(0);
+    await expect(
+      view.getByRole('button', { name: /^(筛选|刷新|下载|退回|通过|新增 SKU|纠偏)$/ }),
+    ).toHaveCount(0);
+    await view.getByRole('button', { name: '下一页' }).click();
+    await expect(view.locator('tbody tr')).toHaveCount(3);
+    for (const role of ['城市经理审批', '省区审批', '大区审批', '品类计划审批', '客户提报']) {
+      await view
+        .getByRole('button', { name: new RegExp(role) })
+        .first()
+        .click();
+      await expect(view.locator('tbody tr')).toHaveCount(20);
+    }
+    await view.getByRole('button', { name: '按大区' }).click();
+    await expect(view.locator('tbody tr').first()).toContainText('100.0%');
+    for (const name of ['大区1 省区', '省区1 区域', '销售组1 客户']) {
+      await view.getByRole('button', { name: '展开 ' + name, exact: true }).click();
+      await expect(view.getByRole('button', { name: '按大区' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    }
+    const detail = view.getByRole('table', { name: '销售组1客户明细' });
+    await expect(detail.locator('tbody tr')).toHaveCount(1);
+    await expect(detail).toContainText('客户1');
+    for (const name of ['销售组1 客户', '省区1 区域', '大区1 省区'])
+      await view.getByRole('button', { name: '收起 ' + name, exact: true }).click();
+    await expect(view.locator('tbody tr')).toHaveCount(20);
+    await view.getByRole('combobox').selectOption('2027-01');
+    await expect(view.getByText('当前范围内没有可显示的记录')).toBeVisible();
+    await view.getByRole('button', { name: '销售计划' }).click();
+    await expect(page.getByTestId('regional-approval-workbench')).toBeVisible();
+    assert.deepEqual(
+      await page.evaluate(() => [
+        window.coverageCalls.draftWrite,
+        window.coverageCalls.write,
+        window.coverageCalls.model,
+      ]),
+      [0, 0, 0],
+    );
+    assert.equal(externalRequests(), 0);
+    assert.deepEqual(pageErrors, []);
+  },
+);
+
+test(
+  'authorized monthly directory reconciles 414 customers, four groupings, filters and the exact drilldown',
+  { timeout: 30000 },
+  async (t) => {
+    const { page, externalRequests, pageErrors } = await openWorkbench(t, 3, false, false, true);
+    await page.setViewportSize({ width: 1340, height: 870 });
+    await page.addStyleTag({
+      content:
+        'body{margin:0}#root{height:100vh}#root>button{display:none}*{box-sizing:border-box}main>header::after{content:"隔离测试数据";color:#875200}',
+    });
+    const view = page.getByRole('main', { name: '计划概览' });
+    const button = (name) => view.getByRole('button', { name });
+    const capture = async (name) => {
+      if (process.env.SALES_OVERVIEW_EVIDENCE)
+        await page.screenshot({ path: process.env.SALES_OVERVIEW_EVIDENCE + '/' + name + '.png' });
+    };
+    await page.getByRole('button', { name: '计划概览', exact: true }).click();
+    await expect(button('全部 414')).toBeVisible();
+    await expect(button('未提报 83')).toBeVisible();
+    await expect(button('待品类计划审批 3')).toBeVisible();
+    await expect(button('回写完成 328')).toBeVisible();
+    await expect(view.locator('tbody tr').first()).toContainText('未提报');
+    await expect(view.getByText(/仅统计本人权限|审批进度取当前有效版本/)).toHaveCount(0);
+    const dimension = await button('按客户').boundingBox();
+    for (const control of [button('未提报 83'), view.getByRole('searchbox')]) {
+      const box = await control.boundingBox();
+      assert.ok(Math.abs(box.y + box.height / 2 - dimension.y - dimension.height / 2) < 2);
+    }
+    await capture('customers');
+    await button('待品类计划审批 3').click();
+    await expect(view.locator('tbody tr')).toHaveCount(3);
+    for (const dim of ['基地', '大区', '省区', '区域']) {
+      await button('按' + dim).click();
+      await expect(view.locator('tbody tr')).toHaveCount(3);
+      await expect(view.locator('tbody tr').first()).toContainText('广州' + dim);
+      await expect(view.locator('tbody tr').first()).toContainText('27.2%');
+      await expect(view.locator('tbody tr').last()).toContainText('100.0%');
+    }
+    await capture('summary');
+    await button('有未提报 1').click();
+    await button('展开 广州区域 客户').click();
+    const detail = view.getByRole('table', { name: '广州区域客户明细' });
+    await expect(detail.locator('tbody tr')).toHaveCount(83);
+    await expect(detail).not.toContainText('回写完成');
+    await expect(button('按区域')).toHaveAttribute('aria-pressed', 'true');
+    await expect(button('有未提报 1')).toHaveAttribute('aria-pressed', 'true');
+    await capture('drill');
+    await button('收起 广州区域 客户').click();
+    await button('按客户').click();
+    await button('未提报 83').click();
+    await view.getByRole('searchbox').fill('D414');
+    await expect(view.locator('tbody tr')).toHaveCount(1);
+    await view.getByRole('searchbox').clear();
+    await view
+      .getByRole('navigation')
+      .getByRole('button', { name: /品类计划审批/ })
+      .click();
+    await expect(button('待审 3')).toBeVisible();
+    await expect(view.getByRole('button', { name: '已通过 328', exact: true })).toBeVisible();
+    await button('待审 3').click();
+    await expect(view.locator('tbody tr')).toHaveCount(3);
+    await page.setViewportSize({ width: 640, height: 800 });
+    const navigation = view.getByRole('navigation');
+    assert.ok(await navigation.evaluate((node) => node.scrollWidth <= node.clientWidth));
+    assert.ok(await view.evaluate((node) => node.scrollWidth <= node.clientWidth));
+    await capture('narrow');
+    await expect(button('查看清单外')).toHaveCount(0);
+    await expect(view.getByText('清单外测试客户')).toHaveCount(0);
+    assert.deepEqual(
+      await page.evaluate(() => [
+        window.coverageCalls.draftWrite,
+        window.coverageCalls.write,
+        window.coverageCalls.model,
+      ]),
+      [0, 0, 0],
+    );
+    assert.equal(externalRequests(), 0);
+    assert.deepEqual(pageErrors, []);
+  },
+);
+
+test(
+  'regional viewer sees only 20 authorized dealers with 15 submissions across search, nodes and drilldown',
+  { timeout: 30000 },
+  async (t) => {
+    const { page, pageErrors, externalRequests } = await openWorkbench(
+      t,
+      3,
+      false,
+      false,
+      'regional',
+    );
+    await page.addStyleTag({
+      content:
+        'body{margin:0}#root{height:100vh}#root>button{display:none}*{box-sizing:border-box}main>header::after{content:"隔离测试数据 · 区域账号";color:#875200}',
+    });
+    await page.getByRole('button', { name: '计划概览', exact: true }).click();
+    const view = page.getByRole('main', { name: '计划概览' });
+    const button = (name) => view.getByRole('button', { name });
+    await expect(button('客户提报')).toContainText('15 / 20 家 · 75.0%');
+    await expect(button('未提报 5')).toBeVisible();
+    await expect(view.locator('tbody tr')).toHaveCount(20);
+    await expect(view).not.toContainText('上海');
+    await expect(view).not.toContainText('郑州');
+    const metrics = view.getByRole('region', { name: '计划概览' });
+    await expect(metrics).toContainText('目标金额（16/20 家）');
+    await expect(metrics.locator('em')).toHaveText([
+      '6,500.25元',
+      '3,000元',
+      '-3,500.25元',
+      '300件',
+    ]);
+    await expect(view.locator('tbody tr').first().locator('td').nth(1)).toHaveText('500.25元');
+    await expect(view.locator('tbody tr').nth(1).locator('td').nth(1)).toHaveText('待核实');
+    await expect(view.locator('tbody tr').nth(2).locator('td').nth(1)).toHaveText('—');
+    if (process.env.SALES_OVERVIEW_EVIDENCE)
+      await page.screenshot({ path: process.env.SALES_OVERVIEW_EVIDENCE + '/regional.png' });
+    await view.getByRole('searchbox').fill('D001');
+    await expect(view.locator('tbody tr')).toHaveCount(0);
+    for (const dim of ['基地', '大区', '省区', '区域']) {
+      await button('按' + dim).click();
+      await expect(view.locator('tbody tr')).toHaveCount(1);
+      await expect(view.locator('tbody tr')).toContainText('75.0%');
+      await expect(view.locator('tbody tr').locator('td').nth(5)).toHaveText('6,500.25元');
+    }
+    await button('有未提报 1').click();
+    await button('展开 广州区域 客户').click();
+    await expect(
+      view.getByRole('table', { name: '广州区域客户明细' }).locator('tbody tr'),
+    ).toHaveCount(5);
+    if (process.env.SALES_OVERVIEW_EVIDENCE)
+      await page.screenshot({
+        path: process.env.SALES_OVERVIEW_EVIDENCE + '/regional-missing.png',
+      });
+    await button('按客户').click();
+    for (const role of ['城市经理审批', '省区审批', '大区审批', '品类计划审批']) {
+      await view.getByRole('navigation').getByRole('button', { name: role }).click();
+      await expect(view.locator('tbody tr')).toHaveCount(15);
+      await expect(view).not.toContainText('清单外测试客户');
+    }
+    assert.equal(externalRequests(), 0);
+    assert.deepEqual(pageErrors, []);
+  },
+);
+
+test('authorized documents remain readable without a directory but never become eligible-dealer totals', async (t) => {
+  const { page } = await openWorkbench(t);
+  await page.getByRole('button', { name: '计划概览', exact: true }).click();
+  const view = page.getByRole('main', { name: '计划概览' });
+  await expect(view.getByRole('status')).toContainText('按可见月单汇总');
+  await expect(view.locator('tbody tr')).toHaveCount(3);
+  await expect(view.getByRole('navigation')).toContainText('可见月单 3 笔');
+  await expect(view.getByRole('navigation')).not.toContainText('%');
+  await expect(view.getByRole('region', { name: '计划概览' }).locator('em')).toHaveText([
+    '1,200元',
+    '600元',
+    '-600元',
+    '60件',
+  ]);
+  await expect(view.getByRole('region', { name: '计划概览' })).toContainText(
+    '目标金额（3 笔月单）',
+  );
+  await expect(view.getByRole('button', { name: /^未提报/ })).toHaveCount(0);
+});
+
+test(
+  'one monthly directory request covers approvals, filters and drilldown without partial totals',
+  { timeout: 30000 },
+  async (t) => {
+    const { page, pageErrors } = await openWorkbench(t, 3, false, false, 'progressive');
+    await page.getByRole('button', { name: '计划概览', exact: true }).click();
+    const view = page.getByRole('main', { name: '计划概览' });
+    await expect(view.getByRole('status')).toContainText('正在核对客户目录');
+    await expect(view.getByRole('navigation')).toContainText('可见月单 332 笔');
+    await expect(view.locator('tbody tr')).toHaveCount(20);
+    await expect(view.getByRole('button', { name: /^未提报/ })).toHaveCount(0);
+    const cards = view.getByRole('region', { name: '计划概览' }).locator('em');
+    await expect(cards).toHaveText(['132,800元', '66,400元', '-66,400元', '6,640件']);
+    await view.getByRole('button', { name: '下一页', exact: true }).click();
+    await expect(cards).toHaveText(['132,800元', '66,400元', '-66,400元', '6,640件']);
+    await page.waitForFunction(() => typeof window.finishDirectory === 'function');
+    await page.evaluate(() => window.finishDirectory());
+    const nav = view.getByRole('navigation');
+    await expect(nav).toContainText('331 / 414');
+    await expect(cards).toHaveText(['132,400元', '66,200元', '-66,200元', '6,620件']);
+    await nav.getByRole('button', { name: /品类计划审批/ }).click();
+    await view.getByRole('button', { name: '待审 3', exact: true }).click();
+    await expect(view.locator('tbody tr')).toHaveCount(3);
+    await view.getByRole('button', { name: '按基地', exact: true }).click();
+    await view.locator('tbody tr').first().getByRole('button').click();
+    await expect(view.getByRole('button', { name: /^收起 .* 大区$/ })).toHaveCount(1);
+    await expect(view.locator('tr[data-dimension=area]')).toHaveCount(1);
+    assert.equal(await page.evaluate(() => window.directoryReads), 1);
+    assert.deepEqual(pageErrors, []);
+  },
+);
+
+test(
+  'organization names disclose children inline, preserving siblings, filters, scroll and root pagination',
+  { timeout: 30000 },
+  async (t) => {
+    const { page, pageErrors, externalRequests } = await openWorkbench(
+      t,
+      3,
+      false,
+      false,
+      'hierarchy',
+    );
+    await page.setViewportSize({ width: 1200, height: 720 });
+    await page.addStyleTag({
+      content:
+        'body{margin:0}#root{height:100vh}#root>button{display:none}*{box-sizing:border-box}',
+    });
+    await page.getByRole('button', { name: '计划概览', exact: true }).click();
+    const view = page.getByRole('main', { name: '计划概览' });
+    const button = (name) => view.getByRole('button', { name, exact: true });
+    const selected = async (name) => expect(button(name)).toHaveAttribute('aria-pressed', 'true');
+    const search = view.getByRole('searchbox');
+    await button('按基地').click();
+    await button('有未提报 2').click();
+    await view.locator('tr[data-dimension=base]').first().locator('td').nth(1).click();
+    await expect(view.locator('tr[data-dimension=area]')).toHaveCount(0);
+    for (const name of ['甲基地', '乙基地']) await button('展开 ' + name + ' 大区').click();
+    const area = view.locator('tr[data-dimension=area]');
+    await expect(area).toHaveCount(2);
+    assert.deepEqual((await area.locator('td:nth-child(2)').allTextContents()).sort(), [
+      '1',
+      '413',
+    ]);
+    await button('收起 乙基地 大区').click();
+    await expect(area).toHaveCount(1);
+    await expect(area.locator('td').nth(1)).toHaveText('413');
+    await button('收起 甲基地 大区').click();
+    await search.fill('甲基地');
+    const labels = ['甲基地 大区', '共享大区 省区', '同名省区 区域'];
+    for (const label of labels) {
+      await button('展开 ' + label).click();
+      await selected('按基地');
+      await selected('有未提报 2');
+      await expect(search).toHaveValue('甲基地');
+    }
+    await expect(view.locator('tr[data-dimension=region]')).toHaveCount(36);
+    const region = view.locator('tr[data-dimension=region]').first();
+    const regionName = (await region.getByRole('button').textContent()).trim();
+    const count = Number(await region.locator('td').nth(3).textContent());
+    await region.getByRole('button').click();
+    const detail = view.getByRole('table', { name: regionName + '客户明细' });
+    await expect(detail.locator('tbody tr')).toHaveCount(count);
+    await expect(detail).not.toContainText('乙基地');
+    await expect(detail).not.toContainText('回写完成');
+    await expect(view.locator('footer')).toContainText('共 1 条');
+    if (process.env.SALES_OVERVIEW_EVIDENCE)
+      await page.screenshot({ path: process.env.SALES_OVERVIEW_EVIDENCE + '/hierarchy.png' });
+    await region.getByRole('button').click();
+    for (const label of labels.reverse()) await button('收起 ' + label).click();
+    await expect(view.locator('tbody tr')).toHaveCount(1);
+    await expect(search).toHaveValue('甲基地');
+    await selected('有未提报 2');
+    await button('按区域').click();
+    await button('下一页').click();
+    const scroller = view.locator('table').first().locator('..');
+    await scroller.evaluate((el) => (el.scrollTop = 120));
+    const top = await scroller.evaluate((el) => el.scrollTop);
+    assert.ok(top > 0);
+    const middle = view.locator('tr[data-dimension=region]').nth(5).getByRole('button');
+    await middle.click();
+    await expect(middle).toHaveAttribute('aria-expanded', 'true');
+    await middle.click();
+    await expect(view.locator('footer')).toContainText('2 / 2');
+    assert.equal(await scroller.evaluate((el) => el.scrollTop), top);
+    assert.equal(await page.evaluate(() => window.directoryReads), 1);
+    assert.equal(externalRequests(), 0);
+    assert.deepEqual(pageErrors, []);
+  },
+);
+
+test('inline approval tree only includes pending customers on the current node', async (t) => {
+  const { page } = await openWorkbench(t, 3, false, false, true);
+  await page.getByRole('button', { name: '计划概览', exact: true }).click();
+  const view = page.getByRole('main', { name: '计划概览' });
+  const button = (name) => view.getByRole('button', { name, exact: true });
+  await view
+    .getByRole('navigation')
+    .getByRole('button', { name: /品类计划审批/ })
+    .click();
+  await button('按基地').click();
+  await button('有待审 1').click();
+  for (const label of ['郑州基地 大区', '郑州大区 省区', '郑州省区 区域', '郑州区域 客户']) {
+    await button('展开 ' + label).click();
+    await expect(button('按基地')).toHaveAttribute('aria-pressed', 'true');
+    await expect(button('有待审 1')).toHaveAttribute('aria-pressed', 'true');
+  }
+  await expect(
+    view.getByRole('table', { name: '郑州区域客户明细' }).locator('tbody tr'),
+  ).toHaveCount(3);
+  await button('收起 郑州基地 大区').click();
+  await expect(view.locator('tbody tr')).toHaveCount(1);
+  await expect(
+    view.getByRole('navigation').getByRole('button', { name: /品类计划审批/ }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  assert.equal(await page.evaluate(() => window.directoryReads), 1);
+});
+
+test('overview requests logs after first render without a click, only in scope and once per month view', async (t) => {
+  const { page, pageErrors } = await openWorkbench(t, 3, false, false, 'lazy');
+  await page.getByRole('button', { name: '计划概览', exact: true }).click();
+  const view = page.getByRole('main', { name: '计划概览' });
+  await expect(view.getByRole('navigation')).toContainText('2 / 2');
+  await expect.poll(() => page.evaluate(() => window.logRequests.sort())).toEqual(['p1', 'p2']);
+  await view
+    .getByRole('navigation')
+    .getByRole('button', { name: /城市经理审批/ })
+    .click();
+  await expect(view.getByRole('button', { name: '待审 2', exact: true })).toBeVisible();
+  await view.getByRole('button', { name: /品类计划审批/ }).click();
+  await view
+    .getByRole('navigation')
+    .getByRole('button', { name: /城市经理审批/ })
+    .click();
+  assert.deepEqual(await page.evaluate(() => window.logRequests.sort()), ['p1', 'p2']);
+  assert.deepEqual(pageErrors, []);
+});
+
+test('an unpublished customer status allows monthly documents and automatic log checks but no directory totals', async (t) => {
+  const { page, pageErrors } = await openWorkbench(t, 3, false, false, 'missing');
+  await page.getByRole('button', { name: '计划概览', exact: true }).click();
+  const view = page.getByRole('main', { name: '计划概览' });
+  await expect(view.getByRole('status')).toContainText('客户状态未核实');
+  await expect(view.locator('tbody tr')).toHaveCount(3);
+  await expect.poll(() => page.evaluate(() => window.logRequests.length)).toBe(3);
+  await view
+    .getByRole('navigation')
+    .getByRole('button', { name: /城市经理审批/ })
+    .click();
+  await expect(view.getByRole('button', { name: '待审 3', exact: true })).toBeVisible();
+  await view.getByRole('button', { name: '按基地', exact: true }).click();
+  await expect(view.getByRole('columnheader', { name: '月单数' })).toBeVisible();
+  await expect(view.locator('tbody')).not.toContainText('%');
+  await expect(view.locator('tbody tr').first().locator('td').nth(5)).toHaveText('400元');
+  await expect(view.locator('tbody tr').first().locator('td').nth(6)).toHaveText('200元');
+  await expect(view.getByRole('region', { name: '计划概览' }).locator('em')).toHaveText([
+    '1,200元',
+    '600元',
+    '-600元',
+    '60件',
+  ]);
+  await view.getByRole('button', { name: /客户提报/ }).click();
+  await expect(view.getByRole('button', { name: /已全部提报|有未提报/ })).toHaveCount(0);
+  assert.deepEqual(pageErrors, []);
+});
+test('changing month cancels background reads before late approvals can replace the next month', async (t) => {
+  const { page, pageErrors } = await openWorkbench(t, 3, false, false, 'slowLogs');
+  await page.getByRole('button', { name: '计划概览', exact: true }).click();
+  const view = page.getByRole('main', { name: '计划概览' });
+  await expect.poll(() => page.evaluate(() => window.logRequests.length)).toBe(2);
+  await expect(view.locator('tbody tr')).toHaveCount(2);
+  await view.locator('select').selectOption('2027-01');
+  await expect.poll(() => page.evaluate(() => window.cancelledLogs.length)).toBe(2);
+  await expect(view.getByRole('navigation')).not.toContainText('核对中');
+  assert.deepEqual(pageErrors, []);
+});
+test('a missing plan page cannot turn the whole authorized directory into unsubmitted dealers', async (t) => {
+  const { page } = await openWorkbench(t, 3, false, false, 'failedPlans');
+  await page.getByRole('button', { name: '计划概览', exact: true }).click();
+  const view = page.getByRole('main', { name: '计划概览' });
+  await expect(view.getByRole('alert')).toContainText('月单读取失败');
+  await expect(view.locator('tbody tr')).toHaveCount(0);
+  assert.deepEqual(await page.evaluate(() => window.logRequests), []);
+});
+
+test('expired identity suppresses monthly records while unavailable approval logs preserve the list', async (t) => {
+  for (const fixture of ['staleDirectory', 'logError']) {
+    const { page, pageErrors } = await openWorkbench(t, 3, false, false, fixture);
+    await page.getByRole('button', { name: '计划概览', exact: true }).click();
+    const view = page.getByRole('main', { name: '计划概览' });
+    if (fixture === 'staleDirectory') {
+      await expect(view.getByRole('alert')).toContainText('权限已变化');
+      await expect(view.locator('tbody tr')).toHaveCount(0);
+      assert.deepEqual(await page.evaluate(() => window.logRequests), []);
+    } else {
+      await expect(view.locator('tbody tr')).toHaveCount(2);
+      await view
+        .getByRole('navigation')
+        .getByRole('button', { name: /城市经理审批/ })
+        .click();
+      await expect(view.getByRole('alert')).toContainText('审批记录读取不完整');
+      await view
+        .getByRole('navigation')
+        .getByRole('button', { name: /客户提报/ })
+        .click();
+      await expect(view.locator('tbody tr')).toHaveCount(2);
+    }
+    assert.deepEqual(pageErrors, []);
+  }
+});

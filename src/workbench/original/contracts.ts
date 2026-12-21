@@ -56,6 +56,11 @@ export type GeaSalesPlanPeriodQuery = {
 };
 
 export type GeaSalesPlanListItem = {
+  approvalProgress?: {
+    versionId: string;
+    state: 'PENDING' | 'APPROVED' | 'REJECTED' | 'UNKNOWN';
+    nodes: ReadonlyArray<{ code: string; state: string }>;
+  };
   channelCode?: string | null;
   channelName?: string | null;
   orderType?: 'M' | 'Z';

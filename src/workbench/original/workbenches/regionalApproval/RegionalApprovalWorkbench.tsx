@@ -1,3 +1,4 @@
+import { PlanOverview } from '../../../overview/PlanOverview.tsx';
 import type {
   SalesPlanSubmissionItem,
   SalesPlanSubmissionOutcome,
@@ -411,6 +412,7 @@ const RegionalApprovalWorkbench: React.FC<{
   onCatalogChange,
 }) => {
   const { salesPlan } = useWorkbenchHost();
+  const [overviewOpen, setOverviewOpen] = useState(false);
   const queryClient = salesPlan;
   const detailClient = salesPlan;
   const liveActionClient = salesPlan;
@@ -1196,6 +1198,7 @@ const RegionalApprovalWorkbench: React.FC<{
   );
   useEffect(() => {
     if (
+      overviewOpen ||
       skuReviewLoading ||
       (completedListDetails.current?.loadId === detailLoadId &&
         completedListDetails.current.rows === metricRows)
@@ -1327,7 +1330,8 @@ const RegionalApprovalWorkbench: React.FC<{
       };
       let nextRow = 0;
       const prefetch = async () => {
-        while (nextRow < metricRows.length) await readRow(metricRows[nextRow++]);
+        while (!controller.signal.aborted && nextRow < metricRows.length)
+          await readRow(metricRows[nextRow++]);
       };
       await Promise.all(Array.from({ length: Math.min(2, metricRows.length) }, prefetch));
       if (!controller.signal.aborted) {
@@ -1368,6 +1372,7 @@ const RegionalApprovalWorkbench: React.FC<{
     liveStageFilter,
     roleKey,
     detailLoadId,
+    overviewOpen,
     skuReviewLoading,
   ]);
   const currentPreviousAdjustmentMetrics =
@@ -1376,7 +1381,10 @@ const RegionalApprovalWorkbench: React.FC<{
   const liveAccess = useSalesPlanAccess(
     liveRows,
     detailClient,
-    liveActionsEnabled && !skuReviewOpen && liveQuery.queueState.status === 'success',
+    liveActionsEnabled &&
+      !overviewOpen &&
+      !skuReviewOpen &&
+      liveQuery.queueState.status === 'success',
   );
 
   const sourceTypeReadOnly = (row: RegionalApprovalLiveRow) =>
@@ -2027,12 +2035,13 @@ const RegionalApprovalWorkbench: React.FC<{
           pageSize,
           total: liveOuterRows.length,
         },
-        evidence: liveEvidence,
+        evidence: overviewOpen ? { ...liveEvidence, queryState: 'loading' } : liveEvidence,
         authority,
       },
       conversationId,
     );
   }, [
+    overviewOpen,
     skuReviewOpen,
     quickQuestions,
     skuReviewSnapshot,
@@ -2124,11 +2133,15 @@ const RegionalApprovalWorkbench: React.FC<{
   inlineElementsRef.current = inlineElements;
 
   useEffect(() => {
-    onCatalogChange?.(catalogElements);
-  }, [catalogElements, onCatalogChange]);
+    onCatalogChange?.(overviewOpen ? [] : catalogElements);
+  }, [catalogElements, onCatalogChange, overviewOpen]);
   useEffect(() => {
     if (!toolCall || appliedToolCallRef.current === toolCall.toolCallId) return;
     appliedToolCallRef.current = toolCall.toolCallId;
+    if (overviewOpen) {
+      onToolResult?.(toolCall.toolCallId, false, '计划概览仅支持查看');
+      return;
+    }
     void (async () => {
       const { toolCallId, command } = toolCall;
       const settled = (applied: boolean, error?: string) =>
@@ -3316,6 +3329,17 @@ const RegionalApprovalWorkbench: React.FC<{
     }
   };
 
+  if (overviewOpen) {
+    return (
+      <PlanOverview
+        key={stateScope}
+        reader={reportClient ?? salesPlan}
+        initialMonth={liveQuery.selectedPeriodMonth}
+        close={() => setOverviewOpen(false)}
+      />
+    );
+  }
+
   return (
     <main
       className={styles.root}
@@ -3347,8 +3371,20 @@ const RegionalApprovalWorkbench: React.FC<{
       <header className={styles.header}>
         <div className={styles.titleLine}>
           {headerControls}
-          {null}
-          {null}
+          {orderType === 'M' && (
+            <Button
+              size="small"
+              type="secondary"
+              disabled={
+                liveQuery.periodsState.status !== 'success' ||
+                submissionPending ||
+                Boolean(liveActionPlanId || batchAction)
+              }
+              onClick={() => setOverviewOpen(true)}
+            >
+              {t('common.assistantSurface.regionalApproval.scopeTotals.overview')}
+            </Button>
+          )}
         </div>
         <div className={styles.headerRight}>
           {}
