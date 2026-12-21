@@ -143,6 +143,32 @@ export function createOntimeQueries(productsSql, executionRows) {
       range('COALESCE(gpsisinraildate_to,arriveconfirm_time)'),
     );
   const periodTraces = tracesForPeriods(scopedTraces, inWindows);
+  const geographicSource = (periods) => {
+    const traces = periods ? tracesForPeriods(geographyTraces, inProvinceMonths) : geographyTraces;
+    const selected = periods
+      ? geographyArrivals.replace(
+          't.arrived>=:gea_p1 AND t.arrived<:gea_p2',
+          inProvinceMonths('t.arrived'),
+        )
+      : geographyArrivals;
+    return `WITH arrival_warehouses AS (${ontimeWarehousesSql}),
+      ontime_traces AS (${traces.replaceAll('(' + ontimeWarehousesSql + ')', 'arrival_warehouses')}),
+      ontime_arrivals AS (${selected})`;
+  };
+  const customerArrivals = (periods) => `${geographicSource(periods)},
+    scoped_deliveries AS (
+      SELECT h.belong_base AS base,a.region,a.province,h.cust_code AS customer,
+        a.invalid,a.ontime,h.executeorderno AS order_no,a.arrival_date,
+        MAX(CASE WHEN h.is_virtual IN (1,2) THEN 1 ELSE 0 END)
+          OVER (PARTITION BY h.executeorderno,h.cust_code) AS virtual_excluded
+      FROM ontime_arrivals a INNER JOIN (${executionRows}) h
+        ON a.executeorderno=h.executeorderno AND a.cust_code=h.cust_code
+      WHERE (:gea_p902=FALSE OR (COALESCE(TRIM(a.province),'')=:gea_p903 AND COALESCE(TRIM(a.region),'')=:gea_p904))
+    )
+    SELECT DISTINCT ${periods ? 'rw.period_index,' : ''}h.base,h.region,h.province,h.customer,h.invalid,h.ontime,h.order_no
+    FROM scoped_deliveries h
+    ${periods ? 'INNER JOIN (' + provinceWindows + ') rw ON h.arrival_date>=rw.start_date AND h.arrival_date<rw.end_date' : ''}
+    WHERE h.virtual_excluded=0`;
   const periodArrivals = arrivals.replace(
     't.arrived>=:gea_p1 AND t.arrived<:gea_p2',
     inWindows('t.arrived'),
@@ -162,8 +188,7 @@ export function createOntimeQueries(productsSql, executionRows) {
         THEN 1 ELSE a.invalid END) AS invalid
       ${from} GROUP BY h.executeorderno) `;
   return {
-    provinceOntimeSql: `WITH ontime_traces AS (${tracesForPeriods(geographyTraces, inProvinceMonths)}),
-    ontime_arrivals AS (${geographyArrivals.replace('t.arrived>=:gea_p1 AND t.arrived<:gea_p2', inProvinceMonths('t.arrived'))}),
+    provinceOntimeSql: `${geographicSource(true)},
     eligible_arrivals AS (
       SELECT rw.period_index,a.region,a.province,a.executeorderno,a.cust_code,
         MAX(a.invalid) AS invalid,MIN(a.ontime) AS ontime
@@ -182,6 +207,8 @@ export function createOntimeQueries(productsSql, executionRows) {
       SUM(CASE WHEN pending=0 AND ontime=1 THEN 1 ELSE 0 END) AS numerator,
       COUNT(*) AS denominator,SUM(pending) AS pending
     FROM province_executions GROUP BY period_index,region,province`,
+    ontimeCustomerSql: customerArrivals(false),
+    ontimeCustomerPeriodsSql: customerArrivals(true),
     ontimeGeographySummarySql:
       geographyPrefix +
       `SELECT h.belong_base AS base,a.invalid,a.ontime,

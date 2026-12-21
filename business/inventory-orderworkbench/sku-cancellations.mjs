@@ -72,6 +72,23 @@ export const cancellationSnapshotColumns = [
   'wms_close_time',
   'qtyshipped',
 ];
+const traceColumns = [
+  'executeorderno',
+  'cust_code',
+  'update_time',
+  'load_time',
+  'lastshipmenttime',
+  'wms_order_close_time',
+  'wms_ship_status',
+  'load_status',
+  'fromorderno',
+  'receive_wh',
+  'deliver_wh',
+];
+export const cancellationInputColumns = (table) =>
+  (table === 'agents_scm_order_trace_final_di' ? traceColumns : cancellationSnapshotColumns)
+    .map((field) => 's.' + field)
+    .join(',');
 const quantityFields = ['change_order_qty', 'dms_last_update_qty', 'need_qty_origin'];
 const lineKeys = [
   'cust_code',
@@ -106,6 +123,7 @@ export function cancellationEventsSql({
   periods = false,
   dimensions = false,
   positiveCancellations = false,
+  lineScope = '',
 }) {
   const dailyQuantities = `SELECT ${lineKeys.join(',')},
     ${quantityFields
@@ -234,6 +252,7 @@ export function cancellationEventsSql({
     source +
     '), cancellation_lines AS (' +
     details +
+    (lineScope ? ' HAVING ' + lineScope : '') +
     '), cancellation_quantities AS (' +
     quantities.replace('FROM (' + details + ') s', 'FROM cancellation_lines s') +
     '), cancellation_cohort AS (' +
@@ -262,7 +281,7 @@ export function cancellationEventsSql({
   const scopes = sources
     .map(
       ([table, alias]) =>
-        `${alias} AS (SELECT s.* FROM ${table} s INNER JOIN reason_executions e ON e.cust_code=s.cust_code AND e.executeorderno=s.executeorderno)`,
+        `${alias} AS (SELECT ${cancellationInputColumns(table)} FROM ${table} s INNER JOIN reason_executions e ON e.cust_code=s.cust_code AND e.executeorderno=s.executeorderno)`,
     )
     .join(',');
   const scoped = sources.reduce((value, [table, alias]) => value.replaceAll(table, alias), sql);

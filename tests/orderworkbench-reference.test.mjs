@@ -65,6 +65,7 @@ test('order workbench reference interactions', async () => {
     ),
   );
   Object.assign(window, {
+    createDimensionAnalysis: () => ({ attach() {}, reset() {} }),
     provinceAnalysis,
     provinceAnalysisContext,
     provinceMetricReads: 0,

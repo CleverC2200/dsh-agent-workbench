@@ -1,5 +1,6 @@
 import { shippableReferenceVersion } from './historical-shippable-reference.mjs';
 import { freezePerformanceColumns } from './frozen-columns.mjs';
+import { createDimensionAnalysis } from './dimension-analysis.mjs';
 import { achievementWorkbook } from './achievement-workbook.mjs';
 import { saveAchievementFile } from './achievement-export.mjs';
 import { encodeReportRequest } from './report-transfer.mjs';
@@ -2313,7 +2314,12 @@ const topMetricCards = [
     footer: '本周可发货天数 14.5天',
   },
 ];
+const dimensionAnalysis = createDimensionAnalysis({
+  facts: () => liveConnected ? liveFacts : null,
+  esc: escapeHtml, toast: showWorkbenchToast, send, notes: getWorkbenchUnmetItems,
+});
 function clearLiveMetrics({failed=false,reason='系统尚未完成读取：正在读取所选周期数据。'}={}) {
+  dimensionAnalysis.reset();
   liveSkuDetails = {};
   liveSkuPagination={};workbenchSkuPages.clear();
   workbenchDimensions['region-change'].customerDetails = [];
@@ -2713,7 +2719,7 @@ function renderWorkbenchRegionCustomerDetail(regionIndex) {
   const rows=customers.map(customer=>`<tr><td>${escapeHtml(customer.name)}（${escapeHtml(customer.code)}）</td><td>${escapeHtml(customer.manager)}</td><td>${count(customer.changedQuantity)}</td><td>${count(customer.orderedQuantity)}</td></tr>`).join('');
   return `<div class="wb-region-customer-detail"><table class="wb-region-customer-table"><thead><tr><th>客户名称（编码）</th><th>销售人员</th><th>锁定期调整商品数量</th><th>有效商品数量</th></tr></thead><tbody>${rows||'<tr><td colspan="4">当前范围暂无客户订单明细</td></tr>'}</tbody></table></div>`;
 }
-function renderWorkbenchPerformanceTable(table, selectedBase, baseColumnIndex, scrollRows = 0) {
+function renderWorkbenchPerformanceTable(table, selectedBase, baseColumnIndex, scrollRows = 0, rowsOnly = false) {
   const frozenCount = table.frozenColumns ?? (dimensionTab === 'director-performance' || dimensionTab === 'province-performance' ? 2 : 1);
   const frozen = index => index < frozenCount ? ` data-frozen-column="${index}" style="left:var(--frozen-left-${index},0px)"` : '';
   const groups = table.groups.map(group => baseColumnIndex === 0 && group.label.startsWith('可发货天数')
@@ -2754,6 +2760,7 @@ function renderWorkbenchPerformanceTable(table, selectedBase, baseColumnIndex, s
       return `<tr>${cells}</tr>`;
     })
     .join('');
+  if (rowsOnly) return body;
   const empty = rows.length
     ? ''
     : `<tr><td class="wb-performance-empty" colspan="${headings.length}">${escapeHtml(table.emptyText || (table.loading ? '加载中…' : '当前基地筛选下暂无数据'))}</td></tr>`;
@@ -2903,23 +2910,25 @@ function renderWorkbenchDimensions() {
   if (performanceDimension) {
     headingMeta.textContent = '当前授权范围 · '+selectedPeriodLabel();
     renderWorkbenchPerformance(performanceDimension);
+    dimensionAnalysis.attach(dimensionTab, [performanceDimension.monthly, performanceDimension.weekly]);
     return;
   }
   headingMeta.textContent = '当前授权范围 · '+selectedPeriodLabel();
   const dimension = workbenchDimensions[dimensionTab];
   if (dimensionTab === 'province-performance') {
+    const focused = panel.contains(document.activeElement) && document.activeElement.matches('#wd-province,#wd-region') ? document.activeElement : null;
     const loading = dimension.tables.some(table => table.loading);
     panel.innerHTML = dimension.tables.map((table) => {
       const retry = table.failedPeriods?.length
         ? `<p class="wb-performance-note">${escapeHtml(table.failedPeriods.join('、'))}读取失败。<button type="button" data-wb-province-metrics-retry${loading ? ' disabled' : ''}>重新读取失败数据</button></p>`
         : '';
-      return `<section class="wb-performance-period"><h3>${escapeHtml(table.title)}</h3>${retry}${renderWorkbenchPerformanceTable(table)}</section>`;
+      return `<section class="wb-performance-period"><h3>${escapeHtml(table.title)}</h3>${retry}${renderWorkbenchPerformanceTable({...table,rows:[]})}</section>`;
     }).join('') + renderWorkbenchUnmetCards('省区未达成项：原因分析与改善措施', getWorkbenchUnmetItems('province'), '当前暂无省区未达成事项。') + `<p class="wb-performance-note">${escapeHtml(dimension.periodNote)}。本期为月累计，本周按所选周内已结束日期；环比、同比沿用同长度比较期。件数为商品数量，改单笔数为客户＋原订单去重数。订单满足率、准交率按本期从低到高排列，两项比率的同比、环比按本期比率减去比较期比率计算，数量按增长率计算。下单量为调整需求量，缺货量为各原单产品组未满足的件数。订单张数按执行单号去重，待判定执行单计入分母。综合排名按本期作废率＋改单率降序排列，两项分母不同时分别注明。${dimension.unrankedCount ? `另有${dimension.unrankedCount}个省区综合值不可计算，保留在末尾显示。` : ''}原因占比以该省区本期已确认作废件数为分母；空白、冲突或未配置分类归入未明确。*表示样本或暂算，详见悬浮说明。${dimension.reasonsStatus === 'error' ? '<button type="button" data-wb-province-reasons-retry>重新读取作废原因</button>' : ''}${dimension.ordersStatus === 'error' ? '<button type="button" data-wb-province-retry>重新读取改单笔数</button>' : ''}</p>`;
-    freezePerformanceColumns(panel);
-    for (const wrap of panel.querySelectorAll('[data-scroll-rows]')) {
-      const table = wrap.querySelector('table');
-      const rows = [...table.tBodies[0].rows].slice(0, Number(wrap.dataset.scrollRows));
-      if (rows.length === Number(wrap.dataset.scrollRows)) wrap.style.maxHeight = (table.tHead.getBoundingClientRect().height + rows.reduce((height, row) => height + row.getBoundingClientRect().height, 0) + wrap.offsetHeight - wrap.clientHeight) + 'px';
+    dimensionAnalysis.attach(dimensionTab, dimension.tables, table => renderWorkbenchPerformanceTable(table, '', undefined, 0, true));
+    if (focused) {
+      const input = document.getElementById(focused.id);
+      input.focus({preventScroll:true});
+      input.setSelectionRange(focused.selectionStart,focused.selectionEnd);
     }
     return;
   }
@@ -3785,29 +3794,7 @@ workbenchView.addEventListener('click', (event) => {
   }
   const unmetAi = event.target.closest('[data-wb-unmet-ai]');
   if (unmetAi) {
-    const kind = unmetAi.dataset.wbUnmetAi;
-    const items = getWorkbenchUnmetItems(kind);
-    if (!items.length) {
-      showWorkbenchToast('当前没有未达成项可供分析。');
-      return;
-    }
-    const title = kind === 'base' ? '基地未达成项' : kind === 'director' ? '应责总监未达成项' : kind === 'province' ? '省区未达成项' : '品项未达成项';
-    const details = items
-      .map((item) =>
-        [
-          item.title,
-          item.analysis ? `未达成指标：${item.analysis}` : '',
-          ...item.reasons.map((reason) => `原因：${reason}`),
-          ...item.measures.map((measure) => `改善措施：${measure}`),
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      )
-      .join('\n\n');
-
-    send(
-      `请基于订单工作台的【${title}：原因分析与改善措施】分析以下内容，归纳共性原因、优先级和可执行的改善建议。请区分报告已提供的信息与推断，不要补造事实。\n\n${details}`,
-    );
+    void dimensionAnalysis.draftAll();
     return;
   }
   const addDirectorNote = event.target.closest('[data-wb-add-director-note]');
