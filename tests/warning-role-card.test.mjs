@@ -60,6 +60,9 @@ test('角色卡按指标最高等级计数，按对象计算缺口和剩余数',
     ['严重'],
     ['健康'],
   ]);
+  const actual = 93.80969875091844;
+  result.metrics[0].objects[0].actualValue = actual;
+  evidence.metrics[0].rows[0].actualValue = actual;
   const verified = verifyRole(input, result, evidence);
   assert.equal(verified.status, '部分成功');
   const card = roleCard({
@@ -70,6 +73,9 @@ test('角色卡按指标最高等级计数，按对象计算缺口和剩余数',
   });
   assert.equal(card.header.title.content, '产销协同预警 · 4 项指标异常');
   const text = card.elements[0].text.content;
+  assert.equal(verified.metrics[0].objects[0].actualValue, actual);
+  assert.match(text, /93\.81%/);
+  assert.doesNotMatch(text, /93\.809/);
   for (const phrase of [
     '收件人，请优先核查品类0的指标1',
     '严重 2 · 预警 2 · 健康 1',

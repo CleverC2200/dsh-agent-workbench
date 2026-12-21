@@ -295,7 +295,15 @@ export function roleCard(run) {
       m,
       o,
       line:
-        m.level + ' · ' + o.objectName + m.metricName + ' ' + o.actualValue + o.unit + goal + '。',
+        m.level +
+        ' · ' +
+        o.objectName +
+        m.metricName +
+        ' ' +
+        Number(o.actualValue.toFixed(2)) +
+        o.unit +
+        goal +
+        '。',
     };
   });
   const more =
