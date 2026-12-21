@@ -170,7 +170,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 2,
       "recordId": "core-v0.6-row-2",
-      "selectionName": "作废率"
+      "selectionName": "作废率",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "改单率",
@@ -188,7 +189,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 3,
       "recordId": "core-v0.6-row-3",
-      "selectionName": "改单率"
+      "selectionName": "改单率",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "已开订单缺货量",
@@ -206,7 +208,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 4,
       "recordId": "core-v0.6-row-4",
-      "selectionName": "已开订单缺货量"
+      "selectionName": "已开订单缺货量",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku"
     },
     {
       "name": "订单满足率",
@@ -224,7 +227,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 5,
       "recordId": "core-v0.6-row-5",
-      "selectionName": "订单满足率"
+      "selectionName": "订单满足率",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "订单满足率",
@@ -242,7 +246,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 6,
       "recordId": "core-v0.6-row-6",
-      "selectionName": "订单满足率（全链路库存工作台）"
+      "selectionName": "订单满足率（全链路库存工作台）",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "订单满足率",
@@ -260,7 +265,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 7,
       "recordId": "core-v0.6-row-7",
-      "selectionName": "订单满足率（基地库存）"
+      "selectionName": "订单满足率（基地库存）",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "订单满足率",
@@ -278,7 +284,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 8,
       "recordId": "core-v0.6-row-8",
-      "selectionName": "订单满足率（分仓库存）"
+      "selectionName": "订单满足率（分仓库存）",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "订单满足率",
@@ -296,7 +303,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 9,
       "recordId": "core-v0.6-row-9",
-      "selectionName": "订单满足率（订单工作台）"
+      "selectionName": "订单满足率（订单工作台）",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 品类-系列-物料组-SKU, 基地总-品类-系列-物料组-SKU"
     },
     {
       "name": "准交率",
@@ -314,7 +322,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 10,
       "recordId": "core-v0.6-row-10",
-      "selectionName": "准交率"
+      "selectionName": "准交率",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国-基地-基地总"
     },
     {
       "name": "基地产品新鲜度",
@@ -332,7 +341,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 11,
       "recordId": "core-v0.6-row-11",
-      "selectionName": "基地产品新鲜度"
+      "selectionName": "基地产品新鲜度",
+      "standardDimensions": ""
     },
     {
       "name": "日排产计划达成率",
@@ -350,7 +360,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 12,
       "recordId": "core-v0.6-row-12",
-      "selectionName": "日排产计划达成率"
+      "selectionName": "日排产计划达成率",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "需求预测准确率",
@@ -368,7 +379,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 13,
       "recordId": "core-v0.6-row-13",
-      "selectionName": "需求预测准确率"
+      "selectionName": "需求预测准确率",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku"
     },
     {
       "name": "销售预算达成率",
@@ -386,7 +398,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 14,
       "recordId": "core-v0.6-row-14",
-      "selectionName": "销售预算达成率"
+      "selectionName": "销售预算达成率",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "销售提报准确率",
@@ -404,7 +417,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 15,
       "recordId": "core-v0.6-row-15",
-      "selectionName": "销售提报准确率"
+      "selectionName": "销售提报准确率",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "超时订单数",
@@ -422,7 +436,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 16,
       "recordId": "core-v0.6-row-16",
-      "selectionName": "超时订单数"
+      "selectionName": "超时订单数",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "预警订单数",
@@ -440,7 +455,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 17,
       "recordId": "core-v0.6-row-17",
-      "selectionName": "预警订单数"
+      "selectionName": "预警订单数",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "需求预测达成率",
@@ -458,7 +474,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 18,
       "recordId": "core-v0.6-row-18",
-      "selectionName": "需求预测达成率"
+      "selectionName": "需求预测达成率",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku"
     },
     {
       "name": "销售提报达成率",
@@ -476,7 +493,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 19,
       "recordId": "core-v0.6-row-19",
-      "selectionName": "销售提报达成率"
+      "selectionName": "销售提报达成率",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "库存量",
@@ -494,7 +512,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 20,
       "recordId": "core-v0.6-row-20",
-      "selectionName": "库存量"
+      "selectionName": "库存量",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku, 基地-品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "经销商实际周转天数",
@@ -512,7 +531,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 21,
       "recordId": "core-v0.6-row-21",
-      "selectionName": "经销商实际周转天数"
+      "selectionName": "经销商实际周转天数",
+      "standardDimensions": "大区-省区-区域-销售组-客户"
     },
     {
       "name": "客户销售目标",
@@ -530,7 +550,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 22,
       "recordId": "core-v0.6-row-22",
-      "selectionName": "客户销售目标"
+      "selectionName": "客户销售目标",
+      "standardDimensions": "大区-省区-区域-销售组-客户"
     },
     {
       "name": "预算额完成进度（含在途）",
@@ -548,7 +569,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 23,
       "recordId": "core-v0.6-row-23",
-      "selectionName": "预算额完成进度（含在途）"
+      "selectionName": "预算额完成进度（含在途）",
+      "standardDimensions": "大区-省区-区域-销售组-客户"
     },
     {
       "name": "前30天日均动销量",
@@ -566,7 +588,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 24,
       "recordId": "core-v0.6-row-24",
-      "selectionName": "前30天日均动销量"
+      "selectionName": "前30天日均动销量",
+      "standardDimensions": "大区-省区-区域-销售组-客户"
     },
     {
       "name": "经销商库存量",
@@ -584,7 +607,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 25,
       "recordId": "core-v0.6-row-25",
-      "selectionName": "经销商库存量"
+      "selectionName": "经销商库存量",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "经销商平均货龄天数",
@@ -602,7 +626,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 26,
       "recordId": "core-v0.6-row-26",
-      "selectionName": "经销商平均货龄天数"
+      "selectionName": "经销商平均货龄天数",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "预订单",
@@ -620,7 +645,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 27,
       "recordId": "core-v0.6-row-27",
-      "selectionName": "预订单"
+      "selectionName": "预订单",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "客户服务频次",
@@ -638,7 +664,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 28,
       "recordId": "core-v0.6-row-28",
-      "selectionName": "客户服务频次"
+      "selectionName": "客户服务频次",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "客户月度计划量",
@@ -656,7 +683,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 29,
       "recordId": "core-v0.6-row-29",
-      "selectionName": "客户月度计划量"
+      "selectionName": "客户月度计划量",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "计划量完成进度（含在途）",
@@ -674,7 +702,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 30,
       "recordId": "core-v0.6-row-30",
-      "selectionName": "计划量完成进度（含在途）"
+      "selectionName": "计划量完成进度（含在途）",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "经销商标准周转天数",
@@ -692,7 +721,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 31,
       "recordId": "core-v0.6-row-31",
-      "selectionName": "经销商标准周转天数"
+      "selectionName": "经销商标准周转天数",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "安全库存",
@@ -710,7 +740,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 32,
       "recordId": "core-v0.6-row-32",
-      "selectionName": "安全库存"
+      "selectionName": "安全库存",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "周转天数同比",
@@ -728,7 +759,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 33,
       "recordId": "core-v0.6-row-33",
-      "selectionName": "周转天数同比"
+      "selectionName": "周转天数同比",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "经销商库存周转偏差",
@@ -746,7 +778,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 34,
       "recordId": "core-v0.6-row-34",
-      "selectionName": "经销商库存周转偏差"
+      "selectionName": "经销商库存周转偏差",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "已拉货量（含在途）",
@@ -764,7 +797,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 35,
       "recordId": "core-v0.6-row-35",
-      "selectionName": "已拉货量（含在途）"
+      "selectionName": "已拉货量（含在途）",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "采购在途量",
@@ -782,7 +816,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 36,
       "recordId": "core-v0.6-row-36",
-      "selectionName": "采购在途量"
+      "selectionName": "采购在途量",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "销售总价",
@@ -800,7 +835,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 37,
       "recordId": "core-v0.6-row-37",
-      "selectionName": "销售总价"
+      "selectionName": "销售总价",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "周转天数环比",
@@ -818,7 +854,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 38,
       "recordId": "core-v0.6-row-38",
-      "selectionName": "周转天数环比"
+      "selectionName": "周转天数环比",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "目标金额环比",
@@ -836,7 +873,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 39,
       "recordId": "core-v0.6-row-39",
-      "selectionName": "目标金额环比"
+      "selectionName": "目标金额环比",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "目标金额同比",
@@ -854,7 +892,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 40,
       "recordId": "core-v0.6-row-40",
-      "selectionName": "目标金额同比"
+      "selectionName": "目标金额同比",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "实际销售金额",
@@ -872,7 +911,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 41,
       "recordId": "core-v0.6-row-41",
-      "selectionName": "实际销售金额"
+      "selectionName": "实际销售金额",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "当前库存",
@@ -890,7 +930,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 42,
       "recordId": "core-v0.6-row-42",
-      "selectionName": "当前库存"
+      "selectionName": "当前库存",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku"
     },
     {
       "name": "可用库存",
@@ -908,7 +949,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 43,
       "recordId": "core-v0.6-row-43",
-      "selectionName": "可用库存"
+      "selectionName": "可用库存",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku"
     },
     {
       "name": "占用库存",
@@ -926,7 +968,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 44,
       "recordId": "core-v0.6-row-44",
-      "selectionName": "占用库存"
+      "selectionName": "占用库存",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "基地目标库存",
@@ -944,7 +987,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 45,
       "recordId": "core-v0.6-row-45",
-      "selectionName": "基地目标库存"
+      "selectionName": "基地目标库存",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "基地库存差额",
@@ -962,7 +1006,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 46,
       "recordId": "core-v0.6-row-46",
-      "selectionName": "基地库存差额"
+      "selectionName": "基地库存差额",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "回顾周转天数",
@@ -980,7 +1025,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 47,
       "recordId": "core-v0.6-row-47",
-      "selectionName": "回顾周转天数"
+      "selectionName": "回顾周转天数",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "基地展望周转天数",
@@ -998,7 +1044,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 48,
       "recordId": "core-v0.6-row-48",
-      "selectionName": "基地展望周转天数"
+      "selectionName": "基地展望周转天数",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "基地目标周转天数",
@@ -1016,7 +1063,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 49,
       "recordId": "core-v0.6-row-49",
-      "selectionName": "基地目标周转天数"
+      "selectionName": "基地目标周转天数",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "平均货龄天数",
@@ -1034,7 +1082,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 50,
       "recordId": "core-v0.6-row-50",
-      "selectionName": "平均货龄天数"
+      "selectionName": "平均货龄天数",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "基地大日期库存",
@@ -1052,7 +1101,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 51,
       "recordId": "core-v0.6-row-51",
-      "selectionName": "基地大日期库存"
+      "selectionName": "基地大日期库存",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "基地大日期库存占比",
@@ -1070,7 +1120,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 52,
       "recordId": "core-v0.6-row-52",
-      "selectionName": "基地大日期库存占比"
+      "selectionName": "基地大日期库存占比",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "基地低库存SKU数",
@@ -1088,7 +1139,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 53,
       "recordId": "core-v0.6-row-53",
-      "selectionName": "基地低库存SKU数"
+      "selectionName": "基地低库存SKU数",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "基地高库存SKU数",
@@ -1106,7 +1158,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 54,
       "recordId": "core-v0.6-row-54",
-      "selectionName": "基地高库存SKU数"
+      "selectionName": "基地高库存SKU数",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "当前订单量",
@@ -1124,7 +1177,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 55,
       "recordId": "core-v0.6-row-55",
-      "selectionName": "当前订单量"
+      "selectionName": "当前订单量",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "未开订单缺货量",
@@ -1142,7 +1196,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 56,
       "recordId": "core-v0.6-row-56",
-      "selectionName": "未开订单缺货量"
+      "selectionName": "未开订单缺货量",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "周转天数差额",
@@ -1160,7 +1215,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 57,
       "recordId": "core-v0.6-row-57",
-      "selectionName": "周转天数差额"
+      "selectionName": "周转天数差额",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "周转天数差额",
@@ -1178,7 +1234,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 58,
       "recordId": "core-v0.6-row-58",
-      "selectionName": "周转天数差额（基地库存）"
+      "selectionName": "周转天数差额（基地库存）",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "基地大日期SKU个数",
@@ -1196,7 +1253,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 59,
       "recordId": "core-v0.6-row-59",
-      "selectionName": "基地大日期SKU个数"
+      "selectionName": "基地大日期SKU个数",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "备单量",
@@ -1214,7 +1272,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 60,
       "recordId": "core-v0.6-row-60",
-      "selectionName": "备单量"
+      "selectionName": "备单量",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "备单量",
@@ -1232,7 +1291,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 61,
       "recordId": "core-v0.6-row-61",
-      "selectionName": "备单量（分仓库存）"
+      "selectionName": "备单量（分仓库存）",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "基地未来30日日均计划",
@@ -1250,7 +1310,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 62,
       "recordId": "core-v0.6-row-62",
-      "selectionName": "基地未来30日日均计划"
+      "selectionName": "基地未来30日日均计划",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓月度出货计划",
@@ -1268,7 +1329,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 63,
       "recordId": "core-v0.6-row-63",
-      "selectionName": "分仓月度出货计划"
+      "selectionName": "分仓月度出货计划",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓月度调拨计划",
@@ -1286,7 +1348,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 64,
       "recordId": "core-v0.6-row-64",
-      "selectionName": "分仓月度调拨计划"
+      "selectionName": "分仓月度调拨计划",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓未来30日计划量",
@@ -1304,7 +1367,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 65,
       "recordId": "core-v0.6-row-65",
-      "selectionName": "分仓未来30日计划量"
+      "selectionName": "分仓未来30日计划量",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓建议补货量",
@@ -1322,7 +1386,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 66,
       "recordId": "core-v0.6-row-66",
-      "selectionName": "分仓建议补货量"
+      "selectionName": "分仓建议补货量",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "预计月末库存",
@@ -1340,7 +1405,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 67,
       "recordId": "core-v0.6-row-67",
-      "selectionName": "预计月末库存"
+      "selectionName": "预计月末库存",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓月度剩余调拨计划",
@@ -1358,7 +1424,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 68,
       "recordId": "core-v0.6-row-68",
-      "selectionName": "分仓月度剩余调拨计划"
+      "selectionName": "分仓月度剩余调拨计划",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓月度剩余出货计划",
@@ -1376,7 +1443,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 69,
       "recordId": "core-v0.6-row-69",
-      "selectionName": "分仓月度剩余出货计划"
+      "selectionName": "分仓月度剩余出货计划",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "发货金额和数量",
@@ -1394,7 +1462,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 70,
       "recordId": "core-v0.6-row-70",
-      "selectionName": "发货金额和数量"
+      "selectionName": "发货金额和数量",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓日均月度出货计划",
@@ -1412,7 +1481,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 71,
       "recordId": "core-v0.6-row-71",
-      "selectionName": "分仓日均月度出货计划"
+      "selectionName": "分仓日均月度出货计划",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓调拨中量",
@@ -1430,7 +1500,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 72,
       "recordId": "core-v0.6-row-72",
-      "selectionName": "分仓调拨中量"
+      "selectionName": "分仓调拨中量",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "调拨在途量",
@@ -1448,7 +1519,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 73,
       "recordId": "core-v0.6-row-73",
-      "selectionName": "调拨在途量"
+      "selectionName": "调拨在途量",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "调拨备单量",
@@ -1466,7 +1538,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 74,
       "recordId": "core-v0.6-row-74",
-      "selectionName": "调拨备单量"
+      "selectionName": "调拨备单量",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "基地月度需求计划",
@@ -1484,7 +1557,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 75,
       "recordId": "core-v0.6-row-75",
-      "selectionName": "基地月度需求计划"
+      "selectionName": "基地月度需求计划",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "近30日日均发货量",
@@ -1502,7 +1576,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 76,
       "recordId": "core-v0.6-row-76",
-      "selectionName": "近30日日均发货量"
+      "selectionName": "近30日日均发货量",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "近30日日均发货量",
@@ -1520,7 +1595,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 77,
       "recordId": "core-v0.6-row-77",
-      "selectionName": "近30日日均发货量（分仓库存）"
+      "selectionName": "近30日日均发货量（分仓库存）",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "GEA期初计划",
@@ -1538,7 +1614,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 78,
       "recordId": "core-v0.6-row-78",
-      "selectionName": "GEA期初计划"
+      "selectionName": "GEA期初计划",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "GEA纠偏计划",
@@ -1556,7 +1633,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 79,
       "recordId": "core-v0.6-row-79",
-      "selectionName": "GEA纠偏计划"
+      "selectionName": "GEA纠偏计划",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "政策可用数量",
@@ -1574,7 +1652,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 80,
       "recordId": "core-v0.6-row-80",
-      "selectionName": "政策可用数量"
+      "selectionName": "政策可用数量",
+      "standardDimensions": "大区-省区-区域-销售组-客户"
     },
     {
       "name": "政策已用数量",
@@ -1592,7 +1671,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 81,
       "recordId": "core-v0.6-row-81",
-      "selectionName": "政策已用数量"
+      "selectionName": "政策已用数量",
+      "standardDimensions": "大区-省区-区域-销售组-客户"
     },
     {
       "name": "门店销售数量",
@@ -1610,7 +1690,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 82,
       "recordId": "core-v0.6-row-82",
-      "selectionName": "门店销售数量"
+      "selectionName": "门店销售数量",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "门店销售均价",
@@ -1628,7 +1709,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 83,
       "recordId": "core-v0.6-row-83",
-      "selectionName": "门店销售均价"
+      "selectionName": "门店销售均价",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "门店数量",
@@ -1646,7 +1728,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 84,
       "recordId": "core-v0.6-row-84",
-      "selectionName": "门店数量"
+      "selectionName": "门店数量",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "价值贡献",
@@ -1664,7 +1747,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 85,
       "recordId": "core-v0.6-row-85",
-      "selectionName": "价值贡献"
+      "selectionName": "价值贡献",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "周转库存",
@@ -1682,7 +1766,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 86,
       "recordId": "core-v0.6-row-86",
-      "selectionName": "周转库存"
+      "selectionName": "周转库存",
+      "standardDimensions": "大区-省区-区域-销售组-客户, 全国"
     },
     {
       "name": "入库量",
@@ -1700,7 +1785,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 87,
       "recordId": "core-v0.6-row-87",
-      "selectionName": "入库量"
+      "selectionName": "入库量",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "出库量",
@@ -1718,7 +1804,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 88,
       "recordId": "core-v0.6-row-88",
-      "selectionName": "出库量"
+      "selectionName": "出库量",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓仓储费",
@@ -1736,7 +1823,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 89,
       "recordId": "core-v0.6-row-89",
-      "selectionName": "分仓仓储费"
+      "selectionName": "分仓仓储费",
+      "standardDimensions": "全国, 分仓"
     },
     {
       "name": "分仓运输费",
@@ -1754,7 +1842,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 90,
       "recordId": "core-v0.6-row-90",
-      "selectionName": "分仓运输费"
+      "selectionName": "分仓运输费",
+      "standardDimensions": "全国, 分仓"
     },
     {
       "name": "分仓过仓量",
@@ -1772,7 +1861,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 91,
       "recordId": "core-v0.6-row-91",
-      "selectionName": "分仓过仓量"
+      "selectionName": "分仓过仓量",
+      "standardDimensions": "全国, 分仓"
     },
     {
       "name": "分仓交付及时率",
@@ -1790,7 +1880,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 92,
       "recordId": "core-v0.6-row-92",
-      "selectionName": "分仓交付及时率"
+      "selectionName": "分仓交付及时率",
+      "standardDimensions": "全国, 分仓"
     },
     {
       "name": "分仓冷链符合率",
@@ -1808,7 +1899,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 93,
       "recordId": "core-v0.6-row-93",
-      "selectionName": "分仓冷链符合率"
+      "selectionName": "分仓冷链符合率",
+      "standardDimensions": "全国, 分仓"
     },
     {
       "name": "分仓准确交付率",
@@ -1826,7 +1918,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 94,
       "recordId": "core-v0.6-row-94",
-      "selectionName": "分仓准确交付率"
+      "selectionName": "分仓准确交付率",
+      "standardDimensions": "全国, 分仓"
     },
     {
       "name": "分仓库温符合率",
@@ -1844,7 +1937,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 95,
       "recordId": "core-v0.6-row-95",
-      "selectionName": "分仓库温符合率"
+      "selectionName": "分仓库温符合率",
+      "standardDimensions": "全国, 分仓"
     },
     {
       "name": "分仓回单确认及时率",
@@ -1862,7 +1956,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 96,
       "recordId": "core-v0.6-row-96",
-      "selectionName": "分仓回单确认及时率"
+      "selectionName": "分仓回单确认及时率",
+      "standardDimensions": "全国, 分仓"
     },
     {
       "name": "分仓新鲜度占比",
@@ -1880,7 +1975,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 97,
       "recordId": "core-v0.6-row-97",
-      "selectionName": "分仓新鲜度占比"
+      "selectionName": "分仓新鲜度占比",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "月度需求变化量缺货",
@@ -1898,7 +1994,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 98,
       "recordId": "core-v0.6-row-98",
-      "selectionName": "月度需求变化量缺货"
+      "selectionName": "月度需求变化量缺货",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓目标库存",
@@ -1916,7 +2013,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 99,
       "recordId": "core-v0.6-row-99",
-      "selectionName": "分仓目标库存"
+      "selectionName": "分仓目标库存",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "客户目标库存",
@@ -1934,7 +2032,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 100,
       "recordId": "core-v0.6-row-100",
-      "selectionName": "客户目标库存"
+      "selectionName": "客户目标库存",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-提货点-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "客户目标周转天数",
@@ -1952,7 +2051,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 101,
       "recordId": "core-v0.6-row-101",
-      "selectionName": "客户目标周转天数"
+      "selectionName": "客户目标周转天数",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-提货点-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓目标周转天数",
@@ -1970,7 +2070,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 102,
       "recordId": "core-v0.6-row-102",
-      "selectionName": "分仓目标周转天数"
+      "selectionName": "分仓目标周转天数",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "客户发货金额",
@@ -1988,7 +2089,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 103,
       "recordId": "core-v0.6-row-103",
-      "selectionName": "客户发货金额"
+      "selectionName": "客户发货金额",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "客户发货数量",
@@ -2006,7 +2108,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 104,
       "recordId": "core-v0.6-row-104",
-      "selectionName": "客户发货数量"
+      "selectionName": "客户发货数量",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "客户库存差额",
@@ -2024,7 +2127,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 105,
       "recordId": "core-v0.6-row-105",
-      "selectionName": "客户库存差额"
+      "selectionName": "客户库存差额",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-提货点-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓库存差额",
@@ -2042,7 +2146,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 106,
       "recordId": "core-v0.6-row-106",
-      "selectionName": "分仓库存差额"
+      "selectionName": "分仓库存差额",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "期初提报准确率",
@@ -2060,7 +2165,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 107,
       "recordId": "core-v0.6-row-107",
-      "selectionName": "期初提报准确率"
+      "selectionName": "期初提报准确率",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "基地调拨需求计划",
@@ -2078,7 +2184,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 108,
       "recordId": "core-v0.6-row-108",
-      "selectionName": "基地调拨需求计划"
+      "selectionName": "基地调拨需求计划",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "期初提报金额",
@@ -2096,7 +2203,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 109,
       "recordId": "core-v0.6-row-109",
-      "selectionName": "期初提报金额"
+      "selectionName": "期初提报金额",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "基地销售需求计划",
@@ -2114,7 +2222,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 110,
       "recordId": "core-v0.6-row-110",
-      "selectionName": "基地销售需求计划"
+      "selectionName": "基地销售需求计划",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "期初提报数量",
@@ -2132,7 +2241,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 111,
       "recordId": "core-v0.6-row-111",
-      "selectionName": "期初提报数量"
+      "selectionName": "期初提报数量",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "纠偏提报数量",
@@ -2150,7 +2260,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 112,
       "recordId": "core-v0.6-row-112",
-      "selectionName": "纠偏提报数量"
+      "selectionName": "纠偏提报数量",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "纠偏提报金额",
@@ -2168,7 +2279,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 113,
       "recordId": "core-v0.6-row-113",
-      "selectionName": "纠偏提报金额"
+      "selectionName": "纠偏提报金额",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "纠偏提报的准确率",
@@ -2186,7 +2298,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 114,
       "recordId": "core-v0.6-row-114",
-      "selectionName": "纠偏提报的准确率"
+      "selectionName": "纠偏提报的准确率",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓展望周转天数",
@@ -2204,7 +2317,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 115,
       "recordId": "core-v0.6-row-115",
-      "selectionName": "分仓展望周转天数"
+      "selectionName": "分仓展望周转天数",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "客户大日期库存",
@@ -2222,7 +2336,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 116,
       "recordId": "core-v0.6-row-116",
-      "selectionName": "客户大日期库存"
+      "selectionName": "客户大日期库存",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-提货点-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓大日期库存",
@@ -2240,7 +2355,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 117,
       "recordId": "core-v0.6-row-117",
-      "selectionName": "分仓大日期库存"
+      "selectionName": "分仓大日期库存",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "客户大日期SKU个数",
@@ -2258,7 +2374,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 118,
       "recordId": "core-v0.6-row-118",
-      "selectionName": "客户大日期SKU个数"
+      "selectionName": "客户大日期SKU个数",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-提货点-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓大日期SKU个数",
@@ -2276,7 +2393,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 119,
       "recordId": "core-v0.6-row-119",
-      "selectionName": "分仓大日期SKU个数"
+      "selectionName": "分仓大日期SKU个数",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "客户当前库存",
@@ -2294,7 +2412,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 120,
       "recordId": "core-v0.6-row-120",
-      "selectionName": "客户当前库存"
+      "selectionName": "客户当前库存",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-提货点-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "客户大日期库存占比",
@@ -2312,7 +2431,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 121,
       "recordId": "core-v0.6-row-121",
-      "selectionName": "客户大日期库存占比"
+      "selectionName": "客户大日期库存占比",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-提货点-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓大日期库存占比",
@@ -2330,7 +2450,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 122,
       "recordId": "core-v0.6-row-122",
-      "selectionName": "分仓大日期库存占比"
+      "selectionName": "分仓大日期库存占比",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "客户低库存SKU数",
@@ -2348,7 +2469,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 123,
       "recordId": "core-v0.6-row-123",
-      "selectionName": "客户低库存SKU数"
+      "selectionName": "客户低库存SKU数",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-提货点-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓低库存SKU数",
@@ -2366,7 +2488,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 124,
       "recordId": "core-v0.6-row-124",
-      "selectionName": "分仓低库存SKU数"
+      "selectionName": "分仓低库存SKU数",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "客户高库存SKU数",
@@ -2384,7 +2507,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 125,
       "recordId": "core-v0.6-row-125",
-      "selectionName": "客户高库存SKU数"
+      "selectionName": "客户高库存SKU数",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-提货点-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "分仓高库存SKU数",
@@ -2402,7 +2526,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 126,
       "recordId": "core-v0.6-row-126",
-      "selectionName": "分仓高库存SKU数"
+      "selectionName": "分仓高库存SKU数",
+      "standardDimensions": "分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "公司体系库存",
@@ -2420,7 +2545,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 127,
       "recordId": "core-v0.6-row-127",
-      "selectionName": "公司体系库存"
+      "selectionName": "公司体系库存",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "全链当前库存",
@@ -2438,7 +2564,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 128,
       "recordId": "core-v0.6-row-128",
-      "selectionName": "全链当前库存"
+      "selectionName": "全链当前库存",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku"
     },
     {
       "name": "日排产计划未达成缺货量",
@@ -2456,7 +2583,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 129,
       "recordId": "core-v0.6-row-129",
-      "selectionName": "日排产计划未达成缺货量"
+      "selectionName": "日排产计划未达成缺货量",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku, 产线-生产单-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "产销进度偏差率",
@@ -2474,7 +2602,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 130,
       "recordId": "core-v0.6-row-130",
-      "selectionName": "产销进度偏差率"
+      "selectionName": "产销进度偏差率",
+      "standardDimensions": "全国, 品类（新版）-系列-物料组-sku"
     },
     {
       "name": "销售初始需求提报量",
@@ -2492,7 +2621,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 131,
       "recordId": "core-v0.6-row-131",
-      "selectionName": "销售初始需求提报量"
+      "selectionName": "销售初始需求提报量",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "已开订单需求量",
@@ -2510,7 +2640,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 132,
       "recordId": "core-v0.6-row-132",
-      "selectionName": "已开订单需求量"
+      "selectionName": "已开订单需求量",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "已开订单发货量",
@@ -2528,7 +2659,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 133,
       "recordId": "core-v0.6-row-133",
-      "selectionName": "已开订单发货量"
+      "selectionName": "已开订单发货量",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "销售纠偏需求提报量",
@@ -2546,7 +2678,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 134,
       "recordId": "core-v0.6-row-134",
-      "selectionName": "销售纠偏需求提报量"
+      "selectionName": "销售纠偏需求提报量",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "销售需求计划偏差量",
@@ -2564,7 +2697,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 135,
       "recordId": "core-v0.6-row-135",
-      "selectionName": "销售需求计划偏差量"
+      "selectionName": "销售需求计划偏差量",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "生产计划量",
@@ -2582,7 +2716,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 136,
       "recordId": "core-v0.6-row-136",
-      "selectionName": "生产计划量"
+      "selectionName": "生产计划量",
+      "standardDimensions": "全国, 产线-生产单-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "库存结构符合率",
@@ -2600,7 +2735,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 137,
       "recordId": "core-v0.6-row-137",
-      "selectionName": "库存结构符合率"
+      "selectionName": "库存结构符合率",
+      "standardDimensions": ""
     },
     {
       "name": "生产执行量",
@@ -2618,7 +2754,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 138,
       "recordId": "core-v0.6-row-138",
-      "selectionName": "生产执行量"
+      "selectionName": "生产执行量",
+      "standardDimensions": "全国, 产线-生产单-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "生产偏差量",
@@ -2636,7 +2773,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 139,
       "recordId": "core-v0.6-row-139",
-      "selectionName": "生产偏差量"
+      "selectionName": "生产偏差量",
+      "standardDimensions": "全国, 产线-生产单-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "销售计划提报覆盖率",
@@ -2654,7 +2792,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 140,
       "recordId": "core-v0.6-row-140",
-      "selectionName": "销售计划提报覆盖率"
+      "selectionName": "销售计划提报覆盖率",
+      "standardDimensions": "全国, 大区-省区-区域-销售组-客户"
     },
     {
       "name": "销售计划审批完成率",
@@ -2672,7 +2811,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 141,
       "recordId": "core-v0.6-row-141",
-      "selectionName": "销售计划审批完成率"
+      "selectionName": "销售计划审批完成率",
+      "standardDimensions": ""
     },
     {
       "name": "销售计划审批时效",
@@ -2690,7 +2830,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 142,
       "recordId": "core-v0.6-row-142",
-      "selectionName": "销售计划审批时效"
+      "selectionName": "销售计划审批时效",
+      "standardDimensions": ""
     },
     {
       "name": "销售计划退回率",
@@ -2708,7 +2849,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 143,
       "recordId": "core-v0.6-row-143",
-      "selectionName": "销售计划退回率"
+      "selectionName": "销售计划退回率",
+      "standardDimensions": ""
     },
     {
       "name": "计划调整幅度",
@@ -2726,7 +2868,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 144,
       "recordId": "core-v0.6-row-144",
-      "selectionName": "计划调整幅度"
+      "selectionName": "计划调整幅度",
+      "standardDimensions": ""
     },
     {
       "name": "基地主生产计划量",
@@ -2744,7 +2887,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 145,
       "recordId": "core-v0.6-row-145",
-      "selectionName": "基地主生产计划量"
+      "selectionName": "基地主生产计划量",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "主计划版本差异量",
@@ -2762,7 +2906,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 146,
       "recordId": "core-v0.6-row-146",
-      "selectionName": "主计划版本差异量"
+      "selectionName": "主计划版本差异量",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "主计划达成率",
@@ -2780,7 +2925,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 147,
       "recordId": "core-v0.6-row-147",
-      "selectionName": "主计划达成率"
+      "selectionName": "主计划达成率",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "主计划可执行率",
@@ -2798,7 +2944,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 148,
       "recordId": "core-v0.6-row-148",
-      "selectionName": "主计划可执行率"
+      "selectionName": "主计划可执行率",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "主计划发布及时率",
@@ -2816,7 +2963,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 149,
       "recordId": "core-v0.6-row-149",
-      "selectionName": "主计划发布及时率"
+      "selectionName": "主计划发布及时率",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "期初库存预测准确率",
@@ -2834,7 +2982,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 150,
       "recordId": "core-v0.6-row-150",
-      "selectionName": "期初库存预测准确率"
+      "selectionName": "期初库存预测准确率",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "产能利用率",
@@ -2852,7 +3001,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 151,
       "recordId": "core-v0.6-row-151",
-      "selectionName": "产能利用率"
+      "selectionName": "产能利用率",
+      "standardDimensions": ""
     },
     {
       "name": "产能缺口量",
@@ -2870,7 +3020,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 152,
       "recordId": "core-v0.6-row-152",
-      "selectionName": "产能缺口量"
+      "selectionName": "产能缺口量",
+      "standardDimensions": ""
     },
     {
       "name": "AI预测采用率",
@@ -2888,7 +3039,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 153,
       "recordId": "core-v0.6-row-153",
-      "selectionName": "AI预测采用率"
+      "selectionName": "AI预测采用率",
+      "standardDimensions": ""
     },
     {
       "name": "AI预测准确率",
@@ -2906,7 +3058,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 154,
       "recordId": "core-v0.6-row-154",
-      "selectionName": "AI预测准确率"
+      "selectionName": "AI预测准确率",
+      "standardDimensions": ""
     },
     {
       "name": "年度计划执行率",
@@ -2924,7 +3077,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 155,
       "recordId": "core-v0.6-row-155",
-      "selectionName": "年度计划执行率"
+      "selectionName": "年度计划执行率",
+      "standardDimensions": "全国, 品类（新版）-系列-物料组-sku"
     },
     {
       "name": "生产规划达成率",
@@ -2942,7 +3096,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 156,
       "recordId": "core-v0.6-row-156",
-      "selectionName": "生产规划达成率"
+      "selectionName": "生产规划达成率",
+      "standardDimensions": "全国, 基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "当前库存",
@@ -2960,7 +3115,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 157,
       "recordId": "core-v0.6-row-157",
-      "selectionName": "当前库存（基地库存）"
+      "selectionName": "当前库存（基地库存）",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku"
     },
     {
       "name": "基地展望周转天数",
@@ -2978,7 +3134,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 158,
       "recordId": "core-v0.6-row-158",
-      "selectionName": "基地展望周转天数（产销协同工作台）"
+      "selectionName": "基地展望周转天数（产销协同工作台）",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "可用库存",
@@ -2996,7 +3153,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 159,
       "recordId": "core-v0.6-row-159",
-      "selectionName": "可用库存（基地库存）"
+      "selectionName": "可用库存（基地库存）",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku"
     },
     {
       "name": "占用库存",
@@ -3014,7 +3172,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 160,
       "recordId": "core-v0.6-row-160",
-      "selectionName": "占用库存（基地库存）"
+      "selectionName": "占用库存（基地库存）",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "平均货龄天数",
@@ -3032,7 +3191,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 161,
       "recordId": "core-v0.6-row-161",
-      "selectionName": "平均货龄天数（基地库存）"
+      "selectionName": "平均货龄天数（基地库存）",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     },
     {
       "name": "当前订单量",
@@ -3050,7 +3210,8 @@
       "sheet": "核心指标问数V0.3",
       "row": 162,
       "recordId": "core-v0.6-row-162",
-      "selectionName": "当前订单量（基地库存）"
+      "selectionName": "当前订单量（基地库存）",
+      "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
     }
   ]
 }

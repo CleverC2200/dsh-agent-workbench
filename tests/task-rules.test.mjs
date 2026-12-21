@@ -49,7 +49,14 @@ test('明确空值正常允许null但不替换成0', () => {
   assert.match(x.analysis, /空值按任务规则/);
 });
 test('未授权、否定、缺值及查询失败不可当健康', () => {
-  for (const d of ['继续计算', '空值不能算正常']) {
+  for (const d of [
+    '继续计算',
+    '空值不能算正常',
+    '有空值继续往下走',
+    '空值按不正常处理',
+    '空值视为非健康',
+    '禁止将空值视为健康',
+  ]) {
     const r = row(null);
     r.rule.taskQuote = d;
     assert.throws(() => check(r, { ...task, description: d }));

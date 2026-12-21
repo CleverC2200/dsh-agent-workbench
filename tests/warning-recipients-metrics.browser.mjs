@@ -7,7 +7,7 @@ import { chromium, expect } from '@playwright/test';
 const output = await build({
   stdin: {
     contents:
-      "import {openAlertManagement} from './business/inventory-apsplan/source/app/monitor-management.js';import {openWarningDetail} from './business/inventory-apsplan/source/app/warning-detail.js';import './business/inventory-apsplan/source/app/monitor-management.css';window.openWarning=(startNew=true)=>openAlertManagement([],()=>{},startNew);window.openWarningDetail=openWarningDetail;",
+      "import {openAlertManagement} from './business/inventory-apsplan/source/app/monitor-management.js';import {openWarningDetail} from './business/inventory-apsplan/source/app/warning-detail.js';import './business/inventory-apsplan/source/app/monitor-management.css';window.openWarning=async(startNew=true)=>{await openAlertManagement([],()=>{},startNew);if(startNew)document.querySelector('[data-create-metric]').click()};window.openWarningDetail=openWarningDetail;",
     resolveDir: process.cwd(),
     loader: 'js',
   },
@@ -269,7 +269,7 @@ test('scheduled task edits report progress, retain inputs on error, and acknowle
   await page.getByRole('button', { name: '执行小时' }).click();
   await page.getByRole('option', { name: '10', exact: true }).press('Enter');
   await page.getByRole('tab', { name: '执行记录' }).click();
-  await page.getByRole('tab', { name: '检测任务' }).click();
+  await page.getByRole('tab', { name: '指标预警' }).click();
   await expect(page.getByLabel('任务说明')).toHaveValue('核实库存超标');
   await page.evaluate(() => (window.saveError = '调度配置暂不可用'));
   await page.getByRole('button', { name: '保存修改' }).click();
@@ -323,7 +323,7 @@ test('run now shows a new execution record immediately for an enabled scheduled 
   await expect(page.getByRole('row', { name: /当前库存检测.*执行中/ })).toBeVisible();
   const calls = await page.evaluate(() => window.calls.filter(({ input }) => input.op === 'run'));
   assert.equal(calls.length, 1);
-  await page.getByRole('tab', { name: '检测任务' }).click();
+  await page.getByRole('tab', { name: '指标预警' }).click();
   await expect(page.getByText('每天 09:00')).toBeVisible();
   await expect(page.getByText(/最近执行.*手动执行中/)).toBeVisible();
   await expect(page.getByRole('button', { name: '执行中', exact: true })).toBeDisabled();
@@ -414,6 +414,7 @@ test('the warning dialog shows the registered gap definition and selects the ver
   await page.getByRole('tab', { name: '通知负责人' }).press('ArrowLeft');
   await expect(page.getByRole('tab', { name: '执行记录' })).toBeFocused();
   await page.getByRole('tab', { name: '执行记录' }).press('ArrowLeft');
+  await page.getByRole('tab', { name: '角色预警' }).press('ArrowLeft');
   await expect(page.getByLabel('任务说明')).toHaveValue('核实分仓差额');
   await expect(page.getByRole('button', { name: '执行小时' })).toHaveText('10');
   await expect(page.getByRole('button', { name: '移除接收人 刘壮壮' })).toBeVisible();
@@ -562,7 +563,7 @@ test('warning tasks and paginated runs stay newest first after a refresh', async
   await expect(names).toHaveText(['记录1', '记录0', '未知时间']);
   await page.getByRole('button', { name: '上一页' }).click();
   await expect(names.first()).toHaveText('最新执行');
-  await page.getByRole('tab', { name: '检测任务' }).click();
+  await page.getByRole('tab', { name: '指标预警' }).click();
   await expect(taskNames).toHaveText([/^已执行/, /^新建任务/, /^旧任务/]);
 });
 
@@ -583,29 +584,27 @@ test('changing the selected metric shows its detection dimensions and saves only
   await expect(scope).toHaveText('基地');
 
   await selectMetric('订单满足率（分仓库存）');
-  await expect(scope).toHaveText('分仓');
+  await expect(scope).toHaveText('请选择范围');
   await scope.press('ArrowDown');
-  const branchOption = page.getByRole('listbox', { name: '检测范围' }).getByRole('option');
-  await expect(branchOption).toHaveCount(1);
-  await expect(branchOption).toHaveText('分仓');
-  await branchOption.press('Escape');
-  await expect(scope).toBeFocused();
+  await expect(page.getByRole('listbox', { name: '检测范围' }).getByRole('option')).toHaveText([
+    '品类',
+    '分仓',
+  ]);
+  await page.getByRole('option', { name: '分仓', exact: true }).press('Enter');
   await expect(page.getByText('按当前账号可查询的分仓逐仓检测。')).toBeVisible();
-
   await selectMetric('订单满足率（基地库存）');
   await expect(scope).toHaveText('请选择范围');
   await expect(page.getByText('原范围与此指标不匹配，请重新选择。')).toBeVisible();
-  await selectMetric('生产规划达成率');
+  await selectMetric('基地产品新鲜度');
   await expect(scope).toBeDisabled();
-  await expect(page.getByText('此指标暂无可配置的检测范围，请选择其他指标')).toBeVisible();
-
+  await expect(page.getByText('未维护标准化维度')).toBeVisible();
   await selectMetric('订单满足率');
   await scope.press('ArrowDown');
+  await expect(page.getByRole('option', { name: '分仓', exact: true })).toHaveCount(0);
+  await scope.press('Escape');
+  await selectMetric('订单满足率（分仓库存）');
+  await scope.press('ArrowDown');
   await page.getByRole('option', { name: '分仓', exact: true }).press('Enter');
-  await expect(page.getByRole('button', { name: '选择指标', exact: true })).toHaveText(
-    '订单满足率（分仓库存）',
-  );
-  await expect(scope).toHaveText('分仓');
   await page.getByLabel('指定接收人').uncheck();
   await page.getByLabel('任务说明').fill('逐仓检查订单满足率');
   const save = page.getByRole('button', { name: '保存检测任务', exact: true });
@@ -650,7 +649,7 @@ test('a duplicate new-task draft does not intercept editing the task linked from
     ];
     return window.openWarning();
   });
-  const editors = page.getByRole('tabpanel', { name: '检测任务' });
+  const editors = page.getByRole('tabpanel', { name: '指标预警' });
   const description = editors.getByLabel('任务说明');
   await editors.getByRole('button', { name: '选择指标' }).click();
   await editors.getByRole('searchbox', { name: '搜索指标' }).fill('基地目标周转天数');
@@ -704,6 +703,8 @@ test('a duplicate first reported by the server leads to the newly listed task', 
   await page.getByRole('button', { name: '选择指标' }).click();
   await page.getByRole('searchbox', { name: '搜索指标' }).fill('分仓仓储费');
   await page.getByRole('option', { name: '分仓仓储费', exact: true }).click();
+  await expect(page.getByRole('button', { name: '检测范围', exact: true })).toHaveCount(0);
+  await expect(page.locator('select[name=scope]')).toHaveValue('分仓');
   await page.getByLabel('任务说明').fill('新增时还没有此任务');
   await page.getByRole('button', { name: '保存检测任务', exact: true }).click();
   await expect(page.getByRole('button', { name: '正在保存…' })).toBeDisabled();

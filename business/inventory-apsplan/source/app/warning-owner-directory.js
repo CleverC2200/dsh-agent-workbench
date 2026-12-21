@@ -17,6 +17,8 @@ export async function renderOwnerDirectory(
   main.replaceChildren(view);
   let owners = [],
     defaults = [],
+    regions = [],
+    regionError = '',
     branches = [],
     categories = [],
     revision = 0,
@@ -31,6 +33,8 @@ export async function renderOwnerDirectory(
       if (!active()) return;
       owners = result.owners;
       defaults = result.defaults ?? [];
+      regions = result.regions ?? [];
+      regionError = result.regionError || '';
       branches = result.branches ?? [];
       categories = result.categories;
       revision = result.revision;
@@ -63,7 +67,7 @@ export async function renderOwnerDirectory(
   function render() {
     view.innerHTML =
       (writeReason ? '<p role="status">' + escape(writeReason) + '</p>' : '') +
-      '<div class="am-toolbar"><div><h3>责任人清单</h3><p>用于当前账号的自动预警推送，修改后从下次检测生效。</p></div><button class="am-primary" data-add>＋ 新增责任人</button></div><div class="am-owner-guide">基地与品类组合优先，含该基地的全品类负责人。未配置组合时匹配基地及品类负责人。同次检测按工号去重。</div><search class="am-owner-filters"><label for="am-owner-filter">责任类型<select id="am-owner-filter" name="ownerFilter" data-filter><option value="">全部类型</option><option>基地</option><option>品类</option><option>基地×品类</option><option>分仓</option></select></label><label for="am-owner-search">搜索<input id="am-owner-search" name="ownerSearch" data-search type="search" placeholder="范围、姓名或工号"></label><button type="button" data-refresh>刷新</button><button type="button" data-add-defaults hidden>补充内置负责人</button></search><p data-status role="status"></p><div class="am-table am-owner-table"><table><thead><tr><th>责任类型</th><th>责任范围</th><th>责任人</th><th>工号</th><th>操作</th></tr></thead><tbody></tbody></table></div><p data-count class="am-owner-count"></p>';
+      '<div class="am-toolbar"><div><h3>责任人清单</h3><p>用于当前账号的自动预警推送，修改后从下次检测生效。</p></div><button class="am-primary" data-add>＋ 新增责任人</button></div><div class="am-owner-guide">基地与品类组合优先，含该基地的全品类负责人。未配置组合时匹配基地及品类负责人。同次检测按工号去重。</div><search class="am-owner-filters"><label for="am-owner-filter">责任类型<select id="am-owner-filter" name="ownerFilter" data-filter><option value="">全部类型</option><option>基地</option><option>品类</option><option>基地×品类</option><option>分仓</option><option>大区</option><option>省区</option></select></label><label for="am-owner-search">搜索<input id="am-owner-search" name="ownerSearch" data-search type="search" placeholder="范围、姓名或工号"></label><button type="button" data-refresh>刷新</button><button type="button" data-add-defaults hidden>补充内置负责人</button></search><p data-status role="status"></p><div class="am-table am-owner-table"><table><thead><tr><th>责任类型</th><th>责任范围</th><th>责任人</th><th>工号</th><th>操作</th></tr></thead><tbody></tbody></table></div><p data-count class="am-owner-count"></p>';
     view.querySelector('[data-filter]').value = filter;
     enhanceSelect?.(view.querySelector('[data-filter]'), false);
     view.querySelector('[data-search]').value = keyword;
@@ -166,7 +170,7 @@ export async function renderOwnerDirectory(
     view.innerHTML =
       '<div class="am-toolbar"><h3 id="am-owner-heading" tabindex="-1">' +
       (row ? '修改责任关系' : '新增责任关系') +
-      '</h3></div><form class="am-owner-form" method="post" aria-labelledby="am-owner-heading"><div><label for="am-owner-type">责任类型</label><select id="am-owner-type" name="type"><option>基地</option><option>品类</option><option>基地×品类</option><option>分仓</option></select></div><div data-base><label for="am-owner-base">基地</label><select id="am-owner-base" name="base">' +
+      '</h3></div><form class="am-owner-form" method="post" aria-labelledby="am-owner-heading"><div><label for="am-owner-type">责任类型</label><select id="am-owner-type" name="type"><option>基地</option><option>品类</option><option>基地×品类</option><option>分仓</option><option>大区</option><option>省区</option></select></div><div data-region><label for="am-region">所属大区</label><select id="am-region" name="region"></select><small data-region-info></small></div><div data-province><label for="am-province">省区</label><select id="am-province" name="province"></select></div><div data-base><label for="am-owner-base">基地</label><select id="am-owner-base" name="base">' +
       bases.map((value) => '<option>' + value + '</option>').join('') +
       '</select></div><div data-category><label for="am-owner-category">品类</label><select id="am-owner-category" name="category">' +
       categories.map((value) => '<option>' + escape(value) + '</option>').join('') +
@@ -182,6 +186,7 @@ export async function renderOwnerDirectory(
       if (row.type === '基地') form.elements.base.value = row.scope;
       else if (row.type === '品类') form.elements.category.value = row.scope;
       else if (row.type === '分仓') form.elements.branch.value = row.scope;
+      else if (row.objectKey) form.elements.region.dataset.saved = row.objectKey;
       else {
         const parts = row.scope.split(' × ');
         form.elements.base.value = parts[0];
@@ -233,13 +238,49 @@ export async function renderOwnerDirectory(
     );
     const sync = () => {
       const type = form.elements.type.value;
-      view.querySelector('[data-base]').hidden = type === '品类' || type === '分仓';
-      view.querySelector('[data-category]').hidden = type === '基地' || type === '分仓';
+      const local = type === '大区' || type === '省区';
+      view.querySelector('[data-region]').hidden = !local;
+      view.querySelector('[data-province]').hidden = type !== '省区';
+      const area = form.elements.region,
+        province = form.elements.province;
+      const saved = regions.find((r) => r.id === area.dataset.saved && r.type === type);
+      const selected = area.value || saved?.parent || saved?.id || '';
+      area.replaceChildren(
+        new Option('请选择大区', ''),
+        ...regions.filter((r) => r.type === '大区').map((r) => new Option(r.name, r.id)),
+      );
+      area.value = selected;
+      const children = regions.filter((r) => r.type === '省区' && r.parent === selected);
+      province.replaceChildren(
+        new Option('请选择省区', ''),
+        ...children.map((r) => new Option(r.label, r.id)),
+      );
+      province.value = saved?.id || '';
+      delete area.dataset.saved;
+      area.disabled = !local || !regions.length;
+      province.disabled = type !== '省区' || !children.length;
+      view.querySelector('[data-region-info]').textContent =
+        regionError ||
+        (!regions.length
+          ? '暂无授权组织'
+          : type === '省区' && selected && !children.length
+            ? '该大区下暂无可选省区'
+            : '');
+      view.querySelector('[data-base]').hidden = local || type === '品类' || type === '分仓';
+      view.querySelector('[data-category]').hidden = local || type === '基地' || type === '分仓';
       view.querySelector('[data-branch]').hidden = type !== '分仓';
       form.elements.branch.disabled = type !== '分仓';
       selects.forEach((picker) => picker?.sync());
     };
-    form.elements.type.onchange = sync;
+    form.elements.region.onchange = sync;
+    form.elements.type.onchange = () => {
+      form.elements.region.value = '';
+      form.elements.branch.value = '';
+      form.elements.base.selectedIndex = 0;
+      if (!['品类', '基地×品类'].includes(form.elements.type.value))
+        form.elements.category.value = '汤圆';
+      sync();
+    };
     sync();
     const finish = () => {
       render();
@@ -265,10 +306,22 @@ export async function renderOwnerDirectory(
         selects.at(-1)?.trigger.focus();
         return;
       }
+      const regional = type === '大区' || type === '省区';
+      const org = regions.find(
+        (r) =>
+          r.type === type &&
+          r.id === (type === '大区' ? form.elements.region.value : form.elements.province.value),
+      );
+      if (regional && !org) {
+        view.querySelector('[data-status]').textContent = '请选择有效的责任组织';
+        return;
+      }
       const value = {
         type,
-        scope:
-          type === '基地'
+        ...(org ? { objectKey: org.id } : {}),
+        scope: org
+          ? org.name
+          : type === '基地'
             ? form.elements.base.value
             : type === '品类'
               ? form.elements.category.value

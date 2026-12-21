@@ -265,7 +265,8 @@ export function enqueueChanges(state, before, run, config, task) {
     const recovered = event.eventStatus === '已恢复' && event.pendingClose === true;
     if (!active && !recovered) continue;
     const observation = event.history?.find((item) => item.runId === run.id);
-    if (routes && !observation) continue;
+    if (!observation && (routes || run.status === '部分成功' || run.status === '暂无数据'))
+      continue;
     const recipients = routes ? routes.get(event.objectKey) || [] : specified;
     const old = before.get(event.id);
     const retainedNote =
@@ -620,7 +621,7 @@ export async function drainNotifications({ state, save, locked, send = sendPerso
     if (!batch) continue;
     let outcome;
     try {
-      const receipt = await send(batch.delivery);
+      const receipt = await send(batch.delivery, batch.entries);
       if (!receipt?.messageId)
         throw Object.assign(Error('飞书发送未返回有效回执，请核实'), { unknown: true });
       outcome = {

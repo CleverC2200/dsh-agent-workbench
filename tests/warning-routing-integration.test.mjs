@@ -15,6 +15,11 @@ const owners = [
 async function setup(
   t,
   {
+    roleAccess,
+    registerTool,
+    authority,
+    roleAnswer,
+    roleSend,
     schedulerReply,
     directoryError = false,
     unavailableEmployee,
@@ -30,6 +35,7 @@ async function setup(
     approvalDenied = false,
     failScheduleStart = () => false,
     metric = '订单满足率',
+    initialScope = '品类',
     answerRows = (rows) => rows,
   } = {},
 ) {
@@ -45,7 +51,7 @@ async function setup(
         id: 'task',
         owner: warningOwner(status),
         metric,
-        scope: '品类',
+        scope: initialScope,
         description: '低于95预警',
         enabled,
         jobId: 42,
@@ -87,162 +93,186 @@ async function setup(
       direction: 'higher',
     },
   }));
-  const service = await installDetection({
-    get: () => ({
-      list: async () => [
-        { id: 'gea-html-inventory-apsplan', name: '产销协同Agent' },
-        { id: 'gea-html-inventory-qll', name: '全链库存Agent' },
-        { id: 'gea-html-inventory-fc', name: '分仓库存Agent' },
-        { id: 'gea-html-inventory-aqkc', name: '基地库存Agent' },
-      ],
-    }),
-    effect(fn) {
-      const cleanup = fn();
-      if (cleanup) cleanups.push(cleanup);
-    },
-    sessionController: {
-      create: async () => {
-        if (afterSessionCreated) {
-          afterSessionCreated(state);
-          revision++;
-        }
-        return { sessionId: 'fixture-session' };
+  const service = await installDetection(
+    {
+      get: () => ({
+        list: async () => [
+          { id: 'gea-html-inventory-apsplan', name: '产销协同Agent' },
+          { id: 'gea-html-inventory-qll', name: '全链库存Agent' },
+          { id: 'gea-html-inventory-fc', name: '分仓库存Agent' },
+          { id: 'gea-html-inventory-aqkc', name: '基地库存Agent' },
+        ],
+      }),
+      effect(fn) {
+        const cleanup = fn();
+        if (cleanup) cleanups.push(cleanup);
       },
-      prompt: async ({ content }) => calls.push({ path: 'detection-prompt', body: content[0] }),
-      async *follow() {
-        await answerGate;
-        if (beforeModelHeader) {
-          beforeModelHeader(state);
-          revision++;
+      sessionController: {
+        create: async () => {
+          if (afterSessionCreated) {
+            afterSessionCreated(state);
+            revision++;
+          }
+          return { sessionId: 'fixture-session' };
+        },
+        prompt: async ({ content }) => calls.push({ path: 'detection-prompt', body: content[0] }),
+        async *follow() {
+          await answerGate;
+          if (beforeModelHeader) {
+            beforeModelHeader(state);
+            revision++;
+            yield {
+              type: 'event',
+              event: {
+                type: 'request/header',
+                data: { header: { config: { provider: 'fixture', model: 'test-model' } } },
+              },
+            };
+          }
           yield {
             type: 'event',
             event: {
-              type: 'request/header',
-              data: { header: { config: { provider: 'fixture', model: 'test-model' } } },
+              type: 'assistant/message',
+              data: {
+                message: {
+                  content: [
+                    {
+                      type: 'text',
+                      text: roleAnswer
+                        ? JSON.stringify(await roleAnswer(state))
+                        : (answer ?? JSON.stringify({ complete: true, results: answerRows(rows) })),
+                    },
+                  ],
+                },
+              },
             },
           };
-        }
-        yield {
-          type: 'event',
-          event: {
-            type: 'assistant/message',
-            data: {
-              message: {
-                content: [
-                  {
-                    type: 'text',
-                    text: answer ?? JSON.stringify({ complete: true, results: answerRows(rows) }),
-                  },
-                ],
-              },
-            },
-          },
-        };
-        yield {
-          type: 'event',
-          event: { type: 'turn/end', data: { reason: { kind: 'completed' } } },
-        };
-      },
-    },
-    connection: {
-      fetch: {
-        register(route) {
-          register.set(route.path, route);
-          return () => register.delete(route.path);
+          yield {
+            type: 'event',
+            event: { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+          };
         },
       },
-      createSharedFetchHandler: () => ({
-        fetch: async (request) => {
-          const path = new URL(request.url).pathname;
-          if (path === '/api/gea-html/identity') {
-            calls.push({ path, method: request.method, body: {} });
-            assert.equal(request.method, 'GET');
-            return Response.json({ status });
-          }
-          if (path === '/api/gea-proof/status' && approvalDenied) {
-            calls.push({
-              path: '/ai/gateway/agent/session',
-              agentCode: 'sales_forecast',
-              body: {},
-            });
-            return Response.json({ ok: true, value: status });
-          }
-          const body = await request.json();
-          calls.push({ path, body });
-          if (
-            path.endsWith('/warning/scheduler') &&
-            schedulerReply &&
-            ['poll', 'complete', 'feishu-status'].includes(body.operation)
-          )
-            return Response.json({ ok: true, value: schedulerReply(body) });
-          if (path.endsWith('/warning/storage')) {
-            if (body.operation === 'load')
-              return Response.json({
-                ok: true,
-                value: { ...structuredClone(state), revision: String(revision) },
+      connection: {
+        fetch: {
+          register(route) {
+            register.set(route.path, route);
+            return () => register.delete(route.path);
+          },
+        },
+        createSharedFetchHandler: () => ({
+          fetch: async (request) => {
+            const path = new URL(request.url).pathname;
+            if (path === '/api/gea-html/identity') {
+              calls.push({ path, method: request.method, body: {} });
+              assert.equal(request.method, 'GET');
+              return Response.json({ status });
+            }
+            if (path === '/api/gea-proof/status' && approvalDenied) {
+              calls.push({
+                path: '/ai/gateway/agent/session',
+                agentCode: 'sales_forecast',
+                body: {},
               });
-            if (body.operation === 'save') {
-              if (beforeSave?.(state, body.state)) revision++;
-              if (body.expectedRevision !== String(revision))
-                return Response.json(
-                  {
-                    ok: false,
-                    error: { code: 'WARNING_WRITE_CONFLICT', message: '预警已被其他会话修改' },
-                  },
-                  { status: 409 },
-                );
-              state = structuredClone(body.state);
-              revision++;
-              if (state.runs[0]?.status === '成功') finished.resolve();
+              return Response.json({ ok: true, value: status });
+            }
+            const body = await request.json();
+            calls.push({ path, body });
+            if (
+              path.endsWith('/warning/scheduler') &&
+              schedulerReply &&
+              ['poll', 'complete', 'feishu-status'].includes(body.operation)
+            )
+              return Response.json({ ok: true, value: schedulerReply(body) });
+            if (roleAnswer && body.operation === 'feishu-send') {
+              assert.equal(state.runs[0].delivery.status, '发送中，待核实');
               return Response.json({
                 ok: true,
-                value: { saved: true, revision: String(revision) },
+                value: roleSend?.(body) ?? { ok: true, messageId: 'om_mock' },
               });
             }
-            if (body.operation === 'directory-load')
-              return directoryError
-                ? Response.json({ ok: false, error: { message: '配置读取失败' } }, { status: 503 })
-                : Response.json({
-                    ok: true,
-                    value: { directoryId: 'fixture-dir', revision: 3, owners },
-                  });
-            if (body.operation === 'directory-save')
+            if (path.endsWith('/warning/storage')) {
+              if (authority && ['warning-access', 'warning-measure'].includes(body.operation))
+                return Response.json({ ok: true, value: authority(body) });
+              if (body.operation === 'scope-directory')
+                return Response.json({
+                  ok: true,
+                  value: { rows: [{ base: '华东', category: '汤圆' }] },
+                });
+
+              if (body.operation === 'load')
+                return Response.json({
+                  ok: true,
+                  value: { ...structuredClone(state), revision: String(revision) },
+                });
+              if (body.operation === 'save') {
+                if (beforeSave?.(state, body.state)) revision++;
+                if (body.expectedRevision !== String(revision))
+                  return Response.json(
+                    {
+                      ok: false,
+                      error: { code: 'WARNING_WRITE_CONFLICT', message: '预警已被其他会话修改' },
+                    },
+                    { status: 409 },
+                  );
+                state = structuredClone(body.state);
+                revision++;
+                if (state.runs[0]?.status === '成功') finished.resolve();
+                return Response.json({
+                  ok: true,
+                  value: { saved: true, revision: String(revision) },
+                });
+              }
+              if (body.operation === 'directory-load')
+                return directoryError
+                  ? Response.json(
+                      { ok: false, error: { message: '配置读取失败' } },
+                      { status: 503 },
+                    )
+                  : Response.json({
+                      ok: true,
+                      value: { directoryId: 'fixture-dir', revision: 3, owners },
+                    });
+              if (body.operation === 'directory-save')
+                return Response.json({
+                  ok: true,
+                  value: { directoryId: 'fixture-dir', revision: 4, owners: body.owners },
+                });
+            }
+            if (path.endsWith('/warning/scheduler') && body.operation === 'feishu-recipient') {
+              if (body.username === unavailableEmployee)
+                return Response.json(
+                  { ok: false, error: { message: '所选GEA账号不存在、未启用或当前无权查询' } },
+                  { status: 403 },
+                );
               return Response.json({
                 ok: true,
-                value: { directoryId: 'fixture-dir', revision: 4, owners: body.owners },
+                value: {
+                  mapped: true,
+                  transport: 'shared-feishu-app',
+                  receiveId: body.username === 'self' ? status.user.username : body.username,
+                  receiveIdType: 'gea',
+                  recipientName: '测试负责人',
+                },
               });
-          }
-          if (path.endsWith('/warning/scheduler') && body.operation === 'feishu-recipient') {
-            if (body.username === unavailableEmployee)
-              return Response.json(
-                { ok: false, error: { message: '所选GEA账号不存在、未启用或当前无权查询' } },
-                { status: 403 },
-              );
-            return Response.json({
-              ok: true,
-              value: {
-                mapped: true,
-                transport: 'shared-feishu-app',
-                receiveId: body.username,
-                receiveIdType: 'gea',
-                recipientName: '测试负责人',
-              },
-            });
-          }
-          if (path.endsWith('/warning/scheduler') && body.operation === 'xxl') {
-            if (body.path === '/jobinfo/stop') return Response.json({ ok: true, value: null });
-            if (body.path === '/jobinfo/add') return Response.json({ ok: true, value: 43 });
-            if (body.path === '/jobinfo/update') return Response.json({ ok: true, value: null });
-            if (body.path === '/jobinfo/start')
-              return failScheduleStart()
-                ? Response.json({ ok: false, error: { message: '调度服务暂不可用' } })
-                : Response.json({ ok: true, value: null });
-          }
-          throw Error('Unexpected request ' + path + ' ' + body.operation);
-        },
-      }),
+            }
+            if (path.endsWith('/warning/scheduler') && body.operation === 'xxl') {
+              if (body.path === '/jobinfo/stop') return Response.json({ ok: true, value: null });
+              if (body.path === '/jobinfo/add') return Response.json({ ok: true, value: 43 });
+              if (body.path === '/jobinfo/update') return Response.json({ ok: true, value: null });
+              if (body.path === '/jobinfo/start')
+                return failScheduleStart()
+                  ? Response.json({ ok: false, error: { message: '调度服务暂不可用' } })
+                  : Response.json({ ok: true, value: null });
+            }
+            throw Error('Unexpected request ' + path + ' ' + body.operation);
+          },
+        }),
+      },
     },
-  });
+    roleAccess,
+    registerTool,
+  );
   t.after(() => cleanups.reverse().forEach((cleanup) => cleanup()));
   if (!approvalDenied) await service.api({ op: 'list' });
   return {
@@ -772,6 +802,7 @@ test('branch fill-rate scope is enforced at save and used for each warehouse dur
   const metric = '订单满足率（分仓库存）';
   const f = await setup(t, {
     metric,
+    initialScope: '基地',
     notifyStrategy: 'off',
     answerRows: (rows) =>
       validScope
@@ -782,7 +813,7 @@ test('branch fill-rate scope is enforced at save and used for each warehouse dur
         : rows,
   });
   const task = f.state().tasks[0];
-  await assert.rejects(f.service.api({ op: 'save', task }), /检测范围可选 分仓/);
+  await assert.rejects(f.service.api({ op: 'save', task }), /检测范围可选 品类、分仓/);
   assert.equal(f.calls.filter((call) => call.body?.operation === 'xxl').length, 0);
 
   await assert.rejects(f.service.runTask(task.id, 'old-task'), /请在检测任务中修改后重新执行/);
@@ -1122,4 +1153,430 @@ test('已删除任务的旧预警保留历史，不再计入活跃、关闭或�
   });
   assert.equal(f.state().events.find((e) => e.id === active.id).notifications[0].status, '已取消');
   assert.equal((await list()).events.filter((e) => e.eventStatus === '已归档').length, 2);
+});
+const roleDraft = {
+  kind: 'role',
+  recipient: { name: '测试负责人', id: '10000001' },
+  schedule: { frequency: 'daily', time: '09:00' },
+  metrics: ['订单满足率', '订单满足率（分仓库存）'].map((metricName) => ({
+    metricName,
+    dimension: '品类',
+    scope: { 品类: '汤圆' },
+  })),
+};
+test('角色配置不能越权、重复建或在缺少证据接口时调度', async (t) => {
+  const { service, calls } = await setup(t);
+  const save = (task) => service.api({ op: 'save', task });
+  await assert.rejects(
+    save({ ...roleDraft, metrics: [{ ...roleDraft.metrics[0], scope: { 品类: '未知' } }] }),
+    /范围无效/,
+  );
+  const task = await save(roleDraft);
+  assert.equal(task.enabled, false);
+  await assert.rejects(save(roleDraft), /已有/);
+  await assert.rejects(service.api({ op: 'toggle', id: task.id }), /授权和问数证据/);
+  await service.api({ op: 'delete', id: task.id });
+  assert.equal((await save(roleDraft)).configVersion, 1);
+  assert.equal(
+    calls.some((c) => ['xxl', 'feishu-send'].includes(c.body?.operation)),
+    false,
+  );
+});
+test('角色任务单批单次分析、验证后先写再发、重复执行不重发、证据缺失不推送', async (t) => {
+  let proof;
+  const roleAccess = { authorize: async () => true, evidence: async () => proof };
+  const roleAnswer = (state) => {
+    const run = state.runs[0];
+    const metrics = run.metrics.map((m) => ({
+      ...m,
+      level: '严重',
+      objects: [
+        {
+          objectType: '品类',
+          objectId: '汤圆',
+          objectName: '汤圆',
+          dimensionIds: { 品类: '汤圆' },
+          actualValue: 80,
+          unit: m.unit,
+          targetValue: 95,
+          targetOperator: '≥',
+          level: '严重',
+          dataDate: '2025-01-01',
+        },
+      ],
+    }));
+    proof = {
+      complete: run.runKey === 'a',
+      taskId: run.taskId,
+      recipientId: run.recipient.id,
+      executionId: run.id,
+      metrics: metrics.map((m) => ({ ...m, queryRef: 'mock', rows: m.objects, complete: true })),
+    };
+    return { taskId: run.taskId, executionId: run.id, status: 'ok', metrics };
+  };
+  const { service, state, calls } = await setup(t, { roleAccess, roleAnswer });
+  const task = await service.api({ op: 'save', task: roleDraft });
+  const run = await service.runTask(task.id, 'a');
+  assert.equal(run.delivery.messageId, 'om_mock');
+  assert.equal(run.roleResult.counts.严重, 2);
+  await service.runTask(task.id, 'a');
+  assert.equal(calls.filter((c) => c.path === 'detection-prompt').length, 1);
+  await assert.rejects(service.runTask(task.id, 'b'), /取数凭证/);
+  assert.equal(state().events.length, 0);
+  assert.equal(calls.filter((c) => c.body?.operation === 'feishu-send').length, 1);
+});
+
+function queriedGap(row) {
+  return {
+    ...row,
+    value: null,
+    status: '暂无数据',
+    dataStatus: 'queried-null',
+    missingReason: '日均需求为零',
+    evidence: '已完整查询，分母为零',
+  };
+}
+
+test('部分缺数继续处理，手动与定时均只推送有效异常，缺数不恢复原事件', async (t) => {
+  let mode = 'some';
+  const f = await setup(t, {
+    answerRows: (rows) => (mode === 'all' ? rows.map(queriedGap) : [queriedGap(rows[0]), rows[1]]),
+  });
+  const first = await f.service.runTask('task', 'xxl-partial');
+  assert.equal(first.status, '部分成功');
+  assert.match(first.prompt, /继续检测其他对象/);
+  assert.match(first.result, /汤圆.*日均需求为零/);
+  assert.equal(first.response.results.length, 2);
+  assert.equal(first.created, 1);
+  const [event] = f.state().events;
+  assert.equal(event.scope, '饺子');
+  assert.equal(event.notifications.length, 1);
+  assert.equal(f.state().events.length, 1);
+  assert.equal((await f.service.runTask('task', 'xxl-partial')).id, first.id);
+  mode = 'all';
+  const kept = structuredClone(f.state().events);
+  const empty = await f.service.runTask('task', 'manual-empty');
+  assert.equal(empty.status, '暂无数据');
+  assert.equal(empty.recovered, 0);
+  assert.deepEqual(f.state().events, kept);
+  mode = 'some';
+  const next = await f.service.runTask('task', 'manual-partial');
+  assert.equal(next.status, '部分成功');
+  assert.equal(f.state().events.length, 1);
+  assert.equal(f.state().events[0].notifications.length, 2);
+});
+
+test('缺数对象没有查询标记、没有证据或对象重复，仍拦截整批', async (t) => {
+  let bad;
+  const f = await setup(t, {
+    answerRows: (rows) => [Object.assign(queriedGap(rows[0]), bad), rows[1]],
+  });
+  for (const change of [
+    { dataStatus: null },
+    { evidence: '' },
+    { missingReason: ' ' },
+    { objectKey: '饺子', objectName: '饺子' },
+    { status: '健康' },
+    { value: 0 },
+  ]) {
+    bad = change;
+    await assert.rejects(f.service.runTask('task', 'invalid-' + JSON.stringify(change)));
+    assert.equal(f.state().events.length, 0);
+  }
+});
+
+test('角色任务缺数时只合并有效异常，健康或全空不发，漏返拦截，发送前再核验', async (t) => {
+  let proof, mode;
+  const roleAccess = {
+    authorize: async ({ stage, run }) =>
+      stage !== 'send' || (!!run?.roleResult && mode !== 'revoked'),
+    evidence: async () => proof,
+  };
+  const roleAnswer = (state) => {
+    const run = state.runs[0];
+    const metrics = run.metrics.map((m, i) => {
+      const gap = i === 0 || mode === 'empty';
+      const level = gap ? '暂无数据' : mode === 'healthy' ? '健康' : '严重';
+      return {
+        ...m,
+        level,
+        objects: [
+          {
+            objectId: '汤圆',
+            objectType: '品类',
+            objectName: '汤圆',
+            dimensionIds: { 品类: '汤圆' },
+            actualValue: gap ? null : level === '健康' ? 96 : 80,
+            unit: m.unit,
+            targetValue: 95,
+            targetOperator: '≥',
+            level,
+            dataDate: '2025-01-01',
+            missingReason: gap ? '源数据为空' : null,
+          },
+        ],
+      };
+    });
+    proof = {
+      complete: true,
+      taskId: run.taskId,
+      executionId: run.id,
+      recipientId: run.recipient.id,
+      metrics: metrics.map((m) => ({
+        ...m,
+        queryRef: 'mock',
+        rows: structuredClone(m.objects),
+        complete: true,
+      })),
+    };
+    if (mode === 'omitted') metrics[0].objects = [];
+    if (mode === 'blocked') return { status: 'blocked', issues: ['越权私有数据'] };
+    proof.metrics[0].rows[0].privateRaw = '不能下发';
+    return { taskId: run.taskId, executionId: run.id, status: 'ok', metrics };
+  };
+  const deliveries = [];
+  const f = await setup(t, {
+    roleAccess,
+    roleAnswer,
+    roleSend(body) {
+      deliveries.push(body);
+      if (mode === 'unknown') return { ok: false, unknown: true, retryable: true };
+      if (mode === 'retry' && deliveries.length === 2)
+        return { ok: false, unknown: false, retryable: true };
+      return { ok: true, messageId: 'om_' + mode };
+    },
+  });
+  const task = await f.service.api({ op: 'save', task: roleDraft });
+  const execute = (key) => {
+    mode = key;
+    return f.service.runTask(task.id, key);
+  };
+  const partial = await execute('partial');
+  assert.equal(partial.status, '部分成功');
+  assert.equal(partial.delivery.status, '已发送');
+  assert.match(partial.delivery.card.elements[0].text.content, /缺数对象 1 个/);
+  assert.equal(partial.roleResult.counts.严重, 1);
+  assert.doesNotMatch(JSON.stringify(partial.roleResult), /不能下发/);
+  assert.equal(partial.roleResult.counts.暂无数据, 1);
+  const healthy = await execute('healthy');
+  assert.equal(healthy.status, '部分成功');
+  assert.equal(healthy.delivery.status, '无需发送');
+  const empty = await execute('empty');
+  assert.equal(empty.status, '暂无数据');
+  assert.equal(empty.delivery.reason, '无有效结果');
+  await assert.rejects(execute('omitted'), /取数凭证/);
+  assert.equal(f.state().runs[0].status, '待核实');
+  await assert.rejects(execute('blocked'), /授权不足/);
+  assert.equal(f.state().runs[0].status, '已拦截');
+  assert.doesNotMatch(JSON.stringify(f.state().runs[0]), /越权私有数据/);
+  const revoked = await execute('revoked');
+  assert.equal(revoked.delivery.status, '未发送');
+  assert.equal(f.calls.filter((c) => c.body?.operation === 'feishu-send').length, 1);
+  const retry = await execute('retry');
+  assert.equal(retry.delivery.status, '已发送');
+  assert.equal(retry.delivery.attempts.length, 2);
+  assert.deepEqual(deliveries[1], deliveries[2]);
+  const unknown = await execute('unknown');
+  assert.equal(unknown.delivery.status, '发送待核实');
+  assert.equal(unknown.delivery.attempts.length, 1);
+  await execute('unknown');
+  assert.equal(deliveries.length, 4);
+});
+
+test('指定接收人重复推送模式不夹带缺数对象的旧异常', async (t) => {
+  let gap = false;
+  const f = await setup(t, {
+    notifyStrategy: 'specified',
+    answerRows: (rows) => (gap ? [queriedGap(rows[0]), rows[1]] : rows),
+  });
+  await f.service.runTask('task', 'before-gap');
+  const prior = f.state().events.find((e) => e.scope === '汤圆');
+  assert.equal(prior.notifications.length, 1);
+  gap = true;
+  const run = await f.service.runTask('task', 'after-gap');
+  assert.equal(run.status, '部分成功');
+  assert.deepEqual(
+    f.state().events.find((e) => e.id === prior.id),
+    prior,
+  );
+  assert.equal(f.state().events.find((e) => e.scope === '饺子').notifications.length, 2);
+});
+
+test('人员预警结果持久化失败零发送，中断后仅从已保存批次恢复一次', async (t) => {
+  let proof,
+    fail = 'result',
+    allowHistory = true;
+  const f = await setup(t, {
+    roleAccess: {
+      authorize: async ({ stage, task, run }) =>
+        stage !== 'history' ||
+        (run?.configVersion === task.configVersion && (allowHistory || task.configVersion !== 1)),
+      evidence: async () => proof,
+    },
+    beforeSave(_current, next) {
+      const row = next.runs[0];
+      if (
+        (fail === 'result' && row?.delivery?.status === '待发送') ||
+        (fail === 'card' && row?.delivery?.card)
+      )
+        throw Error('模拟中断');
+    },
+    roleAnswer(state) {
+      const run = state.runs[0];
+      const metrics = run.metrics.map((m) => ({
+        ...m,
+        level: '严重',
+        objects: [
+          {
+            objectType: '品类',
+            objectId: '汤圆',
+            objectName: '汤圆',
+            dimensionIds: { 品类: '汤圆' },
+            actualValue: 78,
+            unit: m.unit,
+            targetValue: 95,
+            targetOperator: '≥',
+            level: '严重',
+            dataDate: '2025-01-01',
+          },
+        ],
+      }));
+      proof = {
+        complete: true,
+        taskId: run.taskId,
+        recipientId: run.recipient.id,
+        executionId: run.id,
+        metrics: metrics.map((m) => ({ ...m, queryRef: 'test', rows: m.objects, complete: true })),
+      };
+      return { taskId: run.taskId, executionId: run.id, status: 'ok', metrics };
+    },
+  });
+  const task = await f.service.api({ op: 'save', task: roleDraft });
+  const execute = (key) => f.service.runTask(task.id, key);
+  const sent = () => f.calls.filter((c) => c.body?.operation === 'feishu-send').length;
+  await assert.rejects(execute('unsaved'));
+  assert.equal(sent(), 0);
+  fail = 'card';
+  await execute('resume').catch(() => {});
+  assert.equal(f.state().runs[0].delivery.status, '待发送');
+  assert.equal(sent(), 0);
+  fail = null;
+  const recovered = await execute('resume');
+  assert.equal(recovered.delivery.status, '已发送');
+  await execute('resume');
+  assert.equal(sent(), 1);
+  assert.equal(f.calls.filter((c) => c.path === 'detection-prompt').length, 2);
+  const updated = structuredClone(roleDraft);
+  updated.metrics[0].scope.品类 = '全部';
+  await f.service.api({ op: 'save', task: { ...updated, id: task.id } });
+  const second = await execute('updated');
+  const values = second.roleResult.metrics.map((m) => m.objects[0].previousValue);
+  assert.deepEqual(values, [null, 78]);
+  const history = async () =>
+    (await f.service.api({ op: 'list' })).runs.find((r) => r.id === recovered.id);
+  assert.equal((await history()).metrics[0].scope.品类, '汤圆');
+  allowHistory = false;
+  assert.equal((await history()).roleResult, undefined);
+  assert.equal((await history()).delivery, undefined);
+  const masked = (await f.service.api({ op: 'list' })).runs.find((r) => r.id === second.id);
+  assert.equal(masked.delivery.card, undefined);
+  assert.equal(masked.roleResult.metrics[1].objects[0].previousValue, null);
+  assert.equal(masked.roleResult.metrics[1].objects[0].actualValue, 78);
+});
+
+test('人员任务拒绝缺键、多键、空范围、重复或错配指标及全局范围，配置和调度不变', async (t) => {
+  const f = await setup(t);
+  const save = (task) => f.service.api({ op: 'save', task });
+  const task = await save(roleDraft);
+  const first = roleDraft.metrics[0];
+  const before = structuredClone(f.state());
+  const offset = f.calls.length;
+  for (const invalid of [
+    { metrics: [{ ...first, dimension: '品类*基地' }] },
+    { metrics: [{ ...first, scope: { 品类: '汤圆', 基地: '华东' } }] },
+    { metrics: [{ ...first, scope: { 品类: null } }] },
+    { metrics: [first, first] },
+    { metrics: [{ ...first, metricId: task.metrics[1].metricId }] },
+    { scope: '全部' },
+  ])
+    await assert.rejects(save({ ...roleDraft, id: task.id, ...invalid }), /范围|指标/);
+  assert.deepEqual(f.state(), before);
+  assert.equal(
+    f.calls
+      .slice(offset)
+      .some(
+        (c) =>
+          c.path === 'detection-prompt' ||
+          c.body?.operation === 'feishu-send' ||
+          c.path?.includes('jobinfo/'),
+      ),
+    false,
+  );
+});
+
+test('正式桥接按会话核验证据，缺数继续、异常合并、权限收回后不投递', async (t) => {
+  let query,
+    allow = true,
+    calls = 0,
+    forged = false;
+  const f = await setup(t, {
+    registerTool: (q) => {
+      query = q;
+    },
+    authority: (b) => {
+      assert.equal(b.operator, status.user.id);
+      assert.equal(b.recipient, roleDraft.recipient.id);
+      if (b.operation === 'warning-access') return { allowed: allow };
+      calls++;
+      const missing = b.metric === '作废率';
+      return {
+        allowed: allow,
+        code: missing ? 'cancellation' : 'fulfillment',
+        complete: true,
+        queryRef: 'ref',
+        start: b.date.slice(0, 8) + '01',
+        end: new Date(Date.parse(b.date) - 86400000).toISOString().slice(0, 10),
+        rows: [
+          {
+            labels: ['汤圆'],
+            unit: '%',
+            target: missing ? '<6%' : '>95%',
+            denominator: missing ? 0 : 100,
+            value: missing ? null : 83,
+            reason: missing ? '分母为0' : null,
+          },
+        ],
+      };
+    },
+    roleAnswer: async (state) => {
+      const id = state.runs[0].id;
+      await assert.rejects(query('other', id));
+      await assert.rejects(query('fixture-session', id + 'x'));
+      const a = await query('fixture-session', id);
+      assert.equal(await query('fixture-session', id), a);
+      const value = JSON.parse(a);
+      if (forged) value.metrics[0].objects[0].actualValue = 86;
+      return value;
+    },
+  });
+  const draft = {
+    ...roleDraft,
+    metrics: [roleDraft.metrics[0], { ...roleDraft.metrics[0], metricName: '作废率' }],
+  };
+  await assert.rejects(f.service.api({ op: 'save', task: roleDraft }));
+  const task = await f.service.api({ op: 'save', task: draft });
+  const run = await f.service.runTask(task.id, 'manual-pair');
+  assert.equal(run.status, '部分成功', run.result);
+  assert.equal(calls, 2);
+  assert.equal(run.delivery.status, '已发送');
+  assert.match(run.delivery.card.elements[0].text.content, /83%/);
+  await assert.rejects(query('fixture-session', run.id));
+  forged = true;
+  await assert.rejects(f.service.runTask(task.id, 'manual-forged'), /待核实/);
+  allow = false;
+  await assert.rejects(f.service.runTask(task.id, 'manual-denied'), /权限|授权/);
+  const list = await f.service.api({ op: 'list' });
+  assert.ok(!list.runs.find((r) => r.id === run.id)?.roleResult);
+  assert.equal(calls, 4);
+  assert.equal(f.calls.filter((c) => c.body.operation === 'feishu-send').length, 1);
 });

@@ -1,0 +1,77 @@
+.role-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+}
+.role-config {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.role-config article,
+.role-config fieldset {
+  min-width: 0;
+  border: 1px solid #dfe3e9;
+  border-radius: 12px;
+  padding: 16px;
+  margin: 12px 0;
+}
+.role-config button,
+.role-switch button,
+.role-config select,
+.role-config input:not([type='checkbox']) {
+  border: 1px solid #d5dbe4;
+  background: white;
+  color: inherit;
+  font: inherit;
+  padding: 6px 10px;
+  margin: 4px;
+  max-width: 100%;
+  min-height: 36px;
+  border-radius: 8px;
+}
+.role-config :is(button, summary, select),
+.role-switch button {
+  cursor: pointer;
+}
+.role-config button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.role-config button:is([aria-pressed='true'], [type='submit']),
+.role-switch button[aria-pressed='true'] {
+  color: #b31131;
+  background: #fff2f4;
+  border-color: #d51c40;
+}
+.role-config label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+}
+.role-config :is(summary, legend) {
+  color: #9d1934;
+  font-weight: 600;
+}
+.role-line,
+.role-catalog > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid #e6e9ec;
+}
+.role-catalog {
+  max-height: 32vh;
+  overflow: auto;
+}
+.role-config svg {
+  width: 100%;
+  color: #bd1836;
+  display: block;
+}
+.role-config [role='status'] {
+  color: #9d1934;
+}

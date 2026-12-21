@@ -29,7 +29,7 @@ export function openWarningDetail(event, context, onAnalyze, onCloseEvent) {
   const trend = (rows) =>
     `<div class="wd-trend">${rows.map((h) => `<div><span>${esc(warningTime(h.at))} · 截止 ${esc(cutoff(h))}</span><strong>${esc(warningText(h.value))}</strong><small>${esc(h.status)}</small></div>`).join('')}</div>`;
   const previousPoints = history.slice(0, -5);
-  mask.innerHTML = `<aside class="wd-panel" role="dialog" aria-modal="true" aria-labelledby="wd-title"><header><div><small>事件预警</small><h2 id="wd-title">预警详情</h2><p>${esc(item.scope)} · ${esc(warningText(item.metric))}</p></div><button data-close aria-label="关闭预警详情">×</button></header><main>
+  mask.innerHTML = `<aside class="wd-panel" role="dialog" aria-modal="true" aria-labelledby="wd-title"><header><div><small>事件预警</small><h2 id="wd-title">预警详情</h2><p>${esc(item.scope)} · ${esc(warningText(item.metric))}</p></div><button data-close aria-label="关闭预警详情">×</button></header><main><div class="role-switch"><button data-view="metric" aria-pressed="true">指标详情</button><button data-view="messages" aria-pressed="false">消息记录（${(item.notifications || []).length}）</button></div>
  ${section(
    '预警概况',
    grid([
@@ -112,6 +112,16 @@ export function openWarningDetail(event, context, onAnalyze, onCloseEvent) {
      : '<p class="wd-empty">来自产销协同看板风险汇总，尚未关联自定义检测任务。</p>',
  )}
  </main><footer>${onCloseEvent ? '<span role="status" data-event-status></span><button data-close-event>关闭预警</button>' : ''}<button data-close>关闭</button><button class="wd-primary" data-analyze>AI分析</button></footer></aside>`;
+  function switchView(view) {
+    for (const button of mask.querySelectorAll('[data-view]'))
+      button.setAttribute('aria-pressed', String(button.dataset.view === view));
+    for (const section of mask.querySelectorAll('main > section'))
+      section.hidden =
+        (section.querySelector('h3')?.textContent === '飞书通知') !== (view === 'messages');
+  }
+  for (const button of mask.querySelectorAll('[data-view]'))
+    button.onclick = () => switchView(button.dataset.view);
+  switchView('metric');
   const close = () => {
     mask.remove();
     document.removeEventListener('keydown', key);

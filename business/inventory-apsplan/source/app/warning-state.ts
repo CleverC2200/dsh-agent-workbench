@@ -22,7 +22,11 @@ const warningEvent = z
     evidence: z.string().optional(),
   })
   .passthrough();
-const warningState = z.object({ events: z.array(warningEvent) });
+const warningState = z.object({
+  events: z.array(warningEvent),
+  tasks: z.array(z.record(z.string(), z.unknown())).optional(),
+  runs: z.array(z.record(z.string(), z.unknown())).optional(),
+});
 
 export function parseWarningState(value: unknown) {
   return warningState.parse(value);

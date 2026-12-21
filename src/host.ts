@@ -1,3 +1,4 @@
+import { defineTool } from '@deepseek-ai/dsh-tools';
 import { installDetection } from './detection-backend.mjs';
 
 import { isAbsolute } from 'node:path';
@@ -17,7 +18,26 @@ export interface Config {
 }
 
 export async function apply(ctx: Context, config: Config = {}): Promise<void> {
-  await installDetection(ctx);
+  await installDetection(ctx, undefined, (query) =>
+    ctx.effect(() =>
+      ctx.tools.register(
+        defineTool({
+          name: 'gea_warning_read',
+          description:
+            '只读核验当前人员预警批次。仅在人员预警任务中使用，传入本次 executionId，按配置取齐指标与授权对象，返回可复核的原始结果。',
+          parameters: { executionId: { type: 'string', required: true } },
+          output: {
+            schema: { type: 'string' },
+            render: (_args, value) => [{ type: 'text', text: value }],
+          },
+          timeoutMs: 420000,
+          isConcurrencySafe: () => false,
+          execute: async (args, exec) =>
+            query(String(exec.agent?.id ?? ''), String(args.executionId)),
+        }),
+      ),
+    ),
+  );
 
   if (config.cwd !== undefined && (typeof config.cwd !== 'string' || !isAbsolute(config.cwd)))
     throw new Error('agent-workbench: cwd must be absolute');

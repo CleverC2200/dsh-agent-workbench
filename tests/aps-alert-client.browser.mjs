@@ -147,7 +147,7 @@ test('预警筛选、检测任务操作列及执行记录在桌面和窄屏可�
   assert.ok(Math.abs(alignment.head - alignment.cell) < 2);
   await dialog.getByRole('tab', { name: '执行记录' }).click();
   await expect(dialog.getByText('新建预警卡片 1 条', { exact: true })).toBeVisible();
-  await dialog.getByRole('tab', { name: '检测任务' }).click();
+  await dialog.getByRole('tab', { name: '指标预警' }).click();
   await page.setViewportSize({ width: 700, height: 900 });
   await expect(dialog.getByRole('button', { name: '修改', exact: true })).toBeAttached();
   await mkdir('.runtime/alert-client-evidence', { recursive: true });
@@ -344,7 +344,7 @@ test('执行记录按任务 ID 切换并定位到正确的检测任务行', asyn
   await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.js')).text });
   await page.evaluate(() => window.openManagement());
   const dialog = page.getByRole('dialog', { name: '预警管理' });
-  const tasks = dialog.getByRole('tab', { name: '检测任务' });
+  const tasks = dialog.getByRole('tab', { name: '指标预警' });
   const runs = dialog.getByRole('tab', { name: '执行记录' });
   const link = dialog.getByRole('button', { name: '执行时的任务标题' });
   const row = dialog.getByRole('row').filter({ hasText: '任务配置 23' });
@@ -366,7 +366,7 @@ test('执行记录按任务 ID 切换并定位到正确的检测任务行', asyn
   await runs.click();
   await link.focus();
   await link.press('Enter');
-  await expect(dialog.getByRole('tabpanel', { name: '检测任务' })).toBeVisible();
+  await expect(dialog.getByRole('tabpanel', { name: '指标预警' })).toBeVisible();
   await expect(indicator).toBeInViewport();
   await expect(indicator).toBeFocused();
   const calls = await page.evaluate(() => window.calls.map(({ input }) => input?.op));
@@ -559,6 +559,7 @@ test('后台等待时可关闭，重复点击不叠窗，重新连接后进入�
     window.backendUnavailable = false;
   });
   await dialog.getByRole('button', { name: '重新连接', exact: true }).click();
+  await dialog.getByRole('button', { name: '指标预警', exact: true }).click();
   await expect(dialog.locator('.am-form')).toBeVisible();
   await expect(dialog.getByRole('button', { name: '选择指标', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
@@ -737,4 +738,101 @@ test('预警批量关闭可跨页、切换视图、取消和重试，历史记�
   await filter('异常中');
   await expect(boxes).toHaveCount(1);
   await expect(panel).not.toContainText('已删任务历史分仓');
+});
+
+test('执行记录按人员筛选，缺数不计入异常，角色消息及缺数原因可以核对', async (t) => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 520, height: 710 } });
+  await page.route('http://alert.test/**', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }),
+  );
+  await page.goto('http://alert.test/');
+  await page.evaluate(() => {
+    window.calls = [];
+    const gap = {
+      objectName: '西南',
+      objectKey: 'x',
+      status: '暂无数据',
+      value: null,
+      unit: '天',
+      missingReason: '日均需求为零',
+      evidence: '分母为零',
+    };
+    const base = { at: '2026-11-24T01:00:00Z', status: '部分成功', result: '部分缺数' };
+    window.fixture = {
+      tasks: [],
+      events: [],
+      runs: [
+        {
+          ...base,
+          id: 'regular',
+          name: '周转天数检测',
+          response: {
+            results: [
+              gap,
+              { ...gap, objectKey: 'y', objectName: '郑州', status: '预警', value: 12 },
+            ],
+          },
+        },
+        {
+          ...base,
+          id: 'role-479',
+          taskId: 'task-5',
+          name: '小林的角色预警',
+          kind: 'role',
+          recipient: { name: '小林', id: '204' },
+          delivery: { status: '已发送', messageId: 'om_mock' },
+          roleResult: {
+            metrics: [
+              {
+                metricName: '展望周转',
+                unassigned: ['未分配品类'],
+                outsideDirectory: 2,
+                level: '暂无数据',
+                objects: [{ ...gap, actualValue: null, level: '暂无数据' }],
+              },
+            ],
+          },
+        },
+      ],
+    };
+  });
+  await page.addStyleTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.css')).text });
+  await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.js')).text });
+  await page.evaluate(() => window.openManagement());
+  const panel = page.getByRole('dialog', { name: '预警管理' });
+  await panel.getByRole('tab', { name: '执行记录' }).click();
+  const result = page.getByRole('dialog', { name: '执行结果' });
+  await panel
+    .getByRole('row', { name: /周转天数检测/ })
+    .getByRole('button', { name: '查看', exact: true })
+    .click();
+  await expect(result).toContainText('异常 1 个，健康 0 个，暂无数据 1 个');
+  await expect(result).toContainText('日均需求为零');
+  await expect(result).not.toContainText('检测值 0天');
+  await page.keyboard.press('Escape');
+  await panel.getByLabel('执行记录类型').selectOption('role');
+  await panel.getByLabel('搜索接收人').fill('204');
+  await panel.getByRole('button', { name: '筛选记录' }).press('Enter');
+  await expect(panel.getByRole('row', { name: /周转天数检测/ })).toHaveCount(0);
+  const role = panel.getByRole('row', { name: /小林的角色预警/ });
+  await expect(role).toContainText('已发送');
+  for (const [input, count] of [
+    ['其他批次', 0],
+    ['展望周转', 1],
+    ['role-479', 1],
+    ['task-5 / role-479', 1],
+  ]) {
+    await panel.getByLabel('搜索接收人').fill(input);
+    await panel.getByRole('button', { name: '筛选记录' }).press('Enter');
+    await expect(role).toHaveCount(count);
+  }
+  await role.getByRole('button', { name: '查看', exact: true }).click();
+  await expect(result).toContainText('展望周转');
+  await expect(result).toContainText('未分配品类');
+  await expect(result).toContainText('授权组织目录外 2 组');
+  await expect(result).toContainText('role-479');
+  await expect(result).toContainText('日均需求为零');
+  await expect(result).toContainText('已发送');
 });

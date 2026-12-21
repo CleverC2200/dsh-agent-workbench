@@ -67,6 +67,12 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
         };
       if (input.op === 'owner-directory')
         return {
+          regions: [
+            { type: '大区', id: 'r1', name: '华东' },
+            { type: '大区', id: 'r2', name: '华南' },
+            { type: '省区', id: 'p1', label: '江苏', parent: 'r1', name: '华东 / 江苏' },
+            { type: '省区', id: 'p2', label: '广东', parent: 'r2', name: '华南 / 广东' },
+          ],
           owners: window.owners,
           revision: window.revision,
           defaults: window.packageOwners,
@@ -80,6 +86,12 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
         window.revision++;
         return { owners: window.owners, revision: window.revision, defaults: window.packageOwners };
       }
+      if (input.op === 'scope-options')
+        return [
+          { type: '分仓', name: '杭州分仓', id: 'HZ' },
+          { type: '基地', name: '华东', id: '华东' },
+          { type: '品类', name: '汤圆', id: '汤圆' },
+        ];
       if (input.op === 'agents')
         return [
           { id: 'gea-html-inventory-apsplan', name: '产销协同Agent' },
@@ -256,7 +268,7 @@ test('mixed recipients survive tab changes, save and reopening the task', async 
   await page.getByLabel('飞书接收人', { exact: true }).fill('张慧丽');
   await page.getByRole('button', { name: /张慧丽 · 10008732/ }).click();
   await page.getByRole('tab', { name: '通知负责人' }).click();
-  await page.getByRole('tab', { name: '检测任务' }).click();
+  await page.getByRole('tab', { name: '指标预警' }).click();
   await expect(automatic).toBeChecked();
   await expect(page.getByRole('button', { name: '移除接收人 张慧丽' })).toBeVisible();
   await page.getByRole('button', { name: '保存检测任务', exact: true }).click();
@@ -440,4 +452,58 @@ test('人员搜索忽略过期响应，支持翻页、取消和无匹配时手�
   await page.getByLabel('工号').fill('10000099');
   await page.getByRole('button', { name: '保存责任关系' }).click();
   await expect(page.locator('tbody')).toContainText('手填姓名');
+});
+test('角色预警按人配置，组合维度回显，切换仅看已选不丢范围', async (t) => {
+  const page = await setup(t, 980);
+  page.setDefaultTimeout(4500);
+  await page.getByRole('tab', { name: '角色预警' }).click();
+  await page.getByRole('button', { name: '新增角色预警' }).click();
+  await page.getByLabel('姓名或 GEA 账号').fill('张');
+  await page.getByRole('button', { name: /张慧丽/ }).click();
+  await page.getByLabel('查找指标').fill('订单满足率');
+  await page.getByRole('checkbox', { name: '订单满足率', exact: true }).check();
+  await page.locator('.role-line select').first().selectOption('品类*基地');
+  await page.locator('.role-line select').nth(1).selectOption('汤圆');
+  await page.locator('.role-line select').nth(2).selectOption('华东');
+  await page.getByLabel('仅看已选').check();
+  await page.getByRole('button', { name: '保存角色预警' }).click();
+  await expect(page.locator('.role-config article')).toContainText('华东');
+  assert.deepEqual(await page.evaluate(() => window.savedTask.metrics[0].scope), {
+    品类: '汤圆',
+    基地: '华东',
+  });
+  await page.getByRole('button', { name: '修改' }).click();
+  await expect(page.locator('.role-line select').nth(1)).toHaveValue('汤圆');
+});
+test('省区只能在选定的大区下选择，切换大区时清空', async (t) => {
+  const page = await setup(t);
+  page.setDefaultTimeout(4000);
+  await page.getByRole('tab', { name: '通知负责人' }).click();
+  await page.getByRole('button', { name: '新增责任人' }).click();
+  await choose(page, '责任类型', '省区');
+  const province = page.locator('select[name=province]');
+  await expect(province).toBeDisabled();
+  await choose(page, '所属大区', '华东');
+  await choose(page, '省区', '江苏');
+  await choose(page, '所属大区', '华南');
+  await expect(province).toHaveValue('');
+  await expect(province.locator('option')).toHaveText(['请选择省区', '广东']);
+});
+
+test('只有一个维度时固定展示，允许选具体分仓，移除后重新勾选重置范围', async (t) => {
+  const page = await setup(t, 520);
+  page.setDefaultTimeout(4500);
+  await page.getByRole('tab', { name: '角色预警' }).click();
+  await page.getByRole('button', { name: '新增角色预警' }).click();
+  await page.getByLabel('查找指标').fill('分仓仓储费');
+  const item = page.getByRole('checkbox', { name: '分仓仓储费', exact: true });
+  await item.check();
+  const row = page.locator('.role-line');
+  await expect(row).toContainText('维度 · 分仓');
+  const select = row.locator('select');
+  await expect(select).toHaveCount(1);
+  await select.selectOption('HZ');
+  await item.uncheck();
+  await item.check();
+  await expect(select).toHaveValue('全部');
 });
