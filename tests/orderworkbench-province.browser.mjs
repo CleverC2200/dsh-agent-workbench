@@ -449,9 +449,67 @@ async function provinceRecovery(t, reasonFailures) {
   await expect(summary.locator('tbody tr')).toHaveCount(10);
   const pager = panel.locator('.wd-page').first();
   await expect(pager).toContainText('共 21 条');
-  await pager.getByLabel('第3页').click();
+  await expect(pager).toContainText('共 3 页');
+  const sizes = pager.getByRole('button', { name: '每页条数' });
+  const dimensions = (locator) =>
+    locator.evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      return [b.width, b.height, getComputedStyle(el).borderRadius];
+    });
+  assert.deepEqual(await dimensions(sizes), [120, 32, '8px']);
+  await sizes.click();
+  const sizeMenu = page.getByRole('listbox', { name: '每页条数' });
+  assert.deepEqual(await dimensions(sizeMenu), [120, 148, '12px']);
+  await expect(sizeMenu.getByRole('option')).toHaveText([
+    '10 条/页',
+    '20 条/页',
+    '50 条/页',
+    '100 条/页',
+  ]);
+  await expect(sizeMenu.locator('[aria-selected=true]')).toHaveText('10 条/页');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(summary.locator('tbody tr')).toHaveCount(20);
+  await expect(pager).toContainText('共 2 页');
+  await expect(panel.locator('.wd-page').nth(1).locator('.wd-size')).toHaveText('10 条/页');
+  await sizes.click();
+  await sizeMenu.getByRole('option', { name: '10 条/页', exact: true }).click();
+  await pager.locator('[aria-current]').click();
+  const entry = pager.getByLabel('输入页码');
+  await entry.fill('4');
+  await entry.press('Enter');
+  await expect(pager.getByRole('alert')).toHaveText('请输入 1–3 页');
+  await entry.fill('2');
+  await entry.press('Enter');
+  await expect(pager.locator('[aria-current]')).toHaveText('2');
+  await expect(pager.locator('[aria-current]')).not.toBeFocused();
+  await pager.getByLabel('上一页').click();
+  await pager.getByLabel('第 3 页').click();
   await expect(summary.locator('tbody tr')).toHaveCount(1);
   await expect(panel.locator('.wd-page').nth(1).locator('[aria-current]')).toHaveText('1');
+  const province = panel.getByRole('combobox', { name: '省区', exact: true });
+  await expect(page.locator('.wb-dimension-toolbar')).toHaveCSS('height', '58px');
+  await expect(summary.locator('thead tr').first()).toHaveCSS('height', '40px');
+  await expect(summary.locator('tbody tr').first()).toHaveCSS('height', '39px');
+  assert.deepEqual(await dimensions(panel.locator('.wd-combo').first()), [189, 36, '8px']);
+  assert.deepEqual(await dimensions(panel.getByLabel('定位表格')), [191, 34, '7px']);
+  await province.click();
+  await expect(province).toHaveAttribute('aria-expanded', 'true');
+  const choices = page.getByRole('listbox', { name: '省区', exact: true });
+  await expect(choices.locator('[aria-selected=true]')).toHaveText('全部省区');
+  await province.fill('测试省区1');
+  await expect(choices.getByRole('option', { name: '测试省区10', exact: true })).toHaveCount(1);
+  await choices.getByRole('option', { name: '测试省区1', exact: true }).click();
+  await expect(summary.locator('tbody tr')).toHaveCount(1);
+  await expect(summary.locator('tbody tr td').first()).toHaveText('测试省区1');
+  await province.click();
+  await expect(choices.locator('[aria-selected=true]')).toHaveText('测试省区1');
+  await province.press('Escape');
+  await expect(choices).toHaveCount(0);
+  await panel.getByRole('button', { name: '重置', exact: true }).click();
+  await panel.getByLabel('定位表格').click();
+  await expect(page.getByRole('listbox', { name: '定位表格' }).getByRole('option')).toHaveCount(6);
+  await page.keyboard.press('Escape');
   await panel.locator('#wd-region').fill('华中');
   await panel.locator('#wd-province').fill('湖南');
   await expect(panel.locator('tbody tr')).toHaveCount(6);
@@ -474,6 +532,9 @@ async function provinceRecovery(t, reasonFailures) {
   await summary.getByRole('button', { name: /本期订单满足率/ }).click();
   const dialog = page.locator('.wd-dialog');
   await expect(dialog.locator('tbody tr')).toHaveCount(10);
+  assert.equal((await dialog.boundingBox()).width, 1060);
+  assert.deepEqual(await dimensions(dialog.locator('.wd-search')), [232, 36, '10px']);
+  await expect(dialog.locator('select,datalist')).toHaveCount(0);
   await expect(dialog.locator('.wd-page')).toContainText('共 12 条');
   if (reasonFailures === 2) {
     await page.waitForFunction(() => window.drillWaiters?.length === 2);
@@ -492,7 +553,29 @@ async function provinceRecovery(t, reasonFailures) {
   });
   await expect(dialog.locator('.wd-export')).toBeEnabled();
   await expect(dialog.locator('tbody tr')).toHaveCount(2);
-  await expect(dialog.locator('tbody tr').first().locator('td').last()).toHaveText('+0.00%');
+  await expect(dialog.locator('tbody tr').first().locator('td').last()).toHaveText('↓ 0.00');
+  await dialog.getByRole('button', { name: '每页条数' }).click();
+  await expect(dialog.getByRole('listbox', { name: '每页条数' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  const category = dialog.getByRole('combobox', { name: '品类' });
+  await category.click();
+  await category.press('ArrowDown');
+  await category.press('Enter');
+  await expect(category).toHaveValue('面点');
+  const material = dialog.getByRole('combobox', { name: '物料组' });
+  await material.fill('不存在的组');
+  await expect(dialog.getByText('暂无匹配选项')).toBeVisible();
+  await expect(dialog.locator('.wd-export')).toBeDisabled();
+  await material.press('Escape');
+  await expect(dialog).toBeVisible();
+  await category.fill('面');
+  await expect(material).toHaveValue('');
+  await dialog.locator('.wd-search input').fill('产品0');
+  await expect(dialog.locator('tbody tr')).toHaveCount(1);
+  await dialog.getByLabel('清空搜索').click();
+  await expect(dialog.locator('tbody tr')).toHaveCount(10);
+  await dialog.getByRole('button', { name: '重置' }).click();
   await dialog.locator('#wd-filter-1').fill('包子');
   await expect(dialog.locator('tbody tr')).toHaveCount(6);
   await dialog.locator('[data-sort]').first().click();
@@ -516,9 +599,47 @@ async function provinceRecovery(t, reasonFailures) {
   await summary.getByRole('button', { name: /本期改单率/ }).click();
   await expect(dialog.locator('tbody tr')).toContainText('长沙组');
   await expect(dialog.locator('tbody tr')).toContainText('示例客户');
+  assert.equal((await dialog.boundingBox()).width, 1136);
+  assert.deepEqual(await dimensions(dialog.locator('.wd-search')), [176, 36, '10px']);
+  assert.deepEqual(await dimensions(dialog.locator('.wd-combo').first()), [155, 36, '10px']);
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 720, height: 720 });
+  const reset = await panel.locator('.wd-reset').boundingBox();
+  const locate = await panel.locator('.wd-jump').boundingBox();
+  assert.ok(locate.y >= reset.y + reset.height);
+  await expect(dialog).toHaveCSS('padding-left', '24px');
+  await expect(dialog.locator('h2')).toHaveCSS('font-size', '18px');
+  await expect(dialog.locator('.wd-filters')).toHaveCSS('height', '80px');
+  assert.deepEqual(await dimensions(dialog.locator('.wd-search')), [160, 36, '10px']);
+  await page.setViewportSize(desktop);
+  await dialog.getByLabel('搜索客户名称或编码').fill('C11');
+  await expect(dialog.getByLabel('清空搜索')).toBeVisible();
+  await dialog.getByLabel('清空搜索').click();
+  await expect(dialog.getByRole('combobox')).toHaveCount(3);
+  await dialog.getByRole('combobox', { name: '销售组' }).click();
+  await expect(dialog.getByRole('option', { name: '长沙组' })).toBeVisible();
+  await dialog.getByRole('option', { name: '长沙组' }).click();
+  await expect(dialog.locator('tbody tr')).toHaveClass('wd-match');
+  await dialog.getByRole('combobox', { name: '销售组' }).click();
+  await expect(dialog.getByRole('option', { selected: true })).toHaveText('长沙组');
+  await dialog.getByRole('option', { name: '全部销售组' }).click();
+  await expect(dialog.getByRole('combobox', { name: '销售组' })).toHaveValue('');
   await dialog.getByLabel('关闭').click();
   await page.locator('#wbDimensionAnalysis').click();
   await expect(dialog.locator('[data-rank]')).toHaveCount(5);
+  await expect(dialog).toHaveCSS('width', '1110px');
+  await expect(dialog.locator('.wd-summary b')).toHaveText(['达成概览', '下钻发现']);
+  await expect(dialog.locator('.wd-action b')).toHaveText(['优先关注', '原因待核实', '改善建议']);
+  await expect(dialog.locator('.wd-period')).toContainText('至');
+  await expect(dialog.locator('tbody tr').first()).toHaveCSS('height', '44px');
+  await expect(dialog.locator('.wd-tabs [aria-pressed=true]')).toHaveCSS('height', '50px');
+  await dialog.getByLabel('分析周期').click();
+  await expect(dialog.getByRole('listbox', { name: '分析周期' }).getByRole('option')).toHaveText([
+    '本期月累计',
+    '本周',
+  ]);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
   await expect(dialog.locator('[data-rank]').first()).toContainText('SKU11');
   await dialog.locator('[data-rank]').first().click();
   await expect(dialog.locator('tbody tr')).toHaveCount(1);
@@ -526,6 +647,7 @@ async function provinceRecovery(t, reasonFailures) {
   await dialog.getByRole('button', { name: /AI 分析当前指标/ }).click();
   await page.waitForFunction(() => window.drillDraft);
   const prompt = await page.evaluate(() => window.drillDraft);
+  assert.match(prompt, /"周期":"\d{4}-\d{2}-\d{2} 至 \d{4}-\d{2}-\d{2}"/);
   assert.match(prompt, /TOP5/);
   assert.match(prompt, /SKU11/);
   assert.doesNotMatch(prompt, /SKU12/);
@@ -556,7 +678,7 @@ async function provinceRecovery(t, reasonFailures) {
   assert.equal(changes[1].previous_start, '2026-10-12');
   assert.equal(changes[1].year_start, '2025-10-20');
   await dialog.getByLabel('关闭').click();
-  await panel.locator('.wd-filters button').click();
+  await panel.locator('.wd-filters .wd-reset').click();
   const deliveryReads = await page.evaluate(() => window.deliveryReads);
   assert.equal(deliveryReads.length, reasonFailures === 2 ? 3 : 2);
   assert.equal(
@@ -644,7 +766,7 @@ async function provinceRecovery(t, reasonFailures) {
       .nth(6),
   ).toHaveText('2');
   assert.equal(await page.evaluate(() => window.provinceReads), reads);
-  await panel.locator('.wd-filters button').click();
+  await panel.locator('.wd-filters .wd-reset').click();
   await expect(panel.locator('table').nth(1).locator('thead tr')).toHaveCount(1);
   await expect(panel.locator('table').nth(5).locator('thead tr')).toHaveCount(2);
   assert.deepEqual(await page.evaluate(() => window.deliveryReads), deliveryReads);
@@ -695,12 +817,22 @@ async function provinceRecovery(t, reasonFailures) {
   await expect(tab).toBeFocused();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   await page.setViewportSize({ width: 1000, height: 1000 });
-  assert.ok(
-    await panel
-      .locator('.wb-performance-table-wrap')
-      .nth(3)
-      .evaluate((element) => element.scrollWidth > element.clientWidth),
-  );
+  const frozen = await panel
+    .locator('.wb-performance-table-wrap')
+    .nth(3)
+    .evaluate((wrap) => {
+      const columns = [...wrap.querySelectorAll('thead [data-frozen-column]')];
+      const left = () => columns.map((cell) => cell.getBoundingClientRect().left);
+      const before = left();
+      wrap.scrollLeft = 100;
+      const result = { before, after: left(), scroll: wrap.scrollLeft };
+      wrap.scrollLeft = 0;
+      return result;
+    });
+  assert.ok(frozen.scroll > 0);
+  assert.equal(frozen.before.length, 2);
+  assert.deepEqual(frozen.after, frozen.before);
+  assert.equal(frozen.after[1] - frozen.after[0], 160);
   assert.equal(await page.evaluate(() => window.savedWrites), 0);
   await expect(
     panel.getByRole('heading', { name: '省区未达成项：原因分析与改善措施' }),

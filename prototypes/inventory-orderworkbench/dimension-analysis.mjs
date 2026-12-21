@@ -1,3 +1,12 @@
+import {
+  bindField,
+  bindSelect,
+  clearField,
+  closeChoices,
+  field,
+  matchesField,
+  paginate,
+} from './dimension-controls.mjs';
 import { achievementWorkbook } from './achievement-workbook.mjs';
 import { saveAchievementFile } from './achievement-export.mjs';
 import { freezePerformanceColumns } from './frozen-columns.mjs';
@@ -38,12 +47,12 @@ const quantities = [
 ];
 const impactLabels = ['改单量', '作废量', '缺货量', '未准交', '60天以上库存量', '当前库存量'];
 const checks = [
-  '对照客户调整记录与备货时间，复核大额改单。',
-  '核对客户取消、缺货及交期记录，优先确认大额作废原因。',
-  '核对缺货行、可调拨库存与到货时间，优先跟进缺口较大的商品。',
-  '核对承诺交期、出库及签收时间，先确认待判定执行单。',
-  '核查超龄批次的出入库记录，评估调拨及优先出库安排。',
-  '对照库存、销售计划与调拨计划，复核需求变化。',
+  ['对照客户调整记录与备货时间。', '复核大额改单。'],
+  ['核对客户取消、缺货及交期记录。', '优先确认大额作废原因。'],
+  ['核对缺货行、可调拨库存与到货时间。', '优先跟进缺口较大的商品。'],
+  ['核对承诺交期、出库及签收时间。', '先确认待判定执行单。'],
+  ['核查超龄批次的出入库记录。', '评估调拨及优先出库安排。'],
+  ['对照库存、销售计划与调拨计划。', '复核需求变化。'],
 ];
 const byId = (id) => document.getElementById(id);
 const amount = (x) =>
@@ -62,88 +71,22 @@ const pageSlice = (rows, p) => {
   p.page = Math.min(max, Math.max(1, p.page));
   return rows.slice((p.page - 1) * p.size, p.page * p.size);
 };
-function paginate(nav, count, p, render) {
-  const max = Math.max(1, Math.ceil(count / p.size));
-  const button = (n, label, title) =>
-    '<button type="button" aria-label="' +
-    title +
-    '" data-page="' +
-    n +
-    '" ' +
-    (n === p.page ? 'aria-current="page"' : '') +
-    (n < 1 || n > max ? ' disabled' : '') +
-    '>' +
-    label +
-    '</button>';
-  let numbers = '';
-  for (let i = 1; i <= max; i++) {
-    if (i === 1 || i === max || Math.abs(i - p.page) <= 1 || max <= 5)
-      numbers += button(i, i, '第' + i + '页');
-    else if (i === 2 || i === max - 1) numbers += '…';
-  }
-  nav.innerHTML =
-    '<span>共 ' +
-    count +
-    ' 条</span><select aria-label="每页条数">' +
-    [10, 20, 50, 100]
-      .map(
-        (n) =>
-          '<option value="' +
-          n +
-          '" ' +
-          (n === p.size ? 'selected' : '') +
-          '>' +
-          n +
-          ' 条/页</option>',
-      )
-      .join('') +
-    '</select>' +
-    button(p.page - 1, '‹', '上一页') +
-    numbers +
-    button(p.page + 1, '›', '下一页') +
-    '<label>前往 <input type="number" aria-label="跳转页码" min="1" max="' +
-    max +
-    '" value="' +
-    p.page +
-    '"> 页</label>';
-  nav.onclick = (e) => {
-    const b = e.target.closest('[data-page]');
-    if (b) {
-      p.page = Number(b.dataset.page);
-      render();
-    }
-  };
-  nav.onchange = (e) => {
-    if (e.target.tagName === 'SELECT') {
-      p.size = Number(e.target.value);
-      p.page = 1;
-    } else p.page = Math.trunc(Number(e.target.value)) || 1;
-    render();
-  };
-  nav.onkeydown = (e) => {
-    if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur();
-  };
-}
-function field(id, name, placeholder) {
-  return (
-    '<input type="search" autocomplete="off" id="' +
-    id +
-    '" list="' +
-    id +
-    'Options" aria-label="' +
-    name +
-    '" placeholder="' +
-    placeholder +
-    '"><datalist id="' +
-    id +
-    'Options"></datalist>'
-  );
-}
-function options(input, values, esc) {
-  byId(input.id + 'Options').innerHTML = [...new Set(values.filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b, 'zh'))
-    .map((v) => '<option value="' + esc(v) + '"></option>')
-    .join('');
+const downloadIcon =
+  '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>';
+const closeIcon =
+  '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></svg>';
+const searchIcon =
+  '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>';
+const resetIcon =
+  '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11A8 8 0 1 1 5 17M4 5V11H10"/></svg>';
+const sparkIcon =
+  '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4Q11 13 19 14Q11 15 10 23Q9 15 1 14Q9 13 10 4Z M18 1V9M14 5H22"/></svg>';
+function detailText(r, column, size, text) {
+  if (column < size - 2) return text;
+  const amount = column === size - 2 ? r.previous : r.year;
+  if (!Number.isFinite(amount)) return text;
+  const change = text.replace(/(%|天)(?=\*?$)/, '');
+  return amount > 0 ? '↑ ' + change : '↓ ' + change.replace(/^\+/, '');
 }
 function resolveCell({ group, header }, weekly) {
   if (/环比|同比|笔数|数量|合计|作废\+改单/.test(header)) return;
@@ -234,24 +177,28 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
     scopes = [],
     provincePages = [],
     provinceInputs = ['', ''],
+    provinceExact = [false, false],
     request,
     report,
     filteredScopes = [];
   const sourceCache = new Map();
   const reset = () => {
     request?.abort();
+    closeChoices();
     hideHint();
     dialog.close();
     dialog.replaceChildren();
     sourceCache.clear();
     provincePages = [];
     provinceInputs = ['', ''];
+    provinceExact = [false, false];
     scopes = [];
     filteredScopes = [];
     report = undefined;
   };
   dialog.addEventListener('close', () => {
     if (!dialog.open) {
+      closeChoices(dialog);
       request?.abort();
       dialog.replaceChildren();
     }
@@ -274,6 +221,8 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
       const scope = scopeOf(kind, row);
       if (!scopes.some((s) => s.label === scope.label && s.base === scope.base)) scopes.push(scope);
       columns.forEach((column, j) => {
+        if (kind === 'province' && /同比|环比/.test(headings[j].header))
+          all[i].cells[j].classList.add('wd-delta');
         if (!column || !Number.isFinite(row[j]?.raw)) return;
         const cell = all[i].cells[j],
           b = document.createElement('button');
@@ -299,15 +248,27 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
   }
   function attach(tab, tables, renderRows) {
     hideHint();
+    closeChoices(panel);
     const next = tab.split('-')[0];
     if (kind !== next) {
       request?.abort();
       dialog.close();
     }
     kind = next;
+    panel.classList.toggle('wd-province-panel', kind === 'province');
     scopes = [];
     trigger.disabled = !facts()?.periods;
     const dom = [...panel.querySelectorAll('.wb-performance-table')];
+    for (const title of panel.querySelectorAll('.wb-performance-period > h3')) {
+      const hint = document.createElement('span');
+      hint.className = 'wd-legend';
+      hint.innerHTML =
+        '点击带下划线的数值查看明细<i></i><span aria-hidden="true" class="wd-ring"></span> 未达成';
+      const bar = document.createElement('div');
+      bar.className = 'wd-bar';
+      title.replaceWith(bar);
+      bar.append(title, hint);
+    }
     if (dom.length !== tables.length) return;
     if (kind !== 'province') {
       tables.forEach((table, i) => decorate(table, dom[i], i === 1));
@@ -318,16 +279,15 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
     filter.innerHTML =
       field('wd-province', '省区', '检索省区') +
       field('wd-region', '所属大区', '检索所属大区') +
-      mkButton('重置') +
-      '<span class="wd-hits"></span><select aria-label="定位表格"><option value="">快速定位表格</option>' +
-      tables.map((t, i) => '<option value="' + i + '">' + esc(t.title) + '</option>').join('') +
-      '</select>';
+      mkButton(resetIcon + '重置', 'wd-reset') +
+      '<div class="wd-locate"><span class="wd-hits"></span><button type="button" class="wd-size wd-jump" aria-label="定位表格"></button></div>';
     panel.prepend(filter);
     const inputs = [...filter.querySelectorAll('input')];
+    for (const input of inputs) input.insertAdjacentHTML('beforebegin', searchIcon);
     const geos = new Map(tables.flatMap((t) => t.rows.map(([r]) => [geoKey(r), r])));
     const entries = [...geos.values()];
     const match = (r, skip) =>
-      ['province', 'region'].every((key, i) => i === skip || includes(r[key], provinceInputs[i]));
+      ['province', 'region'].every((key, i) => i === skip || matchesField(inputs[i], r[key]));
     const draw = tables.map((table, i) => {
       const body = dom[i].tBodies[0],
         nav = document.createElement('nav');
@@ -354,37 +314,40 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
       return render;
     });
     const update = () => {
-      inputs.forEach((input, i) => {
-        input.value = provinceInputs[i];
-        options(
-          input,
-          entries.filter((r) => match(r, i)).map((r) => (i ? r.region : r.province)),
-          esc,
-        );
-      });
       filteredScopes = entries.filter((r) => match(r)).map((r) => scopeOf(kind, [r]));
-      filter.querySelector('span').textContent = '共 ' + filteredScopes.length + ' 个省区';
+      filter.querySelector('.wd-hits').textContent = '共 ' + filteredScopes.length + ' 个省区';
       trigger.disabled = !filteredScopes.length;
       draw.forEach((render) => render());
       freezePerformanceColumns(panel);
     };
-    filter.oninput = (e) => {
-      const i = inputs.indexOf(e.target);
-      if (i < 0) return;
-      provinceInputs[i] = inputs[i].value;
-      provincePages.forEach((p) => (p.page = 1));
-      update();
-    };
-    filter.querySelector('button').onclick = () => {
+    inputs.forEach((input, i) => {
+      input.value = provinceInputs[i];
+      if (provinceExact[i]) input.dataset.exact = '1';
+      bindField(
+        input,
+        () => entries.filter((r) => match(r, i)).map((r) => (i ? r.region : r.province)),
+        () => {
+          provinceInputs[i] = input.value;
+          provinceExact[i] = Boolean(input.dataset.exact);
+          provincePages.forEach((p) => (p.page = 1));
+          update();
+        },
+      );
+    });
+    filter.querySelector('.wd-reset').onclick = () => {
+      inputs.forEach(clearField);
       provinceInputs = ['', ''];
+      provinceExact = [false, false];
       provincePages.forEach((p) => (p.page = 1));
       update();
     };
-    filter.querySelector('select').onchange = (e) => {
-      if (e.target.value !== '')
-        dom[+e.target.value].closest('section').scrollIntoView({ block: 'start' });
-      e.target.value = '';
-    };
+    bindSelect(
+      filter.querySelector('.wd-jump'),
+      tables.map((t) => t.title),
+      -1,
+      (i) => dom[i].closest('section').scrollIntoView({ block: 'start' }),
+      '快速定位表格',
+    );
     update();
   }
   function analysisScopes() {
@@ -491,13 +454,17 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
     return { result, warnings };
   }
   function frame(title, tools = '') {
+    closeChoices();
+    dialog.className = 'wd-dialog' + (tools ? ' wd-detail' : ' wd-report');
     for (const key of ['firstMs', 'completeMs', 'failedMs']) delete dialog.dataset[key];
     dialog.innerHTML =
       '<div class="wd-head"><h2 id="wd-title">' +
       title +
       '</h2>' +
       tools +
-      '<button type="button" class="wd-close" autofocus aria-label="关闭">×</button></div><div class="wd-body"></div>';
+      '<button type="button" class="wd-close" autofocus aria-label="关闭">' +
+      closeIcon +
+      '</button></div><div class="wd-body"></div>';
     find('.wd-close').onclick = () => dialog.close();
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
@@ -532,8 +499,10 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
     const signal = begin();
     const body = frame(
       '<span>' + esc(scope.label) + '</span>' + displayMetric(metric) + '明细',
-      (fromReport ? mkButton('返回分析', 'wd-back') : '') + mkButton('导出明细', 'wd-export'),
+      (fromReport ? mkButton('返回分析', 'wd-back') : '') +
+        mkButton(downloadIcon + '导出明细', 'wd-export'),
     );
+    dialog.classList.add(isProduct(metric) ? 'wd-product' : 'wd-orders');
     if (fromReport) find('.wd-back').onclick = () => showReport();
     find('.wd-export').disabled = true;
     body.innerHTML = '<div class="wd-empty" role="status">正在读取明细…</div>';
@@ -605,40 +574,55 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
     }
   }
   function showTable(body, all, metric, week, scope, caption, warnings) {
-    const initialWarnings = warnings.length;
     const product = isProduct(metric),
       columns = drillColumns(metric, week),
       n = product ? 4 : 5;
     const p = pageState(),
       period = dates(facts().periods[week ? 'week' : 'month'], metric);
     const filterLabels = columns.slice(1, n - 1);
-    const hint = product ? '搜索品类、物料组或 SKU' : '搜索客户名称或编码';
+    const hint = product ? '搜索品类、物料组或 SKU' : '搜索客户名称';
+    const label = displayMetric(metric);
     body.innerHTML =
       '<div class="wd-meta">' +
       dimensions[kind] +
       (week ? '周度' : '月度') +
-      '达成　｜　' +
-      period +
-      (caption ? '　｜　' + (week ? '本周' : '本期') + ' <b>' + esc(caption) + '</b>' : '') +
-      '　｜　目标 ' +
+      '达成<i></i>' +
+      esc(period) +
+      (caption
+        ? '<i></i>' + (week ? '本周' : '本期') + esc(label) + '　<b>' + esc(caption) + '</b>'
+        : '') +
+      '<i></i>目标 ' +
       esc(metricTarget(metric, scope.base)) +
-      '</div><div class="wd-filters">' +
+      '</div>' +
+      '<div class="wd-filters"><div class="wd-fields">' +
       filterLabels.map((label, i) => field('wd-filter-' + i, label, '全部' + label)).join('') +
+      '</div><div class="wd-search">' +
+      searchIcon +
       '<input aria-label="' +
-      hint +
+      (product ? hint : '搜索客户名称或编码') +
       '" placeholder="' +
       hint +
       '" type="search">' +
-      mkButton('重置') +
-      '</div><div class="wd-grid"></div><nav class="wd-page" aria-label="明细分页"></nav><div class="wd-foot">环比、同比单位为' +
+      '<button type="button" class="wd-clear" aria-label="清空搜索" hidden>×</button></div>' +
+      mkButton('重置', 'wd-reset') +
+      '</div><div class="wd-grid"></div><nav class="wd-page" aria-label="明细分页"></nav>' +
+      '<div class="wd-foot">' +
+      (metric === '订单满足率' ? '缺货量单位为件<i></i>' : '') +
+      '环比、同比均为' +
+      esc(label) +
+      '变化，单位为' +
       (metric === '周转天数' ? '天' : '百分点') +
-      '。* 表示样本或暂算值。' +
-      (product ? '' : '客户名称和销售组取同期订单唯一归属，缺失或冲突时保留客户编码。') +
-      warnings.join('，') +
-      '</div>';
-    const filters = find('.wd-filters'),
-      inputs = [...filters.querySelectorAll('input')],
-      query = inputs.pop(),
+      '。' +
+      (all.some((r) => r.partial || r.previousPartial || r.yearPartial) || caption?.includes('*')
+        ? ' * 表示样本或暂算值。'
+        : '') +
+      (product ? '' : ' 客户名称和销售组取同期订单唯一归属，缺失或冲突时保留客户编码。') +
+      '<span class="wd-warnings">' +
+      esc(warnings.join('，')) +
+      '</span></div>';
+    const inputs = [...body.querySelectorAll('.wd-combo input')],
+      query = find('.wd-search input'),
+      clear = find('.wd-clear'),
       grid = find('.wd-grid');
     let j = columns.length - 3,
       dir = metricOrder(metric),
@@ -663,10 +647,11 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
                 : '') +
               '>' +
               label +
-              (j === i ? (dir === 1 ? ' ↑' : ' ↓') : ' ↕') +
+              (j === i ? '<span aria-hidden="true">' + (dir === 1 ? '↑' : '↓') + '</span>' : '') +
               '</button></th>',
         )
         .join('');
+      const active = !!query.value.trim() || inputs.some((el) => el.value.trim());
       grid.innerHTML =
         '<table><thead><tr>' +
         head +
@@ -674,7 +659,7 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
         pageSlice(rows, p)
           .map(
             (r) =>
-              '<tr>' +
+              (active ? '<tr class="wd-match">' : '<tr>') +
               rowsText(r, metric)
                 .map(
                   (v, i) =>
@@ -683,7 +668,7 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
                     '"' +
                     (i === columns.length - 3 && r.reason ? ' title="' + esc(r.reason) + '"' : '') +
                     '>' +
-                    esc(v) +
+                    esc(detailText(r, i, columns.length, v)) +
                     '</td>',
                 )
                 .join('') +
@@ -694,7 +679,9 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
         (rows.length
           ? ''
           : '<div class="wd-empty">' +
-            (all.length ? '未找到匹配数据，请尝试其他关键词。' : '当前授权范围和周期内暂无明细。') +
+            (all.length
+              ? '未找到匹配的' + (product ? '商品' : '客户') + '，请尝试其他关键词'
+              : '当前授权范围和周期内暂无明细。') +
             '</div>');
       grid.scrollTop = preserve ? top : 0;
       grid.scrollLeft = left;
@@ -716,16 +703,9 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
       p.page = 1;
       draw();
     };
+    const matches = (r, skip) => inputs.every((el, i) => i === skip || matchesField(el, r.path[i]));
     const filter = () => {
-      const matches = (r, skip) =>
-        inputs.every((el, i) => i === skip || includes(r.path[i], el.value));
-      inputs.forEach((input, i) =>
-        options(
-          input,
-          all.filter((r) => matches(r, i)).map((r) => r.path[i]),
-          esc,
-        ),
-      );
+      clear.hidden = !query.value.trim();
       rows = all.filter(
         (r) =>
           matches(r) &&
@@ -733,13 +713,25 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
       );
       sort();
     };
-    filters.oninput = (e) => {
-      const i = inputs.indexOf(e.target);
-      if (i >= 0) inputs.slice(i + 1).forEach((el) => (el.value = ''));
+    inputs.forEach((input, i) =>
+      bindField(
+        input,
+        () => all.filter((r) => matches(r, i)).map((r) => r.path[i]),
+        () => {
+          inputs.slice(i + 1).forEach(clearField);
+          filter();
+        },
+      ),
+    );
+    query.oninput = filter;
+    clear.onclick = () => {
+      query.value = '';
       filter();
+      query.focus();
     };
-    filters.querySelector('button').onclick = () => {
-      [...inputs, query].forEach((el) => (el.value = ''));
+    find('.wd-reset').onclick = () => {
+      inputs.forEach(clearField);
+      query.value = '';
       filter();
     };
     grid.onclick = (e) => {
@@ -771,11 +763,9 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
       }
     };
     filter();
-    const foot = find('.wd-foot'),
-      note = foot.textContent;
     return () => {
       draw(true);
-      foot.textContent = note + warnings.slice(initialWarnings).join('，');
+      find('.wd-warnings').textContent = warnings.join('，');
     };
   }
   function startReport() {
@@ -790,24 +780,10 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
   }
   function showReport() {
     const { list, index, week, metric } = report;
-    const body = frame(dimensions[kind] + '未达成分析');
+    const body = frame(sparkIcon + dimensions[kind] + '未达成分析');
     body.innerHTML =
-      '<div class="wd-filters"><select aria-label="分析对象">' +
-      list
-        .map(
-          (s, i) =>
-            '<option value="' +
-            i +
-            '" ' +
-            (i === index ? 'selected' : '') +
-            '>' +
-            esc(s.label) +
-            '</option>',
-        )
-        .join('') +
-      '</select><select aria-label="分析周期"><option>本期月累计</option><option ' +
-      (week ? 'selected' : '') +
-      '>本周</option></select></div><nav class="wd-tabs">' +
+      '<div class="wd-filters"><button type="button" class="wd-size wd-entity" aria-label="分析对象"></button>' +
+      '<button type="button" class="wd-size wd-when" aria-label="分析周期"></button><span class="wd-period"></span></div><nav class="wd-tabs">' +
       metrics[kind]
         .map(
           (i) =>
@@ -821,15 +797,19 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
         )
         .join('') +
       '</nav><div class="wd-rank"></div>';
-    const [entity, when] = body.querySelectorAll('select');
-    entity.onchange = () => {
-      report.index = +entity.value;
+    bindSelect(
+      find('.wd-entity'),
+      list.map((s) => s.label),
+      index,
+      (i) => {
+        report.index = i;
+        loadRank();
+      },
+    );
+    bindSelect(find('.wd-when'), ['本期月累计', '本周'], Number(week), (i) => {
+      report.week = i === 1;
       loadRank();
-    };
-    when.onchange = () => {
-      report.week = when.selectedIndex === 1;
-      loadRank();
-    };
+    });
     find('.wd-tabs').onclick = (e) => {
       const b = e.target.closest('[data-m]');
       if (!b) return;
@@ -881,6 +861,7 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
       signal = begin(),
       target = find('.wd-rank');
     target.innerHTML = '<div class="wd-empty" role="status">正在按完整明细计算 TOP5…</div>';
+    find('.wd-period').textContent = '';
     try {
       const { result, warnings } = await fetchPeriods(metric, week, scope, signal);
       signal.throwIfAborted();
@@ -893,32 +874,33 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
       const gapUnit = metric === '周转天数' ? '天' : '百分点',
         amountUnit = m === 3 ? '张' : '件';
       const period = dates(facts().periods[week ? 'week' : 'month'], metric);
+      find('.wd-period').textContent = period;
       const totalImpact = top.reduce((sum, r) => sum + impactValue(r), 0);
       const summary =
-        period +
-        '　' +
+        '<p><b>达成概览</b>' +
         rows.length +
         ' 个' +
         subject +
         '中，' +
         (rows.length - excluded) +
-        ' 个可排名，<b>' +
+        ' 个可排名，<strong>' +
         rows.filter((r) => r.failed && r.code && !r.partial).length +
-        ' 个未达成</b>。' +
+        ' 个未达成</strong>。' +
+        (excluded ? excluded + ' 个因样本、暂算或数据不足未参与排名。' : '') +
+        '</p>' +
         (top.length
-          ? '前 ' +
+          ? '<p><b>下钻发现</b>前 ' +
             top.length +
             ' 个' +
             subject +
             '合计' +
             impactLabels[m] +
-            ' ' +
+            ' <strong>' +
             amount(totalImpact) +
             ' ' +
             amountUnit +
-            '。'
-          : '') +
-        (excluded ? excluded + ' 个因样本、暂算或数据不足未参与排名。' : '');
+            '</strong>。</p>'
+          : '');
       const head = [
         '排名',
         subject,
@@ -937,19 +919,19 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
         top
           .map(
             (r, i) =>
-              '<tr><td>' +
+              '<tr><td><span class="wd-place">' +
               (i + 1) +
-              '</td><td><button type="button" class="wd-link" data-rank="' +
+              '</span></td><td><button type="button" class="wd-link" data-rank="' +
               i +
               '">' +
               esc(r.subject) +
-              '</button></td><td>' +
+              '</button></td><td class="wd-path">' +
               esc(r.path.join(' / ')) +
               '</td><td class="wd-risk">' +
               formatted(r.value, metric) +
               '</td><td>' +
               esc(r.target) +
-              '</td><td>' +
+              '</td><td class="wd-risk">' +
               (r.gap > 0 ? '+' : '') +
               r.gap.toFixed(2) +
               '</td><td>' +
@@ -971,7 +953,10 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
         ' · 未达成 TOP5 ' +
         subject +
         '</h3>' +
-        mkButton('查看全部明细', 'wd-all') +
+        mkButton(
+          '查看全部明细<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18L18 6M7 6H18V17"/></svg>',
+          'wd-all',
+        ) +
         '</div><div class="wd-grid">' +
         (lead
           ? table
@@ -980,7 +965,7 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
             '</div>') +
         '</div>' +
         (lead
-          ? '<div class="wd-summary"><b>优先关注</b>　' +
+          ? '<div class="wd-action"><p><b>优先关注</b>' +
             esc(lead.subject) +
             '，偏离目标 ' +
             Math.abs(lead.gap).toFixed(2) +
@@ -991,14 +976,17 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
             ' ' +
             amount(impactValue(lead)) +
             amountUnit +
-            '。<br><b>建议核查</b>　' +
-            checks[m] +
-            '</div>'
+            '。</p><p><b>原因待核实</b>' +
+            checks[m][0] +
+            '</p><p><b>改善建议</b>' +
+            checks[m][1] +
+            '</p></div>'
           : '') +
-        '<div class="wd-foot">按目标偏差排序，同等偏差按影响量排序。点击名称查看明细。' +
+        '<div class="wd-foot"><span>按目标偏差排序，同等偏差按影响量排序。点击名称查看明细。' +
         warnings.join('，') +
-        '</div>' +
-        mkButton('✦ AI 分析当前指标', 'wd-draft');
+        '</span>' +
+        mkButton(sparkIcon + 'AI 分析当前指标', 'wd-draft') +
+        '</div>';
       find('.wd-all').onclick = () => open({ metric, week, scope, fromReport: true });
       for (const b of target.querySelectorAll('[data-rank]')) {
         const row = top[+b.dataset.rank];
@@ -1073,6 +1061,7 @@ export function createDimensionAnalysis({ facts, esc, toast, send, notes }) {
     dialog.close();
     send(text);
   }
+  trigger.innerHTML = sparkIcon + '未达成分析';
   trigger.onclick = startReport;
   return { attach, reset, draftAll };
 }
