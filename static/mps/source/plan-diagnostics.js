@@ -70,7 +70,7 @@ export function attachPlanReport(
     const records = labels.get(pair(row.base, row.code)) ?? [];
     const sourceMonth = records.length ? transferSnapshot.period : '';
     const tags = [...new Set(records.map((item) => item.transfer_tag?.trim()).filter(Boolean))];
-    const retired = tags.length === 1 && tags[0] === '下市品';
+    const retired = row.delisted;
     const own = resolveResources(row.month, row.base, row.code);
     const paths = transferSupplyPaths(sources.transferRoutes, row.month, row.code, row.base);
     const donorBases = [...paths.keys()];

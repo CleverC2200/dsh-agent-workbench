@@ -3822,6 +3822,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         }),
       ),
     );
-    return h(Provider, { draft }, content);
+    return h(Provider, { draft, relations: currentRelations }, content);
   };
 }

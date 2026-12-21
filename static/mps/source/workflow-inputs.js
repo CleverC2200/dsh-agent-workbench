@@ -1,7 +1,7 @@
 import { seriesRatios } from './source-ratios.js';
 import { delistedReportIssues } from './delisted-report.js';
 import { historyMonthOffset } from './category-history-periods.js';
-import { excludedCategory, canonicalBaseName, latestTransferSnapshot } from './relations.js';
+import { excludedCategory, canonicalBaseName, skuTagIndex } from './relations.js';
 import {
   excludedProductCodes,
   sourceDimensions,
@@ -525,19 +525,9 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
     windowRead?.status === 'failed' &&
     !(draft.historyWindow?.periods ?? []).some((period) => period.error);
   const windowUnread = !windowRead || ['loading', 'unread'].includes(windowRead.status);
-  const transfers = latestTransferSnapshot(relationSources?.transfers ?? []).rows;
-  const transferLabels = Map.groupBy(transfers, (row) =>
-    JSON.stringify([canonicalBaseName(row.target_base), text(row.material_code)]),
-  );
-  const retired = new Set(
-    [...transfers, ...(draft.productRaw ?? [])]
-      .filter((row) => text(row.transfer_tag) === '下市品')
-      .map((row) =>
-        rowKey({ base: canonicalBaseName(row.target_base), code: text(row.material_code) }),
-      ),
-  );
+  const { delistedSources } = skuTagIndex(draft.productRaw, relationSources?.transfers);
   const eligibleException = (row) =>
-    !omittedCodes.has(row.code) && !retired.has(rowKey(row)) && !excludedCategory(row);
+    !omittedCodes.has(row.code) && !delistedSources.has(rowKey(row)) && !excludedCategory(row);
   const recentHistory = new Map();
   const firstMonth = historyMonthOffset(draft.month, -3);
   for (const period of windowUnread || windowFailure ? [] : (draft.historyWindow?.periods ?? [])) {
@@ -562,15 +552,9 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
   }
   const stockBySku = validShipment ? Map.groupBy(shipmentSnapshot.rows ?? [], rowKey) : null;
   const delistedProducts = products.flatMap((product) => {
-    const tags = [
-      ...new Set(
-        (transferLabels.get(rowKey(product)) ?? [])
-          .map((row) => text(row.transfer_tag))
-          .filter(Boolean),
-      ),
-    ];
-    if (tags.length !== 1 || tags[0] !== '下市品') return [];
-    const stock = stockBySku?.get(rowKey(product))?.[0];
+    const key = rowKey(product);
+    if (!delistedSources.has(key)) return [];
+    const stock = stockBySku?.get(key)?.[0];
     const average = validShipment
       ? number(stock?.rawAverage === undefined ? stock?.average : stock.rawAverage)
       : null;
@@ -811,6 +795,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
   result.inventoryMovements = inventoryMovements;
   const movementByIdentity = new Map(inventoryMovements.map((row) => [inventoryKey(row), row]));
   for (const row of result.rows) {
+    if (row.delisted) row.delistedSourceTable = delistedSources.get(rowKey(row));
     row.importedDemand = imports.get(inventoryKey(row)) ?? null;
     const movement = movementByIdentity.get(inventoryKey(row));
     if (movement) {
@@ -927,6 +912,7 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
     };
     result.plan = solveMpsPlan(planInput);
     for (const row of result.plan.rows) {
+      if (row.delisted) row.delistedSourceTable = delistedSources.get(rowKey(row));
       row.openingInventorySource =
         row.openingInventory === null
           ? ''

@@ -103,6 +103,26 @@ export function canonicalBaseName(value) {
   const name = text(value).replace(/基地$/, '');
   return { 四川: '西南', 广州: '华南', 湖州: '华东' }[name] ?? name;
 }
+export function skuTagIndex(products, transfers) {
+  const delistedSources = new Map();
+  const newProducts = new Set();
+  const key = (row) =>
+    JSON.stringify([canonicalBaseName(row.target_base), text(row.material_code)]);
+  function apply(rows, source) {
+    const tagged = rows.filter((row) => text(row.transfer_tag));
+    for (const [id, group] of Map.groupBy(tagged, key)) {
+      const tags = group.map((row) => text(row.transfer_tag));
+      if (tags.includes('新品')) newProducts.add(id);
+      if (tags.every((tag) => tag === '下市品' || tag === '预下市(处理库存)'))
+        delistedSources.set(id, source);
+      else delistedSources.delete(id);
+    }
+  }
+  apply(products ?? [], 'ai_db.agents_dim_product_list_mi');
+  apply(latestTransferSnapshot(transfers ?? []).rows, 'ai_db.agents_dim_transfer_direction_mi');
+  return { delistedSources, newProducts };
+}
+
 export const physicalTunnelKey = (base, unit, tunnel) => JSON.stringify([base, unit, tunnel]);
 export function tunnelCapacityConflicts(tunnels, skus) {
   const values = (rows, field) => [

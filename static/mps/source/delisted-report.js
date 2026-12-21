@@ -14,6 +14,7 @@ export function delistedReportIssues(rows, context) {
         demand: row.demand,
         blocking: false,
       };
+      const tagSource = row.delistedSourceTable ?? 'ai_db.agents_dim_transfer_direction_mi';
       const issues = [];
       if (row.automaticDemandStopped)
         issues.push({
@@ -25,8 +26,7 @@ export function delistedReportIssues(rows, context) {
             row.month === context.month
               ? `当月原系统拆分需求${row.shipmentReference ?? '待补'}保留为发货参考，自动新增需求、补货和预计发货均按0计算`
               : `预计发货和库存消耗均按0计算，期末库存${row.projectedClosing ?? '待补'}`,
-          sourceTable:
-            'ai_db.agents_dim_transfer_direction_mi / ai_db.agents_scm_stock_detail_d / 原需求拆分',
+          sourceTable: `${tagSource} / ai_db.agents_scm_stock_detail_d / 原需求拆分`,
           sourceFields: 'transfer_tag / avg_30d_send / 原系统拆分需求',
           action:
             '停止自动新增需求和补货。第二步已含生产及在途入库通过期初承接，本地已确认的后续生产入库、在途和调拨按月份入账；缺确认保留待补，明确0才表示无计划',
@@ -38,7 +38,7 @@ export function delistedReportIssues(rows, context) {
           rawValue: row.delistedDemandAdjustment,
           calculationValue: 0,
           reason: `人工修正原值${row.delistedDemandAdjustment}件，因已下市，试算需求和发货按0计算`,
-          sourceTable: '当前评估版本人工基地SKU修正 / ai_db.agents_dim_transfer_direction_mi',
+          sourceTable: `当前评估版本人工基地SKU修正 / ${tagSource}`,
           sourceFields: 'adjustments.quantities / transfer_tag',
           action: '查看人工修正原值和历史。',
         });
