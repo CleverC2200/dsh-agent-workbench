@@ -581,7 +581,6 @@
 .sales-plan-replenishment-table [data-column='name'] {
   inset-inline-start: var(--sales-plan-sku-width, 88px);
 }
-.sales-plan-replenishment-table tr > :last-child,
 .sales-plan-has-row-actions > table > thead th:last-child,
 .sales-plan-has-row-actions > table > tbody > tr:has(.sales-plan-row-action) > td:last-child {
   position: sticky;
@@ -590,10 +589,7 @@
   background: var(--sales-surface);
   box-shadow: -1px 0 0 var(--sales-border);
 }
-.sales-plan-replenishment-table
-  thead
-  tr
-  > :is(:last-child, [data-column='sku'], [data-column='name']),
+.sales-plan-replenishment-table thead tr > :is([data-column='sku'], [data-column='name']),
 .sales-plan-has-row-actions > table > thead th:last-child {
   background: var(--sales-muted-surface);
 }
@@ -1446,38 +1442,117 @@
   }
 }
 
+.sales-plan-readout {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 .sales-plan-turnover .sales-plan-metric {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
+  display: grid;
   min-width: 0;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto 1fr;
+  gap: 5px;
 }
 .sales-plan-turnover .sales-plan-value {
-  overflow-wrap: anywhere;
-  white-space: normal;
-  font-size: clamp(18px, 2vw, 28px);
+  font-size: clamp(19px, 2.1vw, 28px);
+  margin: 0;
+  white-space: nowrap;
+}
+.sales-plan-turnover .sales-plan-metric:not(:last-child) .sales-plan-value {
+  color: #098354;
 }
 .sales-plan-bars {
-  display: grid;
-  gap: 6px;
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
   list-style: none;
-  margin: 0;
+  font-size: 11px;
   padding: 0;
-  font-size: 12px;
+  margin: 0;
+  min-width: 0;
 }
 .sales-plan-bars li {
+  flex: 1;
   display: grid;
-  grid-template-columns: minmax(4em, 1fr) minmax(12px, 2fr) auto;
-  align-items: center;
-  gap: 6px;
+  min-width: 0;
+  text-align: center;
+  gap: 3px;
   overflow-wrap: anywhere;
 }
 .sales-plan-bars i {
+  width: 100%;
+  border-radius: 3px 3px 0 0;
+  background: #f18a85;
+}
+.sales-plan-bars[data-kind='forecast'] i {
+  background: #82bba3;
+}
+.sales-plan-bars[data-kind='target'] i {
+  background: #f5afb3;
+}
+.sales-plan-bars li span:last-child {
+  font-size: 11px;
+  line-height: 1.3;
+  min-height: 2.6em;
+}
+.sales-plan-bars li span:first-child {
+  white-space: nowrap;
+}
+.sales-plan-bars:has(li:nth-child(6)) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(38px, 1fr));
+}
+@container (min-width:1100px) {
+  .sales-plan-turnover .sales-plan-metric:has(.sales-plan-bars li):not(:has(li:nth-child(4))) {
+    grid-template-columns: minmax(108px, 1fr) minmax(106px, 1fr);
+    grid-template-rows: 1fr 1fr;
+  }
+  .sales-plan-turnover .sales-plan-metric:not(:has(li:nth-child(4))) .sales-plan-metric-caption {
+    align-self: end;
+  }
+  .sales-plan-turnover .sales-plan-value {
+    align-self: start;
+  }
+  .sales-plan-turnover .sales-plan-metric:not(:has(li:nth-child(4))) .sales-plan-bars {
+    grid-column: 2;
+    grid-row: 1/3;
+    align-self: end;
+  }
+}
+.sales-plan-warehouse dl div {
+  padding: 4px;
+}
+.sales-plan-warehouse summary {
+  color: var(--sales-brand);
+  font-weight: 650;
+  list-style: none;
+}
+.sales-plan-order + .sales-plan-order {
+  --sales-ring-fill: var(--sales-warning-ring-fill);
+  --sales-ring-track: var(--sales-warning-ring-track);
+}
+.sales-plan-risk[data-tone='severe'] {
+  background: #fffafb;
+}
+.sales-plan-risk .sales-risk-label {
+  align-self: flex-start;
+  white-space: nowrap;
+  font-weight: 700;
+}
+.sales-plan-risk-number small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--sales-body);
+}
+.sales-plan-risk > .sales-plan-note strong {
+  display: inline;
+}
+.sales-plan-metric small.sales-plan-note {
   display: block;
-  height: 8px;
-  border-radius: 4px;
-  background: var(--ui-accent, #ce1535);
+  white-space: normal;
 }
 .sales-plan-risk[data-tone='severe'] {
   --risk-fg: #b01732;
@@ -1528,6 +1603,8 @@
 .sales-plan-table > table > tbody > tr:focus-within > td {
   background: var(--sales-surface);
 }
+.sales-plan-table .sales-plan-status[data-risk='缺口'],
+.sales-plan-table .sales-plan-status[data-risk='滞库'],
 .sales-plan-table .sales-plan-status[data-risk='严重'],
 .sales-plan-table .sales-plan-status[data-risk='缺货'] {
   color: #a31024;
@@ -1576,4 +1653,104 @@
     overflow: visible;
     text-overflow: clip;
   }
+}
+.sp-bulk,
+.sp-options,
+.sales-plan-table-tools label:has(input[type='checkbox']),
+.sp-bulk label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sales-plan-dashboard .sp-bulk {
+  border: 0;
+  border-block-start: 1px solid var(--sales-border);
+  margin: 0;
+  padding: 9px 14px;
+  font-size: 13px;
+  min-inline-size: 0;
+}
+.sp-bulk legend {
+  float: inline-start;
+  padding-inline-end: 12px;
+}
+.sp-bulk [role='alert'] {
+  color: var(--sales-brand);
+}
+.sales-plan-dashboard .sp-options {
+  background: #f6f7f9;
+  border-radius: 10px;
+  padding: 3px;
+}
+.sales-plan-dashboard .sp-options button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sales-plan-dashboard .sp-options [aria-pressed='true'] {
+  color: var(--sales-brand);
+  background: white;
+  box-shadow: 0 1px 4px #151b291a;
+}
+.sales-plan-dashboard [role='tabpanel'] input[type='checkbox'] {
+  accent-color: var(--sales-brand);
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  min-width: 16px;
+}
+.sales-plan-dashboard
+  .sales-plan-orders-table
+  > table
+  > tbody
+  > tr
+  > td:is(:nth-child(2), :nth-child(3), :nth-child(4)),
+.sales-plan-dashboard .sales-plan-age-table [data-column]:nth-child(-n + 7) {
+  text-align: left;
+}
+.sales-plan-dashboard [role='tabpanel'] :focus-visible {
+  outline: 2px solid var(--sales-brand);
+  outline-offset: 2px;
+}
+@media (max-width: 700px) {
+  .sales-plan-dashboard .sales-plan-replenishment-table [data-column='name'],
+  .sales-plan-dashboard .sales-plan-replenishment-table tr > :last-child {
+    position: static;
+  }
+  .sales-plan-dashboard .sales-plan-table-tools .sales-plan-filter {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
+.sp-restock-options {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--sales-border);
+}
+.sales-plan-replenishment-table > table > tbody > tr > td[data-column='name'] {
+  min-width: 10em;
+}
+.sales-plan-dashboard
+  .sales-plan-replenishment-table
+  > table
+  > thead
+  th:is([data-column='name'], [data-column='sku']) {
+  z-index: 4;
+}
+.sales-plan-dashboard .sales-plan-orders-table > table > thead th:nth-child(-n + 4) {
+  text-align: left;
+}
+.sales-plan-dashboard .sales-plan-orders-table > table > thead th:first-child {
+  text-align: center;
 }

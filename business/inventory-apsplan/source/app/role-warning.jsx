@@ -1,3 +1,6 @@
+import { RoleCards, RoleTable, viewOf, ViewSwitch } from './role-overview.jsx';
+import { monitorScheduleLabel } from './role-schedule.js';
+import { RoleHistory } from './role-history.jsx';
 import React, { useState, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -6,15 +9,10 @@ import {
   warningDetectionScopes,
   warningScopeError,
 } from '../../../shared/warning-metrics.mjs';
-import { warningTime } from './warning-time.js';
 import './role-warning.css';
 
 const catalog = warningMetricNames.map(warningMetricInfo);
 const kinds = { 基地: 'product', 品类: 'product', 大区: 'region', 省区: 'region', 分仓: 'branch' };
-const scopeText = (m) =>
-  Object.entries(m.labels ?? m.scope)
-    .map(([d, label]) => d + ' · ' + label)
-    .join(' × ');
 const metricRow = (name, dimension) => ({
   metricName: name,
   dimension,
@@ -60,6 +58,7 @@ function Person({ api, recipient, select, disabled }) {
   return (
     <fieldset>
       <legend>接收人</legend>
+      <small className="rw-note">同一接收人只能设置一次，停用后仍保留</small>
       {recipient ? (
         <>
           <strong>
@@ -67,7 +66,7 @@ function Person({ api, recipient, select, disabled }) {
           </strong>
           {!disabled && (
             <button type="button" onClick={() => select(null)}>
-              重新选择
+              更换
             </button>
           )}
         </>
@@ -154,6 +153,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
   const update = (value) => change({ ...schedule, ...value });
   return (
     <form
+      className="rw-form"
       aria-label="角色预警配置"
       onSubmit={(e) => {
         e.preventDefault();
@@ -167,7 +167,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
         });
       }}
     >
-      <h3>{task ? '修改' : '新增'}角色预警</h3>
+      <h3 className="rw-hidden">{task ? '修改' : '新增'}角色预警</h3>
       <Person api={api} disabled={!!task} recipient={person} select={choose} />
       {duplicate && (
         <button type="button" onClick={() => edit(duplicate)}>
@@ -175,19 +175,24 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
         </button>
       )}
       <fieldset>
-        <legend>检测指标 · 已选 {rows.length}</legend>
-        {supported && (
-          <small>仅可选择已接入取数核验的指标。保存时校验接收人的 GEA 数据权限。</small>
-        )}
+        <legend>
+          检测指标{' '}
+          <small>
+            已选 {rows.length} / {catalog.length}
+          </small>
+        </legend>
         <search>
-          <label>
-            查找指标
-            <input type="search" value={keyword} onChange={(e) => search(e.target.value)} />
-          </label>
-          <label>
+          <label className="rw-only">
             <input type="checkbox" checked={selected} onChange={(e) => only(e.target.checked)} />
             仅看已选
           </label>
+          <input
+            aria-label="查找指标"
+            type="search"
+            placeholder="搜索指标名称"
+            value={keyword}
+            onChange={(e) => search(e.target.value)}
+          />
         </search>
         <section className="role-catalog">
           {catalog.map((m) => {
@@ -197,7 +202,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
             if ((selected && !checked) || !name.includes(keyword.trim())) return null;
             const scopes = scopesFor(m);
             return (
-              <div key={m.recordId}>
+              <div key={m.recordId} className={checked ? 'rw-selected' : ''}>
                 <label>
                   <input
                     type="checkbox"
@@ -221,7 +226,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                   </small>
                 )}
                 <details>
-                  <summary>指标说明</summary>
+                  <summary aria-label={name + '指标说明'}>ⓘ</summary>
                   {[m.definition, m.formula, m.measureRules, m.exclusions, m.source]
                     .filter(Boolean)
                     .map((x, i) => (
@@ -236,6 +241,13 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
       {rows.length > 0 && (
         <fieldset>
           <legend>预警维度与范围</legend>
+          <small className="rw-note">每项指标单独设置，全部仅限已授权对象</small>
+          <div className="rw-columns">
+            <b>检测指标</b>
+            <b>预警维度</b>
+            <b>检测范围</b>
+            <b>操作</b>
+          </div>
           {rows.map((row) => {
             const name = row.metricName;
             const replace = (m) => set(rows.map((x) => (x === row ? m : x)));
@@ -249,7 +261,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                   <span>当前指标没有可核验的取数范围，请移除后重新选择</span>
                 ) : (
                   <label>
-                    维度
+                    <span className="rw-hidden">维度</span>
                     <select
                       required
                       value={scopes.includes(row.dimension) ? row.dimension : ''}
@@ -267,41 +279,47 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                 {row.dimension && scopes.length > 0 && !scopes.includes(row.dimension) && (
                   <small>原维度已失效，请重新选择</small>
                 )}
-                {scopes.includes(row.dimension) &&
-                  Object.entries(row.scope).map(([d, v]) => {
-                    const allowed = options[kinds[d]]?.filter((o) => o.type === d);
-                    return (
-                      <label key={d}>
-                        {d}
-                        <select
-                          value={v}
-                          disabled={!allowed?.length}
-                          onChange={(e) =>
-                            replace({ ...row, scope: { ...row.scope, [d]: e.target.value } })
-                          }
-                        >
-                          <option value="全部">
-                            {allowed?.length
-                              ? '全部授权对象'
-                              : allowed
-                                ? '暂无授权对象或目录不可用'
-                                : '正在加载'}
-                          </option>
-                          {v !== '全部' && !allowed?.some((o) => o.id === v) && (
-                            <option value={v} disabled>
-                              原范围待核实
+                <div className="rw-scope">
+                  {scopes.includes(row.dimension) &&
+                    Object.entries(row.scope).map(([d, v]) => {
+                      const allowed = options[kinds[d]]?.filter((o) => o.type === d);
+                      return (
+                        <label key={d}>
+                          <span className="rw-hidden">{d}</span>
+                          <select
+                            value={v}
+                            disabled={!allowed?.length}
+                            onChange={(e) =>
+                              replace({ ...row, scope: { ...row.scope, [d]: e.target.value } })
+                            }
+                          >
+                            <option value="全部">
+                              {allowed?.length
+                                ? '全部' + d
+                                : allowed
+                                  ? '暂无授权对象或目录不可用'
+                                  : '正在加载'}
                             </option>
-                          )}
-                          {allowed?.map((o) => (
-                            <option key={o.id} value={o.id}>
-                              {o.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    );
-                  })}
-                <button type="button" onClick={() => set(rows.filter((x) => x !== row))}>
+                            {v !== '全部' && !allowed?.some((o) => o.id === v) && (
+                              <option value={v} disabled>
+                                原范围待核实
+                              </option>
+                            )}
+                            {allowed?.map((o) => (
+                              <option key={o.id} value={o.id}>
+                                {o.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      );
+                    })}
+                </div>
+                <button
+                  className="rw-link"
+                  type="button"
+                  onClick={() => set(rows.filter((x) => x !== row))}
+                >
                   移除
                 </button>
               </div>
@@ -309,10 +327,10 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
           })}
         </fieldset>
       )}
-      <fieldset>
-        <legend>预警时间 · 上海时间</legend>
+      <fieldset className="rw-schedule">
+        <legend>角色预警时间</legend>
         <label>
-          频次
+          执行频次
           <select
             value={schedule.frequency}
             onChange={(e) => update({ frequency: e.target.value })}
@@ -373,40 +391,58 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
             />
           </label>
         ) : (
-          <label>
-            时间
-            <input
-              required
-              type="time"
-              value={schedule.time}
-              onChange={(e) => update({ time: e.target.value })}
-            />
-          </label>
+          <div className="rw-time">
+            <span>执行时间</span>
+            {['小时', '分钟'].map((unit, i) => (
+              <label key={unit}>
+                {unit}
+                <select
+                  aria-label={unit}
+                  value={(schedule.time || '09:00').split(':')[i]}
+                  onChange={(e) => {
+                    const time = (schedule.time || '09:00').split(':');
+                    time[i] = e.target.value;
+                    update({ time: time.join(':') });
+                  }}
+                >
+                  {Array.from({ length: i ? 60 : 24 }, (_, n) => String(n).padStart(2, '0')).map(
+                    (v) => (
+                      <option key={v}>{v}</option>
+                    ),
+                  )}
+                </select>
+              </label>
+            ))}
+            <small>上海时间</small>
+          </div>
         )}
-        <output>{label(schedule)}</output>
+        <output className="rw-hidden">{label(schedule)}</output>
       </fieldset>
-      <button type="button" disabled={busy} onClick={cancel}>
-        取消
-      </button>
-      <button
-        type="submit"
-        disabled={
-          busy ||
-          !!duplicate ||
-          !person ||
-          !rows.length ||
-          rows.some(
-            (row) =>
-              !scopesFor(warningMetricInfo(row.metricName)).includes(row.dimension) ||
-              Object.entries(row.scope).some(
-                ([d, v]) =>
-                  !options[kinds[d]]?.some((o) => o.type === d && (v === '全部' || v === o.id)),
-              ),
-          )
-        }
-      >
-        {reason ? '保存为停用配置' : '保存角色预警'}
-      </button>
+      <footer>
+        {' '}
+        <button type="button" disabled={busy} onClick={cancel}>
+          取消
+        </button>
+        <button
+          type="submit"
+          disabled={
+            busy ||
+            !!duplicate ||
+            !person ||
+            !rows.length ||
+            rows.some(
+              (row) =>
+                !scopesFor(warningMetricInfo(row.metricName)).includes(row.dimension) ||
+                Object.entries(row.scope).some(
+                  ([d, v]) =>
+                    !options[kinds[d]]?.some((o) => o.type === d && (v === '全部' || v === o.id)),
+                ),
+            )
+          }
+        >
+          {reason ? '保存为停用配置' : '保存角色预警'}
+        </button>
+      </footer>
     </form>
   );
 }
@@ -414,6 +450,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
 function Manager({
   api,
   tasks: initial,
+  runs: initialRuns,
   onChange,
   label,
   canWrite,
@@ -423,6 +460,8 @@ function Manager({
   create,
 }) {
   const [tasks, set] = useState(initial),
+    [runs, refresh] = useState(initialRuns),
+    [filter, filterBy] = useState('全部'),
     [task, edit] = useState(create ? null : undefined),
     [keyword, search] = useState(''),
     [message, notice] = useState(''),
@@ -432,13 +471,18 @@ function Manager({
     pending(true);
     notice('');
     try {
-      const result = await api(request);
+      const result = request.op === 'list' ? null : await api(request);
       const state = await api({ op: 'list' });
       const roles = state.tasks.filter((t) => t.kind === 'role');
       set(roles);
-      onChange(roles);
+      refresh(state.runs ?? []);
+      onChange(roles, state);
       edit(undefined);
-      notice(request.op === 'run' ? '已提交检测' : result.scheduleActivationError || '配置已更新');
+      notice(
+        request.op === 'run'
+          ? '已提交检测'
+          : result?.scheduleActivationError || (result ? '配置已更新' : '已刷新'),
+      );
       window.dispatchEvent(new Event('gea-detection-updated'));
     } catch (e) {
       notice(e.message);
@@ -446,6 +490,15 @@ function Manager({
       pending(false);
     }
   }
+  const rows = tasks
+    .filter(
+      (t) =>
+        (filter === '全部' || t.enabled === (filter === '已启用')) &&
+        [t.recipient.name, t.recipient.id, ...t.metrics.map((m) => m.metricName)].some((v) =>
+          v.includes(keyword.trim()),
+        ),
+    )
+    .map((t) => ({ ...viewOf(t, runs), frequency: label(t.schedule) }));
   return (
     <div className="role-config">
       {reason && <p>{reason}</p>}
@@ -461,58 +514,75 @@ function Manager({
         />
       ) : (
         <>
-          <search>
-            <label>
-              接收人或检测指标
-              <input type="search" value={keyword} onChange={(e) => search(e.target.value)} />
-            </label>
-            <button disabled={!canWrite || busy} onClick={() => edit(null)}>
-              ＋ 新增角色预警
-            </button>
+          <div className="rw-between">
+            <strong>角色预警任务</strong>
+            <div className="rw-actions">
+              <button disabled={busy} onClick={() => act({ op: 'list' })}>
+                刷新
+              </button>
+              <button
+                className="rw-primary"
+                disabled={!canWrite || busy}
+                onClick={() => edit(null)}
+              >
+                ＋ 新增角色预警
+              </button>
+            </div>
+          </div>
+          <search className="rw-between">
+            <div className="rw-pills">
+              {['全部', '已启用', '已停用'].map((x) => (
+                <button key={x} aria-pressed={filter === x} onClick={() => filterBy(x)}>
+                  {x}
+                </button>
+              ))}
+            </div>
+            <input
+              type="search"
+              value={keyword}
+              placeholder="搜索接收人或指标"
+              aria-label="接收人或检测指标"
+              onChange={(e) => search(e.target.value)}
+            />
           </search>
-          {tasks
-            .filter((t) =>
-              [t.recipient.name, t.recipient.id, ...t.metrics.map((m) => m.metricName)].some((v) =>
-                v.includes(keyword.trim()),
-              ),
-            )
-            .map((t) => (
-              <article key={t.id}>
-                <strong>
-                  {t.recipient.name} · {t.recipient.id}
-                </strong>
-                　{t.enabled ? '已启用' : '已停用'}　{label(t.schedule)}
-                <p>{t.metrics.map((m) => m.metricName + '（' + scopeText(m) + '）').join('、')}</p>
-                <button disabled={!canWrite || busy} onClick={() => edit(t)}>
-                  修改
-                </button>
-                <button
-                  disabled={!canWrite || busy || (!t.enabled && !!reason)}
-                  onClick={() => act({ op: 'toggle', id: t.id })}
-                >
-                  {t.enabled ? '停用' : '启用'}
-                </button>
-                <button
-                  disabled={!canWrite || busy || !t.enabled || !!reason}
-                  onClick={() => act({ op: 'run', id: t.id, requestKey: crypto.randomUUID() })}
-                >
-                  立即执行
-                </button>
-                <button
-                  disabled={!canWrite || busy}
-                  onClick={() =>
-                    confirmDelete(
-                      '删除角色预警',
-                      '确认删除 ' + t.recipient.name + ' 的角色任务？执行记录将保留。',
-                      () => act({ op: 'delete', id: t.id }),
-                    )
-                  }
-                >
-                  删除
-                </button>
-              </article>
-            ))}
-          {!tasks.length && <p>尚未配置角色预警</p>}
+          {rows.length ? (
+            <RoleTable
+              rows={rows}
+              actions={(t) => (
+                <div className="rw-actions">
+                  <button disabled={!canWrite || busy} onClick={() => edit(t)}>
+                    修改
+                  </button>
+                  <button
+                    disabled={!canWrite || busy || (!t.enabled && !!reason)}
+                    onClick={() => act({ op: 'toggle', id: t.id })}
+                  >
+                    {t.enabled ? '停用' : '启用'}
+                  </button>
+                  <button
+                    disabled={!canWrite || busy || !t.enabled || !!reason}
+                    onClick={() => act({ op: 'run', id: t.id, requestKey: crypto.randomUUID() })}
+                  >
+                    立即执行
+                  </button>
+                  <button
+                    disabled={!canWrite || busy}
+                    onClick={() =>
+                      confirmDelete(
+                        '删除角色预警',
+                        '确认删除 ' + t.recipient.name + ' 的角色任务？执行记录将保留。',
+                        () => act({ op: 'delete', id: t.id }),
+                      )
+                    }
+                  >
+                    删除
+                  </button>
+                </div>
+              )}
+            />
+          ) : (
+            <p>{tasks.length ? '没有匹配的角色预警' : '尚未配置角色预警'}</p>
+          )}
         </>
       )}
       <p role="status">{message}</p>
@@ -526,285 +596,45 @@ export function mountRoles(main, props) {
   root.render(<Manager {...props} />);
   return () => root.unmount();
 }
-function RoleHistory({ task, runs }) {
-  const [name, pick] = useState(task.metrics[0].metricName),
-    [object, choose] = useState(''),
-    [messages, show] = useState(false),
-    [filter, set] = useState('');
-  const rows = runs.map((run) => ({
-    run,
-    metric: run.roleResult?.metrics.find((m) => m.metricName === name),
-  }));
-  const objects = new Map(
-    rows.flatMap(({ metric }) => metric?.objects.map((o) => [o.objectId, o.objectName]) ?? []),
-  );
-  const selected = objects.has(object) ? object : objects.keys().next().value;
-  const points = rows.map(({ run, metric }) => ({
-    run,
-    item: metric?.objects.find((o) => o.objectId === selected),
-    metric,
-  }));
-  const messagesById = new Map();
-  for (const run of runs) {
-    const d = run.delivery;
-    if (!d || !d.card || !['已发送', '未发送', '发送待核实', '发送中，待核实'].includes(d.status))
-      continue;
-    const key = d.messageId || d.id;
-    if (!messagesById.has(key)) messagesById.set(key, run);
-  }
-  const history = [...messagesById.values()];
-  const sent = history.filter((r) => r.delivery.messageId);
-  const failed = history.filter(
-    (r) => r.delivery.status === '未发送' && r.delivery.attempts?.some((a) => a.submitted),
-  );
-  const vals = points.map((p) => p.item?.actualValue).filter(Number.isFinite);
-  const min = Math.min(...vals),
-    max = Math.max(...vals);
-  const last = runs.find((r) => r.status !== '执行中');
-  return (
-    <section>
-      <button aria-pressed={!messages} onClick={() => show(false)}>
-        指标详情
-      </button>
-      <button aria-pressed={messages} onClick={() => show(true)}>
-        消息记录（{history.length}）
-      </button>
-      {messages ? (
-        <>
-          <p>
-            成功 {sent.length} 次 · 失败 {failed.length} 次 · 最近成功{' '}
-            {sent.length
-              ? warningTime(
-                  sent
-                    .map((r) => r.delivery.sentAt)
-                    .sort()
-                    .at(-1),
-                )
-              : '—'}
-          </p>
-          {history.map((r) => (
-            <details key={r.id}>
-              <summary>
-                {warningTime(r.delivery.sentAt || r.delivery.attempts?.at(-1)?.at || r.at)} ·{' '}
-                {r.recipient?.name} · {r.delivery.status} ·{' '}
-                {r.delivery.card?.header?.title?.content}
-              </summary>
-              <p>{r.delivery.card?.elements?.[0]?.text?.content}</p>
-              {r.delivery.attempts?.map((a, i) => (
-                <p key={i}>
-                  {warningTime(a.at)} · {a.status} {a.reason} {a.messageId}
-                </p>
-              ))}
-            </details>
-          ))}
-        </>
-      ) : (
-        <>
-          <label>
-            风险
-            <select
-              value={filter}
-              onChange={(e) => {
-                const v = e.target.value;
-                set(v);
-                pick(
-                  task.metrics.find(
-                    (m) =>
-                      !v ||
-                      last?.roleResult?.metrics.some(
-                        (o) => o.metricName === m.metricName && o.level === v,
-                      ),
-                  )?.metricName ?? '',
-                );
-                choose('');
-              }}
-            >
-              {['', '严重', '预警', '健康', '暂无数据'].map((x) => (
-                <option key={x} value={x}>
-                  {x || '全部'}
-                </option>
-              ))}
-            </select>
-          </label>
-          {task.metrics.map((m) => {
-            const level = last?.roleResult?.metrics.find(
-              (o) => o.metricName === m.metricName,
-            )?.level;
-            return (
-              (!filter || level === filter) && (
-                <button
-                  key={m.metricId}
-                  aria-pressed={m.metricName === name}
-                  onClick={() => {
-                    pick(m.metricName);
-                    choose('');
-                  }}
-                >
-                  {m.metricName} · {scopeText(m)} {level}
-                </button>
-              )
-            );
-          })}
-          <p>
-            {!name ? (
-              '没有匹配指标'
-            ) : objects.size > 1 ? (
-              <label>
-                检测对象
-                <select value={selected} onChange={(e) => choose(e.target.value)}>
-                  {[...objects].map(([id, label]) => (
-                    <option key={id} value={id}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              objects.get(selected) || '暂无数据'
-            )}
-          </p>
-          {name && vals.length > 0 && (
-            <svg viewBox="0 0 500 110" aria-label="执行趋势，逐次值见下方记录" role="img">
-              {points.map(({ run, item }, i) => {
-                const x = (n) => 490 - (480 * n) / Math.max(1, points.length - 1),
-                  y = (v) => (max === min ? 55 : 100 - (90 * (v - min)) / (max - min));
-                const previous = points[i - 1]?.item;
-                return (
-                  Number.isFinite(item?.actualValue) && (
-                    <g key={run.id} stroke="currentColor">
-                      {Number.isFinite(previous?.actualValue) && previous.unit === item.unit && (
-                        <line
-                          x1={x(i - 1)}
-                          x2={x(i)}
-                          y1={y(previous.actualValue)}
-                          y2={y(item.actualValue)}
-                        />
-                      )}
-                      <circle
-                        cx={x(i)}
-                        cy={y(item.actualValue)}
-                        r="4"
-                        onClick={() => {
-                          const d = document.getElementById('role-' + run.id);
-                          if (d) {
-                            d.open = true;
-                            d.focus();
-                          }
-                        }}
-                      />
-                    </g>
-                  )
-                );
-              })}
-            </svg>
-          )}
-          {name &&
-            points.map(({ run, item, metric }) => (
-              <details key={run.id} id={'role-' + run.id} tabIndex={-1}>
-                <summary>
-                  {warningTime(run.at)} · {run.status} ·{' '}
-                  {item?.actualValue == null ? '—' : item.actualValue + item.unit} {item?.level}
-                </summary>
-                {metric?.outsideDirectory > 0 && (
-                  <p>
-                    有 {metric.outsideDirectory} 个分组不在当前授权组织目录内，未参与判定和推送。
-                  </p>
-                )}
-                {metric?.unassigned?.length > 0 && <p>{metric.unassigned.join('、')}</p>}
-                {item?.change && (
-                  <p>
-                    {item.change}
-                    {Number.isFinite(item.previousValue)
-                      ? ' · 上次 ' + item.previousValue + item.unit
-                      : ''}
-                  </p>
-                )}
-                {item && (
-                  <p>
-                    目标 {item.targetOperator}
-                    {String(item.targetValue ?? '—')} · 截至 {item.dataDate || '—'}
-                  </p>
-                )}
-                <p>
-                  {item?.analysis || item?.missingReason || metric?.missingReason || run.result}{' '}
-                  {run.delivery?.status} {run.delivery?.reason}
-                </p>
-              </details>
-            ))}
-        </>
-      )}
-    </section>
-  );
-}
-export function RolePanel({ state, children }) {
+export function RolePanel({ state, children, count }) {
   const [role, toggle] = useState(false),
     [list, layout] = useState(false),
     [detail, open] = useState('');
-  const tasks = state.tasks?.filter((t) => t.kind === 'role') ?? [];
+  const rows = (state.tasks ?? [])
+    .filter((t) => t.kind === 'role')
+    .map((t) => ({
+      ...viewOf(t, state.runs ?? []),
+      frequency: t.frequency || monitorScheduleLabel(t.schedule),
+    }));
+  const selected = rows.find((x) => x.task.id === detail);
   return (
     <>
       <div className="role-switch">
         <button aria-pressed={!role} onClick={() => toggle(false)}>
-          指标预警
+          指标预警 <b>{count}</b>
         </button>
         <button aria-pressed={role} onClick={() => toggle(true)}>
-          角色预警（{tasks.length}）
+          角色预警 <b>{rows.length}</b>
         </button>
       </div>
       {!role ? (
         children
       ) : (
-        <div className="role-config">
-          <button aria-pressed={!list} onClick={() => layout(false)}>
-            平铺
-          </button>
-          <button aria-pressed={list} onClick={() => layout(true)}>
-            列表
-          </button>
-          {!tasks.length && <p>尚未配置角色预警，请在预警管理中添加。</p>}
-          <div className={list ? '' : 'role-grid'}>
-            {tasks.map((t) => {
-              const all = state.runs
-                .filter((r) => r.taskId === t.id && r.kind === 'role')
-                .sort((a, b) => b.at.localeCompare(a.at));
-              const runs = all.filter((r) => r.configVersion === t.configVersion);
-              const last = runs.find((r) => r.status !== '执行中');
-              const counts = last?.roleResult?.counts;
-              return (
-                <article key={t.id}>
-                  <strong>{t.recipient.name}</strong> · {t.enabled ? '已启用' : '已停用'} ·{' '}
-                  {t.frequency}
-                  <p>
-                    {t.metrics.length} 项指标 · {t.metrics.map(scopeText).join('、')}
-                  </p>
-                  <p>
-                    {counts
-                      ? Object.entries(counts)
-                          .map(([key, n]) => key + ' ' + n)
-                          .join(' · ')
-                      : last?.status === '失败'
-                        ? '检测失败'
-                        : (last?.status ?? runs[0]?.status ?? '待执行')}
-                  </p>
-                  <p>
-                    {runs[0]?.status === '执行中' && last ? '执行中 · ' : ''}
-                    {last?.roleResult?.objectGaps
-                      ? '缺数对象 ' + last.roleResult.objectGaps + ' 个 · '
-                      : ''}
-                    最近执行 {runs.length ? warningTime(runs[0].at) : '—'} · 飞书发送{' '}
-                    {new Set(all.map((r) => r.delivery?.messageId).filter(Boolean)).size} 次
-                  </p>
-                  <button
-                    aria-expanded={detail === t.id}
-                    onClick={() => open(detail === t.id ? '' : t.id)}
-                  >
-                    {detail === t.id ? '收起' : '详情'}
-                  </button>
-                  {detail === t.id && <RoleHistory key={t.configVersion} task={t} runs={runs} />}
-                </article>
-              );
-            })}
+        <div className="role-config rw-home">
+          <div className="rw-between">
+            <span>共 {rows.length} 位接收人</span>
+            <ViewSwitch list={list} layout={layout} />
           </div>
+          {!rows.length ? (
+            <p>尚未配置角色预警，请在预警管理中添加。</p>
+          ) : list ? (
+            <RoleTable rows={rows} open={open} />
+          ) : (
+            <RoleCards rows={rows} open={open} />
+          )}
+          {selected && (
+            <RoleHistory key={selected.task.configVersion} {...selected} close={() => open('')} />
+          )}
         </div>
       )}
     </>

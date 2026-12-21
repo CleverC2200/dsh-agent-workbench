@@ -15,6 +15,11 @@ type DashboardInput = {
   pageSize: number;
   search: string;
   filter: string;
+  ageBand?: string;
+  category?: string;
+  ageRisk?: string;
+  neededOnly?: boolean;
+  businessOnly?: boolean;
   orderNo?: string;
   customerCode?: string;
 };
@@ -165,7 +170,24 @@ export async function readSalesPlanDashboard(
     }
     if (search) filters.search = search;
     if (section === 'urgent-overview' || filter === 'shortage') filters.list_mode = 'urgent';
-    return facts('replenishment', { ...params, asOf: day }, 'detail', snapshot);
+    return facts(
+      'replenishment',
+      {
+        ...params,
+        asOf: day,
+        ...(input.neededOnly || input.businessOnly
+          ? {
+              replenishment: {
+                neededOnly: !!input.neededOnly,
+                businessOnly: !!input.businessOnly,
+                positiveActualKeys: [],
+              },
+            }
+          : {}),
+      },
+      'detail',
+      snapshot,
+    );
   }
   if (section === 'plan') {
     if (asOf === today && config.queries['sales-plan.monthly-overview']) {
@@ -282,6 +304,9 @@ export async function readSalesPlanDashboard(
   }
   if (section === 'age') {
     if (search) filters.search = search;
+    if (input.ageBand) filters.age_filter = input.ageBand;
+    if (input.ageRisk) filters.risk = input.ageRisk;
+    if (input.category) filters.category = input.category;
     if (filter === 'aging') filters.age_filter = '90+';
     if (filter === 'overstock') filters.risk = '滞库';
     return facts('inventory', params, 'detail');

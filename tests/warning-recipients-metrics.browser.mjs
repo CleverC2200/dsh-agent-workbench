@@ -157,6 +157,15 @@ test('the trend shows the five newest checks in order with Shanghai timestamps a
       () => {},
     );
   });
+  const points = page.locator('.wd-records circle');
+  await expect(points).toHaveCount(7);
+  await points.last().click();
+  await expect(page.locator('[data-check]')).toHaveText('1%');
+  await page.getByRole('button', { name: '2026-12-07 10:03:04' }).click();
+  await expect(page.locator('[data-check]')).toHaveText('7%');
+  await page.getByRole('button', { name: /消息记录/ }).click();
+  await expect(page.locator('.wd-content')).toBeHidden();
+  await page.getByRole('button', { name: /指标详情/ }).click();
   const trends = page.locator('.wd-trend > div:visible');
   await expect(trends).toHaveCount(5);
   await expect(trends.first()).toContainText('2026-12-03 10:03:04');

@@ -121,7 +121,7 @@ function FlowProgress({
         />
       )}
       <p className="sales-plan-note">
-        进度 {salesDisplay(progress, '%')}{' '}
+        {progressHelp === 'outProgress' ? '出库' : '入库'}进度 {salesDisplay(progress, '%')}{' '}
         <SalesPlanMetricHelp title={title + '进度'} ids={[progressHelp]} />
       </p>
     </>
@@ -144,14 +144,12 @@ function CategoryBars({
     return <small>{result.kind === 'loading' ? '读取品类中…' : '暂无品类数据'}</small>;
   const max = Math.max(1, ...rows.map((r) => r.days ?? 0));
   return (
-    <ul className="sales-plan-bars" aria-label="各品类周转天数">
+    <ul className="sales-plan-bars" data-kind={field} aria-label="各品类周转天数">
       {rows.map((r) => (
-        <li key={r.category}>
+        <li key={r.category} title={r.category + ' · ' + salesDisplay(r.days, ' 天')}>
+          <span>{salesDisplay(r.days)}</span>
+          <i aria-hidden="true" style={{ height: (Math.max(0, r.days ?? 0) / max) * 64 + 'px' }} />
           <span>{r.category}</span>
-          <span aria-hidden="true">
-            <i style={{ width: (Math.max(0, r.days ?? 0) / max) * 100 + '%' }} />
-          </span>
-          <span>{salesDisplay(r.days, ' 天')}</span>
         </li>
       ))}
     </ul>
@@ -171,6 +169,7 @@ export function SalesPlanDashboard({
   const [cycleDays, setCycleDays] = useState(7);
   const [warehouse, setWarehouse] = useState('');
   const [freshAfter, setFreshAfter] = useState<number>();
+  const [detailVersion, showDetail] = useState(0);
   const [detail, setDetail] = useState<DetailFilter>('');
   const warehouses = useSalesPlanData('warehouses', { asOf: day, cycleDays: 7 }, {}, true);
   const options = (dataOf(warehouses)?.rows ?? []).flatMap((row) =>
@@ -355,6 +354,7 @@ export function SalesPlanDashboard({
   const busy = reads.some(([, result]) => result.kind === 'loading');
 
   const filterDetail = (value: DetailFilter) => {
+    showDetail((v) => v + 1);
     setDetail(value);
     requestAnimationFrame(() =>
       document.getElementById('sales-plan-details')?.scrollIntoView({ block: 'start' }),
@@ -413,7 +413,10 @@ export function SalesPlanDashboard({
       <style>{styles}</style>
       <SalesPlanMetricHelpProvider>
         {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
-        <p className="sales-plan-refresh" role="status">
+        <p
+          className={busy || !selected ? 'sales-plan-refresh' : 'sales-plan-readout'}
+          role="status"
+        >
           {busy
             ? '正在读取 ' + (selected?.[1] ?? '分仓数据') + '…'
             : selected
@@ -434,7 +437,7 @@ export function SalesPlanDashboard({
             <Heading
               id="sales-plan-overview"
               title="分仓库存概览"
-              detail={snapshotLabel + ' · 每日 09:00 快照，09:45 调度'}
+              detail={snapshotLabel + ' · 本月 · 每日 09:00 快照，09:45 调度'}
             />
             <div className="sales-plan-card sales-plan-metrics">
               <div className="sales-plan-inventory-volume">
@@ -449,7 +452,7 @@ export function SalesPlanDashboard({
                     <span>调拨在途量 {salesDisplay(stockPlan?.in_transit, ' 件')}</span>
                   </p>
                 </Measure>
-                <Measure title="本月出库量" value={movement?.outgoing_qty} unit="件" help={['88']}>
+                <Measure title="出库量" value={movement?.outgoing_qty} unit="件" help={['88']}>
                   <FlowProgress
                     title="分仓月度出货计划"
                     value={movement?.outgoing_qty}
@@ -458,7 +461,7 @@ export function SalesPlanDashboard({
                     progressHelp="outProgress"
                   />
                 </Measure>
-                <Measure title="本月入库量" value={movement?.incoming_qty} unit="件" help={['87']}>
+                <Measure title="入库量" value={movement?.incoming_qty} unit="件" help={['87']}>
                   <FlowProgress
                     title="分仓月度调拨计划"
                     value={movement?.incoming_qty}
@@ -466,19 +469,21 @@ export function SalesPlanDashboard({
                     help="64"
                     progressHelp="inProgress"
                   />
+                  {planNotice && (
+                    <small className="sales-plan-note" role="status">
+                      {planNotice}
+                    </small>
+                  )}
                 </Measure>
                 <Measure
                   title="平均货龄天数"
                   value={stock?.summary?.average_age}
                   unit="天"
                   help={['50']}
-                />
+                >
+                  <span className="sales-plan-note">{snapshotLabel}</span>
+                </Measure>
               </div>
-              {planNotice && (
-                <p role="status" className="sales-plan-note">
-                  {planNotice}
-                </p>
-              )}
               <div className="sales-plan-turnover">
                 <Measure
                   title="分仓回顾周转天数"
@@ -516,11 +521,15 @@ export function SalesPlanDashboard({
             <div className="sales-plan-card sales-plan-operations">
               <div className="sales-plan-costs">
                 <div>
-                  分仓仓储费 <SalesPlanMetricHelp title="分仓仓储费" ids={['89']} />
+                  <div className="sales-plan-metric-caption">
+                    分仓仓储费 <SalesPlanMetricHelp title="分仓仓储费" ids={['89']} />
+                  </div>
                   <strong>{salesDisplay(costs?.ccfje, ' 元')}</strong>
                 </div>
                 <div>
-                  分仓运输费 <SalesPlanMetricHelp title="分仓运输费" ids={['90']} />
+                  <div className="sales-plan-metric-caption">
+                    分仓运输费 <SalesPlanMetricHelp title="分仓运输费" ids={['90']} />
+                  </div>
                   <strong>{salesDisplay(costs?.ysfje, ' 元')}</strong>
                 </div>
               </div>
@@ -550,7 +559,7 @@ export function SalesPlanDashboard({
                   ? '考核统计截止 ' +
                     orders.period.end +
                     (hasPeriodOrders ? ' · 每日 09:45 调度' : ' · 按查询日期读取')
-                  : undefined
+                  : '按查询日期读取 · 数量单位为件'
               }
               help={['8']}
             />
@@ -558,9 +567,14 @@ export function SalesPlanDashboard({
               {fulfillment.map((item) => (
                 <article key={item.title} className="sales-plan-order">
                   <h3>
-                    {item.title} <SalesPlanMetricHelp title={item.title} ids={item.ids} />
+                    {item.title}{' '}
+                    <SalesPlanMetricHelp
+                      title={item.title}
+                      ids={item.ids}
+                      explanation={item.explanation}
+                    />
                   </h3>
-                  <p className="sales-plan-note">{item.explanation}</p>
+
                   <div className="sales-plan-order-body">
                     <div
                       className="sales-plan-ring"
@@ -601,7 +615,7 @@ export function SalesPlanDashboard({
             <Heading
               id="sales-plan-warehouse"
               title="分仓过仓信息"
-              detail="本月与去年同月"
+              detail={(selected?.[1] ?? '分仓') + ' · 当期与同期'}
               help={['91', 'passMonthly', 'passCumulative']}
             />
             <div className="sales-plan-card sales-plan-warehouse">
@@ -623,11 +637,11 @@ export function SalesPlanDashboard({
                   ),
                 )}
               </dl>
-              <p className="sales-plan-note">
-                缺少分仓与省区映射及省区经销发货总量，暂不能计算占比。
-              </p>
               <details>
-                <summary>分仓客户过仓明细</summary>
+                <summary>分仓客户过仓明细 →</summary>
+                <p className="sales-plan-note">
+                  缺少分仓与省区映射及省区经销发货总量，暂不能计算占比。
+                </p>
                 <p className="sales-plan-note">当前仅有分仓月度汇总，客户过仓明细尚未接入。</p>
               </details>
             </div>
@@ -650,13 +664,13 @@ export function SalesPlanDashboard({
                   onClick={() => filterDetail(detail === item.id ? '' : item.id)}
                   aria-pressed={detail === item.id}
                 >
-                  <strong>
-                    {item.title}{' '}
-                    <span className="sales-risk-label">
-                      {item.id === 'shortage' ? '严重' : '预警'}
-                    </span>
-                  </strong>
-                  <span className="sales-plan-risk-number">{salesDisplay(item.total, ' SKU')}</span>
+                  <span className="sales-risk-label">
+                    {item.id === 'shortage' ? '严重' : '预警'}
+                  </span>
+                  <strong>{item.title}</strong>
+                  <span className="sales-plan-risk-number">
+                    {salesDisplay(item.total)} <small>SKU</small>
+                  </span>
                   <span className="sales-plan-note">
                     {item.detail} <strong>{salesDisplay(item.quantity, ' 件')}</strong>
                   </span>
@@ -666,6 +680,18 @@ export function SalesPlanDashboard({
           </section>
         </div>
         <SalesPlanLists
+          key={detailVersion}
+          categories={
+            categoryRead.kind === 'ready'
+              ? [
+                  ...new Set(
+                    categoryRead.value.rows
+                      .map((row) => String(row.category ?? ''))
+                      .filter(Boolean),
+                  ),
+                ]
+              : []
+          }
           detail={detail}
           onDetailChange={setDetail}
           scope={detailScope}
