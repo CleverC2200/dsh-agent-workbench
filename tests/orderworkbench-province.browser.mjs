@@ -39,6 +39,9 @@ async function provinceRecovery(t, reasonFailures) {
       const channel = new MessageChannel();
       window.provinceReads = 0;
       window.reasonReads = 0;
+      const reasonRetry = new Promise((resolve) => {
+        window.releaseReasonRetry = resolve;
+      });
       window.deliveryReads = [];
       window.drillReads = [];
       window.changeDrillReads = [];
@@ -252,6 +255,7 @@ async function provinceRecovery(t, reasonFailures) {
             ];
           } else if (id === 'workbench.province.cancellation.reasons') {
             window.reasonReads++;
+            if (reasonFailures === 2 && window.reasonReads === 2) await reasonRetry;
             if (window.reasonFailuresRemaining-- > 0) {
               channel.port1.postMessage({
                 type: 'response',
@@ -499,6 +503,13 @@ async function provinceRecovery(t, reasonFailures) {
   await expect(choices.locator('[aria-selected=true]')).toHaveText('全部省区');
   await province.fill('测试省区1');
   await expect(choices.getByRole('option', { name: '测试省区10', exact: true })).toHaveCount(1);
+  if (reasonFailures === 2) {
+    await page.evaluate(() => window.releaseReasonRetry());
+    await expect(panel.getByRole('button', { name: '重新读取作废原因' })).toBeVisible();
+    await expect(province).toBeFocused();
+    await expect(province).toHaveValue('测试省区1');
+    await expect(province).toHaveAttribute('aria-expanded', 'true');
+  }
   await choices.getByRole('option', { name: '测试省区1', exact: true }).click();
   await expect(summary.locator('tbody tr')).toHaveCount(1);
   await expect(summary.locator('tbody tr td').first()).toHaveText('测试省区1');
@@ -704,7 +715,14 @@ async function provinceRecovery(t, reasonFailures) {
   await expect(panel.locator('.wd-page').nth(1)).toContainText('共 20 条');
   if (reasonFailures === 2) {
     await expect(panel.getByRole('button', { name: '重新读取作废原因' })).toBeVisible();
+    const region = panel.getByRole('combobox', { name: '所属大区' });
+    await region.click();
+    await expect(region).toHaveAttribute('aria-expanded', 'true');
+    await region.press('Escape');
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(panel.getByRole('button', { name: '重新读取作废原因' })).toHaveCount(0);
+    await expect(region).toBeFocused();
+    await expect(region).toHaveAttribute('aria-expanded', 'false');
   }
   await expect(
     panel.locator('table').nth(1).locator('tbody tr').filter({ hasText: '河南' }).first(),

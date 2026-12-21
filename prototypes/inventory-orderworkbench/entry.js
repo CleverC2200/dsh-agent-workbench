@@ -2917,6 +2917,7 @@ function renderWorkbenchDimensions() {
   const dimension = workbenchDimensions[dimensionTab];
   if (dimensionTab === 'province-performance') {
     const focused = panel.contains(document.activeElement) && document.activeElement.matches('#wd-province,#wd-region') ? document.activeElement : null;
+    const expanded = focused?.getAttribute('aria-expanded') === 'true';
     const loading = dimension.tables.some(table => table.loading);
     panel.innerHTML = dimension.tables.map((table) => {
       const retry = table.failedPeriods?.length
@@ -2928,6 +2929,7 @@ function renderWorkbenchDimensions() {
     if (focused) {
       const input = document.getElementById(focused.id);
       input.focus({preventScroll:true});
+      if (expanded) input.click();
       input.setSelectionRange(focused.selectionStart,focused.selectionEnd);
     }
     return;
