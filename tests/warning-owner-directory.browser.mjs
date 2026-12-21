@@ -88,6 +88,7 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
       }
       if (input.op === 'scope-options')
         return [
+          { type: '分仓', name: '杭州分仓', id: 'HZ' },
           { type: '基地', name: '华东', id: '华东' },
           { type: '品类', name: '汤圆', id: '汤圆' },
         ];
@@ -487,4 +488,22 @@ test('省区只能在选定的大区下选择，切换大区时清空', async (t
   await choose(page, '所属大区', '华南');
   await expect(province).toHaveValue('');
   await expect(province.locator('option')).toHaveText(['请选择省区', '广东']);
+});
+
+test('只有一个维度时固定展示，允许选具体分仓，移除后重新勾选重置范围', async (t) => {
+  const page = await setup(t, 520);
+  page.setDefaultTimeout(4500);
+  await page.getByRole('tab', { name: '角色预警' }).click();
+  await page.getByRole('button', { name: '新增角色预警' }).click();
+  await page.getByLabel('查找指标').fill('分仓仓储费');
+  const item = page.getByRole('checkbox', { name: '分仓仓储费', exact: true });
+  await item.check();
+  const row = page.locator('.role-line');
+  await expect(row).toContainText('维度 · 分仓');
+  const select = row.locator('select');
+  await expect(select).toHaveCount(1);
+  await select.selectOption('HZ');
+  await item.uncheck();
+  await item.check();
+  await expect(select).toHaveValue('全部');
 });

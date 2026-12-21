@@ -703,6 +703,8 @@ test('a duplicate first reported by the server leads to the newly listed task', 
   await page.getByRole('button', { name: '选择指标' }).click();
   await page.getByRole('searchbox', { name: '搜索指标' }).fill('分仓仓储费');
   await page.getByRole('option', { name: '分仓仓储费', exact: true }).click();
+  await expect(page.getByRole('button', { name: '检测范围', exact: true })).toHaveCount(0);
+  await expect(page.locator('select[name=scope]')).toHaveValue('分仓');
   await page.getByLabel('任务说明').fill('新增时还没有此任务');
   await page.getByRole('button', { name: '保存检测任务', exact: true }).click();
   await expect(page.getByRole('button', { name: '正在保存…' })).toBeDisabled();

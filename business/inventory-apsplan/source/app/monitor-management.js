@@ -1224,6 +1224,9 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     const scopeStatus = f.querySelector('[data-scope-status]');
     scopeStatus.id = titleId + '-scope-status';
     const scopePicker = enhanceSelect(scope, false);
+    const fixedScope = document.createElement('span');
+    fixedScope.hidden = true;
+    scopePicker.trigger.after(fixedScope);
     scopePicker.trigger.setAttribute('aria-describedby', scopeStatus.id);
     const updateScopeStatus = (message = '') => {
       scopePicker.trigger.removeAttribute('aria-invalid');
@@ -1238,6 +1241,9 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       scope.disabled = choices.length <= 1;
       scope.value = choices.includes(previous) ? previous : choices.length === 1 ? choices[0] : '';
       scopePicker.sync();
+      scopePicker.trigger.hidden = choices.length === 1;
+      fixedScope.hidden = choices.length !== 1;
+      fixedScope.textContent = choices.length === 1 ? scope.value.replace('*', '×') : '';
       updateScopeStatus(
         !choices.length && metric.name
           ? warningScopeError(metric, '')

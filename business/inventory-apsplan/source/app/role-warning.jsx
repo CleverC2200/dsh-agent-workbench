@@ -231,55 +231,64 @@ function RoleForm({ api, task, tasks, label, cancel, edit, submit, busy, reason 
             return (
               <div key={name} className="role-line">
                 <strong>{name}</strong>
-                <label>
-                  维度
-                  <select
-                    required
-                    disabled={scopes.length === 1}
-                    value={row.dimension}
-                    onChange={(e) => replace(metricRow(name, e.target.value))}
-                  >
-                    <option value="">请选择维度</option>
-                    {scopes.map((s) => (
-                      <option key={s} value={s}>
-                        {s.replace('*', '×')}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {Object.entries(row.scope).map(([d, v]) => {
-                  const allowed = options[kinds[d]]?.filter((o) => o.type === d);
-                  return (
-                    <label key={d}>
-                      {d}
-                      <select
-                        value={v}
-                        disabled={!allowed?.length}
-                        onChange={(e) =>
-                          replace({ ...row, scope: { ...row.scope, [d]: e.target.value } })
-                        }
-                      >
-                        <option value="全部">
-                          {allowed?.length
-                            ? '全部授权对象'
-                            : allowed
-                              ? '暂无授权对象或目录不可用'
-                              : '正在加载'}
+                {scopes.length === 1 && row.dimension === scopes[0] ? (
+                  <span>维度 · {row.dimension.replace('*', '×')}</span>
+                ) : !scopes.length ? (
+                  <span>{warningScopeError(warningMetricInfo(name), '')}，请移除后重新选择</span>
+                ) : (
+                  <label>
+                    维度
+                    <select
+                      required
+                      value={scopes.includes(row.dimension) ? row.dimension : ''}
+                      onChange={(e) => replace(metricRow(name, e.target.value))}
+                    >
+                      <option value="">请选择维度</option>
+                      {scopes.map((s) => (
+                        <option key={s} value={s}>
+                          {s.replace('*', '×')}
                         </option>
-                        {v !== '全部' && !allowed?.some((o) => o.id === v) && (
-                          <option value={v} disabled>
-                            原范围待核实
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {row.dimension && scopes.length > 0 && !scopes.includes(row.dimension) && (
+                  <small>原维度已失效，请重新选择</small>
+                )}
+                {scopes.includes(row.dimension) &&
+                  Object.entries(row.scope).map(([d, v]) => {
+                    const allowed = options[kinds[d]]?.filter((o) => o.type === d);
+                    return (
+                      <label key={d}>
+                        {d}
+                        <select
+                          value={v}
+                          disabled={!allowed?.length}
+                          onChange={(e) =>
+                            replace({ ...row, scope: { ...row.scope, [d]: e.target.value } })
+                          }
+                        >
+                          <option value="全部">
+                            {allowed?.length
+                              ? '全部授权对象'
+                              : allowed
+                                ? '暂无授权对象或目录不可用'
+                                : '正在加载'}
                           </option>
-                        )}
-                        {allowed?.map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {o.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  );
-                })}
+                          {v !== '全部' && !allowed?.some((o) => o.id === v) && (
+                            <option value={v} disabled>
+                              原范围待核实
+                            </option>
+                          )}
+                          {allowed?.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })}
                 <button type="button" onClick={() => set(rows.filter((x) => x !== row))}>
                   移除
                 </button>
@@ -367,7 +376,23 @@ function RoleForm({ api, task, tasks, label, cancel, edit, submit, busy, reason 
       <button type="button" disabled={busy} onClick={cancel}>
         取消
       </button>
-      <button type="submit" disabled={busy || !!duplicate || !person || !rows.length}>
+      <button
+        type="submit"
+        disabled={
+          busy ||
+          !!duplicate ||
+          !person ||
+          !rows.length ||
+          rows.some(
+            (row) =>
+              !warningDetectionScopes(warningMetricInfo(row.metricName)).includes(row.dimension) ||
+              Object.entries(row.scope).some(
+                ([d, v]) =>
+                  !options[kinds[d]]?.some((o) => o.type === d && (v === '全部' || v === o.id)),
+              ),
+          )
+        }
+      >
         {reason ? '保存为停用配置' : '保存角色预警'}
       </button>
     </form>
