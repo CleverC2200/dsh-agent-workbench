@@ -18,7 +18,7 @@ const quantity = (value) =>
 const cell = (text, title) => ({ text, title });
 const groups = (columns) => columns.map((label) => ({ label, rowspan: true }));
 const geographyLabels = (province, region) => [
-  cell(province || '省区待补全', province ? '' : '源数据省区字段为空，未用所属大区代替省区。'),
+  { ...cell(province || '省区待补全', province ? '' : '源数据省区字段为空，未用所属大区代替省区。'), province, region },
   cell(region || '大区待补全', region ? '' : '源数据所属大区字段为空。'),
 ];
 
@@ -230,7 +230,7 @@ function provinceSummary(records, orders, ontime, loading, emptyText) {
       const arrival = ontime.rates.get(key);
       const { amendment, cancellation } = changes.get(key) ?? {};
       return [
-        cell(repeated.has(province) ? `${name}（${area}）` : name, '所属大区：' + area),
+        { ...cell(repeated.has(province) ? `${name}（${area}）` : name, '所属大区：' + area), province, region },
         order?.value ?? orderGap, order?.year ?? orderGap, order?.previous ?? orderGap,
         arrival?.value ?? ontimeGap, arrival?.previous ?? ontimeGap,
         amendment?.value ?? changeGap, amendment?.year ?? changeGap, amendment?.previous ?? changeGap,
