@@ -40,6 +40,8 @@ async function provinceRecovery(t, reasonFailures) {
       window.provinceReads = 0;
       window.reasonReads = 0;
       window.deliveryReads = [];
+      window.drillReads = [];
+      window.changeDrillReads = [];
       window.failOrders = reasonFailures === 2;
       window.reasonFailuresRemaining = reasonFailures;
       window.savedWrites = 0;
@@ -64,9 +66,10 @@ async function provinceRecovery(t, reasonFailures) {
         ],
       };
       window.fixtureEditVersion = 0;
-      channel.port1.onmessage = ({ data }) => {
+      channel.port1.onmessage = async ({ data }) => {
         if (data.type !== 'request') return;
         let result = { ok: true };
+        if (data.method === 'draft') window.drillDraft = data.parameters.text;
         if (data.method === 'workspace') {
           if (data.parameters.operation !== 'load') window.savedWrites++;
           if (data.parameters.operation === 'save-edits') {
@@ -97,7 +100,108 @@ async function provinceRecovery(t, reasonFailures) {
                 ]).flat(),
               ),
             ];
-          else if (id.endsWith('.count')) rows = [{ total: 0 }];
+          else if (
+            id.endsWith('.dimensions.packets') ||
+            /^workbench\.drill\.(customers|cancellation|amendment)(\.periods)?$/.test(id)
+          ) {
+            const labels = id === 'workbench.drill.customers';
+            if (!labels) window.changeDrillReads.push(parameters);
+            if (window.failDrill && !labels) {
+              window.failDrill = false;
+              channel.port1.postMessage({
+                type: 'response',
+                id: data.id,
+                result: {
+                  success: false,
+                  failure: { reasonCode: 'QUERY_FAILED', message: 'fixture drill failure' },
+                },
+              });
+              return;
+            }
+            const columns = labels
+              ? ['base', 'region', 'province', 'customer', 'name', 'sales_group']
+              : id.endsWith('.dimensions.packets')
+                ? config.queries[id.slice(0, -8)].resultColumns
+                : ['customer', ...config.queries['workbench.changes'].resultColumns];
+            const record = {
+              base: '郑州',
+              region: '华中',
+              province: '湖南',
+              customer: 'C11',
+              name: '示例客户',
+              sales_group: '长沙组',
+              kind: id.includes('amendment') ? '2' : '1',
+              denominator: 100,
+              numerator: 3,
+              invalid: 0,
+              records: 1,
+              change_observations: 1,
+              summary: 1,
+            };
+            const encode = (v) =>
+              v == null ? 'N' : 'V' + new TextEncoder().encode(String(v)).length + ':' + v;
+            const batch = id.endsWith('.periods');
+            const packet_rows = (batch ? [0, 1, 2] : [0]).map((i) =>
+              [i + 1, ...(batch ? [i] : []), ...columns.map((k) => record[k])].map(encode).join(''),
+            );
+            rows = [
+              {
+                packet_index: 0,
+                packet_count: packet_rows.length,
+                packet_scope_total: packet_rows.length,
+                packet_rows,
+              },
+            ];
+          } else if (
+            id === 'workbench.drill.province' ||
+            id === 'workbench.drill.province.periods'
+          ) {
+            window.drillReads.push(parameters);
+            if (parameters.start !== '2026-10-01' && !window.comparisonsReleased) {
+              await new Promise((resolve) => (window.drillWaiters ??= []).push(resolve));
+            }
+            const columns = [
+              ...config.queries['workbench.orders'].resultColumns,
+              'region',
+              'province',
+              'material_group',
+            ];
+            const records = Array.from({ length: 13 }, (_, i) => ({
+              base: '郑州',
+              region: '华中',
+              province: i === 12 ? '湖北' : '湖南',
+              item: '面点',
+              category: '面点',
+              material_group: i < 6 ? '包子' : '馒头',
+              sku: 'SKU' + i,
+              name: '产品' + i,
+              demand: 100,
+              shortage: i,
+              records: 1,
+              invalid: 0,
+              sample_demand: 100,
+              sample_shortage: i,
+              sample_records: 1,
+            }));
+            const encode = (v) =>
+              v == null ? 'N' : 'V' + new TextEncoder().encode(String(v)).length + ':' + v;
+            const batch = id.endsWith('.periods');
+            const packet_rows = (batch ? [0, 1, 2] : [0]).flatMap((p) =>
+              records.map((r, i) =>
+                [p * records.length + i + 1, ...(batch ? [p] : []), ...columns.map((k) => r[k])]
+                  .map(encode)
+                  .join(''),
+              ),
+            );
+            rows = [
+              {
+                packet_index: 0,
+                packet_count: packet_rows.length,
+                packet_scope_total: packet_rows.length + (batch && reasonFailures === 2 ? 1 : 0),
+                packet_rows,
+              },
+            ];
+          } else if (id.endsWith('.count')) rows = [{ total: 0 }];
           else if (
             id === 'workbench.province.orders.periods' ||
             id === 'workbench.province.ontime.periods'
@@ -322,9 +426,11 @@ async function provinceRecovery(t, reasonFailures) {
   await expect(ontime.locator('tbody tr').last().locator('td').nth(4)).toHaveText('+0.00%');
   if (reasonFailures === 2) {
     await expect(orders.locator('tbody td')).toHaveText('本期数据读取失败。');
+    await panel.locator('#wd-province').fill('湖南');
     await expect(
       summary.locator('tbody tr').filter({ hasText: '湖南' }).locator('td').nth(1),
     ).toHaveText('—');
+    await panel.locator('#wd-province').fill('');
     await panel.getByRole('button', { name: '重新读取失败数据' }).click();
   }
   await expect(orders.locator('tbody tr').first().locator('td')).toHaveText([
@@ -340,7 +446,16 @@ async function provinceRecovery(t, reasonFailures) {
     '-16.67%',
     '-11.11%',
   ]);
-  await expect(summary.locator('tbody tr')).toHaveCount(21);
+  await expect(summary.locator('tbody tr')).toHaveCount(10);
+  const pager = panel.locator('.wd-page').first();
+  await expect(pager).toContainText('共 21 条');
+  await pager.getByLabel('第3页').click();
+  await expect(summary.locator('tbody tr')).toHaveCount(1);
+  await expect(panel.locator('.wd-page').nth(1).locator('[aria-current]')).toHaveText('1');
+  await panel.locator('#wd-region').fill('华中');
+  await panel.locator('#wd-province').fill('湖南');
+  await expect(panel.locator('tbody tr')).toHaveCount(6);
+  await expect(pager.locator('[aria-current]')).toHaveText('1');
   await expect(summary.locator('tbody tr').filter({ hasText: '湖南' }).locator('td')).toHaveText([
     '湖南',
     '97.00%',
@@ -355,6 +470,93 @@ async function provinceRecovery(t, reasonFailures) {
     '+0.00%',
     '+0.00%',
   ]);
+  assert.deepEqual(await page.evaluate(() => window.drillReads), []);
+  await summary.getByRole('button', { name: /本期订单满足率/ }).click();
+  const dialog = page.locator('.wd-dialog');
+  await expect(dialog.locator('tbody tr')).toHaveCount(10);
+  await expect(dialog.locator('.wd-page')).toContainText('共 12 条');
+  if (reasonFailures === 2) {
+    await page.waitForFunction(() => window.drillWaiters?.length === 2);
+    await expect(dialog.locator('tbody tr').first().locator('td').last()).toHaveText('加载中');
+    await expect(dialog.locator('.wd-export')).toBeDisabled();
+  }
+  const params = await page.evaluate(() => window.drillReads);
+  assert.ok(
+    params.every((p) => p.drill_area && p.drill_region === '华中' && p.drill_province === '湖南'),
+  );
+  await dialog.getByLabel('下一页').click();
+  await expect(dialog.locator('tbody tr')).toHaveCount(2);
+  await page.evaluate(() => {
+    window.comparisonsReleased = true;
+    window.drillWaiters?.forEach((done) => done());
+  });
+  await expect(dialog.locator('.wd-export')).toBeEnabled();
+  await expect(dialog.locator('tbody tr')).toHaveCount(2);
+  await expect(dialog.locator('tbody tr').first().locator('td').last()).toHaveText('+0.00%');
+  await dialog.locator('#wd-filter-1').fill('包子');
+  await expect(dialog.locator('tbody tr')).toHaveCount(6);
+  await dialog.locator('[data-sort]').first().click();
+  await page.evaluate(() => {
+    window.showSaveFilePicker = async () => ({
+      createWritable: async () => ({
+        write: async (blob) => {
+          window.detailWorkbook = [...new Uint8Array(await blob.arrayBuffer())];
+        },
+        close: async () => {},
+      }),
+    });
+  });
+  await dialog.getByRole('button', { name: '导出明细' }).click();
+  await page.waitForFunction(() => window.detailWorkbook);
+  const detailFile = read(await page.evaluate(() => window.detailWorkbook), { type: 'array' });
+  const sheet = detailFile.Sheets[detailFile.SheetNames[0]];
+  assert.equal(sheet.C4.v, '包子');
+  assert.ok(sheet.A9 && !sheet.A10);
+  await dialog.getByLabel('关闭').click();
+  await summary.getByRole('button', { name: /本期改单率/ }).click();
+  await expect(dialog.locator('tbody tr')).toContainText('长沙组');
+  await expect(dialog.locator('tbody tr')).toContainText('示例客户');
+  await dialog.getByLabel('关闭').click();
+  await page.locator('#wbDimensionAnalysis').click();
+  await expect(dialog.locator('[data-rank]')).toHaveCount(5);
+  await expect(dialog.locator('[data-rank]').first()).toContainText('SKU11');
+  await dialog.locator('[data-rank]').first().click();
+  await expect(dialog.locator('tbody tr')).toHaveCount(1);
+  await dialog.getByRole('button', { name: '返回分析' }).click();
+  await dialog.getByRole('button', { name: /AI 分析当前指标/ }).click();
+  await page.waitForFunction(() => window.drillDraft);
+  const prompt = await page.evaluate(() => window.drillDraft);
+  assert.match(prompt, /TOP5/);
+  assert.match(prompt, /SKU11/);
+  assert.doesNotMatch(prompt, /SKU12/);
+  assert.equal(await page.evaluate(() => window.drillReads.length), reasonFailures === 2 ? 4 : 1);
+  await page.evaluate(() => (window.drillDraft = ''));
+  await panel.locator('[data-wb-unmet-ai="province"]').click();
+  await page.waitForFunction(() => window.drillDraft);
+  const combined = await page.evaluate(() => window.drillDraft);
+  assert.match(combined, /示例客户/);
+  assert.match(combined, /SKU11/);
+  assert.doesNotMatch(combined, /SKU12/);
+  await page.evaluate(() => {
+    window.failDrill = true;
+    window.changeDrillReads = [];
+  });
+  const weekly = panel
+    .locator('table')
+    .nth(1)
+    .getByRole('button', { name: /本周作废率/ });
+  await weekly.click();
+  await dialog.getByRole('button', { name: '重新读取' }).click();
+  await expect(dialog.locator('tbody tr')).toContainText('长沙组');
+  await expect(dialog.locator('thead')).toContainText('周同比');
+  await expect(dialog.locator('.wd-export')).toBeEnabled();
+  const changes = await page.evaluate(() => window.changeDrillReads);
+  assert.equal(changes.length, 2);
+  assert.equal(changes[1].start, '2026-10-19');
+  assert.equal(changes[1].previous_start, '2026-10-12');
+  assert.equal(changes[1].year_start, '2025-10-20');
+  await dialog.getByLabel('关闭').click();
+  await panel.locator('.wd-filters button').click();
   const deliveryReads = await page.evaluate(() => window.deliveryReads);
   assert.equal(deliveryReads.length, reasonFailures === 2 ? 3 : 2);
   assert.equal(
@@ -376,7 +578,8 @@ async function provinceRecovery(t, reasonFailures) {
   await expect(panel.getByRole('heading', { name: '省区作废率' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: '省区改单率' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: '省区改单和作废综合排名' })).toBeVisible();
-  await expect(panel.locator('table').nth(1).locator('tbody tr')).toHaveCount(20);
+  await expect(panel.locator('table').nth(1).locator('tbody tr')).toHaveCount(10);
+  await expect(panel.locator('.wd-page').nth(1)).toContainText('共 20 条');
   if (reasonFailures === 2) {
     await expect(panel.getByRole('button', { name: '重新读取作废原因' })).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -387,7 +590,8 @@ async function provinceRecovery(t, reasonFailures) {
   await expect(
     panel.locator('table').nth(5).locator('tbody tr').filter({ hasText: '河南' }).first(),
   ).toContainText('13.00%');
-  await expect(panel.locator('table').nth(5).locator('tbody tr')).toHaveCount(20);
+  await expect(panel.locator('table').nth(5).locator('tbody tr')).toHaveCount(10);
+  await expect(panel.locator('.wd-page').nth(5)).toContainText('共 20 条');
   await expect(
     panel
       .locator('table')
@@ -409,6 +613,7 @@ async function provinceRecovery(t, reasonFailures) {
     window.countFailure = false;
   });
   await retry.click();
+  await panel.locator('#wd-province').fill('河南');
   await expect(
     panel
       .locator('table')
@@ -427,6 +632,7 @@ async function provinceRecovery(t, reasonFailures) {
     window.dispatchEvent(new Event('gea-session-changing'));
     window.dispatchEvent(new Event('gea-session-changed'));
   });
+  await panel.locator('#wd-province').fill('河南');
   await expect(
     panel
       .locator('table')
@@ -438,6 +644,7 @@ async function provinceRecovery(t, reasonFailures) {
       .nth(6),
   ).toHaveText('2');
   assert.equal(await page.evaluate(() => window.provinceReads), reads);
+  await panel.locator('.wd-filters button').click();
   await expect(panel.locator('table').nth(1).locator('thead tr')).toHaveCount(1);
   await expect(panel.locator('table').nth(5).locator('thead tr')).toHaveCount(2);
   assert.deepEqual(await page.evaluate(() => window.deliveryReads), deliveryReads);
