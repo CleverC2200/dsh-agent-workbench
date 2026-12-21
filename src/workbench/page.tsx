@@ -265,9 +265,19 @@ function query<T>(
 const loadWorkflowAndPeriods = createWorkflowPeriodLoader((signal, startupScope) =>
   rpc('workflow/config', {}, signal, { startupScope }),
 );
-function salesPlanClient(startupScope?: string, detailScope?: string): WorkbenchHost['salesPlan'] {
+function salesPlanClient(
+  startupScope?: string,
+  detailScope?: string,
+  dealerScope?: string,
+): WorkbenchHost['salesPlan'] {
   const detailOptions = { startupScope: detailScope };
   return {
+    authorizedDealers: dealerScope
+      ? (month, signal) =>
+          rpc('workbench/query', { kind: 'authorizedDealers', query: { month } }, signal, {
+            startupScope: dealerScope,
+          })
+      : undefined,
     periods: {
       invoke: ({ periodsOnly, forceRefresh, signal, ...input } = {}) =>
         periodsOnly
@@ -415,12 +425,13 @@ export function WorkbenchPage({ t }: { t: Translate }) {
       ? (status.pageScope ?? undefined)
       : undefined;
   const detailScope = status?.salesPlanDetailReads ? startupScope : undefined;
+  const dealerScope = status?.salesPlanDealerReads ? startupScope : undefined;
   const salesPlanHost = useMemo(
     () => ({
       ...workbenchHost,
-      salesPlan: salesPlanClient(startupScope, detailScope),
+      salesPlan: salesPlanClient(startupScope, detailScope, dealerScope),
     }),
-    [startupScope, detailScope],
+    [startupScope, detailScope, dealerScope],
   );
   const resubmitClient = useMemo(
     () => createResubmitClient(salesPlanHost.salesPlan),
