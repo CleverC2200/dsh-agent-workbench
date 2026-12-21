@@ -95,6 +95,9 @@ export function matchWarningOwners(scope, objectName, directory = [], objectKey)
   const categoryMatch = (row) =>
     row.type === '品类' && (row.scope === categories[0] || row.scope === allCategories);
   let matches = [];
+  if ((scope === '大区' || scope === '省区') && typeof objectKey === 'string' && objectKey.trim())
+    matches = directory.filter((row) => row.type === scope && row.objectKey === objectKey);
+
   if (scope === '基地' && parts.length === 1 && bases.length === 1)
     matches = directory.filter((row) => row.type === '基地' && row.scope === bases[0]);
   if (scope === '品类' && parts.length === 1 && categories.length === 1)

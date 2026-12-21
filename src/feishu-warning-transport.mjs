@@ -620,7 +620,7 @@ export async function drainNotifications({ state, save, locked, send = sendPerso
     if (!batch) continue;
     let outcome;
     try {
-      const receipt = await send(batch.delivery);
+      const receipt = await send(batch.delivery, batch.entries);
       if (!receipt?.messageId)
         throw Object.assign(Error('飞书发送未返回有效回执，请核实'), { unknown: true });
       outcome = {

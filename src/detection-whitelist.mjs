@@ -28,6 +28,7 @@ export function createWhitelistStore(ctx) {
     return result.value;
   };
   return {
+    scopes: (kind) => invoke({ operation: 'scope-directory', kind }),
     ownerDirectory: {
       async load() {
         const value = await invoke({ operation: 'directory-load' });

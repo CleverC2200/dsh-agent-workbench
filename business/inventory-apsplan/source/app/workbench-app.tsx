@@ -1,4 +1,5 @@
 import frozenMetrics from './metric-help-v03.json';
+import { RolePanel } from './role-warning.jsx';
 import { WarningViews, type WarningEvent } from './warning-views';
 import { parseWarningState, parseWarningCloseReceipt } from './warning-state';
 import { ActionSuggestionViews } from './action-suggestion-views';
@@ -3070,6 +3071,7 @@ function IntelligentWorkbenchPage({
     },
   ];
   const [monitorAlerts, setMonitorAlerts] = useState<WarningEvent[]>([]);
+  const [roleState, setRoleState] = useState<Partial<ReturnType<typeof parseWarningState>>>({});
   const [monitorAvailable, setMonitorAvailable] = useState(false);
   useEffect(() => {
     let disposed = false;
@@ -3089,6 +3091,7 @@ function IntelligentWorkbenchPage({
       try {
         const state = parseWarningState(await call('detection', { op: 'list' }));
         if (!disposed) {
+          setRoleState({ tasks: state.tasks, runs: state.runs ?? [] });
           setMonitorAlerts(state.events.filter((event) => event.eventStatus !== '已合并'));
           setMonitorAvailable(true);
         }
@@ -3611,56 +3614,63 @@ function IntelligentWorkbenchPage({
               <p className="workflow-section-note">
                 {'未关闭预警优先展示，已关闭记录也可查看详情。'}
               </p>
-              <WarningViews
-                items={[...warningEvents, ...closedWarningEvents]}
-                openCount={warningEvents.length}
-                onCloseBatch={
-                  monitorAvailable
-                    ? async (selected) => {
-                        const events = selected.map(({ id, eventStatus, lastChecked }) => ({
-                          id,
-                          eventStatus,
-                          lastChecked,
-                        }));
-                        try {
-                          const receipt = await call('detection', { op: 'close-events', events });
-                          const { closedIds, closedAt } = parseWarningCloseReceipt(receipt);
-                          const closed = new Set(closedIds);
-                          setMonitorAlerts((current) =>
-                            current.map((event) =>
-                              closed.has(event.id)
-                                ? { ...event, eventStatus: '已关闭', pendingClose: false, closedAt }
-                                : event,
-                            ),
-                          );
-                          return closed.size;
-                        } finally {
-                          window.dispatchEvent(new Event('gea-detection-updated'));
+              <RolePanel state={monitorAvailable ? roleState : {}}>
+                <WarningViews
+                  items={[...warningEvents, ...closedWarningEvents]}
+                  openCount={warningEvents.length}
+                  onCloseBatch={
+                    monitorAvailable
+                      ? async (selected) => {
+                          const events = selected.map(({ id, eventStatus, lastChecked }) => ({
+                            id,
+                            eventStatus,
+                            lastChecked,
+                          }));
+                          try {
+                            const receipt = await call('detection', { op: 'close-events', events });
+                            const { closedIds, closedAt } = parseWarningCloseReceipt(receipt);
+                            const closed = new Set(closedIds);
+                            setMonitorAlerts((current) =>
+                              current.map((event) =>
+                                closed.has(event.id)
+                                  ? {
+                                      ...event,
+                                      eventStatus: '已关闭',
+                                      pendingClose: false,
+                                      closedAt,
+                                    }
+                                  : event,
+                              ),
+                            );
+                            return closed.size;
+                          } finally {
+                            window.dispatchEvent(new Event('gea-detection-updated'));
+                          }
                         }
-                      }
-                    : undefined
-                }
-                onDetail={(item: WarningEvent) => {
-                  openWarningDetail(
-                    item,
-                    { period: periodLabel, cutoff: periodRange.split('—').at(-1) || '—' },
-                    () => {
-                      const prompt = `请分析预警：${item.scope}，${item.metric}，${item.gap || ''}。统计期间：${item.period || periodLabel}；数据截止：${item.cutoff || '—'}；规则：${item.range || '—'}；依据：${item.evidence || '—'}。请区分事实和待核查原因。`;
-                      void ask(prompt, {
-                        scope: item.scope,
-                        metric: item.metric,
-                        period: item.period || periodLabel,
-                      }).catch(() => setNotice('AI分析暂不可用，请稍后重试'));
-                    },
-                    monitorAvailable && warningEvents.some((event) => event.id === item.id)
-                      ? async () => {
-                          await call('detection', { op: 'close-event', id: item.id });
-                          window.dispatchEvent(new Event('gea-detection-updated'));
-                        }
-                      : undefined,
-                  );
-                }}
-              />
+                      : undefined
+                  }
+                  onDetail={(item: WarningEvent) => {
+                    openWarningDetail(
+                      item,
+                      { period: periodLabel, cutoff: periodRange.split('—').at(-1) || '—' },
+                      () => {
+                        const prompt = `请分析预警：${item.scope}，${item.metric}，${item.gap || ''}。统计期间：${item.period || periodLabel}；数据截止：${item.cutoff || '—'}；规则：${item.range || '—'}；依据：${item.evidence || '—'}。请区分事实和待核查原因。`;
+                        void ask(prompt, {
+                          scope: item.scope,
+                          metric: item.metric,
+                          period: item.period || periodLabel,
+                        }).catch(() => setNotice('AI分析暂不可用，请稍后重试'));
+                      },
+                      monitorAvailable && warningEvents.some((event) => event.id === item.id)
+                        ? async () => {
+                            await call('detection', { op: 'close-event', id: item.id });
+                            window.dispatchEvent(new Event('gea-detection-updated'));
+                          }
+                        : undefined,
+                    );
+                  }}
+                />
+              </RolePanel>
             </div>
           </section>
           <section

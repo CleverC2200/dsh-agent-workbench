@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { warningUnit } from '../business/shared/warning-format.mjs';
 import {
   automaticWarningScopes,
@@ -23,6 +24,21 @@ import {
   resolveWarningRoutes,
   warningOwnerDirectory,
 } from './warning-recipient-routing.mjs';
+import {
+  roleCard,
+  rolePrompt,
+  roleInput,
+  roleUnavailable,
+  roleMetrics,
+  roleHash,
+  verifyRole,
+} from './role-warning.mjs';
+import {
+  scopeOptions,
+  regionalDeliveries,
+  validBinding,
+  verifyRegionalBatch,
+} from './warning-scopes.mjs';
 import { validateOwnerDirectory } from './warning-owner-directory.mjs';
 import { normalizeDetectionScope, parseDetectionOutput } from './detection-output.mjs';
 import { detectionNullPolicy } from './detection-null-policy.mjs';
@@ -440,7 +456,7 @@ export function merge(state, task, results, run) {
     old ? run.updated++ : run.created++;
   }
 }
-export async function installDetection(ctx) {
+export async function installDetection(ctx, roleAccess) {
   await mkdir(ROOT, { recursive: true });
   const state = { tasks: [], runs: [], events: [] };
   const store = createWhitelistStore(ctx);
@@ -502,9 +518,50 @@ export async function installDetection(ctx) {
       recipient === 'self' ? 'self' : recipient.startsWith('gea:') ? recipient.slice(4) : '';
     if (!username) throw Error('请选择有效的GEA飞书接收人');
     const config = await scheduler({ operation: 'feishu-recipient', username });
-    return config?.mapped === false ? null : config;
+    return validBinding(config, username === 'self' ? (await currentOwner()).username : username)
+      ? config
+      : null;
   }
-  async function sendNotification(job) {
+  async function sendNotification(job, entries = []) {
+    if (entries.some(({ event }) => regional(event.scopeType))) {
+      const task = state.tasks.find((item) => item.id === job.taskId);
+      const owner = await currentOwner();
+      if (
+        !task?.enabled ||
+        task.deletedAt ||
+        !ownsWarningTask(task, owner) ||
+        !regional(task.scope) ||
+        task.notifyStrategy === 'off'
+      )
+        throw Error('任务或设置人权限已变更，未推送');
+      const recipient = await notificationConfig('gea:' + job.receiveId);
+      if (
+        !recipient ||
+        recipient.recipientName !== job.recipientName ||
+        recipient.transport !== job.transport ||
+        recipient.receiveIdType !== job.receiveIdType ||
+        (recipient.credentialProfile || 'default') !== job.credentialProfile
+      )
+        throw Error('接收人飞书绑定已变更，未推送');
+      const explicit =
+        task.notifyStrategy !== 'automatic' &&
+        taskRecipients(task).some(
+          (id) =>
+            id === 'gea:' + job.receiveId || (id === 'self' && owner.username === job.receiveId),
+        );
+      const automatic = task.notifyStrategy === 'automatic' || task.notifyStrategy === 'combined';
+      const owners = !explicit && automatic ? (await store.ownerDirectory.load()).owners : [];
+      await verifyRegionalBatch(
+        task,
+        job,
+        entries,
+        recipient,
+        await regions(),
+        owners,
+        explicit,
+        roleAccess?.authorizeObject?.bind(roleAccess),
+      );
+    }
     if (job.transport !== 'shared-feishu-app') return sendPersonalNotification(job);
     let result;
     try {
@@ -607,8 +664,12 @@ export async function installDetection(ctx) {
       };
     const metricContext = warningMetricContext(metric);
     run.context = { metricContext, scope: t.scope, description: t.description };
-    const prompt = `指标：${t.metric}
+    const prompt =
+      t.kind === 'role'
+        ? rolePrompt(roleInput(t, run))
+        : `指标：${t.metric}
 检测范围：${t.scope}
+${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该层级的真实业务编码，objectName 返回该层级名称。不得用名称代替编码或跨层级推断。' : ''}
 任务说明：${t.description}
 已固定的V0.6指标口径：${JSON.stringify(metricContext)}
 以上定义、公式、排除项、统计期间与单位须在取数和汇总中一致执行，不得另查其他版本覆盖。阈值未维护时不能自行推断健康线。实际数据仍使用当前授权工具查询。查询前按模型名核对已发布字段及口径，查询 Cube 时在每个 query 中指定 total: true，分页查完并核实完整性。协同工作台的订单满足率、作废率、改单率分别核对 workbench_fulfillment_qa、workbench_cancellation_qa、workbench_amendment_qa，不套用于基地或分仓库存同名指标。产销进度偏差率不得用需求量与实际产量之比代替；缺少同口径指标或缺少分子、分母时，指出缺少的数据及检测范围。${t.scope === '分仓' ? '\n分仓检测按有权限查询的分仓逐仓分组，以分仓编码或仓名识别；不能用实际发货基地、大区或省区替代。' : ''}
@@ -733,7 +794,8 @@ export async function installDetection(ctx) {
           (entry) => entry.runKey === runKey && entry.taskId === id,
         );
         if (previous) {
-          if (previous.status === '执行中') throw Error('上次执行状态仍待核实，请勿重复执行');
+          if (previous.status === '执行中' && task.kind !== 'role')
+            throw Error('上次执行状态仍待核实，请勿重复执行');
           return { value: { task, run: previous, started: false }, changed: false };
         }
         if (running.has(id)) throw Error('上一次检测仍在执行');
@@ -742,6 +804,15 @@ export async function installDetection(ctx) {
           runKey,
           taskId: id,
           name: task.name,
+          ...(task.kind === 'role'
+            ? {
+                kind: 'role',
+                configVersion: task.configVersion,
+                recipient: task.recipient,
+                metrics: task.metrics,
+                schedule: task.schedule,
+              }
+            : {}),
           at: new Date().toISOString(),
           status: '执行中',
           created: 0,
@@ -761,8 +832,10 @@ export async function installDetection(ctx) {
     return (await startTask(id, runKey)).completion;
   }
 
-  async function startManualRun(id) {
-    const { run, completion } = await startTask(id, 'manual-' + randomUUID());
+  async function startManualRun(id, key) {
+    const role = state.tasks.some((t) => t.id === id && t.kind === 'role');
+    if (role && !/^[a-zA-Z0-9-]{16,64}$/.test(key ?? '')) throw Error('缺少执行请求编号');
+    const { run, completion } = await startTask(id, 'manual-' + (role ? key : randomUUID()));
     void completion.then(() => deliver()).catch(() => {});
     return run;
   }
@@ -785,11 +858,171 @@ export async function installDetection(ctx) {
     });
   }
 
+  const roleReady =
+    typeof roleAccess?.authorize === 'function' && typeof roleAccess?.evidence === 'function';
+  async function authorizeRole(task, stage, run) {
+    if (!roleReady) throw Error(roleUnavailable);
+    const owner = await currentOwner();
+    if (
+      !ownsWarningTask(task, owner) ||
+      (await roleAccess.authorize({ owner, task, stage, run })) !== true
+    )
+      throw Error('设置人或接收人权限不足');
+    const metrics = await roleMetrics(
+      task.metrics.map((m) => ({
+        metricName: m.metricName,
+        dimension: m.dimensions.join('*'),
+        scope: m.scope,
+      })),
+      store.scopes,
+    );
+    if (!isDeepStrictEqual(metrics, task.metrics))
+      throw Error('指标规则或组织范围已变更，请重新确认角色预警');
+    const config = await notificationConfig('gea:' + task.recipient.id);
+    if (!config || config.recipientName !== task.recipient.name)
+      throw Error('接收人飞书绑定已失效');
+  }
+  async function saveRole(v) {
+    cron(v.schedule);
+    const id = String(v.recipient?.id ?? '').trim();
+    if (!/^[A-Za-z0-9._@-]{1,100}$/.test(id)) throw Error('请选择接收人');
+    const old =
+      v.id &&
+      state.tasks.find(
+        (t) => t.id === v.id && t.kind === 'role' && !t.deletedAt && ownsWarningTask(t, v.owner),
+      );
+    if (v.id && (!old || old.recipient.id !== id || running.has(v.id)))
+      throw Error('角色任务不存在、正在执行或接收人已改变');
+    if (
+      state.tasks.some(
+        (t) =>
+          t.kind === 'role' &&
+          !t.deletedAt &&
+          t.id !== old?.id &&
+          ownsWarningTask(t, v.owner) &&
+          t.recipient.id === id,
+      )
+    )
+      throw Error('该接收人已有角色预警，请去编辑');
+    const config = await notificationConfig('gea:' + id);
+    if (!config?.recipientName || config.recipientName !== v.recipient.name)
+      throw Error('请核实接收人的飞书账号和姓名');
+    const metrics = await roleMetrics(v.metrics, store.scopes);
+    const count = state.tasks.filter(
+      (t) => t.kind === 'role' && t.recipient.id === id && ownsWarningTask(t, v.owner),
+    ).length;
+    const task = {
+      ...old,
+      kind: 'role',
+      name: config.recipientName + '的角色预警',
+      recipient: { id, name: config.recipientName },
+      owner: v.owner,
+      definedBy: v.owner.name,
+      createdAt: old?.createdAt ?? new Date().toISOString(),
+      id: old?.id ?? 'monitor-' + roleHash([v.owner.key, id, count]),
+      metrics,
+      metric: metrics[0].metricName,
+      scope: metrics[0].dimensions.join('*'),
+      description: '按指标库逐项检测',
+      agentPreset: DEFAULT_AGENT,
+      configVersion: (old?.configVersion ?? 0) + 1,
+      schedule: v.schedule,
+      frequency: String(v.frequency ?? '').slice(0, 80),
+      notifyRecipients: ['gea:' + id],
+      enabled: old?.enabled ?? false,
+    };
+    if (roleReady) {
+      await authorizeRole(task, 'save');
+      await configure(task, Boolean(old?.jobId));
+    } else if (old?.jobId) throw Error(roleUnavailable);
+    const tasks = old ? state.tasks.map((t) => (t === old ? task : t)) : [task, ...state.tasks];
+    await save({ ...state, tasks });
+    state.tasks = tasks;
+    if (!old && roleReady) return setTaskEnabled(task, true);
+    return task;
+  }
+  async function executeRole(t, run, signal) {
+    await authorizeRole(t, 'run', run);
+    const request = roleInput(t, run);
+    const answer = await ai(t, run, signal);
+    signal.throwIfAborted();
+    if (answer?.status === 'blocked') throw Error('授权不足，已阻止检测');
+    const evidence = await roleAccess.evidence({
+      task: t,
+      executionId: run.id,
+      sessionId: run.sessionId,
+      signal,
+    });
+    const verified = verifyRole(request, answer, evidence);
+    signal.throwIfAborted();
+    const persisted = await locked(() =>
+      completeRun(t, run, (latest, receipt) => {
+        const active = latest.tasks.find((x) => x.id === t.id);
+        active.lastRun = receipt.at;
+        receipt.roleResult = verified;
+        receipt.status = verified.status;
+        receipt.result =
+          '检测 ' + verified.metrics.length + ' 项，异常 ' + verified.abnormal + ' 项';
+        receipt.delivery = {
+          id: roleHash([t.owner.key, t.id, run.id, t.recipient.id, 'feishu']),
+          templateVersion: 'role-alert-v1',
+          status: verified.abnormal ? '待发送' : '无需发送',
+        };
+      }),
+    );
+    if (persisted.delivery?.status !== '待发送') return persisted;
+    return locked(async () => {
+      const claim = await updateLatestState((latest) => {
+        const row = latest.runs.find((r) => r.id === run.id && r.taskId === t.id);
+        if (row?.delivery?.status !== '待发送') return { value: null, changed: false };
+        const active = latest.tasks.find((x) => x.id === t.id);
+        if (
+          !active?.enabled ||
+          active.deletedAt ||
+          active.configVersion !== t.configVersion ||
+          active.recipient.id !== t.recipient.id
+        ) {
+          row.delivery.status = '配置已变更，取消发送';
+          return { value: null, changed: true };
+        }
+        row.delivery.status = '发送中，待核实';
+        row.delivery.card = roleCard(row);
+        return { value: row.delivery, changed: true };
+      });
+      if (!claim) return persisted;
+      let outcome;
+      try {
+        await authorizeRole(t, 'send', run);
+        signal.throwIfAborted();
+        const response = await sendNotification({
+          transport: 'shared-feishu-app',
+          taskId: t.id,
+          receiveId: t.recipient.id,
+          uuid: claim.id,
+          card: claim.card,
+        });
+        outcome = {
+          status: '已发送',
+          messageId: response.messageId,
+          sentAt: new Date().toISOString(),
+        };
+      } catch (e) {
+        outcome = { status: e.unknown ? '发送待核实' : '未发送', reason: e.message };
+      }
+      return updateLatestState((latest) => {
+        const row = latest.runs.find((r) => r.taskId === t.id && r.id === run.id);
+        if (row?.delivery?.id !== claim.id) throw Error('发送回执不匹配');
+        Object.assign(row.delivery, outcome);
+        return { value: row, changed: true };
+      });
+    });
+  }
   async function executeTask(t, started) {
     const run = { ...started };
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), DETECTION_TIMEOUT_MS);
     try {
+      if (t.kind === 'role') return await executeRole(t, run, ac.signal);
       const result = await ai(t, run, ac.signal);
       run.response = result;
       const rows = validate(result, t);
@@ -801,13 +1034,48 @@ export async function installDetection(ctx) {
         return config;
       }
       const automatic = t.notifyStrategy === 'automatic' || t.notifyStrategy === 'combined';
+      const validRegions = new Set();
+      const regionIssues = [];
+      let authorized = new Map();
+      if (regional(t.scope) && t.notifyStrategy !== 'off') {
+        try {
+          authorized = new Map(
+            (await regions()).filter((o) => o.type === t.scope).map((o) => [o.id, o]),
+          );
+          for (const row of rows) {
+            const org = authorized.get(row.objectKey);
+            if (org && [org.name, org.label].includes(row.objectName))
+              validRegions.add(row.objectKey);
+            else regionIssues.push(row.objectName + '：组织编码或授权范围待核实');
+          }
+        } catch {
+          regionIssues.push('组织目录加载失败，未推送');
+        }
+      }
       const recipients =
         t.notifyStrategy === 'automatic' || t.notifyStrategy === 'off' ? [] : taskRecipients(t);
       let routing;
       if (automatic) {
         try {
           const directory = await store.ownerDirectory.load();
-          routing = await resolveWarningRoutes(rows, t.scope, resolveRecipient, directory.owners);
+          let active = directory.owners;
+          const invalid = [];
+          if (regional(t.scope)) {
+            active = active.filter(
+              (o) => o.type === t.scope && authorized.get(o.objectKey)?.name === o.scope,
+            );
+            for (const row of rows) {
+              if (!validRegions.has(row.objectKey)) {
+                active = active.filter((o) => o.objectKey !== row.objectKey);
+              } else if (
+                !active.some((o) => o.objectKey === row.objectKey) &&
+                directory.owners.some((o) => o.type === t.scope && o.objectKey === row.objectKey)
+              )
+                invalid.push(row.objectName + '：组织关系已失效');
+            }
+          }
+          routing = await resolveWarningRoutes(rows, t.scope, resolveRecipient, active);
+          routing.unresolved.push(...invalid);
           run.notificationRouting = {
             strategy: t.notifyStrategy,
             directoryRevision: directory.revision,
@@ -832,8 +1100,27 @@ export async function installDetection(ctx) {
         result.status === 'fulfilled' && result.value ? [result.value] : [],
       );
       const unavailable = recipients.length - deliveryConfig.length;
-      const issues = [...(routing?.unresolved ?? [])];
+      const issues = [...regionIssues, ...(routing?.unresolved ?? [])];
       if (unavailable) issues.push(unavailable + ' 位指定接收人不可用');
+      const regionalBatch =
+        regional(t.scope) && (automatic || deliveryConfig.length)
+          ? await regionalDeliveries(
+              t,
+              run.id,
+              rows.filter((row) => validRegions.has(row.objectKey)),
+              routing?.routes,
+              deliveryConfig,
+              roleAccess?.authorizeObject?.bind(roleAccess),
+            )
+          : null;
+      if (regionalBatch) {
+        issues.push(...regionalBatch.issues);
+        run.notificationRouting = {
+          ...run.notificationRouting,
+          strategy: t.notifyStrategy,
+          matches: regionalBatch.matches,
+        };
+      }
       if (issues.length) run.notificationIssue = issues.join('；');
       if (t.notifyStrategy === 'combined') {
         run.notificationRouting ??= { strategy: 'combined', matches: [] };
@@ -853,8 +1140,11 @@ export async function installDetection(ctx) {
             rows.map((row) => ({ ...row })),
             receipt,
           );
-          if (routing) enqueueChanges(latest, previous, receipt, routing.routes, t);
-          if (deliveryConfig.length) enqueueChanges(latest, previous, receipt, deliveryConfig, t);
+          if (regionalBatch) enqueueChanges(latest, previous, receipt, regionalBatch.eligible, t);
+          else {
+            if (routing) enqueueChanges(latest, previous, receipt, routing.routes, t);
+            if (deliveryConfig.length) enqueueChanges(latest, previous, receipt, deliveryConfig, t);
+          }
           receipt.status = '成功';
           receipt.result = `新增${receipt.created}，更新${receipt.updated}，恢复${receipt.recovered}，数据未更新${receipt.unchanged || 0}`;
           if (receipt.notificationIssue)
@@ -885,13 +1175,26 @@ export async function installDetection(ctx) {
     }
   }
   let editingDirectoryId;
+  const regions = async () => scopeOptions('region', (await store.scopes('region')).rows);
+  const regional = (type) => type === '大区' || type === '省区';
   async function api(input) {
     switch (input.op) {
+      case 'scope-options':
+        return scopeOptions(input.kind, (await store.scopes(input.kind)).rows);
       case 'owner-directory': {
+        let choices = [],
+          regionError = '';
+        try {
+          choices = await regions();
+        } catch {
+          regionError = '组织目录读取失败，请检查组织数据权限';
+        }
         const directory = await store.ownerDirectory.load();
         editingDirectoryId = directory.directoryId;
         return {
           ...directory,
+          regions: choices,
+          regionError,
           defaults: warningOwnerDirectory(),
           bases: Object.keys(baseOwners),
           categories: ownerCategories,
@@ -899,18 +1202,27 @@ export async function installDetection(ctx) {
         };
       }
       case 'owner-directory-save': {
-        const owners = validateOwnerDirectory(input.owners);
+        const owners = validateOwnerDirectory(
+          input.owners,
+          Array.isArray(input.owners) && input.owners.some((o) => regional(o?.type))
+            ? await regions()
+            : [],
+        );
         const prior = await store.ownerDirectory.load();
         if (prior.directoryId !== editingDirectoryId || prior.revision !== input.revision)
           throw Error('负责人配置或登录账号已变化，请刷新后重试');
         const existing = new Set(
-          prior.owners.map(({ type, scope, name, employeeNo }) =>
-            JSON.stringify([type, scope, name, employeeNo]),
+          prior.owners.map(({ type, scope, name, employeeNo, objectKey }) =>
+            JSON.stringify([type, scope, name, employeeNo, objectKey]),
           ),
         );
         const identities = new Map();
         for (const row of owners) {
-          if (existing.has(JSON.stringify([row.type, row.scope, row.name, row.employeeNo])))
+          if (
+            existing.has(
+              JSON.stringify([row.type, row.scope, row.name, row.employeeNo, row.objectKey]),
+            )
+          )
             continue;
           const label = row.scope + ' · ' + row.name + '（' + row.employeeNo + '）';
           if (!identities.has(row.employeeNo)) {
@@ -1027,6 +1339,7 @@ export async function installDetection(ctx) {
       case 'save': {
         const { task, runImmediately } = await locked(async () => {
           const v = input.task;
+          if (v?.kind === 'role') return { task: await saveRole(v) };
           if (
             typeof v?.metric !== 'string' ||
             !v.metric.trim() ||
@@ -1048,6 +1361,7 @@ export async function installDetection(ctx) {
               ? 'monitor-' + v.requestKey
               : undefined;
           const old = state.tasks.find((task) => task.id === (v.id || createdId));
+          if (old?.kind === 'role') throw Error('不可切换预警类型');
           if (old && running.has(old.id)) throw Error('检测正在执行，请结束后再修改任务');
           if (v.id && (!old || old.deletedAt)) throw Error('任务不存在或已删除');
           const notifyStrategy = v.notifyStrategy ?? old?.notifyStrategy ?? 'specified';
@@ -1109,6 +1423,7 @@ export async function installDetection(ctx) {
           if (
             state.tasks.some(
               (x) =>
+                x.kind !== 'role' &&
                 x.id !== t.id &&
                 ownsWarningTask(x, t.owner) &&
                 x.metric === t.metric &&
@@ -1157,7 +1472,7 @@ export async function installDetection(ctx) {
             state,
             id: input.id,
             running,
-            stopJob: (jobId) => xxl('/jobinfo/stop', { id: String(jobId) }),
+            stopJob: (jobId) => jobId && xxl('/jobinfo/stop', { id: String(jobId) }),
             save,
           }),
         );
@@ -1165,10 +1480,14 @@ export async function installDetection(ctx) {
         return locked(async () => {
           const t = state.tasks.find((t) => t.id === input.id);
           if (!t || t.deletedAt) throw Error('任务不存在或已删除');
+          if (t.kind === 'role' && !t.enabled) {
+            await authorizeRole(t, 'enable');
+            if (!t.jobId) throw Error('请先编辑保存，登记调度任务');
+          }
           return setTaskEnabled(t, !t.enabled);
         });
       case 'run':
-        return { accepted: true, run: await startManualRun(input.id) };
+        return { accepted: true, run: await startManualRun(input.id, input.requestKey) };
       default:
         throw Error('未知检测操作');
     }
@@ -1190,9 +1509,38 @@ export async function installDetection(ctx) {
         armPickup();
       }
       if (input.op !== 'list') return result;
+      const roleTasks = result.tasks.filter((t) => t.kind === 'role');
+      const permitted = new Set();
+      if (roleReady)
+        for (const task of roleTasks) {
+          try {
+            await authorizeRole(task, 'history');
+            permitted.add(task.id);
+          } catch {}
+        }
+      result.runs = result.runs.map((run) => {
+        if (run.kind !== 'role') return run;
+        if (
+          permitted.has(run.taskId) &&
+          roleTasks.some((t) => t.id === run.taskId && t.configVersion === run.configVersion)
+        )
+          return run;
+        const { id, taskId, name, kind, at, status, configVersion } = run;
+        return {
+          id,
+          taskId,
+          name,
+          kind,
+          at,
+          status,
+          configVersion,
+          result: '当前授权无法查看该批次明细',
+        };
+      });
       const cutoff = Date.now() - DETECTION_TIMEOUT_MS;
       return {
         ...result,
+        roleUnavailable: roleReady ? undefined : roleUnavailable,
         runs: result.runs.map((run) =>
           run.status === '执行中' && Date.parse(run.at) <= cutoff
             ? { ...run, status: '待核实', result: '检测已超过9分钟，尚未收到最终回执。' }
@@ -1309,7 +1657,11 @@ export async function installDetection(ctx) {
                 operation: 'complete',
                 receiptSession,
                 logId: job.logId,
-                code: result.status === '成功' ? 200 : 500,
+                code:
+                  result.status === '成功' ||
+                  (result.kind === 'role' && ['部分成功', '暂无数据'].includes(result.status))
+                    ? 200
+                    : 500,
                 message: result.result || '检测状态待核实',
                 ...(job.planningCapture === true
                   ? {

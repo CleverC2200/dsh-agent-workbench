@@ -147,7 +147,7 @@ test('预警筛选、检测任务操作列及执行记录在桌面和窄屏可�
   assert.ok(Math.abs(alignment.head - alignment.cell) < 2);
   await dialog.getByRole('tab', { name: '执行记录' }).click();
   await expect(dialog.getByText('新建预警卡片 1 条', { exact: true })).toBeVisible();
-  await dialog.getByRole('tab', { name: '检测任务' }).click();
+  await dialog.getByRole('tab', { name: '指标预警' }).click();
   await page.setViewportSize({ width: 700, height: 900 });
   await expect(dialog.getByRole('button', { name: '修改', exact: true })).toBeAttached();
   await mkdir('.runtime/alert-client-evidence', { recursive: true });
@@ -344,7 +344,7 @@ test('执行记录按任务 ID 切换并定位到正确的检测任务行', asyn
   await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.js')).text });
   await page.evaluate(() => window.openManagement());
   const dialog = page.getByRole('dialog', { name: '预警管理' });
-  const tasks = dialog.getByRole('tab', { name: '检测任务' });
+  const tasks = dialog.getByRole('tab', { name: '指标预警' });
   const runs = dialog.getByRole('tab', { name: '执行记录' });
   const link = dialog.getByRole('button', { name: '执行时的任务标题' });
   const row = dialog.getByRole('row').filter({ hasText: '任务配置 23' });
@@ -366,7 +366,7 @@ test('执行记录按任务 ID 切换并定位到正确的检测任务行', asyn
   await runs.click();
   await link.focus();
   await link.press('Enter');
-  await expect(dialog.getByRole('tabpanel', { name: '检测任务' })).toBeVisible();
+  await expect(dialog.getByRole('tabpanel', { name: '指标预警' })).toBeVisible();
   await expect(indicator).toBeInViewport();
   await expect(indicator).toBeFocused();
   const calls = await page.evaluate(() => window.calls.map(({ input }) => input?.op));
@@ -559,6 +559,7 @@ test('后台等待时可关闭，重复点击不叠窗，重新连接后进入�
     window.backendUnavailable = false;
   });
   await dialog.getByRole('button', { name: '重新连接', exact: true }).click();
+  await dialog.getByRole('button', { name: '指标预警', exact: true }).click();
   await expect(dialog.locator('.am-form')).toBeVisible();
   await expect(dialog.getByRole('button', { name: '选择指标', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');

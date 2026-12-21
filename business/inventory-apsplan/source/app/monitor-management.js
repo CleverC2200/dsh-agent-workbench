@@ -1,3 +1,4 @@
+import { mountRoles } from './role-warning.jsx';
 import { bindPeopleSearch } from './warning-people-search.js';
 import { warningText } from '../../../shared/warning-format.mjs';
 import { mountPagination } from './mount-pagination';
@@ -98,6 +99,9 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       };
     });
   }
+  let roleTasks = [],
+    roleReason = '',
+    createRole = false;
   let monitors = [],
     logs = [],
     runEvents = [],
@@ -118,7 +122,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   const mask = document.createElement('div');
   mask.className = 'am-mask';
   mask.innerHTML =
-    '<section class="am-panel" role="dialog" aria-modal="true" aria-label="预警管理"><header><div><small>工作台运营</small><h2>预警管理</h2></div><button data-close>×</button></header><div class="am-notice">预警按指标库规则检测，缺少规则或数据时记录失败。<button type="button" data-access-refresh>刷新预警</button><span aria-live="polite" data-access-status></span></div><nav role="tablist" aria-label="预警管理内容"><button role="tab" data-tab="monitors">检测任务</button><button role="tab" data-tab="logs">执行记录</button><button role="tab" data-tab="owners">通知负责人</button></nav><main role="tabpanel"></main></section>';
+    '<section class="am-panel" role="dialog" aria-modal="true" aria-label="预警管理"><header><div><small>工作台运营</small><h2>预警管理</h2></div><button data-close>×</button></header><div class="am-notice">预警按指标库规则检测，缺少规则或数据时记录失败。<button type="button" data-access-refresh>刷新预警</button><span aria-live="polite" data-access-status></span></div><nav role="tablist" aria-label="预警管理内容"><button role="tab" data-tab="monitors">指标预警</button><button role="tab" data-tab="roles">角色预警</button><button role="tab" data-tab="logs">执行记录</button><button role="tab" data-tab="owners">通知负责人</button></nav><main role="tabpanel"></main></section>';
   document.body.append(mask);
   const main = mask.querySelector('main');
   const nav = mask.querySelector('nav');
@@ -182,14 +186,24 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     try {
       const state = await api({ op: 'list' });
       if (!mask.isConnected) return;
-      monitors = state.tasks;
+      roleTasks = state.tasks.filter((t) => t.kind === 'role');
+      roleReason = state.roleUnavailable;
+      monitors = state.tasks.filter((t) => t.kind !== 'role');
       runEvents = state.events || [];
       logs = readRunLogs(state);
       canWrite = state.capabilities?.write !== false;
       writeReason = canWrite ? '' : state.capabilities.reason;
       nav.hidden = false;
-      if (startNew && canWrite) form();
-      else render();
+      if (startNew && canWrite) {
+        main.innerHTML =
+          '<div class="role-config"><h3>选择预警类型</h3><button data-create-metric>指标预警</button><button data-create-role>角色预警</button></div>';
+        main.querySelector('[data-create-metric]').onclick = () => form();
+        main.querySelector('[data-create-role]').onclick = () => {
+          tab = 'roles';
+          createRole = true;
+          render();
+        };
+      } else render();
       scheduleRefresh();
       void checkAccess(false);
     } catch (error) {
@@ -218,12 +232,14 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   }
   const _persist = () => {};
   async function refresh() {
-    if (tab === 'owners') return;
+    if (tab === 'owners' || tab === 'roles') return;
     const version = stateVersion;
     const before = JSON.stringify([monitors, logs]);
     const state = await api({ op: 'list' });
     if (!mask.isConnected || version !== stateVersion || deleteDialog.open) return;
-    monitors = state.tasks;
+    roleTasks = state.tasks.filter((t) => t.kind === 'role');
+    roleReason = state.roleUnavailable;
+    monitors = state.tasks.filter((t) => t.kind !== 'role');
     runEvents = state.events || [];
     logs = readRunLogs(state);
     const watched = watchedRunId && logs.find((entry) => entry.id === watchedRunId);
@@ -236,7 +252,13 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       watchedRunId = null;
     }
     window.dispatchEvent(new Event('gea-detection-updated'));
-    if (tab !== 'owners' && !main.hidden && before !== JSON.stringify([monitors, logs])) render();
+    if (
+      tab !== 'owners' &&
+      tab !== 'roles' &&
+      !main.hidden &&
+      before !== JSON.stringify([monitors, logs])
+    )
+      render();
   }
   function showNewRun(run) {
     watchedRunId = run?.id ?? null;
@@ -363,6 +385,22 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     main.hidden = showDraft;
     for (const editor of drafts.values()) editor.hidden = !showDraft || editor !== draftPanel;
     if (showDraft) return;
+    if (tab === 'roles') {
+      unmountPager = mountRoles(main, {
+        api,
+        canWrite,
+        onChange: (tasks) => {
+          roleTasks = tasks;
+        },
+        tasks: roleTasks,
+        reason: roleReason,
+        create: createRole,
+        label: monitorScheduleLabel,
+        confirmDelete,
+      });
+      createRole = false;
+      return;
+    }
     if (tab === 'owners') {
       void renderOwnerDirectory(main, api, { canWrite, writeReason, enhanceSelect, confirmDelete });
       return;
@@ -1028,7 +1066,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     const editor = document.createElement('main');
     editor.className = 'am-editing';
     editor.setAttribute('role', 'tabpanel');
-    editor.setAttribute('aria-label', '检测任务');
+    editor.setAttribute('aria-label', '指标预警');
     editor.hidden = true;
     main.after(editor);
     drafts.set(draftKey, editor);
@@ -1113,7 +1151,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     const savedTime = (edit?.schedule?.time || '09:00').split(':');
     f.elements.timeHour.value = savedTime[0];
     f.elements.timeMinute.value = savedTime[1];
-    const metricPicker = enhanceSelect(f.elements.metric, true);
+    enhanceSelect(f.elements.metric, true);
     f.querySelectorAll('select[name]:not([name=agentPreset],[name=scope],[name=metric])').forEach(
       (select) => enhanceSelect(select, false),
     );
@@ -1127,29 +1165,16 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       scopeStatus.textContent =
         message || (scope.value === '分仓' ? '按当前账号可查询的分仓逐仓检测。' : '');
     };
-    const branchOrderMetric = '订单满足率（分仓库存）';
-    scope.addEventListener('change', () => {
-      if (scope.value === '分仓' && f.elements.metric.value === '订单满足率') {
-        f.elements.metric.value = branchOrderMetric;
-        metricPicker.sync();
-        loadMetric('分仓');
-        return;
-      }
-      updateScopeStatus();
-    });
+    scope.addEventListener('change', () => updateScopeStatus());
     const loadScopes = (metric, previous) => {
       const choices = warningDetectionScopes(metric);
-      if (metric.selectionName === '订单满足率' && formCatalog.includes(branchOrderMetric)) {
-        if (previous === '分仓') previous = '';
-        if (!choices.includes('分仓')) choices.push('分仓');
-      }
       scope.replaceChildren(new Option(metric.name ? '请选择范围' : '请先选择指标', ''));
       for (const value of choices) scope.add(new Option(value.replace('*', '×'), value));
-      scope.disabled = choices.length === 0;
+      scope.disabled = choices.length <= 1;
       scope.value = choices.includes(previous) ? previous : choices.length === 1 ? choices[0] : '';
       scopePicker.sync();
       updateScopeStatus(
-        scope.disabled && metric.name
+        !choices.length && metric.name
           ? warningScopeError(metric, '')
           : !scope.value && previous
             ? '原范围与此指标不匹配，请重新选择。'
@@ -1278,6 +1303,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         return showError('正在核验飞书接收人，请稍候再保存');
       }
       const data = new FormData(f);
+      data.set('scope', scope.value);
       let m = Object.fromEntries(data);
       if (!m.agentPreset) {
         return showError('请先选择有可用执行数字人的指标');
@@ -1384,6 +1410,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     clearTimeout(poll);
     unmountPager?.();
     mask.remove();
+    onEvent?.();
     document.removeEventListener('keydown', key);
   }
   function key(e) {
