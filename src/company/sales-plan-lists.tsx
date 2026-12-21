@@ -4,6 +4,7 @@ import { SalesPlanSearch } from './sales-plan-controls.tsx';
 import { downloadSalesPlanCsv } from './sales-plan-csv.ts';
 import {
   salesDisplay,
+  salesNumber,
   useSalesPlanData,
   type SalesPlanReadState,
   type SalesPlanRow,
@@ -30,11 +31,11 @@ type ListTab = (typeof tabs)[number][0];
 const restockColumns = [
   ['产品编码', 'sku'],
   ['产品名称', 'material_name'],
-  ['现存量（件）', 'inventory_qty', 'quantity'],
+  ['库存量（件）', 'inventory_qty', 'quantity'],
   ['可用量（件）', 'available_qty', 'quantity'],
   ['占单量（件）', 'occupied_qty', 'quantity'],
   ['需求（件）', 'current_order_demand', 'quantity'],
-  ['调拨中（件）', 'open_transfer_reported_qty', 'quantity'],
+  ['调拨在途量（件）', 'open_transfer_reported_qty', 'quantity'],
   ['缺货量（件）', 'current_order_shortage', 'quantity'],
   ['回顾周转（天）', 'historical_turnover_days', 'quantity'],
   ['目标库存（件）', 'target_inventory_qty', 'quantity'],
@@ -42,6 +43,7 @@ const restockColumns = [
   ['近30日日均出货（件）', 'rolling_ship_daily', 'quantity'],
   ['预计月末库存（件）', 'expected_month_end_qty', 'quantity'],
   ['建议补货量（件）', 'recommended_qty', 'quantity'],
+  ['补货说明', 'replenishment_note'],
   ['产品大类', 'category'],
   ['物料组', 'material_group'],
   ['展望周转（天）', 'forecast_turnover_days', 'quantity'],
@@ -72,11 +74,11 @@ const ageColumns = [
   ['产品名称', 'material_name'],
   ['产品大类', 'product_categ_name'],
   ['产品标签', 'product_tag'],
-  ['现存量（件）', 'total_qty', 'quantity'],
+  ['库存量（件）', 'total_qty', 'quantity'],
   ['平均货龄（天）', 'average_age', 'quantity'],
   ['最大货龄（天）', 'max_age', 'quantity'],
   ['90 天及以上（件）', 'age90_plus', 'quantity'],
-  ['库存风险', 'risk_current'],
+  ['风险状态', 'risk_current'],
 ] satisfies readonly Column[];
 
 const rankedOrders = [
@@ -105,6 +107,16 @@ const batchColumns = [
 ] satisfies readonly Column[];
 
 function textCell(row: SalesPlanRow, [, key, format]: Column) {
+  if (key === 'replenishment_note') {
+    const short = salesNumber(row.current_order_shortage),
+      suggested = salesNumber(row.recommended_qty),
+      transfer = salesNumber(row.open_transfer_reported_qty);
+    if (short === null || suggested === null) return '数据待核实';
+    if (short <= 0 || suggested !== 0) return '—';
+    return transfer !== null && transfer >= short
+      ? '调拨中 ' + salesDisplay(transfer, ' 件') + '，数量覆盖当前缺货，请核对到货日'
+      : '当前有缺货，净需求未建议增加补货，请核实计划与库存';
+  }
   const value = row[key];
   if (format === 'quantity') return salesDisplay(value);
   return value == null || value === '' ? '-' : String(value);
@@ -264,6 +276,16 @@ function SalesPlanTable({
     'month-shortage-sku': rankedSkus,
   };
   const columns = tabsColumns[section].filter(([, key]) => !hidden.includes(key));
+  const columnId = (key: string) =>
+    (
+      ({
+        material_name: 'name',
+        material_code: 'sku',
+        material_group: 'materialGroup',
+        plan_source: 'source',
+        calculation_status: 'calculationStatus',
+      }) as Record<string, string>
+    )[key] ?? key;
   const canExpand = section === 'current-orders' || section === 'age';
   const showAge = section === 'age';
   const useCurrentOrders =
@@ -351,9 +373,22 @@ function SalesPlanTable({
         )}
       </form>
       <div
-        className="sales-plan-table"
+        className={[
+          'sales-plan-table',
+          section === 'replenishment'
+            ? 'sales-plan-replenishment-table'
+            : showAge
+              ? 'sales-plan-age-table'
+              : section === 'current-orders'
+                ? 'sales-plan-orders-table'
+                : '',
+          canExpand ? 'sales-plan-has-row-actions' : '',
+        ].join(' ')}
         role="region"
-        aria-label="销售计划数据表"
+        aria-label={
+          (tabs.find(([id]) => id === section)?.[1] ??
+            (section === 'month-shortage' ? '本月缺货订单' : '本月缺货产品')) + '明细表'
+        }
         aria-busy={result.kind === 'loading'}
         tabIndex={0}
       >
@@ -361,7 +396,7 @@ function SalesPlanTable({
           <thead>
             <tr>
               {columns.map(([label, key]) => (
-                <th key={key} scope="col">
+                <th key={key} scope="col" data-column={columnId(key)}>
                   {label}
                 </th>
               ))}
@@ -378,13 +413,26 @@ function SalesPlanTable({
                 <Fragment key={key}>
                   <tr>
                     {columns.map((column) => (
-                      <td key={column[1]}>{textCell(row, column)}</td>
+                      <td
+                        data-column={columnId(column[1])}
+                        key={column[1]}
+                        title={textCell(row, column)}
+                      >
+                        {['risk_current', 'order_status'].includes(column[1]) &&
+                        textCell(row, column) !== '-' ? (
+                          <span className="sales-plan-status" data-risk={textCell(row, column)}>
+                            {textCell(row, column)}
+                          </span>
+                        ) : (
+                          textCell(row, column)
+                        )}
+                      </td>
                     ))}
                     {canExpand && (
                       <td>
                         <button
                           type="button"
-                          className="sales-plan-link"
+                          className="sales-plan-link sales-plan-row-action"
                           disabled={
                             showAge
                               ? !data?.snapshotDate || !row.material_code

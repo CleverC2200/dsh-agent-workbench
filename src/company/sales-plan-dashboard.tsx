@@ -128,48 +128,33 @@ function FlowProgress({
   );
 }
 
-function TurnoverCategories({ scope }: { scope: SalesPlanScope }) {
-  const [open, setOpen] = useState(false);
-  const result = useSalesPlanData(
-    'turnover-categories',
-    scope,
-    {},
-    open && Boolean(scope.warehouse),
-  );
-  const rows = dataOf(result)?.rows ?? [];
+function CategoryBars({
+  result,
+  field,
+}: {
+  result: ReturnType<typeof useSalesPlanData>;
+  field: 'review' | 'forecast' | 'target';
+}) {
+  if (result.kind === 'failed') return <p role="status">{result.message}</p>;
+  const rows = (dataOf(result)?.rows ?? []).map((r) => ({
+    category: String(r.category),
+    days: field === 'target' ? salesRatio(r.targetInventory, r.targetDaily) : salesNumber(r[field]),
+  }));
+  if (!rows.length)
+    return <small>{result.kind === 'loading' ? '读取品类中…' : '暂无品类数据'}</small>;
+  const max = Math.max(1, ...rows.map((r) => r.days ?? 0));
   return (
-    <details
-      className="sales-plan-turnover-categories"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary>按品类查看周转天数</summary>
-      {result.kind === 'loading' && <p role="status">正在读取品类周转…</p>}
-      {result.kind === 'failed' && <p role="status">{result.message}</p>}
-      {rows.length > 0 && (
-        <div className="sales-plan-table">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">品类</th>
-                <th scope="col">回顾</th>
-                <th scope="col">展望</th>
-                <th scope="col">目标</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={String(row.category)}>
-                  <th scope="row">{row.category}</th>
-                  <td>{salesDisplay(row.review, ' 天')}</td>
-                  <td>{salesDisplay(row.forecast, ' 天')}</td>
-                  <td>{salesDisplay(salesRatio(row.targetInventory, row.targetDaily), ' 天')}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </details>
+    <ul className="sales-plan-bars" aria-label="各品类周转天数">
+      {rows.map((r) => (
+        <li key={r.category}>
+          <span>{r.category}</span>
+          <span aria-hidden="true">
+            <i style={{ width: (Math.max(0, r.days ?? 0) / max) * 100 + '%' }} />
+          </span>
+          <span>{salesDisplay(r.days, ' 天')}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -200,6 +185,7 @@ export function SalesPlanDashboard({
   const scope: SalesPlanScope = { asOf: day, cycleDays, warehouse: selected?.[0], freshAfter };
 
   const stockRead = useSalesPlanData('stock-overview', scope);
+  const categoryRead = useSalesPlanData('turnover-categories', scope, {}, Boolean(selected));
   const planRead = useSalesPlanData('plan', scope);
   const stock = dataOf(stockRead);
   const hasTurnover = (salesNumber(stock?.summary?.turnover_row_count) ?? 0) > 0;
@@ -266,6 +252,19 @@ export function SalesPlanDashboard({
 
   const movement = hasMovement ? planData?.movementSummary : dataOf(movementRead)?.summary;
   const plan = planData?.tableSummary;
+  const planCount = salesNumber(plan?.plan_row_count ?? plan?.row_count);
+  const planNotice =
+    planRead.kind === 'failed'
+      ? '计划读取失败，请检查同步状态'
+      : planRead.kind !== 'ready'
+        ? ''
+        : planCount === 0
+          ? '所选分仓本月无计划记录，请确认是否已制定并同步'
+          : salesNumber(plan?.period_current_transfer) === null
+            ? '调拨计划字段未返回，请核对同步情况'
+            : salesNumber(plan?.period_current_transfer) === 0
+              ? '调拨计划为 0，无法计算进度'
+              : '';
   const operations = hasOperations ? planData : dataOf(costsRead);
   const costs = operations?.summary;
   const prior = operations?.priorSummary;
@@ -275,13 +274,22 @@ export function SalesPlanDashboard({
   const current = currentData?.summary;
   const demand = salesNumber(orders?.summary?.fulfillment_order_quantity);
   const filled = salesNumber(orders?.summary?.fulfillment_shipped_quantity);
+  const openDemand = salesNumber(current?.scope_demand);
+  const openShortage = salesNumber(current?.scope_shortage);
+  const covered =
+    openDemand !== null && openShortage !== null && openShortage >= 0 && openShortage <= openDemand
+      ? openDemand - openShortage
+      : null;
   const fulfillment = [
     {
-      title: '本月考核订单满足率',
+      title: '已开订单满足率',
+      explanation:
+        '本月考核订单按件数计算，满足率为 1 − 考核缺货量 ÷ 下单量。发货量取实际发货，超发不抵消其他明细的缺货。',
+      ids: ['8', 'openedDemand', 'openedGap'],
       rate: rate(orders?.summary?.fulfillment_rate),
       values: [
-        ['考核需求量', demand],
-        ['满足量', filled],
+        ['下单量', demand],
+        ['发货量', orders?.summary?.shipped],
         ['考核缺货量', demand === null || filled === null ? null : demand - filled],
       ],
       links: [
@@ -290,10 +298,17 @@ export function SalesPlanDashboard({
       ],
     },
     {
-      title: '当前订单占用率',
-      rate: rate(salesRatio(current?.scope_allocated, current?.scope_demand)),
+      title: '未开订单需求满足率',
+      explanation:
+        '按当前未完成订单的需求量和缺货量计算。可备货量为需求量减缺货量，含已占用和可由库存覆盖的部分，不代表已完成备货。',
+      ids: ['unopenedGap'],
+      rate:
+        covered === null || salesRatio(openShortage, openDemand) === null
+          ? null
+          : 100 - rate(salesRatio(openShortage, openDemand))!,
       values: [
-        ['当前需求量', current?.scope_demand],
+        ['当前需求量', openDemand],
+        ['可备货量', covered],
         ['分仓已占用', current?.scope_allocated],
         ['当前缺货量', current?.scope_shortage],
       ],
@@ -416,7 +431,11 @@ export function SalesPlanDashboard({
         )}
         <div className="sales-plan-top" aria-busy={busy}>
           <section aria-labelledby="sales-plan-overview">
-            <Heading id="sales-plan-overview" title="分仓库存概览" detail={snapshotLabel} />
+            <Heading
+              id="sales-plan-overview"
+              title="分仓库存概览"
+              detail={snapshotLabel + ' · 每日 09:00 快照，09:45 调度'}
+            />
             <div className="sales-plan-card sales-plan-metrics">
               <div className="sales-plan-inventory-volume">
                 <Measure
@@ -427,14 +446,14 @@ export function SalesPlanDashboard({
                 >
                   <p className="sales-plan-note sales-plan-inventory-note">
                     <span>可用库存 {salesDisplay(stock?.summary?.available_qty, ' 件')}</span>
-                    <span>调拨在途 {salesDisplay(stockPlan?.in_transit, ' 件')}</span>
+                    <span>调拨在途量 {salesDisplay(stockPlan?.in_transit, ' 件')}</span>
                   </p>
                 </Measure>
                 <Measure title="本月出库量" value={movement?.outgoing_qty} unit="件" help={['88']}>
                   <FlowProgress
                     title="分仓月度出货计划"
                     value={movement?.outgoing_qty}
-                    plan={plan?.period_current_out}
+                    plan={planCount === 0 ? null : plan?.period_current_out}
                     help="63"
                     progressHelp="outProgress"
                   />
@@ -443,7 +462,7 @@ export function SalesPlanDashboard({
                   <FlowProgress
                     title="分仓月度调拨计划"
                     value={movement?.incoming_qty}
-                    plan={plan?.period_current_transfer}
+                    plan={planCount === 0 ? null : plan?.period_current_transfer}
                     help="64"
                     progressHelp="inProgress"
                   />
@@ -455,31 +474,45 @@ export function SalesPlanDashboard({
                   help={['50']}
                 />
               </div>
+              {planNotice && (
+                <p role="status" className="sales-plan-note">
+                  {planNotice}
+                </p>
+              )}
               <div className="sales-plan-turnover">
                 <Measure
                   title="分仓回顾周转天数"
                   value={stockPlan?.historical_turnover_days}
                   unit="天"
                   help={['47']}
-                />
+                >
+                  <CategoryBars field="review" result={categoryRead} />
+                </Measure>
                 <Measure
                   title="分仓展望周转天数"
                   value={stockPlan?.forecast_turnover_days}
                   unit="天"
                   help={['115']}
-                />
+                >
+                  <CategoryBars field="forecast" result={categoryRead} />
+                </Measure>
                 <Measure
                   title="分仓目标周转天数"
                   value={salesRatio(stockPlan?.target_turn_qty, stockPlan?.target_turn_daily)}
                   unit="天"
                   help={['102']}
-                />
-                {selected && <TurnoverCategories key={selected[0] + day} scope={scope} />}
+                >
+                  <CategoryBars field="target" result={categoryRead} />
+                </Measure>
               </div>
             </div>
           </section>
           <section aria-labelledby="sales-plan-operations">
-            <Heading id="sales-plan-operations" title="运营数据" detail={day.slice(0, 7)} />
+            <Heading
+              id="sales-plan-operations"
+              title="运营数据"
+              detail={day.slice(0, 7) + ' · 每日 07:40–19:40 每小时调度'}
+            />
             <div className="sales-plan-card sales-plan-operations">
               <div className="sales-plan-costs">
                 <div>
@@ -512,13 +545,22 @@ export function SalesPlanDashboard({
             <Heading
               id="sales-plan-fulfillment"
               title="订单满足率"
-              detail={orders?.period?.end ? '考核统计截止 ' + orders.period.end : undefined}
+              detail={
+                orders?.period?.end
+                  ? '考核统计截止 ' +
+                    orders.period.end +
+                    (hasPeriodOrders ? ' · 每日 09:45 调度' : ' · 按查询日期读取')
+                  : undefined
+              }
               help={['8']}
             />
             <div className="sales-plan-card sales-plan-fulfillment">
               {fulfillment.map((item) => (
                 <article key={item.title} className="sales-plan-order">
-                  <h3>{item.title}</h3>
+                  <h3>
+                    {item.title} <SalesPlanMetricHelp title={item.title} ids={item.ids} />
+                  </h3>
+                  <p className="sales-plan-note">{item.explanation}</p>
                   <div className="sales-plan-order-body">
                     <div
                       className="sales-plan-ring"
@@ -560,7 +602,7 @@ export function SalesPlanDashboard({
               id="sales-plan-warehouse"
               title="分仓过仓信息"
               detail="本月与去年同月"
-              help={['91']}
+              help={['91', 'passMonthly', 'passCumulative']}
             />
             <div className="sales-plan-card sales-plan-warehouse">
               <dl>
@@ -572,12 +614,22 @@ export function SalesPlanDashboard({
                   <dt>去年同月过仓量</dt>
                   <dd>{salesDisplay(prior?.fc_act_dl_qty, ' 件')}</dd>
                 </div>
-                <div>
-                  <dt>过仓占比</dt>
-                  <dd>-</dd>
-                </div>
+                {['本月过仓占比', '去年同期过仓占比', '本期累计占比', '同期累计占比'].map(
+                  (label) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>—</dd>
+                    </div>
+                  ),
+                )}
               </dl>
-              <p className="sales-plan-note">过仓占比和按客户明细暂无可用来源。</p>
+              <p className="sales-plan-note">
+                缺少分仓与省区映射及省区经销发货总量，暂不能计算占比。
+              </p>
+              <details>
+                <summary>分仓客户过仓明细</summary>
+                <p className="sales-plan-note">当前仅有分仓月度汇总，客户过仓明细尚未接入。</p>
+              </details>
             </div>
           </section>
           <section aria-labelledby="sales-plan-risk">
@@ -593,12 +645,17 @@ export function SalesPlanDashboard({
                 <button
                   type="button"
                   className="sales-plan-card sales-plan-risk"
-                  data-tone="warning"
+                  data-tone={item.id === 'shortage' ? 'severe' : 'warning'}
                   key={item.id}
                   onClick={() => filterDetail(detail === item.id ? '' : item.id)}
                   aria-pressed={detail === item.id}
                 >
-                  <strong>{item.title}</strong>
+                  <strong>
+                    {item.title}{' '}
+                    <span className="sales-risk-label">
+                      {item.id === 'shortage' ? '严重' : '预警'}
+                    </span>
+                  </strong>
                   <span className="sales-plan-risk-number">{salesDisplay(item.total, ' SKU')}</span>
                   <span className="sales-plan-note">
                     {item.detail} <strong>{salesDisplay(item.quantity, ' 件')}</strong>

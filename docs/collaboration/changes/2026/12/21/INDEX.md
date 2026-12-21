@@ -3,4 +3,5 @@
 
 | 编号 | 模块 | 状态 | 详情 |
 |---|---|---|---|
+| CHANGE-20261221-sales-plan-w | 产销协同 | 待发布 | [销售计划工作台优化订单、品类周转及补货列表](CHANGE-20261221-sales-plan-w.md) |
 | CHANGE-20261221-mps-tunnel-workbench | MPS | 待发布 | [MPS 原位查看系列、导出缺口与结转追溯](CHANGE-20261221-mps-tunnel-workbench.md) |

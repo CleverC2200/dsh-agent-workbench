@@ -152,6 +152,7 @@ export async function readConfiguredFacts(
     execute?: any;
     summaryOnly?: boolean;
     inventoryOnly?: boolean;
+    turnoverCategories?: boolean;
     detailsOnly?: boolean;
     snapshotReads?: Map<string, Promise<any>>;
     scopeReads?: Map<string, Promise<any>>;
@@ -163,6 +164,7 @@ export async function readConfiguredFacts(
   const config = agentSqlConfig(fallback);
   const configuredView = config.sourceViews?.views.find((v: any) => v.id === viewId);
   const view =
+    !options.turnoverCategories &&
     options.summaryOnly &&
     configuredView?.overviewSummaryId &&
     !(
@@ -532,6 +534,15 @@ export async function readConfiguredFacts(
       Object.values(config.queries[id].parameterSpec).map((s: any) => [s.name, values[s.name]]),
     );
 
+  if (
+    options.turnoverCategories &&
+    config.agentId === 'inventory-fc' &&
+    viewId === 'replenishment'
+  ) {
+    const id = 'sales-plan.category-turnover';
+    const grouped = await read(id, subset(id));
+    return { rows: grouped.rows, total: grouped.rows.length, viewId, snapshotDate };
+  }
   if (
     options.summaryOnly &&
     view.summaryId &&
