@@ -653,6 +653,10 @@ function FrozenMetricHelp({
                   : record.formula || '冻结版未填写'}
               </p>
             </section>
+            <section>
+              <h3>排除口径</h3>
+              <p>{basis ? '该版本未填写' : record.exclusions?.trim() || '该版本未填写'}</p>
+            </section>
             {!basis && (
               <section>
                 <h3>系统截图</h3>

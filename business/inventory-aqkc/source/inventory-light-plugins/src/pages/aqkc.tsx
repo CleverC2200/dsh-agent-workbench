@@ -1611,6 +1611,7 @@ function Kpi({
 function boardWarningTone(label: string | undefined, rowTone: string) {
   switch (label) {
     case '缺货':
+    case '严重':
     case '红色':
       return 'red';
     case '库存偏低':
@@ -1625,6 +1626,7 @@ function boardWarningTone(label: string | undefined, rowTone: string) {
     case '缺失目标':
       return 'gray';
     case '正常':
+    case '健康':
     case '绿色':
       return 'green';
     default:
@@ -1636,9 +1638,9 @@ function boardWarningTone(label: string | undefined, rowTone: string) {
 }
 
 const inventoryStatuses = [
-  { key: 'stockNormal', label: '正常', color: '#63aa79' },
-  { key: 'stockLow', label: '偏低', color: '#d39d35' },
-  { key: 'stockHigh', label: '偏高', color: '#7992b9' },
+  { key: 'stockNormal', label: '健康', color: '#63aa79' },
+  { key: 'stockLow', label: '预警', color: '#d39d35' },
+  { key: 'stockHigh', label: '严重', color: '#cf404a' },
   { key: 'stockNoTarget', label: '无目标', color: '#d9dee6' },
 ];
 
@@ -1763,7 +1765,7 @@ function SkuRiskFilter({
   const id = useId();
   const options = age
     ? ['预警', '正常']
-    : [...(usesConfiguredSql() ? [] : ['缺货']), '库存偏低', '库存偏高', '无目标', '正常'];
+    : [...(usesConfiguredSql() ? [] : ['缺货']), '预警', '严重', '无目标', '健康'];
   useEffect(() => {
     if (!open) return;
     const place = () => {
@@ -1887,7 +1889,7 @@ function SkuRiskFilter({
 function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSpan: number }) {
   const age = detail.tab === '货龄结构';
   const remote = usesConfiguredSql();
-  const initialRisks = remote ? (age ? [] : ['库存偏低', '库存偏高']) : defaultSkuRisks(age);
+  const initialRisks = remote ? (age ? [] : ['预警', '严重']) : defaultSkuRisks(age);
   const [risks, setRisks] = useState<string[]>(() => (detail.focusMaterial ? [] : initialRisks));
   const [query, setQuery] = useState(detail.focusMaterial ?? '');
   const [page, setPage] = useState(1);

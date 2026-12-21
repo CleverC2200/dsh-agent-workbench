@@ -127,7 +127,7 @@ def inspect(sql, parameters, schema):
                           'MAX', 'MIN', 'NULLIF', 'OR', 'SUBSTRING', 'SUM', 'TRIM',
                           'AVG', 'ROUND', 'FLOOR', 'CEIL', 'UPPER', 'LENGTH', 'CONCAT',
                           'REPLACE', 'LPAD', 'RPAD', 'DATE_TRUNC', 'DATE_PART', 'TO_CHAR',
-                          'TO_DATE', 'NOW', 'AGE'}
+                          'TO_DATE', 'NOW', 'AGE', 'ARRAY_AGG'}
     for function in tree.find_all(exp.Func):
         name = function.name if isinstance(function, exp.Anonymous) else function.sql_name()
         if name.upper() not in approved_functions:

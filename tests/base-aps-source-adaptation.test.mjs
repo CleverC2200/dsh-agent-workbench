@@ -777,7 +777,7 @@ test('base/category warnings use the highest child risk instead of offsetting in
     high_stock_count: 0,
     missing_target_count: 0,
   };
-  assert.equal(cube.stockGroupRisk([{ ...normal, high_stock_count: 1 }], 3), '缺货');
+  assert.equal(cube.stockGroupRisk([{ ...normal, high_stock_count: 1 }], 3), '严重');
   assert.equal(
     cube.stockGroupRisk(
       [
@@ -786,19 +786,23 @@ test('base/category warnings use the highest child risk instead of offsetting in
       ],
       0,
     ),
-    '库存偏低',
+    '严重',
   );
   assert.equal(
-    cube.stockGroupRisk([{ ...normal, high_stock_count: 1, missing_target_count: 1 }], 0),
-    '库存偏高',
+    cube.stockGroupRisk(
+      [{ ...normal, row_count: 2, high_stock_count: 1, missing_target_count: 1 }],
+      0,
+    ),
+    '严重',
   );
   assert.equal(
     cube.stockGroupRisk([{ ...normal, target_count: 0, missing_target_count: 1 }], 0),
     '无目标',
   );
-  assert.equal(cube.stockGroupRisk([normal], 0), '正常');
-  assert.equal(cube.stockGroupRisk([normal], null), '-');
-  assert.equal(cube.stockGroupRisk([{ ...normal, inventory_count: 0 }], 0), '-');
+  assert.equal(cube.stockGroupRisk([{ ...normal, low_stock_count: 1 }], 0), '预警');
+  assert.equal(cube.stockGroupRisk([normal], 0), '健康');
+  assert.equal(cube.stockGroupRisk([normal], null), '健康');
+  assert.equal(cube.stockGroupRisk([{ ...normal, high_stock_count: null }], 0), '-');
 });
 
 test('SKU detail keeps classified current shortage and batch weighted age from the paginated facts', async (t) => {

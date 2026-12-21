@@ -15,6 +15,30 @@ export const layerLabels: Record<ChainLayer, string> = {
   branch: '分仓',
   customer: '渠道',
 };
+export const turnoverLevels = ['全部', '严重', '预警', '健康', '无目标'];
+
+export function turnoverRanks(rows: TreeRow[]) {
+  const ranks = new Map<string, number>();
+  for (const row of rows) {
+    let pairs: unknown = row.sku_risks;
+    if (typeof pairs === 'string') {
+      try {
+        pairs = JSON.parse(pairs);
+      } catch {
+        return null;
+      }
+    }
+    if (!Array.isArray(pairs) || !pairs.length || pairs.length !== Number(row.risk_size))
+      return null;
+    for (const pair of pairs) {
+      if (typeof pair !== 'string') return null;
+      const match = /^([^,:]+):([1-4])$/.exec(pair);
+      if (!match) return null;
+      ranks.set(match[1], Math.min(ranks.get(match[1]) ?? 4, Number(match[2])));
+    }
+  }
+  return ranks;
+}
 export const treeRisks = [
   '全部',
   '缺货',
@@ -252,6 +276,7 @@ export function categorySummary(category: string, layers: Partial<Record<ChainLa
     )
     .filter((n): n is number => n !== null);
   return {
+    riskSources: sameDay && layers.base && layers.branch ? [base, branch].filter(Boolean) : [],
     node_key: category,
     node_name: category,
     inventory: sum('inventory'),

@@ -12,6 +12,8 @@ import {
   treeNumber,
   treeRatio,
   treeRisks,
+  turnoverLevels,
+  turnoverRanks,
   type ChainLayer,
   type TreeRow,
 } from '../../../../../../../shared/qll-category-tree';
@@ -29,6 +31,38 @@ type Page = {
 type Read = ReturnType<typeof categoryTreeReader>;
 const show = (value: unknown) =>
   treeNumber(value)?.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) ?? '-';
+function RiskDistribution({ row, leaf }: { row: TreeRow; leaf: boolean }) {
+  const ranks = turnoverRanks(row.riskSources ?? [row]);
+  if (!ranks?.size) return <span>待核实</span>;
+  if (leaf && ranks.size === 1)
+    return (
+      <span className={css.level} data-rank={Math.min(...ranks.values())}>
+        {turnoverLevels[Math.min(...ranks.values())]}
+      </span>
+    );
+  const counts = [0, 0, 0, 0, 0];
+  for (const value of ranks.values()) counts[value]++;
+  const groups = [3, 2, 1, 4].map((i) => ({
+    i,
+    name: turnoverLevels[i],
+    count: counts[i],
+    percent: (counts[i] * 100) / ranks.size,
+  }));
+  return (
+    <div className={css.distribution}>
+      <div aria-hidden="true">
+        {groups.map((g) => (
+          <i key={g.i} data-rank={g.i} style={{ width: g.percent + '%' }} />
+        ))}
+      </div>
+      {groups.map((g) => (
+        <span key={g.i} data-rank={g.i} title={g.count + ' / ' + ranks.size + ' 个 SKU'}>
+          {g.name} {Number(g.percent.toFixed(1))}%
+        </span>
+      ))}
+    </div>
+  );
+}
 function Quantity({
   value,
   unit = '件',
@@ -47,11 +81,13 @@ function Quantity({
   );
 }
 function Values({
+  leaf = false,
   row,
   layer,
   tableLayer,
   channel,
 }: {
+  leaf?: boolean;
   row: TreeRow;
   layer?: ChainLayer;
   tableLayer?: ChainLayer;
@@ -65,7 +101,11 @@ function Values({
   return (
     <>
       <td>
-        {treeNumber(row.risk_rank) === null ? '-' : (treeRisks[Number(row.risk_rank)] ?? '-')}
+        {layer === 'customer' ? (
+          (treeRisks[Number(row.risk_rank)] ?? '-')
+        ) : (
+          <RiskDistribution leaf={leaf} row={row} />
+        )}
       </td>
       <Quantity value={layer === 'customer' ? 0 : row.inventory} />
       {tableLayer !== 'branch' && (
@@ -155,14 +195,14 @@ function Table({
 }
 function metricLabels(channel: boolean, layer?: ChainLayer) {
   return [
-    '经营状态',
+    '风险状态',
     '公司实物库存（件）',
     ...(layer === 'branch' ? [] : ['基地库存（件）']),
     ...(layer === 'base' ? [] : ['分仓库存（件）']),
     ...(channel ? ['渠道库存（箱）'] : []),
     '公司目标差额（件）',
     ...(layer === 'base' ? [] : ['分仓目标差额（件）']),
-    '周转（天）',
+    '展望周转天数（天）',
     '平均货龄（天）',
     ...(!layer || layer === 'base' ? ['基地大日期库存（>60天）'] : []),
     ...(!layer || layer === 'branch' ? ['分仓大日期库存（>90天）'] : []),
@@ -262,7 +302,7 @@ function TreeFilterForm({
     const controller = new AbortController();
     setDirectoryStatus('loading');
     const layers = (Object.keys(layerLabels) as ChainLayer[]).filter(
-      (layer) => (channel || layer !== 'customer') && (!draft.layer || layer === draft.layer),
+      (layer) => channel || layer !== 'customer',
     );
     Promise.allSettled(
       layers.map(async (layer) => {
@@ -300,7 +340,7 @@ function TreeFilterForm({
         if (!controller.signal.aborted) setDirectoryStatus('error');
       });
     return () => controller.abort();
-  }, [request, read, date, channel, draft.layer]);
+  }, [request, read, date, channel]);
   function select(key: keyof TreeFilters, label: string, options: { id: string; name: string }[]) {
     return (
       <label>
@@ -335,17 +375,9 @@ function TreeFilterForm({
         });
       }}
     >
-      {base && select('organizationSearch', '基地名称', entries(baseOptions('base')))}
       {select('category', '品类', entries(categories))}
-      {!base && (
+      {
         <>
-          {select(
-            'layer',
-            '层级',
-            Object.entries(layerLabels)
-              .filter(([id]) => channel || id !== 'customer')
-              .map(([id, name]) => ({ id, name })),
-          )}
           <label>
             组织
             <WarehouseSelect
@@ -363,14 +395,14 @@ function TreeFilterForm({
               options={[
                 { id: '', name: '全部' },
                 ...organizations
-                  .filter((o) => !draft.layer || o.layer === draft.layer)
+
                   .map((o) => ({
                     id: JSON.stringify([o.layer, o.id]),
                     name: o.name === o.id ? o.name : o.name + '（' + o.id + '）',
                   })),
               ]}
               onChange={(value) => {
-                const [layer, organizationSearch] = value ? JSON.parse(value) : [draft.layer, ''];
+                const [layer, organizationSearch] = value ? JSON.parse(value) : ['', ''];
                 setDraft({ ...draft, layer, organizationSearch });
               }}
             />
@@ -380,7 +412,7 @@ function TreeFilterForm({
             <span role="alert">部分组织读取失败，可重新打开下拉框重试。</span>
           )}
         </>
-      )}
+      }
       <label>
         SKU
         <input
@@ -400,6 +432,9 @@ function TreeFilterForm({
       >
         清空筛选
       </button>
+      <span className={css.path}>
+        {base ? '层级 › 组织 › 品类 › SKU' : '品类 › 层级 › 组织 › SKU'}
+      </span>
     </LocalQueryForm>
   );
 }
@@ -415,21 +450,31 @@ export function BaseHierarchy({ date, channel }: { date: string; channel: boolea
         categories={baseOptions('category')}
         apply={setFilters}
       />
-      <Table channel={channel} layer="base" organizationFirst>
-        <Children
-          key={JSON.stringify(filters)}
-          depth={0}
-          tableLayer="base"
-          read={read}
-          date={date}
-          layer="base"
-          level="organization"
-          organizationFirst
-          category={filters.category || undefined}
-          organization={filters.organizationSearch || undefined}
-          channel={channel}
-          filters={filters}
-        />
+      <Table channel={channel} organizationFirst>
+        {(['base', 'branch', ...(channel ? ['customer'] : [])] as ChainLayer[])
+          .filter((layer) => !filters.layer || layer === filters.layer)
+          .map((layer) => (
+            <React.Fragment key={layer}>
+              <tr>
+                <th colSpan={columnCount(channel)} scope="rowgroup">
+                  {layerLabels[layer]}
+                </th>
+              </tr>
+              <Children
+                key={JSON.stringify(filters)}
+                depth={0}
+                read={read}
+                date={date}
+                layer={layer}
+                level="organization"
+                organizationFirst
+                category={filters.category || undefined}
+                organization={filters.organizationSearch || undefined}
+                channel={channel}
+                filters={filters}
+              />
+            </React.Fragment>
+          ))}
       </Table>
     </div>
   );
@@ -544,58 +589,62 @@ function Children({
     .join(' › ');
   return (
     <>
-      <DetailControls columns={columns}>
-        <InventoryListHeading title={detailTitle} count={result?.totalCount} path={path} />
-        {leaf && !filters.search && (
-          <LocalQueryForm
-            className={css.filters}
-            onSubmit={(e) => {
-              e.preventDefault();
-              setSearch(draft);
-              setPage(1);
-            }}
-          >
-            <label>
-              状态
-              <WarehouseSelect
-                compact
-                disabled={false}
-                label="状态快捷筛选"
-                value={risk}
-                options={treeRisks.map((label, i) => ({
-                  name: label,
-                  id: i ? String(i) : '',
-                }))}
-                onChange={(value: string) => {
-                  setRisk(value);
-                  setPage(1);
-                }}
-              />
-            </label>
-            <label>
-              SKU
-              <input
-                aria-label="SKU 编码或名称"
-                placeholder="编码或名称"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-              />
-            </label>
-            <button>查询</button>
-            <button
-              type="button"
-              onClick={() => {
-                setDraft('');
-                setSearch('');
-                setRisk('');
+      {depth > 0 && (
+        <DetailControls columns={columns}>
+          {depth > 0 && (
+            <InventoryListHeading title={detailTitle} count={result?.totalCount} path={path} />
+          )}
+          {leaf && !filters.search && (
+            <LocalQueryForm
+              className={css.filters}
+              onSubmit={(e) => {
+                e.preventDefault();
+                setSearch(draft);
                 setPage(1);
               }}
             >
-              重置
-            </button>
-          </LocalQueryForm>
-        )}
-      </DetailControls>
+              <label>
+                状态
+                <WarehouseSelect
+                  compact
+                  disabled={false}
+                  label="状态快捷筛选"
+                  value={risk}
+                  options={(layer === 'customer' ? treeRisks : turnoverLevels).map((label, i) => ({
+                    name: label,
+                    id: i ? String(i) : '',
+                  }))}
+                  onChange={(value: string) => {
+                    setRisk(value);
+                    setPage(1);
+                  }}
+                />
+              </label>
+              <label>
+                SKU
+                <input
+                  aria-label="SKU 编码或名称"
+                  placeholder="编码或名称"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                />
+              </label>
+              <button>查询</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft('');
+                  setSearch('');
+                  setRisk('');
+                  setPage(1);
+                }}
+              >
+                重置
+              </button>
+            </LocalQueryForm>
+          )}
+        </DetailControls>
+      )}
       {error && (
         <DetailControls columns={columns}>
           <p role="alert">
@@ -618,7 +667,13 @@ function Children({
                           {row.node_key} {row.node_name !== row.node_key ? row.node_name : ''}
                         </span>
                       </td>
-                      <Values row={row} layer={layer} tableLayer={tableLayer} channel={channel} />
+                      <Values
+                        leaf
+                        row={row}
+                        layer={layer}
+                        tableLayer={tableLayer}
+                        channel={channel}
+                      />
                     </tr>
                   ) : (
                     <ExpandRow
@@ -817,11 +872,6 @@ function CategoryResults({
   }, [catalog, filters, channel, onCategories]);
   return (
     <div className={css.root} aria-label="品类结构四层下钻">
-      <InventoryListHeading
-        title="品类结构"
-        count={layers.every((layer) => catalog[layer]) ? categories.length : undefined}
-        path="品类 › 层级 › 组织 › SKU"
-      />
       {layers
         .filter((layer) => !catalog[layer])
         .map((layer) => (

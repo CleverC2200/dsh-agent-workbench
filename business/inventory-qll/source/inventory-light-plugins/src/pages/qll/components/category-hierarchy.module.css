@@ -141,3 +141,82 @@
 .root p {
   padding: 8px 16px;
 }
+
+.root {
+  padding-top: 0;
+}
+.root .scroll {
+  max-height: 65vh;
+  overflow: auto;
+}
+.scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--ui-muted-surface, #f5f6f8);
+}
+.scroll table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.root > .filters {
+  box-sizing: border-box;
+  min-height: 60px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.root > .filters :is(button, input, select) {
+  height: 36px;
+  box-sizing: border-box;
+}
+.path {
+  margin-left: auto;
+  white-space: normal;
+  font-size: 12px;
+}
+.distribution {
+  width: 212px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  text-align: left;
+}
+.distribution > div {
+  display: flex;
+  grid-column: 1/-1;
+  overflow: hidden;
+  height: 9px;
+  border-radius: 5px;
+}
+.distribution [data-rank='1'],
+.level[data-rank='1'] {
+  --risk: #cf404a;
+}
+.distribution [data-rank='2'],
+.level[data-rank='2'] {
+  --risk: #d39d35;
+}
+.distribution [data-rank='3'],
+.level[data-rank='3'] {
+  --risk: #63aa79;
+}
+.distribution [data-rank='4'],
+.level[data-rank='4'] {
+  --risk: #c6cbd4;
+}
+.distribution i,
+.distribution span::before,
+.level::before {
+  background: var(--risk);
+}
+.distribution span::before,
+.level::before {
+  display: inline-block;
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 4px;
+}

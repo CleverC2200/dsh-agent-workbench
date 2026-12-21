@@ -362,17 +362,6 @@ export function FcCurrentOrders({
   };
   return (
     <section aria-label="当前订单" className={filtersCss.list}>
-      <InventoryListHeading
-        title="当前订单"
-        path="订单 › SKU"
-        count={
-          state.kind === 'ready'
-            ? state.data.total
-            : pendingPage?.page === page
-              ? pendingPage.total
-              : undefined
-        }
-      />
       <LocalQueryForm
         className={`panel-actions ${filtersCss.toolbar} ${filtersCss.fcToolbar}`}
         onSubmit={submit}
