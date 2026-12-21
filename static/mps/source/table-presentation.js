@@ -1,4 +1,4 @@
-import { canonicalBaseName } from './relations.js';
+import { canonicalBaseName, skuTagIndex } from './relations.js';
 
 export const businessCategories = [
   '水饺',
@@ -93,8 +93,14 @@ export function createTablePresentation(react) {
   if (contexts.has(react)) return contexts.get(react);
   const Context = react.createContext(() => '');
   const h = react.createElement;
-  function Provider({ draft, children }) {
+  function Provider({ draft, relations, children }) {
+    const transfers = relations?.sources?.transfers;
     const resolve = react.useMemo(() => {
+      const { delistedSources } = skuTagIndex(draft.productRaw, transfers);
+      const delisted = (item) =>
+        delistedSources.has(
+          JSON.stringify([canonicalBaseName(value(item, 'base')), value(item, 'code')]),
+        );
       const records = new Map();
       const add = (row) => {
         const code = value(row, 'code');
@@ -117,8 +123,9 @@ export function createTablePresentation(react) {
             !bases || !value(item, 'base') || bases.has(canonicalBaseName(value(item, 'base'))),
         );
         if (!candidates.length) return '';
-        if (candidates.some((item) => text(item.transfer_tag) === '新品')) return '新品';
-        if (candidates.some((item) => ['下市品', '下市'].includes(text(item.transfer_tag))))
+        if (candidates.some((item) => text(item.transfer_tag) === '新品' && !delisted(item)))
+          return '新品';
+        if (candidates.some((item) => delisted(item) || text(item.transfer_tag) === '下市'))
           return '下市';
         if (
           [...candidates, row].some((item) =>
@@ -128,7 +135,7 @@ export function createTablePresentation(react) {
           return '定制';
         return '常规';
       };
-    }, [draft.products, draft.productRaw]);
+    }, [draft.products, draft.productRaw, transfers]);
     return h(Context.Provider, { value: resolve }, children);
   }
   const useSkuLabel = () => react.useContext(Context);

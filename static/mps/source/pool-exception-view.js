@@ -3,7 +3,7 @@ import { renderTablePagination } from './report-page.js';
 import { matchesCategories } from './category-filter.js';
 import { useStepViewField } from './step-view-state.js';
 import { historyMonthOffset } from './category-history-periods.js';
-import { canonicalBaseName, latestTransferSnapshot } from './relations.js';
+import { skuTagIndex } from './relations.js';
 
 const kinds = {
   history: '历史有发货SKU',
@@ -30,19 +30,17 @@ const columns = [
 const value = (quantity) => (quantity === null ? '缺失或无效' : quantity);
 
 export function poolSubmissionRows(exceptions, products, relations, categories) {
-  const tags = Map.groupBy(
-    [...(products ?? []), ...latestTransferSnapshot(relations?.sources?.transfers ?? []).rows],
-    (row) => JSON.stringify([canonicalBaseName(row.target_base), row.material_code?.trim()]),
-  );
+  const { delistedSources, newProducts } = skuTagIndex(products, relations?.sources?.transfers);
   return (exceptions?.report ?? [])
-    .filter(
-      (row) =>
+    .filter((row) => {
+      const key = JSON.stringify([row.base, row.code]);
+      return (
         row.quantity > 0 &&
         matchesCategories(row.category || row.sourceCategory, categories) &&
-        !(tags.get(JSON.stringify([row.base, row.code])) ?? []).some((source) =>
-          ['新品', '下市品'].includes(source.transfer_tag?.trim()),
-        ),
-    )
+        !newProducts.has(key) &&
+        !delistedSources.has(key)
+      );
+    })
     .map((row) => ({
       基地: row.base,
       SKU: row.code,
