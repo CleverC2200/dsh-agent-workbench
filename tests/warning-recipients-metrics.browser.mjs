@@ -7,7 +7,7 @@ import { chromium, expect } from '@playwright/test';
 const output = await build({
   stdin: {
     contents:
-      "import {openAlertManagement} from './business/inventory-apsplan/source/app/monitor-management.js';import {openWarningDetail} from './business/inventory-apsplan/source/app/warning-detail.js';import './business/inventory-apsplan/source/app/monitor-management.css';window.openWarning=async(startNew=true)=>{await openAlertManagement([],()=>{},startNew);if(startNew)document.querySelector('[data-create-metric]').click()};window.openWarningDetail=openWarningDetail;",
+      "import {openAlertManagement} from './business/inventory-apsplan/source/app/monitor-management.js';import {openWarningDetail} from './business/inventory-apsplan/source/app/warning-detail.js';import './business/inventory-apsplan/source/app/monitor-management.css';window.openWarning=async(startNew=true)=>{const pending=openAlertManagement([],()=>{},startNew);if(startNew)document.querySelector('[data-create-metric]').click();await pending};window.openWarningDetail=openWarningDetail;",
     resolveDir: process.cwd(),
     loader: 'js',
   },

@@ -72,10 +72,13 @@ function Person({ api, recipient, select, disabled }) {
         </>
       ) : (
         <>
-          <label>
-            姓名或 GEA 账号
+          <label className="rw-person-search">
+            <span className="rw-hidden">姓名或 GEA 账号</span>
             <input
               type="search"
+              required
+              autoComplete="off"
+              placeholder="输入姓名或 GEA 账号搜索"
               value={keyword}
               onChange={(e) => {
                 set(e.target.value);
@@ -86,26 +89,28 @@ function Person({ api, recipient, select, disabled }) {
               }}
             />
           </label>
-          {people.map((p) => (
-            <button
-              key={p.username}
-              type="button"
-              onClick={async () => {
-                try {
-                  if (!(await api({ op: 'recipient-check', username: p.username })).mapped)
-                    throw Error('该账号未绑定飞书');
-                  select({ id: p.username, name: p.realname });
-                  set('');
-                  list([]);
-                  notice('');
-                } catch (e) {
-                  notice(e.message);
-                }
-              }}
-            >
-              {p.realname} · {p.username} · {p.orgCodeTxt}
-            </button>
-          ))}
+          <div className="rw-people">
+            {people.map((p) => (
+              <button
+                key={p.username}
+                type="button"
+                onClick={async () => {
+                  try {
+                    if (!(await api({ op: 'recipient-check', username: p.username })).mapped)
+                      throw Error('该账号未绑定飞书');
+                    select({ id: p.username, name: p.realname });
+                    set('');
+                    list([]);
+                    notice('');
+                  } catch (e) {
+                    notice(e.message);
+                  }
+                }}
+              >
+                {p.realname} · {p.username} · {p.orgCodeTxt}
+              </button>
+            ))}
+          </div>
           {more && (
             <button type="button" onClick={() => go(page + 1)}>
               加载更多
@@ -149,14 +154,32 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
   }, [needed, api]);
   const scopesFor = (m) =>
     supported && !supported.includes(m.selectionName) ? [] : warningDetectionScopes(m);
+  const matches = catalog.filter(
+    (m) =>
+      (!selected || rows.some((x) => x.metricName === m.selectionName)) &&
+      m.selectionName.includes(keyword.trim()),
+  );
   const duplicate = person && tasks.find((t) => t.recipient.id === person.id && task?.id !== t.id);
   const update = (value) => change({ ...schedule, ...value });
+  const invalid =
+    busy ||
+    !!duplicate ||
+    !person ||
+    !rows.length ||
+    rows.some(
+      (row) =>
+        !scopesFor(warningMetricInfo(row.metricName)).includes(row.dimension) ||
+        Object.entries(row.scope).some(
+          ([d, v]) => !options[kinds[d]]?.some((o) => o.type === d && (v === '全部' || v === o.id)),
+        ),
+    );
   return (
     <form
       className="rw-form"
       aria-label="角色预警配置"
       onSubmit={(e) => {
         e.preventDefault();
+        if (invalid) return;
         submit({
           kind: 'role',
           id: task?.id,
@@ -195,11 +218,13 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
           />
         </search>
         <section className="role-catalog">
-          {catalog.map((m) => {
+          {!matches.length && (
+            <p role="status">{selected && !rows.length ? '还没有选择指标' : '没有匹配的指标'}</p>
+          )}
+          {matches.map((m) => {
             const name = m.selectionName;
             const checked = rows.some((x) => x.metricName === name);
 
-            if ((selected && !checked) || !name.includes(keyword.trim())) return null;
             const scopes = scopesFor(m);
             return (
               <div key={m.recordId} className={checked ? 'rw-selected' : ''}>
@@ -207,6 +232,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                   <input
                     type="checkbox"
                     checked={checked}
+                    title={!scopes.length ? '暂不可选，请查看指标说明' : undefined}
                     disabled={!checked && !scopes.length}
                     onChange={(e) =>
                       set(
@@ -216,17 +242,17 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                       )
                     }
                   />
-                  {name}
+                  <span>{name}</span>
                 </label>
-                {!scopes.length && (
-                  <small>
-                    {warningDetectionScopes(m).length
-                      ? '暂未接入该指标取数核验'
-                      : warningScopeError(m, '')}
-                  </small>
-                )}
                 <details>
                   <summary aria-label={name + '指标说明'}>ⓘ</summary>
+                  {!scopes.length && (
+                    <p>
+                      {warningDetectionScopes(m).length
+                        ? '暂未接入该指标取数核验'
+                        : warningScopeError(m, '')}
+                    </p>
+                  )}
                   {[m.definition, m.formula, m.measureRules, m.exclusions, m.source]
                     .filter(Boolean)
                     .map((x, i) => (
@@ -394,7 +420,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
           <div className="rw-time">
             <span>执行时间</span>
             {['小时', '分钟'].map((unit, i) => (
-              <label key={unit}>
+              <label key={unit} className={i ? 'rw-minute' : ''}>
                 {unit}
                 <select
                   aria-label={unit}
@@ -423,24 +449,8 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
         <button type="button" disabled={busy} onClick={cancel}>
           取消
         </button>
-        <button
-          type="submit"
-          disabled={
-            busy ||
-            !!duplicate ||
-            !person ||
-            !rows.length ||
-            rows.some(
-              (row) =>
-                !scopesFor(warningMetricInfo(row.metricName)).includes(row.dimension) ||
-                Object.entries(row.scope).some(
-                  ([d, v]) =>
-                    !options[kinds[d]]?.some((o) => o.type === d && (v === '全部' || v === o.id)),
-                ),
-            )
-          }
-        >
-          {reason ? '保存为停用配置' : '保存角色预警'}
+        <button type="submit" disabled={invalid}>
+          {reason ? '保存为停用配置' : '保存任务'}
         </button>
       </footer>
     </form>

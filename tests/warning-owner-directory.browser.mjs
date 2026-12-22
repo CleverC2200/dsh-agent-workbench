@@ -10,7 +10,7 @@ import { chromium, expect } from '@playwright/test';
 const bundle = await build({
   stdin: {
     contents:
-      "import {openAlertManagement} from './business/inventory-apsplan/source/app/monitor-management.js';import './business/inventory-apsplan/source/app/monitor-management.css';window.openManagement=()=>openAlertManagement([],()=>{},false);",
+      "import {openAlertManagement} from './business/inventory-apsplan/source/app/monitor-management.js';import './business/inventory-apsplan/source/app/monitor-management.css';window.openManagement=(create=false)=>openAlertManagement([],()=>{},create);",
     resolveDir: process.cwd(),
   },
   bundle: true,
@@ -103,6 +103,16 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
           { id: 'gea-html-inventory-orderworkbench', name: '订单工作台 Agent' },
         ];
       if (input.op === 'feishu-status') return { enabled: true };
+      if (input.op === 'people' && input.keyword.startsWith('测试负责人'))
+        return {
+          people: [
+            {
+              username: input.keyword.endsWith('乙') ? '10000002' : '10000001',
+              realname: input.keyword,
+            },
+          ],
+          hasMore: false,
+        };
       if (input.op === 'people')
         return { people: [{ username: '10008732', realname: '张慧丽' }], hasMore: false };
       if (input.op === 'recipient-check') return { mapped: true };
@@ -152,7 +162,7 @@ test('分仓负责人表单显示并保存对应仓名', async (t) => {
   await expect(options.getByRole('option', { name: '郑州DC仓', exact: true })).toBeVisible();
   await options.getByRole('option', { name: '郑州配送中心', exact: true }).press('Enter');
   await page.getByLabel('责任人姓名').fill('测试负责人');
-  await page.getByLabel('工号').fill('10000001');
+  await page.getByRole('button', { name: /测试负责人 · 10000001/ }).click();
   await page.getByRole('button', { name: '保存责任关系' }).click();
   await expect(page.locator('tbody')).toContainText('郑州配送中心');
   const owners = await page.evaluate(() => window.owners);
@@ -176,11 +186,11 @@ test('owner directory CRUD retains form on server error, validates fields and re
   await choose(page, '基地', '遂平');
   await choose(page, '品类', '饺子');
   await page.getByLabel('责任人姓名').fill('测试负责人');
-  await page.getByLabel('工号').fill('10000001');
+  await page.getByRole('button', { name: /测试负责人 · 10000001/ }).click();
   await page.evaluate(() => (window.saveError = '工号与飞书姓名不匹配'));
   await page.getByRole('button', { name: '保存责任关系' }).click();
   await expect(page.getByRole('status')).toContainText('工号与飞书姓名不匹配');
-  await expect(page.getByLabel('工号')).toHaveValue('10000001');
+  await expect(page.getByLabel('责任人姓名')).toHaveValue('测试负责人');
   await page.evaluate(() => (window.saveError = ''));
   await page.getByRole('button', { name: '保存责任关系' }).click();
   await expect(page.locator('tbody')).toContainText('遂平 × 饺子');
@@ -240,16 +250,17 @@ test('owner form validates and saves by click and Enter inside the production op
   await page.getByRole('tab', { name: '通知负责人' }).click();
   await page.getByRole('button', { name: '新增责任人' }).click();
   await page.getByLabel('责任人姓名').fill('测试负责人');
-  await page.getByLabel('工号').fill('10000001');
+  await page.getByRole('button', { name: /测试负责人 · 10000001/ }).click();
   await page.getByRole('button', { name: '保存责任关系' }).click();
   await expect(page.locator('[data-count]')).toContainText('共 1 条');
   await page.getByRole('button', { name: '修改', exact: true }).click();
-  await page.getByLabel('工号').fill('invalid');
+  await page.getByLabel('责任人姓名').fill('未选择');
   await page.getByRole('button', { name: '保存责任关系' }).click();
   assert.equal(await page.evaluate(() => window.revision), 1);
-  await expect(page.getByLabel('工号')).toBeFocused();
-  await page.getByLabel('工号').fill('10000002');
-  await page.getByLabel('工号').press('Enter');
+  await expect(page.getByLabel('责任人姓名')).toBeFocused();
+  await page.getByLabel('责任人姓名').fill('测试负责人乙');
+  await page.getByRole('button', { name: /测试负责人乙 · 10000002/ }).click();
+  await page.getByRole('button', { name: '保存责任关系' }).click();
   await expect(page.locator('tbody')).toContainText('10000002');
   assert.equal(await page.evaluate(() => window.revision), 2);
   await page.getByRole('button', { name: '刷新', exact: true }).click();
@@ -387,17 +398,15 @@ test('窄屏下按姓名区分同名人员，回填工号并保存基地全品�
   await choose(page, '责任类型', '基地×品类');
   await choose(page, '品类', '全品类');
   const name = page.getByLabel('责任人姓名');
-  const employee = page.getByLabel('工号');
+  await expect(page.locator('input[name=employeeNo]')).toHaveCount(0);
   await name.fill('琳');
   const first = page.getByRole('button', { name: '李琳 · 10000001 · 一部' });
   await expect(first).toBeVisible();
   await name.press('Enter');
   await expect(first).toBeFocused();
-  await expect(employee).toHaveValue('');
   await first.press('Tab');
   await page.getByRole('button', { name: '李琳 · 10000002 · 二部' }).press('Enter');
   await expect(name).toHaveValue('李琳');
-  await expect(employee).toHaveValue('10000002');
   await expect(first).toBeHidden();
   assert.deepEqual(await page.evaluate(() => window.owners), []);
   await page.getByRole('button', { name: '保存责任关系' }).click();
@@ -407,7 +416,6 @@ test('窄屏下按姓名区分同名人员，回填工号并保存基地全品�
   await expect(page.locator('#am-owner-category')).toHaveValue('全品类');
   await choose(page, '责任类型', '品类');
   await name.fill('0000');
-  await expect(employee).toHaveValue('');
   await expect(first).toBeVisible();
   await first.click();
   await page.getByRole('button', { name: '保存责任关系' }).click();
@@ -420,7 +428,7 @@ test('窄屏下按姓名区分同名人员，回填工号并保存基地全品�
   );
 });
 
-test('人员搜索忽略过期响应，支持翻页、取消和无匹配时手填', async (t) => {
+test('人员搜索忽略过期响应，支持翻页、取消和无匹配时禁止保存', async (t) => {
   const page = await setup(t);
   await page.evaluate(() => {
     const original = window.detection;
@@ -451,9 +459,12 @@ test('人员搜索忽略过期响应，支持翻页、取消和无匹配时手�
   await expect(page.locator('[data-people-menu]')).toBeHidden();
   await name.fill('手填姓名');
   await expect(page.locator('[data-people-status]')).toContainText('没有匹配');
-  await page.getByLabel('工号').fill('10000099');
+  await expect(page.getByLabel('工号')).toHaveCount(0);
   await page.getByRole('button', { name: '保存责任关系' }).click();
-  await expect(page.locator('tbody')).toContainText('手填姓名');
+  await expect(page.locator('.am-owner-form [data-status]')).toContainText(
+    '请从搜索结果中选择责任人',
+  );
+  assert.equal(await page.evaluate(() => window.revision), 0);
 });
 test('角色预警按人配置，组合维度回显，切换仅看已选不丢范围', async (t) => {
   const page = await setup(t, 980);
@@ -468,7 +479,7 @@ test('角色预警按人配置，组合维度回显，切换仅看已选不丢�
   await page.locator('.role-line select').nth(1).selectOption('汤圆');
   await page.locator('.role-line select').nth(2).selectOption('华东');
   await page.getByLabel('仅看已选').check();
-  await page.getByRole('button', { name: '保存角色预警' }).click();
+  await page.getByRole('button', { name: '保存任务' }).click();
   await expect(page.locator('.role-config article')).toContainText('华东');
   assert.deepEqual(await page.evaluate(() => window.savedTask.metrics[0].scope), {
     品类: '汤圆',
@@ -539,7 +550,7 @@ for (const width of [1366, 412])
     await page.getByLabel('查找指标').fill('');
     await page.getByLabel('仅看已选').check();
     await expect(page.locator('.role-line')).toHaveCount(4);
-    await click('保存角色预警');
+    await click('保存任务');
     await page.locator('.rw-ranges summary').click();
     await expect(page.locator('.role-config tbody tr')).toContainText('华东');
     await page.locator('.rw-ranges summary').click();
@@ -548,3 +559,28 @@ for (const width of [1366, 412])
     for (const [name, ...vs] of spec)
       for (const [i, v] of vs.entries()) await expect(row(name).nth(i)).toHaveValue(v);
   });
+
+test('新增检测先选类型，取消返回首页，管理页内直接进入对应表单', async (t) => {
+  const page = await setup(t, 410);
+  page.setDefaultTimeout(3500);
+  await page.locator('[data-close]').click();
+  const open = () =>
+    page.evaluate(() => {
+      void window.openManagement(true);
+    });
+  await open();
+  await expect(page.locator('.am-mask')).toHaveCount(0);
+  await expect(page.locator('[data-create-metric]')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog.am-create-choice')).toHaveCount(0);
+  for (const [choice, tab, form] of [
+    ['role', '角色预警', '.rw-form'],
+    ['metric', '指标预警', '.am-editing'],
+  ]) {
+    await open();
+    await page.locator('[data-create-' + choice + ']').click();
+    await expect(page.getByRole('tab', { name: tab, selected: true })).toBeVisible();
+    await expect(page.locator(form)).toBeVisible();
+    await page.locator('[data-close]').click();
+  }
+});
