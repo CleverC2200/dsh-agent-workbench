@@ -674,7 +674,9 @@ export async function installDetection(ctx, roleAccess, register) {
       }
     }
     sessionCwd = sessionCwd || ROOT;
+    signal.throwIfAborted();
     const created = await ctx.sessionController.create({ cwd: sessionCwd, agentPreset: chosen.id });
+    signal.throwIfAborted();
     run.sessionId = created.sessionId;
     if (t.kind === 'role') roleAccess?.bind?.(t, run, signal);
     run.sessionCwd = sessionCwd;
@@ -792,7 +794,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
         }
       }
     } finally {
-      if (signal.aborted) {
+      if (signal.aborted && t.kind === 'role') {
         try {
           await ctx.sessionController.cancel({ sessionId: created.sessionId });
         } catch {}
@@ -808,6 +810,33 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
     );
   }
 
+  function settleInterrupted(latest, owner) {
+    const cutoff = Date.now() - DETECTION_TIMEOUT_MS - 60_000;
+    const owned = new Set(
+      latest.tasks
+        .filter(
+          (t) =>
+            !t.deletedAt && t.kind !== 'role' && !running.has(t.id) && ownsWarningTask(t, owner),
+        )
+        .map((t) => t.id),
+    );
+    let changed = false;
+    for (const run of latest.runs) {
+      if (
+        run.kind === 'role' ||
+        !owned.has(run.taskId) ||
+        run.status !== '执行中' ||
+        !(Date.parse(run.at) <= cutoff)
+      )
+        continue;
+      run.status = '待核实';
+      run.result = '检测中断，超过10分钟未收到最终回执，未自动重跑。';
+      run.completedAt = new Date().toISOString();
+      changed = true;
+    }
+    return changed;
+  }
+
   async function startTask(id, runKey) {
     const owner = await currentOwner();
     return locked(async () => {
@@ -815,13 +844,14 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
         const task = latest.tasks.find((entry) => entry.id === id);
         if (!task || !task.enabled || task.deletedAt) throw Error('检测任务不存在或已停用');
         if (!ownsWarningTask(task, owner)) throw Error('请使用预警设置人的账号执行检测');
+        const recovered = settleInterrupted(latest, owner);
         const previous = latest.runs.find(
           (entry) => entry.runKey === runKey && entry.taskId === id,
         );
         if (previous) {
           if (previous.status === '执行中' && task.kind !== 'role')
             throw Error('上次执行状态仍待核实，请勿重复执行');
-          return { value: { task, run: previous, started: false }, changed: false };
+          return { value: { task, run: previous, started: false }, changed: recovered };
         }
         if (running.has(id)) throw Error('上一次检测仍在执行');
         const run = {
@@ -1156,169 +1186,191 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
       });
     });
   }
+  async function prepareMetric(t, run, signal) {
+    const result = warningMetricInfo(t.metric).inventoryAge
+      ? await inventoryAgeWarning(t, store, signal)
+      : await ai(t, run, signal);
+    signal.throwIfAborted();
+    run.response = result;
+    const checked = validate(result, t);
+    const gaps = checked.filter((row) => row.status === '暂无数据');
+    const rows = checked.filter((row) => row.status !== '暂无数据');
+    const resolvedAccounts = new Map();
+    async function resolveRecipient(account) {
+      if (resolvedAccounts.has(account)) return resolvedAccounts.get(account);
+      const config = await notificationConfig(account);
+      if (config) resolvedAccounts.set(account, config);
+      return config;
+    }
+    const automatic = t.notifyStrategy === 'automatic' || t.notifyStrategy === 'combined';
+    const validRegions = new Set();
+    const regionIssues = [];
+    let authorized = new Map();
+    if (rows.length && regional(t.scope) && t.notifyStrategy !== 'off') {
+      try {
+        authorized = new Map(
+          (await regions()).filter((o) => o.type === t.scope).map((o) => [o.id, o]),
+        );
+        for (const row of rows) {
+          const org = authorized.get(row.objectKey);
+          if (org && [org.name, org.label].includes(row.objectName))
+            validRegions.add(row.objectKey);
+          else regionIssues.push(row.objectName + '：组织编码或授权范围待核实');
+        }
+      } catch {
+        regionIssues.push('组织目录加载失败，未推送');
+      }
+    }
+    const recipients =
+      !rows.length || t.notifyStrategy === 'automatic' || t.notifyStrategy === 'off'
+        ? []
+        : taskRecipients(t);
+    let routing;
+    if (rows.length && automatic) {
+      try {
+        const directory = await store.ownerDirectory.load();
+        let active = directory.owners;
+        const invalid = [];
+        if (regional(t.scope)) {
+          active = active.filter(
+            (o) => o.type === t.scope && authorized.get(o.objectKey)?.name === o.scope,
+          );
+          for (const row of rows) {
+            if (!validRegions.has(row.objectKey)) {
+              active = active.filter((o) => o.objectKey !== row.objectKey);
+            } else if (
+              !active.some((o) => o.objectKey === row.objectKey) &&
+              directory.owners.some((o) => o.type === t.scope && o.objectKey === row.objectKey)
+            )
+              invalid.push(row.objectName + '：组织关系已失效');
+          }
+        }
+        routing = await resolveWarningRoutes(rows, t.scope, resolveRecipient, active);
+        routing.unresolved.push(...invalid);
+        run.notificationRouting = {
+          strategy: t.notifyStrategy,
+          directoryRevision: directory.revision,
+          matches: rows.map((row) => ({
+            objectKey: row.objectKey,
+            objectName: row.objectName,
+            recipients: (routing.routes.get(row.objectKey) || []).map((person) => ({
+              name: person.recipientName,
+              account: person.receiveId,
+            })),
+          })),
+        };
+      } catch (error) {
+        routing = {
+          routes: new Map(),
+          unresolved: ['负责人配置未能读取，无法向对应负责人推送：' + error.message],
+        };
+      }
+    }
+    const resolved = await Promise.allSettled(recipients.map(resolveRecipient));
+    const deliveryConfig = resolved.flatMap((result) =>
+      result.status === 'fulfilled' && result.value ? [result.value] : [],
+    );
+    const unavailable = recipients.length - deliveryConfig.length;
+    const issues = [...regionIssues, ...(routing?.unresolved ?? [])];
+    if (unavailable) issues.push(unavailable + ' 位指定接收人不可用');
+    const regionalBatch =
+      rows.length && regional(t.scope) && (automatic || deliveryConfig.length)
+        ? await regionalDeliveries(
+            t,
+            run.id,
+            rows.filter((row) => validRegions.has(row.objectKey)),
+            routing?.routes,
+            deliveryConfig,
+            roleAccess?.authorizeObject?.bind(roleAccess),
+          )
+        : null;
+    if (regionalBatch) {
+      issues.push(...regionalBatch.issues);
+      run.notificationRouting = {
+        ...run.notificationRouting,
+        strategy: t.notifyStrategy,
+        matches: regionalBatch.matches,
+      };
+    }
+    if (issues.length) run.notificationIssue = issues.join('；');
+    if (t.notifyStrategy === 'combined') {
+      run.notificationRouting ??= { strategy: 'combined', matches: [] };
+      run.notificationRouting.specifiedRecipients = deliveryConfig.map((person) => ({
+        name: person.recipientName,
+        account: person.receiveId,
+      }));
+    }
+    signal.throwIfAborted();
+    return (latest, receipt) => {
+      const previous = new Map(
+        latest.events.map((e) => [e.id, { level: e.level, eventStatus: e.eventStatus }]),
+      );
+      merge(
+        latest,
+        t,
+        rows.map((row) => ({ ...row })),
+        receipt,
+      );
+      receipt.status = gaps.length ? (rows.length ? '部分成功' : '暂无数据') : '成功';
+      if (regionalBatch) enqueueChanges(latest, previous, receipt, regionalBatch.eligible, t);
+      else {
+        if (routing) enqueueChanges(latest, previous, receipt, routing.routes, t);
+        if (deliveryConfig.length) enqueueChanges(latest, previous, receipt, deliveryConfig, t);
+      }
+      receipt.result = `新增${receipt.created}，更新${receipt.updated}，恢复${receipt.recovered}，数据未更新${receipt.unchanged || 0}`;
+      if (gaps.length) {
+        const examples = gaps
+          .slice(0, 3)
+          .map((row) => row.objectName + '（' + row.missingReason.slice(0, 100) + '）');
+        receipt.result += '；缺数 ' + gaps.length + ' 个，保留原预警。' + examples.join('、');
+      }
+      if (receipt.notificationIssue) receipt.result += '；通知待处理：' + receipt.notificationIssue;
+      const task = latest.tasks.find((entry) => entry.id === t.id);
+      if (!task.lastRun || task.lastRun < receipt.at) task.lastRun = receipt.at;
+    };
+  }
   async function executeTask(t, started) {
     const run = { ...started };
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), DETECTION_TIMEOUT_MS);
     try {
       if (t.kind === 'role') return await executeRole(t, run, ac.signal);
-      const result = warningMetricInfo(t.metric).inventoryAge
-        ? await inventoryAgeWarning(t, store, ac.signal)
-        : await ai(t, run, ac.signal);
-      run.response = result;
-      const checked = validate(result, t);
-      const gaps = checked.filter((row) => row.status === '暂无数据');
-      const rows = checked.filter((row) => row.status !== '暂无数据');
-      const resolvedAccounts = new Map();
-      async function resolveRecipient(account) {
-        if (resolvedAccounts.has(account)) return resolvedAccounts.get(account);
-        const config = await notificationConfig(account);
-        if (config) resolvedAccounts.set(account, config);
-        return config;
-      }
-      const automatic = t.notifyStrategy === 'automatic' || t.notifyStrategy === 'combined';
-      const validRegions = new Set();
-      const regionIssues = [];
-      let authorized = new Map();
-      if (rows.length && regional(t.scope) && t.notifyStrategy !== 'off') {
-        try {
-          authorized = new Map(
-            (await regions()).filter((o) => o.type === t.scope).map((o) => [o.id, o]),
-          );
-          for (const row of rows) {
-            const org = authorized.get(row.objectKey);
-            if (org && [org.name, org.label].includes(row.objectName))
-              validRegions.add(row.objectKey);
-            else regionIssues.push(row.objectName + '：组织编码或授权范围待核实');
-          }
-        } catch {
-          regionIssues.push('组织目录加载失败，未推送');
-        }
-      }
-      const recipients =
-        !rows.length || t.notifyStrategy === 'automatic' || t.notifyStrategy === 'off'
-          ? []
-          : taskRecipients(t);
-      let routing;
-      if (rows.length && automatic) {
-        try {
-          const directory = await store.ownerDirectory.load();
-          let active = directory.owners;
-          const invalid = [];
-          if (regional(t.scope)) {
-            active = active.filter(
-              (o) => o.type === t.scope && authorized.get(o.objectKey)?.name === o.scope,
-            );
-            for (const row of rows) {
-              if (!validRegions.has(row.objectKey)) {
-                active = active.filter((o) => o.objectKey !== row.objectKey);
-              } else if (
-                !active.some((o) => o.objectKey === row.objectKey) &&
-                directory.owners.some((o) => o.type === t.scope && o.objectKey === row.objectKey)
-              )
-                invalid.push(row.objectName + '：组织关系已失效');
-            }
-          }
-          routing = await resolveWarningRoutes(rows, t.scope, resolveRecipient, active);
-          routing.unresolved.push(...invalid);
-          run.notificationRouting = {
-            strategy: t.notifyStrategy,
-            directoryRevision: directory.revision,
-            matches: rows.map((row) => ({
-              objectKey: row.objectKey,
-              objectName: row.objectName,
-              recipients: (routing.routes.get(row.objectKey) || []).map((person) => ({
-                name: person.recipientName,
-                account: person.receiveId,
-              })),
-            })),
-          };
-        } catch (error) {
-          routing = {
-            routes: new Map(),
-            unresolved: ['负责人配置未能读取，无法向对应负责人推送：' + error.message],
-          };
-        }
-      }
-      const resolved = await Promise.allSettled(recipients.map(resolveRecipient));
-      const deliveryConfig = resolved.flatMap((result) =>
-        result.status === 'fulfilled' && result.value ? [result.value] : [],
-      );
-      const unavailable = recipients.length - deliveryConfig.length;
-      const issues = [...regionIssues, ...(routing?.unresolved ?? [])];
-      if (unavailable) issues.push(unavailable + ' 位指定接收人不可用');
-      const regionalBatch =
-        rows.length && regional(t.scope) && (automatic || deliveryConfig.length)
-          ? await regionalDeliveries(
-              t,
-              run.id,
-              rows.filter((row) => validRegions.has(row.objectKey)),
-              routing?.routes,
-              deliveryConfig,
-              roleAccess?.authorizeObject?.bind(roleAccess),
-            )
-          : null;
-      if (regionalBatch) {
-        issues.push(...regionalBatch.issues);
-        run.notificationRouting = {
-          ...run.notificationRouting,
-          strategy: t.notifyStrategy,
-          matches: regionalBatch.matches,
-        };
-      }
-      if (issues.length) run.notificationIssue = issues.join('；');
-      if (t.notifyStrategy === 'combined') {
-        run.notificationRouting ??= { strategy: 'combined', matches: [] };
-        run.notificationRouting.specifiedRecipients = deliveryConfig.map((person) => ({
-          name: person.recipientName,
-          account: person.receiveId,
-        }));
-      }
-      return await locked(() =>
-        completeRun(t, run, (latest, receipt) => {
-          const previous = new Map(
-            latest.events.map((e) => [e.id, { level: e.level, eventStatus: e.eventStatus }]),
-          );
-          merge(
-            latest,
-            t,
-            rows.map((row) => ({ ...row })),
-            receipt,
-          );
-          receipt.status = gaps.length ? (rows.length ? '部分成功' : '暂无数据') : '成功';
-          if (regionalBatch) enqueueChanges(latest, previous, receipt, regionalBatch.eligible, t);
-          else {
-            if (routing) enqueueChanges(latest, previous, receipt, routing.routes, t);
-            if (deliveryConfig.length) enqueueChanges(latest, previous, receipt, deliveryConfig, t);
-          }
-          receipt.result = `新增${receipt.created}，更新${receipt.updated}，恢复${receipt.recovered}，数据未更新${receipt.unchanged || 0}`;
-          if (gaps.length) {
-            const examples = gaps
-              .slice(0, 3)
-              .map((row) => row.objectName + '（' + row.missingReason.slice(0, 100) + '）');
-            receipt.result += '；缺数 ' + gaps.length + ' 个，保留原预警。' + examples.join('、');
-          }
-          if (receipt.notificationIssue)
-            receipt.result += '；通知待处理：' + receipt.notificationIssue;
-          const task = latest.tasks.find((entry) => entry.id === t.id);
-          if (!task.lastRun || task.lastRun < receipt.at) task.lastRun = receipt.at;
-        }),
-      );
+      const deadline = new Promise((_, reject) => {
+        ac.signal.addEventListener(
+          'abort',
+          () => {
+            reject(ac.signal.reason);
+            if (run.sessionId)
+              void Promise.resolve()
+                .then(() => ctx.sessionController.cancel({ sessionId: run.sessionId }))
+                .catch(() => {});
+          },
+          { once: true },
+        );
+      });
+      const commit = await Promise.race([prepareMetric(t, run, ac.signal), deadline]);
+      clearTimeout(timer);
+      return await locked(() => completeRun(t, run, commit));
     } catch (e) {
       const result = ac.signal.aborted
         ? '检测超过9分钟未完成，请检查问数及工具授权状态'
         : e.message;
-      const receipt = await locked(() =>
-        completeRun(t, run, (_latest, failed) => {
-          failed.status =
-            t.kind === 'role' && e.code === 'ROLE_REVIEW'
-              ? '待核实'
-              : t.kind === 'role' && e.code === 'ROLE_BLOCKED'
-                ? '已拦截'
-                : '失败';
-          failed.result = result;
-        }),
-      );
+      const recordFailure = (snapshot) =>
+        locked(() =>
+          completeRun(t, snapshot, (_latest, failed) => {
+            failed.status =
+              t.kind === 'role' && e.code === 'ROLE_REVIEW'
+                ? '待核实'
+                : t.kind === 'role' && e.code === 'ROLE_BLOCKED'
+                  ? '已拦截'
+                  : '失败';
+            failed.result = result;
+          }),
+        );
+      const receipt = await recordFailure({ ...run }).catch((error) => {
+        if (t.kind === 'role') throw error;
+        return recordFailure({ ...started, sessionId: run.sessionId });
+      });
       if (usableRun(receipt.status)) return receipt;
       throw Error(receipt.result || result, { cause: e });
     } finally {
@@ -1811,6 +1863,19 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
           if (!scheduleLoaded) {
             await reloadIdleState();
             scheduleLoaded = true;
+          }
+          if (
+            state.runs.some(
+              (r) =>
+                r.status === '执行中' &&
+                r.kind !== 'role' &&
+                Date.parse(r.at) <= Date.now() - DETECTION_TIMEOUT_MS - 60_000,
+            )
+          ) {
+            const owner = await currentOwner();
+            await locked(() =>
+              updateLatestState((latest) => ({ changed: settleInterrupted(latest, owner) })),
+            );
           }
           await deliver();
           return;

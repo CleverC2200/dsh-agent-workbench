@@ -1,4 +1,9 @@
-import { warningPresentation, warningText, warningUnit } from '../../../shared/warning-format.mjs';
+import {
+  warningMetricValue,
+  warningPresentation,
+  warningText,
+  warningUnit,
+} from '../../../shared/warning-format.mjs';
 import { mountPagination } from './mount-pagination';
 import { call, ask } from '../../../shared/channel.js';
 import { openWarningDetail } from './warning-detail.js';
@@ -104,7 +109,7 @@ function roleRunDetails(run) {
      (m) => `<h4>${esc(m.metricName)} · ${esc(m.level)}</h4>
  ${m.outsideDirectory ? `<p>授权组织目录外 ${esc(m.outsideDirectory)} 组，未参与判定和推送。</p>` : ''}
  ${m.objects.length && m.unassigned?.length ? `<p>${esc(m.unassigned.join('、'))}</p>` : ''}
- ${m.objects.length ? `<ul class="audit-detection-results">${m.objects.map((o) => `<li><strong>${esc(o.objectName)} · ${esc(o.level)}</strong><p>${o.actualValue === null ? '缺数原因 ' + esc(o.missingReason) : '检测值 ' + esc(o.actualValue) + esc(o.unit) + ' · 数据截止 ' + esc(o.dataDate)}</p></li>`).join('')}</ul>` : `<p>${esc(m.missingReason)}</p>`}`,
+ ${m.objects.length ? `<ul class="audit-detection-results">${m.objects.map((o) => `<li><strong>${esc(o.objectName)} · ${esc(o.level)}</strong><p>${o.actualValue === null ? '缺数原因 ' + esc(o.missingReason) : '检测值 ' + esc(warningMetricValue({ metricName: m.metricName, value: o.actualValue, unit: o.unit })) + ' · 数据截止 ' + esc(o.dataDate)}</p></li>`).join('')}</ul>` : `<p>${esc(m.missingReason)}</p>`}`,
    )
    .join('')}`;
 }

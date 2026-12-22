@@ -626,13 +626,15 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
             main.querySelector('[data-kind="' + recordKind + '"]')?.focus();
           };
         }
-        filters.onsubmit = (e) => {
+        const applyFilters = (e) => {
           e.preventDefault();
           recipientSearch = search.value.trim();
           recordKind = recipientSearch ? 'role' : recordKind;
           runPage = 0;
           render();
         };
+        filters.onsubmit = applyFilters;
+        filters.elements.namedItem('apply').onclick = applyFilters;
         filters.onreset = (e) => {
           e.preventDefault();
           recordKind = recipientSearch = '';

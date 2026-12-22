@@ -199,23 +199,21 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
           ([d, v]) => !options[kinds[d]]?.some((o) => o.type === d && (v === '全部' || v === o.id)),
         ),
     );
+  const save = (event) => {
+    event.preventDefault();
+    const form = event.currentTarget.form ?? event.currentTarget;
+    if (invalid || !form.reportValidity()) return;
+    submit({
+      kind: 'role',
+      id: task?.id,
+      recipient: person,
+      metrics: rows,
+      schedule,
+      frequency: label(schedule),
+    });
+  };
   return (
-    <form
-      className="rw-form"
-      aria-label="角色预警配置"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (invalid) return;
-        submit({
-          kind: 'role',
-          id: task?.id,
-          recipient: person,
-          metrics: rows,
-          schedule,
-          frequency: label(schedule),
-        });
-      }}
-    >
+    <form className="rw-form" aria-label="角色预警配置" onSubmit={save}>
       <h3 className="rw-title" tabIndex={-1} ref={title}>
         {task ? '修改' : '新增'}角色预警
       </h3>
@@ -486,7 +484,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
         <button type="button" disabled={busy} onClick={cancel}>
           取消
         </button>
-        <button type="submit" disabled={invalid}>
+        <button type="submit" disabled={invalid} onClick={save}>
           {reason ? '保存为停用配置' : '保存任务'}
         </button>
       </footer>

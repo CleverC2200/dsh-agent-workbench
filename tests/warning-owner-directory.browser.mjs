@@ -467,8 +467,8 @@ test('人员搜索忽略过期响应，支持翻页、取消和无匹配时禁�
   assert.equal(await page.evaluate(() => window.revision), 0);
 });
 test('角色预警按人配置，组合维度回显，切换仅看已选不丢范围', async (t) => {
-  const page = await setup(t, 980);
-  page.setDefaultTimeout(4500);
+  const page = await setup(t, 980, { sandboxed: true });
+  page.page().setDefaultTimeout(4500);
   await page.getByRole('tab', { name: '角色预警' }).click();
   await page.getByRole('button', { name: '新增角色预警' }).click();
   await page.getByLabel('姓名或 GEA 账号').fill('张');
@@ -481,12 +481,16 @@ test('角色预警按人配置，组合维度回显，切换仅看已选不丢�
   await page.getByLabel('仅看已选').check();
   await page.getByRole('button', { name: '保存任务' }).click();
   await expect(page.locator('.role-config article')).toContainText('华东');
+  assert.equal(await page.evaluate(() => window.calls.filter((c) => c.op === 'save').length), 1);
   assert.deepEqual(await page.evaluate(() => window.savedTask.metrics[0].scope), {
     品类: '汤圆',
     基地: '华东',
   });
   await page.getByRole('button', { name: '修改' }).click();
   await expect(page.locator('.role-line select').nth(1)).toHaveValue('汤圆');
+  await page.getByRole('button', { name: '保存任务' }).press('Enter');
+  await expect(page.locator('.role-config article')).toContainText('华东');
+  assert.equal(await page.evaluate(() => window.calls.filter((c) => c.op === 'save').length), 2);
 });
 test('省区只能在选定的大区下选择，切换大区时清空', async (t) => {
   const page = await setup(t);
