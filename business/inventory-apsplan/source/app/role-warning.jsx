@@ -78,7 +78,7 @@ function Person({ api, recipient, select, disabled }) {
               type="search"
               required
               autoComplete="off"
-              placeholder="输入姓名或 GEA 账号搜索"
+              placeholder="搜索姓名或 GEA 账号"
               value={keyword}
               onChange={(e) => {
                 set(e.target.value);
@@ -123,6 +123,10 @@ function Person({ api, recipient, select, disabled }) {
   );
 }
 function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, busy, reason }) {
+  const title = React.useRef(null);
+  useEffect(() => {
+    title.current?.focus();
+  }, []);
   const [person, choose] = useState(task?.recipient),
     [keyword, search] = useState(''),
     [selected, only] = useState(false);
@@ -161,8 +165,30 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
   );
   const duplicate = person && tasks.find((t) => t.recipient.id === person.id && task?.id !== t.id);
   const update = (value) => change({ ...schedule, ...value });
+  const scheduleHint =
+    schedule.frequency === 'weekly' && !schedule.days?.length
+      ? '请选择执行日'
+      : schedule.frequency === 'monthly' &&
+          !(
+            Number.isInteger(+schedule.monthday) &&
+            +schedule.monthday >= 1 &&
+            +schedule.monthday <= 28
+          )
+        ? '请选择 1 至 28 日'
+        : schedule.frequency === 'interval' &&
+            !(
+              Number.isInteger(+schedule.interval) &&
+              +schedule.interval >= 1 &&
+              +schedule.interval <= 23
+            )
+          ? '请输入 1 至 23 的整数小时'
+          : '';
+  const preview = (
+    <output className="rw-preview">{scheduleHint || label(schedule) + ' · 上海时区'}</output>
+  );
   const invalid =
     busy ||
+    !!scheduleHint ||
     !!duplicate ||
     !person ||
     !rows.length ||
@@ -190,7 +216,12 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
         });
       }}
     >
-      <h3 className="rw-hidden">{task ? '修改' : '新增'}角色预警</h3>
+      <h3 className="rw-title" tabIndex={-1} ref={title}>
+        {task ? '修改' : '新增'}角色预警
+      </h3>
+      <p className="rw-guide">
+        选择接收人，为各项指标设置预警维度和范围，再设置统一执行时间。每次执行按接收人汇总异常。
+      </p>
       <Person api={api} disabled={!!task} recipient={person} select={choose} />
       {duplicate && (
         <button type="button" onClick={() => edit(duplicate)}>
@@ -264,95 +295,97 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
           })}
         </section>
       </fieldset>
-      {rows.length > 0 && (
-        <fieldset>
-          <legend>预警维度与范围</legend>
-          <small className="rw-note">每项指标单独设置，全部仅限已授权对象</small>
+      <fieldset>
+        <legend>预警维度与范围</legend>
+        <small className="rw-note">每项指标单独设置，全部仅限已授权对象</small>
+        {!rows.length ? (
+          <p className="rw-empty-range">勾选上方指标后，可在这里分别设置预警维度和检测范围。</p>
+        ) : (
           <div className="rw-columns">
             <b>检测指标</b>
             <b>预警维度</b>
             <b>检测范围</b>
             <b>操作</b>
           </div>
-          {rows.map((row) => {
-            const name = row.metricName;
-            const replace = (m) => set(rows.map((x) => (x === row ? m : x)));
-            const scopes = scopesFor(warningMetricInfo(name));
-            return (
-              <div key={name} className="role-line">
-                <strong>{name}</strong>
-                {scopes.length === 1 && row.dimension === scopes[0] ? (
-                  <span>维度 · {row.dimension.replace('*', '×')}</span>
-                ) : !scopes.length ? (
-                  <span>当前指标没有可核验的取数范围，请移除后重新选择</span>
-                ) : (
-                  <label>
-                    <span className="rw-hidden">维度</span>
-                    <select
-                      required
-                      value={scopes.includes(row.dimension) ? row.dimension : ''}
-                      onChange={(e) => replace(metricRow(name, e.target.value))}
-                    >
-                      <option value="">请选择维度</option>
-                      {scopes.map((s) => (
-                        <option key={s} value={s}>
-                          {s.replace('*', '×')}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                {row.dimension && scopes.length > 0 && !scopes.includes(row.dimension) && (
-                  <small>原维度已失效，请重新选择</small>
-                )}
-                <div className="rw-scope">
-                  {scopes.includes(row.dimension) &&
-                    Object.entries(row.scope).map(([d, v]) => {
-                      const allowed = options[kinds[d]]?.filter((o) => o.type === d);
-                      return (
-                        <label key={d}>
-                          <span className="rw-hidden">{d}</span>
-                          <select
-                            value={v}
-                            disabled={!allowed?.length}
-                            onChange={(e) =>
-                              replace({ ...row, scope: { ...row.scope, [d]: e.target.value } })
-                            }
-                          >
-                            <option value="全部">
-                              {allowed?.length
-                                ? '全部' + d
-                                : allowed
-                                  ? '暂无授权对象或目录不可用'
-                                  : '正在加载'}
+        )}
+        {rows.map((row) => {
+          const name = row.metricName;
+          const replace = (m) => set(rows.map((x) => (x === row ? m : x)));
+          const scopes = scopesFor(warningMetricInfo(name));
+          return (
+            <div key={name} className="role-line">
+              <strong>{name}</strong>
+              {scopes.length === 1 && row.dimension === scopes[0] ? (
+                <span>维度 · {row.dimension.replace('*', '×')}</span>
+              ) : !scopes.length ? (
+                <span>当前指标没有可核验的取数范围，请移除后重新选择</span>
+              ) : (
+                <label>
+                  <span className="rw-hidden">维度</span>
+                  <select
+                    required
+                    value={scopes.includes(row.dimension) ? row.dimension : ''}
+                    onChange={(e) => replace(metricRow(name, e.target.value))}
+                  >
+                    <option value="">请选择维度</option>
+                    {scopes.map((s) => (
+                      <option key={s} value={s}>
+                        {s.replace('*', '×')}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {row.dimension && scopes.length > 0 && !scopes.includes(row.dimension) && (
+                <small>原维度已失效，请重新选择</small>
+              )}
+              <div className="rw-scope">
+                {scopes.includes(row.dimension) &&
+                  Object.entries(row.scope).map(([d, v]) => {
+                    const allowed = options[kinds[d]]?.filter((o) => o.type === d);
+                    return (
+                      <label key={d}>
+                        <span className="rw-hidden">{d}</span>
+                        <select
+                          value={v}
+                          disabled={!allowed?.length}
+                          onChange={(e) =>
+                            replace({ ...row, scope: { ...row.scope, [d]: e.target.value } })
+                          }
+                        >
+                          <option value="全部">
+                            {allowed?.length
+                              ? '全部' + d
+                              : allowed
+                                ? '暂无授权对象或目录不可用'
+                                : '正在加载'}
+                          </option>
+                          {v !== '全部' && !allowed?.some((o) => o.id === v) && (
+                            <option value={v} disabled>
+                              原范围待核实
                             </option>
-                            {v !== '全部' && !allowed?.some((o) => o.id === v) && (
-                              <option value={v} disabled>
-                                原范围待核实
-                              </option>
-                            )}
-                            {allowed?.map((o) => (
-                              <option key={o.id} value={o.id}>
-                                {o.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      );
-                    })}
-                </div>
-                <button
-                  className="rw-link"
-                  type="button"
-                  onClick={() => set(rows.filter((x) => x !== row))}
-                >
-                  移除
-                </button>
+                          )}
+                          {allowed?.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })}
               </div>
-            );
-          })}
-        </fieldset>
-      )}
+              <button
+                className="rw-link"
+                type="button"
+                onClick={() => set(rows.filter((x) => x !== row))}
+              >
+                移除
+              </button>
+            </div>
+          );
+        })}
+      </fieldset>
       <fieldset className="rw-schedule">
         <legend>角色预警时间</legend>
         <label>
@@ -374,23 +407,26 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
             ))}
           </select>
         </label>
-        {schedule.frequency === 'weekly' &&
-          [1, 2, 3, 4, 5, 6, 7].map((i) => (
-            <label key={i}>
-              <input
-                type="checkbox"
-                checked={schedule.days?.includes(String(i)) ?? false}
-                onChange={(e) =>
-                  update({
-                    days: e.target.checked
-                      ? [...(schedule.days ?? []), String(i)]
-                      : schedule.days.filter((x) => x !== String(i)),
-                  })
-                }
-              />
-              周{'一二三四五六日'[i - 1]}
-            </label>
-          ))}
+        {schedule.frequency === 'weekly' && (
+          <div className="rw-weekdays" role="group" aria-label="每周执行日">
+            {[1, 2, 3, 4, 5, 6, 7].map((i) => (
+              <label key={i}>
+                <input
+                  type="checkbox"
+                  checked={schedule.days?.includes(String(i)) ?? false}
+                  onChange={(e) =>
+                    update({
+                      days: e.target.checked
+                        ? [...(schedule.days ?? []), String(i)]
+                        : schedule.days.filter((x) => x !== String(i)),
+                    })
+                  }
+                />
+                周{'一二三四五六日'[i - 1]}
+              </label>
+            ))}
+          </div>
+        )}
         {schedule.frequency === 'monthly' && (
           <label>
             每月几日
@@ -440,9 +476,10 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
               </label>
             ))}
             <small>上海时间</small>
+            {preview}
           </div>
         )}
-        <output className="rw-hidden">{label(schedule)}</output>
+        {schedule.frequency === 'interval' && preview}
       </fieldset>
       <footer>
         {' '}

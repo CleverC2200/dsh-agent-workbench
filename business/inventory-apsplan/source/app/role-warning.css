@@ -323,6 +323,43 @@
   margin: auto;
   position: relative;
 }
+.rw-form .rw-title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.5;
+}
+.rw-form .rw-guide,
+.rw-form .rw-empty-range,
+.rw-form .rw-preview {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+.rw-form .rw-guide {
+  margin: 0 0 24px;
+}
+.rw-form .rw-empty-range {
+  margin: 0;
+  padding: 14px;
+  background: #f9fafb;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+}
+.rw-form .rw-preview {
+  flex-basis: 100%;
+}
+.rw-form .rw-person-search {
+  position: relative;
+  display: block;
+}
+.rw-form .rw-person-search input[type='search'],
+.rw-form search input[type='search'] {
+  padding-inline-start: 32px;
+  background: #fff
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%23858c96' stroke-width='1.5'%3E%3Ccircle cx='6' cy='6' r='4'/%3E%3Cpath d='M9 9l4 4'/%3E%3C/svg%3E")
+    no-repeat 10px center;
+}
 .rw-hidden {
   position: absolute;
   width: 1px;
@@ -389,7 +426,7 @@
 .role-catalog {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  max-height: 196px;
+  max-height: 216px;
   overflow: auto;
   border-radius: 10px;
   border: 1px solid var(--line);
@@ -481,6 +518,27 @@
   align-items: flex-start;
   gap: 16px;
 }
+.rw-weekdays {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: flex-end;
+  flex: 1 1 320px;
+  gap: 4px 12px;
+  justify-content: space-between;
+}
+.rw-weekdays label {
+  display: inline-flex;
+  gap: 4px;
+  min-height: 36px;
+  align-items: center;
+  cursor: pointer;
+}
+.rw-schedule > label:has(input[type='number']) {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+}
 .rw-schedule > label:first-of-type {
   width: 38%;
   display: grid;
@@ -490,7 +548,7 @@
   background: #f7f8fa;
   border-radius: 10px;
   padding: 12px;
-  flex: 1;
+  flex: 1 1 300px;
   flex-wrap: wrap;
 }
 .rw-time > span {
@@ -611,15 +669,16 @@
   outline-offset: 2px;
 }
 @media (max-width: 520px) {
+  .rw-weekdays {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
   .rw-time label {
-    flex: 1;
-    max-width: none;
+    flex: 0 1 96px;
+    max-width: 34%;
     min-width: 70px;
   }
-  .rw-time small {
-    width: 100%;
-    padding: 0;
-  }
+
   .rw-form .rw-scope {
     flex-wrap: wrap;
   }
@@ -759,6 +818,9 @@
   .rw-body > div:first-child {
     max-height: 200px;
     overflow: auto;
+  }
+  .rw-time {
+    flex-basis: 100%;
   }
   .rw-form .rw-note,
   .rw-form search {
