@@ -473,7 +473,7 @@ test('card target and status are passed from the rendered card without inventing
   assert.equal(current.target, '<6%');
   assert.equal(current.status, '健康');
   assert.match(current.periodBasis, /有作废时间取canceltime.*lastshipmenttime/);
-  assert.match(current.cancellationBoundary, /暂不执行最晚发车时间前7天锁单条件/);
+  assert.match(current.cancellationBoundary, /作废时间须达到或晚于最晚发车时间前7天/);
   assert.equal(
     metricDetailsRequest(facts, '作废率', selection).context.metricDetails.current.target,
     '<6%',

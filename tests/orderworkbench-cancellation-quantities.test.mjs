@@ -541,12 +541,12 @@ test('six-window combined queries use the same cancellation event period and qua
 });
 
 test('cached metrics from the previous cancellation quantity definition are rejected', () => {
-  assert.equal(metricCalculationVersion, 46);
+  assert.equal(metricCalculationVersion, 47);
   assert.equal(
     compatibleWorkbenchFacts({
       complete: true,
       attributionVersion: 2,
-      metricCalculationVersion: 45,
+      metricCalculationVersion: 46,
       periods: { month: {} },
     }),
     false,
@@ -635,7 +635,7 @@ test('reported interface cancellations use OMS latest departures recovered from 
   assert.equal(read().invalid, 0);
 });
 
-test('cancellations before and at the former seven-day boundary both count after twelve hours', (t) => {
+test('only cancellations at or after the seven-day boundary count after twelve hours', (t) => {
   const { read } = calculate(t, {
     hourly: [
       cancelled('before-lock', {
@@ -653,12 +653,12 @@ test('cancellations before and at the former seven-day boundary both count after
     ],
   });
   const row = read();
-  assert.equal(row.numerator, 50);
-  assert.equal(row.denominator, 50);
+  assert.equal(row.numerator, 20);
+  assert.equal(row.denominator, 20);
   assert.equal(row.invalid, 0);
 });
 
-test('missing or conflicting OMS departure times do not exclude cancelled or shipped quantities', (t) => {
+test('missing or conflicting OMS departure times exclude cancelled or shipped quantities', (t) => {
   const { read } = calculate(t, {
     hourly: [
       cancelled('before-departure', {
@@ -682,10 +682,10 @@ test('missing or conflicting OMS departure times do not exclude cancelled or shi
       line('active-recovered'),
     ],
   });
-  assert.equal(read().sample_numerator, 210);
-  assert.equal(read().sample_denominator, 290);
+  assert.equal(read().sample_numerator, 130);
+  assert.equal(read().sample_denominator, 170);
   assert.equal(read().invalid, 0);
-  assert.equal(read().records, 7);
+  assert.equal(read().records, 4);
 });
 
 test('Zhengzhou scope uses order pickup 01 across source bases, never warehouse pickup mappings', (t) => {
@@ -809,7 +809,7 @@ test('warehouse pickup mappings still govern short transfers independently of or
   assert.equal(row.records, 1);
 });
 
-test('reported E2600228660 counts cancellation quantities without the former seven-day lock', (t) => {
+test('reported E2600228660 is excluded before the seven-day lock', (t) => {
   const { db, read } = calculate(t, {
     daily: [
       cancelled('E2600228660', {
@@ -825,10 +825,10 @@ test('reported E2600228660 counts cancellation quantities without the former sev
   const events = db.prepare(sql(cancellationEvents)).all(params);
   assert.equal(
     events.some((row) => row.executeorderno === 'E2600228660'),
-    true,
+    false,
   );
-  assert.equal(read().numerator, 2000);
-  assert.equal(read().denominator, 2001);
+  assert.equal(read().numerator, 0);
+  assert.equal(read().denominator, 1);
 });
 
 test('reported E2600233296 recovers all cancelled daily lines without replacing the surviving unknown hourly line', (t) => {

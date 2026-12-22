@@ -225,7 +225,7 @@ export function cancellationEventsSql({
     q.cancelled,q.business_time,q.locked,q.effective_qty,q.source_rows,q.short_transfer,q.scope_pickup_point
     FROM (${quantities}) q ${periods ? `INNER JOIN report_windows rw ON rw.enabled=TRUE AND (${inPeriod('rw.start_date', 'rw.end_date')})` : ''}
     WHERE ${periods ? '1=1' : '(' + inPeriod(':gea_p1', ':gea_p2') + ')'}
-      AND q.scope_pickup_point IN ('01','02','03','04','37')
+      AND q.latestsendcardate IS NOT NULL AND (q.source_rows<>1 OR q.orderstatus IS NULL OR q.orderstatus<>90 OR q.cancelled IS NULL OR q.cancelled>=q.locked) AND q.scope_pickup_point IN ('01','02','03','04','37')
       AND (:gea_p900<>'郑州' OR q.scope_pickup_point='01' OR q.scope_pickup_point IS NULL OR q.source_rows<>1)
       AND (q.source_rows<>1 OR TRIM(q.createsource)='20')
       AND (q.source_rows<>1 OR q.is_virtual IS NULL OR q.is_virtual NOT IN (1,2))
@@ -236,7 +236,7 @@ export function cancellationEventsSql({
         OR q.cancelled>q.header_addtime + INTERVAL '12' HOUR)`;
   const classified = `SELECT ${periods ? 'period_index,' : ''}base,cust_code,cust_order_no,executeorderno,executeorderlineno,
     material_code,name,region,province,effective_qty,
-    CASE WHEN status=90 AND cancelled>created + INTERVAL '12' HOUR
+    CASE WHEN status=90 AND cancelled>created + INTERVAL '12' HOUR AND cancelled>=locked
       THEN effective_qty ELSE 0 END AS cancel_numerator,
     CASE WHEN source_rows<>1 OR NULLIF(TRIM(cust_code),'') IS NULL
       OR NULLIF(TRIM(cust_order_no),'') IS NULL OR NULLIF(TRIM(executeorderno),'') IS NULL

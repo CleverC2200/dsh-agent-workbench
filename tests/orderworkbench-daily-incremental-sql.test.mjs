@@ -11,9 +11,10 @@ const sql = await readFile(
   'utf8',
 );
 
-test('cancellation history does not require OMS latest departure timestamps', () => {
-  assert.doesNotMatch(sql, /q\.latestsendcardate IS NOT NULL/);
-  assert.doesNotMatch(sql, /latest_departure IS NULL/);
+test('all cancellation branches require OMS departure and enforce both cutoffs', () => {
+  assert.equal(sql.match(/q\.latestsendcardate IS NOT NULL/g).length, 8);
+  assert.equal(sql.match(/q\.cancelled>=q\.locked/g).length, 8);
+  assert.equal(sql.match(/cancelled>=locked/g).length, 8);
   assert.match(sql, /CASE WHEN s\.cancelled IS NOT NULL THEN s\.cancelled/);
   assert.match(sql, /cancelled>created \+ INTERVAL '12' HOUR/);
 });
@@ -72,4 +73,11 @@ test('daily sales dimensions follow the workbench mapping even when only product
         ),
       family,
     );
+});
+
+test('锁单规则变更会刷新日表和小时表的历史作废分桶，前后版本校验一致', () => {
+  for (const phase of ['before', 'after'])
+    for (const source of ['agents_scm_execute_detail_d', 'agents_scm_execute_detail_hourly_d'])
+      assert.ok(sql.includes(`SELECT '${phase}','${source}',CONCAT('v04-departure-7d/',`));
+  assert.equal(sql.match(/JSON_ARRAY\('v04-departure-7d',/g).length, 2);
 });
