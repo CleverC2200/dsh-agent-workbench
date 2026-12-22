@@ -516,7 +516,9 @@ test('只有一个维度时固定展示，允许选具体分仓，移除后重�
   const select = row.locator('select');
   await expect(select).toHaveCount(1);
   await select.selectOption('HZ');
+  await expect(page.locator('.rw-empty-range')).toHaveCount(0);
   await item.uncheck();
+  await expect(page.locator('.rw-empty-range')).toBeVisible();
   await item.check();
   await expect(select).toHaveValue('全部');
 });
@@ -568,7 +570,12 @@ test('新增检测先选类型，取消返回首页，管理页内直接进入�
     page.evaluate(() => {
       void window.openManagement(true);
     });
+  await page.addStyleTag({ content: '* { margin: 0; }' });
   await open();
+  const box = await page.locator('.am-create-choice').boundingBox();
+  const viewport = page.viewportSize();
+  assert.ok(Math.abs(box.x * 2 + box.width - viewport.width) <= 1);
+  assert.ok(Math.abs(box.y * 2 + box.height - viewport.height) <= 1);
   await expect(page.locator('.am-mask')).toHaveCount(0);
   await expect(page.locator('[data-create-metric]')).toBeFocused();
   await page.keyboard.press('Escape');
@@ -583,4 +590,32 @@ test('新增检测先选类型，取消返回首页，管理页内直接进入�
     await expect(page.locator(form)).toBeVisible();
     await page.locator('[data-close]').click();
   }
+});
+
+test('角色预警首屏显示设置指引，时间预览跟随频次切换', async (t) => {
+  const page = await setup(t, 1366);
+  await page.getByRole('tab', { name: '角色预警' }).click();
+  await page.getByRole('button', { name: '新增角色预警' }).click();
+  await expect(page.getByRole('heading', { name: '新增角色预警' })).toBeFocused();
+  await expect(page.getByText(/每次执行按接收人汇总异常/)).toBeVisible();
+  await expect(page.getByText(/勾选上方指标后/)).toBeVisible();
+  const output = page.locator('.rw-schedule output');
+  await expect(output).toBeVisible();
+  await expect(output).toHaveText('每天 09:00 · 上海时区');
+  await page.getByLabel('小时', { exact: true }).selectOption('11');
+  await page.getByLabel('分钟', { exact: true }).selectOption('35');
+  const frequency = page.getByLabel('执行频次');
+  await frequency.selectOption('workdays');
+  await expect(output).toHaveText('周一至周五 11:35 · 上海时区');
+  await frequency.selectOption('weekly');
+  await page.getByLabel('周一', { exact: true }).uncheck();
+  await expect(output).toHaveText('请选择执行日');
+  await page.getByLabel('周三', { exact: true }).check();
+  await expect(output).toHaveText('每周 周三 11:35 · 上海时区');
+  await frequency.selectOption('monthly');
+  await page.getByLabel('每月几日').fill('12');
+  await expect(output).toHaveText('每月 12 日 11:35 · 上海时区');
+  await frequency.selectOption('interval');
+  await page.getByLabel('间隔小时').fill('3');
+  await expect(output).toHaveText('每隔 3 小时 · 上海时区');
 });

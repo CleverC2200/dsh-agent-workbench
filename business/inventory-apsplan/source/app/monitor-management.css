@@ -3778,10 +3778,15 @@
   }
 }
 .am-create-choice {
+  margin: auto;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   box-sizing: border-box;
   padding: 0;
   width: min(480px, calc(100vw - 32px));
   max-height: 90vh;
+  max-height: 90dvh;
   border: 1px solid #e3e6ea;
   border-radius: 14px;
   color: #20232a;
@@ -3812,7 +3817,7 @@
 }
 .am-create-choice section {
   display: grid;
-  padding: 20px;
+  padding: 16px 20px 20px;
   gap: 12px;
 }
 .am-create-choice button {
@@ -3828,7 +3833,8 @@
   height: 32px;
   font-size: 20px;
   border: none;
-  background: #f5f6f8;
+  background: white;
+  color: #df1732;
 }
 .am-create-choice section button {
   display: grid;
@@ -3868,8 +3874,15 @@
 .am-panel:has(.rw-form) .am-notice:not(:has([data-access-status]:not(:empty))) {
   display: none;
 }
+.am-panel:has(.rw-form) {
+  height: 92vh;
+  height: 92dvh;
+  max-height: none;
+}
 .am-panel main:has(.rw-form) {
-  padding-block: 12px 0;
+  padding-block: 16px 0;
+  scroll-padding-block: 16px 72px;
+  overscroll-behavior: contain;
 }
 
 .am-owner-form .am-recipient-menu {
@@ -3886,6 +3899,12 @@
   display: none;
 }
 @media (max-width: 520px) {
+  .am-mask:has(.rw-form) {
+    padding: 8px;
+  }
+  .am-panel:has(.rw-form) {
+    width: calc(100vw - 16px);
+  }
   .am-panel > nav[role='tablist'] {
     padding: 0 4px;
   }
