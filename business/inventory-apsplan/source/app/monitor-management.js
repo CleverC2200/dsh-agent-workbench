@@ -24,12 +24,36 @@ function newestFirst(rows, timeOf) {
 
 const displayTime = warningTime;
 
+function chooseWarningType() {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'am-create-choice';
+  dialog.setAttribute('aria-labelledby', 'am-choice-heading');
+  dialog.innerHTML =
+    '<header><h2 id="am-choice-heading">新增检测</h2><button type="button" value="cancel" aria-label="取消">×</button></header><section><h3>选择预警类型</h3><button type="button" data-create-metric value="monitors" autofocus><b>指标预警</b><span>选择指标与检测范围，设置执行频率和通知人</span></button><button type="button" data-create-role value="roles"><b>角色预警</b><span>选择接收人和多个指标，单独设置角色预警时间</span></button></section>';
+  document.body.append(dialog);
+  dialog.onclick = (event) => {
+    if (event.target === dialog) dialog.close();
+    const button = event.target.closest('button');
+    if (button) dialog.close(button.value);
+  };
+  return new Promise((resolve) => {
+    dialog.onclose = () => {
+      dialog.remove();
+      resolve(dialog.returnValue);
+    };
+    dialog.showModal();
+  });
+}
+
 export const openAlertManagement = async function (events, onEvent, startNew) {
   const existing = document.querySelector('.am-mask');
   if (existing) {
     existing.querySelector('[data-close]')?.focus();
     return;
   }
+  if (document.querySelector('.am-create-choice')) return;
+  const choice = startNew ? await chooseWarningType() : '';
+  if (startNew && choice !== 'monitors' && choice !== 'roles') return;
   const catalog = warningMetricNames,
     esc = (x) =>
       String(x ?? '').replace(
@@ -112,7 +136,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   const mask = document.createElement('div');
   mask.className = 'am-mask';
   mask.innerHTML =
-    '<section class="am-panel" role="dialog" aria-modal="true" aria-label="预警管理"><header><div><small>工作台运营</small><h2>预警管理</h2></div><button data-close>×</button></header><div class="am-notice">预警按指标库规则检测，个别对象缺数时保留原因，继续检测其余对象。<button type="button" data-access-refresh>刷新预警</button><span aria-live="polite" data-access-status></span></div><nav role="tablist" aria-label="预警管理内容"><button role="tab" data-tab="monitors">指标预警</button><button role="tab" data-tab="roles">角色预警</button><button role="tab" data-tab="logs">执行记录</button><button role="tab" data-tab="owners">通知负责人</button></nav><main role="tabpanel"></main></section>';
+    '<section class="am-panel" role="dialog" aria-modal="true" aria-label="预警管理"><header><div><small>工作台运营</small><h2>预警管理</h2></div><button data-close aria-label="关闭预警管理">×</button></header><div class="am-notice">预警按指标库规则检测，个别对象缺数时保留原因，继续检测其余对象。<button type="button" data-access-refresh>刷新预警</button><span aria-live="polite" data-access-status></span></div><nav role="tablist" aria-label="预警管理内容"><button role="tab" data-tab="monitors">指标预警</button><button role="tab" data-tab="roles">角色预警</button><button role="tab" data-tab="logs">执行记录</button><button role="tab" data-tab="owners">通知负责人</button></nav><main role="tabpanel"></main></section>';
   document.body.append(mask);
   const main = mask.querySelector('main');
   const nav = mask.querySelector('nav');
@@ -185,16 +209,13 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       canWrite = state.capabilities?.write !== false;
       writeReason = canWrite ? '' : state.capabilities.reason;
       nav.hidden = false;
-      if (startNew && canWrite) {
-        main.innerHTML =
-          '<div class="role-config"><h3>选择预警类型</h3><button data-create-metric>指标预警</button><button data-create-role>角色预警</button></div>';
-        main.querySelector('[data-create-metric]').onclick = () => form();
-        main.querySelector('[data-create-role]').onclick = () => {
-          tab = 'roles';
-          createRole = true;
-          render();
-        };
-      } else render();
+      if (canWrite && choice === 'roles') {
+        tab = 'roles';
+        createRole = true;
+      }
+      render();
+      if (canWrite && choice === 'monitors') form();
+      if (createRole || tab === 'roles') nav.querySelector('[data-tab="roles"]').focus();
       scheduleRefresh();
       void checkAccess(false);
     } catch (error) {

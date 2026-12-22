@@ -508,6 +508,7 @@ test('两个正式入口在后台未配置时立即显示可重试窗口，不�
   await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.js')).text });
   for (const name of ['预警管理', '＋ 新增检测']) {
     await page.getByRole('button', { name, exact: true }).click();
+    if (name === '＋ 新增检测') await page.locator('[data-create-role]').click();
     const dialog = page.getByRole('dialog', { name: '预警管理', exact: true });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('alert')).toContainText('预警后台尚未配置');
@@ -552,14 +553,15 @@ test('后台等待时可关闭，重复点击不叠窗，重新连接后进入�
   await expect(dialog).toHaveCount(0);
   await page.evaluate(() => {
     window.backendUnavailable = true;
-    return window.openManagement(true);
+    void window.openManagement(true);
   });
+  await page.locator('[data-create-metric]').click();
   await expect(dialog.getByRole('alert')).toBeVisible();
   await page.evaluate(() => {
     window.backendUnavailable = false;
   });
   await dialog.getByRole('button', { name: '重新连接', exact: true }).click();
-  await dialog.getByRole('button', { name: '指标预警', exact: true }).click();
+  await expect(dialog.getByRole('tab', { name: '指标预警', selected: true })).toBeVisible();
   await expect(dialog.locator('.am-form')).toBeVisible();
   await expect(dialog.getByRole('button', { name: '选择指标', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');

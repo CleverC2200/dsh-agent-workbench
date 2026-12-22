@@ -4,3 +4,4 @@
 | 编号 | 模块 | 状态 | 详情 |
 |---|---|---|---|
 | CHANGE-20261222-prototype-reports-workbench | 产销协同 | 待发布 | [按原型调整人员预警、销售计划明细和任务派发 · 0.1.290](CHANGE-20261222-prototype-reports-workbench.md) |
+| CHANGE-20261222-alert-task-review-workbench | 产销协同 | 待发布 | [任务提交派发人验收，精简预警配置 · 0.1.291](CHANGE-20261222-alert-task-review-workbench.md) |

@@ -9,7 +9,7 @@ import { TaskDuePicker } from './task-due-picker.tsx';
 const states = ['待派发', '进行中', '待验收', '已完成', '已取消'] as const;
 const nativeStatusOptions = ['', '待办理', '进行中', '已完成'].map((value) => ({
   value,
-  label: value || '所有状态',
+  label: value === '进行中' ? '进行中（含待验收）' : value || '所有状态',
 }));
 const scopes = { mine: '我的待办', sent: '我派发的', review: '待我验收', history: '我已办理' };
 const statusOptions = ['', ...states].map((value) => ({ value, label: value || '所有状态' }));
@@ -204,6 +204,8 @@ type TaskDetail = Task & {
   reviewer?: string | null;
   native?: boolean;
   current_node?: string;
+  issuer_review?: boolean;
+  direct_task?: boolean;
   progress?: string | number;
   has_next_reviewer?: boolean;
   next_assignee?: 'optional' | 'required';
@@ -447,16 +449,11 @@ function CreateTask({
   const [metric, setMetric] = useState(draft?.metrics[0] ?? '指标核查');
   const [due, setDue] = useState('');
   const [person, setPerson] = useState<DirectoryPerson>();
-  const [nodes, setNodes] = useState<{ key: string; name: string; person?: DirectoryPerson }[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [resultUnknown, setResultUnknown] = useState(false);
   const pending = useRef(false);
   const key = useRef(crypto.randomUUID());
-  const editNode = (key: string, changes: { name?: string; person?: DirectoryPerson }) =>
-    setNodes((current) =>
-      current.map((node) => (node.key === key ? { ...node, ...changes } : node)),
-    );
   useEffect(() => {
     const el = dialog.current!;
     el.showModal();
@@ -482,8 +479,7 @@ function CreateTask({
           const title = String(data.get('title')).trim();
           const instruction = String(data.get('instruction')).trim();
           if (!title || !instruction) return setError('请填写任务名称和办理要求。');
-          if (nodes.length ? nodes.some((node) => !node.name.trim() || !node.person) : !person)
-            return setError(nodes.length ? '请填写每个环节名称并选择处理人。' : '请选择负责人。');
+          if (!person) return setError('请选择负责人。');
           if (!due) return setError('请选择截止日期。');
           pending.current = true;
           setBusy(true);
@@ -492,14 +488,8 @@ function CreateTask({
             const result = await request<{ id: string }>('dispatch', {
               title,
               instruction,
-              ...(nodes.length
-                ? {
-                    nodes: nodes.map((node) => ({
-                      name: node.name.trim(),
-                      owner_username: node.person?.username,
-                    })),
-                  }
-                : { owner_username: person?.username }),
+              owner_username: person.username,
+              ...(native ? { issuer_review: true } : {}),
               due_date: due,
               request_key: key.current,
             });
@@ -521,9 +511,11 @@ function CreateTask({
             setError(
               code === 'AGED_TASK_HTTP_403'
                 ? '当前账号没有创建任务权限。'
-                : code === 'AGED_TASK_HTTP_400' || code === 'AGED_TASK_HTTP_422'
-                  ? '请检查任务字段和负责人后重试。'
-                  : '创建结果尚未确认，请先在“我派发的”核对任务。',
+                : native && code === 'AGED_TASK_HTTP_422'
+                  ? '无法核对负责人或派发人账号，请检查人员目录后重试。'
+                  : code === 'AGED_TASK_HTTP_400' || code === 'AGED_TASK_HTTP_422'
+                    ? '请检查任务字段和负责人后重试。'
+                    : '创建结果尚未确认，请先在“我派发的”核对任务。',
             );
           } finally {
             pending.current = false;
@@ -579,79 +571,17 @@ function CreateTask({
             disabled={busy}
           />
         </label>
+        <TaskAssignee
+          label="负责人"
+          value={person}
+          disabled={busy}
+          onChange={setPerson}
+          nativeRequest={native ? request : undefined}
+        />
         {native && (
-          <label className="gea-task-sequence-toggle">
-            <input
-              type="checkbox"
-              checked={nodes.length > 0}
-              disabled={busy}
-              onChange={(event) =>
-                setNodes(
-                  event.target.checked
-                    ? [
-                        { key: crypto.randomUUID(), name: '办理' },
-                        { key: crypto.randomUUID(), name: '验收' },
-                      ]
-                    : [],
-                )
-              }
-            />
-            逐级办理与验收
-          </label>
-        )}
-        {nodes.length ? (
-          <>
-            {nodes.map((node, index) => (
-              <fieldset className="gea-task-sequence-stage" key={node.key}>
-                <legend>第 {index + 1} 环节</legend>
-                <label>
-                  环节名称 *
-                  <input
-                    required
-                    maxLength={64}
-                    disabled={busy}
-                    value={node.name}
-                    onChange={(event) => editNode(node.key, { name: event.target.value })}
-                  />
-                </label>
-                <TaskAssignee
-                  label={'第 ' + (index + 1) + ' 环节处理人'}
-                  value={node.person}
-                  disabled={busy}
-                  nativeRequest={request}
-                  onChange={(selected) => editNode(node.key, { person: selected })}
-                />
-                {nodes.length > 2 && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      setNodes((current) => current.filter((item) => item.key !== node.key))
-                    }
-                  >
-                    移除第 {index + 1} 环节
-                  </button>
-                )}
-              </fieldset>
-            ))}
-            <button
-              type="button"
-              disabled={busy || nodes.length >= 20}
-              onClick={() =>
-                setNodes((current) => [...current, { key: crypto.randomUUID(), name: '' }])
-              }
-            >
-              添加环节
-            </button>
-          </>
-        ) : (
-          <TaskAssignee
-            label="负责人"
-            value={person}
-            disabled={busy}
-            onChange={setPerson}
-            nativeRequest={native ? request : undefined}
-          />
+          <p className="gea-task-review-note">
+            负责人提交办理结果后，由你验收。验收通过后任务完成，也可退回重办。
+          </p>
         )}
         <TaskDuePicker
           minimum={new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(
@@ -698,13 +628,17 @@ function TaskHandling({
   const pending = useRef(false);
   const id = useId();
   const actions = detail.actions ?? [];
-  const action = selected && actions.includes(selected) ? selected : actions[0];
+  const primary =
+    detail.issuer_review &&
+    actions.find((a) => a === 'accept' || a === 'submit' || a === 'restore_review');
+  const action = selected && actions.includes(selected) ? selected : primary || actions[0];
   const submitted = detail.timeline.find((entry) => entry.action === '提交验收');
   const nextAssignee = (action === 'advance' || action === 'accept') && detail.next_assignee;
   const assignee = action === 'assign' || action === 'delegate' || nextAssignee;
   const evidenceField = !detail.native && (action === 'progress' || action === 'submit');
   const noteRequired = detail.native
-    ? action === 'progress' ||
+    ? action === 'submit' ||
+      action === 'progress' ||
       action === 'restore_review' ||
       action === 'return' ||
       action === 'cancel'
@@ -718,9 +652,11 @@ function TaskHandling({
   const labelFor = (value: TaskAction) =>
     value === 'accept' && detail.has_next_reviewer
       ? '本级验收通过'
-      : value === 'accept' && detail.native
-        ? '最终验收通过'
-        : actionLabels[value];
+      : value === 'accept' && detail.issuer_review
+        ? '验收通过'
+        : value === 'accept' && detail.native
+          ? '最终验收通过'
+          : actionLabels[value];
 
   function edit(values: Partial<ActionDraft>) {
     if (!action) return;
@@ -817,6 +753,9 @@ function TaskHandling({
   return (
     <section className="gea-task-handling" aria-labelledby={id + '-heading'} aria-busy={busy}>
       <h3 id={id + '-heading'}>{action ? '办理任务' : '处置结果'}</h3>
+      {detail.direct_task && actions.includes('complete') && (
+        <p className="gea-task-review-note">此任务派发时未设置验收，办结后将直接完成。</p>
+      )}
       {submitted && (
         <div className="gea-task-submission">
           <strong>

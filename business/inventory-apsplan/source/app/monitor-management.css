@@ -3777,3 +3777,122 @@
     padding-inline: 12px;
   }
 }
+.am-create-choice {
+  box-sizing: border-box;
+  padding: 0;
+  width: min(480px, calc(100vw - 32px));
+  max-height: 90vh;
+  border: 1px solid #e3e6ea;
+  border-radius: 14px;
+  color: #20232a;
+  font:
+    12px/1.6 'Microsoft YaHei UI',
+    'PingFang SC',
+    'Noto Sans CJK SC',
+    Arial,
+    sans-serif;
+  box-shadow: 0 12px 32px #1d20281a;
+}
+.am-create-choice::backdrop {
+  background: #171a216b;
+}
+.am-create-choice header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e3e6ea;
+}
+.am-create-choice :is(h2, h3) {
+  margin: 0;
+  font-size: 14px;
+}
+.am-create-choice h2 {
+  font-size: 18px;
+}
+.am-create-choice section {
+  display: grid;
+  padding: 20px;
+  gap: 12px;
+}
+.am-create-choice button {
+  background: white;
+  border: 1px solid #d9dde3;
+  border-radius: 8px;
+  font: inherit;
+  color: #555d68;
+  cursor: pointer;
+}
+.am-create-choice header button {
+  width: 32px;
+  height: 32px;
+  font-size: 20px;
+  border: none;
+  background: #f5f6f8;
+}
+.am-create-choice section button {
+  display: grid;
+  position: relative;
+  text-align: left;
+  gap: 4px;
+  padding: 16px 44px 16px 16px;
+}
+.am-create-choice b {
+  color: #20232a;
+  font-size: 14px;
+}
+.am-create-choice section button:after {
+  content: '›';
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 24px;
+}
+.am-create-choice button:hover {
+  background: #fffafb;
+  border-color: #efabb4;
+}
+.am-create-choice button:hover :is(b),
+.am-create-choice button:hover:after {
+  color: #c91029;
+}
+.am-create-choice button:focus-visible {
+  outline: 2px solid #df1732;
+  outline-offset: 2px;
+}
+.am-panel .am-owner-form .am-recipient-picker {
+  grid-column: 1/-1;
+  position: relative;
+}
+.am-panel:has(.rw-form) .am-notice:not(:has([data-access-status]:not(:empty))) {
+  display: none;
+}
+.am-panel main:has(.rw-form) {
+  padding-block: 12px 0;
+}
+
+.am-owner-form .am-recipient-menu {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto;
+  max-height: min(176px, 30vh);
+}
+.am-panel > nav[role='tablist'] {
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+.am-panel > nav[role='tablist']::-webkit-scrollbar {
+  display: none;
+}
+@media (max-width: 520px) {
+  .am-panel > nav[role='tablist'] {
+    padding: 0 4px;
+  }
+  .am-panel > nav[role='tablist'] button {
+    flex: 1 0 auto;
+    min-width: 0;
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+}
