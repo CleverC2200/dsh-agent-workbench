@@ -34,7 +34,7 @@ function snapshot(date, values = {}, options = {}) {
       ...values,
     };
     db.exec(`CREATE TABLE agents_sales_plan_demand_m(stat_month,belong_base,material_code,plannum,allnum);
-      CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,channel_name);`);
+      CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,channel_name,product_categ,product_categ_name,material_group,material_group_name);`);
     const nextMonth = new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 1))
       .toISOString()
       .slice(0, 10);
@@ -51,7 +51,9 @@ function snapshot(date, values = {}, options = {}) {
     for (const row of demandRows)
       db.prepare('INSERT INTO agents_sales_plan_demand_m VALUES (?,?,?,?,?)').run(...row);
     for (const row of options.channels ?? [['SKU', '思念']])
-      db.prepare('INSERT INTO agents_dim_material_prod_sales_info_d VALUES (?,?)').run(...row);
+      db.prepare(
+        'INSERT INTO agents_dim_material_prod_sales_info_d(material_code,channel_name) VALUES (?,?)',
+      ).run(...row);
     db.prepare('INSERT INTO agents_scm_stock_detail_d VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(
       '郑州',
       'SKU',

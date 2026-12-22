@@ -1,3 +1,4 @@
+import { salesProductsSql } from './sales-products.mjs';
 import {
   ontimeSummarySql,
   ontimePeriodSummarySql,
@@ -99,9 +100,8 @@ export function addWorkbenchSummaryQueries(config, includeMaterial = false) {
             'cancel_denominator',
             'invalid_cancel',
           ];
-    const mapped = `SELECT ${fields.map((field) => 'e.' + field).join(',')},${mappedItem} AS item FROM (${events}) e
-      LEFT JOIN (${owner}) own ON own.base=e.base AND own.sku=e.material_code
-      LEFT JOIN (${sharedItems}) shared ON shared.sku=e.material_code`;
+    const mapped = `SELECT ${fields.map((field) => 'e.' + field).join(',')},dictionary.item FROM (${events}) e
+      LEFT JOIN (${salesProductsSql}) dictionary ON dictionary.sku=e.material_code`;
     const sql =
       name === 'amendment'
         ? aggregateAmendmentSql(mapped, false, false, ['base', 'item'])
@@ -123,7 +123,7 @@ export function addWorkbenchSummaryQueries(config, includeMaterial = false) {
       ['base', 'item', 'kind', 'region', 'province'],
     );
     const fieldsByDimension = {
-      item: mappedItem,
+      item: 'dictionary.item',
       category: 'dictionary.category',
       director: 'CASE WHEN own.names=1 THEN own.director END',
       sku: 'e.material_code',
@@ -137,9 +137,7 @@ export function addWorkbenchSummaryQueries(config, includeMaterial = false) {
     const dimensionRows = `SELECT ${fields.map((field) => 'e.' + field).join(',')},${projected.join(',')},
       CASE WHEN :gea_p752 AND own.names=1 THEN 1 ELSE 0 END AS names
       FROM (${events}) e LEFT JOIN (${owner}) own ON own.base=e.base AND own.sku=e.material_code
-      LEFT JOIN (${sharedItems}) shared ON shared.sku=e.material_code
-      LEFT JOIN (SELECT material_code,CASE WHEN COUNT(DISTINCT product_categ_name)=1 THEN MAX(product_categ_name) END AS category
-        FROM agents_scm_material_in_out_summary_d GROUP BY material_code) dictionary ON dictionary.material_code=e.material_code`;
+      LEFT JOIN (${salesProductsSql}) dictionary ON dictionary.sku=e.material_code`;
     const dimensionKeys = ['base', ...masks, 'names'];
     const dimensionAggregate =
       name === 'amendment'
@@ -277,7 +275,7 @@ export function addWorkbenchSummaryQueries(config, includeMaterial = false) {
   for (const name of names) {
     const original = config.queries['workbench.' + name];
     const material = includeMaterial && name === 'stock';
-    const item = name === 'ages' ? mappedItem : "COALESCE(NULLIF(q.item,'')," + mappedItem + ')';
+    const item = material ? "COALESCE(NULLIF(q.item,'')," + mappedItem + ')' : 'q.item';
     const director = 'CASE WHEN own.names=1 THEN own.director ELSE NULL END';
     const known = 'CASE WHEN own.names=1 THEN 1 ELSE 0 END';
     const sharedSku = "CASE WHEN q.base='郑州' AND own.names>1 THEN q.sku ELSE NULL END";
@@ -341,9 +339,9 @@ export function addWorkbenchSummaryQueries(config, includeMaterial = false) {
       ') q ' +
       'LEFT JOIN (' +
       owner +
-      ') own ON own.base=q.base AND own.sku=q.sku LEFT JOIN (' +
-      sharedItems +
-      ') shared ON shared.sku=q.sku GROUP BY ' +
+      ') own ON own.base=q.base AND own.sku=q.sku' +
+      (material ? ' LEFT JOIN (' + sharedItems + ') shared ON shared.sku=q.sku' : '') +
+      ' GROUP BY ' +
       group.join(',');
     grouped[name] = sql;
     register(
@@ -394,7 +392,11 @@ export function addWorkbenchSummaryQueries(config, includeMaterial = false) {
   }
   const rawAges = raw('ages').replace(/:gea_p1\b/g, ':gea_p705');
   const snapshotStock = raw('stock').replace(/:gea_p2\b/g, ':gea_p709');
-  const keys = `SELECT DISTINCT base,sku FROM (SELECT base,sku,category FROM (${raw('orders')}) ko UNION ALL SELECT base,sku,category FROM (${snapshotStock}) ks UNION ALL SELECT base,sku,category FROM (${rawAges}) ka WHERE COALESCE(stock_qty,0)<>0 OR COALESCE(invalid,0)<>0) all_keys WHERE COALESCE(NULLIF(category,''),'未映射')=:gea_p706`;
+  const categoryFilter = "COALESCE(NULLIF(category,''),'未映射')=:gea_p706";
+  const keys = `SELECT base,sku FROM (${raw('orders')}) ko WHERE ${categoryFilter}
+    UNION SELECT base,sku FROM (${snapshotStock}) ks WHERE ${categoryFilter}
+    UNION SELECT base,sku FROM (${rawAges}) ka WHERE ${categoryFilter}
+      AND (COALESCE(stock_qty,0)<>0 OR COALESCE(invalid,0)<>0)`;
   const pageSpec = {
     ...config.queries['workbench.orders'],
     parameterSpec: {
@@ -412,24 +414,12 @@ export function addWorkbenchSummaryQueries(config, includeMaterial = false) {
     const original = config.queries['workbench.' + name];
     const sql =
       'SELECT ' +
-      original.resultColumns
-        .map((field) =>
-          field === 'item'
-            ? name === 'ages'
-              ? mappedItem + ' AS item'
-              : "COALESCE(NULLIF(q.item,'')," + mappedItem + ') AS item'
-            : 'q.' + field,
-        )
-        .join(',') +
+      original.resultColumns.map((field) => 'q.' + field).join(',') +
       ' FROM (' +
       (name === 'ages' ? rawAges : name === 'stock' ? snapshotStock : raw(name)) +
       ') q JOIN (' +
       pageKeys +
-      ') selected ON selected.base=q.base AND selected.sku=q.sku LEFT JOIN (' +
-      owner +
-      ') own ON own.base=q.base AND own.sku=q.sku LEFT JOIN (' +
-      sharedItems +
-      ') shared ON shared.sku=q.sku';
+      ') selected ON selected.base=q.base AND selected.sku=q.sku';
     const spec = {
       ...pageSpec,
       parameterSpec: {
@@ -449,7 +439,7 @@ export function addWorkbenchSummaryQueries(config, includeMaterial = false) {
       sql,
       spec,
       original.resultColumns,
-      name === 'orders' ? ['base', 'category', 'item', 'sku'] : ['base', 'sku'],
+      name === 'orders' ? ['q.base', 'q.category', 'q.item', 'q.sku'] : ['q.base', 'q.sku'],
     );
   }
   if (config.queries['workbench.ontime.periods.summary']) addPeriodSummaryQuery(config, 'changes');

@@ -35,10 +35,10 @@ test('gateway-compatible stock join preserves the full-join result including unm
       UPDATE agents_scm_stock_detail_d SET roll_sales_plan=main_sales_plan_v1,
         transfer_out_plan_roll=transfer_out_plan_v1;`);
     db.exec(`CREATE TABLE agents_sales_plan_demand_m(stat_month,belong_base,material_code,plannum,allnum);
-      CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,channel_name);
+      CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,channel_name,product_categ,product_categ_name,material_group,material_group_name);
       INSERT INTO agents_sales_plan_demand_m SELECT '2026-10-01',belong_base,material_code,main_sales_plan_v1,main_sales_plan_v1
         FROM agents_scm_stock_detail_d WHERE belong_base IS NOT NULL;
-      INSERT INTO agents_dim_material_prod_sales_info_d SELECT DISTINCT material_code,'思念' FROM agents_scm_stock_detail_d;`);
+      INSERT INTO agents_dim_material_prod_sales_info_d SELECT DISTINCT material_code,'思念','C','食品','G','水饺' FROM agents_scm_stock_detail_d;`);
     const sql = workbenchQueries.stock.sql;
     assert.doesNotMatch(sql, /FULL\s+(?:OUTER\s+)?JOIN|<=>/i);
     const firstArm = sql.split(' UNION ALL ')[0];
@@ -268,7 +268,7 @@ test('SQL summaries preserve NULL, zero, duplicate-stock guards and every visibl
           base: '郑州',
           sku: 'A',
           category: '汤圆',
-          item: '旧标签',
+          item: '汤圆',
           snapshot_date: '20261020',
           stock_qty: 5,
           aged_qty: 1,
@@ -280,7 +280,7 @@ test('SQL summaries preserve NULL, zero, duplicate-stock guards and every visibl
           base: '郑州',
           sku: 'B',
           category: '汤圆',
-          item: '旧标签',
+          item: '汤圆',
           snapshot_date: '20261020',
           stock_qty: 3,
           aged_qty: 0,
@@ -292,7 +292,7 @@ test('SQL summaries preserve NULL, zero, duplicate-stock guards and every visibl
           base: '郑州',
           sku: 'D',
           category: '仅货龄',
-          item: '旧标签',
+          item: '仅货龄物料组',
           snapshot_date: '20261020',
           stock_qty: 5,
           aged_qty: 0,
@@ -304,7 +304,7 @@ test('SQL summaries preserve NULL, zero, duplicate-stock guards and every visibl
           base: '郑州',
           sku: 'E',
           category: '仅货龄',
-          item: '旧标签',
+          item: '仅货龄物料组',
           snapshot_date: '20261020',
           stock_qty: -5,
           aged_qty: 0,
@@ -390,10 +390,7 @@ test('SQL summaries preserve NULL, zero, duplicate-stock guards and every visibl
         customers: { rows: [] },
       };
     };
-    const raw = structuredClone(source);
-    for (const row of raw.ages)
-      row.item = raw.orders.find((r) => r.base === row.base && r.sku === row.sku)?.item ?? null;
-    const before = make(raw, false),
+    const before = make(source, false),
       after = make(aggregated, true);
     for (const dimension of [
       'base-performance',

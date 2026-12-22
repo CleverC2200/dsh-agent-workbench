@@ -1,3 +1,4 @@
+import { salesProductsSql } from './sales-products.mjs';
 import { provinceWindows, inProvinceMonths } from './period-summary-contract.mjs';
 import { createOntimeQueries } from './ontime-queries.mjs';
 export { ontimeTraceHeadersSql } from './ontime-queries.mjs';
@@ -127,11 +128,13 @@ export const traceHeadersSql = `SELECT t.executeorderno,t.cust_code,
     ON latest.executeorderno=t.executeorderno AND latest.cust_code=t.cust_code AND latest.updated=t.update_time
   GROUP BY t.executeorderno,t.cust_code`;
 
-const executionRows = `SELECT cust_order_no,cust_code,material_code,executeorderno,
-  belong_base,detailstatus,is_stat,product_item FROM agents_scm_execute_detail_hourly_d
+const executionRows = (
+  virtual = false,
+) => `SELECT cust_order_no,cust_code,material_code,executeorderno,
+  belong_base,detailstatus,is_stat${virtual ? ',is_virtual' : ''} FROM agents_scm_execute_detail_hourly_d
   WHERE (:gea_p900='' OR belong_base=:gea_p900)
   UNION ALL SELECT d.cust_order_no,d.cust_code,d.material_code,d.executeorderno,
-    d.belong_base,d.detailstatus,d.is_stat,d.product_item FROM ${dailySource}
+    d.belong_base,d.detailstatus,d.is_stat${virtual ? ',d.is_virtual' : ''} FROM ${dailySource}
   WHERE (:gea_p900='' OR d.belong_base=:gea_p900) AND ${dailyOnly}`;
 
 const arrivalExecutions = `SELECT cust_code,executeorderno,belong_base,is_virtual
@@ -141,9 +144,9 @@ const arrivalExecutions = `SELECT cust_code,executeorderno,belong_base,is_virtua
 
 export const executionProductsSql = `SELECT cust_order_no,cust_code,material_code,executeorderno,
   belong_base,detailstatus,
-  CASE WHEN COUNT(DISTINCT NULLIF(TRIM(product_item),''))=1
-    THEN MAX(NULLIF(TRIM(product_item),'')) END AS product_item
-  FROM (${executionRows}) execution_rows
+  MAX(p.item) AS product_item
+  FROM (${executionRows()}) execution_rows
+  LEFT JOIN (${salesProductsSql}) p ON p.sku=execution_rows.material_code
   WHERE detailstatus=10 AND is_stat='1' AND (:gea_p900='' OR belong_base=:gea_p900)
   GROUP BY cust_order_no,cust_code,material_code,executeorderno,belong_base,detailstatus`;
 
@@ -173,7 +176,7 @@ const mergedProductsSql = (
       : ''
   }${
     detail
-      ? `MAX(belong_base) AS base,MAX(product_categ_name) AS category,MAX(pinxiang) AS item,
+      ? `MAX(belong_base) AS base,MAX(p.category) AS category,MAX(p.item) AS item,
   MAX(new_material_name) AS name,`
       : ''
   }SUM(need_qty_origin) AS demand,SUM(qtyshipped) AS sent,
@@ -194,7 +197,12 @@ const mergedProductsSql = (
       FROM agents_order_execute_isontime_mi m${candidates || (province ? ' ' + provinceOrderCandidates : '')}
       WHERE ${fulfillmentScope}) observations
     WHERE ${province && !candidates ? inProvinceMonths('final_period') + ' AND ' : ''}(fromorderno_month=product_period OR fromorderno_month IS NULL)
-      AND (:gea_p900='' OR belong_base=:gea_p900)) cleaned
+      AND (:gea_p900='' OR belong_base=:gea_p900)) cleaned${
+        detail
+          ? `
+  LEFT JOIN (${salesProductsSql}) p ON p.sku=cleaned.new_material_code`
+          : ''
+      }
   GROUP BY fromorderno,cust_code,new_material_code`;
 
 export const fulfillmentExecutionsSql = `SELECT DISTINCT m.fromorderno,m.cust_code,m.new_material_code,
@@ -255,20 +263,10 @@ export function fulfillmentGroupSql(customer = false, drill = false, periods = f
 }
 export const ordersSql = fulfillmentGroupSql();
 
-const ontimeExecutionRows = executionRows
-  .replace(
-    'belong_base,detailstatus,is_stat,product_item FROM',
-    'belong_base,detailstatus,is_stat,product_item,is_virtual FROM',
-  )
-  .replace(
-    'd.belong_base,d.detailstatus,d.is_stat,d.product_item FROM',
-    'd.belong_base,d.detailstatus,d.is_stat,d.product_item,d.is_virtual FROM',
-  );
 export const ontimeExecutionProductsSql = `SELECT cust_order_no,cust_code,material_code,executeorderno,
   belong_base,detailstatus,
-  CASE WHEN COUNT(DISTINCT NULLIF(TRIM(product_item),''))=1 THEN MAX(NULLIF(TRIM(product_item),'')) END AS product_item,
   MAX(CASE WHEN is_virtual IN (1,2) THEN 1 ELSE 0 END) AS virtual_excluded
-  FROM (${ontimeExecutionRows}) execution_rows
+  FROM (${executionRows(true)}) execution_rows
   WHERE (:gea_p900='' OR belong_base=:gea_p900)
   GROUP BY cust_order_no,cust_code,material_code,executeorderno,belong_base,detailstatus`;
 export const {

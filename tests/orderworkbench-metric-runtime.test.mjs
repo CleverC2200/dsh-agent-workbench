@@ -13,7 +13,13 @@ const root = 'lib/business/inventory-orderworkbench/';
 const config = JSON.parse(await readFile(root + 'sql.config.json', 'utf8'));
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 test('cancellation groups remain within the gateway parser nesting boundary', () => {
-  for (const suffix of ['base-groups', 'groups', 'dimensions', 'dimensions.packets']) {
+  for (const suffix of [
+    'base-groups',
+    'groups',
+    'dimensions',
+    'dimensions.packets',
+    'dimensions.packets.count',
+  ]) {
     const sql = config.queries['workbench.changes.cancellation.' + suffix].request.sql;
     let depth = 0,
       peak = 0,

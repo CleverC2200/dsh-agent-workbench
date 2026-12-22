@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { salesProductsSql } from '../business/inventory-orderworkbench/sales-products.mjs';
 
 const sql = await readFile(
   new URL(
@@ -43,4 +44,32 @@ test('daily SQL only mutates the result and its own working tables, and publishe
   assert.match(sql, /INSERT INTO ai_db\.order_kpi_result_v1[^;]*__DORIS_DELETE_SIGN__/);
   assert.match(sql, /80_publish_guard/);
   assert.match(sql, /82_visible_guard/);
+});
+
+test('daily sales dimensions follow the workbench mapping even when only product data changes', () => {
+  const dictionary = salesProductsSql.split('  FROM agents_dim_material_prod_sales_info_d')[0];
+  const mappings = sql.split(dictionary).length - 1;
+  assert.ok(mappings > 0);
+  assert.equal(mappings, sql.match(/FROM agents_dim_material_prod_sales_info_d\s+WHERE/g).length);
+  assert.doesNotMatch(sql, /material_group|MAX\(pinxiang\)|h\.product_item|MAX\(product_item\)/);
+  for (const phase of ['before', 'after'])
+    assert.ok(sql.includes(`SELECT '${phase}','agents_dim_material_prod_sales_info_d'`));
+  const dirty = sql.split('WITH changed_products AS (')[1].split(';')[0];
+  for (const family of [
+    'inventory',
+    'dictionaries',
+    'relations',
+    'fulfillment',
+    'cancellation',
+    'amendment',
+    'ontime',
+  ])
+    assert.ok(
+      dirty
+        .split('UNION ALL')
+        .some(
+          (part) => part.includes(`'${family}' family`) && part.includes('FROM changed_products'),
+        ),
+      family,
+    );
 });

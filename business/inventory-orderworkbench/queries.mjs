@@ -1,3 +1,4 @@
+import { salesProductsSql as dictionary } from './sales-products.mjs';
 import { provinceCancellationReasonsSql } from './province-cancellation-reasons.mjs';
 import { rowPacketSql } from '../shared/row-packets.mjs';
 import {
@@ -36,18 +37,21 @@ import {
 } from './sku-amendments.mjs';
 import { missingPlanPolicySql, selectedPlanSql } from './plan-policy.mjs';
 
-const attributionSources = `SELECT belong_base,material_code,director,product_item,header_addtime AS attribution_date FROM agents_scm_execute_detail_d
+const attributionSql = (
+  aps,
+) => `SELECT belong_base,material_code,${aps ? 'director,product_item,' : ''}header_addtime AS attribution_date FROM agents_scm_execute_detail_d
           WHERE header_addtime>=:gea_p1 AND header_addtime<:gea_p2
-        UNION ALL SELECT d.belong_base,d.material_code,d.director,d.product_item,d.order_close_time AS attribution_date
+        UNION ALL SELECT d.belong_base,d.material_code,${aps ? 'd.director,d.product_item,' : ''}d.order_close_time AS attribution_date
           FROM agents_scm_execute_detail_d d
           WHERE d.order_close_time>=:gea_p1 AND d.order_close_time<:gea_p2
-        UNION ALL SELECT belong_base,material_code,director,product_item,header_addtime AS attribution_date FROM agents_scm_execute_detail_hourly_d
+        UNION ALL SELECT belong_base,material_code,${aps ? 'director,product_item,' : ''}header_addtime AS attribution_date FROM agents_scm_execute_detail_hourly_d
           WHERE header_addtime>=:gea_p1 AND header_addtime<:gea_p2
-        UNION ALL SELECT belong_base,material_code,NULL AS director,product_item,the_date AS attribution_date FROM agents_scm_stock_detail_d
+        UNION ALL SELECT belong_base,material_code,${aps ? 'NULL AS director,product_item,' : ''}the_date AS attribution_date FROM agents_scm_stock_detail_d
           WHERE the_date>=:gea_p1 AND the_date<:gea_p2
-        UNION ALL SELECT belong_base,new_material_code AS material_code,NULL AS director,pinxiang AS product_item,fromorderno_month AS attribution_date FROM agents_order_execute_isontime_mi
+        UNION ALL SELECT belong_base,new_material_code AS material_code,${aps ? 'NULL AS director,pinxiang AS product_item,' : ''}fromorderno_month AS attribution_date FROM agents_order_execute_isontime_mi
           WHERE fromorderno_month>=:gea_p1 AND fromorderno_month<:gea_p2`;
 
+const attributionSources = attributionSql(false);
 const directorSku = (base, sku) => `CASE WHEN ${base}='郑州' THEN ${sku} ELSE '' END`;
 const directorSources = ['agents_scm_execute_detail_d', 'agents_scm_execute_detail_hourly_d']
   .flatMap((table) => [
@@ -57,12 +61,16 @@ const directorSources = ['agents_scm_execute_detail_d', 'agents_scm_execute_deta
       FROM ${table} WHERE belong_base<>'郑州' AND NULLIF(TRIM(director),'') IS NOT NULL`,
   ])
   .join(' UNION ');
-const directorAttributions = `SELECT DISTINCT d.belong_base,d.material_code,g.director,d.product_item
-  FROM (${attributionSources}) d LEFT JOIN (${directorSources}) g
+const attributedItems = (aps) =>
+  `(${attributionSql(aps)}) d${aps ? '' : ` LEFT JOIN (${dictionary}) p ON p.sku=d.material_code`}`;
+const directorAttributions = (
+  aps,
+) => `SELECT DISTINCT d.belong_base,d.material_code,g.director,${aps ? 'd.product_item' : 'p.item AS product_item'}
+  FROM ${attributedItems(aps)} LEFT JOIN (${directorSources}) g
     ON g.belong_base=d.belong_base AND g.material_code=${directorSku('d.belong_base', 'd.material_code')}
   UNION SELECT belong_base,material_code,director,NULL AS product_item FROM (${directorSources}) global_directors`;
 
-const dictionary = `SELECT material_code AS sku,
+const apsDictionary = `SELECT material_code AS sku,
   CASE WHEN COUNT(DISTINCT product_categ_name)=1 THEN MAX(product_categ_name) END AS category,
   CASE WHEN COUNT(DISTINCT material_group_name)=1 THEN MAX(material_group_name) END AS item
   FROM agents_scm_material_in_out_summary_d GROUP BY material_code`;
@@ -70,7 +78,7 @@ const dictionary = `SELECT material_code AS sku,
 const stockProjection = (
   includeMaterial = false,
 ) => `SELECT COALESCE(s.belong_base,b.belong_base) AS base,COALESCE(s.material_code,b.material_code) AS sku,
-      d.category,${includeMaterial ? 'd.item AS material,' : ''}COALESCE(s.item,b.item) AS item,COALESCE(s.name,b.name) AS name,
+      d.category,${includeMaterial ? 'd.item AS material,COALESCE(s.item,b.item) AS item' : 'd.item'},COALESCE(s.name,b.name) AS name,
       COALESCE(b.stock_date,s.stock_date) AS stock_date,s.plan_month_offset,s.source_rows,b.available,b.inventory,b.aged,s.sales_plan,s.transfer_plan,
       NULL AS daily_demand,
       b.inventory AS national_inventory,s.sales_plan AS national_sales_plan,
@@ -95,7 +103,9 @@ const transferPlan = selectedPlanSql(
   'transfer_out_plan_roll',
   'next_month_out_plan',
 );
-const stockPlans = `SELECT belong_base,material_code,MAX(product_item) AS item,MAX(material_name) AS name,
+const stockPlanSql = (
+  aps,
+) => `SELECT belong_base,material_code,${aps ? 'MAX(product_item) AS item,' : ''}MAX(material_name) AS name,
         COUNT(*) AS source_rows,CAST(MAX(the_date) AS CHAR) AS stock_date,
         MAX(${selectedPlanSql('0', '0', '1', '1')}) AS plan_month_offset,
         SUM(CASE WHEN (${salesPlan}) IS NULL OR (${salesPlan})<0 THEN 1 ELSE 0 END) AS sales_invalid,
@@ -106,6 +116,7 @@ const stockPlans = `SELECT belong_base,material_code,MAX(product_item) AS item,M
         WHERE the_date=(SELECT MAX(the_date) FROM agents_scm_stock_detail_d WHERE the_date>=:gea_p1 AND the_date<:gea_p2)
         GROUP BY belong_base,material_code`;
 
+const stockPlans = stockPlanSql(false);
 const stockBatches = `SELECT belong_base,material_code,MAX(material_name) AS name,NULL AS item,
         CONCAT(SUBSTRING(MAX(month_date),1,4),'-',SUBSTRING(MAX(month_date),5,2),'-',SUBSTRING(MAX(month_date),7,2)) AS stock_date,
         CASE WHEN COUNT(*)=1 THEN MAX(available_qty) END AS available,
@@ -143,6 +154,13 @@ const stockJoin = (
       : '');
 
 const ageBase = workbenchBaseSql('b.belong_base');
+
+const apsItemsSql = `SELECT d.material_code AS sku,
+      CASE WHEN COUNT(DISTINCT NULLIF(TRIM(d.product_item),''))=1 THEN MAX(NULLIF(TRIM(d.product_item),'')) END AS item,
+      COUNT(DISTINCT NULLIF(TRIM(d.product_item),'')) AS names
+      FROM (${attributionSql(true)}) d WHERE NULLIF(TRIM(d.material_code),'') IS NOT NULL
+        AND d.attribution_date>=:gea_p1 AND d.attribution_date<:gea_p2
+      GROUP BY d.material_code`;
 
 export const workbenchQueries = {
   'ontime.agent.summary': {
@@ -314,7 +332,7 @@ export const workbenchQueries = {
       'invalid',
     ],
     sql: `SELECT ${ageBase} AS base,b.material_code AS sku,MAX(d.category) AS category,
-        CASE WHEN MAX(s.names)>1 THEN NULL ELSE COALESCE(MAX(s.item),MAX(m.item)) END AS item,
+        MAX(d.item) AS item,
       MAX(b.dt) AS snapshot_date,
       SUM(b.inv_qty) AS stock_qty,
       SUM(b.current_stock_60) AS aged_qty,
@@ -326,37 +344,9 @@ export const workbenchQueries = {
         CASE WHEN COUNT(*)<>1 OR COUNT(current_stock)<>COUNT(*) OR COUNT(current_stock_60)<>COUNT(*) THEN 1 ELSE 0 END AS source_invalid
         FROM agents_scm_stock_detail_d GROUP BY belong_base,material_code,the_date) b
       LEFT JOIN (${dictionary}) d ON d.sku=b.material_code
-      LEFT JOIN (SELECT material_code AS sku,
-        COUNT(DISTINCT NULLIF(TRIM(product_item),'')) AS names,
-        CASE WHEN COUNT(DISTINCT NULLIF(TRIM(product_item),''))=1 THEN MAX(NULLIF(TRIM(product_item),'')) END AS item
-        FROM agents_scm_stock_detail_d WHERE the_date=:gea_p4 GROUP BY material_code) s ON s.sku=b.material_code
-      LEFT JOIN (SELECT new_material_code AS sku,
-        CASE WHEN COUNT(DISTINCT NULLIF(TRIM(pinxiang),''))=1 THEN MAX(NULLIF(TRIM(pinxiang),'')) END AS item
-        FROM agents_order_execute_isontime_mi WHERE fromorderno_month>=:gea_p5 AND fromorderno_month<:gea_p6
-        GROUP BY new_material_code) m ON m.sku=b.material_code
       WHERE (:gea_p900='' OR ${ageBase}=:gea_p900) AND b.dt=:gea_p1
       GROUP BY ${ageBase},b.material_code`,
     omitEnd: true,
-    extra: {
-      gea_p4: {
-        name: 'snapshot',
-        type: 'string',
-        required: true,
-        format: 'YYYY-MM-DD',
-      },
-      gea_p5: {
-        name: 'mapping_start',
-        type: 'string',
-        required: true,
-        format: 'YYYY-MM-DD',
-      },
-      gea_p6: {
-        name: 'mapping_end',
-        type: 'string',
-        required: true,
-        format: 'YYYY-MM-DD',
-      },
-    },
   },
   directors: {
     keys: ['base', 'sku'],
@@ -379,7 +369,7 @@ export const workbenchQueries = {
       COUNT(DISTINCT NULLIF(TRIM(d.product_item),'')) AS items
       FROM (SELECT DISTINCT d.belong_base,d.material_code,
         NULLIF(TRIM(d.director),'') AS director,NULLIF(TRIM(d.product_item),'') AS product_item
-        FROM (${directorAttributions}) d
+        FROM (${directorAttributions(false)}) d
         WHERE NULLIF(TRIM(d.belong_base),'') IS NOT NULL AND NULLIF(TRIM(d.material_code),'') IS NOT NULL
       ) d
       GROUP BY d.belong_base,d.material_code`,
@@ -392,7 +382,7 @@ export const workbenchQueries = {
       director_value,item_value FROM (
         SELECT DISTINCT d.belong_base AS base,d.material_code AS sku,
           NULLIF(TRIM(d.director),'') AS director_value,NULLIF(TRIM(d.product_item),'') AS item_value
-        FROM (${directorAttributions}) d
+        FROM (${directorAttributions(false)}) d
         WHERE (:gea_p900='' OR d.belong_base=:gea_p900)
           AND NULLIF(TRIM(d.belong_base),'') IS NOT NULL AND NULLIF(TRIM(d.material_code),'') IS NOT NULL
       ) members`,
@@ -400,10 +390,9 @@ export const workbenchQueries = {
   items: {
     keys: ['sku'],
     columns: ['sku', 'item', 'names'],
-    sql: `SELECT d.material_code AS sku,
-      CASE WHEN COUNT(DISTINCT NULLIF(TRIM(d.product_item),''))=1 THEN MAX(NULLIF(TRIM(d.product_item),'')) END AS item,
-      COUNT(DISTINCT NULLIF(TRIM(d.product_item),'')) AS names
-      FROM (${attributionSources}) d WHERE NULLIF(TRIM(d.material_code),'') IS NOT NULL
+    sql: `SELECT d.material_code AS sku,MAX(p.item) AS item,COUNT(DISTINCT p.item) AS names
+      FROM ${attributedItems(false)}
+      WHERE NULLIF(TRIM(d.material_code),'') IS NOT NULL
         AND d.attribution_date>=:gea_p1 AND d.attribution_date<:gea_p2
       GROUP BY d.material_code`,
   },
@@ -520,20 +509,20 @@ const stockDrillPeriods = `WITH snapshot_dates AS (
       ON t.the_date>=w.start_date AND t.the_date<w.end_date
     GROUP BY w.period_index
   ), planned AS (
-    SELECT w.period_index,t.belong_base,t.material_code,t.material_name,t.product_item,t.the_date,
+    SELECT w.period_index,t.belong_base,t.material_code,t.material_name,t.the_date,
       ${selectedPlanSql('0', '0', '1', '1')} AS plan_month_offset,
       ${salesPlan} AS sales_qty,${transferPlan} AS transfer_qty
     FROM agents_scm_stock_detail_d t INNER JOIN snapshot_dates w ON t.the_date=w.snapshot_day
     CROSS JOIN (${missingPlanPolicySql}) plan_policy WHERE ${stockPeriodScope}
   ), stock_plans AS (
-    SELECT period_index,belong_base,material_code,MAX(product_item) AS item,MAX(material_name) AS name,
+    SELECT period_index,belong_base,material_code,MAX(material_name) AS name,
       COUNT(*) AS source_rows,CAST(MAX(the_date) AS CHAR) AS stock_date,MAX(plan_month_offset) AS plan_month_offset,
       SUM(CASE WHEN sales_qty IS NULL OR sales_qty<0 THEN 1 ELSE 0 END) AS sales_invalid,
       SUM(CASE WHEN transfer_qty IS NULL OR transfer_qty<0 THEN 1 ELSE 0 END) AS transfer_invalid,
       SUM(sales_qty) AS sales_plan,SUM(transfer_qty) AS transfer_plan
     FROM planned GROUP BY period_index,belong_base,material_code
   ), stock_batches AS (
-    SELECT w.period_index,t.belong_base,t.material_code,NULL AS item,MAX(t.material_name) AS name,
+    SELECT w.period_index,t.belong_base,t.material_code,MAX(t.material_name) AS name,
       CONCAT(SUBSTRING(MAX(w.dt),1,4),'-',SUBSTRING(MAX(w.dt),5,2),'-',SUBSTRING(MAX(w.dt),7,2)) AS stock_date,
       CASE WHEN COUNT(*)=1 THEN MAX(t.available_stock) END AS available,
       CASE WHEN COUNT(*)=1 THEN MAX(t.current_stock) END AS inventory,
@@ -554,22 +543,6 @@ const ageDrillPeriods = `WITH snapshot_dates AS (
       ON ${ageDay}>=REPLACE(w.start_date,'-','') AND ${ageDay}<REPLACE(w.end_date,'-','')
     WHERE (:gea_p900='' OR ${workbenchBaseSql('t.belong_base')}=:gea_p900)
     GROUP BY w.period_index
-  ), age_dates AS (
-    SELECT period_index,dt,CONCAT(SUBSTRING(dt,1,4),'-',SUBSTRING(dt,5,2),'-',SUBSTRING(dt,7,2)) AS iso_day
-    FROM snapshot_dates
-  ), stock_items AS (
-    SELECT w.period_index,t.material_code,
-      COUNT(DISTINCT NULLIF(TRIM(t.product_item),'')) AS names,
-      MAX(NULLIF(TRIM(t.product_item),'')) AS item
-    FROM agents_scm_stock_detail_d t INNER JOIN age_dates w ON t.the_date=w.iso_day
-    GROUP BY w.period_index,t.material_code
-  ), order_items AS (
-    SELECT w.period_index,t.new_material_code AS material_code,
-      CASE WHEN COUNT(DISTINCT NULLIF(TRIM(t.pinxiang),''))=1 THEN MAX(NULLIF(TRIM(t.pinxiang),'')) END AS item
-    FROM agents_order_execute_isontime_mi t INNER JOIN age_dates w
-      ON t.fromorderno_month>=CONCAT(SUBSTRING(w.iso_day,1,7),'-01')
-      AND t.fromorderno_month<CAST(w.iso_day AS DATE) + INTERVAL '1' DAY
-    GROUP BY w.period_index,t.new_material_code
   ), age_rows AS (
     SELECT w.period_index,t.belong_base,t.material_code,MAX(w.dt) AS dt,
       MIN(NULLIF(TRIM(t.material_name),'')) AS first_name,MAX(NULLIF(TRIM(t.material_name),'')) AS last_name,
@@ -582,13 +555,11 @@ const ageDrillPeriods = `WITH snapshot_dates AS (
     GROUP BY w.period_index,t.belong_base,t.material_code,t.the_date
   )
   SELECT b.period_index,${ageBase} AS base,b.material_code AS sku,MAX(d.category) AS category,
-    CASE WHEN MAX(s.names)>1 THEN NULL ELSE COALESCE(MAX(s.item),MAX(m.item)) END AS item,
+    MAX(d.item) AS item,
     MAX(b.dt) AS snapshot_date,SUM(b.inv_qty) AS stock_qty,SUM(b.aged_qty) AS aged_qty,COUNT(*) AS records,
     SUM(CASE WHEN b.inv_qty=0 THEN 1 ELSE 0 END) AS excluded,SUM(b.invalid) AS invalid,
     CASE WHEN b.material_code IS NOT NULL AND MIN(b.first_name)=MAX(b.last_name) THEN MAX(b.last_name) END AS name
   FROM age_rows b LEFT JOIN (${dictionary}) d ON d.sku=b.material_code
-  LEFT JOIN stock_items s ON s.material_code=b.material_code AND s.period_index=b.period_index
-  LEFT JOIN order_items m ON m.material_code=b.material_code AND m.period_index=b.period_index
   GROUP BY b.period_index,${ageBase},b.material_code`;
 
 export function addWorkbenchQueries(config, includeMaterial = false) {
@@ -600,6 +571,7 @@ export function addWorkbenchQueries(config, includeMaterial = false) {
   });
   const definitions = {
     ...workbenchQueries,
+    ...(includeMaterial ? { items: { ...workbenchQueries.items, sql: apsItemsSql } } : {}),
     'drill.amendment': customerDrill('amendment'),
     'drill.cancellation': customerDrill('cancellation'),
     'drill.ontime': customerDrill('ontime'),
@@ -675,8 +647,17 @@ export function addWorkbenchQueries(config, includeMaterial = false) {
           : ['directors', 'items'].includes(name)
             ? 'd.'
             : '';
-    if (name === 'stock' && includeMaterial)
+    if (includeMaterial && name === 'stock') {
       definition.columns = [...definition.columns, 'material'];
+      definition.sql = definition.sql
+        .replace(stockPlans, stockPlanSql(true))
+        .replace(dictionary, apsDictionary);
+    }
+    if (includeMaterial && name === 'directors')
+      definition.sql = definition.sql.replace(
+        directorAttributions(false),
+        directorAttributions(true),
+      );
     if (name === 'stock')
       definition.sql = definition.sql
         .replace(stockJoin(), stockJoin(false, true, includeMaterial))

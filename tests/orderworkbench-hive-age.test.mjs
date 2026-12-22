@@ -13,7 +13,9 @@ function fixture() {
   db.exec(`CREATE TABLE agents_scm_inventory_sku_data_d(warehouseid,month_date,warehouse_classify,warehouse_classify_name,belong_base);
       CREATE TABLE age_history(dt,warehouseid,belong_base,material_code,inv_qty,age_days);
     CREATE TABLE warehouse(warehouse_id,warehouse_classify,warehouse_classify_name);
-    CREATE TABLE agents_scm_material_in_out_summary_d(material_code,product_categ_name,material_group_name);
+    CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,product_categ,product_categ_name,material_group,material_group_name);
+    INSERT INTO agents_dim_material_prod_sales_info_d VALUES
+      ('sku','C','销售大类','G','销售物料组'),('sku','C','销售大类','G','销售物料组');
     CREATE TABLE agents_scm_stock_detail_d(material_code,product_item,the_date,belong_base,current_stock,current_stock_60);
     INSERT INTO agents_scm_stock_detail_d VALUES
       ('sku','水饺','2026-10-25','郑州',200,100),
@@ -21,7 +23,6 @@ function fixture() {
       ('sku','水饺','2026-10-26','郑州',500,500),
       ('unknown','水饺','2026-10-25','华南',10,NULL),
       ('missing','水饺','2026-10-25','华南',NULL,NULL);
-    CREATE TABLE agents_order_execute_isontime_mi(new_material_code,pinxiang,fromorderno_month);
     INSERT INTO warehouse VALUES
       ('factory','01','工厂成品仓'),('factory','01','工厂成品仓'),
       ('rented','02','工厂外租库'),('branch','02','分仓成品仓');
@@ -51,12 +52,11 @@ test('published stock and aged fields take precedence over legacy warehouse batc
   try {
     const rows = read(db, 'ages', {
       gea_p1: '20261025',
-      gea_p4: '2026-10-25',
-      gea_p5: '2026-10-01',
-      gea_p6: '2026-10-26',
       gea_p900: '郑州',
     });
     assert.equal(rows.length, 1);
+    assert.equal(rows[0].category, '销售大类');
+    assert.equal(rows[0].item, '销售大类');
     assert.equal(rows[0].stock_qty, 200);
     assert.equal(rows[0].aged_qty, 100);
     assert.equal(rows[0].invalid, 0);
@@ -69,9 +69,6 @@ test('published stock and aged fields take precedence over legacy warehouse batc
     );
     const unknown = read(db, 'ages', {
       gea_p1: '20261025',
-      gea_p4: '2026-10-25',
-      gea_p5: '2026-10-01',
-      gea_p6: '2026-10-26',
       gea_p900: '华南',
     });
     assert.equal(

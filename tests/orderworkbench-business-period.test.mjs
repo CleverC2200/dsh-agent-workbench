@@ -12,7 +12,11 @@ import { missingPlanPolicySql } from '../business/inventory-orderworkbench/plan-
 test('upstream business period includes all original-order SKUs without any logistics table and caps overfulfillment', () => {
   const db = new DatabaseSync(':memory:');
   try {
-    db.exec(`CREATE TABLE agents_order_execute_isontime_mi(
+    db.exec(`CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,product_categ,product_categ_name,material_group,material_group_name);
+    INSERT INTO agents_dim_material_prod_sales_info_d VALUES
+      ('S1','C1',' 新大类 ','G1',' 新品项 '),('S1','C1','新大类','G1','新品项'),
+      ('S2','C1','新大类','G1','同名'),('S2','C1','新大类','G2','同名');
+    CREATE TABLE agents_order_execute_isontime_mi(
       fromorderno,cust_code,new_material_code,belong_base,product_categ_name,pinxiang,new_material_name,
       need_qty_origin,qtyshipped,executeorderno,fromorderno_month,exp_flag,order_qty_origin,pickup_point_kpi DEFAULT '郑州'
     );
@@ -39,6 +43,10 @@ test('upstream business period includes all original-order SKUs without any logi
       'published fulfillment columns must exactly match SQL output',
     );
     assert.equal(rows.length, 3);
+    const bySku = Object.fromEntries(rows.map((row) => [row.sku, [row.category, row.item]]));
+    assert.deepEqual(bySku.S1, ['新大类', '新大类']);
+    assert.deepEqual(bySku.S2, ['新大类', '新大类']);
+    assert.deepEqual(bySku.S5, [null, null]);
     assert.equal(
       rows.reduce((sum, row) => sum + row.sample_demand, 0),
       200,
@@ -60,6 +68,16 @@ test('upstream business period includes all original-order SKUs without any logi
       .find((row) => row.sku === 'S6');
     assert.equal(spanning.invalid, 0);
     assert.equal(spanning.sample_records, 1);
+    db.exec(`INSERT INTO agents_order_execute_isontime_mi
+      SELECT fromorderno,cust_code,new_material_code,belong_base,product_categ_name,'另一旧品项',
+        new_material_name,need_qty_origin,qtyshipped,executeorderno,fromorderno_month,exp_flag,order_qty_origin,pickup_point_kpi
+      FROM agents_order_execute_isontime_mi WHERE new_material_code='S1' LIMIT 1`);
+    const sameSku = db
+      .prepare(ordersSql)
+      .all({ gea_p1: '2026-10-19', gea_p2: '2026-10-26', gea_p900: '' })
+      .find((row) => row.sku === 'S1');
+    assert.equal(sameSku.item, '新大类');
+    assert.equal(sameSku.sample_demand, 200);
   } finally {
     db.close();
   }
@@ -100,10 +118,10 @@ test('published stock excludes legacy warehouse-only SKUs and retains missing qu
       UPDATE agents_scm_stock_detail_d SET roll_sales_plan=main_sales_plan_adj,
         transfer_out_plan_roll=transfer_out_plan_adj;`);
     db.exec(`CREATE TABLE agents_sales_plan_demand_m(stat_month,belong_base,material_code,plannum,allnum);
-      CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,channel_name);
+      CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,channel_name,product_categ,product_categ_name,material_group,material_group_name);
       INSERT INTO agents_sales_plan_demand_m SELECT '2026-10-01',belong_base,material_code,main_sales_plan_adj,main_sales_plan_adj
         FROM agents_scm_stock_detail_d WHERE belong_base IS NOT NULL;
-      INSERT INTO agents_dim_material_prod_sales_info_d SELECT DISTINCT material_code,'思念' FROM agents_scm_stock_detail_d;`);
+      INSERT INTO agents_dim_material_prod_sales_info_d SELECT DISTINCT material_code,'思念','C','食品','G','水饺' FROM agents_scm_stock_detail_d;`);
     const rows = db
       .prepare(
         workbenchQueries.stock.sql.replaceAll(
@@ -171,7 +189,11 @@ test('published stock excludes legacy warehouse-only SKUs and retains missing qu
 test('normal splits sum quantities and use the final original-order shipment period', () => {
   const db = new DatabaseSync(':memory:');
   try {
-    db.exec(`CREATE TABLE agents_order_execute_isontime_mi(
+    db.exec(`CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,product_categ,product_categ_name,material_group,material_group_name);
+    INSERT INTO agents_dim_material_prod_sales_info_d VALUES
+      ('S1','C1',' 新大类 ','G1',' 新品项 '),('S1','C1','新大类','G1','新品项'),
+      ('S2','C1','新大类','G1','同名'),('S2','C1','新大类','G2','同名');
+    CREATE TABLE agents_order_execute_isontime_mi(
       fromorderno,cust_code,new_material_code,belong_base,product_categ_name,pinxiang,new_material_name,
       need_qty_origin,qtyshipped,executeorderno,fromorderno_month,exp_flag,order_qty_origin,pickup_point_kpi
     );

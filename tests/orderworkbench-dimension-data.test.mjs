@@ -227,6 +227,8 @@ test('province SKU drill executes parameterized SQL without duplicating conflict
  ('B','C2','M1','郑州','小包子',200,170,'E2','2026-10-05','否',200,'郑州','华中','河南'),
  ('C','C3','M1','郑州','小包子',20,0,'E3','2026-10-05','否',20,'郑州','华北','河南'),
  ('D','C2','M1','华东','小包子',90,0,'E4','2026-10-05','否',90,'华东','华中','河南');
+ CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,product_categ,product_categ_name);
+ INSERT INTO agents_dim_material_prod_sales_info_d VALUES ('M1','C','销售面点'),('M1','C',' 销售面点 ');
  CREATE TABLE agents_scm_material_in_out_summary_d(material_code,material_group_name);
  INSERT INTO agents_scm_material_in_out_summary_d VALUES('M1','包子'),('M1','馒头');`);
     db.function('GREATEST', (a, b) => Math.max(a, b));
@@ -253,7 +255,8 @@ test('province SKU drill executes parameterized SQL without duplicating conflict
     assert.equal(scoped[0].material_group, null);
     const [detail] = detailSeries([scoped, [], []], fill, { kind: 'province' });
     assert.deepEqual(detail.amounts, [300, 35]);
-    assert.equal(detail.path[0], '面点');
+    assert.equal(scoped[0].item, '销售面点');
+    assert.equal(detail.path[0], '销售面点');
     const batch = await readDrillSource(spec, fill, true, '郑州基地', signal, {
       config,
       scope: { kind: 'province', geographies: new Set([geoKey(location)]) },

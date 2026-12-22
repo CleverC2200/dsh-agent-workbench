@@ -606,8 +606,8 @@ test('progress publishes validated cards before slower sections and reuses compl
   assert.equal(result.complete, true);
   assert.deepEqual(result.pendingPeriods, []);
   assert.deepEqual(result.pendingSources, []);
-  assert.equal(result.periods.month.sections.find((s) => s.id === 'ages').rows[0].item, '月品项');
-  assert.equal(result.periods.week.sections.find((s) => s.id === 'ages').rows[0].item, '周品项');
+  assert.equal(result.periods.month.sections.find((s) => s.id === 'ages').rows[0].item, '小水饺');
+  assert.equal(result.periods.week.sections.find((s) => s.id === 'ages').rows[0].item, '小水饺');
   assert.equal(calls.filter((c) => c.queryId === 'workbench.ages').length, 3);
   assert.equal(calls.filter((c) => c.queryId === 'workbench.ages.count').length, 2);
   const directorReads = calls.filter((c) => c.queryId === 'workbench.directors');

@@ -15,7 +15,7 @@
 | 订单满足率 / Shipped fulfillment | 使用履约源表 `fromorderno_month` 的统一原订单发货业务归属周期；按来源单＋客户＋商品去重，发货量按需求封顶。源表已统一订单周期，不再按商品经物流表二次推算日期。缺需求、发货量或归并冲突仍不可计算。 / Use the upstream original-order business period, distinct demand and capped shipped quantities. |
 | 准交率 / On-time delivery | 按执行单号去重，客户编码仅用于关联校验；按TMS实际到货时间选周期。目的地围栏时间优先，否则到货确认时间；到货≤MAX(客户期望交期、开单确认到货、系统计算到货)+12h即准交，含边界。分母为同到货周期内剔除后的已发货执行单；全部剔除项、物理字段及缺失策略见下文2026-11-05准交口径。 |
 | 周转天数 / Shippable days | 使用同日批次表工厂仓01＋工厂外租仓02现存量，与库存计划表按基地＋商品全关联，保留明细未匹配状态。全国库存与计划分别按各自完整来源汇总，不要求商品集合一一对应；现有来源记录中的空值、重复计划和负计划仍阻断计算。全国及品项日均需求=销售需求计划÷当月天数；基地日均需求=(销售需求计划＋0.5×调拨出库计划)÷当月天数。 / Factory and rented stock; nationwide/item demand excludes transfers, base demand includes half the transfers. |
-| 货龄 / Stock age | 工厂仓01＋工厂外租仓02的≥60天批次库存÷同范围现存量；非零库存缺生产日期时不可计算。业务品项采用唯一product_item或pinxiang，不使用细物料组代替。 / Same factory/rented scope in numerator and denominator; retain missing-date uncertainty. |
+| 货龄 / Stock age | 工厂仓01＋工厂外租仓02的≥60天批次库存÷同范围现存量；非零库存缺生产日期时不可计算。品项及品类按销售维表映射。 / Same factory/rented scope in numerator and denominator; retain missing-date uncertainty. |
 
 ## 缺值与完整性 / Missing inputs and completeness
 
@@ -49,7 +49,9 @@
 
 ## 维度对齐 / Dimension alignment
 
-准交率的品项采用同一执行单、客户、原单、基地及SKU上的唯一 `product_item`；物料字典的 `material_group_name` 仅为物料组，不能替代业务品项。重复执行行先归并，品项冲突或空值保持未知；准交判定及全国去重自2026-11-05起使用执行单号。该修正升级指标计算版本，以重新读取旧报告事实并保留人工编辑。 / On-time item dimensions use the execution's unique business product item rather than material groups; cached facts are versioned independently of edits.
+订单工作台按物料编码关联 `agents_dim_material_prod_sales_info_d`。满足率使用 `new_material_code`，其余使用 `material_code`。品项和品类都按销售产品大类 `product_categ` 对应的 `product_categ_name` 统计。同一大类下的不同物料组合并统计。去掉前后空格后非空编码与非空名称各自唯一且在同一行出现才采用。每个物料汇总后只关联一行，大类缺失或冲突时保留为未映射，数量仍计入合计。准交率继续按执行单号去重。
+
+本期、环比、同比都用当前销售维表。日更 SQL 首次接入该维表时重新计算已有范围内的相关分组，后续按发生变化的物料分桶刷新。发布前需确认维表读取权限、重算容量与结果对账。
 
 可发货天数目标按本次业务截图：全国（含品项及合计）<12.5天，郑州≤12.5天，其他基地<11天；总监按对应基地判定，不再使用8至12天区间。只调整目标和达标判定，不改变库存/计划计算公式。六张月周表以未舍入本期值判定满足率≤95%、准交率≤98.5%及可发货天数未达标为红色；货龄本期最高标黄，并列全部标黄，合计与缺值不参与最高比较，环同比不着色。 / Targets and current-value flags follow the supplied business screenshots.
 
@@ -57,7 +59,7 @@
 
 2026-10-25只读回查：上述全部库存公式全国约13.44天，全仓批次≥60天占比约3.71%。这是当前历史快照计算，不声明等于参考报表的12.9/14.9天或2.2/2.3%。缺完整发货日期、承诺交期和历史事件的指标继续显示未知，不能发布已知样本率充当全量结果。 / Reconciliation follows definitions, not target-fitting.
 
-原单关联先用原值精确匹配客户＋产品。仅允许移除客户编码后唯一的一个分隔符，且双方规范键均只对应一个原订单号，才使用格式补匹配；精确匹配有记录但缺发货日期时不挪用另一格式订单的日期。责任名单从当前周期小时表完整聚合，多人共同责任保留完整名单；名单不完整或归属冲突仍为横线。品项只接受同快照唯一库存归属或快照当月截至快照日的唯一指标归属，不用物料组推测大品项。 / Exact keys take precedence; normalization requires uniqueness on both sides and responsibility lists must be complete.
+原单关联先用原值精确匹配客户＋产品。仅允许移除客户编码后唯一的一个分隔符，且双方规范键均只对应一个原订单号，才使用格式补匹配；精确匹配有记录但缺发货日期时不挪用另一格式订单的日期。责任名单从当前周期小时表完整聚合，多人共同责任保留完整名单；名单不完整或归属冲突仍为横线。 / Exact keys take precedence; normalization requires uniqueness on both sides and responsibility lists must be complete.
 
 六表缺失的维度标签显示“—”，悬浮注明来源字段、缺失或冲突原因；内部未映射分组保留参与全国合计，未因隐藏标签丢弃数量。 / Unknown dimension labels remain in totals and expose their source reason on hover.
 
@@ -117,12 +119,12 @@
 
 | 用途 | 表 | 字段及关联 |
 | --- | --- | --- |
-| 执行身份、基地、SKU和品项 | agents_scm_execute_detail_hourly_d；小时抬头不存在时补agents_scm_execute_detail_d | executeorderno、cust_code、cust_order_no、belong_base、material_code、product_item；detailstatus=10、is_stat=1；is_virtual剔除1/2 |
+| 执行身份、基地和SKU | agents_scm_execute_detail_hourly_d；小时抬头不存在时补agents_scm_execute_detail_d | executeorderno、cust_code、cust_order_no、belong_base、material_code；detailstatus=10、is_stat=1；is_virtual剔除1/2 |
 | TMS到货 | agents_scm_order_trace_final_di | executeorderno+cust_code关联；取MAX(update_time)的最新抬头；gpsisinraildate_to优先，否则arriveconfirm_time |
 | 三个交期 | 同上 | requireddeliverytimebak客户期望交期、requireddeliverytime开单确认到货、CAST(expected_deliv_time AS DATETIME)系统计算到货 |
 | 发货与其他排除 | 同上 | lastshipmenttime装车完成；is_dispatch、region_name、is_virtual_odo、vehicle_type/vehicle_type_name、timeout_code、deliver_wh、receive_wh |
 | 短拨仓库映射 | agents_scm_material_in_out_summary_d | warehouseid对应deliver_wh/receive_wh；pickup_point判断同提货点；warehouse_classify判断双方01/02。先按仓去重与一致性校验，再关联，避免出入库多商品放大订单数 |
-| 产品大类 | 同上 | material_code唯一product_categ_name；不改变业务品项product_item |
+| 销售品类和品项 | agents_dim_material_prod_sales_info_d | 按 material_code 核对 product_categ 与 product_categ_name，品项和品类均取产品大类名称 |
 | 总监范围 | 原周期责任查询 | director、belong_base、material_code；郑州庞丽娟仅准交率改用基地过滤 |
 
 受控dim_bas_warehouse没有发布pickup_point，dim_bas_warehouse_group未在当前数据集开放；最终使用上述已获准字段，无权限扩张或数据库直连。仓库对应多个提货点、仓类或存在缺失值时不任取MAX；不能排除短拨的执行单标记invalid_scope。缺交期且无法通过已知截止下界证明准交时标记invalid。已发货且已到货但交期/映射未知的候选保留，前端仅可发布明确标注覆盖的可判定样本，不能把未知当逾期、准交或完整总体。
