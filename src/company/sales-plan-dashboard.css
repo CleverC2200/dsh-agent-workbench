@@ -1754,3 +1754,22 @@
 .sales-plan-dashboard .sales-plan-orders-table > table > thead th:first-child {
   text-align: center;
 }
+
+.sales-plan-dashboard .sp-row-disclosure {
+  min-width: 24px;
+  min-height: 28px;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+}
+.sales-plan-dashboard .sp-row-disclosure:focus-visible {
+  outline: 2px solid var(--sales-brand);
+  outline-offset: -2px;
+}
+.sales-plan-dashboard :is(.sp-options button, .sp-row-disclosure):disabled {
+  color: var(--sales-muted, #6b7280);
+  cursor: not-allowed;
+  opacity: 0.7;
+}

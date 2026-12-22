@@ -704,22 +704,12 @@ function SalesPlanTable({
                         key={column[1]}
                         title={textCell(row, column)}
                       >
-                        {['risk_current', 'order_status'].includes(column[1]) &&
-                        textCell(row, column) !== '-' ? (
-                          <span className="sales-plan-status" data-risk={textCell(row, column)}>
-                            {textCell(row, column)}
-                          </span>
-                        ) : (
-                          textCell(row, column)
-                        )}
-                      </td>
-                    ))}
-                    {(canExpand || restock) && (
-                      <td>
-                        {canExpand && (
+                        {((orders && column[1] === 'order_no') ||
+                          (showAge && column[1] === 'material_code')) && (
                           <button
                             type="button"
-                            className="sales-plan-link sales-plan-row-action"
+                            className="sp-row-disclosure"
+                            aria-label={expanded === key ? '收起' : '展开'}
                             disabled={
                               showAge
                                 ? !data?.snapshotDate || !row.material_code
@@ -728,9 +718,21 @@ function SalesPlanTable({
                             aria-expanded={expanded === key}
                             onClick={() => setExpanded(expanded === key ? undefined : key)}
                           >
-                            {expanded === key ? '收起' : '展开'}
+                            <span aria-hidden="true">{expanded === key ? '▾' : '▸'}</span>
                           </button>
                         )}
+                        {['risk_current', 'order_status'].includes(column[1]) &&
+                        textCell(row, column) !== '-' ? (
+                          <span className="sales-plan-status" data-risk={textCell(row, column)}>
+                            {textCell(row, column)}
+                          </span>
+                        ) : (
+                          <span>{textCell(row, column)}</span>
+                        )}
+                      </td>
+                    ))}
+                    {(canExpand || restock) && (
+                      <td>
                         <button
                           type="button"
                           className="sales-plan-link sales-plan-row-action"
