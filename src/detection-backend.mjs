@@ -1066,7 +1066,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
           (verified.unavailable.length ? '，未取得结果 ' + verified.unavailable.join('、') : '');
         receipt.delivery = {
           id: roleHash([t.owner.key, t.id, run.id, t.recipient.id, 'feishu']),
-          templateVersion: 'role-alert-v1',
+          templateVersion: 'role-alert-v2',
           status: verified.abnormal ? '待发送' : '无需发送',
           ...(!verified.abnormal
             ? {
@@ -1103,7 +1103,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
           return { value: null, changed: true };
         }
         row.delivery.status = '发送中，待核实';
-        row.delivery.card ??= roleCard(row);
+        row.delivery.card ??= roleCard(row, active.definedBy || active.owner?.name);
         return { value: row.delivery, changed: true };
       });
       if (!claim) return persisted;
@@ -1694,6 +1694,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
         for (const m of safe.roleResult.metrics)
           for (const o of m.objects) {
             o.previousValue = null;
+            o.firstTriggeredAt = null;
             o.change = null;
           }
         return safe;

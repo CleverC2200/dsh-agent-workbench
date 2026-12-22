@@ -135,6 +135,24 @@ function notificationText(value, length) {
 function notificationDetail(value, length, evidence = false) {
   return notificationText(formatNotificationDecimals(String(value ?? ''), evidence), length);
 }
+export function warningFields(entries) {
+  return {
+    tag: 'div',
+    fields: entries.map(([k, v]) => ({
+      is_short: true,
+      text: { tag: 'lark_md', content: `**${k}**\n${text(v)}` },
+    })),
+  };
+}
+export function warningSections(entries) {
+  return {
+    tag: 'div',
+    text: {
+      tag: 'lark_md',
+      content: entries.map(([k, v]) => `**${k}**\n${text(v)}`).join('\n\n'),
+    },
+  };
+}
 export function warningCard(
   event,
   kind,
@@ -168,26 +186,20 @@ export function warningCard(
       },
     },
     elements: [
-      {
-        tag: 'div',
-        fields: [
-          ['预警设置人', senderName],
-          ['当前指标', metric],
-          ['风险 / 状态', e.level + ' / ' + e.eventStatus],
-          ['检测范围', e.scopeType],
-          ['统计期间', e.period],
-          ['数据截止', warningTime(e.cutoffNote, warningTime(e.cutoff, e.cutoff))],
-          [
-            '首次触发',
-            first && firstPeriod && firstPeriod !== e.period
-              ? `${first}（当时统计期间 ${firstPeriod}）`
-              : first,
-          ],
-        ].map(([k, v]) => ({
-          is_short: true,
-          text: { tag: 'lark_md', content: `**${k}**\n${text(v)}` },
-        })),
-      },
+      warningFields([
+        ['预警设置人', senderName],
+        ['当前指标', metric],
+        ['风险 / 状态', e.level + ' / ' + e.eventStatus],
+        ['检测范围', e.scopeType],
+        ['统计期间', e.period],
+        ['数据截止', warningTime(e.cutoffNote, warningTime(e.cutoff, e.cutoff))],
+        [
+          '首次触发',
+          first && firstPeriod && firstPeriod !== e.period
+            ? `${first}（当时统计期间 ${firstPeriod}）`
+            : first,
+        ],
+      ]),
       {
         tag: 'div',
         text: {
