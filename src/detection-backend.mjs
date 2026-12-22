@@ -23,6 +23,7 @@ import {
   baseOwners,
   branchOwners,
   ownerCategories,
+  matchWarningOwners,
   resolveWarningRoutes,
   warningOwnerDirectory,
 } from './warning-recipient-routing.mjs';
@@ -524,8 +525,27 @@ export async function installDetection(ctx, roleAccess, register) {
       }),
     );
     const body = await response.json();
-    if (!response.ok || body.ok !== true) throw Error(body.error?.message || '预警调度服务不可用');
+    if (!response.ok || body.ok !== true)
+      throw Object.assign(Error(body.error?.message || '预警调度服务不可用'), {
+        status: response.status,
+        code: body.error?.code,
+      });
     return body.value;
+  }
+  async function acknowledge(input) {
+    try {
+      return await scheduler(input);
+    } catch (error) {
+      if (
+        disposed ||
+        input.receiptSession == null ||
+        error.status < 500 ||
+        error.code === 'STALE_LOGIN' ||
+        error.message === 'STALE_LOGIN'
+      )
+        throw error;
+      return scheduler(input);
+    }
   }
   async function notificationConfig(recipient = 'self') {
     if (recipient === 'none') return null;
@@ -538,14 +558,30 @@ export async function installDetection(ctx, roleAccess, register) {
       : null;
   }
   async function sendNotification(job, entries = []) {
-    if (entries.some(({ event }) => regional(event.scopeType))) {
+    const regionalBatch = entries.some(({ event }) => regional(event.scopeType));
+    if (
+      job.kind === 'test' &&
+      job.transport === 'shared-feishu-app' &&
+      job.receiveId !== (await currentOwner()).username
+    )
+      throw Error('个人验证只允许发送给本人');
+    if (
+      regionalBatch ||
+      (entries.length && job.kind !== 'test' && job.transport === 'shared-feishu-app')
+    ) {
       const task = state.tasks.find((item) => item.id === job.taskId);
       const owner = await currentOwner();
       if (
         !task?.enabled ||
         task.deletedAt ||
         !ownsWarningTask(task, owner) ||
-        !regional(task.scope) ||
+        entries.some(
+          ({ event, job: entry }) =>
+            event.scopeType !== task.scope ||
+            event.monitorId !== task.id ||
+            entry.recipientName !== job.recipientName ||
+            (event.metricName && event.metricName !== task.metric),
+        ) ||
         task.notifyStrategy === 'off'
       )
         throw Error('任务或设置人权限已变更，未推送');
@@ -566,16 +602,28 @@ export async function installDetection(ctx, roleAccess, register) {
         );
       const automatic = task.notifyStrategy === 'automatic' || task.notifyStrategy === 'combined';
       const owners = !explicit && automatic ? (await store.ownerDirectory.load()).owners : [];
-      await verifyRegionalBatch(
-        task,
-        job,
-        entries,
-        recipient,
-        await regions(),
-        owners,
-        explicit,
-        roleAccess?.authorizeObject?.bind(roleAccess),
-      );
+      if (!regional(task.scope)) {
+        if (
+          !explicit &&
+          entries.some(
+            ({ event }) =>
+              !matchWarningOwners(task.scope, event.scope, owners, event.objectKey).includes(
+                'gea:' + job.receiveId,
+              ),
+          )
+        )
+          throw Error('通知负责人已变更，未推送');
+      } else
+        await verifyRegionalBatch(
+          task,
+          job,
+          entries,
+          recipient,
+          await regions(),
+          owners,
+          explicit,
+          roleAccess?.authorizeObject?.bind(roleAccess),
+        );
     }
     if (job.transport !== 'shared-feishu-app') return sendPersonalNotification(job);
     let result;
@@ -593,10 +641,10 @@ export async function installDetection(ctx, roleAccess, register) {
     if (
       result?.ok !== true ||
       typeof result.messageId !== 'string' ||
-      !result.messageId.startsWith('om_')
+      !/^om_[a-zA-Z0-9_-]+$/.test(result.messageId)
     )
       throw Object.assign(Error(result?.error || '飞书通知未取得成功回执'), {
-        unknown: result?.unknown !== false,
+        unknown: result?.unknown !== false || result?.ok !== false || Boolean(result?.messageId),
         retryable:
           result?.unknown === false &&
           result?.ok === false &&
@@ -814,20 +862,12 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
     const cutoff = Date.now() - DETECTION_TIMEOUT_MS - 60_000;
     const owned = new Set(
       latest.tasks
-        .filter(
-          (t) =>
-            !t.deletedAt && t.kind !== 'role' && !running.has(t.id) && ownsWarningTask(t, owner),
-        )
+        .filter((t) => !t.deletedAt && !running.has(t.id) && ownsWarningTask(t, owner))
         .map((t) => t.id),
     );
     let changed = false;
     for (const run of latest.runs) {
-      if (
-        run.kind === 'role' ||
-        !owned.has(run.taskId) ||
-        run.status !== '执行中' ||
-        !(Date.parse(run.at) <= cutoff)
-      )
+      if (!owned.has(run.taskId) || run.status !== '执行中' || !(Date.parse(run.at) <= cutoff))
         continue;
       run.status = '待核实';
       run.result = '检测中断，超过10分钟未收到最终回执，未自动重跑。';
@@ -1047,6 +1087,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
   }
   async function executeRole(t, run, signal) {
     await authorizeRole(t, 'run', run);
+    signal.throwIfAborted();
     const request = roleInput(t, run);
     const answer = await ai(t, run, signal);
     signal.throwIfAborted();
@@ -1120,10 +1161,17 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
     return locked(async () => {
       const claim = await updateLatestState((latest) => {
         const row = latest.runs.find((r) => r.id === run.id && r.taskId === t.id);
-        if (row?.delivery?.status !== '待发送') return { value: null, changed: false };
+        if (
+          row?.delivery?.status !== '待发送' ||
+          row.delivery.messageId ||
+          row.deletedAt ||
+          row.delivery.id !== persisted.delivery.id
+        )
+          return { value: null, changed: false };
         const active = latest.tasks.find((x) => x.id === t.id);
         if (
           !active?.enabled ||
+          !ownsWarningTask(active, t.owner) ||
           active.deletedAt ||
           active.configVersion !== t.configVersion ||
           row.configVersion !== active.configVersion ||
@@ -1134,6 +1182,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
           return { value: null, changed: true };
         }
         row.delivery.status = '发送中，待核实';
+        row.delivery.attemptedAt = new Date().toISOString();
         row.delivery.card ??= roleCard(row, active.definedBy || active.owner?.name);
         return { value: row.delivery, changed: true };
       });
@@ -1221,6 +1270,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
         regionIssues.push('组织目录加载失败，未推送');
       }
     }
+    if (t.notifyStrategy === 'off') run.notificationsDisabled = true;
     const recipients =
       !rows.length || t.notifyStrategy === 'automatic' || t.notifyStrategy === 'off'
         ? []
@@ -1334,7 +1384,6 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), DETECTION_TIMEOUT_MS);
     try {
-      if (t.kind === 'role') return await executeRole(t, run, ac.signal);
       const deadline = new Promise((_, reject) => {
         ac.signal.addEventListener(
           'abort',
@@ -1348,6 +1397,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
           { once: true },
         );
       });
+      if (t.kind === 'role') return await Promise.race([executeRole(t, run, ac.signal), deadline]);
       const commit = await Promise.race([prepareMetric(t, run, ac.signal), deadline]);
       clearTimeout(timer);
       return await locked(() => completeRun(t, run, commit));
@@ -1466,6 +1516,10 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
           await save();
         });
         await deliver(true);
+        job =
+          state.events
+            .find((e) => e.id === input.eventId)
+            ?.notifications?.find((n) => n.id === job.id) ?? job;
         return {
           id: job.id,
           status: job.status,
@@ -1487,17 +1541,27 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
             return { value: { id: run.id, deletedAt: run.deletedAt }, changed };
           }),
         );
-      case 'retry-notification':
-        return locked(async () => {
-          const run = state.runs.find((entry) => entry.id === input.runId);
-          const task = state.tasks.find((entry) => entry.id === run?.taskId);
-          if (!task || task.deletedAt || !/^[a-f0-9]{32}$/.test(input.batchId || ''))
-            throw Error('检测任务或发送批次无效');
-          const events = requeueFailedNotification(state, task.id, run.id, input.batchId);
-          await save({ ...state, events });
-          state.events = events;
-          return { status: '待发送' };
-        });
+      case 'retry-notification': {
+        const owner = await currentOwner();
+        await locked(() =>
+          updateLatestState((latest) => {
+            const run = latest.runs.find((entry) => entry.id === input.runId && !entry.deletedAt);
+            const task = latest.tasks.find((entry) => entry.id === run?.taskId);
+            if (
+              !ownsWarningTask(task, owner) ||
+              !task.enabled ||
+              task.deletedAt ||
+              task.notifyStrategy === 'off' ||
+              !/^[a-f0-9]{32}$/.test(input.batchId || '')
+            )
+              throw Error('检测任务已停用或发送批次无效');
+            latest.events = requeueFailedNotification(latest, task.id, run.id, input.batchId);
+            return { changed: true };
+          }),
+        );
+        void deliver(true, input.batchId).catch(() => {});
+        return { status: '待发送' };
+      }
       case 'close-events':
       case 'close-event':
         return locked(() =>
@@ -1785,31 +1849,152 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
       },
     }),
   );
-  async function deliver(manual = false) {
-    if (disposed || delivering) return;
-    if (
-      !manual &&
-      !state.events.some((event) => event.notifications?.some((job) => job.status === '待发送'))
-    )
-      return;
-    delivering = true;
-    try {
-      const status = await scheduler({
-        operation: 'feishu-status',
-        ...(manual ? { manual: true } : {}),
-      });
-      if (!status.paused && status.enabled === true)
-        await drainNotifications({ state, save, locked, send: sendNotification });
-    } finally {
-      delivering = false;
+  let deliveryTail = Promise.resolve();
+  let deliveryTimer;
+  function deliver(manual = false, onlyBatchId) {
+    const next = deliveryTail.then(async () => {
+      if (
+        disposed ||
+        (!manual && !state.events.some((e) => e.notifications?.some((n) => n.status === '待发送')))
+      )
+        return;
+      delivering = true;
+      try {
+        const status = await scheduler({
+          operation: 'feishu-status',
+          ...(manual ? { manual: true } : {}),
+        });
+        if (!disposed && !status.paused && status.enabled === true)
+          await drainNotifications({
+            state,
+            locked,
+            updateLatestState,
+            onlyBatchId,
+            send: sendNotification,
+          });
+      } catch (error) {
+        if (
+          !disposed &&
+          !deliveryTimer &&
+          state.events.some((e) => e.notifications?.some((n) => n.status === '待发送'))
+        ) {
+          deliveryTimer = setTimeout(() => {
+            void deliver()
+              .catch(() => {})
+              .finally(() => {
+                deliveryTimer = undefined;
+              });
+          }, 60_000);
+          deliveryTimer.unref();
+        }
+        throw error;
+      } finally {
+        delivering = false;
+      }
+    });
+    deliveryTail = next.catch(() => {});
+    return next;
+  }
+  function outstanding(snapshot) {
+    const pending = [];
+    const cutoff = Date.now() - DETECTION_TIMEOUT_MS - 60_000;
+    const include = (row, id, at, taskId, role) => {
+      if (!row || row.messageId || running.has(taskId) || !/^[a-f0-9]{32}$/.test(id)) return;
+      const time = Date.parse(row.attemptedAt || at);
+      const interrupted = row.status === (role ? '发送中，待核实' : '发送中');
+      if (
+        interrupted
+          ? time <= cutoff
+          : row.status === (role ? '发送待核实' : '待核实') && time >= Date.now() - 86400000
+      )
+        pending.push({ row, id, taskId, role, interrupted });
+    };
+    for (const event of snapshot.events)
+      for (const job of event.notifications || [])
+        if (job.transport === 'shared-feishu-app')
+          include(job, job.batchId, job.at, event.monitorId, false);
+    for (const run of snapshot.runs)
+      if (run.kind === 'role' && !run.deletedAt)
+        include(run.delivery, run.delivery?.id, run.completedAt || run.at, run.taskId, true);
+    return pending;
+  }
+  async function reconcileReceipts() {
+    const candidates = outstanding(state);
+    if (!candidates.length) return;
+    const owner = await currentOwner();
+    const owned = (snapshot) =>
+      new Set(snapshot.tasks.filter((t) => ownsWarningTask(t, owner)).map((t) => t.id));
+    const tasks = owned(state);
+    const ids = [...new Set(candidates.filter((c) => tasks.has(c.taskId)).map((c) => c.id))];
+    for (let i = 0; i < ids.length; i += 50) {
+      const receiptIds = ids.slice(i, i + 50);
+      const status = await scheduler({ operation: 'feishu-status', receiptIds });
+      if (disposed || status.paused) return;
+      await locked(() =>
+        updateLatestState((latest) => {
+          const active = owned(latest);
+          let changed = false;
+          for (const { row, id, taskId, role, interrupted } of outstanding(latest)) {
+            if (!active.has(taskId) || !receiptIds.includes(id)) continue;
+            const receipt = status.receipts?.[id];
+            const reason = role ? 'reason' : 'error';
+            if (
+              typeof receipt?.messageId === 'string' &&
+              /^om_[A-Za-z0-9]+$/.test(receipt.messageId)
+            ) {
+              row.status = '已发送';
+              row.messageId = receipt.messageId;
+              if (Number.isFinite(Date.parse(receipt.sentAt))) row.sentAt = receipt.sentAt;
+              delete row[reason];
+            } else if (interrupted) {
+              row.status = role ? '发送待核实' : '待核实';
+              row[reason] = '发送中断，尚未查到飞书回执，不自动重发';
+            } else continue;
+            changed = true;
+          }
+          return { changed };
+        }),
+      );
     }
   }
-  for (const e of state.events)
-    for (const n of e.notifications || [])
-      if (n.status === '发送中') {
-        n.status = '待核实';
-        n.error = '宿主重启，发送结果需核实，不自动重发';
+  async function resumeRoleQueue() {
+    if (!roleReady) return;
+    for (const row of state.runs) {
+      if (
+        disposed ||
+        row.kind !== 'role' ||
+        row.deletedAt ||
+        row.delivery?.status !== '待发送' ||
+        running.has(row.taskId)
+      )
+        continue;
+      const task = state.tasks.find((t) => t.id === row.taskId);
+      if (!task || !ownsWarningTask(task, await currentOwner())) continue;
+      const newer = state.runs.some(
+        (r) => r.taskId === row.taskId && r.at > row.at && usableRun(r.status),
+      );
+      if (newer || !(Date.parse(row.completedAt || row.at) >= Date.now() - 60 * 60_000)) {
+        await locked(() =>
+          updateLatestState((latest) => {
+            const run = latest.runs.find((r) => r.id === row.id && r.taskId === row.taskId);
+            if (
+              run?.delivery?.status !== '待发送' ||
+              run.delivery.messageId ||
+              run.delivery.id !== row.delivery.id
+            )
+              return { changed: false };
+            run.delivery.status = '未发送';
+            run.delivery.reason = newer
+              ? '已有更新的检测批次，旧批次未发送'
+              : '待发超过一小时，请重新检测以免推送过期数据';
+            return { changed: true };
+          }),
+        );
+        continue;
       }
+      await deliverRole(task, row, AbortSignal.timeout(DETECTION_TIMEOUT_MS));
+    }
+  }
   let pollTimer;
   let disposed = false;
   let polling = false;
@@ -1841,7 +2026,8 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
     waitingForIdle = false;
     idleUntil = 0;
     let connected = false;
-    const nextPoll = Date.now() + WARNING_POLL_MS;
+    const startedAt = Date.now();
+    let nextPoll = startedAt + WARNING_POLL_MS;
     try {
       while (!disposed) {
         const busy = running.size > 0;
@@ -1868,7 +2054,6 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
             state.runs.some(
               (r) =>
                 r.status === '执行中' &&
-                r.kind !== 'role' &&
                 Date.parse(r.at) <= Date.now() - DETECTION_TIMEOUT_MS - 60_000,
             )
           ) {
@@ -1877,14 +2062,16 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
               updateLatestState((latest) => ({ changed: settleInterrupted(latest, owner) })),
             );
           }
-          await deliver();
+          await deliver().catch(() => {});
+          await reconcileReceipts().catch(() => {});
+          await resumeRoleQueue();
           return;
         }
         await requests;
         await runTask(job.taskId, job.runKey)
           .then(
             (result) =>
-              scheduler({
+              acknowledge({
                 operation: 'complete',
                 receiptSession,
                 logId: job.logId,
@@ -1897,7 +2084,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
                   : {}),
               }),
             (error) =>
-              scheduler({
+              acknowledge({
                 operation: 'complete',
                 receiptSession,
                 logId: job.logId,
@@ -1909,7 +2096,8 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
         if (!disposed) await deliver().catch(() => {});
       }
     } catch {
-      return;
+      const due = nextPickup(state.tasks, startedAt - 5 * 60_000, startedAt + 1);
+      if (due <= startedAt) nextPoll = Math.min(nextPoll, Date.now() + 60_000);
     } finally {
       polling = false;
       if (!disposed) {
@@ -1927,6 +2115,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
   pollTimer.unref();
   ctx.effect(() => () => {
     disposed = true;
+    clearTimeout(deliveryTimer);
     clearTimeout(pollTimer);
   });
   return { api: scopedApi, runTask };

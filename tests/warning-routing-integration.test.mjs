@@ -20,6 +20,7 @@ async function setup(
     authority,
     roleAnswer,
     roleSend,
+    metricSend,
     schedulerReply,
     directoryError = false,
     unavailableEmployee,
@@ -184,6 +185,8 @@ async function setup(
               ['poll', 'complete', 'feishu-status'].includes(body.operation)
             )
               return Response.json({ ok: true, value: schedulerReply(body) });
+            if (metricSend && body.operation === 'feishu-send')
+              return Response.json({ ok: true, value: await metricSend(body) });
             if (roleAnswer && body.operation === 'feishu-send') {
               assert.equal(state.runs[0].delivery.status, '发送中，待核实');
               return Response.json({
@@ -1409,10 +1412,15 @@ test('指定接收人重复推送模式不夹带缺数对象的旧异常', async
 });
 
 test('人员预警结果持久化失败零发送，中断后仅从已保存批次恢复一次', async (t) => {
+  t.mock.timers.enable({
+    apis: ['setTimeout', 'Date'],
+    now: Date.parse('2026-12-22T09:10:06+08:00'),
+  });
   let proof,
     fail = 'result',
     allowHistory = true;
   const f = await setup(t, {
+    schedulerReply: accepting,
     roleAccess: {
       authorize: async ({ stage, task, run }) =>
         stage !== 'history' ||
@@ -1467,6 +1475,8 @@ test('人员预警结果持久化失败零发送，中断后仅从已保存批�
   assert.equal(f.state().runs[0].delivery.status, '待发送');
   assert.equal(sent(), 0);
   fail = null;
+  t.mock.timers.tick(1000);
+  await untilDelivery(() => f.state().runs[0].delivery.status === '已发送');
   const recovered = await execute('resume');
   assert.equal(recovered.delivery.status, '已发送');
   await execute('resume');
@@ -1671,4 +1681,228 @@ test('补记中断回执仅处理本人的超时批次，同一时段不重新�
     false,
   );
   assert.equal(f.state().events.length, 0);
+});
+
+async function untilDelivery(check) {
+  for (let i = 0; i < 100 && !check(); i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(check());
+}
+const accepting = (input) => (input.operation === 'poll' ? { job: null } : { enabled: true });
+test('上一批发出期间完成新批次，两个批次分别合并并回写，读写冲突不重发', async (t) => {
+  const gate = Promise.withResolvers();
+  const sent = [];
+  const conflict = new Set();
+  const f = await setup(t, {
+    schedulerReply: accepting,
+    async metricSend(body) {
+      sent.push(body.uuid);
+      if (sent.length === 1) await gate.promise;
+      return { ok: true, messageId: 'om_' + sent.length };
+    },
+    beforeSave(current, next) {
+      const status = next.events[0]?.notifications?.[0]?.status;
+      if (!['发送中', '已发送'].includes(status) || conflict.has(status)) return false;
+      current.tasks[0].external = status;
+      conflict.add(status);
+      return true;
+    },
+  });
+  const run = () => f.service.api({ op: 'run', id: 'task' });
+  await run();
+  await untilDelivery(() => sent.length === 1);
+  await run();
+  await untilDelivery(() => f.state().events[0]?.notifications?.length === 2);
+  gate.resolve();
+  await untilDelivery(() => f.state().events[0].notifications[1]?.status === '已发送');
+  assert.equal(sent.length, 2);
+  assert.equal(new Set(sent).size, 2);
+  assert.equal(f.state().tasks[0].external, '已发送');
+  assert.deepEqual([...conflict], ['发送中', '已发送']);
+  for (const e of f.state().events)
+    assert.deepEqual(
+      e.notifications.map((n) => n.messageId),
+      ['om_1', 'om_2'],
+    );
+});
+test('手动补发立即投递同一批次，状态未知、已归档及停用都不重发', async (t) => {
+  const sent = [];
+  const f = await setup(t, {
+    schedulerReply: accepting,
+    metricSend(body) {
+      sent.push(body.uuid);
+      return { ok: true, messageId: 'om_recovered' };
+    },
+  });
+  const run = await f.service.runTask('task', 'failed');
+  const batchId = 'b'.repeat(32);
+  for (const event of f.state().events)
+    Object.assign(event.notifications[0], { batchId, status: '发送失败' });
+  const retry = () => f.service.api({ op: 'retry-notification', runId: run.id, batchId });
+  f.state().events[0].eventStatus = '已归档';
+  await assert.rejects(retry(), /仅可补发/);
+  f.state().events[0].eventStatus = '活跃';
+  f.state().tasks[0].enabled = false;
+  await assert.rejects(retry(), /停用/);
+  f.state().tasks[0].enabled = true;
+  await retry();
+  await untilDelivery(() => f.state().events[0].notifications[0].status === '已发送');
+  await assert.rejects(retry(), /仅可补发/);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0], f.state().events[0].notifications[0].batchId);
+});
+test('待发送后更换指定人，旧接收人不能继续接收', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const f = await setup(t, {
+    notifyStrategy: 'specified',
+    notifyRecipients: ['gea:10000001'],
+    schedulerReply: accepting,
+  });
+  await f.service.runTask('task', 'revoked');
+  f.state().tasks[0].notifyRecipients = ['gea:10000002'];
+  t.mock.timers.tick(1000);
+  await untilDelivery(() => f.state().events[0].notifications[0].status === '发送失败');
+  assert.match(f.state().events[0].notifications[0].error, /负责人已变更/);
+  assert.equal(f.calls.filter((c) => c.body.operation === 'feishu-send').length, 0);
+});
+test('重启后只读核对历史飞书回执，丢失结果不补派，近期在途不干预', async (t) => {
+  t.mock.timers.enable({
+    apis: ['setTimeout', 'Date'],
+    now: Date.parse('2026-12-22T10:00:00+08:00'),
+  });
+  const stale = new Date(Date.now() - 700_000).toISOString();
+  const old = 'a'.repeat(32),
+    lost = 'b'.repeat(32),
+    fresh = 'c'.repeat(32),
+    role = 'd'.repeat(32);
+  const queries = [];
+  const f = await setup(t, {
+    schedulerReply(input) {
+      if (input.receiptIds) {
+        queries.push(...input.receiptIds);
+        return {
+          enabled: true,
+          receipts: { [old]: { messageId: 'om_original1' }, [role]: { messageId: 'om_role1' } },
+        };
+      }
+      return accepting(input);
+    },
+  });
+  await f.service.runTask('task', 'original');
+  const state = f.state();
+  for (const [i, event] of state.events.entries())
+    Object.assign(event.notifications[0], {
+      status: '发送中',
+      attemptedAt: stale,
+      batchId: i ? lost : old,
+    });
+  state.events[0].notifications.push({
+    ...state.events[0].notifications[0],
+    id: 'fresh',
+    batchId: fresh,
+    attemptedAt: new Date().toISOString(),
+  });
+  state.runs.push({
+    id: 'role-run',
+    kind: 'role',
+    taskId: 'task',
+    at: stale,
+    status: '成功',
+    delivery: { id: role, status: '发送中，待核实' },
+  });
+  await f.service.api({ op: 'list' });
+  t.mock.timers.tick(1000);
+  await untilDelivery(() => f.state().events[0].notifications[0].messageId);
+  assert.deepEqual(queries.sort(), [old, lost, role]);
+  assert.equal(f.state().events[0].notifications[0].messageId, 'om_original1');
+  assert.equal(f.state().events[1].notifications[0].status, '待核实');
+  assert.equal(f.state().events[0].notifications[1].status, '发送中');
+  assert.equal(f.state().runs.at(-1).delivery.messageId, 'om_role1');
+  assert.equal(f.calls.filter((c) => c.body.operation === 'feishu-send').length, 0);
+});
+test('触发时点网络波动一分钟后重试，调度回执复用原登录会话和日志，模型只执行一次', async (t) => {
+  t.mock.timers.enable({
+    apis: ['setTimeout', 'Date'],
+    now: Date.parse('2026-12-22T09:00:05+08:00'),
+  });
+  let polls = 0;
+  const receipts = [];
+  const f = await setup(t, {
+    notifyStrategy: 'off',
+    schedulerReply(input) {
+      if (input.operation === 'poll') {
+        polls++;
+        if (polls === 1) throw Error('offline');
+        if (polls === 2)
+          return { job: { taskId: 'task', logId: 901, runKey: 'xxl-901' }, receiptSession: 'A' };
+      }
+      if (input.operation === 'complete') {
+        receipts.push(input);
+        if (receipts.length === 1) throw Error('lost ack');
+      }
+      return accepting(input);
+    },
+  });
+  t.mock.timers.tick(1000);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(60000);
+  await untilDelivery(() => receipts.length === 2);
+  assert.deepEqual(receipts[0], receipts[1]);
+  assert.equal(receipts[0].receiptSession, 'A');
+  assert.equal(f.state().runs.length, 1);
+});
+
+test('角色检测流中断也在九分钟回写失败，迟到答案无权发送', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const gate = Promise.withResolvers();
+  const f = await setup(t, {
+    schedulerReply: accepting,
+    answerGate: gate.promise,
+    roleAccess: {
+      authorize: async () => true,
+      evidence: async () => assert.fail('迟到结果不再核验'),
+    },
+    roleAnswer: () => ({ status: 'review' }),
+  });
+  const task = await f.service.api({ op: 'save', task: roleDraft });
+  const running = f.service.runTask(task.id, 'role-timeout');
+  const rejected = assert.rejects(running, /超过9分钟/);
+  await untilDelivery(() => f.calls.some((c) => c.path === 'detection-prompt'));
+  t.mock.timers.tick(540000);
+  await rejected;
+  gate.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(f.state().runs[0].status, '失败');
+  assert.ok(f.state().runs[0].completedAt);
+  assert.equal(f.calls.filter((c) => c.body.operation === 'feishu-send').length, 0);
+});
+test('预检短暂不可用时保留待发并重试一次，单人拒收不阻塞其余人', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  let checks = 0;
+  const deliveries = [];
+  const f = await setup(t, {
+    notifyStrategy: 'specified',
+    notifyRecipients: ['gea:10000001', 'gea:10000002'],
+    schedulerReply(input) {
+      if (input.operation === 'feishu-status' && ++checks === 1) throw Error('brief outage');
+      return accepting(input);
+    },
+    metricSend(body) {
+      deliveries.push(body.username);
+      return body.username === '10000001'
+        ? { ok: false, unknown: false, error: '接收人不在可用范围' }
+        : { ok: true, messageId: 'om_person2' };
+    },
+  });
+  t.mock.timers.tick(1000);
+  await new Promise((resolve) => setImmediate(resolve));
+  await f.service.api({ op: 'run', id: 'task' });
+  await untilDelivery(() => checks === 1);
+  assert.equal(deliveries.length, 0);
+  t.mock.timers.tick(60000);
+  await untilDelivery(() => f.state().events[0].notifications[1].messageId);
+  assert.deepEqual(deliveries, ['10000001', '10000002']);
+  assert.deepEqual(
+    f.state().events[0].notifications.map((n) => n.status),
+    ['发送失败', '已发送'],
+  );
 });

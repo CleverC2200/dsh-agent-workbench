@@ -7,6 +7,7 @@ import {
 import { mountPagination } from './mount-pagination';
 import { call, ask } from '../../../shared/channel.js';
 import { openWarningDetail } from './warning-detail.js';
+import { feishuReceiptHint, notificationState } from './warning-receipt.js';
 import { warningTime } from './warning-time.js';
 const esc = (v) =>
   String(v ?? '—').replace(
@@ -104,6 +105,7 @@ function roleRunDetails(run) {
   const result = run.roleResult;
   if (!result) return '';
   return `<h3>人员预警明细</h3><p>批次号 ${esc(run.id)}</p><p>${esc(run.recipient?.name)} · ${esc(run.delivery?.status || '尚无回执')} ${esc(run.delivery?.reason || '')}</p>
+ ${run.delivery?.messageId ? '<p>' + esc(feishuReceiptHint) + '</p>' : ''}
  ${result.metrics
    .map(
      (m) => `<h4>${esc(m.metricName)} · ${esc(m.level)}</h4>
@@ -166,8 +168,10 @@ function notificationDetails(run, events, canRetry) {
   const jobs = events.flatMap((event) =>
     (event.notifications || [])
       .filter((job) => job.runId === run.id && job.kind !== 'test')
-      .map((job) => ({ ...job, eventStatus: event.eventStatus })),
+      .map((job) => ({ ...job, status: notificationState(job), eventStatus: event.eventStatus })),
   );
+  if (run.notificationsDisabled && !jobs.length)
+    return '<h3>消息通知</h3><p>本次检测未开启推送。</p>';
   if (!run.notificationRouting && !jobs.length && !run.notificationIssue) return '';
   const batches = new Map();
   for (const job of jobs) {
@@ -185,7 +189,7 @@ function notificationDetails(run, events, canRetry) {
     batches.get(key).push(job);
   }
   const matches = run.notificationRouting?.matches || [];
-  return `<h3>消息通知</h3>${run.notificationIssue ? `<p role="status">${esc(run.notificationIssue)}</p>` : ''}
+  return `<h3>消息通知</h3>${jobs.some((job) => job.status === '已发送' && job.messageId && job.transport === 'shared-feishu-app') ? '<p>' + esc(feishuReceiptHint) + '</p>' : ''}${run.notificationIssue ? `<p role="status">${esc(run.notificationIssue)}</p>` : ''}
     ${run.notificationRouting ? `<p>自动匹配 · 负责人配置版本 ${esc(run.notificationRouting.directoryRevision)}</p><ul class="audit-detection-results">${matches.map((row) => `<li><strong>${esc(row.objectName)}</strong><p>${row.recipients.map((person) => esc(person.name) + '（' + esc(person.account) + '）').join('、') || '未匹配有效负责人'}</p></li>`).join('')}</ul>` : ''}
     <ul class="audit-detection-results">${[...batches.values()]
       .map((batch) => {
@@ -230,10 +234,28 @@ export function showRunResult(
   const details = view.main.querySelector('[data-run-notifications]');
   const feedback = view.main.querySelector('[data-notification-feedback]');
   let markup,
+    retryBatch,
     pending = false;
   function updateNotifications() {
     if (pending) return;
-    const next = notificationDetails(run, currentEvents(), canRetry);
+    const latest = currentEvents();
+    if (retryBatch) {
+      const job = latest
+        .flatMap((event) => event.notifications || [])
+        .find((item) => item.runId === run.id && item.batchId === retryBatch.id);
+      if (
+        job &&
+        (job.status !== '发送失败' || job.attemptedAt !== retryBatch.at) &&
+        ['已发送', '发送失败', '待核实', '已取消'].includes(job.status)
+      ) {
+        feedback.textContent =
+          job.status === '已发送' && job.messageId
+            ? '补发已获飞书回执'
+            : '补发结果为' + job.status + (job.error ? '，' + job.error : '');
+        retryBatch = undefined;
+      }
+    }
+    const next = notificationDetails(run, latest, canRetry);
     if (next === markup) return;
     if (details.contains(document.activeElement)) view.mask.querySelector('[data-close]').focus();
     markup = next;
@@ -246,6 +268,11 @@ export function showRunResult(
     if (!button || pending) return;
     pending = true;
     feedback.textContent = '';
+    const previous = currentEvents()
+      .flatMap((event) => event.notifications || [])
+      .find(
+        (job) => job.runId === run.id && job.batchId === button.dataset.retryNotification,
+      )?.attemptedAt;
     button.setAttribute('aria-disabled', 'true');
     try {
       const result = await call('detection', {
@@ -258,6 +285,7 @@ export function showRunResult(
       if (button === document.activeElement) view.mask.querySelector('[data-close]').focus();
       button.remove();
       feedback.textContent = '已加入补发队列';
+      retryBatch = { id: button.dataset.retryNotification, at: previous };
     } catch (error) {
       button.removeAttribute('aria-disabled');
       feedback.textContent = error.message || '补发失败，请刷新执行记录';
