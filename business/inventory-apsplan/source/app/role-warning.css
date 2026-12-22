@@ -518,6 +518,27 @@
   align-items: flex-start;
   gap: 16px;
 }
+.rw-weekdays {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: flex-end;
+  flex: 1 1 320px;
+  gap: 4px 12px;
+  justify-content: space-between;
+}
+.rw-weekdays label {
+  display: inline-flex;
+  gap: 4px;
+  min-height: 36px;
+  align-items: center;
+  cursor: pointer;
+}
+.rw-schedule > label:has(input[type='number']) {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+}
 .rw-schedule > label:first-of-type {
   width: 38%;
   display: grid;
@@ -527,7 +548,7 @@
   background: #f7f8fa;
   border-radius: 10px;
   padding: 12px;
-  flex: 1;
+  flex: 1 1 300px;
   flex-wrap: wrap;
 }
 .rw-time > span {
@@ -648,6 +669,10 @@
   outline-offset: 2px;
 }
 @media (max-width: 520px) {
+  .rw-weekdays {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
   .rw-time label {
     flex: 0 1 96px;
     max-width: 34%;
@@ -793,6 +818,9 @@
   .rw-body > div:first-child {
     max-height: 200px;
     overflow: auto;
+  }
+  .rw-time {
+    flex-basis: 100%;
   }
   .rw-form .rw-note,
   .rw-form search {

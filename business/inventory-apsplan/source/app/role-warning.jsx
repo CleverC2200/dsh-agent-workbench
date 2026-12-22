@@ -407,23 +407,26 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
             ))}
           </select>
         </label>
-        {schedule.frequency === 'weekly' &&
-          [1, 2, 3, 4, 5, 6, 7].map((i) => (
-            <label key={i}>
-              <input
-                type="checkbox"
-                checked={schedule.days?.includes(String(i)) ?? false}
-                onChange={(e) =>
-                  update({
-                    days: e.target.checked
-                      ? [...(schedule.days ?? []), String(i)]
-                      : schedule.days.filter((x) => x !== String(i)),
-                  })
-                }
-              />
-              周{'一二三四五六日'[i - 1]}
-            </label>
-          ))}
+        {schedule.frequency === 'weekly' && (
+          <div className="rw-weekdays" role="group" aria-label="每周执行日">
+            {[1, 2, 3, 4, 5, 6, 7].map((i) => (
+              <label key={i}>
+                <input
+                  type="checkbox"
+                  checked={schedule.days?.includes(String(i)) ?? false}
+                  onChange={(e) =>
+                    update({
+                      days: e.target.checked
+                        ? [...(schedule.days ?? []), String(i)]
+                        : schedule.days.filter((x) => x !== String(i)),
+                    })
+                  }
+                />
+                周{'一二三四五六日'[i - 1]}
+              </label>
+            ))}
+          </div>
+        )}
         {schedule.frequency === 'monthly' && (
           <label>
             每月几日
