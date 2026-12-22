@@ -8,13 +8,23 @@ const bases = ['华东', '华南', '西南', '遂平', '郑州'];
 export async function renderOwnerDirectory(
   main,
   api,
-  { canWrite = true, writeReason = '', enhanceSelect, confirmDelete } = {},
+  { canWrite = true, writeReason = '', enhanceSelect, confirmDelete, back } = {},
 ) {
   main.classList.remove('am-editing');
   main.classList.add('am-owner-page');
   const view = document.createElement('section');
   view.className = 'am-owner-view';
   main.replaceChildren(view);
+  if (back) {
+    const link = document.createElement('button');
+    link.className = 'am-owner-back';
+    link.textContent = '← 返回' + back.textContent;
+    link.onclick = () => {
+      back.click();
+      back.focus();
+    };
+    main.prepend(link);
+  }
   let owners = [],
     defaults = [],
     regions = [],
@@ -194,6 +204,24 @@ export async function renderOwnerDirectory(
       }
     }
     const picker = form.querySelector('.am-recipient-picker');
+    const hint = document.createElement('p');
+    hint.className = 'am-local-scope';
+    hint.setAttribute('role', 'status');
+    picker.before(hint);
+    const explain = () => {
+      const type = form.elements.type.value;
+      hint.hidden = !['大区', '省区'].includes(type);
+      const target = type === '省区' ? form.elements.province : form.elements.region;
+      hint.textContent =
+        (target.value
+          ? '仅匹配【' + target.selectedOptions[0].textContent + '】'
+          : '请选择' + type + '，仅匹配该') +
+        type +
+        '级预警。' +
+        (type === '省区' ? '不接收所属大区或其他省区的预警。' : '不接收下属省区或其他大区的预警。');
+    };
+    form.elements.province.addEventListener('change', explain);
+
     const results = picker.querySelector('[data-people-results]');
     const { name, employeeNo } = form.elements;
     let linkedName = row?.name;
@@ -270,6 +298,7 @@ export async function renderOwnerDirectory(
       view.querySelector('[data-category]').hidden = local || type === '基地' || type === '分仓';
       view.querySelector('[data-branch]').hidden = type !== '分仓';
       form.elements.branch.disabled = type !== '分仓';
+      explain();
       selects.forEach((picker) => picker?.sync());
     };
     form.elements.region.onchange = sync;

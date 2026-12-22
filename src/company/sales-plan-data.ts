@@ -41,9 +41,77 @@ type ListParams = {
   pageSize?: number;
   search?: string;
   filter?: string;
+  ageBand?: string;
+  category?: string;
+  ageRisk?: string;
+  neededOnly?: boolean;
+  businessOnly?: boolean;
   orderNo?: string;
   customerCode?: string;
 };
+
+async function readSalesPage(section: string, key: string, signal: AbortSignal) {
+  const reply = await fetch('/api/gea-proof/sales-plan/dashboard', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    priority: section === 'urgent-overview' ? 'low' : 'auto',
+    signal,
+    body: key,
+  });
+  const parsed = response.safeParse(await reply.json());
+  if (!parsed.success) throw Error('销售计划数据格式无效，请刷新重试');
+  const result = parsed.data;
+  if (!result.ok) throw Error(result.error?.message ?? result.message ?? '数据读取失败');
+  if (!reply.ok) throw Error('销售计划数据读取失败');
+  return result.value;
+}
+
+export async function readOrderPages(
+  scope: SalesPlanScope,
+  section: 'current-orders' | 'current-lines',
+  params: ListParams,
+  signal: AbortSignal,
+  expected?: number,
+) {
+  const rows: SalesPlanRow[] = [];
+  const seen = new Set<string>();
+  const size = 50;
+  for (let page = 1; page <= 10000; page++) {
+    const data = await readSalesPage(
+      section,
+      JSON.stringify({ section, ...scope, ...params, page, pageSize: size }),
+      signal,
+    );
+    signal.throwIfAborted();
+    const { total } = data;
+    if (
+      total == null ||
+      !total ||
+      (expected !== undefined && total !== expected) ||
+      data.rows.length !== Math.min(size, total - rows.length)
+    )
+      throw Error(data.message || '订单数据不完整或已变化，请刷新后重试');
+    expected = total;
+    for (const row of data.rows) {
+      const keys = section === 'current-orders' ? [row.order_no, row.customer_code] : [row.sku];
+      const key = JSON.stringify(keys.map(String));
+      if (
+        keys.some((x) => !String(x ?? '').trim()) ||
+        seen.has(key) ||
+        (row.warehouse_code != null && row.warehouse_code !== scope.warehouse) ||
+        (section === 'current-lines' &&
+          ((row.order_no != null && row.order_no !== params.orderNo) ||
+            (row.customer_code != null && row.customer_code !== params.customerCode)))
+      )
+        throw Error('订单范围不匹配或数据重复，请刷新后重试');
+      seen.add(key);
+      rows.push(row);
+    }
+    if (rows.length === total) return rows;
+  }
+  throw Error('订单数量超出分页范围，请缩小查询范围');
+}
 
 export function useSalesPlanData(
   section: string,
@@ -58,21 +126,8 @@ export function useSalesPlanData(
     const controller = new AbortController();
     void (async () => {
       try {
-        const reply = await fetch('/api/gea-proof/sales-plan/dashboard', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          priority: section === 'urgent-overview' ? 'low' : 'auto',
-          signal: controller.signal,
-          body: key,
-        });
-        const parsed = response.safeParse(await reply.json());
-        if (!parsed.success) throw Error('销售计划数据格式无效，请刷新重试');
-        const result = parsed.data;
-        if (!result.ok) throw Error(result.error?.message ?? result.message ?? '数据读取失败');
-        if (!reply.ok) throw Error('销售计划数据读取失败');
-        if (!controller.signal.aborted)
-          setState({ key, result: { kind: 'ready', value: result.value } });
+        const value = await readSalesPage(section, key, controller.signal);
+        if (!controller.signal.aborted) setState({ key, result: { kind: 'ready', value } });
       } catch (error) {
         if (!controller.signal.aborted)
           setState({

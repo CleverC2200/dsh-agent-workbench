@@ -3615,10 +3615,7 @@ function IntelligentWorkbenchPage({
               </div>
             </div>
             <div className="intelligent-alert-panel panel">
-              <p className="workflow-section-note">
-                {'未关闭预警优先展示，已关闭记录也可查看详情。'}
-              </p>
-              <RolePanel state={monitorAvailable ? roleState : {}}>
+              <RolePanel count={warningEvents.length} state={monitorAvailable ? roleState : {}}>
                 <WarningViews
                   items={[...warningEvents, ...closedWarningEvents]}
                   openCount={warningEvents.length}

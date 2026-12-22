@@ -1,3 +1,4 @@
+import { monitorScheduleLabel } from './role-schedule.js';
 import { mountRoles } from './role-warning.jsx';
 import { bindPeopleSearch } from './warning-people-search.js';
 import { warningText } from '../../../shared/warning-format.mjs';
@@ -23,30 +24,6 @@ function newestFirst(rows, timeOf) {
 
 const displayTime = warningTime;
 
-const monitorScheduleLabel = function (v) {
-  const t = v.time || '09:00';
-  switch (v.frequency) {
-    case 'daily':
-      return '每天 ' + t;
-    case 'workdays':
-      return '周一至周五 ' + t;
-    case 'weekly':
-      return (
-        '每周 ' +
-        (v.days || [])
-          .map((d) => '周' + ['一', '二', '三', '四', '五', '六', '日'][Number(d) - 1])
-          .join('、') +
-        ' ' +
-        t
-      );
-    case 'monthly':
-      return '每月 ' + v.monthday + ' 日 ' + t;
-    case 'interval':
-      return '每隔 ' + v.interval + ' 小时';
-    default:
-      return '未设置';
-  }
-};
 export const openAlertManagement = async function (events, onEvent, startNew) {
   const existing = document.querySelector('.am-mask');
   if (existing) {
@@ -115,6 +92,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   let monitors = [],
     logs = [],
     runEvents = [],
+    previousTab = 'monitors',
     tab = 'monitors',
     runPending = null,
     runNotice = '',
@@ -134,7 +112,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   const mask = document.createElement('div');
   mask.className = 'am-mask';
   mask.innerHTML =
-    '<section class="am-panel" role="dialog" aria-modal="true" aria-label="预警管理"><header><div><small>工作台运营</small><h2>预警管理</h2></div><button data-close>×</button></header><div class="am-notice">预警按指标库规则检测，缺少规则或数据时记录失败。<button type="button" data-access-refresh>刷新预警</button><span aria-live="polite" data-access-status></span></div><nav role="tablist" aria-label="预警管理内容"><button role="tab" data-tab="monitors">指标预警</button><button role="tab" data-tab="roles">角色预警</button><button role="tab" data-tab="logs">执行记录</button><button role="tab" data-tab="owners">通知负责人</button></nav><main role="tabpanel"></main></section>';
+    '<section class="am-panel" role="dialog" aria-modal="true" aria-label="预警管理"><header><div><small>工作台运营</small><h2>预警管理</h2></div><button data-close>×</button></header><div class="am-notice">预警按指标库规则检测，个别对象缺数时保留原因，继续检测其余对象。<button type="button" data-access-refresh>刷新预警</button><span aria-live="polite" data-access-status></span></div><nav role="tablist" aria-label="预警管理内容"><button role="tab" data-tab="monitors">指标预警</button><button role="tab" data-tab="roles">角色预警</button><button role="tab" data-tab="logs">执行记录</button><button role="tab" data-tab="owners">通知负责人</button></nav><main role="tabpanel"></main></section>';
   document.body.append(mask);
   const main = mask.querySelector('main');
   const nav = mask.querySelector('nav');
@@ -416,6 +394,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       nav.querySelector('[aria-selected="true"]')?.textContent || '预警管理内容',
     );
     const showDraft = tab === 'monitors' && !!draftPanel && !locatedTaskId;
+    if (tab !== 'owners') previousTab = tab;
     main.hidden = showDraft;
     for (const editor of drafts.values()) editor.hidden = !showDraft || editor !== draftPanel;
     if (showDraft) return;
@@ -423,8 +402,11 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       unmountPager = mountRoles(main, {
         api,
         canWrite,
-        onChange: (tasks) => {
+        runs: logs,
+        onChange: (tasks, state) => {
           roleTasks = tasks;
+          logs = readRunLogs(state);
+          monitors = state.tasks.filter((t) => t.kind !== 'role');
         },
         tasks: roleTasks,
         reason: roleReason,
@@ -437,7 +419,14 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       return;
     }
     if (tab === 'owners') {
-      void renderOwnerDirectory(main, api, { canWrite, writeReason, enhanceSelect, confirmDelete });
+      const back = nav.querySelector('[data-tab="' + previousTab + '"]');
+      void renderOwnerDirectory(main, api, {
+        canWrite,
+        writeReason,
+        enhanceSelect,
+        confirmDelete,
+        back,
+      });
       return;
     }
     const actionNotice = deletePending
@@ -589,26 +578,35 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           .join('') +
         '</tbody></table>';
     if (tab === 'logs') {
-      if (logs.some((r) => r.kind === 'role') || recordKind || recipientSearch) {
+      if (
+        roleTasks.length ||
+        logs.some((r) => r.kind === 'role') ||
+        recordKind ||
+        recipientSearch
+      ) {
         const filters = document.createElement('form');
         filters.dataset.logFilters = '';
         filters.className = 'am-log-filters';
         filters.innerHTML =
-          '<label>执行记录类型<select name="kind"><option value="">全部</option><option value="metric">指标预警</option><option value="role">人员预警</option></select></label><label>搜索接收人、指标或批次<input name="recipient" type="search" placeholder="姓名、GEA 账号、指标或批次号"></label><button name="apply" type="submit">筛选记录</button><button type="reset" name="resetFilters">清空筛选</button>';
+          '<div class="rw-pills"><button type="button" name="all" data-kind="">全部</button><button type="button" name="metric" data-kind="metric">指标预警</button><button type="button" name="role" data-kind="role">人员预警</button></div><input aria-label="搜索接收人、指标或批次" name="recipient" type="search" placeholder="搜索接收人、指标或批次"><button name="apply" type="submit">筛选记录</button><button type="reset" name="resetFilters">清空筛选</button>';
         main.querySelector('.am-table').before(filters);
-        const kind = filters.elements.namedItem('kind'),
-          search = filters.elements.namedItem('recipient');
-        kind.value = recordKind;
+        const search = filters.elements.namedItem('recipient');
         search.value = recipientSearch;
-        search.disabled = kind.value === 'metric';
-        kind.onchange = () => {
-          search.disabled = kind.value === 'metric';
-          if (search.disabled) search.value = '';
-        };
+        search.disabled = recordKind === 'metric';
+        for (const btn of filters.querySelectorAll('[data-kind]')) {
+          btn.setAttribute('aria-pressed', String(btn.dataset.kind === recordKind));
+          btn.onclick = () => {
+            recordKind = btn.dataset.kind;
+            recipientSearch = '';
+            runPage = 0;
+            render();
+            main.querySelector('[data-kind="' + recordKind + '"]')?.focus();
+          };
+        }
         filters.onsubmit = (e) => {
           e.preventDefault();
           recipientSearch = search.value.trim();
-          recordKind = recipientSearch ? 'role' : kind.value;
+          recordKind = recipientSearch ? 'role' : recordKind;
           runPage = 0;
           render();
         };
@@ -625,63 +623,112 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         (runPage + 1) * pageSize,
       );
       const taskIds = new Set(monitors.map((task) => task.id));
-      html =
-        '<table><thead><tr><th scope="col" aria-sort="descending">执行时间</th><th>检测任务</th><th>执行数字人</th><th>实际模型</th><th>检测结果</th><th scope="col">检测状态</th><th scope="col">发送对象</th><th>AI上下文</th><th>处理结果</th></tr></thead><tbody>' +
-        pageLogs
-          .map(
-            (x) =>
-              '<tr><td>' +
-              esc(displayTime(timestamp(x.at))) +
-              (x.status === '失败' && x.id && canWrite
-                ? '<button type="button" class="am-result-more" data-delete-run="' +
-                  esc(x.id) +
-                  '" ' +
-                  (deletePending ? 'disabled' : '') +
-                  '>' +
-                  (deletePending?.runId === x.id ? '正在删除…' : '删除失败记录') +
-                  '</button>'
-                : '') +
-              '</td><td>' +
-              (x.taskId && taskIds.has(x.taskId)
-                ? '<button type="button" class="am-run-task-link" data-locate-task="' +
-                  esc(x.taskId) +
-                  '" title="' +
-                  esc(x.name) +
-                  '">' +
-                  esc(x.name) +
-                  '</button>'
-                : esc(x.name)) +
-              '</td><td>' +
-              esc(x.actualAgent?.name || x.actualAgent?.id || '未留存') +
-              '</td><td>' +
-              renderActualModel(x.actualModel) +
-              '</td><td>' +
-              esc(x.value) +
-              '</td><td>' +
-              esc(x.status) +
-              '</td><td class="am-run-recipients">' +
-              esc(x.sentTo || x.notificationStatus || '-') +
-              (x.sentTo && x.notificationStatus
-                ? '<small>' + esc(x.notificationStatus) + '</small>'
-                : '') +
-              '</td><td><button type="button" class="am-context-button" data-context="' +
-              esc(x.id) +
-              '" ' +
-              (!(x.context || x.prompt) ? 'disabled' : '') +
-              '>' +
-              (x.context || x.prompt ? '查看完整上下文' : '未留存') +
-              '</button></td><td><div class="am-result-cell"><span class="am-result-summary">' +
-              esc(describeRunResult(x) || '—') +
-              '</span>' +
-              (x.result
-                ? '<button type="button" class="am-result-more" data-result="' +
-                  esc(x.id) +
-                  '">查看</button>'
-                : '') +
-              '</div></td></tr>',
-          )
-          .join('') +
-        '</tbody></table>';
+      if (recordKind === 'role') {
+        html =
+          '<table class="rw-runs"><thead><tr><th>执行时间</th><th>接收人</th><th>检测指标</th><th>执行状态</th><th>风险状态</th><th>飞书消息</th><th>操作</th></tr></thead><tbody>' +
+          pageLogs
+            .map((x) => {
+              const metrics = x.roleResult?.metrics ?? x.metrics ?? [];
+              const level =
+                ['严重', '预警', '健康', '暂无数据'].find((k) => x.roleResult?.counts?.[k] > 0) ||
+                '—';
+              const remove =
+                x.status === '失败' && x.id && canWrite
+                  ? '<button data-delete-run="' +
+                    esc(x.id) +
+                    '" ' +
+                    (deletePending ? 'disabled' : '') +
+                    '>删除失败记录</button>'
+                  : '';
+              return (
+                '<tr><td>' +
+                esc(displayTime(timestamp(x.at))) +
+                '</td><td>' +
+                esc(x.recipient?.name || '—') +
+                '<small>' +
+                esc(x.recipient?.id) +
+                '</small></td><td>' +
+                esc(metrics.map((m) => m.metricName).join('、') || x.name) +
+                '<small>' +
+                metrics.length +
+                ' 项指标</small></td><td>' +
+                esc(x.status) +
+                '</td><td><span class="rw-badge" data-tone="' +
+                level +
+                '">' +
+                level +
+                '</span></td><td>' +
+                esc(x.notificationStatus || '未发送') +
+                '</td><td><button data-result="' +
+                esc(x.id) +
+                '">详情</button>' +
+                (x.context || x.prompt
+                  ? '<button data-context="' + esc(x.id) + '">上下文</button>'
+                  : '') +
+                remove +
+                '</td></tr>'
+              );
+            })
+            .join('') +
+          '</tbody></table>';
+      } else
+        html =
+          '<table><thead><tr><th scope="col" aria-sort="descending">执行时间</th><th>检测任务</th><th>执行数字人</th><th>实际模型</th><th>检测结果</th><th scope="col">检测状态</th><th scope="col">发送对象</th><th>AI上下文</th><th>处理结果</th></tr></thead><tbody>' +
+          pageLogs
+            .map(
+              (x) =>
+                '<tr><td>' +
+                esc(displayTime(timestamp(x.at))) +
+                (x.status === '失败' && x.id && canWrite
+                  ? '<button type="button" class="am-result-more" data-delete-run="' +
+                    esc(x.id) +
+                    '" ' +
+                    (deletePending ? 'disabled' : '') +
+                    '>' +
+                    (deletePending?.runId === x.id ? '正在删除…' : '删除失败记录') +
+                    '</button>'
+                  : '') +
+                '</td><td>' +
+                (x.taskId && taskIds.has(x.taskId)
+                  ? '<button type="button" class="am-run-task-link" data-locate-task="' +
+                    esc(x.taskId) +
+                    '" title="' +
+                    esc(x.name) +
+                    '">' +
+                    esc(x.name) +
+                    '</button>'
+                  : esc(x.name)) +
+                '</td><td>' +
+                esc(x.actualAgent?.name || x.actualAgent?.id || '未留存') +
+                '</td><td>' +
+                renderActualModel(x.actualModel) +
+                '</td><td>' +
+                esc(x.value) +
+                '</td><td>' +
+                esc(x.status) +
+                '</td><td class="am-run-recipients">' +
+                esc(x.sentTo || x.notificationStatus || '-') +
+                (x.sentTo && x.notificationStatus
+                  ? '<small>' + esc(x.notificationStatus) + '</small>'
+                  : '') +
+                '</td><td><button type="button" class="am-context-button" data-context="' +
+                esc(x.id) +
+                '" ' +
+                (!(x.context || x.prompt) ? 'disabled' : '') +
+                '>' +
+                (x.context || x.prompt ? '查看完整上下文' : '未留存') +
+                '</button></td><td><div class="am-result-cell"><span class="am-result-summary">' +
+                esc(describeRunResult(x) || '—') +
+                '</span>' +
+                (x.result
+                  ? '<button type="button" class="am-result-more" data-result="' +
+                    esc(x.id) +
+                    '">查看</button>'
+                  : '') +
+                '</div></td></tr>',
+            )
+            .join('') +
+          '</tbody></table>';
     }
     const table = main.querySelector('.am-table');
     table.innerHTML =

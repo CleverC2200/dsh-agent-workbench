@@ -27,7 +27,7 @@ const pending = {
 } satisfies Record<string, LocalMetric>;
 
 export type MetricId = keyof typeof reference.records | keyof typeof pending;
-type Help = { title: string; ids: readonly MetricId[] };
+type Help = { title: string; explanation?: string; ids: readonly MetricId[] };
 const MetricContext = createContext<((help: Help, origin: HTMLButtonElement) => void) | null>(null);
 function lookup(id: MetricId): LocalMetric {
   return id in reference.records
@@ -76,6 +76,7 @@ export function SalesPlanMetricHelpProvider({ children }: { children: React.Reac
               </button>
             </header>
             <div className="sales-plan-metric-dialog-body">
+              {help.explanation && <p>{help.explanation}</p>}
               {help.ids.map((id) => {
                 const metric = lookup(id);
                 return (
@@ -130,7 +131,7 @@ export function SalesPlanMetricHelpProvider({ children }: { children: React.Reac
   );
 }
 
-export function SalesPlanMetricHelp({ title, ids }: Help) {
+export function SalesPlanMetricHelp({ title, ids, explanation }: Help) {
   const open = useContext(MetricContext);
   if (!open) return null;
   return (
@@ -140,7 +141,7 @@ export function SalesPlanMetricHelp({ title, ids }: Help) {
       aria-haspopup="dialog"
       aria-label={title + '指标说明'}
       title="查看指标说明"
-      onClick={(event) => open({ title, ids }, event.currentTarget)}
+      onClick={(event) => open({ title, ids, explanation }, event.currentTarget)}
     >
       ?
     </button>

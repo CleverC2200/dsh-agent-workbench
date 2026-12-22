@@ -88,6 +88,8 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
       }
       if (input.op === 'scope-options')
         return [
+          { type: '大区', id: 'r1', name: '华东' },
+          { type: '省区', id: 'p1', label: '江苏', parent: 'r1', name: '华东 / 江苏' },
           { type: '分仓', name: '杭州分仓', id: 'HZ' },
           { type: '基地', name: '华东', id: '华东' },
           { type: '品类', name: '汤圆', id: '汤圆' },
@@ -507,3 +509,42 @@ test('只有一个维度时固定展示，允许选具体分仓，移除后重�
   await item.check();
   await expect(select).toHaveValue('全部');
 });
+
+for (const width of [1366, 412])
+  test('角色任务四项范围保存及重新编辑 ' + width, async (t) => {
+    const page = await setup(t, width);
+    await page.setViewportSize({ width, height: 1120 });
+    page.setDefaultTimeout(3600);
+    const click = (name) => page.getByRole('button', { name }).click();
+    await page.getByRole('tab', { name: '角色预警' }).click();
+    await click('新增角色预警');
+    await page.getByLabel('姓名或 GEA 账号').fill('张');
+    await click(/张慧丽/);
+    const spec = [
+      ['订单满足率', '品类*基地', '汤圆', '华东'],
+      ['作废率', '省区', 'p1'],
+      ['准交率', '大区', 'r1'],
+      ['改单率', '品类', '全部'],
+    ];
+    const row = (name) =>
+      page
+        .locator('.role-line')
+        .filter({ has: page.getByText(name, { exact: true }) })
+        .locator('select');
+    for (const [name, ...vs] of spec) {
+      await page.getByLabel('查找指标').fill(name);
+      await page.getByRole('checkbox', { name, exact: true }).check();
+      for (const [i, v] of vs.entries()) await row(name).nth(i).selectOption(v);
+    }
+    await page.getByLabel('查找指标').fill('');
+    await page.getByLabel('仅看已选').check();
+    await expect(page.locator('.role-line')).toHaveCount(4);
+    await click('保存角色预警');
+    await page.locator('.rw-ranges summary').click();
+    await expect(page.locator('.role-config tbody tr')).toContainText('华东');
+    await page.locator('.rw-ranges summary').click();
+    assert.equal(await page.evaluate(() => window.savedTask.metrics.length), 4);
+    await click('修改');
+    for (const [name, ...vs] of spec)
+      for (const [i, v] of vs.entries()) await expect(row(name).nth(i)).toHaveValue(v);
+  });

@@ -812,11 +812,11 @@ test('执行记录按人员筛选，缺数不计入异常，角色消息及缺�
   await expect(result).toContainText('日均需求为零');
   await expect(result).not.toContainText('检测值 0天');
   await page.keyboard.press('Escape');
-  await panel.getByLabel('执行记录类型').selectOption('role');
+  await panel.getByRole('button', { name: '人员预警', exact: true }).click();
   await panel.getByLabel('搜索接收人').fill('204');
   await panel.getByRole('button', { name: '筛选记录' }).press('Enter');
   await expect(panel.getByRole('row', { name: /周转天数检测/ })).toHaveCount(0);
-  const role = panel.getByRole('row', { name: /小林的角色预警/ });
+  const role = panel.getByRole('row', { name: /小林.*204.*展望周转/ });
   await expect(role).toContainText('已发送');
   for (const [input, count] of [
     ['其他批次', 0],
@@ -828,7 +828,7 @@ test('执行记录按人员筛选，缺数不计入异常，角色消息及缺�
     await panel.getByRole('button', { name: '筛选记录' }).press('Enter');
     await expect(role).toHaveCount(count);
   }
-  await role.getByRole('button', { name: '查看', exact: true }).click();
+  await role.getByRole('button', { name: '详情', exact: true }).click();
   await expect(result).toContainText('展望周转');
   await expect(result).toContainText('未分配品类');
   await expect(result).toContainText('授权组织目录外 2 组');

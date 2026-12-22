@@ -3601,3 +3601,179 @@
   min-inline-size: 0;
   inline-size: min(10rem, 43vw);
 }
+.am-panel .am-log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.am-panel .am-log-filters .rw-pills button {
+  border: 0;
+  border-radius: 20px;
+  font-weight: 600;
+}
+.am-panel .am-log-filters .rw-pills button[aria-pressed='true'] {
+  color: #c91029;
+  background: #fff1f3;
+}
+.am-panel .am-log-filters input[type='search'] {
+  width: min(100%, 246px);
+  font-size: 13px;
+}
+.am-panel .am-run-table table.rw-runs {
+  min-width: 840px;
+  width: 100%;
+  table-layout: auto;
+}
+.am-panel .am-run-table table.rw-runs th:nth-child(n) {
+  width: auto;
+}
+.am-panel .am-run-table .rw-runs td {
+  white-space: normal;
+  font-size: 13px;
+  padding: 13px 9px;
+}
+.rw-runs td:nth-child(3) {
+  max-width: 245px;
+}
+.rw-runs small {
+  display: block;
+  color: #637184;
+}
+.am-panel .rw-runs button {
+  padding: 5px;
+  color: #c91029;
+  border: 0;
+  white-space: nowrap;
+}
+.rw-runs [data-tone='健康'] {
+  color: #08784a;
+  background: #e9f8f0;
+}
+.rw-runs [data-tone='预警'] {
+  color: #925b00;
+  background: #fff4d9;
+}
+.rw-runs [data-tone='严重'] {
+  color: #bd1434;
+  background: #ffe9ed;
+}
+.am-panel button.am-owner-back {
+  color: #c91029;
+  border: 0;
+  padding-left: 0;
+  margin-bottom: 16px;
+}
+.am-owner-view:has(.am-owner-form) {
+  max-width: 830px;
+  margin: auto;
+}
+.am-owner-view .am-owner-form {
+  max-width: none;
+}
+.am-owner-form .am-local-scope {
+  background: #f6f8fa;
+  color: #526177;
+  padding: 12px 16px;
+  border-radius: 8px;
+  margin: 0;
+}
+@media (min-width: 800px) {
+  .am-owner-view .am-owner-form:has([data-region]:not([hidden])) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .am-owner-form:has([data-region]:not([hidden])) > :is(div, label) {
+    grid-column: span 3;
+  }
+  .am-owner-form:has([data-province]:not([hidden]))
+    > :is(div:first-child, [data-region], [data-province]) {
+    grid-column: span 2;
+  }
+}
+.am-panel:has([data-tab='roles'][aria-selected='true']) .am-notice:has([data-access-status]:empty) {
+  display: none;
+}
+.wd-mask {
+  align-items: center;
+  justify-content: center;
+}
+.wd-mask .wd-panel {
+  width: min(960px, 96vw);
+  max-height: 92vh;
+  height: auto;
+  border-radius: 16px;
+  overflow: hidden;
+}
+.wd-panel .role-switch {
+  position: sticky;
+  top: 0;
+  background: white;
+  z-index: 2;
+}
+.wd-panel .role-switch button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 13px 18px;
+}
+.wd-panel .role-switch button[aria-pressed='true'] {
+  border-bottom-color: #d91d40;
+  color: #d91d40;
+}
+.wd-content:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(200px, 30%) minmax(0, 1fr);
+  gap: 24px;
+}
+.wd-facts,
+.wd-records {
+  min-width: 0;
+}
+.wd-facts .wd-grid {
+  grid-template-columns: 1fr;
+  gap: 7px;
+}
+.wd-facts .wd-grid > div {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 4px;
+}
+.wd-facts dt {
+  font-size: 12px;
+  margin: 0;
+  align-self: baseline;
+}
+.wd-records .wd-chart,
+.wd-records .rw-chart {
+  border-radius: 10px;
+  background: #f6f8fa;
+  padding: 12px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.wd-records [data-history] {
+  border: 0;
+  padding: 4px;
+  background: transparent;
+}
+.wd-records [data-history][aria-pressed='true'] {
+  color: #d91d40;
+  background: #fff1f2;
+}
+.wd-records [data-tone='严重'] {
+  color: #d91d40;
+}
+.wd-records [data-tone='预警'] {
+  color: #b97400;
+}
+.wd-records [data-tone='健康'] {
+  color: #198460;
+}
+@media (max-width: 760px) {
+  .wd-content:not([hidden]) {
+    display: block;
+  }
+  .wd-mask .wd-panel main {
+    padding-inline: 12px;
+  }
+}

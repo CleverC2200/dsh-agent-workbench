@@ -27,7 +27,7 @@ test('sales dashboard uses the selected warehouse and live pages without showing
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const calls = [];
-  await page.route('http://sales-dashboard.test/**', async (route) => {
+  await page.route('https://sales-dashboard.test/**', async (route) => {
     if (new URL(route.request().url()).pathname === '/')
       return route.fulfill({
         contentType: 'text/html',
@@ -116,7 +116,7 @@ test('sales dashboard uses the selected warehouse and live pages without showing
             },
     });
   });
-  await page.goto('http://sales-dashboard.test/');
+  await page.goto('https://sales-dashboard.test/');
   await page.addStyleTag({
     content: bundle.outputFiles.find((file) => file.path.endsWith('.css')).text,
   });
@@ -220,4 +220,230 @@ test('sales dashboard uses the selected warehouse and live pages without showing
   );
   await page.setViewportSize({ width: 500, height: 850 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
+
+test('sales list filters are scoped, selection spans pages and export stops on partial reads', async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1420, height: 960 } });
+  page.setDefaultTimeout(5000);
+  const calls = [];
+  let incomplete = false;
+  await page.route('https://sales-dashboard.test/**', async (route) => {
+    if (new URL(route.request().url()).pathname === '/')
+      return route.fulfill({
+        contentType: 'text/html',
+        body: '<meta charset="utf-8"><div id="app"></div>',
+      });
+    const input = route.request().postDataJSON();
+    calls.push(input);
+    const { section, warehouse, orderNo, page = 1, pageSize = 10 } = input;
+    let rows = [],
+      total,
+      summary;
+    if (section === 'warehouses') rows = [{ warehouse_code: 'A030', warehouse_name: '南昌分仓' }];
+    if (section === 'turnover-categories')
+      rows = ['汤圆', '水饺', '面点'].map((category, i) => ({
+        category,
+        review: 11 - i,
+        forecast: 10 - i,
+        targetInventory: 90 + i * 5,
+        targetDaily: 10,
+      }));
+    if (section === 'stock-overview')
+      summary = {
+        total_qty: 4256,
+        available_qty: 848,
+        average_age: 17,
+        turnover_row_count: 3,
+        forecast_turnover_days: 9,
+        historical_turnover_days: 10,
+        target_turn_qty: 90,
+        target_turn_daily: 10,
+        urgent_replenishment_count: 3,
+        urgent_replenishment_qty: 44,
+        aging_count: 7,
+        aging_qty: 26,
+        overstock_count: 5,
+        overstock_qty: 31,
+      };
+    if (section === 'plan') summary = { jfjsl: 0.91, kwfhl: 0, ccfje: 1906, ysfje: 7046 };
+    if (section === 'current-orders') {
+      total = 51;
+      summary = { scope_demand: 612, scope_shortage: 51, scope_allocated: 510 };
+      const offset = (page - 1) * pageSize;
+      rows = Array.from({ length: Math.min(total - offset, pageSize) }, (_, i) => ({
+        warehouse_code: warehouse,
+        warehouse_name: '南昌分仓',
+        order_no: 'SO-' + (1001 + offset + i),
+        customer_code: 'C1',
+        customer_name: '示例客户',
+        demand: 12,
+        allocated: 10,
+        remaining: 2,
+        shortage: 1,
+        sku_count: 1,
+        order_status: '缺口',
+        created_at: '2026-12-21',
+      }));
+    }
+    if (section === 'current-lines') {
+      total = incomplete ? 2 : 1;
+      rows = [
+        {
+          warehouse_code: warehouse,
+          order_no: orderNo,
+          customer_code: 'C1',
+          sku: 'T1',
+          material_name: '=TEST',
+          demand: 12,
+          allocated: 10,
+          remaining: 2,
+          shortage: 1,
+        },
+      ];
+    }
+    if (section === 'age')
+      rows = [
+        {
+          material_code: '100001',
+          material_name: '黑芝麻汤圆',
+          product_tag: '常规',
+          risk_current: '预警',
+          product_categ_name: '汤圆',
+          warehouse_name: '南昌分仓',
+          total_qty: 100,
+          age0_30: 50,
+          age31_60: 30,
+          age60_89: 15,
+          age90_plus: 5,
+        },
+      ];
+    if (section === 'replenishment')
+      rows = [
+        {
+          sku: '100001',
+          material_name: '黑芝麻汤圆',
+          warehouse_name: '南昌分仓',
+          inventory_qty: 110,
+          available_qty: 80,
+          occupied_qty: 30,
+          current_order_demand: 140,
+          current_order_shortage: 30,
+          recommended_qty: 40,
+        },
+      ];
+    return route.fulfill({
+      json: {
+        ok: true,
+        value: {
+          rows,
+          total: total ?? rows.length,
+          summary,
+          snapshotDate: input.asOf,
+          ...(section === 'plan'
+            ? {
+                movementSummary: { outgoing_qty: 1818, incoming_qty: 1878 },
+                tableSummary: {
+                  plan_row_count: 1,
+                  period_current_transfer: 3900,
+                  period_current_out: 3100,
+                },
+                priorSummary: { fc_act_dl_qty: 54321 },
+              }
+            : {}),
+          ...(section === 'current-orders'
+            ? {
+                periodOrderSummary: {
+                  fulfillment_rate: 0.98,
+                  fulfillment_order_quantity: 100,
+                  fulfillment_shipped_quantity: 98,
+                  shipped: 98,
+                },
+              }
+            : {}),
+        },
+      },
+    });
+  });
+  await page.goto('https://sales-dashboard.test/');
+  for (const f of bundle.outputFiles)
+    if (f.path.endsWith('.css')) await page.addStyleTag({ content: f.text });
+    else await page.addScriptTag({ content: f.text });
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const tab = (name) => page.getByRole('tab', { name, exact: true });
+  await expect(page.locator('.sales-plan-bars li')).toHaveCount(9);
+  await page.getByLabel(/选择订单 SO-1001/).check();
+  await button('下一页').click();
+  await page.getByLabel(/选择订单 SO-1011/).check();
+  await expect(page.getByText('已选 2 个订单')).toBeVisible();
+  const download = page.waitForEvent('download');
+  await button('导出已选明细').click();
+  const stream = await (await download).createReadStream();
+  let csv = '';
+  for await (const chunk of stream) csv += chunk.toString();
+  assert.ok(csv.includes('SO-1001') && csv.includes('SO-1011') && csv.includes("'=TEST"));
+  assert.equal(csv.split('\r\n').length, 3);
+  await button('全选筛选结果').click();
+  await expect(page.getByText('已选 51 个订单')).toBeVisible();
+  assert.ok(calls.some((c) => c.pageSize === 50 && c.page === 2 && c.warehouse === 'A030'));
+  await button('清空筛选').click();
+  await expect(page.getByText('已选 0 个订单')).toBeVisible();
+  incomplete = true;
+  let downloaded = false;
+  page.on('download', () => {
+    downloaded = true;
+  });
+  await button('导出全部明细').click();
+  await expect(page.getByRole('alert')).toContainText('数据不完整');
+  assert.equal(downloaded, false);
+  await tab('当前订单').press('End');
+  await expect(tab('货龄结构')).toBeFocused();
+  await expect(tab('当前订单')).toHaveAttribute('aria-selected', 'true');
+  await tab('货龄结构').press('Enter');
+  await page.getByLabel('60–89 天', { exact: true }).check();
+  await page.getByLabel('90 天及以上', { exact: true }).check();
+  await expect.poll(() => calls.findLast((c) => c.section === 'age')?.ageBand).toBe('60-90,90+');
+  await expect(page.getByText('15 / 15.0%')).toBeVisible();
+  await expect(page.getByText('50 / 50.0%')).toBeVisible();
+  await expect(page.getByText('30 / 30.0%')).toBeVisible();
+  for (const [name, id] of [
+    ['货龄结构', '100001'],
+    ['当前订单', 'SO-1001'],
+    ['产品补货计划', '100001'],
+  ]) {
+    await tab(name).click();
+    const trigger = button('派发任务').first();
+    await trigger.click();
+    const modal = page.getByRole('dialog');
+    await expect(modal).toContainText(id);
+    await expect(modal).toContainText('南昌分仓');
+    await page.keyboard.press('Escape');
+    await expect(modal).toHaveCount(0);
+  }
+  await tab('产品补货计划').click();
+  await button('紧急 SKU').click();
+  await page.getByLabel('需补货', { exact: true }).check();
+  await page.getByLabel('有业务', { exact: true }).check();
+  await expect
+    .poll(
+      () =>
+        calls.filter(
+          (c) =>
+            c.section === 'replenishment' &&
+            c.filter === 'shortage' &&
+            c.neededOnly &&
+            c.businessOnly,
+        ).length,
+    )
+    .toBe(1);
+  await expect(page.getByText('黑芝麻汤圆')).toBeVisible();
+  await page.setViewportSize({ width: 412, height: 850 });
+  for (const title of ['产品补货计划', '货龄结构', '当前订单']) {
+    await tab(title).click();
+    assert.ok(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      title,
+    );
+  }
 });
