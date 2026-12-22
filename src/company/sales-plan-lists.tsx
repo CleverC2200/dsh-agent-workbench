@@ -1,4 +1,5 @@
 import React, { Fragment, useId, useState } from 'react';
+import { ApsTaskDraft, parseApsDraft } from '../client/task-inbox.tsx';
 import { PlanPagination } from '../shared/plan-pagination.tsx';
 import { useOrderSelection, orderKey } from './sales-plan-order-selection.ts';
 import { SalesPlanSearch, SalesPlanSelect } from './sales-plan-controls.tsx';
@@ -44,6 +45,7 @@ const restockColumns = [
   ['本月剩余出货计划（件）', 'period_remaining_out', 'quantity'],
   ['近30日日均出货（件）', 'rolling_ship_daily', 'quantity'],
   ['预计月末库存（件）', 'expected_month_end_qty', 'quantity'],
+  ['本月剩余调拨计划（件）', 'remaining_transfer_qty', 'quantity'],
   ['建议补货量（件）', 'recommended_qty', 'quantity'],
   ['补货说明', 'replenishment_note'],
   ['产品大类', 'category'],
@@ -52,14 +54,21 @@ const restockColumns = [
   ['本月出货计划（件）', 'period_current_out', 'quantity'],
   ['本月计划日均出货（件）', 'period_current_daily', 'quantity'],
   ['本月已发货量（件）', 'month_ship_positive', 'quantity'],
+  ['本月调拨计划（件）', 'period_current_transfer', 'quantity'],
+  ['已调拨（件）', 'transferred_qty', 'quantity'],
   ['当前调拨备单（件）', 'preparing', 'quantity'],
   ['当前调拨在途（件）', 'in_transit', 'quantity'],
-  ['本月调拨计划（件）', 'period_current_transfer', 'quantity'],
   ['次月出货计划（件）', 'period_next_out', 'quantity'],
+  ['次月计划日均出货（件）', 'period_next_daily', 'quantity'],
   ['次月调拨计划（件）', 'period_next_transfer', 'quantity'],
   ['补货周期（天）', 'cycle_days', 'quantity'],
-  ['计划来源', 'plan_source'],
+  ['目标覆盖天数', 'safety_days', 'quantity'],
+  ['安全库存差异量（件）', 'target_gap_qty', 'quantity'],
+  ['紧急 SKU', 'urgent'],
+  ['取数来源', 'plan_source'],
   ['计算状态', 'calculation_status'],
+  ['上月实际出库量（件）', 'last_month_actual_qty', 'quantity'],
+  ['本月日均出库量（件）', 'current_day_avg_qty', 'quantity'],
 ] satisfies readonly Column[];
 
 const orderColumns = [
@@ -87,6 +96,8 @@ const ageColumns = [
   ['库存量（件）', 'total_qty', 'quantity'],
   ['平均货龄（天）', 'average_age', 'quantity'],
   ['最大货龄（天）', 'max_age', 'quantity'],
+  ['0–29 天库存量／占比', 'age0_30', 'ratio'],
+  ['30–59 天库存量／占比', 'age31_60', 'ratio'],
   ['60–89 天库存量／占比', 'age60_89', 'ratio'],
   ['90 天及以上库存量／占比', 'age90_plus', 'ratio'],
   ['近30日日均出库量', 'daily_movement', 'quantity'],
@@ -120,6 +131,21 @@ const batchColumns = [
 ] satisfies readonly Column[];
 
 function textCell(row: SalesPlanRow, [, key, format]: Column) {
+  if (key === 'urgent') {
+    const flag = salesNumber(row.urgent);
+    return flag === 1 ? '是' : flag === 0 ? '否' : '—';
+  }
+  if (key === 'remaining_transfer_qty') {
+    const planned = salesNumber(row.period_current_transfer);
+    const transferred = salesNumber(row.transferred_qty);
+    return salesDisplay(
+      planned === 0
+        ? 0
+        : planned === null || transferred === null
+          ? null
+          : Math.max(0, planned - transferred),
+    );
+  }
   if (key === 'replenishment_note') {
     const short = salesNumber(row.current_order_shortage),
       suggested = salesNumber(row.recommended_qty),
@@ -297,6 +323,7 @@ function SalesPlanTable({
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(10);
+  const [task, setTask] = useState<ReturnType<typeof parseApsDraft>>();
   const [expanded, setExpanded] = useState<string>();
   const [hidden, setHidden] = useState<string[]>([]);
   const section = detail === 'month-shortage' || detail === 'month-shortage-sku' ? detail : tab;
@@ -375,6 +402,7 @@ function SalesPlanTable({
 
   return (
     <>
+      {task && <ApsTaskDraft draft={task} onClose={() => setTask(undefined)} />}
       <form
         className="sales-plan-controls sales-plan-table-tools"
         onSubmit={(event) => {
@@ -388,11 +416,14 @@ function SalesPlanTable({
             <div className="sp-options">
               {[
                 ['shortage', '紧急 SKU'],
+                ['below', '低于建议'],
                 ['', '全部'],
               ].map(([v, title]) => (
                 <button
                   type="button"
                   key={title}
+                  disabled={v === 'below'}
+                  title={v === 'below' ? '分仓尚未提供已确认补货量，暂无法比较' : undefined}
                   aria-pressed={filter === v}
                   onClick={() => {
                     setFilter(v);
@@ -612,7 +643,7 @@ function SalesPlanTable({
               : section === 'current-orders'
                 ? 'sales-plan-orders-table'
                 : '',
-          canExpand ? 'sales-plan-has-row-actions' : '',
+          canExpand || restock ? 'sales-plan-has-row-actions' : '',
         ].join(' ')}
         role="region"
         aria-label={
@@ -644,7 +675,7 @@ function SalesPlanTable({
                   {label}
                 </th>
               ))}
-              {canExpand && <th scope="col">明细</th>}
+              {(canExpand || restock) && <th scope="col">操作</th>}
             </tr>
           </thead>
           <tbody>
@@ -683,20 +714,51 @@ function SalesPlanTable({
                         )}
                       </td>
                     ))}
-                    {canExpand && (
+                    {(canExpand || restock) && (
                       <td>
+                        {canExpand && (
+                          <button
+                            type="button"
+                            className="sales-plan-link sales-plan-row-action"
+                            disabled={
+                              showAge
+                                ? !data?.snapshotDate || !row.material_code
+                                : !row.order_no || !row.customer_code
+                            }
+                            aria-expanded={expanded === key}
+                            onClick={() => setExpanded(expanded === key ? undefined : key)}
+                          >
+                            {expanded === key ? '收起' : '展开'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="sales-plan-link sales-plan-row-action"
                           disabled={
-                            showAge
-                              ? !data?.snapshotDate || !row.material_code
-                              : !row.order_no || !row.customer_code
+                            !(orders ? row.order_no : showAge ? row.material_code : row.sku)
                           }
-                          aria-expanded={expanded === key}
-                          onClick={() => setExpanded(expanded === key ? undefined : key)}
+                          onClick={() => {
+                            const subject = orders
+                              ? [row.order_no, row.customer_name]
+                              : [showAge ? row.material_code : row.sku, row.material_name];
+                            setTask(
+                              parseApsDraft({
+                                scope: [row.warehouse_name || scope.warehouse, ...subject]
+                                  .filter(Boolean)
+                                  .join(' · ')
+                                  .slice(0, 500),
+                                period: scope.asOf,
+                                cutoff: data?.snapshotDate ?? scope.asOf,
+                                metrics: orders
+                                  ? ['订单缺货量', '剩余需求量']
+                                  : showAge
+                                    ? ['货龄结构', '平均货龄', '90 天及以上库存量']
+                                    : ['建议补货量', '当前缺货量', '目标库存'],
+                              }),
+                            );
+                          }}
                         >
-                          {expanded === key ? '收起' : '展开'}
+                          派发任务
                         </button>
                       </td>
                     )}

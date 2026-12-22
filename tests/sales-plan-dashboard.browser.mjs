@@ -27,7 +27,7 @@ test('sales dashboard uses the selected warehouse and live pages without showing
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const calls = [];
-  await page.route('http://sales-dashboard.test/**', async (route) => {
+  await page.route('https://sales-dashboard.test/**', async (route) => {
     if (new URL(route.request().url()).pathname === '/')
       return route.fulfill({
         contentType: 'text/html',
@@ -116,7 +116,7 @@ test('sales dashboard uses the selected warehouse and live pages without showing
             },
     });
   });
-  await page.goto('http://sales-dashboard.test/');
+  await page.goto('https://sales-dashboard.test/');
   await page.addStyleTag({
     content: bundle.outputFiles.find((file) => file.path.endsWith('.css')).text,
   });
@@ -229,7 +229,7 @@ test('sales list filters are scoped, selection spans pages and export stops on p
   page.setDefaultTimeout(5000);
   const calls = [];
   let incomplete = false;
-  await page.route('http://sales-dashboard.test/**', async (route) => {
+  await page.route('https://sales-dashboard.test/**', async (route) => {
     if (new URL(route.request().url()).pathname === '/')
       return route.fulfill({
         contentType: 'text/html',
@@ -313,6 +313,8 @@ test('sales list filters are scoped, selection spans pages and export stops on p
           product_categ_name: '汤圆',
           warehouse_name: '南昌分仓',
           total_qty: 100,
+          age0_30: 50,
+          age31_60: 30,
           age60_89: 15,
           age90_plus: 5,
         },
@@ -364,7 +366,7 @@ test('sales list filters are scoped, selection spans pages and export stops on p
       },
     });
   });
-  await page.goto('http://sales-dashboard.test/');
+  await page.goto('https://sales-dashboard.test/');
   for (const f of bundle.outputFiles)
     if (f.path.endsWith('.css')) await page.addStyleTag({ content: f.text });
     else await page.addScriptTag({ content: f.text });
@@ -403,6 +405,22 @@ test('sales list filters are scoped, selection spans pages and export stops on p
   await page.getByLabel('90 天及以上', { exact: true }).check();
   await expect.poll(() => calls.findLast((c) => c.section === 'age')?.ageBand).toBe('60-90,90+');
   await expect(page.getByText('15 / 15.0%')).toBeVisible();
+  await expect(page.getByText('50 / 50.0%')).toBeVisible();
+  await expect(page.getByText('30 / 30.0%')).toBeVisible();
+  for (const [name, id] of [
+    ['货龄结构', '100001'],
+    ['当前订单', 'SO-1001'],
+    ['产品补货计划', '100001'],
+  ]) {
+    await tab(name).click();
+    const trigger = button('派发任务').first();
+    await trigger.click();
+    const modal = page.getByRole('dialog');
+    await expect(modal).toContainText(id);
+    await expect(modal).toContainText('南昌分仓');
+    await page.keyboard.press('Escape');
+    await expect(modal).toHaveCount(0);
+  }
   await tab('产品补货计划').click();
   await button('紧急 SKU').click();
   await page.getByLabel('需补货', { exact: true }).check();
