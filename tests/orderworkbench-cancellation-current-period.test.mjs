@@ -7,12 +7,12 @@ import {
   sqliteCancellationSql,
 } from './helpers/cancellation-fixture.mjs';
 
-test('daily cancellation recovery, shipment period, zero quantity and no seven-day lock share one cohort', () => {
+test('daily cancellation recovery, shipment period, zero quantity and seven-day lock share one cohort', () => {
   const make = (id, extra = {}) =>
     cancellationLine(id, {
       pickup_point: '02',
       header_addtime: '2026-11-10 18:06:34',
-      latestsendcardate: '2026-11-19 18:12:00',
+      latestsendcardate: '2026-11-18 10:17:13',
       ...extra,
     });
   const cancelled = make('recovered', { orderstatus: 90, detailstatus: 20, need_qty_origin: 1120 });
@@ -160,7 +160,7 @@ test('card, independent Agent summary and base groups share quantities, pending 
     period.metrics = computeWorkbenchMetrics(period);
     const card = metricSnapshot(period, '作废率');
     assert.equal(card.numerator, 30);
-    assert.equal(card.denominator, 1099);
+    assert.equal(card.denominator, 100);
     assert.equal(card.pending, 1);
     for (const view of ['summary', 'groups']) {
       const calls = [];
@@ -193,7 +193,7 @@ test('card, independent Agent summary and base groups share quantities, pending 
       if (view === 'groups') {
         assert.equal(result.groups.reconciliation.matches, true);
         assert.equal(result.groups.total.numerator, 30);
-        assert.equal(result.groups.total.denominator, 1099);
+        assert.equal(result.groups.total.denominator, 100);
         assert.equal(result.groups.total.pending, 1);
       }
       assert(calls.length > 0);

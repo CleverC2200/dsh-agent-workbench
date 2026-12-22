@@ -15,7 +15,7 @@ import {
 } from '../prototypes/inventory-orderworkbench/metric-model.mjs';
 import { metricSnapshot } from '../prototypes/inventory-orderworkbench/metric-components.mjs';
 
-test('historical cancellation dates and confirmed shipments remain available without OMS latest departure', () => {
+test('missing departure excludes both cancellations and shipments until recovered', () => {
   const make = (id, extra) =>
     cancellationLine(id, {
       header_addtime: '2025-11-01 00:00:00',
@@ -48,6 +48,13 @@ test('historical cancellation dates and confirmed shipments remain available wit
         .prepare(sqliteCancellationSql(sql))
         .all(parameters)
         .map((row) => ({ ...row }));
+    const missing = read(cancellationChangesSql);
+    assert.equal(
+      missing.reduce((sum, row) => sum + Number(row.denominator), 0),
+      0,
+    );
+    assert.equal(read(baseCancellationChangesSql).length, 0);
+    db.exec("UPDATE agents_scm_execute_detail_d SET latestsendcardate='2025-11-09 00:00:00'");
     const rows = read(cancellationChangesSql);
     const period = {
       start: parameters.gea_p1,
@@ -70,8 +77,8 @@ test('historical cancellation dates and confirmed shipments remain available wit
       card.denominator,
     );
     assert.equal(metricDelta({ 作废率: { value: 12 } }, period.metrics, '作废率'), '+2.00%');
-    db.exec("UPDATE agents_scm_execute_detail_d SET latestsendcardate='2025-11-09 00:00:00'");
-    assert.deepEqual(read(cancellationChangesSql), rows);
+    db.exec('UPDATE agents_scm_execute_detail_d SET latestsendcardate=NULL');
+    assert.deepEqual(read(cancellationChangesSql), missing);
   } finally {
     db.close();
   }

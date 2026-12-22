@@ -745,11 +745,14 @@ test('预警批量关闭可跨页、切换视图、取消和重试，历史记�
 test('执行记录按人员筛选，缺数不计入异常，角色消息及缺数原因可以核对', async (t) => {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 520, height: 710 } });
-  await page.route('http://alert.test/**', (route) =>
-    route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }),
+  const host = await browser.newPage({ viewport: { width: 520, height: 710 } });
+  host.setDefaultTimeout(5000);
+  const attached = host.waitForEvent('frameattached');
+  await host.setContent(
+    '<iframe sandbox="allow-scripts allow-downloads" style="position:fixed;inset:0;width:100%;height:100%;border:0" srcdoc="<!doctype html><html class=aps-plugin-host lang=zh-CN><body><div id=root></div></body></html>"></iframe>',
   );
-  await page.goto('http://alert.test/');
+  const page = await attached;
+  await page.waitForSelector('#root', { state: 'attached' });
   await page.evaluate(() => {
     window.calls = [];
     const gap = {
@@ -794,6 +797,13 @@ test('执行记录按人员筛选，缺数不计入异常，角色消息及缺�
                 level: '暂无数据',
                 objects: [{ ...gap, actualValue: null, level: '暂无数据' }],
               },
+              {
+                metricName: '订单满足率',
+                level: '预警',
+                objects: [
+                  { objectName: '饺子', actualValue: 93.96024787216199, unit: '%', level: '预警' },
+                ],
+              },
             ],
           },
         },
@@ -813,10 +823,10 @@ test('执行记录按人员筛选，缺数不计入异常，角色消息及缺�
   await expect(result).toContainText('异常 1 个，健康 0 个，暂无数据 1 个');
   await expect(result).toContainText('日均需求为零');
   await expect(result).not.toContainText('检测值 0天');
-  await page.keyboard.press('Escape');
+  await host.keyboard.press('Escape');
   await panel.getByRole('button', { name: '人员预警', exact: true }).click();
   await panel.getByLabel('搜索接收人').fill('204');
-  await panel.getByRole('button', { name: '筛选记录' }).press('Enter');
+  await panel.getByRole('button', { name: '筛选记录' }).click();
   await expect(panel.getByRole('row', { name: /周转天数检测/ })).toHaveCount(0);
   const role = panel.getByRole('row', { name: /小林.*204.*展望周转/ });
   await expect(role).toContainText('已发送');
@@ -835,6 +845,7 @@ test('执行记录按人员筛选，缺数不计入异常，角色消息及缺�
   await expect(result).toContainText('未分配品类');
   await expect(result).toContainText('授权组织目录外 2 组');
   await expect(result).toContainText('role-479');
+  await expect(result).toContainText('检测值 93.96%');
   await expect(result).toContainText('日均需求为零');
   await expect(result).toContainText('已发送');
 });

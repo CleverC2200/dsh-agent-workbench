@@ -1624,3 +1624,51 @@ for (const metric of ['60天以上库存占比', '60天以上大日期库存量'
     assert.ok(!f.calls.some((c) => c.path === 'detection-prompt'));
   });
 }
+
+test('检测流忽略取消时仍限时回写，迟到的结果不能触发推送或覆盖下一轮', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const gate = Promise.withResolvers();
+  const f = await setup(t, { answerGate: gate.promise });
+  await f.service.api({ op: 'run', id: 'task' });
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(540000);
+  await new Promise((resolve) => setImmediate(resolve));
+  const failed = f.state().runs[0];
+  assert.equal(failed.status, '失败');
+  assert.match(failed.result, /超过9分钟/);
+  assert.ok(failed.completedAt);
+  gate.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(f.state().events.length, 0);
+  assert.equal((await f.service.runTask('task', 'next-time')).status, '成功');
+  assert.equal(f.state().runs[1].status, '失败');
+});
+
+test('补记中断回执仅处理本人的超时批次，同一时段不重新派发', async (t) => {
+  const overdue = {
+    taskId: 'task',
+    id: 'old',
+    runKey: 'old-slot',
+    status: '执行中',
+    at: new Date(Date.now() - 660000).toISOString(),
+  };
+  const f = await setup(t, {
+    runs: [
+      overdue,
+      { ...overdue, id: 'other', taskId: 'other' },
+      { ...overdue, id: 'unknown', at: '' },
+    ],
+  });
+  const receipt = await f.service.runTask('task', 'old-slot');
+  assert.equal(receipt.status, '待核实');
+  assert.ok(receipt.completedAt);
+  assert.deepEqual(
+    f.state().runs.map((r) => r.status),
+    ['待核实', '执行中', '执行中'],
+  );
+  assert.equal(
+    f.calls.some((c) => c.path === 'detection-prompt'),
+    false,
+  );
+  assert.equal(f.state().events.length, 0);
+});

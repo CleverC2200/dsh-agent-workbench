@@ -10,15 +10,22 @@ import { computeWorkbenchMetrics } from '../prototypes/inventory-orderworkbench/
 
 function calculate(rows) {
   const db = cancellationDb({
-    hourly: rows.map(([id, cancelled, delivery = '2026-11-05 00:00:00', status = 90]) =>
-      cancellationLine(id, {
-        header_addtime: '2026-11-01 00:00:00',
-        requireddeliverytime: delivery,
-        latestsendcardate: '2026-11-01 12:00:00',
-        orderstatus: status,
-        canceltime: cancelled,
-        need_qty_origin: 1,
-      }),
+    hourly: rows.map(
+      ([
+        id,
+        cancelled,
+        delivery = '2026-11-05 00:00:00',
+        status = 90,
+        departure = '2026-11-01 12:00:00',
+      ]) =>
+        cancellationLine(id, {
+          header_addtime: '2026-11-01 00:00:00',
+          requireddeliverytime: delivery,
+          latestsendcardate: departure,
+          orderstatus: status,
+          canceltime: cancelled,
+          need_qty_origin: 1,
+        }),
     ),
   });
   try {
@@ -68,4 +75,16 @@ test('cancellation outside the historical event cutoff leaves the selected perio
   ]);
   assert.equal(row.numerator, 0);
   assert.equal(row.denominator, 1);
+});
+
+test('七天锁单按秒比较，过早作废的数量不进入分母', () => {
+  const departure = '2026-11-09 13:00:00';
+  const row = calculate([
+    ['before', '2026-11-02 12:59:59', null, 90, departure],
+    ['exact', '2026-11-02 13:00:00', null, 90, departure],
+    ['after', '2026-11-02 13:00:01', null, 90, departure],
+    ['active', null, null, 10, departure],
+  ]);
+  assert.equal(row.numerator, 2);
+  assert.equal(row.denominator, 3);
 });
