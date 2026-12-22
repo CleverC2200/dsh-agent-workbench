@@ -519,9 +519,15 @@ test('two empty browser profiles show all fixed definitions without network or m
           };
         });
     });
-    assert.equal(definitions.length, 161);
+    assert.equal(definitions.length, 163);
     for (const definition of definitions) {
-      assert.match(definition.text, /指标库口径V0\.6/, definition.name);
+      assert.match(
+        definition.text,
+        ['60天以上库存占比', '60天以上大日期库存量'].includes(definition.name)
+          ? /指标库口径V0\.4/
+          : /指标库口径V0\.6/,
+        definition.name,
+      );
       assert.doesNotMatch(definition.text, /待核实|请先明确业务模块|未登记此指标/, definition.name);
     }
     assert.equal(

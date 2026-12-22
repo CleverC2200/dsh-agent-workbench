@@ -50,8 +50,8 @@ export function warningMetricInfo(name) {
   const hasRules =
     !!ruleText && !/^(?:待业务确认|待确认|待维护|未维护|待补充|暂无|未配置|无)+$/.test(ruleText);
   return {
-    ...metric,
     ...source,
+    ...metric,
     status: 'available',
     rulesStatus: hasRules ? 'configured' : 'unconfigured',
     measureRules: hasRules

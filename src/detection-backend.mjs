@@ -1,3 +1,4 @@
+import { inventoryAgeWarning } from './inventory-age-warning.mjs';
 import { createGeaRoleAccess } from './role-gea.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { warningUnit } from '../business/shared/warning-format.mjs';
@@ -265,7 +266,7 @@ export function validate(result, task) {
     )
       throw Error('检测颗粒度或对象编码无效');
     seen.add(normalizedObjectKey(task.scope, x.objectKey, x.objectName));
-    if (!allowHealthyNull && confirmedGap(x)) {
+    if ((!allowHealthyNull || warningMetricInfo(task.metric).inventoryAge) && confirmedGap(x)) {
       x.analysis = x.missingReason;
       continue;
     }
@@ -1161,7 +1162,9 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
     const timer = setTimeout(() => ac.abort(), DETECTION_TIMEOUT_MS);
     try {
       if (t.kind === 'role') return await executeRole(t, run, ac.signal);
-      const result = await ai(t, run, ac.signal);
+      const result = warningMetricInfo(t.metric).inventoryAge
+        ? await inventoryAgeWarning(t, store, ac.signal)
+        : await ai(t, run, ac.signal);
       run.response = result;
       const checked = validate(result, t);
       const gaps = checked.filter((row) => row.status === '暂无数据');

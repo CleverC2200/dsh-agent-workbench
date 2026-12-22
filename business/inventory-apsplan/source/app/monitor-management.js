@@ -547,7 +547,9 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
               esc(m.description) +
               '</td><td>' +
               esc(m.definedBy || '未记录') +
-              '</td><td>V0.6 固定口径<small>展示与执行一致</small></td><td class="am-actions"><button data-edit="' +
+              '</td><td>' +
+              esc(warningMetricInfo(m.metric).version) +
+              ' 固定口径<small>展示与执行一致</small></td><td class="am-actions"><button data-edit="' +
               m.id +
               '">修改</button><button data-toggle="' +
               m.id +
@@ -1222,7 +1224,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       titleId +
       '">' +
       (edit ? '修改检测任务' : '新增检测任务') +
-      '</h3><p class="am-mode-note">指标口径已按 V0.6 固定，展示和执行使用同一份配置。新建后按设定时间检测，可勾选保存后立即执行一次；修改仅更新配置，保留原启用状态。</p><form class="am-form" aria-labelledby="' +
+      '</h3><p class="am-mode-note">指标口径按所选指标的版本固定，展示和执行使用同一份配置。新建后按设定时间检测，可勾选保存后立即执行一次；修改仅更新配置，保留原启用状态。</p><form class="am-form" aria-labelledby="' +
       titleId +
       '"><label style="grid-column:1/-1">选择指标<select name="metric"><option value="">请选择检测指标</option>' +
       formCatalog
@@ -1246,7 +1248,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         .join('') +
       '</select><small>共 ' +
       catalog.length +
-      ' 项固定口径（V0.6）；选择后直接展示，执行沿用相同定义。</small></label><label style="grid-column:1/-1">执行数字人<input data-agent-name readonly placeholder="选择指标后自动匹配"><input type="hidden" name="agentPreset"><small data-agent-status aria-live="polite"></small></label><section class="am-metric-info" data-metric-info aria-live="polite" style="grid-column:1/-1"><p>选择指标后展示 V0.6 固定的定义、规则与排除逻辑。</p></section><label>检测范围<select name="scope" required disabled><option value="">请先选择指标</option></select><small data-scope-status aria-live="polite"></small></label><label>执行频次<select name="frequency"><option value="daily">每天</option><option value="workdays">工作日（周一至周五）</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="interval">间隔执行</option></select></label><div class="am-schedule"><div data-time class="am-time-row"><span class="am-field-label">执行时间</span><input name="time" type="hidden" value="09:00"><div class="am-time-fields"><label>小时<select name="timeHour">' +
+      ' 项固定口径；选择后直接展示，执行沿用相同定义。</small></label><label style="grid-column:1/-1">执行数字人<input data-agent-name readonly placeholder="选择指标后自动匹配"><input type="hidden" name="agentPreset"><small data-agent-status aria-live="polite"></small></label><section class="am-metric-info" data-metric-info aria-live="polite" style="grid-column:1/-1"><p>选择指标后展示指标库中的定义、规则与排除逻辑。</p></section><label>检测范围<select name="scope" required disabled><option value="">请先选择指标</option></select><small data-scope-status aria-live="polite"></small></label><label>执行频次<select name="frequency"><option value="daily">每天</option><option value="workdays">工作日（周一至周五）</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="interval">间隔执行</option></select></label><div class="am-schedule"><div data-time class="am-time-row"><span class="am-field-label">执行时间</span><input name="time" type="hidden" value="09:00"><div class="am-time-fields"><label>小时<select name="timeHour">' +
       Array.from(
         { length: 24 },
         (_, i) =>
@@ -1266,7 +1268,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           String(i).padStart(2, '0') +
           '</option>',
       ).join('') +
-      '</select></label><small>上海时间</small></div></div><fieldset data-week hidden><legend>执行星期（可多选）</legend><label><input type="checkbox" name="days" value="1" checked>周一</label><label><input type="checkbox" name="days" value="2" >周二</label><label><input type="checkbox" name="days" value="3" >周三</label><label><input type="checkbox" name="days" value="4" >周四</label><label><input type="checkbox" name="days" value="5" >周五</label><label><input type="checkbox" name="days" value="6" >周六</label><label><input type="checkbox" name="days" value="7" >周日</label></fieldset><label data-month hidden>每月日期<select name="monthday"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option><option>17</option><option>18</option><option>19</option><option>20</option><option>21</option><option>22</option><option>23</option><option>24</option><option>25</option><option>26</option><option>27</option><option>28</option></select><small>仅支持 1—28 日，避免部分月份跳过。</small></label><label data-interval hidden>每隔小时数<input name="interval" type="number" min="1" max="23" step="1" value="2"></label><p data-preview aria-live="polite"></p></div><label style="grid-column:1/-1">任务说明<textarea name="description" required placeholder="描述关注的问题和期望的分析" style="min-height:90px"></textarea></label><fieldset style="grid-column:1/-1" class="am-people"><legend>消息通知</legend><fieldset class="am-routing"><legend>推送给（可多选）</legend><label><input type="checkbox" name="automaticRecipients">对应责任人</label><label><input type="checkbox" name="specifiedRecipients">指定接收人</label><small>两项都不选时不发送通知。</small></fieldset><p data-routing-help role="status" hidden>负责人按“通知负责人”清单匹配。分仓按仓名匹配，品类与基地交叉范围优先使用专属负责人。同一任务同次检测向每人发送一条汇总。</p><div class="am-recipient-picker" data-recipient-picker><label>飞书接收人</label><div class="am-recipient-control"><div class="am-recipient-chips" data-people-selected></div><input data-people-keyword type="search" maxlength="80" placeholder="输入姓名或 GEA 账号，搜索添加"></div><div class="am-recipient-menu" data-people-menu hidden><p data-people-status role="status"></p><div data-people-results></div><button type="button" data-people-more hidden>加载更多</button></div><small>可搜索并添加多位指定接收人。</small></div><label>通知频率<select name="notifyMode"><option value="repeat">重复通知</option><option value="once">通知一次</option></select><small>通知一次：首次异常发送。重复通知：异常触发后，每次检测都发送，恢复后也继续，直到手动关闭预警。</small></label></fieldset><p class="am-mode-note">时间按上海时区。指标定义、公式、排除规则和统计期间按 V0.6 固定配置执行。</p>' +
+      '</select></label><small>上海时间</small></div></div><fieldset data-week hidden><legend>执行星期（可多选）</legend><label><input type="checkbox" name="days" value="1" checked>周一</label><label><input type="checkbox" name="days" value="2" >周二</label><label><input type="checkbox" name="days" value="3" >周三</label><label><input type="checkbox" name="days" value="4" >周四</label><label><input type="checkbox" name="days" value="5" >周五</label><label><input type="checkbox" name="days" value="6" >周六</label><label><input type="checkbox" name="days" value="7" >周日</label></fieldset><label data-month hidden>每月日期<select name="monthday"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option><option>17</option><option>18</option><option>19</option><option>20</option><option>21</option><option>22</option><option>23</option><option>24</option><option>25</option><option>26</option><option>27</option><option>28</option></select><small>仅支持 1—28 日，避免部分月份跳过。</small></label><label data-interval hidden>每隔小时数<input name="interval" type="number" min="1" max="23" step="1" value="2"></label><p data-preview aria-live="polite"></p></div><label style="grid-column:1/-1">任务说明<textarea name="description" required placeholder="描述关注的问题和期望的分析" style="min-height:90px"></textarea></label><fieldset style="grid-column:1/-1" class="am-people"><legend>消息通知</legend><fieldset class="am-routing"><legend>推送给（可多选）</legend><label><input type="checkbox" name="automaticRecipients">对应责任人</label><label><input type="checkbox" name="specifiedRecipients">指定接收人</label><small>两项都不选时不发送通知。</small></fieldset><p data-routing-help role="status" hidden>负责人按“通知负责人”清单匹配。分仓按仓名匹配，品类与基地交叉范围优先使用专属负责人。同一任务同次检测向每人发送一条汇总。</p><div class="am-recipient-picker" data-recipient-picker><label>飞书接收人</label><div class="am-recipient-control"><div class="am-recipient-chips" data-people-selected></div><input data-people-keyword type="search" maxlength="80" placeholder="输入姓名或 GEA 账号，搜索添加"></div><div class="am-recipient-menu" data-people-menu hidden><p data-people-status role="status"></p><div data-people-results></div><button type="button" data-people-more hidden>加载更多</button></div><small>可搜索并添加多位指定接收人。</small></div><label>通知频率<select name="notifyMode"><option value="repeat">重复通知</option><option value="once">通知一次</option></select><small>通知一次：首次异常发送。重复通知：异常触发后，每次检测都发送，恢复后也继续，直到手动关闭预警。</small></label></fieldset><p class="am-mode-note">时间按上海时区。指标定义、公式、排除规则和统计期间按指标库固定配置执行。</p>' +
       (!edit
         ? '<label style="grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-direction:row"><input type="checkbox" name="runImmediately" style="width:16px;height:16px;margin:0;flex:none">保存后立即执行一次</label>'
         : '') +
@@ -1368,14 +1370,14 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       syncAgent();
       const box = f.querySelector('[data-metric-info]');
       if (!metric.name) {
-        box.innerHTML = '<p>选择指标后展示 V0.6 固定的定义、规则与排除逻辑。</p>';
+        box.innerHTML = '<p>选择指标后展示指标库中的定义、规则与排除逻辑。</p>';
         return;
       }
       try {
         const m = metric;
         if (!editor.contains(f)) return;
         if (m.status !== 'available') {
-          box.innerHTML = '<h4>V0.6 未登记此指标</h4><p>' + esc(m.message) + '</p>';
+          box.innerHTML = '<h4>指标库未登记此指标</h4><p>' + esc(m.message) + '</p>';
           return;
         }
         box.innerHTML =
