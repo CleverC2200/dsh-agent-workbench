@@ -1,3 +1,4 @@
+import { notificationState } from './warning-receipt.js';
 import { monitorScheduleLabel } from './role-schedule.js';
 import { mountRoles } from './role-warning.jsx';
 import { bindPeopleSearch } from './warning-people-search.js';
@@ -80,8 +81,9 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         if (!notificationsByRun.has(delivery.runId))
           notificationsByRun.set(delivery.runId, { names: new Set(), statuses: new Set() });
         const { names, statuses } = notificationsByRun.get(delivery.runId);
-        statuses.add(delivery.status);
-        if (delivery.status === '已发送' && typeof delivery.recipientName === 'string') {
+        const status = notificationState(delivery);
+        statuses.add(status);
+        if (status === '已发送' && typeof delivery.recipientName === 'string') {
           const name = delivery.recipientName.trim();
           if (name) names.add(name);
         }
@@ -101,6 +103,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       const notices = ['发送失败', '待核实', '发送中', '待发送', '已取消'].filter((status) =>
         receipts?.statuses.has(status),
       );
+      if (run.notificationsDisabled && !receipts) notices.push('未开启推送');
       if (run.notificationIssue) notices.push('通知待处理');
       return {
         ...runLog(run),

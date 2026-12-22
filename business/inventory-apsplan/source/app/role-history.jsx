@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { feishuReceiptHint } from './warning-receipt.js';
 import { warningTime } from './warning-time.js';
 import { risks } from './role-overview.jsx';
 const date = (run) =>
@@ -28,7 +29,7 @@ function Messages({ history }) {
           </span>
         ))}
       </div>
-      <p>按成功回执去重，时间为上海时间。</p>
+      <p>按成功回执去重，时间为上海时间。{sent.length > 0 && feishuReceiptHint}</p>
       <div className="rw-receipt">
         <b>发送时间</b>
         <b>接收人</b>

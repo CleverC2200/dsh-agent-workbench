@@ -294,7 +294,7 @@ export function enqueueChanges(state, before, run, config, task) {
         const notified = event.notifications?.some(
           (job) =>
             job.kind !== 'test' &&
-            job.status !== '发送失败' &&
+            !['发送失败', '已取消'].includes(job.status) &&
             job.receiveId === recipient.receiveId &&
             job.receiveIdType === recipient.receiveIdType &&
             (job.credentialProfile || 'default') === (recipient.credentialProfile || 'default'),
@@ -408,7 +408,7 @@ export function requeueFailedNotification(state, taskId, runId, batchId) {
         job.batchId !== batchId ||
         job.status !== '发送失败' ||
         job.messageId ||
-        ['已关闭', '已合并'].includes(event.eventStatus),
+        ['已关闭', '已合并', '已归档'].includes(event.eventStatus),
     )
   )
     throw Error('仅可补发明确失败且仍有效的通知，请刷新后核对原回执');
@@ -586,29 +586,49 @@ function singleNotificationCard(card) {
   });
   return { ...card, elements };
 }
-export async function drainNotifications({ state, save, locked, send = sendPersonalNotification }) {
+export async function drainNotifications({
+  state,
+  save,
+  locked,
+  updateLatestState,
+  onlyBatchId,
+  send = sendPersonalNotification,
+}) {
+  const update = (change) =>
+    locked(async () => {
+      if (updateLatestState) return updateLatestState(change);
+      const { changed, value } = change(state);
+      if (changed) await save();
+      return value;
+    });
   const groups = new Set();
   for (const event of state.events)
     for (const job of event.notifications || [])
-      if (job.status === '待发送') groups.add(deliveryGroup(event, job));
+      if (job.status === '待发送' && (!onlyBatchId || job.batchId === onlyBatchId))
+        groups.add(deliveryGroup(event, job));
   for (const key of groups) {
-    const batch = await locked(async () => {
+    const batch = await update((latest) => {
       const entries = [],
         cancelled = [];
-      for (const event of state.events)
+      for (const event of latest.events)
         for (const job of event.notifications || []) {
-          if (job.status !== '待发送' || deliveryGroup(event, job) !== key) continue;
+          if (job.status !== '待发送' || job.messageId || deliveryGroup(event, job) !== key)
+            continue;
           if (
-            state.tasks?.some((task) => task.id === event.monitorId && task.deletedAt) ||
-            (job.kind !== 'test' && ['已关闭', '已合并'].includes(event.eventStatus))
+            latest.tasks?.some(
+              (task) =>
+                task.id === event.monitorId &&
+                (task.deletedAt ||
+                  (job.kind !== 'test' && (!task.enabled || task.notifyStrategy === 'off'))),
+            ) ||
+            (job.kind !== 'test' && ['已关闭', '已合并', '已归档'].includes(event.eventStatus))
           ) {
             job.status = '已取消';
             cancelled.push(job);
           } else entries.push({ event, job });
         }
       if (!entries.length) {
-        if (cancelled.length) await save();
-        return null;
+        return { changed: cancelled.length > 0, value: null };
       }
       const first = entries[0].job;
       const uuid = createHash('sha256')
@@ -617,7 +637,7 @@ export async function drainNotifications({ state, save, locked, send = sendPerso
         .slice(0, 32);
       const delivery = {
         ...first,
-        uuid: first.kind === 'test' ? first.uuid : uuid,
+        uuid: first.kind === 'test' ? first.uuid : first.batchId || uuid,
         card:
           entries.length === 1 ? singleNotificationCard(first.card) : notificationDigest(entries),
       };
@@ -627,14 +647,18 @@ export async function drainNotifications({ state, save, locked, send = sendPerso
           attemptedAt: new Date().toISOString(),
           batchId: delivery.uuid,
         });
-      await save();
-      return { entries, delivery };
+      return { changed: true, value: { entries, delivery } };
     });
     if (!batch) continue;
     let outcome;
     try {
       const receipt = await send(batch.delivery, batch.entries);
-      if (!receipt?.messageId)
+      if (
+        typeof receipt?.messageId !== 'string' ||
+        !receipt.messageId.trim() ||
+        (batch.delivery.transport === 'shared-feishu-app' &&
+          !/^om_[a-zA-Z0-9_-]+$/.test(receipt.messageId))
+      )
         throw Object.assign(Error('飞书发送未返回有效回执，请核实'), { unknown: true });
       outcome = {
         status: '已发送',
@@ -648,15 +672,22 @@ export async function drainNotifications({ state, save, locked, send = sendPerso
         providerCode: error.providerCode,
       };
     }
-    await locked(async () => {
+    await update((latest) => {
+      let changed = false;
       for (const { event, job } of batch.entries) {
-        const current = state.events
+        const current = latest.events
           .find((entry) => entry.id === event.id)
           ?.notifications?.find((entry) => entry.id === job.id);
-        if (current?.status === '发送中' && current.batchId === batch.delivery.uuid)
+        if (
+          current?.status === '发送中' &&
+          current.batchId === batch.delivery.uuid &&
+          !current.messageId
+        ) {
           Object.assign(current, outcome);
+          changed = true;
+        }
       }
-      await save();
+      return { changed };
     });
   }
 }

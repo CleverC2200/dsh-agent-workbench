@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const applicationId = 'cli_aaf07a77f7789bfb';
@@ -47,35 +47,65 @@ export function createFeishuWarningApp(config, fetchImpl = fetch) {
     });
     return requestingToken;
   }
+  async function post(path, payload, timeout) {
+    const signal = AbortSignal.timeout(timeout);
+    for (let attempt = 0; ; attempt++) {
+      const credential = await token();
+      const response = await fetchImpl('https://open.feishu.cn/open-apis/' + path, {
+        method: 'POST',
+        redirect: 'error',
+        signal,
+        headers: { Authorization: 'Bearer ' + credential, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const body = await response.json();
+      if (body?.data?.message_id || ![200, 400, 401, 429].includes(response.status))
+        return { response, body };
+      const invalid = [99991663, 99991665].includes(body?.code);
+      const limited = [99991400, 230020].includes(body?.code);
+      if (invalid && cachedToken?.value === credential) cachedToken = undefined;
+      if (!attempt && invalid) continue;
+      if (!attempt && limited) {
+        const reset = response.headers.get('x-ogw-ratelimit-reset') ?? '1';
+        if (/^[0-3]$/.test(reset)) {
+          await new Promise((resolve) => setTimeout(resolve, Math.max(1, Number(reset)) * 1000));
+          continue;
+        }
+      }
+      return {
+        response,
+        body,
+        rejected:
+          invalid ||
+          limited ||
+          [
+            230006, 230013, 230022, 230025, 230027, 230028, 230029, 230034, 230035, 230053, 230099,
+          ].includes(body?.code),
+      };
+    }
+  }
   async function resolveEmployee(person) {
     const employeeNumber = String(person.workNo || person.username || '').trim();
     if (!employeeNumber || !person.realname) fail('GEA人员缺少姓名或工号，无法核对飞书身份');
-    const authorization = 'Bearer ' + (await token());
     const candidates = new Map();
     const visited = new Set();
     let pageToken = '';
     for (let page = 0; page < 10; page++) {
-      const response = await fetchImpl(
-        'https://open.feishu.cn/open-apis/directory/v1/employees/search?employee_id_type=open_id',
+      const { response, body } = await post(
+        'directory/v1/employees/search?employee_id_type=open_id',
         {
-          method: 'POST',
-          redirect: 'error',
-          signal: AbortSignal.timeout(20000),
-          headers: { Authorization: authorization, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            query: person.realname,
-            page_request: { page_size: 100, ...(pageToken ? { page_token: pageToken } : {}) },
-            required_fields: [
-              'base_info.employee_id',
-              'base_info.name.name',
-              'base_info.active_status',
-              'base_info.is_resigned',
-              'work_info.job_number',
-            ],
-          }),
+          query: person.realname,
+          page_request: { page_size: 100, ...(pageToken ? { page_token: pageToken } : {}) },
+          required_fields: [
+            'base_info.employee_id',
+            'base_info.name.name',
+            'base_info.active_status',
+            'base_info.is_resigned',
+            'work_info.job_number',
+          ],
         },
+        20000,
       );
-      const body = await response.json();
       if (!response.ok || body.code !== 0)
         fail(
           '飞书通讯录查询失败（' +
@@ -187,14 +217,29 @@ export function createFeishuWarningApp(config, fetchImpl = fetch) {
       fail('GEA 应用无法访问试点台账（' + String(result.code ?? response.status) + '）');
     return result.data;
   }
+  const receiptKey = (ownerKey, uuid) =>
+    createHash('sha256')
+      .update(JSON.stringify([ownerKey, config.appId, uuid]))
+      .digest('hex');
+  async function receipt(ownerKey, uuid) {
+    if (!configured() || !config.receiptDirectory || !/^[a-f0-9]{32}$/.test(uuid)) return null;
+    try {
+      const row = JSON.parse(
+        await readFile(join(config.receiptDirectory, receiptKey(ownerKey, uuid) + '.json'), 'utf8'),
+      );
+      return /^om_[A-Za-z0-9]+$/.test(row.messageId || '')
+        ? { messageId: row.messageId, sentAt: row.sentAt }
+        : null;
+    } catch {
+      return null;
+    }
+  }
   async function send({ ownerKey, person, uuid, card, expectedOpenId }) {
     if (!config.receiptDirectory) fail('飞书预警服务未配置回执目录');
     const recipient = await resolveEmployee(person);
     if (expectedOpenId !== undefined && recipient.openId !== expectedOpenId)
       fail('收件人身份在生成报告后发生变化，发送已终止');
-    const key = createHash('sha256')
-      .update(JSON.stringify([ownerKey, config.appId, uuid]))
-      .digest('hex');
+    const key = receiptKey(ownerKey, uuid);
     const fingerprint = createHash('sha256')
       .update(JSON.stringify([recipient.openId, card]))
       .digest('hex');
@@ -220,42 +265,73 @@ export function createFeishuWarningApp(config, fetchImpl = fetch) {
       fail('飞书发送结果待核实，不自动重发', true);
     }
     try {
-      const response = await fetchImpl(
-        'https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=open_id',
+      const prior = await readFile(file + '.rejected', 'utf8').catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      });
+      if (prior !== null && JSON.parse(prior).fingerprint !== fingerprint) {
+        await unlink(file);
+        fail('同一预警通知编号的接收人或内容已变化，不能重发', true);
+      }
+      const { response, body, rejected } = await post(
+        'im/v1/messages?receive_id_type=open_id',
         {
-          method: 'POST',
-          redirect: 'error',
-          signal: AbortSignal.timeout(30000),
-          headers: {
-            Authorization: 'Bearer ' + (await token()),
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            receive_id: recipient.openId,
-            msg_type: 'interactive',
-            content: JSON.stringify(card),
-            uuid: key.slice(0, 32),
-          }),
+          receive_id: recipient.openId,
+          msg_type: 'interactive',
+          content: JSON.stringify(card),
+          uuid: key.slice(0, 32),
         },
+        30000,
       );
-      const body = await response.json();
+      if (rejected) {
+        await rename(file, file + '.rejected');
+        const explanation =
+          {
+            230006: '机器人能力未启用',
+            230013: '接收人不在机器人可用范围',
+            230053: '接收人已停止接收机器人消息',
+            230025: '消息超过长度限制',
+            230027: '应用缺少权限',
+            230029: '接收人已离职',
+            230034: '接收标识无效',
+            230035: '应用没有发送权限',
+            230099: '卡片内容无效',
+            99991400: '发送频率受限',
+            230020: '发送频率受限',
+            99991663: '应用凭证无效',
+            99991665: '应用凭证无效',
+          }[body.code] || '消息未通过校验';
+        throw Object.assign(Error('飞书拒绝发送（' + body.code + '）：' + explanation), {
+          rejected: true,
+        });
+      }
       if (!response.ok || body.code !== 0 || !/^om_[A-Za-z0-9]+$/.test(body.data?.message_id || ''))
         fail(
           '飞书通知未取得成功回执（' + String(body.code ?? response.status) + '），请核对原通知',
           true,
         );
       const temporary = file + '.tmp';
-      await writeFile(temporary, JSON.stringify({ fingerprint, messageId: body.data.message_id }), {
-        mode: 0o600,
-      });
+      await writeFile(
+        temporary,
+        JSON.stringify({
+          fingerprint,
+          messageId: body.data.message_id,
+          sentAt: new Date().toISOString(),
+        }),
+        {
+          mode: 0o600,
+        },
+      );
       await rename(temporary, file);
       return { ok: true, messageId: body.data.message_id };
     } catch (error) {
+      if (error.rejected) fail(error.message);
       fail(error.unknown ? error.message : '飞书发送结果待核实，不自动重发', true);
     }
   }
   return {
     configured,
+    receipt,
     resolveEmployee,
     readPlanningTask,
     planningBaseRequest,

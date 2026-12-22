@@ -427,6 +427,7 @@ test('执行记录区分检测与发送，详情仅允许补发明确失败的�
             { ...delivery('sent', '待核实人', '待核实'), batchId: 'e'.repeat(32) },
             delivery('sent', '联调接收人', '已发送', 'test'),
             delivery('sent', null),
+            { ...delivery('sent', '没有回执人'), transport: 'shared-feishu-app' },
           ],
         },
         { notifications: [delivery('sent', '王一'), delivery('other', '另一轮接收人')] },
@@ -453,6 +454,7 @@ test('执行记录区分检测与发送，详情仅允许补发明确失败的�
   await expect(recipients).toContainText('王一、许<测试>');
   await expect(recipients).toContainText('发送失败 · 待核实 · 待发送');
   await expect(recipients).not.toContainText('联调接收人');
+  await expect(recipients).not.toContainText('没有回执人');
   await expect(healthy.getByRole('cell', { name: '成功', exact: true })).toHaveCount(1);
   await expect(healthy.getByRole('cell', { name: '-', exact: true })).toHaveCount(1);
   await page.evaluate(() => {
@@ -481,11 +483,20 @@ test('执行记录区分检测与发送，详情仅允许补发明确失败的�
     const job = window.fixture.events[0].notifications.find(
       (entry) => entry.batchId === 'f'.repeat(32),
     );
-    Object.assign(job, { status: '已发送', messageId: 'om_retried', error: undefined });
+    Object.assign(job, {
+      transport: 'shared-feishu-app',
+      status: '已发送',
+      messageId: 'om_retried',
+      error: undefined,
+    });
   });
   await page.clock.fastForward(6000);
   await expect(result.getByText('回执 om_retried', { exact: false })).toBeVisible();
+  await expect(result.getByRole('status')).toHaveText('补发已获飞书回执');
+  await expect(result).toContainText('尚未确认已读');
+  await expect(result).toContainText('思念GEA-测试');
   await expect(result.getByText('待核实人 · 待核实')).toBeVisible();
+  await expect(result.getByText('没有回执人 · 待核实')).toBeVisible();
   await expect(recipients).toContainText('发送失败人');
 });
 

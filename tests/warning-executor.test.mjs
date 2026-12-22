@@ -110,6 +110,22 @@ test('XXL-JOB registration, ownership, duplicate triggers and client receipts', 
       assert.equal(rejected.body.ok, false);
       assert.equal(rejected.body.reason, who === 'denied' ? 'AGENT_ACCESS_DENIED' : undefined);
     }
+    const receiptId = 'c'.repeat(32);
+    const lookup = await client({ operation: 'feishu-status', receiptIds: [receiptId] });
+    assert.equal(lookup.status, 200);
+    assert.deepEqual(lookup.body.value.receipts, { [receiptId]: null });
+    assert.equal(
+      (await client({ operation: 'feishu-status', receiptIds: ['../invalid'] })).status,
+      400,
+    );
+    assert.equal(
+      (await client({ operation: 'feishu-status', receiptIds: Array(51).fill(receiptId) })).status,
+      400,
+    );
+    assert.equal(
+      (await client({ operation: 'feishu-status', receiptIds: [receiptId] }, 'denied')).status,
+      403,
+    );
     assert.equal(jobs.length, 0);
     assert.equal(registrations[0].registryKey, 'gea-warning-executor');
     const data = {

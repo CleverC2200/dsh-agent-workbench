@@ -81,7 +81,7 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
   };
-  async function admin(path, data) {
+  async function admin(path, data, refreshed = false) {
     if (!cookie) {
       const r = await fetchImpl(config.adminUrl + '/login', {
         method: 'POST',
@@ -103,6 +103,12 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
     });
     if (r.status === 302 || !r.headers.get('content-type')?.includes('json')) {
       cookie = '';
+      if (
+        !refreshed &&
+        ['/jobinfo/pageList', '/jobgroup/pageList', '/joblog/pageList'].includes(path) &&
+        (r.status === 302 || r.headers.get('content-type')?.includes('text/html'))
+      )
+        return admin(path, data, true);
       invalid('调度中心会话失效，请重试', 503);
     }
     const body = await r.json();
@@ -335,8 +341,26 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
     )
       return sapProxy(req, input);
     const owner = await identity(req);
-    if (input.operation === 'feishu-status')
-      return { enabled: feishu.configured(), appId: feishu.appId };
+    if (input.operation === 'feishu-status') {
+      const status = { enabled: feishu.configured(), appId: feishu.appId };
+      if (input.receiptIds !== undefined) {
+        if (
+          !Array.isArray(input.receiptIds) ||
+          input.receiptIds.length > 50 ||
+          !input.receiptIds.every((id) => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id))
+        )
+          invalid('预警回执编号无效');
+        status.receipts = Object.fromEntries(
+          await Promise.all(
+            [...new Set(input.receiptIds)].map(async (id) => [
+              id,
+              await feishu.receipt(owner.key, id),
+            ]),
+          ),
+        );
+      }
+      return status;
+    }
     if (input.operation === 'feishu-recipient') {
       const username = input.username === 'self' ? owner.username : input.username;
       const person = await recipient(req, username);
@@ -361,7 +385,16 @@ export function createWarningExecutor(config, fetchImpl = fetch) {
         JSON.stringify(input.card).length > 100000
       )
         invalid('飞书预警通知参数无效');
-      const jobs = await ownedJobs(owner);
+      let jobs;
+      try {
+        jobs = await ownedJobs(owner);
+      } catch {
+        return {
+          ok: false,
+          unknown: false,
+          error: '无法向调度中心核对任务归属，未提交飞书，请稍后重试',
+        };
+      }
       if (!jobs.some((j) => decode(j.executorParam)?.taskId === input.taskId))
         invalid('预警任务不属于当前用户', 403);
       try {
