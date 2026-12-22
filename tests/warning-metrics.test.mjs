@@ -62,13 +62,16 @@ test('base-specific current stock keeps its own exclusions as a separate fixed s
 });
 
 test('every selectable workbook record resolves without a second module choice', () => {
-  assert.equal(warningMetricNames.length, 161);
-  assert.equal(new Set(warningMetricNames).size, 161);
+  assert.equal(warningMetricNames.length, 163);
+  assert.equal(new Set(warningMetricNames).size, 163);
   for (const name of warningMetricNames) {
     const metric = warningMetricInfo(name);
     assert.equal(metric.status, 'available', name);
     assert.equal(metric.selectionName, name);
-    assert.equal(metric.version, 'V0.6');
+    assert.equal(
+      metric.version,
+      ['60天以上库存占比', '60天以上大日期库存量'].includes(name) ? 'V0.4' : 'V0.6',
+    );
   }
 });
 

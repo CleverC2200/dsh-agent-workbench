@@ -151,7 +151,9 @@
     "AI预测采用率": "core-v0.6-row-153",
     "AI预测准确率": "core-v0.6-row-154",
     "年度计划执行率": "core-v0.6-row-155",
-    "生产规划达成率": "core-v0.6-row-156"
+    "生产规划达成率": "core-v0.6-row-156",
+    "60天以上库存占比": "core-v0.4-row-172",
+    "60天以上大日期库存量": "core-v0.4-row-173"
   },
   "records": [
     {
@@ -3212,6 +3214,50 @@
       "recordId": "core-v0.6-row-162",
       "selectionName": "当前订单量（基地库存）",
       "standardDimensions": "基地-品类（新版）-系列-物料组-sku, 品类（新版）-系列-物料组-sku, 分仓-品类（新版）-系列-物料组-sku"
+    },
+    {
+      "name": "60天以上库存占比",
+      "primaryModule": "库存管理",
+      "module": "基地库存",
+      "exclusions": "五基地（郑州、遂平、华东、华南、西南），含成都 A170。沿用基地仓库存排除规则，剔除濮阳、零库存、19 开头编码、中试、品名含 C、饺鲜说和满嘴鲜。",
+      "definition": "按基地统计货龄满 60 天的库存占比，含第 60 天。",
+      "formula": "货龄≥60天库存量 ÷ 同口径当前库存总量 × 100%",
+      "unit": "%",
+      "direction": "越低越好",
+      "measureRules": "健康 < 2%，严重 > 4%，其余预警",
+      "dimensions": "基地",
+      "timeBasis": "上海时间前一自然日库存快照，库存总量非正或缺数时不判健康。",
+      "aliases": "",
+      "sheet": "核心指标问数V0.4",
+      "row": 172,
+      "recordId": "core-v0.4-row-172",
+      "selectionName": "60天以上库存占比",
+      "standardDimensions": "基地",
+      "source": "产销协同数据指标 · 核心指标问数V0.4",
+      "version": "V0.4",
+      "inventoryAge": true
+    },
+    {
+      "name": "60天以上大日期库存量",
+      "primaryModule": "库存管理",
+      "module": "基地库存",
+      "exclusions": "五基地（郑州、遂平、华东、华南、西南），含成都 A170。沿用基地仓库存排除规则，剔除濮阳、零库存、19 开头编码、中试、品名含 C、饺鲜说和满嘴鲜。",
+      "definition": "按基地统计货龄满 60 天的库存件数，含第 60 天。",
+      "formula": "货龄≥60天的批次库存量之和",
+      "unit": "件",
+      "direction": "越低越好",
+      "measureRules": "健康 < 当前库存×2%，严重 > 当前库存×4%，其余预警",
+      "dimensions": "基地",
+      "timeBasis": "上海时间前一自然日库存快照，库存总量非正或缺数时不判健康。",
+      "aliases": "",
+      "sheet": "核心指标问数V0.4",
+      "row": 173,
+      "recordId": "core-v0.4-row-173",
+      "selectionName": "60天以上大日期库存量",
+      "standardDimensions": "基地",
+      "source": "产销协同数据指标 · 核心指标问数V0.4",
+      "version": "V0.4",
+      "inventoryAge": true
     }
   ]
 }

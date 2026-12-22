@@ -192,7 +192,12 @@ async function setup(
               });
             }
             if (path.endsWith('/warning/storage')) {
-              if (authority && ['warning-access', 'warning-measure'].includes(body.operation))
+              if (
+                authority &&
+                ['warning-access', 'warning-measure', 'warning-inventory-age'].includes(
+                  body.operation,
+                )
+              )
                 return Response.json({ ok: true, value: authority(body) });
               if (body.operation === 'scope-directory')
                 return Response.json({
@@ -1585,3 +1590,37 @@ test('正式桥接按会话核验证据，缺数继续、异常合并、权限�
   assert.equal(calls, 4);
   assert.equal(f.calls.filter((c) => c.body.operation === 'feishu-send').length, 1);
 });
+
+for (const metric of ['60天以上库存占比', '60天以上大日期库存量']) {
+  test(metric + '使用受权基地快照，保留缺值并按原始数量判级，不重复写入', async (t) => {
+    const rows = [
+      { base: '华南', total: 1000000, qty: 19999, share: 0.02 },
+      { base: '西南', total: 1000000, qty: 40001, share: 0.04 },
+      { base: '郑州', total: 500, qty: 15, share: 0.03 },
+      { base: '遂平', total: 0, qty: 0, share: null },
+      { base: '华东', total: 100, qty: null, share: null },
+    ];
+    let count = 0;
+    const f = await setup(t, {
+      initialScope: '基地',
+      metric,
+      notifyStrategy: 'specified',
+      authority(input) {
+        assert.deepEqual(input, { operation: 'warning-inventory-age', operator: status.user.id });
+        count++;
+        return { date: '2026-12-21', queryRef: 'test', rows };
+      },
+    });
+    const result = await f.service.runTask('task', 'day');
+    assert.equal(result.status, '部分成功');
+    assert.equal((await f.service.runTask('task', 'day')).id, result.id);
+    assert.equal(count, 1);
+    assert.equal(f.state().events.length, 2);
+    assert.equal(f.state().events.find((e) => e.scope === '西南').level, '严重');
+    const event = f.state().events.find((e) => e.scope === '郑州');
+    assert.equal(event.level, '预警');
+    assert.equal(event.value, metric.endsWith('占比') ? 3 : 15);
+    assert.equal(event.notifications.length, 1);
+    assert.ok(!f.calls.some((c) => c.path === 'detection-prompt'));
+  });
+}
