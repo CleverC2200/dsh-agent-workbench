@@ -57,14 +57,13 @@ test('the actual age query rolls both named branches into southwest before scope
     db.exec(`CREATE TABLE agents_scm_inventory_sku_data_d(warehouseid,month_date,warehouse_classify,warehouse_classify_name,belong_base);
       CREATE TABLE dwd_scm_material_age_his(dt,warehouseid,belong_base,material_code,inv_qty,age_days);
       CREATE TABLE dim_bas_warehouse(warehouse_id,warehouse_classify,warehouse_classify_name);
-      CREATE TABLE agents_scm_material_in_out_summary_d(material_code,product_categ_name,material_group_name);
+      CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,product_categ,product_categ_name,material_group,material_group_name);
       CREATE TABLE agents_scm_stock_detail_d(material_code,product_item,the_date,belong_base,current_stock,current_stock_60);
       INSERT INTO agents_scm_stock_detail_d VALUES
       ('S','水饺','2026-10-31','西南',100,20),
       ('S','水饺','2026-10-31','成都分仓',50,5),
       ('S','水饺','2026-10-31','上海分仓',50,0),
       ('S','水饺','2026-10-31',NULL,100,0);
-      CREATE TABLE agents_order_execute_isontime_mi(new_material_code,pinxiang,fromorderno_month);
       INSERT INTO dim_bas_warehouse VALUES('W','02','工厂外租库');
       INSERT INTO dwd_scm_material_age_his VALUES
       ('20261031','W','西南','S',20,60),('20261031','W','西南','S',80,0),
@@ -75,9 +74,6 @@ test('the actual age query rolls both named branches into southwest before scope
     const rows = db.prepare(workbenchQueries.ages.sql).all({
       gea_p900: '西南',
       gea_p1: '20261031',
-      gea_p4: '2026-10-31',
-      gea_p5: '2026-10-01',
-      gea_p6: '2026-11-01',
     });
     assert.equal(rows.length, 1);
     assert.equal(rows[0].base, '西南');
@@ -87,9 +83,6 @@ test('the actual age query rolls both named branches into southwest before scope
     const all = db.prepare(workbenchQueries.ages.sql).all({
       gea_p900: '',
       gea_p1: '20261031',
-      gea_p4: '2026-10-31',
-      gea_p5: '2026-10-01',
-      gea_p6: '2026-11-01',
     });
     assert.equal(
       all.find((r) => r.base === null).stock_qty,
@@ -103,9 +96,6 @@ test('the actual age query rolls both named branches into southwest before scope
     const mapped = db.prepare(workbenchQueries.ages.sql).all({
       gea_p900: '',
       gea_p1: '20261031',
-      gea_p4: '2026-10-31',
-      gea_p5: '2026-10-01',
-      gea_p6: '2026-11-01',
     });
     assert.equal(mapped.find((r) => r.sku === 'K').base, '郑州');
     assert.equal(

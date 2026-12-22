@@ -9,7 +9,11 @@ import {
 test('execution membership preserves one business item per execution/SKU and does not multiply split rows', () => {
   const db = new DatabaseSync(':memory:');
   try {
-    db.exec(`CREATE TABLE agents_scm_execute_detail_hourly_d(
+    db.exec(`CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,product_categ,product_categ_name,material_group,material_group_name);
+    INSERT INTO agents_dim_material_prod_sales_info_d VALUES
+      ('SKU1','A','水饺','101','手工水饺'),('SKU1','A','水饺','102','小水饺'),
+      ('SKU2','B','汤圆','103','黑芝麻汤圆'),('SKU2','C','汤圆','103','黑芝麻汤圆');
+    CREATE TABLE agents_scm_execute_detail_hourly_d(
       cust_order_no,cust_code,material_code,executeorderno,belong_base,detailstatus,is_stat,product_item
     );
     CREATE TABLE agents_scm_execute_detail_d AS SELECT * FROM agents_scm_execute_detail_hourly_d;
@@ -34,7 +38,8 @@ test('execution membership preserves one business item per execution/SKU and doe
     assert.equal(selected.find((row) => row.cust_order_no === 'O2').product_item, null);
     assert.equal(selected.find((row) => row.cust_order_no === 'O3').product_item, null);
     assert.equal(read('').length, 5);
-    assert.match(ontimeSql, /LENGTH\(COALESCE\(h\.product_item/);
+    assert.match(ontimeSql, /LENGTH\(COALESCE\(d\.item/);
+    assert.match(ontimeSql, /product_categ_name/);
     assert.doesNotMatch(ontimeSql, /material_group_name/);
   } finally {
     db.close();

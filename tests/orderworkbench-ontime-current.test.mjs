@@ -26,7 +26,10 @@ test('execution arrival cohort, all exclusions, missing evidence and summary par
       'executeorderno,cust_code,update_time,lastshipmenttime,gpsisinraildate_to,arriveconfirm_time,requireddeliverytimebak,requireddeliverytime,expected_deliv_time,is_dispatch,region_name,province_region_name,timeout_code,is_virtual_odo,vehicle_type,vehicle_type_name,deliver_wh,receive_wh,cust_type'.split(
         ',',
       );
-    db.exec(`CREATE TABLE agents_scm_order_trace_final_di(${fields.join(',')});
+    db.exec(`CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,product_categ,product_categ_name,material_group,material_group_name);
+      INSERT INTO agents_dim_material_prod_sales_info_d VALUES
+        ('S','C','sales','G1','group1'),('T','C','sales','G2','group2');
+    CREATE TABLE agents_scm_order_trace_final_di(${fields.join(',')});
       CREATE TABLE agents_scm_execute_detail_hourly_d(cust_order_no,cust_code,material_code,executeorderno,belong_base,detailstatus,is_stat,product_item,is_virtual);
       CREATE TABLE agents_scm_execute_detail_d AS SELECT * FROM agents_scm_execute_detail_hourly_d;
       CREATE TABLE dim_bas_warehouse(warehouse_id,warehouse_classify,warehouse_classify_name);
@@ -139,6 +142,9 @@ test('execution arrival cohort, all exclusions, missing evidence and summary par
     assert.equal(result.find((r) => r.order_no === 'E-warehouse-fallback').ontime, 1);
     assert.equal(result.find((r) => r.order_no === 'E-class-conflict').invalid, 1);
     const packed = db.prepare(translate(ontimeSummarySql)).all(params);
+    const memberships = packed.flatMap((row) => JSON.parse(row.packed_orders));
+    assert.ok(memberships.every((row) => row.includes('5:sales5:sales')));
+    assert.ok(memberships.every((row) => !/dumplings|buns|group1|group2/.test(row)));
     assert.equal(
       packed.reduce((n, r) => n + JSON.parse(r.packed_orders).length, 0),
       12,

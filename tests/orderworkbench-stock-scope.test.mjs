@@ -26,12 +26,14 @@ function fixture() {
     belong_base,material_code,product_item,material_name,the_date,current_stock,current_stock_60,available_stock,
     main_sales_plan_v1,main_sales_plan_adj,roll_sales_plan,next_month_sales_plan,
     transfer_out_plan_v1,transfer_out_plan_adj,transfer_out_plan_roll,next_month_out_plan);
-    CREATE TABLE agents_scm_material_in_out_summary_d(material_code,product_categ_name,material_group_name);
+    CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,product_categ,product_categ_name,material_group,material_group_name);
+    INSERT INTO agents_dim_material_prod_sales_info_d VALUES ('shared','C','食品','G','水饺');
     CREATE TABLE agents_dim_mark_xilie_d(product_item,series,series_sort);
     INSERT INTO agents_dim_mark_xilie_d VALUES ('节点','<=初版',14),('节点','<=纠偏',20),('节点','<=滚动',28);
     CREATE TABLE agents_scm_execute_detail_d(belong_base,material_code,director,product_item,header_addtime,executeorderno,cust_code,order_close_time);
     CREATE TABLE agents_scm_execute_detail_hourly_d(belong_base,material_code,director,product_item,header_addtime);
-    CREATE TABLE agents_order_execute_isontime_mi(belong_base,new_material_code,pinxiang,fromorderno_month);
+    CREATE TABLE agents_order_execute_isontime_mi(belong_base,new_material_code,pinxiang,fromorderno_month,
+      fromorderno,cust_code,new_material_name,need_qty_origin,qtyshipped,executeorderno,exp_flag,order_qty_origin,pickup_point_kpi,product_categ_name);
     CREATE TABLE agents_scm_order_trace_final_di(executeorderno,cust_code,lastshipmenttime,update_time,load_time);`);
   const insert = db.prepare(
     'INSERT INTO agents_scm_stock_detail_d VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -300,4 +302,43 @@ test('a failed cancellation query does not hide the independently readable amend
   assert.equal(retried, true, JSON.stringify(recovered.periods.month.sections));
   assert.equal(recovered.periods.month.metrics['作废率'].value, 10);
   assert.equal(recovered.periods.month.metrics['改单率'].value, 10);
+});
+
+test('SKU pages use the same sales category and item for orders, stock and age without duplicate keys', (t) => {
+  const db = fixture();
+  t.after(() => db.close());
+  db.function('GREATEST', { varargs: true }, (...values) => Math.max(...values));
+  db.function('LEAST', { varargs: true }, (...values) => Math.min(...values));
+  db.exec(`INSERT INTO agents_order_execute_isontime_mi VALUES
+    ('郑州','shared','旧标签','2026-10-31','O','C','产品',20,15,'E','否',20,'郑州','旧类');
+    INSERT INTO agents_dim_material_prod_sales_info_d VALUES ('shared','C','食品','G','水饺');
+    UPDATE agents_dim_material_prod_sales_info_d SET material_group_name='新组';`);
+  const config = JSON.parse(
+    readFileSync(assetUrl('business/inventory-orderworkbench/sql.config.json'), 'utf8'),
+  );
+  const query = (id, category = '食品') => {
+    const sql = config.queries['workbench.' + id].request.sql;
+    const params = {
+      gea_p1: '2026-10-31',
+      gea_p2: '2026-11-01',
+      gea_p709: '2026-11-01',
+      gea_p900: '郑州',
+      gea_p705: '20261031',
+      gea_p706: category,
+      gea_p707: 20,
+      gea_p708: 0,
+      gea_p1001: 200,
+      gea_p1002: 0,
+    };
+    return db
+      .prepare(sql)
+      .all(Object.fromEntries(Object.entries(params).filter(([key]) => sql.includes(':' + key))));
+  };
+  assert.equal(query('sku.keys.count')[0].total, 1);
+  assert.equal(query('sku.keys', '旧标签').length, 0);
+  for (const part of ['orders', 'stock', 'ages']) {
+    assert.equal(query(part + '.page.count')[0].total, 1);
+    const [row] = query(part + '.page');
+    assert.deepEqual([row.sku, row.category, row.item], ['shared', '食品', '食品']);
+  }
 });

@@ -11,7 +11,8 @@ import {
 test('daily history survives an empty hourly refresh and hourly exclusions suppress the entire stale execution', () => {
   const db = new DatabaseSync(':memory:');
   try {
-    db.exec(`CREATE TABLE agents_scm_execute_detail_d(
+    db.exec(`CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,product_categ,product_categ_name,material_group,material_group_name);
+    CREATE TABLE agents_scm_execute_detail_d(
       cust_code,cust_order_no,executeorderno,belong_base,material_code,detailstatus,is_stat,
       product_item,region_name,province_region_name,cust_name,header_addtime,
       requireddeliverytime,orderstatus,canceltime,custchangetime

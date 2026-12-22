@@ -144,11 +144,8 @@ test('stock and aged quantities share the published stock population and missing
   assert.match(workbenchQueries.ages.sql, /SUM\(b.inv_qty\) AS stock_qty/);
   assert.match(workbenchQueries.ages.sql, /COUNT\(current_stock_60\)<>COUNT\(\*\)/);
   assert.doesNotMatch(workbenchQueries.ages.sql, /dwd_scm_material_age_his|snapshot_warehouse/);
-  assert.match(
-    workbenchQueries.ages.sql,
-    /MAX\(s.names\)>1 THEN NULL ELSE COALESCE\(MAX\(s.item\),MAX\(m.item\)\)/,
-  );
-  assert.doesNotMatch(workbenchQueries.ages.sql, /MAX\(d.item\) AS item/);
+  assert.match(workbenchQueries.ages.sql, /MAX\(d.item\) AS item/);
+  assert.doesNotMatch(workbenchQueries.ages.sql, /product_item|pinxiang/);
   assert.equal(workbenchQueries.ages.scoped, true);
   assert.match(
     workbenchQueries.ages.sql,
@@ -347,7 +344,7 @@ test('unmapped dimensions retain a field-specific hover explanation', () => {
       header: '品项',
       dimension: 'item-performance',
     }),
-    /product_item.*pinxiang/,
+    /agents_dim_material_prod_sales_info_d.*product_categ_name/,
   );
   assert.match(
     workbenchCellMissingReason(facts, {

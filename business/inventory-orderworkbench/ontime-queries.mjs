@@ -1,3 +1,4 @@
+import { salesProductsSql } from './sales-products.mjs';
 import { provinceWindows, inProvinceMonths } from './period-summary-contract.mjs';
 export const ontimeMetricContract = {
   version: 'execution-arrival-18-12-complete-v1',
@@ -86,7 +87,7 @@ export function createOntimeQueries(productsSql, executionRows) {
         ON candidates.executeorderno=history.executeorderno AND candidates.cust_code=history.cust_code
       GROUP BY history.executeorderno,history.cust_code`,
   );
-  const members = ['h.belong_base', 'd.product_categ_name', 'h.product_item', 'h.material_code'];
+  const members = ['h.belong_base', 'd.category', 'd.item', 'h.material_code'];
 
   const arrivals = `SELECT t.executeorderno,t.cust_code,t.arrived AS arrival_date,
     CASE WHEN t.invalid_scope=0 AND t.arrived<t.known_deadline THEN 1
@@ -120,8 +121,7 @@ export function createOntimeQueries(productsSql, executionRows) {
     ON a.executeorderno=h.executeorderno AND a.cust_code=h.cust_code
     INNER JOIN (SELECT executeorderno,cust_code FROM ontime_products GROUP BY executeorderno,cust_code
       HAVING MAX(virtual_excluded)=0) eligible ON eligible.executeorderno=h.executeorderno AND eligible.cust_code=h.cust_code
-    LEFT JOIN (SELECT material_code,CASE WHEN COUNT(DISTINCT product_categ_name)=1 THEN MAX(product_categ_name) END AS product_categ_name
-      FROM agents_scm_material_in_out_summary_d GROUP BY material_code) d ON d.material_code=h.material_code`;
+    LEFT JOIN (${salesProductsSql}) d ON d.sku=h.material_code`;
   const windows = Array.from({ length: 6 }, (_, index) => ({
     index,
     start: ':gea_p' + (810 + index * 3),

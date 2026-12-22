@@ -7,7 +7,7 @@ const { readOrderMetric, metricCalculationVersion } = await import(
   assetUrl('business/inventory-orderworkbench/metric-runtime.mjs')
 );
 
-test('base-only groups retain quantities and pending without global director attribution reads', async () => {
+test('base-only groups skip attribution reads and sales groups preserve quantities and pending', async () => {
   const config = JSON.parse(
     readFileSync(assetPath('business/inventory-orderworkbench/sql.config.json'), 'utf8'),
   );
@@ -51,25 +51,47 @@ test('base-only groups retain quantities and pending without global director att
     },
   ];
   const values = [];
-  for (const view of ['summary', 'groups']) {
-    const calls = [];
+  const products = [
+    ['M1', 'C1', '水饺', 'G1', '手工水饺'],
+    ['M1', 'C1', ' 水饺 ', 'G3', '小水饺'],
+    ['M2', 'C1', '水饺', 'G2', '煎饺'],
+  ].map(
+    ([material_code, product_categ, product_categ_name, material_group, material_group_name]) => ({
+      material_code,
+      product_categ,
+      product_categ_name,
+      material_group,
+      material_group_name,
+    }),
+  );
+  for (const dimensions of [null, ['base'], ['item'], ['category', 'item']]) {
+    const sales = dimensions?.includes('item');
     const input = {
       metric: '改单率',
       start: '2026-11-01',
       endExclusive: '2026-11-17',
-      view,
-      ...(view === 'groups' ? { dimensions: ['base'] } : {}),
+      view: dimensions ? 'groups' : 'summary',
+      ...(dimensions ? { dimensions } : {}),
     };
     const executor = createCubeMetricExecutor(config, input, {
       signal: new AbortController().signal,
       now: new Date('2026-11-17T05:00:00Z'),
       call: async (_name, args) => {
         const q = args.queries[0].query;
-        calls.push(q);
         const source = q.dimensions[0].split('.')[0];
-        const data = source === 'agents_scm_execute_detail_d' ? rows : [];
-        assert.ok(source !== 'agents_scm_execute_detail_hourly_d');
-        if (source === 'agents_scm_execute_detail_d') assert.ok(q.filters.length > 0);
+        const data =
+          source === 'agents_scm_execute_detail_d'
+            ? rows
+            : source === 'agents_dim_material_prod_sales_info_d'
+              ? products
+              : [];
+        if (source === 'agents_dim_material_prod_sales_info_d')
+          assert.ok(q.dimensions.every((field) => !field.includes('material_group')));
+        if (!sales) {
+          assert.ok(source !== 'agents_scm_execute_detail_hourly_d');
+          assert.ok(source !== 'agents_dim_material_prod_sales_info_d');
+          if (source === 'agents_scm_execute_detail_d') assert.ok(q.filters.length > 0);
+        }
         const result = data.map((row) =>
           Object.fromEntries([
             ...q.dimensions.map((m) => [m, row[m.split('.')[1]] ?? null]),
@@ -94,7 +116,14 @@ test('base-only groups retain quantities and pending without global director att
         now: new Date('2026-11-17T05:00:00Z'),
       });
       values.push(result.current);
-      if (view === 'groups') assert.equal(result.groups.rows.length, 2);
+      if (dimensions) assert.equal(result.groups.rows.length, sales ? 1 : 2);
+      if (sales) {
+        const group = result.groups.rows.find((row) => row.item === '水饺');
+        assert.equal(group.current.numerator, 130);
+        assert.equal(group.current.denominator, 150);
+        if (dimensions.includes('category')) assert.equal(group.category, '水饺');
+        assert.equal(result.groups.reconciliation.matches, true);
+      }
     } finally {
       executor.close();
     }

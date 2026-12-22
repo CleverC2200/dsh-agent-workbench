@@ -61,19 +61,14 @@ const ownerCtes = `director_members AS (${parts.directorSources}),director_owner
   SELECT belong_base AS base,material_code AS sku,MIN(director) AS director,
     COUNT(DISTINCT director) AS names FROM director_members GROUP BY belong_base,material_code
 ),period_members AS (
-  SELECT DISTINCT rw.period_index,d.belong_base AS base,d.material_code AS sku,
-    NULLIF(TRIM(d.director),'') AS director,NULLIF(TRIM(d.product_item),'') AS item
+  SELECT DISTINCT rw.period_index,d.belong_base AS base,d.material_code AS sku
   FROM (${attributionSource}) d INNER JOIN report_windows rw
     ON rw.enabled=TRUE AND d.attribution_date>=rw.start_date AND d.attribution_date<rw.end_date
   WHERE (:gea_p900='' OR d.belong_base=:gea_p900) AND NULLIF(TRIM(d.material_code),'') IS NOT NULL
 ),period_owners AS (
-  SELECT p.period_index,p.base,p.sku,MAX(g.director) AS director,COALESCE(MAX(g.names),0) AS names,
-    CASE WHEN COUNT(DISTINCT p.item)=1 THEN MAX(p.item) END AS item,COUNT(DISTINCT p.item) AS items
+  SELECT p.period_index,p.base,p.sku,MAX(g.director) AS director,COALESCE(MAX(g.names),0) AS names
   FROM period_members p LEFT JOIN director_owners g ON g.base=p.base AND g.sku=${parts.directorSku('p.base', 'p.sku')}
   WHERE NULLIF(TRIM(p.base),'') IS NOT NULL GROUP BY p.period_index,p.base,p.sku
-),period_items AS (
-  SELECT period_index,sku,CASE WHEN COUNT(DISTINCT item)=1 THEN MAX(item) END AS item,
-    COUNT(DISTINCT item) AS names FROM period_members GROUP BY period_index,sku
 )`;
 
 function periodOrders() {
@@ -143,41 +138,10 @@ function periodAges() {
   sql = replace(sql, 'b.dt=:gea_p1', `b.dt IN (${list('age')})`);
   sql = replace(
     sql,
-    'SELECT material_code AS sku,\n        COUNT',
-    'SELECT the_date AS snapshot_date,material_code AS sku,\n        COUNT',
-  );
-  sql = replace(
-    sql,
-    'WHERE the_date=:gea_p4 GROUP BY material_code',
-    `WHERE the_date IN (${list('ageDate')}) GROUP BY the_date,material_code`,
-  );
-  sql = replace(
-    sql,
-    's ON s.sku=b.material_code',
-    "s ON s.sku=b.material_code AND REPLACE(s.snapshot_date,'-','')=b.dt",
-  );
-  sql = replace(
-    sql,
-    'SELECT new_material_code AS sku,',
-    'SELECT sw.age_day AS mapping_date,new_material_code AS sku,',
-  );
-  sql = replace(
-    sql,
-    'FROM agents_order_execute_isontime_mi WHERE fromorderno_month>=:gea_p5 AND fromorderno_month<:gea_p6',
-    'FROM agents_order_execute_isontime_mi INNER JOIN snapshot_windows sw ON fromorderno_month>=sw.mapping_start AND fromorderno_month<sw.mapping_end',
-  );
-  sql = replace(
-    sql,
-    'GROUP BY new_material_code) m ON m.sku=b.material_code',
-    'GROUP BY sw.age_day,new_material_code) m ON m.sku=b.material_code AND m.mapping_date=b.dt',
-  );
-  sql = replace(
-    sql,
     `GROUP BY ${parts.ageBase},b.material_code`,
     `GROUP BY b.dt,${parts.ageBase},b.material_code`,
   );
   return {
-    ctes: `snapshot_windows AS (SELECT DISTINCT age_day,mapping_start,mapping_end FROM report_windows WHERE enabled=TRUE AND age_day IS NOT NULL)`,
     sql: `SELECT rw.period_index,${workbenchQueries.ages.columns.map((column) => 'snapshot.' + column).join(',')} FROM (${sql}) snapshot
       INNER JOIN report_windows rw ON rw.enabled=TRUE AND snapshot.batch_date=rw.age_day`,
   };
@@ -290,7 +254,6 @@ export function addPeriodSummaryQuery(config, name, fields, group, columns) {
   const prefix = `WITH ${windowCte},${ownerCtes}${source.ctes ? ',' + source.ctes : ''} `;
   const sql = `SELECT q.period_index,${fields.join(',')} FROM (${source.sql}) q
     LEFT JOIN period_owners own ON own.period_index=q.period_index AND own.base=q.base AND own.sku=q.sku
-    LEFT JOIN period_items shared ON shared.period_index=q.period_index AND shared.sku=q.sku
     GROUP BY q.period_index,${group.join(',')}`;
   const periodColumns = ['period_index', ...columns];
   const packetColumns = ['packet_index', 'packet_count', 'packet_scope_total', 'packet_rows'];
@@ -303,9 +266,10 @@ export function addPeriodSummaryQuery(config, name, fields, group, columns) {
   if (name === 'orders') {
     const metadata = `SELECT period_index,base,sku,MIN(director_value) OVER (PARTITION BY period_index,base,sku) AS director,director_value,item_value FROM (
       SELECT DISTINCT rw.period_index,d.belong_base AS base,d.material_code AS sku,
-        g.director AS director_value,NULLIF(TRIM(d.product_item),'') AS item_value
+        g.director AS director_value,p.item AS item_value
       FROM (${attributionSource}) d INNER JOIN report_windows rw
         ON rw.enabled=TRUE AND d.attribution_date>=rw.director_start AND d.attribution_date<rw.end_date
+      LEFT JOIN (${parts.dictionary}) p ON p.sku=d.material_code
       LEFT JOIN director_members g ON g.belong_base=d.belong_base AND g.material_code=${parts.directorSku('d.belong_base', 'd.material_code')}
       WHERE (:gea_p900='' OR d.belong_base=:gea_p900) AND NULLIF(TRIM(d.belong_base),'') IS NOT NULL AND NULLIF(TRIM(d.material_code),'') IS NOT NULL
     ) members`;

@@ -13,7 +13,6 @@ import { defaultConfig, loadWorkbenchReport } from './report-source.js';
 import { metricSpecs } from './metric-definitions.mjs';
 import { metricSection, changeKinds } from './metric-sections.mjs';
 import {
-  dayOffset,
   computeWorkbenchMetrics,
   metricPeriodEnd,
   stockComponents,
@@ -127,14 +126,7 @@ export async function readDrillSource(spec, metric, province, base, signal, opti
       const day = dates[0].day;
       if (day == null) return [];
       if (!/^\d{8}$/.test(day)) throw Error('库存快照日期无效');
-      const snapshot = day.slice(0, 4) + '-' + day.slice(4, 6) + '-' + day.slice(6, 8);
-      params = {
-        report_base: values.report_base,
-        start: day,
-        snapshot,
-        mapping_start: snapshot.slice(0, 7) + '-01',
-        mapping_end: dayOffset(snapshot, 1),
-      };
+      params = { report_base: values.report_base, start: day };
     }
     const packets = await read('workbench.drill.' + (scoped ? 'province' : id), {
       ...params,

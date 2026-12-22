@@ -792,13 +792,9 @@ export async function loadWorkbenchReport(start, end, signal, options = {}) {
                 throw Object.assign(Error('快照日期无效'), {
                   code: 'INVALID_SNAPSHOT',
                 });
-              const snapshot = `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`;
               return readBatchSnapshot(
                 {
                   start: raw,
-                  snapshot,
-                  mapping_start: snapshot.slice(0, 7) + '-01',
-                  mapping_end: dayOffset(snapshot, 1),
                   ...(options.summary ? { period_start: spec.start, period_end: spec.end } : {}),
                 },
                 priority,
@@ -1037,7 +1033,6 @@ export async function loadWorkbenchSkuPage(
   );
   const raw = dates.rows[0]?.day ?? '';
   if (raw && !/^\d{8}$/.test(raw)) throw Error('INVALID_SNAPSHOT');
-  const snapshot = raw ? `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}` : start;
   const values = {
     start,
     end_exclusive: end,
@@ -1048,9 +1043,6 @@ export async function loadWorkbenchSkuPage(
     owner_start: start,
     owner_end: end,
     batch_start: raw || '00000000',
-    snapshot,
-    mapping_start: snapshot.slice(0, 7) + '-01',
-    mapping_end: dayOffset(snapshot, 1),
     category,
     page_size: 20,
     offset: page * 20,

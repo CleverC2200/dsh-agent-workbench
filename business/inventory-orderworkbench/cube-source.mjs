@@ -6,10 +6,11 @@ const trace = 'agents_scm_order_trace_final_di';
 const stock = 'agents_scm_stock_detail_d';
 const orders = 'agents_order_execute_isontime_mi';
 const warehouse = 'agents_scm_material_in_out_summary_d';
+const products = 'agents_dim_material_prod_sales_info_d';
 const classification = 'dim_bas_warehouse';
 const policy = 'agents_dim_mark_xilie_d';
 const executionFields =
-  'cust_code cust_order_no executeorderno executeorderlineno material_code belong_base region_name province_region_name cust_name header_addtime latestsendcardate orderstatus detailstatus canceltime change_order_qty dms_last_update_qty need_qty_origin createsource is_virtual timeout_code warehouseid receive_wh pickup_point warehouse_classify wms_close_time qtyshipped product_item director order_close_time is_short_transfer is_stat custchangetime'.split(
+  'cust_code cust_order_no executeorderno executeorderlineno material_code belong_base region_name province_region_name cust_name header_addtime latestsendcardate orderstatus detailstatus canceltime change_order_qty dms_last_update_qty need_qty_origin createsource is_virtual timeout_code warehouseid receive_wh pickup_point warehouse_classify wms_close_time qtyshipped director order_close_time is_short_transfer is_stat custchangetime'.split(
     ' ',
   );
 const traceFields =
@@ -17,7 +18,7 @@ const traceFields =
     ' ',
   );
 const stockFields =
-  'the_date belong_base material_code material_name product_item current_stock current_stock_60 available_stock main_sales_plan_v1 main_sales_plan_adj roll_sales_plan next_month_sales_plan transfer_out_plan_v1 transfer_out_plan_adj transfer_out_plan_roll next_month_out_plan'.split(
+  'the_date belong_base material_code material_name current_stock current_stock_60 available_stock main_sales_plan_v1 main_sales_plan_adj roll_sales_plan next_month_sales_plan transfer_out_plan_v1 transfer_out_plan_adj transfer_out_plan_roll next_month_out_plan'.split(
     ' ',
   );
 const orderFields =
@@ -30,10 +31,8 @@ const fields = {
   [trace]: traceFields,
   [stock]: stockFields,
   [orders]: orderFields,
-  [warehouse]:
-    'warehouseid pickup_point warehouse_classify material_code product_categ_name material_group_name'.split(
-      ' ',
-    ),
+  [warehouse]: ['warehouseid', 'pickup_point', 'warehouse_classify'],
+  [products]: ['material_code', 'product_categ', 'product_categ_name'],
   [classification]: ['warehouse_id', 'warehouse_classify', 'warehouse_classify_name'],
   [policy]: ['product_item', 'series', 'series_sort'],
 };
@@ -256,6 +255,7 @@ export function createCubeMetricExecutor(config, input, { call, signal, now = ne
     const ontime = metric === '准交率';
     const fulfillment = ['满足率', '订单满足率'].includes(metric);
     const amendment = metric === '改单率';
+    const baseOnly = amendment && input.dimensions?.length === 1 && input.dimensions[0] === 'base';
     if (amendment)
       await load(daily, [
         periodFilter(daily, 'order_close_time', start, end),
@@ -308,7 +308,6 @@ export function createCubeMetricExecutor(config, input, { call, signal, now = ne
                   'belong_base',
                   'detailstatus',
                   'is_stat',
-                  'product_item',
                   'is_virtual',
                 ]
               : fields[table];
@@ -374,17 +373,10 @@ export function createCubeMetricExecutor(config, input, { call, signal, now = ne
       loaded.add(stock);
     };
     await Promise.all([
-      ...(cancellations || ontime || inventory || grouped
-        ? [
-            load(
-              warehouse,
-              [],
-              cancellations || ontime
-                ? fields[warehouse]
-                : ['material_code', 'product_categ_name', 'material_group_name'],
-            ),
-          ]
+      ...(fulfillment || inventory || ontime || (grouped && !baseOnly)
+        ? [load(products, [], fields[products], { observations: false })]
         : []),
+      ...(cancellations || ontime ? [load(warehouse)] : []),
       ...(cancellations || ontime
         ? [load(classification, [], fields[classification], { observations: false })]
         : []),
@@ -398,19 +390,16 @@ export function createCubeMetricExecutor(config, input, { call, signal, now = ne
         : []),
     ]);
     if (grouped) {
-      const baseOnly =
-        amendment && input.dimensions?.length === 1 && input.dimensions[0] === 'base';
       const attributionFields = [
         'belong_base',
         'material_code',
         'director',
-        'product_item',
         'header_addtime',
         'order_close_time',
       ];
       await Promise.all(
         [daily, hourly].map(async (table, index) => {
-          const globalFields = ['belong_base', 'material_code', 'director', 'product_item'];
+          const globalFields = ['belong_base', 'material_code', 'director'];
           const globalRows = baseOnly ? [] : await reader.read(table, globalFields);
           calculation.table(
             index ? 'cube_global_hourly' : 'cube_global_daily',
@@ -433,7 +422,7 @@ export function createCubeMetricExecutor(config, input, { call, signal, now = ne
           );
         }),
       );
-      const stockColumns = ['belong_base', 'material_code', 'product_item', 'the_date'];
+      const stockColumns = ['belong_base', 'material_code', 'the_date'];
       const stockRows = baseOnly
         ? []
         : await reader.read(stock, stockColumns, [
@@ -441,7 +430,7 @@ export function createCubeMetricExecutor(config, input, { call, signal, now = ne
             { member: stock + '.the_date', operator: 'lt', values: [end] },
           ]);
       calculation.table('cube_attribution_stock', stockColumns, stockRows);
-      const orderColumns = ['belong_base', 'new_material_code', 'pinxiang', 'fromorderno_month'];
+      const orderColumns = ['belong_base', 'new_material_code', 'fromorderno_month'];
       const orderRows = baseOnly
         ? []
         : await reader.read(orders, orderColumns, [

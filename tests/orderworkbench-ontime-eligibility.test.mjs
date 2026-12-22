@@ -27,7 +27,8 @@ test('on-time exclusions preserve arrived orders without shipment timestamps and
       ['only-close', '是', '华东', '', null],
     ])
       put.run(id, 'C', date, ship, date, date, null, date, date, date, dispatch, region, reason);
-    db.exec(`CREATE TABLE dim_bas_warehouse(warehouse_id,warehouse_classify);
+    db.exec(`CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,product_categ,product_categ_name,material_group,material_group_name);
+    CREATE TABLE dim_bas_warehouse(warehouse_id,warehouse_classify);
       CREATE TABLE agents_scm_material_in_out_summary_d(material_code,product_categ_name,warehouseid,pickup_point,warehouse_classify);
       ALTER TABLE agents_scm_order_trace_final_di ADD COLUMN cust_type;
       ALTER TABLE agents_scm_order_trace_final_di ADD COLUMN is_virtual_odo;

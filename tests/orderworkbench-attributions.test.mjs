@@ -21,7 +21,11 @@ test('directors ignore business dates while item attribution stays period-scoped
       db.exec(
         `CREATE TABLE ${table}(belong_base,material_code,director,product_item,header_addtime)`,
       );
-    db.exec(`CREATE TABLE agents_scm_stock_detail_d(belong_base,material_code,product_item,the_date);
+    db.exec(`CREATE TABLE agents_dim_material_prod_sales_info_d(material_code,product_categ,product_categ_name,material_group,material_group_name);
+      INSERT INTO agents_dim_material_prod_sales_info_d VALUES
+        ('A','C1','销售休闲','1','组A'),('B','C2','水饺','2','组B'),('B','C2','汤圆','2','组B'),
+        ('C','C3','面点','3','组C'),('D','C4','馄饨','4','组D'),('E','C5','粽子','5','组E');
+      CREATE TABLE agents_scm_stock_detail_d(belong_base,material_code,product_item,the_date);
       CREATE TABLE agents_order_execute_isontime_mi(belong_base,new_material_code,pinxiang,fromorderno_month);
       INSERT INTO agents_scm_execute_detail_d VALUES
         ('华东','A','旧负责人','水饺','2026-09-10'),
@@ -80,7 +84,7 @@ test('directors ignore business dates while item attribution stays period-scoped
         rows: ['A', 'B', 'C', 'D', 'E', 'missing'].map((sku) => ({
           base: '华东',
           sku,
-          item: '物料组非品项',
+          item: null,
           stock_qty: 10,
           aged_qty: 2,
         })),
@@ -90,7 +94,7 @@ test('directors ignore business dates while item attribution stays period-scoped
     applyPeriodAttributions(sections, current);
     assert.deepEqual(
       sections[0].rows.map((r) => r.item),
-      ['休闲', null, '面点', '馄饨', '粽子', null],
+      ['销售休闲', null, '面点', '馄饨', '粽子', null],
     );
     assert.deepEqual(
       sections[0].rows.map((r) => r.names),
