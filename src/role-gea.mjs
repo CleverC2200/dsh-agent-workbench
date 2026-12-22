@@ -146,6 +146,8 @@ function mapMetric(m, reply, options, request) {
     outsideDirectory,
     queryRef: reply.queryRef,
     generation: reply.generation,
+    periodStart: reply.start,
+    triggerRule: `健康 ${op}${target}%，严重 ${op === '<' ? '>' : '<'}${boundary}%`,
     complete: true,
     unassigned,
     missingReason: unassigned.length

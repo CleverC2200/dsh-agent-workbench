@@ -177,3 +177,67 @@ test('同一路径可组合，跨路径和相似名称不能扩维，新版品�
   assert.deepEqual(scopes('基地 - 品类(新版)，品类、新版未知'), ['品类', '基地', '品类*基地']);
   assert.deepEqual(scopes('全国-基地,全国-品类'), ['品类', '基地']);
 });
+
+test('仅一个异常对象时沿用双栏明细，规则和分析只取已核验内容', () => {
+  const { input, result, evidence } = fixture([['预警', '健康', '暂无数据']]);
+  const metric = evidence.metrics[0];
+  metric.periodStart = '2026-12-01';
+  metric.triggerRule = '健康 >95%，严重 <90%';
+  metric.rows[0].analysis = '有 2 条订单待判定';
+  result.metrics[0].objects[0].analysis = '未经核实的归因';
+  for (const row of [metric.rows[0], result.metrics[0].objects[0]]) {
+    row.actualValue = 93.96;
+    row.targetOperator = '>';
+  }
+  const run = { roleResult: verifyRole(input, result, evidence), recipient: input.recipient };
+  compareRoleReadings(run, null);
+  const card = roleCard(run, '设置人甲');
+  assert.equal(card.header.title.content, '预警检测反馈｜品类0 · 指标0');
+  assert.equal(card.header.template, 'orange');
+  const fields = card.elements[0].fields;
+  assert.ok(fields.every((f) => f.is_short && f.text.tag === 'lark_md'));
+  assert.deepEqual(
+    fields.map((f) => f.text.content),
+    [
+      '**预警设置人**\n设置人甲',
+      '**当前指标**\n指标0 93.96%',
+      '**风险 / 状态**\n预警 / 活跃',
+      '**检测范围**\n品类',
+      '**统计期间**\n2026-12-01 至 2026-12-20（当月累计）',
+      '**数据截止**\n2026-12-20',
+      '**首次触发**\n2026-12-21 09:00:00',
+    ],
+  );
+  const body = card.elements[1].text.content;
+  assert.match(
+    body,
+    /触发规则.*健康 &gt;95%，严重 &lt;90%.*变化趋势.*首次.*分析线索 · 待核实.*有 2 条订单待判定/s,
+  );
+  assert.match(body, /比目标值低 1.04 个百分点/);
+  assert.match(JSON.stringify(card), /缺数对象 1 个/);
+  assert.doesNotMatch(JSON.stringify(card), /未经核实|undefined|品类1|品类2/);
+});
+test('同一指标多个异常对象继续合并为一张通知', () => {
+  const { input, result, evidence } = fixture([['严重', '预警']]);
+  const card = roleCard({ roleResult: verifyRole(input, result, evidence) });
+  assert.match(card.elements[0].text.content, /另有 1 条异常明细/);
+});
+test('连续异常保留首次触发，未授权的历史不带入时间或趋势', () => {
+  const reading = (time, value) => {
+    const { input, result, evidence } = fixture([['预警']]);
+    input.executionTime = time;
+    result.metrics[0].objects[0].actualValue = evidence.metrics[0].rows[0].actualValue = value;
+    return { roleResult: verifyRole(input, result, evidence), recipient: input.recipient };
+  };
+  const first = reading('2026-12-21T01:00:00Z', 92);
+  const next = reading('2026-12-22T01:00:00Z', 93.96);
+  compareRoleReadings(first, null);
+  compareRoleReadings(next, first);
+  const card = roleCard(next);
+  assert.match(card.elements[0].fields[6].text.content, /2026-12-21 09:00:00/);
+  assert.match(card.elements[1].text.content, /92% → 93.96% 较上次上升1.96 个百分点/);
+  compareRoleReadings(next, {});
+  const restricted = roleCard(next);
+  assert.match(restricted.elements[0].fields[6].text.content, /未记录/);
+  assert.doesNotMatch(JSON.stringify(restricted), /92%|2026-12-21 09:00:00/);
+});

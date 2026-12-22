@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { warningMetricInfo, warningScopeError } from '../business/shared/warning-metrics.mjs';
+import { warningTime, warningMetricValue } from '../business/shared/warning-format.mjs';
+import { warningFields, warningSections } from './feishu-warning-transport.mjs';
 import { scopeOptions } from './warning-scopes.mjs';
 
 export const roleUnavailable = '缺少接收人授权和问数证据接口，仅可保存配置，暂不能启用或推送';
@@ -193,6 +195,8 @@ export function verifyRole(input, result, evidence) {
       ...(proof.outsideDirectory ? { outsideDirectory: proof.outsideDirectory } : {}),
       ...(proof.unassigned?.length ? { unassigned: proof.unassigned } : {}),
       missingReason: objects.length ? null : proof.missingReason,
+      periodStart: proof.periodStart,
+      triggerRule: proof.triggerRule,
       queryRef: proof.queryRef,
     };
   });
@@ -266,6 +270,12 @@ export function compareRoleReadings(current, previous) {
                   ? '风险降低'
                   : '持续异常';
       } else if (!previous && ['严重', '预警'].includes(o.level)) o.change = '首次异常';
+      o.firstTriggeredAt =
+        o.change === '首次异常'
+          ? current.roleResult.executionTime
+          : o.change && o.change !== '已恢复'
+            ? (prior?.firstTriggeredAt ?? null)
+            : null;
     }
   }
 }
@@ -281,7 +291,80 @@ function movement(o) {
     '。'
   );
 }
-export function roleCard(run) {
+function roleDetail(run, senderName, m, o, goal, summary) {
+  const { period, executionTime, suggestion } = run.roleResult;
+  const metric = warningMetricValue({
+    metricName: m.metricName,
+    value: o.actualValue,
+    unit: o.unit,
+  });
+  const previous = Number.isFinite(o.previousValue)
+    ? warningMetricValue({ metricName: m.metricName, value: o.previousValue, unit: o.unit })
+    : '';
+  const trend = previous
+    ? previous + ' → ' + metric + movement(o)
+    : o.change === '首次异常'
+      ? '首次检测'
+      : '暂无同口径的上次检测值';
+  const verified = m.objects.filter((item) => item.level !== '暂无数据').length;
+  const gap = Number.isFinite(o.targetValue) ? o.actualValue - o.targetValue : null;
+  const analysis = [
+    gap !== null &&
+      Math.abs(gap) >= 0.0001 &&
+      `当前值比目标值${gap > 0 ? '高' : '低'} ${Number(Math.abs(gap).toFixed(4))} ${o.unit === '%' ? '个百分点' : o.unit}。`,
+    verified > 1 && `本次有 ${verified} 个对象取得有效值，只有${o.objectName}触发预警。`,
+    o.analysis?.trim().slice(0, 1200),
+    suggestion || '请核对' + o.objectName + '的' + m.metricName + '明细和目标，确认偏差原因。',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  return {
+    config: { wide_screen_mode: true },
+    header: {
+      template: o.level === '严重' ? 'red' : 'orange',
+      title: { tag: 'plain_text', content: '预警检测反馈｜' + o.objectName + ' · ' + m.metricName },
+    },
+    elements: [
+      warningFields([
+        ['预警设置人', senderName],
+        ['当前指标', m.metricName + ' ' + metric],
+        ['风险 / 状态', o.level + ' / 活跃'],
+        ['检测范围', m.dimensions.join('×')],
+        [
+          '统计期间',
+          m.periodStart && m.periodStart <= o.dataDate
+            ? m.periodStart + ' 至 ' + o.dataDate + '（当月累计）'
+            : period,
+        ],
+        ['数据截止', o.dataDate],
+        ['首次触发', warningTime(o.firstTriggeredAt, '未记录')],
+      ]),
+      warningSections([
+        ['触发规则', m.triggerRule || goal || '未记录'],
+        ['变化趋势', trend],
+        ['分析线索 · 待核实', analysis],
+      ]),
+      {
+        tag: 'note',
+        elements: [
+          {
+            tag: 'plain_text',
+            content: [
+              ...summary,
+              '执行时间 ' + warningTime(executionTime) + '（上海时间）',
+              run.taskId &&
+                run.id &&
+                '在「预警管理 → 执行记录」查看详情 ' + run.taskId + ' / ' + run.id,
+            ]
+              .filter(Boolean)
+              .join('\n'),
+          },
+        ],
+      },
+    ],
+  };
+}
+export function roleCard(run, senderName = '未记录') {
   const { counts, metrics, abnormal, objectGaps, unavailable, suggestion } = run.roleResult;
   const exceptions = metrics
     .filter((m) => ['严重', '预警'].includes(m.level))
@@ -290,10 +373,11 @@ export function roleCard(run) {
   const overview = exceptions.slice(0, 3).map((m) => {
     const o = m.objects.find((item) => item.level === m.level);
     const target = Array.isArray(o.targetValue) ? o.targetValue.join('～') : o.targetValue;
-    const goal = target == null ? '' : '，目标 ' + (o.targetOperator ?? '') + target + o.unit;
+    const goal = target == null ? '' : '目标 ' + (o.targetOperator ?? '') + target + o.unit;
     return {
       m,
       o,
+      goal,
       line:
         m.level +
         ' · ' +
@@ -302,7 +386,7 @@ export function roleCard(run) {
         ' ' +
         Number(o.actualValue.toFixed(2)) +
         o.unit +
-        goal +
+        (goal ? '，' + goal : '') +
         '。',
     };
   });
@@ -312,6 +396,19 @@ export function roleCard(run) {
       0,
     ) - overview.length;
   const first = overview[0];
+  const summary = [
+    '共 ' +
+      metrics.length +
+      ' 项 · ' +
+      ['严重', '预警', '健康', '暂无数据']
+        .filter((k) => k !== '暂无数据' || counts[k] > 0)
+        .map((k) => k + ' ' + counts[k])
+        .join(' · '),
+    objectGaps ? '缺数对象 ' + objectGaps + ' 个' : '',
+    unavailable?.length ? '未取得结果的指标有' + unavailable.join('、') : '',
+  ].filter(Boolean);
+  if (abnormal === 1 && more === 0)
+    return roleDetail(run, senderName, first.m, first.o, first.goal, summary);
   const text = [
     first.line + (abnormal > 1 ? '共 ' + abnormal + ' 项异常。' : ''),
     (run.recipient?.name ? run.recipient.name + '，' : '') +
@@ -320,16 +417,8 @@ export function roleCard(run) {
       '的' +
       first.m.metricName +
       '。',
-    '共 ' +
-      metrics.length +
-      ' 项 · ' +
-      ['严重', '预警', '健康', '暂无数据']
-        .filter((k) => k !== '暂无数据' || counts[k] > 0)
-        .map((k) => k + ' ' + counts[k])
-        .join(' · '),
-    '执行时间 ' + run.roleResult.executionTime.slice(0, 19).replace('T', ' ') + '（上海时间）',
-    objectGaps ? '缺数对象 ' + objectGaps + ' 个' : '',
-    unavailable?.length ? '未取得结果的指标有' + unavailable.join('、') : '',
+    ...summary,
+    '执行时间 ' + warningTime(run.roleResult.executionTime) + '（上海时间）',
     ...overview.map(
       ({ m, o, line }) =>
         m.dimensions.join('×') + ' · ' + line + movement(o) + ' 数据截至 ' + o.dataDate,
