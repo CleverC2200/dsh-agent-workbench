@@ -134,6 +134,7 @@ export async function loadSource(query, now, signal) {
     const result = await readFreezeMetrics(items, signal, { execute, now });
     for (const row of result.rows) {
       if (row.version) {
+        if (row.demand == null) throw Error('目标库存缺上游日均出库量，日批已停止');
         if (
           !plan.versions.includes(row.version) ||
           (versions.has(row.base) && versions.get(row.base) !== row.version)

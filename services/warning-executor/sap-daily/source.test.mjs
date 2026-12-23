@@ -38,6 +38,9 @@ function run(fault = '', day = '2026-12-18') {
     Object.assign(facts[6], { inventory: null, current_days: null, final_target: null });
   }
   if (fault === 'mix') facts[5].effective_version = '月初';
+  if (fault === 'missing-outbound') facts[5].daily_outbound = null;
+  if (fault === 'zero-outbound')
+    Object.assign(facts[5], { daily_outbound: 0, current_days: null, target_days: null });
   if (fault === 'missing') facts.pop();
   if (fault === 'stale') meta.stock_date = '2026-12-16';
   let reads = 0;
@@ -92,6 +95,11 @@ test('21日起选次月，跨年允许不同基地分别取月初和滚动', asy
   assert.equal(data.plan.month, '2027-01-01');
   assert.equal(data.threshold, 21);
   assert.equal(data.rows.length, 7);
+});
+test('已选版却缺上游出库量时中止，明确为零时按目标周转为空处理', async () => {
+  await assert.rejects(run('missing-outbound'), /缺上游日均出库量/);
+  const data = await run('zero-outbound');
+  assert.equal(data.rows.find((row) => row.sku === '99000006')?.demand, 0);
 });
 test('陈旧快照、同基地混版、明细漏行、读取期间切换批次均中止', async () => {
   await assert.rejects(run('stale'), /未就绪/);
