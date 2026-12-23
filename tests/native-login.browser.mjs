@@ -34,7 +34,8 @@ async function open(
     dark = false,
     passwordFailure,
     holdPassword,
-    remembered = { hasPassword: false },
+    accounts = { shared: false, entries: [] },
+    offline = false,
     single = false,
   } = {},
 ) {
@@ -105,12 +106,30 @@ async function open(
     let value = status;
     if (url.pathname.endsWith('login/start'))
       value = { image: 'data:image/png;base64,AA==', loginId: 'qr', expiresIn: 120 };
+    if (url.pathname.endsWith('login/password/accounts')) {
+      if (payload.action === 'clear') accounts.entries = [];
+      if (payload.action === 'remove')
+        accounts.entries = accounts.entries.filter((row) => row.username !== payload.username);
+      if (payload.action === 'password')
+        accounts.entries.find((row) => row.username === payload.username).hasPassword = false;
+      if (payload.action === 'shared') accounts = { shared: true, entries: [] };
+      if (payload.action === 'personal') accounts = { shared: false, entries: [] };
+      value = accounts;
+    }
+    if (offline && url.pathname.endsWith('login/password/prepare'))
+      return route.fulfill({ json: { ok: false, error: { code: 'GEA_NETWORK_ERROR' } } });
     if (url.pathname.endsWith('login/password/prepare'))
       value = {
         challengeId: 'captcha-' + calls.length,
         image: captchaImage,
         expiresIn: 60,
-        remembered,
+        accounts: {
+          ...accounts,
+          entries: accounts.entries.map((row, index) => ({
+            ...row,
+            selection: 'row-' + index + '-' + calls.length,
+          })),
+        },
       };
     if (url.pathname.endsWith('login/password')) {
       if (holdPassword) await holdPassword;
@@ -447,7 +466,7 @@ for (const [code, message] of [
 test('saved login still requires a fresh image code and never fills the password into the page', async (t) => {
   const f = await open(t, false, {
     single: true,
-    remembered: { username: 'employee', hasPassword: true },
+    accounts: { shared: false, entries: [{ username: 'employee', hasPassword: true }] },
   });
   const page = f.page;
   await page.getByRole('button', { name: '账号密码', exact: true }).click();
@@ -468,7 +487,7 @@ test('saved login still requires a fresh image code and never fills the password
 test('account edits and image refresh cannot reuse another account password', async (t) => {
   const f = await open(t, false, {
     single: true,
-    remembered: { username: 'employee', hasPassword: true },
+    accounts: { shared: false, entries: [{ username: 'employee', hasPassword: true }] },
   });
   const page = f.page;
   await page.getByRole('button', { name: '账号密码', exact: true }).click();
@@ -500,4 +519,130 @@ test('both login images refresh by keyboard without moving the single-environmen
     .poll(() => f.calls.filter((c) => c.path.endsWith('login/password/prepare')).length)
     .toBe(2);
   assert.equal(f.calls.filter((c) => c.path.endsWith('login/password')).length, 0);
+});
+
+test('choosing or retyping an account uses the matching challenge and wipes the previous form', async (t) => {
+  const f = await open(t, false, {
+    accounts: {
+      shared: false,
+      entries: [
+        { username: 'first', hasPassword: true },
+        { username: 'second', hasPassword: true },
+        { username: 'third', hasPassword: false },
+      ],
+    },
+  });
+  const page = f.page;
+  await page.getByRole('button', { name: '账号密码', exact: true }).click();
+  const names = page.getByLabel('已保存账号');
+  const password = page.locator('input[name=password]');
+  const captcha = page.locator('input[name=captcha]');
+  await names.selectOption('third');
+  await password.fill('manual');
+  await page.getByRole('button', { name: '显示密码', exact: true }).click();
+  await captcha.fill('1234');
+  await names.selectOption('second');
+  await expect(password).toHaveValue('');
+  await expect(password).toHaveAttribute('type', 'password');
+  await expect(password).toHaveAttribute('placeholder', '已保存密码');
+  await expect(captcha).toHaveValue('');
+  const username = page.locator('input[name=username]');
+  await username.fill('fir');
+  await expect(page.getByRole('checkbox', { name: '记住密码' })).not.toBeChecked();
+  await username.fill('first');
+  await expect(password).toHaveAttribute('placeholder', '已保存密码');
+  await captcha.fill('a1B2');
+  await page.getByRole('button', { name: '登录 GEA', exact: true }).click();
+  await expect.poll(() => f.calls.filter((c) => c.path.endsWith('login/password')).length).toBe(1);
+  const sent = f.calls.find((c) => c.path.endsWith('login/password')).payload;
+  assert.equal(sent.selection, 'row-0-' + sent.challengeId.split('-')[1]);
+  assert.equal(sent.username, 'first');
+  assert.equal('password' in sent, false);
+});
+
+test('local management works offline and requires confirmation before deletion or shared mode', async (t) => {
+  const f = await open(t, false, {
+    offline: true,
+    accounts: {
+      shared: false,
+      entries: [
+        { username: 'first', hasPassword: true },
+        { username: 'second', hasPassword: false },
+      ],
+    },
+  });
+  const page = f.page;
+  const click = (name) => page.getByRole('button', { name, exact: true }).click();
+  await click('账号密码');
+  await click('管理本机账号');
+  await click('忘记密码');
+  await click('取消');
+  assert.equal(
+    f.calls.some((c) => c.payload.action === 'password'),
+    false,
+  );
+  await click('忘记密码');
+  await click('确认');
+  await expect(page.getByRole('button', { name: '忘记密码', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '移除账号', exact: true }).first().click();
+  await click('确认');
+  await expect(page.getByText('first', { exact: true })).toHaveCount(0);
+  await click('清空已保存账号');
+  await expect(page.getByText('清除列表中所有账号和已保存的密码？')).toBeVisible();
+  await click('确认');
+  await expect(page.getByText('暂无已保存账号')).toBeVisible();
+  await click('共用电脑模式');
+  await click('确认');
+  await click('返回登录');
+  await expect(page.getByText(/共用电脑模式已开启/)).toBeVisible();
+  await expect(page.getByRole('checkbox')).toHaveCount(0);
+  assert.equal(
+    f.calls.some((c) => c.path.endsWith('login/password')),
+    false,
+  );
+});
+
+test('saved password stays outside the form and manual replacement survives a captcha refresh', async (t) => {
+  const f = await open(t, false, {
+    single: true,
+    accounts: {
+      shared: false,
+      entries: [
+        { username: 'first', hasPassword: true },
+        { username: 'other', hasPassword: false },
+      ],
+    },
+  });
+  const page = f.page;
+  const click = (name) => page.getByRole('button', { name, exact: true }).click();
+  await page.setViewportSize({ width: 375, height: 720 });
+  await click('账号密码');
+  const password = page.locator('input[name=password]');
+  await expect(password).toHaveAttribute('placeholder', '已保存密码');
+  await expect(password).toHaveValue('');
+  await expect(page.getByRole('radio')).toHaveCount(0);
+  await expect(page.getByText(/正式|测试|GEA 环境/)).toHaveCount(0);
+  if (process.env.DSH_LOGIN_EVIDENCE_DIR) {
+    await mkdir(process.env.DSH_LOGIN_EVIDENCE_DIR, { recursive: true });
+    await page.screenshot({ path: join(process.env.DSH_LOGIN_EVIDENCE_DIR, 'saved.png') });
+  }
+  await click('管理本机账号');
+  await expect(page.getByText('first', { exact: true })).toBeVisible();
+  await expect(page.getByRole('radio')).toHaveCount(0);
+  await expect(page.getByText(/正式|测试|环境/)).toHaveCount(0);
+  if (process.env.DSH_LOGIN_EVIDENCE_DIR)
+    await page.screenshot({ path: join(process.env.DSH_LOGIN_EVIDENCE_DIR, 'manager.png') });
+  await click('返回登录');
+  await click('重新输入密码');
+  await password.fill(' replacement ');
+  await click('刷新验证码');
+  await expect(page.locator('.gea-captcha-image img')).toBeVisible();
+  await expect(password).toHaveValue(' replacement ');
+  await page.locator('input[name=captcha]').fill('a1B2');
+  await click('登录 GEA');
+  await expect.poll(() => f.calls.filter((c) => c.path.endsWith('login/password')).length).toBe(1);
+  const input = f.calls.find((c) => c.path.endsWith('login/password')).payload;
+  assert.equal(input.password, ' replacement ');
+  assert.equal('selection' in input, false);
+  assert.equal('useSavedPassword' in input, false);
 });
