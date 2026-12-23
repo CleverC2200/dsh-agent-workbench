@@ -1265,7 +1265,7 @@ export async function loadInventoryDashboardTabs(
         const shortage =
           orders?.reduce((v, o) => v + numberOf(o['workbench.shortage_quantity']), 0) ?? 0;
         const show = (f: string) => (r[f + '_count'] > 0 ? displayNumber(r[f]) : '-');
-        const plan = plannedTurnover([r], scope.targetMonth, groupBy === 'base');
+        const plan = plannedTurnover([r], scope.targetMonth, true);
         return {
           level: r.level,
           ...stockStatusCounts([r]),
@@ -2397,7 +2397,7 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
     }));
   const computed = aggregateDrillMetricRows(result.rows, null, orders, 'sku', null, {
     retainZeroRows: true,
-  }).map((row) => ({ ...row, turnoverGap: '-', dailyOutbound: '-' }));
+  }).map((row) => ({ ...row, turnoverGap: '-', dailyOutbound: '-', reviewTurnover: '-' }));
 
   const order = new Map<string, number>(
     result.facts.map((row: any, index: number) => [String(row.sku), index]),
@@ -2417,6 +2417,16 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
       return value === null ? '-' : displayDailyMovement(value);
     };
     row.dailyOutbound = precise('daily_outbound');
+    const demand = numeric(fact.daily_demand);
+    const outbound = numeric(fact.daily_outbound);
+    const inventory = numeric(fact.inventory);
+    const reviewDaily = demand !== null && outbound !== null ? 2 * outbound - demand : null;
+    row.reviewTurnover = coveredDays(
+      inventory !== null && inventory >= 0 && reviewDaily !== null && reviewDaily > 0
+        ? inventory / reviewDaily
+        : null,
+      false,
+    );
     row.dailyDemand = precise('daily_demand');
     row.current = precise('inventory');
     row.target = precise('final_target');
@@ -2438,11 +2448,16 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
     table: {
       columns: sourceColumns(
         CATEGORY_COLUMNS.filter((c) => c.key !== 'skuCount').flatMap((c) =>
-          c.key === 'dailyDemand'
-            ? [{ key: 'dailyOutbound', label: '日均出库量' }, c]
-            : c.key === 'warning'
-              ? { ...c, label: '库存状态' }
-              : c,
+          c.key === 'currentTurnover'
+            ? [c, { key: 'reviewTurnover', label: '回顾周转天数' }]
+            : c.key === 'dailyDemand'
+              ? [
+                  { key: 'dailyOutbound', label: '日均出库量' },
+                  { ...c, label: '日均需求计划量' },
+                ]
+              : c.key === 'warning'
+                ? { ...c, label: '库存状态' }
+                : c,
         ),
       ),
       rows: computed,
@@ -2587,8 +2602,7 @@ function configuredSummaryWorkspace(
     const n = sum('row_count');
     const gapCount = sum('gap_count');
     const plan = plannedTurnover(rs, scope.targetMonth, includeTransfer);
-    const hasReviewDaily = rs.some((r) => numeric(r.review_turn_daily) !== null);
-    const reviewDaily = hasReviewDaily ? sum('review_turn_daily') : null;
+    const { reviewDaily } = plan;
     const reviewInventory = sum('review_turn_inventory');
     const hasReviewInventory = rs.some((r) => numeric(r.review_turn_inventory) !== null);
     const reviewTurn =
@@ -2600,16 +2614,18 @@ function configuredSummaryWorkspace(
       sum,
       n,
       gapCount,
-      gap: gapCount ? sum('gap') : null,
+      gap: sum('inventory_count') && sum('target_count') ? sum('inventory') - sum('target') : null,
       turn: plan.turn,
       targetTurn: plan.target,
       plan,
-      reviewDaily,
       reviewTurn,
       turnGap,
     };
   };
-  const all = stats(groups, selectedBases?.length === 1),
+  const includeTransfer =
+    !!selectedBases?.length &&
+    ![...KNOWN_BASES].every((base) => base === '濮阳' || selectedBases.includes(base));
+  const all = stats(groups, includeTransfer),
     bases = [
       ...new Set([
         ...groups.map((r: any) => String(r.base)),
@@ -2659,7 +2675,7 @@ function configuredSummaryWorkspace(
       currentTurnover: days(s.turn),
       targetTurnover: days(s.targetTurn),
       dailyDemand: s.plan.demand === null ? '-' : displayDailyMovement(s.plan.demand),
-      last30d: s.reviewDaily === null ? '-' : displayDailyMovement(s.reviewDaily),
+      last30d: s.plan.shipmentDaily === null ? '-' : displayDailyMovement(s.plan.shipmentDaily),
       age: days(
         weightedStockAge(baseGroups) ??
           health.rows?.find((row: BatchAgeRow) => row.level === base)?.average_age ??
@@ -2693,6 +2709,7 @@ function configuredSummaryWorkspace(
       inventory: all.sum('inventory_count'),
       target: all.sum('target_count'),
       matched: all.gapCount,
+      independentTotals: true,
       gap: all.gap,
     },
     skus: groups.map((r: any) => ({
@@ -2713,7 +2730,7 @@ function configuredSummaryWorkspace(
   });
   const overall = insight.text.replace(
     '数据边界：',
-    `数据边界：库存快照${day}，目标月份${scope.targetMonthLabel}、版本${scope.versionLabel}；差额覆盖${all.gapCount}/${all.n}个基地SKU，展望计划覆盖${all.plan.covered}/${all.plan.planned}个基地SKU，库存与计划按同一业务范围独立汇总；`,
+    `数据边界：库存快照${day}，目标月份${scope.targetMonthLabel}、版本${scope.versionLabel}；库存与目标分别汇总后相减，包含零值，展望计划覆盖${all.plan.covered}/${all.plan.planned}个基地SKU，库存与计划按同一业务范围独立汇总；`,
   );
 
   const orderCard = {
@@ -2735,7 +2752,7 @@ function configuredSummaryWorkspace(
     {
       title: '当前库存',
       value: show(all, 'inventory'),
-      coverage: `${scope.targetMonthLabel} · ${scope.versionLabel}；目标覆盖 ${all.sum('target_count')}/${all.n} 个基地SKU；差额仅含库存与目标均有效的 ${all.gapCount}/${all.n} 个基地SKU`,
+      coverage: `${scope.targetMonthLabel} · ${scope.versionLabel}；目标覆盖 ${all.sum('target_count')}/${all.n} 个基地SKU；库存差额为当前库存合计减目标库存合计，包含零值`,
       helpers: [
         { label: '目标库存', value: show(all, 'target') },
         { label: '库存差额', value: all.gap === null ? '-' : displayNumber(all.gap) },
@@ -2745,7 +2762,7 @@ function configuredSummaryWorkspace(
     {
       title: '周转天数',
       value: days(all.turn),
-      coverage: `展望按${selectedBases?.length === 1 ? '销售计划加50%调拨计划' : '销售计划'}计算，计划覆盖 ${all.plan.covered}/${all.plan.planned} 个基地SKU。沿用月初日均需求的 SKU 使用同口径月初计划。计划缺失时仅使用现库存与计划均有值的SKU。回顾按当前库存除以近30日实际正向发货日均量计算。天数差额按回顾周转减目标周转。${stock?.reviewReadError ? ' 回顾周转读取失败，请刷新重试。' : ''}`,
+      coverage: `${includeTransfer ? '所选基地展望按销售计划加50%调拨计划计算，回顾按近30日发货加50%调拨出库计算。目标周转按同批含调拨的日均出库量计算。' : '全国展望按销售计划计算，回顾按近30日正向发货计算，均不含调拨。目标周转按日均销售计划与近30日正向发货日均量的平均值计算。'}目标库存与日均出库量分别汇总后相除。展望计划覆盖 ${all.plan.covered}/${all.plan.planned} 个基地SKU。纠偏沿用月初需求时取月初计划。计划缺失时仅使用现库存与计划均有值的SKU。天数差额按回顾周转减目标周转。${stock?.reviewReadError ? ' 回顾周转读取失败，请刷新重试。' : ''}`,
       helpers: [
         { label: '回顾周转天数', value: days(all.reviewTurn) },
         { label: '目标周转天数', value: days(all.targetTurn) },
@@ -2865,11 +2882,8 @@ function configuredSummaryWorkspace(
     targetStock: all.sum('target'),
     confirmedTargetStock: all.sum('target'),
     currentInventory: all.sum('inventory'),
-    dailyDemand: all.sum('daily_demand'),
-    turnoverDays:
-      complete && all.sum('daily_demand_count') === all.n && all.sum('daily_demand') > 0
-        ? all.sum('inventory') / all.sum('daily_demand')
-        : 0,
+    dailyDemand: all.plan.demand ?? 0,
+    turnoverDays: all.turn ?? 0,
     targetFillRate:
       complete && all.sum('target') > 0
         ? `${((all.sum('inventory') / all.sum('target')) * 100).toFixed(1)}%`
@@ -2882,7 +2896,7 @@ function configuredSummaryWorkspace(
           : '与目标库存持平'
       : '-',
     riskLevel: complete && all.gap !== null ? (all.gap < 0 ? 'critical' : 'healthy') : 'unknown',
-    gapToConfirmedTarget: complete ? (all.gap ?? 0) : 0,
+    gapToConfirmedTarget: all.gap ?? 0,
     remark: workspace.description,
   });
   workspace.surface = [

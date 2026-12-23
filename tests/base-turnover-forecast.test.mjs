@@ -8,7 +8,7 @@ import {
 const item = { base: '华东', sku: 'A', inventory: 100, demand: 10, version: '纠偏' };
 const calendar = forecastCalendar('2026-12-20');
 
-test('当前及未来十天使用同一日均出库量，跨选版日不改分母', () => {
+test('当前及未来十天使用同一日均需求计划量，跨选版日不改分母', () => {
   const row = { ...item, inventory: 208, demand: 3.3 };
   const result = forecast(row, forecastCalendar('2026-12-18'), [], [{ ...row, qty: 118 }]);
   assert.equal(result.length, 10);
@@ -26,7 +26,7 @@ test('当前及未来十天使用同一日均出库量，跨选版日不改分�
   }
 });
 
-test('出库量为零或无效不切换计划，库存或调入量缺失不猜测', () => {
+test('日均需求为零或无效不切换计划，库存或调入量缺失不猜测', () => {
   for (const demand of [0, -1, null, undefined, NaN, Infinity, '']) {
     const result = forecast({ ...item, demand, monthlyDemand: 310 }, calendar, [], []);
     assert.ok(result.every((d) => d.days === null));

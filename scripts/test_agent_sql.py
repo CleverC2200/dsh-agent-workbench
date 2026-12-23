@@ -15,9 +15,9 @@ from unittest.mock import patch
 from agent_sql import ContractError, bind, inspect, validate_parameters, Executor, direct_preview_document, config_for
 
 class BaseInventoryTurnoverQueryTests(unittest.TestCase):
-    def test_target_turnover_pairs_stock_with_native_plan(self):
+    def test_transfer_daily_outbound_requires_a_single_verified_plan(self):
         config = config_for('aqkc')
-        paired_fields = {'planned_target_stock', 'planned_target_quantity'}
+        paired_fields = {'transfer_daily_outbound', 'transfer_outbound_count'}
         query_ids = ('snapshot.page.dashboard-groups', 'snapshot.page.structure-groups',
                      'summary.first-screen', 'summary.bootstrap')
         for query_id in query_ids:
@@ -26,7 +26,7 @@ class BaseInventoryTurnoverQueryTests(unittest.TestCase):
                 source_projection = next(
                     expression for selection in tree.find_all(sqlglot.exp.Select)
                     for expression in selection.expressions
-                    if expression.alias == 'native_target_plan_qty'
+                    if expression.alias == 'verified_outbound'
                     and any(column.table == 'm' for column in expression.find_all(sqlglot.exp.Column))
                 )
                 aggregate = next(selection for selection in tree.find_all(sqlglot.exp.Select)
@@ -37,21 +37,18 @@ class BaseInventoryTurnoverQueryTests(unittest.TestCase):
                 aggregates = [expr.sql(dialect='sqlite') for expr in aggregate.expressions
                               if expr.alias in paired_fields]
                 db.execute('''CREATE TABLE facts (
-                    target REAL, target_source_rows INTEGER, sales_plan_qty REAL,
-                    transfer_out_plan_qty REAL, forecast_sales REAL
+                    target_source_rows INTEGER, daily_demand REAL, avg_daily_deliv_qty REAL
                 )''')
-                db.executemany('INSERT INTO facts VALUES (?, ?, ?, ?, ?)', [
-                    (100, 1, 900, 200, 900),
-                    (500, 1, None, None, 3000),
-                    (0, 1, 500, 0, 500),
-                    (900, 0, 1000, 0, 1000),
+                db.executemany('INSERT INTO facts VALUES (?, ?, ?)', [
+                    (1, 900, 810), (1, 0, 0), (1, 300, 110),
+                    (1, None, 370), (2, 200, 200), (0, 1000, 160), (1, 500, None),
                 ])
                 source = source_projection.sql(dialect='sqlite')
                 self.assertEqual(db.execute(
                     f"SELECT {', '.join(aggregates)} FROM ("
-                    f"SELECT m.target, m.forecast_sales AS sales_plan_qty, {source} FROM facts AS m"
+                    f"SELECT {source} FROM facts AS m"
                     ") AS g"
-                ).fetchone(), (100, 1500))
+                ).fetchone(), (920, 3))
 
     def test_first_screen_and_filtered_lists_resolve_plan_fields(self):
         config = config_for('aqkc')

@@ -100,6 +100,7 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
   await render();
   await render();
   assert.equal(calls.length, 1);
+  assert.equal(document.querySelector('.freeze-scroll tbody td[colspan]').colSpan, 13);
   assert.deepEqual(calls[0].options.skuFilter, [product.sku]);
   await act(async () => t.mock.timers.tick(35001));
   assert.equal(calls[0].signal.aborted, true);
@@ -178,6 +179,7 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
     target: 100,
     targetDays: i === 1 ? 0 : i === 2 ? null : 10,
     demand: i === 1 ? 0 : i === 2 ? null : 8,
+    dailyOutbound: i === 1 ? null : i === 2 ? 0 : 10,
     days: i < 3 ? null : 25,
   }));
   await act(async () =>
@@ -190,6 +192,24 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
     }),
   );
   const table = document.querySelector('.freeze-scroll > table');
+  const headers = [...table.querySelectorAll('thead th[scope="col"]')].map((th) => th.textContent);
+  assert.equal(headers.length, 13);
+  assert.deepEqual(headers.slice(4, 8), [
+    '目标天数',
+    '日均需求计划量（件/天）',
+    '日均出库量（件/天）',
+    '当前库存',
+  ]);
+  assert.deepEqual(
+    [...table.tBodies[0].rows]
+      .slice(0, 3)
+      .map((row) => [row.cells[5].textContent, row.cells[6].textContent]),
+    [
+      ['8', '10'],
+      ['0', '-'],
+      ['-', '0'],
+    ],
+  );
   const summary = document.getElementById(table.getAttribute('aria-describedby'));
   assert.ok(
     summary && summary.compareDocumentPosition(table) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
@@ -254,7 +274,8 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
     days: 54.00599,
     target: 1201.2,
     demand: 100.1,
-    targetDays: 12,
+    dailyOutbound: 50.05,
+    targetDays: 24,
     gap: 4204.8,
     forecast: undefined,
     version: '纠偏',
@@ -268,13 +289,13 @@ test('冻结清单可重试且不被旧响应覆盖，沙箱内查询和确认�
     }),
   );
   assert.match(document.body.textContent, /SAP 清单 2026-12-16.*库存快照 2026-12-17.*纠偏/);
-  assert.match(document.body.textContent, /当前和预测均按日均出库量计算/);
+  assert.match(document.body.textContent, /当前和预测均按日均需求计划量计算/);
   assert.equal(document.querySelector('.freeze-days b').textContent, '54.0');
   assert.deepEqual(
     [...document.querySelectorAll('.freeze-scroll > table > tbody > tr > td')]
-      .slice(3, 8)
+      .slice(3, 9)
       .map((cell) => cell.textContent),
-    ['12.0', '100.1', '5,406', '1,201.2', '+4,204.8'],
+    ['24.0', '100.1', '50.05', '5,406', '1,201.2', '+4,204.8'],
   );
   assert.match(document.body.textContent, /已冻结（只读）/);
   assert.doesNotMatch(document.body.textContent, /6,050|23\.74|22\.9/);

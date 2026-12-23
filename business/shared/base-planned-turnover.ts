@@ -28,15 +28,48 @@ export function plannedTurnover(
   const inventory = complete
     ? sum('forecast_stock_qty')
     : sum(includeTransfer ? 'transfer_stock_covered' : 'sales_stock_covered');
-  const targetPlan = sum('planned_target_quantity');
+  const shipmentDaily = rows.some(
+    (row) =>
+      row.review_turn_daily != null &&
+      String(row.review_turn_daily).trim() &&
+      Number.isFinite(Number(row.review_turn_daily)),
+  )
+    ? sum('review_turn_daily')
+    : null;
+  const nationalOutbound =
+    days > 0 && planned > 0 && salesCovered === planned && shipmentDaily !== null
+      ? (sum('sales_plan_qty') / days + shipmentDaily) / 2
+      : null;
+  const transferOutbound =
+    planned > 0 &&
+    sum('transfer_outbound_count') === planned &&
+    rows.every(
+      (row) =>
+        !quantity(row.forecast_plan_count) ||
+        (row.transfer_daily_outbound != null && row.daily_demand != null),
+    )
+      ? sum('transfer_daily_outbound')
+      : null;
+  const outbound = includeTransfer ? transferOutbound : nationalOutbound;
+  const reviewDaily = includeTransfer
+    ? transferOutbound === null
+      ? null
+      : 2 * transferOutbound - sum('daily_demand')
+    : shipmentDaily;
   return {
+    shipmentDaily,
+    reviewDaily,
     inventory,
     demand,
     turn:
       demand !== null && demand > 0 && sum('forecast_stock_count') > 0 && inventory >= 0
         ? inventory / demand
         : null,
-    target: days > 0 && targetPlan > 0 ? sum('planned_target_stock') / (targetPlan / days) : null,
+    outbound,
+    target:
+      outbound !== null && outbound > 0 && sum('target_count') > 0
+        ? sum('target') / outbound
+        : null,
     covered,
     planned,
   };

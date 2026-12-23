@@ -216,33 +216,33 @@ function useForecast(data?: ReadySnapshot) {
     retry: () => retry((n) => n + 1),
   };
 }
-function turnoverIssues(row: Candidate, outbound = false) {
+function turnoverIssues(row: Candidate) {
   const reasons: string[] = [];
   if (row.days == null) {
     if (row.inventory == null) reasons.push('缺库存记录');
-    if (row.demand == null) reasons.push(outbound ? '缺日均出库数据' : '缺有效需求计划');
-    else if (row.demand === 0) reasons.push(outbound ? '日均出库为零' : '日均需求为零');
+    if (row.demand == null) reasons.push('缺有效需求计划');
+    else if (row.demand === 0) reasons.push('日均需求为零');
     if (!reasons.length) reasons.push('当前周转天数缺失');
   }
   if (row.targetDays == null) {
     if (row.target == null) reasons.push('缺目标库存');
-    else if (!outbound) reasons.push('目标日均计划量无效');
+    else reasons.push('目标日均出库量无效');
   }
   return reasons;
 }
 
 function ForecastChart({
   row,
-  outbound,
+  dailyBatch,
   projection,
 }: {
   row: FreezeRow;
-  outbound: boolean;
+  dailyBatch: boolean;
   projection: ReturnType<typeof useForecast>;
 }) {
   const details = useRef<HTMLDialogElement>(null);
   const title = useId();
-  const issues = turnoverIssues(row, outbound);
+  const issues = turnoverIssues(row);
   const future = projection.state?.result?.get(productKey(row));
   const values = [row.days, ...(future?.slice(0, 3).map((d) => d.days) ?? [null, null, null])];
   const max = Math.max(1, ...values.map((v) => v ?? 0));
@@ -270,7 +270,7 @@ function ForecastChart({
         ) : (
           ['当前', '未来1天', '未来2天', '未来3天'].map((label, i) => (
             <span key={label}>
-              <b>{outbound ? daysText(values[i]) : format(values[i])}</b>
+              <b>{dailyBatch ? daysText(values[i]) : format(values[i])}</b>
               <i
                 aria-hidden="true"
                 style={{ height: Math.max(0, (22 * (values[i] ?? 0)) / max) }}
@@ -296,21 +296,14 @@ function ForecastChart({
         </div>
         <p>
           {row.name} · 当前库存 {format(row.inventory)} 件 · 当前周转{' '}
-          {outbound ? daysText(row.days) : format(row.days)} 天
+          {dailyBatch ? daysText(row.days) : format(row.days)} 天
         </p>
         {issues.length > 0 && <p>无法计算的原因 · {issues.join('、')}</p>}
-        {outbound && (
-          <p>
-            {row.version && '本基地' + row.version + '版 · '}日均出库量 {format(row.demand)}{' '}
-            件/天，直接取自同一批次的上游目标库存报表。当前周转和目标天数分别用当前库存和最终目标库存除以日均出库量。
-          </p>
-        )}
-        {!outbound && row.version && row.monthlyDemand != null && (
-          <p>
-            本基地{row.version}版 · 月度需求加 50% 调拨需求 {format(row.monthlyDemand)} 件 ÷{' '}
-            {row.planDays} 天 = 日均需求 {format(row.demand)} 件/天
-          </p>
-        )}
+        <p>
+          {row.version && '本基地' + row.version + '版 · '}日均需求计划量 {format(row.demand)}{' '}
+          件/天，日均出库量 {format(row.dailyOutbound ?? null)}{' '}
+          件/天。当前周转按库存除以日均需求计划量，目标周转按最终目标库存除以日均出库量。
+        </p>
         {!future ? (
           projection.state?.error ? (
             <p role="alert">
@@ -325,11 +318,9 @@ function ForecastChart({
         ) : (
           <>
             <p>
-              {outbound
-                ? '每天从结余中扣减本次快照的日均出库量，再用当日预计结余除以该日均出库量计算周转天数。'
-                : '每天按当前日均需求量扣减库存，并用预计结余除以该日均需求量计算周转天数。'}
-              排产按 SAP 基本完成日计入，调入基地的在途总量仅在第 1 天计入，后续逐日结转。
-              {outbound ? '日均出库量' : '日均需求量'}缺失、非正或预计结余为负时不显示预测周转天数。
+              每天按日均需求计划量扣减库存，并用当日预计结余除以日均需求计划量计算周转天数。 排产按
+              SAP 基本完成日计入，调入基地的在途总量仅在第 1 天计入，后续逐日结转。
+              日均需求计划量缺失、非正或预计结余为负时不显示预测周转天数。
             </p>
             <div
               className="forecast-grid"
@@ -345,7 +336,7 @@ function ForecastChart({
                       '计划版本',
                       '排产（件）',
                       '调入（件）',
-                      outbound ? '日均出库量（件/天）' : '日均需求量（件/天）',
+                      '日均需求计划量（件/天）',
                       '预计结余（件）',
                       '周转（天）',
                     ].map((h) => (
@@ -363,7 +354,7 @@ function ForecastChart({
                         {d.month.slice(0, 7)} {d.version ?? '缺计划'}
                       </td>
                       {[d.scheduled, d.transit, d.demand, d.balance, d.days].map((x, i) => (
-                        <td key={i}>{outbound && i === 4 ? daysText(x) : format(x)}</td>
+                        <td key={i}>{dailyBatch && i === 4 ? daysText(x) : format(x)}</td>
                       ))}
                     </tr>
                   ))}
@@ -671,11 +662,26 @@ export function FreezeProducts({
     return () => clearTimeout(timer);
   }, [forecastPage, fillingPage]);
   const metrics = useInventoryPage(forecastPage);
-  const outbound = !!data?.batchId;
-  const visibleRows = outbound ? (metrics.result?.rows ?? []) : pageRows;
-  const metricsLoading = outbound && pageRows.length > 0 && !metrics.result && !metrics.error;
+  const dailyBatch = !!data?.batchId;
+  const headers = [
+    '基地',
+    'SKU',
+    '产品名称',
+    dailyBatch ? '当前及预测周转天数' : '基地展望周转天数',
+    '目标天数',
+    '日均需求计划量（件/天）',
+    '日均出库量（件/天）',
+    '当前库存',
+    '目标库存',
+    '库存差额',
+    '冻结时间',
+    '状态',
+    '操作',
+  ];
+  const visibleRows = dailyBatch ? (metrics.result?.rows ?? []) : pageRows;
+  const metricsLoading = dailyBatch && pageRows.length > 0 && !metrics.result && !metrics.error;
   const projection = useForecast(
-    outbound
+    dailyBatch
       ? metrics.result
       : fillingPage && settledPage !== forecastPage
         ? undefined
@@ -971,7 +977,7 @@ export function FreezeProducts({
       </div>
       {data && (
         <p id={summaryId}>
-          {outbound ? (
+          {dailyBatch ? (
             <>
               SAP 清单 {data.businessDate ?? data.date}
               {metrics.result && (
@@ -985,13 +991,13 @@ export function FreezeProducts({
           ) : (
             <>库存快照 {data.date}</>
           )}
-          {!outbound && data.plan && (
+          {!dailyBatch && data.plan && (
             <>
               {' '}
               · 计划 {data.plan.month.slice(0, 7)} {data.plan.version}
             </>
           )}
-          {!outbound && data.threshold != null && (
+          {!dailyBatch && data.threshold != null && (
             <>
               {' '}
               · {data.businessDate} 展望周转 ≥ {data.threshold} 天，或目标周转天数为 0 或空。
@@ -1039,20 +1045,7 @@ export function FreezeProducts({
         <table aria-describedby={data ? summaryId : undefined}>
           <thead>
             <tr>
-              {[
-                '基地',
-                'SKU',
-                '产品名称',
-                outbound ? '当前及预测周转天数' : '基地展望周转天数',
-                '目标天数',
-                outbound ? '日均出库量（件/天）' : '日均需求量（件/天）',
-                '当前库存',
-                '目标库存',
-                '库存差额',
-                '冻结时间',
-                '状态',
-                '操作',
-              ].map((h) => (
+              {headers.map((h) => (
                 <th key={h} scope="col">
                   {showBatch && h === '基地' ? (
                     <label className="freeze-select">
@@ -1073,7 +1066,7 @@ export function FreezeProducts({
                     <>
                       {h}
                       <br />
-                      <small>当前和预测均按日均出库量计算</small>
+                      <small>当前和预测均按日均需求计划量计算</small>
                     </>
                   ) : (
                     h
@@ -1084,7 +1077,7 @@ export function FreezeProducts({
           </thead>
           <tbody>
             {loading || (statusPending && !visibleRows.length) ? (
-              <TableLoadingRows columns={12} label="数据更新中，请稍作等待" />
+              <TableLoadingRows columns={headers.length} label="数据更新中，请稍作等待" />
             ) : (
               visibleRows.map((row) => (
                 <tr key={row.plant ? keyOf(row) : JSON.stringify([row.base, row.sku])}>
@@ -1115,19 +1108,20 @@ export function FreezeProducts({
                   <td>{row.name || '—'}</td>
                   <td>
                     {data?.managed ? (
-                      <ForecastChart row={row} outbound={outbound} projection={projection} />
+                      <ForecastChart row={row} dailyBatch={dailyBatch} projection={projection} />
                     ) : (
                       format(row.days)
                     )}
                   </td>
-                  {[row.targetDays, row.demand, row.inventory, row.target, row.gap].map(
-                    (value, i) => (
-                      <td key={i}>
-                        {i === 4 && value != null && value > 0 ? '+' : ''}
-                        {outbound && i === 0 ? daysText(value) : format(value)}
-                      </td>
-                    ),
-                  )}
+                  <td>{dailyBatch ? daysText(row.targetDays) : format(row.targetDays)}</td>
+                  <td>{row.demand == null ? '-' : format(row.demand)}</td>
+                  <td>{row.dailyOutbound == null ? '-' : format(row.dailyOutbound)}</td>
+                  <td>{format(row.inventory)}</td>
+                  <td>{format(row.target)}</td>
+                  <td>
+                    {row.gap != null && row.gap > 0 ? '+' : ''}
+                    {format(row.gap)}
+                  </td>
                   <td>{row.frozenAt ? timeFormat.format(new Date(row.frozenAt)) : '—'}</td>
                   <td>
                     {blocksOrderingByTarget(row.targetDays) ? (

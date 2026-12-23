@@ -285,8 +285,8 @@ function install(t) {
           transfer_plan_count: 1,
           sales_plan_qty: 310,
           transfer_out_plan_qty: 310,
-          planned_target_quantity: 310,
-          planned_target_stock: 80,
+          transfer_outbound_count: 1,
+          transfer_daily_outbound: 12,
           review_turn_inventory: present ? 100 : null,
           review_turn_daily: present ? 3 : null,
           stock_avg_30d_sale_valid: 3,
@@ -384,16 +384,16 @@ function install(t) {
   });
 }
 
-test('matched stock comparisons remain visible with explicit partial coverage instead of blanking the entire base', async (t) => {
+test('inventory gaps subtract both totals even when a category has no target', async (t) => {
   install(t);
   const w = await cube.loadInitialDashboard();
   assert.equal(w.workbench.cards[0].value, '150');
-  assert.equal(w.workbench.cards[0].helpers[1].value, '20');
+  assert.equal(w.workbench.cards[0].helpers[1].value, '50');
   assert.equal(w.workbench.cards[1].value, '15.0天');
   assert.equal(w.table.rows[0].currentTurnover, '10.0天');
   assert.equal(w.workbench.cards[1].helpers[0].value, '30.0天');
-  assert.equal(w.workbench.cards[1].helpers[1].value, '8.0天');
-  assert.equal(w.workbench.cards[1].helpers[2].value, '22.0天');
+  assert.equal(w.workbench.cards[1].helpers[1].value, '13.3天');
+  assert.equal(w.workbench.cards[1].helpers[2].value, '16.7天');
   assert.equal(w.workbench.cards[3].value, '80.0%');
   assert.equal(w.record.riskLevel, 'unknown');
   assert.equal(w.table.rows[0].last30d, '5');
@@ -403,6 +403,24 @@ test('matched stock comparisons remain visible with explicit partial coverage in
   assert.equal(seasonal.current, '50');
   assert.equal(seasonal.target, '-');
   assert.equal(seasonal.last30d, '2');
+});
+
+test('单基地与部分基地都带调拨，全国和显式全选五基地都去掉调拨', async (t) => {
+  install(t);
+  const read = async (bases) => cube.loadInitialDashboard(undefined, undefined, undefined, bases);
+  for (const bases of [['郑州'], ['华东', '郑州']]) {
+    const w = await read(bases);
+    const card = w.workbench.cards[1];
+    assert.equal(card.value, '10.0天');
+    assert.equal(card.helpers[0].value, '16.7天');
+    assert.equal(card.helpers[1].value, '8.3天');
+    assert.equal(w.record.turnoverDays, 10);
+    assert.equal(w.record.gapToConfirmedTarget, 50);
+    assert.match(card.coverage, /50%调拨/);
+  }
+  const national = await read(['华东', '华南', '西南', '遂平', '郑州']);
+  assert.equal(national.workbench.cards[1].helpers[1].value, '13.3天');
+  assert.match(national.workbench.cards[1].coverage, /不含调拨/);
 });
 
 test('missing all inventory or invalid monthly orders cannot turn into a zero inventory or a 100% fulfillment rate', async (t) => {
@@ -826,6 +844,10 @@ test('SKU detail keeps classified current shortage and batch weighted age from t
         inventory: 100,
         target: 10,
         risk: '缺货',
+        daily_outbound: 8,
+        daily_demand: 5,
+        current_days: 20,
+        target_days: 1.25,
         current_demand: 300,
         current_allocated: 10,
         current_shortage: 190,
@@ -844,6 +866,9 @@ test('SKU detail keeps classified current shortage and batch weighted age from t
   assert.equal(row.risk, '缺货');
   assert.equal(row.shortageQuantity, '190');
   assert.equal(row.age, '65.0天');
+  assert.equal(row.currentTurnover, '20.0天');
+  assert.equal(row.reviewTurnover, '9.1天');
+  assert.equal(row.targetTurnover, '1.3天');
 });
 
 test('forecast, historical and target turnover use their own valid cohorts', async (t) => {
@@ -870,8 +895,9 @@ test('forecast, historical and target turnover use their own valid cohorts', asy
           transfer_plan_count: 1,
           sales_plan_qty: 775,
           transfer_out_plan_qty: 0,
-          planned_target_quantity: 155,
-          planned_target_stock: 20,
+          target: 20,
+          transfer_outbound_count: 1,
+          transfer_daily_outbound: 20,
           review_turn_inventory: 150,
           review_turn_daily: 30,
         },
@@ -881,8 +907,8 @@ test('forecast, historical and target turnover use their own valid cohorts', asy
   const w = await cube.loadInitialDashboard();
   assert.equal(w.workbench.cards[1].value, '6.0天');
   assert.equal(w.workbench.cards[1].helpers[0].value, '5.0天');
-  assert.equal(w.workbench.cards[1].helpers[1].value, '4.0天');
-  assert.equal(w.workbench.cards[1].helpers[2].value, '1.0天');
+  assert.equal(w.workbench.cards[1].helpers[1].value, '0.7天');
+  assert.equal(w.workbench.cards[1].helpers[2].value, '4.3天');
 });
 
 test('forecast turnover stays visible when a few planned keys are missing', async (t) => {
