@@ -77,12 +77,43 @@ export function warningDetectionScopes(metric) {
   return supportedWarningScopes.filter((scope) => dimensions.has(scope));
 }
 
+export function isDailyTimeOnlyEdit(task, next) {
+  if (
+    !task ||
+    task.schedule?.frequency !== 'daily' ||
+    next.schedule?.frequency !== 'daily' ||
+    !next.schedule.time ||
+    next.schedule.time === task.schedule.time ||
+    next.metric !== task.metric ||
+    next.scope !== task.scope ||
+    next.description !== task.description ||
+    next.notifyStrategy !== task.notifyStrategy
+  )
+    return false;
+  if (task.notifyStrategy === 'off') return true;
+  const current = task.notifyRecipients ?? [task.notifyRecipient || 'self'];
+  return (
+    (next.notifyMode ?? 'repeat') === (task.notifyMode ?? 'repeat') &&
+    Array.isArray(next.notifyRecipients) &&
+    current.length === next.notifyRecipients.length &&
+    current.every((id, i) => id === next.notifyRecipients[i])
+  );
+}
+
 export function warningScopeError(metric, scope) {
   const scopes = warningDetectionScopes(metric);
   if (!scopes.length)
     return metric.standardDimensions?.trim() ? '暂无可用维度' : '未维护标准化维度';
-  if (!scopes.includes(scope))
-    return '此指标的检测范围可选 ' + scopes.map((name) => name.replace('*', '×')).join('、');
+  if (!scopes.includes(scope)) {
+    const message =
+      '此指标的检测范围可选 ' + scopes.map((name) => name.replace('*', '×')).join('、');
+    if (metric.name === '产销进度偏差率' && scope === '品类*基地')
+      return (
+        message +
+        '。按品类×基地检测需先补齐该维度下的生产规划达成率和销售提报达成率，并核对差值与比值口径'
+      );
+    return message;
+  }
   return '';
 }
 

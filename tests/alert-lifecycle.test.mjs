@@ -153,3 +153,15 @@ const unverifiedQuote = quotedResult();
 unverifiedQuote.results[0].rule.taskQuote = '未授权的阈值';
 assert.throws(() => validate(unverifiedQuote, quotedTask), /任务规则缺少原文依据/);
 console.log('PASS task source alias retains exact quote and threshold validation');
+
+for (const [time, expected] of [
+  ['00:00', '0 0 0 * * ?'],
+  ['10:17', '0 17 10 * * ?'],
+  ['23:59', '0 59 23 * * ?'],
+]) {
+  assert.equal(cron({ frequency: 'daily', time, timezone: 'Asia/Shanghai' }), expected);
+}
+assert.equal(cron({ frequency: 'monthly', monthday: 28, time: '08:25' }), '0 25 8 28 * ?');
+for (const time of ['', '24:00', '09:60', ':', '10:30:45', '13:', ' :30']) {
+  assert.throws(() => cron({ frequency: 'daily', time }), /执行时间无效/);
+}

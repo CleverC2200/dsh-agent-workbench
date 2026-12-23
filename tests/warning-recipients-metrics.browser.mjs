@@ -277,6 +277,13 @@ test('scheduled task edits report progress, retain inputs on error, and acknowle
   await page.getByLabel('任务说明').fill('核实库存超标');
   await page.getByRole('button', { name: '执行小时' }).click();
   await page.getByRole('option', { name: '10', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '执行分钟' }).click();
+  await page.getByRole('option', { name: '17', exact: true }).press('Enter');
+  await expect(page.locator('[data-preview]')).toHaveText('每天 10:17 · 上海时区');
+  assert.equal(
+    await page.evaluate(() => window.calls.some(({ input }) => ['save', 'run'].includes(input.op))),
+    false,
+  );
   await page.getByRole('tab', { name: '执行记录' }).click();
   await page.getByRole('tab', { name: '指标预警' }).click();
   await expect(page.getByLabel('任务说明')).toHaveValue('核实库存超标');
@@ -295,14 +302,19 @@ test('scheduled task edits report progress, retain inputs on error, and acknowle
   await page.evaluate(() => window.finishSave());
   await expect(page.getByRole('status')).toContainText('检测任务已更新');
   await expect(page.getByText('核实库存超标', { exact: true })).toBeVisible();
-  await expect(page.getByText('每天 10:00')).toBeVisible();
+  await expect(page.getByText('每天 10:17')).toBeVisible();
   const payloads = await page.evaluate(() =>
     window.calls.filter(({ input }) => input.op === 'save').map(({ input }) => input.task),
   );
   assert.equal(payloads.length, 2);
+  assert.ok(
+    payloads.every(
+      (task) => task.schedule.timezone === 'Asia/Shanghai' && task.runImmediately === false,
+    ),
+  );
   assert.deepEqual(
     payloads.map(({ schedule }) => schedule.time),
-    ['10:00', '10:00'],
+    ['10:17', '10:17'],
   );
 });
 
@@ -835,4 +847,47 @@ test('执行记录在沙箱内只提供失败记录删除，支持取消、重�
   await logs.click();
   await expect(frame.locator('.am-run-table tbody tr')).toHaveCount(10);
   await expect(next).toBeDisabled();
+});
+
+test('旧任务仅剩一个不同的可选范围时，改时间不自动替换原检测范围', async (t) => {
+  const page = await warningPage(t, [
+    {
+      id: 'legacy',
+      metric: '产销进度偏差率',
+      scope: '品类*基地',
+      description: '原检测说明',
+      enabled: true,
+      notifyStrategy: 'combined',
+      notifyRecipients: ['gea:10008447'],
+      notifyMode: 'repeat',
+      frequency: '每天 09:00',
+      schedule: { frequency: 'daily', time: '09:00' },
+      agentPreset: 'gea-html-inventory-apsplan',
+    },
+  ]);
+  await page.evaluate(() => window.openWarning(false));
+  await page.getByRole('button', { name: '修改', exact: true }).click();
+  const scope = page.getByRole('button', { name: '检测范围', exact: true });
+  await expect(scope).toHaveText(/品类×基地/);
+  await expect(page.locator('[data-scope-status]')).toContainText('原范围暂不能执行');
+  await expect(page.locator('[data-scope-status]')).toContainText('生产规划达成率和销售提报达成率');
+  await page.getByRole('button', { name: '执行分钟' }).click();
+  await page.getByRole('option', { name: '23', exact: true }).press('Enter');
+  await page.getByLabel('任务说明').fill('修改说明');
+  await page.getByRole('button', { name: '保存修改' }).click();
+  await expect(page.getByRole('alert')).toContainText('仅可调整时间');
+  await expect(scope).toHaveAttribute('aria-invalid', 'true');
+  await page.getByLabel('任务说明').fill('原检测说明');
+  await page.getByRole('button', { name: '保存修改' }).click();
+  await expect(page.getByRole('button', { name: '正在保存…' })).toBeDisabled();
+  await page.evaluate(() => window.finishSave());
+  await expect(page.getByRole('status')).toContainText('原范围暂不能执行');
+  const payloads = await page.evaluate(() =>
+    window.calls.filter((x) => x.input.op === 'save').map((x) => x.input.task),
+  );
+  assert.equal(payloads.length, 1);
+  assert.equal(payloads[0].notifyStrategy, 'combined');
+  assert.deepEqual(payloads[0].notifyRecipients, ['gea:10008447']);
+  assert.equal(payloads[0].scope, '品类*基地');
+  assert.equal(payloads[0].schedule.time, '09:23');
 });

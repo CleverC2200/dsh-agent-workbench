@@ -1906,3 +1906,210 @@ test('预检短暂不可用时保留待发并重试一次，单人拒收不阻�
     ['发送失败', '已发送'],
   );
 });
+
+test('定时到点首次空队列后继续领取延迟派发，回执后恢复空闲间隔', async (t) => {
+  t.mock.timers.enable({
+    apis: ['Date', 'setTimeout'],
+    now: Date.parse('2026-12-23T08:59:00+08:00'),
+  });
+  const due = Date.parse('2026-12-23T09:00:00+08:00');
+  let offered = false,
+    polls = 0;
+  const replies = [];
+  const f = await setup(t, {
+    notifyStrategy: 'off',
+    schedulerReply(input) {
+      if (input.operation === 'complete') replies.push(input.logId);
+      if (input.operation === 'poll') {
+        polls++;
+        if (!offered && Date.now() >= due + 12000) {
+          offered = true;
+          return {
+            job: { taskId: 'task', logId: 1001, runKey: 'xxl-1001' },
+            receiptSession: 'user',
+          };
+        }
+      }
+      return { job: null, enabled: false };
+    },
+  });
+  for (const ms of [1000, 64000, 15000]) {
+    t.mock.timers.tick(ms);
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.deepEqual(replies, [1001]);
+  const total = polls;
+  t.mock.timers.tick(60000);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(polls, total);
+  assert.equal(f.state().runs.length, 1);
+});
+
+test('空闲轮询断网后修改到午夜，上海时间按新时刻唤醒且保存不执行', async (t) => {
+  t.mock.timers.enable({
+    apis: ['Date', 'setTimeout'],
+    now: Date.parse('2026-12-23T23:59:00+08:00'),
+  });
+  const polls = [];
+  const f = await setup(t, {
+    notifyStrategy: 'off',
+    schedulerReply(input) {
+      if (input.operation === 'poll') {
+        polls.push(Date.now());
+        if (polls.length === 1) throw Error('offline');
+      }
+      return { job: null, enabled: false };
+    },
+  });
+  t.mock.timers.tick(1000);
+  await new Promise((r) => setImmediate(r));
+  await f.service.api({
+    op: 'save',
+    task: {
+      ...f.state().tasks[0],
+      runImmediately: true,
+      schedule: { frequency: 'daily', time: '00:00', timezone: 'Asia/Shanghai' },
+      frequency: '每天 00:00',
+    },
+  });
+  const calls = f.calls.filter((x) => x.body.operation === 'xxl');
+  assert.deepEqual(
+    calls.map((x) => x.body.data.scheduleConf),
+    ['0 0 0 * * ?'],
+  );
+  assert.equal(f.state().runs.length, 0);
+  t.mock.timers.tick(64000);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(polls.at(-1), Date.parse('2026-12-24T00:00:05+08:00'));
+});
+
+test('只改时间遇到并发回执，保留回执且不重复修改调度', async (t) => {
+  let conflict = true;
+  const f = await setup(t, {
+    beforeSave(state) {
+      if (!conflict) return false;
+      conflict = false;
+      state.tasks[0].lastRun = '2026-12-23T01:04:00Z';
+      state.runs.unshift({ id: 'late', taskId: 'task', status: '成功', runKey: 'xxl-100' });
+      return true;
+    },
+  });
+  await f.service.api({
+    op: 'save',
+    task: {
+      ...f.state().tasks[0],
+      schedule: { frequency: 'daily', time: '11:27' },
+      frequency: '每天 11:27',
+    },
+  });
+  assert.equal(f.state().tasks[0].schedule.time, '11:27');
+  assert.equal(f.state().tasks[0].lastRun, '2026-12-23T01:04:00Z');
+  assert.deepEqual(
+    f.state().runs.map((r) => r.id),
+    ['late'],
+  );
+  assert.equal(f.calls.filter((x) => x.body.operation === 'xxl').length, 1);
+});
+
+test('同一分钟分批派发四个任务，重复领取相同日志只算一次', async (t) => {
+  const due = Date.parse('2026-12-23T09:00:00+08:00');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: due - 60000 });
+  const queue = [
+    [0, 30],
+    [10, 31],
+    [18, 32],
+    [30, 32],
+    [60, 33],
+  ];
+  const receipts = [];
+  const f = await setup(t, {
+    notifyStrategy: 'off',
+    schedulerReply(input) {
+      if (input.operation === 'complete') receipts.push([input.logId, input.code]);
+      if (input.operation === 'poll' && queue.length && Date.now() >= due + 1000 * queue[0][0]) {
+        const [, logId] = queue.shift();
+        return {
+          job: { taskId: logId === 30 ? 'task' : 'task' + logId, logId, runKey: 'xxl-' + logId },
+          receiptSession: 'user',
+        };
+      }
+      return { job: null, enabled: false };
+    },
+  });
+  for (const n of [31, 32, 33])
+    f.state().tasks.push({ ...structuredClone(f.state().tasks[0]), id: 'task' + n, jobId: n });
+  await f.service.api({ op: 'list' });
+  for (const ms of [1000, 64000, 15000, 15000, 15000, 15000]) {
+    t.mock.timers.tick(ms);
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.deepEqual(
+    receipts,
+    [30, 31, 32, 32, 33].map((id) => [id, 200]),
+  );
+  assert.deepEqual(
+    f
+      .state()
+      .runs.map((r) => r.runKey)
+      .sort(),
+    ['xxl-30', 'xxl-31', 'xxl-32', 'xxl-33'],
+  );
+  assert.equal(f.calls.filter((x) => x.body.operation === 'feishu-send').length, 0);
+});
+
+test('改时间发生并发配置变更时不覆盖其他会话', async (t) => {
+  const f = await setup(t, {
+    beforeSave(state) {
+      state.tasks[0].enabled = false;
+      return true;
+    },
+  });
+  await assert.rejects(
+    f.service.api({
+      op: 'save',
+      task: {
+        ...f.state().tasks[0],
+        schedule: { frequency: 'daily', time: '11:27' },
+        frequency: '每天 11:27',
+      },
+    }),
+    /请刷新并核对/,
+  );
+  assert.equal(f.state().tasks[0].enabled, false);
+  assert.equal(f.state().runs.length, 0);
+  assert.equal(f.calls.filter((x) => x.body.operation === 'xxl').length, 1);
+});
+
+test('历史范围仅改时间时保留原口径，不允许修改接收人或绕过执行校验', async (t) => {
+  const f = await setup(t, {
+    metric: '产销进度偏差率',
+    initialScope: '品类*基地',
+    notifyStrategy: 'combined',
+    notifyRecipients: ['gea:10000001'],
+  });
+  const before = structuredClone(f.state().tasks[0]);
+  const change = {
+    ...before,
+    schedule: { ...before.schedule, time: '10:13' },
+    frequency: '每天 10:13',
+  };
+  for (const other of [
+    { description: '替换任务说明' },
+    { notifyRecipients: ['gea:10000002'] },
+    { scope: '分仓' },
+    { id: undefined },
+    { schedule: { frequency: 'weekly', days: ['1'], time: '10:13' } },
+  ])
+    await assert.rejects(f.service.api({ op: 'save', task: { ...change, ...other } }), /检测范围/);
+  assert.equal(f.calls.filter((c) => c.body.operation === 'xxl').length, 0);
+  await f.service.api({ op: 'save', task: change });
+  assert.deepEqual(f.state().tasks[0], change);
+  assert.equal(f.calls.filter((c) => c.body.operation === 'xxl').length, 1);
+  await assert.rejects(
+    f.service.runTask('task', 'legacy'),
+    /品类×基地.*生产规划达成率和销售提报达成率.*差值与比值/,
+  );
+  assert.ok(
+    f.calls.every((c) => c.path !== 'detection-prompt' && c.body.operation !== 'feishu-send'),
+  );
+});

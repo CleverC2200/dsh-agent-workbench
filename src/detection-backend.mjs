@@ -4,12 +4,20 @@ import { isDeepStrictEqual } from 'node:util';
 import { warningUnit } from '../business/shared/warning-format.mjs';
 import {
   automaticWarningScopes,
+  isDailyTimeOnlyEdit,
   warningMetricAgent,
   warningMetricContext,
   warningMetricInfo,
   warningScopeError,
 } from '../business/shared/warning-metrics.mjs';
-import { permitsNullHealthy, validateTaskRule, displayRule, displayValue } from './task-rules.mjs';
+import {
+  permitsNullHealthy,
+  validateTaskRule,
+  displayRule,
+  displayValue,
+  usesThreeDayPlan,
+  checkThreeDayPlan,
+} from './task-rules.mjs';
 import { warningOwner, ownsWarningTask, createOwnerScopedApi } from './warning-ownership.mjs';
 import { deleteDetectionTask } from './task-management.mjs';
 import {
@@ -175,6 +183,8 @@ import { join } from 'node:path';
 const ROOT =
   process.env.GEA_WARNING_HOME || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'warning');
 const WARNING_POLL_MS = 20 * 60_000;
+const DISPATCH_WINDOW_MS = 5 * 60_000;
+const PICKUP_DELAY_MS = 5000;
 const DETECTION_TIMEOUT_MS = 9 * 60_000;
 
 function nextPickup(tasks, now, deadline) {
@@ -185,7 +195,7 @@ function nextPickup(tasks, now, deadline) {
       .split(':')
       .map(Number);
     const slot = new Date(local);
-    slot.setUTCHours(hour, minute, 5, 0);
+    slot.setUTCHours(hour, minute, 0, PICKUP_DELAY_MS);
     if (slot <= local) slot.setUTCDate(slot.getUTCDate() + 1);
     const time = slot.getTime() - 8 * 3600000;
     if (!(time > now && time < deadline)) continue;
@@ -201,10 +211,26 @@ function nextPickup(tasks, now, deadline) {
   return deadline;
 }
 
+function waitingForDispatch({ tasks, runs }, now) {
+  return tasks.some((task) => {
+    const due = nextPickup([task], now - DISPATCH_WINDOW_MS, now + 1);
+    return (
+      due <= now &&
+      !runs.some(
+        (run) =>
+          run.taskId === task.id &&
+          run.runKey?.startsWith('xxl-') &&
+          Date.parse(run.at) >= due - PICKUP_DELAY_MS,
+      )
+    );
+  });
+}
+
 export function cron(s) {
-  const [h, m] = (s.time || '09:00').split(':').map(Number);
-  if (!Number.isInteger(h) || h < 0 || h > 23 || !Number.isInteger(m) || m < 0 || m > 59)
+  const time = s.frequency === 'interval' ? '00:00' : s.time;
+  if (typeof time !== 'string' || !/^(?:[01]?[0-9]|2[0-3]):[0-5][0-9]$/.test(time))
     throw Error('执行时间无效');
+  const [h, m] = time.split(':').map(Number);
   switch (s.frequency) {
     case 'daily':
       return `0 ${m} ${h} * * ?`;
@@ -233,8 +259,6 @@ export function cron(s) {
   }
 }
 export function validate(result, task) {
-  if (result.rule && Array.isArray(result.results))
-    result.results = result.results.map((x) => ({ ...x, rule: x.rule || result.rule }));
   if (result.complete !== true || !Array.isArray(result.results) || !result.results.length)
     throw Error(result.error || '问数结果不完整，不能判定恢复');
   if (!permitsNullHealthy(task.description)) {
@@ -258,6 +282,7 @@ export function validate(result, task) {
   const seen = new Set();
   const nullPolicyText = detectionNullPolicy(task);
   for (const x of result.results) {
+    if (x.rule || result.rule) x.rule = { ...(x.rule || result.rule) };
     x.scope = normalizeDetectionScope(x.scope);
     if (
       x.scope !== task.scope ||
@@ -273,13 +298,17 @@ export function validate(result, task) {
     }
     if (x.status === '暂无数据' || (x.dataStatus === 'queried-null' && x.value !== null))
       throw Error('缺数标记与查询结果不一致');
+    if (x.rule?.sourceType == null && x.rule?.source === 'task') x.rule.sourceType = 'task';
+    if (usesThreeDayPlan(task)) {
+      checkThreeDayPlan(x);
+      if (confirmedGap(x)) continue;
+    }
     if (['gt', 'gte', 'lt', 'lte'].includes(x.rule?.healthyOperator)) {
       const direction = ['gt', 'gte'].includes(x.rule.healthyOperator) ? 'higher' : 'lower';
       if (x.rule.direction && x.rule.direction !== direction)
         x.rule.originalDirection = x.rule.direction;
       x.rule.direction = direction;
     }
-    if (x.rule?.sourceType == null && x.rule?.source === 'task') x.rule.sourceType = 'task';
     if (x.rule?.sourceType === 'task') {
       if (!x.unit || !x.objectName || !x.period || !x.cutoff || !x.evidence)
         throw Error('任务检测缺少对象、期间、截止时间或取数证据');
@@ -683,6 +712,30 @@ export async function installDetection(ctx, roleAccess, register) {
       t.jobId = jobId;
     }
   }
+  async function saveConfiguredTask(old, task) {
+    const tasks = old ? state.tasks.map((t) => (t === old ? task : t)) : [task, ...state.tasks];
+    try {
+      await save({ ...state, tasks });
+      state.tasks = tasks;
+      return task;
+    } catch (error) {
+      if (!old || error.code !== 'WARNING_WRITE_CONFLICT') throw error;
+    }
+    return updateLatestState((latest) => {
+      const index = latest.tasks.findIndex((entry) => entry.id === old.id);
+      const current = latest.tasks[index];
+      if (
+        !current ||
+        !isDeepStrictEqual({ ...current, lastRun: old.lastRun }, { ...old, lastRun: old.lastRun })
+      )
+        throw Error('调度已提交，但任务配置已被其他会话修改，请刷新并核对执行时间');
+      const updated = { ...task };
+      if (current.lastRun !== undefined) updated.lastRun = current.lastRun;
+      latest.tasks[index] = updated;
+      return { changed: true, value: updated };
+    });
+  }
+
   async function setTaskEnabled(task, enabled) {
     await xxl(enabled ? '/jobinfo/start' : '/jobinfo/stop', { id: String(task.jobId) });
     const updated = { ...task, enabled };
@@ -706,7 +759,10 @@ export async function installDetection(ctx, roleAccess, register) {
   async function ai(t, run, signal) {
     const metric = warningMetricInfo(t.metric);
     const scopeError = warningScopeError(metric, t.scope);
-    if (scopeError) throw Error(scopeError + '，请在检测任务中修改后重新执行');
+    if (scopeError) {
+      if (metric.name === '产销进度偏差率' && t.scope === '品类*基地') throw Error(scopeError);
+      throw Error(scopeError + '，请在检测任务中修改后重新执行');
+    }
 
     const requestedAgent = t.agentPreset || DEFAULT_AGENT;
     const agents = await availableAgents();
@@ -749,6 +805,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
 以上定义、公式、排除项、统计期间与单位须在取数和汇总中一致执行，不得另查其他版本覆盖。阈值未维护时不能自行推断健康线。实际数据仍使用当前授权工具查询。查询前按模型名核对已发布字段及口径，查询 Cube 时在每个 query 中指定 total: true，分页查完并核实完整性。协同工作台的订单满足率、作废率、改单率分别核对 workbench_fulfillment_qa、workbench_cancellation_qa、workbench_amendment_qa，不套用于基地或分仓库存同名指标。产销进度偏差率不得用需求量与实际产量之比代替；缺少同口径指标或缺少分子、分母时，指出缺少的数据及检测范围。${t.scope === '分仓' ? '\n分仓检测按有权限查询的分仓逐仓分组，以分仓编码或仓名识别；不能用实际发货基地、大区或省区替代。' : ''}
 当前上海时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}
 空值处理补充：${detectionNullPolicy(t)}
+${usesThreeDayPlan(t) ? '缺口单位为件，rule 使用 sourceType:"task"、healthy:0、healthyOperator:"lte"。每个正缺口对象另返回 plan，包含 baseDays（以缺口截止日次日起连续3天中，该基地全品类有排产记录的日期去重数组，YYYY-MM-DD）、hasOrders（该品类有单为 true）、verifiedQty（同基地同品类三天合计已核实件数）、unresolved（空数量、重复或单位不明等待核实的分组数）。仅完整查完基地三天且该品类无单时按0件。已核实排产量大于缺口时可判预警并注明下限，其他数据不足的正缺口保留待核实。无缺口优先判健康。' : ''}
 已核实的局部缺数必须继续检测其他对象，保留全部对象和有效异常。已成功查询、分页完整、无漏项，且仅个别或全部对象缺值（含零分母）时仍返回 complete:true。空值按任务规则正常的情形遵循上面的补充。其余已核实缺值的对象必须返回 value:null、dataStatus:"queried-null"、status:"暂无数据"、missingReason 写具体缺数原因，保留对象编码、名称、维度、期间、截止时间、单位和 evidence 取数依据。不得补零、判健康或据此恢复预警。缺失数据源、口径不可用、查询失败、未取全分页或对象漏返时必须返回 complete:false。
 
 请使用已授权的问数和知识库工具完成检测，按指标定义、统计期间和规则查询该范围的全部对象，包括健康对象。区分事实与待核查原因；任务说明中明确的阈值、区间和空值处理规则优先于指标库，规则来源标为任务自定义；缺少指标库编号、版本或严重阈值不能单独作为失败理由。任务未指定的规则使用上面的V0.6固定配置，不再查询外部指标库；任务说明可补充阈值和空值判定，但不改变本指标的定义、公式和排除范围。成功查询且返回空值时，若任务明确指定空值算正常，则按正常返回；不得将工具报错、查询失败或遗漏对象当成空值。除已核实缺数外，无法核实维度、规则、数据覆盖或指标值时，不要猜测，返回完整性失败，避免错误判断预警恢复。仅执行只读查询。无人值守任务不得请求权限升级或等待人工审批；所需工具不可用时立即返回完整性失败并说明具体错误。
@@ -756,7 +813,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
 面向用户的说明（如 analysis）中，指标值、比率、差值等数字按原单位四舍五入保留 1 位小数，例如 13.7841 天写为 13.8 天，12 天写为 12.0 天。业务日期、统计期间、编号以及引用的规则原文保持原样。结构化 value、规则阈值和风险判断使用原始精度。
 百分比的 unit 统一返回 %。若按自然日累计，period 写实际包含的首末日期，cutoff 写最后纳入的业务日期，不把次日零点的开区间边界当成多一天。非日粒度保留实际截至时刻。evidence 和 analysis 使用业务名称与实际数量，保留可复核的计算依据，不重复统计期间，不输出技术字段、内部参数、版本号或查询语句。健康时只说明本次达标的事实，不沿用异常处置建议。
 
-最终回复只输出一个完整的 JSON 对象。使用以下格式；字段值必须依据实际查询，不得照抄示例或编造。每个对象必须具有唯一且稳定的 objectKey；优先使用来源系统稳定编码，若只能用名称，直接用 objectName，不拼接检测范围。value 为数值，百分比用 0 至 100 的数值；已核实空值按上文逐对象处理。仅任务明确允许空值正常时，空值对象的 status 返回健康，analysis 注明非实测达标。scope 必须与检测范围一致，period 为实际统计期间，cutoff 为业务数据截止时间。rule 的健康线比较符 healthyOperator 只能为 gt、gte、lt、lte，direction 只能为 higher 或 lower。有效值的 status 按规则返回健康、预警或严重。规则编号或版本未登记时请明确标注，不得编造。任务自定义规则使用 sourceType:"task"；taskQuote 逐字引用“任务说明”中的原文，包含其中实际写明的阈值和空值条款，不添加标题或系统的“空值处理补充”。仅当任务原文明示空值正常时使用 nullPolicy:"healthy"；id 和 version 由系统记录。没有严重阈值时 severe:null，异常只判预警。双侧区间使用 kind:"range"、min、max（含边界为正常）；例如偏离目标超过±20%，min=目标×0.8，max=目标×1.2，计算须有工具证据，保留原指标值和单位。不要硬套单侧阈值结构。
+最终回复只输出一个完整的 JSON 对象。使用以下格式；字段值必须依据实际查询，不得照抄示例或编造。每个对象必须具有唯一且稳定的 objectKey；优先使用来源系统稳定编码，若只能用名称，直接用 objectName，不拼接检测范围。value 为数值，百分比用 0 至 100 的数值；已核实空值按上文逐对象处理。仅任务明确允许空值正常时，空值对象的 status 返回健康，analysis 注明非实测达标。scope 必须与检测范围一致，period 为实际统计期间，cutoff 为业务数据截止时间。rule 的健康线比较符 healthyOperator 只能为 gt、gte、lt、lte，direction 只能为 higher 或 lower。有效值的 status 按规则返回健康、预警或严重。规则编号或版本未登记时请明确标注，不得编造。任务自定义规则使用 sourceType:"task"；taskQuote 逐字引用“任务说明”中的原文，包含其中实际写明的阈值和空值条款，不添加标题或系统的“空值处理补充”。仅当任务原文明示空值正常时使用 nullPolicy:"healthy"；id 和 version 由系统记录。没有严重阈值时 severe:null，异常只判预警。任务自定义严重线包含相等时，≥ 使用 severeOperator:"gte"，≤ 使用 severeOperator:"lte"；severe 保留原阈值，不减精度。缺口量为零健康的规则优先判断零缺口。双侧区间使用 kind:"range"、min、max（含边界为正常）；例如偏离目标超过±20%，min=目标×0.8，max=目标×1.2，计算须有工具证据，保留原指标值和单位。不要硬套单侧阈值结构。
 {"complete":true,"results":[{"scope":"检测范围","objectKey":"稳定对象编码或名称","objectName":"对象名称","value":0,"unit":"单位","period":"统计期间","cutoff":"业务数据截止时间","status":"健康或预警或严重","evidence":"取数及规则依据","analysis":"事实及待核查原因","rule":{"id":"规则编号或未登记","version":"规则版本或未登记","source":"规则来源","direction":"higher或lower","healthy":0,"healthyOperator":"gt或gte或lt或lte","severe":0}}]}
 无法完整可靠检测时返回 {"complete":false,"error":"指标、范围、缺失对象数量、示例及具体原因"}。`;
     run.prompt = prompt;
@@ -1044,11 +1101,9 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
       await authorizeRole(task, 'save');
       await configure(task, Boolean(old?.jobId));
     } else if (old?.jobId) throw Error(roleUnavailable);
-    const tasks = old ? state.tasks.map((t) => (t === old ? task : t)) : [task, ...state.tasks];
-    await save({ ...state, tasks });
-    state.tasks = tasks;
-    if (!old && roleReady) return setTaskEnabled(task, true);
-    return task;
+    const saved = await saveConfiguredTask(old, task);
+    if (!old && roleReady) return setTaskEnabled(saved, true);
+    return saved;
   }
   async function mayReadRole(task, run, historyCache) {
     if (
@@ -1622,7 +1677,11 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
             throw Error('指标或任务说明无效');
           const metric = warningMetricInfo(v.metric);
           const scopeError = warningScopeError(metric, v.scope);
-          if (scopeError) throw Error(scopeError);
+          if (scopeError) {
+            const previous = v.id && state.tasks.find((entry) => entry.id === v.id);
+            if (!isDailyTimeOnlyEdit(previous, v) || !ownsWarningTask(previous, v.owner))
+              throw Error(scopeError);
+          }
           cron(v.schedule);
           const selectedAgent = warningMetricAgent(metric)?.id;
           const eligibleAgents = await availableAgents();
@@ -1705,21 +1764,24 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
             )
           )
             throw Error('已有相同指标与检测范围的启用任务');
+          if (scopeError) {
+            t = {
+              ...old,
+              schedule: { ...old.schedule, time: v.schedule.time },
+              frequency: '每天 ' + v.schedule.time,
+            };
+          }
           try {
             await configure(t, Boolean(old));
           } catch (error) {
             throw Error('检测调度配置失败：' + error.message, { cause: error });
           }
-          const tasks = old
-            ? state.tasks.map((entry) => (entry === old ? t : entry))
-            : [t, ...state.tasks];
           try {
-            await save({ ...state, tasks });
+            t = await saveConfiguredTask(old, t);
           } catch (error) {
             if (error.code === 'WARNING_WRITE_CONFLICT') throw error;
             throw Error('检测任务写入失败：' + error.message, { cause: error });
           }
-          state.tasks = tasks;
           if (!old) {
             try {
               t = await setTaskEnabled(t, true);
@@ -2025,7 +2087,7 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
     polling = true;
     waitingForIdle = false;
     idleUntil = 0;
-    let connected = false;
+    let pausedByHost = false;
     const startedAt = Date.now();
     let nextPoll = startedAt + WARNING_POLL_MS;
     try {
@@ -2036,10 +2098,9 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
           busy,
         });
         if (paused || disposed) {
-          connected = false;
+          pausedByHost = true;
           return;
         }
-        connected = true;
         if (!job) {
           if (busy) {
             if (!running.size) continue;
@@ -2065,6 +2126,8 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
           await deliver().catch(() => {});
           await reconcileReceipts().catch(() => {});
           await resumeRoleQueue();
+          const now = Date.now();
+          if (waitingForDispatch(state, now)) nextPoll = Math.min(nextPoll, now + 15_000);
           return;
         }
         await requests;
@@ -2096,12 +2159,13 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
         if (!disposed) await deliver().catch(() => {});
       }
     } catch {
-      const due = nextPickup(state.tasks, startedAt - 5 * 60_000, startedAt + 1);
-      if (due <= startedAt) nextPoll = Math.min(nextPoll, Date.now() + 60_000);
+      const now = Date.now();
+      const due = nextPickup(state.tasks, now - DISPATCH_WINDOW_MS, now + 1);
+      if (due <= now || !scheduleLoaded) nextPoll = Math.min(nextPoll, now + 60_000);
     } finally {
       polling = false;
       if (!disposed) {
-        if (connected) {
+        if (!pausedByHost) {
           idleUntil = nextPoll;
           armPickup();
         } else {
