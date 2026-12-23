@@ -54,7 +54,11 @@ export function LoginSurface({
 }: {
   account: Pick<
     BusinessAccount,
-    'startLogin' | 'pollLogin' | 'preparePasswordLogin' | 'loginWithPassword'
+    | 'startLogin'
+    | 'pollLogin'
+    | 'preparePasswordLogin'
+    | 'loginWithPassword'
+    | 'manageLoginAccounts'
   >;
   identity: ReturnType<BusinessAccount['getSnapshot']>;
   t: (key: LoginCopyKey) => string;
@@ -163,7 +167,7 @@ export function LoginSurface({
           if (onClose && event.key === 'Tab') {
             const controls = Array.from(
               event.currentTarget.querySelectorAll<HTMLElement>(
-                'button:not(:disabled), input:not(:disabled)',
+                'button:not(:disabled), input:not(:disabled), select:not(:disabled)',
               ),
             ).filter(
               (control) =>
