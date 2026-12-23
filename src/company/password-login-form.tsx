@@ -1,7 +1,9 @@
+import { LoginAccountManager } from './login-account-manager.tsx';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import type {
   BusinessAccount,
   BusinessEnvironment,
+  LoginAccounts,
   PasswordLoginChallenge,
   PasswordLoginInput,
 } from './account.ts';
@@ -17,7 +19,10 @@ export function PasswordLoginForm({
   environment,
   t,
 }: {
-  account: Pick<BusinessAccount, 'preparePasswordLogin' | 'loginWithPassword'>;
+  account: Pick<
+    BusinessAccount,
+    'preparePasswordLogin' | 'loginWithPassword' | 'manageLoginAccounts'
+  >;
   environment: BusinessEnvironment;
   t: (key: PasswordLoginCopyKey) => string;
 }) {
@@ -30,7 +35,10 @@ export function PasswordLoginForm({
   const passwordInput = useRef<HTMLInputElement>(null);
   const captchaId = useId();
   const [remember, setRemember] = useState<PasswordLoginInput['remember']>();
-  const [savedAccount, setSavedAccount] = useState<string>();
+  const [accounts, setAccounts] = useState<LoginAccounts>();
+  const [managing, setManaging] = useState(false);
+  const [skipStorage, setSkipStorage] = useState(false);
+  const [manual, setManual] = useState(false);
   const edited = useRef(false);
   const [visible, setVisible] = useState(false);
   const [error, setError] = useState<PasswordLoginCopyKey>();
@@ -38,13 +46,41 @@ export function PasswordLoginForm({
   const expiresAt = useRef(0);
   const busy = presentation.state === 'submitting';
   const challenge = 'challenge' in presentation ? presentation.challenge : undefined;
+  const selected = accounts?.entries.find((row) => row.username === username.trim());
   const useSaved =
-    !!savedAccount &&
-    savedAccount === username &&
-    challenge?.remembered?.username === username &&
-    challenge.remembered.hasPassword;
+    !manual &&
+    !password &&
+    selected?.hasPassword &&
+    !selected.paused &&
+    challenge?.accounts?.entries.find((row) => row.username === selected.username)?.selection;
+  const choose = (value: string) => {
+    const next = accounts?.entries.find((row) => row.username === value.trim());
+    edited.current = true;
+    setUsername(value);
+    setPassword('');
+    setCaptcha('');
+    setVisible(false);
+    setManual(false);
+    setSkipStorage(false);
+    setError(undefined);
+    setRemember(
+      !accounts || accounts.shared
+        ? undefined
+        : next?.hasPassword
+          ? 'password'
+          : next
+            ? 'account'
+            : 'none',
+    );
+    if (selected || next || captcha) {
+      pending.current?.abort();
+      setPresentation({ state: 'preparing' });
+      setRevision((current) => current + 1);
+    }
+  };
 
   useEffect(() => {
+    if (managing) return;
     const controller = new AbortController();
     pending.current = controller;
     let timer: ReturnType<typeof setTimeout>;
@@ -54,14 +90,14 @@ export function PasswordLoginForm({
       try {
         const challenge = await account.preparePasswordLogin(controller.signal, environment);
         if (controller.signal.aborted) return;
-        const saved = challenge.remembered;
-        if (!saved) {
+        const saved = challenge.accounts;
+        setAccounts(saved);
+        if (!saved || saved.shared) {
           setRemember(undefined);
-          setSavedAccount(undefined);
         } else if (!edited.current) {
-          setUsername(saved.username ?? '');
-          setSavedAccount(saved.hasPassword ? saved.username : undefined);
-          setRemember(saved.hasPassword ? 'password' : saved.username ? 'account' : 'none');
+          const recent = saved.entries[0];
+          setUsername(recent?.username ?? '');
+          setRemember(recent?.hasPassword ? 'password' : recent ? 'account' : 'none');
         } else {
           setRemember((choice) => choice ?? 'none');
         }
@@ -77,6 +113,10 @@ export function PasswordLoginForm({
         if (!controller.signal.aborted) {
           setError(loginFailure(failure));
           setPresentation({ state: 'unavailable' });
+          const local = await account
+            .manageLoginAccounts?.({ action: 'list', environment }, controller.signal)
+            .catch(() => undefined);
+          if (!controller.signal.aborted) setAccounts(local);
         }
       }
     };
@@ -85,7 +125,7 @@ export function PasswordLoginForm({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [account, environment, revision]);
+  }, [account, environment, revision, managing]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -103,8 +143,8 @@ export function PasswordLoginForm({
         {
           challengeId: presentation.challenge.challengeId,
           username,
-          ...(useSaved ? { useSavedPassword: true } : { password }),
-          ...(remember !== undefined && { remember }),
+          ...(useSaved ? { useSavedPassword: true, selection: useSaved } : { password }),
+          ...(!skipStorage && remember !== undefined && { remember }),
           captcha,
         },
         controller.signal,
@@ -115,8 +155,17 @@ export function PasswordLoginForm({
         setPassword('');
         setVisible(false);
         const code = failureCode(failure);
-        if (code !== 'GEA_LOGIN_CAPTCHA_INVALID') {
-          setSavedAccount(undefined);
+        if (code === 'GEA_LOGIN_STORAGE_UNAVAILABLE') setSkipStorage(true);
+        if (
+          [
+            'GEA_LOGIN_ACCOUNT_CHANGED',
+            'GEA_LOGIN_STORAGE_UNAVAILABLE',
+            'GEA_LOGIN_REJECTED',
+            'GEA_LOGIN_SAVED_INVALID',
+            'GEA_LOGIN_PASSWORD_CHANGE_REQUIRED',
+          ].includes(code)
+        ) {
+          setManual(true);
           edited.current = true;
         }
         setError(loginFailure(failure));
@@ -133,25 +182,82 @@ export function PasswordLoginForm({
     setError(undefined);
     setRevision((value) => value + 1);
   };
+  if (managing && accounts)
+    return (
+      <div className="gea-password-form">
+        <LoginAccountManager
+          account={account}
+          initial={accounts}
+          environment={environment}
+          t={t}
+          onClose={() => {
+            edited.current = false;
+            setManual(false);
+            setSkipStorage(false);
+            setUsername('');
+            setAccounts(undefined);
+            setRemember(undefined);
+            setError(undefined);
+            setManaging(false);
+          }}
+        />
+      </div>
+    );
   return (
     <form className="gea-password-form" onSubmit={(event) => void submit(event)}>
       <fieldset disabled={busy}>
-        <label className="gea-login-field">
-          {t('username')}
-          <input
-            name="username"
-            autoComplete="username"
-            required
-            maxLength={256}
-            value={username}
-            onChange={(event) => {
-              edited.current = true;
-              setUsername(event.target.value);
-              setSavedAccount(undefined);
-              if (remember === 'password' && savedAccount) setRemember('none');
-            }}
-          />
-        </label>
+        <div className="gea-login-field">
+          <div className="gea-username-heading">
+            <label htmlFor={passwordId + '-username'}>{t('username')}</label>{' '}
+            {accounts && (
+              <button
+                className="gea-manage-accounts"
+                type="button"
+                onClick={() => {
+                  pending.current?.abort();
+                  setPassword('');
+                  setVisible(false);
+                  setCaptcha('');
+                  setPresentation({ state: 'preparing' });
+                  setManaging(true);
+                }}
+              >
+                {t('manageAccounts')}
+              </button>
+            )}
+          </div>
+          <div className="gea-username-input">
+            <input
+              id={passwordId + '-username'}
+              name="username"
+              autoComplete="off"
+              required
+              maxLength={256}
+              value={username}
+              onChange={(event) => choose(event.target.value)}
+            />
+            {!!accounts?.entries.length && (
+              <div className="gea-account-picker">
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M3 6l5 5 5-5" stroke="currentColor" strokeWidth="1.6" fill="none" />
+                </svg>
+                <select
+                  aria-label={t('savedAccounts')}
+                  value={selected?.username ?? ''}
+                  onChange={(event) => choose(event.target.value)}
+                >
+                  <option value="">{t('otherAccount')}</option>
+                  {accounts.entries.map((row) => (
+                    <option key={row.username} value={row.username}>
+                      {row.username}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+          {selected?.paused && !password && <span>{t('savedPaused')}</span>}
+        </div>
         <div className="gea-login-field">
           <label htmlFor={passwordId}>{t('password')}</label>
           <div className="gea-password-input">
@@ -160,14 +266,14 @@ export function PasswordLoginForm({
               id={passwordId}
               name="password"
               type={visible ? 'text' : 'password'}
-              autoComplete="current-password"
+              autoComplete={accounts?.shared ? 'off' : 'current-password'}
               required={!useSaved}
               maxLength={4096}
               placeholder={useSaved ? t('savedPassword') : undefined}
               value={password}
               onChange={(event) => {
                 edited.current = true;
-                setSavedAccount(undefined);
+                setManual(true);
                 setPassword(event.target.value);
               }}
             />
@@ -180,7 +286,7 @@ export function PasswordLoginForm({
               onClick={() => {
                 if (useSaved) {
                   edited.current = true;
-                  setSavedAccount(undefined);
+                  setManual(true);
                   passwordInput.current?.focus();
                 } else setVisible((value) => !value);
               }}
@@ -248,7 +354,9 @@ export function PasswordLoginForm({
             </button>
           </div>
         </div>
-        {remember !== undefined && (
+        {accounts?.shared && <p>{t('sharedHint')}</p>}
+        {skipStorage && <p>{t('skipLoginStorage')}</p>}
+        {!skipStorage && remember !== undefined && (
           <div className="gea-login-remember">
             <label>
               <input
@@ -304,6 +412,8 @@ function loginFailure(failure: unknown): PasswordLoginCopyKey {
   switch (failureCode(failure)) {
     case 'GEA_LOGIN_CAPTCHA_INVALID':
       return 'captchaInvalid';
+    case 'GEA_LOGIN_ACCOUNT_CHANGED':
+      return 'accountChanged';
     case 'GEA_LOGIN_SAVED_INVALID':
       return 'savedInvalid';
     case 'GEA_LOGIN_STORAGE_UNAVAILABLE':

@@ -350,6 +350,10 @@ function createResubmitClient(salesPlan: WorkbenchHost['salesPlan']) {
 }
 
 const nativeLogin = {
+  manageLoginAccounts: (
+    input: import('../company/account.ts').LoginAccountAction,
+    signal: AbortSignal,
+  ) => rpc<import('../company/account.ts').LoginAccounts>('login/password/accounts', input, signal),
   preparePasswordLogin: (signal: AbortSignal, environment: Status['environment']) =>
     rpc<import('../company/account.ts').PasswordLoginChallenge>(
       'login/password/prepare',

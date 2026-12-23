@@ -351,6 +351,7 @@ export function mountCompanyUI(
       trigger = useRef<HTMLButtonElement>(null);
     const [position, setPosition] = useState<{ left: number; bottom: number } | null>(null);
     const [logoutWarning, setLogoutWarning] = useState(false);
+    const [forgetFailed, setForgetFailed] = useState(false);
     const [loginOpen, setLoginOpen] = useState(false);
     useEffect(() => {
       if (
@@ -413,7 +414,7 @@ export function mountCompanyUI(
         window.removeEventListener('blur', resize);
       };
     }, [position]);
-    const logout = async () => {
+    const logout = async (forget = false) => {
       if (!authority || busy) return;
       const controller = new AbortController();
       pending.current = controller;
@@ -421,18 +422,20 @@ export function mountCompanyUI(
       setFailed(false);
       setLogoutWarning(false);
       try {
-        await authority.logout(controller.signal);
+        setForgetFailed(false);
+        await authority.logout(controller.signal, forget);
         controller.signal.throwIfAborted();
         setPosition(null);
       } catch (error) {
         if (!controller.signal.aborted) {
-          if (
-            error instanceof Error &&
-            'code' in error &&
-            error.code === 'GEA_LOGOUT_UNCONFIRMED'
-          ) {
-            setLogoutWarning(true);
-          } else setFailed(true);
+          const code = error instanceof Error && 'code' in error && error.code;
+          const remoteFailed =
+            code === 'GEA_LOGOUT_UNCONFIRMED' || code === 'GEA_LOGOUT_BOTH_FAILED';
+          const localFailed =
+            code === 'GEA_LOGOUT_FORGET_FAILED' || code === 'GEA_LOGOUT_BOTH_FAILED';
+          setLogoutWarning(remoteFailed);
+          setForgetFailed(localFailed);
+          setFailed(!remoteFailed && !localFailed);
         }
       } finally {
         if (!controller.signal.aborted) setBusy(false);
@@ -557,9 +560,21 @@ export function mountCompanyUI(
                     <NavIcon kind="logout" />
                     <span>{t(busy ? 'loggingOut' : 'logout')}</span>
                   </button>
+                  {'dshDesktop' in window && authority?.manageLoginAccounts && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="gea-logout-button"
+                      disabled={busy}
+                      onClick={() => void logout(true)}
+                    >
+                      {t('logoutForget')}
+                    </button>
+                  )}
                   {failed && <span role="alert">{t('logoutFailed')}</span>}
                 </div>
               )}
+              {forgetFailed && <p role="alert">{t('logoutForgetFailed')}</p>}
               {logoutWarning && <p role="alert">{t('logoutUnconfirmed')}</p>}
             </div>,
             document.body,
