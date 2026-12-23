@@ -394,7 +394,6 @@ export async function readConfiguredStockPage(
     inventory_version: context.version,
     stock_month: month,
     stock_date: day,
-    transfer_start: transferStart(day),
     bases_enabled: bases.length > 0,
     bases: bases.length ? bases : ['郑州'],
     category_mode: input.category === '未分类' ? 'missing' : category ? 'equal' : 'all',
@@ -727,12 +726,6 @@ export async function readConfiguredStockSummary(
   return { ...summary, ...over60Result };
 }
 
-function transferStart(day: string) {
-  const start = new Date(day + 'T00:00:00Z');
-  start.setUTCDate(start.getUTCDate() - 30);
-  return start.toISOString().slice(0, 10);
-}
-
 export async function readFreezeMetrics<T extends { base: string; sku: string }>(
   items: T[],
   signal: AbortSignal,
@@ -752,7 +745,6 @@ export async function readFreezeMetrics<T extends { base: string; sku: string }>
       month: targetMonth,
       inventory_version: version,
       stock_date: stockDate,
-      transfer_start: transferStart(stockDate),
       bases: [...new Set(items.map((r) => r.base))],
       skus: [...new Set(items.map((r) => r.sku))],
       pairs: [...pairs],

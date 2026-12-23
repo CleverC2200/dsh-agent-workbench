@@ -1081,74 +1081,64 @@ FROM (VALUES ('A','月初','20271225',0),('B','月初','20271225',0),('B','纠�
   assert.equal(query(zeroTarget).find((r) => r.sku === 'B').monthly_demand, null);
 });
 
-test('冻结清单和 SKU 明细共用纠偏日均出库量，按库存日前 30 天核对调拨', async (t) => {
+test('冻结与 SKU 明细只取本批次选定版本的上游日均出库量', async (t) => {
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
-  const statement = config.queries['snapshot.freeze-metrics'].request.sql;
-  const history = statement.slice(
-    statement.indexOf('transfer_history AS ('),
-    statement.indexOf('\nSELECT s.base'),
-  );
-  const calculation = statement.slice(
-    statement.indexOf('CASE WHEN s.inventory >= 0'),
-    statement.indexOf(' ORDER BY s.base'),
-  );
   for (const name of [
     'page.sku-detail',
     'page.sku-detail.atomic',
     'snapshot.page.sku-detail',
     'snapshot.page.sku-detail.atomic',
+    'snapshot.freeze-metrics',
   ]) {
-    const sql = config.queries[name].request.sql;
-    const normalized = (text) =>
-      text.replace(/\s+/g, ' ').replace(/\( /g, '(').replace(/ \)/g, ')');
-    assert.ok(
-      normalized(sql).includes(normalized(history.slice(history.indexOf('outbound AS (')))),
-      name,
-    );
-    assert.ok(
-      normalized(sql).includes(
-        normalized(calculation.slice(0, calculation.indexOf(' FROM stock_rows'))),
-      ),
-      name,
-    );
+    const query = config.queries[name];
+    const sql = query.request.sql;
+    assert.match(sql, /avg_daily_deliv_qty/);
+    assert.doesNotMatch(sql, /transfer_history|daily_transfer|gea_p4010/);
+    assert.equal(query.parameterSpec.gea_p4010, undefined);
+    assert.equal(query.request.parameters.gea_p4010, undefined);
+    if (name.startsWith('snapshot.')) {
+      assert.match(sql, /m.target_source_rows = 1 THEN m.avg_daily_deliv_qty/);
+      assert.doesNotMatch(sql, /agents_scm_goods_inventory_turnover_data_m/);
+    } else {
+      assert.match(sql, /p.effective_version = b.effective_version/);
+      assert.match(sql, /latest_outbound_batch/);
+      assert.match(sql, /p.final_target = b.final_target/);
+    }
   }
-  const sql = statement.replace(
+  const sql = config.queries['snapshot.freeze-metrics'].request.sql.replace(
     /^WITH /,
     `WITH agents_inv_base_sku_day AS (
- SELECT '华东' AS belong_base, '91000001' AS sku, '纠偏' AS effective_version,5406 AS inventory,1201.2 AS final_target,180.2 AS daily_demand,20 AS target_avg_30d_sale,1 AS stock_source_rows,1 AS target_source_rows,'current' AS inv_batch_id,'BASE_STOCK:纠偏' AS inv_variant_id,'2026-12-01' AS month,'2026-12-17' AS stock_date
- UNION ALL SELECT '华东','91000001','月初',6050,2200,200,20,1,1,'old','BASE_STOCK:月初','2026-12-01','2026-12-16'
- ),agents_scm_stock_detail_d AS (
- SELECT '华东' AS belong_base, '91000001' AS material_code, x.column1 AS the_date, x.column1 AS data_month,
- CASE WHEN x.column1='2026-12-17' THEN 999999 ELSE :qty END AS transfer_out_qty
- FROM (VALUES ${Array.from({ length: 31 }, (_, i) => "('" + new Date(Date.UTC(2026, 10, 17 + i)).toISOString().slice(0, 10) + "')").join(',')}) AS x
+ SELECT '华东' AS belong_base, '91000001' AS sku, '滚动' AS effective_version,:qty AS inventory,:target AS final_target,:outbound AS avg_daily_deliv_qty,:has_stock AS stock_source_rows,:plans AS target_source_rows,'current' AS inv_batch_id,'BASE_STOCK:滚动' AS inv_variant_id,'2027-01-01' AS month,'2026-12-23' AS stock_date
+ UNION ALL SELECT '华东','91000001','月初',6050,2200,200,1,1,'old','BASE_STOCK:月初','2027-01-01','2026-12-22'
  ), `,
   );
-  const run = (qty, start = '2026-11-17') =>
-    db.prepare(sql).get({
-      qty,
-      gea_p1: '2026-12-01',
-      gea_p2: '纠偏',
-      gea_p3: '2026-12-17',
-      gea_p4010: start,
+  const statement = db.prepare(sql);
+  const run = (values = {}) =>
+    statement.get({
+      qty: 590,
+      target: 386.4,
+      outbound: 32.2,
+      has_stock: 1,
+      plans: 1,
+      gea_p1: '2027-01-01',
+      gea_p2: '滚动',
+      gea_p3: '2026-12-23',
       gea_p5: '华东',
       gea_p7: '91000001',
       gea_p8: '华东:91000001',
       gea_p90001: 'current',
+      ...values,
     });
-  const row = run(0);
-  assert.deepEqual(
-    [
-      row.daily_outbound,
-      row.inventory,
-      row.final_target,
-      row.current_days.toFixed(1),
-      row.target_days.toFixed(1),
-    ],
-    [100.1, 5406, 1201.2, '54.0', '12.0'],
-  );
-  assert.equal(run(40).daily_outbound, 110.1);
-  assert.equal(run(null).current_days, null);
-  assert.equal(run(0, '2026-11-18').target_days, null);
+  assert.equal(run().current_days.toFixed(2), '18.32');
+  assert.equal(run().target_days.toFixed(2), '12.00');
+  assert.equal(run({ outbound: 0 }).current_days, null);
+  assert.equal(run({ outbound: null }).target_days, null);
+  assert.equal(run({ plans: 2 }).daily_outbound, null);
+  assert.equal(run({ plans: 0 }).daily_outbound, null);
+  assert.equal(run({ qty: null, has_stock: 0 }).current_days, 0);
+  assert.equal(run({ qty: null, has_stock: 0, outbound: null }).inventory, null);
+  assert.equal(run({ qty: 106, outbound: -2.65, target: -31.8 }).current_days, -40);
+  assert.equal(run({ qty: 106, outbound: -2.65, target: -31.8 }).target_days, 12);
 });
