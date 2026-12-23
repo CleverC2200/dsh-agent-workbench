@@ -188,13 +188,13 @@ test('all and selected-base cards reconcile additive stock/orders and weight age
   const stockCard = withZeroTarget.workbench.cards.find((card) => card.title === '当前库存');
   assert.deepEqual(stockCard.helpers, [
     { label: '目标库存', value: '0' },
-    { label: '库存差额', value: '900' },
+    { label: '库存差额', value: '1,000' },
   ]);
   assert.equal(stockCard.value, '1,000');
   assert.ok(stockCard.coverage.includes(withZeroTarget.versionSummary.currentVersion));
   assert.ok(stockCard.coverage.includes(withZeroTarget.versionSummary.targetMonth));
   assert.match(stockCard.coverage, /目标覆盖 1\/2/);
-  assert.match(stockCard.coverage, /差额仅含库存与目标均有效的 1\/2/);
+  assert.match(stockCard.coverage, /当前库存合计减目标库存合计，包含零值/);
   assert.equal(withZeroTarget.table.rows.find((row) => row.level === '华东').gap, '-');
   assert.equal(withZeroTarget.table.rows.find((row) => row.level === '郑州').gap, '900');
   failStock = true;

@@ -55,6 +55,7 @@ export function buildInventoryInsight(input: {
     inventory: number;
     target: number;
     matched: number;
+    independentTotals?: boolean;
     gap: number | null;
   };
 }) {
@@ -168,9 +169,13 @@ export function buildInventoryInsight(input: {
     classified.length === records.length &&
     (deficit ? reconciled && !unmapped : records.every((row) => score(row) !== null));
   const coverage = input.coverage;
+  const comparison =
+    coverage?.gap != null && (coverage.independentTotals || coverage.matched > 0)
+      ? `${coverage.independentTotals ? '汇总' : `同口径可比${coverage.matched}个基地SKU，`}库存${coverage.gap === 0 ? '与目标持平' : `${coverage.gap > 0 ? '高于' : '低于'}目标${qty(Math.abs(coverage.gap))}`}`
+      : '暂无同口径可比库存';
   const incomplete =
     coverage && coverage.total > 0
-      ? `库存覆盖${coverage.inventory}/${coverage.total}、目标覆盖${coverage.target}/${coverage.total}个基地SKU；${coverage.matched > 0 && coverage.gap !== null ? `同口径可比${coverage.matched}个基地SKU，库存${coverage.gap === 0 ? '与目标持平' : `${coverage.gap > 0 ? '高于' : '低于'}目标${qty(Math.abs(coverage.gap))}`}` : '暂无同口径可比库存'}，未覆盖部分不计入高低库存判断`
+      ? `库存覆盖${coverage.inventory}/${coverage.total}、目标覆盖${coverage.target}/${coverage.total}个基地SKU；${comparison}，未覆盖部分不计入高低库存判断`
       : `${current === null && target === null ? '库存和目标' : current === null ? '库存' : '目标'}数据未覆盖全部SKU，不能判断整体高低库存`;
   const core =
     gap === null

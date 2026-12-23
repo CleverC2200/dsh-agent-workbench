@@ -24,8 +24,9 @@ function run(fault = '', day = '2026-12-18') {
     sku,
     effective_version: i === 1 ? (next ? '滚动' : '月初') : version,
     inventory: 240,
-    final_target: 120,
-    daily_outbound: 10,
+    final_target: 180,
+    daily_demand: 10,
+    daily_outbound: 15,
     current_days: 24,
     target_days: 12,
   }));
@@ -44,7 +45,7 @@ function run(fault = '', day = '2026-12-18') {
   return loadSource(
     async ({ sql }) => {
       let rows;
-      if (sql.includes('daily_outbound')) rows = facts;
+      if (sql.includes('s.daily_outbound AS daily_outbound')) rows = facts;
       else if (sql.includes('AS production_day'))
         rows = [{ base: '华东', sku: '99000001', production_day: '20261219', qty: 20 }];
       else if (sql.includes('FROM lines AS t')) rows = [{ base: '华东', sku: '99000001', qty: 50 }];
@@ -65,7 +66,7 @@ function run(fault = '', day = '2026-12-18') {
     AbortSignal.timeout(5000),
   );
 }
-test('按页面出库口径比较未舍入周转，等于周五门槛和目标周转缺失均入选', async () => {
+test('按页面计划需求口径比较未舍入周转，等于周五门槛和目标周转缺失均入选', async () => {
   const data = await run();
   assert.equal(data.threshold, 24);
   assert.equal(data.rows.length, 6);
@@ -100,7 +101,7 @@ test('陈旧快照、同基地混版、明细漏行、读取期间切换批次�
   await assert.rejects(run('replace'), /批次已变化/);
 });
 
-test('日批明细从已选快照取出库量，仅补读排产和在途', async () => {
+test('日批明细从已选快照取日均需求计划量，仅补读排产和在途', async () => {
   const data = await run();
   const projections = await data.forecast(data.rows);
   const first = projections.get('华东:99000001');

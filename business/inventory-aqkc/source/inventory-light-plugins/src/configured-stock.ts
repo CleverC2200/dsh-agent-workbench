@@ -1,9 +1,4 @@
-import {
-  blocksOrderingByTarget,
-  forecastCalendar,
-  planDailyDemand,
-  productKey,
-} from './turnover-forecast';
+import { blocksOrderingByTarget, productKey } from './turnover-forecast';
 import { inventoryAverageAge } from '../../../../shared/inventory-age';
 import { unpackAtomicPage } from '../../../../shared/atomic-page';
 import sqlConfiguration from '../../../sql.config.json';
@@ -767,7 +762,8 @@ export async function readFreezeMetrics<T extends { base: string; sku: string }>
       ...item,
       inventory,
       target,
-      demand: knownNumber(row?.daily_outbound),
+      demand: knownNumber(row?.daily_demand),
+      dailyOutbound: knownNumber(row?.daily_outbound),
       days: knownNumber(row?.current_days),
       targetDays: knownNumber(row?.target_days),
       gap: inventory == null || target == null ? null : inventory - target,
@@ -807,12 +803,7 @@ export async function readTurnoverCandidates(
   });
   const { context } = await resolveStockContext(client, options.now ?? new Date(), signal);
   if (!context.summaryBatchId) throw Error('当前库存快照和目标月份暂无对应的汇总批次');
-  const plan = forecastCalendar(context.asOf)[0];
   const scope = {
-    plan_month: plan.month,
-    as_of: context.asOf.replaceAll('-', ''),
-    preferred_version: plan.versions[0],
-    fallback_version: plan.versions[1],
     summary_batch_id: context.summaryBatchId,
     month: context.targetMonth,
     inventory_version: context.version,
@@ -837,7 +828,6 @@ export async function readTurnoverCandidates(
         ...scope,
         bases: supported,
         threshold,
-        plan_days: plan.planDays,
         offset: 0,
         page_size: 200,
       },
@@ -874,14 +864,14 @@ export async function readTurnoverCandidates(
     throw Object.assign(Error('配置已变化，请刷新重读'), { code: 'QUERY_CONFIG_CHANGED' });
   const versions = new Set(result.rows.map((row) => row.plan_version).filter(Boolean));
   const rows = result.rows.flatMap((row) =>
-    turnoverCandidate(row, options.includeBelowThreshold ? null : threshold, plan.planDays),
+    turnoverCandidate(row, options.includeBelowThreshold ? null : threshold),
   );
   return {
     date: context.stockDate,
     businessDate: context.asOf,
     threshold: options.includeBelowThreshold ? undefined : threshold,
     plan: {
-      month: plan.month,
+      month: context.targetMonth,
       version: versions.size > 1 ? '按基地选版' : String([...versions][0] ?? '暂无计划'),
     },
     rows,
@@ -894,26 +884,21 @@ export function freezeThreshold(businessDate: string) {
   return [22, 21, 20, 19, 25, 24, 23][weekday];
 }
 
-export function turnoverCandidate(
-  row: Record<string, unknown>,
-  threshold: number | null,
-  planDays: number,
-) {
+export function turnoverCandidate(row: Record<string, unknown>, threshold: number | null) {
   const sku = String(row.sku ?? '').trim();
   if (!sku) return [];
-  const inventory = Number(row.stock_source_rows) === 0 ? null : knownNumber(row.inventory);
-  const demand = planDailyDemand(row.monthly_demand, planDays);
-  const targetDemand = knownNumber(row.target_daily_demand);
-  const target = Number(row.target_source_rows) === 0 ? null : knownNumber(row.target);
-  const days = inventory == null || demand == null || demand <= 0 ? null : inventory / demand;
+  const inventory = knownNumber(row.inventory);
+  const demand = knownNumber(row.daily_demand);
+  const dailyOutbound = knownNumber(row.daily_outbound);
+  const target = knownNumber(row.target);
+  const days =
+    inventory == null || inventory < 0 || demand == null || demand <= 0 ? null : inventory / demand;
   const targetDays =
-    target == null || targetDemand == null || targetDemand <= 0 ? null : target / targetDemand;
+    target == null || dailyOutbound == null || dailyOutbound === 0 ? null : target / dailyOutbound;
   if (
     threshold != null &&
     !blocksOrderingByTarget(targetDays) &&
-    (inventory == null ||
-      days == null ||
-      inventory * planDays < Number(row.monthly_demand) * threshold)
+    (days == null || days < threshold)
   )
     return [];
   return [
@@ -925,8 +910,7 @@ export function turnoverCandidate(
       name: String(row.material_name ?? ''),
       inventory,
       demand,
-      planDays,
-      monthlyDemand: knownNumber(row.monthly_demand),
+      dailyOutbound,
       version: String(row.plan_version ?? ''),
       days,
       target,

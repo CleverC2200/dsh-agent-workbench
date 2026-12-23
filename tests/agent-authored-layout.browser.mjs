@@ -1741,9 +1741,9 @@ test('AQKC overview fits five compact cards in a wide row and adapts without cli
   await expect(basis).toContainText('月初');
   await expect(basis).toContainText('目标覆盖');
   await expect(basis).toContainText('2125/7101');
-  await expect(basis).toContainText('差额仅含库存与目标均有效');
+  await expect(basis).toContainText('库存差额为当前库存合计减目标库存合计，包含零值');
   await expect(grid.locator('article').first()).toContainText('1,499件');
-  await expect(grid.locator('article').first()).toContainText('425.96万件');
+  await expect(grid.locator('article').first()).toContainText('439.55万件');
   if (process.env.AGENT_COMPACT_EVIDENCE) {
     await mkdir(process.env.AGENT_COMPACT_EVIDENCE, { recursive: true });
     await page.screenshot({ path: `${process.env.AGENT_COMPACT_EVIDENCE}/aqkc-basis-open.png` });

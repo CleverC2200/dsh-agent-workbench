@@ -708,8 +708,8 @@ test('正式 SAP 清单按实际库存与当日门槛分页，允许新增物料
             material_name: '测试',
             category: '面点',
             inventory: n < 200 ? 40 : 30,
-            target_daily_demand: 2,
-            monthly_demand: 62,
+            daily_outbound: 2,
+            daily_demand: 2,
             plan_version: '月初',
             target: n === 200 ? null : 2,
             stock_source_rows: 1,
@@ -770,8 +770,8 @@ test('基地冻结候选跟随基地库存的发布批次和月初回退版本',
             base: '华东',
             sku: '10000055',
             inventory: 10,
-            target_daily_demand: 2,
-            monthly_demand: 62,
+            daily_outbound: 2,
+            daily_demand: 2,
             plan_version: '月初',
             target: 20,
             target_source_rows: 1,
@@ -797,8 +797,7 @@ test('基地冻结候选跟随基地库存的发布批次和月初回退版本',
           effective_version: '月初',
           inventory: 31964,
           daily_demand: 1290.32,
-          target_daily_demand: 1290.32,
-          monthly_demand: 40000,
+          daily_outbound: 1290.32,
           plan_version: '月初',
           target: 15483.87,
           final_target: 15483.87,
@@ -856,20 +855,17 @@ test('冻结清单使用上海业务日期的星期门槛，只缺当前周转�
     base: '华东',
     sku: '0012',
     inventory: 240,
-    monthly_demand: 310,
-    target_daily_demand: 10,
+    daily_demand: 10,
+    daily_outbound: 10,
     target: 300,
     effective_version: '滚动',
   };
   const threshold = freezeThreshold('2026-12-11');
-  const [row] = turnoverCandidate(fact, threshold, 31);
+  const [row] = turnoverCandidate(fact, threshold);
   assert.equal(row.days, 24);
   assert.equal(row.targetDays, 30);
   assert.equal(row.sku, '0012');
-  assert.equal(
-    turnoverCandidate({ ...fact, inventory: 239.999, target: 20 }, threshold, 31).length,
-    0,
-  );
+  assert.equal(turnoverCandidate({ ...fact, inventory: 239.999, target: 20 }, threshold).length, 0);
   assert.equal(
     turnoverCandidate(
       {
@@ -879,59 +875,46 @@ test('冻结清单使用上海业务日期的星期门槛，只缺当前周转�
         target: 20,
       },
       threshold,
-      31,
     ).length,
     0,
   );
-  for (const monthly_demand of [null, '', 0, -1]) {
-    assert.deepEqual(turnoverCandidate({ ...fact, monthly_demand }, threshold, 31), []);
-    assert.equal(turnoverCandidate({ ...fact, monthly_demand }, null, 31)[0].days, null);
+  for (const daily_demand of [null, '', 0]) {
+    assert.deepEqual(turnoverCandidate({ ...fact, daily_demand }, threshold), []);
+    assert.equal(turnoverCandidate({ ...fact, daily_demand }, null)[0].days, null);
     assert.equal(
-      turnoverCandidate({ ...fact, target_daily_demand: monthly_demand }, threshold, 31)[0]
-        .targetDays,
+      turnoverCandidate({ ...fact, daily_outbound: daily_demand }, threshold)[0].targetDays,
       null,
     );
   }
   assert.deepEqual(
-    turnoverCandidate({ ...fact, inventory: 0, stock_source_rows: 0 }, threshold, 31),
+    turnoverCandidate({ ...fact, inventory: 0, stock_source_rows: 0 }, threshold),
     [],
   );
-  assert.equal(
-    turnoverCandidate({ ...fact, inventory: 1, target: 0 }, threshold, 31)[0].targetDays,
-    0,
-  );
-  assert.equal(
-    turnoverCandidate({ ...fact, inventory: null, target: null }, threshold, 31).length,
-    1,
-  );
+  assert.equal(turnoverCandidate({ ...fact, inventory: 1, target: 0 }, threshold)[0].targetDays, 0);
+  assert.equal(turnoverCandidate({ ...fact, inventory: null, target: null }, threshold).length, 1);
   assert.equal(
     turnoverCandidate(
-      { ...fact, inventory: 100, target: 0, target_source_rows: 0 },
+      { ...fact, inventory: 100, target: null, daily_outbound: null, target_source_rows: 0 },
       threshold,
-      31,
     )[0].targetDays,
     null,
   );
-  const [corrected] = turnoverCandidate(
-    { ...fact, target: 0, target_source_rows: 1 },
-    threshold,
-    31,
-  );
+  const [corrected] = turnoverCandidate({ ...fact, target: 0, target_source_rows: 1 }, threshold);
   assert.equal(corrected.targetDays, 0);
   assert.equal(corrected.gap, 240);
+  assert.equal(turnoverCandidate({ ...fact, daily_demand: -1 }, null)[0].days, null);
 });
 
-test('展望按计划月日均计算，目标仍使用独立日均，星期门槛使用未舍入的天数', () => {
+test('展望按快照日均需求计算，目标按日均出库计算，星期门槛使用未舍入的天数', () => {
   const east = turnoverCandidate(
     {
       sku: '10000055',
       inventory: 32010,
-      monthly_demand: 40000,
+      daily_demand: 1290.32,
       target: 15070.2,
-      target_daily_demand: 767.16,
+      daily_outbound: 767.16,
     },
     20,
-    31,
   )[0];
   assert.equal(east.demand.toFixed(2), '1290.32');
   assert.equal(east.days.toFixed(2), '24.81');
@@ -939,29 +922,61 @@ test('展望按计划月日均计算，目标仍使用独立日均，星期门�
   const zhengzhou = {
     sku: '10005604',
     inventory: 4724,
-    monthly_demand: 8000,
+    daily_demand: 258.06,
     target: 3096.77,
-    target_daily_demand: 514.03,
+    daily_outbound: 514.03,
   };
-  assert.equal(turnoverCandidate(zhengzhou, null, 31)[0].days.toFixed(2), '18.31');
-  assert.deepEqual(turnoverCandidate(zhengzhou, 20, 31), []);
+  assert.equal(turnoverCandidate(zhengzhou, null)[0].days.toFixed(2), '18.31');
+  assert.deepEqual(turnoverCandidate(zhengzhou, 20), []);
   assert.deepEqual(
-    turnoverCandidate({ ...zhengzhou, inventory: 199.99, monthly_demand: 310 }, 20, 31),
+    turnoverCandidate({ ...zhengzhou, inventory: 199.99, daily_demand: 10 }, 20),
     [],
   );
 });
 
-test('候选清单和总数整基地选最新版，剔除范围外物料，保留计划缺失的正常商品', async (t) => {
+test('候选清单、总数与按编码查询均沿用已选快照，过滤范围外产品，缺目标时保留', async (t) => {
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
-  const fixture = `WITH agents_inv_base_sku_day AS (
+  db.function('CONCAT', { varargs: true }, (...s) => s.join(''));
+  db.exec(`CREATE TEMP VIEW agents_inv_base_sku_day AS
 SELECT '华东' AS belong_base, x.column1 AS sku,x.column2 AS material_name,x.column3 AS category,
-200 AS inventory,7 AS daily_demand,140 AS target,1 AS target_source_rows,1 AS stock_source_rows,
-'batch' AS inv_batch_id,'BASE_STOCK:月初' AS inv_variant_id,'2028-01-01' AS month,'2028-01-20' AS stock_date
-FROM (VALUES ('A','产品A','面点'),('B','产品B','面点'),('C','产品C','面点'),
-('1900','产品','面点'),('D','中试样品','面点'),('E','C出口','面点'),('F','产品','饺鲜说'),('G','满嘴鲜水饺','面点')) AS x
-),agents_scm_goods_inventory_turnover_data_m AS (
+200 AS inventory,x.column4 AS daily_demand, x.column5 AS avg_daily_deliv_qty, x.column6 AS final_target, x.column7 AS target_source_rows,1 AS stock_source_rows,
+'batch' AS inv_batch_id,'BASE_STOCK:月初' AS inv_variant_id,'月初' AS effective_version,'2028-01-01' AS month,'2028-01-20' AS stock_date
+FROM (VALUES ('A','产品A','面点',10,15,120,1),('B','产品B','面点',NULL,NULL,NULL,0),('C','产品C','面点',10.001,1,140,1),
+('E1','缺日均需求','面点',NULL,1,140,1),('E2','目标为零','面点',12,1,0,1),('E3','缺出库','面点',12,NULL,140,1),
+('1900','产品','面点',2,1,140,1),('D','中试样品','面点',2,1,140,1),('E','C出口','面点',2,1,140,1),('F','产品','饺鲜说',2,1,140,1),('G','满嘴鲜水饺','面点',2,1,140,1)) AS x`);
+  const run = (id) => db.prepare(config.queries['snapshot.' + id].request.sql);
+  const params = {
+    gea_p1: '2028-01-01',
+    gea_p2: '月初',
+    gea_p3: '2028-01-20',
+    gea_p5: '华东',
+    gea_p6: '2028-01-01',
+    gea_p7: 20,
+    gea_p90001: 'batch',
+  };
+  const rows = run('turnover-stock').all({ ...params, gea_p20: 200, gea_p21: 0 });
+  assert.deepEqual(
+    rows.map((r) => r.sku),
+    ['A', 'B', 'E2', 'E3'],
+  );
+  assert.equal(run('turnover-stock.count').get(params).total, rows.length);
+  for (const row of rows) {
+    assert.deepEqual(run('freeze-stock').get({ ...params, gea_p7: row.sku }), row);
+    assert.equal(turnoverCandidate(row, 20).length, 1);
+  }
+  assert.equal(turnoverCandidate(rows[0], 20)[0].targetDays, 8);
+  assert.equal(run('turnover-stock.count').get({ ...params, gea_p90001: 'stale' }).total, 0);
+  assert.equal(run('turnover-stock.count').get({ ...params, gea_p2: '纠偏' }).total, 0);
+});
+
+test('历史排产计划仍按整基地版本选取，不拼接不同修订日期的冲突数据', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.function('CONCAT', { varargs: true }, (...s) => s.join(''));
+  const fixture = `WITH agents_scm_goods_inventory_turnover_data_m AS (
 SELECT '华东' AS belong_base,x.column1 AS material_code,x.column2 AS inventory_version,x.column3 AS start_date,
 '2028-01-01' AS year_month,900 AS main_sales_plan_v1,x.column4 AS main_sales_plan_adj,900 AS roll_sales_plan,
 0 AS transfer_out_plan_v1,200 AS transfer_out_plan_adj,0 AS transfer_out_plan_roll,
@@ -970,118 +985,29 @@ CASE WHEN x.column2='纠偏' THEN 16.13 ELSE 0 END AS avg_daily_planned_demand
 FROM (VALUES ('A','月初','20271225',0),('B','月初','20271225',0),('B','纠偏','20280116',500),
 ('A','纠偏','20280118',210),('A','纠偏','20280118',210),('C','纠偏','20280118',211),('A','纠偏','20280121',900)) AS x
 ), `;
-  const run = (suffix) =>
-    db.prepare(
-      config.queries['snapshot.turnover-stock' + suffix].request.sql.replace(/^WITH\s+/i, fixture),
-    );
-  const params = {
-    gea_p1: '2028-01-01',
-    gea_p2: '月初',
-    gea_p3: '2028-01-20',
-    gea_p5: '华东',
-    gea_p6: '2028-01-01',
-    gea_p7: 20,
-    gea_p8: '2028-01-01',
-    gea_p9: '20280120',
-    gea_p10: '纠偏',
-    gea_p11: '月初',
-    gea_p12: 31,
-    gea_p90001: 'batch',
-  };
-  const rows = run('').all({ ...params, gea_p20: 200, gea_p21: 0 });
-  assert.deepEqual(
-    rows.map((r) => [r.sku, r.plan_version, r.monthly_demand]),
-    [
-      ['A', '纠偏', 310],
-      ['B', '纠偏', null],
-    ],
-  );
-  assert.deepEqual(
-    rows.map((r) => [r.sku, r.target, r.target_daily_demand, r.target_source_rows]),
-    [
-      ['A', 177.42, 16.13, 2],
-      ['B', null, null, 0],
-    ],
-  );
-  assert.equal(run('.count').get(params).total, rows.length);
-  const withUndated = fixture.replace(
-    "('A','纠偏','20280121',900)",
-    "('A','纠偏','20280121',900),('B','纠偏',NULL,150),('C','月初',NULL,200)",
-  );
-  const query = (source) =>
-    db
-      .prepare(config.queries['snapshot.turnover-stock'].request.sql.replace(/^WITH\s+/i, source))
-      .all({ ...params, gea_p20: 200, gea_p21: 0 });
-  assert.deepEqual(
-    query(fixture.replace('7 AS daily_demand,140 AS target', '0 AS daily_demand,0 AS target')),
-    rows,
-  );
-  for (const [source, expected] of [
-    [fixture.replace('200 AS inventory', 'NULL AS inventory'), ['B']],
-    [fixture.replace('1 AS stock_source_rows', '0 AS stock_source_rows'), ['B']],
-    [fixture.replace('THEN 177.42 ELSE 0', 'THEN 0 ELSE 0'), ['A', 'B', 'C']],
-    [
-      fixture
-        .replace('200 AS transfer_out_plan_adj', '0 AS transfer_out_plan_adj')
-        .replace('x.column4 AS main_sales_plan_adj', '0 AS main_sales_plan_adj'),
-      ['B'],
-    ],
-  ]) {
-    assert.deepEqual(
-      query(source).map((row) => row.sku),
-      expected,
-    );
-    const count = config.queries['snapshot.turnover-stock.count'].request.sql.replace(
-      /^WITH\s+/i,
-      source,
-    );
-    assert.equal(db.prepare(count).get(params).total, expected.length);
-  }
-  const noTarget = query(fixture.replace('THEN 16.13 ELSE 0', 'THEN 0 ELSE 0'));
-  assert.deepEqual(
-    noTarget.map((r) => r.sku),
-    ['A', 'B', 'C'],
-  );
-  const conflict = query(
-    fixture
-      .replace("WHEN x.column2='纠偏' THEN 16.13", "WHEN x.column2='纠偏' THEN x.column4")
-      .replace("('A','纠偏','20280118',210)", "('A','纠偏','20280118',209)"),
-  );
-  assert.equal(conflict[0].target_daily_demand, null);
-  assert.deepEqual(query(withUndated), rows);
   const single =
     fixture.slice(0, fixture.lastIndexOf('FROM (VALUES')) +
     `FROM (VALUES
   ('A','纠偏','20280118',210),('A','纠偏',NULL,0),('B','纠偏',NULL,100),
   ('B','纠偏',NULL,100),('C','纠偏','',0),('B','月初','20271225',900)) AS x
 ), `;
-  assert.deepEqual(
-    query(single).map((r) => [r.sku, r.monthly_demand]),
-    [
-      ['A', 310],
-      ['B', 200],
-      ['C', 100],
-    ],
-  );
-  const forecastSql = config.queries['forecast.plan'].request.sql;
-  const plan = db.prepare(forecastSql.replace(/^WITH\s+/i, single)).all({
-    gea_p1: params.gea_p8,
-    gea_p2: '华东',
-    gea_p3: params.gea_p9,
-    gea_p4: 'B',
-    gea_p5: '华东:B',
-  });
-  assert.equal(plan.find((r) => r.version_name === '纠偏').monthly_demand, 200);
-  const missingDemand = single.replace("('B','纠偏',NULL,100)", "('B','纠偏',NULL,90)");
-  assert.equal(
-    query(missingDemand).some((r) => r.sku === 'B'),
-    false,
-  );
-  const zeroTarget = missingDemand.replace('THEN 177.42 ELSE 0', 'THEN 0 ELSE 0');
-  assert.equal(query(zeroTarget).find((r) => r.sku === 'B').monthly_demand, null);
+  const read = (source) =>
+    db
+      .prepare(config.queries['forecast.plan'].request.sql.replace(/^WITH\s+/i, source))
+      .all({
+        gea_p1: '2028-01-01',
+        gea_p2: '华东',
+        gea_p3: '20280120',
+        gea_p4: 'B',
+        gea_p5: '华东:B',
+      })
+      .find((v) => v.version_name === '纠偏');
+  assert.equal(read(single).monthly_demand, 200);
+  const conflict = single.replace("('B','纠偏',NULL,100)", "('B','纠偏',NULL,90)");
+  assert.ok(read(conflict)?.monthly_demand == null);
 });
 
-test('冻结与 SKU 明细只取本批次选定版本的上游日均出库量', async (t) => {
+test('冻结与 SKU 明细按同批日均需求算当前周转，按日均出库算目标周转', async (t) => {
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
@@ -1110,8 +1036,8 @@ test('冻结与 SKU 明细只取本批次选定版本的上游日均出库量', 
   const sql = config.queries['snapshot.freeze-metrics'].request.sql.replace(
     /^WITH /,
     `WITH agents_inv_base_sku_day AS (
- SELECT '华东' AS belong_base, '91000001' AS sku, '滚动' AS effective_version,:qty AS inventory,:target AS final_target,:outbound AS avg_daily_deliv_qty,:has_stock AS stock_source_rows,:plans AS target_source_rows,'current' AS inv_batch_id,'BASE_STOCK:滚动' AS inv_variant_id,'2027-01-01' AS month,'2026-12-23' AS stock_date
- UNION ALL SELECT '华东','91000001','月初',6050,2200,200,1,1,'old','BASE_STOCK:月初','2027-01-01','2026-12-22'
+ SELECT '华东' AS belong_base, '91000001' AS sku, '滚动' AS effective_version,:qty AS inventory,:target AS final_target,:plan AS daily_demand,:outbound AS avg_daily_deliv_qty,:has_stock AS stock_source_rows,:plans AS target_source_rows,'current' AS inv_batch_id,'BASE_STOCK:滚动' AS inv_variant_id,'2027-01-01' AS month,'2026-12-23' AS stock_date
+ UNION ALL SELECT '华东','91000001','月初',6050,2200,120,200,1,1,'old','BASE_STOCK:月初','2027-01-01','2026-12-22'
  ), `,
   );
   const statement = db.prepare(sql);
@@ -1119,6 +1045,7 @@ test('冻结与 SKU 明细只取本批次选定版本的上游日均出库量', 
     statement.get({
       qty: 590,
       target: 386.4,
+      plan: 20,
       outbound: 32.2,
       has_stock: 1,
       plans: 1,
@@ -1131,14 +1058,20 @@ test('冻结与 SKU 明细只取本批次选定版本的上游日均出库量', 
       gea_p90001: 'current',
       ...values,
     });
-  assert.equal(run().current_days.toFixed(2), '18.32');
+  assert.equal(run().current_days, 29.5);
   assert.equal(run().target_days.toFixed(2), '12.00');
-  assert.equal(run({ outbound: 0 }).current_days, null);
+  assert.equal(run({ outbound: 0 }).current_days, 29.5);
+  assert.equal(run({ outbound: 0 }).target_days, null);
+  for (const plan of [null, 0, -1]) {
+    assert.equal(run({ plan }).current_days, null);
+    assert.equal(run({ plan }).target_days.toFixed(2), '12.00');
+  }
+  assert.equal(run({ plans: 2 }).current_days, null);
   assert.equal(run({ outbound: null }).target_days, null);
   assert.equal(run({ plans: 2 }).daily_outbound, null);
   assert.equal(run({ plans: 0 }).daily_outbound, null);
   assert.equal(run({ qty: null, has_stock: 0 }).current_days, 0);
   assert.equal(run({ qty: null, has_stock: 0, outbound: null }).inventory, null);
-  assert.equal(run({ qty: 106, outbound: -2.65, target: -31.8 }).current_days, -40);
+  assert.equal(run({ qty: 106, outbound: -2.65, target: -31.8 }).current_days, 5.3);
   assert.equal(run({ qty: 106, outbound: -2.65, target: -31.8 }).target_days, 12);
 });
