@@ -118,3 +118,21 @@ test('自动路由按对象分配，同一执行同一人只发一条并共享�
   );
   assert.equal(state.events[0].notifications.length, 1);
 });
+
+test('基地和品类之间的空格能匹配组合责任人，同时拒绝歧义范围', () => {
+  const owners = [
+    ...directory,
+    { type: '基地×品类', scope: '华东 × 汤圆', name: '测试四', employeeNo: '10000123' },
+  ];
+  for (const name of ['华东 汤圆', '华东基地　汤圆', '汤圆   华东', '华东 × 汤圆']) {
+    assert.deepEqual(matchWarningOwners('品类*基地', name, owners), ['gea:10000123']);
+  }
+  assert.deepEqual(matchWarningOwners('基地×品类', '遂平 水饺', owners), [
+    'gea:10007538',
+    'gea:10008296',
+  ]);
+  for (const name of ['华东 汤圆 饺子', '郑州 华东 汤圆', '华东 其他未知', '华东汤圆']) {
+    assert.deepEqual(matchWarningOwners('品类*基地', name, owners), []);
+  }
+  assert.deepEqual(matchWarningOwners('基地', '遂平 汤圆', owners), []);
+});

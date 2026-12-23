@@ -1,3 +1,66 @@
+export function usesThreeDayPlan(task) {
+  return (
+    task.metric === '未开订单缺货量' &&
+    /缺口量\s*≥\s*未来\s*[3三]\s*日排产量/.test(task.description) &&
+    /无排产单时，排产按\s*0\s*件/.test(task.description)
+  );
+}
+
+export function checkThreeDayPlan(row) {
+  const { value: gap, rule, plan } = row;
+  if (!Number.isFinite(gap) || gap < 0 || row.unit !== '件' || rule?.sourceType !== 'task')
+    throw Error('缺口量或三日排产规则无效');
+  if (rule.healthy !== 0 || rule.healthyOperator !== 'lte') throw Error('仅零缺口可判为健康');
+  if (!gap) return;
+  const date = String(row.cutoff).slice(0, 10);
+  const start = Date.parse(date + 'T00:00:00Z');
+  if (!Number.isFinite(start) || new Date(start).toISOString().slice(0, 10) !== date)
+    throw Error('无法确认排产起始日期');
+  const dates = [1, 2, 3].map((n) => new Date(start + n * 86400000).toISOString().slice(0, 10));
+  const { baseDays, verifiedQty, unresolved, hasOrders } = plan ?? {};
+  const valid =
+    Array.isArray(baseDays) &&
+    baseDays.every((d) => dates.includes(d)) &&
+    new Set(baseDays).size === baseDays.length &&
+    Number.isSafeInteger(unresolved) &&
+    unresolved >= 0 &&
+    typeof hasOrders === 'boolean' &&
+    Number.isFinite(verifiedQty) &&
+    verifiedQty >= 0 &&
+    (hasOrders ? baseDays.length > 0 : verifiedQty === 0 && unresolved === 0);
+  const complete = valid && baseDays.length === 3 && unresolved === 0;
+  if (!complete && !(valid && verifiedQty > gap)) {
+    const reason = !valid
+      ? '缺少可核实的三日排产依据'
+      : [
+          ...dates.filter((d) => !baseDays.includes(d)).map((d) => d + ' 基地无排产数据'),
+          unresolved ? unresolved + ' 组排产单待核实' : '',
+        ]
+          .filter(Boolean)
+          .join('，');
+    const message = '缺口 ' + gap + ' 件，' + reason + '，无法判定覆盖。';
+    Object.assign(row, {
+      shortage: gap,
+      value: null,
+      status: '暂无数据',
+      dataStatus: 'queried-null',
+      missingReason: message,
+      analysis: message,
+      evidence: message,
+    });
+    return;
+  }
+  if (complete) {
+    rule.severe = verifiedQty;
+    rule.severeOperator = 'gte';
+    delete rule.verifiedPlanMinimum;
+  } else {
+    rule.severe = null;
+    delete rule.severeOperator;
+    rule.verifiedPlanMinimum = verifiedQty;
+  }
+}
+
 export function permitsNullHealthy(description = '') {
   const normalized = String(description).replace(
     /((?:空值|NULL|null)(?:时|的情况下))[，,]\s*(?:该对象|该指标|该项)?(?=\s*(?:算|视为|按|判为|作为))/g,
@@ -79,21 +142,33 @@ export function validateTaskRule(row, task, nullPolicyText) {
       r.kind === 'range'
     )
       throw Error('任务严重等级规则不完整');
-    if (!healthy && (r.direction === 'higher' ? row.value < r.severe : row.value > r.severe))
-      status = '严重';
+    const operator = r.severeOperator ?? (r.direction === 'higher' ? 'lt' : 'gt');
+    const allowed = r.direction === 'higher' ? ['lt', 'lte'] : ['gt', 'gte'];
+    if (!allowed.includes(operator)) throw Error('任务严重阈值比较方向不一致');
+    const beyond = r.direction === 'higher' ? row.value < r.severe : row.value > r.severe;
+    const boundary = row.value === r.severe && (operator === 'lte' || operator === 'gte');
+    if (!healthy && (beyond || boundary)) status = '严重';
   }
   if (row.status !== status) throw Error('AI风险状态与任务规则不一致');
   return true;
 }
 export function displayRule(r, unit = '') {
+  if (
+    (r.verifiedPlanMinimum > 0 || (r.severe === 0 && r.severeOperator === 'gte')) &&
+    r.direction === 'lower' &&
+    r.healthy === 0 &&
+    r.taskQuote?.includes('排产')
+  )
+    return '缺口为 0 时健康；正缺口小于三日排产量时预警，达到或超过时严重';
+  const severeSign =
+    { gte: '≥', lte: '≤', gt: '>', lt: '<' }[r.severeOperator] ??
+    (r.direction === 'higher' ? '<' : '>');
   if (r.nullPolicy === 'healthy' && r.kind !== 'range' && !Number.isFinite(r.healthy))
     return '查询成功返回空值按任务规则正常（非实测达标）';
   if (r.kind === 'range') return `正常区间 ${r.min}—${r.max}${unit}；区间外预警`;
   return (
     `健康 ${{ gt: '>', gte: '≥', lt: '<', lte: '≤' }[r.healthyOperator]} ${r.healthy}${unit}` +
-    (r.severe == null
-      ? '；未设置严重阈值'
-      : `；严重${r.direction === 'higher' ? '<' : '>'}${r.severe}${unit}`)
+    (r.severe == null ? '；未设置严重阈值' : `；严重${severeSign}${r.severe}${unit}`)
   );
 }
 export const displayValue = (value, unit = '') =>

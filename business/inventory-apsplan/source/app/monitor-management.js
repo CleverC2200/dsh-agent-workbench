@@ -6,6 +6,7 @@ import { warningText } from '../../../shared/warning-format.mjs';
 import { mountPagination } from './mount-pagination';
 import { renderOwnerDirectory } from './warning-owner-directory.js';
 import {
+  isDailyTimeOnlyEdit,
   warningDetectionScopes,
   warningMetricAgent,
   warningMetricInfo,
@@ -1307,19 +1308,33 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     const scope = f.elements.scope;
     const scopeStatus = f.querySelector('[data-scope-status]');
     scopeStatus.id = titleId + '-scope-status';
+    scopeStatus.setAttribute('aria-live', 'polite');
     const scopePicker = enhanceSelect(scope, false);
     const fixedScope = document.createElement('span');
     fixedScope.hidden = true;
     scopePicker.trigger.after(fixedScope);
     scopePicker.trigger.setAttribute('aria-describedby', scopeStatus.id);
+    const legacyScope = () =>
+      edit?.scope &&
+      f.elements.metric.value === edit.metric &&
+      scope.value === edit.scope &&
+      warningScopeError(warningMetricInfo(edit.metric), edit.scope);
     const updateScopeStatus = (message = '') => {
       scopePicker.trigger.removeAttribute('aria-invalid');
-      scopeStatus.textContent =
-        message || (scope.value === '分仓' ? '按当前账号可查询的分仓逐仓检测。' : '');
+      const issue = legacyScope();
+      scopeStatus.textContent = issue
+        ? issue +
+          '。原范围暂不能执行。' +
+          (edit.schedule?.frequency === 'daily'
+            ? '保留原范围时仅可调整时间。'
+            : '请重新选择检测范围。')
+        : message || (scope.value === '分仓' ? '按当前账号可查询的分仓逐仓检测。' : '');
     };
     scope.addEventListener('change', () => updateScopeStatus());
     const loadScopes = (metric, previous) => {
       const choices = warningDetectionScopes(metric);
+      if (edit?.scope && f.elements.metric.value === edit.metric && !choices.includes(edit.scope))
+        choices.unshift(edit.scope);
       scope.replaceChildren(new Option(metric.name ? '请选择范围' : '请先选择指标', ''));
       for (const value of choices) scope.add(new Option(value.replace('*', '×'), value));
       scope.disabled = choices.length <= 1;
@@ -1479,11 +1494,6 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         return showError('请添加指定接收人，或只勾选对应责任人');
       m.runImmediately = !edit && f.elements.runImmediately.checked;
       if (!formCatalog.includes(m.metric)) return showError('请从指标清单选择有效指标');
-      const scopeError = warningScopeError(warningMetricInfo(m.metric), m.scope);
-      if (scopeError) {
-        scopePicker.trigger.setAttribute('aria-invalid', 'true');
-        return showError(scopeError);
-      }
       if (!m.description) return showError('请填写任务说明');
       if (m.frequency === 'weekly' && !m.days) {
         return showError('请至少选择一个执行星期');
@@ -1499,6 +1509,12 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         interval: m.interval,
         timezone: 'Asia/Shanghai',
       };
+      const scopeError = warningScopeError(warningMetricInfo(m.metric), m.scope);
+      if (scopeError && !isDailyTimeOnlyEdit(edit, m)) {
+        scopePicker.trigger.setAttribute('aria-invalid', 'true');
+        return showError(legacyScope() ? scopeStatus.textContent : scopeError);
+      }
+      scopePicker.trigger.removeAttribute('aria-invalid');
       m.frequency = monitorScheduleLabel(m.schedule);
       const duplicate = findDuplicate(m.metric, m.scope);
       if (duplicate) return showDuplicate(duplicate);
@@ -1535,7 +1551,9 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         tab = 'monitors';
         if (saved.immediateRun) showNewRun(saved.immediateRun);
         runNotice = edit
-          ? '检测任务已更新。'
+          ? scopeError
+            ? '执行时间已更新，原范围暂不能执行，请核对指标库维度。'
+            : '检测任务已更新。'
           : saved.scheduleActivationError
             ? '检测任务已保存，调度启用未确认，请在列表重试启用：' + saved.scheduleActivationError
             : saved.immediateRunError

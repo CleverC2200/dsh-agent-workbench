@@ -113,3 +113,127 @@ test('系统附加的空值说明可从引用中剥离，任务原文仍需匹�
   result.rule.taskQuote = description + suffix.replace('缺值不得判健康', '缺值也算健康');
   assert.throws(() => check(result, taskSnapshot), /原文依据/);
 });
+
+test('正缺口达到三日排产量就严重，无缺口优先判健康', () => {
+  const description = '缺口为0健康，正缺口达到三日排产量严重';
+  const evaluate = (gap, plan, status, op = 'gte') => {
+    const r = row(gap, status);
+    r.rule = {
+      sourceType: 'task',
+      taskQuote: description,
+      healthy: 0,
+      healthyOperator: 'lte',
+      severe: plan,
+      severeOperator: op,
+    };
+    return check(r, { ...task, description })[0].status;
+  };
+  assert.equal(evaluate(0, 0, '健康'), '健康');
+  assert.equal(evaluate(1, 0, '严重'), '严重');
+  assert.equal(evaluate(7.2, 7.2, '严重'), '严重');
+  assert.equal(evaluate(7.19, 7.2, '预警'), '预警');
+  assert.equal(evaluate(8, 7.2, '严重'), '严重');
+  assert.throws(() => evaluate(7.2, 7.2, '预警'), /不一致/);
+  assert.throws(() => evaluate(7.2, 7.2, '严重', 'lte'), /方向不一致/);
+});
+
+test('未开订单按基地三日覆盖判定，不把缺天或待核单当成零排产', () => {
+  const description =
+    '缺口量≥未来 3 日排产量时严重，基地连续三天数据齐全且该品类无排产单时，排产按 0 件。';
+  const scope = '品类*基地';
+  const t = { ...task, metric: '未开订单缺货量', description, scope };
+  const baseDays = ['2026-12-31', '2027-01-01', '2027-01-02'];
+  const evaluate = (gap, status, plan) =>
+    check(
+      {
+        ...row(gap, status),
+        unit: '件',
+        scope,
+        cutoff: '2026-12-30',
+        rule: { sourceType: 'task', taskQuote: description, healthy: 0, healthyOperator: 'lte' },
+        plan,
+      },
+      t,
+    )[0];
+  const empty = { baseDays, hasOrders: false, verifiedQty: 0, unresolved: 0 };
+  const some = { ...empty, hasOrders: true, verifiedQty: 1000 };
+  assert.equal(evaluate(0, '健康').status, '健康');
+  assert.equal(evaluate(3514, '严重', empty).status, '严重');
+  assert.equal(evaluate(1000, '严重', some).rule.severeOperator, 'gte');
+  assert.equal(evaluate(999, '预警', some).status, '预警');
+  assert.equal(
+    evaluate(85, '严重', { ...empty, baseDays: baseDays.slice(0, 2) }).status,
+    '暂无数据',
+  );
+  assert.equal(
+    evaluate(85, '严重', { ...empty, baseDays: [...baseDays.slice(0, 2), baseDays[0]] }).status,
+    '暂无数据',
+  );
+  assert.equal(evaluate(85, '严重', { ...some, verifiedQty: null }).status, '暂无数据');
+  assert.equal(evaluate(85, '严重', { ...some, baseDays: ['2026-12-01'] }).status, '暂无数据');
+  assert.equal(evaluate(1000, '严重', { ...some, unresolved: 1 }).status, '暂无数据');
+  assert.equal(evaluate(999, '预警', { ...some, unresolved: 1 }).rule.verifiedPlanMinimum, 1000);
+  assert.equal(evaluate(85, '严重').status, '暂无数据');
+});
+
+test('同批共用规则时逐对象保留独立的三日排产分界线', () => {
+  const description =
+    '缺口量≥未来 3 日排产量时严重，基地三天数据齐全且该品类无排产单时，排产按 0 件。';
+  const scope = '品类*基地';
+  const t = { ...task, metric: '未开订单缺货量', description, scope };
+  const baseDays = ['2026-11-12', '2026-11-13', '2026-11-14'];
+  const output = validate(
+    {
+      complete: true,
+      rule: { sourceType: 'task', taskQuote: description, healthy: 0, healthyOperator: 'lte' },
+      results: [100, 200, 0].map((qty, i) => ({
+        ...row(i === 2 ? 0 : 100, ['严重', '预警', '健康'][i]),
+        scope,
+        objectKey: String(i),
+        objectName: '华东-' + i,
+        rule: undefined,
+        unit: '件',
+        plan: { baseDays, hasOrders: true, verifiedQty: qty, unresolved: 0 },
+      })),
+    },
+    t,
+  );
+  assert.deepEqual(
+    output.map((x) => x.rule.severe),
+    [100, 200, undefined],
+  );
+});
+
+test('订单满足率（基地库存）严格按未取整数值判定，90 和 95 均预警', () => {
+  const t = {
+    ...task,
+    metric: '订单满足率（基地库存）',
+    description:
+      '按指标库判定，订单满足率大于 95% 为健康，90% 至 95%（含两端）为预警，低于 90% 为严重。请核查缺货订单并反馈恢复时间。',
+  };
+  for (const [value, status] of [
+    [89.99999, '严重'],
+    [90, '预警'],
+    [95, '预警'],
+    [95.00001, '健康'],
+  ]) {
+    const fixture = {
+      ...row(value, status),
+      unit: '%',
+      rule: {
+        source: '指标库 订单满足率（基地库存）',
+        id: 'core-v0.6-row-7',
+        version: 'V0.6',
+        direction: 'higher',
+        healthyOperator: 'gt',
+        healthy: 95,
+        severe: 90,
+      },
+    };
+    assert.equal(check(fixture, t)[0].status, status);
+    assert.throws(
+      () => check({ ...fixture, status: status === '健康' ? '预警' : '健康' }, t),
+      /风险状态/,
+    );
+  }
+});

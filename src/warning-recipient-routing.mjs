@@ -85,7 +85,9 @@ export function matchWarningOwners(scope, objectName, directory = [], objectKey)
     .normalize('NFKC')
     .replace(/\([A-Za-z0-9]+\)/g, '')
     .trim();
-  const parts = normalizedName.split(/[×*|/·｜-]/).map((part) => part.trim());
+  const composite = /^(品类[×*]基地|基地[×*]品类)$/.test(scope);
+  const separated = normalizedName.split(/[×*|/·｜-]/).map((part) => part.trim());
+  const parts = composite && separated.length === 1 ? normalizedName.split(/\s+/) : separated;
   const bases = parts
     .map((part) => part.replace(/基地$/, ''))
     .filter((part) => Object.hasOwn(baseOwners, part));
@@ -119,12 +121,7 @@ export function matchWarningOwners(scope, objectName, directory = [], objectKey)
       );
     matches = directory.filter((row) => row.type === '分仓' && row.scope === branch);
   }
-  if (
-    /^(品类[×*]基地|基地[×*]品类)$/.test(scope) &&
-    parts.length === 2 &&
-    bases.length === 1 &&
-    categories.length === 1
-  ) {
+  if (composite && parts.length === 2 && bases.length === 1 && categories.length === 1) {
     matches = directory.filter(
       (row) =>
         row.type === '基地×品类' &&
