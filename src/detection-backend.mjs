@@ -1,3 +1,4 @@
+import { partitionDetection, normalizedObjectKey } from './detection-partition.mjs';
 import { inventoryAgeWarning } from './inventory-age-warning.mjs';
 import { createGeaRoleAccess } from './role-gea.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -63,16 +64,6 @@ function compareCutoffs(left, right) {
   const date = /^\d{4}-\d{2}-\d{2}/;
   if (!date.test(left) || !date.test(right)) return 0;
   return left.replace('T', ' ').localeCompare(right.replace('T', ' '));
-}
-function normalizedObjectKey(scope, objectKey, objectName) {
-  const key = String(objectKey || '')
-    .trim()
-    .normalize('NFC');
-  const name = String(objectName || '')
-    .trim()
-    .normalize('NFC');
-  const prefix = key.match(/^([^:：\-–—]+)\s*[:：\-–—]\s*(.+)$/);
-  return name && prefix?.[1].trim() === scope && prefix[2].trim() === name ? name : key;
 }
 function eventKey(metric, scope, object, rule, period, monitorId, objectName) {
   if (rule.sourceType === 'task')
@@ -805,10 +796,10 @@ ${regional(t.scope) ? '按业务组织目录分组，objectKey 必须返回该�
 以上定义、公式、排除项、统计期间与单位须在取数和汇总中一致执行，不得另查其他版本覆盖。阈值未维护时不能自行推断健康线。实际数据仍使用当前授权工具查询。查询前按模型名核对已发布字段及口径，查询 Cube 时在每个 query 中指定 total: true，分页查完并核实完整性。协同工作台的订单满足率、作废率、改单率分别核对 workbench_fulfillment_qa、workbench_cancellation_qa、workbench_amendment_qa，不套用于基地或分仓库存同名指标。产销进度偏差率不得用需求量与实际产量之比代替；缺少同口径指标或缺少分子、分母时，指出缺少的数据及检测范围。${t.scope === '分仓' ? '\n分仓检测按有权限查询的分仓逐仓分组，以分仓编码或仓名识别；不能用实际发货基地、大区或省区替代。' : ''}
 当前上海时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}
 空值处理补充：${detectionNullPolicy(t)}
-${usesThreeDayPlan(t) ? '缺口单位为件，rule 使用 sourceType:"task"、healthy:0、healthyOperator:"lte"。每个正缺口对象另返回 plan，包含 baseDays（以缺口截止日次日起连续3天中，该基地全品类有排产记录的日期去重数组，YYYY-MM-DD）、hasOrders（该品类有单为 true）、verifiedQty（同基地同品类三天合计已核实件数）、unresolved（空数量、重复或单位不明等待核实的分组数）。仅完整查完基地三天且该品类无单时按0件。已核实排产量大于缺口时可判预警并注明下限，其他数据不足的正缺口保留待核实。无缺口优先判健康。' : ''}
-已核实的局部缺数必须继续检测其他对象，保留全部对象和有效异常。已成功查询、分页完整、无漏项，且仅个别或全部对象缺值（含零分母）时仍返回 complete:true。空值按任务规则正常的情形遵循上面的补充。其余已核实缺值的对象必须返回 value:null、dataStatus:"queried-null"、status:"暂无数据"、missingReason 写具体缺数原因，保留对象编码、名称、维度、期间、截止时间、单位和 evidence 取数依据。不得补零、判健康或据此恢复预警。缺失数据源、口径不可用、查询失败、未取全分页或对象漏返时必须返回 complete:false。
+${usesThreeDayPlan(t) ? '仅检测范围为品类*基地时，缺口通过 gea_current_shortage 的 view="base-categories"、locationType="基地" 查询。按全部返回的基地品类逐项判断，保留跳过项，不得以待映射项否定其他对象。对每项原样返回 shortage 为 value、unmappedRemaining 为待映射需求上限（没有时也须保留工具返回的 0）；缺口区间跨风险线时只跳过该项。未映射需求不直接加到缺口上，已核实排产量须严格大于缺口加待映射上限才能认定覆盖。仅收集可核验排产数据，单位不明、重复单或缺天只影响相关对象。缺口单位为件，rule 使用 sourceType:"task"、healthy:0、healthyOperator:"lte"。每个正缺口对象另返回 plan，包含 baseDays（以缺口截止日次日起连续3天中，该基地全品类有排产记录的日期去重数组，YYYY-MM-DD）、hasOrders（该品类有单为 true）、verifiedQty（同基地同品类三天合计已核实件数）、unresolved（空数量、重复或单位不明等待核实的分组数）。仅完整查完基地三天且该品类无单时按0件。已核实排产量大于缺口时可判预警并注明下限，其他数据不足的正缺口保留待核实。无缺口优先判健康。' : ''}
+已核实的局部缺数必须继续检测其他对象，逐对象隔离异常。授权范围与对象清单完整时，个别对象映射缺失、重复、口径证据不足、分母无效或排产不完整，保留其标识和证据，返回 value:null、dataStatus:"invalid"、status:"暂无数据"、missingReason 写明原因，整体 complete:true，不设置顶层 error。不得因局部异常丢弃其他已确认结果，保留全部对象和有效异常。已成功查询、分页完整、无漏项，且仅个别或全部对象缺值（含零分母）时仍返回 complete:true。空值按任务规则正常的情形遵循上面的补充。其余已核实缺值的对象必须返回 value:null、dataStatus:"queried-null"、status:"暂无数据"、missingReason 写具体缺数原因，保留对象编码、名称、维度、期间、截止时间、单位和 evidence 取数依据。不得补零、判健康或据此恢复预警。缺失数据源、口径不可用、查询失败、未取全分页或对象漏返时必须返回 complete:false。
 
-请使用已授权的问数和知识库工具完成检测，按指标定义、统计期间和规则查询该范围的全部对象，包括健康对象。区分事实与待核查原因；任务说明中明确的阈值、区间和空值处理规则优先于指标库，规则来源标为任务自定义；缺少指标库编号、版本或严重阈值不能单独作为失败理由。任务未指定的规则使用上面的V0.6固定配置，不再查询外部指标库；任务说明可补充阈值和空值判定，但不改变本指标的定义、公式和排除范围。成功查询且返回空值时，若任务明确指定空值算正常，则按正常返回；不得将工具报错、查询失败或遗漏对象当成空值。除已核实缺数外，无法核实维度、规则、数据覆盖或指标值时，不要猜测，返回完整性失败，避免错误判断预警恢复。仅执行只读查询。无人值守任务不得请求权限升级或等待人工审批；所需工具不可用时立即返回完整性失败并说明具体错误。
+请使用已授权的问数和知识库工具完成检测，按指标定义、统计期间和规则查询该范围的全部对象，包括健康对象。区分事实与待核查原因；任务说明中明确的阈值、区间和空值处理规则优先于指标库，规则来源标为任务自定义；缺少指标库编号、版本或严重阈值不能单独作为失败理由。任务未指定的规则使用上面的V0.6固定配置，不再查询外部指标库；任务说明可补充阈值和空值判定，但不改变本指标的定义、公式和排除范围。成功查询且返回空值时，若任务明确指定空值算正常，则按正常返回；不得将工具报错、查询失败或遗漏对象当成空值。整批无法核实维度、规则、数据覆盖或指标来源时，不要猜测，返回完整性失败，避免错误判断预警恢复。仅执行只读查询。无人值守任务不得请求权限升级或等待人工审批；所需工具不可用时立即返回完整性失败并说明具体错误。
 
 面向用户的说明（如 analysis）中，指标值、比率、差值等数字按原单位四舍五入保留 1 位小数，例如 13.7841 天写为 13.8 天，12 天写为 12.0 天。业务日期、统计期间、编号以及引用的规则原文保持原样。结构化 value、规则阈值和风险判断使用原始精度。
 百分比的 unit 统一返回 %。若按自然日累计，period 写实际包含的首末日期，cutoff 写最后纳入的业务日期，不把次日零点的开区间边界当成多一天。非日粒度保留实际截至时刻。evidence 和 analysis 使用业务名称与实际数量，保留可复核的计算依据，不重复统计期间，不输出技术字段、内部参数、版本号或查询语句。健康时只说明本次达标的事实，不沿用异常处置建议。
@@ -1296,7 +1287,8 @@ ${usesThreeDayPlan(t) ? '缺口单位为件，rule 使用 sourceType:"task"、he
       : await ai(t, run, signal);
     signal.throwIfAborted();
     run.response = result;
-    const checked = validate(result, t);
+    const checked = partitionDetection(result, t, validate);
+    run.response.results = checked;
     const gaps = checked.filter((row) => row.status === '暂无数据');
     const rows = checked.filter((row) => row.status !== '暂无数据');
     const resolvedAccounts = new Map();
@@ -1427,7 +1419,8 @@ ${usesThreeDayPlan(t) ? '缺口单位为件，rule 使用 sourceType:"task"、he
         const examples = gaps
           .slice(0, 3)
           .map((row) => row.objectName + '（' + row.missingReason.slice(0, 100) + '）');
-        receipt.result += '；缺数 ' + gaps.length + ' 个，保留原预警。' + examples.join('、');
+        const label = gaps.some((row) => row.dataStatus === 'invalid') ? '缺数或异常跳过 ' : '缺数 ';
+        receipt.result += '；' + label + gaps.length + ' 个，保留原预警。' + examples.join('、');
       }
       if (receipt.notificationIssue) receipt.result += '；通知待处理：' + receipt.notificationIssue;
       const task = latest.tasks.find((entry) => entry.id === t.id);
