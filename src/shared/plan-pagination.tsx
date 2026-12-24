@@ -151,7 +151,14 @@ export function PlanPagination({
   }, [loading]);
 
   return (
-    <nav className={css.footer} aria-label={ariaLabel} data-plan-pagination>
+    <nav
+      className={css.footer}
+      aria-label={ariaLabel}
+      data-plan-pagination
+      data-current-page={page}
+      data-page-size={pageSize}
+      data-total-count={totalCount}
+    >
       {countSummary != null ? (
         <div className={css.total}>{countSummary}</div>
       ) : (

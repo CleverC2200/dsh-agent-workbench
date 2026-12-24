@@ -2,6 +2,8 @@ import {
   AGUI_EVENT_TOOL_CALL_ARGS,
   AGUI_EVENT_TOOL_CALL_END,
   AGUI_EVENT_TOOL_CALL_START,
+  CAPTURE_REQUEST,
+  SNAPSHOT_WIRE_LIMIT,
   type AgUiEvent,
   type AgUiToolMessage,
 } from './protocol.ts';
@@ -22,6 +24,7 @@ export type PageBridgeClientOptions = {
   sessionId: string | null;
 
   apply: PageBridgeApply;
+  capture?: (signal: AbortSignal) => unknown;
 
   pollMs?: number;
 
@@ -95,7 +98,14 @@ export function startPageBridgeClient(options: PageBridgeClientOptions): () => v
   };
 
   const poll = async (): Promise<void> => {
-    const pending = outbox.slice();
+    const pending: AgUiToolMessage[] = [];
+    let chars = 0;
+    for (const item of outbox) {
+      const length = JSON.stringify(item).length;
+      if (pending.length && chars + length > SNAPSHOT_WIRE_LIMIT) break;
+      pending.push(item);
+      chars += length;
+    }
     try {
       const result = await options.request<{ events: AgUiEvent[] }>(options.endpoint, {
         sessionId: options.sessionId,
@@ -130,6 +140,34 @@ export function startPageBridgeClient(options: PageBridgeClientOptions): () => v
           outbox.push(
             message(event.toolCallId, { applied: false, error: 'INVALID_TOOL_ARGUMENTS' }),
           );
+          continue;
+        }
+        if (toolCallName === CAPTURE_REQUEST) {
+          const controller = new AbortController();
+          activeApplies.set(event.toolCallId, controller);
+          const timeout = setTimeout(() => controller.abort(), applyTimeoutMs);
+          try {
+            if (!options.capture) throw Error('PAGE_CAPTURE_UNAVAILABLE');
+            const snapshot = await options.capture(controller.signal);
+            controller.signal.throwIfAborted();
+            const content = JSON.stringify(snapshot);
+            if (!content || JSON.stringify(content).length > SNAPSHOT_WIRE_LIMIT)
+              throw Error('PAGE_CAPTURE_TOO_LARGE');
+            outbox.push({ ...message(event.toolCallId, { applied: true }), content });
+          } catch (error) {
+            outbox.push(
+              message(event.toolCallId, {
+                applied: false,
+                error:
+                  error instanceof Error && error.message === 'PAGE_CAPTURE_TOO_LARGE'
+                    ? 'PAGE_CAPTURE_TOO_LARGE'
+                    : 'PAGE_CAPTURE_NOT_READY',
+              }),
+            );
+          } finally {
+            clearTimeout(timeout);
+            activeApplies.delete(event.toolCallId);
+          }
           continue;
         }
         const outcome = await runApply(event.toolCallId, toolCallName, args);

@@ -3,6 +3,7 @@ import {
   AGUI_EVENT_TOOL_CALL_ARGS,
   AGUI_EVENT_TOOL_CALL_END,
   AGUI_EVENT_TOOL_CALL_START,
+  CAPTURE_REQUEST,
   PAGE_BRIDGE_LIMITS,
   validateToolMessages,
   type AgUiEvent,
@@ -98,7 +99,7 @@ export function createPageBridge(options: PageBridgeOptions = {}): PageBridge {
   return {
     enqueue(sessionId, input) {
       const session = sessionOf(sessionId);
-      const toolCallId = nextId();
+      const toolCallId = input.toolCallName === CAPTURE_REQUEST ? 'capture-' + nextId() : nextId();
       session.toolCalls.push({
         toolCallId,
         toolCallName: input.toolCallName,
@@ -114,7 +115,12 @@ export function createPageBridge(options: PageBridgeOptions = {}): PageBridge {
       const session = sessions.get(sessionId);
       if (!session) return [];
       prune(session, now());
-      for (const message of validateToolMessages(toolMessages)) {
+      for (const message of validateToolMessages(
+        toolMessages,
+        (id) =>
+          id.startsWith('capture-') &&
+          !session.toolCalls.some((c) => c.toolCallId === id && c.toolCallName !== CAPTURE_REQUEST),
+      )) {
         if (!session.toolCalls.some((call) => call.toolCallId === message.toolCallId)) continue;
 
         if (session.cancelled.has(message.toolCallId)) continue;

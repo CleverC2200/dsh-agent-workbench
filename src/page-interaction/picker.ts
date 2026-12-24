@@ -1,3 +1,13 @@
+import {
+  capturePage,
+  assertReady,
+  captureTable,
+  clean,
+  isRendered,
+  rowText,
+  tableText,
+  visibleText,
+} from './capture.ts';
 import { getElementAtPoint, isElementGrabbable } from 'react-grab/primitives';
 import { PAGE_INTERACTION, REFERENCE_TEXT_LIMIT, type PageReference } from './reference.ts';
 import type { PageQuoteApi } from './quote.ts';
@@ -6,8 +16,6 @@ export { quotePage } from './quote.ts';
 export type PickerOptions = {
   describe?: (element: Element, reference: PageReference) => PageReference;
 };
-const clean = (value: string | null | undefined) => (value ?? '').replace(/\s+/g, ' ').trim();
-
 export type SelectionKind = 'row' | 'table' | 'block';
 const BLOCKS = '[data-page-block],article,section,fieldset,figure,[role=region],.arco-card';
 
@@ -18,9 +26,15 @@ export function selectionTarget(
   if (!element || element.closest('[data-react-grab-ignore]')) return null;
   if (kind === 'table') return element.closest('table,[role=table],[role=grid]');
   if (kind === 'row') {
-    const row = element.closest('tbody tr,[role=row]');
-    if (row) return row;
-    if (element.closest('thead') || element.matches('table,tbody')) return element.closest('table');
+    const table = element.closest('table,[role=table],[role=grid]');
+    const section = element.closest('thead,[role=columnheader]');
+    if (
+      table &&
+      ((section && table.contains(section)) || element === table || element.matches('tbody'))
+    )
+      return table;
+    const row = element.closest('tr,[role=row]');
+    if (row && (!table || table.contains(row))) return row;
   }
   const block = element.closest(BLOCKS);
   if (block) return block;
@@ -42,48 +56,9 @@ export function selectionTarget(
   return null;
 }
 
-const isRendered = (element: Element) =>
-  element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden';
-function visibleText(element: Element): string {
-  if (!isRendered(element) || element.closest('[data-gea-ignore]')) return '';
-  if (element.matches('select'))
-    return Array.from((element as HTMLSelectElement).selectedOptions)
-      .map((option) => clean(option.textContent))
-      .join(' ');
-  if (element.matches('input,textarea')) {
-    const input = element as HTMLInputElement;
-    return ['checkbox', 'radio', 'hidden', 'password'].includes(input.type) ? '' : input.value;
-  }
-  return clean(
-    Array.from(element.childNodes)
-      .map((node) =>
-        node.nodeType === 3
-          ? node.textContent
-          : node.nodeType === 1
-            ? visibleText(node as Element)
-            : '',
-      )
-      .join(' '),
-  );
-}
-const cellText = visibleText;
-function rowText(row: Element) {
-  const headers = row.closest('table')?.querySelectorAll('thead th');
-  return Array.from(row.children)
-    .map((cell, index) => {
-      const value = cellText(cell);
-      return value
-        ? `${(headers?.[index] ? visibleText(headers[index]) : '') || `第 ${index + 1} 列`}：${value}`
-        : '';
-    })
-    .filter(Boolean)
-    .join('\n');
-}
-
 export function describeElement(element: Element, page: string): PageReference {
   const pageState = element.closest('[data-page-reference-ready]');
-  if (pageState && pageState.getAttribute('data-page-reference-ready') !== 'true')
-    throw Error('页面数据正在更新，请完成查询后重新选择。');
+  assertReady(element);
   const kind: SelectionKind = element.matches('tr,[role=row]')
     ? 'row'
     : element.matches('table,[role=table],[role=grid]')
@@ -109,19 +84,12 @@ export function describeElement(element: Element, page: string): PageReference {
       .filter(Boolean))
       targets.add(id);
   }
-  const rows =
-    kind === 'table'
-      ? Array.from(element.querySelectorAll('tbody tr')).filter(
-          (row) => row.closest('table') === element && isRendered(row),
-        )
-      : [];
-  const body =
-    kind === 'row'
+  const table = kind === 'table' ? captureTable(element, 'selection') : undefined;
+  const body = table
+    ? tableText(table) || visibleText(element)
+    : kind === 'row'
       ? rowText(element)
-      : kind === 'table'
-        ? rows.map((row, index) => `第 ${index + 1} 行\n${rowText(row)}`).join('\n\n') ||
-          visibleText(element)
-        : cellText(element);
+      : visibleText(element);
   const headingElement = element.querySelector('caption,h1,h2,h3,h4,[role=heading]');
   const heading = clean(
     element.getAttribute('aria-label') || (headingElement ? visibleText(headingElement) : ''),
@@ -129,21 +97,22 @@ export function describeElement(element: Element, page: string): PageReference {
   const label =
     kind === 'row'
       ? `${rowLabel || '当前'} · 整行`
-      : kind === 'table'
-        ? `${heading || '表格'} · ${rows.length} 行`
+      : table
+        ? `${heading || '表格'} · ${table.rows.length} 行`
         : heading || visibleText(element).slice(0, 32) || '内容块';
   return {
     page,
     kind,
     label,
-    text: body.slice(0, REFERENCE_TEXT_LIMIT),
+    text: body,
+    ...(table ? { table } : {}),
     row: kind === 'row' ? rowLabel : '',
     targets: [...targets],
     capturedAt: new Date().toISOString(),
     ...(pageState?.getAttribute('data-page-reference-scope')
       ? { scope: pageState.getAttribute('data-page-reference-scope')! }
       : {}),
-    truncated: body.length > REFERENCE_TEXT_LIMIT,
+    truncated: false,
   };
 }
 
@@ -371,6 +340,17 @@ export function mountPicker(options: PickerOptions = {}): () => void {
       return;
     }
     if (data.channel !== channel) return;
+    if (data.type === 'capture' && channel && !quoteEnabled && event.ports[0]) {
+      const port = event.ports[0];
+      try {
+        port.postMessage({ snapshot: capturePage(document.body) });
+      } catch {
+        port.postMessage({ error: 'PAGE_CAPTURE_NOT_READY' });
+      } finally {
+        port.close();
+      }
+      return;
+    }
     if (data.type === 'toggle-selection') toggleSelection();
     if (data.type === 'hold-selection') holdAlt(data.held === true);
     if (data.type === 'suspend-selection') releaseAlt();
