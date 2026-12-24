@@ -531,3 +531,52 @@ test('下市品上传正需求只保留原值，其他基地及兄弟SKU继续�
     '128',
   );
 });
+
+test('差异清单包含整批错误行，保留原数量，重新上传并取消不写草稿', async (t) => {
+  const { frame, page, month } = await setup(t);
+  const original = await draft(page);
+  const valid = '郑州,A,' + month + ',81,,';
+  await upload(
+    frame,
+    '选择需求修正CSV',
+    [
+      columns,
+      valid,
+      '全国,10006956,' + month + ',0,,',
+      '郑州,=A,' + month + ',4,,',
+      '华东,A,' + month + ',2,其他,',
+    ].join('\n'),
+  );
+  const alert = frame.getByRole('alert').last();
+  await expect(alert).toContainText('第3行');
+  await expect(alert).toContainText('需核对3行（零值1、非零2');
+  const pending = page.waitForEvent('download');
+  await alert.getByRole('button', { name: '下载差异清单' }).click();
+  const content = await mpsDownloadText(await (await pending).path());
+  assert.match(content, /3,全国,10006956,.*?,0,/);
+  assert.match(content, /4,郑州,'=A,.*?,4,/);
+  assert.match(content, /5,华东,A,.*?,2,其他原因必须填写说明/);
+  assert.deepEqual(await draft(page), original);
+  await upload(frame, '选择需求修正CSV', columns + '\n' + valid);
+  await frame.getByRole('button', { name: '取消上传' }).click();
+  await expect(frame.getByRole('button', { name: '下载差异清单' })).toHaveCount(0);
+  assert.deepEqual(await draft(page), original);
+});
+
+test('数量格式错误也进入差异清单，负数和越界不计为非零，整批不写', async (t) => {
+  const { frame, page, month } = await setup(t);
+  const original = await draft(page);
+  const rows = ['0', '2', '', '-1', '9007199254740992', '文本', '=1+1'].map((q, i) =>
+    ['全国', 'X' + i, month, q, '', ''].join(','),
+  );
+  await upload(frame, '选择需求修正CSV', [columns, '郑州,A,' + month + ',1,,', ...rows].join('\n'));
+  const alert = frame.getByRole('alert').last();
+  await expect(alert).toContainText('需核对7行（零值1、非零1、未填1、数量无效4）');
+  const pending = page.waitForEvent('download');
+  await alert.getByRole('button', { name: '下载差异清单' }).click();
+  const text = await mpsDownloadText(await (await pending).path());
+  assert.equal(text.trim().split(/\r?\n/).length, 8);
+  assert.ok(text.includes(",'=1+1,"));
+  await expect(frame.getByRole('dialog', { name: '确认需求修正上传' })).toHaveCount(0);
+  assert.deepEqual(await draft(page), original);
+});

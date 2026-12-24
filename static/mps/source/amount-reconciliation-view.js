@@ -21,6 +21,18 @@ export function createAmountReconciliation(react, { downloadCsv }) {
         : new Decimal(amount).div(10000).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
     const value = (amount, known) =>
       amount != null ? money(amount) : known != null ? money(known) + '（已知小计）' : '待补';
+    const coverage = (row) => {
+      if (!row.missingDemand) return row.coverage;
+      const known = row.unmatchedFinal.knownAmount;
+      const breakdown = [
+        row.missingBase ? '缺基地' + row.missingBase + '条' : '',
+        '最终金额为零' + row.zeroFinal + '条',
+        '非零' + (row.missingDemand - row.zeroFinal - row.unmatchedFinal.missing) + '条',
+        row.unmatchedFinal.missing ? '金额缺失' + row.unmatchedFinal.missing + '条' : '',
+        known != null ? '已知小计' + money(known) + '万元' : '',
+      ];
+      return row.coverage + '。未匹配明细中' + breakdown.filter(Boolean).join('，') + '。';
+    };
     const exported = amounts.rows.map((row) => ({
       月份: row.month,
       金额单位: '万元',
@@ -29,7 +41,7 @@ export function createAmountReconciliation(react, { downloadCsv }) {
       最终计划金额: money(row.final.amount ?? row.final.knownAmount),
       生成需求金额: money(row.generatedAmount ?? row.generatedKnown),
       差额: money(row.difference),
-      覆盖情况: row.coverage,
+      覆盖情况: coverage(row),
       月初金额完整性: row.initial.amount !== null ? '完整' : '待补或已知小计',
       最终金额完整性: row.final.amount !== null ? '完整' : '待补或已知小计',
       生成金额完整性:
@@ -54,6 +66,12 @@ export function createAmountReconciliation(react, { downloadCsv }) {
         react.Fragment,
         null,
         h('p', { className: 'wf-note' }, `${displayMonth(amounts.month)} · 单位：万元。`),
+        amounts.rows[0].missingDemand > 0 &&
+          h(
+            'p',
+            { className: 'wf-note' },
+            '计价项数按有效需求统计。源金额需按同月、同基地和当前 SKU 匹配需求，即使金额为零，未匹配也会使差额待补。',
+          ),
         amounts.sourceError &&
           h('p', { role: 'status', className: 'wf-note' }, amounts.sourceError),
         amounts.excluded.count > 0 &&
@@ -72,25 +90,43 @@ export function createAmountReconciliation(react, { downloadCsv }) {
             value(row.final.amount, row.final.knownAmount),
             value(row.generatedAmount, row.generatedKnown),
             money(row.difference) || '待补',
-            row.coverage,
+            coverage(row),
           ]),
         ),
       ),
       h(
-        'button',
-        {
-          className: 'mps-download',
-          onClick: () =>
-            downloadCsv(
-              `${amounts.month}-需求金额对比.csv`,
-              [
-                ...columns,
-                ...Object.keys(exported[0]).filter((column) => !columns.includes(column)),
-              ],
-              exported,
-            ),
-        },
-        '下载金额对比',
+        react.Fragment,
+        null,
+        amounts.issues.length > 0 &&
+          h(
+            'button',
+            {
+              className: 'mps-download',
+              onClick: () =>
+                downloadCsv(
+                  amounts.month + '-金额待补明细.csv',
+                  Object.keys(amounts.issues[0]),
+                  amounts.issues,
+                ),
+            },
+            '下载待补明细',
+          ),
+        h(
+          'button',
+          {
+            className: 'mps-download',
+            onClick: () =>
+              downloadCsv(
+                `${amounts.month}-需求金额对比.csv`,
+                [
+                  ...columns,
+                  ...Object.keys(exported[0]).filter((column) => !columns.includes(column)),
+                ],
+                exported,
+              ),
+          },
+          '下载金额对比',
+        ),
       ),
     );
   };

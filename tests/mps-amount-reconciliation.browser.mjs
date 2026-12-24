@@ -468,3 +468,40 @@ test('版本切换后的迟到金额响应不覆盖新版本，切回旧版本�
   await expect(source).toContainText('最终计划总金额：990.00元');
   await expect(source).not.toContainText('120.00元');
 });
+
+test('全部计价后仍解释缺基地零金额，通过工作簿定位且筛选后移除明细', async (t) => {
+  const { page, frame, amounts } = await setup(t, {
+    'facts.report-amounts': [
+      { belong_base: '郑州', material_code: 'A', ycplanamount: '120.00', monthamount: '150.00' },
+      { belong_base: '郑州', material_code: 'B', ycplanamount: '160.00', monthamount: '150.00' },
+      { belong_base: null, material_code: 'A', ycplanamount: '0.00', monthamount: '0.00' },
+    ],
+  });
+  const total = amounts.getByRole('row').filter({ hasText: '全国合计' }).first();
+  await expect(total).toContainText('2/2项有效需求已计价');
+  await expect(total).toContainText('缺基地1条');
+  await expect(total).toContainText('最终金额为零1条');
+  await expect(total).toContainText('待补');
+  await expect(amounts).toContainText('即使金额为零');
+  const download = async (name) => {
+    const pending = page.waitForEvent('download');
+    await amounts.getByRole('button', { name, exact: true }).click();
+    const book = XLSX.read(await readFile(await (await pending).path()), { type: 'buffer' });
+    return XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: '' });
+  };
+  const issues = await download('下载待补明细');
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].SKU, 'A');
+  assert.equal(issues[0].基地, '');
+  assert.equal(issues[0]['最终计划金额（元）'], '0.00');
+  assert.match(issues[0].原因, /缺基地/);
+  const summary = await download('下载金额对比');
+  assert.equal(summary[0].差额, '');
+  assert.match(summary[0].覆盖情况, /缺基地1条.*最终金额为零1条/);
+  if (process.env.MPS_RETEST_PROOF)
+    await amounts.screenshot({ path: process.env.MPS_RETEST_PROOF + '/zero-source.png' });
+  await frame.getByLabel('基地筛选', { exact: true }).selectOption('郑州');
+  await expect(amounts.getByRole('button', { name: '下载待补明细' })).toHaveCount(0);
+  await expect(amounts).toContainText('1条源金额无法归属当前筛选范围');
+  await expect(amounts).toContainText('-60.00');
+});
