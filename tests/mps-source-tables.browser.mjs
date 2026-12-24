@@ -123,7 +123,7 @@ test('one forecast batch drives two selectable target months and delivery source
   await forecast.getByRole('button', { name: '口径说明', exact: true }).click();
   await expect(forecast).toContainText('数量合计0（单位待确认）');
   await forecastPeriod.selectOption('2');
-  await expect(forecastPeriod.locator('option:checked')).toHaveText('M+2 · 2027-01');
+  await expect(forecastPeriod.locator('option:checked')).toHaveText('27-1');
   await expect(forecast).toContainText('数量合计13（单位待确认）');
   await forecast.getByRole('button', { name: '基地 1', exact: true }).click();
   const preview = frame.getByRole('dialog');
@@ -260,11 +260,11 @@ test('a late delivery period cannot overwrite the newly selected month', async (
   await delivery.getByLabel('发货指标月份').fill('2026-08');
   await expect.poll(() => blocked).toBe(true);
   await delivery.getByLabel('发货指标月份').fill('2026-09');
-  await expect(delivery.locator('tbody')).toContainText('2026-09');
+  await expect(delivery.locator('tbody')).toContainText('26-9');
   release();
   await expect(delivery.getByLabel('发货指标月份')).toHaveValue('2026-09');
-  await expect(delivery.locator('tbody')).toContainText('2026-09');
-  await expect(delivery.locator('tbody')).not.toContainText('2026-08');
+  await expect(delivery.locator('tbody')).toContainText('26-9');
+  await expect(delivery.locator('tbody')).not.toContainText('26-8');
 });
 
 test('forecast context reports unread business data and preserves a local file without claiming a missing table', async (t) => {

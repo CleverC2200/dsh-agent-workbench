@@ -304,11 +304,6 @@ function currentMonthClosing(draft, snapshot) {
 }
 
 export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation, categorySources) {
-  const adjustedDemandKeys = new Set(
-    (draft.adjustments?.quantities ?? [])
-      .filter((entry) => entry.kind === 'base-sku')
-      .map((entry) => JSON.stringify([entry.month, entry.base, entry.code])),
-  );
   const categoryComputation = buildCategoryDemand(
     draft,
     shipmentSnapshot,
@@ -724,20 +719,17 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
       categoryDemand: (draft.adjustments?.categoryDemand ?? []).map(
         ({ month, category, quantity }) => ({ month, category, quantity }),
       ),
-      quantities: [
-        ...(draft.demandImports ?? [])
-          .filter((row) => !adjustedDemandKeys.has(JSON.stringify([row.month, row.base, row.code])))
-          .map((row) => ({ ...row, kind: 'base-sku' })),
-        ...(draft.adjustments?.quantities ?? []),
-      ].map(({ kind, month, category, group, code, base, quantity }) => ({
-        kind,
-        month,
-        category,
-        ...(group === undefined ? {} : { group }),
-        ...(code === undefined ? {} : { code }),
-        ...(base === undefined ? {} : { base }),
-        quantity,
-      })),
+      quantities: (draft.adjustments?.quantities ?? []).map(
+        ({ kind, month, category, group, code, base, quantity }) => ({
+          kind,
+          month,
+          category,
+          ...(group === undefined ? {} : { group }),
+          ...(code === undefined ? {} : { code }),
+          ...(base === undefined ? {} : { base }),
+          quantity,
+        }),
+      ),
       shares: (draft.adjustments?.shares ?? []).map(({ rowId, share }) => ({ rowId, share })),
     },
     productionDays: [
@@ -789,14 +781,10 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
     },
   };
   const result = computeMpsWorkflow(workflowInput);
-  const imports = new Map(
-    (draft.demandImports ?? []).map((row) => [inventoryKey(row), row.quantity]),
-  );
   result.inventoryMovements = inventoryMovements;
   const movementByIdentity = new Map(inventoryMovements.map((row) => [inventoryKey(row), row]));
   for (const row of result.rows) {
     if (row.delisted) row.delistedSourceTable = delistedSources.get(rowKey(row));
-    row.importedDemand = imports.get(inventoryKey(row)) ?? null;
     const movement = movementByIdentity.get(inventoryKey(row));
     if (movement) {
       row.inventoryMovementSource = movement.source;
@@ -805,7 +793,9 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
   }
   result.productScope = buildProductScope(draft, products, result, excludedShipments);
   result.delistedIssues = delistedReportIssues(result.rows, result.context);
-  result.categoryComputation = adjustedDemandKeys.size
+  result.categoryComputation = draft.adjustments?.quantities?.some(
+    (entry) => entry.kind === 'base-sku',
+  )
     ? {
         ...categoryComputation,
         rows: categoryComputation.rows.map((row) => {

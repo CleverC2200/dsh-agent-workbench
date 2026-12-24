@@ -437,7 +437,7 @@ test('年度计算大页回退，全年预览和工作簿保留计算窗口外�
     ]);
   assert(!calls.some(({ queryId }) => queryId === 'annual-pool.detail'));
   await section.getByText('年度销售计划（分月）', { exact: true }).click();
-  await expect(section.getByRole('columnheader', { name: '2027-06' })).toBeVisible();
+  await expect(section.getByRole('columnheader', { name: '27-6' })).toBeVisible();
   await expect(section.getByText('987', { exact: true }).first()).toBeVisible();
   await expect(exportButton).toBeEnabled();
   const pending = page.waitForEvent('download');

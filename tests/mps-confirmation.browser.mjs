@@ -214,8 +214,8 @@ test('MPS forecast crosses the year and historical periods do not borrow other r
   const forecast = frame.getByRole('region', { name: '模型预测' });
   await openCategoryCalculation(frame);
   const monthly = frame.getByRole('region', { name: '逐月测算', exact: true });
-  await expect(monthly.getByRole('cell', { name: '2026-12（M+1）', exact: true })).toHaveCount(2);
-  await expect(monthly.getByRole('cell', { name: '2027-01（M+2）', exact: true })).toHaveCount(2);
+  await expect(monthly.getByRole('cell', { name: '26-12', exact: true })).toHaveCount(2);
+  await expect(monthly.getByRole('cell', { name: '27-1', exact: true })).toHaveCount(2);
   await expect(forecast).toContainText('当前期间1条，数量合计7件');
   const download = page.waitForEvent('download');
   await forecast
@@ -226,9 +226,7 @@ test('MPS forecast crosses the year and historical periods do not borrow other r
   assert.equal(cell?.t, 's');
   assert.equal(cell?.f, undefined);
   await forecast.getByLabel('预测期间').selectOption('2');
-  await expect(forecast.getByLabel('预测期间').locator('option:checked')).toHaveText(
-    'M+2 · 2027-01',
-  );
+  await expect(forecast.getByLabel('预测期间').locator('option:checked')).toHaveText('27-1');
   await expect(forecast).toContainText('当前期间1条，数量合计9件');
   await upload(
     frame,
@@ -254,8 +252,8 @@ test('MPS annual grid retains July to June and unresolved business calculations 
   await createVersion(frame, '2026-12');
   const annual = frame.getByRole('region', { name: '年度销售计划' });
   await annual.getByText('年度销售计划（分月）', { exact: true }).click();
-  await expect(annual.getByRole('columnheader', { name: '2026-07', exact: true })).toBeVisible();
-  await expect(annual.getByRole('columnheader', { name: '2027-06', exact: true })).toHaveCount(1);
+  await expect(annual.getByRole('columnheader', { name: '26-7', exact: true })).toBeVisible();
+  await expect(annual.getByRole('columnheader', { name: '27-6', exact: true })).toHaveCount(1);
   await upload(
     frame,
     '选择年度计划CSV',
@@ -448,14 +446,14 @@ test('MPS keeps source review in cards and opens current-period final results af
   await upload(frame, '选择产品关系CSV或Excel', reportProductCsv);
   await upload(frame, '选择计划提报CSV', reportCsv);
   await source.getByRole('button', { name: '基地 2', exact: true }).click();
-  const review = frame.getByRole('dialog', { name: '计划提报 · 2026-12 · 基地核对', exact: true });
+  const review = frame.getByRole('dialog', { name: '计划提报 · 26-12 · 基地核对', exact: true });
   await expect(review.getByRole('row').filter({ hasText: '郑州' })).toContainText('15');
   await expect(review).not.toContainText('公式：');
   await expect(review.locator('th')).toHaveText(['名称', '数量合计（件）']);
   await review.getByRole('button', { name: '关闭弹窗', exact: true }).click();
   await source.getByRole('button', { name: /^产品 / }).click();
   const productReview = frame.getByRole('dialog', {
-    name: '计划提报 · 2026-12 · 产品编码核对',
+    name: '计划提报 · 26-12 · 产品编码核对',
     exact: true,
   });
   await expect(productReview.locator('th')).toHaveText(['产品编码', '产品名称', '数量合计（件）']);
@@ -465,7 +463,7 @@ test('MPS keeps source review in cards and opens current-period final results af
   await productReview.getByRole('button', { name: '关闭弹窗', exact: true }).click();
   await source.getByRole('button', { name: '预览当前明细', exact: true }).click();
   await expect(
-    frame.getByRole('dialog', { name: '计划提报 · 2026-12 · 明细核对', exact: true }),
+    frame.getByRole('dialog', { name: '计划提报 · 26-12 · 明细核对', exact: true }),
   ).toContainText('物料组');
 });
 

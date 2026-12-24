@@ -1,3 +1,4 @@
+import { displayMonth } from './month-display.js';
 import { createProductNameLookup } from './source-projections.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { downloadWorkbook } from './workbook.js';
@@ -43,7 +44,7 @@ export function inventoryDependencyFields(row) {
     需求依赖说明:
       row.safetyDays === 0
         ? `${row.safetyDaysSource === 'missing-turnover-days-zero' ? '缺周转天数按0天计算' : '有效安全天数为0'}，无需下月需求`
-        : `${row.nextMonth}有效需求`,
+        : `${displayMonth(row.nextMonth)}有效需求`,
   };
 }
 export function createInventoryTargetPanel(react, { NumberInput }) {
@@ -403,7 +404,7 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
               { 'aria-label': '目标明细月份', value: month, onChange: change(setMonth) },
               result.months
                 .slice(0, 3)
-                .map((month) => h('option', { key: month, value: month }, month)),
+                .map((month) => h('option', { key: month, value: month }, displayMonth(month))),
             ),
           ),
           h(
@@ -449,7 +450,7 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
           h(
             'p',
             null,
-            `业务日期${businessDate}，安全天数来源月${sourceMonth} · 采用版本 ${sourceVersions.join('、') || '待同步'}`,
+            `业务日期${businessDate}，安全天数来源月${displayMonth(sourceMonth)} · 采用版本 ${sourceVersions.join('、') || '待同步'}`,
           ),
           h('p', null, '来源无记录或天数为空时按 0 天计算，可在待补清单补充。'),
         ),

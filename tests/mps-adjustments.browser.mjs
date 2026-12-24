@@ -107,8 +107,13 @@ test('MPS base SKU override records a reason and time, survives reload and undo 
     ),
     120.375,
   );
+  await matrix.getByLabel('搜索当前步骤', { exact: true }).fill('');
   await beginAdjustment(frame);
   await matrix.getByRole('button', { name: `撤销固定数量 汤圆 组 A 郑州 ${period}` }).click();
+  await saveAdjustment(frame);
+  await expect(
+    matrix.getByRole('table', { name: '当前固定数量' }).getByRole('combobox'),
+  ).toBeFocused();
   await selectAdjustmentReason(frame, '恢复系统值');
   await saveAdjustment(frame);
   await expect
@@ -127,6 +132,7 @@ test('MPS base SKU override records a reason and time, survives reload and undo 
   );
   assert.equal(history[1].value, null);
   assert.equal(history[0].reason, '其他：客户已确认增量');
+  assert.equal(history[1].reason, '其他：恢复系统值');
   await expect(matrix.getByText('当前固定数量', { exact: true })).toHaveCount(0);
   await expect(frame.getByRole('button', { name: '保存调整', exact: true })).toHaveCount(0);
   await expect(frame.locator('.dc-page-head').getByText('本地草稿', { exact: true })).toHaveCount(

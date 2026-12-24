@@ -67,7 +67,7 @@ test('缺价缺量仍保留已知小计，缺基地及池外源金额进入全�
   const amounts = reconcileDemandAmounts(draft, {}, [
     demand('A', 0),
     demand('B', null),
-    demand('C', 3),
+    { ...demand('C', 3), category: '蒸煎饺' },
   ]);
   const total = amounts.rows[0];
   assert.equal(total.final.amount, '8.00');
@@ -154,4 +154,66 @@ test('按月份搜索保留同范围源金额和有效需求差额', () => {
   assert.equal(total.final.amount, '12.00');
   assert.equal(total.generatedAmount, '20.00');
   assert.equal(total.difference, '8.00');
+});
+
+test('单品缺价与零价仅在价格读取成功后按大类估算，原价、源金额和需求不变', () => {
+  const draft = setup();
+  draft.productPrices.rows = [
+    { 产品编码: 'A', 未税到岸单价: '2.25' },
+    { 产品编码: 'B', 未税到岸单价: '0.000' },
+    { 产品编码: 'C', 未税到岸单价: '' },
+  ];
+  const rows = [demand('A', 4), demand('B', 2), demand('C', 3), demand('D', 1)];
+  const before = structuredClone({ draft, rows });
+  const [total, category] = reconcileDemandAmounts(draft, {}, rows).rows;
+  for (const item of [total, category]) {
+    assert.equal(item.generatedAmount, '489.00');
+    assert.equal(item.difference, '489.00');
+    assert.equal(item.final.amount, '0.00');
+    assert.equal(item.missingPrice, 0);
+    assert.match(item.coverage, /大类估算3项（缺价2项，零价1项）/);
+  }
+  assert.match(category.coverage, /80元\/件/);
+  assert.deepEqual({ draft, rows }, before);
+  for (const status of ['failed', 'loading', 'unread']) {
+    draft.productPrices.status = status;
+    const unavailable = reconcileDemandAmounts(draft, {}, rows).rows[0];
+    assert.equal(unavailable.generatedKnown, null);
+    assert.equal(unavailable.difference, null);
+    assert.doesNotMatch(unavailable.coverage, /估算|缺价/);
+    if (status === 'failed') assert.match(unavailable.coverage, /单价读取失败/);
+  }
+});
+
+test('水饺和饺子同价，未列大类不借用相似名称，缺量不计金额', () => {
+  const draft = setup();
+  draft.productPrices.rows = [{ 产品编码: 'F', 未税到岸单价: '-0.00' }];
+  draft.reportAmounts['2026-12'].rows = [];
+  const prices = [
+    ['休闲', 71],
+    ['汤圆', 80],
+    ['调理肉制品', 118],
+    ['面点', 65],
+    ['饺子', 66],
+    ['水饺', 66],
+    ['饼类', 61],
+    ['馄饨', 85],
+  ];
+  const rows = prices.map(([category], i) => ({ ...demand('SKU' + i, 1), category }));
+  const totals = reconcileDemandAmounts(draft, {}, rows).rows;
+  assert.equal(totals[0].generatedAmount, '612.00');
+  for (const [category, price] of prices)
+    assert.equal(totals.find((row) => row.category === category).generatedAmount, price.toFixed(2));
+  for (const unknown of ['蒸煎饺', '火锅料', '未归类']) {
+    const mixed = reconcileDemandAmounts(draft, {}, [
+      ...rows,
+      { ...demand('F', 1), category: unknown },
+      demand('E', null),
+    ]).rows[0];
+    assert.equal(mixed.generatedAmount, null);
+    assert.equal(mixed.generatedKnown, '612.00');
+    assert.equal(mixed.missingPrice, 1);
+    assert.equal(mixed.missingQuantity, 1);
+    assert.match(mixed.coverage, /大类估算8项/);
+  }
 });

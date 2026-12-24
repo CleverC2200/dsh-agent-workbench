@@ -1,3 +1,4 @@
+import { displayMonth } from '../static/mps/source/month-display.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -172,7 +173,7 @@ test('周转报告区分有效零、缺失默认零和人工补充，筛选后�
   const openHelp = target.getByRole('button', { name: '口径说明', exact: true });
   await openHelp.click();
   await expect(help).toBeVisible();
-  await expect(help).toContainText('安全天数来源月2026-12');
+  await expect(help).toContainText('安全天数来源月26-12');
   await openHelp.press('Escape');
   assert.ok(
     calls
@@ -272,7 +273,9 @@ for (const [businessDate, sourceMonth, versions] of [
     await workflowStep(frame, '约束与配置');
     const view = frame.getByRole('region', { name: '约束与配置', exact: true });
     await view.getByRole('button', { name: '同步目标库存', exact: true }).click();
-    await expect(view).toContainText(`业务日期${businessDate}，安全天数来源月${sourceMonth}`);
+    await expect(view).toContainText(
+      `业务日期${businessDate}，安全天数来源月${displayMonth(sourceMonth)}`,
+    );
     await expect(view.getByLabel('目标库存版本').locator('option:checked')).toHaveText(
       `自动：${versions}`,
     );

@@ -1,3 +1,4 @@
+import { displayMonth } from './month-display.js';
 import { downloadWorkbook } from './workbook.js';
 import { renderTablePagination } from './report-page.js';
 import { selectCapacityScope } from 'dsh-agent-manage/mps-compute/capacity-report';
@@ -581,7 +582,7 @@ export function createCapacityScopeView(react) {
         h(
           'div',
           { className: 'dc-toolbar dc-report-filters mps-table-controls' },
-          h('span', { className: 'dc-card-note' }, `设备数据月份 ${month}`),
+          h('span', { className: 'dc-card-note' }, `设备数据月份 ${displayMonth(month)}`),
           selector(
             '设备基地',
             base,

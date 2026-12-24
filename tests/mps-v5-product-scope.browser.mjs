@@ -94,7 +94,7 @@ test('V5十二月评估独立选择十一月产品，范围贯通业务下载和
   );
   await frame.getByRole('button', { name: '查看源表', exact: true }).click();
   const source = frame.getByRole('dialog', { name: '月主计划数据源', exact: true });
-  await expect(source).toContainText('统计月 2026-11');
+  await expect(source).toContainText('统计月 26-11');
   await expect(source).toContainText('产品A');
   const sourceDownload = page.waitForEvent('download');
   await source.getByRole('button', { name: '下载当前页', exact: true }).click();
@@ -102,7 +102,7 @@ test('V5十二月评估独立选择十一月产品，范围贯通业务下载和
   assert.equal(sourceFile.suggestedFilename(), '产品清单-2026-11-第1页.xlsx');
   assert.match(await mpsDownloadText(await sourceFile.path()), /2026-11-26/);
   await source.getByRole('tab', { name: '年度需求', exact: true }).click();
-  await expect(source).toContainText('统计月 2026-12');
+  await expect(source).toContainText('统计月 26-12');
   await source.getByRole('button', { name: '关闭弹窗', exact: true }).click();
   await frame.getByLabel('选择计划提报CSV', { exact: true }).setInputFiles({
     name: '提报.csv',

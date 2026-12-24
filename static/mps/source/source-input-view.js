@@ -1,3 +1,4 @@
+import { displayMonth } from './month-display.js';
 import { downloadWorkbook } from './workbook.js';
 import { renderTablePagination } from './report-page.js';
 import { categoryHistoryMonths, historyComparisonMonths } from './category-history-periods.js';
@@ -98,8 +99,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       [draft, categorySources],
     );
     const endMonth = calculated.endMonth;
-    const endMonthLabel = endMonth.replace('-', '');
-    const recentPeriodLabel = `${calculated.recent[0].replace('-', '')}–${endMonthLabel}`;
+    const endMonthLabel = displayMonth(endMonth);
+    const recentPeriodLabel = `${displayMonth(calculated.recent[0])}–${endMonthLabel}`;
     const [preview, setPreview] = react.useState(null);
     const [historyPreviewMonth, setHistoryPreviewMonth] = react.useState(null);
     const readWindow = historyWindowActive || historyPreviewMonth === draft.month;
@@ -745,9 +746,12 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       );
       const latest = rows.find((row) => row.month === endMonth);
       const basis = calculated.bases.find((row) => row.category === category);
-      const issues = rows.flatMap((row) => row.issues.map((issue) => `${row.month} ${issue}`));
+      const issues = rows.flatMap((row) =>
+        row.issues.map((issue) => `${displayMonth(row.month)} ${issue}`),
+      );
       for (const month of calculated.recent)
-        if (!rows.some((row) => row.month === month)) issues.push(`${month} 尚未读取核对源值`);
+        if (!rows.some((row) => row.month === month))
+          issues.push(`${displayMonth(month)} 尚未读取核对源值`);
       return {
         大类或源分类: category,
         基期实绩:
@@ -834,7 +838,11 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           'div',
           { className: 'dc-card-head mps-report-heading mps-table-heading' },
           h('h3', {}, '大类基础指标 · 源值核对'),
-          h('span', { className: 'mps-report-period' }, `${calculated.recent[0]} 至 ${endMonth}`),
+          h(
+            'span',
+            { className: 'mps-report-period' },
+            `${displayMonth(calculated.recent[0])} 至 ${endMonthLabel}`,
+          ),
           h(
             'div',
             { className: 'mps-report-actions' },
@@ -973,7 +981,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
             h(
               'p',
               null,
-              `核对期间 ${calculated.recent[0]}至${endMonth} · 异常${basicAnomalies.length}条`,
+              `核对期间 ${displayMonth(calculated.recent[0])}至${endMonthLabel} · 异常${basicAnomalies.length}条`,
             ),
             table(
               [
@@ -1153,7 +1161,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
             'p',
             { className: 'dc-muted' },
             isShare
-              ? `销售提报期间${draft.month}，取allnum；历史期间${previousFiscalYear(draft.month).start}至${previousFiscalYear(draft.month).end}。与第三步共用财年占比表，原始历史占比为三个层级占比的乘积，历史占比为应用归零规则后的结果。`
+              ? `销售提报期间${displayMonth(draft.month)}，取allnum；历史期间${previousFiscalYear(draft.month).start}至${previousFiscalYear(draft.month).end}。与第三步共用财年占比表，原始历史占比为三个层级占比的乘积，历史占比为应用归零规则后的结果。`
               : preview === '三年同比'
                 ? '同比系数按最近三年中的有效年份等权平均，实际参与年份逐项列明。'
                 : metric.field === 'mom'
