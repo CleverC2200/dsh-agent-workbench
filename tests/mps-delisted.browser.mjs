@@ -61,7 +61,7 @@ test('下市品报告及需求和产销存下载保留人工有效修正、日�
   await expect(cells.nth(6)).toHaveText(String(effective));
   await page.getByRole('button', { name: '下载大类需求总表', exact: true }).click();
   const totals = await page.evaluate(() => window.downloads.at(-1).rows);
-  assert.equal(totals.find((row) => row.大类 === '点心')['M+1 2026-12 有效需求'], effective);
+  assert.equal(totals.find((row) => row.大类 === '点心')['26-12 有效需求'], effective);
   await expect(report).toContainText('下市品人工修正按0');
   await expect(report).toContainText('下市品日均缺失');
   await expect(report).toContainText('人工修正原值');

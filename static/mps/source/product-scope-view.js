@@ -1,3 +1,4 @@
+import { displayMonth } from './month-display.js';
 import { renderTablePagination } from './report-page.js';
 import { matchesCategories } from './category-filter.js';
 
@@ -126,7 +127,7 @@ export function createProductScopeReport(react, { table, downloadCsv }) {
             h(
               'span',
               null,
-              `产品清单采用 ${scope.productMonth}（目标 ${scope.productTargetMonth}）`,
+              `产品清单采用 ${displayMonth(scope.productMonth)}（目标 ${displayMonth(scope.productTargetMonth)}）`,
             ),
         ),
         h(

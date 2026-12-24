@@ -1,3 +1,4 @@
+import { displayMonth } from './month-display.js';
 import { downloadWorkbook } from './workbook.js';
 import {
   businessBases,
@@ -2114,14 +2115,18 @@ export function createShipment(
       : calculationSnapshot?.status === 'loading'
         ? calculationSnapshot.waitingForCoefficients
           ? '正在读取上月发运系数'
-          : `正在读取 ${calculationMonth} 发货快照`
+          : `正在读取 ${displayMonth(calculationMonth)} 发货快照`
         : productInputsLoading && (business || backgroundBasis)
           ? '发货来源已读取，正在等待产品清单'
-          : `${calculationMonth} 计算快照尚未取得或已失效。${calculationSnapshot?.shipmentMonth === calculationMonth ? (calculationSnapshot.error ?? '') : ''}`;
+          : `${displayMonth(calculationMonth)} 计算快照尚未取得或已失效。${calculationSnapshot?.shipmentMonth === calculationMonth ? (calculationSnapshot.error ?? '') : ''}`;
     const snapshotDetails = h(
       react.Fragment,
       null,
-      h('p', null, `当前展示月 ${month}；评估所需统计基月 ${calculationMonth}。`),
+      h(
+        'p',
+        null,
+        `当前展示月 ${displayMonth(month)}；评估所需统计基月 ${displayMonth(calculationMonth)}。`,
+      ),
       h(
         'p',
         usableCalculationSnapshot ? { role: 'status', 'aria-label': '计算快照状态' } : null,
@@ -2216,7 +2221,7 @@ export function createShipment(
               h(
                 'p',
                 {},
-                `${month}调拨计划取日度计划明细截至统计日最近有效值，优先用纠偏计划，再用初版计划。完整读取后确认无该基地SKU记录时按0。`,
+                `${displayMonth(month)}调拨计划取日度计划明细截至统计日最近有效值，优先用纠偏计划，再用初版计划。完整读取后确认无该基地SKU记录时按0。`,
               ),
               h(
                 'p',

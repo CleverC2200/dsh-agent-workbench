@@ -1,3 +1,4 @@
+import { displayMonth, displayMonthCell } from './month-display.js';
 import { productCatalogMonth } from './product-scope.js';
 import { renderTablePagination } from './report-page.js';
 import { createBatchEdit } from './batch-edit.js';
@@ -408,7 +409,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             'tr',
             {},
             columns.map((column) =>
-              h('th', { key: column, scope: 'col' }, headers[column] ?? column),
+              h('th', { key: column, scope: 'col' }, headers[column] ?? displayMonth(column)),
             ),
           ),
         ),
@@ -435,7 +436,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                         : /收入|金额/.test(column) && Number.isFinite(Number(row[column]))
                           ? amount(row[column])
                           : (/数量|合计/.test(column) ||
-                                /^M\+\d$/.test(column) ||
                                 [
                                   '① 环比法',
                                   '② 占比法',
@@ -465,7 +465,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                                   minimumFractionDigits: 2,
                                   maximumFractionDigits: 2,
                                 }).format(Number(row[column]))
-                              : row[column],
+                              : displayMonthCell(column, row[column]),
                   ),
                 ),
               ),
@@ -688,7 +688,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         sourceRead?.status === 'failed'
       )
         return null;
-      const basis = `${period}${type === 'report' ? ` ${draft.pull === 'monthly' ? '月初' : '纠偏'}` : ''}`;
+      const basis = `${displayMonth(period)}${type === 'report' ? ` ${draft.pull === 'monthly' ? '月初' : '纠偏'}` : ''}`;
       if (total === null || missing)
         return rows.length ? `${basis}：数量待补，暂不能生成完整总量与大类排名。` : null;
       const categories = new Map();
@@ -837,7 +837,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                   h(
                     'option',
                     { key: offset, value: offset },
-                    `M+${offset} · ${monthOffset(draft.month, offset - 1)}`,
+                    displayMonth(monthOffset(draft.month, offset - 1)),
                   ),
                 ),
               ),
@@ -858,14 +858,14 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                   h(
                     'option',
                     { key: years, value: years },
-                    `${['去年', '前年', '大前年'][years - 1]} · ${monthOffset(draft.month, -12 * years)}`,
+                    `${['去年', '前年', '大前年'][years - 1]} · ${displayMonth(monthOffset(draft.month, -12 * years))}`,
                   ),
                 ),
               ),
             ),
           type === 'report' &&
             period !== draft.month &&
-            h('span', { className: 'dc-muted' }, period),
+            h('span', { className: 'dc-muted' }, displayMonth(period)),
         ),
       ),
       h(
@@ -913,7 +913,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           h(
             'p',
             { role: 'status', className: 'dc-muted' },
-            `正在读取 ${period} 的${definition.short}。`,
+            `正在读取 ${displayMonth(period)} 的${definition.short}。`,
           ),
         error && h('p', { role: 'alert' }, error),
         !forecastReady &&
@@ -961,7 +961,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         h(
           Dialog,
           {
-            title: `${definition.short} · ${period} · ${preview}核对`,
+            title: `${definition.short} · ${displayMonth(period)} · ${preview}核对`,
             className: preview === '明细' ? 'dc-source-detail' : '',
             close: () => setPreview(null),
             footer: h(
@@ -1354,7 +1354,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const duplicateVersionName = drafts.some(
       (entry) => entry.month === month && entry.name.trim() === newVersionName,
     );
-    const candidateLabel = (entry) => `${entry.name} · ${entry.month} · ${entry.id}`;
+    const candidateLabel = (entry) => `${entry.name} · ${displayMonth(entry.month)} · ${entry.id}`;
     const [reference, setReference] = react.useState('');
     const [compareOpen, setCompareOpen] = react.useState(false);
     const [compareId, setCompareId] = react.useState('local-1');
@@ -1851,7 +1851,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const labelForMonth = (entry) =>
       entry.month === draft.month
         ? versionLabel(entry.name)
-        : `${entry.month} · ${versionLabel(entry.name)}`;
+        : `${displayMonth(entry.month)} · ${versionLabel(entry.name)}`;
     for (const entry of drafts) {
       const label = labelForMonth(entry);
       labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
@@ -1889,16 +1889,18 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       !draft.products.length;
     let productPeriodNote;
     if (missingAdoptedProducts) {
-      productPeriodNote = `原采用月 ${adoptedMonth} 未返回产品。请先保留人工调整，确认产品统计期为 ${productMonth} 后点击“同步产品”。如需保留原月份，请勿同步。`;
+      productPeriodNote = `原采用月 ${displayMonth(adoptedMonth)} 未返回产品。请先保留人工调整，确认产品统计期为 ${displayMonth(productMonth)} 后点击“同步产品”。如需保留原月份，请勿同步。`;
     } else if (activeProductPeriod && productMonth !== activeProductPeriod.targetMonth) {
-      productPeriodNote = `待同步 ${productMonth}，当前显示上次同步的清单`;
+      productPeriodNote = `待同步 ${displayMonth(productMonth)}，当前显示上次同步的清单`;
     } else if (adoptedMonth === null) {
-      productPeriodNote = `目标 ${productMonth}，无可用产品清单`;
+      productPeriodNote = `目标 ${displayMonth(productMonth)}，无可用产品清单`;
     } else if (adoptedMonth && adoptedMonth !== productMonth) {
       const missingStart = monthOffset(adoptedMonth, 1);
       const missingPeriod =
-        missingStart === productMonth ? productMonth : `${missingStart} 至 ${productMonth}`;
-      productPeriodNote = `目标 ${productMonth}，实际采用 ${adoptedMonth}${
+        missingStart === productMonth
+          ? displayMonth(productMonth)
+          : `${displayMonth(missingStart)} 至 ${displayMonth(productMonth)}`;
+      productPeriodNote = `目标 ${displayMonth(productMonth)}，实际采用 ${displayMonth(adoptedMonth)}${
         adoptedMonth < productMonth ? `，${missingPeriod} 无产品清单` : ''
       }`;
     }
@@ -2902,12 +2904,16 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                     resetEditor();
                   },
                 },
-                evaluationMonths.map((month) => h('option', { key: month, value: month }, month)),
+                evaluationMonths.map((month) =>
+                  h('option', { key: month, value: month }, displayMonth(month)),
+                ),
                 savedMonths.length > 0 &&
                   h(
                     'optgroup',
                     { label: '已保存月份' },
-                    savedMonths.map((month) => h('option', { key: month, value: month }, month)),
+                    savedMonths.map((month) =>
+                      h('option', { key: month, value: month }, displayMonth(month)),
+                    ),
                   ),
               ),
               h(
@@ -2987,8 +2993,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 step === 'process' &&
                   h(Actions, {
                     batch: processBatch,
-                    requireReason: true,
-                    hint: '留空恢复人工导入，无导入时恢复系统值',
+                    hint: '清空手调值恢复需求列，人工导入仅作对比',
                   }),
               ),
             ),
@@ -3157,7 +3162,11 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                   ),
                 ),
               },
-              { 项目: '评估月份', 当前版本: draft.month, 参考版本: referenceDraft?.month },
+              {
+                项目: '评估月份',
+                当前版本: displayMonth(draft.month),
+                参考版本: displayMonth(referenceDraft?.month),
+              },
               ...[
                 ['产品关系数量', 'products'],
                 ['年度计划记录', 'annual'],

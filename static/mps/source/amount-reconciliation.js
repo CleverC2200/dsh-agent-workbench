@@ -4,6 +4,17 @@ import { sumSourceAmounts } from './source-money.js';
 import { createSourceProductMatcher } from './source-projections.js';
 
 const Money = Decimal.clone({ precision: 80, rounding: Decimal.ROUND_HALF_UP });
+const categoryPrice = new Map([
+  ['休闲', 71],
+  ['汤圆', 80],
+  ['粽子', 177],
+  ['调理肉制品', 118],
+  ['面点', 65],
+  ['饺子', 66],
+  ['水饺', 66],
+  ['饼类', 61],
+  ['馄饨', 85],
+]);
 const key = (base, code) => JSON.stringify([base, code]);
 const totalAmount = (values) => values.reduce((total, value) => total.plus(value), new Money(0));
 const knownAmount = (values) => (values.length ? totalAmount(values).toFixed(2) : null);
@@ -19,8 +30,9 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
   );
   const selected = rows.filter((row) => row.month === month);
   const selectedKeys = new Set(selected.map((row) => key(row.base, row.code)));
+  const priceStatus = draft.productPrices?.status;
   const prices = new Map(
-    draft.productPrices?.status === 'ready'
+    priceStatus === 'ready'
       ? draft.productPrices.rows.map((row) => [row['产品编码'], row['未税到岸单价']])
       : [],
   );
@@ -92,22 +104,52 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
     const generated = selected.filter((row) => !category || row.category === category);
     const plans = sourceRows.filter((row) => !category || row.category === category);
     const values = [];
+    let estimatedMissing = 0;
+    let estimatedZero = 0;
     let missingPrice = 0,
       missingQuantity = 0;
     for (const row of generated) {
-      const price = prices.get(row.code);
-      if (price == null || price === '') missingPrice++;
       if (row.demand == null) missingQuantity++;
-      if (price != null && price !== '' && row.demand != null)
-        values.push(new Money(price).times(row.demand));
+      if (priceStatus !== 'ready') continue;
+      const raw = prices.get(row.code);
+      const source = raw == null || raw === '' ? null : new Money(raw);
+      const estimate = source == null || source.isZero();
+      const price = estimate ? categoryPrice.get(row.category) : source;
+      if (price == null) {
+        missingPrice++;
+        continue;
+      }
+      if (row.demand == null) continue;
+      if (estimate) {
+        if (source == null) estimatedMissing++;
+        else estimatedZero++;
+      }
+      values.push(new Money(price).times(row.demand));
     }
+    const estimated = estimatedMissing + estimatedZero;
+    const pricing = estimated
+      ? `大类估算${estimated}项（缺价${estimatedMissing}项，零价${estimatedZero}项）${category ? '，' + categoryPrice.get(category) + '元/件' : ''}`
+      : '';
+    const priceNotice =
+      priceStatus === 'ready' || !generated.length
+        ? ''
+        : priceStatus === 'failed'
+          ? '单价读取失败，金额待补'
+          : priceStatus === 'loading'
+            ? '单价读取中'
+            : '单价未读取';
     const missingDemand = plans.filter(
       (row) => !selectedKeys.has(key(row['基地'], row.currentCode || row['产品编码'])),
     ).length;
     const initial = sumSourceAmounts(plans, '月初计划金额');
     const final = sumSourceAmounts(plans, '最终计划金额');
     const generatedKnown = knownAmount(values);
-    const complete = generated.length > 0 && !missingPrice && !missingQuantity && !missingDemand;
+    const complete =
+      generated.length > 0 &&
+      priceStatus === 'ready' &&
+      !missingPrice &&
+      !missingQuantity &&
+      !missingDemand;
     const generatedAmount = complete ? generatedKnown : null;
     const difference =
       generatedAmount !== null && final.amount !== null
@@ -120,6 +162,7 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
       final,
       generatedAmount,
       generatedKnown,
+      estimated,
       difference,
       missingPrice,
       missingQuantity,
@@ -127,6 +170,8 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
       coverage:
         `${values.length}/${generated.length}项有效需求已计价` +
         [
+          priceNotice,
+          pricing,
           missingPrice ? `缺价${missingPrice}项` : '',
           missingQuantity ? `缺量${missingQuantity}项` : '',
           missingDemand ? `源金额${missingDemand}条无同范围需求` : '',

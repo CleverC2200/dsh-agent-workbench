@@ -45,6 +45,7 @@ export function encodeLocalDrafts(drafts, selected) {
       month: draft.month,
       pull: draft.pull,
       ...fields(draft, ['festivalBasis', 'productMonth', 'productPeriod', 'demandImports']),
+      ...(draft.demandImports?.length ? { demandImportMode: 'comparison' } : {}),
       inputs: Object.fromEntries(
         sources.flatMap((source) => {
           const local =
@@ -124,13 +125,42 @@ export function encodeLocalDrafts(drafts, selected) {
     })),
   });
 }
+function separateImportedQuantities(draft) {
+  if (!draft.demandImports?.length || !draft.adjustments.quantities.length) return;
+  const { quantities, history } = draft.adjustments;
+  const latest = new Map();
+  const comparisons = new Set();
+  for (const item of history) {
+    if (item.kind !== 'quantities') continue;
+    if (item.action === 'import') comparisons.add(item.key);
+    latest.set(item.key, item);
+  }
+  const imports = new Map(
+    draft.demandImports.map((item) => [quantityAdjustmentKey({ ...item, kind: 'base-sku' }), item]),
+  );
+  draft.adjustments.quantities = quantities.filter((item) => {
+    const key = quantityAdjustmentKey(item);
+    const imported = imports.get(key);
+    const event = latest.get(key);
+    if (!imported || comparisons.has(key) || event?.action !== 'set') return true;
+    return (
+      item.quantity !== imported.quantity ||
+      event.value !== item.quantity ||
+      item.reason !== event.reason ||
+      item.at > imported.at ||
+      event.at > imported.at
+    );
+  });
+}
+
 export function decodeLocalDrafts(value, makeDraft, fallback) {
   const result = mpsLocalStateSchema.safeParse(value);
   if (!result.success) return fallback();
   return {
     selected: result.data.selected,
-    drafts: result.data.drafts.map(({ inputs, ...saved }) => {
+    drafts: result.data.drafts.map(({ inputs, demandImportMode, ...saved }) => {
       const draft = { ...makeDraft(saved.id, saved.month), ...saved };
+      if (demandImportMode !== 'comparison') separateImportedQuantities(draft);
       for (const [source, input] of Object.entries(inputs)) {
         draft[source] = input.rows;
         draft.files[source] = input.file;
@@ -202,7 +232,7 @@ export function changeAdjustments(adjustments, kind, changes) {
       action: undo ? 'undo' : 'set',
       systemValue: entry.systemValue ?? null,
       value: undo ? (input.effectiveValue ?? null) : value,
-      reason: entry.reason,
+      reason: undo && kind === 'quantities' ? input.reason?.trim() || entry.reason : entry.reason,
       ...(entry.remark !== undefined ? { remark: entry.remark } : {}),
       at: new Date().toISOString(),
     });
