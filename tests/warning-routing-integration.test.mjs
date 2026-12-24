@@ -1274,23 +1274,65 @@ test('部分缺数继续处理，手动与定时均只推送有效异常，缺�
   assert.equal(f.state().events[0].notifications.length, 2);
 });
 
-test('缺数对象没有查询标记、没有证据或对象重复，仍拦截整批', async (t) => {
+test('定时检测逐项隔离异常，不覆盖既有预警或影响其他对象推送', async (t) => {
   let bad;
   const f = await setup(t, {
-    answerRows: (rows) => [Object.assign(queriedGap(rows[0]), bad), rows[1]],
+    answerRows: (rows) => (bad ? [bad(rows[0]), rows[1]] : rows),
   });
-  for (const change of [
-    { dataStatus: null },
-    { evidence: '' },
-    { missingReason: ' ' },
-    { objectKey: '饺子', objectName: '饺子' },
-    { status: '健康' },
-    { value: 0 },
-  ]) {
+  await f.service.runTask('task', 'initial');
+  const original = structuredClone(f.state().events.find((event) => event.scope === '汤圆'));
+  for (const [index, change] of [
+    () => null,
+    (row) => ({ ...queriedGap(row), dataStatus: null }),
+    (row) => ({ ...row, value: 'NaN' }),
+    (row) => ({ ...row, value: 101, status: '健康' }),
+    (row) => ({ ...row, unit: '件' }),
+    (row) => ({ ...row, evidence: ' ' }),
+    (row) => ({ ...row, status: '健康' }),
+    (row) => ({ ...row, rule: { ...row.rule, taskQuote: '错误规则' } }),
+    (row) => ({ ...queriedGap(row), value: 0 }),
+    (row) => ({ ...row, dataStatus: 'invalid', missingReason: '排产重复' }),
+    (row) => ({ ...row, scope: '基地' }),
+  ].entries()) {
     bad = change;
-    await assert.rejects(f.service.runTask('task', 'invalid-' + JSON.stringify(change)));
-    assert.equal(f.state().events.length, 0);
+    const key = 'xxl-invalid-' + index;
+    const run = await f.service.runTask('task', key);
+    assert.equal(run.status, '部分成功');
+    assert.equal(run.recovered, 0);
+    assert.equal(run.response.results[0].dataStatus, 'invalid');
+    assert.ok(run.response.results[0].missingReason);
+    assert.deepEqual(
+      f.state().events.find((e) => e.scope === '汤圆'),
+      original,
+    );
+    assert.equal(f.state().events.find((e) => e.scope === '饺子').notifications.length, index + 2);
+    assert.equal((await f.service.runTask('task', key)).id, run.id);
   }
+});
+
+test('重复对象整组跳过，保留独立对象，避免采用冲突中的任何一条', async (t) => {
+  const f = await setup(t, {
+    answerRows: ([a, b]) => [a, b, { ...a, objectKey: '品类-汤圆', status: '健康', value: 100 }],
+  });
+  const run = await f.service.runTask('task', 'xxl-duplicate');
+  assert.equal(run.status, '部分成功');
+  assert.match(run.result, /汤圆.*重复/);
+  assert.deepEqual(
+    f.state().events.map((event) => event.scope),
+    ['饺子'],
+  );
+  assert.equal(f.state().events[0].notifications.length, 1);
+});
+
+test('无法确认全量覆盖或全部对象无效时禁止推送', async (t) => {
+  const f = await setup(t, { answerRows: ([a]) => [a, a] });
+  await assert.rejects(f.service.runTask('task', 'duplicate-only'), /重复/);
+  assert.equal(f.state().events.length, 0);
+  const g = await setup(t, {
+    answer: JSON.stringify({ complete: false, error: '分页不完整', results: [{}] }),
+  });
+  await assert.rejects(g.service.runTask('task', 'missing-page'), /分页不完整/);
+  assert.equal(g.state().events.length, 0);
 });
 
 test('角色任务缺数时只合并有效异常，健康或全空不发，漏返拦截，发送前再核验', async (t) => {
@@ -2112,4 +2154,48 @@ test('历史范围仅改时间时保留原口径，不允许修改接收人或�
   assert.ok(
     f.calls.every((c) => c.path !== 'detection-prompt' && c.body.operation !== 'feishu-send'),
   );
+});
+
+test('XXL-JOB 异常项不阻塞本轮推送和下一次领取，重复领取不重发', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const jobs = [1, 1, 2];
+  const receipts = [],
+    sent = [];
+  let calls = 0;
+  const f = await setup(t, {
+    schedulerReply(input) {
+      if (input.operation === 'poll' && jobs.length) {
+        const logId = jobs.shift();
+        return {
+          job: { taskId: 'task', logId, runKey: 'xxl-' + logId },
+          receiptSession: 'fixture',
+        };
+      }
+      if (input.operation === 'complete') receipts.push(input);
+      return accepting(input);
+    },
+    answerRows([a, b]) {
+      calls++;
+      return [{ ...a, value: null, evidence: '需求分母为零' }, b];
+    },
+    metricSend(body) {
+      sent.push(body);
+      return { ok: true, messageId: 'om_test' + sent.length };
+    },
+  });
+  t.mock.timers.tick(1000);
+  await untilDelivery(() => f.state().events[0]?.notifications[1]?.messageId);
+  assert.equal(calls, 2);
+  assert.deepEqual(
+    receipts.map((r) => r.code),
+    [200, 200, 200],
+  );
+  assert.ok(receipts.every((r) => r.message.includes('需求分母为零')));
+  assert.equal(sent.length, 2);
+  assert.ok(
+    sent.every(
+      (r) => JSON.stringify(r.card).includes('饺子') && !JSON.stringify(r.card).includes('汤圆'),
+    ),
+  );
+  assert.ok(f.state().runs.every((r) => r.status === '部分成功'));
 });

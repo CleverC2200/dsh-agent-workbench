@@ -11,7 +11,12 @@ export function checkThreeDayPlan(row) {
   if (!Number.isFinite(gap) || gap < 0 || row.unit !== '件' || rule?.sourceType !== 'task')
     throw Error('缺口量或三日排产规则无效');
   if (rule.healthy !== 0 || rule.healthyOperator !== 'lte') throw Error('仅零缺口可判为健康');
-  if (!gap) return;
+  const { unmappedRemaining = 0 } = row;
+  if (!Number.isFinite(unmappedRemaining) || unmappedRemaining < 0)
+    throw Error('待映射的剩余需求量无效');
+  if (!gap && !unmappedRemaining) return;
+  const upper = gap + unmappedRemaining;
+  if (!Number.isFinite(upper)) throw Error('缺口上限无效');
   const date = String(row.cutoff).slice(0, 10);
   const start = Date.parse(date + 'T00:00:00Z');
   if (!Number.isFinite(start) || new Date(start).toISOString().slice(0, 10) !== date)
@@ -29,15 +34,19 @@ export function checkThreeDayPlan(row) {
     verifiedQty >= 0 &&
     (hasOrders ? baseDays.length > 0 : verifiedQty === 0 && unresolved === 0);
   const complete = valid && baseDays.length === 3 && unresolved === 0;
-  if (!complete && !(valid && verifiedQty > gap)) {
-    const reason = !valid
-      ? '缺少可核实的三日排产依据'
-      : [
-          ...dates.filter((d) => !baseDays.includes(d)).map((d) => d + ' 基地无排产数据'),
-          unresolved ? unresolved + ' 组排产单待核实' : '',
-        ]
-          .filter(Boolean)
-          .join('，');
+  const uncertain =
+    unmappedRemaining > 0 && (!gap || (valid && gap < verifiedQty && verifiedQty <= upper));
+  if (uncertain || (!complete && !(valid && verifiedQty > upper))) {
+    const reason = uncertain
+      ? '待映射需求 ' + unmappedRemaining + ' 件，缺口范围跨越风险线'
+      : !valid
+        ? '缺少可核实的三日排产依据'
+        : [
+            ...dates.filter((d) => !baseDays.includes(d)).map((d) => d + ' 基地无排产数据'),
+            unresolved ? unresolved + ' 组排产单待核实' : '',
+          ]
+            .filter(Boolean)
+            .join('，');
     const message = '缺口 ' + gap + ' 件，' + reason + '，无法判定覆盖。';
     Object.assign(row, {
       shortage: gap,
@@ -50,6 +59,9 @@ export function checkThreeDayPlan(row) {
     });
     return;
   }
+  if (unmappedRemaining > 0)
+    row.evidence +=
+      ' 已映射缺口 ' + gap + ' 件，另有待映射需求 ' + unmappedRemaining + ' 件，风险等级不受影响。';
   if (complete) {
     rule.severe = verifiedQty;
     rule.severeOperator = 'gte';
