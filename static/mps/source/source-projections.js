@@ -537,3 +537,22 @@ export function sourceCheckRows(checks, rawProducts) {
     column,
   };
 }
+
+export function oldProductHint(products = []) {
+  const replacements = new Map();
+  for (const product of products) {
+    const old = product['老品编码'];
+    const code = product['产品编码'];
+    if (!old || !code || old === code) continue;
+    if (!replacements.has(old)) replacements.set(old, []);
+    replacements.get(old).push(product);
+  }
+  return (code, base) => {
+    const candidates = (replacements.get(code) ?? [])
+      .filter((item) => !base || base === '全国' || !item['基地'] || item['基地'] === base)
+      .map((item) => item['产品编码']);
+    return candidates.length
+      ? '老品编码，请核对候选现码 ' + [...new Set(candidates)].join('、') + '，未自动替换'
+      : '';
+  };
+}
