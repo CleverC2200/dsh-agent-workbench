@@ -320,11 +320,11 @@ test('Tab1 is read only and leaf edits cancel or save atomically at either width
     assert.deepEqual(await page.evaluate(() => window.readView().localDrafts), original);
     await actions.getByRole('button', { name: '保存调整', exact: true }).click();
     await expect(actions.getByRole('alert')).toContainText('原因');
-    await expect(actions.getByLabel('批量调整原因', { exact: true })).toBeFocused();
+    await expect(leafView.getByLabel('汤圆 组 A 郑州 调整原因', { exact: true })).toBeFocused();
     if (width === 600)
       await actions.getByRole('button', { name: '取消', exact: true }).press('Enter');
     else {
-      await actions.getByLabel('批量调整原因', { exact: true }).press('Escape');
+      await leafView.getByLabel('汤圆 组 A 郑州 调整原因', { exact: true }).press('Escape');
       await frame
         .getByRole('alertdialog', { name: '取消本次调整', exact: true })
         .getByRole('button', { name: '放弃调整', exact: true })
@@ -456,7 +456,7 @@ test('Step3 preserves unsaved category forecasts and remarks across steps and ve
   ).toBeChecked();
   await expect(quantity).toHaveValue('600');
   await expect(summary.getByLabel('汤圆 调整备注', { exact: true })).toHaveValue('促销备货核对');
-  await expect(frame.getByLabel('批量调整原因', { exact: true })).toHaveValue('促销活动');
+  await expect(summary.getByLabel('汤圆 调整原因', { exact: true })).toHaveValue('促销活动');
   await expect(process.getByLabel('搜索当前步骤')).toHaveValue('');
   await expect(process.getByLabel('需求层级视角')).toHaveValue('base');
   await expect(process.getByLabel('月份筛选', { exact: true })).toHaveValue(month);

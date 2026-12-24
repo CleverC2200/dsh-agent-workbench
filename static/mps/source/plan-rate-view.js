@@ -1,3 +1,5 @@
+import { displayMonth } from './month-display.js';
+import { historyMonthOffset } from './category-history-periods.js';
 import { renderTablePagination } from './report-page.js';
 import { matchesCategories } from './category-filter.js';
 import { ready } from '../../../business/shared/channel.js';
@@ -110,7 +112,7 @@ export function createPlanRates(react, { Dialog, table, downloadCsv }) {
         h(
           'p',
           {},
-          '提报期间为评估月份，同一套提报与历史拆分系数用于M+1至M+3。按当前产品明细重新汇总；Top1在物料组和SKU层承接可确认的剩余占比，基地份额缺失时保留缺项。池外记录不混入分母。',
+          `提报期间为评估月份，同一套提报与历史拆分系数用于${displayMonth(draft.month)}至${displayMonth(historyMonthOffset(draft.month, 2))}。按当前产品明细重新汇总；Top1在物料组和SKU层承接可确认的剩余占比，基地份额缺失时保留缺项。池外记录不混入分母。`,
         ),
         state?.error && h('p', { role: 'alert' }, state.error),
       ),

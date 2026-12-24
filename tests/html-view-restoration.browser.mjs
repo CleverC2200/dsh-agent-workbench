@@ -1283,7 +1283,7 @@ test('received MPS keeps saved versions and local files in new Sessions and reje
   });
   await upload(csv.replace(',8,9', ',88,99'));
   await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
-    '正在读取 2026-12 的计划提报。',
+    '正在读取 26-12 的计划提报。',
   );
   await page.evaluate(() =>
     window.switchViewSession('session-22222222-2222-4222-8222-222222222222'),

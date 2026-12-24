@@ -8,6 +8,44 @@ export function evaluationInputs(draft) {
   }
 }
 
+export function sameEvaluationDraft(previous, current) {
+  if (previous === current) return true;
+  return Object.keys({ ...previous, ...current }).every((key) => {
+    if (
+      previous[key] === current[key] ||
+      ['productPrices', 'reportAmounts', 'demandImports'].includes(key)
+    )
+      return true;
+    if (key !== 'adjustments') return false;
+    return ['categoryDemand', 'quantities', 'shares'].every((field) => {
+      const left = previous.adjustments?.[field];
+      const right = current.adjustments?.[field];
+      return left === right || (!left?.length && !right?.length);
+    });
+  });
+}
+
+export function matchesEvaluationInputs(saved, draft) {
+  const current = evaluationInputs(draft);
+  if (!saved || !current) return false;
+  if (saved === current) return true;
+  const comparable = (state) => {
+    delete state.demandImportMode;
+    delete state.demandImports;
+    state.adjustments.history = state.adjustments.history.filter(
+      (item) => item.action !== 'import',
+    );
+    return JSON.stringify(state);
+  };
+  try {
+    const previous = JSON.parse(saved);
+    if (previous.demandImports?.length && previous.demandImportMode !== 'comparison') return false;
+    return comparable(previous) === comparable(JSON.parse(current));
+  } catch {
+    return false;
+  }
+}
+
 export function useMpsEvaluation(react, view, draft, scopeGeneration, active) {
   const scope = JSON.stringify([scopeGeneration, draft.id, draft.month]);
   const version = { id: draft.id, month: draft.month };

@@ -1,3 +1,4 @@
+import { displayMonth } from './month-display.js';
 import { createProductNameLookup } from './source-projections.js';
 import { matchesCategories } from './category-filter.js';
 import { createMonthPicker } from './month-picker.js';
@@ -603,7 +604,7 @@ export function createConstraintPanel(react, { Dialog }) {
                         return h(
                           'tr',
                           { key: month },
-                          h('th', { scope: 'row' }, month),
+                          h('th', { scope: 'row' }, displayMonth(month)),
                           h(
                             'td',
                             null,

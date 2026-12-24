@@ -1,3 +1,4 @@
+import { displayMonth } from './month-display.js';
 import { createProductNameLookup } from './source-projections.js';
 import { capacityPercent } from './capacity-metrics.js';
 import { downloadWorkbook } from './workbook.js';
@@ -1039,7 +1040,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                         h(
                           'tr',
                           { className: reportOpen === key ? 'wf-plan-selected' : undefined },
-                          h('td', null, group.month),
+                          h('td', null, displayMonth(group.month)),
                           h('td', null, group.base),
                           ...balancePriority.map((field) =>
                             h(
@@ -1092,7 +1093,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                                 h(
                                   'div',
                                   { className: 'wf-plan-detail-title' },
-                                  `${group.month} / ${group.base} · 单品明细`,
+                                  `${displayMonth(group.month)} / ${group.base} · 单品明细`,
                                 ),
                                 detail(group.rows, key, group.base === '全国'),
                               ),
@@ -1369,14 +1370,14 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                         CalculationHelp,
                         {
                           label: '查看证据',
-                          title: `${row.month} ${row.base} ${row.code} · ${row.kind}`,
+                          title: `${displayMonth(row.month)} ${row.base} ${row.code} · ${row.kind}`,
                         },
                         h('p', { className: 'wf-evidence-text' }, row.reason),
                         row.causeGroupId && h('p', null, `上游原因组 ${row.causeGroupId}`),
                         h(
                           'p',
                           null,
-                          `来源标签 / 所属月 · ${row.tags || '未提供'} / ${row.sourceMonth || '未提供'}`,
+                          `来源标签 / 所属月 · ${row.tags || '未提供'} / ${displayMonth(row.sourceMonth) || '未提供'}`,
                         ),
                         h(
                           'p',

@@ -49,7 +49,7 @@ test('third step shows full-company monthly budget once in both national tables 
   await help.press('Enter');
   await expect(panel).toBeVisible();
   await expect(panel).toContainText('未税实绩除以预算');
-  await expect(panel).toContainText('2026-12 产品清单');
+  await expect(panel).toContainText('26-12 产品清单');
   const detail = calls.find((row) => row.queryId === 'budget-skus.detail');
   assert.equal(detail.parameters.catalog_month, '2026-12');
   assert.equal(detail.parameters.start_month, '202611');
@@ -159,7 +159,7 @@ test('预算明细全部无法归类时说明评估采用月，保留全国金�
   });
   await openProcess(frame);
   const card = frame.getByRole('region', { name: '大类需求总表', exact: true });
-  await expect(card).toContainText('按 2026-12 产品清单未能匹配任何大类');
+  await expect(card).toContainText('按 26-12 产品清单未能匹配任何大类');
   await expect(card).toContainText('未归类的预算300元、实绩150元计入全国合计');
   await expect(card.getByRole('table')).toContainText('50.00%');
 });
@@ -292,10 +292,10 @@ test('预算列与达成率标注发货月份并以万元展示', async (t) => {
   await openProcess(frame);
   const table = frame.getByRole('table', { name: '大类需求总表', exact: true });
   await expect(
-    table.getByRole('columnheader', { name: '2026-11 销售月度预算（万元）', exact: true }),
+    table.getByRole('columnheader', { name: '26-11 销售月度预算（万元）', exact: true }),
   ).toBeVisible();
   await expect(
-    table.getByRole('columnheader', { name: '2026-11 销售月度预算达成率', exact: true }),
+    table.getByRole('columnheader', { name: '26-11 销售月度预算达成率', exact: true }),
   ).toBeVisible();
   await expect(table).toContainText('300');
   await expect(table).not.toContainText('3,000,000');

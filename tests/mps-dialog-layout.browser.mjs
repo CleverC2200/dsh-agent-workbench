@@ -154,7 +154,7 @@ test('源明细保留吸顶和键盘横滚，表单弹窗保留留白及操作�
     ),
   });
   await report.getByRole('button', { name: '预览当前明细', exact: true }).click();
-  const source = frame.getByRole('dialog', { name: '计划提报 · 2026-12 · 明细核对', exact: true });
+  const source = frame.getByRole('dialog', { name: '计划提报 · 26-12 · 明细核对', exact: true });
   const sourceScroll = source.locator('.dc-table-scroll');
   await headerAtScrollTop(source, sourceScroll);
   await page.setViewportSize({ width: 820, height: 720 });

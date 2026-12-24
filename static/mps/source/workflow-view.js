@@ -1,5 +1,6 @@
-import { productCatalogMonth } from './product-scope.js';
 import { categoryHistoryComparisons } from './category-history-periods.js';
+import { displayMonth, displayMonthCell, displayPeriod } from './month-display.js';
+import { productCatalogMonth } from './product-scope.js';
 import { createCalculationHelp } from './calculation-help.js';
 import {
   sortBusinessRows,
@@ -44,7 +45,7 @@ import {
 } from './evaluation-view.js';
 import { readPlanRelations } from './relations.js';
 import { computeWorkflow } from './workflow-worker-client.js';
-import { evaluationInputs } from './evaluation-storage.js';
+import { matchesEvaluationInputs, sameEvaluationDraft } from './evaluation-storage.js';
 import { readCapacityAnnual } from './master-data.js';
 import { readEvaluationInventory } from './facts.js';
 import { capacityFiscalMonths } from 'dsh-agent-manage/mps-compute/capacity-report';
@@ -249,16 +250,7 @@ export function createWorkflow(
     const executingRef = react.useRef(false);
     const evaluationDraftRef = react.useRef(savedDraft);
     const previousDraft = evaluationDraftRef.current;
-    if (
-      previousDraft !== savedDraft &&
-      Object.keys({ ...previousDraft, ...savedDraft }).some(
-        (key) =>
-          key !== 'reportAmounts' &&
-          key !== 'productPrices' &&
-          previousDraft[key] !== savedDraft[key],
-      )
-    )
-      evaluationDraftRef.current = savedDraft;
+    if (!sameEvaluationDraft(previousDraft, savedDraft)) evaluationDraftRef.current = savedDraft;
     const evaluationDraft = evaluationDraftRef.current;
     react.useEffect(() => {
       executionGeneration.current++;
@@ -364,8 +356,8 @@ export function createWorkflow(
         Boolean(
           currentEvaluation &&
           (currentEvaluation.restored
-            ? currentEvaluation.inputs !== evaluationInputs(evaluationDraft)
-            : currentEvaluation.draft !== evaluationDraft ||
+            ? !matchesEvaluationInputs(currentEvaluation.inputs, evaluationDraft)
+            : !sameEvaluationDraft(currentEvaluation.draft, evaluationDraft) ||
               currentEvaluation.relations !== relations ||
               currentEvaluation.shipmentSnapshot !== shipmentSnapshot ||
               currentEvaluation.closingSnapshot !== closingSnapshot ||
@@ -711,7 +703,7 @@ export function createWorkflow(
                                   ),
                                 },
                               })
-                            : cell,
+                            : displayMonthCell(columns[position], cell),
                         ),
                       ),
                     ),
@@ -750,7 +742,7 @@ export function createWorkflow(
         ),
         body,
       );
-    const select = (label, value, values, setter, caption = label) =>
+    const select = (label, value, values, setter, caption = label, format = (item) => item) =>
       h(
         'label',
         null,
@@ -766,136 +758,60 @@ export function createWorkflow(
             },
           },
           h('option', { value: '' }, '全部'),
-          values.map((item) => h('option', { key: item, value: item }, item)),
+          values.map((item) => h('option', { key: item, value: item }, format(item))),
         ),
       );
-    const explain = (row, field) => {
-      const missing = row.missing?.[field] ?? [];
-      let expression = missing.join('、');
+    const explainDemand = (row) => {
+      const missing = row.missing?.demand ?? [];
       const value = (item) => (item == null ? '待补' : numberText(item));
       const percent = (item) => (item == null ? '待补' : numberText(item, true));
-      if (field === 'reportShare' || field === 'historyShare') {
-        const layer = row[field === 'reportShare' ? 'reportLayers' : 'historyLayers'];
-        if (layer)
-          expression = `数量来源：物料组${value(layer.groupQuantity)}件，大类${value(layer.categoryQuantity)}件，${coverage}SKU ${value(layer.skuQuantity)}件，基地SKU ${value(layer.baseQuantity)}件。依次采用物料组占比${percent(layer.groupShare)}、SKU占比${percent(layer.skuShare)}、基地占比${percent(layer.baseShare)}，形成拆分系数${percent(layer.product)}`;
+      const total = result.categoryRows.find(
+        (item) => item.month === row.month && item.category === row.category,
+      )?.quantity;
+      const category = result.categoryComputation.rows.find(
+        (item) => item.month === row.month && item.category === row.category,
+      );
+      const history = result.comparisonSources.historyPeriod;
+      let expression = row.quantityAdjusted
+        ? `${row.base} ${row.code}在${displayMonth(row.month)}调整后为${value(row.demand)}件，系统原值${value(row.systemDemand)}件保留供核对。物料组、大类及全国由当前基地SKU有效需求加总。`
+        : `${row.category}有效大类需求${value(total)}件，当前基地SKU需求${value(row.demand)}件，有效占比${percent(row.share)}。系统占比${percent(row.systemShare)}保留供核对。`;
+      expression +=
+        row.splitBasis === 'history-only-zero-report'
+          ? '整类提报合计为0，本类完全按历史占比拆分。'
+          : row.splitBasis === 'scope-source-fallback'
+            ? row.coefficientFallback.join('，') + '。'
+            : '系统拆分以销售提报占比和上一财年发货占比各占一半。';
+      expression += `数量来源：评估月份${displayMonth(draft.month)}销售提报，${displayMonth(history.start.slice(0, 7))}至${displayMonth(history.end.slice(0, 7))}实际发货。`;
+      if (row.historyCode)
+        expression += `历史发货含替换品 ${row.historyCode}，折算倍率${row.historyFactor === null ? '待补' : percent(row.historyFactor ?? 1)}。`;
+      if (category) {
+        const index = result.months.indexOf(row.month);
+        expression += `大类需求采用${index < 2 ? '三年历史平均' : '年度需求'}环比倍率${percent(category.chain)}${category.chain == null ? '' : `，对应环比增长率${percent(category.chain - 1)}`}及同期平均占比${percent(category.share)}。同比未参与本次大类需求计算。`;
+        expression +=
+          index < 2
+            ? `历史环比比较：${displayPeriod(categoryHistoryComparisons(result.categoryComputation, row.category, row.month)) || '历史月份待补'}。`
+            : `年度需求比较：${displayMonth(row.month)} 对 ${displayMonth(result.months[index - 1])}。`;
         if (
-          field === 'reportShare' &&
-          layer &&
-          row.reportShare !== null &&
-          [layer.groupQuantity, layer.categoryQuantity, layer.skuQuantity, layer.baseQuantity].some(
-            (quantity) => quantity === null,
+          result.categoryRows.some(
+            (item) => item.month === row.month && item.category === row.category && item.adjusted,
           )
         )
-          expression = `部分原始数量缺项，保留原值。按源计划占比与Top1剩余占比拆分：物料组占比 ${percent(layer.groupShare)}；SKU占比 ${percent(layer.skuShare)}；基地占比 ${percent(layer.baseShare)}；有效提报系数 ${percent(row.reportShare)}`;
+          expression += '大类有效需求由基地SKU修正后汇总。';
       }
-      if (field === 'historyShare' && row.rawHistoryLayers) {
-        const source = row.rawHistoryLayers;
-        expression =
-          '上一财年 agents_scm_dimension_rate_mi 的物料组占比' +
-          percent(source.groupShare) +
-          '、产品占比' +
-          percent(source.skuShare) +
-          '、基地占比' +
-          percent(source.baseShare) +
-          '连乘，原始占比' +
-          percent(source.product) +
-          '，采用占比' +
-          percent(row.historyShare) +
-          '。' +
-          (row.delisted
-            ? '下市品归零'
-            : row.historyAudit.shareZeroed
-              ? '近三个完整月零发货归零'
-              : missing.join('、'));
-      }
-      if ((field === 'reportShare' || field === 'historyShare') && row.layerMissing?.length)
-        expression += `；${row.layerMissing.join('、')}`;
-      if (field === 'systemShare')
-        expression =
-          row.splitBasis === 'history-only-zero-report'
-            ? `整类提报合计为0，采用历史占比${percent(row.historyShare)}拆分，系统占比${percent(row.systemShare)}`
-            : row.splitBasis === 'scope-source-fallback'
-              ? `${row.coefficientFallback.join('，')}，系统占比${percent(row.systemShare)}`
-              : `提报占比${percent(row.reportShare)}与历史占比${percent(row.historyShare)}各占一半，系统占比${percent(row.systemShare)}`;
-      if (field === 'share')
-        expression = `系统占比 ${percent(row.systemShare)}；有效占比 ${percent(row.share)}。${row.fallback ? 'Top1承接剩余占比，人工调整与系统基线分别保留。' : ''}`;
-      if (field === 'demand') {
-        const total = result.categoryRows.find(
-          (item) => item.month === row.month && item.category === row.category,
-        )?.quantity;
-        const category = result.categoryComputation.rows.find(
-          (item) => item.month === row.month && item.category === row.category,
-        );
-        const history = result.comparisonSources.historyPeriod;
-        expression = row.quantityAdjusted
-          ? `${row.base} ${row.code}在${row.month}调整后为${value(row.demand)}件，系统原值${value(row.systemDemand)}件保留供核对。物料组、大类及全国由当前基地SKU有效需求加总。`
-          : `${row.category}有效大类需求${value(total)}件，当前基地SKU需求${value(row.demand)}件，有效占比${percent(row.share)}。系统占比${percent(row.systemShare)}保留供核对。`;
-        expression +=
-          row.splitBasis === 'history-only-zero-report'
-            ? '整类提报合计为0，本类完全按历史占比拆分。'
-            : row.splitBasis === 'scope-source-fallback'
-              ? row.coefficientFallback.join('，') + '。'
-              : '系统拆分以销售提报占比和上一财年发货占比各占一半。';
-        expression += `数量来源：评估月份${draft.month}销售提报，${history.start.slice(0, 7)}至${history.end.slice(0, 7)}实际发货。`;
-        if (row.historyCode)
-          expression += `历史发货含替换品 ${row.historyCode}，折算倍率${row.historyFactor === null ? '待补' : percent(row.historyFactor ?? 1)}。`;
-        if (category) {
-          const index = result.months.indexOf(row.month);
-          expression += `大类需求采用${index < 2 ? '三年历史平均' : '年度需求'}环比倍率${percent(category.chain)}${category.chain == null ? '' : `，对应环比增长率${percent(category.chain - 1)}`}及同期平均占比${percent(category.share)}。同比未参与本次大类需求计算。`;
-          expression +=
-            index < 2
-              ? `历史环比比较：${categoryHistoryComparisons(result.categoryComputation, row.category, row.month) || '历史月份待补'}。`
-              : `年度需求比较：${row.month} 对 ${result.months[index - 1]}。`;
-          if (
-            result.categoryRows.some(
-              (item) => item.month === row.month && item.category === row.category && item.adjusted,
-            )
-          )
-            expression += '大类有效需求由基地SKU修正后汇总。';
-        }
-        if (row.share !== row.systemShare)
-          expression += row.quantityAdjusted
-            ? '有效占比按修正后的基地SKU需求与当前大类有效合计计算。'
-            : '有效占比含历史占比调整。';
-        if (row.quantityAdjusted) expression += '当前SKU需求已采用人工调整。';
-      }
-      if (
-        row.coefficientFallback?.length &&
-        !(row.splitBasis === 'scope-source-fallback' && ['systemShare', 'demand'].includes(field))
-      )
-        expression += `；${row.coefficientFallback.join('；')}`;
-      if (field === 'openingInventory')
-        expression =
-          row.month === result.months[0]
-            ? `${result.shipmentMonth}月末结存${value(row.openingInventory)}件，作为本期起点`
-            : `承接上一月参考期末库存${value(row.openingInventory)}件，不代表超载后的实际库存`;
-      if (field === 'nextMonthDemand')
-        expression =
-          row.month === result.months[2]
-            ? `读取M+4同基地SKU有效参考需求${value(row.nextMonthDemand)}件，系统原值按M+4大类需求和M+3拆分系数推导；仅供M+3目标库存参考，不进入生产评估`
-            : `采用下一月有效SKU需求${value(row.nextMonthDemand)}件`;
-      if (field === 'targetInventory') {
-        expression = `按下一月需求${value(row.nextMonthDemand)}件和${row.nextMonthDays}个自然日折算日均需求，备足${value(row.safetyDays)}天，目标库存${value(row.targetInventory)}件。源最终目标周转天数${value(row.turnoverPolicy.sourceDays)}天，采用人工补充及已生效规则后的有效天数`;
-      }
-      if (field === 'targetInventory' && row.safetyDays === 0)
-        expression =
-          row.safetyDaysSource === 'missing-turnover-days-zero'
-            ? '源目标周转天数待补，默认按0天计算，目标库存为0；补齐后重新评估'
-            : '安全天数明确为0，目标库存为0，无需下一月需求';
-      if (field === 'requiredProduction')
-        expression = `需求${value(row.demand)}件，期初库存${value(row.openingInventory)}件，需保留目标库存${value(row.targetInventory)}件。本期需补充生产${value(row.requiredProduction)}件，库存已能覆盖需求和目标库存时无需补充生产，仅供需求推导参考`;
-      if (field === 'projectedClosing')
-        expression = `期初库存${value(row.openingInventory)}件，补充生产${value(row.requiredProduction)}件并满足需求${value(row.demand)}件后，参考期末库存${value(row.projectedClosing)}件`;
-      if (field === 'requiredProductionTons')
-        expression = `生产需求${value(row.requiredProduction)}件，按明确维护的件吨系数折算为${value(row.requiredProductionTons)}吨`;
-      if (['reportShare', 'historyShare', 'systemShare', 'share', 'demand'].includes(field))
-        expression += `；拆分系数来源为评估月份${draft.month}，同一套系数用于M+1至M+3`;
-      if (missing.length) expression += `${expression ? '；' : ''}缺项：${missing.join('、')}`;
+      if (row.share !== row.systemShare)
+        expression += row.quantityAdjusted
+          ? '有效占比按修正后的基地SKU需求与当前大类有效合计计算。'
+          : '有效占比含历史占比调整。';
+      if (row.quantityAdjusted) expression += '当前SKU需求已采用人工调整。';
+
+      if (row.coefficientFallback?.length && row.splitBasis !== 'scope-source-fallback')
+        expression += row.coefficientFallback.join('；') + '。';
+      expression += `拆分系数来源为评估月份${displayMonth(draft.month)}，同一套系数用于${displayMonth(result.months[0])}至${displayMonth(result.months[2])}。`;
+      if (missing.length) expression += `缺项：${missing.join('、')}`;
       setFormula({
-        title: `${row.base} ${row.code} ${row.month} ${labels[field]} 计算过程`,
+        title: `${row.base} ${row.code} ${displayMonth(row.month)} 需求数量计算过程`,
         expression: `${row.code} ${row.name || '产品名称未提供'}。${expression}`,
-        value: row[field],
-        percent: ['reportShare', 'historyShare', 'systemShare', 'share', 'load'].includes(field),
+        value: row.demand,
         missing,
       });
     };
@@ -973,7 +889,6 @@ export function createWorkflow(
           ...(draft.festivalBasis ? ['推算口径'] : []),
           '计算范围',
           '粒度',
-          '相对月份',
           ...identityColumns.map(([, label]) => label),
           ...exportFields.map((key) => labels[key]),
           '原始期初库存',
@@ -1052,7 +967,6 @@ export function createWorkflow(
           评估月份: draft.month,
           推算口径: demandBasisLabel(result.categoryComputation.festival, row.month, row.category),
           计算范围: result.partial ? '部分可计算，待定单品已单列异常' : '当前参与范围',
-          相对月份: `M+${result.months.indexOf(row.month) + 1}`,
           粒度: includeCategory ? '基地×物料组×SKU' : '需求推导产销存参考',
           ...Object.fromEntries(identityColumns.map(([key, label]) => [label, row[key]])),
           ...Object.fromEntries(exportFields.map((key) => [labels[key], row[key]])),
@@ -1153,8 +1067,7 @@ export function createWorkflow(
               评估版本: draft.name,
               评估月份: draft.month,
               计算范围: result.partial ? '部分可计算，待定单品已排除' : '当前参与范围',
-              相对月份: `M+${result.months.indexOf(row.month) + 1}`,
-              粒度: row.month === result.months[3] ? 'M+4大类，仅供库存参考' : '大类',
+              粒度: row.month === result.months[3] ? '大类，仅供库存参考' : '大类',
               月份: row.month,
               大类: row.category,
               需求数量: row.quantity,
@@ -1273,7 +1186,7 @@ export function createWorkflow(
     const filterBar = h(
       'div',
       { className: 'wf-filters wf-step-filters', role: 'group', 'aria-label': '当前步骤筛选' },
-      select('月份筛选', month, result.months, setMonth, '月份'),
+      select('月份筛选', month, result.months, setMonth, '月份', displayMonth),
       select('基地筛选', base, bases, setBase, '基地'),
       ['capacity', 'report'].includes(step) &&
         select('大类筛选', category, categories, setCategory, '大类'),
@@ -1309,7 +1222,7 @@ export function createWorkflow(
       h(
         CalculationHelp,
         { title: '统计范围', label: '统计范围', icon: true },
-        h('p', null, `发货所属月 ${result.shipmentMonth}`),
+        h('p', null, `发货所属月 ${displayMonth(result.shipmentMonth)}`),
         result.scopeCoverage !== 'national' && h('p', null, '按当前产品池汇总'),
       ),
       step === 'process' &&
@@ -1511,7 +1424,9 @@ export function createWorkflow(
             onChange: (event) =>
               editEntry('resourceAssignments', assignments, index, { month: event.target.value }),
           },
-          result.months.slice(0, 3).map((item) => h('option', { key: item, value: item }, item)),
+          result.months
+            .slice(0, 3)
+            .map((item) => h('option', { key: item, value: item }, displayMonth(item))),
         ),
         textEntry(`分配${index + 1} 基地`, assignment.base, (base) =>
           editEntry('resourceAssignments', assignments, index, { base }),
@@ -1682,7 +1597,7 @@ export function createWorkflow(
               planQuantityReading,
               table,
               card,
-              onExplain: explain,
+              onExplain: explainDemand,
               batch,
             }),
             shareError
@@ -1954,18 +1869,17 @@ export function createWorkflow(
           }),
           h(DelistedReport, { draft, result, filters: exceptionFilters, table, collapsible: true }),
         ),
-      formula
-        ? h(
-            Dialog,
-            { title: formula.title, close: () => setFormula(null) },
-            h('p', null, formula.expression || '当前输入源值'),
-            h(
-              'p',
-              { className: formula.missing.length ? 'wf-unavailable' : undefined },
-              `${formula.value == null ? '未评估' : `结果：${numberText(formula.value, formula.percent)}`}`,
-            ),
-          )
-        : null,
+      formula &&
+        h(
+          Dialog,
+          { title: formula.title, close: () => setFormula(null) },
+          h('p', null, formula.expression),
+          h(
+            'p',
+            { className: formula.missing.length ? 'wf-unavailable' : undefined },
+            formula.value == null ? '未评估' : `结果：${numberText(formula.value)}`,
+          ),
+        ),
     );
   };
 }

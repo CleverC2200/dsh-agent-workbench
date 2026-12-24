@@ -7,7 +7,12 @@ import {
   mpsPageWithExactProductPeriod as mpsPage,
   openMpsCategoryFilter,
 } from './helpers/mps-page.mjs';
-import { openCategoryCalculation, beginAdjustment, saveAdjustment } from './helpers/mps-edit.mjs';
+import {
+  openCategoryCalculation,
+  beginAdjustment,
+  saveAdjustment,
+  adjustLeaf,
+} from './helpers/mps-edit.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
 
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
@@ -196,9 +201,9 @@ async function checkSummary(t, missingShare, noBasis = false) {
     const row = XLSX.utils
       .sheet_to_json(book.Sheets[book.SheetNames[0]])
       .find((row) => row.大类 === '甲类');
-    assert.equal(Number(row['M+1 2026-12 有效需求']), Number(expected));
-    assert.equal(Number(row['2026-12 大类未分配需求']), noBasis ? Number(expected) : 0);
-    assert.equal(Number(row['M+1 2026-12 最终预测（可调整）']), noBasis ? 0 : 100);
+    assert.equal(Number(row['26-12 有效需求']), Number(expected));
+    assert.equal(Number(row['26-12 大类未分配需求']), noBasis ? Number(expected) : 0);
+    assert.equal(Number(row['26-12 最终预测（可调整）']), noBasis ? 0 : 100);
     return;
   }
   await expect(total().getByRole('cell').nth(1)).toContainText('已知小计 · 1项待补');
@@ -227,25 +232,25 @@ async function checkSummary(t, missingShare, noBasis = false) {
   const summary = frame.getByRole('table', { name: '大类需求总表', exact: true });
   await expect(summary.getByRole('columnheader')).toHaveText([
     '大类',
-    '2026-11 销售月度预算（万元）',
-    '2026-11 销售月度预算达成率',
-    '2026-11 预估发货',
-    'M+1 2026-12 销售提报总量',
-    'M+1 2026-12 模型预测',
-    'M+1 2026-12 有效需求',
-    'M+1 2026-12 人工导入',
-    'M+1 2026-12 预测偏差',
-    'M+1 2026-12 最终预测（可调整）',
-    'M+2 2027-01 模型预测',
-    'M+2 2027-01 有效需求',
-    'M+2 2027-01 人工导入',
-    'M+2 2027-01 预测偏差',
-    'M+2 2027-01 最终预测（可调整）',
-    'M+3 2027-02 需求',
-    'M+3 2027-02 人工导入',
-    'M+3 2027-02 预测偏差',
-    'M+3 2027-02 最终预测（可调整）',
-    'M+4 2027-03 库存参考',
+    '26-11 销售月度预算（万元）',
+    '26-11 销售月度预算达成率',
+    '26-11 预估发货',
+    '26-12 销售提报总量',
+    '26-12 模型预测',
+    '26-12 有效需求',
+    '26-12 人工导入',
+    '26-12 预测偏差',
+    '26-12 最终预测（可调整）',
+    '27-1 模型预测',
+    '27-1 有效需求',
+    '27-1 人工导入',
+    '27-1 预测偏差',
+    '27-1 最终预测（可调整）',
+    '27-2 需求',
+    '27-2 人工导入',
+    '27-2 预测偏差',
+    '27-2 最终预测（可调整）',
+    '27-3 库存参考',
     '调整备注',
   ]);
   await expect(summary.locator('tbody tr').first().getByRole('cell').first()).toHaveText('全国');
@@ -264,16 +269,16 @@ async function checkSummary(t, missingShare, noBasis = false) {
   const evidenceBasis = (step) => evidenceRows.find((row) => row['步骤'] === step)['计算依据'];
   assert.match(
     evidenceBasis('近三月计划数量'),
-    /2026-\d{2}、2026-\d{2}、2026-\d{2} 历史计划数量合计/,
+    /26-\d{1,2}、26-\d{1,2}、26-\d{1,2} 历史计划数量合计/,
   );
   assert.match(
     evidenceBasis('近三月历史占比合计'),
-    /2026-\d{2}、2026-\d{2}、2026-\d{2} 历史同期占比合计/,
+    /26-\d{1,2}、26-\d{1,2}、26-\d{1,2} 历史同期占比合计/,
   );
-  assert.match(evidenceBasis('同期平均占比'), /2025-12/);
-  assert.match(evidenceBasis('环比起点'), /2026-11 预估发货/);
+  assert.match(evidenceBasis('同期平均占比'), /25-12/);
+  assert.match(evidenceBasis('环比起点'), /26-11 预估发货/);
   await expect(frame.getByRole('table', { name: '三年历史计算依据', exact: true })).toContainText(
-    '2025-11',
+    '25-11',
   );
   const summaryDownload = page.waitForEvent('download');
   await frame.getByRole('button', { name: '下载大类需求总表', exact: true }).click();
@@ -289,15 +294,24 @@ async function checkSummary(t, missingShare, noBasis = false) {
     summaryHeader.slice(1, 22),
     await summary.getByRole('columnheader').allTextContents(),
   );
+  assert.doesNotMatch(summaryHeader.join(' '), /M\+\d/);
+  assert.deepEqual(summaryHeader.slice(-6), [
+    '26-12 销售提报完整性',
+    '26-12 模型完整性',
+    '27-1 模型完整性',
+    '26-12 导入覆盖',
+    '27-1 导入覆盖',
+    '27-2 导入覆盖',
+  ]);
   assert.equal(summaryValues[0][1], '全国');
   assert.equal(Number(summaryValues.find((row) => row[1] === '甲类')[5]), 100);
   await frame.getByText('有效需求计算核对', { exact: true }).click();
   const demandCheck = frame.getByRole('region', { name: '有效需求计算核对', exact: true });
   const checkRows = demandCheck.getByRole('table', { name: '逐类月需求核对', exact: true });
-  const firstCheck = checkRows.getByRole('row').filter({ hasText: /^甲类2026-12/ });
+  const firstCheck = checkRows.getByRole('row').filter({ hasText: /^甲类26-12/ });
   await expect(firstCheck).toContainText('100');
   await expect(firstCheck).toContainText('完整可计算');
-  const missingCheck = checkRows.getByRole('row').filter({ hasText: /^丙类2026-12/ });
+  const missingCheck = checkRows.getByRole('row').filter({ hasText: /^丙类26-12/ });
   await expect(missingCheck).toContainText('大类总量未生成');
   await expect(missingCheck).toContainText('发货');
   const checkDownload = page.waitForEvent('download');
@@ -331,7 +345,7 @@ async function checkSummary(t, missingShare, noBasis = false) {
   assert.match(checkedMissingSku['首个断点原因'], /发货/);
   await missingCheck.getByRole('button', { name: '查看原因', exact: true }).click();
   const reason = frame.getByRole('region', {
-    name: '丙类 2026-12 · 首个断点原因',
+    name: '丙类 26-12 · 首个断点原因',
     exact: true,
   });
   await expect(reason).toContainText(checkedMissing['首个断点原因']);
@@ -374,32 +388,90 @@ async function checkSummary(t, missingShare, noBasis = false) {
   await expect(total().locator('.dc-demand-amount').first()).toHaveText('100');
   await expect(calculation.locator('tbody tr')).toHaveCount(12);
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
-  await frame.getByLabel('选择需求修正CSV', { exact: true }).setInputFiles({
-    name: '需求预测.csv',
-    mimeType: 'text/csv',
-    buffer: Buffer.from(
-      '基地,SKU,月份,修正数量,调整原因,说明\n郑州,A,2026-12,130,销售变化,\n郑州,A,2027-01,140,销售变化,\n郑州,A,2027-02,150,销售变化,',
-    ),
+  const uploadDemand = async (body) => {
+    await frame.getByLabel('选择需求修正CSV', { exact: true }).setInputFiles({
+      name: '需求预测.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('基地,SKU,月份,修正数量,调整原因,说明\n' + body),
+    });
+    await frame.getByRole('button', { name: '确认应用修正', exact: true }).click();
+  };
+  const summaryCells = firstSummary.getByRole('cell');
+  const before = await summaryCells.allTextContents();
+  await uploadDemand('郑州,A,2026-12,80,销售变化,');
+  await expect(summaryCells.nth(9)).toHaveText('100');
+  await expect(summaryCells.nth(7)).toHaveText('');
+  await uploadDemand(
+    '全国,A,2026-12,130,销售变化,\n全国,A,2027-01,140,销售变化,\n全国,A,2027-02,150,销售变化,',
+  );
+  for (const [index, expected] of [
+    [6, '100'],
+    [7, '130'],
+    [8, '+30'],
+    [9, '100'],
+    [11, '100'],
+    [12, '140'],
+    [13, '+40'],
+    [14, '100'],
+    [16, '150'],
+    [17, ''],
+    [18, before[18]],
+  ])
+    await expect(summaryCells.nth(index)).toHaveText(expected);
+  const compareDownload = page.waitForEvent('download');
+  await frame.getByRole('button', { name: '下载当前范围需求', exact: true }).click();
+  const bookAfter = XLSX.read(await mpsDownloadText(await (await compareDownload).path()), {
+    type: 'string',
+    raw: true,
   });
-  await frame.getByRole('button', { name: '确认应用修正', exact: true }).click();
-  await expect(firstSummary.getByRole('cell').nth(6)).toHaveText('130');
-  await expect(firstSummary.getByRole('cell').nth(7)).toHaveText('130');
-  await expect(firstSummary.getByRole('cell').nth(8)).toHaveText('+30');
-  await expect(firstSummary.getByRole('cell').nth(9)).toHaveText('130');
-  await expect(firstSummary.getByRole('cell').nth(11)).toHaveText('140');
-  await expect(firstSummary.getByRole('cell').nth(12)).toHaveText('140');
-  await expect(firstSummary.getByRole('cell').nth(13)).toHaveText('+40');
-  await expect(firstSummary.getByRole('cell').nth(14)).toHaveText('140');
-  await expect(firstSummary.getByRole('cell').nth(16)).toHaveText('150');
-  await expect(firstSummary.getByRole('cell').nth(17)).toHaveText('');
-  await expect(firstSummary.getByRole('cell').nth(18)).toHaveText('150');
+  const comparisons = XLSX.utils.sheet_to_json(bookAfter.Sheets[bookAfter.SheetNames[0]], {
+    defval: '',
+  });
+  for (const [base, imported, deviation] of [
+    ['全国', 130, 30],
+    ['郑州', 80, -20],
+  ]) {
+    const item = comparisons.find(
+      (row) =>
+        row['基地'] === base &&
+        row['产品编码'] === 'A' &&
+        row['月份'] === '2026-12' &&
+        ['全国SKU汇总', '基地SKU'].includes(row['粒度']),
+    );
+    assert.deepEqual(
+      [item['系统需求数量'], item['人工导入'], item['预测偏差'], item['最终预测']].map(Number),
+      [100, imported, deviation, 100],
+    );
+  }
+  const target = { category: '甲类', group: '组', code: 'A', base: '郑州', month: '2026-12' };
+  const baseFilter = frame.getByLabel('基地筛选', { exact: true });
+  await baseFilter.selectOption('郑州');
+  await expect(summaryCells.nth(7)).toHaveText('80');
+  await expect(summaryCells.nth(8)).toHaveText('-20');
+  await expect(summaryCells.nth(9)).toHaveText('100');
+  if (process.env.MPS_FORECAST_PROOF) {
+    await page.screenshot({ path: process.env.MPS_FORECAST_PROOF + '/comparison.png' });
+    await (await compareDownload).saveAs(process.env.MPS_FORECAST_PROOF + '/comparison.xlsx');
+  }
+  await baseFilter.selectOption('');
+  await adjustLeaf(frame, target, 115, '销售变化');
+  await expect(summaryCells.nth(9)).toHaveText('115');
+  await uploadDemand('郑州,A,2026-12,0,,');
+  await expect(summaryCells.nth(9)).toHaveText('115');
+  await expect(summaryCells.nth(7)).toHaveText('130');
+  await adjustLeaf(frame, target, '', '数据纠错');
+  await expect(summaryCells.nth(9)).toHaveText('100');
+  await baseFilter.selectOption('郑州');
+  await expect(summaryCells.nth(7)).toHaveText('0');
+  await expect(summaryCells.nth(8)).toHaveText('-100');
+  await baseFilter.selectOption('');
   await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
-  await expect(total().locator('.dc-demand-amount').first()).toHaveText('130');
+  await expect(total().locator('.dc-demand-amount').first()).toHaveText('100');
   await frame.getByRole('button', { name: '读取三年同比源值', exact: true }).click();
   await expect(frame.getByRole('button', { name: '读取三年同比源值', exact: true })).toBeEnabled();
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   await expect(firstSummary.getByRole('cell').nth(7)).toHaveText('130');
-  await expect(firstSummary.getByRole('cell').nth(9)).toHaveText('130');
+  await expect(firstSummary.getByRole('cell').nth(9)).toHaveText('100');
   await frame.locator('.ap-page-tab').filter({ hasText: '产能评估与缺口' }).click();
   await frame.getByRole('button', { name: '重新评估', exact: true }).click();
   await expect(frame.getByRole('button', { name: '重新评估', exact: true })).toBeEnabled();
@@ -414,15 +486,31 @@ async function checkSummary(t, missingShare, noBasis = false) {
     defval: '',
   });
   for (const [month, quantity] of [
-    ['2026-12', 130],
-    ['2027-01', 140],
-    ['2027-02', 150],
+    ['2026-12', 100],
+    ['2027-01', 100],
+    ['2027-02', ''],
   ]) {
     const leaf = adoptedRows.find(
       (row) => row['产品编码'] === 'A' && row['基地'] === '郑州' && row['月份'] === month,
     );
-    assert.equal(Number(leaf['需求数量']), quantity);
+    assert.equal(leaf['需求数量'], String(quantity));
   }
+  await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+  await uploadDemand('全国,A,2026-12,1000,,\n郑州,A,2026-12,0,,');
+  await expect(summaryCells.nth(7)).toHaveText('1,000');
+  await expect(summaryCells.nth(9)).toHaveText('100');
+  await frame.locator('.ap-page-tab').filter({ hasText: '产销存报告' }).click();
+  await expect(frame.getByText('输入已变化，需重新评估', { exact: false })).toHaveCount(0);
+  const afterImport = page.waitForEvent('download');
+  await frame.getByRole('button', { name: '导出产销存结果', exact: true }).click();
+  const exported = XLSX.read(await mpsDownloadText(await (await afterImport).path()), {
+    type: 'string',
+    raw: true,
+  });
+  assert.deepEqual(
+    XLSX.utils.sheet_to_json(exported.Sheets[exported.SheetNames[0]], { defval: '' }),
+    adoptedRows,
+  );
   if (process.env.MPS03_EVIDENCE_DIR)
     await page.screenshot({ path: `${process.env.MPS03_EVIDENCE_DIR}/category-summary.png` });
 }

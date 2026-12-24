@@ -46,17 +46,17 @@ test('窄屏加工表切步返回恢复横向位置，新版本从起点浏览',
   const area = frame.getByRole('region', { name: '加工后的需求横向滚动区', exact: true });
   await expect(area.getByRole('columnheader')).toHaveText([
     '全国 / 基地 / 大类 / 物料组 / SKU',
-    '2026-11 销售月度预算（万元）',
-    '2026-11 销售月度预算达成率',
-    '2026-11 实际发货合计',
-    /计划提报/,
-    ...[1, 2, 3].flatMap((index) => [
-      new RegExp(`M\\+${index} .*需求$`),
-      new RegExp(`M\\+${index} .*人工导入$`),
-      new RegExp(`M\\+${index} .*预测偏差$`),
-      new RegExp(`M\\+${index} .*最终预测（可调整）$`),
+    '26-11 销售月度预算（万元）',
+    '26-11 销售月度预算达成率',
+    '26-11 实际发货合计',
+    '26-12 计划提报',
+    ...['26-12', '27-1', '27-2'].flatMap((period) => [
+      `${period} 需求`,
+      `${period} 人工导入`,
+      `${period} 预测偏差`,
+      `${period} 最终预测（可调整）`,
     ]),
-    /M\+4 .*库存参考（可调整）/,
+    '27-3 库存参考（可调整）',
   ]);
   const total = area.getByRole('row').filter({ hasText: '全国合计' });
   await expect(total.getByRole('cell').nth(0)).not.toContainText('系统预估');
@@ -71,7 +71,7 @@ test('窄屏加工表切步返回恢复横向位置，新版本从起点浏览',
     ['end'],
   );
   const shipmentColumn = await area
-    .getByRole('columnheader', { name: '2026-11 实际发货合计', exact: true })
+    .getByRole('columnheader', { name: '26-11 实际发货合计', exact: true })
     .boundingBox();
   assert.ok(shipmentColumn.width >= 100 && shipmentColumn.width < 115);
   const national = area.getByRole('button', { name: '全国', exact: true });
@@ -195,7 +195,7 @@ test('销售提报和模型预测自动显示当前期间与口径的总量和�
   const report = frame.getByRole('region', { name: '销售提报', exact: true });
   const summary = report.getByLabel('销售提报小结', { exact: true });
   await expect(summary).toHaveText(
-    `${month} 月初：总量 300 件；数量前两大类：水饺 200 件、汤圆 100 件。`,
+    `26-12 月初：总量 300 件；数量前两大类：水饺 200 件、汤圆 100 件。`,
   );
   await frame.getByLabel('选择计划提报CSV', { exact: true }).setInputFiles({
     name: '纠偏.csv',
@@ -206,7 +206,7 @@ test('销售提报和模型预测自动显示当前期间与口径的总量和�
   });
   await report.getByLabel('提报口径').selectOption('adjust');
   await expect(summary).toHaveText(
-    `${month} 纠偏：总量 450 件；数量前两大类：汤圆 450 件、水饺 0 件。`,
+    `26-12 纠偏：总量 450 件；数量前两大类：汤圆 450 件、水饺 0 件。`,
   );
   await frame.getByLabel('选择模型预测CSV', { exact: true }).setInputFiles({
     name: '预测.csv',
@@ -217,7 +217,7 @@ test('销售提报和模型预测自动显示当前期间与口径的总量和�
   });
   const forecast = frame.getByRole('region', { name: '模型预测', exact: true });
   await expect(forecast.getByLabel('模型预测小结', { exact: true })).toHaveText(
-    `${month}：总量 200 件；数量前两大类：水饺 120 件、汤圆 80 件。`,
+    `26-12：总量 200 件；数量前两大类：水饺 120 件、汤圆 80 件。`,
   );
   assert.deepEqual(await page.evaluate(() => window.corePrompts), []);
 });

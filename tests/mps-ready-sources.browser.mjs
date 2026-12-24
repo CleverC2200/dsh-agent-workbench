@@ -331,7 +331,7 @@ test('historical shares reuse the existing computation while final category dema
   await expect(
     frame
       .getByRole('region', { name: '大类预估需求数量', exact: true })
-      .getByRole('columnheader', { name: /M\+4.*库存参考/ }),
+      .getByRole('columnheader', { name: '27-1 库存参考', exact: true }),
   ).toBeVisible();
 });
 
@@ -340,15 +340,15 @@ test('source checks read allnum planned pieces for the same explicit window in b
   await version(frame, '2026-11');
   const section = frame.getByRole('region', { name: '大类基础指标源值核对', exact: true });
   const heading = section.locator('.dc-card-head');
-  await expect(heading).toContainText('2026-07 至 2026-09');
+  await expect(heading).toContainText('26-7 至 26-9');
   await expect(heading.getByRole('button', { name: '下载源值核对', exact: true })).toBeVisible();
   await expect(section.locator('.mps-download')).toHaveCount(1);
   const headers = section.getByRole('columnheader');
   for (const [index, name] of [
-    '202609\n发货',
-    '202607–202609\n发货合计',
-    '202607–202609\n计划量',
-    '202607–202609\n历史发货占比合计',
+    '26-9\n发货',
+    '26-7–26-9\n发货合计',
+    '26-7–26-9\n计划量',
+    '26-7–26-9\n历史发货占比合计',
   ].entries())
     await expect.poll(() => headers.nth(index + 1).innerText()).toBe(name);
   const row = section
@@ -373,17 +373,17 @@ test('source checks read allnum planned pieces for the same explicit window in b
       ),
     );
   await frame.getByLabel('提报口径', { exact: true }).selectOption('adjust');
-  await expect(section.locator('.dc-card-head')).toContainText('至 2026-10');
+  await expect(section.locator('.dc-card-head')).toContainText('至 26-10');
   for (const [index, name] of [
-    '202610\n发货',
-    '202608–202610\n发货合计',
-    '202608–202610\n计划量',
-    '202608–202610\n历史发货占比合计',
+    '26-10\n发货',
+    '26-8–26-10\n发货合计',
+    '26-8–26-10\n计划量',
+    '26-8–26-10\n历史发货占比合计',
   ].entries())
     await expect.poll(() => headers.nth(index + 1).innerText()).toBe(name);
   await expect(row.locator('td').nth(3)).toHaveText('120');
   await expect(row).toContainText('100.00%');
-  await expect(section).toContainText('2026-08 至 2026-10');
+  await expect(section).toContainText('26-8 至 26-10');
   await expect(section.getByRole('columnheader', { name: '核对说明' })).toHaveCount(0);
   await expect(section).not.toContainText('BI实绩与计划量按所示三个月核对');
 });
@@ -512,7 +512,7 @@ test('three-year cards read complete historical periods and disclose the valid y
   await card.getByRole('button', { name: '预览', exact: true }).click();
   const dialog = frame.getByRole('dialog', { name: '三年同比 · 源值核对', exact: true });
   for (const year of [2023, 2024, 2025]) {
-    await expect(dialog).toContainText(year + '-10');
+    await expect(dialog).toContainText(String(year).slice(-2) + '-10');
     assert(
       calls.some(
         (call) =>
@@ -532,7 +532,7 @@ test('three-year cards read complete historical periods and disclose the valid y
   ).toHaveText('1');
   await expect(dialog).toContainText('等权平均');
   await expect(dialog).toContainText('2025、2024、2023（3年）');
-  await expect(dialog).toContainText('2022-10');
+  await expect(dialog).toContainText('22-10');
   await expect(dialog).toContainText('3/3组 · 三年齐备');
   for (const label of ['分子年月', '分母年月', '分子数量', '分母数量', '参与平均', '排除原因'])
     await expect(dialog.getByRole('columnheader', { name: label, exact: true })).toBeVisible();
@@ -701,8 +701,8 @@ test('历史窗口读取失败时保留已读窗口，来源重读只读取失�
   await expect(card).toContainText('部分原值已读取');
   await card.getByRole('button', { name: '预览', exact: true }).click();
   const dialog = frame.getByRole('dialog', { name: '三年同比 · 源值核对', exact: true });
-  await expect(dialog).toContainText('2024-10');
-  await expect(dialog).toContainText('2025-10');
+  await expect(dialog).toContainText('24-10');
+  await expect(dialog).toContainText('25-10');
   await expect(dialog).toContainText('共24条');
   await expect(dialog).toContainText('2025（1年）');
   await dialog.getByRole('button', { name: '关闭弹窗', exact: true }).click();
@@ -1104,7 +1104,7 @@ test(
     await page.keyboard.press('Escape');
     await expect(
       preview.getByRole('table', { name: '三年历史计算依据', exact: true }),
-    ).toContainText('2025-10');
+    ).toContainText('25-10');
     const historyQuantities = await preview
       .getByRole('table', { name: '三年历史计算依据', exact: true })
       .locator('tbody tr td')
@@ -1129,7 +1129,7 @@ test(
     const traceBook = XLSX.read(await readFile(tracePath), { type: 'buffer', raw: true });
     const trace = XLSX.utils.sheet_to_json(traceBook.Sheets[traceBook.SheetNames[0]]);
     assert.equal(Number(trace.find((row) => row['步骤'] === '有效大类需求')['数值']), 1234);
-    assert.equal(Number(trace.find((row) => row['步骤'] === '2026-09 预估发货')['数值']), 900);
+    assert.equal(Number(trace.find((row) => row['步骤'] === '26-9 预估发货')['数值']), 900);
     assert.deepEqual([...new Set(trace.map((row) => row['月份']))], ['2026-11']);
     if (process.env.MPS07_EVIDENCE_DIR) {
       await copyFile(tracePath, `${process.env.MPS07_EVIDENCE_DIR}/calculation.csv`);
@@ -1143,11 +1143,9 @@ test(
     }));
     assert.equal(geometry.columns, 18);
     await expect(processed.getByRole('columnheader').nth(1)).toHaveText(
-      '2026-09 销售月度预算（万元）',
+      '26-9 销售月度预算（万元）',
     );
-    await expect(processed.getByRole('columnheader').nth(2)).toHaveText(
-      '2026-09 销售月度预算达成率',
-    );
+    await expect(processed.getByRole('columnheader').nth(2)).toHaveText('26-9 销售月度预算达成率');
     assert.ok(geometry.width > geometry.available, JSON.stringify(geometry));
     if (process.env.MPS05_EVIDENCE_DIR) {
       await processed.scrollIntoViewIfNeeded();
@@ -1168,25 +1166,26 @@ test(
     await processed.getByRole('button', { name: '郑州 大类 · 汤圆', exact: true }).press('Enter');
     await processed.getByRole('button', { name: /^郑州 物料组 · / }).press('Enter');
     await processed
-      .getByRole('button', { name: '运算过程 郑州 A 2026-10', exact: true })
+      .getByRole('button', { name: '运算过程 郑州 A 26-10', exact: true })
       .press('Enter');
     const explanation = frame.getByRole('dialog');
-    await expect(explanation).toContainText('数量来源：评估月份2026-10销售提报');
+    await expect(explanation).toContainText('数量来源：评估月份26-10销售提报');
     await expect(explanation).toContainText('同比未参与本次大类需求计算');
     await expect(explanation).toContainText('环比倍率100.00%，对应环比增长率0.00%');
     assert.doesNotMatch(await explanation.innerText(), /[×÷]/);
     if (process.env.MPS05_EVIDENCE_DIR)
       await page.screenshot({ path: `${process.env.MPS05_EVIDENCE_DIR}/sku-explanation.png` });
     await frame.getByRole('button', { name: '关闭弹窗', exact: true }).click();
+    await expect(processed.getByLabel(/ A 郑州 2026-10 需求数量$/)).toBeVisible();
     const summaryDownload = page.waitForEvent('download');
     await frame.getByRole('button', { name: '下载大类需求总表', exact: true }).click();
     const summaryPath = await (await summaryDownload).path();
     const summaryBook = XLSX.read(await readFile(summaryPath), { type: 'buffer' });
     const [summaryRow] = XLSX.utils.sheet_to_json(summaryBook.Sheets[summaryBook.SheetNames[0]]);
-    assert.equal(summaryRow['M+1 2026-10 有效需求'], 275);
-    assert.equal(summaryRow['M+2 2026-11 有效需求'], 999 + 470 / 2);
-    assert.equal(summaryRow['M+2 2026-11 最终预测（可调整）'], 999 + 470 / 2);
-    assert.equal(summaryRow['M+3 2026-12 需求'], 695);
+    assert.equal(summaryRow['26-10 有效需求'], 275);
+    assert.equal(summaryRow['26-11 有效需求'], 999 + 470 / 2);
+    assert.equal(summaryRow['26-11 最终预测（可调整）'], 999 + 470 / 2);
+    assert.equal(summaryRow['26-12 需求'], 695);
     if (process.env.MPS05_EVIDENCE_DIR)
       await copyFile(summaryPath, `${process.env.MPS05_EVIDENCE_DIR}/processed-demand.csv`);
     await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
@@ -1202,7 +1201,7 @@ test(
     await expect(
       frame
         .getByRole('table', { name: '大类计算步骤', exact: true })
-        .getByRole('row', { name: /^2026-10 实际发货合计 / }),
+        .getByRole('row', { name: /^26-10 实际发货合计 / }),
     ).toContainText('待补');
   },
 );
@@ -1211,7 +1210,7 @@ test('the opening plan reads June to August while the adjusted plan reads July t
   const { frame, calls } = await mpsPage(t, config, fixture);
   await version(frame);
   let section = frame.getByRole('region', { name: '大类基础指标源值核对', exact: true });
-  await expect(section.locator('.dc-card-head')).toContainText('至 2026-08');
+  await expect(section.locator('.dc-card-head')).toContainText('至 26-8');
   await expect
     .poll(() =>
       ['2026-06-01', '2026-07-01', '2026-08-01'].every((month) =>
@@ -1220,7 +1219,7 @@ test('the opening plan reads June to August while the adjusted plan reads July t
     )
     .toBe(true);
   await frame.getByLabel('提报口径', { exact: true }).selectOption('adjust');
-  await expect(section.locator('.dc-card-head')).toContainText('至 2026-09');
+  await expect(section.locator('.dc-card-head')).toContainText('至 26-9');
   await expect
     .poll(() =>
       calls.some(
@@ -1313,8 +1312,8 @@ test('missing current shipment keeps demand pending and exports the missing sour
   const waiting = page.waitForEvent('download');
   await methods.getByRole('button', { name: '下载测算明细', exact: true }).click();
   const csv = await mpsDownloadText(await (await waiting).path());
-  assert.match(csv, /2026-10（M\+1）/);
-  assert.match(csv, /2027-01（M\+4）/);
+  assert.match(csv, /2026-10,/);
+  assert.match(csv, /2027-01,/);
   assert.match(csv, /2026-09 实际发货合计缺失/);
   assert.doesNotMatch(csv, /NaN|Infinity/);
 });
@@ -1507,7 +1506,7 @@ test('同比缺一年时预览按两年计算并列出有效年份', async (t) =
     .filter({ has: frame.getByRole('columnheader', { name: '同比有效年份', exact: true }) });
   const row = table
     .locator('tbody tr')
-    .filter({ has: frame.getByRole('cell', { name: '2026-11', exact: true }) });
+    .filter({ has: frame.getByRole('cell', { name: '26-11', exact: true }) });
   await expect(row).toContainText('2025、2024（2年）');
   await expect(row.locator('td').nth(2)).toHaveText('1');
   await expect
@@ -1590,7 +1589,7 @@ test('basic source anomalies keep known BI quantities and export every row while
   await expect(dialog.getByRole('button', { name: /^关闭(?:弹窗)?$/ })).toHaveCount(1);
   await expect(dialog.locator('.dc-dialog-footer')).toHaveCount(0);
   await expect(dialog.locator('tbody tr')).toHaveCount(25);
-  await expect(dialog).toContainText('2026-06至2026-08');
+  await expect(dialog).toContainText('26-6至26-8');
   await expect(dialog).toContainText('异常6条');
   const displayed = [];
   while (true) {
