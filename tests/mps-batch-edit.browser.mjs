@@ -593,3 +593,164 @@ test('保存后的下一帧保留用户已选择的搜索和树焦点，未移�
     assert.equal(retained, true, target);
   }
 });
+
+test('第三步两表逐行填写原因，同一行跨月共享，未改行和改回原值不写入', async (t) => {
+  const { page, frame } = await setup(t);
+  const view = await step(frame, '需求加工与收敛');
+  const actions = frame.locator('.dc-adjustment-actions');
+  const summary = view.getByRole('table', { name: '大类需求总表', exact: true });
+  const detail = view.getByRole('table', { name: '加工后的需求明细', exact: true });
+  const reason = (row) => view.getByLabel(row + ' 调整原因', { exact: true });
+  const quantity = (row, month = '2026-12') =>
+    view.getByLabel(row + ' ' + month + ' 需求数量', { exact: true });
+  const first = '汤圆 组 A 郑州';
+  const second = '汤圆 组 A 华东';
+  const original = await draft(page);
+  const shot = async (name) => {
+    if (process.env.MPS_REASON_SCREENSHOTS)
+      await page
+        .locator('iframe')
+        .screenshot({ path: `${process.env.MPS_REASON_SCREENSHOTS}/${name}.png` });
+  };
+  await begin(frame);
+  await expect(actions.getByRole('combobox')).toHaveCount(0);
+  await expect(
+    summary.getByRole('row').filter({ hasText: '全国' }).getByRole('combobox'),
+  ).toHaveCount(0);
+  await quantity('汤圆').fill('320');
+  await quantity('汤圆', '2027-01').fill('350');
+  await summary.getByLabel('汤圆 调整备注').fill('备货核对');
+  await view
+    .getByRole('region', { name: '大类需求总表滚动区' })
+    .evaluate((e) => (e.scrollLeft = e.scrollWidth));
+  await save(frame);
+  await expect(reason('汤圆')).toBeFocused();
+  await reason('汤圆').selectOption('其他');
+  const summaryDetail = summary.getByLabel('汤圆 其他原因说明', { exact: true });
+  await expect(summaryDetail).toBeFocused();
+  await save(frame);
+  await expect(actions.getByRole('alert')).toContainText('其他原因说明');
+  await summaryDetail.fill('改用常规原因');
+  await shot('summary-other');
+  await reason('汤圆').selectOption('促销活动');
+  await expect(summaryDetail).toHaveCount(0);
+  await view
+    .getByRole('region', { name: '大类需求总表滚动区' })
+    .evaluate((e) => (e.scrollLeft = 0));
+  await shot('summary');
+  await view.getByLabel('搜索当前步骤').fill('A');
+  await quantity(first).fill('72.25');
+  await quantity(first, '2027-01').fill('83');
+  await quantity(second).fill('90');
+  await expect(detail.locator('select:required')).toHaveCount(2);
+  await expect(detail.getByRole('columnheader').nth(1)).toHaveText('调整原因');
+  await expect(detail.getByRole('button', { name: /^运算过程/ })).toHaveCount(2);
+  assert.ok(
+    await detail.evaluate((table) =>
+      [...table.rows].every((row) => row.cells.length === table.rows[0].cells.length),
+    ),
+  );
+
+  await reason(first).selectOption('库存调整');
+  await reason(second).selectOption('其他');
+  const explanation = view.getByLabel(second + ' 其他原因说明', { exact: true });
+  await explanation.fill('   ');
+  await save(frame);
+  await expect(explanation).toBeFocused();
+  await expect(actions.getByRole('alert')).toContainText('华东');
+  assert.deepEqual((await draft(page)).adjustments, original.adjustments);
+  await shot('validation');
+  await explanation.fill('  客户加单  ');
+  const processButton = detail.getByRole('button', { name: '运算过程 华东 A 26-12', exact: true });
+  await processButton.click();
+  const dialog = frame.getByRole('dialog', { name: /华东 A 26-12 需求数量计算过程/ });
+  await expect(dialog).toContainText('产品甲');
+  assert.doesNotMatch(await dialog.innerText(), /M\+\d|20\d\d-\d\d/);
+  await dialog.getByRole('button', { name: '关闭弹窗' }).click();
+  await expect(explanation).toHaveValue('  客户加单  ');
+  await expect(quantity(first, '2027-01')).toHaveValue('83');
+  await expect(reason(second)).toHaveValue('其他');
+  await expect(reason(first)).toHaveValue('库存调整');
+  await quantity(first).focus();
+  await quantity(first).evaluate((e) => e.scrollIntoView({ block: 'center', inline: 'center' }));
+  const skuRow = reason(first).locator('xpath=ancestor::tr');
+  assert.ok(
+    await skuRow.evaluate((row) => {
+      const [name, reason] = row.cells;
+      const quantity = row.querySelector('input[aria-label$="需求数量"]');
+      const center = (element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      };
+      return (
+        row.offsetHeight < 60 &&
+        Math.abs(center(name) - center(reason.querySelector('select'))) < 4 &&
+        Math.abs(center(quantity) - center(reason.querySelector('select'))) < 4
+      );
+    }),
+  );
+  await shot('details');
+  for (const width of [480, 600]) {
+    await page.evaluate(
+      (width) => (document.getElementById('root').style.width = width + 300 + 'px'),
+      width,
+    );
+    await detail.evaluate((table) => (table.parentElement.scrollLeft = 728));
+    await explanation.focus();
+    await explanation.evaluate((e) => e.scrollIntoView({ block: 'center', inline: 'nearest' }));
+    for (const field of [reason(second), explanation]) {
+      assert.ok(
+        await field.evaluate((e) => {
+          const rect = e.getBoundingClientRect();
+          const cell = e.closest('td').getBoundingClientRect();
+          return (
+            rect.left >= cell.left &&
+            rect.right <= cell.right &&
+            rect.width >= 60 &&
+            document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === e
+          );
+        }),
+      );
+    }
+    await shot('split-' + width);
+  }
+  await save(frame);
+  await expect(actions.getByRole('alert')).toHaveCount(0);
+  await expect.poll(async () => (await draft(page)).adjustments.history.length).toBe(5);
+  const saved = await draft(page);
+  assert.deepEqual(saved.inputs, original.inputs);
+  assert.deepEqual(
+    saved.adjustments.history.map(({ value, reason }) => [value, reason]),
+    [
+      [320, '促销活动'],
+      [350, '促销活动'],
+      [72.25, '库存调整'],
+      [83, '库存调整'],
+      [90, '其他：客户加单'],
+    ],
+  );
+  assert.ok(saved.adjustments.quantities.every((item) => !('editorRow' in item)));
+  await begin(frame);
+  await expect(reason(first)).toHaveValue('');
+  await quantity(first).fill('91');
+  await quantity(first).fill('72');
+  await reason(second).selectOption('其他');
+  await save(frame);
+  await expect(actions.getByRole('button', { name: '调整', exact: true })).toBeVisible();
+  assert.deepEqual((await draft(page)).adjustments, saved.adjustments);
+  await begin(frame);
+  await quantity(second).fill('180');
+  await reason(second).selectOption('供应变化');
+  await actions.getByRole('button', { name: '取消', exact: true }).click();
+  assert.deepEqual((await draft(page)).adjustments, saved.adjustments);
+  await view
+    .locator('summary')
+    .filter({ hasText: /^需求调整记录/ })
+    .click();
+  const history = view.getByRole('table', { name: '需求调整记录', exact: true });
+  await expect(history.getByRole('row').filter({ hasText: '华东' })).toContainText(
+    '其他：客户加单',
+  );
+  await history.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await shot('history');
+});

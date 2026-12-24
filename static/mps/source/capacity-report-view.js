@@ -1,3 +1,4 @@
+import { displayMonth } from './month-display.js';
 import { createProductNameLookup } from './source-projections.js';
 import { selectCapacityScope } from 'dsh-agent-manage/mps-compute/capacity-report';
 import { createCalculationHelp } from './calculation-help.js';
@@ -16,8 +17,8 @@ import {
 } from './capacity-metrics.js';
 
 const utilizationColumns = (period = '', suffix = '') => [
-  `${period}隧道利用率${suffix}`,
-  `${period}${capacityBalanceColumn}`,
+  `${displayMonth(period)}隧道利用率${suffix}`,
+  `${displayMonth(period)}${capacityBalanceColumn}`,
 ];
 
 const offset = (month, count) => {
@@ -131,7 +132,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
     const rccpColumns = [
       '基地',
       '大类',
-      `${month}需求（吨）`,
+      `${displayMonth(month)}需求（吨）`,
       '日产能（吨/日）',
       '月产能（吨）',
       ...utilizationColumns(month),
@@ -396,7 +397,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
         'div',
         { className: 'dc-card-head mps-report-heading' },
         h('h3', null, '产能评估报告'),
-        h('span', null, `${month} · 吨`),
+        h('span', null, `${displayMonth(month)} · 吨`),
         h(
           CalculationHelp,
           { label: '下载范围', title: '产能报告下载范围' },
@@ -442,7 +443,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
           [
             '基地',
             '物理隧道数',
-            `${month}需求（吨）`,
+            `${displayMonth(month)}需求（吨）`,
             '生产天数',
             '日标准产能（吨/日）',
             '月总产能（吨）',
@@ -523,11 +524,11 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                               'RCCP系列明细',
                               [
                                 '系列（物料组）',
-                                `${month}需求（吨）`,
+                                `${displayMonth(month)}需求（吨）`,
                                 '占大类',
                                 '产能配额（吨）',
                                 '超配额（吨）',
-                                `${next}归属需求（吨）`,
+                                `${displayMonth(next)}归属需求（吨）`,
                                 '无归属需求（吨）',
                               ],
                               [
@@ -609,7 +610,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
           ? h(
               'details',
               disclosure('issues'),
-              h('summary', null, `查看${month}缺项明细 ${shownIssues.length}项`),
+              h('summary', null, `查看${displayMonth(month)}缺项明细 ${shownIssues.length}项`),
               disclosures.issues
                 ? table(
                     '需求与折吨缺项',
@@ -755,7 +756,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                         toggle(setOpenTransfers, period, event.currentTarget.open);
                     },
                   },
-                  h('summary', null, `${period} · ${rows.length}条调拨`),
+                  h('summary', null, `${displayMonth(period)} · ${rows.length}条调拨`),
                   openTransfers[period]
                     ? [...Map.groupBy(rows, (row) => JSON.stringify([row.from, row.to]))].map(
                         ([route, items]) => {
@@ -868,7 +869,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                     row.base,
                     row.code,
                     productName(row),
-                    [...new Set(row.months)].join('、'),
+                    [...new Set(row.months)].map(displayMonth).join('、'),
                     row.reason,
                     `${row.sourceTable} / ${row.fields}`,
                   ]),

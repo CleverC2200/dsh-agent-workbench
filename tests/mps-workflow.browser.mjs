@@ -1,3 +1,4 @@
+import { displayMonth } from '../static/mps/source/month-display.js';
 import { fiscalRates } from './helpers/mps-fixtures.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
 import {
@@ -198,15 +199,15 @@ test('春节跨月扣减显示在生产日历和年度矩阵，人工覆盖可�
   await frame.getByRole('button', { name: '执行评估', exact: true }).click();
   const matrix = frame.getByRole('table', { name: '全年月度隧道利用率矩阵', exact: true });
   await expect(
-    matrix.getByRole('columnheader', { name: '2025-01隧道利用率 春节扣8天', exact: true }),
+    matrix.getByRole('columnheader', { name: '25-1隧道利用率 春节扣8天', exact: true }),
   ).toBeVisible();
   await expect(
-    matrix.getByRole('columnheader', { name: '2025-02隧道利用率 春节扣2天', exact: true }),
+    matrix.getByRole('columnheader', { name: '25-2隧道利用率 春节扣2天', exact: true }),
   ).toBeVisible();
   await expect(matrix.locator('th > .wf-capacity-holiday')).toHaveCount(2);
 });
 
-test('Tab3 expands base then category, group and SKU with base-scoped totals and explanations', async (t) => {
+test('Tab3 expands base then category, group and SKU with base-scoped totals and compact SKU rows', async (t) => {
   const { page, frame } = await workflowPage(t);
   await version(frame, '2026-12');
   await upload(
@@ -259,7 +260,7 @@ test('Tab3 expands base then category, group and SKU with base-scoped totals and
   const zhengzhou = detail
     .getByRole('row')
     .filter({ has: frame.getByRole('button', { name: '基地 · 郑州', exact: true }) });
-  await expect(await columnCell(detail, zhengzhou, 'M+1 2026-12 计划提报')).toHaveText('80');
+  await expect(await columnCell(detail, zhengzhou, '26-12 计划提报')).toHaveText('80');
   const baseBranch = detail.getByRole('button', { name: '基地 · 郑州', exact: true });
   if ((await baseBranch.getAttribute('aria-expanded')) === 'false') await baseBranch.press('Enter');
   await detail.getByRole('button', { name: '郑州 大类 · 汤圆', exact: true }).press('Enter');
@@ -267,11 +268,14 @@ test('Tab3 expands base then category, group and SKU with base-scoped totals and
   await expect(detail.getByText('SKU · A 产品甲', { exact: true })).toHaveCount(1);
   await expect(detail.getByText('SKU · B 产品乙', { exact: true })).toHaveCount(1);
   await expect(
-    detail.getByRole('button', { name: '运算过程 华东 A 2026-12', exact: true }),
+    detail.getByRole('button', { name: '运算过程 华东 A 26-12', exact: true }),
   ).toHaveCount(0);
-  await detail.getByRole('button', { name: '运算过程 郑州 A 2026-12', exact: true }).press('Enter');
+  await detail.getByRole('button', { name: '运算过程 郑州 A 26-12', exact: true }).press('Enter');
   await expect(frame.getByRole('dialog')).toContainText('结果：60');
   await frame.getByRole('button', { name: '关闭弹窗', exact: true }).click();
+  await expect(detail.getByLabel('汤圆 组 A 郑州 2026-12 需求数量', { exact: true })).toHaveText(
+    '60',
+  );
   await beginAdjustment(frame);
   await expect(detail.getByRole('button', { name: '基地 · 郑州', exact: true })).toBeEnabled();
   await view.getByLabel('汤圆 组 A 郑州 2026-12 需求数量', { exact: true }).fill('50');
@@ -302,7 +306,7 @@ test('Tab3 expands base then category, group and SKU with base-scoped totals and
   await detail.getByRole('button', { name: '华东 大类 · 汤圆', exact: true }).press('Enter');
   await detail.getByRole('button', { name: /^华东 物料组 · 组/ }).press('Enter');
   const product = detail.getByRole('row').filter({ hasText: 'SKU · A 产品甲' });
-  await expect(await columnCell(detail, product, 'M+1 2026-12 计划提报')).toHaveText('40');
+  await expect(await columnCell(detail, product, '26-12 计划提报')).toHaveText('40');
   const csv = await download(page, view, '下载需求拆分');
   const book = XLSX.read(csv, { type: 'string', raw: true });
   const rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: '' });
@@ -393,12 +397,12 @@ test('MPS split export labels the participating shipment scope and restores full
   const view = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
   const summary = view.getByRole('table', { name: '大类需求总表', exact: true });
   await expect(
-    await columnCell(summary, summary.locator('tbody tr').first(), '2026-09 预估发货'),
+    await columnCell(summary, summary.locator('tbody tr').first(), '26-9 预估发货'),
   ).toHaveText('300');
   await expect(view.getByRole('region', { name: '待定单品异常', exact: true })).toHaveCount(0);
   const categoryRow = summary.locator('tbody tr').first();
-  await expect(await columnCell(summary, categoryRow, 'M+1 2026-10 模型预测')).toHaveText('10');
-  await expect(await columnCell(summary, categoryRow, 'M+2 2026-11 模型预测')).toHaveText('20');
+  await expect(await columnCell(summary, categoryRow, '26-10 模型预测')).toHaveText('10');
+  await expect(await columnCell(summary, categoryRow, '26-11 模型预测')).toHaveText('20');
   const readExport = async () => {
     const csv = await download(page, view, '下载需求拆分');
     const book = XLSX.read(csv, { type: 'string', raw: true });
@@ -423,7 +427,7 @@ test('MPS split export labels the participating shipment scope and restores full
   );
   await workflowStep(frame, '需求加工与收敛');
   await expect(
-    await columnCell(summary, summary.locator('tbody tr').first(), '2026-09 预估发货'),
+    await columnCell(summary, summary.locator('tbody tr').first(), '26-9 预估发货'),
   ).toHaveText('300');
   const complete = (await readExport()).find(
     (row) => row['粒度'] === '大类' && row['月份'] === '2026-10',
@@ -518,7 +522,7 @@ test('MPS processing shows current evaluation and missing split dependencies in 
   await frame.getByText('来源诊断与缺项清单', { exact: true }).click();
   const view = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
   await expect(view).toBeVisible();
-  await expect(view).toContainText('2026-10');
+  await expect(view).toContainText('26-10');
   await expect(view.getByRole('table', { name: '大类需求总表', exact: true })).toBeVisible();
   for (const category of ['饺子', '调理肉制品', '饼类'])
     await expect(view.getByRole('table', { name: '大类需求总表', exact: true })).not.toContainText(
@@ -1189,7 +1193,7 @@ test('MPS explicit leaf quantities and share history drive the same inventory an
     assert.equal(row['依赖需求月'], nextMonth);
     assert.equal(Number(row['下月有效需求']), row['产品编码'] === 'A' ? aDemand : bDemand);
     assert.equal(row['推导状态'], '可计算');
-    assert.equal(row['需求依赖说明'], `${nextMonth}有效需求`);
+    assert.equal(row['需求依赖说明'], `${displayMonth(nextMonth)}有效需求`);
   }
   if (process.env.MPS_REFERENCE_EVIDENCE_DIR)
     await writeFile(
@@ -1228,7 +1232,7 @@ test('MPS explicit leaf quantities and share history drive the same inventory an
   await expect(capacity.getByRole('region', { name: '缺口明细', exact: true })).toBeVisible();
   const rccpReport = capacity.getByRole('table', { name: '基地大类RCCP', exact: true });
   await expect(rccpReport.getByRole('columnheader')).toHaveCount(14);
-  await expect(rccpReport.getByRole('columnheader', { name: '2026-12需求（吨）' })).toBeVisible();
+  await expect(rccpReport.getByRole('columnheader', { name: '26-12需求（吨）' })).toBeVisible();
   await rccpReport.getByRole('button', { name: '郑州 汤圆 系列明细', exact: true }).click();
   await expect(rccpReport.getByRole('table', { name: 'RCCP系列明细', exact: true })).toContainText(
     '产能配额',
@@ -1409,7 +1413,7 @@ test('部分需求缺失显示已知负荷，导出保留完整负荷为空和�
   const rccp = capacity.getByRole('table', { name: '基地大类RCCP', exact: true });
   await expect(rccp).toContainText('已知需求隧道利用率');
   await expect(rccp).toContainText('完整隧道利用率待补');
-  await capacity.getByText('查看2026-12缺项明细 1项', { exact: true }).click();
+  await capacity.getByText('查看26-12缺项明细 1项', { exact: true }).click();
   const issues = capacity.getByRole('table', { name: '需求与折吨缺项', exact: true });
   await expect(issues).toContainText('B 产品乙');
   await expect(issues).toContainText('缺大类需求');
@@ -1594,7 +1598,7 @@ test('MPS business-rule evidence produces a real conflict, keeps preview reversi
   await saveAdjustment(frame);
   await beginAdjustment(frame);
   const result = view.getByRole('table', { name: '规则计算结果', exact: true });
-  await expect(result.getByRole('row').filter({ hasText: '2026-11' })).toContainText('存在冲突');
+  await expect(result.getByRole('row').filter({ hasText: '26-11' })).toContainText('存在冲突');
   await expect(result).toContainText('10%，上限8%');
   await result.getByRole('button', { name: '预览放宽', exact: true }).click();
   const preview = frame.getByRole('dialog', { name: '放宽约束预览', exact: true });
@@ -1613,7 +1617,7 @@ test('MPS business-rule evidence produces a real conflict, keeps preview reversi
   await edit.getByRole('button', { name: '保存约束', exact: true }).click();
   await saveAdjustment(frame);
   await beginAdjustment(frame);
-  await expect(result.getByRole('row').filter({ hasText: '2026-11' })).toContainText('满足约束');
+  await expect(result.getByRole('row').filter({ hasText: '26-11' })).toContainText('满足约束');
   if (process.env.MPS_RULE_SCREENSHOTS === '1') {
     await result.scrollIntoViewIfNeeded();
     await page.screenshot({
@@ -1916,32 +1920,30 @@ test('MPS processing compares both forecast months and persists fixed quantities
   const summary = view.getByRole('table', { name: '大类需求总表', exact: true });
   await expect(summary.locator('tbody tr')).toHaveCount(2);
   await expect(
-    summary.getByRole('columnheader', { name: 'M+1 2026-12 模型预测', exact: true }),
+    summary.getByRole('columnheader', { name: '26-12 模型预测', exact: true }),
   ).toBeVisible();
   await expect(
-    summary.getByRole('columnheader', { name: 'M+2 2027-01 模型预测', exact: true }),
+    summary.getByRole('columnheader', { name: '27-1 模型预测', exact: true }),
   ).toBeVisible();
   await expect(
-    await columnCell(summary, summary.locator('tbody tr').first(), 'M+1 2026-12 模型预测'),
+    await columnCell(summary, summary.locator('tbody tr').first(), '26-12 模型预测'),
   ).toHaveText('0');
   await expect(
-    await columnCell(summary, summary.locator('tbody tr').first(), 'M+2 2027-01 模型预测'),
+    await columnCell(summary, summary.locator('tbody tr').first(), '27-1 模型预测'),
   ).toHaveText('250');
   const processed = view.getByRole('table', { name: '加工后的需求明细', exact: true });
   await expect(
-    processed.getByRole('columnheader', { name: 'M+1 2026-12 计划提报', exact: true }),
+    processed.getByRole('columnheader', { name: '26-12 计划提报', exact: true }),
   ).toBeVisible();
   await expect(
-    processed.getByRole('columnheader', { name: '2026-11 预估发货（可调整）', exact: true }),
+    processed.getByRole('columnheader', { name: '26-11 预估发货（可调整）', exact: true }),
   ).toBeVisible();
   const categoryDetail = processed.locator('tbody tr').first();
-  await expect(await columnCell(processed, categoryDetail, 'M+1 2026-12 计划提报')).toHaveText(
-    '100',
+  await expect(await columnCell(processed, categoryDetail, '26-12 计划提报')).toHaveText('100');
+  await expect(await columnCell(processed, categoryDetail, '26-11 预估发货（可调整）')).toHaveText(
+    '300',
   );
-  await expect(
-    await columnCell(processed, categoryDetail, '2026-11 预估发货（可调整）'),
-  ).toHaveText('300');
-  const demand = await columnCell(processed, categoryDetail, 'M+1 2026-12 最终预测（可调整）');
+  const demand = await columnCell(processed, categoryDetail, '26-12 最终预测（可调整）');
   await expect(demand).toHaveText('100');
   for (const name of ['基地 · 郑州', '郑州 大类 · 汤圆', '郑州 物料组 · 组']) {
     const branch = view.getByRole('button', { name, exact: true });
@@ -2069,6 +2071,15 @@ test('MPS processing compares both forecast months and persists fixed quantities
   await view.getByLabel('汤圆 郑州 本月预估发货数量', { exact: true }).fill('600');
   await selectAdjustmentReason(frame, '核对发货');
   await saveAdjustment(frame);
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const state = window.readView().localDrafts;
+        const shipment = state.drafts.find((row) => row.id === state.selected).shipment;
+        return Object.values(shipment.values).map((entry) => entry.source);
+      }),
+    )
+    .toEqual(Array(2).fill('第三步 汤圆 郑州 本月预估发货数量 其他：核对发货'));
   await workflowStep(frame, '本月预估发货');
   await expect(
     frame.getByRole('button', { name: '全国合计 整月预估发货 计算过程', exact: true }),
@@ -2077,7 +2088,7 @@ test('MPS processing compares both forecast months and persists fixed quantities
   const adjustedShipment = await columnCell(
     processed,
     processed.getByRole('row').filter({ hasText: '全国合计' }),
-    '2026-11 预估发货（可调整）',
+    '26-11 预估发货（可调整）',
   );
   await expect(adjustedShipment).toHaveText('600');
   await expect(view.getByText('系统预估', { exact: true })).toHaveCount(0);
@@ -2085,11 +2096,14 @@ test('MPS processing compares both forecast months and persists fixed quantities
     const branch = view.getByRole('button', { name, exact: true });
     if ((await branch.getAttribute('aria-expanded')) === 'false') await branch.press('Enter');
   }
-  await view.getByRole('button', { name: '运算过程 郑州 A 2026-12', exact: true }).press('Enter');
+  await view.getByRole('button', { name: '运算过程 郑州 A 26-12', exact: true }).press('Enter');
   await expect(frame.getByRole('dialog')).toContainText('销售提报占比');
   await expect(frame.getByRole('dialog')).toContainText('上一财年发货占比');
-  await expect(frame.getByRole('dialog')).toContainText('同一套系数用于M+1至M+3');
+  await expect(frame.getByRole('dialog')).toContainText('同一套系数用于26-12至27-2');
   await frame.getByRole('button', { name: '关闭弹窗', exact: true }).click();
+  await expect(
+    processed.getByLabel('汤圆 组 A 郑州 2026-12 需求数量', { exact: true }),
+  ).toBeVisible();
 });
 
 test('Tab5 uses one source final turnover day per base-SKU and persists manual supplements only for missing sources', async (t) => {
@@ -2142,7 +2156,7 @@ test('Tab5 uses one source final turnover day per base-SKU and persists manual s
   const pending = view.getByRole('table', { name: '目标周转天数待补', exact: true });
   await expect(pending.locator('tbody tr')).toHaveCount(1);
   await expect(pending).toContainText('产品乙');
-  await expect(view).toContainText('业务日期2026-12-15，安全天数来源月2026-12');
+  await expect(view).toContainText('业务日期2026-12-15，安全天数来源月26-12');
   await expect(view).toContainText('采用版本 月初');
   if (process.env.MPS_TURNOVER_SCREENSHOT)
     await page.screenshot({ path: process.env.MPS_TURNOVER_SCREENSHOT, fullPage: true });
@@ -2187,7 +2201,7 @@ test('Tab5 uses one source final turnover day per base-SKU and persists manual s
           ? label === 'zero'
             ? '有效安全天数为0，无需下月需求'
             : '缺周转天数按0天计算，无需下月需求'
-          : `${row['依赖需求月']}有效需求`,
+          : `${displayMonth(row['依赖需求月'])}有效需求`,
       );
       if (zero) assert.equal(row['目标库存'], '0');
     }
@@ -2365,10 +2379,10 @@ test(
     await workflowStep(frame, '需求加工与收敛');
     const detail = view.getByRole('table', { name: '加工后的需求明细', exact: true });
     const total = detail.locator('tbody tr').first();
-    const reportTotal = await columnCell(detail, total, 'M+1 2026-12 计划提报');
-    const demandTotal = await columnCell(detail, total, 'M+1 2026-12 最终预测（可调整）');
-    const systemTotal = await columnCell(detail, total, 'M+1 2026-12 需求');
-    const thirdMonthTotal = await columnCell(detail, total, 'M+3 2027-02 最终预测（可调整）');
+    const reportTotal = await columnCell(detail, total, '26-12 计划提报');
+    const demandTotal = await columnCell(detail, total, '26-12 最终预测（可调整）');
+    const systemTotal = await columnCell(detail, total, '26-12 需求');
+    const thirdMonthTotal = await columnCell(detail, total, '27-2 最终预测（可调整）');
 
     await expect(total.getByRole('rowheader')).toHaveText('全国合计');
     for (const cell of [reportTotal, demandTotal]) {
@@ -2378,9 +2392,7 @@ test(
     await expect(systemTotal.locator('.wf-demand-reference')).toHaveText('模型预测15');
     const summaryTable = view.getByRole('table', { name: '大类需求总表', exact: true });
     const missingForecast = summaryTable.getByRole('row').filter({ hasText: '乙类' });
-    await expect(
-      await columnCell(summaryTable, missingForecast, 'M+1 2026-12 模型预测'),
-    ).toHaveText('0');
+    await expect(await columnCell(summaryTable, missingForecast, '26-12 模型预测')).toHaveText('0');
     await expect(thirdMonthTotal).toContainText('待补');
     const [reportBounds, systemBounds, demandBounds] = await Promise.all(
       [reportTotal, systemTotal, demandTotal].map((cell) =>
@@ -2428,7 +2440,7 @@ test(
     await expect(reportTotal).toHaveText('5');
     await expect(demandTotal).toHaveText('5');
     await expect(
-      (await columnCell(detail, total, 'M+1 2026-12 需求')).locator('.wf-demand-reference'),
+      (await columnCell(detail, total, '26-12 需求')).locator('.wf-demand-reference'),
     ).toHaveText('模型预测5');
     const csv = await download(page, view, '下载当前范围需求');
     const exported = XLSX.utils.sheet_to_json(
@@ -2450,7 +2462,7 @@ test(
     );
     await expect(demandTotal).toHaveText('7');
     await expect(
-      (await columnCell(detail, total, 'M+1 2026-12 需求')).locator('.wf-demand-reference'),
+      (await columnCell(detail, total, '26-12 需求')).locator('.wf-demand-reference'),
     ).toHaveText('模型预测5');
     await view.getByLabel('基地筛选').selectOption('');
     await view.getByLabel('搜索当前步骤').fill('B');

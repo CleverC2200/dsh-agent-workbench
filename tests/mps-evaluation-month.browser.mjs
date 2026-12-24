@@ -1,3 +1,4 @@
+import { displayMonth } from '../static/mps/source/month-display.js';
 import { seedLeafQuantities } from './helpers/mps-fixtures.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -175,11 +176,7 @@ test('页头版本跟随月份并显示短名，可新建月份跨年顺延', as
   const frame = page.frameLocator('iframe');
   const month = frame.getByRole('combobox', { name: '评估月份选择', exact: true });
   await expect(month).toBeVisible();
-  await expect(month.locator(':scope > option:enabled')).toHaveText([
-    '2026-11',
-    '2026-12',
-    '2027-01',
-  ]);
+  await expect(month.locator(':scope > option:enabled')).toHaveText(['26-11', '26-12', '27-1']);
   await expect(month).toHaveValue('2026-11');
   const createVersion = frame.getByRole('button', { name: '新建评估版本', exact: true });
   const newVersion = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
@@ -191,11 +188,7 @@ test('页头版本跟随月份并显示短名，可新建月份跨年顺延', as
   await expect(month).toHaveValue('2026-11');
   await month.selectOption('2027-01');
   await expect(month).toHaveValue('2027-01');
-  await expect(month.locator(':scope > option:enabled')).toHaveText([
-    '2026-11',
-    '2026-12',
-    '2027-01',
-  ]);
+  await expect(month.locator(':scope > option:enabled')).toHaveText(['26-11', '26-12', '27-1']);
   const versions = frame.getByRole('combobox', { name: '评估版本选择', exact: true });
   await expect(versions.locator('option')).toHaveText(['第2版']);
   await createVersion.click();
@@ -218,9 +211,9 @@ test('页头版本跟随月份并显示短名，可新建月份跨年顺延', as
     await month.focus();
     await page.clock.setFixedTime(new Date(`${date}T12:00:00+08:00`));
     await month.press('Escape');
-    await expect(month.locator(':scope > option:enabled')).toHaveText(expected);
+    await expect(month.locator(':scope > option:enabled')).toHaveText(expected.map(displayMonth));
     await month.focus();
-    await expect(month.locator(':scope > option:enabled')).toHaveText(expected);
+    await expect(month.locator(':scope > option:enabled')).toHaveText(expected.map(displayMonth));
     await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
     const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
     const input = dialog.getByLabel('评估月份', { exact: true });
@@ -400,15 +393,11 @@ test('月份切换贯通取数、需求计算和下载，保留历史版本、�
   assert.ok(restoredJanuary.every((row) => row.评估月份 === '2027-01'));
   await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
   const month = frame.getByLabel('评估月份选择', { exact: true });
-  await expect(month.locator('optgroup[label="已保存月份"] option')).toHaveText(['2026-10']);
+  await expect(month.locator('optgroup[label="已保存月份"] option')).toHaveText(['26-10']);
   await month.selectOption('2026-10');
   await expect(month).toHaveValue('2026-10');
   await expect(frame.getByLabel('评估版本选择').locator('option')).toHaveText(['十月历史草稿']);
-  await expect(month.locator(':scope > option:enabled')).toHaveText([
-    '2026-11',
-    '2026-12',
-    '2027-01',
-  ]);
+  await expect(month.locator(':scope > option:enabled')).toHaveText(['26-11', '26-12', '27-1']);
   assert.deepEqual(
     await page.evaluate(() =>
       window.readView().localDrafts.drafts.find((row) => row.id === 'legacy-october'),

@@ -1,3 +1,4 @@
+import { displayMonth } from '../static/mps/source/month-display.js';
 import { seedLeafQuantities } from './helpers/mps-fixtures.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -203,7 +204,7 @@ test('需求金额按SKU有效量计算，调整、筛选和下载使用同一�
     await expect(amounts.getByRole('row').filter({ hasText: '全国合计' }).first()).toContainText(
       final,
     );
-    await expect(amounts).toContainText(month);
+    await expect(amounts).toContainText(displayMonth(month));
   }
   if (process.env.MPS_AMOUNT_SCREENSHOTS) {
     for (const width of [1200, 720]) {
@@ -217,7 +218,60 @@ test('需求金额按SKU有效量计算，调整、筛选和下载使用同一�
   }
 });
 
-test('完整分页金额包含池外及缺基地，缺价显示已知小计，筛选后报告未归属金额并同步下载', async (t) => {
+test('零价与缺价按大类计价，汇总、明细及下载标明估算且原始计划金额不变', async (t) => {
+  const { page, frame, amounts } = await setup(t, {
+    'products.prices': [{ material_code: 'A', cif_price: '0.00' }],
+  });
+  const total = amounts.getByRole('row').filter({ hasText: '全国合计' }).first();
+  const category = amounts.getByRole('row').filter({ hasText: '汤圆' }).first();
+  for (const row of [total, category]) {
+    await expect(row).toContainText('大类估算2项（缺价1项，零价1项）');
+    await expect(row).toContainText('0.80');
+    await expect(row).toContainText('-299.20');
+  }
+  await expect(category).toContainText('80元/件');
+  if (process.env.MPS_PRICE_PROOF)
+    await amounts.screenshot({ path: process.env.MPS_PRICE_PROOF + '/estimate.png' });
+  const pending = page.waitForEvent('download');
+  await amounts.getByRole('button', { name: '下载金额对比', exact: true }).click();
+  const downloaded = await pending;
+  if (process.env.MPS_PRICE_PROOF)
+    await downloaded.saveAs(process.env.MPS_PRICE_PROOF + '/estimate.csv');
+  const book = XLSX.read(await readFile(await downloaded.path()), { type: 'buffer' });
+  const exported = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
+  assert.equal(exported.length, 2);
+  for (const entry of exported) {
+    assert.equal(Number(entry.生成需求金额), 0.8);
+    assert.equal(Number(entry.月初计划金额), 280);
+    assert.equal(Number(entry.最终计划金额), 300);
+    assert.equal(Number(entry.差额), -299.2);
+    assert.match(entry.覆盖情况, /大类估算2项/);
+  }
+  assert.match(exported[1].覆盖情况, /80元\/件/);
+  await frame.getByLabel('搜索当前步骤').fill('产品A');
+  const sku = amounts.getByRole('row').filter({ hasText: '当前范围' }).first();
+  await expect(sku).toContainText('0.48');
+  await expect(sku).toContainText('大类估算1项（缺价0项，零价1项）');
+});
+
+test('单价来源读取失败不按大类估算，下载仍给出源金额及失败原因', async (t) => {
+  const { page, amounts } = await setup(t, {
+    'products.prices': [{ material_code: 'A', cif_price: 'bad' }],
+  });
+  const total = amounts.getByRole('row').filter({ hasText: '全国合计' }).first();
+  await expect(total).toContainText('单价读取失败');
+  await expect(total).not.toContainText('大类估算');
+  const pending = page.waitForEvent('download');
+  await amounts.getByRole('button', { name: '下载金额对比', exact: true }).click();
+  const book = XLSX.read(await readFile(await (await pending).path()), { type: 'buffer' });
+  const [row] = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: '' });
+  assert.equal(Number(row.最终计划金额), 300);
+  assert.equal(row.生成需求金额, '');
+  assert.equal(row.差额, '');
+  assert.match(row.覆盖情况, /单价读取失败/);
+});
+
+test('完整分页金额包含池外及缺基地，缺价使用大类估算，筛选后报告未归属金额并同步下载', async (t) => {
   const source = [
     { belong_base: '郑州', material_code: 'A', ycplanamount: '120.00', monthamount: '150.00' },
     { belong_base: '郑州', material_code: 'B', ycplanamount: '160.00', monthamount: '150.00' },
@@ -236,8 +290,8 @@ test('完整分页金额包含池外及缺基地，缺价显示已知小计，�
   const total = amounts.getByRole('row').filter({ hasText: '全国合计' }).first();
   await expect(total).toContainText('488.00');
   await expect(total).toContainText('508.00');
-  await expect(total).toContainText('120.00（已知小计）');
-  await expect(total).toContainText('缺价1项');
+  await expect(total).toContainText('120.32（已知小计）');
+  await expect(total).toContainText('大类估算1项（缺价1项，零价0项）');
   await expect(total).toContainText('含缺基地源金额');
   await expect(amounts.getByRole('row').filter({ hasText: '未归类' }).last()).toContainText(
     '198.00',
@@ -260,9 +314,10 @@ test('完整分页金额包含池外及缺基地，缺价显示已知小计，�
   await amounts.getByRole('button', { name: '下载金额对比', exact: true }).click();
   const book = XLSX.read(await readFile(await (await pending).path()), { type: 'buffer' });
   const exported = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: '' });
-  assert.equal(Number(exported[0]['生成需求金额']), 120);
-  assert.equal(exported[0]['生成金额完整性'], '待补或已知小计');
-  assert.equal(exported[0]['差额'], '');
+  assert.equal(Number(exported[0]['生成需求金额']), 120.32);
+  assert.match(exported[0]['覆盖情况'], /大类估算1项/);
+  assert.equal(exported[0]['生成金额完整性'], '完整（含估算）');
+  assert.equal(Number(exported[0]['差额']), -179.68);
   assert.equal(Number(exported[0]['未归属当前范围源金额条数']), 199);
 });
 

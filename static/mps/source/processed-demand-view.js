@@ -1,3 +1,5 @@
+import { createDemandComparison } from './demand-comparison.js';
+import { displayMonth } from './month-display.js';
 import { productCatalogMonth } from './product-scope.js';
 import { createProductNameLookup } from './source-projections.js';
 import { createCalculationHelp } from './calculation-help.js';
@@ -18,6 +20,7 @@ import {
   matchesQuantityAdjustment,
   quantityAdjustmentKey,
 } from './local-draft.js';
+import { createDemandRowReason } from './demand-row-reason.js';
 import { createBatchEdit } from './batch-edit.js';
 import { createAmountReconciliation } from './amount-reconciliation-view.js';
 
@@ -47,13 +50,14 @@ export function createProcessedDemand(
 ) {
   const h = react.createElement;
   const periodHeader = (column) => {
-    const parts = /^((?:M\+\d+ )?\d{4}-\d{2})( .+)$/.exec(column);
+    const parts = /^(\d{2}-\d{1,2})( .+)$/.exec(column);
     return parts
       ? h(react.Fragment, null, h('span', { className: 'wf-column-period' }, parts[1]), parts[2])
       : column;
   };
   const CalculationHelp = createCalculationHelp(react);
   const { Field } = createBatchEdit(react);
+  const RowReason = createDemandRowReason(react);
   const DemandAdjustmentUpload = createDemandAdjustmentUpload(react, {
     Upload,
     Dialog,
@@ -143,10 +147,10 @@ export function createProcessedDemand(
       [budgetDetails, budget],
     );
     const shipmentClosed = isClosedBusinessMonth(result.shipmentMonth);
-    const shipmentLabel = `${result.shipmentMonth} ${shipmentClosed ? '实际发货合计' : '预估发货'}`;
+    const shipmentLabel = `${displayMonth(result.shipmentMonth)} ${shipmentClosed ? '实际发货合计' : '预估发货'}`;
     const budgetColumns = [
-      `${result.shipmentMonth} 销售月度预算（万元）`,
-      `${result.shipmentMonth} 销售月度预算达成率`,
+      `${displayMonth(result.shipmentMonth)} 销售月度预算（万元）`,
+      `${displayMonth(result.shipmentMonth)} 销售月度预算达成率`,
     ];
     const categoryBudget = (category) =>
       (category === null ? budget : breakdown.categories.get(category)) ?? null;
@@ -189,9 +193,9 @@ export function createProcessedDemand(
         'span',
         { role: 'status' },
         budget?.status === 'error'
-          ? `${result.shipmentMonth} 预算读取失败，暂无法计算达成率。${budget.error}`
+          ? `${displayMonth(result.shipmentMonth)} 预算读取失败，暂无法计算达成率。${budget.error}`
           : budget?.status !== 'ready'
-            ? `${result.shipmentMonth} 预算读取中…`
+            ? `${displayMonth(result.shipmentMonth)} 预算读取中…`
             : budget.budget === null
               ? '预算缺失，达成率不可算。'
               : budget.budget === 0
@@ -206,7 +210,7 @@ export function createProcessedDemand(
           `预算明细：${budgetDetails.error}`,
         budgetDetails?.rows?.length > 0 &&
           breakdown.categories.size === 0 &&
-          `按 ${catalogMonth} 产品清单未能匹配任何大类，请核对当月清单和产品编码。`,
+          `按 ${displayMonth(catalogMonth)} 产品清单未能匹配任何大类，请核对当月清单和产品编码。`,
         unclassified && `未归类的${unclassified}计入全国合计。`,
       ),
       (budget?.status === 'error' || budgetDetails?.status === 'error') &&
@@ -279,12 +283,12 @@ export function createProcessedDemand(
         'demand',
       );
     const fieldKey = quantityAdjustmentKey;
-    const applyBatch = (entries, reason, imported = false) => {
+    const applyBatch = (entries) => {
       if (!entries.length) return;
       const remarks = new Map(
         entries
           .filter((entry) => entry.meta.kind === 'category-remark')
-          .map((entry) => [entry.meta.category, entry.value]),
+          .map((entry) => [entry.meta.category, entry]),
       );
       const shipments = entries.filter((entry) => entry.meta.kind === 'shipment');
       if (shipments.length && !shipmentSnapshot?.prepareForecast)
@@ -296,7 +300,7 @@ export function createProcessedDemand(
               .map((entry) => ({
                 keys: entry.meta.keys,
                 value: entry.value,
-                label: `第三步 ${entry.label} ${reason}`,
+                label: `第三步 ${entry.label} ${entry.reason}`,
               })),
           )
         : null;
@@ -317,18 +321,22 @@ export function createProcessedDemand(
           remarks.has(item.category) &&
           !pendingKeys.has(quantityAdjustmentKey(item))
         )
-          quantities.push({ meta: item, value: item.quantity });
+          quantities.push({
+            meta: item,
+            value: item.quantity,
+            reason: remarks.get(item.category).reason,
+          });
       }
       const changes = quantities.map((entry) => {
         const { editorRow: _editorRow, ...fields } = entry.meta;
         const input = {
           ...fields,
           quantity: entry.value,
-          reason: entry.reason ?? reason,
+          reason: entry.reason,
           ...(fields.kind === 'category-total'
             ? {
                 remark: remarks.has(fields.category)
-                  ? remarks.get(fields.category)
+                  ? remarks.get(fields.category).value
                   : saved(fields)?.remark,
               }
             : {}),
@@ -375,37 +383,8 @@ export function createProcessedDemand(
         };
       if (!mpsLocalDraftSchema.shape.adjustments.safeParse(adjustments).success)
         throw Error('修正及完整历史超出本地草稿可保存范围。请先导出核对，未应用本次修正。');
-      const importedKeys = new Set(
-        quantities.map((entry) =>
-          JSON.stringify([entry.meta.month, entry.meta.base, entry.meta.code]),
-        ),
-      );
-      const demandImports = imported
-        ? [
-            ...(draft.demandImports ?? []).filter(
-              (row) => !importedKeys.has(JSON.stringify([row.month, row.base, row.code])),
-            ),
-            ...quantities
-              .filter((entry) => months.slice(0, 3).includes(entry.meta.month))
-              .map((entry) => ({
-                month: entry.meta.month,
-                base: entry.meta.base,
-                code: entry.meta.code,
-                category: entry.meta.category,
-                group: entry.meta.group,
-                quantity: entry.value,
-                at: new Date().toISOString(),
-              })),
-          ]
-        : draft.demandImports;
-      if (
-        demandImports &&
-        !mpsLocalDraftSchema.shape.demandImports.safeParse(demandImports).success
-      )
-        throw Error('导入记录超出本地草稿可保存范围，未应用本次修正。');
       update({
         adjustments,
-        ...(imported ? { demandImports } : {}),
         ...(shipping ? { shipment: shipping.state } : {}),
       });
     };
@@ -416,14 +395,16 @@ export function createProcessedDemand(
       };
     }, [batch.commit, applyBatch]);
     const readingQuantity = h('span', { className: 'dc-card-note' }, '读取中');
+    const quantityDisabled = (entry, value) =>
+      (value == null && demandInputsReading) ||
+      !months.includes(entry.month) ||
+      (entry.kind !== 'base-sku' &&
+        ((entry.kind !== 'national-sku' && Boolean(filters.search)) ||
+          Boolean(filters.base && !entry.base)));
     const controls = (entry, systemValue, value) => {
       if (value == null && demandInputsReading) return readingQuantity;
       const fixed = saved(entry);
-      const disabled =
-        !months.includes(entry.month) ||
-        (entry.kind !== 'base-sku' &&
-          ((entry.kind !== 'national-sku' && Boolean(filters.search)) ||
-            Boolean(filters.base && !entry.base)));
+      const disabled = quantityDisabled(entry, value);
       return h(
         'div',
         { className: 'wf-quantity-cell' },
@@ -436,7 +417,7 @@ export function createProcessedDemand(
           disabled,
           format: number,
           editFormat: (value) => String(Math.round(value)),
-          title: '留空恢复人工导入，无导入时恢复系统值',
+          title: '清空手调值恢复需求列，人工导入仅作对比',
         }),
         fixed && h('small', null, '已调整'),
       );
@@ -551,24 +532,16 @@ export function createProcessedDemand(
     };
     const demandCell = (selected, metric) =>
       sourceCell(sourceSummary(selected.map((row) => row[metric])), demandInputsReading);
-    const prediction = (selected) => {
-      const imported = selected.filter((row) => row.importedDemand != null);
-      const comparable = imported.filter((row) => row.systemDemand != null);
-      return {
-        imported: imported.length
-          ? imported.reduce((total, row) => total + row.importedDemand, 0)
-          : null,
-        deviation: comparable.length
-          ? comparable.reduce((total, row) => total + row.importedDemand - row.systemDemand, 0)
-          : null,
-        coverage:
-          imported.length && imported.length < selected.length
-            ? `${imported.length}/${selected.length}项已导入`
-            : '',
-      };
+    const compareImports = react.useMemo(
+      () => createDemandComparison(draft.demandImports),
+      [draft.demandImports],
+    );
+    const prediction = (selected, entry) => {
+      if (entry && !entry.base && filters.base)
+        return { imported: null, deviation: null, coverage: '' };
+      return compareImports(selected, entry ? !entry.base : !filters.base);
     };
-    const importedCell = (selected) => {
-      const values = prediction(selected);
+    const importedCell = (values) => {
       return h(
         'div',
         { className: 'wf-source-value' },
@@ -576,30 +549,29 @@ export function createProcessedDemand(
         values.coverage && h('small', null, values.coverage),
       );
     };
-    const deviationCell = (selected) => {
-      const value = prediction(selected).deviation;
+    const deviationCell = ({ deviation: value }) => {
       return value == null ? '' : `${value > 0 ? '+' : ''}${number(value)}`;
     };
-    const predictionColumns = (month, index) => [
-      `M+${index + 1} ${month} 人工导入`,
-      `M+${index + 1} ${month} 预测偏差`,
-      `M+${index + 1} ${month} 最终预测（可调整）`,
+    const predictionColumns = (month) => [
+      `${displayMonth(month)} 人工导入`,
+      `${displayMonth(month)} 预测偏差`,
+      `${displayMonth(month)} 最终预测（可调整）`,
     ];
     const summaryColumns = [
       '大类',
       ...budgetColumns,
       shipmentLabel,
-      `M+1 ${months[0]} 销售提报总量`,
+      `${displayMonth(months[0])} 销售提报总量`,
       ...months
         .slice(0, 2)
-        .flatMap((month, index) => [
-          `M+${index + 1} ${month} 模型预测`,
-          `M+${index + 1} ${month} 有效需求`,
-          ...predictionColumns(month, index),
+        .flatMap((month) => [
+          `${displayMonth(month)} 模型预测`,
+          `${displayMonth(month)} 有效需求`,
+          ...predictionColumns(month),
         ]),
-      `M+3 ${months[2]} 需求`,
-      ...predictionColumns(months[2], 2),
-      `M+4 ${result.months[3]} 库存参考`,
+      `${displayMonth(months[2])} 需求`,
+      ...predictionColumns(months[2]),
+      `${displayMonth(result.months[3])} 库存参考`,
       '调整备注',
     ];
     const firstMonthByCategory = react.useMemo(
@@ -656,28 +628,33 @@ export function createProcessedDemand(
       return sourceSummary(matching.map((row) => row.quantity));
     };
     const summaryRows = categorySummaries.map(({ category, compare, report }) => {
+      const editorRow = `summary:${category}`;
       const demand = (month) => {
         const selected = selectedMonthRows(category, month);
         if (category === null) return demandCell(selected, 'demand');
         return controls(
-          { kind: 'category-total', category, month, editorRow: `summary:${category}` },
+          { kind: 'category-total', category, month, editorRow },
           sum(selected, 'systemDemand'),
           sum(selected, 'demand'),
         );
       };
       return [
         category ?? '全国',
+        ...(batch.active
+          ? [category === null ? '' : h(RowReason, { batch, row: editorRow, label: category })]
+          : []),
         ...budgetCells(categoryBudget(category)),
         comparison(compare?.shipment),
         sourceCell(report, planQuantityReading),
         ...months.slice(0, 3).flatMap((month, index) => {
           const selected = selectedMonthRows(category, month);
           const quantity = forecastQuantity(compare?.forecast[month]);
+          const values = prediction(selected);
           return [
             ...(index < 2 ? [quantity === null ? '' : number(quantity)] : []),
             sourceCell(confirmedDemand(category, month, selected), demandInputsReading),
-            importedCell(selected),
-            deviationCell(selected),
+            importedCell(values),
+            deviationCell(values),
             demand(month),
           ];
         }),
@@ -693,7 +670,7 @@ export function createProcessedDemand(
                   .reverse()
                   .find((item) => item.kind === 'category-total' && item.category === category)
                   ?.remark ?? '',
-              meta: { kind: 'category-remark', category },
+              meta: { kind: 'category-remark', category, editorRow },
               textual: true,
               placeholder: '未填写',
             }),
@@ -718,16 +695,14 @@ export function createProcessedDemand(
           [...full, ...current].map((row) => [productKey(row.base, row.code), row]),
         ).values(),
       ];
-      const first = identities;
       const shipment = identities.map((row) =>
         indexed.shipment.get(productKey(row.base, row.code)),
       );
       return {
         full,
-        first,
         identities,
-        report: sourceSummary(first.map((row) => row.reportQuantity)),
-        history: sourceSummary(first.map((row) => row.historyQuantity)),
+        report: sourceSummary(identities.map((row) => row.reportQuantity)),
+        history: sourceSummary(identities.map((row) => row.historyQuantity)),
         shipmentEffective: sourceSummary(shipment.map((row) => row?.fin ?? null)),
         forecasts: months.slice(0, 2).map((month) =>
           sourceSummary(
@@ -760,14 +735,11 @@ export function createProcessedDemand(
           : '全国 / 基地 / 大类 / 物料组 / SKU',
       ...budgetColumns,
       `${shipmentLabel}${shipmentClosed ? '' : '（可调整）'}`,
-      `M+1 ${months[0]} 计划提报`,
+      `${displayMonth(months[0])} 计划提报`,
       ...months
         .slice(0, 3)
-        .flatMap((month, index) => [
-          `M+${index + 1} ${month} 需求`,
-          ...predictionColumns(month, index),
-        ]),
-      `M+4 ${months[3]} 库存参考（可调整）`,
+        .flatMap((month) => [`${displayMonth(month)} 需求`, ...predictionColumns(month)]),
+      `${displayMonth(months[3])} 库存参考（可调整）`,
     ];
     const isExpanded = (key) => Boolean(filters.search) || expanded.has(key);
     const orderedEntries = (showAll) => {
@@ -787,6 +759,8 @@ export function createProcessedDemand(
         ...roots.filter((entry) => entry.base).flatMap((entry) => collect([entry])),
       ];
     };
+    const editableRows = new Set();
+    const fixedReasonRows = new Set();
     const detailRows = orderedEntries(false).map(({ entry, depth }) => {
       const key = nodeKey(entry);
       const data = nodeData(entry);
@@ -795,7 +769,40 @@ export function createProcessedDemand(
       const currentShipment =
         data.shipmentEffective.quantity ??
         (shipmentClosed ? data.shipmentEffective.knownQuantity : null);
-      const processRow = data.first[0] ?? data.full[0];
+      const processRow =
+        entry.kind === 'base-sku' &&
+        (data.full.find((row) => row.month === months[0]) ?? data.full[0]);
+      const editingKind =
+        entry.kind === 'base-category'
+          ? 'category-total'
+          : ['base-group', 'national-group'].includes(entry.kind)
+            ? 'group-total'
+            : entry.kind === 'national-sku'
+              ? 'national-sku'
+              : entry.kind === 'base-sku'
+                ? 'base-sku'
+                : null;
+      const shipmentDisabled =
+        shipmentClosed ||
+        !entry.base ||
+        currentShipment == null ||
+        !shipmentSnapshot?.prepareForecast;
+      const monthly = months.map((month) => {
+        const selected = data.full.filter((row) => row.month === month);
+        return {
+          month,
+          selected,
+          value: sum(selected, 'demand'),
+          adjustment: editingKind && { ...entry, kind: editingKind, month, editorRow: key },
+        };
+      });
+      const editable =
+        batch.active &&
+        (!shipmentDisabled ||
+          monthly.some(
+            ({ adjustment, value }) => adjustment && !quantityDisabled(adjustment, value),
+          ));
+      if (editable) editableRows.add(key);
       const rendered = h(
         'tr',
         { key, className: `wf-demand-row wf-demand-level-${depth}` },
@@ -804,7 +811,7 @@ export function createProcessedDemand(
           { scope: 'row' },
           h(
             'div',
-            { className: 'wf-demand-identity', style: { paddingInlineStart: depth * 16 } },
+            { className: 'wf-demand-identity', style: { '--wf-demand-depth': depth } },
             children
               ? h(
                   'button',
@@ -834,20 +841,27 @@ export function createProcessedDemand(
                   { className: 'wf-demand-leaf' },
                   h(createTablePresentation(react).Tag, { row: entry, participants: data.full }),
                   h('span', null, name),
+                  processRow &&
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'wf-demand-explain',
+                        'aria-label': `运算过程 ${entry.base} ${entry.code} ${displayMonth(processRow.month)}`,
+                        'aria-haspopup': 'dialog',
+                        onClick: () => onExplain(processRow),
+                      },
+                      '运算过程',
+                    ),
                 ),
-            entry.kind === 'base-sku' &&
-              processRow &&
-              h(
-                'button',
-                {
-                  className: 'wf-demand-explain',
-                  'aria-label': `运算过程 ${entry.base} ${entry.code} ${processRow.month}`,
-                  onClick: () => onExplain(processRow, 'demand'),
-                },
-                '运算过程',
-              ),
           ),
         ),
+        batch.active &&
+          h(
+            'td',
+            { className: 'wf-demand-reason' },
+            editable && h(RowReason, { batch, row: key, label: label(entry) }),
+          ),
         ...budgetCells(entryBudget(entry)).map((value, index) =>
           h('td', { key: budgetColumns[index] }, value),
         ),
@@ -861,13 +875,10 @@ export function createProcessedDemand(
             value: currentShipment,
             meta: {
               kind: 'shipment',
+              editorRow: key,
               keys: data.identities.map((row) => productKey(row.base, row.code)),
             },
-            disabled:
-              shipmentClosed ||
-              !entry.base ||
-              currentShipment == null ||
-              !shipmentSnapshot?.prepareForecast,
+            disabled: shipmentDisabled,
             integer: true,
             min: null,
             format: number,
@@ -880,20 +891,8 @@ export function createProcessedDemand(
             h('small', { className: 'wf-source-status' }, sourceStatus(data.shipmentEffective)),
         ),
         h('td', null, sourceCell(data.report, planQuantityReading)),
-        ...months.flatMap((month, index) => {
-          const selected = data.full.filter((row) => row.month === month);
-          const value = sum(selected, 'demand');
-          const system = sum(selected, 'systemDemand');
-          const editingKind =
-            entry.kind === 'base-category'
-              ? 'category-total'
-              : ['base-group', 'national-group'].includes(entry.kind)
-                ? 'group-total'
-                : entry.kind === 'national-sku'
-                  ? 'national-sku'
-                  : entry.kind === 'base-sku'
-                    ? 'base-sku'
-                    : null;
+        ...monthly.flatMap(({ month, selected, value, adjustment }, index) => {
+          const values = prediction(selected, entry);
           return [
             ...(index < 3
               ? [
@@ -903,15 +902,15 @@ export function createProcessedDemand(
                     demandCell(selected, 'systemDemand'),
                     forecastReference(data.forecasts[index]),
                   ),
-                  h('td', { key: `${month}-import` }, importedCell(selected)),
-                  h('td', { key: `${month}-deviation` }, deviationCell(selected)),
+                  h('td', { key: `${month}-import` }, importedCell(values)),
+                  h('td', { key: `${month}-deviation` }, deviationCell(values)),
                 ]
               : []),
             h(
               'td',
               { key: month },
-              editingKind
-                ? controls({ ...entry, kind: editingKind, month, editorRow: key }, system, value)
+              adjustment
+                ? controls(adjustment, sum(selected, 'systemDemand'), value)
                 : demandCell(selected, 'demand'),
               index === 3 && forecastReference(data.forecasts[index]),
             ),
@@ -931,6 +930,7 @@ export function createProcessedDemand(
         'tr',
         { key: 'scope-total', className: 'wf-demand-row wf-demand-total' },
         h('th', { scope: 'row' }, scopeLabel),
+        batch.active && h('td', { className: 'wf-demand-reason' }),
         ...budgetCells(scopeLabel === '全国合计' ? (budget ?? null) : undefined).map(
           (value, index) => h('td', { key: budgetColumns[index] }, value),
         ),
@@ -938,6 +938,7 @@ export function createProcessedDemand(
         h('td', null, sourceCell(total.report, planQuantityReading)),
         ...months.flatMap((month, index) => {
           const selected = rows.filter((row) => row.month === month);
+          const values = prediction(selected);
           return [
             ...(index < 3
               ? [
@@ -947,8 +948,8 @@ export function createProcessedDemand(
                     demandCell(selected, 'systemDemand'),
                     forecastReference(total.forecasts[index]),
                   ),
-                  h('td', { key: `${month}-import` }, importedCell(selected)),
-                  h('td', { key: `${month}-deviation` }, deviationCell(selected)),
+                  h('td', { key: `${month}-import` }, importedCell(values)),
+                  h('td', { key: `${month}-deviation` }, deviationCell(values)),
                 ]
               : []),
             h('td', { key: month }, demandCell(selected, 'demand')),
@@ -1035,6 +1036,10 @@ export function createProcessedDemand(
         '原始历史数量',
       ];
       const context = { 评估版本: draft.name, 评估月份: draft.month };
+      const comparisonFields = (selected, entry) => {
+        const { imported, coverage, deviation } = prediction(selected, entry);
+        return { 人工导入: imported, 导入覆盖: coverage, 预测偏差: deviation };
+      };
       const leaf = (row) => ({
         ...context,
         [shipmentLabel]: indexed.shipment.get(productKey(row.base, row.code))?.fin ?? null,
@@ -1055,11 +1060,7 @@ export function createProcessedDemand(
         产品名称: row.name || productName(row),
         粒度: '基地SKU',
         系统需求数量: row.systemDemand,
-        人工导入: row.importedDemand,
-        预测偏差:
-          row.importedDemand == null || row.systemDemand == null
-            ? null
-            : row.importedDemand - row.systemDemand,
+        ...comparisonFields([row], row),
         最终预测: row.demand,
         人工修正状态: row.quantityAdjusted ? '有效人工修正' : '系统值',
         调整原因: row.quantityAdjusted
@@ -1093,9 +1094,7 @@ export function createProcessedDemand(
               模型预测已知小计: model?.knownQuantity,
               模型预测待补数: model?.missing,
               系统需求数量: sum(selected, 'systemDemand'),
-              人工导入: prediction(selected).imported,
-              导入覆盖: prediction(selected).coverage,
-              预测偏差: prediction(selected).deviation,
+              ...comparisonFields(selected),
               最终预测: demand.quantity ?? demand.knownQuantity,
               有效需求数量: demand.quantity,
               有效需求已知小计: demand.knownQuantity,
@@ -1136,9 +1135,7 @@ export function createProcessedDemand(
                 计算用历史数量: data.history.quantity,
                 历史期间: `${result.comparisonSources.historyPeriod.start}至${result.comparisonSources.historyPeriod.end}`,
                 系统需求数量: sum(selected, 'systemDemand'),
-                人工导入: prediction(selected).imported,
-                导入覆盖: prediction(selected).coverage,
-                预测偏差: prediction(selected).deviation,
+                ...comparisonFields(selected, entry),
                 最终预测: demand.quantity ?? demand.knownQuantity,
                 有效需求数量: demand.quantity,
                 有效需求已知小计: demand.knownQuantity,
@@ -1174,6 +1171,7 @@ export function createProcessedDemand(
         'table',
         {
           className: 'wf-processed-table',
+          'data-editing': batch.active,
           'aria-label': '加工后的需求明细',
           style: { '--wf-demand-metric-columns': detailColumns.length - 1 },
         },
@@ -1183,9 +1181,11 @@ export function createProcessedDemand(
           h(
             'tr',
             null,
-            detailColumns.map((column) =>
-              h('th', { key: column, scope: 'col' }, periodHeader(column)),
-            ),
+            h('th', { scope: 'col' }, detailColumns[0]),
+            batch.active && h('th', { scope: 'col', className: 'wf-demand-reason' }, '调整原因'),
+            detailColumns
+              .slice(1)
+              .map((column) => h('th', { key: column, scope: 'col' }, periodHeader(column))),
           ),
         ),
         h('tbody', null, detailRows),
@@ -1195,12 +1195,12 @@ export function createProcessedDemand(
       const columns = [
         '评估版本',
         ...summaryColumns,
-        ...months.slice(0, 3).map((month) => month + ' 大类未分配需求'),
+        ...months.slice(0, 3).map((month) => displayMonth(month) + ' 大类未分配需求'),
         '本月预估发货完整性',
-        'M+1销售提报完整性',
-        'M+1模型完整性',
-        'M+2模型完整性',
-        ...months.slice(0, 3).map((month, index) => `M+${index + 1} ${month} 导入覆盖`),
+        `${displayMonth(months[0])} 销售提报完整性`,
+        `${displayMonth(months[0])} 模型完整性`,
+        `${displayMonth(months[1])} 模型完整性`,
+        ...months.slice(0, 3).map((month) => `${displayMonth(month)} 导入覆盖`),
       ];
       downloadCsv(
         `${draft.month}-大类需求总表.csv`,
@@ -1214,11 +1214,12 @@ export function createProcessedDemand(
             ...months.slice(0, 3).flatMap((month, index) => {
               const selected = selectedMonthRows(category, month);
               const confirmed = confirmedDemand(category, month, selected);
+              const comparison = prediction(selected);
               return [
                 ...(index < 2 ? [forecastQuantity(compare?.forecast[month])] : []),
                 confirmed.quantity ?? confirmed.knownQuantity,
-                prediction(selected).imported,
-                prediction(selected).deviation,
+                comparison.imported,
+                comparison.deviation,
                 sum(selected, 'demand'),
               ];
             }),
@@ -1233,14 +1234,14 @@ export function createProcessedDemand(
             ...Object.fromEntries(
               months
                 .slice(0, 3)
-                .map((month, index) => [
-                  `M+${index + 1} ${month} 导入覆盖`,
+                .map((month) => [
+                  `${displayMonth(month)} 导入覆盖`,
                   prediction(selectedMonthRows(category, month)).coverage,
                 ]),
             ),
             ...Object.fromEntries(
               months.slice(0, 3).map((month) => [
-                month + ' 大类未分配需求',
+                displayMonth(month) + ' 大类未分配需求',
                 filters.base || filters.search || filters.onlyMissing
                   ? null
                   : sum(
@@ -1261,10 +1262,11 @@ export function createProcessedDemand(
                 : compare?.shipment.knownQuantity != null
                   ? '已知小计'
                   : '缺项',
-            'M+1销售提报完整性': report.quantity != null ? '完整' : sourceStatus(report) || '缺项',
-            'M+1模型完整性':
+            [`${displayMonth(months[0])} 销售提报完整性`]:
+              report.quantity != null ? '完整' : sourceStatus(report) || '缺项',
+            [`${displayMonth(months[0])} 模型完整性`]:
               compare?.forecast[months[0]]?.quantity != null ? '完整' : '缺项或已知小计',
-            'M+2模型完整性':
+            [`${displayMonth(months[1])} 模型完整性`]:
               compare?.forecast[months[1]]?.quantity != null ? '完整' : '缺项或已知小计',
             ...Object.fromEntries(summaryColumns.map((column, index) => [column, values[index]])),
           };
@@ -1288,7 +1290,13 @@ export function createProcessedDemand(
               { className: 'wf-note' },
               '大类有效需求来自需求确认。部分需求尚未分配到单品，未分配量不参与排产，详见有效需求计算核对。',
             ),
-          table('大类需求总表', summaryColumns.map(periodHeader), summaryRows),
+          table(
+            '大类需求总表',
+            (batch.active ? ['大类', '调整原因', ...summaryColumns.slice(1)] : summaryColumns).map(
+              periodHeader,
+            ),
+            summaryRows,
+          ),
         ),
         h(
           'div',
@@ -1302,7 +1310,7 @@ export function createProcessedDemand(
           h(
             'p',
             null,
-            `${result.shipmentMonth}销售月度预算采用产销协同的全公司本币汇总金额，达成率为对应范围的未税实绩除以预算。全国树按 ${catalogMonth} 产品清单的大类、物料组和SKU展示。`,
+            `${displayMonth(result.shipmentMonth)}销售月度预算采用产销协同的全公司本币汇总金额，达成率为对应范围的未税实绩除以预算。全国树按 ${displayMonth(catalogMonth)} 产品清单的大类、物料组和SKU展示。`,
           ),
         ),
       ),
@@ -1336,7 +1344,7 @@ export function createProcessedDemand(
             h('option', { value: 'national' }, '全国汇总查看'),
             h('option', { value: 'all' }, '全国和基地'),
           ),
-          h(DemandAdjustmentUpload, { draft, result, batch, table, apply: applyBatch }),
+          h(DemandAdjustmentUpload, { draft, result, batch, table, update }),
           h(
             'button',
             { className: 'mps-download', onClick: exportScope, disabled: demandInputsReading },
@@ -1379,7 +1387,7 @@ export function createProcessedDemand(
                   }
                   return [
                     identity,
-                    { set: '调整', undo: '撤销', archive: '归档' }[item.action],
+                    { set: '调整', undo: '撤销', archive: '归档', import: '导入对比' }[item.action],
                     number(item.value),
                     item.reason,
                     item.remark ?? '',
@@ -1407,27 +1415,43 @@ export function createProcessedDemand(
             table(
               '当前固定数量',
               ['对象', '固定数量', '原因', '时间', '操作'],
-              fixedQuantities.map((item) => [
-                label({ ...item, name: productName(item) }),
-                number(item.quantity),
-                item.reason,
-                item.at,
-                h(
-                  'button',
-                  {
-                    'aria-label': `撤销固定数量 ${label(item)}`,
-                    disabled: !batch.active,
-                    onClick: () =>
-                      batch.stage(fieldKey(item), {
-                        label: label(item),
-                        text: '',
-                        meta: item,
-                        min: 0,
-                      }),
-                  },
-                  '撤销',
-                ),
-              ]),
+              fixedQuantities.map((item) => {
+                const row = nodeKey(item);
+                const needsReason =
+                  batch.active &&
+                  batch.pending[fieldKey(item)] &&
+                  batch.changedRows.has(row) &&
+                  !editableRows.has(row) &&
+                  !fixedReasonRows.has(row);
+                if (needsReason) fixedReasonRows.add(row);
+                return [
+                  label({ ...item, name: productName(item) }),
+                  number(item.quantity),
+                  item.reason,
+                  item.at,
+                  h(
+                    react.Fragment,
+                    null,
+                    h(
+                      'button',
+                      {
+                        'aria-label': `撤销固定数量 ${label(item)}`,
+                        disabled: !batch.active,
+                        onClick: () =>
+                          batch.stage(fieldKey(item), {
+                            label: label(item),
+                            text: '',
+                            meta: { ...item, editorRow: row },
+                            min: 0,
+                          }),
+                      },
+                      '撤销',
+                    ),
+                    needsReason &&
+                      h(RowReason, { batch, row, label: label({ ...item, month: undefined }) }),
+                  ),
+                ];
+              }),
             ),
         ),
     );

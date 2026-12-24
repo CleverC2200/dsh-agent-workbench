@@ -1,3 +1,4 @@
+import { displayMonth } from './month-display.js';
 import Decimal from 'decimal.js';
 import { reconcileDemandAmounts } from './amount-reconciliation.js';
 
@@ -31,7 +32,8 @@ export function createAmountReconciliation(react, { downloadCsv }) {
       覆盖情况: row.coverage,
       月初金额完整性: row.initial.amount !== null ? '完整' : '待补或已知小计',
       最终金额完整性: row.final.amount !== null ? '完整' : '待补或已知小计',
-      生成金额完整性: row.generatedAmount !== null ? '完整' : '待补或已知小计',
+      生成金额完整性:
+        row.generatedAmount === null ? '待补或已知小计' : row.estimated ? '完整（含估算）' : '完整',
       产品池覆盖: amounts.poolComplete ? '全国' : '范围内，全国覆盖未证明',
       提报金额来源状态:
         {
@@ -51,7 +53,7 @@ export function createAmountReconciliation(react, { downloadCsv }) {
       h(
         react.Fragment,
         null,
-        h('p', { className: 'wf-note' }, `${amounts.month} · 单位：万元。`),
+        h('p', { className: 'wf-note' }, `${displayMonth(amounts.month)} · 单位：万元。`),
         amounts.sourceError &&
           h('p', { role: 'status', className: 'wf-note' }, amounts.sourceError),
         amounts.excluded.count > 0 &&

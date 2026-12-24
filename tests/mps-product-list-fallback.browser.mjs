@@ -1,3 +1,4 @@
+import { displayMonth } from '../static/mps/source/month-display.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -74,7 +75,7 @@ test('产品清单回退贯通新建评估、锁月浏览、恢复与主动重�
         .selectOption(reference);
     await frame.getByRole('button', { name: '创建本地版本', exact: true }).click();
     await expect(products).toContainText('产品A');
-    await expect(products).toContainText(`目标 ${month}，实际采用 2026-11`);
+    await expect(products).toContainText(`目标 ${displayMonth(month)}，实际采用 26-11`);
   };
   await create('2026-12');
   await create('2027-01', 'local-2');
@@ -83,15 +84,15 @@ test('产品清单回退贯通新建评估、锁月浏览、恢复与主动重�
     .toEqual({ targetMonth: '2027-01', adoptedMonth: '2026-11' });
   await workflowStep(frame, '主数据对应关系');
   const scope = frame.getByRole('region', { name: '产品范围对账', exact: true });
-  await expect(scope).toContainText('产品清单采用 2026-11（目标 2027-01）');
+  await expect(scope).toContainText('产品清单采用 26-11（目标 27-1）');
   await expect(scope).not.toContainText('未证明同期间');
   await workflowStep(frame, '需求确认');
   filled = true;
   await openMpsProductDetails(frame);
   await frame.getByRole('button', { name: '查看源表', exact: true }).click();
   const source = frame.getByRole('dialog', { name: '月主计划数据源', exact: true });
-  await expect(source).toContainText('评估目标 2027-01，实际采用 2026-11');
-  await expect(source).not.toContainText('统计月 2026-11');
+  await expect(source).toContainText('评估目标 27-1，实际采用 26-11');
+  await expect(source).not.toContainText('统计月 26-11');
   await source.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(source).toContainText('产品A');
   await expect(source).not.toContainText('产品B');
@@ -134,20 +135,20 @@ test('产品清单回退贯通新建评估、锁月浏览、恢复与主动重�
   await expect(monthPanel).toBeHidden();
   await expect(monthField).toHaveValue('2026-12');
   await frame.getByRole('button', { name: '查看源表', exact: true }).click();
-  await expect(source).toContainText('预览目标 2026-12');
-  await expect(source).toContainText('评估已采用 2026-11');
+  await expect(source).toContainText('预览目标 26-12');
+  await expect(source).toContainText('评估已采用 26-11');
   await expect(source).toContainText('产品B');
   await source.getByRole('button', { name: '关闭弹窗', exact: true }).click();
   await products.getByRole('button', { name: '同步产品', exact: true }).click();
   await expect(products).toContainText('产品B');
   await expect(products.getByLabel('产品统计期', { exact: true })).toHaveValue('2026-12');
-  await expect(products).not.toContainText('目标 2026-12，实际采用 2026-12');
+  await expect(products).not.toContainText('目标 26-12，实际采用 26-12');
   failed = true;
   await products.getByLabel('产品统计期', { exact: true }).fill('2026-10');
   await products.getByRole('button', { name: '同步产品', exact: true }).click();
   await expect(products.getByRole('alert')).toContainText('数据读取失败');
   await expect(products).toContainText('产品B');
-  await expect(products).toContainText('待同步 2026-10，当前显示上次同步的清单');
+  await expect(products).toContainText('待同步 26-10，当前显示上次同步的清单');
   assert.deepEqual(await page.evaluate(() => window.readView().localDrafts.drafts[0]), old);
   assert.equal(await page.evaluate(() => window.peerDraft), '历史草稿，请保留。');
 });
@@ -184,7 +185,7 @@ test('产品数据源翻页固定采用月和配置，零源记录与过滤后�
   await expect(products).toContainText('产品A0');
   await products.getByLabel('产品统计期', { exact: true }).fill('2027-01');
   await products.getByRole('button', { name: '同步产品', exact: true }).click();
-  await expect(products).toContainText('2026-12 至 2027-01 无产品清单');
+  await expect(products).toContainText('26-12 至 27-1 无产品清单');
   const periodCalls = calls.filter((call) => call.queryId === 'products.period').length;
   await frame.getByRole('button', { name: '查看源表', exact: true }).click();
   const source = frame.getByRole('dialog', { name: '月主计划数据源', exact: true });
@@ -200,7 +201,7 @@ test('产品数据源翻页固定采用月和配置，零源记录与过滤后�
   await source.getByRole('button', { name: '关闭弹窗', exact: true }).click();
   mode = 'none';
   await products.getByRole('button', { name: '同步产品', exact: true }).click();
-  await expect(products).toContainText('目标 2027-01，无可用产品清单');
+  await expect(products).toContainText('目标 27-1，无可用产品清单');
   await expect(products.getByRole('alert')).toHaveCount(0);
   await frame.getByRole('button', { name: '查看源表', exact: true }).click();
   await expect(source).toContainText('无可用产品清单');
@@ -212,8 +213,8 @@ test('产品数据源翻页固定采用月和配置，零源记录与过滤后�
   await expect(products).not.toContainText('无可用产品清单');
   await expect(products).not.toContainText('产品Z');
   await frame.getByRole('button', { name: '查看源表', exact: true }).click();
-  await expect(source).toContainText('统计月 2027-01');
-  await expect(source).not.toContainText('评估目标 2027-01，实际采用 2027-01');
+  await expect(source).toContainText('统计月 27-1');
+  await expect(source).not.toContainText('评估目标 27-1，实际采用 27-1');
 });
 
 test('新评估首次读取中断后重开仍保存成功采用月份，历史无来源字段保持不变', async (t) => {
@@ -258,7 +259,7 @@ test('新评估首次读取中断后重开仍保存成功采用月份，历史�
   );
   gate.resolve();
   await openMpsProductDetails(frame);
-  await expect(products).toContainText('目标 2026-12，实际采用 2026-11');
+  await expect(products).toContainText('目标 26-12，实际采用 26-11');
   await expect
     .poll(() => page.evaluate(() => window.readView().localDrafts.drafts.at(-1).productPeriod))
     .toEqual({ targetMonth: '2026-12', adoptedMonth: '2026-11' });

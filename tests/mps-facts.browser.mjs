@@ -406,7 +406,7 @@ test('truncated facts are rejected and a late historical period cannot overwrite
   await expect(history.getByLabel('历史同期', { exact: true })).toHaveValue('2');
   await expect(history).toContainText('发货数量：7件');
   await history.getByRole('button', { name: '预览当前明细' }).click();
-  await expect(frame.getByRole('dialog')).toContainText('2024');
+  await expect(frame.getByRole('dialog')).toContainText('24-11');
 });
 
 test('monthly shipment denial does not replace the independently read previous fiscal year', async (t) => {
@@ -561,7 +561,7 @@ test('an annual-source denial is visible for its complete fiscal scope while sal
   }
   const diagnostics = frame.getByRole('region', { name: '逐期来源诊断', exact: true });
   await expect(
-    diagnostics.getByRole('row').filter({ hasText: '上一财年发货' }).filter({ hasText: '2026-11' }),
+    diagnostics.getByRole('row').filter({ hasText: '上一财年发货' }).filter({ hasText: '26-11' }),
   ).toContainText('暂无数据权限');
 });
 
@@ -601,9 +601,9 @@ test('source diagnostics use current plan-rate rows and full-year history for co
       .getByRole('row')
       .filter({ hasText: source })
       .filter({ has: frame.getByRole('cell', { name: new RegExp('^' + month) }) });
-  await expect(row('销售提报占比', '2026-10').getByRole('cell')).toHaveText([
+  await expect(row('销售提报占比', '26-10').getByRole('cell')).toHaveText([
     '销售提报占比',
-    '2026-10',
+    '26-10',
     '成功有记录',
     '4',
     '2',
@@ -614,8 +614,8 @@ test('source diagnostics use current plan-rate rows and full-year history for co
     '—',
     '明细',
   ]);
-  await expect(row('销售提报占比', '2026-12')).toContainText('成功空集');
-  await expect(row('上一财年发货', '2026-11')).toContainText('2025-07-01至2026-06-30');
+  await expect(row('销售提报占比', '26-12')).toContainText('成功空集');
+  await expect(row('上一财年发货', '26-11')).toContainText('2025-07-01至2026-06-30');
   await expect(diagnostics.getByText('逐期来源诊断', { exact: true })).toHaveCount(0);
   const exportButton = diagnostics
     .locator('summary + .mps-download')
@@ -630,7 +630,7 @@ test('source diagnostics use current plan-rate rows and full-year history for co
   await exportButton.click();
   const csv = await mpsDownloadText(await (await download).path());
   assert.match(csv, /销售提报占比,2026-12,成功空集,0,0,0\/2,0,0,0/);
-  await row('销售提报占比', '2026-10').getByRole('button', { name: '明细', exact: true }).click();
+  await row('销售提报占比', '26-10').getByRole('button', { name: '明细', exact: true }).click();
   const dialog = frame.getByRole('dialog');
   await expect(dialog).toContainText('OUTSIDE');
   await expect(dialog).toContainText('缺业务键');
@@ -660,7 +660,7 @@ test('source detail joins product classifications and shows matched rows before 
     .getByRole('region', { name: '逐期来源诊断', exact: true })
     .getByRole('row')
     .filter({ hasText: '销售提报占比' })
-    .filter({ hasText: '2026-10' })
+    .filter({ hasText: '26-10' })
     .getByRole('button', { name: '明细', exact: true })
     .click();
   const dialog = frame.getByRole('dialog');
@@ -706,18 +706,18 @@ test('batched plan loading and separate fiscal-year failure or partial emptiness
       .getByRole('row')
       .filter({ hasText: source })
       .filter({ has: frame.getByRole('cell', { name: new RegExp('^' + month) }) });
-  await expect(row('销售提报占比', '2027-07')).toContainText('读取中');
+  await expect(row('销售提报占比', '27-7')).toContainText('读取中');
   await expect(julyPlan).toHaveText('读取中');
   await expect(julyDemand).toHaveText('读取中');
-  await expect(row('上一财年发货', '2027-06')).toContainText('暂无数据权限');
-  await expect(row('上一财年发货', '2027-07')).toContainText('暂无数据权限');
-  await expect(row('上一财年发货', '2027-07')).toContainText('2025-07-01至2026-06-30');
-  await expect(row('上一财年发货', '2027-07').getByRole('cell').nth(3)).toHaveText('—');
+  await expect(row('上一财年发货', '27-6')).toContainText('暂无数据权限');
+  await expect(row('上一财年发货', '27-7')).toContainText('暂无数据权限');
+  await expect(row('上一财年发货', '27-7')).toContainText('2025-07-01至2026-06-30');
+  await expect(row('上一财年发货', '27-7').getByRole('cell').nth(3)).toHaveText('—');
   await expect
     .poll(() => Object.keys(contexts.at(-1)?.parts ?? {}).sort())
     .toEqual(['navigation', 'process']);
   release();
-  await expect(row('销售提报占比', '2027-07')).toContainText('成功空集');
+  await expect(row('销售提报占比', '27-7')).toContainText('成功空集');
   await expect(julyPlan).toHaveText('10');
   await expect(julyDemand).toContainText('待补');
 });
@@ -786,7 +786,7 @@ test('history diagnostics retain complete quantity coverage when only income is 
   const october = diagnostics
     .getByRole('row')
     .filter({ hasText: '上一财年发货' })
-    .filter({ hasText: '2026-10' });
+    .filter({ hasText: '26-10' });
   await expect(october.getByRole('cell').nth(3)).toHaveText('3');
   await expect(october.getByRole('cell').nth(5)).toHaveText('2/3');
   await expect(october.getByRole('cell').nth(6)).toHaveText('1');

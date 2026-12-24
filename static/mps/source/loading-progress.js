@@ -1,3 +1,4 @@
+import { displayMonth } from './month-display.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { canonicalBaseName } from './relations.js';
 import { previousFiscalYear } from 'dsh-agent-manage/mps-compute/workflow';
@@ -60,7 +61,7 @@ export function demandLoadingItems(draft, shipment, groups, retry) {
         ...loadingItem(
           '产品清单',
           { status: 'missing' },
-          `原采用月 ${productMonth} 未返回产品，请核对产品统计期后再同步。`,
+          `原采用月 ${displayMonth(productMonth)} 未返回产品，请核对产品统计期后再同步。`,
           retry.reviewProductPeriod,
           '核对产品统计期',
         ),
@@ -71,7 +72,7 @@ export function demandLoadingItems(draft, shipment, groups, retry) {
         products,
         !isReading(products) && products.status !== 'failed'
           ? [
-              productMonth,
+              displayMonth(productMonth),
               draft.products.length
                 ? countRows(draft.products.length, '产品记录')
                 : '本期未返回记录',
@@ -102,8 +103,8 @@ export function demandLoadingItems(draft, shipment, groups, retry) {
       '销售提报',
       draft.files.report ? local : report,
       !isReading(report) && report.status === 'ready'
-        ? `${draft.month} · ${countRows(report.metadata?.total ?? draft.report.filter((row) => row['月份'] === draft.month).length)}`
-        : `先读取 ${draft.month} 的提报数量`,
+        ? `${displayMonth(draft.month)} · ${countRows(report.metadata?.total ?? draft.report.filter((row) => row['月份'] === draft.month).length)}`
+        : `先读取 ${displayMonth(draft.month)} 的提报数量`,
       retry.report,
     ),
     loadingItem(

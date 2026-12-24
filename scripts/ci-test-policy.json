@@ -128,6 +128,9 @@
       "pattern": "^(?:static/mps/|scripts/(?:mps-compute-build|build-static-authors|static-author-provenance)\\.mjs$)",
       "tests": [
         "tests/mps-*.browser.mjs",
+        "tests/mps-demand-row-reason.test.mjs",
+        "tests/mps-demand-comparison.test.mjs",
+        "tests/mps-month-display.test.mjs",
         "tests/mps-relations.test.mjs",
         "tests/mps-workflow-inputs.test.mjs",
         "tests/mps-source-tables.test.mjs",
