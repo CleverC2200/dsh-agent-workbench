@@ -1,3 +1,4 @@
+import { displayMonth } from './month-display.js';
 import { renderTablePagination } from './report-page.js';
 import { readMasterPage, resolveProductPeriod, sourceNames } from './master-data.js';
 import { canonicalBaseName, excludedCategory } from './relations.js';
@@ -189,13 +190,13 @@ export function createMasterData(react, { Dialog, table, downloadCsv, useMpsPart
           'p',
           {},
           preview
-            ? `预览目标 ${productMonth}，评估已采用 ${productPeriod?.adoptedMonth ?? '未同步'}`
-            : `评估目标 ${productPeriod.targetMonth}，实际采用 ${productPeriod.adoptedMonth ?? '无可用产品清单'}`,
+            ? `预览目标 ${displayMonth(productMonth)}，评估已采用 ${displayMonth(productPeriod?.adoptedMonth ?? '未同步')}`
+            : `评估目标 ${displayMonth(productPeriod.targetMonth)}，实际采用 ${displayMonth(productPeriod.adoptedMonth ?? '无可用产品清单')}`,
         ),
       ['products', 'annual', 'transfers'].includes(kind) &&
         sourceMonth &&
         (!showProductPeriod || (preview && sourceMonth !== productMonth)) &&
-        h('p', {}, `统计月 ${sourceMonth}`),
+        h('p', {}, `统计月 ${displayMonth(sourceMonth)}`),
       kind === 'products' &&
         !state.busy &&
         !state.error &&

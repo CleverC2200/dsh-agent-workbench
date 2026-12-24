@@ -23,7 +23,7 @@ const sourceRow = z.partialRecord(
   z.union([text, numeric]),
 );
 export const mpsProductRowLimit = 10000;
-export const mpsDemandImportLimit = mpsProductRowLimit * 3;
+export const mpsDemandImportLimit = mpsProductRowLimit * 4 * 2;
 export const mpsQuantityAdjustmentLimit = 10000 + mpsProductRowLimit * 4;
 export const mpsAdjustmentHistoryLimit = 10000 + mpsProductRowLimit * 4 * 2;
 const input = z.strictObject({ file: text, rows: z.array(sourceRow).max(mpsProductRowLimit) });
@@ -54,7 +54,7 @@ const quantityAdjustment = z.discriminatedUnion('kind', [
 const adjustmentHistory = z.strictObject({
   kind: z.enum(['categoryDemand', 'shares', 'quantities']),
   key: text,
-  action: z.enum(['set', 'undo', 'archive']),
+  action: z.enum(['set', 'undo', 'archive', 'import']),
   archivedAt: z.iso.datetime().optional(),
   remark: text.optional(),
   value: numeric.nullable(),
@@ -147,6 +147,7 @@ export const mpsLocalDraftSchema = z.strictObject({
     forecast: input.optional(),
     history: input.optional(),
   }),
+  demandImportMode: z.literal('comparison').optional(),
   demandImports: z
     .array(
       z.strictObject({

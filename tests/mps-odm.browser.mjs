@@ -151,7 +151,7 @@ test('第6步各产能表与下载把ODM需求单独汇总于表尾，收货与�
   const arrivalIndex = await arrivalColumn.evaluate((header) => header.cellIndex);
   const national = balance
     .getByRole('row')
-    .filter({ hasText: /2026-12.*全国/ })
+    .filter({ hasText: /26-12.*全国/ })
     .first();
   await expect(national.getByRole('cell').nth(arrivalIndex)).toHaveText('190');
 });

@@ -1,3 +1,4 @@
+import { displayMonth } from '../static/mps/source/month-display.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -73,7 +74,7 @@ async function setup(t, delisted = false) {
   };
 }
 
-test('需求导入保留系统列和导入原值，最终预测立即采用并支持再导入后手调', async (t) => {
+test('需求导入只作对比，再导入保留手调，撤销后回到需求列', async (t) => {
   const { page, frame, month, view } = await setup(t);
   const heading = view
     .getByRole('region', { name: '加工后的需求', exact: true })
@@ -99,15 +100,18 @@ test('需求导入保留系统列和导入原值，最终预测立即采用并�
   const summary = view.getByRole('table', { name: '大类需求总表', exact: true });
   const detail = view.getByRole('table', { name: '加工后的需求明细', exact: true });
   await expect(
-    summary.getByRole('columnheader', { name: `M+1 ${month} 人工导入`, exact: true }),
+    summary.getByRole('columnheader', { name: `${displayMonth(month)} 人工导入`, exact: true }),
   ).toHaveCount(1);
   await expect(
-    detail.getByRole('columnheader', { name: `M+1 ${month} 最终预测（可调整）`, exact: true }),
+    detail.getByRole('columnheader', {
+      name: `${displayMonth(month)} 最终预测（可调整）`,
+      exact: true,
+    }),
   ).toHaveCount(1);
   await upload(frame, '选择需求修正CSV', `${columns}\n郑州,A,${month},130,销售变化,`);
   await frame.getByRole('button', { name: '确认应用修正', exact: true }).click();
   await expect.poll(async () => (await draft(page)).demandImports?.[0]?.quantity).toBe(130);
-  await expect(summary).toContainText('1/3项已导入');
+  await expect(detail).toContainText('1/2项已导入');
   const download = async () => {
     const pending = page.waitForEvent('download');
     await view.getByRole('button', { name: '下载当前范围需求', exact: true }).click();
@@ -124,7 +128,7 @@ test('需求导入保留系统列和导入原值，最终预测立即采用并�
       row['月份'] === month,
   );
   assert.equal(Number(leaf['人工导入']), 130);
-  assert.equal(Number(leaf['最终预测']), 130);
+  assert.equal(leaf['最终预测'], leaf['系统需求数量']);
   assert.equal(
     leaf['预测偏差'],
     leaf['系统需求数量'] === '' ? '' : 130 - Number(leaf['系统需求数量']),
@@ -135,7 +139,7 @@ test('需求导入保留系统列和导入原值，最终预测立即采用并�
   await view.getByLabel('搜索当前步骤').fill('产品甲');
   await frame.getByRole('button', { name: '调整', exact: true }).click();
   await view.getByLabel(`汤圆 G1 A 郑州 ${month} 需求数量`, { exact: true }).fill('140');
-  await frame.getByLabel('批量调整原因', { exact: true }).selectOption('数据纠错');
+  await view.getByLabel('汤圆 G1 A 郑州 调整原因', { exact: true }).selectOption('数据纠错');
   await frame.getByRole('button', { name: '保存调整', exact: true }).click();
   rows = await download();
   leaf = rows.find(
@@ -150,10 +154,13 @@ test('需求导入保留系统列和导入原值，最终预测立即采用并�
   assert.equal((await draft(page)).demandImports[0].quantity, 0);
   await upload(frame, '选择需求修正CSV', `${columns}\n郑州,A,${month},0,销售变化,`);
   await frame.getByRole('button', { name: '确认应用修正', exact: true }).click();
-  await expect.poll(async () => (await draft(page)).adjustments.quantities[0]?.quantity).toBe(0);
+  await expect
+    .poll(async () => (await draft(page)).adjustments.history.at(-1).action)
+    .toBe('import');
+  assert.equal((await draft(page)).adjustments.quantities[0].quantity, 140);
   await frame.getByRole('button', { name: '调整', exact: true }).click();
   await view.getByLabel(`汤圆 G1 A 郑州 ${month} 需求数量`, { exact: true }).fill('');
-  await frame.getByLabel('批量调整原因', { exact: true }).selectOption('数据纠错');
+  await view.getByLabel('汤圆 G1 A 郑州 调整原因', { exact: true }).selectOption('数据纠错');
   await frame.getByRole('button', { name: '保存调整', exact: true }).click();
   rows = await download();
   leaf = rows.find(
@@ -163,12 +170,14 @@ test('需求导入保留系统列和导入原值，最终预测立即采用并�
       row['产品编码'] === 'A' &&
       row['月份'] === month,
   );
-  assert.equal(Number(leaf['最终预测']), 0);
+  assert.equal(leaf['最终预测'], leaf['系统需求数量']);
+  assert.equal(Number(leaf['人工导入']), 0);
+  assert.equal((await draft(page)).adjustments.history.at(-1).action, 'undo');
 });
 
-test('CSV预览不写入，点击确认仅改变基地SKU并保留系统依据、历史和第四月参考', async (t) => {
-  const { page, frame, month, view } = await setup(t);
-  const actions = frame.locator('.dc-adjustment-actions');
+test('CSV预览不写入，确认保留对比历史且不改变第四月参考和有效需求', async (t) => {
+  const { page, frame, month } = await setup(t);
+  const initialRows = await workflowExportRows(frame);
   const original = await draft(page);
   const referenceDate = new Date(`${month}-01T00:00:00Z`);
   referenceDate.setUTCMonth(referenceDate.getUTCMonth() + 3);
@@ -189,37 +198,55 @@ test('CSV预览不写入，点击确认仅改变基地SKU并保留系统依据�
   assert.deepEqual(await draft(page), original);
   await preview.getByRole('button', { name: '确认应用修正', exact: true }).click();
   await expect(preview).toHaveCount(0);
-  await expect.poll(async () => (await draft(page)).adjustments.quantities.length).toBe(2);
+  await expect.poll(async () => (await draft(page)).demandImports?.length).toBe(2);
   const saved = await draft(page);
-  assert.equal(saved.adjustments.quantities.length, 2);
-  assert.equal(saved.adjustments.quantities[0].quantity, 55.75);
-  assert.equal(saved.adjustments.quantities[1].reason, '其他：第四月库存参考');
-  assert.equal(saved.adjustments.history.length, 2);
+  assert.deepEqual(saved.adjustments.quantities, []);
+  assert.equal(saved.demandImports[0].quantity, 55.75);
+  assert.equal(saved.demandImports[1].quantity, 7);
+  assert.equal(saved.adjustments.history[1].reason, '其他：第四月库存参考');
+  assert.equal(saved.adjustments.history[0].reason, '销售变化');
   assert.deepEqual(saved.inputs, original.inputs);
-  const rows = await workflowExportRows(frame);
-  const selected = rows.find(
-    (row) => row['基地'] === '郑州' && row['产品编码'] === 'A' && row['月份'] === month,
-  );
-  assert.equal(Number(selected['需求数量']), 55.75);
-  assert.equal(selected['调整原因'], '销售变化');
-  assert.equal(
-    Number(
-      rows.find(
-        (row) => row['基地'] === '郑州' && row['产品编码'] === 'A' && row['月份'] === fourth,
-      )['需求数量'],
+  const planned = (rows) =>
+    rows
+      .filter((row) => row['产品编码'])
+      .map((row) => [row['月份'], row['基地'], row['产品编码'], row['需求数量'], row['调整原因']]);
+  assert.deepEqual(planned(await workflowExportRows(frame)), planned(initialRows));
+});
+
+test('中文 Windows CSV 按模板预览，格式错误与明细错误分别提示且不写入', async (t) => {
+  const { page, frame, month } = await setup(t);
+  const original = await draft(page);
+  const label = '选择需求修正CSV';
+  const preview = frame.getByRole('dialog', { name: '确认需求修正上传', exact: true });
+  const gbk = Buffer.concat([
+    Buffer.from(
+      'bbf9b5d82c534b552cd4c2b7dd2cd0ded5fdcafdc1bf2cb5f7d5fbd4add2f22ccbb5c3f70ad6a3d6dd2c412c',
+      'hex',
     ),
-    7,
-  );
-  await view.getByLabel('搜索当前步骤').fill('产品甲');
-  await actions.getByRole('button', { name: '调整', exact: true }).click();
-  await view.getByLabel(`汤圆 G1 A 郑州 ${month} 需求数量`, { exact: true }).fill('');
-  await actions.getByLabel('批量调整原因', { exact: true }).selectOption('数据纠错');
-  await actions.getByRole('button', { name: '保存调整', exact: true }).click();
-  await expect.poll(async () => (await draft(page)).adjustments.quantities.length).toBe(1);
-  const undone = await draft(page);
-  assert.equal(undone.adjustments.quantities.length, 1);
-  assert.equal(undone.adjustments.history.at(-1).action, 'undo');
-  assert.equal(undone.adjustments.history[0].reason, '销售变化');
+    Buffer.from(month),
+    Buffer.from('2c38302cb4d9cffabbeeb6af2cd2d1c8b7c8cf', 'hex'),
+  ]);
+  await upload(frame, label, gbk);
+  await expect(preview).toContainText('促销活动：已确认');
+  await preview.getByText('取消上传').click();
+  const valid = `${columns}\n郑州,A,${month},80,销售变化,`;
+  for (const [text, message] of [
+    [Buffer.from([0x50, 0x4b, 3, 4]), '工作簿'],
+    [Buffer.from([0xef, 0xbb, 0xbf, 0xff]), '编码'],
+    [valid.replaceAll(',', '\t'), '英文逗号'],
+    [valid.replaceAll(',', ';'), '英文逗号'],
+    [valid.replace('说明', '说明,'), '表头必须依模板排列'],
+    [valid.replace('郑州', '全国').replace(month, '2020-01'), '当前版本有效范围'],
+    [valid.replace(month, '2020-01'), month],
+  ]) {
+    await upload(frame, label, text);
+    await expect(frame.getByRole('alert').last()).toContainText(message);
+    await expect(preview).toHaveCount(0);
+    assert.deepEqual(await draft(page), original);
+  }
+  await upload(frame, label, Buffer.from('\uFEFF' + valid, 'utf16le'));
+  await expect(preview).toContainText('销售变化');
+  assert.deepEqual(await draft(page), original);
 });
 
 test('无效文件不覆盖有效修正，后选文件不会被先选文件的迟到读取替换', async (t) => {
@@ -227,7 +254,7 @@ test('无效文件不覆盖有效修正，后选文件不会被先选文件的�
   const valid = `${columns}\n郑州,A,${month},80,促销活动,已确认`;
   await upload(frame, '选择需求修正CSV', valid);
   await frame.getByRole('button', { name: '确认应用修正', exact: true }).click();
-  await expect.poll(async () => (await draft(page)).adjustments.quantities[0]?.quantity).toBe(80);
+  await expect.poll(async () => (await draft(page)).demandImports?.[0]?.quantity).toBe(80);
   const original = await draft(page);
   const invalid = [
     ['', '没有需求修正行'],
@@ -250,9 +277,9 @@ test('无效文件不覆盖有效修正，后选文件不会被先选文件的�
     assert.deepEqual(await draft(page), original);
   }
   await frame.locator('body').evaluate(() => {
-    const original = File.prototype.text;
-    File.prototype.text = function () {
-      File.prototype.text = original;
+    const original = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      File.prototype.arrayBuffer = original;
       return new Promise((resolve) => {
         window.releaseDemandUpload = () => original.call(this).then(resolve);
       });
@@ -343,15 +370,15 @@ test('完整三个月导入与再导入保留旧调整、第四月和完整历�
         throw failure;
       });
     const saved = await draft(page);
-    assert.equal(saved.demandImports.length, 17310);
-    assert.equal(saved.adjustments.quantities.length, 17312);
+    assert.equal(saved.demandImports.length, 17311);
+    assert.equal(saved.adjustments.quantities.length, 1);
     assert.equal(saved.adjustments.history.length, 1 + (iteration + 1) * 17311);
     assert.equal(
       saved.adjustments.quantities.find((row) => row.code === 'FULL1' && row.month === months[3])
         .quantity,
       7,
     );
-    assert.equal(saved.adjustments.quantities.find((row) => row.month === months[3]).quantity, 7);
+    assert.equal(saved.demandImports.find((row) => row.month === months[3]).quantity, 7);
     assert.equal(saved.demandImports.find((row) => row.code === 'FULL1').quantity, 0);
     assert.equal(saved.adjustments.history[0].reason, '旧历史保留');
   }
@@ -418,7 +445,7 @@ test('取消上传不写入，版本切换及恢复保留各自修正并丢弃�
   assert.equal((await draft(page)).adjustments.quantities.length, 0);
   await upload(frame, '选择需求修正CSV', valid);
   await frame.getByRole('button', { name: '确认应用修正', exact: true }).click();
-  await expect.poll(async () => (await draft(page)).adjustments.quantities[0]?.quantity).toBe(70);
+  await expect.poll(async () => (await draft(page)).demandImports?.[0]?.quantity).toBe(70);
   const first = await draft(page);
   await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
   await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
@@ -434,9 +461,9 @@ test('取消上传不写入，版本切换及恢复保留各自修正并丢弃�
   await expect.poll(async () => (await draft(page)).id).toBe(first.id);
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   await frame.locator('body').evaluate(() => {
-    const original = File.prototype.text;
-    File.prototype.text = function () {
-      File.prototype.text = original;
+    const original = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      File.prototype.arrayBuffer = original;
       return new Promise((resolve) => {
         window.releaseDemandUpload = () => original.call(this).then(resolve);
       });
@@ -470,13 +497,11 @@ test('下市品上传正需求只保留原值，其他基地及兄弟SKU继续�
   const before = await workflowExportRows(frame);
   await upload(frame, '选择需求修正CSV', `${columns}\n郑州,A,${month},88,库存调整,人工保留`);
   await frame.getByRole('button', { name: '确认应用修正', exact: true }).click();
-  await expect(report).toContainText('下市品人工修正按0');
-  await expect(report).toContainText('人工修正原值');
+  await expect(report).not.toContainText('下市品人工修正按0');
   await expect
     .poll(async () => {
       const saved = await draft(page);
-      return saved.adjustments.quantities.find((row) => row.base === '郑州' && row.code === 'A')
-        ?.quantity;
+      return saved.demandImports.find((row) => row.base === '郑州' && row.code === 'A')?.quantity;
     })
     .toBe(88);
   const saved = await draft(page);
@@ -487,32 +512,20 @@ test('下市品上传正需求只保留原值，其他基地及兄弟SKU继续�
   );
   assert.equal(Number(leaf['需求数量']), 0);
   assert.equal(leaf['下市品处理'], '需求、发货和补货按0');
-  assert.equal(Number(leaf['下市品人工修正原值']), 88);
+  assert.equal(leaf['下市品人工修正原值'], '');
+  assert.deepEqual(saved.adjustments.quantities, []);
   const unaffected = (rows) =>
     rows
       .filter((row) => row['产品编码'] && (row['基地'] !== '郑州' || row['产品编码'] !== 'A'))
       .map((row) => [row['基地'], row['产品编码'], row['月份'], row['需求数量']]);
   assert.deepEqual(unaffected(after), unaffected(before));
-  await expect(
-    view.getByRole('table', { name: '加工后的需求明细', exact: true }).locator('tbody tr').first(),
-  ).toContainText('60');
+  assert.deepEqual(
+    after.filter((r) => r['产品编码']).map((r) => r['需求数量']),
+    before.filter((r) => r['产品编码']).map((r) => r['需求数量']),
+  );
   await view.getByLabel('基地筛选', { exact: true }).selectOption('郑州');
   await view.getByLabel('月份筛选', { exact: true }).selectOption(month);
-  const downloading = page.waitForEvent('download');
-  await report.getByRole('button', { name: '下载下市品异常明细', exact: true }).click();
-  const text = await mpsDownloadText(await (await downloading).path());
-  const book = XLSX.read(text.replace(/^\uFEFF/, ''), { type: 'string', raw: true });
-  const rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: '' });
-  assert.ok(
-    rows.length > 0 && rows.every((row) => row['基地'] === '郑州' && row['月份'] === month),
-  );
-  assert.ok(
-    rows.some(
-      (row) =>
-        row['异常类别'] === '下市品人工修正按0' &&
-        Number(row['原始值']) === 88 &&
-        Number(row['计算用值']) === 0,
-    ),
-    JSON.stringify(rows),
+  await expect(view.getByRole('table', { name: '加工后的需求明细', exact: true })).toContainText(
+    '128',
   );
 });

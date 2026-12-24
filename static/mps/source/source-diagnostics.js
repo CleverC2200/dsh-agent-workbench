@@ -1,3 +1,4 @@
+import { displayPeriod } from './month-display.js';
 import { renderTablePagination } from './report-page.js';
 import { useStepViewField } from './step-view-state.js';
 import { matchesCategories } from './category-filter.js';
@@ -289,7 +290,7 @@ export function createSourceDiagnostics(react, { downloadCsv, Dialog }) {
           h(
             Dialog,
             {
-              title: `${selected.summary['来源']} · ${selected.summary['期间']} · 来源明细`,
+              title: `${selected.summary['来源']} · ${displayPeriod(selected.summary['期间'])} · 来源明细`,
               className: 'dc-source-detail',
               close: () => setPreview(null),
               footer: h(

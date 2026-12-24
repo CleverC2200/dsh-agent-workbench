@@ -127,10 +127,10 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   const annual = page.getByRole('table', { name: '全年月度隧道利用率矩阵', exact: true });
   const gaps = page.getByRole('table', { name: '月产能缺口明细', exact: true });
   for (const [table, targetColumn, utilization, balance] of [
-    [rccp, '2026-12隧道利用率', '100.0%', '-50'],
+    [rccp, '26-12隧道利用率', '100.0%', '-50'],
     [totals, '隧道利用率', '100.0%', '-70'],
-    [totals, '2027-03隧道利用率（年度参考）', '100.0%', '-30'],
-    [annual, '2027-03隧道利用率', '100.0%', '-30'],
+    [totals, '27-3隧道利用率（年度参考）', '100.0%', '-30'],
+    [annual, '27-3隧道利用率', '100.0%', '-30'],
     [gaps, '隧道利用率', '100.0%', '-50'],
     [
       page.getByRole('table', { name: '所选设备范围汇总', exact: true }),
@@ -363,7 +363,7 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
     exported.rows.map((row) => row.SKU),
     ['2'],
   );
-  await page.getByText('查看2026-12缺项明细 1项', { exact: true }).click();
+  await page.getByText('查看26-12缺项明细 1项', { exact: true }).click();
   const unassignedIssues = page.getByRole('table', { name: '需求与折吨缺项', exact: true });
   await expect(unassignedIssues.locator('tbody tr')).toHaveCount(1);
   await expect(unassignedIssues.locator('tbody tr td').nth(2)).toHaveText('2 产品A');
@@ -388,7 +388,7 @@ test('设备范围按基地、车间、隧道筛选，产能及报告页查看�
   assert.ok(scheduled.内部实际排产量 > 0);
   assert.doesNotMatch(scheduled.问题分类, /既有入库或调拨计划缺项/);
   await page.evaluate(() => window.runCapacity(2, false, 'reference'));
-  await expect(page.getByText(/设备数据月份 2026-12/)).toBeVisible();
+  await expect(page.getByText(/设备数据月份 26-12/)).toBeVisible();
   await expect(summary).toContainText('本轮排产已计算');
 
   await page.evaluate(() => window.runCapacity(2, false, 'upstream'));

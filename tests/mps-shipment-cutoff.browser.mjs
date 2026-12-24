@@ -275,8 +275,8 @@ test('当月发货可查看且能取得并保留上月计算快照', async (t) =
   await infoButton.hover();
   await expect(info).toBeVisible();
   await expect(infoButton).toHaveAttribute('aria-expanded', 'true');
-  await expect(info).toContainText('当前展示月 2026-11');
-  await expect(info).toContainText('评估所需统计基月 2026-10');
+  await expect(info).toContainText('当前展示月 26-11');
+  await expect(info).toContainText('评估所需统计基月 26-10');
   await expect(info).toContainText('2026-10-31 快照已进入评估');
   await page.keyboard.press('Escape');
   await expect(info).toBeHidden();
@@ -301,7 +301,7 @@ test('当月发货可查看且能取得并保留上月计算快照', async (t) =
   );
   await view.getByLabel('数据截止日').fill('2026-11-16');
   await view.getByRole('button', { name: '同步实际发货', exact: true }).click();
-  await expect(view).toContainText('当前展示月 2026-11');
+  await expect(view).toContainText('当前展示月 26-11');
   await expect(info).toContainText('2026-10-31 快照已进入评估');
   assert.ok(
     calls.some((row) => row.queryId === 'facts.shipment' && row.parameters.cutoff === '2026-10-31'),

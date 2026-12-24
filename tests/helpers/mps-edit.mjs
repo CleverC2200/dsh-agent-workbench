@@ -11,13 +11,12 @@ export async function openCategoryCalculation(frame) {
 }
 
 export async function selectAdjustmentReason(frame, reason) {
-  const actions = frame.locator('.dc-adjustment-actions');
-  const choices = ['销售变化', '促销活动', '库存调整', '供应变化', '数据纠错', '其他'];
-  await actions
-    .getByLabel('批量调整原因', { exact: true })
-    .selectOption(choices.includes(reason) ? reason : '其他');
-  if (!choices.includes(reason))
-    await actions.getByLabel('其他原因说明', { exact: true }).fill(reason);
+  const choices = ['销售变化', '促销活动', '库存调整', '供应变化', '数据纠错'];
+  const rows = frame.locator('.wf-row-reason:has(select:required)');
+  for (const row of await rows.all()) {
+    await row.getByRole('combobox').selectOption(choices.includes(reason) ? reason : '其他');
+    if (!choices.includes(reason)) await row.getByRole('textbox').fill(reason);
+  }
 }
 
 export async function adjustLeaf(frame, { category, group, code, base, month }, value, reason) {
