@@ -111,10 +111,12 @@ test('teardown during a pending durable capture never emits a late receipt', asy
   await assert.rejects(capture, /引用未保存/);
 });
 
-test('large excerpts are visibly marked as truncated, without expanding the page', () => {
+test('large references retain the original capture and preserve old truncation flags', () => {
   const ref = pageReference({ text: '甲'.repeat(7000), targets: ['row:p'] });
-  assert.equal(ref.text.length, 6000);
-  assert.equal(ref.truncated, true);
+  assert.equal(ref.text.length, 7000);
+  assert.equal(ref.truncated, false);
+  assert.equal(pageReference({ ...ref, truncated: true }).truncated, true);
+  assert.throws(() => pageReference({ text: 'a'.repeat(2_000_001) }), /引用过大/);
 });
 
 test('group references retain every declared target', () => {
