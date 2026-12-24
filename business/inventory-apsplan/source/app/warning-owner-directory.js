@@ -204,21 +204,30 @@ export async function renderOwnerDirectory(
       }
     }
     const picker = form.querySelector('.am-recipient-picker');
-    const hint = document.createElement('p');
-    hint.className = 'am-local-scope';
+    const hint = document.createElement('div');
+    hint.className = 'area-tip';
     hint.setAttribute('role', 'status');
     picker.before(hint);
     const explain = () => {
       const type = form.elements.type.value;
       hint.hidden = !['大区', '省区'].includes(type);
       const target = type === '省区' ? form.elements.province : form.elements.region;
-      hint.textContent =
+      const icon = document.createElement('span');
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = 'ⓘ';
+      const scope = document.createElement('strong');
+      scope.textContent =
         (target.value
-          ? '仅匹配【' + target.selectedOptions[0].textContent + '】'
+          ? '仅匹配「' + target.selectedOptions[0].textContent + '」的'
           : '请选择' + type + '，仅匹配该') +
         type +
-        '级预警。' +
-        (type === '省区' ? '不接收所属大区或其他省区的预警。' : '不接收下属省区或其他大区的预警。');
+        '级预警';
+      const tip = document.createElement('span');
+      tip.append(
+        scope,
+        type === '省区' ? '不接收所属大区或其他省区的预警。' : '不接收下属省区或其他大区的预警。',
+      );
+      hint.replaceChildren(icon, tip);
     };
     form.elements.province.addEventListener('change', explain);
 
@@ -262,6 +271,7 @@ export async function renderOwnerDirectory(
     );
     const sync = () => {
       const type = form.elements.type.value;
+      form.classList.toggle('has-province', type === '省区');
       const local = type === '大区' || type === '省区';
       view.querySelector('[data-region]').hidden = !local;
       view.querySelector('[data-province]').hidden = type !== '省区';

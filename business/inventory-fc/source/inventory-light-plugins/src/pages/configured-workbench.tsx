@@ -563,6 +563,7 @@ function WorkbenchBody({
                   <button
                     key={id}
                     type="button"
+                    aria-pressed={management === id}
                     className={management === id ? 'active' : ''}
                     aria-current={management === id ? 'page' : undefined}
                     onClick={() => setManagement(id)}

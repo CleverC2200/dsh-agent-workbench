@@ -148,7 +148,15 @@ test('sales dashboard uses the selected warehouse and live pages without showing
   await expect(page.getByText('4,256件', { exact: true })).toBeVisible();
   await expect(page.getByText('78%', { exact: true })).toBeVisible();
   await expect(page.getByText('0%', { exact: true })).toBeVisible();
+  const cross = page.locator('.sales-plan-warehouse');
+  await expect(cross.locator(':scope > dl dd')).toHaveText(['—', '—', '—', '—']);
+  await expect(cross).toContainText('暂不能计算占比');
+  const toggle = cross.locator('summary');
+  await toggle.click();
   await expect(page.getByText('54,321 件', { exact: true })).toBeVisible();
+  await toggle.press('Enter');
+  await expect(page.getByText('54,321 件', { exact: true })).toBeHidden();
+  await toggle.click();
   await expect(page.getByRole('button', { name: /紧急补货预警.*3.*SKU.*44.*件/ })).toBeVisible();
   await expect(page.getByText(/当前角色无月度计划读取权限/)).toBeVisible();
   await expect(page.getByRole('button', { name: /大日期产品追踪.*7.*SKU.*26.*件/ })).toBeVisible();
@@ -229,6 +237,9 @@ test('sales list filters are scoped, selection spans pages and export stops on p
   page.setDefaultTimeout(5000);
   const calls = [];
   let incomplete = false;
+  let restockMode = 'single';
+  let planCount = 1;
+  let transfer = 3900;
   await page.route('https://sales-dashboard.test/**', async (route) => {
     if (new URL(route.request().url()).pathname === '/')
       return route.fulfill({
@@ -243,7 +254,7 @@ test('sales list filters are scoped, selection spans pages and export stops on p
       summary;
     if (section === 'warehouses') rows = [{ warehouse_code: 'A030', warehouse_name: '南昌分仓' }];
     if (section === 'turnover-categories')
-      rows = ['汤圆', '水饺', '面点'].map((category, i) => ({
+      rows = ['汤圆', '水饺', '面点', '调理肉制品', '馄饨', '饼类', '休闲'].map((category, i) => ({
         category,
         review: 11 - i,
         forecast: 10 - i,
@@ -261,7 +272,7 @@ test('sales list filters are scoped, selection spans pages and export stops on p
         target_turn_qty: 90,
         target_turn_daily: 10,
         urgent_replenishment_count: 3,
-        urgent_replenishment_qty: 44,
+        urgent_replenishment_qty: 0,
         aging_count: 7,
         aging_qty: 26,
         overstock_count: 5,
@@ -319,7 +330,24 @@ test('sales list filters are scoped, selection spans pages and export stops on p
           age90_plus: 5,
         },
       ];
-    if (section === 'replenishment')
+    if (section === 'replenishment' && restockMode !== 'single') {
+      total = 51;
+      const offset = (page - 1) * pageSize;
+      rows = Array.from({ length: Math.min(pageSize, total - offset) }, (_, i) => {
+        const n = offset + i;
+        return {
+          warehouse_code: warehouse,
+          sku: 'SP' + (n + 100),
+          recommended_qty: 50 - n,
+          inventory_qty: n === 1 ? null : n,
+          daily_plan: 12.3,
+          urgent: 0,
+          current_order_shortage: 4,
+          open_transfer_reported_qty: n === 50 ? 62 : 0,
+          period_current_transfer: null,
+        };
+      });
+    } else if (section === 'replenishment')
       rows = [
         {
           sku: '100001',
@@ -340,13 +368,16 @@ test('sales list filters are scoped, selection spans pages and export stops on p
           rows,
           total: total ?? rows.length,
           summary,
-          snapshotDate: input.asOf,
+          snapshotDate:
+            section === 'replenishment' && page === 2 && restockMode === 'changed'
+              ? '2026-01-01'
+              : input.asOf,
           ...(section === 'plan'
             ? {
                 movementSummary: { outgoing_qty: 1818, incoming_qty: 1878 },
                 tableSummary: {
-                  plan_row_count: 1,
-                  period_current_transfer: 3900,
+                  plan_row_count: planCount,
+                  period_current_transfer: transfer,
                   period_current_out: 3100,
                 },
                 priorSummary: { fc_act_dl_qty: 54321 },
@@ -372,7 +403,20 @@ test('sales list filters are scoped, selection spans pages and export stops on p
     else await page.addScriptTag({ content: f.text });
   const button = (name) => page.getByRole('button', { name, exact: true });
   const tab = (name) => page.getByRole('tab', { name, exact: true });
-  await expect(page.locator('.sales-plan-bars li')).toHaveCount(9);
+  await expect(page.locator('.sales-plan-bars li')).toHaveCount(21);
+  const cards = page.locator('.sales-plan-order');
+  await expect(cards.first().locator('dt')).toHaveText(['下单量', '发货量', '缺货量']);
+  await expect(cards.last().locator('dt')).toHaveText(['下单量', '备货量', '缺货量']);
+  await expect(cards.last().locator('dd')).toHaveText(['612 件', '561 件', '51 件']);
+  await button('未开订单满足率指标说明').click();
+  await expect(page.getByRole('dialog')).toContainText('逐行核定');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.sales-plan-risk .sales-plan-status')).toHaveText([
+    '严重',
+    '预警',
+    '预警',
+  ]);
+  await expect(page.locator('.sales-plan-turnover .sales-plan-value')).toHaveCount(3);
   await page.getByLabel(/选择订单 SO-1001/).check();
   await button('下一页').click();
   await page.getByLabel(/选择订单 SO-1011/).check();
@@ -438,6 +482,73 @@ test('sales list filters are scoped, selection spans pages and export stops on p
     )
     .toBe(1);
   await expect(page.getByText('黑芝麻汤圆')).toBeVisible();
+  await page.getByRole('button', { name: /紧急补货预警.*点击核对缺口/ }).click();
+  await expect(button('紧急 SKU')).toHaveAttribute('aria-pressed', 'true');
+  restockMode = 'changed';
+  await button('清空筛选').click();
+  const table = page.locator('.sales-plan-replenishment-table');
+  const top = table.locator('tbody tr:first-child');
+  await expect(top).toContainText('SP100');
+  await expect(table.locator('th')).toHaveCount(40);
+  await expect(table.locator('[aria-sort]')).toContainText('建议补货量');
+  await button('现存量').click();
+  await expect(page.getByRole('alert')).toContainText('快照已变化');
+  await expect(top).toContainText('SP100');
+  restockMode = 'ready';
+  await button('现存量').click();
+  await expect(top).toContainText('SP150');
+  await expect(page.getByText('请选择分仓', { exact: true })).toHaveCount(0);
+  await expect(top.locator('[data-column="urgent"]')).toHaveText('是');
+  await expect(top).toContainText('缺货 4 件，调拨中 62 件');
+  await expect(top).toContainText('未查到有效调拨计划');
+  await expect(top.locator('[data-column="daily_plan"]')).toHaveText('12.3');
+  await button('现存量').press('Enter');
+  await expect(table.locator('[aria-sort]')).toHaveAttribute('aria-sort', 'ascending');
+  await expect(top).toContainText('SP100');
+  const exported = page.waitForEvent('download');
+  await button('导出 CSV').click();
+  const payload = await (await exported).createReadStream();
+  let restockCsv = '';
+  for await (const part of payload) restockCsv += part.toString();
+  assert.equal(restockCsv.split('\r\n').length, 52);
+  assert.ok(restockCsv.split('\r\n').at(-1).startsWith('"SP101"'));
+  await button('列设置（39 / 39）').click();
+  const columns = page.getByRole('dialog', { name: '补货计划列设置' });
+  await expect(columns.getByLabel('产品编码')).toBeDisabled();
+  await columns.getByLabel('产品名称').uncheck();
+  await expect(table.locator('th')).toHaveCount(39);
+  await button('显示全部').click();
+  await button('完成').click();
+  await expect(columns).toBeHidden();
+  await expect(table.locator('th')).toHaveCount(40);
+  for (const [n, t, reason] of [
+    [0, 0, '未查到本月计划'],
+    [1, null, '调拨计划量缺失'],
+    [1, 0, '调拨计划为 0'],
+  ]) {
+    planCount = n;
+    transfer = t;
+    await button('刷新').click();
+    await expect(page.getByText(reason, { exact: false })).toBeVisible();
+  }
+  for (const width of [412, 900, 1160, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 850 });
+    assert.ok(
+      await page.locator('.sales-plan-turnover .sales-plan-metric').evaluateAll(
+        (nodes) =>
+          nodes.length === 3 &&
+          nodes.every((card) => {
+            const box = card.getBoundingClientRect();
+            return [...card.querySelectorAll('.sales-plan-value span, .sales-plan-bars li')].every(
+              (el) =>
+                el.getBoundingClientRect().right <= box.right + 1 &&
+                el.scrollWidth <= el.clientWidth + 1,
+            );
+          }),
+      ),
+      String(width),
+    );
+  }
   await page.setViewportSize({ width: 412, height: 850 });
   for (const title of ['产品补货计划', '货龄结构', '当前订单']) {
     await tab(title).click();

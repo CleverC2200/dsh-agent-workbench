@@ -992,7 +992,7 @@ export function InventoryOperationsWorkbench({
         state === 'ready' ? overviewWorkspace?.workbench?.inventoryInsight?.sources : undefined,
       comparisonBasis:
         state === 'ready'
-          ? '卡片、基地行与问数沿用上述目标月份、版本、库存快照及基地范围。库存差额仅汇总库存与目标均有效的基地SKU；目标缺失不作零，真实零目标保留。全范围库存减已知目标是另一口径，不能替代卡片差额。'
+          ? '卡片、基地行与问数沿用上述目标月份、版本、库存快照及基地范围。库存差额为当前库存合计减目标库存合计，真实零值保留。按基地和 SKU 用展望周转天数除以目标周转天数判断风险，分母无效时单列无目标。'
           : undefined,
     });
     updateContext('inventoryInsight', {
@@ -1889,7 +1889,7 @@ function SkuRiskFilter({
 function InlineSkuDetail({ detail, colSpan }: { detail: ExpandedSkuDetail; colSpan: number }) {
   const age = detail.tab === '货龄结构';
   const remote = usesConfiguredSql();
-  const initialRisks = remote ? (age ? [] : ['预警', '严重']) : defaultSkuRisks(age);
+  const initialRisks = remote ? [] : defaultSkuRisks(age);
   const [risks, setRisks] = useState<string[]>(() => (detail.focusMaterial ? [] : initialRisks));
   const [query, setQuery] = useState(detail.focusMaterial ?? '');
   const [page, setPage] = useState(1);

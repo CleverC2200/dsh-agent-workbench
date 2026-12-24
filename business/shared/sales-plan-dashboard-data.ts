@@ -169,6 +169,10 @@ export async function readSalesPlanDashboard(
       return { rows, total: rows.length };
     }
     if (search) filters.search = search;
+    if (section === 'replenishment') {
+      filters.sort_field = 'recommended_qty';
+      filters.sort_direction = 'desc';
+    }
     if (section === 'urgent-overview' || filter === 'shortage') filters.list_mode = 'urgent';
     return facts(
       'replenishment',

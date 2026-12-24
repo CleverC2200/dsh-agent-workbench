@@ -108,21 +108,29 @@ class QllCategoryMetrics(unittest.TestCase):
 
     def test_base_turnover_uses_the_same_plan_as_the_base_workbench(self):
         result = self.read('base', [dict(base='华南',category='汤圆',sku='SKU', inventory=100,
-                          daily_demand=20,rolling_ship_positive=300,target=80,gap=20)])[0]
+                          daily_demand=20,daily_outbound=16,rolling_ship_positive=300,target=80,gap=20)])[0]
         self.assertEqual(result['turnover_qty'], 100)
         self.assertEqual(result['daily'], 20)
-        self.assertEqual(result['target_daily'], 20)
+        self.assertEqual(result['target_daily'], 16)
+        self.assertEqual(json.loads(result['sku_risks']), ['SKU:3'])
 
     def test_base_target_turnover_only_uses_inventory_and_target_matched_keys(self):
-        result = self.read('base', [dict(base='华南', category='汤圆', sku='ok', inventory=100, target=80, daily_demand=20),
+        result = self.read('base', [dict(base='华南', category='汤圆', sku='ok', inventory=100, target=80, daily_demand=20, daily_outbound=20),
             dict(base='华南', category='汤圆', sku='no-stock', inventory=None, target=500, daily_demand=100),
             dict(base='华南', category='汤圆', sku='no-plan', inventory=200, target=50, daily_demand=None)])[0]
         self.assertEqual((result['turnover_qty'], result['daily']), (100, 20))
         self.assertEqual((result['target_turnover_qty'], result['target_daily']), (80, 20))
 
+    def test_same_inventory_different_denominators_and_missing_outbound(self):
+        for source in ['', 'history.', 'snapshot.']:
+            base = self.read('base', [dict(base='华东', category='汤圆', sku=str(i), inventory=100,
+                            target=100, final_target=100, daily_demand=10, daily_outbound=d)
+                            for i, d in enumerate([9, 11, 12, 12.01, 0, None])], source)[0]
+            self.assertCountEqual(json.loads(base['sku_risks']), ['0:2','1:3','2:2','3:1','4:4','5:4'])
+
     def test_snapshot_risk_uses_final_base_target_and_branch_forecast(self):
         base = self.read("base", [dict(base="华东", category="汤圆", sku="a", inventory=130, target=130,
-                         final_target=100, daily_demand=10)], "snapshot.")[0]
+                         final_target=100, daily_demand=10, daily_outbound=10)], "snapshot.")[0]
         self.assertEqual((json.loads(base["sku_risks"]), base["target"], base["gap"]), (["a:1"], 100, 30))
         branch = self.read("branch", [dict(warehouseid="A", product_categ_name="汤圆", material_code=str(i),
                            total_qty=100, daily_movement=10, branch_target_qty=100, branch_target_daily=d)

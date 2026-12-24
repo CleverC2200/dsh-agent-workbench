@@ -638,6 +638,12 @@ export function mountFramePresentation(
     useEffect(() => {
       if (active && loaded && identityReady) page.onVisible?.(visibleReceipt);
     }, [active, loaded, identityReady, page, visibleReceipt]);
+    const prepareSapSession = useRef<() => void>(() => {});
+    prepareSapSession.current = () => {
+      if (!active || !identityReady || busy || connectionState === 'connecting') return;
+      if (associated && session?.openState === 'open') reconnectConversation();
+      else if (page.resourceId) void selectInterpreter(page.resourceId);
+    };
     const retryTransport = useRef(connectionRetry);
     retryTransport.current = connectionRetry;
     useEffect(() => {
@@ -683,6 +689,7 @@ export function mountFramePresentation(
             {
               page,
               channelId: 'view-' + crypto.randomUUID(),
+              prepareSapSession: () => prepareSapSession.current(),
               read: (method, parameters, current) =>
                 request('read-view', { owner, method, parameters }, current),
             },

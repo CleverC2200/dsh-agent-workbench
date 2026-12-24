@@ -142,7 +142,7 @@ test('closing a warning announces the saved outcome and leaves the drawer open f
   await expect(drawer).toHaveCount(0);
 });
 
-test('the trend shows the five newest checks in order with Shanghai timestamps and reveals earlier checks', async (t) => {
+test('每次执行一条曲线记录，上海时间倒序，切换消息保留选择', async (t) => {
   const page = await warningPage(t);
   await page.evaluate(() => {
     const history = [6, 1, 5, 2, 7, 3, 4].map((day) => ({
@@ -157,25 +157,22 @@ test('the trend shows the five newest checks in order with Shanghai timestamps a
       () => {},
     );
   });
-  const points = page.locator('.wd-records circle');
+  const points = page.locator('.rd-chart circle');
   await expect(points).toHaveCount(7);
-  await points.last().click();
+  await expect(points.last()).toHaveAttribute('r', '6');
+  await points.first().click();
   await expect(page.locator('[data-check]')).toHaveText('1%');
   await page.getByRole('button', { name: '2026-12-07 10:03:04' }).click();
   await expect(page.locator('[data-check]')).toHaveText('7%');
-  await page.getByRole('button', { name: /消息记录/ }).click();
-  await expect(page.locator('.wd-content')).toBeHidden();
-  await page.getByRole('button', { name: /指标详情/ }).click();
-  const trends = page.locator('.wd-trend > div:visible');
-  await expect(trends).toHaveCount(5);
-  await expect(trends.first()).toContainText('2026-12-03 10:03:04');
-  await expect(trends.last()).toContainText('2026-12-07 10:03:04');
-  await page.getByText('查看更早的 2 条趋势').click();
+  await page.getByRole('tab', { name: /消息记录/ }).click();
+  await expect(page.locator('.rd-columns')).toBeHidden();
+  await page.getByRole('tab', { name: /指标详情/ }).click();
+  const trends = page.locator('.rd-history button');
   await expect(trends).toHaveCount(7);
-  await expect(page.locator('.wd-old-trend .wd-trend')).toContainText('2026-12-01 10:03:04');
-  await expect(page.locator('.wd-table tbody tr').last()).toContainText('2026-12-07 10:03:04');
+  await expect(trends.first()).toContainText('2026-12-07 10:03:04');
+  await expect(trends.last()).toContainText('2026-12-01 10:03:04');
+  await expect(trends.first()).toHaveAttribute('aria-pressed', 'true');
 });
-
 test('sandboxed task deletion confirms safely and reports the backend outcome', async (t) => {
   const frame = await warningPage(
     t,
@@ -198,7 +195,7 @@ test('sandboxed task deletion confirms safely and reports the backend outcome', 
         id: 'previous-run',
         taskId: 'scheduled-delete',
         name: '历史库存检测',
-        at: '2026-11-20T01:00:00Z',
+        at: new Date().toISOString(),
         status: '成功',
       },
     ];
@@ -551,13 +548,13 @@ test('two empty browser profiles show all fixed definitions without network or m
   assert.deepEqual(results[0], results[1]);
 });
 
-test('warning tasks and paginated runs stay newest first after a refresh', async (t) => {
+test('刷新后任务和批次按时间倒序，筛选区间保留', async (t) => {
   const page = await warningPage(t, [
     { id: 'legacy', metric: '旧任务' },
     { id: 'executed', metric: '已执行', lastRun: '2026-12-01T01:00:00Z' },
     { id: 'new', metric: '新建任务', createdAt: '2026-12-04T08:00:00+08:00' },
   ]);
-  await page.clock.install();
+  await page.clock.install({ time: new Date('2026-12-04T02:00:00Z') });
   await page.evaluate(() => {
     window.warningRuns = [
       { id: 'undated', name: '未知时间', at: 'invalid' },
@@ -573,10 +570,10 @@ test('warning tasks and paginated runs stay newest first after a refresh', async
   const taskNames = page.locator('.am-task-table tbody td:first-child');
   await expect(taskNames).toHaveText([/^新建任务/, /^已执行/, /^旧任务/]);
   await page.getByRole('tab', { name: '执行记录' }).click();
-  const names = page.locator('.am-run-table tbody td:nth-child(2)');
-  await expect(names).toHaveText(Array.from({ length: 10 }, (_, i) => '记录' + (10 - i)));
-  await page.getByRole('button', { name: '下一页' }).click();
-  await expect(names).toHaveText(['记录0', '未知时间']);
+  await page.getByLabel('统计期间').selectOption('7');
+  await page.getByLabel('每页条数').selectOption('20');
+  const names = page.locator('.table-wrap tbody td:first-child button');
+  await expect(names).toHaveText(Array.from({ length: 11 }, (_, i) => '记录' + (10 - i)));
   await page.evaluate(() => {
     window.warningRuns.reverse();
     window.warningRuns.push({
@@ -587,8 +584,7 @@ test('warning tasks and paginated runs stay newest first after a refresh', async
     });
   });
   await page.clock.runFor(5100);
-  await expect(names).toHaveText(['记录1', '记录0', '未知时间']);
-  await page.getByRole('button', { name: '上一页' }).click();
+  await expect(names).toHaveCount(12);
   await expect(names.first()).toHaveText('最新执行');
   await page.getByRole('tab', { name: '指标预警' }).click();
   await expect(taskNames).toHaveText([/^已执行/, /^新建任务/, /^旧任务/]);
@@ -670,7 +666,7 @@ test('a duplicate new-task draft does not intercept editing the task linked from
         id: 'run-turnover',
         taskId: 'target-turnover',
         name: '基地目标周转天数检测',
-        at: '2026-12-08T01:00:00Z',
+        at: new Date().toISOString(),
         status: '成功',
       },
     ];
@@ -786,14 +782,14 @@ test('沙箱内启停失败可见，重试后状态可往返切换', async (t) =
   await expect(frame.getByRole('alert')).toHaveCount(0);
 });
 
-test('执行记录在沙箱内只提供失败记录删除，支持取消、重试及末页回退', async (t) => {
+test('执行详情在沙箱内只提供失败记录删除，支持取消及失败重试', async (t) => {
   const frame = await warningPage(t, [], { sandboxed: true });
   await frame.evaluate(() => {
     window.warningRuns = Array.from({ length: 11 }, (_, i) => ({
       id: 'log-' + i,
       taskId: 'old',
       name: '历史检测' + i,
-      at: new Date(Date.UTC(2026, 11, 11 - i, 1)).toISOString(),
+      at: new Date(Date.now() - i * 1000).toISOString(),
       status: i === 10 ? '失败' : i === 1 ? '执行中' : i === 2 ? '待核实' : '成功',
       notificationIssue: '发送失败',
     }));
@@ -803,16 +799,18 @@ test('执行记录在沙箱内只提供失败记录删除，支持取消、重�
   const button = frame.getByRole('button', { name: '删除失败记录' });
   const dialog = frame.getByRole('dialog', { name: '删除失败记录' });
   const confirm = dialog.getByRole('button', { name: '确认删除' });
-  const next = frame.getByRole('button', { name: '下一页' });
   await logs.click();
+  await frame.locator('tbody tr').filter({ hasText: '历史检测0' }).getByText('详情').click();
   await expect(button).toHaveCount(0);
-  await next.click();
+  await frame.page().keyboard.press('Escape');
+  await frame.locator('.pager').getByText('下一页').click();
+  await frame.locator('tbody tr').filter({ hasText: '历史检测10' }).getByText('详情').click();
   await expect(button).toBeInViewport();
   await frame.page().setViewportSize({ width: 540, height: 900 });
   await expect(button).toBeInViewport();
   await button.click();
   await expect(dialog).toContainText('历史检测10');
-  await expect(dialog).toContainText('2026-12-01 09:00:00');
+  await expect(dialog).toContainText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
   await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
   await frame.page().keyboard.press('Escape');
   await expect(button).toBeFocused();
@@ -839,14 +837,14 @@ test('执行记录在沙箱内只提供失败记录删除，支持取消、重�
   await frame.evaluate(() => window.finishDelete());
   await expect(frame.getByRole('status')).toContainText('已删除这条失败记录');
   await expect(button).toHaveCount(0);
-  await expect(frame.locator('.am-run-table tbody tr')).toHaveCount(10);
-  await expect(frame.locator('.am-run-table')).toBeFocused();
+  await expect(frame.locator('.table-wrap tbody tr')).toHaveCount(10);
+  await expect(frame.locator('.table-wrap')).toBeFocused();
   assert.deepEqual(await deletes(), Array(2).fill({ op: 'delete-run', runId: 'log-10' }));
   await frame.page().keyboard.press('Escape');
   await frame.evaluate(() => window.openWarning(false));
   await logs.click();
-  await expect(frame.locator('.am-run-table tbody tr')).toHaveCount(10);
-  await expect(next).toBeDisabled();
+  await expect(frame.locator('.table-wrap tbody tr')).toHaveCount(10);
+  await expect(frame.locator('.table-wrap')).not.toContainText('历史检测10');
 });
 
 test('旧任务仅剩一个不同的可选范围时，改时间不自动替换原检测范围', async (t) => {

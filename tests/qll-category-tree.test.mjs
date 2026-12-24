@@ -50,13 +50,32 @@ test('company categories combine quantities and weights without adding channel s
 });
 test('company category turnover combines base and branch quantities and movement before dividing', () => {
   const result = categorySummary('汤圆', {
-    base: [{ node_key: '汤圆', inventory: 100, turnover_qty: 100, daily: 10 }],
-    branch: [{ node_key: '汤圆', inventory: 900, turnover_qty: 900, daily: 30 }],
+    base: [
+      {
+        node_key: '汤圆',
+        inventory: 100,
+        turnover_qty: 100,
+        daily: 10,
+        target_turnover_qty: 200,
+        target_daily: 10,
+      },
+    ],
+    branch: [
+      {
+        node_key: '汤圆',
+        inventory: 900,
+        turnover_qty: 900,
+        daily: 30,
+        target_turnover_qty: 600,
+        target_daily: 40,
+      },
+    ],
     customer: [{ node_key: '汤圆', inventory: 500, turnover_qty: 500, daily: 100 }],
   });
   assert.equal(result.turnover_qty, 1000);
   assert.equal(result.daily, 40);
   assert.equal(treeRatio(result.turnover_qty, result.daily), 25);
+  assert.equal(treeRatio(result.target_turnover_qty, result.target_daily), 16);
   const unavailable = categorySummary('汤圆', {
     base: [{ node_key: '汤圆', turnover_qty: 100, daily: 10 }],
   });

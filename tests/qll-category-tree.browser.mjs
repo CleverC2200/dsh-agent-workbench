@@ -5,7 +5,7 @@ import { chromium, expect } from '@playwright/test';
 import { readFile, mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 const config = JSON.parse(await readFile('business/inventory-qll/sql.config.json', 'utf8'));
-const entry = `import React from 'react'; import { createRoot } from 'react-dom/client'; import { CategoryHierarchy } from './business/inventory-qll/source/inventory-light-plugins/src/pages/qll/components/category-hierarchy.tsx'; function App(){ const [channel,setChannel]=React.useState(false); return <><label><input type="checkbox" onChange={e=>setChannel(e.target.checked)} />含渠道</label><CategoryHierarchy date={new URL(location.href).searchParams.get("date") || "2026-10-28"} channel={channel}/></> } createRoot(document.getElementById('root')).render(<App/>);`;
+const entry = `import React from 'react'; import { createRoot } from 'react-dom/client'; import { CategoryHierarchy, BaseHierarchy } from './business/inventory-qll/source/inventory-light-plugins/src/pages/qll/components/category-hierarchy.tsx'; function App(){ if(location.search.includes("organization"))return <BaseHierarchy date="2026-10-28" channel={false}/>; const [channel,setChannel]=React.useState(false); return <><label><input type="checkbox" onChange={e=>setChannel(e.target.checked)} />含渠道</label><CategoryHierarchy date={new URL(location.href).searchParams.get("date") || "2026-10-28"} channel={channel}/></> } createRoot(document.getElementById('root')).render(<App/>);`;
 const built = await build({
   stdin: { contents: entry, loader: 'tsx', resolveDir: process.cwd() },
   bundle: true,
@@ -77,6 +77,15 @@ test(
               age_qty: 100,
               age_sum: 2000,
               risk_rank: 1,
+              risk_size: p.level === 'sku' ? 1 : 12,
+              sku_risks:
+                p.level === 'sku'
+                  ? [key + ':1']
+                  : Array.from({ length: 12 }, (_, i) => 'SKU' + i + ':1'),
+              turnover_qty: 130,
+              daily: 10,
+              target_turnover_qty: 80,
+              target_daily: 8,
               source_date: '2026-10-28',
               latest_date: '2026-10-28',
             }[c] ?? 0,
@@ -123,7 +132,7 @@ test(
     const rows = page.getByRole('region', { name: '库存结构表格，可横向滚动' });
     assert.equal(await rows.evaluate((element) => element.scrollWidth > element.clientWidth), true);
     await expect(rows.getByRole('columnheader', { name: '基地库存结构符合率' })).toHaveCount(0);
-    await expect(rows.getByRole('columnheader', { name: '分仓目标周转（天）' })).toBeVisible();
+    await expect(rows.getByRole('columnheader', { name: '目标周转（天）' })).toBeVisible();
     await expect(
       rows.getByRole('columnheader', { name: '基地库存（件）', exact: true }),
     ).toBeVisible();
@@ -142,6 +151,28 @@ test(
     const leaf = page.locator('tr[data-sku-scope="汤圆 › 基地 › 郑州"]');
     const pager = page.getByLabel('汤圆 › 基地 › 郑州 SKU 明细分页');
     await expect(leaf).toHaveCount(10);
+    await expect(leaf.first().locator('td').nth(1)).toHaveText('严重');
+    await expect(leaf.first().locator('td').nth(4)).toHaveText('130%');
+    await expect(rows.getByRole('columnheader', { name: '周转比' })).toBeVisible();
+    assert.equal(
+      await rows.evaluate((el) => {
+        const header = el.querySelector('th');
+        const top = header.getBoundingClientRect().top;
+        el.scrollTop = 180;
+        el.scrollLeft = 90;
+        const aligned =
+          el.scrollTop > 0 &&
+          el.scrollLeft > 0 &&
+          Math.abs(header.getBoundingClientRect().top - top) < 1 &&
+          Math.abs(
+            header.getBoundingClientRect().left -
+              el.querySelector('tbody td').getBoundingClientRect().left,
+          ) < 1;
+        el.scrollTop = el.scrollLeft = 0;
+        return aligned;
+      }),
+      true,
+    );
     await expect(rows.locator('thead')).toHaveCount(1);
     await expect(leaf.first().locator('td')).toHaveCount(await rows.locator('thead th').count());
     await expect(leaf.getByTitle('123,456.78件', { exact: true }).first()).toHaveText('12.35万件');
@@ -234,7 +265,7 @@ test(
     await expect(page.getByRole('cell', { name: '12.35万件', exact: true }).first()).toBeVisible();
     await expect(
       rows.getByRole('columnheader', { name: '基地库存（件）', exact: true }),
-    ).toHaveCount(0);
+    ).toBeVisible();
     await expect(
       rows.getByRole('columnheader', { name: '分仓库存（件）', exact: true }),
     ).toBeVisible();
@@ -244,9 +275,7 @@ test(
     await page.getByRole('button', { name: '组织', exact: true }).click();
     await page.getByRole('option', { name: '郑州', exact: true }).click();
     await page.getByRole('button', { name: '查询', exact: true }).click();
-    await expect(
-      rows.getByRole('columnheader', { name: /分仓库存|分仓目标|分仓大日期/ }),
-    ).toHaveCount(0);
+    await expect(rows.getByRole('columnheader', { name: /分仓目标|分仓大日期/ })).toHaveCount(0);
     await rows.getByRole('button', { name: '汤圆', exact: true }).click();
     await rows.getByRole('button', { name: '基地', exact: true }).click();
     await rows.getByRole('button', { name: '郑州', exact: true }).click();
@@ -260,6 +289,38 @@ test(
       await page.screenshot({ path: join(evidence, 'category-desktop.png'), fullPage: true });
       await page.setViewportSize({ width: 560, height: 900 });
       await page.screenshot({ path: join(evidence, 'category-narrow.png'), fullPage: true });
+    }
+    await page.goto('http://tree.test/?organization');
+    await expect(page.getByText('层级 › 组织 › 品类 › SKU', { exact: true })).toBeVisible();
+    await rows.getByRole('button', { name: '郑州', exact: true }).click();
+    await rows.getByRole('button', { name: '汤圆', exact: true }).click();
+    const org = rows.locator('tr[data-sku-scope="基地 › 郑州 › 汤圆"]');
+    await expect(org).toHaveCount(10);
+    await expect(org.first().locator('td').nth(1)).toHaveText('严重');
+    await expect(org.first().locator('td').nth(4)).toHaveText('130%');
+    await expect(org.first().locator('td')).toHaveCount(await rows.locator('thead th').count());
+    await rows.evaluate((el) => {
+      el.scrollTop = 190;
+      el.scrollLeft = 100;
+    });
+    await expect
+      .poll(() =>
+        rows.evaluate(
+          (el) =>
+            el.scrollTop > 0 &&
+            el.scrollLeft > 0 &&
+            Math.abs(
+              el.getBoundingClientRect().top -
+                el.querySelector('thead th').getBoundingClientRect().top,
+            ) < 1,
+        ),
+      )
+      .toBe(true);
+    if (evidence) {
+      await rows.evaluate((el) => {
+        el.scrollTop = el.scrollLeft = 0;
+      });
+      await page.screenshot({ path: join(evidence, 'organization.png'), fullPage: true });
     }
   },
 );
@@ -355,7 +416,10 @@ test('a later read date renders published company rows and retains zero and miss
   await expect(zero).toContainText('0件');
   const nonzero = leaf.filter({ hasText: '有库存SKU' });
   await expect(nonzero).toContainText('100件');
-  const gap = zero.locator('td').nth(5);
+  const gapIndex = await page
+    .getByRole('columnheader', { name: '公司目标差额（件）' })
+    .evaluate((el) => el.cellIndex);
+  const gap = zero.locator('td').nth(gapIndex);
   await expect(gap).toHaveText('-');
   assert.equal(
     calls.some((c) => c.queryId.startsWith('category-tree.')),

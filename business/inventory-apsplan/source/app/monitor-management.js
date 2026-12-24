@@ -3,7 +3,7 @@ import { monitorScheduleLabel } from './role-schedule.js';
 import { mountRoles } from './role-warning.jsx';
 import { bindPeopleSearch } from './warning-people-search.js';
 import { warningText } from '../../../shared/warning-format.mjs';
-import { mountPagination } from './mount-pagination';
+import { mountDelivery } from './warning-delivery.jsx';
 import { renderOwnerDirectory } from './warning-owner-directory.js';
 import {
   isDailyTimeOnlyEdit,
@@ -13,7 +13,7 @@ import {
   warningMetricNames,
   warningScopeError,
 } from '../../../shared/warning-metrics.mjs';
-import { describeRunResult, showRunContext, showRunResult } from './detection-record-view.js';
+import { showRunContext, showRunResult } from './detection-record-view.js';
 import { call } from '../../../shared/channel.js';
 import { warningTime, warningTimestamp as timestamp } from './warning-time.js';
 
@@ -28,10 +28,10 @@ const displayTime = warningTime;
 
 function chooseWarningType() {
   const dialog = document.createElement('dialog');
-  dialog.className = 'am-create-choice';
+  dialog.className = 'am-create-choice rw-popup rw-chooser';
   dialog.setAttribute('aria-labelledby', 'am-choice-heading');
   dialog.innerHTML =
-    '<header><h2 id="am-choice-heading">新增检测</h2><button type="button" value="cancel" aria-label="取消">×</button></header><section><h3>选择预警类型</h3><button type="button" data-create-metric value="monitors" autofocus><b>指标预警</b><span>选择指标与检测范围，设置执行频率和通知人</span></button><button type="button" data-create-role value="roles"><b>角色预警</b><span>选择接收人和多个指标，单独设置角色预警时间</span></button></section>';
+    '<div class="rw-bar"><h2 id="am-choice-heading">新增检测</h2><button class="rw-link" type="button" value="cancel" aria-label="取消">×</button></div><div class="rw-body"><h3>选择预警类型</h3><button type="button" class="rw-choice" data-create-metric value="monitors" autofocus><b>指标预警</b><span>选择指标与检测范围，设置执行频率和通知人</span></button><button type="button" class="rw-choice" data-create-role value="roles"><b>角色预警</b><span>选择接收人和多个指标，单独设置角色预警时间</span></button></div>';
   document.body.append(dialog);
   dialog.onclick = (event) => {
     if (event.target === dialog) dialog.close();
@@ -47,7 +47,7 @@ function chooseWarningType() {
   });
 }
 
-export const openAlertManagement = async function (events, onEvent, startNew) {
+export const openAlertManagement = async function (events, onEvent, startNew, startLogs) {
   const existing = document.querySelector('.am-mask');
   if (existing) {
     existing.querySelector('[data-close]')?.focus();
@@ -121,15 +121,11 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     logs = [],
     runEvents = [],
     previousTab = 'monitors',
-    tab = 'monitors',
+    tab = startLogs ? 'logs' : 'monitors',
     runPending = null,
     runNotice = '',
-    recordKind = '',
-    recipientSearch = '',
-    watchedRunId = null,
-    runPage = 0;
-  let pageSize = 10,
-    unmountPager;
+    watchedRunId = null;
+  let delivery, unmountPager, preferences;
   const toggling = new Set();
   let onDelete = null;
   let deletePending = null;
@@ -209,6 +205,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       supportedRoleMetrics = state.roleMetrics;
       monitors = state.tasks.filter((t) => t.kind !== 'role');
       runEvents = state.events || [];
+      preferences = state.failurePreferences;
       logs = readRunLogs(state);
       canWrite = state.capabilities?.write !== false;
       writeReason = canWrite ? '' : state.capabilities.reason;
@@ -250,7 +247,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   async function refresh() {
     if (tab === 'owners' || tab === 'roles') return;
     const version = stateVersion;
-    const before = JSON.stringify([monitors, logs]);
+    const before = JSON.stringify([monitors, logs, runEvents, preferences]);
     const state = await api({ op: 'list' });
     if (!mask.isConnected || version !== stateVersion || deleteDialog.open) return;
     roleTasks = state.tasks.filter((t) => t.kind === 'role');
@@ -258,6 +255,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     supportedRoleMetrics = state.roleMetrics;
     monitors = state.tasks.filter((t) => t.kind !== 'role');
     runEvents = state.events || [];
+    preferences = state.failurePreferences;
     logs = readRunLogs(state);
     const watched = watchedRunId && logs.find((entry) => entry.id === watchedRunId);
     if (watched && watched.status !== '执行中') {
@@ -273,18 +271,14 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       tab !== 'owners' &&
       tab !== 'roles' &&
       !main.hidden &&
-      !main.querySelector('[data-log-filters]')?.contains(document.activeElement) &&
-      before !== JSON.stringify([monitors, logs])
+      before !== JSON.stringify([monitors, logs, runEvents, preferences])
     )
       render();
   }
   function showNewRun(run) {
-    recordKind = '';
-    recipientSearch = '';
     watchedRunId = run?.id ?? null;
     if (run) logs = [runLog(run), ...logs.filter((entry) => entry.id !== run.id)];
     tab = 'logs';
-    runPage = 0;
   }
   async function run(m) {
     if (!m || runPending) return;
@@ -334,12 +328,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       deletePending = null;
       if (mask.isConnected && !main.classList.contains('am-editing')) {
         render();
-        if (isRun && tab === 'logs') {
-          const retry = [...main.querySelectorAll('[data-delete-run]')].find(
-            (b) => b.dataset.deleteRun === request.runId,
-          );
-          (retry || main.querySelector('.am-run-table'))?.focus({ preventScroll: true });
-        } else if (!isRun && tab === 'monitors') {
+        if (!isRun && tab === 'monitors') {
           const focusTarget = deleteError
             ? [...main.querySelectorAll('[data-delete]')].find(
                 (b) => b.dataset.delete === request.id,
@@ -350,19 +339,6 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
       }
     }
     if (!deleteError && mask.isConnected) void refresh().catch(() => {});
-  }
-  function renderActualModel(model) {
-    if (!model?.model) return '未获取';
-    const full = [model.provider, model.model].filter(Boolean).join(' / ');
-    return (
-      '<div class="am-model-value" title="' +
-      esc(full) +
-      '"><span>' +
-      esc(model.model) +
-      '</span>' +
-      (model.provider ? '<small>' + esc(model.provider) + '</small>' : '') +
-      '</div>'
-    );
   }
   function locateTask(taskId) {
     tab = 'monitors';
@@ -376,35 +352,18 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   function render() {
     unmountPager?.();
     unmountPager = undefined;
-    const focused = main.querySelector('[data-log-filters]')?.contains(document.activeElement)
-      ? document.activeElement.name
-      : '';
-    const visibleLogs = logs.filter(
-      (r) =>
-        (!recordKind || (r.kind === 'role' ? 'role' : 'metric') === recordKind) &&
-        (!recipientSearch ||
-          (r.kind === 'role' &&
-            [
-              r.recipient?.name,
-              r.recipient?.id,
-              r.id,
-              r.taskId,
-              r.taskId && r.taskId + ' / ' + r.id,
-              ...(r.roleResult?.metrics ?? r.metrics ?? []).map((m) => m.metricName),
-            ].some((v) => v && String(v).toLowerCase().includes(recipientSearch.toLowerCase())))),
-    );
-    const pageCount = Math.max(1, Math.ceil(visibleLogs.length / pageSize));
-    runPage = Math.min(runPage, pageCount - 1);
+    if (tab !== 'logs') {
+      delivery?.destroy();
+      delivery = null;
+    }
+    mask.classList.toggle('wd-page', tab === 'logs');
     const previousTable = main.querySelector('.am-table');
     const previousScroll = previousTable?.scrollLeft || 0;
-    const previousRunTop = previousTable?.matches('.am-run-table') ? previousTable.scrollTop : 0;
-    const restoreTableFocus = previousTable === document.activeElement;
     const restoreLocatedFocus =
       main.querySelector('[data-located-task]') === document.activeElement;
-    const showRuns = tab === 'logs' && visibleLogs.length > 0;
     if (tab !== 'monitors') locatedTaskId = undefined;
     main.classList.remove('am-editing', 'am-owner-page');
-    main.classList.toggle('am-run-list', showRuns);
+
     mask
       .querySelectorAll('[data-tab]')
       .forEach(
@@ -423,6 +382,43 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     main.hidden = showDraft;
     for (const editor of drafts.values()) editor.hidden = !showDraft || editor !== draftPanel;
     if (showDraft) return;
+    if (tab === 'logs') {
+      delivery ??= mountDelivery(main);
+      delivery.update({
+        api,
+        logs,
+        events: runEvents,
+        tasks: [...monitors, ...roleTasks],
+        prefs: preferences,
+        header: mask.querySelector('.am-panel > header'),
+        closeBoard: close,
+        canWrite,
+        notice: runNotice || writeReason,
+        error: deleteError,
+        deleting: deletePending?.runId,
+        refresh,
+        context: showRunContext,
+        locate: locateTask,
+        result: (entry) =>
+          showRunResult(entry, runEvents, {
+            canRetry: canWrite && monitors.some((t) => t.enabled && t.id === entry.taskId),
+            currentEvents: () => runEvents,
+          }),
+        remove: (entry) => {
+          if (!deletePending && entry.status === '失败')
+            confirmDelete(
+              '删除失败记录',
+              '确认删除“' +
+                (entry.name || '历史检测') +
+                '”在 ' +
+                displayTime(entry.at) +
+                ' 的失败记录？仅从执行记录列表移除，保留检测任务和预警。',
+              () => removeEntry({ op: 'delete-run', runId: entry.id }),
+            );
+        },
+      });
+      return;
+    }
     if (tab === 'roles') {
       unmountPager = mountRoles(main, {
         api,
@@ -430,6 +426,7 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
         runs: logs,
         onChange: (tasks, state) => {
           roleTasks = tasks;
+          runEvents = state.events || [];
           logs = readRunLogs(state);
           monitors = state.tasks.filter((t) => t.kind !== 'role');
         },
@@ -604,198 +601,12 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
           )
           .join('') +
         '</tbody></table>';
-    if (tab === 'logs') {
-      if (
-        roleTasks.length ||
-        logs.some((r) => r.kind === 'role') ||
-        recordKind ||
-        recipientSearch
-      ) {
-        const filters = document.createElement('form');
-        filters.dataset.logFilters = '';
-        filters.className = 'am-log-filters';
-        filters.innerHTML =
-          '<div class="rw-pills"><button type="button" name="all" data-kind="">全部</button><button type="button" name="metric" data-kind="metric">指标预警</button><button type="button" name="role" data-kind="role">人员预警</button></div><input aria-label="搜索接收人、指标或批次" name="recipient" type="search" placeholder="搜索接收人、指标或批次"><button name="apply" type="submit">筛选记录</button><button type="reset" name="resetFilters">清空筛选</button>';
-        main.querySelector('.am-table').before(filters);
-        const search = filters.elements.namedItem('recipient');
-        search.value = recipientSearch;
-        search.disabled = recordKind === 'metric';
-        for (const btn of filters.querySelectorAll('[data-kind]')) {
-          btn.setAttribute('aria-pressed', String(btn.dataset.kind === recordKind));
-          btn.onclick = () => {
-            recordKind = btn.dataset.kind;
-            recipientSearch = '';
-            runPage = 0;
-            render();
-            main.querySelector('[data-kind="' + recordKind + '"]')?.focus();
-          };
-        }
-        const applyFilters = (e) => {
-          e.preventDefault();
-          recipientSearch = search.value.trim();
-          recordKind = recipientSearch ? 'role' : recordKind;
-          runPage = 0;
-          render();
-        };
-        filters.onsubmit = applyFilters;
-        filters.elements.namedItem('apply').onclick = applyFilters;
-        filters.onreset = (e) => {
-          e.preventDefault();
-          recordKind = recipientSearch = '';
-          runPage = 0;
-          render();
-        };
-        if (focused) filters.elements.namedItem(focused)?.focus({ preventScroll: true });
-      }
-      const pageLogs = newestFirst(visibleLogs, (run) => timestamp(run.at)).slice(
-        runPage * pageSize,
-        (runPage + 1) * pageSize,
-      );
-      const taskIds = new Set(monitors.map((task) => task.id));
-      if (recordKind === 'role') {
-        html =
-          '<table class="rw-runs"><thead><tr><th>执行时间</th><th>接收人</th><th>检测指标</th><th>执行状态</th><th>风险状态</th><th>飞书消息</th><th>操作</th></tr></thead><tbody>' +
-          pageLogs
-            .map((x) => {
-              const metrics = x.roleResult?.metrics ?? x.metrics ?? [];
-              const level =
-                ['严重', '预警', '健康', '暂无数据'].find((k) => x.roleResult?.counts?.[k] > 0) ||
-                '—';
-              const remove =
-                x.status === '失败' && x.id && canWrite
-                  ? '<button data-delete-run="' +
-                    esc(x.id) +
-                    '" ' +
-                    (deletePending ? 'disabled' : '') +
-                    '>删除失败记录</button>'
-                  : '';
-              return (
-                '<tr><td>' +
-                esc(displayTime(timestamp(x.at))) +
-                '</td><td>' +
-                esc(x.recipient?.name || '—') +
-                '<small>' +
-                esc(x.recipient?.id) +
-                '</small></td><td>' +
-                esc(metrics.map((m) => m.metricName).join('、') || x.name) +
-                '<small>' +
-                metrics.length +
-                ' 项指标</small></td><td>' +
-                esc(x.status) +
-                '</td><td><span class="rw-badge" data-tone="' +
-                level +
-                '">' +
-                level +
-                '</span></td><td>' +
-                esc(x.notificationStatus || '未发送') +
-                '</td><td><button data-result="' +
-                esc(x.id) +
-                '">详情</button>' +
-                (x.context || x.prompt
-                  ? '<button data-context="' + esc(x.id) + '">上下文</button>'
-                  : '') +
-                remove +
-                '</td></tr>'
-              );
-            })
-            .join('') +
-          '</tbody></table>';
-      } else
-        html =
-          '<table><thead><tr><th scope="col" aria-sort="descending">执行时间</th><th>检测任务</th><th>执行数字人</th><th>实际模型</th><th>检测结果</th><th scope="col">检测状态</th><th scope="col">发送对象</th><th>AI上下文</th><th>处理结果</th></tr></thead><tbody>' +
-          pageLogs
-            .map(
-              (x) =>
-                '<tr><td>' +
-                esc(displayTime(timestamp(x.at))) +
-                (x.status === '失败' && x.id && canWrite
-                  ? '<button type="button" class="am-result-more" data-delete-run="' +
-                    esc(x.id) +
-                    '" ' +
-                    (deletePending ? 'disabled' : '') +
-                    '>' +
-                    (deletePending?.runId === x.id ? '正在删除…' : '删除失败记录') +
-                    '</button>'
-                  : '') +
-                '</td><td>' +
-                (x.taskId && taskIds.has(x.taskId)
-                  ? '<button type="button" class="am-run-task-link" data-locate-task="' +
-                    esc(x.taskId) +
-                    '" title="' +
-                    esc(x.name) +
-                    '">' +
-                    esc(x.name) +
-                    '</button>'
-                  : esc(x.name)) +
-                '</td><td>' +
-                esc(x.actualAgent?.name || x.actualAgent?.id || '未留存') +
-                '</td><td>' +
-                renderActualModel(x.actualModel) +
-                '</td><td>' +
-                esc(x.value) +
-                '</td><td>' +
-                esc(x.status) +
-                '</td><td class="am-run-recipients">' +
-                esc(x.sentTo || x.notificationStatus || '-') +
-                (x.sentTo && x.notificationStatus
-                  ? '<small>' + esc(x.notificationStatus) + '</small>'
-                  : '') +
-                '</td><td><button type="button" class="am-context-button" data-context="' +
-                esc(x.id) +
-                '" ' +
-                (!(x.context || x.prompt) ? 'disabled' : '') +
-                '>' +
-                (x.context || x.prompt ? '查看完整上下文' : '未留存') +
-                '</button></td><td><div class="am-result-cell"><span class="am-result-summary">' +
-                esc(describeRunResult(x) || '—') +
-                '</span>' +
-                (x.result
-                  ? '<button type="button" class="am-result-more" data-result="' +
-                    esc(x.id) +
-                    '">查看</button>'
-                  : '') +
-                '</div></td></tr>',
-            )
-            .join('') +
-          '</tbody></table>';
-    }
     const table = main.querySelector('.am-table');
     table.innerHTML =
       tab === 'monitors' && !monitors.length
         ? '<div class="am-empty">暂无检测任务，点击“新增检测”开始。</div>'
-        : tab === 'logs' && !visibleLogs.length && logs.length
-          ? '<div class="am-empty" role="status">没有匹配的执行记录。</div>'
-          : tab === 'logs' && !logs.length
-            ? '<div class="am-empty">暂无执行记录。任务执行后将在这里显示。</div>'
-            : html;
-    table.classList.add(tab === 'monitors' ? 'am-task-table' : 'am-run-table');
-    if (showRuns) {
-      table.tabIndex = 0;
-      table.setAttribute('role', 'region');
-      table.setAttribute('aria-label', '执行记录表格');
-      const pager = document.createElement('div');
-      main.append(pager);
-      unmountPager = mountPagination(pager, {
-        ariaLabel: '执行记录分页',
-        page: runPage + 1,
-        pageSize,
-        totalCount: visibleLogs.length,
-        loading: false,
-        onPageChange: (n) => {
-          runPage = n - 1;
-          table.scrollTop = 0;
-          render();
-        },
-        onPageSizeChange: (size) => {
-          pageSize = size;
-          runPage = 0;
-          table.scrollTop = 0;
-          render();
-        },
-      });
-      table.scrollTop = previousRunTop;
-      if (restoreTableFocus) table.focus({ preventScroll: true });
-    }
+        : html;
+    table.classList.add('am-task-table');
     table.scrollLeft = previousScroll;
     if (restoreLocatedFocus)
       (
@@ -835,21 +646,6 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
     main
       .querySelectorAll('[data-run]')
       .forEach((b) => (b.onclick = () => run(monitors.find((m) => m.id === b.dataset.run))));
-    main.querySelectorAll('[data-delete-run]').forEach((button) => {
-      button.onclick = () => {
-        const entry = logs.find((run) => run.id === button.dataset.deleteRun);
-        if (!entry || entry.status !== '失败' || deletePending) return;
-        confirmDelete(
-          '删除失败记录',
-          '确认删除“' +
-            (entry.name || '历史检测') +
-            '”在 ' +
-            displayTime(entry.at) +
-            ' 的失败记录？仅从执行记录列表移除，保留检测任务和预警。',
-          () => removeEntry({ op: 'delete-run', runId: entry.id }),
-        );
-      };
-    });
     main.querySelectorAll('[data-delete]').forEach(
       (b) =>
         (b.onclick = () => {
@@ -1581,17 +1377,18 @@ export const openAlertManagement = async function (events, onEvent, startNew) {
   }
   function close() {
     clearTimeout(poll);
+    delivery?.destroy();
     unmountPager?.();
     mask.remove();
     onEvent?.();
     document.removeEventListener('keydown', key);
   }
   function key(e) {
-    if (deleteDialog.open || document.querySelector('.audit-mask')) return;
+    if (mask.querySelector('dialog[open]') || document.querySelector('.audit-mask')) return;
     if (e.key === 'Escape' && !e.defaultPrevented) close();
     if (e.key === 'Tab') {
       const nodes = [
-        ...mask.querySelectorAll('button,input,select,textarea,.am-run-table[tabindex]'),
+        ...mask.querySelectorAll('button,input,select,textarea,.table-wrap[tabindex]'),
       ].filter((x) => !x.disabled && x.getClientRects().length);
       if (!nodes.length) return;
       const first = nodes[0],

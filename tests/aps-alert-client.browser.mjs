@@ -79,7 +79,7 @@ test('预警筛选、检测任务操作列及执行记录在桌面和窄屏可�
       runs: [
         {
           id: 'run-1',
-          at: '2026-11-12T01:00:00Z',
+          at: new Date().toISOString(),
           name: '订单满足率检测',
           status: '成功',
           created: 1,
@@ -146,7 +146,9 @@ test('预警筛选、检测任务操作列及执行记录在桌面和窄屏可�
   assert.equal(alignment.display, 'table-cell');
   assert.ok(Math.abs(alignment.head - alignment.cell) < 2);
   await dialog.getByRole('tab', { name: '执行记录' }).click();
-  await expect(dialog.getByText('新建预警卡片 1 条', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: '详情', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '执行详情' })).toContainText('新增1');
+  await page.keyboard.press('Escape');
   await dialog.getByRole('tab', { name: '指标预警' }).click();
   await page.setViewportSize({ width: 700, height: 900 });
   await expect(dialog.getByRole('button', { name: '修改', exact: true })).toBeAttached();
@@ -169,7 +171,7 @@ test('预警筛选、检测任务操作列及执行记录在桌面和窄屏可�
   await expect(dialog).toHaveCount(0);
 });
 
-test('执行记录可以在表格顶部横向滚动，分页保持在可视区域', async (t) => {
+test('执行记录支持窄屏横向滚动，搜索和重置保留零应发批次', async (t) => {
   const browser = await chromium.launch({
     headless: true,
     ignoreDefaultArgs: ['--hide-scrollbars'],
@@ -187,7 +189,7 @@ test('执行记录可以在表格顶部横向滚动，分页保持在可视区�
       tasks: [],
       runs: Array.from({ length: 11 }, (_, index) => ({
         id: 'run-' + index,
-        at: '2026-11-23T01:00:00Z',
+        at: new Date().toISOString(),
         name: '测试记录 ' + (index + 1),
         status: '成功',
         actualModel: { model: '测试模型', provider: '测试服务' },
@@ -199,92 +201,29 @@ test('执行记录可以在表格顶部横向滚动，分页保持在可视区�
   await page.evaluate(() => window.openManagement());
   const dialog = page.getByRole('dialog', { name: '预警管理' });
   await dialog.getByRole('tab', { name: '执行记录' }).click();
-  const table = dialog.locator('.am-run-table');
-  const next = dialog.getByRole('button', { name: '下一页' });
-
-  for (const width of [1280, 700]) {
-    await page.setViewportSize({ width, height: 560 });
-    const layout = await table.evaluate((scrollport) => {
-      const bounds = scrollport.getBoundingClientRect();
-      const panel = scrollport.closest('.am-panel').getBoundingClientRect();
-      const lastRow = scrollport.querySelector('tbody tr:last-child').getBoundingClientRect();
-      const styles = getComputedStyle(scrollport);
-      return {
-        bottom: bounds.bottom,
-        visibleBottom: Math.min(panel.bottom, innerHeight),
-        lastRowBottom: lastRow.bottom,
-        scrollbarHeight:
-          scrollport.offsetHeight -
-          scrollport.clientHeight -
-          parseFloat(styles.borderTopWidth) -
-          parseFloat(styles.borderBottomWidth),
-        scrollTop: scrollport.scrollTop,
-      };
-    });
-    assert.ok(layout.bottom <= layout.visibleBottom);
-    assert.ok(layout.lastRowBottom > layout.bottom);
-    assert.ok(layout.scrollbarHeight > 0, JSON.stringify(layout));
-    assert.equal(layout.scrollTop, 0);
-    await expect(next).toBeInViewport();
-    const pager = dialog.getByRole('navigation', { name: '执行记录分页' });
-    await expect(pager).toHaveCSS('column-gap', '8px');
-    const current = pager.locator('[aria-current="page"]');
-    await expect(current).toHaveCSS('height', '32px');
-    await expect(current).toHaveCSS('width', '32px');
-    await expect(next).toHaveCSS('border-top-width', '1px');
-    await expect(next).toHaveCSS('border-radius', '8px');
+  const table = dialog.locator('.table-wrap');
+  for (const width of [1280, 700, 412]) {
+    await page.setViewportSize({ width, height: 650 });
+    await expect(table.locator('tbody tr')).toHaveCount(10);
+    await dialog.locator('.pager').getByText('下一页').click();
+    await expect(table.locator('tbody tr')).toHaveCount(1);
+    await dialog.getByLabel('每页条数').selectOption('20');
+    await expect(table.locator('tbody tr')).toHaveCount(11);
+    await dialog.getByLabel('每页条数').selectOption('10');
+    await expect(dialog.locator('.cards strong').first()).toHaveText('0');
+    await dialog.getByLabel('搜预警、人员或批次').fill('Brun-10');
+    await expect(table.locator('tbody tr')).toHaveCount(1);
+    await table.getByRole('button', { name: '详情' }).click();
+    await expect(page.getByRole('dialog', { name: '执行详情' })).toContainText('应发 0 条');
+    await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: '重置' }).click();
+    assert.ok(
+      await table.evaluate(
+        (el) => el.closest('.am-panel').scrollWidth <= el.closest('.am-panel').clientWidth + 1,
+      ),
+    );
   }
-
-  const thumb = await table.evaluate((el) => {
-    const bounds = el.getBoundingClientRect();
-    const styles = getComputedStyle(el);
-    const bottom = parseFloat(styles.borderBottomWidth);
-    const top = parseFloat(styles.borderTopWidth);
-    return {
-      x: bounds.left + 32,
-      y: bounds.bottom - bottom - (el.offsetHeight - el.clientHeight - top - bottom) / 2,
-    };
-  });
-  await page.mouse.move(thumb.x, thumb.y);
-  await page.mouse.down();
-  await page.mouse.move(thumb.x + 90, thumb.y, { steps: 5 });
-  await page.mouse.up();
-  await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
-  const previousLeft = await table.evaluate(async (el) => {
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    el.scrollTo({ left: 160, top: 120, behavior: 'instant' });
-    return el.scrollLeft;
-  });
-  await next.click();
-  await expect(table.getByText('测试记录 11', { exact: true })).toBeVisible();
-  assert.deepEqual(await table.evaluate((el) => [el.scrollLeft, el.scrollTop]), [previousLeft, 0]);
-  await expect(dialog.getByRole('button', { name: '上一页' })).toBeInViewport();
-  await table.focus();
-  await table.press('ArrowRight');
-  await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(previousLeft);
-  await dialog.getByRole('button', { name: '当前第 2 页，点击输入页码' }).click();
-  const jump = dialog.getByRole('textbox', { name: '输入页码' });
-  await expect(jump).toHaveCSS('width', '36px');
-  await jump.fill('1');
-  await jump.press('Enter');
-  await expect(table.getByText('测试记录 1', { exact: true })).toBeVisible();
-  const size = dialog.getByRole('button', { name: '每页条数' });
-  await expect(size).toHaveCSS('height', '36px');
-  await size.focus();
-  await size.press('ArrowDown');
-  const option = dialog.getByRole('option', { name: '20 条/页' });
-  await expect(option).toHaveCSS('border-top-width', '0px');
-  await table.evaluate((el) => el.scrollBy({ left: 30, behavior: 'instant' }));
-  await option.click();
-  await expect(next).toBeDisabled();
-  await expect(dialog.getByRole('button', { name: '上一页' })).toBeDisabled();
-  await expect(dialog.getByText('共 1 页', { exact: true })).toBeVisible();
-  await table.evaluate((el) => el.scrollTo({ left: 0, top: 0, behavior: 'instant' }));
-  await page.setViewportSize({ width: 1280, height: 850 });
-  await mkdir('.runtime/alert-client-evidence', { recursive: true });
-  await dialog.screenshot({ path: '.runtime/alert-client-evidence/run-pagination.png' });
 });
-
 test('后台不可用时正式智能工作台保留原入口且不显示模拟建议', async (t) => {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
@@ -323,7 +262,7 @@ test('执行记录按任务 ID 切换并定位到正确的检测任务行', asyn
   await page.goto('http://alert.test/');
   await page.evaluate(() => {
     window.calls = [];
-    const at = '2026-11-23T01:00:00Z';
+    const at = new Date().toISOString();
     window.fixture = {
       events: [],
       tasks: Array.from({ length: 24 }, (_, i) => ({
@@ -352,7 +291,7 @@ test('执行记录按任务 ID 切换并定位到正确的检测任务行', asyn
 
   await runs.click();
   for (const name of ['已删除的历史任务', '未关联的历史任务']) {
-    await expect(dialog.getByRole('cell', { name, exact: true })).toBeVisible();
+    await expect(dialog.getByText(name, { exact: true })).toBeVisible();
     await expect(dialog.getByRole('button', { name, exact: true })).toHaveCount(0);
   }
   await link.click();
@@ -387,6 +326,11 @@ test('执行记录区分检测与发送，详情仅允许补发明确失败的�
   await page.evaluate(() => {
     const delivery = (runId, recipientName, status = '已发送', kind = 'new') => ({
       runId,
+      id: recipientName,
+      messageId:
+        status === '已发送' && recipientName && recipientName !== '没有回执人'
+          ? 'om_mock'
+          : undefined,
       recipientName,
       status,
       kind,
@@ -401,17 +345,17 @@ test('执行记录区分检测与发送，详情仅允许补发明确失败的�
       return { status: job.status };
     };
     window.fixture = {
-      tasks: [{ id: 'task', metric: '订单满足率' }],
+      tasks: [{ id: 'task', enabled: true, metric: '订单满足率' }],
       runs: [
         {
           id: 'sent',
           taskId: 'task',
           name: '本次检测',
-          at: '2026-11-23T01:00:00Z',
+          at: new Date().toISOString(),
           status: '成功',
           result: '新增2，更新0，恢复0，数据未更新0',
         },
-        { id: 'old', name: '健康检测', at: '2026-11-22T01:00:00Z', status: '成功', created: 0 },
+        { id: 'old', name: '健康检测', at: new Date().toISOString(), status: '成功', created: 0 },
       ],
       events: [
         {
@@ -441,28 +385,30 @@ test('执行记录区分检测与发送，详情仅允许补发明确失败的�
   await dialog.getByRole('tab', { name: '执行记录' }).click();
   const table = dialog.getByRole('table');
   const headers = table.getByRole('columnheader');
-  assert.deepEqual((await headers.allTextContents()).slice(5, 8), [
-    '检测状态',
-    '发送对象',
-    'AI上下文',
+  await expect(headers).toHaveText([
+    '预警 / 批次',
+    '检测对象',
+    '执行时间',
+    '检测结果',
+    '应发',
+    '发送结果',
+    '设置人通知',
+    '操作',
   ]);
   const sent = table.getByRole('row', { name: /本次检测/ });
-  const healthy = table.getByRole('row', { name: /健康检测/ });
-  const recipients = sent.locator('.am-run-recipients');
-  await recipients.scrollIntoViewIfNeeded();
-  await expect(recipients).toBeInViewport();
-  await expect(recipients).toContainText('王一、许<测试>');
-  await expect(recipients).toContainText('发送失败 · 待核实 · 待发送');
-  await expect(recipients).not.toContainText('联调接收人');
-  await expect(recipients).not.toContainText('没有回执人');
-  await expect(healthy.getByRole('cell', { name: '成功', exact: true })).toHaveCount(1);
-  await expect(healthy.getByRole('cell', { name: '-', exact: true })).toHaveCount(1);
-  await page.evaluate(() => {
-    window.fixture.events[0].notifications[2].status = '已发送';
-  });
-  await page.clock.fastForward(6000);
-  await expect(recipients).toContainText('王一、许<测试>、陈三');
-  await sent.getByRole('button', { name: '查看', exact: true }).click();
+  await expect(dialog.locator('.cards strong')).toHaveText(['6', '2', '1', '2', '1']);
+  await dialog.getByRole('button', { name: /最终失败/ }).click();
+  await expect(table.locator('tbody tr')).toHaveCount(1);
+  await expect(sent).toContainText('发送成功 2');
+  await sent.getByRole('button', { name: '详情' }).click();
+  const batch = page.getByRole('dialog', { name: '执行详情' });
+  await expect(batch).toContainText('许<测试>');
+  await expect(batch).not.toContainText('联调接收人');
+  await batch.locator('.note').filter({ hasText: '待核实人' }).getByText('发送详情').click();
+  await expect(page.getByText('修复后重试')).toHaveCount(0);
+  await page.getByText('核对回执', { exact: true }).click();
+  await page.getByText('返回执行详情').click();
+  await batch.getByText('查看执行结果').click();
   const result = page.getByRole('dialog', { name: '执行结果' });
   await expect(result.getByText('账号不可用', { exact: false })).toBeVisible();
   await expect(result.getByRole('button', { name: /补发/ })).toHaveCount(1);
@@ -497,7 +443,7 @@ test('执行记录区分检测与发送，详情仅允许补发明确失败的�
   await expect(result).toContainText('思念GEA-测试');
   await expect(result.getByText('待核实人 · 待核实')).toBeVisible();
   await expect(result.getByText('没有回执人 · 待核实')).toBeVisible();
-  await expect(recipients).toContainText('发送失败人');
+  await expect(dialog.locator('.cards strong')).toHaveText(['6', '3', '0', '2', '1']);
 });
 
 test('两个正式入口在后台未配置时立即显示可重试窗口，不依赖浏览器提示框', async (t) => {
@@ -775,7 +721,7 @@ test('执行记录按人员筛选，缺数不计入异常，角色消息及缺�
       missingReason: '日均需求为零',
       evidence: '分母为零',
     };
-    const base = { at: '2026-11-24T01:00:00Z', status: '部分成功', result: '部分缺数' };
+    const base = { at: new Date().toISOString(), status: '部分成功', result: '部分缺数' };
     window.fixture = {
       tasks: [],
       events: [],
@@ -829,29 +775,30 @@ test('执行记录按人员筛选，缺数不计入异常，角色消息及缺�
   const result = page.getByRole('dialog', { name: '执行结果' });
   await panel
     .getByRole('row', { name: /周转天数检测/ })
-    .getByRole('button', { name: '查看', exact: true })
+    .getByRole('button', { name: '详情', exact: true })
     .click();
+  await page.getByText('查看执行结果').click();
   await expect(result).toContainText('异常 1 个，健康 0 个，暂无数据 1 个');
   await expect(result).toContainText('日均需求为零');
   await expect(result).not.toContainText('检测值 0天');
   await host.keyboard.press('Escape');
-  await panel.getByRole('button', { name: '人员预警', exact: true }).click();
-  await panel.getByLabel('搜索接收人').fill('204');
-  await panel.getByRole('button', { name: '筛选记录' }).click();
+  await panel.getByLabel('类型', { exact: true }).selectOption('角色预警');
+  await panel.getByLabel('搜预警、人员或批次').fill('204');
   await expect(panel.getByRole('row', { name: /周转天数检测/ })).toHaveCount(0);
-  const role = panel.getByRole('row', { name: /小林.*204.*展望周转/ });
-  await expect(role).toContainText('已发送');
+  const role = panel.getByRole('row', { name: /小林.*展望周转/ });
+  await expect(role).toContainText('发送成功');
   for (const [input, count] of [
     ['其他批次', 0],
     ['展望周转', 1],
     ['role-479', 1],
     ['task-5 / role-479', 1],
   ]) {
-    await panel.getByLabel('搜索接收人').fill(input);
-    await panel.getByRole('button', { name: '筛选记录' }).press('Enter');
+    await panel.getByLabel('搜预警、人员或批次').fill(input);
+
     await expect(role).toHaveCount(count);
   }
   await role.getByRole('button', { name: '详情', exact: true }).click();
+  await page.getByText('查看执行结果').click();
   await expect(result).toContainText('展望周转');
   await expect(result).toContainText('未分配品类');
   await expect(result).toContainText('授权组织目录外 2 组');

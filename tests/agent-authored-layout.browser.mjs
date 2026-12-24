@@ -1330,6 +1330,8 @@ test('APS cards and list share the fallback snapshot, latest monthly forecasts a
     if (/^(overview|page)\.(current-stock|stock|inventory|stock-overview)$/.test(queryId))
       Object.assign(result.rows[0], {
         inventory: 123400,
+        target: 150000,
+        missing_target: 0,
         source_date: parameters.stock_date,
       });
     if (/^overview\.(sales|demand)-accuracy$/.test(queryId)) {
@@ -1359,6 +1361,8 @@ test('APS cards and list share the fallback snapshot, latest monthly forecasts a
   const intelligentStock = frame.locator('[data-context-id="intelligent-metric-库存量"]');
   await expect(intelligentStock).toContainText('上一快照 · 截至2026-09-30');
   await expect(intelligentStock.locator('.kpi-value strong')).toHaveText('12.34');
+  await expect(intelligentStock.locator('.kpi-foot')).toContainText('目标 15.00万箱');
+  await expect(intelligentStock.locator('.kpi-foot')).toContainText('差额 -2.66万箱');
   await expect(frame.locator('[data-context-id="intelligent-daily-briefing"]')).toContainText(
     '沿用 2026-09-30 快照',
   );

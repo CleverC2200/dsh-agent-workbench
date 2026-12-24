@@ -716,8 +716,10 @@ html.aps-plugin-host dialog.frozen-metric-help {
   inset: 0;
   margin: auto;
   box-sizing: border-box;
-  width: min(660px, calc(100vw - 32px));
+  width: 660px;
+  max-width: calc(100vw - 32px);
   height: fit-content;
+  max-height: min(760px, calc(100vh - 48px));
   max-height: min(760px, calc(100dvh - 48px));
   padding: 0;
   overflow: hidden;
@@ -798,6 +800,15 @@ html.aps-plugin-host dialog.frozen-metric-help {
   padding: 12px 14px;
   background: #f6f7f9;
   border-radius: 8px;
+}
+.metric-help-body .metric-help-exclusions {
+  border-top: 1px solid #e4e7eb;
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.metric-help-body:focus-visible {
+  outline: 2px solid #df1732;
+  outline-offset: -2px;
 }
 .metric-help-body img {
   display: block;

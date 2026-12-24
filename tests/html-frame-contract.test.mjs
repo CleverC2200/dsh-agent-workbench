@@ -809,6 +809,34 @@ test('changing the conversation acquires a distinct read grant for the new sessi
   assert.deepEqual(errors, []);
 });
 
+test('基地库存确认后等授权会话就绪，只向原页面的会话提交一次，取消的请求不补发', async (t) => {
+  const { page, child } = await fixture(t, 'inventory-aqkc', undefined, undefined, true);
+  await child.waitForFunction(() => window.context?.session?.startsWith('view-'));
+  await page.evaluate(() => window.bind('session-1'));
+  await expect.poll(() => page.evaluate(() => opens.length)).toBe(1);
+  await child.evaluate(() => {
+    request('cancelled-change', 'sap-freeze-change', {
+      action: 'freeze',
+      item: { sku: 'cancelled' },
+    });
+    port.postMessage({ type: 'cancel', id: 'cancelled-change', session: context.session });
+    request('change', 'sap-freeze-change', { action: 'unfreeze', item: { sku: 'test' } });
+  });
+  await child.evaluate(() => request('read-during-attach', 'access'));
+  await child.waitForFunction(() => messages.some((m) => m.id === 'read-during-attach'));
+  const submitted = () =>
+    page.evaluate(() =>
+      calls.filter((c) => c.operation === 'sap-freeze-change' || c.method === 'sap-freeze-change'),
+    );
+  assert.deepEqual(await submitted(), []);
+  await page.evaluate(() => window.finishOpen('session-1'));
+  await child.waitForFunction(() => messages.some((m) => m.id === 'change'));
+  assert.deepEqual(
+    (await submitted()).map((c) => c.owner),
+    ['owner-session-1'],
+  );
+});
+
 test('HTML recovery is confirmed by a successful event poll and preserves the first failure', async (t) => {
   const { page, child } = await fixture(t, 'inventory-fc', undefined, undefined, true);
   await child.waitForFunction(() => window.context?.session?.startsWith('view-'));

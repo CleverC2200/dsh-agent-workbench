@@ -15,4 +15,5 @@ export function openAlertManagement(
   events: MonitorEvent[],
   onEvent: (event: MonitorEvent) => void,
   startNew?: boolean,
+  startLogs?: boolean,
 ): void;

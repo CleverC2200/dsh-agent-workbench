@@ -104,6 +104,15 @@
   gap: 12px;
   padding: 12px 16px;
 }
+.filters {
+  font-size: 12px;
+  margin: 0;
+}
+.root > .filters button[type='submit'] {
+  color: white;
+  background: var(--ui-accent, #df1732);
+  border-color: var(--ui-accent, #df1732);
+}
 .filters label {
   display: flex;
   align-items: center;
@@ -177,46 +186,90 @@
   font-size: 12px;
 }
 .distribution {
-  width: 212px;
+  min-width: 308px;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
+  grid-template-columns: repeat(4, max-content);
+  justify-content: space-between;
+  gap: 6px 8px;
+  font-size: 11px;
   text-align: left;
 }
 .distribution > div {
   display: flex;
   grid-column: 1/-1;
   overflow: hidden;
-  height: 9px;
+  height: 10px;
   border-radius: 5px;
+}
+.scroll th:not(:first-child, :nth-child(2), :last-child) {
+  text-align: right;
+}
+.scroll td.ratio {
+  font-weight: 600;
+}
+.count {
+  color: #697382;
+  white-space: nowrap;
+  margin-inline-start: 8px;
+  font-size: 11px;
+}
+.level {
+  display: inline-block;
+  padding: 3px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--tint);
 }
 .distribution [data-rank='1'],
 .level[data-rank='1'] {
   --risk: #cf404a;
+  --ink: #ab2034;
+  --tint: #ffe8eb;
 }
 .distribution [data-rank='2'],
 .level[data-rank='2'] {
   --risk: #d39d35;
+  --ink: #805008;
+  --tint: #fff4d4;
 }
 .distribution [data-rank='3'],
 .level[data-rank='3'] {
   --risk: #63aa79;
+  --ink: #16663b;
+  --tint: #e6f6ee;
 }
 .distribution [data-rank='4'],
 .level[data-rank='4'] {
   --risk: #c6cbd4;
+  --ink: #505a6b;
+  --tint: #edf0f4;
 }
 .distribution i,
-.distribution span::before,
-.level::before {
+.distribution span::before {
   background: var(--risk);
 }
-.distribution span::before,
-.level::before {
+.distribution span::before {
   display: inline-block;
   content: '';
   width: 8px;
   height: 8px;
   border-radius: 50%;
   margin-right: 4px;
+}
+
+.controls:has(> .filters) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  background: #fafbfc;
+}
+.controls > .filters {
+  padding-block: 6px;
+}
+.controls > .filters :is(input, button) {
+  box-sizing: border-box;
+  height: 32px;
 }
