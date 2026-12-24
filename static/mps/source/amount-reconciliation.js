@@ -1,7 +1,7 @@
 import { matchesCategories } from './category-filter.js';
 import Decimal from 'decimal.js';
 import { sumSourceAmounts } from './source-money.js';
-import { createSourceProductMatcher } from './source-projections.js';
+import { createSourceProductMatcher, oldProductHint } from './source-projections.js';
 
 const Money = Decimal.clone({ precision: 80, rounding: Decimal.ROUND_HALF_UP });
 const categoryPrice = new Map([
@@ -100,6 +100,19 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
   const categories = [
     ...new Set([...selected.map((row) => row.category), ...sourceRows.map((row) => row.category)]),
   ];
+  const issues = [];
+  const oldHint = oldProductHint(products);
+  const priceNotice =
+    priceStatus === 'ready'
+      ? ''
+      : priceStatus === 'failed'
+        ? '单价读取失败，金额待补'
+        : priceStatus === 'loading'
+          ? '单价读取中'
+          : '单价未读取';
+  const unmatched = (row) =>
+    !selectedKeys.has(key(row['基地'], row.currentCode || row['产品编码']));
+  const missing = (amount) => amount == null || amount === '';
   const summarize = (category) => {
     const generated = selected.filter((row) => !category || row.category === category);
     const plans = sourceRows.filter((row) => !category || row.category === category);
@@ -110,11 +123,31 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
       missingQuantity = 0;
     for (const row of generated) {
       if (row.demand == null) missingQuantity++;
-      if (priceStatus !== 'ready') continue;
+
       const raw = prices.get(row.code);
       const source = raw == null || raw === '' ? null : new Money(raw);
       const estimate = source == null || source.isZero();
-      const price = estimate ? categoryPrice.get(row.category) : source;
+      const price =
+        priceStatus !== 'ready' ? null : estimate ? categoryPrice.get(row.category) : source;
+      if (!category && (row.demand == null || price == null)) {
+        const reason = [
+          row.demand == null ? '缺量，请核对需求' : '',
+          priceNotice ||
+            (price == null ? (source == null ? '缺价' : '零价') + '，本大类未配置估价' : ''),
+        ];
+        issues.push({
+          月份: month,
+          来源: '有效需求',
+          基地: row.base,
+          SKU: row.code,
+          大类: row.category,
+          需求数量: row.demand ?? '',
+          '月初计划金额（元）': '',
+          '最终计划金额（元）': '',
+          原因: reason.filter(Boolean).join('；'),
+        });
+      }
+      if (priceStatus !== 'ready') continue;
       if (price == null) {
         missingPrice++;
         continue;
@@ -130,17 +163,38 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
     const pricing = estimated
       ? `大类估算${estimated}项（缺价${estimatedMissing}项，零价${estimatedZero}项）${category ? '，' + categoryPrice.get(category) + '元/件' : ''}`
       : '';
-    const priceNotice =
-      priceStatus === 'ready' || !generated.length
-        ? ''
-        : priceStatus === 'failed'
-          ? '单价读取失败，金额待补'
-          : priceStatus === 'loading'
-            ? '单价读取中'
-            : '单价未读取';
-    const missingDemand = plans.filter(
-      (row) => !selectedKeys.has(key(row['基地'], row.currentCode || row['产品编码'])),
+    const unpaired = plans.filter(unmatched);
+    const missingDemand = unpaired.length;
+    const unmatchedFinal = sumSourceAmounts(unpaired, '最终计划金额');
+    const zeroFinal = unpaired.filter(
+      (row) => !missing(row['最终计划金额']) && new Money(row['最终计划金额']).isZero(),
     ).length;
+    const missingBase = unpaired.filter((row) => !row['基地']).length;
+    if (!category)
+      for (const row of plans) {
+        const reasons = [];
+        const code = row['产品编码'];
+        if (unmatched(row)) {
+          if (!row['基地']) reasons.push('缺基地');
+          if (!row.currentCode) reasons.push(oldHint(code, row['基地']) || '编码不在当前产品池');
+          else if (row.category === '未归类') reasons.push('大类未确定');
+          reasons.push('无同范围需求，请核对基地和编码');
+        }
+        if (missing(row['月初计划金额'])) reasons.push('月初金额缺失');
+        if (missing(row['最终计划金额'])) reasons.push('最终金额缺失');
+        if (reasons.length)
+          issues.push({
+            月份: month,
+            来源: '提报金额',
+            基地: row['基地'],
+            SKU: code,
+            大类: row.category,
+            需求数量: '',
+            '月初计划金额（元）': row['月初计划金额'] ?? '',
+            '最终计划金额（元）': row['最终计划金额'] ?? '',
+            原因: reasons.join('；'),
+          });
+      }
     const initial = sumSourceAmounts(plans, '月初计划金额');
     const final = sumSourceAmounts(plans, '最终计划金额');
     const generatedKnown = knownAmount(values);
@@ -167,10 +221,13 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
       missingPrice,
       missingQuantity,
       missingDemand,
+      unmatchedFinal,
+      zeroFinal,
+      missingBase,
       coverage:
         `${values.length}/${generated.length}项有效需求已计价` +
         [
-          priceNotice,
+          generated.length ? priceNotice : '',
           pricing,
           missingPrice ? `缺价${missingPrice}项` : '',
           missingQuantity ? `缺量${missingQuantity}项` : '',
@@ -191,6 +248,7 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
     ready,
     status: read?.status === 'ready' ? (amounts?.status ?? 'unread') : (read?.status ?? 'unread'),
     rows: [summarize(), ...categories.map(summarize)],
+    issues,
     excluded: {
       count: excluded.length,
       initial: sumSourceAmounts(excluded, '月初计划金额').knownAmount,

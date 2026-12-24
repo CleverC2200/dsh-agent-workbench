@@ -217,3 +217,56 @@ test('水饺和饺子同价，未列大类不借用相似名称，缺量不计�
     assert.match(mixed.coverage, /大类估算8项/);
   }
 });
+
+test('价格齐全时仍区分缺基地零金额、老品非零金额与源金额空值，明细按范围导出', () => {
+  const draft = setup();
+  draft.products[0].老品编码 = '旧';
+  const plan = (code, base, amount) => ({
+    月份: draft.month,
+    基地: base,
+    产品编码: code,
+    月初计划金额: '0.00',
+    最终计划金额: amount,
+  });
+  draft.reportAmounts[draft.month].rows = [
+    plan('A', '', '0.00'),
+    plan('旧', '郑州', '5.60'),
+    plan('池外', '郑州', ''),
+    plan('B', '郑州', '0.00'),
+  ];
+  const rows = [demand('A', 1), demand('B', 2)];
+  const {
+    issues,
+    rows: [total, soup],
+  } = reconcileDemandAmounts(draft, {}, rows);
+  assert.equal(total.zeroFinal, 1);
+  assert.deepEqual(total.unmatchedFinal, { amount: null, knownAmount: '5.60', missing: 1 });
+  assert.equal(soup.difference, null);
+  assert.equal(soup.missingPrice, 0);
+  assert.equal(soup.missingDemand, 1);
+  assert.equal(issues.length, 3);
+  assert.match(issues[0].原因, /缺基地/);
+  assert.match(issues[1].原因, /老品/);
+  assert.match(issues[2].原因, /最终金额缺失/);
+  assert.equal(issues[2]['最终计划金额（元）'], '');
+  const filtered = reconcileDemandAmounts(draft, {}, rows, { base: '郑州', category: '汤圆' });
+  assert.deepEqual(filtered.issues, []);
+  assert.equal(filtered.excluded.count, 3);
+});
+
+test('未列大类不套价，区分零单价、缺价和缺量，不重复生成大类明细', () => {
+  const draft = setup();
+  draft.productPrices.rows[0].未税到岸单价 = '0';
+  const rows = [demand('A', 0), demand('C', null)].map((row) => ({ ...row, category: '蒸煎饺' }));
+  const result = reconcileDemandAmounts(draft, {}, rows);
+  assert.equal(result.rows[0].missingPrice, 2);
+  assert.equal(result.issues.length, 3);
+  assert.match(result.issues[0].原因, /零价/);
+  assert.equal(result.issues[0].需求数量, 0);
+  assert.match(result.issues[1].原因, /缺量.*缺价/);
+  assert.equal(result.issues[1].需求数量, '');
+  draft.productPrices.status = 'failed';
+  const failed = reconcileDemandAmounts(draft, {}, rows);
+  assert.match(failed.issues[0].原因, /读取失败/);
+  assert.doesNotMatch(failed.issues[0].原因, /缺价/);
+});

@@ -157,3 +157,68 @@ test('仅对比的导入不使已保存评估失效，手调即使与导入相�
   assert.equal(repeated.adjustments.history[0].value, 80);
   assert.equal(matchesEvaluationInputs(evaluationInputs(manual), repeated), true);
 });
+
+test('需求修正逐行核对范围，区分零值、非零、空值和老品，不替换编码', async () => {
+  const { checkDemandImports } = await import('../static/mps/source/demand-adjustment-upload.js');
+  const record = (code, quantity, base = '全国') => ({
+    基地: base,
+    SKU: code,
+    月份: month,
+    修正数量: quantity,
+    调整原因: '',
+    说明: '',
+  });
+  const rows = [
+    record(row.code, '5'),
+    record('10006956', '0'),
+    record('旧', '4', '郑州'),
+    record(row.code, '', '郑州'),
+    record(row.code, '1'),
+  ];
+  const checked = checkDemandImports(
+    rows,
+    [row],
+    [{ 基地: '郑州', 产品编码: row.code, 老品编码: '旧' }],
+  );
+  assert.deepEqual(checked.entries, []);
+  assert.deepEqual(
+    checked.issues.map((item) => item.行号),
+    [3, 4, 5, 6],
+  );
+  assert.match(checked.issues[0].原因, /当前版本有效范围/);
+  assert.match(checked.issues[1].原因, /老品/);
+  assert.match(checked.issues[1].原因, /10006831/);
+  assert.match(checked.issues[2].原因, /非负/);
+  assert.match(checked.issues[3].原因, /重复/);
+  assert.match(checked.summary, /零值1.*非零2.*未填1/);
+  assert.equal(checkDemandImports([record(row.code, '0')], [row], []).entries[0].value, 0);
+});
+
+test('差异数量按合法非零、零、未填和无效独立计数，无效值不计作有效数量', async () => {
+  const { checkDemandImports } = await import('../static/mps/source/demand-adjustment-upload.js');
+  const quantities = [
+    '0',
+    '+1.25',
+    '',
+    '文本',
+    '-2',
+    '9007199254740992',
+    '1e1',
+    '=1+2',
+    'Infinity',
+    '0x0',
+  ];
+  const records = quantities.map((quantity, index) => ({
+    基地: '全国',
+    SKU: '池外' + index,
+    月份: month,
+    修正数量: quantity,
+    调整原因: '',
+    说明: '',
+  }));
+  const result = checkDemandImports(records, [row], []);
+  assert.match(result.summary, /零值1、非零1、未填1、数量无效7/);
+  assert.equal(result.issues.length, 10);
+  assert.deepEqual(result.entries, []);
+  for (const item of result.issues.slice(3)) assert.match(item.原因, /非负有限数/);
+});
