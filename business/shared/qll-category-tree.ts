@@ -293,8 +293,8 @@ export function categorySummary(category: string, layers: Partial<Record<ChainLa
     branch_target_daily: branch?.target_daily,
     turnover_qty: sum('turnover_qty'),
     daily: sum('daily'),
-    target_turnover_qty: base?.target_turnover_qty,
-    target_daily: base?.target_daily,
+    target_turnover_qty: sum('target_turnover_qty'),
+    target_daily: sum('target_daily'),
     risk_rank: ranks.length ? Math.min(...ranks) : null,
     source_date: [row('base')?.source_date, row('branch')?.source_date].filter(Boolean).sort()[0],
     latest_date: [row('base')?.latest_date, row('branch')?.latest_date]

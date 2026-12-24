@@ -138,7 +138,37 @@ test('current FC page stays populated on an older complete batch and refresh adv
     );
     await expect(page.locator('[data-business-toolbar]')).toContainText('沿用最近完整批次');
     await expect(page.locator('[data-overview-cards="fc"]')).toHaveAttribute('aria-busy', 'false');
+    const header = page.locator('[data-business-toolbar-row]');
+    for (const width of [1440, 1280, 640]) {
+      await page.setViewportSize({ width, height: 1000 });
+      const layout = await header.evaluate((row) => {
+        const snapshot = row.querySelector('[data-business-toolbar-actions] form > span');
+        const buttons = [...row.querySelectorAll('button')].filter((b) => b.offsetWidth);
+        return {
+          height: row.offsetHeight,
+          snapshot: getComputedStyle(snapshot).fontSize,
+          inside: row.scrollWidth <= row.clientWidth,
+          oneLine: buttons.every(
+            (b) =>
+              Math.abs(
+                b.getBoundingClientRect().top +
+                  b.offsetHeight / 2 -
+                  row.getBoundingClientRect().top -
+                  row.offsetHeight / 2,
+              ) < 1 &&
+              b.offsetHeight === 36 &&
+              getComputedStyle(b).fontSize === '12px',
+          ),
+        };
+      });
+      assert.equal(layout.height, 56);
+      assert.equal(layout.snapshot, '11px');
+      assert.ok(layout.oneLine, JSON.stringify({ width, layout }));
+      if (width >= 1280) assert.ok(layout.inside);
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await actions.click();
+    await expect(actions).toHaveAttribute('aria-pressed', 'true');
     await expect(replenishment.locator('table')).toContainText('测试产品');
   }
   assert.equal(

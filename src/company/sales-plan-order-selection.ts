@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { readOrderPages, type SalesPlanRow, type SalesPlanScope } from './sales-plan-data.ts';
+import { readSalesPages, type SalesPlanRow, type SalesPlanScope } from './sales-plan-data.ts';
 import { downloadSalesPlanCsv } from './sales-plan-csv.ts';
 
 export const orderKey = (row: SalesPlanRow) =>
@@ -43,7 +43,7 @@ export function useOrderSelection(
       const orders =
         action === 'selected'
           ? [...selection.values()]
-          : await readOrderPages(
+          : await readSalesPages(
               scope,
               'current-orders',
               { search, filter },
@@ -70,7 +70,7 @@ export function useOrderSelection(
       ];
       for (const [i, order] of orders.entries()) {
         setProgress('正在读取明细 ' + (i + 1) + ' / ' + orders.length);
-        const lines = await readOrderPages(
+        const lines = await readSalesPages(
           scope,
           'current-lines',
           { orderNo: String(order.order_no), customerCode: String(order.customer_code) },

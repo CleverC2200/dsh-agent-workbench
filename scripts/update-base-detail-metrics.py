@@ -90,9 +90,9 @@ def update(config):
           FROM detail_shortage_source AS d WHERE d.location_type='基地'
           GROUP BY d.belong_base,d.material_code)
         SELECT 1 AS marker""").args[WITH_KEY].expressions
-    risk = """CASE WHEN s.inventory >= 0 AND s.final_target > 0 AND s.daily_demand > 0 THEN
-        CASE WHEN s.inventory > 1.2 * s.final_target THEN '严重'
-             WHEN s.inventory <= 0.9 * s.final_target OR s.inventory > 1.1 * s.final_target THEN '预警'
+    risk = """CASE WHEN s.inventory >= 0 AND s.final_target > 0 AND s.daily_demand > 0 AND s.daily_outbound > 0 THEN
+        CASE WHEN s.inventory * s.daily_outbound * 10 > s.final_target * s.daily_demand * 12 THEN '严重'
+             WHEN s.inventory * s.daily_outbound * 10 <= s.final_target * s.daily_demand * 9 OR s.inventory * s.daily_outbound * 10 > s.final_target * s.daily_demand * 11 THEN '预警'
              ELSE '健康' END ELSE '无目标' END"""
 
     for name in ['page.sku-detail', 'page.sku-detail.count', 'page.sku-detail.atomic']:
@@ -119,7 +119,7 @@ def update(config):
             wrapped.set(WITH_KEY, exp.With(expressions=[c.copy() for c in pending]))
             cte.set('this', wrapped)
         for cte in tree.find_all(exp.CTE):
-            if cte.alias == 'stock_rows':
+            if cte.alias in ('stock_inputs', 'stock_rows') and 'detail_pending' in [t.name for t in cte.this.find_all(exp.Table)]:
                 for expression in list(cte.this.expressions):
                     if expression.alias in ['current_demand', 'current_allocated']:
                         field = expression.alias.removeprefix('current_')
@@ -169,10 +169,12 @@ def update(config):
         add(tree, 'SUM(g.age_weighted_sum) AS age_weighted_sum')
         add(tree, 'SUM(g.age_qty) AS age_qty')
         target = 'g.risk_target' if name == 'page.dashboard-groups' else 'g.final_target'
-        available = f'g.inventory >= 0 AND {target} > 0 AND g.daily_demand > 0'
+        available = f'g.risk_inventory >= 0 AND {target} > 0 AND g.daily_demand > 0 AND g.verified_outbound > 0'
+        actual = 'g.risk_inventory * g.verified_outbound * 10'
+        planned = f'{target} * g.daily_demand'
         for field, test in [
-            ('low_stock_count', f'{available} AND (g.inventory <= 0.9 * {target} OR (g.inventory > 1.1 * {target} AND g.inventory <= 1.2 * {target}))'),
-            ('high_stock_count', f'{available} AND g.inventory > 1.2 * {target}'),
+            ('low_stock_count', f'{available} AND ({actual} <= {planned} * 9 OR ({actual} > {planned} * 11 AND {actual} <= {planned} * 12))'),
+            ('high_stock_count', f'{available} AND {actual} > {planned} * 12'),
             ('missing_target_count', available),
         ]:
             yes, no = (0, 1) if field == 'missing_target_count' else (1, 0)

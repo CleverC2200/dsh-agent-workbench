@@ -202,6 +202,14 @@
   height: 36px;
   padding-inline: 8px;
 }
+.agent-root.fc-redesign [data-business-toolbar-row] form {
+  margin: 0;
+  align-items: center;
+}
+.agent-root.fc-redesign [data-business-toolbar-actions] form > span {
+  font-size: 11px;
+  white-space: nowrap;
+}
 .agent-root.fc-redesign [data-business-toolbar-row] .warehouse-select-name {
   display: block;
   max-width: 12em;
@@ -209,6 +217,7 @@
   text-overflow: ellipsis;
 }
 .agent-root.fc-redesign .fc-view-path {
+  padding-inline-end: 12px;
   margin-inline-start: auto;
   white-space: nowrap;
   align-self: center;

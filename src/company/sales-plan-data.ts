@@ -67,13 +67,15 @@ async function readSalesPage(section: string, key: string, signal: AbortSignal) 
   return result.value;
 }
 
-export async function readOrderPages(
+export async function readSalesPages(
   scope: SalesPlanScope,
-  section: 'current-orders' | 'current-lines',
+  section: 'current-orders' | 'current-lines' | 'replenishment',
   params: ListParams,
   signal: AbortSignal,
   expected?: number,
+  snapshot?: string | null,
 ) {
+  const label = section === 'replenishment' ? '补货' : '订单';
   const rows: SalesPlanRow[] = [];
   const seen = new Set<string>();
   const size = 50;
@@ -85,13 +87,15 @@ export async function readOrderPages(
     );
     signal.throwIfAborted();
     const { total } = data;
+    if (section === 'replenishment' && (snapshot ?? null) !== (data.snapshotDate ?? null))
+      throw Error('库存快照已变化，请刷新后重试');
     if (
       total == null ||
       !total ||
       (expected !== undefined && total !== expected) ||
       data.rows.length !== Math.min(size, total - rows.length)
     )
-      throw Error(data.message || '订单数据不完整或已变化，请刷新后重试');
+      throw Error(data.message || label + '数据不完整或已变化，请刷新后重试');
     expected = total;
     for (const row of data.rows) {
       const keys = section === 'current-orders' ? [row.order_no, row.customer_code] : [row.sku];
@@ -104,13 +108,13 @@ export async function readOrderPages(
           ((row.order_no != null && row.order_no !== params.orderNo) ||
             (row.customer_code != null && row.customer_code !== params.customerCode)))
       )
-        throw Error('订单范围不匹配或数据重复，请刷新后重试');
+        throw Error(label + '范围不匹配或数据重复，请刷新后重试');
       seen.add(key);
       rows.push(row);
     }
     if (rows.length === total) return rows;
   }
-  throw Error('订单数量超出分页范围，请缩小查询范围');
+  throw Error(label + '数量超出分页范围，请缩小查询范围');
 }
 
 export function useSalesPlanData(

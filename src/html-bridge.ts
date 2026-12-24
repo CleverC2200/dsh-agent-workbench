@@ -12,6 +12,7 @@ import { searchWarningPeople } from './warning-people-request.ts';
 export interface HtmlViewConnection {
   page: WorkbenchFramePage;
   channelId: string;
+  prepareSapSession?: () => void;
   read: (method: string, parameters: unknown, signal: AbortSignal) => Promise<unknown>;
 }
 function pageRead(method: string, parameters: any) {
@@ -89,6 +90,27 @@ export function connectHtmlFrame(
       parameters,
       AbortSignal.any([signal, lifetime.signal, current.signal, requestSignal]),
     );
+  };
+  let sapReady: Promise<void> | undefined;
+  const attached = new EventTarget();
+  const waitForSapSession = () => {
+    if (!sapReady) {
+      sapReady = new Promise<void>((resolve, reject) => {
+        const waiting = AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(12000)]);
+        const finish = () => {
+          attached.removeEventListener('attached', finish);
+          waiting.removeEventListener('abort', finish);
+          if (agent && !agent.signal.aborted && !waiting.aborted) resolve();
+          else reject(Error('基地库存会话未就绪，本次未提交 SAP。请重新连接页面后重试。'));
+        };
+        attached.addEventListener('attached', finish);
+        waiting.addEventListener('abort', finish, { once: true });
+        view?.prepareSapSession?.();
+      }).finally(() => {
+        sapReady = undefined;
+      });
+    }
+    return sapReady;
   };
   const sendTheme = () => {
     if (!alive() || !connected || !themeRequested) return;
@@ -217,6 +239,7 @@ export function connectHtmlFrame(
       if (agent?.connection === connection) agent = undefined;
     }
     agent = { connection, signal: running, stop, questions };
+    attached.dispatchEvent(new Event('attached'));
     ownerSignal.addEventListener('abort', stop, { once: true });
     let syncing: 'register' | 'context' = 'register';
     void (async () => {
@@ -299,6 +322,16 @@ export function connectHtmlFrame(
           (pageRead(message.method, message.parameters) ||
             message.method === 'context' ||
             (message.method === 'detection' && message.parameters?.op === 'list'));
+        if (
+          view?.prepareSapSession &&
+          page.id === 'inventory-aqkc' &&
+          message.method === 'sap-freeze-change' &&
+          (!agent || agent.signal.aborted)
+        ) {
+          await waitForSapSession();
+          task.signal.throwIfAborted();
+          if (!alive()) return;
+        }
         const owner = read ? undefined : requireAgent();
         const cancel = () => {
           if (task.signal.aborted) return;

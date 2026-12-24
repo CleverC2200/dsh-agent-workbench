@@ -1,0 +1,618 @@
+.wd {
+  --brand: #c91029;
+  --hover: #fffafb;
+  --text: #20232a;
+  --muted: #667085;
+  --soft: #f5f6f8;
+  --border: #e3e6ea;
+  --divider: #eceef1;
+  --risk: #c8112a;
+  --success: #168e58;
+  --warning: #956900;
+}
+.wd * {
+  box-sizing: border-box;
+}
+.wd {
+  margin: 0;
+
+  color: var(--text);
+  font:
+    12px/1.65 'Microsoft YaHei UI',
+    'PingFang SC',
+    'Noto Sans CJK SC',
+    Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.wd button,
+.wd select,
+.wd input,
+.wd textarea {
+  font: inherit;
+  color: inherit;
+}
+.wd button,
+.wd select,
+.wd input[type='checkbox'],
+.wd input[type='radio'] {
+  cursor: pointer;
+}
+.wd input {
+  accent-color: var(--brand);
+}
+.wd button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid #d9dde3;
+  border-radius: 8px;
+  padding: 0 12px;
+  height: 36px;
+  background: white;
+  color: #555d68;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.wd button:hover {
+  background: var(--hover);
+  color: var(--brand);
+  border-color: #f1a1a5;
+}
+.wd button:disabled {
+  pointer-events: none;
+  opacity: 0.5;
+}
+.wd button.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: white;
+}
+.wd button.primary:hover {
+  background: #b62e3b;
+}
+.wd button.text {
+  color: var(--brand);
+  border: 0;
+  background: none;
+  padding: 0 4px;
+  height: 30px;
+}
+.wd button.text:hover {
+  text-decoration: underline;
+}
+.wd button:focus-visible,
+.wd input:focus-visible,
+.wd select:focus-visible,
+.wd textarea:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.wd select,
+.wd input:not([type='checkbox'], [type='radio']),
+.wd textarea,
+.wd .search {
+  border: 1px solid #c9ced7;
+  background: white;
+  box-shadow: 0 1px 2px #1822300a;
+  border-radius: 10px;
+  min-width: 0;
+  color: #343b46;
+  padding: 0 10px;
+  height: 36px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+}
+.wd input::placeholder,
+.wd textarea::placeholder {
+  color: #98a0ab;
+  font-weight: 600;
+}
+.wd textarea {
+  resize: vertical;
+  min-height: 64px;
+  padding: 8px 10px;
+  font-weight: 400;
+}
+.wd select {
+  min-width: 132px;
+}
+.wd select:hover,
+.wd input:hover,
+.wd .search:hover,
+.wd textarea:hover {
+  border-color: #f1a1a5;
+  background: #fff7f8;
+}
+.wd .search {
+  width: 176px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  color: #697386;
+}
+.wd .search input[type='search'] {
+  min-width: 0;
+  width: 100%;
+  height: 32px;
+  outline: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 0;
+}
+.wd .search:focus-within {
+  color: var(--brand);
+  border-color: #ed8f8b;
+  box-shadow: 0 0 0 3px #c910291a;
+}
+.wd .search svg {
+  width: 14px;
+}
+.wd svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+.wd h1,
+.wd h2,
+.wd h3,
+.wd p {
+  margin: 0;
+}
+.wd h1,
+.wd h2 {
+  font-size: 18px;
+  line-height: 1.35;
+}
+.wd h3 {
+  font-size: 14px;
+}
+.wd p,
+.wd small,
+.wd .muted {
+  color: var(--muted);
+}
+.wd small {
+  font-size: 11px;
+}
+.wd b,
+.wd strong {
+  font-weight: 700;
+}
+.wd .flex,
+.wd .between,
+.wd .filters,
+.wd .tabs,
+.wd .checks,
+.wd .heading,
+.wd .actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wd .between,
+.wd .heading {
+  justify-content: space-between;
+}
+.wd .heading {
+  padding: 10px 0;
+  margin-bottom: 12px;
+}
+.wd .heading p {
+  margin-top: 3px;
+}
+.wd .pill {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 20px;
+  border-radius: 999px;
+  padding: 0 8px;
+  color: #667085;
+  background: #eef1f5;
+  white-space: nowrap;
+}
+.wd .bad {
+  color: var(--risk);
+  background: #ffe9ec;
+}
+.wd .ok {
+  color: var(--success);
+  background: #eaf7ef;
+}
+.wd .wait {
+  color: var(--warning);
+  background: #fff4d9;
+}
+.wd .blue {
+  color: #3972c4;
+  background: #edf4ff;
+}
+.wd .purple {
+  color: #7652bf;
+  background: #f0ecff;
+}
+.wd .red {
+  color: var(--risk);
+}
+.wd .green {
+  color: var(--success);
+}
+.wd .check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wd .check input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+.wd .table-wrap {
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.wd .table-wrap table {
+  border-collapse: collapse;
+  text-align: left;
+  width: 100%;
+  white-space: nowrap;
+}
+.wd th,
+.wd td {
+  padding: 0 14px;
+  height: 44px;
+  font-size: 12px;
+}
+.wd th {
+  background: var(--soft);
+  color: #555d68;
+  height: 38px;
+  font-weight: 700;
+}
+.wd td {
+  border-top: 1px solid var(--divider);
+  padding-block: 8px;
+  line-height: 1.6;
+}
+.wd td small {
+  display: block;
+}
+.wd td:first-child {
+  white-space: normal;
+  min-width: 180px;
+  max-width: 290px;
+  overflow-wrap: anywhere;
+}
+.wd tr:hover td {
+  background: var(--hover);
+}
+.wd th:last-child,
+.wd td:last-child {
+  text-align: right;
+}
+.wd .endline {
+  margin-top: 12px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.wd .empty {
+  margin: 16px 0;
+  border: 1px dashed #d9dde3;
+  border-radius: 9px;
+  min-height: 70px;
+  text-align: center;
+  padding: 20px;
+  color: #7f8792;
+}
+.wd .note {
+  padding: 12px 14px;
+  border-radius: 8px;
+  line-height: 1.8;
+  color: #555d68;
+}
+.wd .note.warn {
+  background: #fff4d9;
+  color: #795700;
+}
+.wd .note.danger {
+  background: #fff0f2;
+  color: var(--risk);
+}
+.wd .note b {
+  color: var(--text);
+}
+.wd .cards {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.wd .cards button {
+  display: block;
+  text-align: left;
+  border-radius: 10px;
+  height: auto;
+  padding: 14px 16px;
+  color: #20232a;
+  white-space: normal;
+}
+.wd .cards button.active {
+  border-color: var(--brand);
+  background: #fff0f2;
+}
+.wd .cards strong {
+  display: block;
+  font-size: 30px;
+  line-height: 1.1;
+  margin: 8px 0 6px;
+  letter-spacing: -0.04em;
+}
+.wd .cards small {
+  font-weight: 400;
+}
+.wd .cards .label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px;
+}
+.wd dialog {
+  border: 0;
+  border-radius: 12px;
+  width: min(620px, 96vw);
+  max-width: 96vw;
+  max-height: 95vh;
+  color: var(--text);
+  padding: 0;
+  box-shadow: 0 16px 60px #20273330;
+}
+.wd dialog::backdrop {
+  background: #151e2e63;
+}
+.wd dialog > header,
+.wd dialog > footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 22px;
+  background: white;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  border-bottom: 1px solid var(--divider);
+  flex-wrap: wrap;
+}
+.wd dialog > footer {
+  border-top: 1px solid var(--divider);
+  border-bottom: none;
+  top: auto;
+  bottom: 0;
+  justify-content: flex-end;
+}
+.wd dialog header button {
+  border: 0;
+  padding: 0 6px;
+  font-size: 21px;
+  height: 26px;
+}
+.wd dialog .body {
+  padding: 18px 22px;
+  display: grid;
+  gap: 14px;
+}
+.wd dialog header p {
+  margin-top: 4px;
+}
+.wd dialog .grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.wd dl {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  row-gap: 9px;
+  margin: 0;
+}
+.wd dt {
+  color: var(--muted);
+}
+.wd dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.wd .timeline {
+  border-left: 1px solid #d9dde3;
+  margin-left: 6px;
+  padding: 0 0 0 18px;
+}
+.wd .timeline div {
+  position: relative;
+  padding-bottom: 12px;
+}
+.wd .timeline div:last-child {
+  padding: 0;
+}
+.wd .timeline div:before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: #a0a4ac;
+  border-radius: 50%;
+  position: absolute;
+  top: 6px;
+  left: -23px;
+  box-shadow: 0 0 0 3px #fff;
+}
+.wd .timeline .last:before {
+  background: var(--brand);
+}
+.wd .message {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.wd .message h3 {
+  padding: 12px 16px;
+  background: #fff0f2;
+  color: var(--risk);
+}
+.wd .message .inner {
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
+}
+
+.wd-page .am-panel > header [data-close],
+.wd-page .am-notice:has([data-access-status]:empty) {
+  display: none;
+}
+.wd-page .am-panel > header {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wd-page .am-panel > main {
+  padding: 16px 20px;
+}
+.wd.actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wd td:nth-child(2) {
+  white-space: normal;
+  max-width: 230px;
+  overflow-wrap: anywhere;
+}
+.wd td .pill + .pill {
+  margin-left: 4px;
+}
+.wd .note,
+.wd dialog p,
+.wd dialog dd {
+  overflow-wrap: anywhere;
+}
+.wd .table-wrap {
+  max-width: 100%;
+}
+.wd .actions .search {
+  max-width: 100%;
+}
+@media (max-width: 1050px) {
+  .wd .cards {
+    gap: 8px;
+  }
+  .wd .cards button {
+    padding: 12px;
+  }
+}
+@media (max-width: 760px) {
+  .wd .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wd .cards button:first-child {
+    grid-column: 1/-1;
+  }
+}
+
+.wd-page .wd .actions select {
+  width: auto;
+  min-width: 92px;
+  height: 36px;
+}
+.wd-page .wd .actions .search {
+  width: 190px;
+  height: 36px;
+}
+.wd-page .wd .actions .search input {
+  height: 32px;
+}
+.wd-page .wd .heading .actions {
+  width: auto;
+  max-width: 100%;
+}
+.wd-page .wd .cards button {
+  width: auto;
+}
+.wd-page .wd dialog .note {
+  background: #f7f8fa;
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.wd-page .wd dialog .note.danger {
+  background: #fff0f2;
+  color: #c8112a;
+}
+.wd-page .wd dialog .note.warn {
+  background: #fff8e3;
+  color: #956900;
+}
+.wd-page .wd dialog .note .actions {
+  margin-top: 5px;
+}
+.wd-page .wd button.wd-locate {
+  font: inherit;
+  font-weight: 700;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+  border: none;
+  white-space: normal;
+  height: auto;
+  padding: 0;
+}
+.wd-page .wd button.wd-locate:hover {
+  color: var(--brand);
+}
+
+.wd .pager {
+  padding-top: 14px;
+  color: var(--muted);
+}
+.wd .pager button,
+.wd .pager select {
+  height: 32px;
+  border-radius: 8px;
+  font-weight: 500;
+  padding: 0 10px;
+}
+.wd .pager select {
+  min-width: 102px;
+}
+.wd .pager button[aria-current] {
+  background: white;
+  color: var(--text);
+  box-shadow: 0 1px 3px #20273314;
+}
+.wd .pager button:hover {
+  background: #fff0f2;
+  color: #ad1730;
+  border-color: #f1a1a5;
+}
+.wd .pager button:disabled {
+  background: var(--soft);
+  color: #818996;
+}
+.wd .pager .flex {
+  gap: 6px;
+}
+
+.wd .pager,
+.wd .pager .flex {
+  flex-wrap: wrap;
+}

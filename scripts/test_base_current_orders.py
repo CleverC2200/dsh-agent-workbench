@@ -97,7 +97,7 @@ class BaseCurrentOrders(unittest.TestCase):
   for key in ['page.sku-detail','page.sku-detail.count','page.sku-detail.atomic']:
    tree=sqlglot.parse_one(self.config['queries'][key]['request']['sql'],read='postgres')
    for cte in tree.find_all(exp.CTE):
-    if cte.alias=='stock_rows':
+    if cte.alias=='stock_inputs':
      select=sqlglot.parse_one("SELECT d.base AS base,d.sku AS sku,d.demand AS demand,d.allocated AS allocated,d.shortage AS shortage FROM detail_pending AS d WHERE d.base='郑州' AND d.sku='SKU1'",read='postgres')
      with_key='with_' if 'with_' in exp.Select.arg_types else 'with'
      select.set(with_key,cte.this.args[with_key].copy())

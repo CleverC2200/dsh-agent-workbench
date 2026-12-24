@@ -16,8 +16,9 @@ type LocalMetric = {
 const pending = {
   urgent: {
     name: '紧急补货预警',
-    definition: '展示需优先跟进的补货 SKU 及补货指导量。',
-    formula: '读取分仓补货清单标记为紧急的 SKU 及其建议补货量。',
+    definition: '当前分仓缺货量大于 0 的 SKU 计入紧急补货，即使补货指导量为 0 也保留。',
+    formula:
+      '补货指导量为紧急 SKU 的建议补货量之和。调拨中量含备单和在途，抵扣后建议补货量可为 0。',
   },
   overstock: {
     name: '滞库风险预警',

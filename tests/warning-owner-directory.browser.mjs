@@ -475,12 +475,12 @@ test('角色预警按人配置，组合维度回显，切换仅看已选不丢�
   await page.getByRole('button', { name: /张慧丽/ }).click();
   await page.getByLabel('查找指标').fill('订单满足率');
   await page.getByRole('checkbox', { name: '订单满足率', exact: true }).check();
-  await page.locator('.role-line select').first().selectOption('品类*基地');
-  await page.locator('.role-line select').nth(1).selectOption('汤圆');
-  await page.locator('.role-line select').nth(2).selectOption('华东');
-  await page.getByLabel('仅看已选').check();
+  await chooseRole(page, '预警维度', '品类×基地');
+  await chooseRole(page, '品类', '汤圆');
+  await chooseRole(page, '基地', '华东');
+  await page.getByRole('button', { name: '仅看已选' }).click();
   await page.getByRole('button', { name: '保存任务' }).click();
-  await expect(page.locator('.role-config article')).toContainText('华东');
+  await expect(page.locator('.rl-table tbody tr')).toContainText('华东');
   assert.equal(await page.evaluate(() => window.calls.filter((c) => c.op === 'save').length), 1);
   assert.deepEqual(await page.evaluate(() => window.savedTask.metrics[0].scope), {
     品类: '汤圆',
@@ -489,7 +489,7 @@ test('角色预警按人配置，组合维度回显，切换仅看已选不丢�
   await page.getByRole('button', { name: '修改' }).click();
   await expect(page.locator('.role-line select').nth(1)).toHaveValue('汤圆');
   await page.getByRole('button', { name: '保存任务' }).press('Enter');
-  await expect(page.locator('.role-config article')).toContainText('华东');
+  await expect(page.locator('.rl-table tbody tr')).toContainText('华东');
   assert.equal(await page.evaluate(() => window.calls.filter((c) => c.op === 'save').length), 2);
 });
 test('省区只能在选定的大区下选择，切换大区时清空', async (t) => {
@@ -519,14 +519,18 @@ test('只有一个维度时固定展示，允许选具体分仓，移除后重�
   await expect(row).toContainText('维度 · 分仓');
   const select = row.locator('select');
   await expect(select).toHaveCount(1);
-  await select.selectOption('HZ');
-  await expect(page.locator('.rw-empty-range')).toHaveCount(0);
+  await chooseRole(page, '分仓', '杭州分仓');
+  await expect(page.locator('.rm-empty')).toHaveCount(0);
   await item.uncheck();
-  await expect(page.locator('.rw-empty-range')).toBeVisible();
+  await expect(page.locator('.rm-empty')).toBeVisible();
   await item.check();
   await expect(select).toHaveValue('全部');
 });
 
+async function chooseRole(page, label, name) {
+  await page.getByRole('button', { name: label, exact: true }).click();
+  await page.getByRole('option', { name, exact: true }).click();
+}
 for (const width of [1366, 412])
   test('角色任务四项范围保存及重新编辑 ' + width, async (t) => {
     const page = await setup(t, width);
@@ -551,15 +555,26 @@ for (const width of [1366, 412])
     for (const [name, ...vs] of spec) {
       await page.getByLabel('查找指标').fill(name);
       await page.getByRole('checkbox', { name, exact: true }).check();
-      for (const [i, v] of vs.entries()) await row(name).nth(i).selectOption(v);
+      for (const [i, v] of vs.entries()) {
+        const picker = row(name).nth(i).locator('..');
+        await picker.getByRole('button').click();
+        await picker
+          .getByRole('option', {
+            name:
+              { '品类*基地': '品类×基地', p1: '华东 / 江苏', r1: '华东', 全部: '全部品类' }[v] || v,
+            exact: true,
+          })
+          .click();
+      }
     }
     await page.getByLabel('查找指标').fill('');
-    await page.getByLabel('仅看已选').check();
+    await page.getByRole('button', { name: '仅看已选' }).click();
     await expect(page.locator('.role-line')).toHaveCount(4);
     await click('保存任务');
-    await page.locator('.rw-ranges summary').click();
-    await expect(page.locator('.role-config tbody tr')).toContainText('华东');
-    await page.locator('.rw-ranges summary').click();
+    await expect(page.locator('.rl-table tbody .rl-num small[title]')).toHaveAttribute(
+      'title',
+      /华东/,
+    );
     assert.equal(await page.evaluate(() => window.savedTask.metrics.length), 4);
     await click('修改');
     for (const [name, ...vs] of spec)
@@ -606,20 +621,20 @@ test('角色预警首屏显示设置指引，时间预览跟随频次切换', as
   const output = page.locator('.rw-schedule output');
   await expect(output).toBeVisible();
   await expect(output).toHaveText('每天 09:00 · 上海时区');
-  await page.getByLabel('小时', { exact: true }).selectOption('11');
-  await page.getByLabel('分钟', { exact: true }).selectOption('35');
-  const frequency = page.getByLabel('执行频次');
-  await frequency.selectOption('workdays');
+  await chooseRole(page, '小时', '11');
+  await chooseRole(page, '分钟', '35');
+
+  await chooseRole(page, '执行频次', '工作日（周一至周五）');
   await expect(output).toHaveText('周一至周五 11:35 · 上海时区');
-  await frequency.selectOption('weekly');
+  await chooseRole(page, '执行频次', '每周');
   await page.getByLabel('周一', { exact: true }).uncheck();
   await expect(output).toHaveText('请选择执行日');
   await page.getByLabel('周三', { exact: true }).check();
   await expect(output).toHaveText('每周 周三 11:35 · 上海时区');
-  await frequency.selectOption('monthly');
+  await chooseRole(page, '执行频次', '每月');
   await page.getByLabel('每月几日').fill('12');
   await expect(output).toHaveText('每月 12 日 11:35 · 上海时区');
-  await frequency.selectOption('interval');
+  await chooseRole(page, '执行频次', '间隔执行');
   await page.getByLabel('间隔小时').fill('3');
   await expect(output).toHaveText('每隔 3 小时 · 上海时区');
 });

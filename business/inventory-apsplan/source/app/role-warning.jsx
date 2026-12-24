@@ -1,3 +1,5 @@
+import { Picker } from './warning-picker.jsx';
+import { Search, Info } from 'lucide-react';
 import { RoleCards, RoleTable, viewOf, ViewSwitch } from './role-overview.jsx';
 import { monitorScheduleLabel } from './role-schedule.js';
 import { RoleHistory } from './role-history.jsx';
@@ -25,6 +27,7 @@ const metricRow = (name, dimension) => ({
 });
 
 function Person({ api, recipient, select, disabled }) {
+  const field = React.useId();
   const [keyword, set] = useState(''),
     [people, list] = useState([]),
     [error, notice] = useState(''),
@@ -56,25 +59,29 @@ function Person({ api, recipient, select, disabled }) {
     };
   }, [api, keyword, page]);
   return (
-    <fieldset>
-      <legend>接收人</legend>
-      <small className="rw-note">同一接收人只能设置一次，停用后仍保留</small>
+    <>
+      <div className="rw-line">
+        <h3>接收人</h3>
+        <small>同一接收人只能设置一次，停用后仍保留</small>
+      </div>
       {recipient ? (
-        <>
+        <div className="rw-line">
           <strong>
             {recipient.name} · {recipient.id}
           </strong>
           {!disabled && (
-            <button type="button" onClick={() => select(null)}>
+            <button type="button" className="rw-link" onClick={() => select(null)}>
               更换
             </button>
           )}
-        </>
+        </div>
       ) : (
         <>
-          <label className="rw-person-search">
+          <label className="rw-person-search rw-search" htmlFor={field}>
+            <Search />
             <span className="rw-hidden">姓名或 GEA 账号</span>
             <input
+              id={field}
               type="search"
               required
               autoComplete="off"
@@ -92,6 +99,7 @@ function Person({ api, recipient, select, disabled }) {
           <div className="rw-people">
             {people.map((p) => (
               <button
+                className="rw-btn"
                 key={p.username}
                 type="button"
                 onClick={async () => {
@@ -118,12 +126,20 @@ function Person({ api, recipient, select, disabled }) {
           )}
         </>
       )}
-      <span role="status">{error}</span>
-    </fieldset>
+      <div className="rw-line">
+        <span role="status">{error}</span>
+      </div>
+    </>
   );
 }
 function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, busy, reason }) {
+  const field = React.useId();
   const title = React.useRef(null);
+  const [info, describe] = useState(null);
+  const popup = React.useRef(null);
+  useEffect(() => {
+    if (info) popup.current.showModal();
+  }, [info]);
   useEffect(() => {
     title.current?.focus();
   }, []);
@@ -213,40 +229,50 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
     });
   };
   return (
-    <form className="rw-form" aria-label="角色预警配置" onSubmit={save}>
+    <form className="rw-form rw-inline" aria-label="角色预警配置" onSubmit={save}>
       <h3 className="rw-title" tabIndex={-1} ref={title}>
         {task ? '修改' : '新增'}角色预警
       </h3>
-      <p className="rw-guide">
+      <p className="am-mode-note">
         选择接收人，为各项指标设置预警维度和范围，再设置统一执行时间。每次执行按接收人汇总异常。
       </p>
-      <Person api={api} disabled={!!task} recipient={person} select={choose} />
-      {duplicate && (
-        <button type="button" onClick={() => edit(duplicate)}>
-          该接收人已有预警，去编辑
-        </button>
-      )}
-      <fieldset>
-        <legend>
-          检测指标{' '}
-          <small>
-            已选 {rows.length} / {catalog.length}
-          </small>
-        </legend>
-        <search>
-          <label className="rw-only">
-            <input type="checkbox" checked={selected} onChange={(e) => only(e.target.checked)} />
-            仅看已选
-          </label>
-          <input
-            aria-label="查找指标"
-            type="search"
-            placeholder="搜索指标名称"
-            value={keyword}
-            onChange={(e) => search(e.target.value)}
-          />
-        </search>
-        <section className="role-catalog">
+      <div className="rw-body">
+        <Person api={api} disabled={!!task} recipient={person} select={choose} />
+        {duplicate && (
+          <button type="button" onClick={() => edit(duplicate)}>
+            该接收人已有预警，去编辑
+          </button>
+        )}
+        <div className="rw-line">
+          <h3>
+            检测指标{' '}
+            <small>
+              已选 {rows.length} / {catalog.length}
+            </small>
+          </h3>
+          <div className="rw-actions">
+            <button
+              type="button"
+              className="rw-filter rw-only"
+              aria-pressed={selected}
+              onClick={() => only(!selected)}
+            >
+              仅看已选
+            </button>
+            <label className="rw-search" htmlFor={field}>
+              <Search />
+              <input
+                id={field}
+                aria-label="查找指标"
+                type="search"
+                placeholder="搜索指标名称"
+                value={keyword}
+                onChange={(e) => search(e.target.value)}
+              />
+            </label>
+          </div>
+        </div>
+        <section className="role-catalog rw-options" role="group" aria-label="检测指标">
           {!matches.length && (
             <p role="status">{selected && !rows.length ? '还没有选择指标' : '没有匹配的指标'}</p>
           )}
@@ -256,7 +282,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
 
             const scopes = scopesFor(m);
             return (
-              <div key={m.recordId} className={checked ? 'rw-selected' : ''}>
+              <div key={m.recordId} className="rw-option">
                 <label>
                   <input
                     type="checkbox"
@@ -273,218 +299,282 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                   />
                   <span>{name}</span>
                 </label>
-                <details>
-                  <summary aria-label={name + '指标说明'}>ⓘ</summary>
-                  {!scopes.length && (
-                    <p>
-                      {warningDetectionScopes(m).length
-                        ? '暂未接入该指标取数核验'
-                        : warningScopeError(m, '')}
-                    </p>
-                  )}
-                  {[m.definition, m.formula, m.measureRules, m.exclusions, m.source]
-                    .filter(Boolean)
-                    .map((x, i) => (
-                      <p key={i}>{x}</p>
-                    ))}
-                </details>
+                <button
+                  type="button"
+                  className="rw-info"
+                  title="查看指标预警信息"
+                  aria-label={'查看' + name + '的预警信息'}
+                  aria-haspopup="dialog"
+                  onClick={() => describe(m)}
+                >
+                  <Info size={16} />
+                </button>
               </div>
             );
           })}
         </section>
-      </fieldset>
-      <fieldset>
-        <legend>预警维度与范围</legend>
-        <small className="rw-note">每项指标单独设置，全部仅限已授权对象</small>
-        {!rows.length ? (
-          <p className="rw-empty-range">勾选上方指标后，可在这里分别设置预警维度和检测范围。</p>
-        ) : (
-          <div className="rw-columns">
-            <b>检测指标</b>
-            <b>预警维度</b>
-            <b>检测范围</b>
-            <b>操作</b>
+        <dialog
+          ref={popup}
+          className="rw-popup"
+          aria-label="指标预警信息"
+          onClose={() => describe(null)}
+        >
+          {info && (
+            <>
+              <div className="rw-bar">
+                <h2>{info.selectionName}</h2>
+                <button
+                  type="button"
+                  className="rw-link"
+                  aria-label="关闭"
+                  onClick={() => popup.current.close()}
+                >
+                  ×
+                </button>
+              </div>
+              <div className="rw-body">
+                {!scopesFor(info).length && (
+                  <p>
+                    {warningDetectionScopes(info).length
+                      ? '暂未接入该指标取数核验'
+                      : warningScopeError(info, '')}
+                  </p>
+                )}
+                {[
+                  ['指标定义', info.definition],
+                  ['计算公式', info.formula],
+                  ['预警维度', warningDetectionScopes(info).join('、')],
+                  ['指标度量规则', info.measureRules],
+                  ['排除规则', info.exclusions],
+                  ['来源', info.source],
+                ].map(([k, v]) =>
+                  v ? (
+                    <div key={k}>
+                      <h3>{k}</h3>
+                      <p>{v}</p>
+                    </div>
+                  ) : null,
+                )}
+              </div>
+            </>
+          )}
+        </dialog>
+        <section className="rw-scope rm-config" aria-label="按指标设置预警维度">
+          <div className="rw-line">
+            <h3>预警维度与范围</h3>
+            <small>每项指标单独设置，全部仅限已授权对象</small>
           </div>
-        )}
-        {rows.map((row) => {
-          const name = row.metricName;
-          const replace = (m) => set(rows.map((x) => (x === row ? m : x)));
-          const scopes = scopesFor(warningMetricInfo(name));
-          return (
-            <div key={name} className="role-line">
-              <strong>{name}</strong>
-              {scopes.length === 1 && row.dimension === scopes[0] ? (
-                <span>维度 · {row.dimension.replace('*', '×')}</span>
-              ) : !scopes.length ? (
-                <span>当前指标没有可核验的取数范围，请移除后重新选择</span>
-              ) : (
-                <label>
-                  <span className="rw-hidden">维度</span>
-                  <select
-                    required
-                    value={scopes.includes(row.dimension) ? row.dimension : ''}
-                    onChange={(e) => replace(metricRow(name, e.target.value))}
-                  >
-                    <option value="">请选择维度</option>
-                    {scopes.map((s) => (
-                      <option key={s} value={s}>
-                        {s.replace('*', '×')}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {row.dimension && scopes.length > 0 && !scopes.includes(row.dimension) && (
-                <small>原维度已失效，请重新选择</small>
-              )}
-              <div className="rw-scope">
-                {scopes.includes(row.dimension) &&
-                  Object.entries(row.scope).map(([d, v]) => {
-                    const allowed = options[kinds[d]]?.filter((o) => o.type === d);
-                    return (
-                      <label key={d}>
-                        <span className="rw-hidden">{d}</span>
-                        <select
-                          value={v}
-                          disabled={!allowed?.length}
-                          onChange={(e) =>
-                            replace({ ...row, scope: { ...row.scope, [d]: e.target.value } })
-                          }
+          <div className={rows.length ? 'rm-config-table' : ''}>
+            {!rows.length ? (
+              <p className="rm-empty" role="status">
+                勾选上方指标后，可在这里分别设置预警维度和检测范围。
+              </p>
+            ) : (
+              <div className="rm-config-row rm-config-head">
+                <b>检测指标</b>
+                <b>预警维度</b>
+                <b>检测范围</b>
+                <b>操作</b>
+              </div>
+            )}
+            {rows.map((row) => {
+              const name = row.metricName;
+              const replace = (m) => set(rows.map((x) => (x === row ? m : x)));
+              const scopes = scopesFor(warningMetricInfo(name));
+              return (
+                <div key={name} className="role-line rm-config-row">
+                  <b>{name}</b>
+                  <div className="rm-axis">
+                    {scopes.length === 1 && row.dimension === scopes[0] ? (
+                      <span className="rm-fixed">维度 · {row.dimension.replace('*', '×')}</span>
+                    ) : !scopes.length ? (
+                      <span>当前指标没有可核验的取数范围，请移除后重新选择</span>
+                    ) : (
+                      <label htmlFor={field + name + 'axis'}>
+                        <span className="rw-hidden">维度</span>
+                        <Picker
+                          id={field + name + 'axis'}
+                          label="预警维度"
+                          value={scopes.includes(row.dimension) ? row.dimension : ''}
+                          onChange={(e) => replace(metricRow(name, e.target.value))}
                         >
-                          <option value="全部">
-                            {allowed?.length
-                              ? '全部' + d
-                              : allowed
-                                ? '暂无授权对象或目录不可用'
-                                : '正在加载'}
-                          </option>
-                          {v !== '全部' && !allowed?.some((o) => o.id === v) && (
-                            <option value={v} disabled>
-                              原范围待核实
-                            </option>
-                          )}
-                          {allowed?.map((o) => (
-                            <option key={o.id} value={o.id}>
-                              {o.name}
+                          <option value="">请选择维度</option>
+                          {scopes.map((s) => (
+                            <option key={s} value={s}>
+                              {s.replace('*', '×')}
                             </option>
                           ))}
-                        </select>
+                        </Picker>
                       </label>
-                    );
-                  })}
-              </div>
-              <button
-                className="rw-link"
-                type="button"
-                onClick={() => set(rows.filter((x) => x !== row))}
+                    )}
+                    {row.dimension && scopes.length > 0 && !scopes.includes(row.dimension) && (
+                      <small>原维度已失效，请重新选择</small>
+                    )}
+                  </div>
+                  <div className="rm-values">
+                    {scopes.includes(row.dimension) &&
+                      Object.entries(row.scope).map(([d, v]) => {
+                        const allowed = options[kinds[d]]?.filter((o) => o.type === d);
+                        return (
+                          <label key={d} htmlFor={field + name + d}>
+                            <span className="rw-hidden">{d}</span>
+                            <Picker
+                              id={field + name + d}
+                              label={d}
+                              value={v}
+                              disabled={!allowed?.length}
+                              onChange={(e) =>
+                                replace({ ...row, scope: { ...row.scope, [d]: e.target.value } })
+                              }
+                            >
+                              <option value="全部">
+                                {allowed?.length
+                                  ? '全部' + d
+                                  : allowed
+                                    ? '暂无授权对象或目录不可用'
+                                    : '正在加载'}
+                              </option>
+                              {v !== '全部' && !allowed?.some((o) => o.id === v) && (
+                                <option value={v} disabled>
+                                  原范围待核实
+                                </option>
+                              )}
+                              {allowed?.map((o) => (
+                                <option key={o.id} value={o.id}>
+                                  {o.name}
+                                </option>
+                              ))}
+                            </Picker>
+                          </label>
+                        );
+                      })}
+                  </div>
+                  <button
+                    className="rm-remove"
+                    type="button"
+                    onClick={() => set(rows.filter((x) => x !== row))}
+                  >
+                    移除
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+        <section className="rw-schedule">
+          <h3>角色预警时间</h3>
+          <div className="am-form">
+            <label htmlFor={field + 'freq'}>
+              执行频次
+              <Picker
+                id={field + 'freq'}
+                label="执行频次"
+                value={schedule.frequency}
+                onChange={(e) => update({ frequency: e.target.value })}
               >
-                移除
-              </button>
+                {Object.entries({
+                  daily: '每天',
+                  workdays: '工作日（周一至周五）',
+                  weekly: '每周',
+                  monthly: '每月',
+                  interval: '间隔执行',
+                }).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </Picker>
+            </label>
+            <div className="am-schedule">
+              {schedule.frequency === 'weekly' && (
+                <div className="rw-weekdays" role="group" aria-label="每周执行日">
+                  {[1, 2, 3, 4, 5, 6, 7].map((i) => (
+                    <label key={i}>
+                      <input
+                        type="checkbox"
+                        checked={schedule.days?.includes(String(i)) ?? false}
+                        onChange={(e) =>
+                          update({
+                            days: e.target.checked
+                              ? [...(schedule.days ?? []), String(i)]
+                              : schedule.days.filter((x) => x !== String(i)),
+                          })
+                        }
+                      />
+                      周{'一二三四五六日'[i - 1]}
+                    </label>
+                  ))}
+                </div>
+              )}
+              {schedule.frequency === 'monthly' && (
+                <label>
+                  每月几日
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    max="28"
+                    value={schedule.monthday ?? ''}
+                    onChange={(e) => update({ monthday: e.target.value })}
+                  />
+                </label>
+              )}
+              {schedule.frequency === 'interval' ? (
+                <label>
+                  间隔小时
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    max="23"
+                    value={schedule.interval ?? ''}
+                    onChange={(e) => update({ interval: e.target.value })}
+                  />
+                </label>
+              ) : (
+                <div className="am-time-row">
+                  <span className="am-field-label">执行时间</span>
+                  <div className="am-time-fields">
+                    {['小时', '分钟'].map((unit, i) => (
+                      <React.Fragment key={unit}>
+                        {i === 1 && <span>:</span>}
+                        <label htmlFor={field + unit}>
+                          {unit}
+                          <Picker
+                            id={field + unit}
+                            aria-label={unit}
+                            value={(schedule.time || '09:00').split(':')[i]}
+                            onChange={(e) => {
+                              const time = (schedule.time || '09:00').split(':');
+                              time[i] = e.target.value;
+                              update({ time: time.join(':') });
+                            }}
+                          >
+                            {Array.from({ length: i ? 60 : 24 }, (_, n) =>
+                              String(n).padStart(2, '0'),
+                            ).map((v) => (
+                              <option key={v}>{v}</option>
+                            ))}
+                          </Picker>
+                        </label>
+                      </React.Fragment>
+                    ))}
+                    <small>上海时间</small>
+                  </div>
+                  {preview}
+                </div>
+              )}
+              {schedule.frequency === 'interval' && preview}
             </div>
-          );
-        })}
-      </fieldset>
-      <fieldset className="rw-schedule">
-        <legend>角色预警时间</legend>
-        <label>
-          执行频次
-          <select
-            value={schedule.frequency}
-            onChange={(e) => update({ frequency: e.target.value })}
-          >
-            {Object.entries({
-              daily: '每天',
-              workdays: '工作日',
-              weekly: '每周',
-              monthly: '每月',
-              interval: '间隔',
-            }).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </label>
-        {schedule.frequency === 'weekly' && (
-          <div className="rw-weekdays" role="group" aria-label="每周执行日">
-            {[1, 2, 3, 4, 5, 6, 7].map((i) => (
-              <label key={i}>
-                <input
-                  type="checkbox"
-                  checked={schedule.days?.includes(String(i)) ?? false}
-                  onChange={(e) =>
-                    update({
-                      days: e.target.checked
-                        ? [...(schedule.days ?? []), String(i)]
-                        : schedule.days.filter((x) => x !== String(i)),
-                    })
-                  }
-                />
-                周{'一二三四五六日'[i - 1]}
-              </label>
-            ))}
           </div>
-        )}
-        {schedule.frequency === 'monthly' && (
-          <label>
-            每月几日
-            <input
-              required
-              type="number"
-              min="1"
-              max="28"
-              value={schedule.monthday ?? ''}
-              onChange={(e) => update({ monthday: e.target.value })}
-            />
-          </label>
-        )}
-        {schedule.frequency === 'interval' ? (
-          <label>
-            间隔小时
-            <input
-              required
-              type="number"
-              min="1"
-              max="23"
-              value={schedule.interval ?? ''}
-              onChange={(e) => update({ interval: e.target.value })}
-            />
-          </label>
-        ) : (
-          <div className="rw-time">
-            <span>执行时间</span>
-            {['小时', '分钟'].map((unit, i) => (
-              <label key={unit} className={i ? 'rw-minute' : ''}>
-                {unit}
-                <select
-                  aria-label={unit}
-                  value={(schedule.time || '09:00').split(':')[i]}
-                  onChange={(e) => {
-                    const time = (schedule.time || '09:00').split(':');
-                    time[i] = e.target.value;
-                    update({ time: time.join(':') });
-                  }}
-                >
-                  {Array.from({ length: i ? 60 : 24 }, (_, n) => String(n).padStart(2, '0')).map(
-                    (v) => (
-                      <option key={v}>{v}</option>
-                    ),
-                  )}
-                </select>
-              </label>
-            ))}
-            <small>上海时间</small>
-            {preview}
-          </div>
-        )}
-        {schedule.frequency === 'interval' && preview}
-      </fieldset>
-      <footer>
+        </section>
+      </div>
+      <footer className="rw-foot">
         {' '}
-        <button type="button" disabled={busy} onClick={cancel}>
+        <button className="rw-btn" type="button" disabled={busy} onClick={cancel}>
           取消
         </button>
-        <button type="submit" disabled={invalid} onClick={save}>
+        <button type="submit" className="rw-btn rw-primary" disabled={invalid} onClick={save}>
           {reason ? '保存为停用配置' : '保存任务'}
         </button>
       </footer>
@@ -504,6 +594,7 @@ function Manager({
   supported,
   create,
 }) {
+  const field = React.useId();
   const [tasks, set] = useState(initial),
     [runs, refresh] = useState(initialRuns),
     [filter, filterBy] = useState('全部'),
@@ -545,7 +636,7 @@ function Manager({
     )
     .map((t) => ({ ...viewOf(t, runs), frequency: label(t.schedule) }));
   return (
-    <div className="role-config">
+    <div className="rw rw-manage">
       {reason && <p>{reason}</p>}
       {task !== undefined ? (
         <RoleForm
@@ -559,14 +650,14 @@ function Manager({
         />
       ) : (
         <>
-          <div className="rw-between">
-            <strong>角色预警任务</strong>
+          <div className="rw-line rw-tools">
+            <h3>角色预警任务</h3>
             <div className="rw-actions">
-              <button disabled={busy} onClick={() => act({ op: 'list' })}>
+              <button className="rw-btn" disabled={busy} onClick={() => act({ op: 'list' })}>
                 刷新
               </button>
               <button
-                className="rw-primary"
+                className="rw-btn rw-primary"
                 disabled={!canWrite || busy}
                 onClick={() => edit(null)}
               >
@@ -574,43 +665,55 @@ function Manager({
               </button>
             </div>
           </div>
-          <search className="rw-between">
-            <div className="rw-pills">
+          <search className="rw-line">
+            <div className="rw-actions">
               {['全部', '已启用', '已停用'].map((x) => (
-                <button key={x} aria-pressed={filter === x} onClick={() => filterBy(x)}>
+                <button
+                  className="rw-filter"
+                  key={x}
+                  aria-pressed={filter === x}
+                  onClick={() => filterBy(x)}
+                >
                   {x}
                 </button>
               ))}
             </div>
-            <input
-              type="search"
-              value={keyword}
-              placeholder="搜索接收人或指标"
-              aria-label="接收人或检测指标"
-              onChange={(e) => search(e.target.value)}
-            />
+            <label className="rw-search" htmlFor={field}>
+              <Search />
+              <input
+                id={field}
+                type="search"
+                value={keyword}
+                placeholder="搜索接收人或指标"
+                aria-label="接收人或检测指标"
+                onChange={(e) => search(e.target.value)}
+              />
+            </label>
           </search>
           {rows.length ? (
             <RoleTable
               rows={rows}
               actions={(t) => (
-                <div className="rw-actions">
-                  <button disabled={!canWrite || busy} onClick={() => edit(t)}>
+                <div className="rl-buttons am-actions">
+                  <button data-edit={t.id} disabled={!canWrite || busy} onClick={() => edit(t)}>
                     修改
                   </button>
                   <button
+                    data-toggle={t.id}
                     disabled={!canWrite || busy || (!t.enabled && !!reason)}
                     onClick={() => act({ op: 'toggle', id: t.id })}
                   >
                     {t.enabled ? '停用' : '启用'}
                   </button>
                   <button
+                    data-run={t.id}
                     disabled={!canWrite || busy || !t.enabled || !!reason}
                     onClick={() => act({ op: 'run', id: t.id, requestKey: crypto.randomUUID() })}
                   >
                     立即执行
                   </button>
                   <button
+                    data-delete={t.id}
                     disabled={!canWrite || busy}
                     onClick={() =>
                       confirmDelete(
@@ -630,7 +733,11 @@ function Manager({
           )}
         </>
       )}
-      <p role="status">{message}</p>
+      {message && (
+        <p className="rw-notice" role="status">
+          {message}
+        </p>
+      )}
     </div>
   );
 }
@@ -654,34 +761,55 @@ export function RolePanel({ state, children, count }) {
   const selected = rows.find((x) => x.task.id === detail);
   return (
     <>
-      <div className="role-switch">
-        <button aria-pressed={!role} onClick={() => toggle(false)}>
-          指标预警 <b>{count}</b>
-        </button>
-        <button aria-pressed={role} onClick={() => toggle(true)}>
-          角色预警 <b>{rows.length}</b>
-        </button>
-      </div>
-      {!role ? (
-        children
-      ) : (
-        <div className="role-config rw-home">
-          <div className="rw-between">
-            <span>共 {rows.length} 位接收人</span>
-            <ViewSwitch list={list} layout={layout} />
-          </div>
-          {!rows.length ? (
-            <p>尚未配置角色预警，请在预警管理中添加。</p>
-          ) : list ? (
-            <RoleTable rows={rows} open={open} />
-          ) : (
-            <RoleCards rows={rows} open={open} />
-          )}
-          {selected && (
-            <RoleHistory key={selected.task.configVersion} {...selected} close={() => open('')} />
-          )}
+      <div className="rw">
+        <div className="rw-tabs" role="tablist" aria-label="预警分类">
+          {['指标预警', '角色预警'].map((x, i) => (
+            <button
+              type="button"
+              key={x}
+              role="tab"
+              id={'rw-tab-' + i}
+              aria-controls={'rw-panel-' + i}
+              aria-selected={Number(role) === i}
+              tabIndex={Number(role) === i ? 0 : -1}
+              onClick={() => toggle(!!i)}
+              onKeyDown={(e) => {
+                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+                e.preventDefault();
+                const next = e.key === 'Home' ? 0 : e.key === 'End' ? 1 : 1 - i;
+                toggle(!!next);
+                e.currentTarget.parentElement.children[next].focus();
+              }}
+            >
+              {x}
+              <span>{i ? rows.length : count}</span>
+            </button>
+          ))}
         </div>
-      )}
+      </div>
+      <div role="tabpanel" id="rw-panel-0" aria-labelledby="rw-tab-0" hidden={role}>
+        {!role && children}
+      </div>
+      <div className="rw" role="tabpanel" id="rw-panel-1" aria-labelledby="rw-tab-1" hidden={!role}>
+        {role && (
+          <>
+            <div className="rw-line rl-view">
+              <span>共 {rows.length} 位接收人</span>
+              <ViewSwitch list={list} layout={layout} />
+            </div>
+            {!rows.length ? (
+              <p>尚未配置角色预警，请在预警管理中添加。</p>
+            ) : list ? (
+              <RoleTable rows={rows} open={open} />
+            ) : (
+              <RoleCards rows={rows} open={open} />
+            )}
+            {selected && (
+              <RoleHistory key={selected.task.configVersion} {...selected} close={() => open('')} />
+            )}
+          </>
+        )}
+      </div>
     </>
   );
 }

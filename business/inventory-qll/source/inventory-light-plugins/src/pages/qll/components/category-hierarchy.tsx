@@ -31,15 +31,17 @@ type Page = {
 type Read = ReturnType<typeof categoryTreeReader>;
 const show = (value: unknown) =>
   treeNumber(value)?.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) ?? '-';
-function RiskDistribution({ row, leaf }: { row: TreeRow; leaf: boolean }) {
-  const ranks = turnoverRanks(row.riskSources ?? [row]);
+type TurnoverRanks = ReturnType<typeof turnoverRanks>;
+function RiskDistribution({ ranks, leaf }: { ranks: TurnoverRanks; leaf: boolean }) {
   if (!ranks?.size) return <span>待核实</span>;
-  if (leaf && ranks.size === 1)
+  if (leaf && ranks.size === 1) {
+    const rank = ranks.values().next().value!;
     return (
-      <span className={css.level} data-rank={Math.min(...ranks.values())}>
-        {turnoverLevels[Math.min(...ranks.values())]}
+      <span className={css.level} data-rank={rank}>
+        {turnoverLevels[rank]}
       </span>
     );
+  }
   const counts = [0, 0, 0, 0, 0];
   for (const value of ranks.values()) counts[value]++;
   const groups = [3, 2, 1, 4].map((i) => ({
@@ -49,7 +51,7 @@ function RiskDistribution({ row, leaf }: { row: TreeRow; leaf: boolean }) {
     percent: (counts[i] * 100) / ranks.size,
   }));
   return (
-    <div className={css.distribution}>
+    <div className={css.distribution} aria-label={`共 ${ranks.size} 个 SKU`} role="group">
       <div aria-hidden="true">
         {groups.map((g) => (
           <i key={g.i} data-rank={g.i} style={{ width: g.percent + '%' }} />
@@ -83,11 +85,13 @@ function Quantity({
 function Values({
   leaf = false,
   row,
+  ranks,
   layer,
   tableLayer,
   channel,
 }: {
   leaf?: boolean;
+  ranks?: TurnoverRanks;
   row: TreeRow;
   layer?: ChainLayer;
   tableLayer?: ChainLayer;
@@ -98,22 +102,33 @@ function Values({
       ? `${row.source_date}～${row.latest_date}`
       : row.source_date
     : '-';
+  const currentDays = treeRatio(row.turnover_qty, row.daily);
+  const targetDays = treeRatio(row.target_turnover_qty, row.target_daily);
+  const ratio = treeRatio(currentDays, targetDays);
   return (
     <>
       <td>
         {layer === 'customer' ? (
           (treeRisks[Number(row.risk_rank)] ?? '-')
         ) : (
-          <RiskDistribution leaf={leaf} row={row} />
+          <RiskDistribution
+            leaf={leaf}
+            ranks={ranks === undefined ? turnoverRanks([row]) : ranks}
+          />
         )}
       </td>
+      <td>{show(currentDays)}</td>
+      <td>{show(targetDays)}</td>
+      <td className={css.ratio}>{ratio === null ? '—' : show(ratio * 100) + '%'}</td>
       <Quantity value={layer === 'customer' ? 0 : row.inventory} />
-      {tableLayer !== 'branch' && (
-        <Quantity value={layer ? (layer === 'base' ? row.inventory : 0) : row.base_inventory} />
-      )}
-      {tableLayer !== 'base' && (
-        <Quantity value={layer ? (layer === 'branch' ? row.inventory : 0) : row.branch_inventory} />
-      )}
+      <Quantity
+        hidden={Boolean(layer && layer !== 'base')}
+        value={layer ? row.inventory : row.base_inventory}
+      />
+      <Quantity
+        hidden={Boolean(layer && layer !== 'branch')}
+        value={layer ? row.inventory : row.branch_inventory}
+      />
       {channel && (
         <Quantity
           unit="箱"
@@ -127,7 +142,6 @@ function Values({
           value={layer ? row.gap : row.branch_gap}
         />
       )}
-      <td>{show(treeRatio(row.turnover_qty, row.daily))}</td>
       <td>{show(treeRatio(row.age_sum, row.age_qty))}</td>
       {(!tableLayer || tableLayer === 'base') && (
         <Quantity
@@ -140,23 +154,6 @@ function Values({
           hidden={Boolean(layer && layer !== 'branch')}
           value={layer ? row.overaged : row.branch_overaged}
         />
-      )}
-      <td>
-        {!layer || layer === 'base'
-          ? show(treeRatio(row.target_turnover_qty, row.target_daily))
-          : null}
-      </td>
-      {tableLayer !== 'base' && (
-        <td>
-          {!layer || layer === 'branch'
-            ? show(
-                treeRatio(
-                  layer ? row.target_turnover_qty : row.branch_target_turnover_qty,
-                  layer ? row.target_daily : row.branch_target_daily,
-                ),
-              )
-            : null}
-        </td>
       )}
       <td>{date}</td>
     </>
@@ -196,18 +193,18 @@ function Table({
 function metricLabels(channel: boolean, layer?: ChainLayer) {
   return [
     '风险状态',
+    '展望周转（天）',
+    '目标周转（天）',
+    '周转比',
     '公司实物库存（件）',
-    ...(layer === 'branch' ? [] : ['基地库存（件）']),
-    ...(layer === 'base' ? [] : ['分仓库存（件）']),
+    '基地库存（件）',
+    '分仓库存（件）',
     ...(channel ? ['渠道库存（箱）'] : []),
     '公司目标差额（件）',
     ...(layer === 'base' ? [] : ['分仓目标差额（件）']),
-    '展望周转天数（天）',
     '平均货龄（天）',
     ...(!layer || layer === 'base' ? ['基地大日期库存（>60天）'] : []),
     ...(!layer || layer === 'branch' ? ['分仓大日期库存（>90天）'] : []),
-    '基地目标周转（天）',
-    ...(layer === 'base' ? [] : ['分仓目标周转（天）']),
     '数据日期',
   ];
 }
@@ -243,6 +240,10 @@ function ExpandRow({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const ranks = useMemo(
+    () => (layer === 'customer' ? null : turnoverRanks(row.riskSources ?? [row])),
+    [row, layer],
+  );
   return (
     <>
       <tr data-depth={depth}>
@@ -251,8 +252,9 @@ function ExpandRow({
             <span aria-hidden="true">{open ? '▾' : '▸'}</span>
             {label}
           </button>
+          {ranks?.size ? <small className={css.count}>{ranks.size} 个 SKU</small> : null}
         </td>
-        <Values row={row} layer={layer} tableLayer={tableLayer} channel={channel} />
+        <Values ranks={ranks} row={row} layer={layer} tableLayer={tableLayer} channel={channel} />
       </tr>
       {open && children}
     </>

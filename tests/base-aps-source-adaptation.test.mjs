@@ -871,6 +871,47 @@ test('SKU detail keeps classified current shortage and batch weighted age from t
   assert.equal(row.targetTurnover, '1.3天');
 });
 
+test('同 SKU 跨基地时保留分页次序和各自的风险、周转及缺货量', async (t) => {
+  install(t);
+  const facts = ['郑州', '华南'].map((base, i) => ({
+    base,
+    category: '水饺',
+    sku: 'S1',
+    inventory: 100,
+    final_target: 100,
+    daily_demand: 10,
+    daily_outbound: i ? 10 : 20,
+    current_days: 10,
+    target_days: i ? 10 : 5,
+    risk: i ? '健康' : '严重',
+    current_shortage: i ? 0 : 25,
+  }));
+  globalThis.__stockPage = async () => ({
+    facts,
+    rows: facts.map((f) => ({
+      'safety_stock.base_name': f.base,
+      'safety_stock.product_categ_name': f.category,
+      'safety_stock.material_code': f.sku,
+      'safety_stock.material_name': '测试商品',
+      'safety_stock.current_inventory': f.inventory,
+      'safety_stock.final_target_inventory': f.final_target,
+      'safety_stock.planned_daily_demand': f.daily_demand,
+      'safety_stock.source': 'ai-db-daily-stock',
+    })),
+    total: 2,
+    page: 1,
+    pageSize: 10,
+  });
+  const result = await cube.loadInventorySkuPage({ base: '郑州,华南', category: '水饺' });
+  assert.deepEqual(
+    result.table.rows.map((r) => [r.risk, r.targetTurnover, r.shortageQuantity]),
+    [
+      ['严重', '5.0天', '25'],
+      ['健康', '10.0天', '0'],
+    ],
+  );
+});
+
 test('forecast, historical and target turnover use their own valid cohorts', async (t) => {
   install(t);
   const read = globalThis.__stockSummary;

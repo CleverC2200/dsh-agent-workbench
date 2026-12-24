@@ -1028,9 +1028,9 @@ test('冻结与 SKU 明细按同批日均需求算当前周转，按日均出库
       assert.match(sql, /m.target_source_rows = 1 THEN m.avg_daily_deliv_qty/);
       assert.doesNotMatch(sql, /agents_scm_goods_inventory_turnover_data_m/);
     } else {
-      assert.match(sql, /p.effective_version = b.effective_version/);
+      assert.match(sql, /v.effective_version = s.effective_version/);
       assert.match(sql, /latest_outbound_batch/);
-      assert.match(sql, /p.final_target = b.final_target/);
+      assert.match(sql, /v.final_target = s.final_target/);
     }
   }
   const sql = config.queries['snapshot.freeze-metrics'].request.sql.replace(

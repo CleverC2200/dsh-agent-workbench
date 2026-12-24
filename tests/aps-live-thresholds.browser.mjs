@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { resolve } from 'node:path';
 import { chromium, expect } from '@playwright/test';
@@ -52,6 +53,11 @@ test('live production drilldowns judge attainment and risk from the prototype th
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('http://aps.test/**', (route) =>
     route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }),
+  );
+  await page.route(/^http:\/\/aps.test\/images\/aps-help-[a-f0-9]+\.webp$/, (route) =>
+    route.fulfill({
+      path: resolve(ui, 'public', new URL(route.request().url()).pathname.slice(1)),
+    }),
   );
   await page.goto('http://aps.test/');
   await page.evaluate(() => {
@@ -126,6 +132,41 @@ test('live production drilldowns judge attainment and risk from the prototype th
     };
   });
   await page.addScriptTag({ content: bundle.outputFiles.find((x) => x.path.endsWith('.js')).text });
+  await page.evaluate(() => document.documentElement.classList.add('aps-plugin-host'));
+  await page.addStyleTag({
+    content: await readFile(resolve(ui, 'app/data/plugin-host.css'), 'utf8'),
+  });
+  for (const [name, rule] of [
+    ['销售预算达成率', '仅用不含税收入'],
+    ['订单满足率', '无'],
+  ]) {
+    const trigger = page
+      .getByRole('button', { name: '查看' + name + '指标说明', exact: true })
+      .first();
+    await trigger.click();
+    const help = page.getByRole('dialog', { name: name + '指标说明' });
+    await expect(help.locator('h3')).toHaveText(['指标定义', '指标公式', '排除口径', '系统截图']);
+    await expect(help.locator('small')).toHaveText('核心指标问数 V0.3 · 冻结版');
+    await expect(help.locator('.metric-help-exclusions + p')).toHaveText(rule);
+    await expect(help).toHaveCSS('width', '660px');
+    const screenshot = help.locator('img').first();
+    await screenshot.scrollIntoViewIfNeeded();
+    await screenshot.evaluate((image) => image.decode());
+    await expect(help.getByRole('button', { name: '关闭' })).toBeInViewport();
+    await expect(help.locator('h2')).toBeInViewport();
+    await help.locator('.metric-help-body').evaluate((el) => (el.scrollTop = 0));
+    if (process.env.APS_HELP_EVIDENCE && name === '销售预算达成率')
+      await help.screenshot({ path: process.env.APS_HELP_EVIDENCE });
+    await page.setViewportSize({ width: 412, height: 560 });
+    await expect(help).toHaveCSS('width', '380px');
+    await screenshot.scrollIntoViewIfNeeded();
+    await expect(help.locator('h2')).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect(help).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  }
+  await page.evaluate(() => document.documentElement.classList.remove('aps-plugin-host'));
   await page.getByRole('tab', { name: '生产视角', exact: true }).click();
   await page.getByRole('tab', { name: '订单满足率', exact: true }).last().click();
   const rows = page.locator('.category-drill-row.category-level');

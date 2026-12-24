@@ -262,7 +262,7 @@ const FIXED_WORKBENCH_COLUMNS = [
   { key: 'level', label: '层级' },
   { key: 'warning', label: '库存状态分布' },
   { key: 'turnoverGap', label: '周转天数差额' },
-  { key: 'currentTurnover', label: '周转天数' },
+  { key: 'currentTurnover', label: '基地展望周转天数' },
   { key: 'targetTurnover', label: '目标天数' },
   { key: 'current', label: '当前库存' },
   { key: 'target', label: '目标库存' },
@@ -2385,27 +2385,25 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
     };
   }
   const result = await readConfiguredStockPage(input, { signal });
-  const orders = result.facts
-    .filter((row: any) => row.order_demand != null || row.order_invalid != null)
-    .map((row: any) => ({
-      'workbench.base': row.base,
-      'workbench.category': row.category,
-      'workbench.material_code': row.sku,
-      'workbench.need_quantity': row.order_demand,
-      'workbench.shortage_quantity': row.order_shortage,
-      'workbench.invalid': row.order_invalid,
-    }));
-  const computed = aggregateDrillMetricRows(result.rows, null, orders, 'sku', null, {
-    retainZeroRows: true,
-  }).map((row) => ({ ...row, turnoverGap: '-', dailyOutbound: '-', reviewTurnover: '-' }));
-
-  const order = new Map<string, number>(
-    result.facts.map((row: any, index: number) => [String(row.sku), index]),
-  );
-  const factsBySku = new Map<string, any>(result.facts.map((row: any) => [String(row.sku), row]));
-  for (const row of computed) {
-    const fact = factsBySku.get(String(row.level).split(' ')[0]);
-    if (!fact) continue;
+  const computed = result.rows.map((source, index) => {
+    const fact = result.facts[index];
+    const orders =
+      fact.order_demand != null || fact.order_invalid != null
+        ? [
+            {
+              'workbench.base': fact.base,
+              'workbench.category': fact.category,
+              'workbench.material_code': fact.sku,
+              'workbench.need_quantity': fact.order_demand,
+              'workbench.shortage_quantity': fact.order_shortage,
+              'workbench.invalid': fact.order_invalid,
+            },
+          ]
+        : [];
+    const [detail] = aggregateDrillMetricRows([source], null, orders, 'sku', null, {
+      retainZeroRows: true,
+    });
+    const row = { ...detail, turnoverGap: '-', dailyOutbound: '-', reviewTurnover: '-' };
     const quantity = (field: string) =>
       numeric(fact[field]) == null ? '-' : displayNumber(fact[field]);
     row.orderQuantity = quantity('current_demand');
@@ -2438,12 +2436,8 @@ export async function loadInventorySkuPage(input: StockPageInput, signal?: Abort
     row.turnoverGap = coveredDays(turn !== null && target !== null ? turn - target : null, false);
     const average = weightedStockAge([fact]);
     row.age = average == null ? '-' : `${average.toFixed(1)}天`;
-  }
-  computed.sort(
-    (left, right) =>
-      (order.get(String(left.level).split(' ')[0]) ?? 0) -
-      (order.get(String(right.level).split(' ')[0]) ?? 0),
-  );
+    return row;
+  });
   return {
     table: {
       columns: sourceColumns(

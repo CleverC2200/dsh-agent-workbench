@@ -636,7 +636,7 @@ function FrozenMetricHelp({
               ×
             </button>
           </header>
-          <div className="metric-help-body">
+          <div className="metric-help-body" tabIndex={0}>
             <section>
               <h3>指标定义</h3>
               <p>
@@ -652,24 +652,24 @@ function FrozenMetricHelp({
                   ? '现存库存合计 ÷ 同范围计划日均需求。按库存快照对应节点选择计划，全国及品项取销售计划，基地范围加计同版本调拨出库计划的 50%。'
                   : record.formula || '冻结版未填写'}
               </p>
-            </section>
-            <section>
-              <h3>排除口径</h3>
+              <h3 className="metric-help-exclusions">排除口径</h3>
               <p>{basis ? '该版本未填写' : record.exclusions?.trim() || '该版本未填写'}</p>
             </section>
-            {!basis && (
-              <section>
-                <h3>系统截图</h3>
-                {record.images.map((src, index) => (
+            <section>
+              <h3>系统截图</h3>
+              {basis || !record.images.length ? (
+                <p>该版本未填写</p>
+              ) : (
+                record.images.map((src, index) => (
                   <img
                     key={src}
                     src={src}
                     loading="lazy"
                     alt={`${standard}系统截图 ${index + 1}`}
                   />
-                ))}
-              </section>
-            )}
+                ))
+              )}
+            </section>
           </div>
         </dialog>,
         document.body,
@@ -2939,6 +2939,24 @@ function IntelligentWorkbenchPage({
   const budgetScopeNote = budgetObservation
     ? `仅取同月、同客户、同SKU且预算和未税收入均完整的记录。匹配未税收入${formatNumber(budgetObservation.matchedIncome / 10000)}万元，匹配预算${formatNumber(budgetObservation.matchedBudget / 10000)}万元；预算快照${budgetObservation.budgetDate}。不代表公司完整预算达成率，不作健康判断和跨期比较。`
     : '';
+  const inventorySection = live?.data?.sections.find((section) => section.id === 'stock');
+  const targetRows = inventorySection?.status === 'ready' ? inventorySection.rows : [];
+  const knownTargets = targetRows.filter(
+    (row) =>
+      typeof row.target === 'number' &&
+      Number.isFinite(row.target) &&
+      (row.missing_target === 0 ||
+        (typeof row.records === 'number' &&
+          typeof row.missing_target === 'number' &&
+          row.records > row.missing_target) ||
+        (row.missing_target == null && row.target > 0)),
+  );
+  const stockTarget = knownTargets.length
+    ? knownTargets.reduce((total, row) => total + Number(row.target), 0) / 10000
+    : null;
+  const incompleteTarget =
+    knownTargets.length !== targetRows.length ||
+    knownTargets.some((row) => Number(row.missing_target) > 0);
   const businessMetrics = metricTemplates.map((item) => {
     if (!comparison) return item;
     const datum = comparison[item.name as OverviewMetricName];
@@ -3000,7 +3018,9 @@ function IntelligentWorkbenchPage({
       yoy: delta(datum.yoy),
       target:
         item.name === '库存量'
-          ? '无目标'
+          ? stockTarget === null
+            ? '目标待核实'
+            : `目标 ${formatNumber(stockTarget)}万箱`
           : progress
             ? `时间进度 ${formatNumber(progress.target)}%`
             : hasTarget
@@ -3008,7 +3028,11 @@ function IntelligentWorkbenchPage({
               : '目标待接入',
       gap:
         item.name === '库存量'
-          ? '数量观察项'
+          ? stockTarget === null || !present
+            ? '目标或库存缺数'
+            : incompleteTarget
+              ? '部分目标缺失'
+              : `差额 ${delta(value! - stockTarget)}`
           : progress
             ? `较时间进度 ${formatNumber(progress.gap)}pp`
             : hasTarget && present
@@ -3160,11 +3184,12 @@ function IntelligentWorkbenchPage({
     document.getElementById(`operations-tab-${next}`)?.focus();
   };
 
-  const manageAlerts = (startNew = false) => {
+  const manageAlerts = (startNew = false, startLogs = false) => {
     void openAlertManagement(
       monitorAlerts,
       () => window.dispatchEvent(new Event('gea-detection-updated')),
       startNew,
+      startLogs,
     );
   };
 
@@ -3254,6 +3279,11 @@ function IntelligentWorkbenchPage({
   const completedTaskCount = tasks.filter((task) => task.status === '已完成').length;
   const taskCount = live ? tasks.length : Math.max(tasks.length, 39);
   const warningCount = live && !live.data ? '—' : warningEvents.length;
+  const warningScope = monitorAvailable
+    ? '当前账号可见预警'
+    : live
+      ? '经营指标分析估算'
+      : '进入预警区间';
   const pendingActionCount =
     live && !live.data
       ? '—'
@@ -3461,12 +3491,12 @@ function IntelligentWorkbenchPage({
               data-context-id="intelligent-warning-summary"
               data-context-scope="工作状态"
               data-context-label="预警观察"
-              data-context-summary={`${warningCount}项指标进入预警区间`}
+              data-context-summary={`${warningScope} ${warningCount} 项`}
               onClick={() => showOperations('warning')}
             >
               <div>
                 <small>{'预警观察'}</small>
-                <em>{'进入预警区间'}</em>
+                <em>{warningScope}</em>
               </div>
               <strong>{warningCount}</strong>
             </button>
@@ -3607,6 +3637,9 @@ function IntelligentWorkbenchPage({
               <div className="section-heading-actions">
                 <button aria-haspopup="dialog" onClick={() => manageAlerts()}>
                   预警管理
+                </button>
+                <button aria-haspopup="dialog" onClick={() => manageAlerts(false, true)}>
+                  执行记录
                 </button>
                 <button aria-haspopup="dialog" onClick={() => manageAlerts(true)}>
                   ＋ 新增检测
