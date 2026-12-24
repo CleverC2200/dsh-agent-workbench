@@ -143,10 +143,11 @@ test('未开订单按基地三日覆盖判定，不把缺天或待核单当成�
   const scope = '品类*基地';
   const t = { ...task, metric: '未开订单缺货量', description, scope };
   const baseDays = ['2026-12-31', '2027-01-01', '2027-01-02'];
-  const evaluate = (gap, status, plan) =>
+  const evaluate = (gap, status, plan, unmappedRemaining) =>
     check(
       {
         ...row(gap, status),
+        unmappedRemaining,
         unit: '件',
         scope,
         cutoff: '2026-12-30',
@@ -174,6 +175,12 @@ test('未开订单按基地三日覆盖判定，不把缺天或待核单当成�
   assert.equal(evaluate(1000, '严重', { ...some, unresolved: 1 }).status, '暂无数据');
   assert.equal(evaluate(999, '预警', { ...some, unresolved: 1 }).rule.verifiedPlanMinimum, 1000);
   assert.equal(evaluate(85, '严重').status, '暂无数据');
+  assert.equal(evaluate(0, '健康', empty, 1).status, '暂无数据');
+  assert.equal(evaluate(999, '预警', some, 1).status, '暂无数据');
+  assert.equal(evaluate(997, '预警', { ...some, unresolved: 1 }, 3).status, '暂无数据');
+  assert.equal(evaluate(997, '预警', { ...some, unresolved: 1 }, 2).status, '预警');
+  assert.equal(evaluate(1000, '严重', some, 50).status, '严重');
+  assert.throws(() => evaluate(1, '严重', empty, null), /待映射/);
 });
 
 test('同批共用规则时逐对象保留独立的三日排产分界线', () => {
