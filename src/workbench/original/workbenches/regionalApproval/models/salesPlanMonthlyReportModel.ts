@@ -268,11 +268,13 @@ export async function readSalesPlanMonthlyReportSources(
         }),
       active,
     );
-    const periodIds = new Set<string>();
-    for (const period of periods) {
-      if (period.periodMonth !== month || !period.periodId || periodIds.has(period.periodId))
+    const typesByPeriod = new Map<string, Set<string>>();
+    for (const { periodId, periodMonth, planTypeCode } of periods) {
+      const types = typesByPeriod.get(periodId) ?? new Set<string>();
+      if (periodMonth !== month || !periodId || !planTypeCode?.trim() || types.has(planTypeCode))
         throw new SalesPlanMonthlyReportError('INVALID_REPORT_PERIOD');
-      periodIds.add(period.periodId);
+      types.add(planTypeCode);
+      typesByPeriod.set(periodId, types);
     }
     const plans = new Map<string, GeaSalesPlanListItem>();
     const versions = new Set<string>();
@@ -297,7 +299,7 @@ export async function readSalesPlanMonthlyReportSources(
       );
       return { orderType, page } as const;
     };
-    for (const periodId of periodIds) {
+    for (const [periodId, types] of typesByPeriod) {
       const pages = await Promise.all([readOrder(periodId, 'M'), readOrder(periodId, 'Z')]).catch(
         cancelReport,
       );
@@ -312,6 +314,7 @@ export async function readSalesPlanMonthlyReportSources(
             !plan.versionId ||
             !plan.dealerCode ||
             plan.periodId !== periodId ||
+            !types.has(plan.planTypeCode) ||
             plan.orderType !== orderType ||
             plans.has(plan.planId) ||
             versions.has(plan.versionId)
@@ -322,7 +325,7 @@ export async function readSalesPlanMonthlyReportSources(
         }
       }
     }
-    return { periodIds, plans, deniedScopes };
+    return { typesByPeriod, plans, deniedScopes };
   };
   const before = await scan('initial');
   const plans = [...before.plans.values()];
@@ -372,8 +375,13 @@ export async function readSalesPlanMonthlyReportSources(
   }
   const after = await scan('verify');
   if (
-    before.periodIds.size !== after.periodIds.size ||
-    [...before.periodIds].some((id) => !after.periodIds.has(id)) ||
+    before.typesByPeriod.size !== after.typesByPeriod.size ||
+    [...before.typesByPeriod].some(([id, types]) => {
+      const current = after.typesByPeriod.get(id);
+      return (
+        !current || current.size !== types.size || [...types].some((type) => !current.has(type))
+      );
+    }) ||
     JSON.stringify(before.deniedScopes.sort()) !== JSON.stringify(after.deniedScopes.sort()) ||
     before.plans.size !== after.plans.size ||
     [...before.plans].some(([id, plan]) => planSnapshot(plan) !== planSnapshot(after.plans.get(id)))
