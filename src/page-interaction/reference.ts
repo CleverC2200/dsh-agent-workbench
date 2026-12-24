@@ -2,7 +2,10 @@ export const PAGE_INTERACTION = 'dsh-page-interaction-v1';
 export const REFERENCE_SOURCE = 'page-content';
 export const REFERENCE_TEXT_LIMIT = 6000;
 
+export const CAPTURE_LIMIT = 2_000_000;
+export type PageTable = { label: string; columns: string[]; rows: string[][]; merged?: boolean };
 export type PageReference = {
+  table?: PageTable;
   page: string;
   kind?: 'row' | 'table' | 'block';
   label: string;
@@ -33,6 +36,7 @@ function referenceFields(
     kind: v.kind === 'row' || v.kind === 'table' ? v.kind : 'block',
     label: text(v.label, 160) || '页面内容',
     text: content,
+    ...(v.kind === 'table' && v.table ? { table: v.table as PageTable } : {}),
     row: text(v.row, 200),
     column: text(v.column, 200),
     scope: text(v.scope, 1000),
@@ -48,11 +52,9 @@ export function pageReference(value: unknown): PageReference | undefined {
   if (!value || typeof value !== 'object') return;
   const v = value as Record<string, unknown>;
   if (typeof v.text !== 'string' || !v.text.trim()) return;
-  return referenceFields(
-    v,
-    text(v.text, REFERENCE_TEXT_LIMIT),
-    v.text.length > REFERENCE_TEXT_LIMIT || v.truncated === true,
-  );
+  if (v.text.length > CAPTURE_LIMIT || (v.table && JSON.stringify(v.table).length > CAPTURE_LIMIT))
+    throw Error('引用过大，请选择较小范围。');
+  return referenceFields(v, v.text, v.truncated === true);
 }
 
 export function pageQuoteReference(value: unknown): PageReference | undefined {
