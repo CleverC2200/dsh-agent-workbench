@@ -186,14 +186,12 @@ export async function readSnapshot(snapshot: Snapshot, r: Request, access: Snaps
       return encode({
         ...meta,
         tableCount: tables.length,
-        tables: tables
-          .slice(0, 10)
-          .map((item, index) => ({
-            table: index + 1,
-            label: item.label.slice(0, 80),
-            rowCount: item.rows.length,
-            readRows: call({ mode: 'rows', table: index + 1 }),
-          })),
+        tables: tables.slice(0, 10).map((item, index) => ({
+          table: index + 1,
+          label: item.label.slice(0, 80),
+          rowCount: item.rows.length,
+          readRows: call({ mode: 'rows', table: index + 1 }),
+        })),
         pagination: pagination.slice(0, 3).map((p) => ({ ...p, label: p.label.slice(0, 80) })),
         note: tables.length
           ? '多张表，请按名称选择 table 编号，再指定所需行列。'
