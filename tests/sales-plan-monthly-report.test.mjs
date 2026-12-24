@@ -90,13 +90,15 @@ const sources = () => {
   ];
 };
 
+const reportPeriod = { periodId: 'period', periodMonth: '2026-11', planTypeCode: 'Y' };
+
 function reportClient(readFacts) {
   const inputs = sources();
   const client = {
     inputs,
     periods: {
       invoke: async () => ({
-        records: [{ periodId: 'period', periodMonth: '2026-11' }],
+        records: [reportPeriod],
         total: 1,
         current: 1,
         size: 200,
@@ -442,7 +444,7 @@ test('report collection reads both plan types across every API page without node
     pages: records.length,
   });
   const client = {
-    periods: { invoke: async (q) => page([{ periodId: 'period', periodMonth: '2026-11' }], q) },
+    periods: { invoke: async (q) => page([reportPeriod], q) },
     list: {
       invoke: async (q) => {
         calls.push(q);
@@ -472,12 +474,64 @@ test('report collection reads both plan types across every API page without node
   );
 });
 
+test('one period with multiple plan types reads each order once per scan across period pages', async () => {
+  const client = reportClient();
+  const other = { ...plan('M', '10010699'), planTypeCode: 'DC' };
+  client.inputs.push({ plan: other, skus: [sku(other)] });
+  const types = ['Y', 'DC'];
+  client.periods.invoke = async ({ pageNo, forceRefresh }) => {
+    if (forceRefresh) types.reverse();
+    return {
+      records: [{ ...reportPeriod, planTypeCode: types[pageNo - 1] }],
+      current: pageNo,
+      total: 2,
+      size: 1,
+      pages: 2,
+    };
+  };
+  const list = client.list.invoke;
+  const orders = [];
+  client.list.invoke = async (q) => {
+    orders.push([q.periodId, q.orderType]);
+    return list(q);
+  };
+  const { rows } = await readReport(client);
+  assert.deepEqual(
+    rows.map((row) => row[8]),
+    ['10010698', '10010699'],
+  );
+  const scan = [
+    ['period', 'M'],
+    ['period', 'Z'],
+  ];
+  assert.deepEqual(orders, [...scan, ...scan]);
+});
+
+test('duplicate, missing, unlisted and changed period types cannot produce a report', async () => {
+  const client = reportClient();
+  const periodPage = (...types) => ({
+    records: types.map((planTypeCode) => ({ ...reportPeriod, planTypeCode })),
+    current: 1,
+    total: types.length,
+    size: 200,
+    pages: 1,
+  });
+  for (const types of [['Y', 'Y'], [''], [undefined]]) {
+    client.periods.invoke = async () => periodPage(...types);
+    await assert.rejects(readReport(client), { code: 'INVALID_REPORT_PERIOD' });
+  }
+  client.periods.invoke = async () => periodPage('DC');
+  await assert.rejects(readReport(client), { code: 'INVALID_REPORT_PLAN_IDENTITY' });
+  client.periods.invoke = async ({ forceRefresh }) => periodPage('Y', forceRefresh ? 'XN' : 'DC');
+  await assert.rejects(readReport(client), { code: 'REPORT_VERSION_CHANGED' });
+});
+
 test('only selected-month periods and versions are read, including multiple periods and the final check', async () => {
   const client = reportClient();
   const periods = [
     { periodId: 'older', periodMonth: '2026-10' },
-    { periodId: 'period', periodMonth: '2026-11' },
-    { periodId: 'second', periodMonth: '2026-11' },
+    reportPeriod,
+    { ...reportPeriod, periodId: 'second' },
   ];
   client.inputs[1].plan.periodId = 'second';
   const requested = [];
@@ -663,7 +717,7 @@ test('collection rejects a version changed while details were being read, includ
     pages: records.length ? 1 : 0,
   });
   const client = {
-    periods: { invoke: async () => page([{ periodId: 'period', periodMonth: '2026-11' }]) },
+    periods: { invoke: async () => page([reportPeriod]) },
     list: { invoke: async (q) => page(q.orderType === 'M' ? [p] : []) },
     versionSkus: {
       invoke: async () => {
@@ -695,7 +749,7 @@ test('collector fails on missing pages, wrong identities, permission denial and 
     pages: records.length ? 1 : 0,
   });
   const client = (overrides) => ({
-    periods: { invoke: async () => page([{ periodId: 'period', periodMonth: '2026-11' }]) },
+    periods: { invoke: async () => page([reportPeriod]) },
     list: { invoke: async (q) => page(q.orderType === 'M' ? [p] : []) },
     versionSkus: { invoke: async () => [sku(p)] },
     ...overrides,
@@ -756,7 +810,7 @@ test('unrelated shipment enrichment changes do not invalidate a stable report ve
     pages: records.length ? 1 : 0,
   });
   const client = {
-    periods: { invoke: async () => page([{ periodId: 'period', periodMonth: '2026-11' }]) },
+    periods: { invoke: async () => page([reportPeriod]) },
     list: {
       invoke: async (q) => page(q.orderType === 'M' ? [{ ...p, shipAmount: String(read++) }] : []),
     },
