@@ -1,3 +1,5 @@
+import { capturedSnapshot, readSnapshot, snapshotRequest } from './page-interaction/snapshot.ts';
+import { CAPTURE_REQUEST } from './page-interaction/page-bridge/protocol.ts';
 import { randomUUID } from 'node:crypto';
 import { assertPageRequestSize } from './order-report-request-limit.ts';
 import type { Context } from '@deepseek-ai/cordis';
@@ -261,6 +263,7 @@ type OwnedPage = {
   controller: AbortController;
   htmlLease?: string;
   lastContext?: string;
+  capture?: { value: ReturnType<typeof capturedSnapshot>; principal: string };
   off: () => void;
 };
 
@@ -350,15 +353,19 @@ export class PageRuntime {
           defineTool({
             name: 'gea_page',
             description:
-              '读取当前业务页面的观察内容或执行页面自述的 refresh/filter/draft 动作。页面观察不是业务权限，草稿不是提交。',
+              '当前页用 snapshot 实时采集，不触发刷新。context 仅为最近上报摘要。批量任务用 snapshot 的 mode=file。refresh/filter/draft 仅限已声明动作。',
             parameters: {
               action: {
                 type: 'string',
                 required: true,
-                enum: ['context', 'refresh', 'filter', 'draft'],
+                enum: ['snapshot', 'context', 'refresh', 'filter', 'draft'],
               },
               focus: { type: 'string' },
-              parameters: { type: 'string' },
+              parameters: {
+                type: 'string',
+                description:
+                  'JSON。snapshot 省略参数即可读到每表行数、分页和列名。mode=rows|text|file，table为表号，columns为列号数组，编号从1起，offset从0起。revision固定续读，ifRevision比对当前摘要，reload=true重显。',
+              },
             },
             output: {
               schema: { type: 'string' },
@@ -368,6 +375,56 @@ export class PageRuntime {
             timeoutMs: 35000,
             execute: async (args, exec) => {
               const owner = this.ownerFor(exec.agent?.id ?? '');
+              if (owner && args.action === 'snapshot') {
+                const parameters = snapshotRequest(JSON.parse(String(args.parameters ?? '{}')));
+                if (parameters.offset && !parameters.revision)
+                  throw Error('PAGE_VERSION_REQUIRED: 续读请使用返回的revision');
+                const scope = owner.grant.referenceScope;
+                const signal = AbortSignal.any([
+                  exec.signal,
+                  owner.controller.signal,
+                  owner.grant.signal,
+                ]);
+                const check = () => {
+                  signal.throwIfAborted();
+                  if (
+                    this.assert(owner.token) !== owner ||
+                    !owner.grant.allowsEffect('view') ||
+                    scope !== owner.grant.referenceScope
+                  )
+                    throw Error('PAGE_CAPTURE_DENIED');
+                };
+                check();
+                if (!parameters.revision) {
+                  const id = this.bridge.enqueue(owner.session, {
+                    toolCallName: CAPTURE_REQUEST,
+                    args: {},
+                  });
+                  const reply = await this.bridge.wait(owner.session, id, 12000, 75, signal);
+                  check();
+                  if (!reply || reply.error)
+                    return JSON.stringify({
+                      source: 'CURRENT_PAGE',
+                      availability: 'unavailable',
+                      code:
+                        reply?.error === 'PAGE_CAPTURE_TOO_LARGE'
+                          ? reply.error
+                          : 'PAGE_CAPTURE_NOT_READY',
+                      note: '本次未取得当前视图，不能用历史引用代替。',
+                    });
+                  owner.capture = {
+                    value: capturedSnapshot(reply.content, owner.page.label, owner.token),
+                    principal: scope,
+                  };
+                }
+                if (!owner.capture || owner.capture.principal !== scope)
+                  throw Error('PAGE_VERSION_UNAVAILABLE');
+                return readSnapshot(owner.capture.value, parameters, {
+                  exec,
+                  check,
+                  store: () => this.ctx.get('spillStore'),
+                });
+              }
               if (!owner || !owner.htmlLease)
                 return JSON.stringify({
                   source: 'GEA_PAGE',

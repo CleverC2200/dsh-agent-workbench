@@ -1,3 +1,4 @@
+import { capturePage } from '../page-interaction/capture.ts';
 import { connectionFailure } from '../page-connection-log.ts';
 import { temporaryConnectionFailure } from '../business-page-connection.ts';
 import { createPageRequest } from '../page-request.ts';
@@ -689,6 +690,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
         return result;
       },
       sessionId,
+      capture: () => capturePage(document.body),
       apply: (args, meta, signal) =>
         new Promise<PageBridgeApplyResult>((resolve) => {
           const cancel = () => {

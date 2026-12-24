@@ -1,3 +1,4 @@
+import { captureFrame } from './page-interaction/frame-capture.ts';
 import { openBranchDms } from './html-dms-navigation.ts';
 import type {
   PageExecutionConnection,
@@ -160,6 +161,7 @@ export function connectHtmlFrame(
       closeOnDispose: false,
       onError: (error) => fail(error, 'catalog'),
       sessionId: connection.sessionId,
+      capture: (captureSignal) => captureFrame(frame, connection.owner, captureSignal),
       catalog: () => (elements === null ? null : { elements }),
       apply: (args, meta, applySignal) =>
         new Promise((resolve) => {
