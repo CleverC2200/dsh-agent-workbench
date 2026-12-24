@@ -1,3 +1,4 @@
+import { displayMonth } from '../static/mps/source/month-display.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { expect } from '@playwright/test';
@@ -106,7 +107,7 @@ test('仅基地SKU编辑，原因点选、历史上层归档、四月参考与�
   await expect(calculation.locator('thead')).not.toContainText('发货基数 × 环比');
   await explanation.press('Enter');
   await expect(help).toBeVisible();
-  await expect(help).toContainText('M+4仅作库存参考');
+  await expect(help).toContainText(/\d{2}-\d{1,2}仅作库存参考/);
   await expect(help).toContainText('发货基数 × 环比');
   await explanation.press('Escape');
   await expect(help).toBeHidden();
@@ -115,7 +116,7 @@ test('仅基地SKU编辑，原因点选、历史上层归档、四月参考与�
   const csv = await mpsDownloadText(await (await download).path());
   const book = XLSX.read(csv, { type: 'string', raw: true });
   const categoryRows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: '' });
-  const effectiveCategory = categoryRows.find((row) => row['月份'] === `${month}（M+1）`);
+  const effectiveCategory = categoryRows.find((row) => row['月份'] === month);
   assert.equal(Number(effectiveCategory['大类预估需求数量']), 90);
   assert.equal(effectiveCategory['调整原因'], '');
   assert.equal(effectiveCategory['调整时间'], '');
@@ -148,10 +149,10 @@ test('仅基地SKU编辑，原因点选、历史上层归档、四月参考与�
   await field.fill('55');
   await actions.getByRole('button', { name: '保存调整', exact: true }).click();
   await expect(actions.getByRole('alert')).toContainText('请选择');
-  await actions.getByLabel('批量调整原因', { exact: true }).selectOption('其他');
+  await view.getByLabel('汤圆 G1 A 郑州 调整原因', { exact: true }).selectOption('其他');
   await actions.getByRole('button', { name: '保存调整', exact: true }).click();
   await expect(actions.getByRole('alert')).toContainText('说明');
-  await actions.getByLabel('其他原因说明', { exact: true }).fill('合同调整复核');
+  await view.getByLabel('汤圆 G1 A 郑州 其他原因说明', { exact: true }).fill('合同调整复核');
   await actions.getByRole('button', { name: '保存调整', exact: true }).click();
   await expect(actions.getByRole('button', { name: '保存调整', exact: true })).toHaveCount(0);
   const rows = await workflowExportRows(frame);
@@ -182,7 +183,7 @@ test('仅基地SKU编辑，原因点选、历史上层归档、四月参考与�
   const referenceMonth = fourth.toISOString().slice(0, 7);
   await actions.getByRole('button', { name: '调整', exact: true }).click();
   await view.getByLabel(`汤圆 G1 A 郑州 ${referenceMonth} 需求数量`, { exact: true }).fill('7');
-  await actions.getByLabel('批量调整原因', { exact: true }).selectOption('销售变化');
+  await view.getByLabel('汤圆 G1 A 郑州 调整原因', { exact: true }).selectOption('销售变化');
   await actions.getByRole('button', { name: '保存调整', exact: true }).click();
   await expect(actions.getByRole('button', { name: '保存调整', exact: true })).toHaveCount(0);
   const reference = await workflowExportRows(frame);
@@ -211,7 +212,7 @@ test('仅基地SKU编辑，原因点选、历史上层归档、四月参考与�
   await expect(table.locator('tbody tr').first()).toContainText('95');
   await expect(
     table.getByRole('columnheader', {
-      name: `M+4 ${referenceMonth} 库存参考（可调整）`,
+      name: `${displayMonth(referenceMonth)} 库存参考（可调整）`,
       exact: true,
     }),
   ).toBeVisible();

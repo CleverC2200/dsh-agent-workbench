@@ -1,5 +1,5 @@
 import { useStepViewField } from './step-view-state.js';
-import { adjustmentReasons } from './local-draft.js';
+import { changedDemandField, demandReason } from './demand-row-reason.js';
 
 function focusBatchField(field) {
   if (!field) return;
@@ -9,14 +9,17 @@ function focusBatchField(field) {
   const bounds = field.getBoundingClientRect();
   const viewport = scroll.getBoundingClientRect();
   const identity = field.closest('tr')?.querySelector('th:first-child, td:first-child');
-  const identityWidth =
-    identity && getComputedStyle(identity).position === 'sticky'
-      ? identity.getBoundingClientRect().width
-      : 0;
-  const left = viewport.left + identityWidth + 12;
+  const reasonCell = identity?.nextElementSibling;
+  const pinned = [identity, reasonCell].filter(
+    (cell) => cell && getComputedStyle(cell).position === 'sticky',
+  );
+  const left =
+    viewport.left + pinned.reduce((sum, cell) => sum + cell.getBoundingClientRect().width, 0) + 12;
   const right = viewport.right - 12;
-  if (bounds.right > right) scroll.scrollLeft += bounds.right - right;
-  else if (bounds.left < left) scroll.scrollLeft -= left - bounds.left;
+  if (!pinned.some((cell) => cell.contains(field))) {
+    if (bounds.right > right) scroll.scrollLeft += bounds.right - right;
+    else if (bounds.left < left) scroll.scrollLeft -= left - bounds.left;
+  }
   const headerHeight = scroll.querySelector('thead')?.getBoundingClientRect().height ?? 0;
   if (bounds.top < viewport.top + headerHeight + 8)
     scroll.scrollTop -= viewport.top + headerHeight + 8 - bounds.top;
@@ -26,7 +29,6 @@ function focusBatchField(field) {
 
 export function createBatchEdit(react, createPortal) {
   const h = react.createElement;
-  const reasons = adjustmentReasons;
   function useBatchEdit({
     scope,
     view,
@@ -38,32 +40,33 @@ export function createBatchEdit(react, createPortal) {
   }) {
     const [active, setActive] = useStepViewField(react, view, 'BatchEdit.active', () => false);
     const [pending, setPending] = useStepViewField(react, view, 'BatchEdit.pending', () => ({}));
-    const [reason, setReason] = useStepViewField(react, view, 'BatchEdit.reason', () => '');
-    const [reasonDetail, setReasonDetail] = useStepViewField(
+    const [rowReasons, setRowReasons] = useStepViewField(
       react,
       view,
-      'BatchEdit.reasonDetail',
-      () => '',
+      'BatchEdit.rowReasons',
+      () => ({}),
     );
-    const detailRef = react.useRef(null);
+    const reasonFields = react.useRef(new Map());
+    const [invalidRow, setInvalidRow] = useStepViewField(react, view, 'BatchEdit.invalidRow', null);
     const errorId = react.useId();
     const [error, setError] = useStepViewField(react, view, 'BatchEdit.error', () => '');
     const [notice, setNotice] = useStepViewField(react, view, 'BatchEdit.notice', () => '');
     const commit = react.useRef(null);
     const fields = react.useRef(new Map());
     const trigger = react.useRef(null);
-    const reasonRef = react.useRef(null);
     const resumeField = react.useRef(null);
     const continueRef = react.useRef(null);
     const [cancelPending, setCancelPending] = react.useState(false);
-    const pendingCount = Object.values(pending).filter(
-      (entry) => entry.text !== entry.originalText,
-    ).length;
+    const changed = Object.entries(pending).filter(([, entry]) =>
+      requireReason ? changedDemandField(entry) : entry.text !== entry.originalText,
+    );
+    const changedRows = new Set(changed.map(([, entry]) => entry.meta?.editorRow));
+    const pendingCount = changed.length;
     const reset = () => {
       setActive(false);
       setPending({});
-      setReason('');
-      setReasonDetail('');
+      setRowReasons({});
+      setInvalidRow(null);
       setError('');
       setCancelPending(false);
     };
@@ -100,7 +103,8 @@ export function createBatchEdit(react, createPortal) {
     };
     const save = () => {
       try {
-        const entries = Object.entries(pending).map(([id, entry]) => {
+        if (requireReason) setInvalidRow(null);
+        const entries = (requireReason ? changed : Object.entries(pending)).map(([id, entry]) => {
           let value = entry.text;
           if (!entry.textual) {
             value = entry.text.trim() === '' ? null : Number(entry.text);
@@ -126,15 +130,23 @@ export function createBatchEdit(react, createPortal) {
           }
           return { ...entry, id, value };
         });
-        if (requireReason && entries.length && !reasons.includes(reason)) {
-          reasonRef.current?.focus();
-          throw Error('请选择本次调整原因。');
+        if (requireReason) {
+          for (const entry of entries) {
+            const row = entry.meta.editorRow;
+            entry.reason = demandReason(rowReasons[row]);
+            if (entry.reason) continue;
+            setInvalidRow(row);
+            const field = reasonFields.current.get(row);
+            if (field) {
+              field.scrollIntoView({ block: 'center', inline: 'nearest' });
+              field.focus({ preventScroll: true });
+            }
+            const message =
+              rowReasons[row]?.choice === '其他' ? '请填写其他原因说明' : '请选择调整原因';
+            throw Error(`${entry.label}：${message}。${field ? '' : '请展开对应行或恢复筛选。'}`);
+          }
         }
-        if (requireReason && entries.length && reason === '其他' && !reasonDetail.trim()) {
-          detailRef.current?.focus();
-          throw Error('请填写其他原因说明。');
-        }
-        commit.current?.(entries, reason === '其他' ? `其他：${reasonDetail.trim()}` : reason);
+        commit.current?.(entries);
         finish();
         setNotice('已保存到本地草稿');
       } catch (failure) {
@@ -144,12 +156,16 @@ export function createBatchEdit(react, createPortal) {
     return {
       active,
       pending,
-      reason,
-      reasonDetail,
-      detailRef,
+      rowReasons,
+      changedRows,
+      invalidRow,
       errorId,
-      setReasonDetail: (value) => {
-        setReasonDetail(value);
+      registerReason: (row, field) => {
+        if (field) reasonFields.current.set(row, field);
+        else reasonFields.current.delete(row);
+      },
+      setRowReason: (row, reason) => {
+        setRowReasons((previous) => ({ ...previous, [row]: reason }));
         setError('');
       },
       error,
@@ -157,7 +173,6 @@ export function createBatchEdit(react, createPortal) {
       commit,
       fields,
       trigger,
-      reasonRef,
       cancelPending,
       continueRef,
       pendingCount,
@@ -171,8 +186,8 @@ export function createBatchEdit(react, createPortal) {
       start: () => {
         onStart?.();
         setPending({});
-        setReason('');
-        setReasonDetail('');
+        setRowReasons({});
+        setInvalidRow(null);
         setError('');
         setNotice('');
         setActive(true);
@@ -186,10 +201,6 @@ export function createBatchEdit(react, createPortal) {
         setError('');
       },
       clearError: () => setError(''),
-      setReason: (value) => {
-        setReason(value);
-        setError('');
-      },
       keyDown: (event) => {
         if (
           !active ||
@@ -211,13 +222,7 @@ export function createBatchEdit(react, createPortal) {
       },
     };
   }
-  function Actions({
-    batch,
-    container,
-    requireReason = false,
-    disabled = false,
-    hint = '留空恢复系统值',
-  }) {
+  function Actions({ batch, container, disabled = false, hint = '留空恢复系统值' }) {
     if (createPortal && !container) return null;
     const actions = h(
       'div',
@@ -226,44 +231,6 @@ export function createBatchEdit(react, createPortal) {
         ? h(
             react.Fragment,
             null,
-            requireReason &&
-              h(
-                'label',
-                null,
-                '调整原因',
-                h(
-                  'select',
-                  {
-                    ref: batch.reasonRef,
-                    'aria-label': '批量调整原因',
-                    value: batch.reason,
-                    required: true,
-                    'aria-invalid': Boolean(batch.error && !batch.reason),
-                    'aria-describedby': batch.error && !batch.reason ? batch.errorId : undefined,
-                    onChange: (event) => batch.setReason(event.target.value),
-                  },
-                  h('option', { value: '' }, '请选择调整原因'),
-                  reasons.map((value) => h('option', { key: value, value }, value)),
-                ),
-              ),
-            requireReason &&
-              batch.reason === '其他' &&
-              h(
-                'label',
-                null,
-                '其他原因说明',
-                h('input', {
-                  ref: batch.detailRef,
-                  'aria-label': '其他原因说明',
-                  required: true,
-                  maxLength: 997,
-                  value: batch.reasonDetail,
-                  'aria-invalid': Boolean(batch.error && !batch.reasonDetail.trim()),
-                  'aria-describedby':
-                    batch.error && !batch.reasonDetail.trim() ? batch.errorId : undefined,
-                  onChange: (event) => batch.setReasonDetail(event.target.value),
-                }),
-              ),
             hint && h('span', { className: 'dc-card-note' }, hint),
             (batch.pendingCount > 0 || batch.hasChanges) &&
               h(
@@ -373,6 +340,7 @@ export function createBatchEdit(react, createPortal) {
           batch.stage(id, {
             text: event.target.value,
             originalText: text,
+            originalValue: value,
             label,
             meta,
             min,

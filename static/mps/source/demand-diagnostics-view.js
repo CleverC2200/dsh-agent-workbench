@@ -1,3 +1,4 @@
+import { displayMonth } from './month-display.js';
 import { matchesCategories } from './category-filter.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { useStepViewField } from './step-view-state.js';
@@ -34,7 +35,7 @@ export function createDemandDiagnostics(react, { downloadCsv }) {
       粒度: '大类月份',
       大类: row.category,
       月份: row.month,
-      月份用途: row.inventoryReference ? 'M+4库存参考' : '有效需求',
+      月份用途: row.inventoryReference ? '库存参考' : '有效需求',
       统计基月: row.baseMonth,
       拆分前大类需求: row.sourceQuantity,
       有效大类需求: row.effectiveQuantity,
@@ -105,7 +106,7 @@ export function createDemandDiagnostics(react, { downloadCsv }) {
           ],
           selected.map((row) => [
             row.category,
-            `${row.month}${row.inventoryReference ? ' 库存参考' : ''}`,
+            `${displayMonth(row.month)}${row.inventoryReference ? ' 库存参考' : ''}`,
             row.baseMonth,
             format(row.sourceQuantity),
             format(row.effectiveQuantity),
@@ -126,7 +127,10 @@ export function createDemandDiagnostics(react, { downloadCsv }) {
                   h('span', { className: 'wf-evidence-preview' }, row.reason.split('；', 1)[0]),
                   h(
                     CalculationHelp,
-                    { label: '查看原因', title: `${row.category} ${row.month} · 首个断点原因` },
+                    {
+                      label: '查看原因',
+                      title: `${row.category} ${displayMonth(row.month)} · 首个断点原因`,
+                    },
                     h('p', { className: 'wf-evidence-text' }, row.reason),
                   ),
                 )

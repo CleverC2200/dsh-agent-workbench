@@ -146,7 +146,7 @@ test('MPS shipment totals corrected SKU forecasts and explains the SKU calculati
   await expect(help).toBeHidden();
   await frame.getByRole('button', { name: '口径说明', exact: true }).click();
   await expect(help).toBeVisible();
-  await expect(help).toContainText('2026-09调拨计划取日度计划明细截至统计日最近有效值');
+  await expect(help).toContainText('26-9调拨计划取日度计划明细截至统计日最近有效值');
   await frame.getByRole('heading', { name: '本月预估发货', level: 3, exact: true }).click();
   await expect(help).toBeHidden();
   await expect(
@@ -1824,13 +1824,13 @@ test('月结后的第三步使用已有实际发货合计，预估缺项也保�
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   const table = frame.getByRole('table', { name: '加工后的需求明细', exact: true });
   await expect(
-    table.getByRole('columnheader', { name: '2026-11 实际发货合计', exact: true }),
+    table.getByRole('columnheader', { name: '26-11 实际发货合计', exact: true }),
   ).toBeVisible();
   await expect(table.locator('tbody tr').first().locator('td').nth(2)).toHaveText('100');
   const pending = page.waitForEvent('download');
   await frame.getByRole('button', { name: '下载当前范围需求', exact: true }).click();
   const csv = await mpsDownloadText(await (await pending).path());
-  assert.match(csv, /2026-11 实际发货合计/);
+  assert.match(csv, /26-11 实际发货合计/);
 });
 
 test('发货期间进行中第三步列名包含月份并采用整月预估', async (t) => {
@@ -1845,7 +1845,7 @@ test('发货期间进行中第三步列名包含月份并采用整月预估', as
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   const table = frame.getByRole('table', { name: '加工后的需求明细', exact: true });
   await expect(
-    table.getByRole('columnheader', { name: '2026-11 预估发货（可调整）', exact: true }),
+    table.getByRole('columnheader', { name: '26-11 预估发货（可调整）', exact: true }),
   ).toBeVisible();
   await expect(table.locator('tbody tr').first().locator('td').nth(2)).toHaveText('300');
 });

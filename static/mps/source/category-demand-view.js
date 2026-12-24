@@ -1,4 +1,5 @@
-import { categoryHistoryComparisons } from './category-history-periods.js';
+import { displayMonth } from './month-display.js';
+import { categoryHistoryComparisons, historyMonthOffset } from './category-history-periods.js';
 import { matchesCategories } from './category-filter.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { categoryDemandMissing } from './category-demand.js';
@@ -140,13 +141,6 @@ export function createCategoryDemand(
   const h = react.createElement;
   const CalculationHelp = createCalculationHelp(react);
   const ShipmentScopeNotice = createShipmentScopeNotice(react, { downloadCsv: downloadExceptions });
-  const calculationFormulas = [
-    ['① 环比法', '发货基数 × 环比'],
-    ['② 占比法', '全年预估 × 占比'],
-    ['两法平均量', '①、②各占一半'],
-    ['销售校正量', '销售提报量 × 达成率'],
-    ['加权', '仅 M+1 使用，两法平均量与销售校正量各占一半'],
-  ];
   const columns = [
     '大类',
     '月份',
@@ -200,6 +194,15 @@ export function createCategoryDemand(
     showLoadingProgress = false,
     basisDisabled,
   }) {
+    const periods = Array.from({ length: 4 }, (_, index) => historyMonthOffset(draft.month, index));
+    const [first, second, third, fourth] = periods.map(displayMonth);
+    const calculationFormulas = [
+      ['① 环比法', '发货基数 × 环比'],
+      ['② 占比法', '全年预估 × 占比'],
+      ['两法平均量', '①、②各占一半'],
+      ['销售校正量', '销售提报量 × 达成率'],
+      ['加权', `仅 ${first} 使用，两法平均量与销售校正量各占一半`],
+    ];
     const basisRadioId = react.useId();
     const festivalSelectId = react.useId();
     const exportController = react.useRef(null);
@@ -304,7 +307,7 @@ export function createCategoryDemand(
       const missing = categoryDemandMissing(result, row);
       return {
         大类: row.category,
-        月份: `${row.month}（M+${(index % 4) + 1}）`,
+        月份: row.month,
         历史平均环比: row.mom ?? '',
         历史环比比较月份: categoryHistoryComparisons(result, row.category, row.month),
         年度环比比较月份: index % 4 >= 2 ? `${row.month} 对 ${result.rows[index - 1]?.month}` : '',
@@ -336,7 +339,7 @@ export function createCategoryDemand(
             (window) => `${window.year}年 ${window.comparison}（${window.start}至${window.end}）`,
           )
           .join('；'),
-        近三月自然月实绩月份: festival ? naturalActualMonths.join('、') : '',
+        近三月自然月实绩月份: festival ? naturalActualMonths.map(displayMonth).join('、') : '',
         系统需求数量: row.systemQuantity ?? '',
         大类预估需求数量: row.quantity ?? '',
         需求数量来源: row.adjusted ? '基地SKU汇总，调整原因和时间见逐叶子明细' : '系统测算',
@@ -368,9 +371,9 @@ export function createCategoryDemand(
         ...Object.fromEntries(
           result.rows
             .filter((row) => row.category === basis.category)
-            .map((row, index) => {
+            .map((row) => {
               const detail = rows[result.rows.indexOf(row)];
-              return [`M+${index + 1}`, detail['操作']];
+              return [row.month, detail['操作']];
             }),
         ),
       }));
@@ -378,12 +381,12 @@ export function createCategoryDemand(
       summary.unshift({
         大类: '全国',
         ...Object.fromEntries(
-          [...new Set(result.rows.map((row) => row.month))].map((month, index) => {
+          periods.map((month) => {
             const entries = selectedRows.filter((row) => row.month === month);
             const known = entries.filter((row) => row.quantity !== null);
             const missing = entries.length - known.length;
             return [
-              `M+${index + 1}`,
+              month,
               h(
                 'div',
                 { className: 'dc-demand-quantity' },
@@ -487,7 +490,7 @@ export function createCategoryDemand(
             { role: 'status', className: 'dc-card-note' },
             shipmentSnapshot.waitingForCoefficients
               ? '库存日报已读取，正在读取上月发运系数。'
-              : `正在读取 ${shipmentSnapshot.shipmentMonth} 发货快照。`,
+              : `正在读取 ${displayMonth(shipmentSnapshot.shipmentMonth)} 发货快照。`,
           ),
         !showLoadingProgress &&
           draft.productsRead?.status === 'loading' &&
@@ -509,18 +512,7 @@ export function createCategoryDemand(
                   ? '需求暂不可计算。请处理数据加载进度中标出的来源。'
                   : '节日推算就绪后显示需求结果。',
             )
-          : table(
-              ['大类', 'M+1', 'M+2', 'M+3', 'M+4'],
-              summary,
-              Object.fromEntries(
-                result.rows
-                  .slice(0, 4)
-                  .map((row, index) => [
-                    `M+${index + 1}`,
-                    `M+${index + 1} · ${row.month}${index === 3 ? ' 库存参考' : ''}`,
-                  ]),
-              ),
-            ),
+          : table(['大类', ...periods], summary, { [periods[3]]: `${fourth} 库存参考` }),
       ),
       h(
         'section',
@@ -538,7 +530,7 @@ export function createCategoryDemand(
               h(
                 'p',
                 null,
-                `${result.rows[0]?.baseMonth ?? ''}为统计基月M。基月已结束时，发货基数使用已有实际发货合计；基月进行中时，使用整月预估发货。${festival ? '节日覆盖月份使用对照区间的历史环比和同期占比，窗口外沿用自然月。' : 'M+1、M+2使用历史环比，M+3、M+4使用年度环比；'}后月只承接前月环比测算量。四个月均计算两法平均量，仅M+1再与销售校正量各占一半，M+2至M+4直接使用两法平均量。M+4仅作库存参考。`,
+                `${displayMonth(historyMonthOffset(draft.month, -1))}为统计基月。基月已结束时，发货基数使用已有实际发货合计；基月进行中时，使用整月预估发货。${festival ? '节日覆盖月份使用对照区间的历史环比和同期占比，窗口外沿用自然月。' : `${first}、${second}使用历史环比，${third}、${fourth}使用年度环比；`}后月只承接前月环比测算量。四个月均计算两法平均量，仅${first}再与销售校正量各占一半，${second}至${fourth}直接使用两法平均量。${fourth}仅作库存参考。`,
               ),
               h(
                 'dl',
@@ -657,7 +649,7 @@ export function createCategoryDemand(
                               ? '缺项按对应大类和月份用自然月补齐，明细标明实际推算口径'
                               : '',
                             naturalActualMonths.length
-                              ? `近三月实绩沿用自然月：${naturalActualMonths.join('、')}`
+                              ? `近三月实绩沿用自然月：${naturalActualMonths.map(displayMonth).join('、')}`
                               : '',
                           ]
                             .filter(Boolean)

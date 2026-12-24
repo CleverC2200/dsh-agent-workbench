@@ -64,8 +64,7 @@
 }
 .dc-page .wf-actions label,
 .dc-page .wf-card-actions label,
-.dc-page .wf-filters label,
-.dc-page .mps-batch-actions label {
+.dc-page .wf-filters label {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -137,8 +136,40 @@
   min-inline-size: 0;
   max-inline-size: 100%;
 }
-.mps-batch-actions input {
-  width: 200px;
+.wf-page table[aria-label='大类需求总表']:has(.wf-row-reason) {
+  --wf-category-width: 68px;
+}
+.wf-page table[aria-label='大类需求总表']:has(.wf-row-reason) tr > :first-child {
+  inline-size: var(--wf-category-width);
+  min-inline-size: var(--wf-category-width);
+  max-inline-size: var(--wf-category-width);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ap-app .wf-page table[aria-label='大类需求总表']:has(.wf-row-reason) tr > :nth-child(2) {
+  position: sticky;
+  inset-inline-start: var(--wf-category-width);
+  z-index: 1;
+}
+.wf-page table[aria-label='大类需求总表']:has(.wf-row-reason) td:nth-child(2) {
+  background: var(--workbench-surface);
+}
+.wf-row-reason {
+  display: flex;
+  gap: 4px;
+  width: 188px;
+  max-width: 100%;
+}
+.dc-page .wf-row-reason :is(select, input) {
+  min-inline-size: 0;
+  inline-size: 100%;
+  text-align: left;
+}
+.dc-page .wf-row-reason select:has(+ input) {
+  flex: 0 0 68px;
+}
+.dc-page .wf-row-reason [aria-invalid='true'] {
+  border-color: var(--dc-accent);
 }
 .mps-batch-actions .dc-card-note {
   flex: none;
@@ -740,8 +771,8 @@
   --wf-demand-identity-width: 208px;
   --wf-demand-metric-width: 104px;
   min-width: calc(
-    var(--wf-demand-identity-width) + var(--wf-demand-metric-width) *
-      var(--wf-demand-metric-columns)
+    var(--wf-demand-identity-width) + var(--wf-demand-reason-width, 0px) +
+      var(--wf-demand-metric-width) * var(--wf-demand-metric-columns)
   );
   table-layout: fixed;
   font-variant-numeric: tabular-nums;
@@ -770,12 +801,90 @@
   top: auto;
   font-weight: 400;
 }
-.wf-demand-level-0 > :first-child {
-  font-weight: 600;
+.wf-page .wf-processed-table[data-editing='true'] {
+  --wf-demand-reason-width: 200px;
+}
+.ap-app .wf-page .wf-processed-table tr > .wf-demand-reason {
+  position: sticky;
+  inset-inline-start: var(--wf-demand-identity-width);
+  z-index: 1;
+  width: var(--wf-demand-reason-width);
+  text-align: left;
+}
+.wf-page .wf-processed-table td.wf-demand-reason {
+  background: var(--workbench-surface);
 }
 .wf-demand-identity {
-  display: grid;
-  gap: 6px;
+  padding-inline-start: calc(var(--wf-demand-depth) * var(--wf-demand-indent, 16px));
+}
+.wf-page .wf-processed-table .wf-demand-leaf {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+.wf-page .wf-processed-table .wf-demand-explain {
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--workbench-body);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--workbench-border);
+}
+.wf-page .wf-processed-table .wf-demand-explain:hover {
+  color: var(--workbench-brand);
+  text-decoration-color: currentColor;
+}
+.wf-page .wf-processed-table tr:has(.wf-demand-explain) > :is(th, td) {
+  vertical-align: middle;
+}
+@container mps-board (min-width: 760px) {
+  .wf-page .wf-processed-table {
+    --wf-demand-identity-width: 248px;
+  }
+}
+@container mps-board (max-width: 680px) {
+  .wf-page .dc-card[aria-label='加工后的需求'] .wf-card-actions > .dc-card-note {
+    flex-basis: 100%;
+  }
+  .wf-page .wf-processed-table[data-editing='true'] {
+    --wf-demand-indent: 10px;
+    --wf-demand-identity-width: 184px;
+    --wf-demand-reason-width: 172px;
+  }
+  .wf-page .wf-processed-table .wf-row-reason :is(select, input) {
+    padding-inline: 6px;
+  }
+}
+@container mps-board (max-width: 520px) {
+  .wf-page .wf-processed-table[data-editing='true'] {
+    --wf-demand-indent: 7px;
+    --wf-demand-identity-width: 160px;
+    --wf-demand-reason-width: 158px;
+  }
+  .wf-page .wf-processed-table .wf-row-reason select:has(+ input) {
+    flex-basis: 60px;
+  }
+}
+@container mps-board (max-width: 455px) {
+  .ap-app .wf-page .wf-processed-table tr > .wf-demand-reason {
+    position: static;
+  }
+  .wf-demand-reason select {
+    scroll-margin-inline-start: var(--wf-demand-identity-width);
+  }
+  .wf-demand-reason input {
+    scroll-margin-inline-start: calc(var(--wf-demand-identity-width) + 64px);
+  }
+}
+.wf-demand-level-0 > :first-child {
+  font-weight: 600;
 }
 .wf-demand-toggle,
 .wf-demand-leaf {
@@ -804,10 +913,6 @@
 .wf-demand-toggle svg {
   flex: 0 0 12px;
   margin-top: 3px;
-}
-.wf-page .wf-demand-explain {
-  justify-self: start;
-  margin-left: 20px;
 }
 .wf-source-value {
   display: grid;
