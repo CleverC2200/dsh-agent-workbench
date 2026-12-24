@@ -40,11 +40,26 @@ HTML待执行动作携带其owned lease对应的真实`session`。页面端在�
 
 插入使用当前 Main 公开 InputActions 的 captureInsertion/insertText，草稿持久生命周期仍由 Core 持有。alpha.1 提供 persistDraft 时显式发布；rc.2 由官方编辑器将文本发布给已绑定的 Core 草稿 writer。Workbench 不另存草稿。明确问题将捕获 selection 复制为插入点，保 draftRev 和原选中文字，不 setDraft、自动 prompt 或创建 Session。未关联、取消、切换或 CAS 冲突均保留页面文字；成功回执后只清仍相同的保留文本。
 
-显式转入预算为 6000 个 UTF-16 代码单元，即 JS 字符串长度，不是字节或模型 token。仅用 trim 判断非空，预算检查完整 raw 字符串；正文不 trim 或 slice，保首行缩进与边界换行。超预算拒绝，普通选取 reference 仍沿用原截断语义。
+显式转入预算为 6000 个 UTF-16 代码单元，即 JS 字符串长度，不是字节或模型 token。仅用 trim 判断非空，预算检查完整 raw 字符串；正文不 trim 或 slice，保首行缩进与边界换行。超预算拒绝。关联业务会话的选区单独保存，读取时才控制模型可见长度。
 
 页面桥 `draft` 方法只接收 `{text}`，通过当前已授权连接的真实Session追加未发送纯文字。Core公开 `slash/input-insert-text` 事件校验编辑revision并持久化语义草稿，已有文字与引用保留。忙态、取消或编辑变化拒绝插入。`conversation` 仍会发送模型Task，本批个人反馈按钮只调用 `draft`。
 
 订单工作台指标卡的显式点击使用 `conversation` 向该页面关联的 Session 发送明细请求，携带本期、本周实际边界、当前指标口径和来源状态，路由 `operations-order-kpi-details` 生成对应表格。发送成功后展示页面与对话分栏；仅插入草稿的其他按钮仍使用 `draft`，不因此自动发送。
+
+## 当前视图与固定引用
+
+有业务授权的 HTML 与 Native 页面共用 `gea_page(action=snapshot)`。不带版本时，通过现有页面桥向活动页面请求新采集，不查询业务接口。页面上报的 `context` 摘要和用户选择时冻结的 `page_reference_read(id)` 均不能代替新采集。快照属于当前页面连接，关闭、换绑、撤权后失效。普通静态页仍只提供显式草稿转入。
+
+两个读取入口共用 JSON 字符串参数 `parameters`。默认摘要带覆盖范围、采集时间、版本与按需读取入口。表格来自当前渲染的 HTML 表格或 ARIA 表格，公共分页器提供页码、每页条数和已知总数。表格仅保留显示文本，合并单元格标记 merged。未渲染的分页、虚拟行和后台明细不在数据集内。无授权、加载中、超时或过大时应报告失败，不能把旧引用当作实时结果。
+
+| 需要 | 参数与返回 |
+|---|---|
+| 看当前页 | `{}` 或 `{"ifRevision":"上次版本"}`。摘要仍在对话且内容未变时返回 unchanged。用 reload 重新展示 |
+| 看部分列 | `{"mode":"rows","table":1,"columns":[1,3],"offset":0,"limit":20}`。按完整行返回，用 nextRead 原样续读。版本已被更新时拒绝混读 |
+| 看正文 | `{"mode":"text"}`。实时视图正文不重复表格。历史引用只含用户选取范围 |
+| 批量处理 | 按 fileRead 请求 `mode=file`。由 DSH spillStore 写入当前会话的 JSON 文件，程序使用 artifact 的定位和读取说明。文件保留由 Core 管理。服务不可用时按返回入口分段读 |
+
+模型的每次结果保留 6000 个 UTF-16 代码单元上限。实时回执沿页面请求限制，对编码后的快照另限 400000 个代码单元。普通工具回执仍为 4096。固定引用的正文和结构化表格各限 2000000，超限拒绝保存。旧引用的 truncated 标记保留且禁止当成完整文件。业务数据仅为证据，工具不会自动导出、提交或刷新。
 
 ## 工具回执
 

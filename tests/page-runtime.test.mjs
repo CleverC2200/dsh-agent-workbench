@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -57,7 +57,9 @@ const { HtmlPages } = await import(pathToFileURL(resolve('.scratch/page-runtime.
 async function mount(t, kind = 'html', viewOnly = false, enabled = true) {
   const ctx = new Context(),
     routes = new Map();
-  await temporaryReferenceStorage(t, ctx);
+  const { root } = await temporaryReferenceStorage(t, ctx);
+  const { LocalSpillStore } = await import(official('packages/spill/spill-local/lib/index.js'));
+  await ctx.plugin(LocalSpillStore, { root, cleanupPeriodDays: 0 });
   ctx.provide('connection', {
     fetch: {
       register(route) {
@@ -1034,3 +1036,113 @@ test('page insight requires an owned view grant and rejects released owners', as
   await f.call('close', { owner: opened.owner });
   assert.notEqual((await f.call('insight', input)).status, 200);
 });
+
+for (const kind of ['html', 'native'])
+  test(
+    kind + ' snapshots separate fresh captures, historical selections and DSH files',
+    async (t) => {
+      const h = await mount(t, kind);
+      const owner = (await h.open()).value.owner;
+      const table = {
+        label: '清单',
+        columns: ['编号', '名称', '库存'],
+        rows: Array.from({ length: 50 }, (_, i) => [
+          String(i + 1).padStart(8, '0'),
+          '汤圆'.repeat(80),
+          i === 27 ? '' : String(i),
+        ]),
+      };
+      const historical = {
+        owner,
+        surface: kind === 'html' ? 'gea-html-inventory-test' : 'gea-workbench',
+        kind: 'table',
+        table,
+        text: '原始'.repeat(5000),
+      };
+      const id = (await h.reference(historical)).value.id;
+      const read = async (name, args) => {
+        const res = await h.execute(name, args);
+        assert.equal(typeof res.value, 'string', JSON.stringify(res).slice(0, 300));
+        assert.ok(res.value.length <= 6000);
+        return JSON.parse(res.value);
+      };
+      const follow = ({ tool, args }) => read(tool, args);
+      const ref = await read('page_reference_read', { id });
+      assert.equal(ref.source, 'USER_PAGE_REFERENCE');
+      assert.equal(ref.tables[0].rowCount, 50);
+      const file = await follow(ref.fileRead);
+      const stored = JSON.parse(await readFile(file.artifact.locator, 'utf8'));
+      assert.deepEqual(stored.tables, [table]);
+      assert.equal(stored.tables[0].rows[27][2], '');
+      let next = ref.readRows;
+      const all = [];
+      while (next) {
+        const page = await follow(next);
+        all.push(...page.rows);
+        next = page.nextRead;
+      }
+      assert.deepEqual(all, table.rows);
+      const current = async (rows, params = {}) => {
+        const pending = read('gea_page', {
+          action: 'snapshot',
+          parameters: JSON.stringify(params),
+        });
+        const poll = async (toolMessages = []) =>
+          h.call('catalog', {
+            owner,
+            parameters: { catalog: null, pageSource: 'self-report', toolMessages },
+          });
+        let event;
+        for (let i = 0; i < 100 && !event; i++) {
+          await new Promise((r) => setTimeout(r, 5));
+          event = (await poll()).value.events[0];
+        }
+        assert.equal(event.toolCallName, 'workbench.capture');
+        const content = JSON.stringify({
+          text: '当前页',
+          capturedAt: new Date().toISOString(),
+          pagination: [],
+          tables: [{ ...table, rows }],
+        });
+        const receipt = await poll([
+          { id: 'snapshot', role: 'tool', toolCallId: event.toolCallId, content },
+        ]);
+        assert.equal(receipt.status, 200);
+        return pending;
+      };
+      const first = await current(table.rows.slice(0, 10));
+      assert.equal(first.tables[0].rowCount, 10);
+      const full = await current(table.rows, { ifRevision: first.revision });
+      assert.equal(full.tables[0].rowCount, 50);
+      assert.equal(full.source, 'CURRENT_PAGE');
+      const same = await current(table.rows, { ifRevision: full.revision });
+      assert.equal(same.unchanged, true);
+      const selected = await read('gea_page', {
+        action: 'snapshot',
+        parameters: JSON.stringify({
+          revision: full.revision,
+          mode: 'rows',
+          columns: [1, 3],
+          offset: 27,
+          limit: 1,
+        }),
+      });
+      assert.deepEqual(selected.rows, [['00000028', '']]);
+      const live = await follow(full.fileRead);
+      assert.deepEqual(JSON.parse(await readFile(live.artifact.locator, 'utf8')).tables, [table]);
+      const changed = structuredClone(table.rows);
+      changed[49][2] = 'changed';
+      const newer = await current(changed, { ifRevision: full.revision });
+      assert.notEqual(newer.revision, full.revision);
+      const stale = await h.execute(full.readRows.tool, full.readRows.args);
+      assert.equal(stale.isError, true);
+      const original = await read('page_reference_read', {
+        id,
+        parameters: JSON.stringify({ mode: 'rows', offset: 49 }),
+      });
+      assert.equal(original.rows[0][2], '49');
+      h.changeReferenceScope('other');
+      assert.equal((await follow(ref.fileRead)).error, 'REFERENCE_UNAVAILABLE');
+      assert.equal((await h.execute(newer.fileRead.tool, newer.fileRead.args)).isError, true);
+    },
+  );

@@ -31,6 +31,8 @@ export type AgUiToolMessage = {
   error?: string;
 };
 
+export const CAPTURE_REQUEST = 'workbench.capture';
+export const SNAPSHOT_WIRE_LIMIT = 400_000;
 export const PAGE_BRIDGE_LIMITS = {
   maxQueued: 20,
 
@@ -53,7 +55,10 @@ function bridgeText(value: unknown, max: number): string {
   return value;
 }
 
-export function validateToolMessages(value: unknown): AgUiToolMessage[] {
+export function validateToolMessages(
+  value: unknown,
+  isCapture?: (id: string) => boolean,
+): AgUiToolMessage[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > PAGE_BRIDGE_LIMITS.maxQueued)
     throw new Error('INVALID_PAGE_BRIDGE_MESSAGE');
@@ -73,7 +78,10 @@ export function validateToolMessages(value: unknown): AgUiToolMessage[] {
     if (message.role !== 'tool') throw new Error('INVALID_PAGE_BRIDGE_MESSAGE');
     if (
       typeof message.content !== 'string' ||
-      message.content.length > PAGE_BRIDGE_LIMITS.maxMessageLength
+      message.content.length >
+        (typeof message.toolCallId === 'string' && isCapture?.(message.toolCallId)
+          ? SNAPSHOT_WIRE_LIMIT
+          : PAGE_BRIDGE_LIMITS.maxMessageLength)
     )
       throw new Error('INVALID_PAGE_BRIDGE_MESSAGE');
     return {
