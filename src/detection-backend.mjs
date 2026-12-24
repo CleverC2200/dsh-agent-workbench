@@ -1419,7 +1419,9 @@ ${usesThreeDayPlan(t) ? '仅检测范围为品类*基地时，缺口通过 gea_c
         const examples = gaps
           .slice(0, 3)
           .map((row) => row.objectName + '（' + row.missingReason.slice(0, 100) + '）');
-        const label = gaps.some((row) => row.dataStatus === 'invalid') ? '缺数或异常跳过 ' : '缺数 ';
+        const label = gaps.some((row) => row.dataStatus === 'invalid')
+          ? '缺数或异常跳过 '
+          : '缺数 ';
         receipt.result += '；' + label + gaps.length + ' 个，保留原预警。' + examples.join('、');
       }
       if (receipt.notificationIssue) receipt.result += '；通知待处理：' + receipt.notificationIssue;
