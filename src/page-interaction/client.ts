@@ -1,3 +1,4 @@
+import { bindCapture } from './frame-capture.ts';
 import { ownedReferenceSpans } from './owned-reference.ts';
 import React, { useEffect, useRef } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
@@ -216,6 +217,7 @@ export function installPageInteraction(ctx: Context): PageInteraction {
           : undefined;
       let active = true;
       let generation: string | undefined;
+      const unbindCapture = business ? bindCapture(frame, channel, business.owner) : undefined;
       const bindingRequest = new AbortController();
       const requests = new Map<string, AbortController>();
       const ownedReferences = new Set<string>();
@@ -314,12 +316,12 @@ export function installPageInteraction(ctx: Context): PageInteraction {
           if (event.data.type === 'quote' && options.mode !== 'quote')
             throw Error('请关联当前页面的真实对话，再转入草稿。');
           const selected =
-            event.data.type === 'quote'
+            event.data.type === 'quote' || options.mode === 'quote'
               ? pageQuoteReference(event.data.reference)
               : pageReference(event.data.reference);
           if (!selected)
             throw Error(
-              event.data.type === 'quote'
+              event.data.type === 'quote' || options.mode === 'quote'
                 ? '转入文字为空或超过单次引用长度上限，请检查原文后重试。'
                 : '未读到选中内容，请重新选择。',
             );
@@ -460,6 +462,7 @@ export function installPageInteraction(ctx: Context): PageInteraction {
         if (!active) return;
         active = false;
         releases.delete(release);
+        unbindCapture?.();
         bindingRequest.abort();
         removeOwnedReferences();
         unobserveInput();
