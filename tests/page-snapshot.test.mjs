@@ -132,3 +132,14 @@ test('revocation before a DSH write resolves withholds the file receipt', async 
   pending.resolve({ locator: 'inaccessible' });
   await assert.rejects(result, /PAGE_CAPTURE_DENIED/);
 });
+
+test('rereading a selected row preserves the original receipt even when it remains visible', async () => {
+  const row = historicalSnapshot(
+    { kind: 'row', page: '分仓库存', text: '实际补货量：11', targets: [], capturedAt: 'then' },
+    'R111111111111',
+  );
+  const { read } = reader(row);
+  const first = await read();
+  assert.equal(first.text, '实际补货量：11');
+  assert.deepEqual(await read(), first);
+});

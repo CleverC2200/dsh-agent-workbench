@@ -133,7 +133,14 @@ export async function readSnapshot(snapshot: Snapshot, r: Request, access: Snaps
               block.type === 'text' && block.text.includes('"summaryId":"' + summaryId + '"'),
           ),
       );
-  if (r.mode === 'summary' && !r.table && !r.reload && !r.revision && summaryVisible())
+  if (
+    r.mode === 'summary' &&
+    reference?.kind !== 'row' &&
+    !r.table &&
+    !r.reload &&
+    !r.revision &&
+    summaryVisible()
+  )
     return encode({
       ...meta,
       unchanged: true,
