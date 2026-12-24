@@ -1,5 +1,5 @@
 <!-- collaboration-record
-{"kind":"change","id":"CHANGE-20261224-mps-demand","date":"2026-12-24","title":"MPS 需求对比、逐行调整与缺价估算 · 0.1.301","module":"MPS","status":"待发布"}
+{"kind":"change","id":"CHANGE-20261224-mps-demand","date":"2026-12-24","title":"MPS 需求对比、逐行调整与缺价估算 · 0.1.302","module":"MPS","status":"待发布"}
 -->
 
 # MPS 需求对比、逐行调整与缺价估算
