@@ -295,6 +295,7 @@ test('无效文件不覆盖有效修正，后选文件不会被先选文件的�
 
 test('完整三个月导入与再导入保留旧调整、第四月和完整历史', async (t) => {
   const { page, frame, month } = await setup(t);
+  await expect.poll(() => page.evaluate(() => window.readView()?.tab)).toBe('process');
   await page.evaluate(async () => {
     const seed = window.readView();
     const current = seed.localDrafts.drafts.find((row) => row.id === seed.localDrafts.selected);
@@ -414,6 +415,7 @@ test('跨月参考保留原版人工导入且新版从系统值开始', async (t
 
 test('上传不能使完整修正历史超出本地草稿可保存范围', async (t) => {
   const { page, frame, month } = await setup(t);
+  await expect.poll(() => page.evaluate(() => window.readView()?.tab)).toBe('process');
   await page.evaluate(async () => {
     const seed = window.readView();
     const draft = seed.localDrafts.drafts.find((row) => row.id === seed.localDrafts.selected);
