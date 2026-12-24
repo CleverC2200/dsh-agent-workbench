@@ -1,4 +1,5 @@
 import { applyDemandImports, demandImportKey, demandImportTargets } from './demand-comparison.js';
+import { oldProductHint } from './source-projections.js';
 import { adjustmentReasons } from './local-draft.js';
 import { createCalculationHelp } from './calculation-help.js';
 
@@ -31,12 +32,92 @@ function demandCsvText(bytes) {
   return text;
 }
 
+export function checkDemandImports(records, rows, products, available = demandImportTargets(rows)) {
+  if (!records.length) throw Error('文件没有需求修正行。');
+  const months = new Set(rows.map((row) => row.month));
+  const bases = new Set(['全国', ...rows.map((row) => row.base)]);
+  const codes = new Set(rows.map((row) => row.code));
+  const oldHint = oldProductHint(products);
+  const seen = new Map();
+  const entries = [],
+    issues = [];
+  let zero = 0,
+    blank = 0,
+    nonzero = 0,
+    invalid = 0;
+  for (const [index, record] of records.entries()) {
+    const {
+      基地: base,
+      SKU: code,
+      月份: month,
+      修正数量: quantity,
+      调整原因: choice,
+      说明: note,
+    } = record;
+    const key = demandImportKey({ base, code, month });
+    const row = available.get(key);
+    const problems = [];
+    if (row === undefined) {
+      problems.push('基地、SKU 和月份的组合不在当前版本有效范围');
+      if (months.size && !months.has(month))
+        problems.push('月份可选 ' + [...months].sort().join('、'));
+      if (!bases.has(base)) problems.push('请核对基地');
+      if (!codes.has(code))
+        problems.push(oldHint(code, base) || 'SKU 不在本版有效需求中，请核对产品池和编码');
+    } else if (!row) problems.push('基地、SKU 和月份对应多条明细，请核对当前版本');
+    const value = Number(quantity);
+    const validQuantity =
+      /^[-+]?\d+(\.\d+)?$/.test(quantity) &&
+      Number.isFinite(value) &&
+      value >= 0 &&
+      value <= Number.MAX_SAFE_INTEGER;
+    if (!validQuantity) problems.push('修正数量须为安全范围内的非负有限数');
+    if (choice && !adjustmentReasons.includes(choice))
+      problems.push('请选择一种合法调整原因：' + adjustmentReasons.join('、'));
+    if (choice === '其他' && !note) problems.push('其他原因必须填写说明');
+    const reason = [choice, note].filter(Boolean).join('：');
+    if (reason.length > 1000) problems.push('调整原因及说明不得超过1000字');
+    if (seen.has(key)) problems.push('与第' + seen.get(key) + '行基地SKU月份重复');
+    else seen.set(key, index + 2);
+    if (problems.length) {
+      if (!quantity) blank++;
+      else if (!validQuantity) invalid++;
+      else if (value === 0) zero++;
+      else nonzero++;
+      issues.push({
+        行号: index + 2,
+        基地: base,
+        SKU: code,
+        月份: month,
+        修正值原文: quantity,
+        原因: problems.join('。') + '。',
+      });
+      continue;
+    }
+    const meta = {
+      kind: row.base === '全国' ? 'national-sku' : 'base-sku',
+      month: row.month,
+      base: row.base,
+      code: row.code,
+      category: row.category,
+      group: row.group,
+      systemValue: row.systemDemand,
+    };
+    entries.push({ meta, value, reason });
+  }
+  if (!issues.length) return { entries, issues };
+  const first = issues[0];
+  const summary = `第${first.行号}行${first.原因} 共${records.length}行，需核对${issues.length}行（零值${zero}、非零${nonzero}、未填${blank}、数量无效${invalid}）。未应用任何修正。请核对后重新上传。`;
+  return { entries: [], issues, summary };
+}
+
 export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, downloadCsv }) {
   const h = react.createElement;
   const CalculationHelp = createCalculationHelp(react);
   return function DemandAdjustmentUpload({ draft, result, batch, update, table }) {
     const [preview, setPreview] = react.useState(null);
     const [error, setError] = react.useState('');
+    const [differences, setDifferences] = react.useState([]);
     const [notice, setNotice] = react.useState('');
     const request = react.useRef(0);
     const current = react.useRef(draft.id);
@@ -45,6 +126,7 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
       setPreview(null);
       setError('');
       setNotice('');
+      setDifferences([]);
       return () => {
         request.current++;
       };
@@ -55,65 +137,24 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
       setPreview(null);
       setError('');
       setNotice('');
+      setDifferences([]);
       try {
         const text = demandCsvText(new Uint8Array(await file.arrayBuffer()));
         if (current.current !== version || request.current !== token) return;
         const rows = [...result.rows, ...(result.referenceRows ?? [])];
         const available = demandImportTargets(rows);
-        const months = new Set(rows.map((row) => row.month));
-        const records = parseCsv(text, columns, available.size);
-        if (!records.length) throw Error('文件没有需求修正行。');
-        const seen = new Set();
-        const entries = records.map((record, index) => {
-          const prefix = `第${index + 2}行`;
-          const key = demandImportKey({
-            base: record['基地'],
-            code: record.SKU,
-            month: record['月份'],
-          });
-          const row = available.get(key);
-          if (row === undefined) {
-            const hint =
-              months.size && !months.has(record['月份'])
-                ? `月份可选 ${[...months].sort().join('、')}。`
-                : '';
-            throw Error(`${prefix}基地、SKU 和月份的组合不在当前版本有效范围。${hint}`);
-          }
-          if (!row) throw Error(`${prefix}基地、SKU 和月份对应多条明细，请核对当前版本。`);
-          const value = Number(record['修正数量']);
-          if (
-            !record['修正数量'] ||
-            !Number.isFinite(value) ||
-            value < 0 ||
-            value > Number.MAX_SAFE_INTEGER
-          )
-            throw Error(`${prefix}修正数量须为安全范围内的非负有限数。`);
-          if (record['调整原因'] && !adjustmentReasons.includes(record['调整原因']))
-            throw Error(`${prefix}请选择一种合法调整原因：${adjustmentReasons.join('、')}。`);
-          if (record['调整原因'] === '其他' && !record['说明'])
-            throw Error(`${prefix}其他原因必须填写说明。`);
-          const reason =
-            record['调整原因'] === '其他'
-              ? `其他：${record['说明']}`
-              : [record['调整原因'], record['说明']].filter(Boolean).join('：');
-          if (reason.length > 1000) throw Error(`${prefix}调整原因及说明不得超过1000字。`);
-          const meta = {
-            kind: row.base === '全国' ? 'national-sku' : 'base-sku',
-            month: row.month,
-            base: row.base,
-            code: row.code,
-            category: row.category,
-            group: row.group,
-            systemValue: row.systemDemand,
-          };
-          if (seen.has(key)) throw Error(`${prefix}基地SKU月份重复。`);
-          seen.add(key);
-          return {
-            meta,
-            value,
-            reason,
-          };
-        });
+        const checked = checkDemandImports(
+          parseCsv(text, columns, available.size, { validateQuantityPerRow: true }),
+          rows,
+          draft.products,
+          available,
+        );
+        if (checked.issues.length) {
+          setDifferences(checked.issues);
+          setError(checked.summary);
+          return;
+        }
+        const entries = checked.entries;
         setPreview({ version, entries, draft, result });
       } catch (failure) {
         if (current.current === version && request.current === token)
@@ -162,7 +203,27 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
           ),
         ),
       ),
-      !preview && error && h('p', { role: 'alert', className: 'mps-batch-feedback' }, error),
+      !preview &&
+        error &&
+        h(
+          'p',
+          { role: 'alert', className: 'mps-batch-feedback' },
+          error,
+          differences.length > 0 &&
+            h(
+              'button',
+              {
+                className: 'mps-download',
+                onClick: () =>
+                  downloadCsv(
+                    draft.month + '-需求修正差异.csv',
+                    Object.keys(differences[0]),
+                    differences,
+                  ),
+              },
+              '下载差异清单',
+            ),
+        ),
       notice && h('p', { role: 'status', className: 'mps-batch-feedback' }, notice),
       preview &&
         h(

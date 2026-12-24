@@ -92,7 +92,7 @@ const monthOffset = (month, offset) => {
   const date = new Date(year, number - 1 + offset, 1);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 };
-function parseCsv(text, columns, rowLimit = 10000) {
+function parseCsv(text, columns, rowLimit = 10000, { validateQuantityPerRow = false } = {}) {
   const table = [];
   let row = [],
     cell = '',
@@ -161,7 +161,7 @@ function parseCsv(text, columns, rowLimit = 10000) {
       if (column === '月份') {
         if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value) || Number(value.slice(0, 4)) < 1000)
           errors.push(`第${index + 2}行月份须为YYYY-MM`);
-      } else if (column.includes('数量')) {
+      } else if (column.includes('数量') && !validateQuantityPerRow) {
         if (value !== '' && (!/^[-+]?\d+(\.\d+)?$/.test(value) || !Number.isFinite(Number(value))))
           errors.push(`第${index + 2}行${column}须为有限数或留空`);
       } else if (
@@ -185,9 +185,10 @@ function parseCsv(text, columns, rowLimit = 10000) {
       seen.add(key);
     });
   }
-  for (const column of columns.filter((name) => name.includes('数量'))) {
-    if (!Number.isFinite(quantity(rows, column))) errors.push(`${column}合计超出可核对范围`);
-  }
+  if (!validateQuantityPerRow)
+    for (const column of columns.filter((name) => name.includes('数量'))) {
+      if (!Number.isFinite(quantity(rows, column))) errors.push(`${column}合计超出可核对范围`);
+    }
   if (errors.length)
     throw Error(
       `${errors.slice(0, 20).join('；')}${errors.length > 20 ? `；另有${errors.length - 20}项错误` : ''}。未替换原输入。`,
