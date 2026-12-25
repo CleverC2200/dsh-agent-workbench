@@ -14,7 +14,16 @@ import {
   DashboardOverviewSkeleton,
   DashboardTableSkeleton,
 } from '../../../../inventory-aqkc/source/inventory-light-plugins/src/dsh-ui/workbench-loading';
-import { CalendarDays, Check, ChevronDown, ChevronRight, Search, Sparkles, X } from 'lucide-react';
+import {
+  CalendarDays,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  RefreshCw,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import {
   configuredQueryFreshAfter,
   refreshConfiguredQueries,
@@ -50,6 +59,7 @@ import {
   type Scope,
   type SalesOrganizationPath,
 } from './lantern-data';
+import { EmptyRowsToggle } from '../empty-rows-toggle';
 import './lantern-dashboard.css';
 
 type Note = readonly [label: string, value: string];
@@ -1269,6 +1279,115 @@ function MetricCards({
 
 const productLevels = ['品类', '汤圆分类', '系列', '物料组', 'SKU'];
 
+function lanternEvidence(
+  module: 'sales' | 'production',
+  period: DashboardPeriod,
+  facts: LanternFacts,
+) {
+  const definitions = module === 'sales' ? sales : production;
+  const field = module === 'sales' ? 'province' : 'base';
+  const totals = definitions.map(({ key, name, unit }) => {
+    const source = sourceForMetric(key);
+    const result = observe(key, facts, period);
+    const missing =
+      facts[source]?.status === 'failed'
+        ? '读取失败'
+        : result.stale
+          ? '仅有上次快照'
+          : result.value === null
+            ? supportsLanternSource(source, period) &&
+              (key !== 'salesPlan' || period.view === 'month')
+              ? '暂无数据'
+              : '当前期间不适用'
+            : undefined;
+    return {
+      name,
+      date: result.date,
+      missing,
+      value: missing ? null : displayValue(result.value, unit),
+      scope: source === 'openOrders' ? '交付范围快照，不参与省区排名' : undefined,
+      sample: result.note === '可判定样本' ? result.note : undefined,
+    };
+  });
+  const rankings = definitions
+    .filter(({ key }) => sourceForMetric(key) !== 'openOrders')
+    .map(({ key, name, target, unit }) => {
+      const source = sourceForMetric(key, true);
+      const areas = new Set(
+        productFacts(facts, [source]).flatMap((row) => {
+          const area = row[field];
+          return typeof area === 'string' && area.trim() && !area.trim().startsWith('未归属')
+            ? [area.trim()]
+            : [];
+        }),
+      );
+      const amounts = [...areas]
+        .flatMap((area) => {
+          const scoped = field === 'province' ? { province: area } : { base: area };
+          const { value } = observe(key, facts, period, scoped);
+          if (value === null || !Number.isFinite(value)) return [];
+          const severity =
+            key === 'planning' ? Math.abs(value - 100) : target?.operator === '<' ? value : -value;
+          return [{ area, value, severity }];
+        })
+        .sort((a, b) => b.severity - a.severity || a.area.localeCompare(b.area, 'zh-CN'));
+      const worst = amounts[0];
+      if (!worst)
+        return {
+          name,
+          coverage: 0,
+          missing:
+            facts[source]?.status === 'failed'
+              ? '读取失败'
+              : !supportsLanternSource(source, period) ||
+                  (key === 'salesPlan' && period.view !== 'month')
+                ? '当前期间不适用'
+                : '暂无可比数据',
+        };
+      const tied = amounts.filter(({ severity }) => Math.abs(severity - worst.severity) < 1e-9);
+      const sameValue = tied.every(({ value }) => Math.abs(value - worst.value) < 1e-9);
+      return {
+        name,
+        area: tied.map(({ area }) => area).join('、'),
+        value: sameValue ? displayValue(worst.value, unit) : null,
+        entries: tied.map(({ area, value }) => ({ area, value: displayValue(value, unit) })),
+        coverage: amounts.length,
+        comparison:
+          amounts.length === 1
+            ? '仅一个对象'
+            : key === 'planning'
+              ? '偏离 100% 最大'
+              : target?.operator === '<'
+                ? '最高'
+                : '最低',
+      };
+    });
+  return {
+    dashboard: '汤圆订制看板',
+    module,
+    period: period.range,
+    view: period.view,
+    dimension: module === 'sales' ? '销售组织（按省区字段，保留分仓原名）' : '基地',
+    totals,
+    rankings,
+  };
+}
+
+function lanternSummary(answer: string) {
+  const text = answer
+    .replace(/\*\*|__|`/g, '')
+    .replace(/^\s*#{1,6}\s*/gm, '')
+    .trim();
+  const summary =
+    text
+      .split(/综合小结\s*[：:]?\s*/)
+      .at(-1)
+      ?.trim() ?? '';
+  if (!summary || summary.length > 160 || /结构分析|仅(?:有)?\s*1\s*条|总量无法核对/.test(summary))
+    return '';
+  return summary;
+}
+
 function LanternInsight({
   module,
   period,
@@ -1281,98 +1400,110 @@ function LanternInsight({
   loading: boolean;
 }) {
   const [active, setActive] = useState(true);
+  const contentId = useId();
+  const [statusReady, setStatusReady] = useState(false);
+  useEffect(() => setStatusReady(true), []);
   const budget = useLanternFacts('sales', period, {
     organization: true,
     only: 'budget',
-    enabled: active && module === 'sales',
+    enabled: module === 'sales',
   });
-  const definitions = module === 'sales' ? sales : production;
-  const field = module === 'sales' ? 'province' : 'base';
-  const available = { ...facts, ...budget.facts };
-  const rankings = active
-    ? definitions.map(({ key, name, target, unit }) => {
-        if (key === 'openQuantity' || key === 'openShortage')
-          return { name, missing: '来源按交付范围汇总，暂无可核对的省区归属' };
-        const source = sourceForMetric(key, key === 'budget');
-        const rows = productFacts(available, [source]);
-        const areas = new Set(
-          rows.flatMap((row) => {
-            const area = row[field];
-            return typeof area === 'string' && area.trim() && !area.startsWith('未归属')
-              ? [area]
-              : [];
-          }),
-        );
-        const amounts = [...areas].flatMap((area) => {
-          const scoped = field === 'province' ? { province: area } : { base: area };
-          const { value } = observe(key, available, period, scoped);
-          if (value === null) return [];
-          const severity =
-            key === 'planning' ? Math.abs(value - 100) : target?.operator === '<' ? value : -value;
-          return [{ area, value, severity }];
-        });
-        const worst = amounts.sort(
-          (a, b) => b.severity - a.severity || a.area.localeCompare(b.area, 'zh-CN'),
-        )[0];
-        const reported = worst
-          ? amounts.filter(({ severity }) => severity === worst.severity).map(({ area }) => area)
-          : [];
-        return worst
-          ? {
-              name,
-              area: reported.join('、'),
-              value: displayValue(worst.value, unit),
-              coverage: amounts.length,
-            }
-          : { name, missing: '所选期间暂无可比数据' };
-      })
-    : [];
-  const ready = rankings.some(({ area }) => area);
   const busy = budget.busy || loading;
-  const insight = useDashboardInsight(
-    {
-      dashboard: '汤圆定制看板',
-      module,
-      period: period.range,
-      dimension: field === 'province' ? '省区' : '基地',
-      rankings,
-    },
-    active && ready && !busy,
+  const {
+    view,
+    range: { from, to },
+  } = period;
+  const evidence = useMemo(
+    () =>
+      busy
+        ? null
+        : lanternEvidence(module, { view, range: { from, to } }, { ...facts, ...budget.facts }),
+    [busy, module, view, from, to, facts, budget.facts],
   );
+  const ready =
+    !!evidence &&
+    (evidence.rankings.some((entry) => entry.coverage > 0) ||
+      evidence.totals.some((entry) => entry.value !== null));
+  const insight = useDashboardInsight(evidence, ready);
+  const orders = evidence?.totals.filter((entry) => entry.scope) ?? [];
+  const summary = insight.status === 'ready' ? lanternSummary(insight.answer) : '';
+  const message = busy
+    ? '正在读取指标和组织明细…'
+    : !ready
+      ? '当前没有可用于分析的指标。'
+      : insight.status === 'loading'
+        ? '正在生成综合小结…'
+        : summary || '综合小结暂不可用，已保留可核对的指标。';
   return (
-    <section className="intelligent-hero panel lantern-insight" aria-label="汤圆指标分析">
-      <div className="intelligent-briefing">
-        <div className="lantern-trend-toolbar">
-          <h3>
-            <span>
-              <Sparkles aria-hidden="true" /> AI 洞察
-            </span>{' '}
-            汤圆指标分析
-          </h3>
-          <button type="button" aria-expanded={active} onClick={() => setActive(!active)}>
-            {active ? '收起分析' : '查看 AI 分析'}
-          </button>
-        </div>
-        {active && (
-          <>
-            <ul>
-              {rankings.map(({ name, area, value, missing }) => (
-                <li key={name}>
-                  {name} · {area ? area + ' ' + value : missing}
-                </li>
-              ))}
-            </ul>
-            {(ready || busy) && (
-              <p role="status">
-                {busy || insight.status === 'loading'
-                  ? '正在生成分析…'
-                  : insight.status === 'ready'
-                    ? insight.answer
-                    : 'AI 总结暂不可用，可查阅上方指标。'}
-              </p>
-            )}
-          </>
+    <section className="panel lantern-insight" aria-label="汤圆指标分析">
+      <div className="lantern-insight-heading">
+        <h3>
+          <span>
+            <Sparkles aria-hidden="true" /> AI 洞察
+          </span>
+          汤圆指标分析
+        </h3>
+        <button
+          type="button"
+          aria-expanded={active}
+          aria-controls={contentId}
+          onClick={() => setActive(!active)}
+        >
+          {active ? '收起分析' : '查看 AI 分析'}
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
+      </div>
+      <div id={contentId} hidden={!active}>
+        {evidence && (
+          <ul aria-label="指标对比">
+            {evidence.rankings.map((entry) => (
+              <li key={entry.name}>
+                <div>
+                  {entry.name}
+                  {entry.coverage > 0 && (
+                    <small>
+                      覆盖 {entry.coverage} 个{module === 'production' ? '基地' : '组织'}
+                    </small>
+                  )}
+                </div>
+                {entry.entries ? (
+                  <p>
+                    {entry.coverage > 1 && (
+                      <span>
+                        {entry.entries.length > 1 ? '并列' : ''}
+                        {entry.comparison}
+                      </span>
+                    )}
+                    {entry.value ? (
+                      <>
+                        {entry.area} <strong>{entry.value}</strong>
+                      </>
+                    ) : (
+                      entry.entries.map(({ area, value }) => (
+                        <span key={area}>
+                          {area} <strong>{value}</strong>
+                        </span>
+                      ))
+                    )}
+                  </p>
+                ) : (
+                  <p>{entry.missing}</p>
+                )}
+              </li>
+            ))}
+          </ul>
         )}
+        {orders.length > 0 && (
+          <p className="lantern-insight-orders">
+            {orders.map(({ name, value, missing }) => `${name} ${value ?? missing}`).join(' · ')}
+            {orders.some(({ value }) => value !== null) &&
+              `（${orders[0].date ? orders[0].date + ' ' : ''}按交付范围汇总，不参与省区排名）`}
+          </p>
+        )}
+        <p className="lantern-insight-summary" role="status">
+          {summary && ready && <strong>综合小结</strong>}
+          {statusReady && message}
+        </p>
       </div>
     </section>
   );
@@ -1406,18 +1537,16 @@ function MetricResults({
       {loading && !metric && !partial ? (
         <DashboardOverviewSkeleton cards={metrics.length} compact />
       ) : (
-        <>
-          <MetricCards
-            metrics={displayedMetrics}
-            period={period}
-            module={module}
-            selected={metric}
-            onSelect={setMetric}
-            deferHistory={partial && !metric}
-          />
-          <LanternInsight module={module} period={period} facts={facts} loading={loading} />
-        </>
+        <MetricCards
+          metrics={displayedMetrics}
+          period={period}
+          module={module}
+          selected={metric}
+          onSelect={setMetric}
+          deferHistory={partial && !metric}
+        />
       )}
+      <LanternInsight module={module} period={period} facts={facts} loading={loading} />
       {module === 'sales' ? (
         <SalesOrgList facts={facts} period={period} loading={loading} />
       ) : (
@@ -1531,6 +1660,42 @@ function buildProductTree(rows: ReturnType<typeof productFacts>): ProductNode[] 
   return list(root);
 }
 
+function missingMetric(
+  key: MetricKey,
+  data: Observation,
+  facts: LanternFacts,
+  period: DashboardPeriod,
+  scope: Scope,
+  inventoryScope?: InventoryScope,
+) {
+  const source = sourceForMetric(key);
+  if (scope.organization && source === 'openOrders') return '仅按商品统计';
+  if (scope.organization?.length === 3 && key === 'amendment') return '按省区统计';
+  if (!supportsLanternSource(source, period) || (key === 'salesPlan' && period.view !== 'month'))
+    return '当前期间不支持';
+  if (
+    data.failed ||
+    (inventoryScope
+      ? Object.values(facts).some((r) => r.status === 'failed')
+      : facts[source]?.status === 'failed')
+  )
+    return '读取失败';
+  const detail = (label: string) => data.details?.find(([name]) => name === label)?.[1];
+  if (key === 'budget') return (detail('月度预算') ?? 0) <= 0 ? '无有效预算' : '缺销售实绩';
+  if (key === 'salesPlan') {
+    if ((detail('销售提报计划量') ?? 0) <= 0) return '无有效计划';
+    if (detail('实际发货量') == null)
+      return scope.organization?.[2]?.startsWith('未编码·') ? '未匹配销售组' : '未匹配发货';
+    return '提报数据不全';
+  }
+  if (key === 'planning') return (detail('生产计划量') ?? 0) <= 0 ? '无有效计划' : '计划或入库不全';
+  if (key === 'production') return '无有效排产';
+  if (key === 'fulfillment') return '无有效订单';
+  if (key === 'amendment') return '无可判定样本';
+  if (key === 'stockValue' && inventoryScope !== 'customer') return '仅客户库存支持';
+  return data.note || '暂无数据';
+}
+
 function rowCells(
   definitions: readonly MetricDefinition[],
   facts: LanternFacts,
@@ -1539,17 +1704,33 @@ function rowCells(
   inventoryScope?: InventoryScope,
   history?: History,
 ) {
-  const values = new Map<string, { value: string; risk?: SalesRisk; mesDate?: string }>();
+  const values = new Map<
+    string,
+    { value: string; risk?: SalesRisk; mesDate?: string; missing?: string; hasValue?: boolean }
+  >();
   for (const definition of definitions) {
     const data = observe(definition.key, facts, period, scope, inventoryScope);
     const metric = metricValue(definition, data);
-    if (history && data.value !== null) {
-      const comparisons = metricComparisons(
-        data.value,
-        definition.unit,
-        period.view,
-        historyPoints(definition.key, history, scope, inventoryScope),
-      );
+    const missing =
+      data.value === null
+        ? missingMetric(definition.key, data, facts, period, scope, inventoryScope)
+        : undefined;
+    if (history) {
+      const points = historyPoints(definition.key, history, scope, inventoryScope);
+      for (const point of points)
+        values.set(point.label, { value: displayValue(point.value, definition.unit) });
+      const [previous, change, , secondChange] = salesComparisonColumns[period.view];
+      for (const entry of history.entries) {
+        if (values.has(entry.label)) continue;
+        const reason = Object.values(entry.facts).some((r) => r.status === 'failed')
+          ? '读取失败'
+          : !supportsLanternSource(sourceForMetric(definition.key), entry.period)
+            ? '当前期间不支持'
+            : '暂无可比数据';
+        values.set(entry.label, { value: reason });
+        values.set(entry.label === previous ? change : secondChange, { value: reason });
+      }
+      const comparisons = metricComparisons(data.value, definition.unit, period.view, points);
       for (const [label, value] of comparisonCells(comparisons)) values.set(label, { value });
     }
     const risk =
@@ -1564,6 +1745,8 @@ function rowCells(
       value: displayValue(data.value, definition.unit),
       risk,
       mesDate: metric.mesDate,
+      hasValue: data.value !== null,
+      missing,
     });
     if (data.planVersion) values.set('计划版本', { value: data.planVersion });
     values.set('达成状态', { value: metric.status?.[0] ?? (data.value === null ? '-' : '无目标') });
@@ -1573,7 +1756,7 @@ function rowCells(
         values.set(name, { value: displayValue(amount, definition.detailUnit) });
     }
     if (definition.key === 'budget')
-      values.set('预算达成率', { value: displayValue(data.value, '%'), risk });
+      values.set('预算达成率', { value: displayValue(data.value, '%'), risk, missing });
   }
   return values;
 }
@@ -1603,6 +1786,7 @@ function ProductDetailTable({
   hasKeyword,
   onDrill,
   loading,
+  showEmpty,
   targets = salesTargets,
   summary,
 
@@ -1617,6 +1801,7 @@ function ProductDetailTable({
   hasKeyword: boolean;
   onDrill: (path: readonly string[]) => void;
   loading: boolean;
+  showEmpty: boolean;
   targets?: ReadonlyMap<string, string>;
   summary?: ReadonlyMap<string, React.ReactNode>;
 
@@ -1624,6 +1809,17 @@ function ProductDetailTable({
   emptyText?: string;
   cells?: (path: readonly string[]) => ReturnType<typeof rowCells>;
 }) {
+  const prepared = rows.map((row) => ({ ...row, values: cells?.(row.path) }));
+  const visible = prepared.filter(
+    ({ level, expanded, values }) =>
+      showEmpty ||
+      loading ||
+      level === 0 ||
+      expanded !== undefined ||
+      !values ||
+      hasKeyword ||
+      [...values.values()].some((cell) => cell.hasValue || cell.missing === '读取失败'),
+  );
   return (
     <div
       className="lantern-table-scroll lantern-sales-detail-table"
@@ -1645,9 +1841,8 @@ function ProductDetailTable({
               ))}
             </tr>
           )}
-          {rows.length ? (
-            rows.map(({ node, path, level, expanded, levelLabel }) => {
-              const values = cells?.(path);
+          {visible.length ? (
+            visible.map(({ node, path, level, expanded, levelLabel, values }) => {
               const rowLevel = levelLabel ?? productLevels[level];
               const label = `${expanded ? '折叠' : '展开'}${node.name}`;
               return (
@@ -1685,7 +1880,7 @@ function ProductDetailTable({
                     const cell = values?.get(label);
                     return (
                       <td key={targetFor ? `目标 ${targetFor}` : label}>
-                        {targetFor ? targets.get(targetFor) : (cell?.value ?? '-')}
+                        {targetFor ? targets.get(targetFor) : (cell?.missing ?? cell?.value ?? '-')}
                         {!targetFor && cell?.mesDate && (
                           <small className="lantern-mes-cutoff">
                             <MesProductionCutoff day={cell.mesDate} />
@@ -1707,6 +1902,13 @@ function ProductDetailTable({
               </td>
             </tr>
           ) : null}
+          {prepared.length > visible.length && (
+            <tr>
+              <td colSpan={columns.length + 2} role="status">
+                已隐藏 {prepared.length - visible.length} 条无数据明细
+              </td>
+            </tr>
+          )}
           {loading && (
             <tr>
               <td colSpan={columns.length + 2}>
@@ -2118,6 +2320,7 @@ function ProductMetricList({
   const { view } = period;
   const id = useId();
   const [selected, setSelected] = useState(0);
+  const [showEmpty, setShowEmpty] = useState(false);
   const [dimension, setDimension] = useState(0);
   const [base, setBase] = useState('');
   const [customerKeyword, setCustomerKeyword] = useState('');
@@ -2448,6 +2651,7 @@ function ProductMetricList({
     <section className="lantern-list lantern-sales-list" aria-labelledby={`${id}-heading`}>
       <div className="lantern-list-toolbar">
         <h2 id={`${id}-heading`}>指标清单</h2>
+        <EmptyRowsToggle checked={showEmpty} onChange={setShowEmpty} label="显示无数据行" />
         <span className="lantern-drilldown-path">
           {(customerView
             ? ['客户', ...productLevels]
@@ -2546,6 +2750,7 @@ function ProductMetricList({
                 (source) => source.status === 'failed',
               ) && <p role="status">部分商品指标查询失败</p>}
             <ProductDetailTable
+              showEmpty={showEmpty}
               {...products.tableProps}
               metric={active?.name ?? labels[0]}
               columns={columns}
@@ -2647,6 +2852,7 @@ function ProductMetricList({
 }
 
 function SalesGroupProducts({
+  showEmpty,
   region,
   province,
   group,
@@ -2657,6 +2863,7 @@ function SalesGroupProducts({
   region: string;
   province: string;
   group: string;
+  showEmpty: boolean;
   period: SelectedPeriod;
   metric: MetricKey;
   columns: readonly SalesColumn[];
@@ -2705,12 +2912,18 @@ function SalesGroupProducts({
       const label = productPath(row)[1];
       const sku = String(row.sku || '');
       if (!sku) continue;
+      if (
+        !showEmpty &&
+        !productsFilter.filtering &&
+        observe(metric, current.facts, period, { classification: label, sku }).value === null
+      )
+        continue;
       const products = result.get(label) ?? new Map<string, string>();
       products.set(sku, String(row.material_name || sku));
       result.set(label, products);
     }
     return result;
-  }, [current.facts, source, filters]);
+  }, [current.facts, source, filters, showEmpty, productsFilter.filtering, metric, period]);
   const definitions = sales.filter((item) => item.key === metric);
   const filterFacts = (facts: LanternFacts): LanternFacts => {
     const selected = facts[source];
@@ -2727,9 +2940,15 @@ function SalesGroupProducts({
   const filteredFacts = filterFacts(current.facts);
   function cells(scope: Scope) {
     const values = rowCells(definitions, filteredFacts, period, scope, undefined, filteredHistory);
+    if (group.startsWith('未编码·')) {
+      const cell = values.get('销售提报达成率');
+      if (cell?.missing === '未匹配发货') cell.missing = '未匹配销售组';
+    }
     return columns.map(({ label, targetFor }) => (
       <td key={targetFor ? '目标 ' + targetFor : label}>
-        {targetFor ? salesTargets.get(targetFor) : (values.get(label)?.value ?? '-')}
+        {targetFor
+          ? salesTargets.get(targetFor)
+          : (values.get(label)?.missing ?? values.get(label)?.value ?? '-')}
       </td>
     ));
   }
@@ -2753,7 +2972,9 @@ function SalesGroupProducts({
       {!classes.size && (
         <tr>
           <td colSpan={columns.length + 2} role="status">
-            未找到匹配的商品。
+            {productsFilter.filtering
+              ? '未找到匹配的商品。'
+              : '暂无可计算的商品，勾选“显示无数据行”查看原因。'}
           </td>
         </tr>
       )}
@@ -2820,6 +3041,7 @@ function SalesOrgList({
 }) {
   const { view } = period;
   const [selected, setSelected] = useState(0);
+  const [showEmpty, setShowEmpty] = useState(false);
   const [dimension, setDimension] = useState(0);
   const [product, setProduct] = useState(emptyProductFilters);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
@@ -2850,7 +3072,10 @@ function SalesOrgList({
     orgPath: allSalesOrganizations,
     enabled: showOrganization && (!isOverview || overviewReady),
   });
-  const facts = { ...primaryFacts, ...orgData.facts };
+  const facts = useMemo(
+    () => ({ ...primaryFacts, ...orgData.facts }),
+    [primaryFacts, orgData.facts],
+  );
   const groupNames = useMemo(
     () =>
       new Map(
@@ -2887,6 +3112,39 @@ function SalesOrgList({
     sort(roots);
     return roots;
   }, [orgData.facts, primaryFacts]);
+  const visibleOrganizations = useMemo(() => {
+    if (
+      showEmpty ||
+      filtering ||
+      !showOrganization ||
+      loading ||
+      orgData.busy ||
+      Object.values(facts).some((x) => x.status === 'failed')
+    )
+      return organizations;
+    const keys: MetricKey[] = listMetric ? [listMetric] : ['budget', 'salesPlan', 'amendment'];
+    function visit(nodes: SalesOrgNode[], parents: string[]): SalesOrgNode[] {
+      return nodes.flatMap((node) => {
+        const organization = [...parents, node.name];
+        const children = node.children && visit(node.children, organization);
+        return children?.length ||
+          keys.some((k) => observe(k, facts, period, { organization }).value !== null)
+          ? [{ ...node, children }]
+          : [];
+      });
+    }
+    return visit(organizations, []);
+  }, [
+    showEmpty,
+    filtering,
+    showOrganization,
+    loading,
+    orgData.busy,
+    organizations,
+    listMetric,
+    facts,
+    period,
+  ]);
   const overviewTotals =
     isOverview && !filtering ? rowCells(sales, primaryFacts, period, {}) : undefined;
   const provinces = organizations.find(({ name }) => name === region)?.children ?? [];
@@ -2983,6 +3241,8 @@ function SalesOrgList({
     if (!supportsLanternSource(source, period)) return '当前期间不支持';
     if (facts[source]?.status === 'failed') return '读取失败';
     if (key === 'amendment' && depth === 2) return '按省区统计';
+    if (column === '实际发货量') return '未匹配发货';
+    if (column === '销售提报计划量') return '无有效计划';
     if (column.includes('达成率')) return key === 'budget' ? '无有效预算' : '无有效计划';
     return '暂无数据';
   }
@@ -3007,7 +3267,7 @@ function SalesOrgList({
       );
       const id = JSON.stringify(path);
       const salesGroup = mergedDimensions && depth === 2;
-      const label = depth === 2 ? groupNames.get(id) || name : name;
+      const label = depth === 2 && !name.startsWith('未编码·') ? groupNames.get(id) || name : name;
       const hasChildren =
         salesGroup || (Boolean(children?.length) && !(listMetric === 'amendment' && depth === 1));
       const isExpanded = filtering
@@ -3086,7 +3346,7 @@ function SalesOrgList({
                     metric.value
                   ) : (
                     <span className="lantern-sales-no-data">
-                      {missingSalesValue(column, depth)}
+                      {metric?.missing ?? missingSalesValue(column, depth)}
                     </span>
                   )}
                 </td>
@@ -3095,6 +3355,7 @@ function SalesOrgList({
           </tr>
           {isExpanded && salesGroup && listMetric && (
             <SalesGroupProducts
+              showEmpty={showEmpty}
               region={path[0]}
               province={path[1]}
               group={path[2]}
@@ -3113,6 +3374,7 @@ function SalesOrgList({
     <section className="lantern-list lantern-sales-list" aria-labelledby="lantern-sales-list-title">
       <div className="lantern-list-toolbar">
         <h2 id="lantern-sales-list-title">指标清单</h2>
+        <EmptyRowsToggle checked={showEmpty} onChange={setShowEmpty} label="显示无数据行" />
         <span className="lantern-drilldown-path">
           {(mergedDimensions
             ? ['大区', '省区', '区域（销售组）', '汤圆分类', 'SKU']
@@ -3275,8 +3537,8 @@ function SalesOrgList({
                           ))}
                         </tr>
                       )}
-                      {organizations.some((node) => matchesFilters(node, 0)) ? (
-                        renderRows(organizations)
+                      {visibleOrganizations.some((node) => matchesFilters(node, 0)) ? (
+                        renderRows(visibleOrganizations)
                       ) : (
                         <tr>
                           <td colSpan={columns.length + 2}>
@@ -3287,7 +3549,9 @@ function SalesOrgList({
                                 ? '销售组织查询失败，可刷新重试。'
                                 : filtering
                                   ? '未找到匹配的销售组织。'
-                                  : '当前期间暂无销售组织明细。'}
+                                  : organizations.length && !showEmpty
+                                    ? '暂无可计算的组织，勾选“显示无数据行”查看原因。'
+                                    : '当前期间暂无销售组织明细。'}
                             </span>
                           </td>
                         </tr>
@@ -3303,6 +3567,7 @@ function SalesOrgList({
                   <p role="status">商品指标查询失败，可刷新重试。</p>
                 )}
                 <ProductDetailTable
+                  showEmpty={showEmpty}
                   metric={tab.title}
                   columns={columns}
                   {...products.tableProps}
@@ -3786,7 +4051,14 @@ export function LanternDashboard() {
         ))}
       </div>
       <PeriodDatePicker key={view} period={period} onChange={setValue} />
-      <button type="button" className="lantern-date-button" disabled={busy} onClick={refresh}>
+      <button
+        type="button"
+        className="lantern-refresh-button"
+        disabled={busy}
+        aria-busy={busy}
+        onClick={refresh}
+      >
+        <RefreshCw size={14} aria-hidden="true" />
         刷新
       </button>
       <p className="lantern-selected-range" aria-live="polite">
