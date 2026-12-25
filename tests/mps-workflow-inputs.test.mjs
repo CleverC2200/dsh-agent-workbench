@@ -1,3 +1,4 @@
+import { useScopedDraft } from '../static/mps/source/source-projections.js';
 import { categoryHistoryMonths } from '../static/mps/source/category-history-periods.js';
 import { categorySourceInputs } from '../static/mps/source/category-source-inputs.js';
 import test from 'node:test';
@@ -2492,4 +2493,35 @@ test('跨年仅在缺产线时使用同版12月有效预估，不覆盖实际期
   assert.equal(solve(snapshot).rows[1].openingInventory, 70);
   shipment.rows[0].end = -5;
   assert.equal(solve(snapshot).rows[1].openingInventory, null);
+});
+
+test('展示状态变化复用已过滤的提报，跨来源排除和新提报仍立即生效', () => {
+  let cursor = 0;
+  const hooks = [];
+  const react = {
+    useMemo(make, deps) {
+      const index = cursor++;
+      if (!hooks[index] || deps.some((v, i) => !Object.is(v, hooks[index].deps[i])))
+        hooks[index] = { deps, value: make() };
+      return hooks[index].value;
+    },
+  };
+  const render = (entry) => {
+    cursor = 0;
+    return useScopedDraft(react, entry);
+  };
+  const base = {
+    id: 'A',
+    month: '2026-12',
+    report: [{ 产品编码: 'a' }, { 产品编码: 'b' }],
+    productsRead: { metadata: { excludedCodes: ['a'] } },
+  };
+  const before = render(base);
+  assert.deepEqual(before.report, [{ 产品编码: 'b' }]);
+  const display = render({ ...base, reportAmounts: {} });
+  assert.equal(display.report, before.report);
+  assert.equal(display.excludedCodes, before.excludedCodes);
+  assert.deepEqual(render({ ...base, forecast: [{ 产品编码: 'b', 大类: '粽子' }] }).report, []);
+  assert.deepEqual(render({ ...base, report: [{ 产品编码: 'c' }] }).report, [{ 产品编码: 'c' }]);
+  assert.equal(render({ ...base, productsRead: undefined }).report, base.report);
 });

@@ -701,10 +701,14 @@ test('历史发货按实际发货日过滤，跨月、分维度、财年和发�
   );
 });
 
-test('发货、在途与计算用年度池的同页计数不改变业务字段、筛选、聚合和排序', () => {
+test('发货、库存及年度来源的同页计数不改变业务字段、筛选、聚合和排序', () => {
   for (const id of [
     'facts.shipment',
     'facts.inventory-transit',
+    'annual.capacity.detail',
+    'inventory-targets.detail',
+    'facts.inventory-movements',
+    'facts.opening-physical',
     'annual-pool.calculation.detail',
   ]) {
     const original = config.queries[id];

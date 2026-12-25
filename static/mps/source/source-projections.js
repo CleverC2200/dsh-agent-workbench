@@ -27,28 +27,38 @@ export function excludedProductCodes(draft, ...additional) {
   }
   return excluded;
 }
-export function scopedDraft(draft) {
-  const excluded = excludedProductCodes(draft);
-  const filtered = { ...draft };
-  for (const key of [
-    'products',
-    'productRaw',
-    'report',
-    'history',
-    'annual',
-    'forecast',
-    'planRates',
-    'categoryDemand',
-  ]) {
-    const rows = draft[key];
-    if (!rows) continue;
-    const keep = rows.filter(
-      (row) => !excludedCategory(row) && !excluded.has(row['产品编码'] ?? row.material_code),
-    );
-    if (keep.length !== rows.length) filtered[key] = keep;
-  }
-  if (excluded.size) filtered.excludedCodes = [...excluded];
-  return filtered;
+const scopedFields = [
+  'products',
+  'productRaw',
+  'report',
+  'history',
+  'annual',
+  'forecast',
+  'planRates',
+  'categoryDemand',
+];
+export function useScopedDraft(react, draft) {
+  const projection = react.useMemo(() => {
+    const excluded = excludedProductCodes(draft);
+    const filtered = {};
+    for (const key of scopedFields) {
+      const rows = draft[key];
+      if (!rows) continue;
+      const keep = rows.filter(
+        (row) => !excludedCategory(row) && !excluded.has(row['产品编码'] ?? row.material_code),
+      );
+      if (keep.length !== rows.length) filtered[key] = keep;
+    }
+    if (excluded.size) filtered.excludedCodes = [...excluded];
+    return filtered;
+  }, [
+    draft.id,
+    draft.month,
+    draft.excludedCodes,
+    draft.productsRead?.metadata?.excludedCodes,
+    ...scopedFields.map((key) => draft[key]),
+  ]);
+  return react.useMemo(() => ({ ...draft, ...projection }), [draft, projection]);
 }
 
 export function createProductNameLookup(products, sources = []) {

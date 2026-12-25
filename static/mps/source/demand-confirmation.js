@@ -41,7 +41,7 @@ import { createDeliveryMetrics } from './delivery-metrics.js';
 import { createMonthPicker } from './month-picker.js';
 import { createWorkflow } from './workflow-view.js';
 import {
-  scopedDraft,
+  useScopedDraft,
   productProjections,
   createProductNameLookup,
   productSourceColumns,
@@ -1622,35 +1622,43 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         type,
         type === 'report' ? periods : (requestedPeriods ?? period),
       );
-      for (const readPeriod of periods) {
+      if (!valid()) return;
+      const readPeriodData = async (readPeriod) =>
+        type === 'products'
+          ? restoreProducts &&
+            activeProductPeriod &&
+            (activeProductPeriod.targetMonth !== draft.month ||
+              productMonth !== draft.month ||
+              activeProductPeriod.adoptedMonth === draft.month)
+            ? await readProductSnapshot(activeProductPeriod, signal)
+            : await readProducts(productMonth, signal)
+          : type === 'annual'
+            ? (await readAnnualPool(refreshAnnualPool)).rows
+            : sourceTable
+              ? await readSourceTable(
+                  type,
+                  type === 'forecast' ? draft.month : readPeriod,
+                  signal,
+                  undefined,
+                  -1,
+                )
+              : await readFactMonth(
+                  type,
+                  readPeriod,
+                  signal,
+                  type === 'history' || readPeriod === draft.month ? 3 : undefined,
+                  { catalogMonth },
+                );
+      const reports =
+        type === 'report' && periods.length > 1 && !periods.includes(period)
+          ? await Promise.allSettled(periods.map(readPeriodData))
+          : null;
+      for (const [index, readPeriod] of periods.entries()) {
         if (!valid()) return;
         try {
-          const result =
-            type === 'products'
-              ? restoreProducts &&
-                activeProductPeriod &&
-                (activeProductPeriod.targetMonth !== draft.month ||
-                  productMonth !== draft.month ||
-                  activeProductPeriod.adoptedMonth === draft.month)
-                ? await readProductSnapshot(activeProductPeriod, signal)
-                : await readProducts(productMonth, signal)
-              : type === 'annual'
-                ? (await readAnnualPool(refreshAnnualPool)).rows
-                : sourceTable
-                  ? await readSourceTable(
-                      type,
-                      type === 'forecast' ? draft.month : readPeriod,
-                      signal,
-                      undefined,
-                      -1,
-                    )
-                  : await readFactMonth(
-                      type,
-                      readPeriod,
-                      signal,
-                      type === 'history' || readPeriod === draft.month ? 3 : undefined,
-                      { catalogMonth },
-                    );
+          const report = reports?.[index];
+          if (report?.status === 'rejected') throw report.reason;
+          const result = report ? report.value : await readPeriodData(readPeriod);
           if (!valid()) return;
           if (type === 'history' && !result.metadata.partial)
             samePeriodHistory.current = { scope: workflowScope, result };
@@ -1853,7 +1861,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       }
     };
     const currentDraft = drafts.find((entry) => entry.id === selected) ?? drafts[0];
-    const draft = react.useMemo(() => scopedDraft(currentDraft), [currentDraft]);
+    const draft = useScopedDraft(react, currentDraft);
     const monthDrafts = drafts.filter((entry) => entry.month === draft.month);
     const labelCounts = new Map();
     const labelForMonth = (entry) =>
@@ -2402,7 +2410,24 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const hasBaseSkuAdjustment = (draft.adjustments?.quantities ?? []).some(
       (entry) => entry.kind === 'base-sku',
     );
+    const [processScope, setProcessScope] = react.useState(null);
+    const startingProcess =
+      step === 'process' &&
+      workflowSourcesActive &&
+      hasMpsSource() &&
+      processScope !== workflowScope;
+    react.useEffect(() => {
+      if (!startingProcess) return;
+      let current = true;
+      ready.then(() => {
+        if (current) setProcessScope(workflowScope);
+      });
+      return () => {
+        current = false;
+      };
+    }, [startingProcess, workflowScope]);
     const needsWorkflow =
+      !startingProcess &&
       step !== 'ship' &&
       (Boolean(workflowStep.current.step) || step === 'masterdata' || hasBaseSkuAdjustment);
     const calculationDraft = draft;

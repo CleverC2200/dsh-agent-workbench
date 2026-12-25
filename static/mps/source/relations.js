@@ -34,37 +34,40 @@ export function latestTransferSnapshot(rows) {
   return { period, rows: rows.filter((row) => row.stat_period === period) };
 }
 
+export function readRelationSource(config, query, kind, catalogMonth, signal, priority) {
+  const definition = config.queries[kind + '.detail'];
+  const readPages = (atomicPages, pageSize) =>
+    query.readAll(
+      kind + '.detail',
+      {
+        ...(kind === 'products' ? { month: catalogMonth } : {}),
+        page_size: pageSize,
+        offset: 0,
+      },
+      {
+        signal,
+        atomicPages,
+        priority,
+        keyFields: definition.grain,
+        requiredColumns: definition.columns,
+        maxRows: 10000,
+      },
+    );
+  if (!config.queries[definition.pagination?.atomicQuery]) return readPages(false, 5000);
+  return readPages(true, 10000).catch((error) => {
+    if (signal?.aborted || (error.code !== 'INVALID_COUNT' && !exceedsReadSizeLimit(error)))
+      throw error;
+    return readPages(false, 5000);
+  });
+}
+
 export async function readRelations(config, execute, month, signal, catalogMonth = month) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw Error('评估月份无效');
   const configSignature = JSON.stringify(config);
   const query = createQueryClient(config, execute);
   const kinds = ['products', 'sku_capacity', 'tunnels', 'transfers'];
   const results = await Promise.all(
-    kinds.map((kind) => {
-      const definition = config.queries[kind + '.detail'];
-      const readPages = (atomicPages, pageSize) =>
-        query.readAll(
-          kind + '.detail',
-          {
-            ...(kind === 'products' ? { month: catalogMonth } : {}),
-            page_size: pageSize,
-            offset: 0,
-          },
-          {
-            signal,
-            atomicPages,
-            keyFields: definition.grain,
-            requiredColumns: definition.columns,
-            maxRows: 10000,
-          },
-        );
-      if (!config.queries[definition.pagination?.atomicQuery]) return readPages(false, 5000);
-      return readPages(true, 10000).catch((error) => {
-        if (signal?.aborted || (error.code !== 'INVALID_COUNT' && !exceedsReadSizeLimit(error)))
-          throw error;
-        return readPages(false, 5000);
-      });
-    }),
+    kinds.map((kind) => readRelationSource(config, query, kind, catalogMonth, signal)),
   );
   if (results.some((result) => result.configVersion !== results[0].configVersion))
     throw Error('数据源配置版本不一致，请重新读取');

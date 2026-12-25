@@ -265,12 +265,16 @@ test('a stored adopted month can establish a fresh configuration without resolvi
   );
 });
 
-test('the source entry reads all 5001 distinct rows including the last page', async (t) => {
-  fixture(
+test('the source entry reads all 5001 distinct rows with one counted page', async (t) => {
+  const { calls } = fixture(
     t,
     Array.from({ length: 5001 }, (_, index) => ['2026-11-26', `SKU-${index}`]),
   );
   const result = await source.readProducts('2027-01');
+  assert.deepEqual(
+    calls.map((call) => call.queryId),
+    ['products.period', 'products.calculation.atomic'],
+  );
   assert.equal(result.raw.length, 5001);
   assert.equal(new Set(result.raw.map((row) => row.material_code)).size, 5001);
   assert(result.raw.some((row) => row.material_code === 'SKU-5000'));
@@ -291,14 +295,16 @@ test('failed, incomplete, duplicate or unversioned source responses never initia
     calls.length = 0;
     execute = (request) => ({
       ...query(request),
-      ...(request.queryId === 'products.detail' ? invalid : {}),
+      ...(['products.detail', 'products.calculation.atomic'].includes(request.queryId)
+        ? invalid
+        : {}),
     });
     await assert.rejects(source.readProducts('2027-01'));
     assert.equal(calls.filter((call) => call.queryId === 'products.period').length, 1);
   }
   execute = (request) => {
     const result = query(request);
-    return request.queryId === 'products.detail'
+    return ['products.detail', 'products.calculation.atomic'].includes(request.queryId)
       ? { ...result, rows: [result.rows[0], result.rows[0]] }
       : result;
   };

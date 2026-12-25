@@ -382,7 +382,14 @@ export function createWorkflow(
       setEvaluationError('');
       try {
         const config = JSON.parse(document.getElementById('agent-sql-config').textContent);
-        const [weights, sourceRead, annual, inventory] = await Promise.all([
+        const annualRead =
+          draft.productSource === 'business'
+            ? readCapacityAnnual(
+                [...new Set([...capacityFiscalMonths(result.shipmentMonth), ...result.months])],
+                controller.signal,
+              ).catch((error) => ({ rows: [], error: error.message }))
+            : Promise.resolve({ rows: [], error: '人工模拟未读取全年年度SKU来源' });
+        const [weights, sourceRead, inventory] = await Promise.all([
           weightRead ? Promise.resolve(weightRead) : syncWeights(controller.signal),
           (relations?.scopeKey ===
             JSON.stringify([draft.id, draft.month, scopeGeneration, productCatalogMonth(draft)]) &&
@@ -412,12 +419,6 @@ export function createWorkflow(
             (error) => ({ error: error.message }),
           ),
           draft.productSource === 'business'
-            ? readCapacityAnnual(
-                [...new Set([...capacityFiscalMonths(result.shipmentMonth), ...result.months])],
-                controller.signal,
-              ).catch((error) => ({ rows: [], error: error.message }))
-            : Promise.resolve({ rows: [], error: '人工模拟未读取全年年度SKU来源' }),
-          draft.productSource === 'business'
             ? readEvaluationInventory(
                 draft,
                 shipmentSnapshot,
@@ -434,34 +435,40 @@ export function createWorkflow(
           sourceRead.value.configVersion !== weights.configVersion
         )
           throw Error('关系来源与件吨系数配置版本不一致，请重新读取');
-        if (draft.productSource === 'business') {
-          annual.referenceMonth = result.shipmentMonth;
-          const knownCodes = new Set(weights?.codes ?? weightCodes);
-          const additional = [
-            ...new Set(annual.rows.map((row) => row.code).filter((code) => !knownCodes.has(code))),
-          ];
-          if (additional.length) {
-            try {
-              const extra = await readUnitWeights(
-                config,
-                (_request, options) =>
-                  call(
-                    'sql',
-                    { queryId: options.queryId, parameters: options.values },
-                    { signal: options.signal },
-                  ),
-                additional,
-                controller.signal,
-              );
-              if (weights?.configVersion && extra.configVersion !== weights.configVersion)
-                throw Error('年度件吨系数与本轮读取配置版本不一致，请重新评估');
-              annual.extraWeights = extra;
-            } catch (error) {
-              annual.weightError = error.message;
+        const prepareAnnual = async () => {
+          const annual = await annualRead;
+          controller.signal.throwIfAborted();
+          if (draft.productSource === 'business') {
+            annual.referenceMonth = result.shipmentMonth;
+            const knownCodes = new Set(weights?.codes ?? weightCodes);
+            const additional = [
+              ...new Set(
+                annual.rows.map((row) => row.code).filter((code) => !knownCodes.has(code)),
+              ),
+            ];
+            if (additional.length) {
+              try {
+                const extra = await readUnitWeights(
+                  config,
+                  (_request, options) =>
+                    call(
+                      'sql',
+                      { queryId: options.queryId, parameters: options.values },
+                      { signal: options.signal },
+                    ),
+                  additional,
+                  controller.signal,
+                );
+                if (weights?.configVersion && extra.configVersion !== weights.configVersion)
+                  throw Error('年度件吨系数与本轮读取配置版本不一致，请重新评估');
+                annual.extraWeights = extra;
+              } catch (error) {
+                annual.weightError = error.message;
+              }
             }
           }
-        }
-        if (ticket !== executionGeneration.current) return;
+          return annual;
+        };
         await new Promise((resolve) => requestAnimationFrame(resolve));
         if (ticket !== executionGeneration.current) return;
         const computed = await computeWorkflow(
@@ -470,13 +477,12 @@ export function createWorkflow(
           shipmentSnapshot,
           {
             weights,
-            annual,
             inventory,
             closingSnapshot,
             sourceIssues: sourceRead.error ? [sourceRead.error] : [],
           },
           controller.signal,
-          { planOnly: true },
+          { planOnly: true, annualRead: prepareAnnual() },
         );
         if (ticket !== executionGeneration.current) return;
         setSavingEvaluation(true);
@@ -491,6 +497,7 @@ export function createWorkflow(
           at: new Date().toLocaleString('zh-CN'),
         });
       } catch (error) {
+        controller.abort();
         if (ticket === executionGeneration.current) setEvaluationError(error.message);
       } finally {
         if (ticket === executionGeneration.current) {
@@ -524,25 +531,6 @@ export function createWorkflow(
       () => new Set(products.map((row) => row['基地']).filter(Boolean)),
       [products],
     );
-    const configurationPairs = react.useMemo(
-      () =>
-        sortBusinessRows([
-          ...new Map(
-            [
-              ...result.rows,
-              ...products
-                .filter((row) => row['基地'] && row['产品编码'])
-                .map((row) => ({
-                  base: row['基地'],
-                  code: row['产品编码'],
-                  name: row['产品名称'],
-                  category: row['大类'],
-                })),
-            ].map((row) => [JSON.stringify([row.base, row.code]), row]),
-          ).values(),
-        ]),
-      [result.rows, products],
-    );
     const bases = react.useMemo(
       () =>
         [
@@ -552,7 +540,9 @@ export function createWorkflow(
               ...(step === 'process'
                 ? []
                 : [
-                    ...configurationPairs.map((row) => row.base),
+                    ...products
+                      .filter((row) => row['基地'] && row['产品编码'])
+                      .map((row) => row['基地']),
                     ...(draft.resources ?? []).map((row) => row.base),
                     ...(draft.productionDays ?? []).map((row) => row.base),
                     ...result.constraints.safetyDays.map((row) => row.base),
@@ -563,7 +553,7 @@ export function createWorkflow(
       [
         scopedRows,
         step,
-        configurationPairs,
+        products,
         draft.resources,
         draft.productionDays,
         result.constraints.safetyDays,

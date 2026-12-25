@@ -86,9 +86,27 @@ test('opaque MPS page computes in a worker without blocking UI, preserves result
         new AbortController().signal,
         { planOnly: true },
       );
+      const { annual, ...early } = evaluation;
+      const deferred = Promise.withResolvers();
+      const staged = window.computeWorkflow(
+        draft,
+        relations,
+        shipment,
+        early,
+        new AbortController().signal,
+        { planOnly: true, annualRead: deferred.promise },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      deferred.resolve(annual);
+      const delayed = await staged;
       const active = new AbortController();
-      const pending = window.computeWorkflow(draft, relations, shipment, evaluation, active.signal);
+      const cancelled = Promise.withResolvers();
+      const pending = window.computeWorkflow(draft, relations, shipment, early, active.signal, {
+        planOnly: true,
+        annualRead: cancelled.promise,
+      });
       active.abort();
+      cancelled.resolve(annual);
       let aborted;
       try {
         await pending;
@@ -118,6 +136,7 @@ test('opaque MPS page computes in a worker without blocking UI, preserves result
       return {
         actual,
         snapshot,
+        delayed,
         expected,
         completed,
         upstream: upstream.plan,
@@ -162,6 +181,7 @@ test('opaque MPS page computes in a worker without blocking UI, preserves result
     result.expected.categoryComputation.festival,
   );
   assert.deepEqual(Object.keys(result.snapshot).sort(), ['categoryComputation', 'plan']);
-  assert.equal(result.created, 5);
-  assert.equal(result.terminated, 5);
+  assert.deepEqual(result.delayed, result.snapshot);
+  assert.equal(result.created, 6);
+  assert.equal(result.terminated, 6);
 });

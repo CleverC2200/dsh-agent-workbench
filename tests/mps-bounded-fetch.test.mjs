@@ -64,7 +64,9 @@ test('年度产能按20000行批读，保留原全源计数、空SKU剔除数及
         ? [{ total: 22002 }]
         : queryId === 'annual.capacity.count'
           ? [{ total: source.length }]
-          : source.slice(parameters.offset, parameters.offset + parameters.page_size),
+          : source
+              .slice(parameters.offset, parameters.offset + parameters.page_size)
+              .map((row) => ({ ...row, page_scope_total: source.length, page_row_present: 1 })),
     );
   };
   const result = await readCapacityAnnual(['2026-07']);
@@ -78,11 +80,19 @@ test('年度产能按20000行批读，保留原全源计数、空SKU剔除数及
     })),
   );
   assert.equal(result.excludedRows, 2001);
-  assert.equal(calls.length, 6);
+  assert.deepEqual(
+    calls.map((call) => call.queryId),
+    [
+      'annual.count',
+      'annual.capacity.calculation.atomic',
+      'annual.capacity.calculation.atomic',
+      'annual.count',
+    ],
+  );
   assert.deepEqual(calls[0].parameters.months, ['2026-07', 'Jul-26', '2026年7月', '2026-7']);
   assert.deepEqual(
     calls
-      .filter((call) => call.queryId === 'annual.capacity.detail')
+      .filter((call) => call.queryId === 'annual.capacity.calculation.atomic')
       .map((call) => [call.parameters.page_size, call.parameters.offset]),
     [
       [20000, 0],
@@ -171,16 +181,18 @@ test('年度产能超限时按原范围和完整计数缩小分页，拒绝不�
     if (parameters.page_size > 5000) return Promise.reject(Error('GEA_SQL_RESULT_TOO_LARGE'));
     return response(
       queryId,
-      Array.from({ length: parameters.offset === 0 ? 5000 : 0 }, (_, index) => ({
+      Array.from({ length: parameters.offset === 0 ? 5000 : 1 }, (_, index) => ({
         ...Object.fromEntries(config.queries[queryId].columns.map((k) => [k, null])),
         stat_month: 'Jul-26',
         belong_base: '甲',
         material_code: String(index),
         demand_qty: 0,
+        page_scope_total: 5001,
+        page_row_present: parameters.offset ? 0 : 1,
       })),
     );
   };
-  await assert.rejects(readCapacityAnnual(['2026-07']), /分页与计数不一致/);
+  await assert.rejects(readCapacityAnnual(['2026-07']), /分页行数/);
   assert.deepEqual(sizes, [
     [20000, 0],
     [5000, 0],
@@ -189,7 +201,7 @@ test('年度产能超限时按原范围和完整计数缩小分页，拒绝不�
 });
 
 for (const [failure, expected] of [
-  ['short', /分页与计数不一致/],
+  ['short', /分页行数/],
   ['count', /源计数变化/],
   ['version', /配置.*变化/],
   ['duplicate', /重复业务键/],
@@ -215,6 +227,8 @@ for (const [failure, expected] of [
         belong_base: '华东',
         material_code: 'A',
         demand_qty: 1,
+        page_scope_total: 2,
+        page_row_present: 1,
       };
       return response(
         queryId,
@@ -337,7 +351,7 @@ test('年度全源尾计数配置变化时拒绝已有的过滤结果', async ()
   execute = ({ queryId }) =>
     response(
       queryId,
-      [{ total: 0 }],
+      queryId.endsWith('.atomic') ? [] : [{ total: 0 }],
       queryId === 'annual.count' && ++fullCounts === 2 ? 'v2' : 'v1',
     );
   await assert.rejects(readCapacityAnnual(['2026-07']), /配置.*变化/);

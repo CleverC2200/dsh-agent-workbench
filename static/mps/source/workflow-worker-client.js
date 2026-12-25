@@ -6,13 +6,16 @@ export function computeWorkflow(
   shipmentSnapshot,
   evaluation,
   signal,
-  { planOnly = false } = {},
+  { planOnly = false, annualRead } = {},
 ) {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(signal.reason);
+    let finished = false;
     let worker;
     let url;
     const finish = (error, result) => {
+      if (finished) return;
+      finished = true;
       signal.removeEventListener('abort', abort);
       worker?.terminate();
       if (url) URL.revokeObjectURL(url);
@@ -20,6 +23,13 @@ export function computeWorkflow(
       else resolve(result);
     };
     const abort = () => finish(signal.reason);
+    if (annualRead) {
+      annualRead
+        .then((annual) => {
+          if (!finished) worker.postMessage({ annual });
+        })
+        .catch((error) => finish(error));
+    }
     try {
       url = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
       worker = new Worker(url);
@@ -46,7 +56,14 @@ export function computeWorkflow(
             ].map((key) => [key, shipmentSnapshot[key]]),
           )
         : null;
-      worker.postMessage({ draft, relations, shipment, evaluation, planOnly });
+      worker.postMessage({
+        draft,
+        relations: relations ? { month: relations.month, sources: relations.sources } : relations,
+        shipment,
+        evaluation,
+        planOnly,
+        waitForAnnual: Boolean(annualRead),
+      });
     } catch (error) {
       finish(error);
     }
