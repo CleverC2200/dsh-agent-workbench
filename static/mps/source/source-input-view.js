@@ -264,10 +264,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                     const [history, report] = await Promise.all([
                       readPart(
                         `${month} 实绩`,
-                        () =>
-                          readFactMonth('history', month, stop.signal, demandSourcePriority, {
-                            largerPages: true,
-                          }),
+                        () => readFactMonth('history', month, stop.signal, demandSourcePriority),
                         cached?.history,
                       ),
                       readPart(

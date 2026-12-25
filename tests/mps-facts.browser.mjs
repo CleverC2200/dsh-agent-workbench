@@ -503,7 +503,7 @@ test('processing uses fully paged sales-plan rates and one complete fiscal year 
     if (query.queryId === 'facts.history-annual')
       return fixture(
         query,
-        Array.from({ length: 201 }, (_, i) => ({
+        Array.from({ length: 2501 }, (_, i) => ({
           [shipment + 'belong_base']: '基地甲',
           [shipment + 'material_code']: i ? 'outside-' + i : '001',
           [shipment + 'act_dl_qty_total']: 12.25,
@@ -528,8 +528,8 @@ test('processing uses fully paged sales-plan rates and one complete fiscal year 
     const reads = calls.filter((call) => call.queryId === queryId);
     assert(reads.some((call) => call.parameters.offset === 0));
     if (queryId === 'facts.history-annual') {
-      assert(reads.some((call) => call.parameters.offset === 200));
-      assert(reads.every((call) => call.parameters.page_size === 200));
+      assert(reads.some((call) => call.parameters.offset === 2500));
+      assert(reads.every((call) => call.parameters.page_size === 2500));
     } else assert(reads.every((call) => call.parameters.page_size === 5000));
   }
   const pending = page.waitForEvent('download');
@@ -806,4 +806,45 @@ test('history diagnostics retain complete quantity coverage when only income is 
   const exportedOctober = csv.split(/\r?\n/).find((row) => row.startsWith('上一财年发货,2026-10'));
   assert.equal([...exportedOctober.matchAll(/不含税收入未提供/g)].length, 1);
   assert.equal([...exportedOctober.matchAll(/来源字段缺项保留/g)].length, 1);
+});
+
+test('月度历史有慢页时继续读取其他月份，大页超限只从缺页处降档', async (t) => {
+  const slow = Promise.withResolvers();
+  t.after(() => slow.resolve());
+  const requests = [];
+  const { frame } = await mpsPage(
+    t,
+    config,
+    async (query) => {
+      if (query.queryId !== 'facts.history') return fixture(query);
+      const { month, offset, page_size } = query.parameters;
+      requests.push([month, offset, page_size]);
+      if (month === '2026-05-01') await slow.promise;
+      if (month !== '2026-04-01') return fixture(query);
+      if (offset && page_size > 200) throw Error('GEA_MCP_RESPONSE_TOO_LARGE');
+      return fixture(
+        query,
+        Array.from({ length: 2501 }, (_, i) => ({
+          [shipment + 'belong_base']: '基地甲',
+          [shipment + 'material_code']: String(i),
+          [shipment + 'act_dl_qty_total']: 1,
+        })),
+      );
+    },
+    { ...november, optimizedPaging: true },
+  );
+  await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+  await expect.poll(() => requests.some(([month]) => month === '2026-05-01')).toBe(true);
+  await expect.poll(() => requests.some(([month]) => month === '2026-01-01')).toBe(true);
+  slow.resolve();
+  await expect(frame.getByRole('button', { name: '下载当前范围需求', exact: true })).toBeEnabled();
+  assert.deepEqual(
+    requests.filter(([month]) => month === '2026-04-01').map(([, ...page]) => page),
+    [
+      [0, 2500],
+      [2500, 2500],
+      [2500, 500],
+      [2500, 200],
+    ],
+  );
 });

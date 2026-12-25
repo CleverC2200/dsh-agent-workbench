@@ -1714,7 +1714,7 @@
           "type": "integer",
           "nullable": false,
           "minimum": 1,
-          "maximum": 200
+          "maximum": 2500
         },
         "offset": {
           "name": "offset",

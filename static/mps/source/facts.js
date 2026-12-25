@@ -32,15 +32,9 @@ const optionalQuantity = (value) =>
 const reportQuantityPriority = 2;
 const reportAmountPriority = -1;
 const standardFactPageSize = 200;
-const historyPageSize = 500;
+const fallbackHistoryPageSize = 500;
 
-export async function readFactMonth(
-  type,
-  month,
-  signal,
-  priority,
-  { largerPages = false, catalogMonth = month } = {},
-) {
+export async function readFactMonth(type, month, signal, priority, { catalogMonth = month } = {}) {
   if (!['report', 'history', 'plan-quantity'].includes(type)) throw Error('该事实来源尚未接入');
   return readFacts(
     'facts.' + type,
@@ -49,7 +43,6 @@ export async function readFactMonth(
     type,
     month,
     priority,
-    largerPages,
   );
 }
 export async function readHistoryAnnual(month, signal) {
@@ -106,32 +99,30 @@ export async function readHistoryWindow(month, signal, recent = []) {
   const readMonths = new Map(
     recent.filter((period) => !period.history.error).map(({ month, history }) => [month, history]),
   );
-  for (let offset = 0; offset < months.length; offset += 4) {
-    periods.push(
-      ...(await Promise.all(
-        months.slice(offset, offset + 4).map(async (month) => {
-          try {
-            return {
-              month,
-              ...(readMonths.get(month) ?? (await readFactMonth('history', month, signal, -1))),
-            };
-          } catch (error) {
-            if (signal?.aborted) throw error;
-            return {
-              month,
-              rows: [],
-              error: error.message.startsWith('数据读取失败')
-                ? `${error.message}；实际原因待核`
-                : error.message,
-            };
-          }
-        }),
-      )),
-    );
-  }
+  const pending = months.entries();
+  const readNextMonths = async () => {
+    for (const [index, month] of pending) {
+      signal?.throwIfAborted();
+      try {
+        const history =
+          readMonths.get(month) ?? (await readFactMonth('history', month, signal, -1));
+        periods[index] = { month, ...history };
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        periods[index] = {
+          month,
+          rows: [],
+          error: error.message.startsWith('数据读取失败')
+            ? `${error.message}；实际原因待核`
+            : error.message,
+        };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, readNextMonths));
   return { periods };
 }
-async function readFacts(id, parameters, signal, type, month, priority, largerPages = false) {
+async function readFacts(id, parameters, signal, type, month, priority) {
   const element = document.getElementById('agent-sql-config');
   if (!element) throw Error('月主计划数据源尚未装载');
   const config = JSON.parse(element.textContent);
@@ -231,14 +222,11 @@ async function readFacts(id, parameters, signal, type, month, priority, largerPa
     };
   }
   const maximum = definition.parameterSpec.page_size.maximum;
-  const preferred =
-    type === 'history' && !largerPages ? Math.min(maximum, historyPageSize) : maximum;
-  const fallback = type === 'history' ? historyPageSize : standardFactPageSize;
   const sizes = [
     ...new Set([
-      preferred,
-      Math.min(preferred, fallback),
-      Math.min(preferred, standardFactPageSize),
+      maximum,
+      ...(type === 'shipmentHistory' ? [] : [Math.min(maximum, fallbackHistoryPageSize)]),
+      Math.min(maximum, standardFactPageSize),
     ]),
   ];
   const rows = [],
