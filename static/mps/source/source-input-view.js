@@ -9,8 +9,14 @@ import { festivalDemandBasis } from './festival-demand.js';
 import { ready } from '../../../business/shared/channel.js';
 import { createPlanRates } from './plan-rate-view.js';
 import { hasMpsSource } from './master-data.js';
-import { readFactMonth, readHistoryAnnual, readHistoryWindow } from './facts.js';
-import { readSourceTable } from './source-tables.js';
+import {
+  readFactMonth,
+  readPlanMonths,
+  readHistoryAnnual,
+  readHistoryBatch,
+  readHistoryWindow,
+} from './facts.js';
+import { createCategoryHistoryReader, readSourceTable } from './source-tables.js';
 import { buildMpsWorkflow } from './workflow-inputs.js';
 import {
   createProductNameLookup,
@@ -63,16 +69,14 @@ const historyReadState = (month, entries) => ({
     .map((entry) => `${entry.month || `${entry.start}至${entry.end}`}：${entry.error}`)
     .join('；'),
 });
-const number = (value) =>
-  value == null || value === ''
-    ? '-'
-    : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format(value);
+const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 });
+const fraction = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const number = (value) => (value == null || value === '' ? '-' : integer.format(value));
 const percent = (value) =>
-  value == null || value === ''
-    ? '-'
-    : new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
-        Number(value) * 100,
-      ) + '%';
+  value == null || value === '' ? '-' : fraction.format(Number(value) * 100) + '%';
 
 export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPart }) {
   const h = react.createElement;
@@ -85,6 +89,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     update,
     relations,
     categorySources,
+    calculated,
+    samePeriodHistory,
     readAnnualPool,
     active,
     historyWindowActive = false,
@@ -94,10 +100,6 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     retry = 0,
     selectedCategories = [],
   }) {
-    const calculated = react.useMemo(
-      () => buildCategoryDemand(draft, undefined, undefined, categorySources),
-      [draft, categorySources],
-    );
     const endMonth = calculated.endMonth;
     const endMonthLabel = displayMonth(endMonth);
     const recentPeriodLabel = `${displayMonth(calculated.recent[0])}–${endMonthLabel}`;
@@ -179,7 +181,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         retryHistoryDetails();
         void Promise.all([
           read(() => readHistoryAnnual(draft.month, stop.signal)),
-          read(() => readSourceTable('history-rate', draft.month, stop.signal, undefined, -1)),
+          read(() => readSourceTable('history-rate', draft.month, stop.signal, undefined, 2)),
         ])
           .then(([annual, rates]) => {
             if (stop.signal.aborted) return;
@@ -222,7 +224,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
               });
           });
       }
-      const readHistoryPeriod = async (year) => {
+      const readHistoryPeriod = async (year, readHistory) => {
         stop.signal.throwIfAborted();
         const month = monthOffset(draft.month, -12 * year);
         const requestedMonths =
@@ -232,28 +234,30 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           metadata: { requestedMonths },
           ...(await readPart(
             `${month} 历史窗口`,
-            () =>
-              readSourceTable(
-                'category-history',
-                month,
-                stop.signal,
-                requestedMonths,
-                demandSourcePriority,
-              ),
+            () => readHistory(month, requestedMonths),
             previous?.periods?.find((entry) => entry.month === month),
           )),
         };
       };
       const readHistoryIndicators = async () => {
+        const readHistory = createCategoryHistoryReader(stop.signal, demandSourcePriority);
         const [periods, annual] = await Promise.all([
-          Promise.all([1, 2, 3, 4].map(readHistoryPeriod)),
+          Promise.all([4, 3, 2, 1].map((year) => readHistoryPeriod(year, readHistory))),
           previous?.annual && !previous.annual.error
             ? previous.annual
             : read(() => readAnnualPool(refresh)),
         ]);
-        return { periods, annual };
+        return { periods: periods.reverse(), annual };
       };
       try {
+        const grouped =
+          kind === 'basic' && !previous
+            ? readHistoryBatch(calculated.recent, stop.signal, demandSourcePriority)
+            : null;
+        const plans =
+          kind === 'basic' && !previous
+            ? readPlanMonths(calculated.recent, stop.signal, demandSourcePriority)
+            : null;
         const result =
           kind === 'parameters'
             ? await readHistoryIndicators()
@@ -264,15 +268,15 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                     const [history, report] = await Promise.all([
                       readPart(
                         `${month} 实绩`,
-                        () =>
-                          readFactMonth('history', month, stop.signal, demandSourcePriority, {
-                            largerPages: true,
-                          }),
+                        async () =>
+                          (await grouped)?.get(month) ??
+                          readFactMonth('history', month, stop.signal, demandSourcePriority),
                         cached?.history,
                       ),
                       readPart(
                         `${month} 计划量`,
-                        () =>
+                        async () =>
+                          (await plans)?.get(month) ??
                           readFactMonth('plan-quantity', month, stop.signal, demandSourcePriority),
                         cached?.report,
                       ),
@@ -336,7 +340,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       const stop = new AbortController();
       const recent = recentDemandRead.status === 'ready' ? draft.sourceChecks?.periods : [];
       update({ historyWindowRead: { status: 'loading', month: draft.month } });
-      void readHistoryWindow(draft.month, stop.signal, recent)
+      void readHistoryWindow(draft.month, stop.signal, recent, samePeriodHistory)
         .then((historyWindow) => {
           if (!stop.signal.aborted)
             update({
@@ -352,16 +356,23 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         });
       return cancelOnSourceReset(() => stop.abort());
     }, [active, readWindow, kind, draft.month, historyReadAttempt, recentDemandSettled]);
+    const isShare = preview === '去年发运占比' || preview === '销售提报占比';
+    const sharesVisible =
+      kind === 'parameters' &&
+      contextActive &&
+      (isShare ||
+        draft.historyAnnualRead?.status !== 'loading' ||
+        draft.planRatesRead?.status === 'ready');
     const workflow = react.useMemo(
       () =>
-        kind === 'parameters' && contextActive
+        sharesVisible
           ? buildMpsWorkflow(
               Object.fromEntries(shareInputs.map((field) => [field, draft[field]])),
               relations,
               null,
             )
           : null,
-      [kind, contextActive, relations, ...shareInputs.map((field) => draft[field])],
+      [sharesVisible, relations, ...shareInputs.map((field) => draft[field])],
     );
     const shares =
       workflow?.rows.filter(
@@ -421,7 +432,10 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     const comparisonMonths = new Set(
       calculated.historical.flatMap((row) => row.years.map((year) => year.month)),
     );
-    const productName = createProductNameLookup(draft.products);
+    const productName = react.useMemo(
+      () => createProductNameLookup(draft.products),
+      [draft.products],
+    );
     const historicalRows = historical
       .filter(
         (row) =>
@@ -494,9 +508,9 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       '参与平均',
       '排除原因',
     ];
-    const visibleHistorical = scoped.historical.filter((row) =>
-      matchesCategories(row.category, selectedCategories),
-    );
+    const visibleHistorical = (
+      contextActive && kind === 'parameters' ? scoped.historical : []
+    ).filter((row) => matchesCategories(row.category, selectedCategories));
     const comparisonRows = visibleHistorical.flatMap((row) =>
       (row.years ?? []).map((year) => {
         const denominator = year[metric.denominator];
@@ -600,7 +614,6 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           : ['财年', '全国维度财年发货数量', '月发货占财年比例']),
       '粒度状态',
     ];
-    const isShare = preview === '去年发运占比' || preview === '销售提报占比';
     const shareRows = (isShare && !showExcluded ? shares : []).map((row) => ({
       大类: row.category,
       基地: row.base,

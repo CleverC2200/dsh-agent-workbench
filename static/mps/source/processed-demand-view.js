@@ -4,7 +4,12 @@ import { productCatalogMonth } from './product-scope.js';
 import { createProductNameLookup } from './source-projections.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { isClosedBusinessMonth } from './business-date.js';
-import { budgetGroupKey, monthlyBudgetBreakdown, useMonthlyBudget } from './monthly-budget.js';
+import {
+  budgetGroupKey,
+  monthlyBudgetBreakdown,
+  monthlyBudgetScope,
+  useMonthlyBudget,
+} from './monthly-budget.js';
 import { compareBusinessRows, createTablePresentation } from './table-presentation.js';
 import { mpsLocalDraftSchema } from '../../../src/mps-local-draft.ts';
 import { createDemandAdjustmentUpload } from './demand-adjustment-upload.js';
@@ -21,7 +26,7 @@ import {
   quantityAdjustmentKey,
 } from './local-draft.js';
 import { createDemandRowReason } from './demand-row-reason.js';
-import { createBatchEdit } from './batch-edit.js';
+import { createBatchEdit, revealBatchField } from './batch-edit.js';
 import { createAmountReconciliation } from './amount-reconciliation-view.js';
 
 const formatInteger = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format;
@@ -130,18 +135,35 @@ export function createProcessedDemand(
       ].join('；');
     };
     const catalogMonth = productCatalogMonth(draft);
-    const budgetScope = JSON.stringify([
-      draft.id,
-      draft.month,
+    const budgetScope = monthlyBudgetScope(
+      draft,
       result.shipmentMonth,
       catalogMonth,
       scopeGeneration,
-    ]);
+    );
     const {
       company: budget,
       details: budgetDetails,
       retry: retryBudget,
-    } = useMonthlyBudget(react, view, budgetScope, result.shipmentMonth, catalogMonth);
+    } = useMonthlyBudget(react, view, budgetScope);
+    react.useLayoutEffect(() => {
+      if (!batch.active) return;
+      const focused = document.activeElement;
+      for (const field of batch.fields.current.values()) {
+        if (field === focused) {
+          revealBatchField(field);
+          break;
+        }
+      }
+    }, [
+      batch.active,
+      batch.fields,
+      demandInputsReading,
+      planQuantityReading,
+      result,
+      budget,
+      budgetDetails,
+    ]);
     const breakdown = react.useMemo(
       () => monthlyBudgetBreakdown(budgetDetails, budget),
       [budgetDetails, budget],
@@ -173,7 +195,15 @@ export function createProcessedDemand(
     ];
     const budgetCells = (metric) =>
       budgetValues(metric).map((value, index) =>
-        metric === undefined ? '' : value == null ? '—' : index === 0 ? formatBudget(value) : value,
+        metric?.status === 'loading'
+          ? '读取中…'
+          : metric === undefined
+            ? ''
+            : value == null
+              ? '—'
+              : index === 0
+                ? formatBudget(value)
+                : value,
       );
     const budgetExport = (metric) =>
       Object.fromEntries(

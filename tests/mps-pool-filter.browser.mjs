@@ -222,7 +222,12 @@ test(
         );
     const keys = new Set(
       expected.excluded.map((row) =>
-        JSON.stringify([row['月份'], row['来源'], row['基地'], row['产品编码']]),
+        JSON.stringify([
+          row['月份'].slice(2, 4) + '-' + Number(row['月份'].slice(5)),
+          row['来源'],
+          row['基地'],
+          row['产品编码'],
+        ]),
       ),
     );
     const firstPage = await previewKeys();

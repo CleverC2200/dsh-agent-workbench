@@ -56,7 +56,29 @@ for (const scenario of [
             series: '系列',
             source_rows: 1,
           }));
-        if (queryId.startsWith('facts.history'))
+        if (queryId.startsWith('facts.history') && queryId.endsWith('.calculation.rollup')) {
+          const dates = [];
+          const { start, end_exclusive } = parameters;
+          const date = new Date(start.slice(0, 4) + '-' + start.slice(4, 6) + '-01T00:00:00Z');
+          while (date.toISOString().slice(0, 10).replaceAll('-', '') < end_exclusive) {
+            dates.push(date.toISOString().slice(0, 7).replace('-', ''));
+            if (queryId.startsWith('facts.history-annual')) break;
+            date.setUTCMonth(date.getUTCMonth() + 1);
+          }
+          rows = dates.flatMap((stat_month) =>
+            entries.map(([belong_base, material_code, quantity]) => ({
+              stat_month,
+              belong_base,
+              material_code,
+              act_dl_qty_total: quantity,
+              act_dl_qty_all_total: quantity,
+              income_excl_tax_local_total: 0,
+              record_count: 1,
+              page_row_present: 1,
+              page_scope_total: dates.length * entries.length,
+            })),
+          );
+        } else if (queryId.startsWith('facts.history'))
           rows = entries.map(([base, code, quantity]) => ({
             'agents_scm_cust_deliv_daily_di.belong_base': base,
             'agents_scm_cust_deliv_daily_di.material_code': code,
