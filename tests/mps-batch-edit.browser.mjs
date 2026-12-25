@@ -133,8 +133,8 @@ test('分屏批量编辑让焦点字段可见，Esc 先确认并保留未保存�
   await begin(frame);
   const field = frame.locator('.mps-batch-input:focus');
   await expect(field).toHaveCount(1);
-  assert.ok(
-    await field.evaluate((input) => {
+  const focusedFieldVisible = () =>
+    field.evaluate((input) => {
       const bounds = input.getBoundingClientRect();
       const scroll = input
         .closest('.wf-table-scroll, .sp-scroll, .dc-table-scroll')
@@ -154,10 +154,12 @@ test('分屏批量编辑让焦点字段可见，Esc 先确认并保留未保存�
         identity.right < bounds.left &&
         heading.left >= scroll.left - 1
       );
-    }),
-    '首次编辑的字段完整显示在表格滚动范围内',
-  );
-  const name = await field.getAttribute('aria-label');
+    });
+  assert.ok(await focusedFieldVisible(), '首次编辑的字段完整显示在表格滚动范围内');
+  const initialFocus = await field.getAttribute('aria-label');
+  await expect(frame.getByRole('button', { name: '下载当前范围需求', exact: true })).toBeEnabled();
+  await expect(field).toHaveAttribute('aria-label', initialFocus);
+  assert.ok(await focusedFieldVisible(), '需求刷新列宽后，当前编辑字段仍完整可见');
   const originalText = await field.inputValue();
   await field.fill(originalText);
   await field.press('Escape');
@@ -168,6 +170,7 @@ test('分屏批量编辑让焦点字段可见，Esc 先确认并保留未保存�
   await begin(frame);
   if (process.env.MPS_BATCH_SCREENSHOTS)
     await page.screenshot({ path: `${process.env.MPS_BATCH_SCREENSHOTS}/focus-680.png` });
+  const name = await field.getAttribute('aria-label');
   await field.fill('321');
   await field.press('Escape');
   const confirmation = frame.getByRole('alertdialog', { name: '取消本次调整', exact: true });

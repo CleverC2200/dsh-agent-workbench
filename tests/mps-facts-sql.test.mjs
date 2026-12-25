@@ -4,6 +4,23 @@ import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
+function checkCountedPage(db, id, parameters, expected, total) {
+  const sql = config.queries[config.queries[id].pagination.atomicQuery].request.sql;
+  const page = db.prepare(sql).all(parameters);
+  assert.equal(page.length, expected.length || 1);
+  assert.ok(
+    page.every(
+      (row) =>
+        row.page_scope_total === total && row.page_row_present === (expected.length ? 1 : null),
+    ),
+  );
+  assert.deepEqual(
+    page
+      .filter((row) => row.page_row_present)
+      .map(({ page_scope_total: _total, page_row_present: _present, ...rest }) => rest),
+    expected.map((row) => ({ ...row })),
+  );
+}
 const dailyPlanTable = `CREATE TABLE agents_ads_scm_base_sku_daily_plan_detail_d (
   belong_base TEXT, material_code TEXT, the_date TEXT, in_qty REAL, ship_qty REAL,
   transfer_in_plan_v1 REAL, transfer_in_plan_adj REAL, transfer_out_plan_v1 REAL, transfer_out_plan_adj REAL
@@ -58,6 +75,10 @@ test('SKU单价按唯一原价分页，重复日报快照不增加count且真实
   assert.equal(db.prepare(config.queries['products.prices.count'].request.sql).get().total, 5);
   const query = db.prepare(config.queries['products.prices'].request.sql);
   const pages = [0, 2, 4].map((offset) => query.all({ gea_p98: 2, gea_p99: offset }));
+  pages.forEach((page, i) =>
+    checkCountedPage(db, 'products.prices', { gea_p98: 2, gea_p99: i * 2 }, page, 5),
+  );
+  checkCountedPage(db, 'products.prices', { gea_p98: 2, gea_p99: 6 }, [], 5);
   assert.deepEqual(
     pages.map((page) => page.length),
     [2, 2, 1],
@@ -191,6 +212,35 @@ test('计划量按实证月份和六维来源键读取 allnum，缺量和重复�
     rows.map(({ plan_qty_total }) => plan_qty_total),
     [125, null, null, 0],
   );
+  const atomic = db.prepare(
+    config.queries[config.queries['facts.plan-quantity'].pagination.atomicQuery].request.sql,
+  );
+  const counted = [0, 2].flatMap((gea_p99) =>
+    atomic.all({ month: '2026-10-01', gea_p98: 2, gea_p99 }),
+  );
+  assert.deepEqual(
+    counted.map((row) => ({ ...row })),
+    rows.map((row) => ({ ...row, page_scope_total: 4, page_row_present: 1 })),
+  );
+  const range = db.prepare(
+    config.queries['facts.plan-quantity.calculation.months'].request.sql.replace(
+      ':gea_p1',
+      ':m1,:m2,:m3',
+    ),
+  );
+  const combined = range.all({
+    m1: '202609',
+    m2: '202610',
+    m3: '202611',
+    gea_p98: 20000,
+    gea_p99: 0,
+  });
+  assert.equal(combined.length, 5);
+  assert.equal(combined[0].plan_qty_total, 1000);
+  assert.deepEqual(
+    combined.slice(1).map((r) => ({ ...r })),
+    rows.map((r) => ({ ...r, stat_month: '202610', page_scope_total: 5, page_row_present: 1 })),
+  );
   assert.equal(rows[0].source_date_start, '20260928');
   assert.equal(rows[0].source_date_end, '20261103');
   assert.equal(rows[1].known_plan_qty_total, 20);
@@ -300,6 +350,12 @@ test('发货和入库累计日度计划明细，库存日报提供月初库存�
     gea_p99: 0,
   };
   const rows = [...query.all(parameters), ...query.all({ ...parameters, gea_p99: 2 })];
+  const counted = db.prepare(config.queries['facts.shipment.calculation.atomic'].request.sql);
+  const countedRows = [...counted.all(parameters), ...counted.all({ ...parameters, gea_p99: 2 })];
+  assert.deepEqual(
+    countedRows.map((row) => ({ ...row })),
+    rows.map((row) => ({ ...row, page_scope_total: 3, page_row_present: 1 })),
+  );
   assert.equal(
     db
       .prepare(config.queries['facts.shipment.count'].request.sql)
@@ -426,6 +482,48 @@ test('reported quantities retain partial NULL independently and preserve real ze
   const query = db.prepare(config.queries['facts.report'].request.sql);
   const first = query.all({ month: '2026-10-01', gea_p6: '2026-10', gea_p98: 2, gea_p99: 0 });
   const second = query.all({ month: '2026-10-01', gea_p6: '2026-10', gea_p98: 2, gea_p99: 2 });
+  const atomic = db.prepare(
+    config.queries[config.queries['facts.report'].pagination.atomicQuery].request.sql,
+  );
+  const counted = [0, 2].flatMap((gea_p99) =>
+    atomic.all({ month: '2026-10-01', gea_p6: '2026-10', gea_p98: 2, gea_p99 }),
+  );
+  assert.deepEqual(
+    counted.map((row) => ({ ...row })),
+    [...first, ...second].map((row) => ({ ...row, page_scope_total: 4, page_row_present: 1 })),
+  );
+  insert.run('2026-11-01', 'customer', '基地甲', 'A', 72, 0);
+  insert.run('2026-11-01', 'customer', '基地甲', 'B', null, 10);
+  const dual = db.prepare(config.queries['facts.report.calculation.months'].request.sql);
+  const both = {
+    month: '2026-10-01',
+    gea_p7: '2026-11-01',
+    gea_p6: '2026-10',
+    gea_p98: 10000,
+    gea_p99: 0,
+  };
+  const merged = dual.all(both);
+  const { gea_p7: following, ...scope } = both;
+  for (const month of [scope.month, following]) {
+    const matches = merged.filter((r) => r.stat_month === month);
+    assert.deepEqual(
+      matches.map(({ stat_month: _m, ...r }) => ({ ...r, page_scope_total: matches.length })),
+      atomic.all({ ...scope, month }).map((r) => ({ ...r })),
+    );
+  }
+  assert.deepEqual(
+    dual
+      .all({ ...both, month: '2026-12-01', gea_p7: '2027-01-01' })
+      .map((r) => [r.page_scope_total, r.page_row_present]),
+    [[0, null]],
+  );
+  const empty = atomic.all({ month: '2026-12-01', gea_p6: '2026-10', gea_p98: 10000, gea_p99: 0 });
+  assert.equal(empty.length, 1);
+  assert.equal(empty[0].page_scope_total, 0);
+  assert.equal(empty[0].page_row_present, null);
+  const trailing = atomic.get({ month: '2026-10-01', gea_p6: '2026-10', gea_p98: 2, gea_p99: 4 });
+  assert.equal(trailing.page_scope_total, 4);
+  assert.equal(trailing.page_row_present, null);
   assert.equal([...first, ...second].find((row) => row.material_code === 'A').sub_category, '汤圆');
   assert.equal([...first, ...second].find((row) => row.material_code === 'B').sub_category, '粽子');
   assert.equal(
@@ -519,6 +617,21 @@ test('同步提报表按月汇总两项源金额，产品资料重复不参与�
   const query = db.prepare(config.queries['facts.report-amounts'].request.sql);
   const first = query.all({ month: '2026-11-01', gea_p98: 1, gea_p99: 0 });
   const second = query.all({ month: '2026-11-01', gea_p98: 1, gea_p99: 1 });
+  for (const [index, page] of [first, second].entries())
+    checkCountedPage(
+      db,
+      'facts.report-amounts',
+      { month: '2026-11-01', gea_p98: 1, gea_p99: index },
+      page,
+      2,
+    );
+  checkCountedPage(
+    db,
+    'facts.report-amounts',
+    { month: '2026-12-01', gea_p98: 1, gea_p99: 0 },
+    [],
+    0,
+  );
   assert.deepEqual(
     [...first, ...second].map((row) => [row.material_code, row.ycplanamount, row.monthamount]),
     [
@@ -609,4 +722,103 @@ test('月下单量读取同月同基地SKU截止快照，区分来源零值和�
   );
   assert.equal(rows[0].prepped, 312);
   assert.equal(rows[0].unprepped, 792);
+});
+
+test('历史发货按实际发货日过滤，跨月、分维度、财年和发运系数分别保留缺值与零', (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(
+    'CREATE TABLE agents_scm_cust_deliv_daily_di (act_ship_date TEXT,belong_base TEXT,material_code TEXT,material_name TEXT,product_categ_name TEXT,material_group_name TEXT,act_dl_qty REAL,act_dl_qty_all REAL,income_excl_tax_local REAL)',
+  );
+  const put = db.prepare(
+    'INSERT INTO agents_scm_cust_deliv_daily_di VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  for (const [day, name, quantity, gifts, income] of [
+    ['20251130', 'A', 99, 101, 1000],
+    ['20251201', 'A', 5, 6, 2.25],
+    ['20251231', 'A', 0, 1, null],
+    ['20251231', 'B', 1, null, 0],
+    ['20260101', 'A', null, 0, 2],
+    ['20260201', 'A', 99, 101, 1000],
+  ])
+    put.run(day, '甲', '01', name, '水饺', '组', quantity, gifts, income);
+  const read = (kind, limit = 20, offset = 0) =>
+    db
+      .prepare(config.queries['facts.' + kind + '.calculation.rollup'].request.sql)
+      .all({ gea_p1: '20251201', gea_p2: '20260201', gea_p98: limit, gea_p99: offset });
+  const periods = db.prepare(
+    config.queries['facts.shipment-history.calculation.periods'].request.sql,
+  );
+  const single = db.prepare(
+    config.queries['facts.shipment-history.calculation.rollup'].request.sql,
+  );
+  for (const split of ['20251231', '20260101']) {
+    const values = { gea_p1: '20251201', gea_p2: '20260201', gea_p98: 20000, gea_p99: 0 };
+    const both = periods.all({ ...values, gea_p3: split });
+    for (const [index, part] of [{ gea_p2: split }, { gea_p1: split }].entries()) {
+      const rows = both.filter((row) => row.period_index === index);
+      assert.deepEqual(
+        rows.map(({ period_index: _period, ...row }) => ({
+          ...row,
+          page_scope_total: rows.length,
+        })),
+        single.all({ ...values, ...part }).map((row) => ({ ...row })),
+      );
+    }
+  }
+  const monthly = [...read('history', 2), ...read('history', 2, 2)];
+  assert.deepEqual(
+    monthly.map((r) => [
+      r.stat_month,
+      r.material_name,
+      r.act_dl_qty_total,
+      r.act_dl_qty_all_total,
+      r.income_excl_tax_local_total,
+      r.record_count,
+      r.page_scope_total,
+    ]),
+    [
+      ['202512', 'A', 5, 7, null, 2, 3],
+      ['202512', 'B', 1, null, 0, 1, 3],
+      ['202601', 'A', null, 0, 2, 1, 3],
+    ],
+  );
+  assert.deepEqual(
+    read('history-annual').map((r) => [
+      r.material_name,
+      r.act_dl_qty_total,
+      r.act_dl_qty_all_total,
+      r.income_excl_tax_local_total,
+    ]),
+    [
+      ['A', null, 7, null],
+      ['B', 1, null, 0],
+    ],
+  );
+  assert.deepEqual(
+    read('shipment-history').map((r) => [r.material_code, r.act_dl_qty_total, r.record_count]),
+    [['01', null, 4]],
+  );
+});
+
+test('发货、库存及年度来源的同页计数不改变业务字段、筛选、聚合和排序', () => {
+  for (const id of [
+    'facts.shipment',
+    'facts.inventory-transit',
+    'annual.capacity.detail',
+    'inventory-targets.detail',
+    'facts.inventory-movements',
+    'facts.opening-physical',
+    'annual-pool.calculation.detail',
+  ]) {
+    const original = config.queries[id];
+    const page = config.queries[original.pagination.atomicQuery];
+    assert.deepEqual(page.parameterSpec, original.parameterSpec);
+    assert.deepEqual(page.grain, original.grain);
+    assert.deepEqual(page.columns, [...original.columns, 'page_scope_total', 'page_row_present']);
+    assert.equal(
+      page.request.sql.replace(', COUNT(*) OVER() AS page_scope_total, 1 AS page_row_present', ''),
+      original.request.sql,
+    );
+  }
 });

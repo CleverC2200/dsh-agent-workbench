@@ -1,3 +1,4 @@
+import { useScopedDraft } from '../static/mps/source/source-projections.js';
 import { categoryHistoryMonths } from '../static/mps/source/category-history-periods.js';
 import { categorySourceInputs } from '../static/mps/source/category-source-inputs.js';
 import test from 'node:test';
@@ -2492,4 +2493,59 @@ test('跨年仅在缺产线时使用同版12月有效预估，不覆盖实际期
   assert.equal(solve(snapshot).rows[1].openingInventory, 70);
   shipment.rows[0].end = -5;
   assert.equal(solve(snapshot).rows[1].openingInventory, null);
+});
+
+test('展示状态变化复用已过滤的提报，跨来源排除和新提报仍立即生效', () => {
+  let cursor = 0;
+  const hooks = [];
+  const react = {
+    useMemo(make, deps) {
+      const index = cursor++;
+      if (!hooks[index] || deps.some((v, i) => !Object.is(v, hooks[index].deps[i])))
+        hooks[index] = { deps, value: make() };
+      return hooks[index].value;
+    },
+  };
+  const render = (entry) => {
+    cursor = 0;
+    return useScopedDraft(react, entry);
+  };
+  const base = {
+    id: 'A',
+    month: '2026-12',
+    report: [{ 产品编码: 'a' }, { 产品编码: 'b' }],
+    productsRead: { metadata: { excludedCodes: ['a'] } },
+  };
+  const before = render(base);
+  assert.deepEqual(before.report, [{ 产品编码: 'b' }]);
+  const display = render({ ...base, reportAmounts: {} });
+  assert.equal(display.report, before.report);
+  assert.equal(display.excludedCodes, before.excludedCodes);
+  assert.deepEqual(render({ ...base, forecast: [{ 产品编码: 'b', 大类: '粽子' }] }).report, []);
+  assert.deepEqual(render({ ...base, report: [{ 产品编码: 'c' }] }).report, [{ 产品编码: 'c' }]);
+  assert.equal(render({ ...base, productsRead: undefined }).report, base.report);
+});
+
+test('历史窗口共用月份只用首个完整来源计算，导出保留不同源值并消除重复行', () => {
+  const { source } = partialDemandFixture();
+  const first = source.historicalIndicators.periods[0].rows[0];
+  const partial = { ...first, 月发货数量: 51 };
+  const original = categorySourceInputs(source);
+  source.historicalIndicators.periods.unshift({
+    metadata: { partial: true },
+    rows: [partial, { ...partial }],
+  });
+  const input = categorySourceInputs(source);
+  assert.deepEqual(input.history, original.history);
+  assert.deepEqual(input.annual, original.annual);
+  assert.deepEqual(input.issues, original.issues);
+  const read = input.readSourceRows();
+  assert.equal(read.length, original.readSourceRows().length + 1);
+  assert.deepEqual(
+    read
+      .filter((row) => row.来源 === '历史发货' && row.月份 === first.月份 && row.产品编码 === 'A')
+      .map((row) => row.原始来源数量),
+    [51, 100],
+  );
+  assert.deepEqual(input.readSourceRows(), read);
 });

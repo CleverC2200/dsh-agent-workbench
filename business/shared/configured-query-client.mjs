@@ -205,7 +205,9 @@ export function createQueryClient(config, execute, routeExecution) {
         options.signal,
         priority ?? definition.priority ?? 0,
         definition.maxConcurrency === 1 ? 1 : concurrency,
-        ['inventory-fc', 'inventory-qll', 'inventory-aqkc'].includes(config.agentId) ||
+        ['inventory-fc', 'inventory-qll', 'inventory-aqkc', 'inventory-mps'].includes(
+          config.agentId,
+        ) ||
           (config.agentId === 'inventory-apsplan' && options.queryId.startsWith('lantern.')) ||
           (config.agentId === 'inventory-orderworkbench' &&
             (options.queryId.includes('.periods.') ||
