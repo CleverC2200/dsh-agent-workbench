@@ -1,7 +1,8 @@
-import { excludedCategory } from './relations.js';
+import { excludedCategory, readRelationSource } from './relations.js';
 import { months, normalizedMonth } from './normalized-month.js';
 export { normalizedMonth } from './normalized-month.js';
 import { createMpsQueryClient } from './mps-read.js';
+import { exceedsReadSizeLimit } from './read-size-limit.js';
 import { sourceDecimal } from './source-money.js';
 import { productRows } from './source-projections.js';
 export { productRows };
@@ -164,17 +165,13 @@ export async function readProductSnapshot(period, signal) {
   const { config, query } = client();
   const month = period.adoptedMonth;
   if (month === null) return { rows: [], raw: [], period, metadata: period };
-  const definition = config.queries['products.detail'];
-  const result = await query.readAll(
-    'products.detail',
-    { month, page_size: 5000, offset: 0 },
-    {
-      signal,
-      keyFields: definition.grain,
-      requiredColumns: definition.columns,
-      maxRows: 10000,
-      priority: productSnapshotPriority,
-    },
+  const result = await readRelationSource(
+    config,
+    query,
+    'products',
+    month,
+    signal,
+    productSnapshotPriority,
   );
   requireProductSnapshot(result, month, period.configVersion);
   period = productPeriod(period.targetMonth, month, result.configVersion);
@@ -207,6 +204,7 @@ export async function readProductPrices(signal) {
         requiredColumns: definition.columns,
         maxRows: 100000,
         priority: -1,
+        atomicPages: Boolean(config.queries[definition.pagination?.atomicQuery]),
       },
     );
     return {
@@ -245,11 +243,28 @@ export async function readCapacityAnnual(months, signal) {
     return { total: Number(raw), configVersion: result.configVersion };
   };
   const before = await count();
-  const result = await query.readAll(
-    'annual.capacity.detail',
-    { ...scope, page_size: 5000, offset: 0 },
-    { signal, keyFields: definition.grain, requiredColumns: definition.columns, maxRows: 100000 },
-  );
+  const atomic = Boolean(config.queries[definition.pagination?.atomicQuery]);
+  const readPages = (pageSize, atomicPages) =>
+    query.readAll(
+      'annual.capacity.detail',
+      { ...scope, page_size: pageSize, offset: 0 },
+      {
+        signal,
+        atomicPages,
+        keyFields: definition.grain,
+        requiredColumns: definition.columns,
+        maxRows: 100000,
+      },
+    );
+  const readComplete = (pageSize) =>
+    readPages(pageSize, atomic).catch((error) => {
+      if (signal?.aborted || !atomic || error.code !== 'INVALID_COUNT') throw error;
+      return readPages(pageSize, false);
+    });
+  const result = await readComplete(definition.parameterSpec.gea_p98.maximum).catch((error) => {
+    if (signal?.aborted || !exceedsReadSizeLimit(error)) throw error;
+    return readComplete(5000);
+  });
   const after = await count();
   if (before.configVersion !== result.configVersion || before.configVersion !== after.configVersion)
     throw Error('年度查询配置在读取期间发生变化，请重新读取');

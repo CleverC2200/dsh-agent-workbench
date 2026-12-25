@@ -112,18 +112,12 @@ export function categorySourceInputs(draft) {
       }
     }
   }
-  const raw = [
-    ...new Map(
-      [...sourceMonths.values()]
-        .flatMap((observations) => observations.flatMap(({ rows }) => rows))
-        .map((row) => [JSON.stringify(row), row]),
-    ).values(),
-  ];
-  const details = scope(raw, '历史发货', true);
-  const calculationRows = [...sourceMonths.values()].flatMap(
-    (observations) => observations.find(({ complete }) => complete)?.rows ?? [],
+  const historyWindows = [...sourceMonths.values()].map((entries) =>
+    entries.map(({ rows, complete }) => ({ rows, complete, items: scope(rows, '历史发货', true) })),
   );
-  const scoped = scope(calculationRows, '历史发货', true);
+  const scoped = historyWindows.flatMap(
+    (entries) => entries.find((entry) => entry.complete)?.items ?? [],
+  );
   const categoryInputs = scoped.filter(
     (row) =>
       row['大类'] &&
@@ -243,8 +237,16 @@ export function categorySourceInputs(draft) {
       new Set(rows.map((row) => row['产品编码'])).size === rows.length ? total(rows, '数量') : null,
     源记录数: rows.reduce((sum, row) => sum + Number(row['源记录数'] || 0), 0),
   }));
-  const sourceCategories = new Set([...details, ...annualDetails].map((row) => row['大类']));
+  const sourceCategories = new Set();
+  for (const entries of historyWindows)
+    for (const { items } of entries) for (const row of items) sourceCategories.add(row['大类']);
+  for (const row of annualDetails) sourceCategories.add(row['大类']);
   const readSourceRows = () => {
+    const byRow = new Map();
+    for (const entries of historyWindows)
+      for (const { rows, items } of entries)
+        rows.forEach((row, index) => byRow.set(JSON.stringify(row), items[index]));
+    const details = [...byRow.values()];
     const rows = [
       ...details.map((row) => {
         const annual = monthFiscal.get(JSON.stringify([row['月份'], row['大类']]));

@@ -99,6 +99,8 @@ test('reported plan details use current product mapping, retain source dimension
 });
 
 function fixture({ queryId, parameters }, records, productCodes = ['001']) {
+  if (queryId.endsWith('.calculation.rollup'))
+    return { rows: [], configVersion: 'v1', returnedColumns: config.queries[queryId].columns };
   if (queryId === 'products.detail' || queryId === 'products.count') {
     const rows = productCodes.map((code) => ({
       ...Object.fromEntries(config.queries['products.detail'].columns.map((key) => [key, null])),
@@ -503,7 +505,7 @@ test('processing uses fully paged sales-plan rates and one complete fiscal year 
     if (query.queryId === 'facts.history-annual')
       return fixture(
         query,
-        Array.from({ length: 201 }, (_, i) => ({
+        Array.from({ length: 5001 }, (_, i) => ({
           [shipment + 'belong_base']: '基地甲',
           [shipment + 'material_code']: i ? 'outside-' + i : '001',
           [shipment + 'act_dl_qty_total']: 12.25,
@@ -528,8 +530,8 @@ test('processing uses fully paged sales-plan rates and one complete fiscal year 
     const reads = calls.filter((call) => call.queryId === queryId);
     assert(reads.some((call) => call.parameters.offset === 0));
     if (queryId === 'facts.history-annual') {
-      assert(reads.some((call) => call.parameters.offset === 200));
-      assert(reads.every((call) => call.parameters.page_size === 200));
+      assert(reads.some((call) => call.parameters.offset === 5000));
+      assert(reads.every((call) => call.parameters.page_size === 5000));
     } else assert(reads.every((call) => call.parameters.page_size === 5000));
   }
   const pending = page.waitForEvent('download');
@@ -806,4 +808,184 @@ test('history diagnostics retain complete quantity coverage when only income is 
   const exportedOctober = csv.split(/\r?\n/).find((row) => row.startsWith('上一财年发货,2026-10'));
   assert.equal([...exportedOctober.matchAll(/不含税收入未提供/g)].length, 1);
   assert.equal([...exportedOctober.matchAll(/来源字段缺项保留/g)].length, 1);
+});
+
+test('月度历史有慢页时继续读取其他月份，大页超限只从缺页处降档', async (t) => {
+  const slow = Promise.withResolvers();
+  t.after(() => slow.resolve());
+  const requests = [];
+  const { frame } = await mpsPage(
+    t,
+    config,
+    async (query) => {
+      if (query.queryId !== 'facts.history') return fixture(query);
+      const { month, offset, page_size } = query.parameters;
+      requests.push([month, offset, page_size]);
+      if (month === '2026-05-01') await slow.promise;
+      if (month !== '2026-04-01') return fixture(query);
+      if (offset && page_size > 200) throw Error('GEA_MCP_RESPONSE_TOO_LARGE');
+      return fixture(
+        query,
+        Array.from({ length: 3001 }, (_, i) => ({
+          [shipment + 'belong_base']: '基地甲',
+          [shipment + 'material_code']: String(i),
+          [shipment + 'act_dl_qty_total']: 1,
+        })),
+      );
+    },
+    { ...november, optimizedPaging: true },
+  );
+  await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+  await expect.poll(() => requests.some(([month]) => month === '2026-05-01')).toBe(true);
+  await expect.poll(() => requests.some(([month]) => month === '2026-01-01')).toBe(true);
+  slow.resolve();
+  await expect(frame.getByRole('button', { name: '下载当前范围需求', exact: true })).toBeEnabled();
+  assert.deepEqual(
+    requests.filter(([month]) => month === '2026-04-01').map(([, ...page]) => page),
+    [
+      [0, 3000],
+      [3000, 3000],
+      [3000, 2500],
+      [3000, 500],
+      [3000, 200],
+    ],
+  );
+});
+
+test('加工复用同一版本成功读取的同期发货，切换版本后重新读取', async (t) => {
+  const { frame, calls } = await mpsPage(
+    t,
+    config,
+    (query) => {
+      const result = fixture(query);
+      if (query.queryId === 'facts.history') {
+        result.dataStatus = 'ok';
+        result.warnings = [];
+      }
+      return result;
+    },
+    november,
+  );
+  const source = frame.getByRole('region', { name: '历史同期发货' });
+  const count = () =>
+    calls.filter(
+      ({ queryId, parameters }) =>
+        queryId === 'facts.history' && parameters.month === previousYearMonth,
+    ).length;
+  const openProcess = async () => {
+    await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+    await expect(
+      frame.getByRole('button', { name: '下载当前范围需求', exact: true }),
+    ).toBeEnabled();
+  };
+  await source.scrollIntoViewIfNeeded();
+  await expect.poll(count).toBe(1);
+  await expect(source.getByRole('button', { name: '同步', exact: true })).toBeEnabled();
+  await openProcess();
+  assert.equal(count(), 1);
+  await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
+  const dialog = frame.getByRole('dialog', { name: '新建评估版本' });
+  await dialog.getByLabel('评估月份', { exact: true }).fill('2026-11');
+  await dialog.getByRole('button', { name: '创建本地版本', exact: true }).click();
+  await openProcess();
+  await expect.poll(count).toBe(2);
+});
+
+test('连续三月共用月粒度查询，跨年保留同一业务键，缺月与不明告警回退逐月核对', async (t) => {
+  const batchId = 'facts.history.calculation.months';
+  const requested = [];
+  const singles = [];
+  const { frame } = await mpsPage(
+    t,
+    config,
+    (query) => {
+      const { queryId, parameters } = query;
+      if (queryId === 'facts.history') singles.push(parameters.month);
+      if (queryId !== batchId) return fixture(query);
+      const { start, end } = parameters;
+      requested.push([start, end]);
+      const months = [];
+      for (
+        const d = new Date(start);
+        d.toISOString().slice(0, 10) <= end;
+        d.setUTCMonth(d.getUTCMonth() + 1)
+      )
+        months.push(d.toISOString().slice(0, 10));
+      const entries = months
+        .filter((m) => m !== '2026-03-01')
+        .map((m) => ({
+          [shipment + 'shipment_date.month']: m + 'T00:00:00.000',
+          [shipment + 'belong_base']: '基地甲',
+          [shipment + 'material_code']: '001',
+          [shipment + 'act_dl_qty_total']: Number(m.slice(5, 7)),
+          [shipment + 'act_dl_qty_all_total']: 0,
+          [shipment + 'income_excl_tax_local_total']: null,
+        }));
+      const result = fixture(query, entries);
+      if (months.includes('2025-06-01')) result.warnings = [{ code: 'UNKNOWN' }];
+      return result;
+    },
+    { time: '2026-12-25T12:00:00+08:00', optimizedPaging: true },
+  );
+  await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+  await expect(frame.getByRole('button', { name: '下载当前范围需求', exact: true })).toBeEnabled();
+  assert(
+    requested.some(([start, end]) => start.slice(0, 4) !== end.slice(0, 4)),
+    JSON.stringify(requested),
+  );
+  assert(singles.includes('2026-03-01'));
+  assert(singles.includes('2025-06-01'));
+  assert(!singles.includes('2026-02-01'));
+  assert(!singles.includes('2025-12-01'));
+});
+
+test('受控发货汇总保留同产品不同名称、含赠品零值及独立收入缺项，拒绝重复键和错误总数', async (t) => {
+  const id = 'facts.history.calculation.rollup';
+  let mode = 'ready';
+  const { frame, calls } = await mpsPage(
+    t,
+    config,
+    (query) => {
+      if (
+        query.queryId !== id ||
+        query.parameters.start !== '20251101' ||
+        query.parameters.end_exclusive !== '20251201'
+      )
+        return fixture(query);
+      const rows = ['A', 'B'].map((name, index) => ({
+        stat_month: '202511',
+        belong_base: '基地甲',
+        material_code: '001',
+        material_name: mode === 'duplicate' ? 'A' : name,
+        product_categ_name: '汤圆',
+        material_group_name: '组甲',
+        act_dl_qty_total: index ? 7 : 0,
+        act_dl_qty_all_total: 0,
+        income_excl_tax_local_total: index ? 0 : null,
+        record_count: 2,
+        page_row_present: 1,
+        page_scope_total: mode === 'short' ? 3 : 2,
+      }));
+      return { rows, configVersion: 'v1', returnedColumns: config.queries[id].columns };
+    },
+    { ...november, optimizedPaging: true },
+  );
+  const history = frame.getByRole('region', { name: '历史同期发货', exact: true });
+  await history.scrollIntoViewIfNeeded();
+  await expect(history.getByText('业务来源', { exact: true })).toBeVisible();
+  const help = history.getByRole('button', { name: '口径说明', exact: true });
+  await help.click();
+  await expect(
+    history.getByRole('region', { name: '历史同期发货 · 口径说明', exact: true }),
+  ).toContainText('发货数量：7件；含赠品数量：0件；不含税收入：未提供');
+  await help.press('Escape');
+  assert(!calls.some((q) => q.queryId === 'facts.history' && q.parameters.month === '2025-11-01'));
+  for (const [scenario, reason] of [
+    ['duplicate', '重复业务键'],
+    ['short', '分页行数与同一查询的总数不一致'],
+  ]) {
+    mode = scenario;
+    await history.getByRole('button', { name: '同步', exact: true }).click();
+    await expect(history.getByRole('alert')).toContainText(reason);
+  }
 });

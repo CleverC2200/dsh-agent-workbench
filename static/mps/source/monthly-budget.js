@@ -96,11 +96,15 @@ export function monthlyBudgetBreakdown(details, company) {
   };
 }
 
-export function useMonthlyBudget(react, view, scope, month, catalogMonth) {
-  const [stored, setStored] = useStepViewField(react, view, 'salesBudgetRead', null);
-  const [attempt, setAttempt] = react.useState(0);
-  const current = stored?.scope === scope ? stored : null;
+export function monthlyBudgetScope(draft, month, catalogMonth, generation) {
+  return JSON.stringify([draft.id, draft.month, month, catalogMonth, generation]);
+}
+export function useMonthlyBudgetRead(react, view, active, scope, month, catalogMonth) {
+  const [attempt] = useStepViewField(react, view, 'salesBudgetAttempt', 0);
   react.useEffect(() => {
+    if (!active) return;
+    const stored = view.get().salesBudgetRead;
+    const current = stored?.scope === scope ? stored : null;
     if (current?.company.status === 'ready' && current.details.status === 'ready') return;
     const controller = new AbortController();
     const stop = cancelOnSourceReset(() => controller.abort());
@@ -109,10 +113,11 @@ export function useMonthlyBudget(react, view, scope, month, catalogMonth) {
       company: current?.company.status === 'ready' ? current.company : status('loading'),
       details: current?.details.status === 'ready' ? current.details : status('loading'),
     };
-    setStored(next);
+    view.update({ salesBudgetRead: next });
     const update = (part, result) => {
-      if (!controller.signal.aborted)
-        setStored((state) => (state?.scope === scope ? { ...state, [part]: result } : state));
+      const state = view.get().salesBudgetRead;
+      if (!controller.signal.aborted && state?.scope === scope)
+        view.update({ salesBudgetRead: { ...state, [part]: result } });
     };
     const read = async () => {
       const element = document.getElementById('agent-sql-config');
@@ -138,14 +143,16 @@ export function useMonthlyBudget(react, view, scope, month, catalogMonth) {
       if (next.company.status === 'loading')
         void readPart('company', async () => {
           const { rows } = await client.read(
-            'page.budget-performance',
+            config.queries['budget-company.calculation.summary']
+              ? 'budget-company.calculation.summary'
+              : 'page.budget-performance',
             {
               ...period,
               end_month_exclusive: period.end_exclusive.slice(0, 6),
               page_size: 1,
               offset: 0,
             },
-            { signal, requiredColumns: companyFields },
+            { signal, priority: 5, requiredColumns: companyFields },
           );
           const row =
             rows.length === 1 &&
@@ -186,7 +193,12 @@ export function useMonthlyBudget(react, view, scope, month, catalogMonth) {
           update(part, { status: 'error', error: error.message });
     });
     return stop;
-  }, [scope, attempt]);
+  }, [active, view, scope, attempt, month, catalogMonth]);
+}
+export function useMonthlyBudget(react, view, scope) {
+  const [stored] = useStepViewField(react, view, 'salesBudgetRead', null);
+  const [, setAttempt] = useStepViewField(react, view, 'salesBudgetAttempt', 0);
+  const current = stored?.scope === scope ? stored : null;
   return {
     company: current?.company,
     details: current?.details,

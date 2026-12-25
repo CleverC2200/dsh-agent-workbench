@@ -46,18 +46,37 @@ export function matchesEvaluationInputs(saved, draft) {
   }
 }
 
-export function useMpsEvaluation(react, view, draft, scopeGeneration, active) {
+export function useMpsEvaluation(react, view, draft, scopeGeneration, active, prepare = false) {
   const scope = JSON.stringify([scopeGeneration, draft.id, draft.month]);
   const version = { id: draft.id, month: draft.month };
   const activeScope = react.useRef(scope);
   activeScope.current = scope;
   const [state, setState] = react.useState(null);
   const current = state?.scope === scope ? state : null;
-  const loading = active && !current && view.hasEvaluationStorage();
+  const pending = react.useRef(null);
+  const available = !current && (prepare || active) && view.hasEvaluationStorage();
+  const loading = active && available;
   react.useEffect(() => {
-    if (!loading) return;
+    if (!available) {
+      pending.current = null;
+      return;
+    }
+    const read = () => view.evaluationRequest({ operation: 'read', version });
+    if (!active) {
+      const request = read();
+      pending.current = { scope, view, request };
+      const discard = () => {
+        if (pending.current?.request === request) pending.current = null;
+      };
+      void request.catch(discard);
+      const expiry = setTimeout(discard, 10000);
+      return () => clearTimeout(expiry);
+    }
+    const prepared = pending.current;
+    pending.current = null;
+    const request = prepared?.scope === scope && prepared.view === view ? prepared.request : read();
     let reading = true;
-    void view.evaluationRequest({ operation: 'read', version }).then(
+    void request.then(
       (snapshot) => {
         if (!reading) return;
         const report = snapshot?.result.plan.capacityReport;
@@ -94,7 +113,7 @@ export function useMpsEvaluation(react, view, draft, scopeGeneration, active) {
     return () => {
       reading = false;
     };
-  }, [scope, view, loading]);
+  }, [scope, view, available, active]);
   const save = async (evaluation) => {
     let error;
     try {

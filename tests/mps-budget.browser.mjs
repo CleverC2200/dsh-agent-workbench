@@ -130,6 +130,11 @@ test('a late previous-version budget cannot populate the newly selected month', 
   await expect
     .poll(() => calls.some((row) => row.queryId === 'page.budget-performance'))
     .toBe(true);
+  const loading = frame
+    .getByRole('table', { name: '大类需求总表', exact: true })
+    .locator('tbody tr')
+    .first();
+  await expect(loading.locator('td').filter({ hasText: '读取中…' })).not.toHaveCount(0);
   await openProcess(frame, '2027-01');
   const summary = frame.getByRole('table', { name: '大类需求总表', exact: true });
   await expect(summary).toContainText('25.00%');

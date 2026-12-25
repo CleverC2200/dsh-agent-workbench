@@ -361,10 +361,10 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         donor.transferOut += item.quantity;
         donorPairs.set(key, donor);
       }
-      const orderedDemandRows = sortBusinessRows(rows);
-      const physicalRows = donorPairs.size
-        ? sortBusinessRows([...rows, ...donorPairs.values()])
-        : orderedDemandRows;
+      const physicalRows = sortBusinessRows([...rows, ...donorPairs.values()]);
+      const orderedDemandRows = donorPairs.size
+        ? physicalRows.filter((row) => demandKeys.has(rowKey(row)))
+        : physicalRows;
       const scopedIssues = (plan.reportIssues ?? []).filter((row) => demandKeys.has(rowKey(row)));
       const prepared = {
         scopedIssues,
@@ -426,11 +426,10 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
     ]);
     const { issues, issueKinds, issuesByRow, reportGroups } = react.useMemo(() => {
       if (filteredPlans.has(reportRows)) return filteredPlans.get(reportRows);
-      const visibleKeys = new Set(demandRows.map((row) => rowKeys.get(row)));
       const issues =
         demandRows === orderedDemandRows
           ? scopedIssues
-          : [...visibleKeys]
+          : [...new Set(demandRows.map((row) => rowKeys.get(row)))]
               .flatMap((key) => issuesByKey.get(key) ?? [])
               .sort((left, right) => issueOrder.get(left) - issueOrder.get(right));
       const issueKinds = [

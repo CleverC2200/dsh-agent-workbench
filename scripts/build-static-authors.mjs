@@ -1,3 +1,4 @@
+import { companyBudgetSummary } from './mps-budget-summary.mjs';
 import { readFile, writeFile, cp, mkdir } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -25,7 +26,9 @@ const mpsConfig = JSON.parse(
 const apsConfig = JSON.parse(
   await readFile(new URL('../business/inventory-apsplan/sql.config.json', import.meta.url), 'utf8'),
 );
-mpsConfig.queries['page.budget-performance'] = apsConfig.queries['page.budget-performance'];
+const companyBudget = apsConfig.queries['page.budget-performance'];
+mpsConfig.queries['page.budget-performance'] = companyBudget;
+mpsConfig.queries['budget-company.calculation.summary'] = companyBudgetSummary(companyBudget);
 mpsConfig.budgetMissingValuePolicy = apsConfig.missingValuePolicy;
 await writeFile(new URL('mps/sql.config.json', outputs), JSON.stringify(mpsConfig, null, 2) + '\n');
 for (const page of ['category', 'mps']) {
