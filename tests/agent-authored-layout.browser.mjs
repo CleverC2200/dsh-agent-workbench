@@ -3976,6 +3976,17 @@ for (const dimension of ['品类维度', '基地维度'])
               ))
           )
             row.item = '测试品项';
+          if (query.queryId === 'drill.product.production')
+            Object.assign(row, {
+              planned: 100,
+              actual: 98,
+              known_planned: 100,
+              known_actual: 98,
+              valid_records: 1,
+              records: 1,
+              invalid: 0,
+              source_basis: 'MES_QUANTITY',
+            });
           if (query.parameters.product_items_enabled) row.material = '测试物料组';
         });
         return result;
@@ -4058,6 +4069,9 @@ for (const dimension of ['品类维度', '基地维度'])
       await expect(
         table.locator('.material-level').filter({ hasText: '测试物料组' }).first(),
       ).toBeVisible();
+      await expect(
+        table.locator('.material-level').filter({ hasText: '测试物料组' }).first(),
+      ).toContainText('98.00%');
       await expect(item).toHaveAttribute('aria-busy', 'true');
       await expect(item.locator('.category-drill-toggle')).toBeFocused();
       const tabs = frame.locator(base ? '#base' : '#category-operations');
@@ -4233,5 +4247,249 @@ test('APS 汤圆生产规划按基地选版，展开和切换时保留正确维�
   await expect(table.getByRole('button', { name: '展开华东', exact: true })).toBeVisible();
   await tab('品类维度');
   await expect(table.getByRole('row', { name: /^汇总/ })).toContainText('20.00');
+  assert.deepEqual(errors, []);
+});
+
+test('汤圆洞察等数据就绪再生成，保留并列、汇总和覆盖范围，展开不重复请求', async (t) => {
+  const province = Promise.withResolvers();
+  const summary = Promise.withResolvers();
+  t.after(() => {
+    province.resolve();
+    summary.resolve();
+  });
+  const { frame, page, calls, insightCalls, errors } = await mount(
+    t,
+    'apsplan',
+    1280,
+    async ({ queryId }, result) => {
+      if (queryId === 'lantern.budget')
+        Object.assign(result.rows[0], { month: '202610', actual: 80000, budget: 100000 });
+      if (queryId === 'lantern.province-budget') {
+        await province.promise;
+        result.rows = ['甲省区', '乙省区', '丙省区'].map((name, index) => ({
+          ...result.rows[0],
+          month: '202610',
+          province: name,
+          actual: index === 2 ? 100 : 50,
+          budget: 100,
+        }));
+      }
+      if (queryId === 'lantern.accuracy')
+        Object.assign(result.rows[0], {
+          province: '甲省区',
+          shipped_qty: 0,
+          submitted_plan_qty: 100,
+          missing_ship_plan: 0,
+        });
+      if (queryId === 'lantern.amendment')
+        Object.assign(result.rows[0], {
+          province: '贵阳分仓',
+          numerator: 4,
+          denominator: 100,
+          invalid: 0,
+          unknown_quantity: 0,
+        });
+      if (queryId === 'lantern.open-orders-stock-date')
+        Object.assign(result.rows[0], { day: '20261019' });
+      if (queryId === 'lantern.open-orders')
+        Object.assign(result.rows[0], { open_qty: 12000, shortage_qty: 2000, invalid: 0 });
+      return result;
+    },
+    async () => {
+      await summary.promise;
+      return { answer: '**综合小结**\n先核对两个预算达成率并列最低的省区。' };
+    },
+  );
+  await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
+  const panel = frame.getByRole('region', { name: '汤圆指标分析' });
+  const toggle = panel.getByRole('button');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel).toContainText('正在读取指标');
+  await expect(panel).not.toContainText('暂无');
+  assert.equal(insightCalls.length, 0);
+  province.resolve();
+  await expect.poll(() => insightCalls.length).toBe(1);
+  const evidence = insightCalls[0].evidence;
+  const budget = evidence.rankings.find((entry) => entry.name === '销售预算达成率');
+  assert.equal(budget.coverage, 3);
+  assert.equal(budget.value, '50.00%');
+  assert.match(budget.area, /甲省区/);
+  assert.match(budget.area, /乙省区/);
+  assert.equal(evidence.totals.find((entry) => entry.name === '销售预算达成率').value, '80.00%');
+  assert.equal(evidence.totals.find((entry) => entry.name === '未开订单量').value, '1.20万件');
+  assert.equal(
+    evidence.rankings.some((entry) => entry.name.startsWith('未开订单')),
+    false,
+  );
+  await expect(panel).toContainText('正在生成');
+  await expect(panel).toContainText('0.00%');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  summary.resolve();
+  await toggle.click();
+  await expect(panel).toContainText('先核对两个预算达成率并列最低的省区。');
+  await expect(panel).not.toContainText('**');
+  await expect(panel).not.toContainText('仅1条');
+  await page.setViewportSize({ width: 412, height: 900 });
+  await expect.poll(() => panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  assert.equal(insightCalls.length, 1);
+  assert.equal(calls.filter(({ queryId }) => queryId === 'lantern.province-budget').length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('汤圆分析切换模块忽略迟到的销售小结，生产部分失败仍展示有效指标', async (t) => {
+  const late = Promise.withResolvers();
+  t.after(() => late.resolve());
+  const { frame, insightCalls, errors } = await mount(
+    t,
+    'apsplan',
+    1280,
+    ({ queryId }, result) => {
+      if (queryId === 'lantern.budget')
+        Object.assign(result.rows[0], { month: '202610', actual: 80000, budget: 100000 });
+      if (queryId === 'lantern.production')
+        return { failure: { code: 'GEA_SQL_PERMISSION_DENIED', message: '当前账号暂无数据权限' } };
+      if (queryId === 'lantern.planning')
+        result.rows = ['华东', '华南'].map((base, index) => ({
+          ...result.rows[0],
+          base,
+          adjusted_plan_qty: 100,
+          use_adjusted: 1,
+          inbound_qty: index ? 110 : 90,
+          invalid: 0,
+        }));
+      return result;
+    },
+    async ({ evidence }) => {
+      if (evidence.module === 'sales') {
+        await late.promise;
+        return { answer: '旧销售小结' };
+      }
+      return { answer: '两基地规划达成率偏离幅度相同。' };
+    },
+  );
+  await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
+  await expect.poll(() => insightCalls.length).toBe(1);
+  const dashboard = frame.locator('.lantern-dashboard');
+  await dashboard.getByRole('tab', { name: '生产供应链', exact: true }).click();
+  const panel = dashboard.getByRole('region', { name: '汤圆指标分析' });
+  await expect(panel).toContainText('两基地规划达成率偏离幅度相同。');
+  late.resolve();
+  await expect(panel).toContainText('读取失败');
+  await expect(panel).toContainText('90.00%');
+  await expect(panel).toContainText('110.00%');
+  await expect(panel).not.toContainText('旧销售小结');
+  assert.deepEqual(
+    insightCalls.map(({ evidence }) => evidence.module),
+    ['sales', 'production'],
+  );
+  assert.deepEqual(errors, []);
+});
+
+test('汤圆洞察全部缺数不发起分析，刷新后只用新数据且忽略旧模板', async (t) => {
+  let available = false;
+  const { frame, page, insightCalls, errors } = await mount(
+    t,
+    'apsplan',
+    1280,
+    ({ queryId }, result) => {
+      if (!queryId.startsWith('lantern.')) return result;
+      if (available && queryId === 'lantern.province-budget') {
+        Object.assign(result.rows[0], {
+          month: '202610',
+          province: '甲省区',
+          budget: 100,
+          actual: 75,
+        });
+        return result;
+      }
+      return { ...result, rows: [] };
+    },
+    async () => ({ answer: '**总量** 总量无法核对 **结构分析** 仅有1条记录' }),
+  );
+  await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
+  const dashboard = frame.locator('.lantern-dashboard');
+  const panel = dashboard.getByRole('region', { name: '汤圆指标分析' });
+  await expect(panel).toContainText('当前没有可用于分析的指标');
+  assert.equal(insightCalls.length, 0);
+  available = true;
+  await page.clock.setFixedTime(new Date('2026-10-20T04:00:01Z'));
+  await dashboard.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(panel).toContainText('综合小结暂不可用');
+  await expect(panel).toContainText('75.00%');
+  await expect(panel).not.toContainText('结构分析');
+  assert.equal(insightCalls.length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('汤圆销售提报按同期截止日下钻，保留零值并可查看未匹配销售组', async (t) => {
+  const { frame, errors, calls } = await mount(
+    t,
+    'apsplan',
+    1280,
+    ({ queryId, parameters }, result) => {
+      if (queryId === 'lantern.sales-org-accuracy.count')
+        return { ...result, rows: [{ total: 3 }] };
+      if (queryId === 'lantern.product-directory')
+        return {
+          ...result,
+          rows: [
+            { ...result.rows[0], sku: 'TY01', product_class: '基础', material_name: '汤圆甲' },
+          ],
+        };
+      if (
+        ![
+          'lantern.accuracy',
+          'lantern.sales-org-accuracy',
+          'lantern.sales-org-sku-accuracy',
+        ].includes(queryId)
+      )
+        return result;
+      const row = {
+        ...result.rows[0],
+        month: parameters.start_month,
+        region: '华东经销大区',
+        province: '上海',
+        sales_group: 'G01',
+        sales_group_name: '上海组',
+        sku: 'TY01',
+        category: '汤圆',
+        shipped_qty: { '2026-09-01': 30, '2025-10-01': 74 }[parameters.start_month] ?? 99,
+        submitted_plan_qty: 100,
+        missing_ship_plan: 0,
+      };
+      if (queryId !== 'lantern.sales-org-accuracy') return { ...result, rows: [row] };
+      return {
+        ...result,
+        rows: [
+          row,
+          { ...row, sales_group: 'G02', sales_group_name: '零发货组', shipped_qty: 0 },
+          {
+            ...row,
+            sales_group: '未编码·虚拟销售组10',
+            sales_group_name: '虚拟销售组10',
+            shipped_qty: null,
+            missing_ship_plan: 0,
+          },
+        ],
+      };
+    },
+  );
+  await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
+  const d = frame.locator('.lantern-dashboard');
+  const table = d.getByRole('table', { name: '销售组织明细' });
+  await d.getByRole('tab', { name: '销售提报达成率', exact: true }).click();
+  for (const label of ['华东经销大区', '上海', '上海组', '基础'])
+    await table.getByRole('button', { name: '展开' + label, exact: true }).click({ timeout: 5000 });
+  const sku = table.getByRole('row', { name: /TY01/ });
+  for (const value of ['99.00%', '30.00%', '74.00%']) await expect(sku).toContainText(value);
+  const ends = calls
+    .filter((c) => c.queryId === 'lantern.sales-org-sku-accuracy')
+    .map((c) => c.parameters.end_exclusive);
+  assert.ok(ends.includes('20260920') && ends.includes('20251020'), JSON.stringify(ends));
+  await expect(table.getByRole('row', { name: /零发货组/ })).toContainText('0.00%');
+  await expect(table).not.toContainText('虚拟销售组10');
+  await d.getByRole('checkbox', { name: '显示无数据行' }).check();
+  await expect(table.getByRole('row', { name: /虚拟销售组10/ })).toContainText('未匹配销售组');
   assert.deepEqual(errors, []);
 });

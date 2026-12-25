@@ -344,6 +344,18 @@ class BudgetPerformanceSqlTests(unittest.TestCase):
         self.assertEqual([(row['sku'], row['actual'], row['budget']) for row in sku],
                          [('S1', 80, 200)])
         self.assertEqual(self.read('lantern.sales-org-sku-budget.count', **scope), [{'total': 1}])
+        self.db.executemany("""INSERT INTO agents_scm_cust_plan_order_analysis_d
+                             VALUES ('202610','2026-10-20',?,'S1',?,'大区甲','省区乙',?,?)""",
+                            [('B', 30, '', '虚拟组一'), ('C', 40, '  ', '虚拟组二')])
+        for query in ('lantern.sales-org-budget', 'drill.organization.sales-budget-groups'):
+            rows = self.read(query)
+            missing = {r['sales_group']: r['budget'] for r in rows if r['sales_group'] != '101'}
+            self.assertEqual(missing, {'未编码·虚拟组一': 30, '未编码·虚拟组二': 40})
+            self.assertEqual(self.read(query + '.count'), [{'total': len(rows)}])
+        scope['org_sales_group'] = '未编码·虚拟组一'
+        self.assertEqual([(r['sku'], r['budget']) for r in self.read('lantern.sales-org-sku-budget', **scope)],
+                         [('S1', 30)])
+
 
     def test_daily_income_does_not_multiply_budget_and_cutoff_excludes_future(self):
         row = self.read('page.budget-performance')[0]
