@@ -7,6 +7,7 @@ import { combineWarnings } from './detection-record-view.js';
 import { openWarningDetail } from './warning-detail.js';
 import { openAlertManagement } from './monitor-management.js';
 import './monitor-management.css';
+import { EmptyRowsToggle } from './empty-rows-toggle';
 import { DrillPage } from './drill-page';
 import { DrillBranchLoading } from './drill-branch-loading';
 import { QueryErrors } from '../../../shared/query-errors';
@@ -5700,7 +5701,9 @@ export default function Home({
     return drillStatisticType(name) === '快照指标' ? stockSnapshotPeriod(name) : periodMeta.current;
   };
   const budgetMissingNote = liveMetricNotes['销售预算达成率']?.detail;
-  const visibleSalesOrgs = useMemo(() => {
+  const [showEmptySalesOrgs, setShowEmptySalesOrgs] = useState(false);
+  const [showEmptyMaterials, setShowEmptyMaterials] = useState(false);
+  const sourceSalesOrgs = useMemo(() => {
     if (!liveData) return salesOrgHierarchy;
     const regions: typeof salesOrgHierarchy = [];
     const add = (nodes: typeof salesOrgHierarchy, name: string) => {
@@ -5726,12 +5729,87 @@ export default function Home({
           add((parent.children ??= []), row.sales_group);
       }
     }
-    if (!regions.length) return salesOrgHierarchy;
-    for (const region of salesOrgHierarchy) {
-      if (!regions.some((node) => node.name === region.name)) regions.push(region);
-    }
     return regions;
   }, [liveData, live.data]);
+  const salesIncomePaths = useMemo(() => {
+    const paths = new Set<string>();
+    const income = live.data?.sections.find((section) => section.id === 'finance');
+    if (income?.status === 'ready') {
+      for (const row of income.rows) {
+        if (!Number.isFinite(row.actual) || !row.region) continue;
+        const parts = [row.region, row.province, row.sales_group].filter(Boolean);
+        for (let i = 1; i <= parts.length; i++) paths.add(parts.slice(0, i).join(' / '));
+      }
+    }
+    return paths;
+  }, [live.data]);
+  const salesOrgMetrics = React.useCallback(
+    (path: string) => {
+      if (!liveData) return demoSalesOrgMetrics(path);
+      const [region, second, third] = path.split(' / ');
+      const parent = sourceSalesOrgs.find((node) => node.name === region);
+      const child = parent?.children?.find((node) => node.name === second);
+      const scope = {
+        region,
+        province: child?.children?.length ? second : undefined,
+        sales_group: third ?? (second && !child?.children?.length ? second : undefined),
+      };
+      const values = scopedLiveValues(scope),
+        comparison = values.__comparison;
+      return {
+        budget: values['销售预算达成率'],
+        reporting: values['销售提报准确率'],
+        sales: salesIncomePaths.has(path) ? values.__sales : NaN,
+        budgetPrevious: comparison['销售预算达成率'].previous,
+        reportingPrevious: comparison['销售提报准确率'].previous,
+      };
+    },
+    [liveData, sourceSalesOrgs, scopedLiveValues, salesIncomePaths],
+  );
+  const salesBranches = useMemo(() => {
+    if (!liveData || analysisScope !== 'sales' || showEmptySalesOrgs)
+      return { overview: sourceSalesOrgs, detail: sourceSalesOrgs };
+    const project = (tab: SalesMetricTab) => {
+      const visit = (nodes: typeof salesOrgHierarchy, parent = ''): typeof salesOrgHierarchy =>
+        nodes.flatMap((node) => {
+          const path = parent ? `${parent} / ${node.name}` : node.name;
+          const children = node.children && visit(node.children, path);
+          const values = salesOrgMetrics(path);
+          const visible =
+            tab === 'overview'
+              ? Number.isFinite(values.budget) ||
+                Number.isFinite(values.reporting) ||
+                Number.isFinite(values.sales)
+              : Number.isFinite(values[tab]);
+          const selected =
+            !parent &&
+            tab !== 'overview' &&
+            node.name === selectedSalesOrg &&
+            (Number.isFinite(values.budget) || Number.isFinite(values.reporting));
+          return visible || selected || children?.length ? [{ ...node, children }] : [];
+        });
+      return visit(sourceSalesOrgs);
+    };
+    const overview = project('overview');
+    const detail = salesMetricTab === 'overview' ? overview : project(salesMetricTab);
+    return { overview, detail };
+  }, [
+    analysisScope,
+    liveData,
+    salesMetricTab,
+    salesOrgMetrics,
+    selectedSalesOrg,
+    showEmptySalesOrgs,
+    sourceSalesOrgs,
+  ]);
+  const visibleSalesOrgs = salesBranches.overview;
+  const salesCards =
+    !liveData || showEmptySalesOrgs
+      ? visibleSalesOrgs
+      : visibleSalesOrgs.filter((region) => {
+          const values = salesOrgMetrics(region.name);
+          return Number.isFinite(values.budget) || Number.isFinite(values.reporting);
+        });
   const visibleSalesCounts =
     visibleSalesOrgs === salesOrgHierarchy
       ? salesOrgCounts
@@ -5739,31 +5817,11 @@ export default function Home({
           regions: visibleSalesOrgs.length,
           provinces: visibleSalesOrgs
             .flatMap((region) => region.children ?? [])
-            .filter((child) => child.children?.length).length,
+            .filter((child) => child.children).length,
           teams: visibleSalesOrgs
             .flatMap((region) => region.children ?? [])
-            .reduce((total, child) => total + (child.children?.length || 1), 0),
+            .reduce((total, child) => total + (child.children?.length ?? 1), 0),
         };
-  const salesOrgMetrics = (path: string) => {
-    if (!liveData) return demoSalesOrgMetrics(path);
-    const [region, second, third] = path.split(' / ');
-    const parent = visibleSalesOrgs.find((node) => node.name === region);
-    const child = parent?.children?.find((node) => node.name === second);
-    const scope = {
-      region,
-      province: child?.children?.length ? second : undefined,
-      sales_group: third ?? (second && !child?.children?.length ? second : undefined),
-    };
-    const values = scopedLiveValues(scope),
-      comparison = values.__comparison;
-    return {
-      budget: values['销售预算达成率'],
-      reporting: values['销售提报准确率'],
-      sales: values.__sales,
-      budgetPrevious: comparison['销售预算达成率'].previous,
-      reportingPrevious: comparison['销售提报准确率'].previous,
-    };
-  };
   const adjustedStockValue = (base: string, index: number) =>
     liveData ? NaN : demoAdjustedStockValue(base, index);
   const activeComparison = liveData
@@ -6494,6 +6552,57 @@ export default function Home({
     );
     scrollToDashboardList(`sales-org-row-${stableMetricSeed(region)}`, 'center');
   };
+  const salesMissingReason = (region: string, metric: 'budget' | 'reporting') => {
+    const name = metric === 'budget' ? '销售预算达成率' : '销售提报准确率';
+    if (live.sourcePending?.current?.some((source) => metricSources[name].includes(source)))
+      return '读取中';
+    const fallback = metricMissingText(name, live.data);
+    if (fallback !== '无数据') return fallback;
+    const source = live.data?.sections.find(
+      (section) => section.id === (metric === 'budget' ? 'sales-budget' : 'sales-accuracy'),
+    );
+    const [area, province, team] = region.split(' / ');
+    const matches = (row: Record<string, unknown>) =>
+      row.region === area &&
+      (!province || row.province === province) &&
+      (!team || row.sales_group === team);
+    const rows = source?.rows.filter(matches) ?? [];
+    if (metric === 'budget') {
+      if (!rows.some((row) => typeof row.budget === 'number' && row.budget > 0))
+        return '无有效预算';
+      const finance = live.data?.sections.find((section) => section.id === 'finance');
+      if (!finance?.rows.some((row) => matches(row) && Number.isFinite(row.actual)))
+        return '缺销售实绩';
+    } else if (
+      ['initial_plan', 'adjusted_plan'].some(
+        (field) => !rows.some((row) => typeof row[field] === 'number' && row[field] > 0),
+      )
+    )
+      return '无有效提报计划';
+    return '计算依据不足';
+  };
+  const salesEmptyText = (tab: SalesMetricTab) => {
+    const names =
+      tab === 'overview'
+        ? ['销售预算达成率', '销售提报准确率']
+        : [tab === 'budget' ? '销售预算达成率' : '销售提报准确率'];
+    if (
+      names.some(
+        (name) =>
+          live.sourcePending?.current?.some((source) => metricSources[name].includes(source)) ||
+          metricMissingText(name, live.data) === '读取中',
+      ) ||
+      (!live.data && live.busy)
+    )
+      return '正在读取销售组织明细';
+    if (names.some(metricReadFailed) || (live.error && !live.data))
+      return '销售组织明细读取失败，请刷新重试';
+    if (names.every((name) => metricMissingText(name, live.data) === '当前周期无可用口径'))
+      return '当前周期不支持销售组织指标';
+    return tab === 'overview'
+      ? '当前范围内暂无可计算的销售组织指标'
+      : `当前范围内暂无${names[0]}数据`;
+  };
   const renderSalesMetricCells = (path: string) => {
     const values = salesOrgMetrics(path);
     const statusCell = (name: OverviewMetricName, value: number) => {
@@ -6503,7 +6612,9 @@ export default function Home({
           role="gridcell"
           className={`achievement-status ${judgement.kind !== 'evaluated' ? 'status-neutral' : judgement.achieved ? 'status-ok' : name === '销售预算达成率' && budgetTimeProgress ? 'level-watch' : 'status-bad'}`}
         >
-          {metricStatus(name, value, live.data)}
+          {liveData && !Number.isFinite(value)
+            ? salesMissingReason(path, name === '销售预算达成率' ? 'budget' : 'reporting')
+            : metricStatus(name, value, live.data)}
         </span>
       );
     };
@@ -6947,6 +7058,91 @@ export default function Home({
           {datum.yoy === null ? '—' : formatDelta(datum.yoy, baseMetricMeta.unit)}
         </span>
       </>
+    );
+  };
+  const currentMaterialValues = useMemo(() => createMetricReader(live.data), [live.data]);
+  const renderMaterialPage = (
+    item: BaseProductItem,
+    itemKey: string,
+    category: string,
+    base?: string,
+  ) => {
+    const mode = base ? 'base' : 'category';
+    const metric = base ? activeBaseMetric : activeCategoryMetric;
+    const names = metric ? [metric] : activeProductionMetricNames;
+    const materials =
+      liveData && !showEmptyMaterials
+        ? item.materials.filter((material) => {
+            const scope = { ...(base ? { base } : liveScope), category, item: item.name, material };
+            const values = currentMaterialValues(scope);
+            return (
+              names.some((name) => Number.isFinite(values[name])) ||
+              (names.includes('库存量') && !!classifiedStockObservation(live.data, scope))
+            );
+          })
+        : item.materials;
+    if (!materials.length) {
+      if (branchPending(mode, 'items', itemKey))
+        return (
+          <DrillBranchLoading
+            label={`${item.name}物料组加载中`}
+            depth={base ? 3 : 2}
+            metricCount={activeProductionMetricNames.length}
+            periodMetric={!!metric}
+          />
+        );
+      const failed = names.some((name) =>
+        metricSources[name]?.some((id) => {
+          const sections = live.data?.sections;
+          const source =
+            sections?.find((section) => section.id === `${id}-products`) ??
+            sections?.find((section) => section.id === id);
+          return source?.status === 'error';
+        }),
+      );
+      return (
+        <div role="status">
+          {item.name}
+          {failed
+            ? '物料组数据读取失败，请刷新重试'
+            : `在当前范围内暂无${metric ? metricLabel(metric) + '数据' : '物料组明细'}`}
+        </div>
+      );
+    }
+    const renderCells = base ? renderBaseMetricCells : renderCategoryMetricCells;
+    return (
+      <DrillPage
+        key={`${liveDate}:${timeGranularity}:${selectedBase}:${itemKey}:${metric ?? 'overview'}:${showEmptyMaterials}`}
+        rows={materials}
+      >
+        {(material) => {
+          const values = base
+            ? baseDrillMetrics(base, category, item.name, material)
+            : categoryDrillMetrics(category, item.name, material);
+          return (
+            <div
+              className={`category-drill-row material-level ${base ? 'base-material-level' : ''} ${metric ? 'period-metric' : ''}`}
+              role="row"
+              key={material}
+            >
+              <strong role="gridcell">
+                <i />
+                {material}
+              </strong>
+              <span role="gridcell">
+                <em>{'物料组'}</em>
+              </span>
+              {renderCells(values)}
+              {renderDrillWorkflowCells(
+                base ? '基地' : '品类',
+                `${itemKey.replaceAll('::', ' / ')} / ${material}`,
+                values,
+                metric,
+              )}
+            </div>
+          );
+        }}
+      </DrillPage>
     );
   };
   const productionMetricCardData = (
@@ -8690,20 +8886,39 @@ export default function Home({
                   aria-labelledby="sales-region-title"
                   ref={setDrillSection}
                 >
-                  <div className="section-heading">
+                  <div
+                    className="section-heading"
+                    style={{ alignItems: 'center', flexWrap: 'wrap' }}
+                  >
                     <div>
                       <span>{'销售组织维度'}</span>
                       <h2 id="sales-region-title">{'大区 / 省区 / 销售组指标下钻'}</h2>
                     </div>
-                    <p>
-                      {selectedPeriodLabel}
-                      {' · '}
-                      {visibleSalesCounts.regions}
-                      {' 个大区 · '}
-                      {visibleSalesCounts.provinces}
-                      {' 个省区 · '}
-                      {visibleSalesCounts.teams}
-                      {' 个销售组'}
+                    <p
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        columnGap: 6,
+                      }}
+                    >
+                      <small style={{ fontSize: 'inherit' }}>
+                        {selectedPeriodLabel}
+                        {' · '}
+                        {visibleSalesCounts.regions}
+                        {' 个大区 · '}
+                        {visibleSalesCounts.provinces}
+                        {' 个省区 · '}
+                        {visibleSalesCounts.teams}
+                        {' 个销售组'}
+                      </small>
+                      {liveData && sourceSalesOrgs.length > 0 && (
+                        <EmptyRowsToggle
+                          checked={showEmptySalesOrgs}
+                          onChange={setShowEmptySalesOrgs}
+                          label="显示无数据组织"
+                        />
+                      )}
                     </p>
                   </div>
                   {dashboardHeadline && !drillRequested && (
@@ -8711,8 +8926,9 @@ export default function Home({
                       加载组织明细
                     </button>
                   )}
+                  {!salesCards.length && <p role="status">{salesEmptyText('overview')}</p>}
                   <div className="sales-region-grid">
-                    {visibleSalesOrgs.map((region) => {
+                    {salesCards.map((region) => {
                       const values = salesOrgMetrics(region.name);
                       return (
                         <article
@@ -8756,7 +8972,7 @@ export default function Home({
                               <small>
                                 {Number.isFinite(values.budget)
                                   ? `差距 ${formatDelta(values.budget - (budgetTimeProgress?.target ?? 95), '%')}`
-                                  : '无数据'}
+                                  : salesMissingReason(region.name, 'budget')}
                               </small>
                             </b>
                           </button>
@@ -8782,7 +8998,7 @@ export default function Home({
                               <small>
                                 {Number.isFinite(values.reporting)
                                   ? `差距 ${formatDelta(values.reporting - 70, '%')}`
-                                  : '无数据'}
+                                  : salesMissingReason(region.name, 'reporting')}
                               </small>
                             </b>
                           </button>
@@ -8816,6 +9032,10 @@ export default function Home({
                       {'销售提报准确率'}
                     </button>
                   </div>
+                  {!salesBranches.detail.length &&
+                    (salesMetricTab !== 'overview' || visibleSalesOrgs.length > 0) && (
+                      <p role="status">{salesEmptyText(salesMetricTab)}</p>
+                    )}
                   <div
                     className="panel sales-org-tree"
                     role="treegrid"
@@ -8847,7 +9067,7 @@ export default function Home({
                       <span role="columnheader">{'风险状态'}</span>
                       <span role="columnheader">{'任务派发'}</span>
                     </div>
-                    {visibleSalesOrgs.map((region) => {
+                    {salesBranches.detail.map((region) => {
                       const regionOpen = expandedSalesRegions.includes(region.name);
                       return (
                         <div className="sales-org-group" role="rowgroup" key={region.name}>
@@ -8899,7 +9119,7 @@ export default function Home({
                                       <strong role="gridcell">{provinceNode.name}</strong>
                                     )}
                                     <span role="gridcell">
-                                      <em>{hasTeams ? '省区' : '销售组'}</em>
+                                      <em>{provinceNode.children ? '省区' : '销售组'}</em>
                                     </span>
                                     {renderSalesMetricCells(provinceScope)}
                                     {renderSalesWorkflowCells(provinceScope, provinceScope)}
@@ -9063,6 +9283,13 @@ export default function Home({
                       </p>
                     </div>
                     <div className="category-drill-note" role="note">
+                      {liveData && (
+                        <EmptyRowsToggle
+                          checked={showEmptyMaterials}
+                          onChange={setShowEmptyMaterials}
+                          label="显示无数据物料组"
+                        />
+                      )}
                       {liveData
                         ? '品项、物料组按来源字段与唯一SKU分类读取；分类缺失或有冲突时保留未知，不按比例拆分。'
                         : '品项、物料组层级当前使用原型演示拆分值，待接业务明细接口后替换。'}
@@ -9189,59 +9416,7 @@ export default function Home({
                                         activeCategoryMetric,
                                       )}
                                     </div>
-                                    {itemOpen && (
-                                      <DrillPage
-                                        key={`${liveDate}:${selectedBase}:${itemKey}`}
-                                        rows={item.materials}
-                                      >
-                                        {(material, index) => {
-                                          const materialValues = categoryDrillMetrics(
-                                            category.name,
-                                            item.name,
-                                            material,
-                                          );
-                                          const materialScope = `${itemScope} / ${material}`;
-                                          return (
-                                            <div
-                                              className={`category-drill-row material-level ${categoryTab === 'overview' ? '' : 'period-metric'}`}
-                                              role="row"
-                                              key={`${itemKey}::${material}::${index}`}
-                                            >
-                                              <strong role="gridcell">
-                                                <i />
-                                                {material}
-                                              </strong>
-                                              <span role="gridcell">
-                                                <em>{'物料组'}</em>
-                                              </span>
-                                              {renderCategoryMetricCells(materialValues)}
-                                              {renderDrillWorkflowCells(
-                                                '品类',
-                                                materialScope,
-                                                materialValues,
-                                                activeCategoryMetric,
-                                              )}
-                                            </div>
-                                          );
-                                        }}
-                                      </DrillPage>
-                                    )}
-                                    {itemOpen &&
-                                      !item.materials.length &&
-                                      !branchPending('category', 'items', itemKey) && (
-                                        <div role="status">
-                                          {item.name}在当前范围内暂无物料组明细
-                                        </div>
-                                      )}
-                                    {itemOpen && branchPending('category', 'items', itemKey) && (
-                                      <DrillBranchLoading
-                                        label={`${item.name}物料组加载中`}
-                                        hasRows={item.materials.length > 0}
-                                        depth={2}
-                                        metricCount={activeProductionMetricNames.length}
-                                        periodMetric={categoryTab !== 'overview'}
-                                      />
-                                    )}
+                                    {itemOpen && renderMaterialPage(item, itemKey, category.name)}
                                   </div>
                                 );
                               })}
@@ -9655,6 +9830,13 @@ export default function Home({
                       </p>
                     </div>
                     <div className="category-drill-note" role="note">
+                      {liveData && (
+                        <EmptyRowsToggle
+                          checked={showEmptyMaterials}
+                          onChange={setShowEmptyMaterials}
+                          label="显示无数据物料组"
+                        />
+                      )}
                       {liveData
                         ? '按“基地 → 品类 → 品项 → 物料组”四层展开；仅使用已接来源的唯一分类，缺失分类不推算。'
                         : '按“基地 → 品类 → 品项 → 物料组”四层展开；品项、物料组当前使用原型演示拆分值，待接业务明细接口后替换。'}
@@ -9823,60 +10005,12 @@ export default function Home({
                                                 activeBaseMetric,
                                               )}
                                             </div>
-                                            {itemOpen && (
-                                              <DrillPage
-                                                key={`${liveDate}:${selectedBase}:${itemKey}`}
-                                                rows={item.materials}
-                                              >
-                                                {(material, index) => {
-                                                  const materialValues = baseDrillMetrics(
-                                                    base.name,
-                                                    category,
-                                                    item.name,
-                                                    material,
-                                                  );
-                                                  const materialScope = `${itemKey.replaceAll('::', ' / ')} / ${material}`;
-                                                  return (
-                                                    <div
-                                                      className={`category-drill-row material-level base-material-level ${baseTab === 'overview' ? '' : 'period-metric'}`}
-                                                      role="row"
-                                                      key={`${itemKey}::${material}::${index}`}
-                                                    >
-                                                      <strong role="gridcell">
-                                                        <i />
-                                                        {material}
-                                                      </strong>
-                                                      <span role="gridcell">
-                                                        <em>{'物料组'}</em>
-                                                      </span>
-                                                      {renderBaseMetricCells(materialValues)}
-                                                      {renderDrillWorkflowCells(
-                                                        '基地',
-                                                        materialScope,
-                                                        materialValues,
-                                                        activeBaseMetric,
-                                                      )}
-                                                    </div>
-                                                  );
-                                                }}
-                                              </DrillPage>
-                                            )}
                                             {itemOpen &&
-                                              !item.materials.length &&
-                                              !branchPending('base', 'items', itemKey) && (
-                                                <div role="status">
-                                                  {item.name}在当前范围内暂无物料组明细
-                                                </div>
-                                              )}
-                                            {itemOpen &&
-                                              branchPending('base', 'items', itemKey) && (
-                                                <DrillBranchLoading
-                                                  label={`${item.name}物料组加载中`}
-                                                  hasRows={item.materials.length > 0}
-                                                  depth={3}
-                                                  metricCount={activeProductionMetricNames.length}
-                                                  periodMetric={baseTab !== 'overview'}
-                                                />
+                                              renderMaterialPage(
+                                                item,
+                                                itemKey,
+                                                category,
+                                                base.name,
                                               )}
                                           </div>
                                         );

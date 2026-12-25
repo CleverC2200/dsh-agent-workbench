@@ -241,8 +241,9 @@ export function supportsLanternSource(source: Source, period: DashboardPeriod) {
   if (source === 'openOrders') return period.range.to === latestBusinessDate();
   if (source === 'accuracy')
     return (
-      (period.view === 'month' || period.view === 'year') &&
-      (period.range.to === latestBusinessDate() || shiftDay(period.range.to, 1).endsWith('-01'))
+      period.view === 'month' ||
+      (period.view === 'year' &&
+        (period.range.to === latestBusinessDate() || shiftDay(period.range.to, 1).endsWith('-01')))
     );
   if (source === 'amendment') return ['day', 'week', 'month'].includes(period.view);
   return true;
