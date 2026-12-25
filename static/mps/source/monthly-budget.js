@@ -145,7 +145,7 @@ export function useMonthlyBudget(react, view, scope, month, catalogMonth) {
               page_size: 1,
               offset: 0,
             },
-            { signal, requiredColumns: companyFields },
+            { signal, priority: 5, requiredColumns: companyFields },
           );
           const row =
             rows.length === 1 &&

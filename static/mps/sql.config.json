@@ -7,6 +7,7 @@
   "templates": {},
   "queries": {
     "budget-skus.detail": {
+      "priority": 4,
       "title": "全国销售月度预算与未税实绩按SKU汇总",
       "grain": ["sku"],
       "columns": [
@@ -737,7 +738,7 @@
           "required": true,
           "nullable": false,
           "minimum": 1,
-          "maximum": 5000
+          "maximum": 10000
         },
         "gea_p99": {
           "name": "offset",
@@ -752,7 +753,8 @@
         "sql": "SELECT r.region_name, p.belong_base, p.material_code, m.material_name, m.sub_category, m.series, m.product_item, m.product_item_name, CASE WHEN COUNT(p.plannum) = COUNT(*) THEN SUM(p.plannum) ELSE NULL END AS plannum_total, CASE WHEN COUNT(p.allnum) = COUNT(*) THEN SUM(p.allnum) ELSE NULL END AS allnum_total FROM agents_sales_plan_demand_m p LEFT JOIN (SELECT cust_code, material_code, CASE WHEN COUNT(NULLIF(TRIM(region_name), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(region_name), '')) = 1 THEN MAX(region_name) ELSE NULL END AS region_name FROM agents_dim_cust_sales_material_scope_detail_d GROUP BY cust_code, material_code) r ON p.cust_code = r.cust_code AND p.material_code = r.material_code LEFT JOIN (SELECT material_code, CASE WHEN COUNT(NULLIF(TRIM(material_name), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(material_name), '')) = 1 THEN MAX(material_name) ELSE NULL END AS material_name, CASE WHEN COUNT(NULLIF(TRIM(responsible_item), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(responsible_item), '')) = 1 THEN MAX(TRIM(responsible_item)) ELSE NULL END AS sub_category, CASE WHEN COUNT(NULLIF(TRIM(series), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(series), '')) = 1 THEN MAX(series) ELSE NULL END AS series, CASE WHEN COUNT(NULLIF(TRIM(product_item), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(product_item), '')) = 1 THEN MAX(product_item) ELSE NULL END AS product_item, CASE WHEN COUNT(NULLIF(TRIM(product_item_name), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(product_item_name), '')) = 1 THEN MAX(product_item_name) ELSE NULL END AS product_item_name FROM agents_dim_product_list_mi WHERE REPLACE(SUBSTRING(CAST(stat_period AS VARCHAR(32)), 1, 7), '/', '-') = :gea_p6 AND material_code IS NOT NULL AND material_code <> '' GROUP BY material_code) m ON p.material_code = m.material_code WHERE p.stat_month = :month AND p.cust_code IS NOT NULL AND p.cust_code <> '' GROUP BY r.region_name, p.belong_base, p.material_code, m.material_name, m.sub_category, m.series, m.product_item, m.product_item_name ORDER BY CASE WHEN r.region_name IS NULL THEN 1 ELSE 0 END, r.region_name, p.belong_base, p.material_code LIMIT :gea_p98 OFFSET :gea_p99"
       },
       "pagination": {
-        "countQuery": "facts.report.count"
+        "countQuery": "facts.report.count",
+        "atomicQuery": "facts.report.calculation.atomic"
       }
     },
     "facts.history": {
@@ -1150,6 +1152,59 @@
         "sql": "SELECT COUNT(*) AS total FROM (SELECT belong_base, sub_category, old_category, product_item, product_item_name, material_code, material_name, stat_month, demand_qty, MAX(update_time) AS update_time, COUNT(*) AS source_rows FROM agents_dim_demand_annual_mi WHERE stat_month IN (:gea_p1) AND belong_base = :gea_p2 GROUP BY belong_base, sub_category, old_category, product_item, product_item_name, material_code, material_name, stat_month, demand_qty) AS mps_rows"
       }
     },
+    "facts.report.calculation.atomic": {
+      "title": "销售提报与同页总数",
+      "grain": ["region_name", "belong_base", "material_code"],
+      "columns": [
+        "region_name",
+        "belong_base",
+        "material_code",
+        "material_name",
+        "sub_category",
+        "series",
+        "product_item",
+        "product_item_name",
+        "plannum_total",
+        "allnum_total",
+        "page_scope_total",
+        "page_row_present"
+      ],
+      "parameterSpec": {
+        "month": {
+          "name": "month",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p6": {
+          "name": "catalog_month",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYY-MM",
+          "required": true
+        },
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "request": {
+        "sql": "WITH page_scope AS (\n  SELECT r.region_name, p.belong_base, p.material_code, m.material_name, m.sub_category, m.series, m.product_item, m.product_item_name, CASE WHEN COUNT(p.plannum) = COUNT(*) THEN SUM(p.plannum) ELSE NULL END AS plannum_total, CASE WHEN COUNT(p.allnum) = COUNT(*) THEN SUM(p.allnum) ELSE NULL END AS allnum_total FROM agents_sales_plan_demand_m p LEFT JOIN (SELECT cust_code, material_code, CASE WHEN COUNT(NULLIF(TRIM(region_name), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(region_name), '')) = 1 THEN MAX(region_name) ELSE NULL END AS region_name FROM agents_dim_cust_sales_material_scope_detail_d GROUP BY cust_code, material_code) r ON p.cust_code = r.cust_code AND p.material_code = r.material_code LEFT JOIN (SELECT material_code, CASE WHEN COUNT(NULLIF(TRIM(material_name), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(material_name), '')) = 1 THEN MAX(material_name) ELSE NULL END AS material_name, CASE WHEN COUNT(NULLIF(TRIM(responsible_item), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(responsible_item), '')) = 1 THEN MAX(TRIM(responsible_item)) ELSE NULL END AS sub_category, CASE WHEN COUNT(NULLIF(TRIM(series), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(series), '')) = 1 THEN MAX(series) ELSE NULL END AS series, CASE WHEN COUNT(NULLIF(TRIM(product_item), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(product_item), '')) = 1 THEN MAX(product_item) ELSE NULL END AS product_item, CASE WHEN COUNT(NULLIF(TRIM(product_item_name), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(product_item_name), '')) = 1 THEN MAX(product_item_name) ELSE NULL END AS product_item_name FROM agents_dim_product_list_mi WHERE REPLACE(SUBSTRING(CAST(stat_period AS VARCHAR(32)), 1, 7), '/', '-') = :gea_p6 AND material_code IS NOT NULL AND material_code <> '' GROUP BY material_code) m ON p.material_code = m.material_code WHERE p.stat_month = :month AND p.cust_code IS NOT NULL AND p.cust_code <> '' GROUP BY r.region_name, p.belong_base, p.material_code, m.material_name, m.sub_category, m.series, m.product_item, m.product_item_name\n)\nSELECT p.region_name AS region_name, p.belong_base AS belong_base, p.material_code AS material_code, p.material_name AS material_name, p.sub_category AS sub_category, p.series AS series, p.product_item AS product_item, p.product_item_name AS product_item_name, p.plannum_total AS plannum_total, p.allnum_total AS allnum_total, c.total AS page_scope_total, p.page_row_present AS page_row_present\nFROM (SELECT COUNT(*) AS total FROM page_scope) AS c\nLEFT JOIN (\n  SELECT s.region_name AS region_name, s.belong_base AS belong_base, s.material_code AS material_code, s.material_name AS material_name, s.sub_category AS sub_category, s.series AS series, s.product_item AS product_item, s.product_item_name AS product_item_name, s.plannum_total AS plannum_total, s.allnum_total AS allnum_total, 1 AS page_row_present\n  FROM page_scope AS s\n  ORDER BY CASE WHEN s.region_name IS NULL THEN 1 ELSE 0 END, s.region_name, s.belong_base, s.material_code\n  LIMIT :gea_p98 OFFSET :gea_p99\n) AS p ON TRUE\nORDER BY CASE WHEN p.region_name IS NULL THEN 1 ELSE 0 END, p.region_name, p.belong_base, p.material_code\nLIMIT :gea_p98"
+      }
+    },
     "facts.report.count": {
       "title": "计划提报维度明细计数",
       "columns": ["total"],
@@ -1193,7 +1248,7 @@
           "required": true,
           "nullable": false,
           "minimum": 1,
-          "maximum": 5000
+          "maximum": 10000
         },
         "gea_p99": {
           "name": "offset",
@@ -1238,6 +1293,7 @@
       }
     },
     "plan-rate.detail": {
+      "priority": 5,
       "title": "销售提报计划占比",
       "grain": [
         "dimension_type",
@@ -1547,7 +1603,7 @@
           "required": true,
           "nullable": false,
           "minimum": 1,
-          "maximum": 10000
+          "maximum": 20000
         },
         "gea_p99": {
           "name": "offset",
@@ -1615,7 +1671,7 @@
           "required": true,
           "nullable": false,
           "minimum": 1,
-          "maximum": 10000
+          "maximum": 20000
         },
         "gea_p99": {
           "name": "offset",
@@ -1660,7 +1716,7 @@
           "required": true,
           "nullable": false,
           "minimum": 1,
-          "maximum": 10000
+          "maximum": 20000
         },
         "gea_p99": {
           "name": "offset",

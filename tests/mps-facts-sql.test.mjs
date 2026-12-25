@@ -436,6 +436,23 @@ test('reported quantities retain partial NULL independently and preserve real ze
   const query = db.prepare(config.queries['facts.report'].request.sql);
   const first = query.all({ month: '2026-10-01', gea_p6: '2026-10', gea_p98: 2, gea_p99: 0 });
   const second = query.all({ month: '2026-10-01', gea_p6: '2026-10', gea_p98: 2, gea_p99: 2 });
+  const atomic = db.prepare(
+    config.queries[config.queries['facts.report'].pagination.atomicQuery].request.sql,
+  );
+  const counted = [0, 2].flatMap((gea_p99) =>
+    atomic.all({ month: '2026-10-01', gea_p6: '2026-10', gea_p98: 2, gea_p99 }),
+  );
+  assert.deepEqual(
+    counted.map((row) => ({ ...row })),
+    [...first, ...second].map((row) => ({ ...row, page_scope_total: 4, page_row_present: 1 })),
+  );
+  const empty = atomic.all({ month: '2026-12-01', gea_p6: '2026-10', gea_p98: 10000, gea_p99: 0 });
+  assert.equal(empty.length, 1);
+  assert.equal(empty[0].page_scope_total, 0);
+  assert.equal(empty[0].page_row_present, null);
+  const trailing = atomic.get({ month: '2026-10-01', gea_p6: '2026-10', gea_p98: 2, gea_p99: 4 });
+  assert.equal(trailing.page_scope_total, 4);
+  assert.equal(trailing.page_row_present, null);
   assert.equal([...first, ...second].find((row) => row.material_code === 'A').sub_category, '汤圆');
   assert.equal([...first, ...second].find((row) => row.material_code === 'B').sub_category, '粽子');
   assert.equal(

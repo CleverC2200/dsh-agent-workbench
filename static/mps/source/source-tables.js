@@ -320,6 +320,7 @@ export async function readSourceTable(
         maxRows: 100000,
         priority,
         atomicPages,
+        singlePageFirst: ['plan-rate', 'forecast', 'history-rate'].includes(kind),
       },
     );
   const readComplete = async (pageSize) => {
@@ -331,12 +332,20 @@ export async function readSourceTable(
       throw error;
     }
   };
+  const pageSizes = useCalculation
+    ? [20000, 10000, 5000]
+    : kind === 'history-rate'
+      ? [10000, 5000]
+      : [5000];
   let result;
-  try {
-    result = await readComplete(useCalculation ? 10000 : 5000);
-  } catch (error) {
-    if (!useCalculation || signal?.aborted || !exceedsReadSizeLimit(error)) throw error;
-    result = await readComplete(5000);
+  for (const pageSize of pageSizes) {
+    try {
+      result = await readComplete(pageSize);
+      break;
+    } catch (error) {
+      if (signal?.aborted || pageSize === pageSizes.at(-1) || !exceedsReadSizeLimit(error))
+        throw error;
+    }
   }
   return {
     rows:

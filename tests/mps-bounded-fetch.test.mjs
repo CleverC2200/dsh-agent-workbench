@@ -396,3 +396,105 @@ test('重叠历史窗口只读取新增月份，恢复完整月份、记录顺�
   );
   assert.deepEqual(first.rows.at(-1), second.rows[0]);
 });
+
+test('全国销售提报占比优先于同轮明细，完整单页保留零值和精度且不重复计数', async () => {
+  const { readSourceTable } = await import('../static/mps/source/source-tables.js');
+  const calls = [];
+  execute = ({ queryId }) => {
+    calls.push(queryId);
+    if (queryId === 'forecast.detail') return response(queryId, []);
+    assert.equal(queryId, 'plan-rate.detail');
+    return response(queryId, [
+      {
+        dimension_type: '基地+产品',
+        stat_month: '202612',
+        belong_base: '甲',
+        category_name: '水饺',
+        material_group_name: '组',
+        material_code: 'A',
+        product_name: '产品甲',
+        dimension_allnum: 0,
+        parent_allnum: 100,
+        dimension_rate: '0.123456789012',
+      },
+    ]);
+  };
+  const [forecasts, rates] = await Promise.all([
+    Promise.all(Array.from({ length: 4 }, () => readSourceTable('forecast', '2026-12'))),
+    readSourceTable('plan-rate', '2026-12'),
+  ]);
+  assert.equal(calls[0], 'plan-rate.detail');
+  assert.equal(calls.length, 5);
+  assert(forecasts.every((f) => f.rows.length === 0));
+  assert.equal(rates.rows[0].计划占比, '0.123456789012');
+  assert.equal(rates.rows[0].当前维度计划量, 0);
+});
+
+test('历史占比批量超限时回退小页，满页仍验证前后计数', async () => {
+  const { readSourceTable } = await import('../static/mps/source/source-tables.js');
+  const calls = [];
+  const items = Array.from({ length: 5001 }, (_, index) => ({
+    dimension_type: '基地+产品',
+    fiscal_year: '25财年',
+    belong_base: '甲',
+    category_name: '水饺',
+    material_group_name: '组',
+    material_code: String(index),
+    product_name: '产品甲',
+    dimension_act_dl_qty: 1,
+    parent_act_dl_qty: 10,
+    dimension_rate: '0.1',
+    source_rows: 1,
+  }));
+  execute = ({ queryId, parameters }) => {
+    calls.push([queryId, parameters.page_size, parameters.offset]);
+    if (queryId === 'history-rate.count') return response(queryId, [{ total: items.length }]);
+    if (parameters.page_size > 5000) return Promise.reject(Error('GEA_SQL_RESULT_TOO_LARGE'));
+    return response(
+      queryId,
+      items.slice(parameters.offset, parameters.offset + parameters.page_size),
+    );
+  };
+  const result = await readSourceTable('history-rate', '2026-12');
+  assert.deepEqual(calls[0], ['history-rate.detail', 10000, 0]);
+  assert.equal(calls.filter(([id]) => id === 'history-rate.count').length, 2);
+  assert.equal(result.rows.length, 5001);
+  assert.equal(result.rows.at(-1).产品编码, '5000');
+});
+
+test('大类历史响应超限按原窗口降档，首尾月份保持不变', async () => {
+  const { readSourceTable } = await import('../static/mps/source/source-tables.js');
+  const calls = [];
+  execute = ({ queryId, parameters }) => {
+    calls.push([parameters.months, parameters.page_size]);
+    if (parameters.page_size > 5000) return Promise.reject(Error('GEA_SQL_RESULT_TOO_LARGE'));
+    return response(
+      queryId,
+      parameters.months.map((stat_month) => ({
+        stat_month,
+        belong_base: '甲',
+        dimension_value: '100',
+        fiscal_year: '2025',
+        dimension_act_dl_qty: 0,
+        national_dimension_fiscal_act_dl_qty: null,
+        page_scope_total: parameters.months.length,
+        page_row_present: 1,
+      })),
+    );
+  };
+  const months = ['2025-12', '2026-01'];
+  const { rows } = await readSourceTable(
+    'category-history',
+    '2025-12',
+    new AbortController().signal,
+    months,
+  );
+  assert.deepEqual(
+    calls,
+    [20000, 10000, 5000].map((n) => [['202512', '202601'], n]),
+  );
+  assert.deepEqual(
+    rows.map((row) => row.月份),
+    months,
+  );
+});

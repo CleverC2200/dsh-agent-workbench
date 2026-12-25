@@ -219,10 +219,10 @@ async function readFacts(id, parameters, signal, type, month, priority) {
     type === 'evaluationInventory' ||
     evaluationMovement
   ) {
-    const readPages = (atomicPages) =>
+    const readPages = (atomicPages, pageSize) =>
       client.readAll(
         id,
-        { ...parameters, page_size: 5000, offset: 0 },
+        { ...parameters, page_size: pageSize, offset: 0 },
         {
           signal,
           atomicPages,
@@ -234,10 +234,19 @@ async function readFacts(id, parameters, signal, type, month, priority) {
         },
       );
     const atomic = Boolean(config.queries[definition.pagination?.atomicQuery]);
-    const result = await readPages(atomic).catch((error) => {
-      if (atomic && !signal?.aborted && error.code === 'INVALID_COUNT') return readPages(false);
-      throw error;
-    });
+    const readComplete = (pageSize) =>
+      readPages(atomic, pageSize).catch((error) => {
+        if (atomic && !signal?.aborted && error.code === 'INVALID_COUNT')
+          return readPages(false, pageSize);
+        throw error;
+      });
+    const result =
+      type === 'report'
+        ? await readComplete(10000).catch((error) => {
+            if (signal?.aborted || !exceedsReadSizeLimit(error)) throw error;
+            return readComplete(5000);
+          })
+        : await readComplete(5000);
     if (
       type === 'shipment' ||
       type === 'inventoryTargets' ||

@@ -329,6 +329,8 @@ function reportAmountSource(draft, period) {
     : null;
 }
 
+const viewRestoreSettleMs = 60;
+
 export function createDemandConfirmation(react, useMpsPart, view, Button, createPortal) {
   const h = react.createElement;
   const { Provider, Code } = createTablePresentation(react);
@@ -1913,7 +1915,14 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     react.useEffect(() => setSubmissionWarningOpen(false), [draft.id, step]);
     const relationScope = JSON.stringify([draft.id, draft.month, scopeGeneration, catalogMonth]);
     const workflowScope = JSON.stringify([draft.id, draft.month, scopeGeneration]);
-    const businessReadsReady = restoredView.current && Boolean(currentSessionId());
+    const [readGeneration, setReadGeneration] = react.useState(null);
+    const sessionReady = restoredView.current && Boolean(currentSessionId());
+    react.useEffect(() => {
+      if (!sessionReady) return;
+      const timer = setTimeout(() => setReadGeneration(scopeGeneration), viewRestoreSettleMs);
+      return () => clearTimeout(timer);
+    }, [scopeGeneration, sessionReady]);
+    const businessReadsReady = sessionReady && readGeneration === scopeGeneration;
     const workflowViews = react.useRef(new Map());
     if (!workflowViews.current.has(workflowScope))
       workflowViews.current.set(workflowScope, new Map());
