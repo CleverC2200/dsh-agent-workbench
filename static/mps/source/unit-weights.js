@@ -19,48 +19,48 @@ export async function readUnitWeights(config, execute, codes, signal) {
   const unique = [...new Set(codes.map(text).filter(Boolean))].sort();
   const rows = [];
   let configVersion;
+  let versionSeen = false;
   const definition = config.queries['unit-weights.detail'];
   const stop = new AbortController();
   const batchSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
   batchSignal.throwIfAborted();
-  for (let index = 0; index < unique.length; index += 400) {
-    const batches = [
-      unique.slice(index, index + 200),
-      unique.slice(index + 200, index + 400),
-    ].filter((batch) => batch.length);
-    let failure;
-    const results = await Promise.allSettled(
-      batches.map(async (batch) => {
-        try {
-          const result = await query.readAll(
-            'unit-weights.detail',
-            { codes: batch, page_size: 5000, offset: 0 },
-            {
-              signal: batchSignal,
-              keyFields: definition.grain,
-              requiredColumns: definition.columns,
-              maxRows: 10000,
-            },
-          );
-          if (result.rows.some((row) => !batch.includes(text(row.material_code))))
-            throw Error('件吨系数返回了请求范围外的编码');
-          return result;
-        } catch (error) {
-          failure ??= { error };
-          stop.abort(error);
-          throw error;
-        }
-      }),
-    );
-    if (failure) throw failure.error;
-    for (let batchIndex = 0; batchIndex < results.length; batchIndex++) {
-      const result = results[batchIndex].value;
-      if ((index || batchIndex) && result.configVersion !== configVersion)
-        throw Error('件吨系数读取期间查询配置版本变化，请重新读取');
-      configVersion = result.configVersion;
-      rows.push(...result.rows);
+  let next = 0;
+  let failure;
+  const results = [];
+  async function readBatches() {
+    while (next < unique.length && !failure) {
+      const index = next;
+      next += 200;
+      const batch = unique.slice(index, index + 200);
+      try {
+        const result = await query.readAll(
+          'unit-weights.detail',
+          { codes: batch, page_size: 5000, offset: 0 },
+          {
+            signal: batchSignal,
+            priority: 2,
+            atomicPages: true,
+            keyFields: definition.grain,
+            requiredColumns: definition.columns,
+            maxRows: 10000,
+          },
+        );
+        if (result.rows.some((row) => !batch.includes(text(row.material_code))))
+          throw Error('件吨系数返回了请求范围外的编码');
+        if (versionSeen && result.configVersion !== configVersion)
+          throw Error('件吨系数读取期间查询配置版本变化，请重新读取');
+        versionSeen = true;
+        configVersion = result.configVersion;
+        results[index / 200] = result.rows;
+      } catch (error) {
+        failure ??= { error };
+        stop.abort(error);
+      }
     }
   }
+  await Promise.all([readBatches(), readBatches()]);
+  if (failure) throw failure.error;
+  for (const batch of results) rows.push(...batch);
   return { rows, codes: unique, configVersion, readAt: new Date().toISOString() };
 }
 export function unitWeightCandidate(rows, code, applicableChannels = '') {

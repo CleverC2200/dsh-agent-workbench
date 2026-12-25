@@ -233,3 +233,28 @@ test('上一财年发运占比失败后可从待处理来源重试并采用新�
   await expect.poll(() => attempts).toBe(3);
   await expect(item).toHaveCount(0);
 });
+
+for (const rejected of ['facts.plan-quantity.count', 'facts.plan-quantity.calculation.atomic'])
+  test(`历史服务暂不可用只补读一次，数据库拒绝计划量时保留原错误 ${rejected}`, async (t) => {
+    let month;
+    let history = 0;
+    let plans = 0;
+    const { frame } = await fixture(t, {
+      sql: async ({ queryId, parameters }) => {
+        if (queryId === rejected) month ??= parameters.month;
+        if (queryId === 'facts.history.calculation.months') month ??= parameters.start;
+        if (!month || parameters.month !== month || !['facts.history', rejected].includes(queryId))
+          return;
+        if (queryId === 'facts.history') {
+          if (++history === 1) return 'CUBE_UNAVAILABLE';
+        } else {
+          plans++;
+          return 'DATABASE_QUERY_REJECTED';
+        }
+      },
+    });
+    const progress = frame.getByRole('region', { name: '数据加载进度' });
+    await expect(progress.getByRole('button', { name: '重试近三月实绩与计划' })).toBeEnabled();
+    assert.equal(history, 2);
+    assert.equal(plans, 1);
+  });
