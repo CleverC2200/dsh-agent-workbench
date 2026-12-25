@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { chromium, expect } from '@playwright/test';
 
@@ -20,6 +21,64 @@ const bundle = await build({
   platform: 'browser',
   bundle: true,
   write: false,
+});
+
+test('age details read the selected warehouse and SKU at the compact snapshot date', async () => {
+  const { outputFiles } = await build({
+    entryPoints: ['business/shared/sales-plan-dashboard-data.ts'],
+    platform: 'node',
+    format: 'esm',
+    bundle: true,
+    write: false,
+  });
+  const { readSalesPlanDashboard } = await import(
+    'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64')
+  );
+  const config = JSON.parse(await readFile('business/inventory-fc/sql.config.json', 'utf8'));
+  const details = await readSalesPlanDashboard(
+    config,
+    {
+      section: 'age-batches',
+      asOf: '2026-12-25',
+      warehouse: 'A030',
+      orderNo: '10000075',
+      page: 1,
+      pageSize: 10,
+      cycleDays: 7,
+      search: '',
+      filter: '',
+    },
+    {
+      signal: new AbortController().signal,
+      execute: async (request, { queryId }) => {
+        assert.equal(queryId, 'branch-batches.page');
+        assert.deepEqual(request.parameters, {
+          gea_p1: 'A030',
+          gea_p2: '10000075',
+          gea_p3: '20261225',
+          gea_p4: 10,
+          gea_p5: 0,
+        });
+        return {
+          rows: [
+            {
+              warehouse_code: 'A030',
+              sku: '10000075',
+              production_date: '2026-11-25',
+              quantity: 11,
+              available_qty: 0,
+              page_row_present: 1,
+              page_scope_total: 1,
+            },
+          ],
+          returnedColumns: config.queries[queryId].resultColumns,
+          rejectedColumns: [],
+        };
+      },
+    },
+  );
+  assert.equal(details.total, 1);
+  assert.equal(details.rows[0].quantity, 11);
 });
 
 test('sales dashboard uses the selected warehouse and live pages without showing another warehouse or demo values', async (t) => {
@@ -73,7 +132,7 @@ test('sales dashboard uses the selected warehouse and live pages without showing
               : {}),
           }
         : input.section === 'operations'
-          ? { jfjsl: 0.78, kwfhl: 0 }
+          ? { jfjsl: 0.78, kwfhl: 0, fc_act_dl_qty: 12710 }
           : input.section === 'stock-plan' && input.cycleDays === 7
             ? { urgent_replenishment_count: 3, urgent_replenishment_qty: 44 }
             : null;
@@ -149,13 +208,22 @@ test('sales dashboard uses the selected warehouse and live pages without showing
   await expect(page.getByText('78%', { exact: true })).toBeVisible();
   await expect(page.getByText('0%', { exact: true })).toBeVisible();
   const cross = page.locator('.sales-plan-warehouse');
-  await expect(cross.locator(':scope > dl dd')).toHaveText(['—', '—', '—', '—']);
+  await expect(cross.locator(':scope > dl dd')).toHaveText([
+    '—',
+    '—',
+    '—',
+    '—',
+    '12,710 件',
+    '54,321 件',
+  ]);
   await expect(cross).toContainText('暂不能计算占比');
   const toggle = cross.locator('summary');
+  await expect(cross.getByText('12,710 件', { exact: true })).toBeVisible();
   await toggle.click();
-  await expect(page.getByText('54,321 件', { exact: true })).toBeVisible();
+  await expect(cross.getByText(/客户过仓明细尚未接入/)).toBeVisible();
   await toggle.press('Enter');
-  await expect(page.getByText('54,321 件', { exact: true })).toBeHidden();
+  await expect(cross.getByText(/客户过仓明细尚未接入/)).toBeHidden();
+  await expect(cross.getByText('54,321 件', { exact: true })).toBeVisible();
   await toggle.click();
   await expect(page.getByRole('button', { name: /紧急补货预警.*3.*SKU.*44.*件/ })).toBeVisible();
   await expect(page.getByText(/当前角色无月度计划读取权限/)).toBeVisible();
@@ -320,16 +388,35 @@ test('sales list filters are scoped, selection spans pages and export stops on p
           material_code: '100001',
           material_name: '黑芝麻汤圆',
           product_tag: '常规',
-          risk_current: '预警',
+          risk_current: 5,
+          warning: '预警',
           product_categ_name: '汤圆',
           warehouse_name: '南昌分仓',
-          total_qty: 100,
+          total_qty: 86,
+          age_weight_qty: 96,
+          unknown_age_qty: 4,
           age0_30: 50,
-          age31_60: 30,
+          age31_60: 26,
           age60_89: 15,
           age90_plus: 5,
         },
+        ...(!input.ageBand
+          ? [
+              {
+                material_code: '10000075',
+                product_tag: null,
+                warning: '正常',
+                risk_current: 0,
+                total_qty: 3,
+                age_weight_qty: 11,
+                unknown_age_qty: 0,
+                age31_60: 11,
+              },
+            ]
+          : []),
       ];
+    if (section === 'age-batches' && orderNo === '10000075')
+      rows = [{ production_date: '2026-11-25', quantity: 11, available_qty: 0 }];
     if (section === 'replenishment' && restockMode !== 'single') {
       total = 51;
       const offset = (page - 1) * pageSize;
@@ -445,12 +532,26 @@ test('sales list filters are scoped, selection spans pages and export stops on p
   await expect(tab('货龄结构')).toBeFocused();
   await expect(tab('当前订单')).toHaveAttribute('aria-selected', 'true');
   await tab('货龄结构').press('Enter');
+  const age = page.locator('.sales-plan-age-table');
+  await expect(age.locator('td[data-column="warning"]')).toHaveText(['预警', '正常']);
+  await expect(age.locator('td[data-column="product_tag"]')).toHaveText(['常规', '暂无标签']);
+  await expect(age.locator('td[data-column="age_advice"]')).toHaveText([
+    '优先消化高货龄批次',
+    '按先进先出执行',
+  ]);
+  await expect(age.locator('td[data-column="batch_stock"]')).toHaveText(['100', '11']);
+  await expect(age.getByText('11 / 100.0%')).toBeVisible();
+  await age.getByRole('button', { name: '展开', exact: true }).last().click();
+  const batches = page.getByRole('table', { name: '库存批次明细' });
+  await expect(batches.locator('td')).toHaveText(['2026-11-25', '11', '0']);
+  await expect(batches.locator('th[scope="col"]')).toHaveCount(3);
+  await age.getByRole('button', { name: '收起', exact: true }).click();
   await page.getByLabel('60–89 天', { exact: true }).check();
   await page.getByLabel('90 天及以上', { exact: true }).check();
   await expect.poll(() => calls.findLast((c) => c.section === 'age')?.ageBand).toBe('60-90,90+');
   await expect(page.getByText('15 / 15.0%')).toBeVisible();
   await expect(page.getByText('50 / 50.0%')).toBeVisible();
-  await expect(page.getByText('30 / 30.0%')).toBeVisible();
+  await expect(page.getByText('26 / 26.0%')).toBeVisible();
   for (const [name, id] of [
     ['货龄结构', '100001'],
     ['当前订单', 'SO-1001'],
@@ -531,6 +632,10 @@ test('sales list filters are scoped, selection spans pages and export stops on p
     await button('刷新').click();
     await expect(page.getByText(reason, { exact: false })).toBeVisible();
   }
+  transfer = 1500;
+  await button('刷新').click();
+  await expect(page.getByText(/入库进度 125.2%/)).toBeVisible();
+  await expect(page.getByText(/调拨计划量缺失/)).toHaveCount(0);
   for (const width of [412, 900, 1160, 1280, 1440]) {
     await page.setViewportSize({ width, height: 850 });
     assert.ok(

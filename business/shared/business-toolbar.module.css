@@ -159,6 +159,7 @@
   }
 }
 
-.header .sharedRow {
-  padding-right: 300px;
+.header [data-business-toolbar-row='shared'] {
+  margin-inline-end: 300px;
+  padding-inline-end: 0;
 }

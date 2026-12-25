@@ -504,48 +504,55 @@ export function OriginalBusinessList({
         >
           {view.filters
             .filter((f: any) => !f.options && !f.hidden)
-            .map((f: any) => (
-              <label key={f.name} className={fc ? css.filterField : undefined}>
-                <span>{f.label}</span>
-                {renderFilter?.(f.name) ??
-                  (f.selectOptions && (fc || qll) ? (
-                    <WarehouseSelect
-                      label={f.label}
-                      compact
-                      disabled={false}
-                      value={filters[f.name] ?? ''}
-                      options={[
-                        { id: '', name: '全部' },
-                        ...f.selectOptions.map((value: string) => ({ id: value, name: value })),
-                      ]}
-                      onChange={(value) => onFilter(f.name, value)}
-                    />
-                  ) : f.selectOptions ? (
-                    <Select
-                      aria-label={f.label}
-                      placeholder="全部"
-                      value={filters[f.name] ?? ''}
-                      options={f.selectOptions.map((value: string) => ({ value, label: value }))}
-                      onChange={(value: string) => onFilter(f.name, value)}
-                    />
-                  ) : fc ? (
-                    <WorkbenchSearch
-                      label={f.label}
-                      value={filters[f.name] ?? ''}
-                      placeholder={f.placeholder ?? `搜索${f.label}`}
-                      onChange={(value) => onFilter(f.name, value)}
-                    />
-                  ) : (
-                    <Input
-                      aria-label={f.label}
-                      placeholder={f.placeholder ?? (fc ? `请输入${f.label}` : undefined)}
-                      maxLength={100}
-                      value={filters[f.name] ?? ''}
-                      onChange={(value: string) => onFilter(f.name, value)}
-                    />
-                  ))}
-              </label>
-            ))}
+            .map((f: any) => {
+              const custom = renderFilter?.(f.name);
+              if (fc && !f.selectOptions && custom == null) {
+                return (
+                  <WorkbenchSearch
+                    key={f.name}
+                    label={f.label}
+                    value={filters[f.name] ?? ''}
+                    placeholder={f.placeholder ?? `搜索${f.label}`}
+                    onChange={(value) => onFilter(f.name, value)}
+                  />
+                );
+              }
+              return (
+                <label key={f.name} className={fc ? css.filterField : undefined}>
+                  <span>{f.label}</span>
+                  {custom ??
+                    (f.selectOptions && (fc || qll) ? (
+                      <WarehouseSelect
+                        label={f.label}
+                        compact
+                        disabled={false}
+                        value={filters[f.name] ?? ''}
+                        options={[
+                          { id: '', name: '全部' },
+                          ...f.selectOptions.map((value: string) => ({ id: value, name: value })),
+                        ]}
+                        onChange={(value) => onFilter(f.name, value)}
+                      />
+                    ) : f.selectOptions ? (
+                      <Select
+                        aria-label={f.label}
+                        placeholder="全部"
+                        value={filters[f.name] ?? ''}
+                        options={f.selectOptions.map((value: string) => ({ value, label: value }))}
+                        onChange={(value: string) => onFilter(f.name, value)}
+                      />
+                    ) : (
+                      <Input
+                        aria-label={f.label}
+                        placeholder={f.placeholder}
+                        maxLength={100}
+                        value={filters[f.name] ?? ''}
+                        onChange={(value: string) => onFilter(f.name, value)}
+                      />
+                    ))}
+                </label>
+              );
+            })}
           {!fc && quickFilters}
           {view.filters.length > 0 && (
             <>

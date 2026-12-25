@@ -2251,18 +2251,15 @@ test('FC list filters align compact white controls, retain actions and adapt to 
         return {
           controls: [
             ...el.querySelectorAll(
-              ':scope > label > input:not([type="file"]):not([type="checkbox"]), :scope > button, :scope > details > summary',
+              ':scope > .fc-search-control, :scope > button, :scope > details > summary',
             ),
           ].map(box),
-          fields: [
-            ...el.querySelectorAll(
-              ':scope > label > input:not([type="file"]):not([type="checkbox"])',
-            ),
-          ].map(box),
+          fields: [...el.querySelectorAll(':scope > .fc-search-control')].map(box),
           toolbar: box(el),
           scroll: document.documentElement.scrollWidth,
         };
       });
+      assert.ok(layout.fields.length > 0, 'search fields are present');
       assert.ok(layout.scroll <= width + 2, `${tab}: horizontal overflow at ${width}`);
       assert.ok(
         layout.controls.every((control) => Math.abs(control.height - 36) <= 1),
@@ -3566,6 +3563,79 @@ test('APS 汤圆销售预算和提报在同一份清单显示组织和商品数�
   assert.deepEqual(errors, []);
 });
 
+test('汤圆基地下钻加载提示跟随品类，收起或切换基地不遗留占位', async (t) => {
+  const detail = Promise.withResolvers();
+  t.after(() => detail.resolve());
+  const { frame, errors } = await mount(t, 'apsplan', 1440, async (query, result) => {
+    if (query.queryId === 'lantern.production') {
+      if (query.parameters.sku_detail) await detail.promise;
+      result.rows = ['华南', '郑州'].map((base) => ({
+        ...result.rows[0],
+        base,
+        category: '汤圆',
+        planned: 100,
+        actual: 90,
+        known_planned: 100,
+        known_actual: 90,
+        records: 1,
+        valid_records: 1,
+        invalid: 0,
+        source_basis: 'MES_QUANTITY',
+        source_date: '20261018',
+      }));
+    }
+    if (query.queryId === 'lantern.product-directory')
+      Object.assign(result.rows[0], {
+        category: '汤圆',
+        sku: 'sku-A-000',
+        product_class: '基础',
+        item: '系列甲',
+        material: '物料组甲',
+      });
+    if (query.queryId === 'lantern.fulfillment' && query.parameters.sku_detail)
+      Object.assign(result.rows[0], {
+        base: '郑州',
+        category: '汤圆',
+        sku: 'sku-A-000',
+        demand: 100,
+        shortage: 12,
+      });
+    return result;
+  });
+  await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
+  const dashboard = frame.locator('.lantern-dashboard');
+  await dashboard.getByRole('tab', { name: '生产供应链', exact: true }).click();
+  await dashboard.getByRole('tab', { name: '基地维度', exact: true }).click();
+  const list = dashboard.getByRole('table', { name: '指标总览商品明细' });
+  const toggle = (name) => list.getByRole('button', { name, exact: true });
+  const status = list.getByRole('status', { name: '商品明细加载中' });
+  await toggle('展开华南').click();
+  await toggle('展开汤圆').press('Enter');
+  await expect(status).toBeVisible();
+  const branch = list.locator('tr[data-depth="1"] + tr');
+  await expect(branch).toContainText('商品明细加载中');
+  await expect(list.locator('tr[aria-busy="true"]')).toContainText('汤圆');
+  await expect(list.locator('tr[aria-hidden="true"] [data-skeleton-bar]').first()).toBeVisible();
+  await expect(toggle('折叠汤圆')).toBeFocused();
+  await toggle('折叠汤圆').press('Enter');
+  await expect(status).toHaveCount(0);
+  await toggle('展开汤圆').press('Enter');
+  await expect(status).toBeVisible();
+  await toggle('展开郑州').click();
+  await expect(status).toHaveCount(0);
+  await toggle('展开汤圆').click();
+  await expect(branch).toContainText('商品明细加载中');
+  await expect(list.getByRole('row', { name: /基础/ })).toContainText('88.00%');
+  await expect(status).toBeVisible();
+  await expect(list.locator('[data-skeleton-bar]')).toHaveCount(0);
+  detail.resolve();
+  await expect(status).toHaveCount(0);
+  await expect(list.locator('[aria-busy=true]')).toHaveCount(0);
+  await expect(toggle('折叠郑州')).toBeVisible();
+  await expect(toggle('展开华南')).toBeVisible();
+  assert.deepEqual(errors, []);
+});
+
 test('APS 汤圆生产供应链骨架加载后按层展开，同屏保留父行', async (t) => {
   const initial = Promise.withResolvers();
   const detail = Promise.withResolvers();
@@ -4247,6 +4317,32 @@ test('APS 汤圆生产规划按基地选版，展开和切换时保留正确维�
   await expect(table.getByRole('button', { name: '展开华东', exact: true })).toBeVisible();
   await tab('品类维度');
   await expect(table.getByRole('row', { name: /^汇总/ })).toContainText('20.00');
+  assert.deepEqual(errors, []);
+});
+
+test('汤圆生产供应链的分析按钮在展开和收起时都贴齐卡片右侧', async (t) => {
+  const { frame, page, errors } = await mount(t, 'apsplan', 1440);
+  await frame.getByRole('button', { name: '汤圆订制看板', exact: true }).click();
+  await frame.getByRole('tab', { name: '生产供应链', exact: true }).click();
+  const panel = frame.getByRole('region', { name: '汤圆指标分析' });
+  const toggle = panel.getByRole('button');
+  for (const width of [1440, 760, 320, 280]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const expanded of ['true', 'false']) {
+      await expect(toggle).toHaveAttribute('aria-expanded', expanded);
+      const [card, title, button] = await Promise.all([
+        panel.boundingBox(),
+        panel.getByRole('heading').boundingBox(),
+        toggle.boundingBox(),
+      ]);
+      const right = card.x + card.width - button.x - button.width;
+      assert.ok(Math.abs(right - (title.x - card.x)) <= 1, `右边距 ${right}px，视口 ${width}px`);
+      assert.ok(title.x + title.width <= button.x);
+      assert.ok(Math.abs(title.y + title.height / 2 - button.y - button.height / 2) <= 1);
+      await toggle.press('Enter');
+      await expect(toggle).toBeFocused();
+    }
+  }
   assert.deepEqual(errors, []);
 });
 

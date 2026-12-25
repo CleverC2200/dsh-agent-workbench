@@ -1211,15 +1211,12 @@ function OriginalOperations({
         className="panel-actions fc-overview-filters"
         onSubmit={(event) => event.preventDefault()}
       >
-        <label>
-          SKU／产品名称
-          <WorkbenchSearch
-            label="运营观察搜索"
-            placeholder="搜索 SKU／产品名称"
-            value={search ?? ''}
-            onChange={onSearch}
-          />
-        </label>
+        <WorkbenchSearch
+          label="运营观察搜索"
+          placeholder="搜索 SKU／产品名称"
+          value={search ?? ''}
+          onChange={onSearch}
+        />
         <button type="button" className="secondary-button" onClick={() => onSearch('')}>
           清空筛选
         </button>

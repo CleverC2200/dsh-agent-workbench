@@ -166,7 +166,44 @@ test('current FC page stays populated on an older complete batch and refresh adv
       assert.ok(layout.oneLine, JSON.stringify({ width, layout }));
       if (width >= 1280) assert.ok(layout.inside);
     }
+    const shareToolbar = (shared) =>
+      page.evaluate(
+        (shared) => window.postMessage({ protocol: 'gea-toolbar-layout', shared }, '*'),
+        shared,
+      );
+    await shareToolbar(true);
+    const refresh = header.getByRole('button', { name: '刷新', exact: true });
+    for (const width of [1440, 1280, 1100, 960, 800]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await expect
+        .poll(async () => {
+          const box = await refresh.boundingBox();
+          return box.x + box.width;
+        })
+        .toBeLessThanOrEqual(width - 300);
+      const bounds = await header.evaluate((row) => ({
+        overflow: row.scrollWidth - row.clientWidth,
+        height: row.offsetHeight,
+        right: Math.max(
+          ...Array.from(
+            row.querySelectorAll('button, time'),
+            (el) => el.getBoundingClientRect().right,
+          ),
+        ),
+      }));
+      assert.ok(bounds.right <= width - 300, JSON.stringify({ width, bounds }));
+      assert.equal(bounds.overflow, 0);
+      if (width >= 1280) assert.equal(bounds.height, 56);
+      await refresh.click({ trial: true });
+    }
+    await shareToolbar(false);
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await expect
+      .poll(async () => {
+        const box = await refresh.boundingBox();
+        return box.x + box.width;
+      })
+      .toBe(1440 - 12);
     await actions.click();
     await expect(actions).toHaveAttribute('aria-pressed', 'true');
     await expect(replenishment.locator('table')).toContainText('测试产品');

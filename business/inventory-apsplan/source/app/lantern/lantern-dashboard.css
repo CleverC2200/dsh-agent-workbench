@@ -1477,13 +1477,13 @@ html.aps-plugin-host .lantern-date-picker .lantern-date-weeks > button {
   gap: 6px;
 }
 
-.lantern-insight-heading,
 .lantern-insight li > div {
   justify-content: space-between;
   flex-wrap: wrap;
 }
 
 .lantern-insight-heading h3 {
+  flex-wrap: wrap;
   font-size: 14px;
   gap: 10px;
 }
@@ -1503,6 +1503,8 @@ html.aps-plugin-host .lantern-date-picker .lantern-date-weeks > button {
 }
 
 .lantern-insight-heading button {
+  flex-shrink: 0;
+  margin-inline-start: auto;
   padding: 0 8px;
   min-height: 32px;
   border: 1px solid transparent;

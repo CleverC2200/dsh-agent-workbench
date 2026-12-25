@@ -93,7 +93,7 @@ class PlanTemplate(unittest.TestCase):
         self.db.execute('ALTER TABLE agents_scm_warehouse_transfer_plan_data_d ADD COLUMN current_day_avg_qty REAL')
         self.read()
         self.db.execute("UPDATE agents_scm_warehouse_transfer_plan_data_d SET warehouse_month_transfer_plan=25 WHERE warehouseid='A' AND material_code='1'")
-        for warehouse, expected in [('A', (3, 310, 25)), ('B', (1, None, None)), ('missing', (0, 0, 0))]:
+        for warehouse, expected in [('A', (3, 310, None)), ('B', (1, None, None)), ('missing', (0, 0, 0))]:
             with self.subTest(warehouse=warehouse):
                 self.query = self.config['queries']['branch-plan.detail.atomic']
                 original = self.read(gea_p1='equal', gea_p2=warehouse)[0]
@@ -102,6 +102,21 @@ class PlanTemplate(unittest.TestCase):
                 self.assertEqual(tuple(summary.values()), expected)
                 self.assertEqual((original['page_scope_total'], original['scope_period_current_out'],
                                   original['scope_period_current_transfer']), expected)
+
+    def test_dashboard_requires_complete_transfer_plans_before_showing_progress(self):
+        self.db.execute('ALTER TABLE agents_scm_warehouse_transfer_plan_data_d ADD COLUMN last_month_actual_qty REAL')
+        self.db.execute('ALTER TABLE agents_scm_warehouse_transfer_plan_data_d ADD COLUMN current_day_avg_qty REAL')
+        self.read()
+        for amounts, expected in [((25, 0, None), None), ((25, 0, -1), None), ((25, 0, 10), 35), ((0, 0, 0), 0)]:
+            self.db.executemany(
+                "UPDATE agents_scm_warehouse_transfer_plan_data_d SET warehouse_month_transfer_plan=? WHERE warehouseid='A' AND material_code=?",
+                [(amount, str(i)) for i, amount in enumerate(amounts, 1)],
+            )
+            for query_id, key in [('sales-plan.monthly-plan', 'period_current_transfer'),
+                                  ('branch-plan.detail.atomic', 'scope_period_current_transfer')]:
+                with self.subTest(amounts=amounts, query=query_id):
+                    self.query = self.config['queries'][query_id]
+                    self.assertEqual(self.read(gea_p1='equal', gea_p2='A')[0][key], expected)
 
 if __name__ == '__main__':
     unittest.main()

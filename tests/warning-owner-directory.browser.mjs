@@ -32,7 +32,7 @@ const bundle = await build({
     },
   ],
 });
-async function setup(t, width = 1280, { sandboxed = false } = {}) {
+async function setup(t, width = 1280, { sandboxed = false, roleMetrics } = {}) {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   let page = await browser.newPage({ viewport: { width, height: 900 } });
@@ -50,7 +50,7 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
     );
     page = await attached;
   }
-  await page.evaluate(() => {
+  await page.evaluate((supported) => {
     window.calls = [];
     window.owners = [];
     window.revision = 0;
@@ -60,6 +60,7 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
       if (input.op === 'recheck-warning-access') return { paused: !window.granted };
       if (input.op === 'list')
         return {
+          roleMetrics: supported,
           tasks: window.savedTask ? [window.savedTask] : [],
           runs: [],
           events: [],
@@ -127,7 +128,7 @@ async function setup(t, width = 1280, { sandboxed = false } = {}) {
       }
       throw Error('unhandled ' + input.op);
     };
-  });
+  }, roleMetrics);
   await page.evaluate((categories) => (window.categories = categories), ownerCategories);
   await page.evaluate((branches) => (window.branches = branches), Object.keys(branchOwners));
   if (bundle.outputFiles.find((file) => file.path.endsWith('.css')))
@@ -466,6 +467,27 @@ test('人员搜索忽略过期响应，支持翻页、取消和无匹配时禁�
   );
   assert.equal(await page.evaluate(() => window.revision), 0);
 });
+test('角色预警区分未接入的指标和无标准维度的指标', async (t) => {
+  const page = await setup(t, 980, { roleMetrics: ['作废率', '基地产品新鲜度'] });
+  await page.getByRole('tab', { name: '角色预警' }).click();
+  await page.getByRole('button', { name: '新增角色预警' }).click();
+  await expect(page.getByText(/已选 0 · 可选 1 \//)).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: '作废率', exact: true })).toBeEnabled();
+  for (const [name, reason] of [
+    ['订单满足率（基地库存）', '暂未接入该指标取数核验'],
+    ['基地产品新鲜度', '未维护标准化维度'],
+  ]) {
+    const checkbox = page.getByRole('checkbox', { name, exact: true });
+    await expect(checkbox).toBeDisabled();
+    await expect(checkbox).toHaveAccessibleDescription(reason);
+    const info = page.getByRole('button', { name: '查看' + name + '的预警信息', exact: true });
+    await expect(info).toHaveAccessibleDescription(reason);
+    await info.click();
+    await expect(page.locator('.rw-popup .rw-body>p')).toHaveText(reason);
+    await page.keyboard.press('Escape');
+  }
+});
+
 test('角色预警按人配置，组合维度回显，切换仅看已选不丢范围', async (t) => {
   const page = await setup(t, 980, { sandboxed: true });
   page.page().setDefaultTimeout(4500);

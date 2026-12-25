@@ -1,7 +1,3 @@
-.agent-root.fc-redesign .panel-actions > label:has(.fc-search-control) {
-  flex: 0 0 auto;
-  gap: 8px;
-}
 .agent-root.fc-redesign .panel-actions .fc-search-control {
   box-sizing: border-box;
   display: inline-flex;

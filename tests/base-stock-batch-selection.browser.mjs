@@ -207,7 +207,7 @@ test('多 SKU 查询仅勾选本页已确认且有权限的冻结工厂，取消
   await expect(checks.nth(3)).toBeDisabled();
   await checks.first().check();
   await checks.nth(1).check();
-  await expect(batch).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(batch).toHaveCSS('background-color', 'rgb(221, 18, 60)');
   await batch.click();
   const dialog = page.getByRole('dialog', { name: '确认解冻' });
   await expect(dialog.getByRole('listitem')).toHaveCount(3);
@@ -229,7 +229,7 @@ test('多 SKU 查询仅勾选本页已确认且有权限的冻结工厂，取消
   await expect(page.locator('[aria-current="page"]')).toHaveCSS('justify-content', 'center');
   await expect(page.locator('tbody button[data-action="freeze"]').first()).toHaveCSS(
     'background-color',
-    'rgb(221, 18, 60)',
+    'rgb(255, 255, 255)',
   );
   await expect(batch).toBeDisabled();
   await sku.fill('10000003');
@@ -241,6 +241,57 @@ test('多 SKU 查询仅勾选本页已确认且有权限的冻结工厂，取消
   await query.click();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('10000004');
+  expect(await page.evaluate(() => window.changes)).toEqual([]);
+});
+
+test('冻结清单的基地和状态筛选使用线条箭头，选中标记靠右且键盘切换不改变宽度', async (t) => {
+  const page = await openList(t);
+  await page.addStyleTag({ content: 'body { font: 12px/1.5 sans-serif; }' });
+  const filters = page.getByRole('search', { name: '冻结产品筛选' });
+  for (const name of ['基地', '状态']) {
+    const select = filters.getByRole('combobox', { name, exact: true });
+    const initial = await select.boundingBox();
+    await select.click();
+    await expect(select).toHaveCSS('appearance', 'base-select');
+    await expect(select.locator('option:checked')).toBeVisible();
+    const icons = await select.evaluate((el) => {
+      const arrow = getComputedStyle(el, '::picker-icon');
+      const mark = getComputedStyle(el.selectedOptions[0], '::checkmark');
+      return [arrow.width, arrow.maskImage !== 'none', mark.order];
+    });
+    expect(icons).toEqual(['14px', true, '1']);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(select).not.toHaveValue('');
+    await expect(select).toBeFocused();
+    expect((await select.boundingBox()).width).toBe(initial.width);
+  }
+  expect(await page.evaluate(() => window.changes)).toEqual([]);
+});
+
+test('冻结用白底灰字，解冻用红底白字，行内和批量操作配色一致', async (t) => {
+  const page = await openList(t);
+  const all = page.getByRole('checkbox', { name: '全选本页可操作产品' });
+  await expect(all).toBeEnabled();
+  const white = 'rgb(255, 255, 255)';
+  for (const action of ['冻结', '解冻']) {
+    const button = page.getByRole('button', { name: '批量' + action, exact: true });
+    await expect(button).toBeDisabled();
+    await expect(button).toHaveCSS('background-color', white);
+  }
+  await all.check();
+  for (const area of [page.getByRole('search'), page.locator('tbody')]) {
+    const freeze = area.getByRole('button', { name: /^(批量)?冻结/ }).first();
+    const unfreeze = area.getByRole('button', { name: /^(批量)?解冻/ }).first();
+    await expect(freeze).toHaveCSS('background-color', white);
+    await expect(freeze).toHaveCSS('color', 'rgb(98, 107, 120)');
+    await expect(unfreeze).toHaveCSS('background-color', 'rgb(221, 18, 60)');
+    await expect(unfreeze).toHaveCSS('color', white);
+    await freeze.hover();
+    await expect(freeze).toHaveCSS('background-color', 'rgb(243, 244, 246)');
+    await unfreeze.hover();
+    await expect(unfreeze).toHaveCSS('background-color', 'rgb(201, 16, 41)');
+  }
   expect(await page.evaluate(() => window.changes)).toEqual([]);
 });
 

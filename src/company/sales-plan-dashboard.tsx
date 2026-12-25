@@ -271,10 +271,12 @@ export function SalesPlanDashboard({
       : planRead.kind !== 'ready'
         ? ''
         : planCount === 0
-          ? '未查到本月计划，无法区分未制定和未同步'
+          ? '未查到本月计划，正式调拨计划同步后刷新即可查看入库进度。'
           : transferPlan === null
             ? planCount !== null && planCount > 0
-              ? '已有计划记录，调拨计划量缺失'
+              ? '本月有 ' +
+                planCount +
+                ' 条计划记录，正式调拨计划量缺失或不完整，补齐后刷新即可显示入库进度。'
               : '未返回调拨计划，暂无法核实同步状态'
             : transferPlan <= 0
               ? transferPlan === 0
@@ -649,9 +651,17 @@ export function SalesPlanDashboard({
                     </div>
                   ),
                 )}
+                <div>
+                  <dt>本月过仓量</dt>
+                  <dd>{salesDisplay(costs?.fc_act_dl_qty, ' 件')}</dd>
+                </div>
+                <div>
+                  <dt>去年同月过仓量</dt>
+                  <dd>{salesDisplay(prior?.fc_act_dl_qty, ' 件')}</dd>
+                </div>
               </dl>
               <p className="sales-plan-note">
-                缺少分仓与省区映射及省区经销发货总量，暂不能计算占比。
+                分仓与经销省区的归属未确认，无法核定发货总量，暂不能计算占比。
               </p>
               <details>
                 <summary>
@@ -659,16 +669,6 @@ export function SalesPlanDashboard({
                   <span aria-hidden="true">▴</span>
                 </summary>
                 <p className="sales-plan-note">当前仅有分仓月度汇总，客户过仓明细尚未接入。</p>
-                <dl>
-                  <div>
-                    <dt>本月过仓量</dt>
-                    <dd>{salesDisplay(costs?.fc_act_dl_qty, ' 件')}</dd>
-                  </div>
-                  <div>
-                    <dt>去年同月过仓量</dt>
-                    <dd>{salesDisplay(prior?.fc_act_dl_qty, ' 件')}</dd>
-                  </div>
-                </dl>
               </details>
             </div>
           </section>

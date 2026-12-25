@@ -968,6 +968,8 @@ export function FreezeProducts({
         {filters.skus.length > 1 && !data?.managed && (
           <button
             type="button"
+            className="freeze-action"
+            data-action="unfreeze"
             disabled={!operations || !batchItems.length || writing || filtersChanged}
             onClick={() => confirm('unfreeze', batchItems)}
           >
