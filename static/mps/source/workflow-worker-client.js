@@ -1,6 +1,13 @@
 import workerSource from 'mps-workflow-worker-source';
 
-export function computeWorkflow(draft, relations, shipmentSnapshot, evaluation, signal) {
+export function computeWorkflow(
+  draft,
+  relations,
+  shipmentSnapshot,
+  evaluation,
+  signal,
+  { planOnly = false } = {},
+) {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(signal.reason);
     let worker;
@@ -39,7 +46,7 @@ export function computeWorkflow(draft, relations, shipmentSnapshot, evaluation, 
             ].map((key) => [key, shipmentSnapshot[key]]),
           )
         : null;
-      worker.postMessage({ draft, relations, shipment, evaluation });
+      worker.postMessage({ draft, relations, shipment, evaluation, planOnly });
     } catch (error) {
       finish(error);
     }

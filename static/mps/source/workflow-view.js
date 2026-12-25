@@ -476,6 +476,7 @@ export function createWorkflow(
             sourceIssues: sourceRead.error ? [sourceRead.error] : [],
           },
           controller.signal,
+          { planOnly: true },
         );
         if (ticket !== executionGeneration.current) return;
         setSavingEvaluation(true);

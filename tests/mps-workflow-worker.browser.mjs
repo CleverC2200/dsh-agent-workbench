@@ -78,6 +78,14 @@ test('opaque MPS page computes in a worker without blocking UI, preserves result
         evaluation,
         new AbortController().signal,
       );
+      const snapshot = await window.computeWorkflow(
+        draft,
+        relations,
+        shipment,
+        evaluation,
+        new AbortController().signal,
+        { planOnly: true },
+      );
       const active = new AbortController();
       const pending = window.computeWorkflow(draft, relations, shipment, evaluation, active.signal);
       active.abort();
@@ -109,6 +117,7 @@ test('opaque MPS page computes in a worker without blocking UI, preserves result
       );
       return {
         actual,
+        snapshot,
         expected,
         completed,
         upstream: upstream.plan,
@@ -147,6 +156,12 @@ test('opaque MPS page computes in a worker without blocking UI, preserves result
         result.upstream.reportCauseGroups.some((group) => group.id === issue.causeGroupId),
       ),
   );
-  assert.equal(result.created, 4);
-  assert.equal(result.terminated, 4);
+  assert.deepEqual(result.snapshot.plan, result.expected.plan);
+  assert.deepEqual(
+    result.snapshot.categoryComputation.festival,
+    result.expected.categoryComputation.festival,
+  );
+  assert.deepEqual(Object.keys(result.snapshot).sort(), ['categoryComputation', 'plan']);
+  assert.equal(result.created, 5);
+  assert.equal(result.terminated, 5);
 });

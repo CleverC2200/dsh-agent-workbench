@@ -1,3 +1,4 @@
+import { exceedsReadSizeLimit } from './read-size-limit.js';
 import { createQueryClient } from '../../../business/shared/configured-query-client.mjs';
 
 export function excludedCategory(row) {
@@ -41,20 +42,28 @@ export async function readRelations(config, execute, month, signal, catalogMonth
   const results = await Promise.all(
     kinds.map((kind) => {
       const definition = config.queries[kind + '.detail'];
-      return query.readAll(
-        kind + '.detail',
-        {
-          ...(kind === 'products' ? { month: catalogMonth } : {}),
-          page_size: 5000,
-          offset: 0,
-        },
-        {
-          signal,
-          keyFields: definition.grain,
-          requiredColumns: definition.columns,
-          maxRows: 10000,
-        },
-      );
+      const readPages = (atomicPages, pageSize) =>
+        query.readAll(
+          kind + '.detail',
+          {
+            ...(kind === 'products' ? { month: catalogMonth } : {}),
+            page_size: pageSize,
+            offset: 0,
+          },
+          {
+            signal,
+            atomicPages,
+            keyFields: definition.grain,
+            requiredColumns: definition.columns,
+            maxRows: 10000,
+          },
+        );
+      if (!config.queries[definition.pagination?.atomicQuery]) return readPages(false, 5000);
+      return readPages(true, 10000).catch((error) => {
+        if (signal?.aborted || (error.code !== 'INVALID_COUNT' && !exceedsReadSizeLimit(error)))
+          throw error;
+        return readPages(false, 5000);
+      });
     }),
   );
   if (results.some((result) => result.configVersion !== results[0].configVersion))
@@ -158,51 +167,60 @@ export function tunnelCapacityConflicts(tunnels, skus) {
     ),
   ];
 }
-export function matchTunnelCapacity(capacity, tunnels) {
-  const base = text(capacity.belong_base),
-    unit = text(capacity.workshop),
-    tunnel = text(capacity.tunnel_no);
-  const candidates = tunnels.filter(
-    (row) => text(row.belong_base) === base && text(row.tunnel_no) === tunnel,
+export function createTunnelMatcher(tunnels) {
+  const byBase = Map.groupBy(tunnels, (row) => text(row.belong_base));
+  const byTunnel = new Map(
+    [...byBase].map(([base, rows]) => [base, Map.groupBy(rows, (row) => text(row.tunnel_no))]),
   );
-  const sources = candidates.filter((row) => text(row.production_unit) === unit);
-  const candidateKeys = [
-    ...new Set(
-      candidates.map((row) =>
-        physicalTunnelKey(text(row.belong_base), text(row.production_unit), text(row.tunnel_no)),
+  const indexes = new Map();
+  tunnels.forEach((row, index) => {
+    if (!indexes.has(row)) indexes.set(row, index);
+  });
+  return (capacity) => {
+    const base = text(capacity.belong_base),
+      unit = text(capacity.workshop),
+      tunnel = text(capacity.tunnel_no);
+    const candidates = byTunnel.get(base)?.get(tunnel) ?? [];
+    const sources = candidates.filter((row) => text(row.production_unit) === unit);
+    const candidateKeys = [
+      ...new Set(
+        candidates.map((row) =>
+          physicalTunnelKey(text(row.belong_base), text(row.production_unit), text(row.tunnel_no)),
+        ),
       ),
-    ),
-  ];
-  const status =
-    !base || !unit || !tunnel
-      ? 'missing-key'
-      : sources.length
-        ? 'matched'
-        : candidateKeys.length > 1
-          ? 'multiple'
-          : 'unmatched';
-  return {
-    status,
-    sourceIndexes: status === 'matched' ? sources.map((row) => tunnels.indexOf(row)) : [],
-    candidateResourceKeys: candidateKeys,
-    conflicts: status === 'matched' ? tunnelCapacityConflicts(sources, [capacity]) : [],
-    resourceKey: status === 'matched' ? physicalTunnelKey(base, unit, tunnel) : null,
-    missing:
-      status === 'matched'
-        ? []
-        : [
-            status === 'missing-key'
-              ? '缺基地、车间或隧道号，未建立产能关系'
-              : status === 'multiple'
-                ? '生产单位与车间未匹配，同基地隧道存在多个候选生产单位'
-                : '生产单位与车间未匹配',
-          ],
+    ];
+    const status =
+      !base || !unit || !tunnel
+        ? 'missing-key'
+        : sources.length
+          ? 'matched'
+          : candidateKeys.length > 1
+            ? 'multiple'
+            : 'unmatched';
+    return {
+      status,
+      sourceIndexes: status === 'matched' ? sources.map((row) => indexes.get(row)) : [],
+      candidateResourceKeys: candidateKeys,
+      conflicts: status === 'matched' ? tunnelCapacityConflicts(sources, [capacity]) : [],
+      resourceKey: status === 'matched' ? physicalTunnelKey(base, unit, tunnel) : null,
+      missing:
+        status === 'matched'
+          ? []
+          : [
+              status === 'missing-key'
+                ? '缺基地、车间或隧道号，未建立产能关系'
+                : status === 'multiple'
+                  ? '生产单位与车间未匹配，同基地隧道存在多个候选生产单位'
+                  : '生产单位与车间未匹配',
+            ],
+    };
   };
 }
 const repeated = (source) =>
   Number(source.source_rows) > 1 ? ['来源业务字段重复，保留重复条数'] : [];
 
 export function relationRecords(sources, month) {
+  const matchTunnel = createTunnelMatcher(sources.tunnels);
   const byCode = new Map();
   sources.sku_capacity.forEach((row) => {
     if (typeof row.material_code !== 'string' || !row.material_code.trim()) return;
@@ -224,7 +242,7 @@ export function relationRecords(sources, month) {
     }
     for (const capacity of matches) {
       used.add(capacity);
-      const tunnelMatch = matchTunnelCapacity(capacity, sources.tunnels);
+      const tunnelMatch = matchTunnel(capacity);
       sku.push({
         month,
         product,
@@ -242,7 +260,7 @@ export function relationRecords(sources, month) {
   }
   for (const capacity of sources.sku_capacity) {
     if (used.has(capacity)) continue;
-    const tunnelMatch = matchTunnelCapacity(capacity, sources.tunnels);
+    const tunnelMatch = matchTunnel(capacity);
     sku.push({
       month,
       product: null,

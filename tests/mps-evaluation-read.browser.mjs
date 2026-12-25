@@ -115,7 +115,7 @@ test('评估复用当前完整关系，刷新、范围或配置变化后重新�
     const relations = calls
       .slice(before)
       .filter((id) => /^(products|sku_capacity|tunnels|transfers)\./.test(id));
-    assert.equal(relations.length, state === 'ready' ? 0 : 8, state);
+    assert.equal(relations.length, state === 'ready' ? 0 : 12, state);
   }
   await page.evaluate(() => {
     window.holdSave = true;
