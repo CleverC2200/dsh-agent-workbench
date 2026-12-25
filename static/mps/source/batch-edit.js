@@ -4,6 +4,10 @@ import { changedDemandField, demandReason } from './demand-row-reason.js';
 function focusBatchField(field) {
   if (!field) return;
   field.focus({ preventScroll: true });
+  revealBatchField(field);
+}
+
+export function revealBatchField(field) {
   const scroll = field.closest('.wf-table-scroll, .sp-scroll, .dc-table-scroll');
   if (!scroll) return;
   const bounds = field.getBoundingClientRect();

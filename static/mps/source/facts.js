@@ -1,9 +1,10 @@
+import { unpackAtomicPage } from '../../../business/shared/configured-query-client.mjs';
 import { historyMonthOffset } from './category-history-periods.js';
 import { excludedCategory } from './relations.js';
 import { completeHistoryMonths } from 'dsh-agent-manage/mps-compute/history';
 import { previousFiscalYear } from 'dsh-agent-manage/mps-compute/workflow';
 import { sourceAmount } from './source-money.js';
-import { createMpsQueryClient, readFailureText } from './mps-read.js';
+import { createMpsQueryClient, readFailure, readFailureText } from './mps-read.js';
 import { isBusinessDate, isCalendarMonthEnd, mpsBusinessDate } from './business-date.js';
 import { exceedsReadSizeLimit } from './read-size-limit.js';
 
@@ -31,16 +32,11 @@ const optionalQuantity = (value) =>
     : null;
 const reportQuantityPriority = 2;
 const reportAmountPriority = -1;
+const historyDetailPriority = 0;
 const standardFactPageSize = 200;
-const historyPageSize = 500;
+const fallbackHistoryPageSize = 500;
 
-export async function readFactMonth(
-  type,
-  month,
-  signal,
-  priority,
-  { largerPages = false, catalogMonth = month } = {},
-) {
+export async function readFactMonth(type, month, signal, priority, { catalogMonth = month } = {}) {
   if (!['report', 'history', 'plan-quantity'].includes(type)) throw Error('该事实来源尚未接入');
   return readFacts(
     'facts.' + type,
@@ -49,12 +45,11 @@ export async function readFactMonth(
     type,
     month,
     priority,
-    largerPages,
   );
 }
 export async function readHistoryAnnual(month, signal) {
   const period = previousFiscalYear(month);
-  return readFacts('facts.history-annual', period, signal, 'historyAnnual', undefined, -1);
+  return readFacts('facts.history-annual', period, signal, 'historyAnnual', undefined, 3);
 }
 export async function readShipmentHistory(start, end, signal) {
   return readFacts(
@@ -66,9 +61,47 @@ export async function readShipmentHistory(start, end, signal) {
     3,
   );
 }
+const dayAfter = (day) =>
+  new Date(Date.parse(day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+async function readCoefficientPeriods(periods, signal, priority) {
+  const element = document.getElementById('agent-sql-config');
+  if (!element || dayAfter(periods.elapsed.end) !== periods.remaining.start) return null;
+  const config = JSON.parse(element.textContent);
+  const id = 'facts.shipment-history.calculation.periods';
+  const definition = config.queries[id];
+  if (!definition) return null;
+  const result = await readShipmentRollup(
+    createMpsQueryClient(config),
+    id,
+    definition,
+    {
+      start: periods.elapsed.start,
+      remainingStart: periods.remaining.start,
+      endExclusive: dayAfter(periods.remaining.end),
+    },
+    signal,
+    priority,
+  );
+  if (!result) return null;
+  const split = Map.groupBy(result.rows, (row) => String(row.period_index));
+  if ([...split.keys()].some((key) => !['0', '1'].includes(key))) throw Error('发运系数区间无效');
+  if (split.size !== 2) return null;
+  if (result.partial) return { reason: '上月 BI 区间数据不完整' };
+  const project = (key) => split.get(key).map((row) => coefficientRow(row));
+  return { elapsed: project('0'), remaining: project('1'), reason: '' };
+}
+function coefficientRow(row, prefix = '') {
+  return {
+    基地: text(row[prefix + 'belong_base']),
+    产品编码: text(row[prefix + 'material_code']),
+    数量: number(row[prefix + 'act_dl_qty_total']),
+  };
+}
 export async function readShipmentCoefficientFacts(periods, signal, priority) {
   if (periods.reason) return { reason: periods.reason };
   try {
+    const combined = await readCoefficientPeriods(periods, signal, priority);
+    if (combined) return combined;
     const read = ({ start, end }) =>
       readFacts(
         'facts.shipment-history',
@@ -92,7 +125,82 @@ export async function readShipmentCoefficientFacts(periods, signal, priority) {
     return { reason: '上月 BI 发运量读取失败', error: readFailureText(error) };
   }
 }
-export async function readHistoryWindow(month, signal, recent = []) {
+const historyBatchId = 'facts.history.calculation.months';
+const historyBatchSize = 6;
+
+function historyBatchMonth(value) {
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-(0[1-9]|1[0-2])-01(?:T00:00:00(?:\.000)?Z?)?$/.test(value)
+  )
+    throw Error('历史发货月份无效');
+  return value.slice(0, 7);
+}
+
+function historyBatches(months) {
+  const batches = [];
+  for (const month of [...months].sort().reverse()) {
+    const batch = batches.at(-1);
+    if (batch && batch.length < historyBatchSize && historyMonthOffset(month, 1) === batch.at(-1))
+      batch.push(month);
+    else batches.push([month]);
+  }
+  return batches;
+}
+
+export async function readHistoryBatch(months, signal, priority) {
+  const result = new Map();
+  if (months.length < 2 || historyBatches(months).length !== 1) return result;
+  const element = document.getElementById('agent-sql-config');
+  if (!element || !JSON.parse(element.textContent).queries[historyBatchId]) return result;
+  const ordered = [...months].sort();
+  const next = historyMonthOffset(ordered.at(-1), 1);
+  const end = new Date(Date.parse(next + '-01T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+  try {
+    const { rows, metadata } = await readFacts(
+      historyBatchId,
+      { start: ordered[0] + '-01', end },
+      signal,
+      'historyBatch',
+      undefined,
+      priority,
+    );
+    const grouped = Map.groupBy(rows, (row) => row['月份']);
+    if ([...grouped.keys()].some((month) => !months.includes(month))) return result;
+    const warnings = metadata.warnings;
+    if (
+      metadata.partial
+        ? !warnings.length ||
+          warnings.some(
+            (w) => w.code !== 'METRIC_VALUE_UNAVAILABLE' || w.message !== warnings[0].message,
+          )
+        : warnings.length
+    )
+      return result;
+    for (const [period, entries] of grouped) {
+      const missing = entries.some(
+        (row) => row.数量 === '' || row.含赠品数量 === '' || row.不含税收入 === '',
+      );
+      if (metadata.partial !== missing) continue;
+      result.set(period, {
+        rows: entries,
+        metadata: {
+          period,
+          partial: metadata.partial,
+          warnings: warnings.slice(0, 1),
+          total: entries.length,
+          configVersion: metadata.configVersion,
+        },
+      });
+    }
+  } catch {
+    signal?.throwIfAborted();
+    return new Map();
+  }
+  return result;
+}
+
+export async function readHistoryWindow(month, signal, recent = [], samePeriod) {
   const months = completeHistoryMonths(
     month,
     `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
@@ -102,36 +210,208 @@ export async function readHistoryWindow(month, signal, recent = []) {
     const period = historyMonthOffset(month, -i);
     if (period <= current && !months.includes(period)) months.push(period);
   }
-  const periods = [];
   const readMonths = new Map(
     recent.filter((period) => !period.history.error).map(({ month, history }) => [month, history]),
   );
-  for (let offset = 0; offset < months.length; offset += 4) {
-    periods.push(
-      ...(await Promise.all(
-        months.slice(offset, offset + 4).map(async (month) => {
-          try {
-            return {
-              month,
-              ...(readMonths.get(month) ?? (await readFactMonth('history', month, signal, -1))),
-            };
-          } catch (error) {
-            if (signal?.aborted) throw error;
-            return {
-              month,
-              rows: [],
-              error: error.message.startsWith('数据读取失败')
-                ? `${error.message}；实际原因待核`
-                : error.message,
-            };
-          }
-        }),
-      )),
-    );
-  }
-  return { periods };
+  if (samePeriod && !readMonths.has(samePeriod.metadata.period))
+    readMonths.set(samePeriod.metadata.period, samePeriod);
+  const pending = historyBatches(months.filter((month) => !readMonths.has(month)));
+  const readNextMonths = async () => {
+    while (pending.length) {
+      signal?.throwIfAborted();
+      const batch = pending.shift();
+      if (batch.length > 1) {
+        const grouped = await readHistoryBatch(batch, signal, historyDetailPriority);
+        signal?.throwIfAborted();
+        for (const period of batch) {
+          if (grouped.has(period)) readMonths.set(period, grouped.get(period));
+          else pending.push([period]);
+        }
+        continue;
+      }
+      const [period] = batch;
+      try {
+        readMonths.set(
+          period,
+          await readFactMonth('history', period, signal, historyDetailPriority),
+        );
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        readMonths.set(period, {
+          rows: [],
+          error: error.message.startsWith('数据读取失败')
+            ? `${error.message}；实际原因待核`
+            : error.message,
+        });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, readNextMonths));
+  return { periods: months.map((month) => ({ month, ...readMonths.get(month) })) };
 }
-async function readFacts(id, parameters, signal, type, month, priority, largerPages = false) {
+function projectReport(result, type, month) {
+  return {
+    rows: result.rows.map((row) => {
+      const base = text(row.belong_base),
+        code = text(row.material_code);
+      if (type === 'plan-quantity')
+        return {
+          月份: month,
+          基地: base,
+          产品编码: code,
+          计划数量: number(row.plan_qty_total),
+          已知计划数量: number(row.known_plan_qty_total),
+          源计划数量: number(row.source_plan_qty_total),
+          源记录数: number(row.source_rows),
+          缺数量条数: number(row.missing_rows),
+          重复键条数: number(row.duplicate_rows),
+          源日期开始: text(row.source_date_start),
+          源日期结束: text(row.source_date_end),
+          缺项原因: [
+            ...(Number(row.duplicate_rows) > 0 ? ['计划来源六维业务键重复，未合计有效量'] : []),
+            ...(Number(row.missing_rows) > 0 ? ['计划数量缺失，保留已知小计'] : []),
+            ...(!code ? ['缺物料编码'] : []),
+          ].join('；'),
+        };
+      const dimensions = {
+        产品名称: text(row.material_name),
+        大类: text(row.sub_category),
+        系列: text(row.series),
+        物料组: text(row.product_item),
+        物料组名称: text(row.product_item_name),
+      };
+      return {
+        月份: month,
+        大区: text(row.region_name),
+        基地: base,
+        产品编码: code,
+        ...dimensions,
+        源月初数量: number(row.plannum_total),
+        源纠偏数量: number(row.allnum_total),
+        月初数量: base && code ? number(row.plannum_total) : '',
+        纠偏数量: base && code ? number(row.allnum_total) : '',
+      };
+    }),
+    metadata: {
+      period: month,
+      ...(type === 'plan-quantity'
+        ? { sourceTable: 'ai_db.agents_scm_dws_scm_cust_plan_exe_di', quantityField: 'allnum' }
+        : {}),
+      partial: false,
+      warnings: [],
+      total: result.total,
+      configVersion: result.configVersion,
+    },
+  };
+}
+
+export async function readReportMonths(months, catalogMonth, signal) {
+  const single = () =>
+    Promise.allSettled(
+      months.map((month) => readFactMonth('report', month, signal, undefined, { catalogMonth })),
+    );
+  const element = document.getElementById('agent-sql-config');
+  if (!element || months.length !== 2 || historyMonthOffset(months[0], 1) !== months[1])
+    return single();
+  const config = JSON.parse(element.textContent);
+  const id = 'facts.report.calculation.months';
+  const definition = config.queries[id];
+  if (!definition) return single();
+  const size = definition.parameterSpec.gea_p98.maximum;
+  try {
+    const page = await createMpsQueryClient(config).read(
+      id,
+      {
+        month: months[0] + '-01',
+        next_month: months[1] + '-01',
+        catalog_month: catalogMonth,
+        page_size: size,
+        offset: 0,
+      },
+      { signal, priority: reportQuantityPriority, requiredColumns: definition.columns },
+    );
+    if (
+      page.dataStatus === 'partial' ||
+      page.warnings?.length ||
+      Number(page.rows[0]?.page_scope_total) > size
+    )
+      return single();
+    const { rows } = unpackAtomicPage(page, 1, size);
+    const buckets = Map.groupBy(rows, (row) => historyBatchMonth(row.stat_month));
+    if ([...buckets.keys()].some((month) => !months.includes(month))) return single();
+    const distinct = new Set(
+      rows.map((row) => JSON.stringify(definition.grain.map((field) => row[field]))),
+    );
+    if (distinct.size !== rows.length) return single();
+    return months.map((month) => {
+      const items = buckets.get(month) ?? [];
+      return {
+        status: 'fulfilled',
+        value: projectReport(
+          { rows: items, total: items.length, configVersion: page.configVersion },
+          'report',
+          month,
+        ),
+      };
+    });
+  } catch (error) {
+    if (!signal?.aborted && error.name !== 'AbortError' && readFailure(error).kind === 'failed')
+      return single();
+    return months.map(() => ({ status: 'rejected', reason: error }));
+  }
+}
+
+export async function readPlanMonths(months, signal, priority) {
+  const results = new Map();
+  const element = document.getElementById('agent-sql-config');
+  if (!element || months.length !== 3 || new Set(months).size !== 3) return results;
+  const config = JSON.parse(element.textContent);
+  const id = 'facts.plan-quantity.calculation.months';
+  const definition = config.queries[id];
+  if (!definition) return results;
+  const requested = months.map((month) => month.replace('-', ''));
+  const size = definition.parameterSpec.gea_p98.maximum;
+  try {
+    const page = await createMpsQueryClient(config).read(
+      id,
+      { months: requested, page_size: size, offset: 0 },
+      { signal, priority, requiredColumns: definition.columns },
+    );
+    if (
+      page.dataStatus === 'partial' ||
+      page.warnings?.length ||
+      !page.rows.length ||
+      Number(page.rows[0].page_scope_total) > size
+    )
+      return results;
+    const { rows } = unpackAtomicPage(page, 1, size);
+    const distinct = new Set(
+      rows.map((row) => JSON.stringify(definition.grain.map((field) => row[field]))),
+    );
+    if (distinct.size !== rows.length) return results;
+    const byMonth = Map.groupBy(rows, (row) => String(row.stat_month));
+    if ([...byMonth.keys()].some((value) => !requested.includes(value))) return results;
+    for (const [index, key] of requested.entries()) {
+      const items = byMonth.get(key);
+      if (items)
+        results.set(
+          months[index],
+          projectReport(
+            { rows: items, total: items.length, configVersion: page.configVersion },
+            'plan-quantity',
+            months[index],
+          ),
+        );
+    }
+  } catch (error) {
+    if (signal?.aborted || error.name === 'AbortError' || readFailure(error).kind !== 'failed')
+      throw error;
+    return new Map();
+  }
+  return results;
+}
+
+async function readFacts(id, parameters, signal, type, month, priority) {
   const element = document.getElementById('agent-sql-config');
   if (!element) throw Error('月主计划数据源尚未装载');
   const config = JSON.parse(element.textContent);
@@ -148,18 +428,34 @@ async function readFacts(id, parameters, signal, type, month, priority, largerPa
     type === 'evaluationInventory' ||
     evaluationMovement
   ) {
-    const result = await client.readAll(
-      id,
-      { ...parameters, page_size: 5000, offset: 0 },
-      {
-        signal,
-        keyFields: definition.grain,
-        requiredColumns: evaluationMovement ? definition.grain : definition.columns,
-        allowPartial: evaluationMovement,
-        maxRows: 100000,
-        priority: priority ?? (type === 'report' ? reportQuantityPriority : undefined),
-      },
-    );
+    const readPages = (atomicPages, pageSize) =>
+      client.readAll(
+        id,
+        { ...parameters, page_size: pageSize, offset: 0 },
+        {
+          signal,
+          atomicPages,
+          keyFields: definition.grain,
+          requiredColumns: evaluationMovement ? definition.grain : definition.columns,
+          allowPartial: evaluationMovement,
+          maxRows: 100000,
+          priority: priority ?? (type === 'report' ? reportQuantityPriority : undefined),
+        },
+      );
+    const atomic = Boolean(config.queries[definition.pagination?.atomicQuery]);
+    const readComplete = (pageSize) =>
+      readPages(atomic, pageSize).catch((error) => {
+        if (atomic && !signal?.aborted && error.code === 'INVALID_COUNT')
+          return readPages(false, pageSize);
+        throw error;
+      });
+    const result =
+      type === 'report'
+        ? await readComplete(10000).catch((error) => {
+            if (signal?.aborted || !exceedsReadSizeLimit(error)) throw error;
+            return readComplete(5000);
+          })
+        : await readComplete(5000);
     if (
       type === 'shipment' ||
       type === 'inventoryTargets' ||
@@ -176,71 +472,38 @@ async function readFacts(id, parameters, signal, type, month, priority, largerPa
           ...parameters,
         },
       };
-    return {
-      rows: result.rows.map((row) => {
-        const base = text(row.belong_base),
-          code = text(row.material_code);
-        if (type === 'plan-quantity')
-          return {
-            月份: month,
-            基地: base,
-            产品编码: code,
-            计划数量: number(row.plan_qty_total),
-            已知计划数量: number(row.known_plan_qty_total),
-            源计划数量: number(row.source_plan_qty_total),
-            源记录数: number(row.source_rows),
-            缺数量条数: number(row.missing_rows),
-            重复键条数: number(row.duplicate_rows),
-            源日期开始: text(row.source_date_start),
-            源日期结束: text(row.source_date_end),
-            缺项原因: [
-              ...(Number(row.duplicate_rows) > 0 ? ['计划来源六维业务键重复，未合计有效量'] : []),
-              ...(Number(row.missing_rows) > 0 ? ['计划数量缺失，保留已知小计'] : []),
-              ...(!code ? ['缺物料编码'] : []),
-            ].join('；'),
+    return projectReport(result, type, month);
+  }
+  const rollupId = (type === 'historyBatch' ? 'facts.history' : id) + '.calculation.rollup';
+  const rollup = config.queries[rollupId];
+  if (rollup) {
+    const period =
+      type === 'history'
+        ? { start: month + '-01', endExclusive: historyMonthOffset(month, 1) + '-01' }
+        : {
+            start: parameters.start,
+            endExclusive: dayAfter(parameters.end),
           };
-        const dimensions = {
-          产品名称: text(row.material_name),
-          大类: text(row.sub_category),
-          系列: text(row.series),
-          物料组: text(row.product_item),
-          物料组名称: text(row.product_item_name),
-        };
-        return {
-          月份: month,
-          大区: text(row.region_name),
-          基地: base,
-          产品编码: code,
-          ...dimensions,
-          源月初数量: number(row.plannum_total),
-          源纠偏数量: number(row.allnum_total),
-          月初数量: base && code ? number(row.plannum_total) : '',
-          纠偏数量: base && code ? number(row.allnum_total) : '',
-        };
-      }),
-      metadata: {
-        period: month,
-        ...(type === 'plan-quantity'
-          ? { sourceTable: 'ai_db.agents_scm_dws_scm_cust_plan_exe_di', quantityField: 'allnum' }
-          : {}),
-        partial: false,
-        warnings: [],
-        total: result.total,
-        configVersion: result.configVersion,
-      },
-    };
+    const grouped = await readShipmentRollup(client, rollupId, rollup, period, signal, priority);
+    if (grouped) {
+      return projectShipment(
+        grouped.rows,
+        type,
+        parameters,
+        month,
+        grouped.partial,
+        grouped.warnings,
+        grouped.configVersion,
+      );
+    }
   }
   const maximum = definition.parameterSpec.page_size.maximum;
-  const preferred =
-    type === 'history' && !largerPages ? Math.min(maximum, historyPageSize) : maximum;
-  const fallback = type === 'history' ? historyPageSize : standardFactPageSize;
-  const sizes = [
-    ...new Set([
-      preferred,
-      Math.min(preferred, fallback),
-      Math.min(preferred, standardFactPageSize),
-    ]),
-  ];
+  const sizes = new Set([maximum]);
+  if (type !== 'historyBatch') {
+    if (['history', 'historyAnnual'].includes(type) && maximum > 2500) sizes.add(2500);
+    if (type !== 'shipmentHistory') sizes.add(Math.min(maximum, fallbackHistoryPageSize));
+    sizes.add(Math.min(maximum, standardFactPageSize));
+  }
   const rows = [],
     warnings = [];
   const seen = new Set();
@@ -309,39 +572,126 @@ async function readFacts(id, parameters, signal, type, month, priority, largerPa
     if (failure) throw failure.error;
     pageSignal.throwIfAborted();
   };
-  for (const [index, size] of sizes.entries()) {
+  for (const size of sizes) {
     try {
       await readPages(size);
       break;
     } catch (error) {
-      if (signal?.aborted || index === sizes.length - 1 || !exceedsReadSizeLimit(error))
+      if (signal?.aborted || size === Math.min(...sizes) || !exceedsReadSizeLimit(error))
         throw error;
     }
   }
-  const prefix = 'agents_scm_cust_deliv_daily_di.';
-  const records = rows
-    .filter((row) => !excludedCategory(row))
-    .map((row) => {
-      const value = (name) => row[prefix + name];
-      const base = text(value('belong_base'));
-      const code = text(value('material_code'));
-      if (type === 'shipmentHistory')
-        return { 基地: base, 产品编码: code, 数量: number(value('act_dl_qty_total')) };
-      return {
-        ...(type === 'historyAnnual'
-          ? { 期间开始: parameters.start, 期间结束: parameters.end }
-          : { 月份: month }),
-        基地: base,
-        产品编码: code,
-        产品名称: text(value('material_name')),
-        大类: text(value('product_categ_name')),
-        系列: '',
-        物料组: text(value('material_group_name')),
-        数量: number(value('act_dl_qty_total')),
-        含赠品数量: number(value('act_dl_qty_all_total')),
-        不含税收入: number(value('income_excl_tax_local_total')),
-      };
-    });
+  return projectShipment(
+    rows.filter((row) => !excludedCategory(row)),
+    type,
+    parameters,
+    month,
+    partial,
+    warnings,
+    version,
+    'agents_scm_cust_deliv_daily_di.',
+  );
+}
+
+async function readShipmentRollup(client, id, definition, period, signal, priority) {
+  const pageSize = definition.parameterSpec.gea_p98.maximum;
+  const start = period.start.replaceAll('-', '');
+  const end = period.endExclusive.replaceAll('-', '');
+  let page;
+  try {
+    page = await client.read(
+      id,
+      {
+        start,
+        end_exclusive: end,
+        ...(period.remainingStart
+          ? { remaining_start: period.remainingStart.replaceAll('-', '') }
+          : {}),
+        page_size: pageSize,
+        offset: 0,
+      },
+      { signal, priority, requiredColumns: definition.columns },
+    );
+  } catch (error) {
+    if (signal?.aborted || !exceedsReadSizeLimit(error)) throw error;
+    return null;
+  }
+  if (
+    !page.rows.length ||
+    Number(page.rows[0].page_scope_total) > pageSize ||
+    page.dataStatus === 'partial' ||
+    page.warnings?.length
+  )
+    return null;
+  const { rows } = unpackAtomicPage(page, 1, pageSize);
+  const seen = new Set();
+  const monthly = definition.grain.includes('stat_month');
+  let partial = false;
+  for (const row of rows) {
+    if (
+      monthly &&
+      (typeof row.stat_month !== 'string' ||
+        !/^\d{4}(0[1-9]|1[0-2])$/.test(row.stat_month) ||
+        row.stat_month + '01' < start ||
+        row.stat_month + '01' >= end)
+    )
+      throw Error('历史发货月份超出请求范围');
+    const key = JSON.stringify(definition.grain.map((field) => row[field]));
+    if (seen.has(key)) throw Error('历史发货出现重复业务键，未采用不完整结果');
+    seen.add(key);
+    if (
+      !/^[1-9]\d*$/.test(String(row.record_count)) ||
+      !Number.isSafeInteger(Number(row.record_count))
+    )
+      throw Error('历史发货源记录数无效');
+    partial ||=
+      row.act_dl_qty_total === null ||
+      row.act_dl_qty_all_total === null ||
+      row.income_excl_tax_local_total === null;
+  }
+  return {
+    rows,
+    configVersion: page.configVersion,
+    partial,
+    warnings: partial
+      ? [
+          {
+            code: 'METRIC_VALUE_UNAVAILABLE',
+            message: '源值缺失、范围内存在多个原值或快照键重复；不可用值不能当作0',
+          },
+        ]
+      : [],
+  };
+}
+
+function projectShipment(rows, type, parameters, month, partial, warnings, version, prefix = '') {
+  const records = rows.map((row) => {
+    if (type === 'shipmentHistory') return coefficientRow(row, prefix);
+    const value = (name) => row[prefix + name];
+    const base = text(value('belong_base'));
+    const code = text(value('material_code'));
+    return {
+      ...(type === 'historyAnnual'
+        ? { 期间开始: parameters.start, 期间结束: parameters.end }
+        : {
+            月份:
+              type === 'historyBatch'
+                ? prefix
+                  ? historyBatchMonth(value('shipment_date.month'))
+                  : row.stat_month.slice(0, 4) + '-' + row.stat_month.slice(4)
+                : month,
+          }),
+      基地: base,
+      产品编码: code,
+      产品名称: text(value('material_name')),
+      大类: text(value('product_categ_name')),
+      系列: '',
+      物料组: text(value('material_group_name')),
+      数量: number(value('act_dl_qty_total')),
+      含赠品数量: number(value('act_dl_qty_all_total')),
+      不含税收入: number(value('income_excl_tax_local_total')),
+    };
+  });
   return {
     rows: records,
     metadata: {
@@ -628,6 +978,7 @@ export async function readReportAmounts(month, signal) {
         requiredColumns: ['belong_base', 'material_code', 'ycplanamount', 'monthamount'],
         maxRows: 100000,
         priority: reportAmountPriority,
+        atomicPages: Boolean(config.queries[definition.pagination?.atomicQuery]),
       },
     );
     return {
