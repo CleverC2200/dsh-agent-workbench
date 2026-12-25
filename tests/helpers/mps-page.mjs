@@ -38,6 +38,19 @@ export async function mpsPage(t, config, execute, options = {}) {
     calls.push(message.parameters);
     const result = await execute(message.parameters);
     const { queryId, parameters } = message.parameters;
+    if (!options.optimizedPaging && queryId === 'unit-weights.atomic' && result?.rows?.length === 0)
+      return {
+        ...result,
+        rows: [
+          {
+            material_code: null,
+            channel_name: null,
+            ton_per_piece: null,
+            page_scope_total: 0,
+            page_row_present: null,
+          },
+        ],
+      };
     if (queryId !== 'facts.shipment' || !result?.rows) return result;
     return {
       ...result,

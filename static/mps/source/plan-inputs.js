@@ -6,7 +6,7 @@ import {
 import { productionCalendarDays, productionCalendarRule } from './production-calendar.js';
 import {
   canonicalBaseName,
-  matchTunnelCapacity,
+  createTunnelMatcher,
   physicalTunnelKey,
   tunnelCapacityConflicts,
   latestTransferSnapshot,
@@ -213,6 +213,7 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
         ),
     )
     .map(({ base, code, resourceId, month }) => ({ base, code, resourceId, month }));
+  const matchTunnel = createTunnelMatcher(sources?.tunnels ?? []);
   for (const row of sources?.sku_capacity ?? []) {
     if (odmCapacity(row)) continue;
     const base = text(row.belong_base),
@@ -220,7 +221,7 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
       tunnel = text(row.tunnel_no),
       workshop = text(row.workshop);
     if (!base || !code || !tunnel || manualBases.has(base)) continue;
-    const match = matchTunnelCapacity(row, sources.tunnels);
+    const match = matchTunnel(row);
     if (match.status !== 'matched') {
       issues.push(`${base} ${workshop} ${tunnel} ${code}：${match.missing.join('；')}`);
       continue;
