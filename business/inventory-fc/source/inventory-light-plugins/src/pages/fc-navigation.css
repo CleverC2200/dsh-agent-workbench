@@ -11,13 +11,6 @@
   padding: 16px;
   border: 0;
 }
-.agent-root.fc-redesign .fc-overview-filters > label {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
 .agent-root.fc-redesign .panel-actions .warehouse-select-trigger {
   min-width: 112px;
   height: 36px;
@@ -191,6 +184,14 @@
   flex-wrap: nowrap;
   gap: 6px;
   font-size: 11px;
+}
+.agent-root.fc-redesign [data-business-toolbar-row='shared'] {
+  height: auto;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+.agent-root.fc-redesign [data-business-toolbar-row='shared'] [data-business-toolbar-filters] {
+  display: contents;
 }
 .agent-root.fc-redesign
   [data-business-toolbar-row]

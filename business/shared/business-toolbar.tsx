@@ -47,7 +47,7 @@ export function BusinessToolbar({
   }, []);
   return (
     <header ref={header} className={`${styles.header} ${className}`} data-business-toolbar>
-      <div className={`${styles.row} ${shared ? styles.sharedRow : ''}`} data-business-toolbar-row>
+      <div className={styles.row} data-business-toolbar-row={shared ? 'shared' : ''}>
         <div className={styles.filters} data-business-toolbar-filters>
           {filters}
         </div>

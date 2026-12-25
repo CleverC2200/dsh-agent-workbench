@@ -1,3 +1,4 @@
+import { TableLoadingRows } from '../../../../shared/table-loading-rows';
 import { PlanPagination } from '../../../../shared/plan-pagination';
 import React, {
   useEffect,
@@ -1820,6 +1821,22 @@ function ProductDetailTable({
       hasKeyword ||
       [...values.values()].some((cell) => cell.hasValue || cell.missing === '读取失败'),
   );
+  const loadingIndex = loading
+    ? visible.findIndex(
+        ({ expanded, levelLabel, level }) =>
+          expanded && (levelLabel ?? productLevels[level]) === productLevels[0],
+      )
+    : -1;
+  const loadingDepth = loadingIndex < 0 ? 0 : visible[loadingIndex].level + 1;
+  const loadingRows = loading && (
+    <TableLoadingRows
+      key="loading"
+      columns={columns.length + 2}
+      label="商品明细加载中"
+      depth={loadingDepth}
+      captionOnly={visible[loadingIndex + 1]?.level === loadingDepth}
+    />
+  );
   return (
     <div
       className="lantern-table-scroll lantern-sales-detail-table"
@@ -1827,7 +1844,10 @@ function ProductDetailTable({
       role="region"
       aria-label="商品明细表格"
     >
-      <table aria-label={`${metric}商品明细`}>
+      <table
+        aria-label={`${metric}商品明细`}
+        aria-busy={(loading && loadingIndex < 0) || undefined}
+      >
         <SalesTableHeader name={organizationLabel ?? '商品层级'} columns={columns} />
         <tbody>
           {summary && (
@@ -1841,12 +1861,17 @@ function ProductDetailTable({
               ))}
             </tr>
           )}
+          {loadingIndex < 0 && loadingRows}
           {visible.length ? (
-            visible.map(({ node, path, level, expanded, levelLabel, values }) => {
+            visible.flatMap(({ node, path, level, expanded, levelLabel, values }, index) => {
               const rowLevel = levelLabel ?? productLevels[level];
               const label = `${expanded ? '折叠' : '展开'}${node.name}`;
-              return (
-                <tr key={JSON.stringify(path)} data-depth={level}>
+              const row = (
+                <tr
+                  key={JSON.stringify(path)}
+                  data-depth={level}
+                  aria-busy={index === loadingIndex || undefined}
+                >
                   <th scope="row">
                     <div className="lantern-sales-org" style={{ paddingInlineStart: level * 16 }}>
                       {expanded !== undefined ? (
@@ -1891,6 +1916,7 @@ function ProductDetailTable({
                   })}
                 </tr>
               );
+              return index === loadingIndex ? [row, loadingRows] : row;
             })
           ) : !loading ? (
             <tr>
@@ -1906,13 +1932,6 @@ function ProductDetailTable({
             <tr>
               <td colSpan={columns.length + 2} role="status">
                 已隐藏 {prepared.length - visible.length} 条无数据明细
-              </td>
-            </tr>
-          )}
-          {loading && (
-            <tr>
-              <td colSpan={columns.length + 2}>
-                <DashboardTableSkeleton label="商品明细加载中" embedded />
               </td>
             </tr>
           )}

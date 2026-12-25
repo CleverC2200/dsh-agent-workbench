@@ -507,15 +507,18 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
   await page.getByRole('button', { name: '分仓计划', exact: true }).click();
   const planPanel = page.getByRole('region', { name: '分仓计划', exact: true });
   await planPanel.getByRole('searchbox', { name: 'SKU／产品名称', exact: true }).fill('SHARED-SKU');
+  await expect(planPanel.locator('form[data-business-filters]')).not.toContainText('SKU／产品名称');
   await planPanel.getByRole('button', { name: '查询', exact: true }).click();
   await page.getByRole('button', { name: '货龄结构', exact: true }).click();
   const agePanel = page.getByRole('region', { name: '货龄结构', exact: true });
+  await expect(agePanel.locator('form[data-business-filters]')).not.toContainText('SKU／产品名称');
   await expect(agePanel.getByRole('searchbox', { name: 'SKU／产品名称', exact: true })).toHaveValue(
     'SHARED-SKU',
   );
   await agePanel.getByRole('button', { name: '清空筛选', exact: true }).click();
   await page.getByRole('button', { name: '当前订单', exact: true }).click();
   const orderPanel = page.getByRole('region', { name: '当前订单', exact: true });
+  await expect(orderPanel.locator('form')).not.toContainText('客户订单号／下游客户／SKU');
   await expect(
     orderPanel.getByRole('searchbox', { name: '客户订单号或下游客户', exact: true }),
   ).toHaveValue('');
@@ -524,6 +527,9 @@ test('FC warehouse selector scopes cards, tabs and reset; returning to all does 
     .fill('CE-SHARED');
   await page.getByRole('button', { name: '补货确认', exact: true }).click();
   const replenishmentPanel = page.getByRole('region', { name: '补货确认', exact: true });
+  await expect(replenishmentPanel.locator('form[data-business-filters]')).not.toContainText(
+    'SKU／产品名称',
+  );
   await expect(
     replenishmentPanel.getByRole('searchbox', { name: 'SKU／产品名称', exact: true }),
   ).toHaveValue('CE-SHARED');

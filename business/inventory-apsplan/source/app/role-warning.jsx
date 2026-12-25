@@ -174,6 +174,11 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
   }, [needed, api]);
   const scopesFor = (m) =>
     supported && !supported.includes(m.selectionName) ? [] : warningDetectionScopes(m);
+  const unavailableReason = (metric) => {
+    if (!warningDetectionScopes(metric).length) return warningScopeError(metric, '');
+    return scopesFor(metric).length ? '' : '暂未接入该指标取数核验';
+  };
+  const availableCount = catalog.filter((metric) => scopesFor(metric).length).length;
   const matches = catalog.filter(
     (m) =>
       (!selected || rows.some((x) => x.metricName === m.selectionName)) &&
@@ -247,7 +252,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
           <h3>
             检测指标{' '}
             <small>
-              已选 {rows.length} / {catalog.length}
+              已选 {rows.length} · 可选 {availableCount} / {catalog.length}
             </small>
           </h3>
           <div className="rw-actions">
@@ -281,13 +286,20 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
             const checked = rows.some((x) => x.metricName === name);
 
             const scopes = scopesFor(m);
+            const hint = !checked && !scopes.length ? unavailableReason(m) : '';
+            const hintId = hint ? field + '-' + m.recordId : undefined;
             return (
               <div key={m.recordId} className="rw-option">
-                <label>
+                {hint && (
+                  <span hidden id={hintId}>
+                    {hint}
+                  </span>
+                )}
+                <label title={hint || undefined}>
                   <input
                     type="checkbox"
                     checked={checked}
-                    title={!scopes.length ? '暂不可选，请查看指标说明' : undefined}
+                    aria-describedby={hintId}
                     disabled={!checked && !scopes.length}
                     onChange={(e) =>
                       set(
@@ -304,6 +316,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                   className="rw-info"
                   title="查看指标预警信息"
                   aria-label={'查看' + name + '的预警信息'}
+                  aria-describedby={hintId}
                   aria-haspopup="dialog"
                   onClick={() => describe(m)}
                 >
@@ -333,13 +346,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                 </button>
               </div>
               <div className="rw-body">
-                {!scopesFor(info).length && (
-                  <p>
-                    {warningDetectionScopes(info).length
-                      ? '暂未接入该指标取数核验'
-                      : warningScopeError(info, '')}
-                  </p>
-                )}
+                {!scopesFor(info).length && <p>{unavailableReason(info)}</p>}
                 {[
                   ['指标定义', info.definition],
                   ['计算公式', info.formula],

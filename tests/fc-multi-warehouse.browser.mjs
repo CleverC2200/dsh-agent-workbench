@@ -142,10 +142,16 @@ test('multi selection separates aggregate metrics and per warehouse actions', as
   );
   await expect(page.locator('[data-overview-cards="fc"]')).toBeVisible();
   const search = page.getByRole('searchbox', { name: '运营观察搜索', exact: true });
+  const overviewFilters = page.locator('.fc-overview-filters');
+  await expect(overviewFilters).not.toContainText('SKU／产品名称');
+  await expect(search).toHaveAttribute('placeholder', '搜索 SKU／产品名称');
+  await expect(overviewFilters.getByRole('button', { name: '清空筛选' })).toBeVisible();
+  await expect(overviewFilters.getByRole('button', { name: 'CSV' })).toBeVisible();
   const searchBox = search.locator('..');
   await expect(searchBox).toHaveCSS('width', '176px');
   await expect(searchBox).toHaveCSS('height', '36px');
   await expect(searchBox).toHaveCSS('border-radius', '10px');
+  await overviewFilters.screenshot({ path: '.scratch/fc-overview-filters.png' });
   await search.fill('测试搜索');
   await expect(search).toHaveCSS('font-weight', '700');
   await expect(search).toHaveCSS('box-shadow', 'none');

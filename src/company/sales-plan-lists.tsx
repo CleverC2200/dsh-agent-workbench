@@ -89,14 +89,14 @@ const orderColumns = [
 ] satisfies readonly Column[];
 
 const ageColumns = [
-  ['风险状态', 'risk_current'],
+  ['风险状态', 'warning'],
   ['产品标签', 'product_tag'],
   ['产品编码', 'material_code'],
   ['产品名称', 'material_name'],
   ['分仓', 'warehouse_name'],
   ['产品大类', 'product_categ_name'],
   ['物料组', 'material_group_name'],
-  ['库存量（件）', 'total_qty', 'quantity'],
+  ['库存量（件）', 'batch_stock', 'quantity'],
   ['平均货龄（天）', 'average_age', 'quantity'],
   ['最大货龄（天）', 'max_age', 'quantity'],
   ['0–29 天库存量／占比', 'age0_30', 'ratio'],
@@ -105,7 +105,7 @@ const ageColumns = [
   ['90 天及以上库存量／占比', 'age90_plus', 'ratio'],
   ['近30日日均出库量', 'daily_movement', 'quantity'],
   ['回顾周转天数', 'historical_turnover', 'quantity'],
-  ['处理建议', 'warning'],
+  ['处理建议', 'age_advice'],
 ] satisfies readonly Column[];
 
 const rankedOrders = [
@@ -150,7 +150,7 @@ const helpByField: Record<string, MetricId> = {
   period_current_daily: '71',
   period_current_transfer: '64',
   in_transit: '73',
-  total_qty: '42',
+  batch_stock: '42',
   average_age: '50',
   historical_turnover: '47',
 };
@@ -159,7 +159,34 @@ const collator = new Intl.Collator('zh-CN', { numeric: true });
 type Sort = { key: string; direction: 'ascending' | 'descending' };
 const initialSort: Sort = { key: 'recommended_qty', direction: 'descending' };
 
+function batchStock(row: SalesPlanRow) {
+  const known = salesNumber(row.age_weight_qty);
+  const unknown = salesNumber(row.unknown_age_qty);
+  return known !== null && unknown !== null && known >= 0 && unknown >= 0 ? known + unknown : null;
+}
+
 function fieldValue(row: SalesPlanRow, key: string) {
+  if (key === 'batch_stock') return batchStock(row);
+  if (key === 'product_tag') {
+    if (!Object.hasOwn(row, key)) return '未返回标签';
+    return String(row.product_tag ?? '').trim() || '暂无标签';
+  }
+  if (key === 'age_advice') {
+    switch (row.warning) {
+      case '滞库':
+      case '严重':
+        return '核对滞库批次并安排消化';
+      case '预警':
+        return '优先消化高货龄批次';
+      case '健康':
+      case '正常':
+        return '按先进先出执行';
+      case '货龄待核实':
+        return '核对批次生产日期';
+      default:
+        return null;
+    }
+  }
   if (key === 'urgent') {
     const shortage = salesNumber(row.current_order_shortage);
     return shortage === null || shortage < 0 ? null : Number(shortage > 0);
@@ -220,12 +247,14 @@ function textCell(row: SalesPlanRow, [, key, format]: Column) {
   }
   const value = fieldValue(row, key);
   if (format === 'ratio') {
-    const stock = salesNumber(row.total_qty),
+    const stock = batchStock(row),
       qty = salesNumber(value);
     return (
       salesDisplay(qty) +
       ' / ' +
-      (qty !== null && stock !== null && stock > 0 ? ((qty * 100) / stock).toFixed(1) + '%' : '—')
+      (qty !== null && qty >= 0 && stock !== null && stock > 0 && qty <= stock
+        ? ((qty * 100) / stock).toFixed(1) + '%'
+        : '—')
     );
   }
   if (format === 'quantity') return salesNumber(value) === null ? '—' : salesDisplay(value);
@@ -253,7 +282,7 @@ function RowDetails({
   return (
     <div className="sales-plan-sublist">
       <strong>{order ? '订单明细' : '库存批次明细'}</strong>
-      <table>
+      <table aria-label={order ? '订单明细' : '库存批次明细'}>
         <thead>
           <tr>
             {columns.map(([label]) => (
@@ -992,7 +1021,7 @@ function SalesPlanTable({
                               <span aria-hidden="true">{expanded === key ? '▾' : '▸'}</span>
                             </button>
                           )}
-                          {['risk_current', 'order_status'].includes(column[1]) &&
+                          {['warning', 'order_status'].includes(column[1]) &&
                           textCell(row, column) !== '-' ? (
                             <span className="sales-plan-status" data-risk={textCell(row, column)}>
                               {textCell(row, column)}
@@ -1072,7 +1101,9 @@ function SalesPlanTable({
                 : result.kind === 'idle'
                   ? '请选择分仓'
                   : rows.length
-                    ? ''
+                    ? showAge
+                      ? '货龄表的库存量和分段占比按同日批次库存计算，含货龄未确认的库存。'
+                      : ''
                     : '暂无符合条件的数据'))}
       </p>
       {data && (

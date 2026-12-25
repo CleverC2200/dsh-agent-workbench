@@ -367,28 +367,22 @@ export function FcCurrentOrders({
         onSubmit={submit}
       >
         {!warehouseCode && (
-          <label>
-            分仓
-            <WorkbenchSearch
-              label="分仓"
-              placeholder="请输入分仓名称或编码"
-              value={draft.warehouse}
-              onChange={(value) => setDraft({ ...draft, warehouse: value })}
-            />
-          </label>
-        )}
-        <label>
-          客户订单号／下游客户／SKU
           <WorkbenchSearch
-            label="客户订单号或下游客户"
-            placeholder="客户订单号／下游客户／SKU／产品名称"
-            value={draft.search}
-            onChange={(value) => {
-              setListSearch(value);
-              setDraft({ ...draft, search: value });
-            }}
+            label="分仓"
+            placeholder="请输入分仓名称或编码"
+            value={draft.warehouse}
+            onChange={(value) => setDraft({ ...draft, warehouse: value })}
           />
-        </label>
+        )}
+        <WorkbenchSearch
+          label="客户订单号或下游客户"
+          placeholder="订单号/客户/SKU/品名"
+          value={draft.search}
+          onChange={(value) => {
+            setListSearch(value);
+            setDraft({ ...draft, search: value });
+          }}
+        />
         <button type="submit" className={filtersCss.filterQuery}>
           查询
         </button>

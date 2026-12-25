@@ -316,7 +316,10 @@ export async function readSalesPlanDashboard(
     return facts('inventory', params, 'detail');
   }
   if (section === 'age-batches')
-    return readAtomic('branch-batches.page', { sku: input.orderNo, stat_date: asOf });
+    return readAtomic('branch-batches.page', {
+      sku: input.orderNo,
+      stat_date: asOf.replaceAll('-', ''),
+    });
   if (section === 'month-shortage' || section === 'month-shortage-sku') {
     const batchSize = 200;
     const first = await facts('orders', { ...params, page: 1, pageSize: batchSize }, 'detail');
