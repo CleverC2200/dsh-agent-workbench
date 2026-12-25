@@ -688,3 +688,35 @@ test('相邻提报合查区分有量、空量与空月，超限或短页逐月�
   );
   assert.deepEqual(sequence, []);
 });
+
+test('单月销售提报等待响应头超时后只重试一次，参数和空月结果保持一致', async () => {
+  const { readReportMonths } = await compiledFacts();
+  const requests = [];
+  const read = () => readReportMonths(['2026-12'], '2026-11');
+  const empty = ({ queryId }) =>
+    response(queryId, [
+      {
+        ...Object.fromEntries(config.queries[queryId].columns.map((k) => [k, null])),
+        page_scope_total: 0,
+      },
+    ]);
+  execute = empty;
+  const expected = await read();
+  assert.equal(expected[0].value.metadata.total, 0);
+  execute = (request) => {
+    requests.push(request);
+    if (requests.length === 1) return Promise.reject(Error('GEA_SQL_QUERY_TIMEOUT'));
+    return empty(request);
+  };
+  assert.deepEqual(await read(), expected);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].queryId, 'facts.report.calculation.atomic');
+  assert.deepEqual(requests[1].parameters, requests[0].parameters);
+  let denied = 0;
+  execute = () => {
+    denied++;
+    return Promise.reject(Error('ACCESS_DENIED'));
+  };
+  assert.equal((await read())[0].status, 'rejected');
+  assert.equal(denied, 1);
+});
