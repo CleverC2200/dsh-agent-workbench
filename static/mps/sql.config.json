@@ -931,6 +931,53 @@
         "atomicQuery": "facts.plan-quantity.calculation.atomic"
       }
     },
+    "facts.plan-quantity.calculation.months": {
+      "title": "逐月汇总三个月计划量（件）",
+      "grain": ["stat_month", "belong_base", "material_code"],
+      "columns": [
+        "stat_month",
+        "belong_base",
+        "material_code",
+        "plan_qty_total",
+        "known_plan_qty_total",
+        "source_plan_qty_total",
+        "source_rows",
+        "missing_rows",
+        "duplicate_rows",
+        "source_date_start",
+        "source_date_end",
+        "page_scope_total",
+        "page_row_present"
+      ],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "months",
+          "type": "array",
+          "required": true,
+          "nullable": false,
+          "maxItems": 3
+        },
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 1,
+          "maximum": 20000
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "request": {
+        "sql": "SELECT stat_month, belong_base, material_code, CASE WHEN COUNT(plan_qty) = COUNT(*) THEN SUM(plan_qty) ELSE NULL END AS plan_qty_total, SUM(plan_qty) AS known_plan_qty_total, SUM(source_plan_qty) AS source_plan_qty_total, SUM(source_rows) AS source_rows, SUM(missing_rows) AS missing_rows, SUM(CASE WHEN source_rows > 1 THEN source_rows ELSE 0 END) AS duplicate_rows, MIN(stat_date) AS source_date_start, MAX(stat_date) AS source_date_end, COUNT(*) OVER() AS page_scope_total, 1 AS page_row_present FROM (SELECT stat_date, stat_month, belong_base, material_code, cust_code, warehouse_group_type, COUNT(*) AS source_rows, SUM(allnum) AS source_plan_qty, SUM(CASE WHEN allnum IS NULL THEN 1 ELSE 0 END) AS missing_rows, CASE WHEN COUNT(*) = 1 AND COUNT(allnum) = 1 THEN SUM(allnum) ELSE NULL END AS plan_qty FROM agents_scm_dws_scm_cust_plan_exe_di WHERE stat_month IN (:gea_p1) GROUP BY stat_date, stat_month, belong_base, material_code, cust_code, warehouse_group_type) AS plan_rows GROUP BY stat_month, belong_base, material_code ORDER BY stat_month, belong_base, material_code LIMIT :gea_p98 OFFSET :gea_p99"
+      }
+    },
     "facts.plan-quantity.calculation.atomic": {
       "title": "月度计划量与同页总数（件）",
       "grain": ["belong_base", "material_code"],
@@ -1164,6 +1211,61 @@
       },
       "request": {
         "sql": "SELECT t.belong_base AS belong_base, t.material_code AS material_code, t.material_name AS material_name, t.product_categ_name AS product_categ_name, t.material_group_name AS material_group_name, CASE WHEN COUNT(t.act_dl_qty) = COUNT(*) THEN SUM(t.act_dl_qty) ELSE NULL END AS act_dl_qty_total, CASE WHEN COUNT(t.act_dl_qty_all) = COUNT(*) THEN SUM(t.act_dl_qty_all) ELSE NULL END AS act_dl_qty_all_total, CASE WHEN COUNT(t.income_excl_tax_local) = COUNT(*) THEN SUM(t.income_excl_tax_local) ELSE NULL END AS income_excl_tax_local_total, COUNT(*) AS record_count, COUNT(*) OVER() AS page_scope_total, 1 AS page_row_present FROM agents_scm_cust_deliv_daily_di AS t WHERE t.act_ship_date >= :gea_p1 AND t.act_ship_date < :gea_p2 GROUP BY t.belong_base, t.material_code, t.material_name, t.product_categ_name, t.material_group_name ORDER BY t.belong_base, t.material_code, t.material_name, t.product_categ_name, t.material_group_name LIMIT :gea_p98 OFFSET :gea_p99"
+      }
+    },
+    "facts.shipment-history.calculation.periods": {
+      "title": "发运系数已过与未过两段发货",
+      "grain": ["period_index", "belong_base", "material_code"],
+      "columns": [
+        "period_index",
+        "belong_base",
+        "material_code",
+        "act_dl_qty_total",
+        "record_count",
+        "page_scope_total",
+        "page_row_present"
+      ],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "start",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false,
+          "required": true
+        },
+        "gea_p2": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false,
+          "required": true
+        },
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000,
+          "nullable": false,
+          "required": true
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "nullable": false,
+          "required": true
+        },
+        "gea_p3": {
+          "name": "remaining_start",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false,
+          "required": true
+        }
+      },
+      "request": {
+        "sql": "WITH scoped AS (\n  SELECT CASE WHEN act_ship_date < :gea_p3 THEN 0 ELSE 1 END AS period_index, belong_base, material_code, act_dl_qty\n  FROM agents_scm_cust_deliv_daily_di\n  WHERE act_ship_date >= :gea_p1 AND act_ship_date < :gea_p2\n)\nSELECT period_index, belong_base, material_code,\n       CASE WHEN COUNT(act_dl_qty) = COUNT(*) THEN SUM(act_dl_qty) ELSE NULL END AS act_dl_qty_total,\n       COUNT(*) AS record_count, COUNT(*) OVER() AS page_scope_total, 1 AS page_row_present\nFROM scoped\nGROUP BY period_index, belong_base, material_code\nORDER BY period_index, belong_base, material_code\nLIMIT :gea_p98 OFFSET :gea_p99"
       }
     },
     "facts.shipment-history.calculation.rollup": {
@@ -3159,6 +3261,33 @@
         "includeTotal": false
       }
     },
+    "products.prices.calculation.atomic": {
+      "priority": 3,
+      "title": "SKU未税到岸单价及同页总数",
+      "grain": ["material_code"],
+      "parameterSpec": {
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 1,
+          "maximum": 5000
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 0,
+          "maximum": 1000000
+        }
+      },
+      "request": {
+        "sql": "WITH page_scope AS (\n  SELECT DISTINCT material_code, cif_price FROM agents_scm_cust_jxc_ai_daliy_d\n)\nSELECT p.material_code AS material_code, p.cif_price AS cif_price, c.total AS page_scope_total, p.page_row_present AS page_row_present\nFROM (SELECT COUNT(*) AS total FROM page_scope) AS c\nLEFT JOIN (\n  SELECT s.material_code, s.cif_price, 1 AS page_row_present\n  FROM page_scope AS s\n  ORDER BY s.material_code, s.cif_price\n  LIMIT :gea_p98 OFFSET :gea_p99\n) AS p ON TRUE\nORDER BY p.material_code, p.cif_price\nLIMIT :gea_p98"
+      },
+      "columns": ["material_code", "cif_price", "page_scope_total", "page_row_present"]
+    },
     "products.prices": {
       "priority": 3,
       "title": "SKU未税到岸单价",
@@ -3185,7 +3314,8 @@
         "sql": "SELECT DISTINCT material_code, cif_price FROM agents_scm_cust_jxc_ai_daliy_d ORDER BY material_code, cif_price LIMIT :gea_p98 OFFSET :gea_p99"
       },
       "pagination": {
-        "countQuery": "products.prices.count"
+        "countQuery": "products.prices.count",
+        "atomicQuery": "products.prices.calculation.atomic"
       },
       "columns": ["material_code", "cif_price"]
     },
@@ -3195,6 +3325,46 @@
       "request": {
         "sql": "SELECT COUNT(*) AS total FROM (SELECT DISTINCT material_code, cif_price FROM agents_scm_cust_jxc_ai_daliy_d) AS price_rows"
       }
+    },
+    "facts.report-amounts.calculation.atomic": {
+      "title": "月初及最终计划金额及同页总数",
+      "grain": ["belong_base", "material_code"],
+      "parameterSpec": {
+        "month": {
+          "name": "month",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 1,
+          "maximum": 5000
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "request": {
+        "sql": "WITH page_scope AS (\n  SELECT belong_base, material_code, CASE WHEN COUNT(ycplanamount) = COUNT(*) THEN CAST(SUM(ycplanamount) AS VARCHAR) ELSE NULL END AS ycplanamount, CASE WHEN COUNT(monthamount) = COUNT(*) THEN CAST(SUM(monthamount) AS VARCHAR) ELSE NULL END AS monthamount FROM agents_scm_dws_scm_cust_plan_exe_di WHERE stat_month = REPLACE(SUBSTRING(:month, 1, 7), '-', '') GROUP BY belong_base, material_code\n)\nSELECT p.belong_base AS belong_base, p.material_code AS material_code, p.ycplanamount AS ycplanamount, p.monthamount AS monthamount, c.total AS page_scope_total, p.page_row_present AS page_row_present\nFROM (SELECT COUNT(*) AS total FROM page_scope) AS c\nLEFT JOIN (\n  SELECT s.belong_base, s.material_code, s.ycplanamount, s.monthamount, 1 AS page_row_present\n  FROM page_scope AS s\n  ORDER BY s.belong_base, s.material_code\n  LIMIT :gea_p98 OFFSET :gea_p99\n) AS p ON TRUE\nORDER BY p.belong_base, p.material_code\nLIMIT :gea_p98"
+      },
+      "columns": [
+        "belong_base",
+        "material_code",
+        "ycplanamount",
+        "monthamount",
+        "page_scope_total",
+        "page_row_present"
+      ]
     },
     "facts.report-amounts": {
       "title": "月初及最终计划金额",
@@ -3228,7 +3398,8 @@
         "sql": "SELECT belong_base, material_code, CASE WHEN COUNT(ycplanamount) = COUNT(*) THEN CAST(SUM(ycplanamount) AS VARCHAR) ELSE NULL END AS ycplanamount, CASE WHEN COUNT(monthamount) = COUNT(*) THEN CAST(SUM(monthamount) AS VARCHAR) ELSE NULL END AS monthamount FROM agents_scm_dws_scm_cust_plan_exe_di WHERE stat_month = REPLACE(SUBSTRING(:month, 1, 7), '-', '') GROUP BY belong_base, material_code ORDER BY belong_base, material_code LIMIT :gea_p98 OFFSET :gea_p99"
       },
       "pagination": {
-        "countQuery": "facts.report-amounts.count"
+        "countQuery": "facts.report-amounts.count",
+        "atomicQuery": "facts.report-amounts.calculation.atomic"
       },
       "columns": ["belong_base", "material_code", "ycplanamount", "monthamount"]
     },

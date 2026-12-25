@@ -307,12 +307,19 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
   return prepareWorkflow(draft, relations, shipmentSnapshot, evaluation, categorySources).preview();
 }
 
-export function preparePlanEvaluation(draft, relations, shipmentSnapshot, evaluation) {
+export function preparePlanEvaluation(
+  draft,
+  relations,
+  shipmentSnapshot,
+  evaluation,
+  categorySources,
+) {
   const { startPlan, categoryComputation } = prepareWorkflow(
     draft,
     relations,
     shipmentSnapshot,
     evaluation,
+    categorySources,
   );
   const completePlan = startPlan();
   return (annual) => ({ plan: completePlan(annual), categoryComputation });

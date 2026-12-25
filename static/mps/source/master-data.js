@@ -204,6 +204,7 @@ export async function readProductPrices(signal) {
         requiredColumns: definition.columns,
         maxRows: 100000,
         priority: -1,
+        atomicPages: Boolean(config.queries[definition.pagination?.atomicQuery]),
       },
     );
     return {

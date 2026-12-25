@@ -29,16 +29,19 @@ globalThis.document = {
   getElementById: () => ({ textContent: JSON.stringify(config) }),
 };
 const { readCapacityAnnual } = await import('../static/mps/source/master-data.js');
-receive({
-  source: window.parent,
-  origin: 'https://mps.test',
-  ports: [port],
-  data: {
-    protocol: 'gea-html-v2',
-    type: 'connect',
-    context: { session: 'test', plugin: 'mps' },
-  },
-});
+function connectSource() {
+  receive({
+    source: window.parent,
+    origin: 'https://mps.test',
+    ports: [port],
+    data: {
+      protocol: 'gea-html-v2',
+      type: 'connect',
+      context: { session: 'test', plugin: 'mps' },
+    },
+  });
+}
+connectSource();
 
 const response = (queryId, rows, configVersion = 'v1') => ({
   rows,
@@ -554,4 +557,70 @@ test('大类历史响应超限按原窗口降档，首尾月份保持不变', as
     rows.map((row) => row.月份),
     months,
   );
+});
+
+test('合并计划量逐月核对，未返回的月份单读，整批不完整时丢弃且权限失败不重试', async () => {
+  const { build } = await import('esbuild');
+  const { mpsComputePlugin } = await import('../scripts/mps-compute-build.mjs');
+  const output = await build({
+    entryPoints: ['static/mps/source/facts.js'],
+    plugins: [await mpsComputePlugin()],
+    bundle: true,
+    write: false,
+    platform: 'browser',
+    format: 'esm',
+  });
+  const { readPlanMonths } = await import(
+    'data:text/javascript;base64,' + Buffer.from(output.outputFiles[0].text).toString('base64')
+  );
+  connectSource();
+
+  const months = ['2026-09', '2026-10', '2026-11'];
+  const row = {
+    stat_month: '202609',
+    belong_base: '甲',
+    material_code: 'A',
+    plan_qty_total: 0,
+    known_plan_qty_total: 0,
+    source_plan_qty_total: 0,
+    source_rows: 1,
+    missing_rows: 0,
+    duplicate_rows: 0,
+    source_date_start: '20260920',
+    source_date_end: '20260920',
+    page_scope_total: 2,
+    page_row_present: 1,
+  };
+  const calls = [];
+  const run = (rows) => {
+    execute = ({ queryId, parameters }) => {
+      calls.push([queryId, parameters.months]);
+      return response(queryId, rows);
+    };
+    return readPlanMonths(months);
+  };
+  const result = await run([
+    row,
+    { ...row, stat_month: '202611', plan_qty_total: null, missing_rows: 1 },
+  ]);
+  assert.deepEqual(calls, [
+    ['facts.plan-quantity.calculation.months', ['202609', '202610', '202611']],
+  ]);
+  assert.equal(result.get('2026-09').rows[0].计划数量, 0);
+  assert.equal(result.has('2026-10'), false);
+  assert.equal(result.get('2026-11').rows[0].计划数量, '');
+  for (const input of [
+    [row],
+    [row, row],
+    [row, { ...row, stat_month: '202604' }],
+    [row, { ...row, stat_month: '202610', plan_qty_total: 'bad' }],
+  ])
+    assert.equal((await run(input)).size, 0);
+  let denied = 0;
+  execute = () => {
+    denied++;
+    return Promise.reject(Error('ACCESS_DENIED'));
+  };
+  await assert.rejects(readPlanMonths(months), /当前账号暂无数据权限/);
+  assert.equal(denied, 1);
 });

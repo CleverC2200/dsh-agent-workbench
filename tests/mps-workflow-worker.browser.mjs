@@ -7,7 +7,7 @@ import { mpsComputePlugin } from '../scripts/mps-compute-build.mjs';
 test('opaque MPS page computes in a worker without blocking UI, preserves results and terminates cancelled work', async (t) => {
   const output = await build({
     stdin: {
-      contents: `import {computeWorkflow} from './static/mps/source/workflow-worker-client.js'; import {buildMpsWorkflow} from './static/mps/source/workflow-inputs.js'; import {workflowPerformanceInput} from './tests/helpers/mps-workflow-fixture.mjs';window.workflowPerformanceInput=workflowPerformanceInput;window.computeWorkflow=computeWorkflow;window.buildMpsWorkflow=buildMpsWorkflow;`,
+      contents: `import {categorySourceInputs} from './static/mps/source/category-source-inputs.js';window.categorySourceInputs=categorySourceInputs;import {computeWorkflow} from './static/mps/source/workflow-worker-client.js'; import {buildMpsWorkflow} from './static/mps/source/workflow-inputs.js'; import {workflowPerformanceInput} from './tests/helpers/mps-workflow-fixture.mjs';window.workflowPerformanceInput=workflowPerformanceInput;window.computeWorkflow=computeWorkflow;window.buildMpsWorkflow=buildMpsWorkflow;`,
       resolveDir: process.cwd(),
     },
     plugins: [await mpsComputePlugin()],
@@ -94,7 +94,11 @@ test('opaque MPS page computes in a worker without blocking UI, preserves result
         shipment,
         early,
         new AbortController().signal,
-        { planOnly: true, annualRead: deferred.promise },
+        {
+          planOnly: true,
+          annualRead: deferred.promise,
+          categorySources: window.categorySourceInputs(draft),
+        },
       );
       await new Promise((resolve) => setTimeout(resolve, 50));
       deferred.resolve(annual);

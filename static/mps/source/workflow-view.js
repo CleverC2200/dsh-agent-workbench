@@ -170,6 +170,7 @@ export function createWorkflow(
   return function Workflow({
     active = true,
     result,
+    categorySources,
     evaluation,
     setEvaluation,
     evaluationStorageError,
@@ -482,7 +483,7 @@ export function createWorkflow(
             sourceIssues: sourceRead.error ? [sourceRead.error] : [],
           },
           controller.signal,
-          { planOnly: true, annualRead: prepareAnnual() },
+          { planOnly: true, annualRead: prepareAnnual(), categorySources },
         );
         if (ticket !== executionGeneration.current) return;
         setSavingEvaluation(true);

@@ -6,7 +6,7 @@ export function computeWorkflow(
   shipmentSnapshot,
   evaluation,
   signal,
-  { planOnly = false, annualRead } = {},
+  { planOnly = false, annualRead, categorySources } = {},
 ) {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(signal.reason);
@@ -56,8 +56,16 @@ export function computeWorkflow(
             ].map((key) => [key, shipmentSnapshot[key]]),
           )
         : null;
+      const prepared = planOnly && categorySources;
       worker.postMessage({
-        draft,
+        draft: prepared ? { ...draft, historicalIndicators: undefined } : draft,
+        categorySources: prepared
+          ? {
+              history: categorySources.history,
+              annual: categorySources.annual,
+              issues: categorySources.issues,
+            }
+          : undefined,
         relations: relations ? { month: relations.month, sources: relations.sources } : relations,
         shipment,
         evaluation,

@@ -9,7 +9,13 @@ import { festivalDemandBasis } from './festival-demand.js';
 import { ready } from '../../../business/shared/channel.js';
 import { createPlanRates } from './plan-rate-view.js';
 import { hasMpsSource } from './master-data.js';
-import { readFactMonth, readHistoryAnnual, readHistoryBatch, readHistoryWindow } from './facts.js';
+import {
+  readFactMonth,
+  readPlanMonths,
+  readHistoryAnnual,
+  readHistoryBatch,
+  readHistoryWindow,
+} from './facts.js';
 import { createCategoryHistoryReader, readSourceTable } from './source-tables.js';
 import { buildMpsWorkflow } from './workflow-inputs.js';
 import {
@@ -248,6 +254,10 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           kind === 'basic' && !previous
             ? readHistoryBatch(calculated.recent, stop.signal, demandSourcePriority)
             : null;
+        const plans =
+          kind === 'basic' && !previous
+            ? readPlanMonths(calculated.recent, stop.signal, demandSourcePriority)
+            : null;
         const result =
           kind === 'parameters'
             ? await readHistoryIndicators()
@@ -265,7 +275,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                       ),
                       readPart(
                         `${month} 计划量`,
-                        () =>
+                        async () =>
+                          (await plans)?.get(month) ??
                           readFactMonth('plan-quantity', month, stop.signal, demandSourcePriority),
                         cached?.report,
                       ),
@@ -345,16 +356,23 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         });
       return cancelOnSourceReset(() => stop.abort());
     }, [active, readWindow, kind, draft.month, historyReadAttempt, recentDemandSettled]);
+    const isShare = preview === '去年发运占比' || preview === '销售提报占比';
+    const sharesVisible =
+      kind === 'parameters' &&
+      contextActive &&
+      (isShare ||
+        draft.historyAnnualRead?.status !== 'loading' ||
+        draft.planRatesRead?.status === 'ready');
     const workflow = react.useMemo(
       () =>
-        kind === 'parameters' && contextActive
+        sharesVisible
           ? buildMpsWorkflow(
               Object.fromEntries(shareInputs.map((field) => [field, draft[field]])),
               relations,
               null,
             )
           : null,
-      [kind, contextActive, relations, ...shareInputs.map((field) => draft[field])],
+      [sharesVisible, relations, ...shareInputs.map((field) => draft[field])],
     );
     const shares =
       workflow?.rows.filter(
@@ -596,7 +614,6 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           : ['财年', '全国维度财年发货数量', '月发货占财年比例']),
       '粒度状态',
     ];
-    const isShare = preview === '去年发运占比' || preview === '销售提报占比';
     const shareRows = (isShare && !showExcluded ? shares : []).map((row) => ({
       大类: row.category,
       基地: row.base,

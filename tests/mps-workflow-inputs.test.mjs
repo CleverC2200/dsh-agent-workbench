@@ -2525,3 +2525,27 @@ test('展示状态变化复用已过滤的提报，跨来源排除和新提报�
   assert.deepEqual(render({ ...base, report: [{ 产品编码: 'c' }] }).report, [{ 产品编码: 'c' }]);
   assert.equal(render({ ...base, productsRead: undefined }).report, base.report);
 });
+
+test('历史窗口共用月份只用首个完整来源计算，导出保留不同源值并消除重复行', () => {
+  const { source } = partialDemandFixture();
+  const first = source.historicalIndicators.periods[0].rows[0];
+  const partial = { ...first, 月发货数量: 51 };
+  const original = categorySourceInputs(source);
+  source.historicalIndicators.periods.unshift({
+    metadata: { partial: true },
+    rows: [partial, { ...partial }],
+  });
+  const input = categorySourceInputs(source);
+  assert.deepEqual(input.history, original.history);
+  assert.deepEqual(input.annual, original.annual);
+  assert.deepEqual(input.issues, original.issues);
+  const read = input.readSourceRows();
+  assert.equal(read.length, original.readSourceRows().length + 1);
+  assert.deepEqual(
+    read
+      .filter((row) => row.来源 === '历史发货' && row.月份 === first.月份 && row.产品编码 === 'A')
+      .map((row) => row.原始来源数量),
+    [51, 100],
+  );
+  assert.deepEqual(input.readSourceRows(), read);
+});

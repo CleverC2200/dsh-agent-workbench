@@ -4,6 +4,23 @@ import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
+function checkCountedPage(db, id, parameters, expected, total) {
+  const sql = config.queries[config.queries[id].pagination.atomicQuery].request.sql;
+  const page = db.prepare(sql).all(parameters);
+  assert.equal(page.length, expected.length || 1);
+  assert.ok(
+    page.every(
+      (row) =>
+        row.page_scope_total === total && row.page_row_present === (expected.length ? 1 : null),
+    ),
+  );
+  assert.deepEqual(
+    page
+      .filter((row) => row.page_row_present)
+      .map(({ page_scope_total: _total, page_row_present: _present, ...rest }) => rest),
+    expected.map((row) => ({ ...row })),
+  );
+}
 const dailyPlanTable = `CREATE TABLE agents_ads_scm_base_sku_daily_plan_detail_d (
   belong_base TEXT, material_code TEXT, the_date TEXT, in_qty REAL, ship_qty REAL,
   transfer_in_plan_v1 REAL, transfer_in_plan_adj REAL, transfer_out_plan_v1 REAL, transfer_out_plan_adj REAL
@@ -58,6 +75,10 @@ test('SKU单价按唯一原价分页，重复日报快照不增加count且真实
   assert.equal(db.prepare(config.queries['products.prices.count'].request.sql).get().total, 5);
   const query = db.prepare(config.queries['products.prices'].request.sql);
   const pages = [0, 2, 4].map((offset) => query.all({ gea_p98: 2, gea_p99: offset }));
+  pages.forEach((page, i) =>
+    checkCountedPage(db, 'products.prices', { gea_p98: 2, gea_p99: i * 2 }, page, 5),
+  );
+  checkCountedPage(db, 'products.prices', { gea_p98: 2, gea_p99: 6 }, [], 5);
   assert.deepEqual(
     pages.map((page) => page.length),
     [2, 2, 1],
@@ -200,6 +221,25 @@ test('计划量按实证月份和六维来源键读取 allnum，缺量和重复�
   assert.deepEqual(
     counted.map((row) => ({ ...row })),
     rows.map((row) => ({ ...row, page_scope_total: 4, page_row_present: 1 })),
+  );
+  const range = db.prepare(
+    config.queries['facts.plan-quantity.calculation.months'].request.sql.replace(
+      ':gea_p1',
+      ':m1,:m2,:m3',
+    ),
+  );
+  const combined = range.all({
+    m1: '202609',
+    m2: '202610',
+    m3: '202611',
+    gea_p98: 20000,
+    gea_p99: 0,
+  });
+  assert.equal(combined.length, 5);
+  assert.equal(combined[0].plan_qty_total, 1000);
+  assert.deepEqual(
+    combined.slice(1).map((r) => ({ ...r })),
+    rows.map((r) => ({ ...r, stat_month: '202610', page_scope_total: 5, page_row_present: 1 })),
   );
   assert.equal(rows[0].source_date_start, '20260928');
   assert.equal(rows[0].source_date_end, '20261103');
@@ -552,6 +592,21 @@ test('同步提报表按月汇总两项源金额，产品资料重复不参与�
   const query = db.prepare(config.queries['facts.report-amounts'].request.sql);
   const first = query.all({ month: '2026-11-01', gea_p98: 1, gea_p99: 0 });
   const second = query.all({ month: '2026-11-01', gea_p98: 1, gea_p99: 1 });
+  for (const [index, page] of [first, second].entries())
+    checkCountedPage(
+      db,
+      'facts.report-amounts',
+      { month: '2026-11-01', gea_p98: 1, gea_p99: index },
+      page,
+      2,
+    );
+  checkCountedPage(
+    db,
+    'facts.report-amounts',
+    { month: '2026-12-01', gea_p98: 1, gea_p99: 0 },
+    [],
+    0,
+  );
   assert.deepEqual(
     [...first, ...second].map((row) => [row.material_code, row.ycplanamount, row.monthamount]),
     [
@@ -666,6 +721,26 @@ test('历史发货按实际发货日过滤，跨月、分维度、财年和发�
     db
       .prepare(config.queries['facts.' + kind + '.calculation.rollup'].request.sql)
       .all({ gea_p1: '20251201', gea_p2: '20260201', gea_p98: limit, gea_p99: offset });
+  const periods = db.prepare(
+    config.queries['facts.shipment-history.calculation.periods'].request.sql,
+  );
+  const single = db.prepare(
+    config.queries['facts.shipment-history.calculation.rollup'].request.sql,
+  );
+  for (const split of ['20251231', '20260101']) {
+    const values = { gea_p1: '20251201', gea_p2: '20260201', gea_p98: 20000, gea_p99: 0 };
+    const both = periods.all({ ...values, gea_p3: split });
+    for (const [index, part] of [{ gea_p2: split }, { gea_p1: split }].entries()) {
+      const rows = both.filter((row) => row.period_index === index);
+      assert.deepEqual(
+        rows.map(({ period_index: _period, ...row }) => ({
+          ...row,
+          page_scope_total: rows.length,
+        })),
+        single.all({ ...values, ...part }).map((row) => ({ ...row })),
+      );
+    }
+  }
   const monthly = [...read('history', 2), ...read('history', 2, 2)];
   assert.deepEqual(
     monthly.map((r) => [

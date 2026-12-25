@@ -34,6 +34,26 @@ async function mount(t, initialShipment, shipmentHistory) {
   const calls = [];
   await page.exposeFunction('query', ({ queryId, parameters }) => {
     calls.push(queryId);
+    if (queryId === 'facts.shipment-history.calculation.periods') {
+      assert.deepEqual(
+        [parameters.start, parameters.remaining_start, parameters.end_exclusive],
+        ['20260901', '20260922', '20261001'],
+      );
+      if (shipmentHistory) throw Error('GEA_SQL_RESULT_TOO_LARGE');
+      return {
+        rows: [210, 99].map((act_dl_qty_total, period_index) => ({
+          period_index,
+          belong_base: '郑州',
+          material_code: 'A',
+          act_dl_qty_total,
+          record_count: 1,
+          page_scope_total: 2,
+          page_row_present: 1,
+        })),
+        returnedColumns: config.queries[queryId].columns,
+        configVersion: 'v1',
+      };
+    }
     if (queryId === 'facts.shipment-history.calculation.rollup') {
       if (shipmentHistory) throw Error('GEA_SQL_RESULT_TOO_LARGE');
       return {
@@ -162,12 +182,12 @@ test(
     assert.equal(snapshot.status, 'ok');
     assert.deepEqual(snapshot.rows, [{ base: '郑州', code: 'A', fin: 317, end: 83 }]);
     assert.deepEqual(
-      calls.filter((id) => id !== 'facts.shipment-history.calculation.rollup'),
+      calls.filter((id) => id !== 'facts.shipment-history.calculation.periods'),
       ['facts.shipment.calculation.atomic'],
     );
     assert.equal(
-      calls.filter((id) => id === 'facts.shipment-history.calculation.rollup').length,
-      2,
+      calls.filter((id) => id === 'facts.shipment-history.calculation.periods').length,
+      1,
     );
   },
 );

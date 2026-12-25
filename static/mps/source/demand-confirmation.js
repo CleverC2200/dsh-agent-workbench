@@ -1,3 +1,4 @@
+import { monthlyBudgetScope, useMonthlyBudgetRead } from './monthly-budget.js';
 import { displayMonth, displayMonthCell } from './month-display.js';
 import { productCatalogMonth } from './product-scope.js';
 import { renderTablePagination } from './report-page.js';
@@ -1640,7 +1641,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                   type === 'forecast' ? draft.month : readPeriod,
                   signal,
                   undefined,
-                  -1,
+                  type === 'forecast' && step === 'check' ? 3 : -1,
                 )
               : await readFactMonth(
                   type,
@@ -2154,6 +2155,15 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       };
     }, [draft.id, draft.month, draft.files.forecast, workflowSourcesActive, scopeGeneration]);
     const processActive = active && step === 'process';
+    const budgetMonth = monthOffset(draft.month, -1);
+    useMonthlyBudgetRead(
+      react,
+      stepViews.get('process'),
+      processActive && (!hasMpsSource() || businessReadsReady),
+      monthlyBudgetScope(draft, budgetMonth, catalogMonth, scopeGeneration),
+      budgetMonth,
+      catalogMonth,
+    );
     react.useEffect(() => {
       if (!processActive || !businessReadsReady || draft.files.report) return;
       for (const [month, read] of Object.entries(draft.reportRead?.periods ?? {})) {
@@ -2419,11 +2429,13 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     react.useEffect(() => {
       if (!startingProcess) return;
       let current = true;
+      let timer;
       ready.then(() => {
-        if (current) setProcessScope(workflowScope);
+        if (current) timer = setTimeout(() => setProcessScope(workflowScope), 0);
       });
       return () => {
         current = false;
+        clearTimeout(timer);
       };
     }, [startingProcess, workflowScope]);
     const needsWorkflow =
@@ -3321,6 +3333,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             key: workflowScope,
             active: workflowActive,
             result: retainedWorkflowResult,
+            categorySources,
             evaluation,
             setEvaluation,
             closingSnapshot:

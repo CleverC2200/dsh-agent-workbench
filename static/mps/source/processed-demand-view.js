@@ -4,7 +4,12 @@ import { productCatalogMonth } from './product-scope.js';
 import { createProductNameLookup } from './source-projections.js';
 import { createCalculationHelp } from './calculation-help.js';
 import { isClosedBusinessMonth } from './business-date.js';
-import { budgetGroupKey, monthlyBudgetBreakdown, useMonthlyBudget } from './monthly-budget.js';
+import {
+  budgetGroupKey,
+  monthlyBudgetBreakdown,
+  monthlyBudgetScope,
+  useMonthlyBudget,
+} from './monthly-budget.js';
 import { compareBusinessRows, createTablePresentation } from './table-presentation.js';
 import { mpsLocalDraftSchema } from '../../../src/mps-local-draft.ts';
 import { createDemandAdjustmentUpload } from './demand-adjustment-upload.js';
@@ -130,18 +135,17 @@ export function createProcessedDemand(
       ].join('；');
     };
     const catalogMonth = productCatalogMonth(draft);
-    const budgetScope = JSON.stringify([
-      draft.id,
-      draft.month,
+    const budgetScope = monthlyBudgetScope(
+      draft,
       result.shipmentMonth,
       catalogMonth,
       scopeGeneration,
-    ]);
+    );
     const {
       company: budget,
       details: budgetDetails,
       retry: retryBudget,
-    } = useMonthlyBudget(react, view, budgetScope, result.shipmentMonth, catalogMonth);
+    } = useMonthlyBudget(react, view, budgetScope);
     const breakdown = react.useMemo(
       () => monthlyBudgetBreakdown(budgetDetails, budget),
       [budgetDetails, budget],

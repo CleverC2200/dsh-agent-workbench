@@ -295,12 +295,16 @@ test('重开旧评估时自动从回退月恢复到已有产品的评估月', as
   await frame.getByRole('dialog').getByLabel('评估月份', { exact: true }).fill('2026-12');
   await frame.getByRole('button', { name: '创建本地版本', exact: true }).click();
   const period = () =>
-    page.evaluate(() => window.readView().localDrafts.drafts.at(-1).productPeriod);
+    page.evaluate(() => {
+      const { drafts, selected } = window.readView().localDrafts;
+      return drafts.length === 2 && selected === drafts[1].id ? drafts[1].productPeriod : null;
+    });
   await expect.poll(period).toEqual({ targetMonth: '2026-12', adoptedMonth: '2026-11' });
   const action = frame.getByRole('button', { name: '核对产品统计期', exact: true });
   await expect(action).toHaveCount(0);
   const lookups = () => calls.filter((q) => q.queryId === 'products.period').length;
   const before = lookups();
+  assert.equal(before, 2);
   available = '2026-12';
   await page.evaluate(() => window.openAuthor('mps', 1200, structuredClone(window.readView())));
   await openMpsProductDetails(frame);

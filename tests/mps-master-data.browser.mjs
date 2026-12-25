@@ -390,15 +390,18 @@ test('annual plan starts collapsed and puts sync and workbook download in its op
 
 test('年度计算大页回退，全年预览和工作簿保留计算窗口外月份', async (t) => {
   const june = { ...annual, stat_month: '2027-06', demand_qty: 987 };
-  const sql = 'annual-pool.calculation.detail';
+  const sql = config.queries['annual-pool.calculation.detail'].pagination.atomicQuery;
   const { page, frame, calls } = await mpsPage(
     t,
     config,
     (query) => {
       const { queryId, parameters } = query;
-      if (queryId === sql && parameters.page_size === 10000)
-        throw Error('GEA_SQL_RESULT_TOO_LARGE');
-      if (queryId === sql) return { ...fixture(query), rows: [annual] };
+      if (queryId === sql && parameters.page_size > 5000) throw Error('GEA_SQL_RESULT_TOO_LARGE');
+      if (queryId === sql)
+        return {
+          ...fixture(query),
+          rows: [{ ...annual, page_scope_total: 1, page_row_present: 1 }],
+        };
       if (['annual-pool.count', 'annual.export.count'].includes(queryId))
         return { ...fixture(query), rows: [{ total: 2 }] };
       if (queryId === 'annual-pool.detail') return { ...fixture(query), rows: [annual, june] };
@@ -432,6 +435,7 @@ test('年度计算大页回退，全年预览和工作簿保留计算窗口外�
         .map(({ parameters }) => [parameters.page_size, parameters.offset]),
     )
     .toEqual([
+      [20000, 0],
       [10000, 0],
       [5000, 0],
     ]);

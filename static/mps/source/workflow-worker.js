@@ -14,6 +14,7 @@ self.onmessage = ({ data }) => {
         data.relations,
         data.shipment,
         data.evaluation,
+        data.categorySources,
       );
       if (!data.waitForAnnual)
         self.postMessage({ result: evaluationResult(completePlan(data.evaluation.annual)) });
