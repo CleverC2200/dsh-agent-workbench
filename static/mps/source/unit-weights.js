@@ -37,6 +37,7 @@ export async function readUnitWeights(config, execute, codes, signal) {
             { codes: batch, page_size: 5000, offset: 0 },
             {
               signal: batchSignal,
+              atomicPages: true,
               keyFields: definition.grain,
               requiredColumns: definition.columns,
               maxRows: 10000,

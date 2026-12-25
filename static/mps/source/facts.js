@@ -32,6 +32,7 @@ const optionalQuantity = (value) =>
     : null;
 const reportQuantityPriority = 2;
 const reportAmountPriority = -1;
+const historyDetailPriority = 0;
 const standardFactPageSize = 200;
 const fallbackHistoryPageSize = 500;
 
@@ -182,7 +183,7 @@ export async function readHistoryWindow(month, signal, recent = [], samePeriod) 
       signal?.throwIfAborted();
       const batch = pending.shift();
       if (batch.length > 1) {
-        const grouped = await readHistoryBatch(batch, signal, -1);
+        const grouped = await readHistoryBatch(batch, signal, historyDetailPriority);
         signal?.throwIfAborted();
         for (const period of batch) {
           if (grouped.has(period)) readMonths.set(period, grouped.get(period));
@@ -192,7 +193,10 @@ export async function readHistoryWindow(month, signal, recent = [], samePeriod) 
       }
       const [period] = batch;
       try {
-        readMonths.set(period, await readFactMonth('history', period, signal, -1));
+        readMonths.set(
+          period,
+          await readFactMonth('history', period, signal, historyDetailPriority),
+        );
       } catch (error) {
         if (signal?.aborted) throw error;
         readMonths.set(period, {

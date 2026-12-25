@@ -325,7 +325,7 @@ export async function readSourceTable(
     );
   const readComplete = async (pageSize) => {
     try {
-      return await readPages(pageSize, Boolean(definition.pagination?.atomicQuery));
+      return await readPages(pageSize, Boolean(config.queries[definition.pagination?.atomicQuery]));
     } catch (error) {
       if (!signal?.aborted && definition.pagination?.atomicQuery && error.code === 'INVALID_COUNT')
         return readPages(pageSize, false);

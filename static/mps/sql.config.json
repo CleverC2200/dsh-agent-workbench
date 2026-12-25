@@ -312,7 +312,7 @@
           "required": true,
           "nullable": false,
           "minimum": 1,
-          "maximum": 5000
+          "maximum": 20000
         },
         "gea_p99": {
           "name": "offset",
@@ -1023,6 +1023,76 @@
         "sql": "SELECT MAX(the_date) AS latest_date FROM agents_scm_stock_detail_d WHERE data_month = :month AND the_date >= :month AND the_date <= :month_end"
       }
     },
+    "facts.shipment.calculation.atomic": {
+      "title": "本月预估发货数仓输入及同页总数",
+      "grain": ["belong_base", "material_code"],
+      "columns": [
+        "belong_base",
+        "material_code",
+        "material_name",
+        "series",
+        "product_item",
+        "shipped",
+        "month_order_qty",
+        "prepped",
+        "unprepped",
+        "daily3",
+        "average",
+        "raw_average",
+        "open",
+        "open_date",
+        "inbound",
+        "source_days",
+        "duplicate_days",
+        "transfer_in_qty",
+        "transfer_in_date",
+        "transfer_in_adjusted",
+        "transfer_in_conflicts",
+        "transfer_out_qty",
+        "transfer_out_date",
+        "transfer_out_adjusted",
+        "transfer_out_conflicts",
+        "page_scope_total",
+        "page_row_present"
+      ],
+      "parameterSpec": {
+        "month": {
+          "name": "month",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "cutoff": {
+          "name": "cutoff",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "recent_start": {
+          "name": "recent_start",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "nullable": false,
+          "minimum": 1,
+          "maximum": 5000
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "nullable": false,
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "request": {
+        "sql": "WITH daily_plan AS (SELECT belong_base, material_code, CAST(the_date AS VARCHAR) AS the_date, ship_qty, in_qty, transfer_in_plan_v1, transfer_in_plan_adj, transfer_out_plan_v1, transfer_out_plan_adj FROM agents_ads_scm_base_sku_daily_plan_detail_d WHERE the_date >= :month AND the_date <= :cutoff), daily_totals AS (SELECT belong_base, material_code, CASE WHEN COUNT(*) = COUNT(DISTINCT the_date) AND COUNT(ship_qty) = COUNT(*) THEN SUM(ship_qty) ELSE NULL END AS shipped, CASE WHEN COUNT(*) = COUNT(DISTINCT the_date) THEN SUM(COALESCE(in_qty, 0)) ELSE NULL END AS inbound FROM daily_plan GROUP BY belong_base, material_code), stock_rows AS (SELECT belong_base, material_code, the_date, material_name, series, product_item, month_order_qty, allocated_qty, ordered_qty, total_sales_qty, avg_30d_send, begin_stock FROM agents_scm_stock_detail_d WHERE data_month = :month AND the_date >= :month AND the_date <= :cutoff), stock_opening_days AS (SELECT belong_base, material_code, the_date, MAX(begin_stock) AS open FROM stock_rows WHERE begin_stock IS NOT NULL GROUP BY belong_base, material_code, the_date HAVING MIN(begin_stock) = MAX(begin_stock)), stock_opening AS (SELECT belong_base, material_code, open, CAST(the_date AS VARCHAR(10)) AS open_date, ROW_NUMBER() OVER (PARTITION BY belong_base, material_code ORDER BY the_date DESC) AS open_rank FROM stock_opening_days), shipment_rows AS (SELECT belong_base, material_code, CASE WHEN COUNT(NULLIF(TRIM(material_name), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(material_name), '')) = 1 THEN MAX(material_name) ELSE NULL END AS material_name, CASE WHEN COUNT(NULLIF(TRIM(series), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(series), '')) = 1 THEN MAX(series) ELSE NULL END AS series, CASE WHEN COUNT(NULLIF(TRIM(product_item), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(product_item), '')) = 1 THEN MAX(product_item) ELSE NULL END AS product_item, CASE WHEN COUNT(CASE WHEN the_date = :cutoff THEN 1 END) = 1 THEN MAX(CASE WHEN the_date = :cutoff THEN month_order_qty END) ELSE NULL END AS month_order_qty, CASE WHEN COUNT(*) = COUNT(DISTINCT the_date) THEN COALESCE(MAX(CASE WHEN the_date = :cutoff THEN allocated_qty END), 0) ELSE NULL END AS prepped, CASE WHEN COUNT(*) = COUNT(DISTINCT the_date) THEN COALESCE(MAX(CASE WHEN the_date = :cutoff THEN ordered_qty END), 0) ELSE NULL END AS unprepped, CASE WHEN COUNT(*) = COUNT(DISTINCT the_date) THEN SUM(CASE WHEN the_date >= :recent_start THEN COALESCE(total_sales_qty, 0) ELSE 0 END) / 3.0 ELSE NULL END AS daily3, CASE WHEN COUNT(*) = COUNT(DISTINCT the_date) THEN COALESCE(MAX(CASE WHEN the_date = :cutoff THEN avg_30d_send END), 0) ELSE NULL END AS average, CASE WHEN COUNT(*) = COUNT(DISTINCT the_date) THEN MAX(CASE WHEN the_date = :cutoff THEN avg_30d_send END) ELSE NULL END AS raw_average, COUNT(DISTINCT the_date) AS source_days, COUNT(*) - COUNT(DISTINCT the_date) AS duplicate_days FROM stock_rows GROUP BY belong_base, material_code), transfer_days AS (SELECT belong_base, material_code, the_date, COUNT(DISTINCT COALESCE(transfer_in_plan_adj, transfer_in_plan_v1)) AS in_plan_options, MAX(COALESCE(transfer_in_plan_adj, transfer_in_plan_v1)) AS in_plan_qty, MAX(CASE WHEN transfer_in_plan_adj IS NOT NULL THEN 1 ELSE 0 END) AS in_plan_adjusted, COUNT(DISTINCT COALESCE(transfer_out_plan_adj, transfer_out_plan_v1)) AS out_plan_options, MAX(COALESCE(transfer_out_plan_adj, transfer_out_plan_v1)) AS out_plan_qty, MAX(CASE WHEN transfer_out_plan_adj IS NOT NULL THEN 1 ELSE 0 END) AS out_plan_adjusted FROM daily_plan GROUP BY belong_base, material_code, the_date), transfer_dates AS (SELECT belong_base, material_code, MAX(CASE WHEN in_plan_options = 1 THEN the_date END) AS in_plan_date, SUM(CASE WHEN in_plan_options > 1 THEN 1 ELSE 0 END) AS in_plan_conflicts, MAX(CASE WHEN out_plan_options = 1 THEN the_date END) AS out_plan_date, SUM(CASE WHEN out_plan_options > 1 THEN 1 ELSE 0 END) AS out_plan_conflicts FROM transfer_days GROUP BY belong_base, material_code), shipment_keys AS (SELECT belong_base, material_code FROM shipment_rows UNION SELECT belong_base, material_code FROM daily_totals) SELECT k.belong_base, k.material_code, s.material_name, s.series, s.product_item, CASE WHEN d.material_code IS NULL THEN 0 ELSE d.shipped END AS shipped, s.month_order_qty, s.prepped, s.unprepped, s.daily3, s.average, s.raw_average, o.open, o.open_date, CASE WHEN d.material_code IS NULL THEN 0 ELSE d.inbound END AS inbound, COALESCE(s.source_days, 0) AS source_days, COALESCE(s.duplicate_days, 0) AS duplicate_days, COALESCE(t_in.in_plan_qty, 0) AS transfer_in_qty, t_in.the_date AS transfer_in_date, t_in.in_plan_adjusted AS transfer_in_adjusted, COALESCE(td.in_plan_conflicts, 0) AS transfer_in_conflicts, COALESCE(t_out.out_plan_qty, 0) AS transfer_out_qty, t_out.the_date AS transfer_out_date, t_out.out_plan_adjusted AS transfer_out_adjusted, COALESCE(td.out_plan_conflicts, 0) AS transfer_out_conflicts, COUNT(*) OVER() AS page_scope_total, 1 AS page_row_present FROM shipment_keys k LEFT JOIN shipment_rows s ON k.belong_base = s.belong_base AND k.material_code = s.material_code LEFT JOIN stock_opening o ON k.belong_base = o.belong_base AND k.material_code = o.material_code AND o.open_rank = 1 LEFT JOIN daily_totals d ON k.belong_base = d.belong_base AND k.material_code = d.material_code LEFT JOIN transfer_dates td ON k.belong_base = td.belong_base AND k.material_code = td.material_code LEFT JOIN transfer_days t_in ON t_in.belong_base = td.belong_base AND t_in.material_code = td.material_code AND t_in.the_date = td.in_plan_date LEFT JOIN transfer_days t_out ON t_out.belong_base = td.belong_base AND t_out.material_code = td.material_code AND t_out.the_date = td.out_plan_date ORDER BY k.belong_base, k.material_code LIMIT :gea_p98 OFFSET :gea_p99"
+      }
+    },
     "facts.shipment": {
       "title": "本月预估发货数仓输入",
       "grain": ["belong_base", "material_code"],
@@ -1091,7 +1161,8 @@
         "sql": "WITH daily_plan AS (SELECT belong_base, material_code, CAST(the_date AS VARCHAR) AS the_date, ship_qty, in_qty, transfer_in_plan_v1, transfer_in_plan_adj, transfer_out_plan_v1, transfer_out_plan_adj FROM agents_ads_scm_base_sku_daily_plan_detail_d WHERE the_date >= :month AND the_date <= :cutoff), daily_totals AS (SELECT belong_base, material_code, CASE WHEN COUNT(*) = COUNT(DISTINCT the_date) AND COUNT(ship_qty) = COUNT(*) THEN SUM(ship_qty) ELSE NULL END AS shipped, CASE WHEN COUNT(*) = COUNT(DISTINCT the_date) THEN SUM(COALESCE(in_qty, 0)) ELSE NULL END AS inbound FROM daily_plan GROUP BY belong_base, material_code), stock_rows AS (SELECT belong_base, material_code, the_date, material_name, series, product_item, month_order_qty, allocated_qty, ordered_qty, total_sales_qty, avg_30d_send, begin_stock FROM agents_scm_stock_detail_d WHERE data_month = :month AND the_date >= :month AND the_date <= :cutoff), stock_opening_days AS (SELECT belong_base, material_code, the_date, MAX(begin_stock) AS open FROM stock_rows WHERE begin_stock IS NOT NULL GROUP BY belong_base, material_code, the_date HAVING MIN(begin_stock) = MAX(begin_stock)), stock_opening AS (SELECT belong_base, material_code, open, CAST(the_date AS VARCHAR(10)) AS open_date, ROW_NUMBER() OVER (PARTITION BY belong_base, material_code ORDER BY the_date DESC) AS open_rank FROM stock_opening_days), shipment_rows AS (SELECT belong_base, material_code, CASE WHEN COUNT(NULLIF(TRIM(material_name), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(material_name), '')) = 1 THEN MAX(material_name) ELSE NULL END AS material_name, CASE WHEN COUNT(NULLIF(TRIM(series), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(series), '')) = 1 THEN MAX(series) ELSE NULL END AS series, CASE WHEN COUNT(NULLIF(TRIM(product_item), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(product_item), '')) = 1 THEN MAX(product_item) ELSE NULL END AS product_item, CASE WHEN COUNT(CASE WHEN the_date = :cutoff THEN 1 END) = 1 THEN MAX(CASE WHEN the_date = :cutoff THEN month_order_qty END) ELSE NULL END AS month_order_qty, CASE WHEN COUNT(*) = COUNT(DISTINCT the_date) THEN COALESCE(MAX(CASE WHEN the_date = :cutoff THEN allocated_qty END), 0) ELSE NULL END AS prepped, CASE WHEN COUNT(*) = COUNT(DISTINCT the_date) THEN COALESCE(MAX(CASE WHEN the_date = :cutoff THEN ordered_qty END), 0) ELSE NULL END AS unprepped, CASE WHEN COUNT(*) = COUNT(DISTINCT the_date) THEN SUM(CASE WHEN the_date >= :recent_start THEN COALESCE(total_sales_qty, 0) ELSE 0 END) / 3.0 ELSE NULL END AS daily3, CASE WHEN COUNT(*) = COUNT(DISTINCT the_date) THEN COALESCE(MAX(CASE WHEN the_date = :cutoff THEN avg_30d_send END), 0) ELSE NULL END AS average, CASE WHEN COUNT(*) = COUNT(DISTINCT the_date) THEN MAX(CASE WHEN the_date = :cutoff THEN avg_30d_send END) ELSE NULL END AS raw_average, COUNT(DISTINCT the_date) AS source_days, COUNT(*) - COUNT(DISTINCT the_date) AS duplicate_days FROM stock_rows GROUP BY belong_base, material_code), transfer_days AS (SELECT belong_base, material_code, the_date, COUNT(DISTINCT COALESCE(transfer_in_plan_adj, transfer_in_plan_v1)) AS in_plan_options, MAX(COALESCE(transfer_in_plan_adj, transfer_in_plan_v1)) AS in_plan_qty, MAX(CASE WHEN transfer_in_plan_adj IS NOT NULL THEN 1 ELSE 0 END) AS in_plan_adjusted, COUNT(DISTINCT COALESCE(transfer_out_plan_adj, transfer_out_plan_v1)) AS out_plan_options, MAX(COALESCE(transfer_out_plan_adj, transfer_out_plan_v1)) AS out_plan_qty, MAX(CASE WHEN transfer_out_plan_adj IS NOT NULL THEN 1 ELSE 0 END) AS out_plan_adjusted FROM daily_plan GROUP BY belong_base, material_code, the_date), transfer_dates AS (SELECT belong_base, material_code, MAX(CASE WHEN in_plan_options = 1 THEN the_date END) AS in_plan_date, SUM(CASE WHEN in_plan_options > 1 THEN 1 ELSE 0 END) AS in_plan_conflicts, MAX(CASE WHEN out_plan_options = 1 THEN the_date END) AS out_plan_date, SUM(CASE WHEN out_plan_options > 1 THEN 1 ELSE 0 END) AS out_plan_conflicts FROM transfer_days GROUP BY belong_base, material_code), shipment_keys AS (SELECT belong_base, material_code FROM shipment_rows UNION SELECT belong_base, material_code FROM daily_totals) SELECT k.belong_base, k.material_code, s.material_name, s.series, s.product_item, CASE WHEN d.material_code IS NULL THEN 0 ELSE d.shipped END AS shipped, s.month_order_qty, s.prepped, s.unprepped, s.daily3, s.average, s.raw_average, o.open, o.open_date, CASE WHEN d.material_code IS NULL THEN 0 ELSE d.inbound END AS inbound, COALESCE(s.source_days, 0) AS source_days, COALESCE(s.duplicate_days, 0) AS duplicate_days, COALESCE(t_in.in_plan_qty, 0) AS transfer_in_qty, t_in.the_date AS transfer_in_date, t_in.in_plan_adjusted AS transfer_in_adjusted, COALESCE(td.in_plan_conflicts, 0) AS transfer_in_conflicts, COALESCE(t_out.out_plan_qty, 0) AS transfer_out_qty, t_out.the_date AS transfer_out_date, t_out.out_plan_adjusted AS transfer_out_adjusted, COALESCE(td.out_plan_conflicts, 0) AS transfer_out_conflicts FROM shipment_keys k LEFT JOIN shipment_rows s ON k.belong_base = s.belong_base AND k.material_code = s.material_code LEFT JOIN stock_opening o ON k.belong_base = o.belong_base AND k.material_code = o.material_code AND o.open_rank = 1 LEFT JOIN daily_totals d ON k.belong_base = d.belong_base AND k.material_code = d.material_code LEFT JOIN transfer_dates td ON k.belong_base = td.belong_base AND k.material_code = td.material_code LEFT JOIN transfer_days t_in ON t_in.belong_base = td.belong_base AND t_in.material_code = td.material_code AND t_in.the_date = td.in_plan_date LEFT JOIN transfer_days t_out ON t_out.belong_base = td.belong_base AND t_out.material_code = td.material_code AND t_out.the_date = td.out_plan_date ORDER BY k.belong_base, k.material_code LIMIT :gea_p98 OFFSET :gea_p99"
       },
       "pagination": {
-        "countQuery": "facts.shipment.count"
+        "countQuery": "facts.shipment.count",
+        "atomicQuery": "facts.shipment.calculation.atomic"
       }
     },
     "forecast.detail": {
@@ -1757,6 +1828,51 @@
       },
       "parameterSpec": {}
     },
+    "annual-pool.calculation.atomic": {
+      "priority": 3,
+      "title": "基地SKU年度需求明细及同页总数",
+      "grain": ["belong_base", "material_code", "sub_category", "stat_month"],
+      "parameterSpec": {
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 1,
+          "maximum": 20000
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "gea_p1": {
+          "name": "months",
+          "type": "array",
+          "required": true,
+          "nullable": false,
+          "maxItems": 40
+        }
+      },
+      "request": {
+        "sql": "SELECT belong_base,\n       TRIM(material_code) AS material_code,\n       MIN(sub_category) AS sub_category,\n       stat_month,\n       COUNT(*) AS source_rows,\n       COUNT(*) - COUNT(demand_qty) AS missing_qty,\n       CASE\n           WHEN COUNT(DISTINCT demand_qty)\n                + CASE WHEN COUNT(demand_qty) < COUNT(*) THEN 1 ELSE 0 END > 1\n           THEN COUNT(*) ELSE 0\n       END AS duplicate_rows,\n       MAX(demand_qty) AS demand_qty, COUNT(*) OVER() AS page_scope_total, 1 AS page_row_present\nFROM agents_dim_demand_annual_mi\nWHERE stat_month IN (:gea_p1)\nGROUP BY belong_base, TRIM(material_code), stat_month,\n         CASE WHEN material_code IS NULL OR TRIM(material_code) = '' THEN sub_category END\nORDER BY belong_base, material_code, sub_category, stat_month\nLIMIT :gea_p98 OFFSET :gea_p99"
+      },
+      "columns": [
+        "belong_base",
+        "sub_category",
+        "stat_month",
+        "source_rows",
+        "missing_qty",
+        "duplicate_rows",
+        "demand_qty",
+        "material_code",
+        "page_scope_total",
+        "page_row_present"
+      ]
+    },
     "annual-pool.calculation.detail": {
       "priority": 3,
       "title": "基地SKU年度需求明细",
@@ -1790,7 +1906,8 @@
         "sql": "SELECT belong_base,\n       TRIM(material_code) AS material_code,\n       MIN(sub_category) AS sub_category,\n       stat_month,\n       COUNT(*) AS source_rows,\n       COUNT(*) - COUNT(demand_qty) AS missing_qty,\n       CASE\n           WHEN COUNT(DISTINCT demand_qty)\n                + CASE WHEN COUNT(demand_qty) < COUNT(*) THEN 1 ELSE 0 END > 1\n           THEN COUNT(*) ELSE 0\n       END AS duplicate_rows,\n       MAX(demand_qty) AS demand_qty\nFROM agents_dim_demand_annual_mi\nWHERE stat_month IN (:gea_p1)\nGROUP BY belong_base, TRIM(material_code), stat_month,\n         CASE WHEN material_code IS NULL OR TRIM(material_code) = '' THEN sub_category END\nORDER BY belong_base, material_code, sub_category, stat_month\nLIMIT :gea_p98 OFFSET :gea_p99"
       },
       "pagination": {
-        "countQuery": "annual-pool.calculation.count"
+        "countQuery": "annual-pool.calculation.count",
+        "atomicQuery": "annual-pool.calculation.atomic"
       },
       "columns": [
         "belong_base",
@@ -1939,7 +2056,47 @@
         "sql": "SELECT DISTINCT material_code, channel_name, ton_per_piece FROM agents_dim_material_prod_sales_info_d WHERE material_code IN (:codes) ORDER BY material_code, channel_name, ton_per_piece LIMIT :gea_p98 OFFSET :gea_p99"
       },
       "pagination": {
-        "countQuery": "unit-weights.count"
+        "countQuery": "unit-weights.count",
+        "atomicQuery": "unit-weights.atomic"
+      }
+    },
+    "unit-weights.atomic": {
+      "title": "物料渠道件吨系数及同页总数",
+      "grain": ["material_code", "channel_name", "ton_per_piece"],
+      "parameterSpec": {
+        "codes": {
+          "name": "codes",
+          "type": "array",
+          "required": true,
+          "nullable": false,
+          "maxItems": 200
+        },
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 1,
+          "maximum": 5000
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "columns": [
+        "material_code",
+        "channel_name",
+        "ton_per_piece",
+        "page_scope_total",
+        "page_row_present"
+      ],
+      "request": {
+        "sql": "WITH page_scope AS (\n  SELECT DISTINCT material_code, channel_name, ton_per_piece FROM agents_dim_material_prod_sales_info_d WHERE material_code IN (:codes)\n)\nSELECT p.material_code AS material_code, p.channel_name AS channel_name, p.ton_per_piece AS ton_per_piece, c.total AS page_scope_total, p.page_row_present AS page_row_present\nFROM (SELECT COUNT(*) AS total FROM page_scope) AS c\nLEFT JOIN (\n  SELECT s.material_code AS material_code, s.channel_name AS channel_name, s.ton_per_piece AS ton_per_piece, 1 AS page_row_present\n  FROM page_scope AS s\n  ORDER BY s.material_code, s.channel_name, s.ton_per_piece\n  LIMIT :gea_p98 OFFSET :gea_p99\n) AS p ON TRUE\nORDER BY p.material_code, p.channel_name, p.ton_per_piece\nLIMIT :gea_p98"
       }
     },
     "unit-weights.count": {
@@ -2205,6 +2362,56 @@
         }
       }
     },
+    "facts.inventory-transit.calculation.atomic": {
+      "title": "截止日在途入库已发未收及同页总数",
+      "grain": ["arrival_month", "belong_base", "material_code"],
+      "columns": [
+        "arrival_month",
+        "belong_base",
+        "material_code",
+        "quantity",
+        "source_orders",
+        "page_scope_total",
+        "page_row_present"
+      ],
+      "parameterSpec": {
+        "start_month": {
+          "name": "start_month",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "cutoff": {
+          "name": "cutoff",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "next_day": {
+          "name": "next_day",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "nullable": false,
+          "minimum": 1,
+          "maximum": 5000
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "nullable": false,
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "request": {
+        "sql": "WITH warehouse_scope AS ( SELECT warehouseid, MAX(belong_base) AS belong_base FROM agents_scm_inventory_sku_data_d WHERE month_date = REPLACE(CAST(:cutoff AS VARCHAR(10)), '-', '') AND warehouse_classify IN ('01', '02') GROUP BY warehouseid HAVING COUNT(DISTINCT NULLIF(TRIM(belong_base), '')) = 1 AND COUNT(NULLIF(TRIM(belong_base), '')) = COUNT(*) ), asn_scope AS ( SELECT w.belong_base, a.warehouseid, a.source_warehouseid, a.asnreference1, a.material_code, a.asntype, a.asnno, a.asnlineno, a.expectedqty, a.receivedqty, a.lastreceivingtime, a.header_addtime, a.order_close_time, a.asnstatus FROM agents_scm_asn_detail_d a JOIN warehouse_scope w ON a.warehouseid = w.warehouseid WHERE a.warehouse_classify IN ('01', '02') AND a.material_code IS NOT NULL AND (a.header_addtime < :next_day OR a.header_addtime IS NULL) AND (a.order_close_time IS NULL OR a.order_close_time >= :next_day) AND (a.asntype IS NULL OR a.asntype NOT IN ('SC', 'ADJ', 'QC')) AND (a.expectedqty IS NULL OR a.receivedqty IS NULL OR a.expectedqty > a.receivedqty OR a.lastreceivingtime >= :next_day OR (a.lastreceivingtime IS NULL AND a.expectedqty > 0)) ), eligible_asn AS ( SELECT belong_base, warehouseid, source_warehouseid, asnreference1, material_code, COUNT(*) AS receipt_lines, SUM(expectedqty) AS quantity FROM asn_scope WHERE asntype = 'TT' GROUP BY belong_base, warehouseid, source_warehouseid, asnreference1, material_code HAVING COUNT(DISTINCT asnno) = 1 AND COUNT(asnno) = COUNT(*) AND COUNT(DISTINCT asnlineno) = COUNT(*) AND COUNT(header_addtime) = COUNT(*) AND MIN(expectedqty) > 0 AND COUNT(expectedqty) = COUNT(*) AND COUNT(CASE WHEN (lastreceivingtime >= :next_day AND receivedqty = expectedqty) OR (asnstatus = '00' AND order_close_time IS NULL AND lastreceivingtime IS NULL AND receivedqty = 0) THEN 1 END) = COUNT(*) ), execution_scope AS ( SELECT a.belong_base, a.warehouseid, a.source_warehouseid, a.asnreference1, a.material_code, MAX(e.executeorderno) AS executeorderno, MAX(e.cust_code) AS cust_code, MAX(e.wms_close_time) AS wms_close_time, MAX(e.system_calc_arrival_date) AS system_calc_arrival_date, a.receipt_lines, a.quantity FROM eligible_asn a JOIN agents_scm_execute_detail_d e ON e.receive_wh = a.warehouseid AND e.warehouseid = a.source_warehouseid AND e.fromorderno = a.asnreference1 AND e.material_code = a.material_code WHERE e.order_type = 'ZUB' AND e.detailstatus = 10 AND NULLIF(TRIM(e.canceltime), '') IS NULL AND NULLIF(TRIM(e.dmscanceltime), '') IS NULL AND e.wms_close_time >= :start_month AND e.wms_close_time < :next_day AND e.qtyshipped > 0 GROUP BY a.belong_base, a.warehouseid, a.source_warehouseid, a.asnreference1, a.material_code, a.receipt_lines, a.quantity HAVING COUNT(*) = 1 AND COUNT(CASE WHEN e.bizunitconvertrate > 0 AND e.qtyshipped = a.quantity * e.bizunitconvertrate THEN 1 END) = 1 ), witnessed AS ( SELECT e.belong_base, e.warehouseid, e.source_warehouseid, e.asnreference1, e.material_code, MIN(SUBSTRING(CAST(t.expected_deliv_time AS VARCHAR(32)), 1, 7)) AS arrival_month, MIN(e.quantity) AS quantity, MIN(e.receipt_lines) AS receipt_lines FROM execution_scope e JOIN agents_scm_order_trace_final_di t ON t.executeorderno = e.executeorderno AND t.cust_code = e.cust_code AND t.receive_wh = e.warehouseid AND t.deliver_wh = e.source_warehouseid AND t.fromorderno = e.asnreference1 GROUP BY e.belong_base, e.warehouseid, e.source_warehouseid, e.asnreference1, e.material_code HAVING COUNT(*) = 1 AND COUNT(CASE WHEN t.lastshipmenttime >= :start_month AND t.lastshipmenttime < :next_day AND SUBSTRING(CAST(t.lastshipmenttime AS VARCHAR(32)), 1, 10) = SUBSTRING(CAST(e.wms_close_time AS VARCHAR(32)), 1, 10) AND t.expected_deliv_time >= :next_day AND SUBSTRING(CAST(t.expected_deliv_time AS VARCHAR(32)), 1, 10) = SUBSTRING(CAST(e.system_calc_arrival_date AS VARCHAR(32)), 1, 10) AND (t.gpsisinraildate_to IS NULL OR t.gpsisinraildate_to >= :next_day) AND (t.arriveconfirm_time IS NULL OR t.arriveconfirm_time >= :next_day) AND (t.tms_delivery_confirm_time IS NULL OR t.tms_delivery_confirm_time >= :next_day) AND (t.gpsisinraildate_to >= :next_day OR t.arriveconfirm_time >= :next_day) THEN 1 END) = 1 ) SELECT arrival_month, belong_base, material_code, SUM(quantity) AS quantity, COUNT(*) AS source_orders, COUNT(*) OVER() AS page_scope_total, 1 AS page_row_present FROM witnessed GROUP BY arrival_month, belong_base, material_code ORDER BY arrival_month, belong_base, material_code LIMIT :gea_p98 OFFSET :gea_p99"
+      }
+    },
     "facts.inventory-transit": {
       "title": "截止日在途入库已发未收",
       "grain": ["arrival_month", "belong_base", "material_code"],
@@ -2247,7 +2454,8 @@
         "sql": "WITH warehouse_scope AS ( SELECT warehouseid, MAX(belong_base) AS belong_base FROM agents_scm_inventory_sku_data_d WHERE month_date = REPLACE(CAST(:cutoff AS VARCHAR(10)), '-', '') AND warehouse_classify IN ('01', '02') GROUP BY warehouseid HAVING COUNT(DISTINCT NULLIF(TRIM(belong_base), '')) = 1 AND COUNT(NULLIF(TRIM(belong_base), '')) = COUNT(*) ), asn_scope AS ( SELECT w.belong_base, a.warehouseid, a.source_warehouseid, a.asnreference1, a.material_code, a.asntype, a.asnno, a.asnlineno, a.expectedqty, a.receivedqty, a.lastreceivingtime, a.header_addtime, a.order_close_time, a.asnstatus FROM agents_scm_asn_detail_d a JOIN warehouse_scope w ON a.warehouseid = w.warehouseid WHERE a.warehouse_classify IN ('01', '02') AND a.material_code IS NOT NULL AND (a.header_addtime < :next_day OR a.header_addtime IS NULL) AND (a.order_close_time IS NULL OR a.order_close_time >= :next_day) AND (a.asntype IS NULL OR a.asntype NOT IN ('SC', 'ADJ', 'QC')) AND (a.expectedqty IS NULL OR a.receivedqty IS NULL OR a.expectedqty > a.receivedqty OR a.lastreceivingtime >= :next_day OR (a.lastreceivingtime IS NULL AND a.expectedqty > 0)) ), eligible_asn AS ( SELECT belong_base, warehouseid, source_warehouseid, asnreference1, material_code, COUNT(*) AS receipt_lines, SUM(expectedqty) AS quantity FROM asn_scope WHERE asntype = 'TT' GROUP BY belong_base, warehouseid, source_warehouseid, asnreference1, material_code HAVING COUNT(DISTINCT asnno) = 1 AND COUNT(asnno) = COUNT(*) AND COUNT(DISTINCT asnlineno) = COUNT(*) AND COUNT(header_addtime) = COUNT(*) AND MIN(expectedqty) > 0 AND COUNT(expectedqty) = COUNT(*) AND COUNT(CASE WHEN (lastreceivingtime >= :next_day AND receivedqty = expectedqty) OR (asnstatus = '00' AND order_close_time IS NULL AND lastreceivingtime IS NULL AND receivedqty = 0) THEN 1 END) = COUNT(*) ), execution_scope AS ( SELECT a.belong_base, a.warehouseid, a.source_warehouseid, a.asnreference1, a.material_code, MAX(e.executeorderno) AS executeorderno, MAX(e.cust_code) AS cust_code, MAX(e.wms_close_time) AS wms_close_time, MAX(e.system_calc_arrival_date) AS system_calc_arrival_date, a.receipt_lines, a.quantity FROM eligible_asn a JOIN agents_scm_execute_detail_d e ON e.receive_wh = a.warehouseid AND e.warehouseid = a.source_warehouseid AND e.fromorderno = a.asnreference1 AND e.material_code = a.material_code WHERE e.order_type = 'ZUB' AND e.detailstatus = 10 AND NULLIF(TRIM(e.canceltime), '') IS NULL AND NULLIF(TRIM(e.dmscanceltime), '') IS NULL AND e.wms_close_time >= :start_month AND e.wms_close_time < :next_day AND e.qtyshipped > 0 GROUP BY a.belong_base, a.warehouseid, a.source_warehouseid, a.asnreference1, a.material_code, a.receipt_lines, a.quantity HAVING COUNT(*) = 1 AND COUNT(CASE WHEN e.bizunitconvertrate > 0 AND e.qtyshipped = a.quantity * e.bizunitconvertrate THEN 1 END) = 1 ), witnessed AS ( SELECT e.belong_base, e.warehouseid, e.source_warehouseid, e.asnreference1, e.material_code, MIN(SUBSTRING(CAST(t.expected_deliv_time AS VARCHAR(32)), 1, 7)) AS arrival_month, MIN(e.quantity) AS quantity, MIN(e.receipt_lines) AS receipt_lines FROM execution_scope e JOIN agents_scm_order_trace_final_di t ON t.executeorderno = e.executeorderno AND t.cust_code = e.cust_code AND t.receive_wh = e.warehouseid AND t.deliver_wh = e.source_warehouseid AND t.fromorderno = e.asnreference1 GROUP BY e.belong_base, e.warehouseid, e.source_warehouseid, e.asnreference1, e.material_code HAVING COUNT(*) = 1 AND COUNT(CASE WHEN t.lastshipmenttime >= :start_month AND t.lastshipmenttime < :next_day AND SUBSTRING(CAST(t.lastshipmenttime AS VARCHAR(32)), 1, 10) = SUBSTRING(CAST(e.wms_close_time AS VARCHAR(32)), 1, 10) AND t.expected_deliv_time >= :next_day AND SUBSTRING(CAST(t.expected_deliv_time AS VARCHAR(32)), 1, 10) = SUBSTRING(CAST(e.system_calc_arrival_date AS VARCHAR(32)), 1, 10) AND (t.gpsisinraildate_to IS NULL OR t.gpsisinraildate_to >= :next_day) AND (t.arriveconfirm_time IS NULL OR t.arriveconfirm_time >= :next_day) AND (t.tms_delivery_confirm_time IS NULL OR t.tms_delivery_confirm_time >= :next_day) AND (t.gpsisinraildate_to >= :next_day OR t.arriveconfirm_time >= :next_day) THEN 1 END) = 1 ) SELECT arrival_month, belong_base, material_code, SUM(quantity) AS quantity, COUNT(*) AS source_orders FROM witnessed GROUP BY arrival_month, belong_base, material_code ORDER BY arrival_month, belong_base, material_code LIMIT :gea_p98 OFFSET :gea_p99"
       },
       "pagination": {
-        "countQuery": "facts.inventory-transit.count"
+        "countQuery": "facts.inventory-transit.count",
+        "atomicQuery": "facts.inventory-transit.calculation.atomic"
       }
     },
     "facts.inventory-transit.count": {

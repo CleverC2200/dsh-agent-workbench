@@ -2,6 +2,7 @@ import { excludedCategory } from './relations.js';
 import { months, normalizedMonth } from './normalized-month.js';
 export { normalizedMonth } from './normalized-month.js';
 import { createMpsQueryClient } from './mps-read.js';
+import { exceedsReadSizeLimit } from './read-size-limit.js';
 import { sourceDecimal } from './source-money.js';
 import { productRows } from './source-projections.js';
 export { productRows };
@@ -245,11 +246,16 @@ export async function readCapacityAnnual(months, signal) {
     return { total: Number(raw), configVersion: result.configVersion };
   };
   const before = await count();
-  const result = await query.readAll(
-    'annual.capacity.detail',
-    { ...scope, page_size: 5000, offset: 0 },
-    { signal, keyFields: definition.grain, requiredColumns: definition.columns, maxRows: 100000 },
-  );
+  const readPages = (pageSize) =>
+    query.readAll(
+      'annual.capacity.detail',
+      { ...scope, page_size: pageSize, offset: 0 },
+      { signal, keyFields: definition.grain, requiredColumns: definition.columns, maxRows: 100000 },
+    );
+  const result = await readPages(definition.parameterSpec.gea_p98.maximum).catch((error) => {
+    if (signal?.aborted || !exceedsReadSizeLimit(error)) throw error;
+    return readPages(5000);
+  });
   const after = await count();
   if (before.configVersion !== result.configVersion || before.configVersion !== after.configVersion)
     throw Error('年度查询配置在读取期间发生变化，请重新读取');

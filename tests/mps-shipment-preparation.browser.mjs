@@ -100,6 +100,8 @@ async function mount(t, initialShipment, shipmentHistory) {
                   transfer_out_date: parameters.cutoff,
                   transfer_out_adjusted: 0,
                   transfer_out_conflicts: 0,
+                  page_scope_total: 1,
+                  page_row_present: 1,
                 },
               ],
       returnedColumns: config.queries[queryId].columns,
@@ -161,7 +163,7 @@ test(
     assert.deepEqual(snapshot.rows, [{ base: '郑州', code: 'A', fin: 317, end: 83 }]);
     assert.deepEqual(
       calls.filter((id) => id !== 'facts.shipment-history.calculation.rollup'),
-      ['facts.shipment.count', 'facts.shipment', 'facts.shipment.count'],
+      ['facts.shipment.calculation.atomic'],
     );
     assert.equal(
       calls.filter((id) => id === 'facts.shipment-history.calculation.rollup').length,

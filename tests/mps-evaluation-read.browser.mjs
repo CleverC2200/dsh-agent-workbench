@@ -43,12 +43,25 @@ test('评估复用当前完整关系，刷新、范围或配置变化后重新�
   t.after(() => release());
   await page.exposeFunction('query', async ({ queryId }) => {
     calls.push(queryId);
-    if (held && queryId === 'unit-weights.count')
+    if (held && queryId === 'unit-weights.atomic')
       await new Promise((resolve) => {
         release = resolve;
       });
     return {
-      rows: queryId.endsWith('.count') ? [{ total: 0 }] : [],
+      rows:
+        queryId === 'unit-weights.atomic'
+          ? [
+              {
+                material_code: null,
+                channel_name: null,
+                ton_per_piece: null,
+                page_scope_total: 0,
+                page_row_present: null,
+              },
+            ]
+          : queryId.endsWith('.count')
+            ? [{ total: 0 }]
+            : [],
       returnedColumns: config.queries[queryId].columns,
       rejectedColumns: [],
       configVersion: 'v1',
@@ -127,11 +140,11 @@ test('评估复用当前完整关系，刷新、范围或配置变化后重新�
   held = true;
   const before = calls.length;
   await page.getByRole('button', { name: '执行评估', exact: true }).click();
-  await expect.poll(() => calls.slice(before).includes('unit-weights.count')).toBe(true);
+  await expect.poll(() => calls.slice(before).includes('unit-weights.atomic')).toBe(true);
   await page.evaluate(() => window.show('error'));
   await expect
     .poll(() =>
-      page.evaluate(() => window.cancelled.filter((id) => id === 'unit-weights.count').length),
+      page.evaluate(() => window.cancelled.filter((id) => id === 'unit-weights.atomic').length),
     )
     .toBe(1);
   release();

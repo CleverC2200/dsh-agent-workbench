@@ -310,6 +310,12 @@ test('发货和入库累计日度计划明细，库存日报提供月初库存�
     gea_p99: 0,
   };
   const rows = [...query.all(parameters), ...query.all({ ...parameters, gea_p99: 2 })];
+  const counted = db.prepare(config.queries['facts.shipment.calculation.atomic'].request.sql);
+  const countedRows = [...counted.all(parameters), ...counted.all({ ...parameters, gea_p99: 2 })];
+  assert.deepEqual(
+    countedRows.map((row) => ({ ...row })),
+    rows.map((row) => ({ ...row, page_scope_total: 3, page_row_present: 1 })),
+  );
   assert.equal(
     db
       .prepare(config.queries['facts.shipment.count'].request.sql)
@@ -693,4 +699,22 @@ test('历史发货按实际发货日过滤，跨月、分维度、财年和发�
     read('shipment-history').map((r) => [r.material_code, r.act_dl_qty_total, r.record_count]),
     [['01', null, 4]],
   );
+});
+
+test('发货、在途与计算用年度池的同页计数不改变业务字段、筛选、聚合和排序', () => {
+  for (const id of [
+    'facts.shipment',
+    'facts.inventory-transit',
+    'annual-pool.calculation.detail',
+  ]) {
+    const original = config.queries[id];
+    const page = config.queries[original.pagination.atomicQuery];
+    assert.deepEqual(page.parameterSpec, original.parameterSpec);
+    assert.deepEqual(page.grain, original.grain);
+    assert.deepEqual(page.columns, [...original.columns, 'page_scope_total', 'page_row_present']);
+    assert.equal(
+      page.request.sql.replace(', COUNT(*) OVER() AS page_scope_total, 1 AS page_row_present', ''),
+      original.request.sql,
+    );
+  }
 });

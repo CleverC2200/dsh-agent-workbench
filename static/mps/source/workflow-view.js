@@ -1629,7 +1629,10 @@ export function createWorkflow(
                       h(
                         'button',
                         {
-                          disabled: !onUndoShareAdjustment,
+                          disabled: demandInputsReading || !onUndoShareAdjustment,
+                          title: demandInputsReading
+                            ? '正在准备需求数据，完成后可撤销占比调整'
+                            : undefined,
                           'aria-label': `撤销当前占比调整 ${shareIdentity(item.rowId)}`,
                           onClick: () => undoShare(item.rowId),
                         },

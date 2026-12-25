@@ -47,8 +47,8 @@ const response = (queryId, rows, configVersion = 'v1') => ({
   rejectedColumns: [],
 });
 
-test('年度产能按5000行批读，保留原全源计数、空SKU剔除数及尾页', async () => {
-  const source = Array.from({ length: 5201 }, (_, index) => ({
+test('年度产能按20000行批读，保留原全源计数、空SKU剔除数及尾页', async () => {
+  const source = Array.from({ length: 20001 }, (_, index) => ({
     ...Object.fromEntries(config.queries['annual.detail'].columns.map((column) => [column, null])),
     stat_month: 'Jul-26',
     belong_base: '华东',
@@ -61,7 +61,7 @@ test('年度产能按5000行批读，保留原全源计数、空SKU剔除数及�
     return response(
       queryId,
       queryId === 'annual.count'
-        ? [{ total: 7202 }]
+        ? [{ total: 22002 }]
         : queryId === 'annual.capacity.count'
           ? [{ total: source.length }]
           : source.slice(parameters.offset, parameters.offset + parameters.page_size),
@@ -85,8 +85,8 @@ test('年度产能按5000行批读，保留原全源计数、空SKU剔除数及�
       .filter((call) => call.queryId === 'annual.capacity.detail')
       .map((call) => [call.parameters.page_size, call.parameters.offset]),
     [
-      [5000, 0],
-      [5000, 5000],
+      [20000, 0],
+      [20000, 20000],
     ],
   );
 });
@@ -99,8 +99,7 @@ test('件吨401编码按200分三批且最多两批并行，保留多渠道尾�
       ? [{ material_code, channel_name: '直营', ton_per_piece: 0.02 }]
       : []),
   ]);
-  const batches = [],
-    counts = new Map();
+  const batches = [];
   let active = 0,
     peak = 0,
     requests = 0;
@@ -110,20 +109,16 @@ test('件吨401编码按200分三批且最多两批并行，保留多渠道尾�
       requests++;
       const key = values.codes[0];
       const selected = rows.filter((row) => values.codes.includes(row.material_code));
-      if (queryId === 'unit-weights.count') {
-        const count = (counts.get(key) ?? 0) + 1;
-        counts.set(key, count);
-        if (count === 1) {
-          batches.push(values.codes);
-          peak = Math.max(peak, ++active);
-        } else active--;
-      }
+      assert.equal(queryId, 'unit-weights.atomic');
+      batches.push(values.codes);
+      peak = Math.max(peak, ++active);
       await new Promise((resolve) => setTimeout(resolve, key === '000' ? 5 : 0));
+      active--;
       return response(
         queryId,
-        queryId.endsWith('.count')
-          ? [{ total: selected.length }]
-          : selected.slice(values.offset, values.offset + values.page_size),
+        selected
+          .slice(values.offset, values.offset + values.page_size)
+          .map((row) => ({ ...row, page_scope_total: selected.length, page_row_present: 1 })),
       );
     },
     [...codes].reverse().concat([' 000 ', '']),
@@ -135,12 +130,62 @@ test('件吨401编码按200分三批且最多两批并行，保留多渠道尾�
     [200, 200, 1],
   );
   assert.equal(peak, 2);
-  assert.equal(requests, 9);
+  assert.equal(requests, 3);
   assert.equal(result.configVersion, 'v1');
-  assert.equal(
-    [...counts.values()].reduce((sum, count) => sum + count, 0),
-    6,
+});
+
+test('件吨系数同页计数允许空集，拒绝漏行、重复及越界编码', async () => {
+  const row = {
+    material_code: 'A',
+    channel_name: '直营',
+    ton_per_piece: 0.02,
+    page_scope_total: 2,
+    page_row_present: 1,
+  };
+  const read = (rows) =>
+    readUnitWeights(config, async (_request, { queryId }) => response(queryId, rows), ['A']);
+  assert.deepEqual(
+    (
+      await read([
+        {
+          material_code: null,
+          channel_name: null,
+          ton_per_piece: null,
+          page_scope_total: 0,
+          page_row_present: null,
+        },
+      ])
+    ).rows,
+    [],
   );
+  await assert.rejects(read([row]), /分页行数/);
+  await assert.rejects(read([row, row]), /重复业务键/);
+  await assert.rejects(read([{ ...row, material_code: 'B', page_scope_total: 1 }]), /请求范围外/);
+});
+
+test('年度产能超限时按原范围和完整计数缩小分页，拒绝不一致尾页', async () => {
+  const sizes = [];
+  execute = ({ queryId, parameters }) => {
+    if (queryId.endsWith('.count')) return response(queryId, [{ total: 5001 }]);
+    sizes.push([parameters.page_size, parameters.offset]);
+    if (parameters.page_size > 5000) return Promise.reject(Error('GEA_SQL_RESULT_TOO_LARGE'));
+    return response(
+      queryId,
+      Array.from({ length: parameters.offset === 0 ? 5000 : 0 }, (_, index) => ({
+        ...Object.fromEntries(config.queries[queryId].columns.map((k) => [k, null])),
+        stat_month: 'Jul-26',
+        belong_base: '甲',
+        material_code: String(index),
+        demand_qty: 0,
+      })),
+    );
+  };
+  await assert.rejects(readCapacityAnnual(['2026-07']), /分页与计数不一致/);
+  assert.deepEqual(sizes, [
+    [20000, 0],
+    [5000, 0],
+    [5000, 5000],
+  ]);
 });
 
 for (const [failure, expected] of [
@@ -199,14 +244,12 @@ for (const [failure, expected] of [
             material_code: failure === 'scope' ? 'outside' : values.codes[0],
             channel_name: '经销',
             ton_per_piece: 0.01,
+            page_scope_total: failure === 'limit' ? 10001 : failure === 'duplicate' ? 2 : 1,
+            page_row_present: 1,
           };
           return response(
             queryId,
-            queryId.endsWith('.count')
-              ? [{ total: failure === 'limit' ? 10001 : failure === 'duplicate' ? 2 : 1 }]
-              : failure === 'duplicate'
-                ? [row, row]
-                : [row],
+            Array(Math.min(values.page_size, row.page_scope_total)).fill(row),
             failure === 'version' && values.codes[0] === '200' ? 'v2' : 'v1',
           );
         },
