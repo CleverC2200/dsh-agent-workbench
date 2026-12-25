@@ -177,7 +177,15 @@ export function createProcessedDemand(
     ];
     const budgetCells = (metric) =>
       budgetValues(metric).map((value, index) =>
-        metric === undefined ? '' : value == null ? '—' : index === 0 ? formatBudget(value) : value,
+        metric?.status === 'loading'
+          ? '读取中…'
+          : metric === undefined
+            ? ''
+            : value == null
+              ? '—'
+              : index === 0
+                ? formatBudget(value)
+                : value,
       );
     const budgetExport = (metric) =>
       Object.fromEntries(

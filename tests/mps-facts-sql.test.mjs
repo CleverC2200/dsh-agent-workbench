@@ -492,6 +492,31 @@ test('reported quantities retain partial NULL independently and preserve real ze
     counted.map((row) => ({ ...row })),
     [...first, ...second].map((row) => ({ ...row, page_scope_total: 4, page_row_present: 1 })),
   );
+  insert.run('2026-11-01', 'customer', '基地甲', 'A', 72, 0);
+  insert.run('2026-11-01', 'customer', '基地甲', 'B', null, 10);
+  const dual = db.prepare(config.queries['facts.report.calculation.months'].request.sql);
+  const both = {
+    month: '2026-10-01',
+    gea_p7: '2026-11-01',
+    gea_p6: '2026-10',
+    gea_p98: 10000,
+    gea_p99: 0,
+  };
+  const merged = dual.all(both);
+  const { gea_p7: following, ...scope } = both;
+  for (const month of [scope.month, following]) {
+    const matches = merged.filter((r) => r.stat_month === month);
+    assert.deepEqual(
+      matches.map(({ stat_month: _m, ...r }) => ({ ...r, page_scope_total: matches.length })),
+      atomic.all({ ...scope, month }).map((r) => ({ ...r })),
+    );
+  }
+  assert.deepEqual(
+    dual
+      .all({ ...both, month: '2026-12-01', gea_p7: '2027-01-01' })
+      .map((r) => [r.page_scope_total, r.page_row_present]),
+    [[0, null]],
+  );
   const empty = atomic.all({ month: '2026-12-01', gea_p6: '2026-10', gea_p98: 10000, gea_p99: 0 });
   assert.equal(empty.length, 1);
   assert.equal(empty[0].page_scope_total, 0);

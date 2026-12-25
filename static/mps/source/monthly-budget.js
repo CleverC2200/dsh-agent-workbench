@@ -143,7 +143,9 @@ export function useMonthlyBudgetRead(react, view, active, scope, month, catalogM
       if (next.company.status === 'loading')
         void readPart('company', async () => {
           const { rows } = await client.read(
-            'page.budget-performance',
+            config.queries['budget-company.calculation.summary']
+              ? 'budget-company.calculation.summary'
+              : 'page.budget-performance',
             {
               ...period,
               end_month_exclusive: period.end_exclusive.slice(0, 6),

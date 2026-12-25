@@ -305,6 +305,62 @@ function projectReport(result, type, month) {
   };
 }
 
+export async function readReportMonths(months, catalogMonth, signal) {
+  const single = () =>
+    Promise.allSettled(
+      months.map((month) => readFactMonth('report', month, signal, undefined, { catalogMonth })),
+    );
+  const element = document.getElementById('agent-sql-config');
+  if (!element || months.length !== 2 || historyMonthOffset(months[0], 1) !== months[1])
+    return single();
+  const config = JSON.parse(element.textContent);
+  const id = 'facts.report.calculation.months';
+  const definition = config.queries[id];
+  if (!definition) return single();
+  const size = definition.parameterSpec.gea_p98.maximum;
+  try {
+    const page = await createMpsQueryClient(config).read(
+      id,
+      {
+        month: months[0] + '-01',
+        next_month: months[1] + '-01',
+        catalog_month: catalogMonth,
+        page_size: size,
+        offset: 0,
+      },
+      { signal, priority: reportQuantityPriority, requiredColumns: definition.columns },
+    );
+    if (
+      page.dataStatus === 'partial' ||
+      page.warnings?.length ||
+      Number(page.rows[0]?.page_scope_total) > size
+    )
+      return single();
+    const { rows } = unpackAtomicPage(page, 1, size);
+    const buckets = Map.groupBy(rows, (row) => historyBatchMonth(row.stat_month));
+    if ([...buckets.keys()].some((month) => !months.includes(month))) return single();
+    const distinct = new Set(
+      rows.map((row) => JSON.stringify(definition.grain.map((field) => row[field]))),
+    );
+    if (distinct.size !== rows.length) return single();
+    return months.map((month) => {
+      const items = buckets.get(month) ?? [];
+      return {
+        status: 'fulfilled',
+        value: projectReport(
+          { rows: items, total: items.length, configVersion: page.configVersion },
+          'report',
+          month,
+        ),
+      };
+    });
+  } catch (error) {
+    if (!signal?.aborted && error.name !== 'AbortError' && readFailure(error).kind === 'failed')
+      return single();
+    return months.map(() => ({ status: 'rejected', reason: error }));
+  }
+}
+
 export async function readPlanMonths(months, signal, priority) {
   const results = new Map();
   const element = document.getElementById('agent-sql-config');

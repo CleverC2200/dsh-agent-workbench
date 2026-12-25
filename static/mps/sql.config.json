@@ -68,7 +68,7 @@
         }
       },
       "request": {
-        "sql": "WITH budget_date AS ( SELECT MAX(b.create_date) AS snapshot_date FROM agents_scm_cust_plan_order_analysis_d AS b WHERE b.month = :gea_p1 AND b.create_date <= :gea_p3 AND REPLACE(SUBSTRING(b.create_date, 1, 7), '-', '') = b.month ), budget_keys AS ( SELECT COALESCE(NULLIF(TRIM(b.material_code), ''), '') AS sku, CASE WHEN COUNT(*) = 1 THEN MAX(b.simulation_need_mny) ELSE NULL END AS budget FROM agents_scm_cust_plan_order_analysis_d AS b INNER JOIN budget_date AS d ON b.create_date = d.snapshot_date WHERE b.month = :gea_p1 GROUP BY COALESCE(NULLIF(TRIM(b.material_code), ''), ''), NULLIF(TRIM(b.cust_code), '') ), budget_skus AS ( SELECT b.sku AS sku, COUNT(*) AS budget_keys, COALESCE(SUM(b.budget), 0) AS budget, SUM(CASE WHEN b.budget IS NULL OR b.budget < 0 THEN 1 ELSE 0 END) AS missing_budget_keys FROM budget_keys AS b GROUP BY b.sku ), income_skus AS ( SELECT COALESCE(NULLIF(TRIM(d.material_code), ''), '') AS sku, COUNT(*) AS income_rows, SUM(d.income_excl_tax_local) AS actual, COUNT(*) - COUNT(d.income_excl_tax_local) AS missing_income_records FROM agents_scm_cust_deliv_daily_di AS d WHERE d.act_ship_date >= :gea_p4 AND d.act_ship_date < :gea_p5 GROUP BY COALESCE(NULLIF(TRIM(d.material_code), ''), '') ), sku_sources AS ( SELECT b.sku AS sku FROM budget_skus AS b UNION ALL SELECT i.sku AS sku FROM income_skus AS i ), skus AS ( SELECT s.sku AS sku FROM sku_sources AS s GROUP BY s.sku ), catalog AS ( SELECT p.material_code AS sku, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(p.responsible_item), '')) = 1 THEN MAX(NULLIF(TRIM(p.responsible_item), '')) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(p.product_item), '')) = 1 THEN MAX(NULLIF(TRIM(p.product_item), '')) ELSE NULL END AS material_group FROM agents_dim_product_list_mi AS p WHERE REPLACE(SUBSTRING(CAST(stat_period AS VARCHAR(32)), 1, 7), '/', '-') = :gea_p6 AND COALESCE(TRIM(responsible_item), '') <> '粽子' AND COALESCE(TRIM(sub_category), '') <> '粽子' AND COALESCE(TRIM(series), '') <> '粽子' GROUP BY p.material_code ) SELECT s.sku AS sku, c.category AS category, c.material_group AS material_group, b.budget AS budget, i.actual AS actual, COALESCE(b.budget_keys, 0) AS budget_keys, COALESCE(i.income_rows, 0) AS income_rows, COALESCE(b.missing_budget_keys, 0) AS missing_budget_keys, COALESCE(i.missing_income_records, 0) AS missing_income_records FROM skus AS s LEFT JOIN budget_skus AS b ON s.sku = b.sku LEFT JOIN income_skus AS i ON s.sku = i.sku LEFT JOIN catalog AS c ON s.sku = c.sku ORDER BY s.sku LIMIT :gea_p98 OFFSET :gea_p99",
+        "sql": "WITH budget_date AS ( SELECT MAX(b.create_date) AS snapshot_date FROM agents_scm_cust_plan_order_analysis_d AS b WHERE b.month = :gea_p1 AND b.create_date <= :gea_p3 AND REPLACE(SUBSTRING(b.create_date, 1, 7), '-', '') = b.month ), budget_keys AS ( SELECT COALESCE(NULLIF(TRIM(b.material_code), ''), '') AS sku, CASE WHEN COUNT(*) = 1 THEN MAX(b.simulation_need_mny) ELSE NULL END AS budget FROM agents_scm_cust_plan_order_analysis_d AS b INNER JOIN budget_date AS d ON b.create_date = d.snapshot_date WHERE b.month = :gea_p1 GROUP BY COALESCE(NULLIF(TRIM(b.material_code), ''), ''), NULLIF(TRIM(b.cust_code), '') ), budget_skus AS ( SELECT b.sku AS sku, COUNT(*) AS budget_keys, COALESCE(SUM(b.budget), 0) AS budget, SUM(CASE WHEN b.budget IS NULL OR b.budget < 0 THEN 1 ELSE 0 END) AS missing_budget_keys FROM budget_keys AS b GROUP BY b.sku ), income_skus AS ( SELECT COALESCE(NULLIF(TRIM(d.material_code), ''), '') AS sku, COUNT(*) AS income_rows, SUM(d.income_excl_tax_local) AS actual, COUNT(*) - COUNT(d.income_excl_tax_local) AS missing_income_records FROM agents_scm_cust_deliv_daily_di AS d WHERE d.act_ship_date >= :gea_p4 AND d.act_ship_date < :gea_p5 GROUP BY COALESCE(NULLIF(TRIM(d.material_code), ''), '') ), sku_sources AS (\n  SELECT b.sku AS sku, b.budget AS budget, NULL AS actual, b.budget_keys AS budget_keys, 0 AS income_rows,\n         b.missing_budget_keys AS missing_budget_keys, 0 AS missing_income_records\n  FROM budget_skus AS b\n  UNION ALL\n  SELECT i.sku AS sku, NULL AS budget, i.actual AS actual, 0 AS budget_keys, i.income_rows AS income_rows,\n         0 AS missing_budget_keys, i.missing_income_records AS missing_income_records\n  FROM income_skus AS i\n), skus AS (\n  SELECT u.sku AS sku, MAX(u.budget) AS budget, MAX(u.actual) AS actual,\n         MAX(u.budget_keys) AS budget_keys, MAX(u.income_rows) AS income_rows,\n         MAX(u.missing_budget_keys) AS missing_budget_keys, MAX(u.missing_income_records) AS missing_income_records\n  FROM sku_sources AS u GROUP BY u.sku\n), catalog AS ( SELECT p.material_code AS sku, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(p.responsible_item), '')) = 1 THEN MAX(NULLIF(TRIM(p.responsible_item), '')) ELSE NULL END AS category, CASE WHEN COUNT(DISTINCT NULLIF(TRIM(p.product_item), '')) = 1 THEN MAX(NULLIF(TRIM(p.product_item), '')) ELSE NULL END AS material_group FROM agents_dim_product_list_mi AS p WHERE REPLACE(SUBSTRING(CAST(stat_period AS VARCHAR(32)), 1, 7), '/', '-') = :gea_p6 AND COALESCE(TRIM(responsible_item), '') <> '粽子' AND COALESCE(TRIM(sub_category), '') <> '粽子' AND COALESCE(TRIM(series), '') <> '粽子' GROUP BY p.material_code ) SELECT s.sku AS sku, c.category AS category, c.material_group AS material_group, s.budget AS budget, s.actual AS actual, s.budget_keys AS budget_keys, s.income_rows AS income_rows, s.missing_budget_keys AS missing_budget_keys, s.missing_income_records AS missing_income_records FROM skus AS s LEFT JOIN catalog AS c ON s.sku = c.sku ORDER BY s.sku LIMIT :gea_p98 OFFSET :gea_p99",
         "parameters": {
           "gea_p1": "202611",
           "gea_p3": "2026-11-30",
@@ -487,6 +487,7 @@
       }
     },
     "annual.count": {
+      "priority": 3,
       "parameterSpec": {
         "gea_p1": {
           "name": "months",
@@ -1781,6 +1782,67 @@
         "sql": "SELECT COUNT(*) AS total FROM (SELECT belong_base, sub_category, old_category, product_item, product_item_name, material_code, material_name, stat_month, demand_qty, MAX(update_time) AS update_time, COUNT(*) AS source_rows FROM agents_dim_demand_annual_mi WHERE stat_month IN (:gea_p1) AND belong_base = :gea_p2 GROUP BY belong_base, sub_category, old_category, product_item, product_item_name, material_code, material_name, stat_month, demand_qty) AS mps_rows"
       }
     },
+    "facts.report.calculation.months": {
+      "title": "相邻两个月销售提报与同页总数",
+      "grain": ["stat_month", "region_name", "belong_base", "material_code"],
+      "columns": [
+        "stat_month",
+        "region_name",
+        "belong_base",
+        "material_code",
+        "material_name",
+        "sub_category",
+        "series",
+        "product_item",
+        "product_item_name",
+        "plannum_total",
+        "allnum_total",
+        "page_scope_total",
+        "page_row_present"
+      ],
+      "parameterSpec": {
+        "month": {
+          "name": "month",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p6": {
+          "name": "catalog_month",
+          "type": "string",
+          "nullable": false,
+          "format": "YYYY-MM",
+          "required": true
+        },
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "gea_p7": {
+          "name": "next_month",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        }
+      },
+      "request": {
+        "sql": "WITH page_scope AS (\n  SELECT p.stat_month, r.region_name, p.belong_base, p.material_code, m.material_name, m.sub_category, m.series, m.product_item, m.product_item_name, CASE WHEN COUNT(p.plannum) = COUNT(*) THEN SUM(p.plannum) ELSE NULL END AS plannum_total, CASE WHEN COUNT(p.allnum) = COUNT(*) THEN SUM(p.allnum) ELSE NULL END AS allnum_total FROM agents_sales_plan_demand_m p LEFT JOIN (SELECT cust_code, material_code, CASE WHEN COUNT(NULLIF(TRIM(region_name), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(region_name), '')) = 1 THEN MAX(region_name) ELSE NULL END AS region_name FROM agents_dim_cust_sales_material_scope_detail_d GROUP BY cust_code, material_code) r ON p.cust_code = r.cust_code AND p.material_code = r.material_code LEFT JOIN (SELECT material_code, CASE WHEN COUNT(NULLIF(TRIM(material_name), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(material_name), '')) = 1 THEN MAX(material_name) ELSE NULL END AS material_name, CASE WHEN COUNT(NULLIF(TRIM(responsible_item), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(responsible_item), '')) = 1 THEN MAX(TRIM(responsible_item)) ELSE NULL END AS sub_category, CASE WHEN COUNT(NULLIF(TRIM(series), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(series), '')) = 1 THEN MAX(series) ELSE NULL END AS series, CASE WHEN COUNT(NULLIF(TRIM(product_item), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(product_item), '')) = 1 THEN MAX(product_item) ELSE NULL END AS product_item, CASE WHEN COUNT(NULLIF(TRIM(product_item_name), '')) = COUNT(*) AND COUNT(DISTINCT NULLIF(TRIM(product_item_name), '')) = 1 THEN MAX(product_item_name) ELSE NULL END AS product_item_name FROM agents_dim_product_list_mi WHERE REPLACE(SUBSTRING(CAST(stat_period AS VARCHAR(32)), 1, 7), '/', '-') = :gea_p6 AND material_code IS NOT NULL AND material_code <> '' GROUP BY material_code) m ON p.material_code = m.material_code WHERE p.stat_month IN (:month, :gea_p7) AND p.cust_code IS NOT NULL AND p.cust_code <> '' GROUP BY p.stat_month, r.region_name, p.belong_base, p.material_code, m.material_name, m.sub_category, m.series, m.product_item, m.product_item_name\n)\nSELECT p.stat_month AS stat_month, p.region_name AS region_name, p.belong_base AS belong_base, p.material_code AS material_code, p.material_name AS material_name, p.sub_category AS sub_category, p.series AS series, p.product_item AS product_item, p.product_item_name AS product_item_name, p.plannum_total AS plannum_total, p.allnum_total AS allnum_total, c.total AS page_scope_total, p.page_row_present AS page_row_present\nFROM (SELECT COUNT(*) AS total FROM page_scope) AS c\nLEFT JOIN (\n  SELECT s.stat_month AS stat_month, s.region_name AS region_name, s.belong_base AS belong_base, s.material_code AS material_code, s.material_name AS material_name, s.sub_category AS sub_category, s.series AS series, s.product_item AS product_item, s.product_item_name AS product_item_name, s.plannum_total AS plannum_total, s.allnum_total AS allnum_total, 1 AS page_row_present\n  FROM page_scope AS s\n  ORDER BY s.stat_month, CASE WHEN s.region_name IS NULL THEN 1 ELSE 0 END, s.region_name, s.belong_base, s.material_code\n  LIMIT :gea_p98 OFFSET :gea_p99\n) AS p ON TRUE\nORDER BY p.stat_month, CASE WHEN p.region_name IS NULL THEN 1 ELSE 0 END, p.region_name, p.belong_base, p.material_code\nLIMIT :gea_p98"
+      }
+    },
     "facts.report.calculation.atomic": {
       "title": "销售提报与同页总数",
       "grain": ["region_name", "belong_base", "material_code"],
@@ -2756,6 +2818,7 @@
       }
     },
     "facts.inventory-transit.calculation.atomic": {
+      "priority": 3,
       "title": "截止日在途入库已发未收及同页总数",
       "grain": ["arrival_month", "belong_base", "material_code"],
       "columns": [
@@ -2879,6 +2942,7 @@
       }
     },
     "facts.inventory-movements.calculation.atomic": {
+      "priority": 2,
       "title": "评估月实际生产入库和调拨出入库及同页总数",
       "grain": ["stock_month", "belong_base", "material_code"],
       "columns": [
@@ -3014,6 +3078,7 @@
       }
     },
     "facts.opening-physical.calculation.atomic": {
+      "priority": 2,
       "title": "月末基地主仓实存及同页总数",
       "grain": ["belong_base", "material_code"],
       "columns": [

@@ -559,7 +559,7 @@ test('大类历史响应超限按原窗口降档，首尾月份保持不变', as
   );
 });
 
-test('合并计划量逐月核对，未返回的月份单读，整批不完整时丢弃且权限失败不重试', async () => {
+async function compiledFacts() {
   const { build } = await import('esbuild');
   const { mpsComputePlugin } = await import('../scripts/mps-compute-build.mjs');
   const output = await build({
@@ -570,11 +570,15 @@ test('合并计划量逐月核对，未返回的月份单读，整批不完整�
     platform: 'browser',
     format: 'esm',
   });
-  const { readPlanMonths } = await import(
+  const facts = await import(
     'data:text/javascript;base64,' + Buffer.from(output.outputFiles[0].text).toString('base64')
   );
   connectSource();
 
+  return facts;
+}
+test('合并计划量逐月核对，未返回的月份单读，整批不完整时丢弃且权限失败不重试', async () => {
+  const { readPlanMonths } = await compiledFacts();
   const months = ['2026-09', '2026-10', '2026-11'];
   const row = {
     stat_month: '202609',
@@ -623,4 +627,64 @@ test('合并计划量逐月核对，未返回的月份单读，整批不完整�
   };
   await assert.rejects(readPlanMonths(months), /当前账号暂无数据权限/);
   assert.equal(denied, 1);
+});
+
+test('相邻提报合查区分有量、空量与空月，超限或短页逐月补读，拒绝和取消不追加查询', async () => {
+  const { readReportMonths } = await compiledFacts();
+  const sequence = [];
+  const time = ['2026-12', '2027-01'];
+  const combined = 'facts.report.calculation.months';
+  const alone = 'facts.report.calculation.atomic';
+  const a = {
+    region_name: '华东',
+    belong_base: '甲',
+    material_code: 'A',
+    material_name: '饺子',
+    sub_category: '水饺',
+    series: '系列',
+    product_item: 'G',
+    product_item_name: '产品组',
+    plannum_total: 0,
+    allnum_total: null,
+    page_row_present: 1,
+    page_scope_total: 1,
+  };
+  const row = { ...a, stat_month: '2026-12-01' };
+  const empty = { ...a, page_scope_total: 0, page_row_present: null };
+  const run = (rows, signal) => {
+    sequence.length = 0;
+    execute = ({ queryId, parameters }) => {
+      sequence.push(queryId);
+      assert.equal(parameters.catalog_month, '2026-11');
+      if (queryId !== combined)
+        return response(queryId, parameters.month === '2026-12-01' ? [a] : [empty]);
+      assert.equal(parameters.month, '2026-12-01');
+      assert.equal(parameters.next_month, '2027-01-01');
+      return rows instanceof Error ? Promise.reject(rows) : response(queryId, rows);
+    };
+    return readReportMonths(time, '2026-11', signal);
+  };
+  const expected = await run([row]);
+  assert.deepEqual(sequence, [combined]);
+  assert.equal(expected[0].value.rows[0].月初数量, 0);
+  assert.equal(expected[0].value.rows[0].纠偏数量, '');
+  assert.equal(expected[1].value.metadata.total, 0);
+  assert.equal(expected[1].value.metadata.period, '2027-01');
+  for (const broken of [
+    [{ ...row, page_scope_total: 10001 }],
+    [{ ...row, page_scope_total: 2 }],
+    [{ ...row, stat_month: '2027-02-01' }],
+    Error('GEA_SQL_RESULT_TOO_LARGE'),
+  ]) {
+    assert.deepEqual(await run(broken), expected);
+    assert.deepEqual(sequence, [combined, alone, alone]);
+  }
+  const denied = await run(Error('ACCESS_DENIED'));
+  assert.ok(denied.every((item) => item.status === 'rejected'));
+  assert.deepEqual(sequence, [combined]);
+  const stopped = await run([row], AbortSignal.abort());
+  assert.ok(
+    stopped.every((item) => item.status === 'rejected' && item.reason.name === 'AbortError'),
+  );
+  assert.deepEqual(sequence, []);
 });

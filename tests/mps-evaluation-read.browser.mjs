@@ -12,6 +12,14 @@ const output = await build({
     contents: `import React from 'react';import {createRoot} from 'react-dom/client';
       import {createWorkflow} from './static/mps/source/workflow-view.js'; import {buildMpsWorkflow} from './static/mps/source/workflow-inputs.js';
       import {readRelations} from './static/mps/source/relations.js';
+      import {useMpsEvaluation} from './static/mps/source/evaluation-storage.js';
+      window.reads=[];
+      const view={hasEvaluationStorage:()=>true,evaluationRequest:({version})=>new Promise((resolve,reject)=>window.reads.push({version,resolve,reject}))};
+      function Snapshot({step,scope}){
+        const state=useMpsEvaluation(React,view,draft,scope,step==='capacity',step==='constraints');
+        return state.evaluation?.at??(state.loading?'loading':'idle');
+      }
+      window.step=(step,scope)=>root.render(React.createElement(Snapshot,{step,scope}));
       const Workflow=createWorkflow(React,()=>{},{});
       const root=createRoot(document.getElementById('root'));
       const draft={id:'test',name:'测试',month:'2026-12',pull:'monthly',productSource:'local-file',
@@ -148,4 +156,37 @@ test('评估复用当前完整关系，刷新、范围或配置变化后重新�
     )
     .toBe(1);
   release();
+});
+
+test('约束只准备本轮快照，产能页复用未完成的读取，切换范围和失败后重新读取', async (t) => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<div id="root"></div>');
+  await page.addScriptTag({ content: output.outputFiles[0].text });
+  const root = page.locator('#root');
+  const step = async (name, scope, count, status) => {
+    await page.evaluate(
+      ([name, scope]) => {
+        window.step(name, scope);
+      },
+      [name, scope],
+    );
+    await expect(root).toHaveText(status);
+    await expect.poll(() => page.evaluate(() => window.reads.length)).toBe(count);
+  };
+  await step('constraints', 1, 1, 'idle');
+  await step('capacity', 1, 1, 'loading');
+  await page.evaluate(() => window.reads[0].resolve({ at: 'first', result: { plan: {} } }));
+  await expect(root).toHaveText('first');
+  await step('constraints', 2, 2, 'idle');
+  await page.evaluate(() => window.reads[1].resolve({ at: 'old', result: { plan: {} } }));
+  await step('capacity', 3, 3, 'loading');
+  await page.evaluate(() => window.reads[2].resolve({ at: 'third', result: { plan: {} } }));
+  await expect(root).toHaveText('third');
+  await step('constraints', 4, 4, 'idle');
+  await page.evaluate(() => window.reads[3].reject(Error('failed')));
+  await step('capacity', 4, 5, 'loading');
+  await page.evaluate(() => window.reads[4].resolve(null));
+  await expect(root).toHaveText('idle');
 });

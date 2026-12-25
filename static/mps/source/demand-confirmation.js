@@ -36,7 +36,12 @@ import {
   productRows,
 } from './master-data.js';
 import { createMasterData } from './master-data-view.js';
-import { readFactMonth, readInventoryTargets, readReportAmounts } from './facts.js';
+import {
+  readFactMonth,
+  readInventoryTargets,
+  readReportAmounts,
+  readReportMonths,
+} from './facts.js';
 import { readSourceTable, forecastDimensions, hasSourceCalculation } from './source-tables.js';
 import { createDeliveryMetrics } from './delivery-metrics.js';
 import { createMonthPicker } from './month-picker.js';
@@ -1652,7 +1657,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 );
       const reports =
         type === 'report' && periods.length > 1 && !periods.includes(period)
-          ? await Promise.allSettled(periods.map(readPeriodData))
+          ? await readReportMonths(periods, catalogMonth, signal)
           : null;
       for (const [index, readPeriod] of periods.entries()) {
         if (!valid()) return;
@@ -1891,6 +1896,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       draft,
       scopeGeneration,
       active && ['capacity', 'report'].includes(step),
+      active && step === 'constraints',
     );
     const productPricesLoading =
       draft.productSource === 'business' && draft.productPrices?.status === 'loading';
