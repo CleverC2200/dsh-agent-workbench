@@ -26,7 +26,7 @@ import {
   quantityAdjustmentKey,
 } from './local-draft.js';
 import { createDemandRowReason } from './demand-row-reason.js';
-import { createBatchEdit } from './batch-edit.js';
+import { createBatchEdit, revealBatchField } from './batch-edit.js';
 import { createAmountReconciliation } from './amount-reconciliation-view.js';
 
 const formatInteger = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format;
@@ -146,6 +146,24 @@ export function createProcessedDemand(
       details: budgetDetails,
       retry: retryBudget,
     } = useMonthlyBudget(react, view, budgetScope);
+    react.useLayoutEffect(() => {
+      if (!batch.active) return;
+      const focused = document.activeElement;
+      for (const field of batch.fields.current.values()) {
+        if (field === focused) {
+          revealBatchField(field);
+          break;
+        }
+      }
+    }, [
+      batch.active,
+      batch.fields,
+      demandInputsReading,
+      planQuantityReading,
+      result,
+      budget,
+      budgetDetails,
+    ]);
     const breakdown = react.useMemo(
       () => monthlyBudgetBreakdown(budgetDetails, budget),
       [budgetDetails, budget],
