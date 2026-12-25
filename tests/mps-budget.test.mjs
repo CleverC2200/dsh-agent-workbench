@@ -141,3 +141,44 @@ test('APS company monthly metric keeps nonempty aggregate subtotals despite miss
   });
   assert.equal(metrics['销售预算达成率'].value, 50);
 });
+
+test('全国快速预算逐列等于产销协同口径，保留单侧月份、真实零、异常与缺失', (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(`CREATE TABLE agents_scm_cust_plan_order_analysis_d(month TEXT,create_date TEXT,cust_code TEXT,material_code TEXT,simulation_need_mny REAL);
+ CREATE TABLE agents_scm_cust_deliv_daily_di(act_ship_date TEXT,cust_code TEXT,material_code TEXT,income_excl_tax_local REAL);
+ INSERT INTO agents_scm_cust_plan_order_analysis_d VALUES
+ ('202611','2026-11-01','C1','A',999),('202611','2026-11-30','C1','A',-11.25),('202611','2026-11-30','C2','A',0),
+ ('202611','2026-11-30','C3','B',7),('202611','2026-11-30','C3','B',7),('202611','2026-11-30','D',NULL,NULL),
+ ('202612','2026-12-31','A','B',0);
+ INSERT INTO agents_scm_cust_deliv_daily_di VALUES
+ ('20261101','C1','A',12.45),('20261102','C1','A',NULL),('20261103',NULL,'B',3.125),
+ ('20270102','C3','B',NULL),('20270201','C1','A',0);`);
+  const projected = config.queries['budget-company.calculation.summary'];
+  const actual = db.prepare(projected.request.sql);
+  const original = db.prepare(aps.queries['page.budget-performance'].request.sql);
+  for (const [m, next] of [
+    ['202611', '202612'],
+    ['202612', '202701'],
+    ['202701', '202702'],
+    ['202702', '202703'],
+    ['202703', '202704'],
+    ['202611', '202704'],
+  ]) {
+    const params = {
+      gea_p1: m,
+      gea_p2: next,
+      gea_p3: '2027-03-31',
+      gea_p4: m + '01',
+      gea_p5: next + '01',
+      gea_p1001: 20,
+      gea_p1002: 0,
+    };
+    assert.deepEqual(
+      actual.all(params).map((row) => ({ ...row })),
+      original
+        .all(params)
+        .map((row) => Object.fromEntries(projected.resultColumns.map((k) => [k, row[k]]))),
+    );
+  }
+});

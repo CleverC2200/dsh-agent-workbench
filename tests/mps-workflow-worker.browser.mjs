@@ -7,7 +7,7 @@ import { mpsComputePlugin } from '../scripts/mps-compute-build.mjs';
 test('opaque MPS page computes in a worker without blocking UI, preserves results and terminates cancelled work', async (t) => {
   const output = await build({
     stdin: {
-      contents: `import {computeWorkflow} from './static/mps/source/workflow-worker-client.js'; import {buildMpsWorkflow} from './static/mps/source/workflow-inputs.js'; import {workflowPerformanceInput} from './tests/helpers/mps-workflow-fixture.mjs';window.workflowPerformanceInput=workflowPerformanceInput;window.computeWorkflow=computeWorkflow;window.buildMpsWorkflow=buildMpsWorkflow;`,
+      contents: `import {categorySourceInputs} from './static/mps/source/category-source-inputs.js';window.categorySourceInputs=categorySourceInputs;import {computeWorkflow} from './static/mps/source/workflow-worker-client.js'; import {buildMpsWorkflow} from './static/mps/source/workflow-inputs.js'; import {workflowPerformanceInput} from './tests/helpers/mps-workflow-fixture.mjs';window.workflowPerformanceInput=workflowPerformanceInput;window.computeWorkflow=computeWorkflow;window.buildMpsWorkflow=buildMpsWorkflow;`,
       resolveDir: process.cwd(),
     },
     plugins: [await mpsComputePlugin()],
@@ -78,9 +78,39 @@ test('opaque MPS page computes in a worker without blocking UI, preserves result
         evaluation,
         new AbortController().signal,
       );
+      const snapshot = await window.computeWorkflow(
+        draft,
+        relations,
+        shipment,
+        evaluation,
+        new AbortController().signal,
+        { planOnly: true },
+      );
+      const { annual, ...early } = evaluation;
+      const deferred = Promise.withResolvers();
+      const staged = window.computeWorkflow(
+        draft,
+        relations,
+        shipment,
+        early,
+        new AbortController().signal,
+        {
+          planOnly: true,
+          annualRead: deferred.promise,
+          categorySources: window.categorySourceInputs(draft),
+        },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      deferred.resolve(annual);
+      const delayed = await staged;
       const active = new AbortController();
-      const pending = window.computeWorkflow(draft, relations, shipment, evaluation, active.signal);
+      const cancelled = Promise.withResolvers();
+      const pending = window.computeWorkflow(draft, relations, shipment, early, active.signal, {
+        planOnly: true,
+        annualRead: cancelled.promise,
+      });
       active.abort();
+      cancelled.resolve(annual);
       let aborted;
       try {
         await pending;
@@ -109,6 +139,8 @@ test('opaque MPS page computes in a worker without blocking UI, preserves result
       );
       return {
         actual,
+        snapshot,
+        delayed,
         expected,
         completed,
         upstream: upstream.plan,
@@ -147,6 +179,13 @@ test('opaque MPS page computes in a worker without blocking UI, preserves result
         result.upstream.reportCauseGroups.some((group) => group.id === issue.causeGroupId),
       ),
   );
-  assert.equal(result.created, 4);
-  assert.equal(result.terminated, 4);
+  assert.deepEqual(result.snapshot.plan, result.expected.plan);
+  assert.deepEqual(
+    result.snapshot.categoryComputation.festival,
+    result.expected.categoryComputation.festival,
+  );
+  assert.deepEqual(Object.keys(result.snapshot).sort(), ['categoryComputation', 'plan']);
+  assert.deepEqual(result.delayed, result.snapshot);
+  assert.equal(result.created, 6);
+  assert.equal(result.terminated, 6);
 });

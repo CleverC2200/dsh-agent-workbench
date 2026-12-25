@@ -304,6 +304,28 @@ function currentMonthClosing(draft, snapshot) {
 }
 
 export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation, categorySources) {
+  return prepareWorkflow(draft, relations, shipmentSnapshot, evaluation, categorySources).preview();
+}
+
+export function preparePlanEvaluation(
+  draft,
+  relations,
+  shipmentSnapshot,
+  evaluation,
+  categorySources,
+) {
+  const { startPlan, categoryComputation } = prepareWorkflow(
+    draft,
+    relations,
+    shipmentSnapshot,
+    evaluation,
+    categorySources,
+  );
+  const completePlan = startPlan();
+  return (annual) => ({ plan: completePlan(annual), categoryComputation });
+}
+
+function prepareWorkflow(draft, relations, shipmentSnapshot, evaluation, categorySources) {
   const categoryComputation = buildCategoryDemand(
     draft,
     shipmentSnapshot,
@@ -327,16 +349,18 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
       .filter((row) => !excludedShipmentKeys.has(rowKey(row)))
       .map((row) => row.code),
   );
+  const replacements = Map.groupBy(
+    mappings,
+    (product) => product['老品编码'] || product.replacement_material_code,
+  );
   const includedShipment = (row) => {
     if (!excludedShipmentKeys.size) return true;
     const currentCode = sourceMatcher(row.code, row.base).currentCode;
     const codes = currentCode
       ? [currentCode]
-      : mappings
-          .filter(
-            (product) => (product['老品编码'] || product.replacement_material_code) === row.code,
-          )
-          .map((product) => product['产品编码'] || product.material_code);
+      : (replacements.get(row.code) ?? []).map(
+          (product) => product['产品编码'] || product.material_code,
+        );
     if (!codes.length) return !excludedShipmentKeys.has(rowKey(row));
     return row.base
       ? codes.some((code) => !excludedShipmentKeys.has(rowKey({ base: row.base, code })))
@@ -780,117 +804,10 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
       rules: structuredClone(draft.constraints?.rules ?? {}),
     },
   };
-  const result = computeMpsWorkflow(workflowInput);
-  result.inventoryMovements = inventoryMovements;
   const movementByIdentity = new Map(inventoryMovements.map((row) => [inventoryKey(row), row]));
-  for (const row of result.rows) {
-    if (row.delisted) row.delistedSourceTable = delistedSources.get(rowKey(row));
-    const movement = movementByIdentity.get(inventoryKey(row));
-    if (movement) {
-      row.inventoryMovementSource = movement.source;
-      row.inventoryMovementState = inventoryMovementStatus(movement);
-    }
-  }
-  result.productScope = buildProductScope(draft, products, result, excludedShipments);
-  result.delistedIssues = delistedReportIssues(result.rows, result.context);
-  result.categoryComputation = draft.adjustments?.quantities?.some(
-    (entry) => entry.kind === 'base-sku',
-  )
-    ? {
-        ...categoryComputation,
-        rows: categoryComputation.rows.map((row) => {
-          const effective = result.categoryRows.find(
-            (entry) => entry.month === row.month && entry.category === row.category,
-          );
-          return effective?.adjusted
-            ? { ...row, quantity: effective.quantity, adjusted: true }
-            : row;
-        }),
-      }
-    : categoryComputation;
-  result.excludedShipments = excludedShipments;
-  result.partial = excludedShipments.length > 0;
-  result.scopeStatus = result.partial ? 'partial' : 'in-scope';
-  result.summary.scopeStatus = result.scopeStatus;
-  result.summary.excludedShipmentCount = excludedShipments.length;
-  if (result.partial) {
-    result.summary.requiredProductionTons = null;
-    result.summary.missing.push('待定单品已排除，仅计算当前参与范围，完整范围总量未知');
-  }
-  const forecast = sourceDimensions(draft.forecast ?? [], draft.products ?? []);
-  const shipmentClosed = isClosedBusinessMonth(shipmentMonth);
-  const shipment = validShipment
-    ? sourceDimensions(
-        (shipmentSnapshot.rows ?? []).map((row) => ({
-          ...row,
-          fin: demandShipmentQuantity(row, shipmentClosed),
-          基地: row.base,
-          产品编码: row.code,
-        })),
-        draft.products ?? [],
-      )
-    : [];
-  const summarize = (rows, field, issues = [], missingAsZero = false) => {
-    const known = rows.map((row) => number(row[field])).filter((value) => value !== null);
-    const total = known.reduce((sum, value) => sum + value, 0);
-    return {
-      quantity:
-        !issues.length && (missingAsZero || (rows.length && known.length === rows.length))
-          ? total
-          : null,
-      knownQuantity: !issues.length && known.length ? total : null,
-      missingCount: issues.length ? Math.max(1, rows.length) : rows.length - known.length,
-      count: rows.length,
-      issues,
-    };
-  };
-  result.comparisonSources = {
-    historyPeriod: previousFiscalYear(draft.month),
-    shipment: shipment.filter((row) =>
-      includedShipment({ base: row['基地'], code: row['产品编码'] }),
-    ),
-    forecast: forecast
-      .filter((row) => includedShipment({ base: row['基地'], code: row['产品编码'] }))
-      .map((row) => ({
-        ...row,
-        数量: sourceIssues(draft, 'forecast', row['月份']).length ? null : row['数量'],
-      })),
-  };
-  result.categoryComparisons = [...new Set(result.categoryRows.map((row) => row.category))].map(
-    (category) => ({
-      category,
-      shipment: summarize(
-        shipment.filter(
-          (row) =>
-            row['大类'] === category &&
-            includedShipment({ base: row['基地'], code: row['产品编码'] }),
-        ),
-        'fin',
-        validShipment ? [] : ['第二步同版预估发货尚未就绪'],
-      ),
-      excluded: excludedShipments.filter((row) => row.category === category).length,
-      forecast: Object.fromEntries(
-        months.slice(0, 2).map((month) => [
-          month,
-          summarize(
-            forecast.filter(
-              (row) =>
-                row['月份'] === month &&
-                row['大类'] === category &&
-                includedShipment({ base: row['基地'], code: row['产品编码'] }),
-            ),
-            '数量',
-            sourceIssues(draft, 'forecast', month),
-            (draft.forecastRead?.periods?.[month] ?? draft.forecastRead)?.status === 'ready',
-          ),
-        ]),
-      ),
-    }),
-  );
-  result.categoryComparisons.forEach((row) => {
-    row.shipment.excluded = row.excluded;
-  });
-  if (evaluation) {
+  const partial = excludedShipments.length > 0;
+  const scopeStatus = partial ? 'partial' : 'in-scope';
+  function startPlan() {
     const planSources = buildPlanSources(draft, relations, evaluation.weights, [
       ...workflowInput.productMonths,
     ]);
@@ -900,8 +817,8 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
       estimatedClosing: currentMonthClosing(draft, evaluation.closingSnapshot),
       planSourceIssues: [...planSources.planSourceIssues, ...(evaluation.sourceIssues ?? [])],
     };
-    result.plan = solveMpsPlan(planInput);
-    for (const row of result.plan.rows) {
+    const plan = solveMpsPlan(planInput);
+    for (const row of plan.rows) {
       if (row.delisted) row.delistedSourceTable = delistedSources.get(rowKey(row));
       row.openingInventorySource =
         row.openingInventory === null
@@ -916,88 +833,201 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
       row.inventoryMovementMissing = movement?.missingFields ?? [];
       row.inventoryMovementState = movement ? inventoryMovementStatus(movement) : '';
     }
-    result.plan.partial = result.partial;
-    result.plan.scopeStatus = result.scopeStatus;
-    result.plan.excludedShipments = excludedShipments;
-    result.plan.summary.scopeStatus = result.scopeStatus;
-    result.plan.summary.excludedShipmentCount = excludedShipments.length;
-    const annualWeights = resolveWeightPairs(
-      draft.unitWeights ?? [],
-      evaluation.annual?.rows ?? [],
-      {
-        rows: [
-          ...(evaluation.weights?.rows ?? []),
-          ...(evaluation.annual?.extraWeights?.rows ?? []),
-        ],
-      },
-      draft.productRaw,
-    );
-    result.plan.capacityReport = buildCapacityReport(
-      { ...planInput, unitWeights: annualWeights.weights },
-      result.plan,
-      evaluation.annual
-        ? { ...evaluation.annual, unitWeightGaps: annualWeights.issues }
-        : undefined,
-    );
-    result.plan.capacityReport.scopeStatus = result.scopeStatus;
-    result.plan.capacityReport.excludedShipmentCount = excludedShipments.length;
-    result.plan.capacityLineDetails = planSources.resources.map((resource) => {
-      const source = (relations?.sources?.tunnels ?? []).find(
-        (row) =>
-          row.belong_base === resource.base &&
-          row.production_unit === resource.workshop &&
-          row.tunnel_no === resource.tunnel,
+    plan.partial = partial;
+    plan.scopeStatus = scopeStatus;
+    plan.excludedShipments = excludedShipments;
+    plan.summary.scopeStatus = scopeStatus;
+    plan.summary.excludedShipmentCount = excludedShipments.length;
+    return (annual) => {
+      const annualWeights = resolveWeightPairs(
+        draft.unitWeights ?? [],
+        annual?.rows ?? [],
+        {
+          rows: [...(evaluation.weights?.rows ?? []), ...(annual?.extraWeights?.rows ?? [])],
+        },
+        draft.productRaw,
       );
+      plan.capacityReport = buildCapacityReport(
+        { ...planInput, unitWeights: annualWeights.weights },
+        plan,
+        annual ? { ...annual, unitWeightGaps: annualWeights.issues } : undefined,
+      );
+      plan.capacityReport.scopeStatus = scopeStatus;
+      plan.capacityReport.excludedShipmentCount = excludedShipments.length;
+      plan.capacityLineDetails = planSources.resources.map((resource) => {
+        const source = (relations?.sources?.tunnels ?? []).find(
+          (row) =>
+            row.belong_base === resource.base &&
+            row.production_unit === resource.workshop &&
+            row.tunnel_no === resource.tunnel,
+        );
+        return {
+          resourceId: resource.id,
+          workshop: resource.workshop ?? '',
+          productionLines: resource.productionLines ?? [],
+          tunnel: resource.tunnel ?? '',
+          specification: source?.tunnel_tonnage ?? '',
+          outsourced: /濮阳|代工/.test(resource.workshop ?? resource.name),
+        };
+      });
+      plan.sources = planSources.metadata;
+      attachPlanReport(plan, planSources, relations, {
+        categoryComputation,
+        shipmentSnapshot,
+        inventory: evaluation.inventory,
+      });
+      return plan;
+    };
+  }
+  function preview() {
+    const result = computeMpsWorkflow(workflowInput);
+    result.inventoryMovements = inventoryMovements;
+    for (const row of result.rows) {
+      if (row.delisted) row.delistedSourceTable = delistedSources.get(rowKey(row));
+      const movement = movementByIdentity.get(inventoryKey(row));
+      if (movement) {
+        row.inventoryMovementSource = movement.source;
+        row.inventoryMovementState = inventoryMovementStatus(movement);
+      }
+    }
+    result.productScope = buildProductScope(draft, products, result, excludedShipments);
+    result.delistedIssues = delistedReportIssues(result.rows, result.context);
+    result.categoryComputation = draft.adjustments?.quantities?.some(
+      (entry) => entry.kind === 'base-sku',
+    )
+      ? {
+          ...categoryComputation,
+          rows: categoryComputation.rows.map((row) => {
+            const effective = result.categoryRows.find(
+              (entry) => entry.month === row.month && entry.category === row.category,
+            );
+            return effective?.adjusted
+              ? { ...row, quantity: effective.quantity, adjusted: true }
+              : row;
+          }),
+        }
+      : categoryComputation;
+    result.excludedShipments = excludedShipments;
+    result.partial = partial;
+    result.scopeStatus = scopeStatus;
+    result.summary.scopeStatus = result.scopeStatus;
+    result.summary.excludedShipmentCount = excludedShipments.length;
+    if (result.partial) {
+      result.summary.requiredProductionTons = null;
+      result.summary.missing.push('待定单品已排除，仅计算当前参与范围，完整范围总量未知');
+    }
+    const forecast = sourceDimensions(draft.forecast ?? [], draft.products ?? []);
+    const shipmentClosed = isClosedBusinessMonth(shipmentMonth);
+    const shipment = validShipment
+      ? sourceDimensions(
+          (shipmentSnapshot.rows ?? []).map((row) => ({
+            ...row,
+            fin: demandShipmentQuantity(row, shipmentClosed),
+            基地: row.base,
+            产品编码: row.code,
+          })),
+          draft.products ?? [],
+        )
+      : [];
+    const summarize = (rows, field, issues = [], missingAsZero = false) => {
+      const known = rows.map((row) => number(row[field])).filter((value) => value !== null);
+      const total = known.reduce((sum, value) => sum + value, 0);
       return {
-        resourceId: resource.id,
-        workshop: resource.workshop ?? '',
-        productionLines: resource.productionLines ?? [],
-        tunnel: resource.tunnel ?? '',
-        specification: source?.tunnel_tonnage ?? '',
-        outsourced: /濮阳|代工/.test(resource.workshop ?? resource.name),
+        quantity:
+          !issues.length && (missingAsZero || (rows.length && known.length === rows.length))
+            ? total
+            : null,
+        knownQuantity: !issues.length && known.length ? total : null,
+        missingCount: issues.length ? Math.max(1, rows.length) : rows.length - known.length,
+        count: rows.length,
+        issues,
       };
-    });
-    result.plan.sources = planSources.metadata;
-    attachPlanReport(result.plan, planSources, relations, {
-      categoryComputation,
-      shipmentSnapshot,
-      inventory: evaluation.inventory,
-    });
-  }
-  for (const row of result.rows) {
-    row.reportMissingAsZero = reportMissingAsZero.has(rowKey(row));
-    if (!row.delisted && row.reportMissingAsZero && corrections.has(rowKey(row))) {
-      reportedWithoutRate.add(rowKey(row));
-      row.reportRateIssue = '纠偏提报有量，计划占比表缺少该基地商品记录';
-      row.coefficientFallback = [...row.coefficientFallback, row.reportRateIssue];
-    }
-    for (const source of ['report', 'history']) {
-      const issues = source === 'report' ? reportIssues : annualIssues;
-      for (const field of [source + 'Quantity', source + 'Share'])
-        row.missing[field] = [...new Set([...row.missing[field], ...issues])];
-    }
-  }
-  const knownProducts = new Set(result.rows.filter((row) => row.month === draft.month).map(rowKey));
-  const readIssues = months.flatMap((month) => [
-    ...reportIssues.map((issue) => `${month} 销售提报占比：${issue}`),
-    ...annualIssues.map((issue) => `${month} 上一财年发货：${issue}`),
-  ]);
-  if (readIssues.length) result.summary.requiredProductionTons = null;
-  result.summary.missing.push(...readIssues);
-  result.missing.push(...readIssues);
-  result.missing.push(...productIssues);
-  if (reportedWithoutRate.size)
-    result.missing.push(
-      `${reportedWithoutRate.size} 个基地与商品组合有纠偏提报，但计划占比表缺行。详见需求拆分导出的提报数量口径。`,
+    };
+    result.comparisonSources = {
+      historyPeriod: previousFiscalYear(draft.month),
+      shipment: shipment.filter((row) =>
+        includedShipment({ base: row['基地'], code: row['产品编码'] }),
+      ),
+      forecast: forecast
+        .filter((row) => includedShipment({ base: row['基地'], code: row['产品编码'] }))
+        .map((row) => ({
+          ...row,
+          数量: sourceIssues(draft, 'forecast', row['月份']).length ? null : row['数量'],
+        })),
+    };
+    result.categoryComparisons = [...new Set(result.categoryRows.map((row) => row.category))].map(
+      (category) => ({
+        category,
+        shipment: summarize(
+          shipment.filter(
+            (row) =>
+              row['大类'] === category &&
+              includedShipment({ base: row['基地'], code: row['产品编码'] }),
+          ),
+          'fin',
+          validShipment ? [] : ['第二步同版预估发货尚未就绪'],
+        ),
+        excluded: excludedShipments.filter((row) => row.category === category).length,
+        forecast: Object.fromEntries(
+          months.slice(0, 2).map((month) => [
+            month,
+            summarize(
+              forecast.filter(
+                (row) =>
+                  row['月份'] === month &&
+                  row['大类'] === category &&
+                  includedShipment({ base: row['基地'], code: row['产品编码'] }),
+              ),
+              '数量',
+              sourceIssues(draft, 'forecast', month),
+              (draft.forecastRead?.periods?.[month] ?? draft.forecastRead)?.status === 'ready',
+            ),
+          ]),
+        ),
+      }),
     );
-  result.missing.push(
-    '占比按当前产品明细的物料编码、物料组编码和基地逐层计算。缺一侧时整组用另一侧，两侧都不可用时拆分为0，未分配量单列。池外记录单列。',
-  );
-  if (demo(draft.productSource)) result.missing.push('原型产品清单未接入后续计算');
-  if (validShipment && openingInventory.some((row) => !knownProducts.has(rowKey(row))))
-    result.missing.push('部分发货结存尚无本版本产品对应');
-  result.demandDiagnostics = buildDemandDiagnostics(result, workflowInput.categoryDemand);
-  return result;
+    result.categoryComparisons.forEach((row) => {
+      row.shipment.excluded = row.excluded;
+    });
+    if (evaluation) result.plan = startPlan()(evaluation.annual);
+    for (const row of result.rows) {
+      row.reportMissingAsZero = reportMissingAsZero.has(rowKey(row));
+      if (!row.delisted && row.reportMissingAsZero && corrections.has(rowKey(row))) {
+        reportedWithoutRate.add(rowKey(row));
+        row.reportRateIssue = '纠偏提报有量，计划占比表缺少该基地商品记录';
+        row.coefficientFallback = [...row.coefficientFallback, row.reportRateIssue];
+      }
+      for (const source of ['report', 'history']) {
+        const issues = source === 'report' ? reportIssues : annualIssues;
+        for (const field of [source + 'Quantity', source + 'Share'])
+          row.missing[field] = [...new Set([...row.missing[field], ...issues])];
+      }
+    }
+    const knownProducts = new Set(
+      result.rows.filter((row) => row.month === draft.month).map(rowKey),
+    );
+    const readIssues = months.flatMap((month) => [
+      ...reportIssues.map((issue) => `${month} 销售提报占比：${issue}`),
+      ...annualIssues.map((issue) => `${month} 上一财年发货：${issue}`),
+    ]);
+    if (readIssues.length) result.summary.requiredProductionTons = null;
+    result.summary.missing.push(...readIssues);
+    result.missing.push(...readIssues);
+    result.missing.push(...productIssues);
+    if (reportedWithoutRate.size)
+      result.missing.push(
+        `${reportedWithoutRate.size} 个基地与商品组合有纠偏提报，但计划占比表缺行。详见需求拆分导出的提报数量口径。`,
+      );
+    result.missing.push(
+      '占比按当前产品明细的物料编码、物料组编码和基地逐层计算。缺一侧时整组用另一侧，两侧都不可用时拆分为0，未分配量单列。池外记录单列。',
+    );
+    if (demo(draft.productSource)) result.missing.push('原型产品清单未接入后续计算');
+    if (validShipment && openingInventory.some((row) => !knownProducts.has(rowKey(row))))
+      result.missing.push('部分发货结存尚无本版本产品对应');
+    result.demandDiagnostics = buildDemandDiagnostics(result, workflowInput.categoryDemand);
+    return result;
+  }
+  return { preview, startPlan, categoryComputation };
 }
 
 const previewDisplayFields = new Set([

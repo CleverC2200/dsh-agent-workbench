@@ -249,6 +249,43 @@ export function planRateRows(rows, month) {
     };
   });
 }
+export function createCategoryHistoryReader(signal, priority) {
+  const owners = new Map();
+  const projected = hasSourceCalculation('category-history');
+  return async (period, months) => {
+    const read = (requested) =>
+      readSourceTable('category-history', period, signal, requested, priority);
+    if (!projected) return read(months);
+    const pending = months.filter((month) => !owners.has(month));
+    if (pending.length) {
+      const request = read(pending).then(({ rows, metadata }) => {
+        const groups = Map.groupBy(rows, (row) => row.月份);
+        if ([...groups.keys()].some((month) => !pending.includes(month)))
+          throw Error('历史来源月份与请求不一致');
+        return { groups, metadata };
+      });
+      for (const month of pending) owners.set(month, request);
+    }
+    const sources = [...new Set(months.map((month) => owners.get(month)))];
+    let parts;
+    try {
+      parts = await Promise.all(sources);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (sources.length === 1 && pending.length === months.length) throw error;
+      return read(months);
+    }
+    const metadata = parts[0].metadata;
+    if (parts.some((part) => part.metadata.configVersion !== metadata.configVersion))
+      throw Error('历史窗口配置发生变化，请重新同步');
+    const rows = months.flatMap(
+      (month) => parts.find((part) => part.groups.has(month))?.groups.get(month) ?? [],
+    );
+    if (rows.length > 100000) throw Error('历史窗口计算范围超过上限');
+    return { rows, metadata: { ...metadata, period, requestedMonths: months, total: rows.length } };
+  };
+}
+
 export async function readSourceTable(
   kind,
   month,
@@ -283,23 +320,32 @@ export async function readSourceTable(
         maxRows: 100000,
         priority,
         atomicPages,
+        singlePageFirst: ['plan-rate', 'forecast', 'history-rate'].includes(kind),
       },
     );
   const readComplete = async (pageSize) => {
     try {
-      return await readPages(pageSize, Boolean(definition.pagination?.atomicQuery));
+      return await readPages(pageSize, Boolean(config.queries[definition.pagination?.atomicQuery]));
     } catch (error) {
       if (!signal?.aborted && definition.pagination?.atomicQuery && error.code === 'INVALID_COUNT')
         return readPages(pageSize, false);
       throw error;
     }
   };
+  const pageSizes = useCalculation
+    ? [20000, 10000, 5000]
+    : kind === 'history-rate'
+      ? [10000, 5000]
+      : [5000];
   let result;
-  try {
-    result = await readComplete(useCalculation ? 10000 : 5000);
-  } catch (error) {
-    if (!useCalculation || signal?.aborted || !exceedsReadSizeLimit(error)) throw error;
-    result = await readComplete(5000);
+  for (const pageSize of pageSizes) {
+    try {
+      result = await readComplete(pageSize);
+      break;
+    } catch (error) {
+      if (signal?.aborted || pageSize === pageSizes.at(-1) || !exceedsReadSizeLimit(error))
+        throw error;
+    }
   }
   return {
     rows:
