@@ -1646,7 +1646,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                       type,
                       readPeriod,
                       signal,
-                      type === 'history' ? -1 : readPeriod === draft.month ? 3 : undefined,
+                      type === 'history' || readPeriod === draft.month ? 3 : undefined,
                       { catalogMonth },
                     );
           if (!valid()) return;

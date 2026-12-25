@@ -85,6 +85,81 @@ export async function readShipmentCoefficientFacts(periods, signal, priority) {
     return { reason: '上月 BI 发运量读取失败', error: readFailureText(error) };
   }
 }
+const historyBatchId = 'facts.history.calculation.months';
+const historyBatchSize = 3;
+
+function historyBatchMonth(value) {
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-(0[1-9]|1[0-2])-01(?:T00:00:00(?:\.000)?Z?)?$/.test(value)
+  )
+    throw Error('历史发货月份无效');
+  return value.slice(0, 7);
+}
+
+function historyBatches(months) {
+  const batches = [];
+  for (const month of [...months].sort().reverse()) {
+    const batch = batches.at(-1);
+    if (batch && batch.length < historyBatchSize && historyMonthOffset(month, 1) === batch.at(-1))
+      batch.push(month);
+    else batches.push([month]);
+  }
+  return batches;
+}
+
+export async function readHistoryBatch(months, signal, priority) {
+  const result = new Map();
+  if (months.length < 2 || historyBatches(months).length !== 1) return result;
+  const element = document.getElementById('agent-sql-config');
+  if (!element || !JSON.parse(element.textContent).queries[historyBatchId]) return result;
+  const ordered = [...months].sort();
+  const next = historyMonthOffset(ordered.at(-1), 1);
+  const end = new Date(Date.parse(next + '-01T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+  try {
+    const { rows, metadata } = await readFacts(
+      historyBatchId,
+      { start: ordered[0] + '-01', end },
+      signal,
+      'historyBatch',
+      undefined,
+      priority,
+    );
+    const grouped = Map.groupBy(rows, (row) => row['月份']);
+    if ([...grouped.keys()].some((month) => !months.includes(month))) return result;
+    const warnings = metadata.warnings;
+    if (
+      metadata.partial
+        ? !warnings.length ||
+          warnings.some(
+            (w) => w.code !== 'METRIC_VALUE_UNAVAILABLE' || w.message !== warnings[0].message,
+          )
+        : warnings.length
+    )
+      return result;
+    for (const [period, entries] of grouped) {
+      const missing = entries.some(
+        (row) => row.数量 === '' || row.含赠品数量 === '' || row.不含税收入 === '',
+      );
+      if (metadata.partial !== missing) continue;
+      result.set(period, {
+        rows: entries,
+        metadata: {
+          period,
+          partial: metadata.partial,
+          warnings: warnings.slice(0, 1),
+          total: entries.length,
+          configVersion: metadata.configVersion,
+        },
+      });
+    }
+  } catch {
+    signal?.throwIfAborted();
+    return new Map();
+  }
+  return result;
+}
+
 export async function readHistoryWindow(month, signal, recent = [], samePeriod) {
   const months = completeHistoryMonths(
     month,
@@ -95,34 +170,37 @@ export async function readHistoryWindow(month, signal, recent = [], samePeriod) 
     const period = historyMonthOffset(month, -i);
     if (period <= current && !months.includes(period)) months.push(period);
   }
-  const periods = [];
   const readMonths = new Map(
     recent.filter((period) => !period.history.error).map(({ month, history }) => [month, history]),
   );
   if (samePeriod && !readMonths.has(samePeriod.metadata.period))
     readMonths.set(samePeriod.metadata.period, samePeriod);
-  const pending = months.entries();
+  const pending = historyBatches(months.filter((month) => !readMonths.has(month))).values();
   const readNextMonths = async () => {
-    for (const [index, month] of pending) {
+    for (const batch of pending) {
       signal?.throwIfAborted();
-      try {
-        const history =
-          readMonths.get(month) ?? (await readFactMonth('history', month, signal, -1));
-        periods[index] = { month, ...history };
-      } catch (error) {
-        if (signal?.aborted) throw error;
-        periods[index] = {
-          month,
-          rows: [],
-          error: error.message.startsWith('数据读取失败')
-            ? `${error.message}；实际原因待核`
-            : error.message,
-        };
+      const grouped = await readHistoryBatch(batch, signal, -1);
+      for (const period of batch) {
+        signal?.throwIfAborted();
+        try {
+          readMonths.set(
+            period,
+            grouped.get(period) ?? (await readFactMonth('history', period, signal, -1)),
+          );
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          readMonths.set(period, {
+            rows: [],
+            error: error.message.startsWith('数据读取失败')
+              ? `${error.message}；实际原因待核`
+              : error.message,
+          });
+        }
       }
     }
   };
   await Promise.all(Array.from({ length: 4 }, readNextMonths));
-  return { periods };
+  return { periods: months.map((month) => ({ month, ...readMonths.get(month) })) };
 }
 async function readFacts(id, parameters, signal, type, month, priority) {
   const element = document.getElementById('agent-sql-config');
@@ -141,18 +219,25 @@ async function readFacts(id, parameters, signal, type, month, priority) {
     type === 'evaluationInventory' ||
     evaluationMovement
   ) {
-    const result = await client.readAll(
-      id,
-      { ...parameters, page_size: 5000, offset: 0 },
-      {
-        signal,
-        keyFields: definition.grain,
-        requiredColumns: evaluationMovement ? definition.grain : definition.columns,
-        allowPartial: evaluationMovement,
-        maxRows: 100000,
-        priority: priority ?? (type === 'report' ? reportQuantityPriority : undefined),
-      },
-    );
+    const readPages = (atomicPages) =>
+      client.readAll(
+        id,
+        { ...parameters, page_size: 5000, offset: 0 },
+        {
+          signal,
+          atomicPages,
+          keyFields: definition.grain,
+          requiredColumns: evaluationMovement ? definition.grain : definition.columns,
+          allowPartial: evaluationMovement,
+          maxRows: 100000,
+          priority: priority ?? (type === 'report' ? reportQuantityPriority : undefined),
+        },
+      );
+    const atomic = Boolean(config.queries[definition.pagination?.atomicQuery]);
+    const result = await readPages(atomic).catch((error) => {
+      if (atomic && !signal?.aborted && error.code === 'INVALID_COUNT') return readPages(false);
+      throw error;
+    });
     if (
       type === 'shipment' ||
       type === 'inventoryTargets' ||
@@ -224,14 +309,12 @@ async function readFacts(id, parameters, signal, type, month, priority) {
     };
   }
   const maximum = definition.parameterSpec.page_size.maximum;
-  const sizes = [
-    ...new Set([
-      maximum,
-      ...(type === 'history' && maximum > 2500 ? [2500] : []),
-      ...(type === 'shipmentHistory' ? [] : [Math.min(maximum, fallbackHistoryPageSize)]),
-      Math.min(maximum, standardFactPageSize),
-    ]),
-  ];
+  const sizes = new Set([maximum]);
+  if (type !== 'historyBatch') {
+    if (['history', 'historyAnnual'].includes(type) && maximum > 2500) sizes.add(2500);
+    if (type !== 'shipmentHistory') sizes.add(Math.min(maximum, fallbackHistoryPageSize));
+    sizes.add(Math.min(maximum, standardFactPageSize));
+  }
   const rows = [],
     warnings = [];
   const seen = new Set();
@@ -300,12 +383,12 @@ async function readFacts(id, parameters, signal, type, month, priority) {
     if (failure) throw failure.error;
     pageSignal.throwIfAborted();
   };
-  for (const [index, size] of sizes.entries()) {
+  for (const size of sizes) {
     try {
       await readPages(size);
       break;
     } catch (error) {
-      if (signal?.aborted || index === sizes.length - 1 || !exceedsReadSizeLimit(error))
+      if (signal?.aborted || size === Math.min(...sizes) || !exceedsReadSizeLimit(error))
         throw error;
     }
   }
@@ -321,7 +404,10 @@ async function readFacts(id, parameters, signal, type, month, priority) {
       return {
         ...(type === 'historyAnnual'
           ? { 期间开始: parameters.start, 期间结束: parameters.end }
-          : { 月份: month }),
+          : {
+              月份:
+                type === 'historyBatch' ? historyBatchMonth(value('shipment_date.month')) : month,
+            }),
         基地: base,
         产品编码: code,
         产品名称: text(value('material_name')),

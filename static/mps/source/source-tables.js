@@ -249,6 +249,43 @@ export function planRateRows(rows, month) {
     };
   });
 }
+export function createCategoryHistoryReader(signal, priority) {
+  const owners = new Map();
+  const projected = hasSourceCalculation('category-history');
+  return async (period, months) => {
+    const read = (requested) =>
+      readSourceTable('category-history', period, signal, requested, priority);
+    if (!projected) return read(months);
+    const pending = months.filter((month) => !owners.has(month));
+    if (pending.length) {
+      const request = read(pending).then(({ rows, metadata }) => {
+        const groups = Map.groupBy(rows, (row) => row.月份);
+        if ([...groups.keys()].some((month) => !pending.includes(month)))
+          throw Error('历史来源月份与请求不一致');
+        return { groups, metadata };
+      });
+      for (const month of pending) owners.set(month, request);
+    }
+    const sources = [...new Set(months.map((month) => owners.get(month)))];
+    let parts;
+    try {
+      parts = await Promise.all(sources);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (sources.length === 1 && pending.length === months.length) throw error;
+      return read(months);
+    }
+    const metadata = parts[0].metadata;
+    if (parts.some((part) => part.metadata.configVersion !== metadata.configVersion))
+      throw Error('历史窗口配置发生变化，请重新同步');
+    const rows = months.flatMap(
+      (month) => parts.find((part) => part.groups.has(month))?.groups.get(month) ?? [],
+    );
+    if (rows.length > 100000) throw Error('历史窗口计算范围超过上限');
+    return { rows, metadata: { ...metadata, period, requestedMonths: months, total: rows.length } };
+  };
+}
+
 export async function readSourceTable(
   kind,
   month,

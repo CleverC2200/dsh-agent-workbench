@@ -503,7 +503,7 @@ test('processing uses fully paged sales-plan rates and one complete fiscal year 
     if (query.queryId === 'facts.history-annual')
       return fixture(
         query,
-        Array.from({ length: 2501 }, (_, i) => ({
+        Array.from({ length: 5001 }, (_, i) => ({
           [shipment + 'belong_base']: '基地甲',
           [shipment + 'material_code']: i ? 'outside-' + i : '001',
           [shipment + 'act_dl_qty_total']: 12.25,
@@ -528,8 +528,8 @@ test('processing uses fully paged sales-plan rates and one complete fiscal year 
     const reads = calls.filter((call) => call.queryId === queryId);
     assert(reads.some((call) => call.parameters.offset === 0));
     if (queryId === 'facts.history-annual') {
-      assert(reads.some((call) => call.parameters.offset === 2500));
-      assert(reads.every((call) => call.parameters.page_size === 2500));
+      assert(reads.some((call) => call.parameters.offset === 5000));
+      assert(reads.every((call) => call.parameters.page_size === 5000));
     } else assert(reads.every((call) => call.parameters.page_size === 5000));
   }
   const pending = page.waitForEvent('download');
@@ -887,4 +887,52 @@ test('加工复用同一版本成功读取的同期发货，切换版本后重�
   await dialog.getByRole('button', { name: '创建本地版本', exact: true }).click();
   await openProcess();
   await expect.poll(count).toBe(2);
+});
+
+test('连续三月共用月粒度查询，跨年保留同一业务键，缺月与不明告警回退逐月核对', async (t) => {
+  const batchId = 'facts.history.calculation.months';
+  const requested = [];
+  const singles = [];
+  const { frame } = await mpsPage(
+    t,
+    config,
+    (query) => {
+      const { queryId, parameters } = query;
+      if (queryId === 'facts.history') singles.push(parameters.month);
+      if (queryId !== batchId) return fixture(query);
+      const { start, end } = parameters;
+      requested.push([start, end]);
+      const months = [];
+      for (
+        const d = new Date(start);
+        d.toISOString().slice(0, 10) <= end;
+        d.setUTCMonth(d.getUTCMonth() + 1)
+      )
+        months.push(d.toISOString().slice(0, 10));
+      const entries = months
+        .filter((m) => m !== '2026-03-01')
+        .map((m) => ({
+          [shipment + 'shipment_date.month']: m + 'T00:00:00.000',
+          [shipment + 'belong_base']: '基地甲',
+          [shipment + 'material_code']: '001',
+          [shipment + 'act_dl_qty_total']: Number(m.slice(5, 7)),
+          [shipment + 'act_dl_qty_all_total']: 0,
+          [shipment + 'income_excl_tax_local_total']: null,
+        }));
+      const result = fixture(query, entries);
+      if (months.includes('2025-06-01')) result.warnings = [{ code: 'UNKNOWN' }];
+      return result;
+    },
+    { time: '2026-12-25T12:00:00+08:00', optimizedPaging: true },
+  );
+  await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+  await expect(frame.getByRole('button', { name: '下载当前范围需求', exact: true })).toBeEnabled();
+  assert(
+    requested.some(([start, end]) => start.slice(0, 4) !== end.slice(0, 4)),
+    JSON.stringify(requested),
+  );
+  assert(singles.includes('2026-03-01'));
+  assert(singles.includes('2025-06-01'));
+  assert(!singles.includes('2026-02-01'));
+  assert(!singles.includes('2025-12-01'));
 });

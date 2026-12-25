@@ -357,3 +357,42 @@ test('年度源端过滤与原始完整投影等价，保留重复数量、冲�
   assert.equal(result.rows.find((row) => row.code === 'D').quantity, 0);
   assert.equal(result.unmapped.length, 1);
 });
+
+test('重叠历史窗口只读取新增月份，恢复完整月份、记录顺序、空月和区间计数', async () => {
+  const { createCategoryHistoryReader } = await import('../static/mps/source/source-tables.js');
+  const calls = [];
+  execute = ({ queryId, parameters }) => {
+    assert.equal(queryId, 'category-history.calculation.atomic');
+    calls.push(parameters.months);
+    const months = parameters.months.filter((m) => m !== '202601');
+    return response(
+      queryId,
+      months.map((stat_month) => ({
+        stat_month,
+        belong_base: '甲',
+        dimension_value: '100',
+        fiscal_year: '2025',
+        dimension_act_dl_qty: stat_month === '202512' ? 0 : null,
+        national_dimension_fiscal_act_dl_qty: null,
+        page_scope_total: months.length,
+        page_row_present: 1,
+      })),
+    );
+  };
+  const read = createCategoryHistoryReader(new AbortController().signal, 3);
+  const older = ['2025-11', '2025-12', '2026-01'];
+  const newer = ['2025-12', '2026-01', '2026-02'];
+  const [first, second] = await Promise.all([read('2025-12', older), read('2026-02', newer)]);
+  assert.deepEqual(calls, [['202511', '202512', '202601'], ['202602']]);
+  assert.deepEqual(second.metadata.requestedMonths, newer);
+  assert.equal(second.metadata.period, '2026-02');
+  assert.equal(second.metadata.total, 2);
+  assert.deepEqual(
+    second.rows.map((row) => [row.月份, row.月发货数量]),
+    [
+      ['2025-12', 0],
+      ['2026-02', ''],
+    ],
+  );
+  assert.deepEqual(first.rows.at(-1), second.rows[0]);
+});

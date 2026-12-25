@@ -9,8 +9,8 @@ import { festivalDemandBasis } from './festival-demand.js';
 import { ready } from '../../../business/shared/channel.js';
 import { createPlanRates } from './plan-rate-view.js';
 import { hasMpsSource } from './master-data.js';
-import { readFactMonth, readHistoryAnnual, readHistoryWindow } from './facts.js';
-import { readSourceTable } from './source-tables.js';
+import { readFactMonth, readHistoryAnnual, readHistoryBatch, readHistoryWindow } from './facts.js';
+import { createCategoryHistoryReader, readSourceTable } from './source-tables.js';
 import { buildMpsWorkflow } from './workflow-inputs.js';
 import {
   createProductNameLookup,
@@ -218,7 +218,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
               });
           });
       }
-      const readHistoryPeriod = async (year) => {
+      const readHistoryPeriod = async (year, readHistory) => {
         stop.signal.throwIfAborted();
         const month = monthOffset(draft.month, -12 * year);
         const requestedMonths =
@@ -228,28 +228,26 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           metadata: { requestedMonths },
           ...(await readPart(
             `${month} 历史窗口`,
-            () =>
-              readSourceTable(
-                'category-history',
-                month,
-                stop.signal,
-                requestedMonths,
-                demandSourcePriority,
-              ),
+            () => readHistory(month, requestedMonths),
             previous?.periods?.find((entry) => entry.month === month),
           )),
         };
       };
       const readHistoryIndicators = async () => {
+        const readHistory = createCategoryHistoryReader(stop.signal, demandSourcePriority);
         const [periods, annual] = await Promise.all([
-          Promise.all([1, 2, 3, 4].map(readHistoryPeriod)),
+          Promise.all([4, 3, 2, 1].map((year) => readHistoryPeriod(year, readHistory))),
           previous?.annual && !previous.annual.error
             ? previous.annual
             : read(() => readAnnualPool(refresh)),
         ]);
-        return { periods, annual };
+        return { periods: periods.reverse(), annual };
       };
       try {
+        const grouped =
+          kind === 'basic' && !previous
+            ? readHistoryBatch(calculated.recent, stop.signal, demandSourcePriority)
+            : null;
         const result =
           kind === 'parameters'
             ? await readHistoryIndicators()
@@ -260,7 +258,9 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                     const [history, report] = await Promise.all([
                       readPart(
                         `${month} 实绩`,
-                        () => readFactMonth('history', month, stop.signal, demandSourcePriority),
+                        async () =>
+                          (await grouped)?.get(month) ??
+                          readFactMonth('history', month, stop.signal, demandSourcePriority),
                         cached?.history,
                       ),
                       readPart(

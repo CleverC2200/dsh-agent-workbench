@@ -191,6 +191,16 @@ test('计划量按实证月份和六维来源键读取 allnum，缺量和重复�
     rows.map(({ plan_qty_total }) => plan_qty_total),
     [125, null, null, 0],
   );
+  const atomic = db.prepare(
+    config.queries[config.queries['facts.plan-quantity'].pagination.atomicQuery].request.sql,
+  );
+  const counted = [0, 2].flatMap((gea_p99) =>
+    atomic.all({ month: '2026-10-01', gea_p98: 2, gea_p99 }),
+  );
+  assert.deepEqual(
+    counted.map((row) => ({ ...row })),
+    rows.map((row) => ({ ...row, page_scope_total: 4, page_row_present: 1 })),
+  );
   assert.equal(rows[0].source_date_start, '20260928');
   assert.equal(rows[0].source_date_end, '20261103');
   assert.equal(rows[1].known_plan_qty_total, 20);
