@@ -824,7 +824,7 @@ test('月度历史有慢页时继续读取其他月份，大页超限只从缺�
       if (offset && page_size > 200) throw Error('GEA_MCP_RESPONSE_TOO_LARGE');
       return fixture(
         query,
-        Array.from({ length: 2501 }, (_, i) => ({
+        Array.from({ length: 3001 }, (_, i) => ({
           [shipment + 'belong_base']: '基地甲',
           [shipment + 'material_code']: String(i),
           [shipment + 'act_dl_qty_total']: 1,
@@ -841,10 +841,50 @@ test('月度历史有慢页时继续读取其他月份，大页超限只从缺�
   assert.deepEqual(
     requests.filter(([month]) => month === '2026-04-01').map(([, ...page]) => page),
     [
-      [0, 2500],
-      [2500, 2500],
-      [2500, 500],
-      [2500, 200],
+      [0, 3000],
+      [3000, 3000],
+      [3000, 2500],
+      [3000, 500],
+      [3000, 200],
     ],
   );
+});
+
+test('加工复用同一版本成功读取的同期发货，切换版本后重新读取', async (t) => {
+  const { frame, calls } = await mpsPage(
+    t,
+    config,
+    (query) => {
+      const result = fixture(query);
+      if (query.queryId === 'facts.history') {
+        result.dataStatus = 'ok';
+        result.warnings = [];
+      }
+      return result;
+    },
+    november,
+  );
+  const source = frame.getByRole('region', { name: '历史同期发货' });
+  const count = () =>
+    calls.filter(
+      ({ queryId, parameters }) =>
+        queryId === 'facts.history' && parameters.month === previousYearMonth,
+    ).length;
+  const openProcess = async () => {
+    await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+    await expect(
+      frame.getByRole('button', { name: '下载当前范围需求', exact: true }),
+    ).toBeEnabled();
+  };
+  await source.scrollIntoViewIfNeeded();
+  await expect.poll(count).toBe(1);
+  await expect(source.getByRole('button', { name: '同步', exact: true })).toBeEnabled();
+  await openProcess();
+  assert.equal(count(), 1);
+  await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
+  const dialog = frame.getByRole('dialog', { name: '新建评估版本' });
+  await dialog.getByLabel('评估月份', { exact: true }).fill('2026-11');
+  await dialog.getByRole('button', { name: '创建本地版本', exact: true }).click();
+  await openProcess();
+  await expect.poll(count).toBe(2);
 });

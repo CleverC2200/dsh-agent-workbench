@@ -327,16 +327,18 @@ export function buildMpsWorkflow(draft, relations, shipmentSnapshot, evaluation,
       .filter((row) => !excludedShipmentKeys.has(rowKey(row)))
       .map((row) => row.code),
   );
+  const replacements = Map.groupBy(
+    mappings,
+    (product) => product['老品编码'] || product.replacement_material_code,
+  );
   const includedShipment = (row) => {
     if (!excludedShipmentKeys.size) return true;
     const currentCode = sourceMatcher(row.code, row.base).currentCode;
     const codes = currentCode
       ? [currentCode]
-      : mappings
-          .filter(
-            (product) => (product['老品编码'] || product.replacement_material_code) === row.code,
-          )
-          .map((product) => product['产品编码'] || product.material_code);
+      : (replacements.get(row.code) ?? []).map(
+          (product) => product['产品编码'] || product.material_code,
+        );
     if (!codes.length) return !excludedShipmentKeys.has(rowKey(row));
     return row.base
       ? codes.some((code) => !excludedShipmentKeys.has(rowKey({ base: row.base, code })))

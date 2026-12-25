@@ -63,16 +63,14 @@ const historyReadState = (month, entries) => ({
     .map((entry) => `${entry.month || `${entry.start}至${entry.end}`}：${entry.error}`)
     .join('；'),
 });
-const number = (value) =>
-  value == null || value === ''
-    ? '-'
-    : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format(value);
+const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 });
+const fraction = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const number = (value) => (value == null || value === '' ? '-' : integer.format(value));
 const percent = (value) =>
-  value == null || value === ''
-    ? '-'
-    : new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
-        Number(value) * 100,
-      ) + '%';
+  value == null || value === '' ? '-' : fraction.format(Number(value) * 100) + '%';
 
 export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPart }) {
   const h = react.createElement;
@@ -85,6 +83,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     update,
     relations,
     categorySources,
+    calculated,
+    samePeriodHistory,
     readAnnualPool,
     active,
     historyWindowActive = false,
@@ -94,10 +94,6 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     retry = 0,
     selectedCategories = [],
   }) {
-    const calculated = react.useMemo(
-      () => buildCategoryDemand(draft, undefined, undefined, categorySources),
-      [draft, categorySources],
-    );
     const endMonth = calculated.endMonth;
     const endMonthLabel = displayMonth(endMonth);
     const recentPeriodLabel = `${displayMonth(calculated.recent[0])}–${endMonthLabel}`;
@@ -179,7 +175,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         retryHistoryDetails();
         void Promise.all([
           read(() => readHistoryAnnual(draft.month, stop.signal)),
-          read(() => readSourceTable('history-rate', draft.month, stop.signal, undefined, -1)),
+          read(() => readSourceTable('history-rate', draft.month, stop.signal, undefined, 2)),
         ])
           .then(([annual, rates]) => {
             if (stop.signal.aborted) return;
@@ -333,7 +329,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       const stop = new AbortController();
       const recent = recentDemandRead.status === 'ready' ? draft.sourceChecks?.periods : [];
       update({ historyWindowRead: { status: 'loading', month: draft.month } });
-      void readHistoryWindow(draft.month, stop.signal, recent)
+      void readHistoryWindow(draft.month, stop.signal, recent, samePeriodHistory)
         .then((historyWindow) => {
           if (!stop.signal.aborted)
             update({
@@ -418,7 +414,10 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     const comparisonMonths = new Set(
       calculated.historical.flatMap((row) => row.years.map((year) => year.month)),
     );
-    const productName = createProductNameLookup(draft.products);
+    const productName = react.useMemo(
+      () => createProductNameLookup(draft.products),
+      [draft.products],
+    );
     const historicalRows = historical
       .filter(
         (row) =>
@@ -491,9 +490,9 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       '参与平均',
       '排除原因',
     ];
-    const visibleHistorical = scoped.historical.filter((row) =>
-      matchesCategories(row.category, selectedCategories),
-    );
+    const visibleHistorical = (
+      contextActive && kind === 'parameters' ? scoped.historical : []
+    ).filter((row) => matchesCategories(row.category, selectedCategories));
     const comparisonRows = visibleHistorical.flatMap((row) =>
       (row.years ?? []).map((year) => {
         const denominator = year[metric.denominator];

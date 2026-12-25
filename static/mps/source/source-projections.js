@@ -316,6 +316,7 @@ export function createProductScopeMatcher(products) {
 }
 
 export function scopedProductRows(rows, products) {
+  if (!rows.length) return [];
   const includes = createProductScopeMatcher(products);
   return rows.filter((row) => includes(row['基地'], row['产品编码']));
 }

@@ -130,14 +130,16 @@ export function buildCategoryDemand(
       : [];
   });
   const sourceChecks = ready(draft.sourceChecksRead, draft.month) ? draft.sourceChecks : null;
+  const replacements = Map.groupBy(
+    productMappings,
+    (product) => product['老品编码'] || product.replacement_material_code,
+  );
   const currentCodes = (matched, sourceCode) =>
     matched.currentCode
       ? [matched.currentCode]
-      : productMappings
-          .filter(
-            (product) => (product['老品编码'] || product.replacement_material_code) === sourceCode,
-          )
-          .map((product) => product['产品编码'] || product.material_code);
+      : (replacements.get(sourceCode) ?? []).map(
+          (product) => product['产品编码'] || product.material_code,
+        );
   const excludedKeys = new Set(
     excluded.map((row) => JSON.stringify([canonicalBaseName(row.base), row.code])),
   );
@@ -149,41 +151,45 @@ export function buildCategoryDemand(
   );
   const scopeIssues = [];
   const scopeRows = (rows, source, month, field) =>
-    rows.flatMap((row) => {
-      const matched = matchProduct(row['产品编码'], row['基地']);
-      const code = matched.currentCode || row['产品编码'];
-      if (row['基地']) return included(row['基地'], code) ? [row] : [];
-      if (number(row[field]) === 0) return [row];
-      const possible = currentCodes(matched, row['产品编码']);
-      const codes = possible.length ? possible : [code];
-      if (!codes.some((code) => excludedCodes.has(code))) return [row];
-      if (!codes.some((code) => includedCodes.has(code))) return [];
-      const missing = [
-        `${source} ${month} ${row['产品编码']} 缺基地，不能按本次参与范围拆分全国SKU数量`,
-      ];
-      const categories = matched.category
-        ? [matched.category]
-        : [
-            ...new Set(
-              productMappings
-                .filter((product) => codes.includes(product['产品编码'] || product.material_code))
-                .map((product) => product['大类'] || product.responsible_item)
-                .filter(Boolean),
-            ),
+    !excluded.length
+      ? rows
+      : rows.flatMap((row) => {
+          const matched = matchProduct(row['产品编码'], row['基地']);
+          const code = matched.currentCode || row['产品编码'];
+          if (row['基地']) return included(row['基地'], code) ? [row] : [];
+          if (number(row[field]) === 0) return [row];
+          const possible = currentCodes(matched, row['产品编码']);
+          const codes = possible.length ? possible : [code];
+          if (!codes.some((code) => excludedCodes.has(code))) return [row];
+          if (!codes.some((code) => includedCodes.has(code))) return [];
+          const missing = [
+            `${source} ${month} ${row['产品编码']} 缺基地，不能按本次参与范围拆分全国SKU数量`,
           ];
-      for (const category of categories)
-        scopeIssues.push({
-          base: '',
-          code: row['产品编码'],
-          category,
-          month,
-          name: row['产品名称'] ?? '',
-          source,
-          missing,
-          missingFields: ['base'],
+          const categories = matched.category
+            ? [matched.category]
+            : [
+                ...new Set(
+                  productMappings
+                    .filter((product) =>
+                      codes.includes(product['产品编码'] || product.material_code),
+                    )
+                    .map((product) => product['大类'] || product.responsible_item)
+                    .filter(Boolean),
+                ),
+              ];
+          for (const category of categories)
+            scopeIssues.push({
+              base: '',
+              code: row['产品编码'],
+              category,
+              month,
+              name: row['产品名称'] ?? '',
+              source,
+              missing,
+              missingFields: ['base'],
+            });
+          return [];
         });
-      return [];
-    });
   const scopedChecks = sourceChecks
     ? {
         ...sourceChecks,

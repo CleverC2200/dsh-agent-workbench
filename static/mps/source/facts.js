@@ -47,7 +47,7 @@ export async function readFactMonth(type, month, signal, priority, { catalogMont
 }
 export async function readHistoryAnnual(month, signal) {
   const period = previousFiscalYear(month);
-  return readFacts('facts.history-annual', period, signal, 'historyAnnual', undefined, -1);
+  return readFacts('facts.history-annual', period, signal, 'historyAnnual', undefined, 3);
 }
 export async function readShipmentHistory(start, end, signal) {
   return readFacts(
@@ -85,7 +85,7 @@ export async function readShipmentCoefficientFacts(periods, signal, priority) {
     return { reason: '上月 BI 发运量读取失败', error: readFailureText(error) };
   }
 }
-export async function readHistoryWindow(month, signal, recent = []) {
+export async function readHistoryWindow(month, signal, recent = [], samePeriod) {
   const months = completeHistoryMonths(
     month,
     `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
@@ -99,6 +99,8 @@ export async function readHistoryWindow(month, signal, recent = []) {
   const readMonths = new Map(
     recent.filter((period) => !period.history.error).map(({ month, history }) => [month, history]),
   );
+  if (samePeriod && !readMonths.has(samePeriod.metadata.period))
+    readMonths.set(samePeriod.metadata.period, samePeriod);
   const pending = months.entries();
   const readNextMonths = async () => {
     for (const [index, month] of pending) {
@@ -225,6 +227,7 @@ async function readFacts(id, parameters, signal, type, month, priority) {
   const sizes = [
     ...new Set([
       maximum,
+      ...(type === 'history' && maximum > 2500 ? [2500] : []),
       ...(type === 'shipmentHistory' ? [] : [Math.min(maximum, fallbackHistoryPageSize)]),
       Math.min(maximum, standardFactPageSize),
     ]),
