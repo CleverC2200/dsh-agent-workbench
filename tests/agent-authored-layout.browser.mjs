@@ -3976,6 +3976,17 @@ for (const dimension of ['品类维度', '基地维度'])
               ))
           )
             row.item = '测试品项';
+          if (query.queryId === 'drill.product.production')
+            Object.assign(row, {
+              planned: 100,
+              actual: 98,
+              known_planned: 100,
+              known_actual: 98,
+              valid_records: 1,
+              records: 1,
+              invalid: 0,
+              source_basis: 'MES_QUANTITY',
+            });
           if (query.parameters.product_items_enabled) row.material = '测试物料组';
         });
         return result;
@@ -4058,6 +4069,9 @@ for (const dimension of ['品类维度', '基地维度'])
       await expect(
         table.locator('.material-level').filter({ hasText: '测试物料组' }).first(),
       ).toBeVisible();
+      await expect(
+        table.locator('.material-level').filter({ hasText: '测试物料组' }).first(),
+      ).toContainText('98.00%');
       await expect(item).toHaveAttribute('aria-busy', 'true');
       await expect(item.locator('.category-drill-toggle')).toBeFocused();
       const tabs = frame.locator(base ? '#base' : '#category-operations');
