@@ -757,6 +757,171 @@
         "atomicQuery": "facts.report.calculation.atomic"
       }
     },
+    "facts.history.calculation.rollup": {
+      "title": "自然月历史发货、含赠品数量与收入",
+      "grain": [
+        "stat_month",
+        "belong_base",
+        "material_code",
+        "material_name",
+        "product_categ_name",
+        "material_group_name"
+      ],
+      "columns": [
+        "stat_month",
+        "belong_base",
+        "material_code",
+        "material_name",
+        "product_categ_name",
+        "material_group_name",
+        "act_dl_qty_total",
+        "act_dl_qty_all_total",
+        "income_excl_tax_local_total",
+        "record_count",
+        "page_scope_total",
+        "page_row_present"
+      ],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "start",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false,
+          "required": true
+        },
+        "gea_p2": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false,
+          "required": true
+        },
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000,
+          "nullable": false,
+          "required": true
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "nullable": false,
+          "required": true
+        }
+      },
+      "request": {
+        "sql": "SELECT SUBSTRING(t.act_ship_date, 1, 6) AS stat_month, t.belong_base AS belong_base, t.material_code AS material_code, t.material_name AS material_name, t.product_categ_name AS product_categ_name, t.material_group_name AS material_group_name, CASE WHEN COUNT(t.act_dl_qty) = COUNT(*) THEN SUM(t.act_dl_qty) ELSE NULL END AS act_dl_qty_total, CASE WHEN COUNT(t.act_dl_qty_all) = COUNT(*) THEN SUM(t.act_dl_qty_all) ELSE NULL END AS act_dl_qty_all_total, CASE WHEN COUNT(t.income_excl_tax_local) = COUNT(*) THEN SUM(t.income_excl_tax_local) ELSE NULL END AS income_excl_tax_local_total, COUNT(*) AS record_count, COUNT(*) OVER() AS page_scope_total, 1 AS page_row_present FROM agents_scm_cust_deliv_daily_di AS t WHERE t.act_ship_date >= :gea_p1 AND t.act_ship_date < :gea_p2 GROUP BY SUBSTRING(t.act_ship_date, 1, 6), t.belong_base, t.material_code, t.material_name, t.product_categ_name, t.material_group_name ORDER BY SUBSTRING(t.act_ship_date, 1, 6), t.belong_base, t.material_code, t.material_name, t.product_categ_name, t.material_group_name LIMIT :gea_p98 OFFSET :gea_p99"
+      }
+    },
+    "facts.history-annual.calculation.rollup": {
+      "title": "上一完整财年发货、含赠品数量与收入",
+      "grain": [
+        "belong_base",
+        "material_code",
+        "material_name",
+        "product_categ_name",
+        "material_group_name"
+      ],
+      "columns": [
+        "belong_base",
+        "material_code",
+        "material_name",
+        "product_categ_name",
+        "material_group_name",
+        "act_dl_qty_total",
+        "act_dl_qty_all_total",
+        "income_excl_tax_local_total",
+        "record_count",
+        "page_scope_total",
+        "page_row_present"
+      ],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "start",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false,
+          "required": true
+        },
+        "gea_p2": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false,
+          "required": true
+        },
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000,
+          "nullable": false,
+          "required": true
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "nullable": false,
+          "required": true
+        }
+      },
+      "request": {
+        "sql": "SELECT t.belong_base AS belong_base, t.material_code AS material_code, t.material_name AS material_name, t.product_categ_name AS product_categ_name, t.material_group_name AS material_group_name, CASE WHEN COUNT(t.act_dl_qty) = COUNT(*) THEN SUM(t.act_dl_qty) ELSE NULL END AS act_dl_qty_total, CASE WHEN COUNT(t.act_dl_qty_all) = COUNT(*) THEN SUM(t.act_dl_qty_all) ELSE NULL END AS act_dl_qty_all_total, CASE WHEN COUNT(t.income_excl_tax_local) = COUNT(*) THEN SUM(t.income_excl_tax_local) ELSE NULL END AS income_excl_tax_local_total, COUNT(*) AS record_count, COUNT(*) OVER() AS page_scope_total, 1 AS page_row_present FROM agents_scm_cust_deliv_daily_di AS t WHERE t.act_ship_date >= :gea_p1 AND t.act_ship_date < :gea_p2 GROUP BY t.belong_base, t.material_code, t.material_name, t.product_categ_name, t.material_group_name ORDER BY t.belong_base, t.material_code, t.material_name, t.product_categ_name, t.material_group_name LIMIT :gea_p98 OFFSET :gea_p99"
+      }
+    },
+    "facts.shipment-history.calculation.rollup": {
+      "title": "发运系数区间发货",
+      "grain": ["belong_base", "material_code"],
+      "columns": [
+        "belong_base",
+        "material_code",
+        "act_dl_qty_total",
+        "record_count",
+        "page_scope_total",
+        "page_row_present"
+      ],
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "start",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false,
+          "required": true
+        },
+        "gea_p2": {
+          "name": "end_exclusive",
+          "type": "string",
+          "format": "YYYYMMDD",
+          "nullable": false,
+          "required": true
+        },
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000,
+          "nullable": false,
+          "required": true
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "nullable": false,
+          "required": true
+        }
+      },
+      "request": {
+        "sql": "SELECT t.belong_base AS belong_base, t.material_code AS material_code, CASE WHEN COUNT(t.act_dl_qty) = COUNT(*) THEN SUM(t.act_dl_qty) ELSE NULL END AS act_dl_qty_total, COUNT(*) AS record_count, COUNT(*) OVER() AS page_scope_total, 1 AS page_row_present FROM agents_scm_cust_deliv_daily_di AS t WHERE t.act_ship_date >= :gea_p1 AND t.act_ship_date < :gea_p2 GROUP BY t.belong_base, t.material_code ORDER BY t.belong_base, t.material_code LIMIT :gea_p98 OFFSET :gea_p99"
+      }
+    },
     "facts.history": {
       "title": "history",
       "grain": [

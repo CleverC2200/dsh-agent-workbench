@@ -1,3 +1,4 @@
+import { unpackAtomicPage } from '../../../business/shared/configured-query-client.mjs';
 import { historyMonthOffset } from './category-history-periods.js';
 import { excludedCategory } from './relations.js';
 import { completeHistoryMonths } from 'dsh-agent-manage/mps-compute/history';
@@ -86,7 +87,7 @@ export async function readShipmentCoefficientFacts(periods, signal, priority) {
   }
 }
 const historyBatchId = 'facts.history.calculation.months';
-const historyBatchSize = 3;
+const historyBatchSize = 6;
 
 function historyBatchMonth(value) {
   if (
@@ -175,27 +176,31 @@ export async function readHistoryWindow(month, signal, recent = [], samePeriod) 
   );
   if (samePeriod && !readMonths.has(samePeriod.metadata.period))
     readMonths.set(samePeriod.metadata.period, samePeriod);
-  const pending = historyBatches(months.filter((month) => !readMonths.has(month))).values();
+  const pending = historyBatches(months.filter((month) => !readMonths.has(month)));
   const readNextMonths = async () => {
-    for (const batch of pending) {
+    while (pending.length) {
       signal?.throwIfAborted();
-      const grouped = await readHistoryBatch(batch, signal, -1);
-      for (const period of batch) {
+      const batch = pending.shift();
+      if (batch.length > 1) {
+        const grouped = await readHistoryBatch(batch, signal, -1);
         signal?.throwIfAborted();
-        try {
-          readMonths.set(
-            period,
-            grouped.get(period) ?? (await readFactMonth('history', period, signal, -1)),
-          );
-        } catch (error) {
-          if (signal?.aborted) throw error;
-          readMonths.set(period, {
-            rows: [],
-            error: error.message.startsWith('数据读取失败')
-              ? `${error.message}；实际原因待核`
-              : error.message,
-          });
+        for (const period of batch) {
+          if (grouped.has(period)) readMonths.set(period, grouped.get(period));
+          else pending.push([period]);
         }
+        continue;
+      }
+      const [period] = batch;
+      try {
+        readMonths.set(period, await readFactMonth('history', period, signal, -1));
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        readMonths.set(period, {
+          rows: [],
+          error: error.message.startsWith('数据读取失败')
+            ? `${error.message}；实际原因待核`
+            : error.message,
+        });
       }
     }
   };
@@ -317,6 +322,31 @@ async function readFacts(id, parameters, signal, type, month, priority) {
       },
     };
   }
+  const rollupId = (type === 'historyBatch' ? 'facts.history' : id) + '.calculation.rollup';
+  const rollup = config.queries[rollupId];
+  if (rollup) {
+    const period =
+      type === 'history'
+        ? { start: month + '-01', endExclusive: historyMonthOffset(month, 1) + '-01' }
+        : {
+            start: parameters.start,
+            endExclusive: new Date(Date.parse(parameters.end + 'T00:00:00Z') + 86400000)
+              .toISOString()
+              .slice(0, 10),
+          };
+    const grouped = await readShipmentRollup(client, rollupId, rollup, period, signal, priority);
+    if (grouped) {
+      return projectShipment(
+        grouped.rows,
+        type,
+        parameters,
+        month,
+        grouped.partial,
+        grouped.warnings,
+        grouped.configVersion,
+      );
+    }
+  }
   const maximum = definition.parameterSpec.page_size.maximum;
   const sizes = new Set([maximum]);
   if (type !== 'historyBatch') {
@@ -401,33 +431,110 @@ async function readFacts(id, parameters, signal, type, month, priority) {
         throw error;
     }
   }
-  const prefix = 'agents_scm_cust_deliv_daily_di.';
-  const records = rows
-    .filter((row) => !excludedCategory(row))
-    .map((row) => {
-      const value = (name) => row[prefix + name];
-      const base = text(value('belong_base'));
-      const code = text(value('material_code'));
-      if (type === 'shipmentHistory')
-        return { 基地: base, 产品编码: code, 数量: number(value('act_dl_qty_total')) };
-      return {
-        ...(type === 'historyAnnual'
-          ? { 期间开始: parameters.start, 期间结束: parameters.end }
-          : {
-              月份:
-                type === 'historyBatch' ? historyBatchMonth(value('shipment_date.month')) : month,
-            }),
-        基地: base,
-        产品编码: code,
-        产品名称: text(value('material_name')),
-        大类: text(value('product_categ_name')),
-        系列: '',
-        物料组: text(value('material_group_name')),
-        数量: number(value('act_dl_qty_total')),
-        含赠品数量: number(value('act_dl_qty_all_total')),
-        不含税收入: number(value('income_excl_tax_local_total')),
-      };
-    });
+  return projectShipment(
+    rows.filter((row) => !excludedCategory(row)),
+    type,
+    parameters,
+    month,
+    partial,
+    warnings,
+    version,
+    'agents_scm_cust_deliv_daily_di.',
+  );
+}
+
+async function readShipmentRollup(client, id, definition, period, signal, priority) {
+  const pageSize = definition.parameterSpec.gea_p98.maximum;
+  const start = period.start.replaceAll('-', '');
+  const end = period.endExclusive.replaceAll('-', '');
+  let page;
+  try {
+    page = await client.read(
+      id,
+      { start, end_exclusive: end, page_size: pageSize, offset: 0 },
+      { signal, priority, requiredColumns: definition.columns },
+    );
+  } catch (error) {
+    if (signal?.aborted || !exceedsReadSizeLimit(error)) throw error;
+    return null;
+  }
+  if (
+    !page.rows.length ||
+    Number(page.rows[0].page_scope_total) > pageSize ||
+    page.dataStatus === 'partial' ||
+    page.warnings?.length
+  )
+    return null;
+  const { rows } = unpackAtomicPage(page, 1, pageSize);
+  const seen = new Set();
+  const monthly = definition.grain.includes('stat_month');
+  let partial = false;
+  for (const row of rows) {
+    if (
+      monthly &&
+      (typeof row.stat_month !== 'string' ||
+        !/^\d{4}(0[1-9]|1[0-2])$/.test(row.stat_month) ||
+        row.stat_month + '01' < start ||
+        row.stat_month + '01' >= end)
+    )
+      throw Error('历史发货月份超出请求范围');
+    const key = JSON.stringify(definition.grain.map((field) => row[field]));
+    if (seen.has(key)) throw Error('历史发货出现重复业务键，未采用不完整结果');
+    seen.add(key);
+    if (
+      !/^[1-9]\d*$/.test(String(row.record_count)) ||
+      !Number.isSafeInteger(Number(row.record_count))
+    )
+      throw Error('历史发货源记录数无效');
+    partial ||=
+      row.act_dl_qty_total === null ||
+      row.act_dl_qty_all_total === null ||
+      row.income_excl_tax_local_total === null;
+  }
+  return {
+    rows,
+    configVersion: page.configVersion,
+    partial,
+    warnings: partial
+      ? [
+          {
+            code: 'METRIC_VALUE_UNAVAILABLE',
+            message: '源值缺失、范围内存在多个原值或快照键重复；不可用值不能当作0',
+          },
+        ]
+      : [],
+  };
+}
+
+function projectShipment(rows, type, parameters, month, partial, warnings, version, prefix = '') {
+  const records = rows.map((row) => {
+    const value = (name) => row[prefix + name];
+    const base = text(value('belong_base'));
+    const code = text(value('material_code'));
+    if (type === 'shipmentHistory')
+      return { 基地: base, 产品编码: code, 数量: number(value('act_dl_qty_total')) };
+    return {
+      ...(type === 'historyAnnual'
+        ? { 期间开始: parameters.start, 期间结束: parameters.end }
+        : {
+            月份:
+              type === 'historyBatch'
+                ? prefix
+                  ? historyBatchMonth(value('shipment_date.month'))
+                  : row.stat_month.slice(0, 4) + '-' + row.stat_month.slice(4)
+                : month,
+          }),
+      基地: base,
+      产品编码: code,
+      产品名称: text(value('material_name')),
+      大类: text(value('product_categ_name')),
+      系列: '',
+      物料组: text(value('material_group_name')),
+      数量: number(value('act_dl_qty_total')),
+      含赠品数量: number(value('act_dl_qty_all_total')),
+      不含税收入: number(value('income_excl_tax_local_total')),
+    };
+  });
   return {
     rows: records,
     metadata: {

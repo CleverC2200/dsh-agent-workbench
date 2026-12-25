@@ -241,7 +241,8 @@ for (const rejected of ['facts.plan-quantity.count', 'facts.plan-quantity.calcul
     let plans = 0;
     const { frame } = await fixture(t, {
       sql: async ({ queryId, parameters }) => {
-        if (queryId === 'facts.history.calculation.months') month = parameters.start;
+        if (queryId === rejected) month ??= parameters.month;
+        if (queryId === 'facts.history.calculation.months') month ??= parameters.start;
         if (!month || parameters.month !== month || !['facts.history', rejected].includes(queryId))
           return;
         if (queryId === 'facts.history') {

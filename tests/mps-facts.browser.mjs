@@ -99,6 +99,8 @@ test('reported plan details use current product mapping, retain source dimension
 });
 
 function fixture({ queryId, parameters }, records, productCodes = ['001']) {
+  if (queryId.endsWith('.calculation.rollup'))
+    return { rows: [], configVersion: 'v1', returnedColumns: config.queries[queryId].columns };
   if (queryId === 'products.detail' || queryId === 'products.count') {
     const rows = productCodes.map((code) => ({
       ...Object.fromEntries(config.queries['products.detail'].columns.map((key) => [key, null])),
@@ -935,4 +937,55 @@ test('连续三月共用月粒度查询，跨年保留同一业务键，缺月�
   assert(singles.includes('2025-06-01'));
   assert(!singles.includes('2026-02-01'));
   assert(!singles.includes('2025-12-01'));
+});
+
+test('受控发货汇总保留同产品不同名称、含赠品零值及独立收入缺项，拒绝重复键和错误总数', async (t) => {
+  const id = 'facts.history.calculation.rollup';
+  let mode = 'ready';
+  const { frame, calls } = await mpsPage(
+    t,
+    config,
+    (query) => {
+      if (
+        query.queryId !== id ||
+        query.parameters.start !== '20251101' ||
+        query.parameters.end_exclusive !== '20251201'
+      )
+        return fixture(query);
+      const rows = ['A', 'B'].map((name, index) => ({
+        stat_month: '202511',
+        belong_base: '基地甲',
+        material_code: '001',
+        material_name: mode === 'duplicate' ? 'A' : name,
+        product_categ_name: '汤圆',
+        material_group_name: '组甲',
+        act_dl_qty_total: index ? 7 : 0,
+        act_dl_qty_all_total: 0,
+        income_excl_tax_local_total: index ? 0 : null,
+        record_count: 2,
+        page_row_present: 1,
+        page_scope_total: mode === 'short' ? 3 : 2,
+      }));
+      return { rows, configVersion: 'v1', returnedColumns: config.queries[id].columns };
+    },
+    { ...november, optimizedPaging: true },
+  );
+  const history = frame.getByRole('region', { name: '历史同期发货', exact: true });
+  await history.scrollIntoViewIfNeeded();
+  await expect(history.getByText('业务来源', { exact: true })).toBeVisible();
+  const help = history.getByRole('button', { name: '口径说明', exact: true });
+  await help.click();
+  await expect(
+    history.getByRole('region', { name: '历史同期发货 · 口径说明', exact: true }),
+  ).toContainText('发货数量：7件；含赠品数量：0件；不含税收入：未提供');
+  await help.press('Escape');
+  assert(!calls.some((q) => q.queryId === 'facts.history' && q.parameters.month === '2025-11-01'));
+  for (const [scenario, reason] of [
+    ['duplicate', '重复业务键'],
+    ['short', '分页行数与同一查询的总数不一致'],
+  ]) {
+    mode = scenario;
+    await history.getByRole('button', { name: '同步', exact: true }).click();
+    await expect(history.getByRole('alert')).toContainText(reason);
+  }
 });

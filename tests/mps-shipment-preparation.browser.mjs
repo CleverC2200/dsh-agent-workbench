@@ -34,6 +34,23 @@ async function mount(t, initialShipment, shipmentHistory) {
   const calls = [];
   await page.exposeFunction('query', ({ queryId, parameters }) => {
     calls.push(queryId);
+    if (queryId === 'facts.shipment-history.calculation.rollup') {
+      if (shipmentHistory) throw Error('GEA_SQL_RESULT_TOO_LARGE');
+      return {
+        rows: [
+          {
+            belong_base: '郑州',
+            material_code: 'A',
+            act_dl_qty_total: parameters.start.endsWith('01') ? 210 : 99,
+            record_count: 1,
+            page_scope_total: 1,
+            page_row_present: 1,
+          },
+        ],
+        returnedColumns: config.queries[queryId].columns,
+        configVersion: 'v1',
+      };
+    }
     if (queryId === 'facts.shipment-history') {
       const values = ['郑州', 'A', parameters.start.endsWith('-01') ? 210 : 99];
       const returnedColumns = config.queries[queryId].columns;
@@ -143,10 +160,13 @@ test(
     assert.equal(snapshot.status, 'ok');
     assert.deepEqual(snapshot.rows, [{ base: '郑州', code: 'A', fin: 317, end: 83 }]);
     assert.deepEqual(
-      calls.filter((id) => id !== 'facts.shipment-history'),
+      calls.filter((id) => id !== 'facts.shipment-history.calculation.rollup'),
       ['facts.shipment.count', 'facts.shipment', 'facts.shipment.count'],
     );
-    assert.equal(calls.filter((id) => id === 'facts.shipment-history').length, 2);
+    assert.equal(
+      calls.filter((id) => id === 'facts.shipment-history.calculation.rollup').length,
+      2,
+    );
   },
 );
 test('没有可用截止日时发布失败状态，不永久停在输入准备中', { timeout: 20000 }, async (t) => {

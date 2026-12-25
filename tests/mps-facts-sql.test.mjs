@@ -637,3 +637,60 @@ test('月下单量读取同月同基地SKU截止快照，区分来源零值和�
   assert.equal(rows[0].prepped, 312);
   assert.equal(rows[0].unprepped, 792);
 });
+
+test('历史发货按实际发货日过滤，跨月、分维度、财年和发运系数分别保留缺值与零', (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(
+    'CREATE TABLE agents_scm_cust_deliv_daily_di (act_ship_date TEXT,belong_base TEXT,material_code TEXT,material_name TEXT,product_categ_name TEXT,material_group_name TEXT,act_dl_qty REAL,act_dl_qty_all REAL,income_excl_tax_local REAL)',
+  );
+  const put = db.prepare(
+    'INSERT INTO agents_scm_cust_deliv_daily_di VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  for (const [day, name, quantity, gifts, income] of [
+    ['20251130', 'A', 99, 101, 1000],
+    ['20251201', 'A', 5, 6, 2.25],
+    ['20251231', 'A', 0, 1, null],
+    ['20251231', 'B', 1, null, 0],
+    ['20260101', 'A', null, 0, 2],
+    ['20260201', 'A', 99, 101, 1000],
+  ])
+    put.run(day, '甲', '01', name, '水饺', '组', quantity, gifts, income);
+  const read = (kind, limit = 20, offset = 0) =>
+    db
+      .prepare(config.queries['facts.' + kind + '.calculation.rollup'].request.sql)
+      .all({ gea_p1: '20251201', gea_p2: '20260201', gea_p98: limit, gea_p99: offset });
+  const monthly = [...read('history', 2), ...read('history', 2, 2)];
+  assert.deepEqual(
+    monthly.map((r) => [
+      r.stat_month,
+      r.material_name,
+      r.act_dl_qty_total,
+      r.act_dl_qty_all_total,
+      r.income_excl_tax_local_total,
+      r.record_count,
+      r.page_scope_total,
+    ]),
+    [
+      ['202512', 'A', 5, 7, null, 2, 3],
+      ['202512', 'B', 1, null, 0, 1, 3],
+      ['202601', 'A', null, 0, 2, 1, 3],
+    ],
+  );
+  assert.deepEqual(
+    read('history-annual').map((r) => [
+      r.material_name,
+      r.act_dl_qty_total,
+      r.act_dl_qty_all_total,
+      r.income_excl_tax_local_total,
+    ]),
+    [
+      ['A', null, 7, null],
+      ['B', 1, null, 0],
+    ],
+  );
+  assert.deepEqual(
+    read('shipment-history').map((r) => [r.material_code, r.act_dl_qty_total, r.record_count]),
+    [['01', null, 4]],
+  );
+});
