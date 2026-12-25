@@ -97,6 +97,9 @@ function fixture({ queryId, parameters, sourcePeriod = '2026-10' }) {
         : records.slice(parameters.offset, parameters.offset + parameters.page_size).map((row) => ({
             ...Object.fromEntries(config.queries[queryId].columns.map((column) => [column, null])),
             ...row,
+            ...(queryId.endsWith('.calculation.atomic')
+              ? { page_scope_total: records.length, page_row_present: 1 }
+              : {}),
             ...(kind === 'products' ? { stat_period: parameters.month } : {}),
           }));
   return {
@@ -286,7 +289,7 @@ test('fourth MPS step clears records on failed refresh and discards a late resul
   });
   const { view, frame, calls } = await relations(t, async (query) => {
     const result = fixture({ ...query, sourcePeriod });
-    if (query.queryId === 'transfers.detail') {
+    if (query.queryId === 'transfers.calculation.atomic') {
       if (denied) throw Error('AGENT_ACCESS_DENIED');
       if (hold && sourcePeriod === '2026-10') await pending;
     }
@@ -300,10 +303,10 @@ test('fourth MPS step clears records on failed refresh and discards a late resul
   await expect(view.locator('tbody tr')).toHaveCount(0);
   denied = false;
   hold = true;
-  const before = calls.filter((query) => query.queryId === 'transfers.detail').length;
+  const before = calls.filter((query) => query.queryId === 'transfers.calculation.atomic').length;
   await refresh.click();
   await expect
-    .poll(() => calls.filter((query) => query.queryId === 'transfers.detail').length)
+    .poll(() => calls.filter((query) => query.queryId === 'transfers.calculation.atomic').length)
     .toBeGreaterThan(before);
   await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
   await version(frame, '2026-11');
@@ -318,14 +321,14 @@ test('fourth MPS step clears records on failed refresh and discards a late resul
 test('source series and category gaps stay visible and filterable with a complete product match', async (t) => {
   const { view } = await relations(t, (query) => {
     const result = fixture(query);
-    if (query.queryId === 'sku_capacity.detail')
+    if (query.queryId === 'sku_capacity.calculation.atomic')
       Object.assign(result.rows[0], {
         series: null,
         combined_series: '',
         production_category: null,
         standard_daily_output_pc: 0,
       });
-    if (query.queryId === 'transfers.detail')
+    if (query.queryId === 'transfers.calculation.atomic')
       Object.assign(result.rows[0], {
         sap_category: null,
         old_category: '',
@@ -356,14 +359,14 @@ test('source series and category gaps stay visible and filterable with a complet
 test('selected demand categories retain a candidate tunnel in another production base', async (t) => {
   const { frame, view } = await relations(t, (query) => {
     const result = fixture(query);
-    if (query.queryId === 'sku_capacity.detail')
+    if (query.queryId === 'sku_capacity.calculation.atomic')
       Object.assign(result.rows[2], {
         belong_base: '广州',
         workshop: '广州一厂',
         tunnel_no: 'G1#',
         series: '外基地候选系列',
       });
-    if (query.queryId === 'tunnels.detail')
+    if (query.queryId === 'tunnels.calculation.atomic')
       Object.assign(result.rows[0], {
         belong_base: '广州',
         production_unit: '广州一厂',
@@ -384,7 +387,7 @@ test('selected demand categories retain a candidate tunnel in another production
 test('relation names prefer exact-code master data and label candidate fallback in the table and export', async (t) => {
   const { page, view } = await relations(t, (query) => {
     const result = fixture(query);
-    if (query.queryId === 'products.detail') result.rows[1].material_name = '';
+    if (query.queryId === 'products.calculation.atomic') result.rows[1].material_name = '';
     return result;
   });
   await view.getByRole('searchbox', { name: '搜索关系记录' }).fill('P001');
@@ -407,7 +410,7 @@ test('selected pool codes retain missing product records and exclude unrelated c
   let missing = false;
   const { frame, view } = await relations(t, (query) => {
     const result = fixture(query);
-    if (query.queryId === 'products.detail' && missing)
+    if (query.queryId === 'products.calculation.atomic' && missing)
       Object.assign(result.rows[1], { material_code: 'UNRELATED', responsible_item: '饺子' });
     return result;
   });

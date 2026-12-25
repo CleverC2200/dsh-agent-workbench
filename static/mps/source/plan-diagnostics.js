@@ -24,6 +24,7 @@ export function attachPlanReport(
   { categoryComputation, shipmentSnapshot, inventory } = {},
 ) {
   const raw = relations?.sources;
+  const routesByCode = Map.groupBy(sources.transferRoutes, (route) => route.code);
   const candidates = groupBy(sources.planCandidates, (row) => pair(row.base, row.code));
   const capacities = groupBy(raw?.sku_capacity ?? [], (row) =>
     pair(row.belong_base, row.material_code),
@@ -72,7 +73,12 @@ export function attachPlanReport(
     const tags = [...new Set(records.map((item) => item.transfer_tag?.trim()).filter(Boolean))];
     const retired = row.delisted;
     const own = resolveResources(row.month, row.base, row.code);
-    const paths = transferSupplyPaths(sources.transferRoutes, row.month, row.code, row.base);
+    const paths = transferSupplyPaths(
+      routesByCode.get(row.code) ?? [],
+      row.month,
+      row.code,
+      row.base,
+    );
     const donorBases = [...paths.keys()];
     const donorResources = donorBases.flatMap((base) =>
       resolveResources(row.month, base, row.code),
