@@ -3,7 +3,7 @@ import { createQueryClient } from '../../../business/shared/configured-query-cli
 
 const offline = () => globalThis.navigator?.onLine === false;
 const transient =
-  /\b(?:GEA_SQL_QUERY_TIMEOUT|GEA_SQL_UNAVAILABLE|AI_GATEWAY_(?:MCP_|SQL_)?(?:TIMEOUT|UNAVAILABLE)|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ERR_NETWORK_CHANGED|ERR_CONNECTION_RESET)\b|业务请求超时|Failed to fetch|NetworkError when attempting to fetch/i;
+  /\b(?:CUBE_UNAVAILABLE|GEA_SQL_QUERY_TIMEOUT|GEA_SQL_UNAVAILABLE|AI_GATEWAY_(?:MCP_|SQL_)?(?:TIMEOUT|UNAVAILABLE)|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ERR_NETWORK_CHANGED|ERR_CONNECTION_RESET)\b|业务请求超时|Failed to fetch|NetworkError when attempting to fetch/i;
 
 export function readFailure(error) {
   const details = [error, error?.cause, error?.failure, error?.error, error?.cause?.failure]

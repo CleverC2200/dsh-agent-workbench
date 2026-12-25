@@ -49,7 +49,7 @@ export function createProductScopeReport(react, { table, downloadCsv }) {
         (!row.categories.length ||
           row.categories.some((category) => matchesCategories(category, selectedCategories))),
     );
-    const rows = records.map((row) => ({
+    const project = (row) => ({
       评估月份: scope.month,
       产品统计期: scope.productMonth,
       目标产品统计期: scope.productTargetMonth,
@@ -72,8 +72,8 @@ export function createProductScopeReport(react, { table, downloadCsv }) {
       实际参与: row.participating ? '是' : '否',
       对账结果: row.status,
       缺项或处理原因: row.issues.join('；'),
-    }));
-    const pageIndex = Math.min(page, Math.max(0, Math.ceil(rows.length / 25) - 1));
+    });
+    const pageIndex = Math.min(page, Math.max(0, Math.ceil(records.length / 25) - 1));
     const change = (setter, value) => {
       setter(value);
       setPage(0);
@@ -134,24 +134,28 @@ export function createProductScopeReport(react, { table, downloadCsv }) {
           'button',
           {
             className: 'mps-download',
-            disabled: !rows.length,
-            onClick: () => downloadCsv(`${scope.month}-产品范围对账.csv`, exportColumns, rows),
+            disabled: !records.length,
+            onClick: () =>
+              downloadCsv(`${scope.month}-产品范围对账.csv`, exportColumns, records.map(project)),
           },
           '下载产品范围对账CSV',
         ),
       ),
 
       productReadFailed && h('p', { role: 'alert' }, '产品清单读取失败'),
-      react.cloneElement(table(columns, rows.slice(pageIndex * 25, (pageIndex + 1) * 25)), {
-        tabIndex: 0,
-        role: 'region',
-        'aria-label': '产品范围对账明细，可横向滚动',
-      }),
-      rows.length > 25 &&
+      react.cloneElement(
+        table(columns, records.slice(pageIndex * 25, (pageIndex + 1) * 25).map(project)),
+        {
+          tabIndex: 0,
+          role: 'region',
+          'aria-label': '产品范围对账明细，可横向滚动',
+        },
+      ),
+      records.length > 25 &&
         renderTablePagination(h, {
           label: '产品范围对账',
           page: pageIndex,
-          total: rows.length,
+          total: records.length,
           onPageChange: setPage,
           buttonLabels: ['上一页产品范围', '下一页产品范围'],
         }),

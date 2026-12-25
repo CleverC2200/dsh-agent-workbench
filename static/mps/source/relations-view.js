@@ -1,5 +1,5 @@
 import { renderTablePagination } from './report-page.js';
-import { compareBusinessRows, createTablePresentation, isSkuColumn } from './table-presentation.js';
+import { sortBusinessRows, createTablePresentation, isSkuColumn } from './table-presentation.js';
 import { matchesCategories } from './category-filter.js';
 import { call, ready } from '../../../business/shared/channel.js';
 import { sourceNames } from './master-data.js';
@@ -204,37 +204,52 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
         events.forEach((event) => window.removeEventListener(event, invalidate));
       };
     }, [scopeKey, refresh, enabled]);
-    const productName = createProductNameLookup(state.sources?.products, [
-      { rows: state.sources?.sku_capacity, label: sourceNames.sku_capacity },
-      { rows: state.sources?.transfers, label: '调拨方向' },
-    ]);
-    const demandProducts = products.filter((row) =>
-      matchesCategories(row['大类'], selectedCategories),
+    const productName = react.useMemo(
+      () =>
+        createProductNameLookup(state.sources?.products, [
+          { rows: state.sources?.sku_capacity, label: sourceNames.sku_capacity },
+          { rows: state.sources?.transfers, label: '调拨方向' },
+        ]),
+      [state.sources],
     );
-    const inScope = createProductScopeMatcher(demandProducts);
-    const codes = new Set(demandProducts.map((row) => row['产品编码']).filter(Boolean));
-    const selectedSkus = (state.records?.sku ?? []).filter((row) => {
-      const code = row.product?.material_code ?? row.capacity?.material_code;
-      return (
-        codes.has(code) && (!row.product?.target_base || inScope(row.product.target_base, code))
+    const scoped = react.useMemo(() => {
+      if (!state.records) return null;
+      const demandProducts = products.filter((row) =>
+        matchesCategories(row['大类'], selectedCategories),
       );
-    });
-    const lineKeys = new Set(
-      selectedSkus.map((row) => row.tunnelMatch?.resourceKey).filter(Boolean),
-    );
-    const inCategory = (row, group) =>
-      group === 'sku'
-        ? selectedSkus.includes(row)
-        : group === 'transfers'
-          ? inScope(row.source?.target_base, row.source?.material_code) &&
-            codes.has(row.source?.material_code)
-          : lineKeys.has(row.tunnelMatch?.resourceKey) ||
-            selectedSkus.some(
-              (sku) =>
-                sku.capacity?.belong_base === row.source?.belong_base &&
-                sku.capacity?.workshop === row.source?.production_unit &&
-                sku.capacity?.tunnel_no === row.source?.tunnel_no,
-            );
+      const inScope = createProductScopeMatcher(demandProducts);
+      const codes = new Set(demandProducts.map((row) => row['产品编码']).filter(Boolean));
+      const sku = state.records.sku.filter((row) => {
+        const code = row.product?.material_code ?? row.capacity?.material_code;
+        return (
+          codes.has(code) && (!row.product?.target_base || inScope(row.product.target_base, code))
+        );
+      });
+      const lineKeys = new Set();
+      const tunnelsByBase = new Map();
+      for (const row of sku) {
+        if (row.tunnelMatch?.resourceKey) lineKeys.add(row.tunnelMatch.resourceKey);
+        const base = row.capacity?.belong_base;
+        const workshop = row.capacity?.workshop;
+        if (!tunnelsByBase.has(base)) tunnelsByBase.set(base, new Map());
+        const tunnels = tunnelsByBase.get(base);
+        if (!tunnels.has(workshop)) tunnels.set(workshop, new Set());
+        tunnels.get(workshop).add(row.capacity?.tunnel_no);
+      }
+      const lines = state.records.lines.filter(
+        ({ source, tunnelMatch }) =>
+          lineKeys.has(tunnelMatch?.resourceKey) ||
+          tunnelsByBase
+            .get(source?.belong_base)
+            ?.get(source?.production_unit)
+            ?.has(source?.tunnel_no),
+      );
+      const transfers = state.records.transfers.filter(
+        ({ source }) =>
+          inScope(source?.target_base, source?.material_code) && codes.has(source?.material_code),
+      );
+      return { sku, lines, transfers };
+    }, [state.records, products, selectedCategories]);
     const identity = (row) => ({
       ...row.product,
       base:
@@ -244,9 +259,10 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
         row.source?.belong_base,
       code: row.product?.material_code ?? row.capacity?.material_code ?? row.source?.material_code,
     });
-    const records = (state.records?.[kind] ?? [])
-      .filter((row) => inCategory(row, kind))
-      .sort((left, right) => compareBusinessRows(identity(left), identity(right)));
+    const records = react.useMemo(
+      () => sortBusinessRows(scoped?.[kind] ?? [], undefined, identity),
+      [scoped, kind],
+    );
     const filtered = react.useMemo(
       () =>
         records.filter(
@@ -255,7 +271,7 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
             (!search ||
               cells(kind, row, productName).some((value) => display(value).includes(search))),
         ),
-      [records, kind, onlyMissing, search],
+      [records, kind, onlyMissing, search, productName],
     );
     const pageIndex = Math.min(page, Math.max(0, Math.ceil(filtered.length / 25) - 1));
     const visible = filtered.slice(pageIndex * 25, (pageIndex + 1) * 25);
@@ -294,7 +310,7 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
           onKeyDown: navigateTabs,
         },
         groups.map((group) => {
-          const rows = state.records?.[group.key]?.filter((row) => inCategory(row, group.key));
+          const rows = scoped?.[group.key];
           const missing = rows?.filter((row) => row.missing.length || row.pending?.length).length;
           return h(
             'button',

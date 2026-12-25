@@ -1,3 +1,4 @@
+import { monthlyBudgetScope, useMonthlyBudgetRead } from './monthly-budget.js';
 import { displayMonth, displayMonthCell } from './month-display.js';
 import { productCatalogMonth } from './product-scope.js';
 import { renderTablePagination } from './report-page.js';
@@ -35,13 +36,18 @@ import {
   productRows,
 } from './master-data.js';
 import { createMasterData } from './master-data-view.js';
-import { readFactMonth, readInventoryTargets, readReportAmounts } from './facts.js';
+import {
+  readFactMonth,
+  readInventoryTargets,
+  readReportAmounts,
+  readReportMonths,
+} from './facts.js';
 import { readSourceTable, forecastDimensions, hasSourceCalculation } from './source-tables.js';
 import { createDeliveryMetrics } from './delivery-metrics.js';
 import { createMonthPicker } from './month-picker.js';
 import { createWorkflow } from './workflow-view.js';
 import {
-  scopedDraft,
+  useScopedDraft,
   productProjections,
   createProductNameLookup,
   productSourceColumns,
@@ -328,6 +334,8 @@ function reportAmountSource(draft, period) {
     ? draft.reportAmounts[period]
     : null;
 }
+
+const viewRestoreSettleMs = 60;
 
 export function createDemandConfirmation(react, useMpsPart, view, Button, createPortal) {
   const h = react.createElement;
@@ -1424,6 +1432,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       requests = react.useRef({}),
       controllers = react.useRef({});
     const annualPools = react.useRef({});
+    const samePeriodHistory = react.useRef(null);
     const requestedReportMonths = react.useRef(new Map());
     const clearFiles = () => {
       generation.current++;
@@ -1434,6 +1443,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       Object.values(controllers.current).forEach((controller) => controller.abort());
       controllers.current = {};
       annualPools.current = {};
+      samePeriodHistory.current = null;
       requestedReportMonths.current.clear();
       requests.current = {};
       setErrors({});
@@ -1455,6 +1465,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         : read;
     const begin = (type, period) => {
       if (!canPersistLocal.current) return { signal: AbortSignal.abort(), valid: () => false };
+      if (type === 'history') samePeriodHistory.current = null;
       controllers.current[type]?.abort();
       const controller = new AbortController();
       controllers.current[type] = controller;
@@ -1617,36 +1628,46 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         type,
         type === 'report' ? periods : (requestedPeriods ?? period),
       );
-      for (const readPeriod of periods) {
+      if (!valid()) return;
+      const readPeriodData = async (readPeriod) =>
+        type === 'products'
+          ? restoreProducts &&
+            activeProductPeriod &&
+            (activeProductPeriod.targetMonth !== draft.month ||
+              productMonth !== draft.month ||
+              activeProductPeriod.adoptedMonth === draft.month)
+            ? await readProductSnapshot(activeProductPeriod, signal)
+            : await readProducts(productMonth, signal)
+          : type === 'annual'
+            ? (await readAnnualPool(refreshAnnualPool)).rows
+            : sourceTable
+              ? await readSourceTable(
+                  type,
+                  type === 'forecast' ? draft.month : readPeriod,
+                  signal,
+                  undefined,
+                  type === 'forecast' && step === 'check' ? 3 : -1,
+                )
+              : await readFactMonth(
+                  type,
+                  readPeriod,
+                  signal,
+                  type === 'history' || readPeriod === draft.month ? 3 : undefined,
+                  { catalogMonth },
+                );
+      const reports =
+        type === 'report' && periods.length > 1 && !periods.includes(period)
+          ? await readReportMonths(periods, catalogMonth, signal)
+          : null;
+      for (const [index, readPeriod] of periods.entries()) {
         if (!valid()) return;
         try {
-          const result =
-            type === 'products'
-              ? restoreProducts &&
-                activeProductPeriod &&
-                (activeProductPeriod.targetMonth !== draft.month ||
-                  productMonth !== draft.month ||
-                  activeProductPeriod.adoptedMonth === draft.month)
-                ? await readProductSnapshot(activeProductPeriod, signal)
-                : await readProducts(productMonth, signal)
-              : type === 'annual'
-                ? (await readAnnualPool(refreshAnnualPool)).rows
-                : sourceTable
-                  ? await readSourceTable(
-                      type,
-                      type === 'forecast' ? draft.month : readPeriod,
-                      signal,
-                      undefined,
-                      -1,
-                    )
-                  : await readFactMonth(
-                      type,
-                      readPeriod,
-                      signal,
-                      type === 'history' ? -1 : readPeriod === draft.month ? 3 : undefined,
-                      { catalogMonth },
-                    );
+          const report = reports?.[index];
+          if (report?.status === 'rejected') throw report.reason;
+          const result = report ? report.value : await readPeriodData(readPeriod);
           if (!valid()) return;
+          if (type === 'history' && !result.metadata.partial)
+            samePeriodHistory.current = { scope: workflowScope, result };
           if (type === 'report') {
             const key = 'reportAmounts-' + readPeriod;
             controllers.current[key]?.abort();
@@ -1846,7 +1867,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       }
     };
     const currentDraft = drafts.find((entry) => entry.id === selected) ?? drafts[0];
-    const draft = react.useMemo(() => scopedDraft(currentDraft), [currentDraft]);
+    const draft = useScopedDraft(react, currentDraft);
     const monthDrafts = drafts.filter((entry) => entry.month === draft.month);
     const labelCounts = new Map();
     const labelForMonth = (entry) =>
@@ -1875,6 +1896,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       draft,
       scopeGeneration,
       active && ['capacity', 'report'].includes(step),
+      active && step === 'constraints',
     );
     const productPricesLoading =
       draft.productSource === 'business' && draft.productPrices?.status === 'loading';
@@ -1908,7 +1930,14 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     react.useEffect(() => setSubmissionWarningOpen(false), [draft.id, step]);
     const relationScope = JSON.stringify([draft.id, draft.month, scopeGeneration, catalogMonth]);
     const workflowScope = JSON.stringify([draft.id, draft.month, scopeGeneration]);
-    const businessReadsReady = restoredView.current && Boolean(currentSessionId());
+    const [readGeneration, setReadGeneration] = react.useState(null);
+    const sessionReady = restoredView.current && Boolean(currentSessionId());
+    react.useEffect(() => {
+      if (!sessionReady) return;
+      const timer = setTimeout(() => setReadGeneration(scopeGeneration), viewRestoreSettleMs);
+      return () => clearTimeout(timer);
+    }, [scopeGeneration, sessionReady]);
+    const businessReadsReady = sessionReady && readGeneration === scopeGeneration;
     const workflowViews = react.useRef(new Map());
     if (!workflowViews.current.has(workflowScope))
       workflowViews.current.set(workflowScope, new Map());
@@ -2132,6 +2161,15 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       };
     }, [draft.id, draft.month, draft.files.forecast, workflowSourcesActive, scopeGeneration]);
     const processActive = active && step === 'process';
+    const budgetMonth = monthOffset(draft.month, -1);
+    useMonthlyBudgetRead(
+      react,
+      stepViews.get('process'),
+      processActive && (!hasMpsSource() || businessReadsReady),
+      monthlyBudgetScope(draft, budgetMonth, catalogMonth, scopeGeneration),
+      budgetMonth,
+      catalogMonth,
+    );
     react.useEffect(() => {
       if (!processActive || !businessReadsReady || draft.files.report) return;
       for (const [month, read] of Object.entries(draft.reportRead?.periods ?? {})) {
@@ -2302,6 +2340,24 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         draft.historicalIndicatorsRead,
       ],
     );
+    const sourceCalculation = react.useMemo(
+      () => buildCategoryDemand(draft, undefined, undefined, categorySources),
+      [
+        categorySources,
+        draft.id,
+        draft.month,
+        draft.pull,
+        draft.productsRead,
+        draft.sourceChecks,
+        draft.sourceChecksRead,
+        draft.festivalBasis,
+        draft.festivalHistoryRead,
+        draft.report,
+        draft.reportRead,
+        draft.reportSource,
+        draft.adjustments?.categoryDemand,
+      ],
+    );
     const currentRelations = relations?.scopeKey === relationScope ? relations : null;
     const currentShipment =
       shipmentSnapshot?.scopeGeneration === scopeGeneration ? shipmentSnapshot : null;
@@ -2370,7 +2426,26 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const hasBaseSkuAdjustment = (draft.adjustments?.quantities ?? []).some(
       (entry) => entry.kind === 'base-sku',
     );
+    const [processScope, setProcessScope] = react.useState(null);
+    const startingProcess =
+      step === 'process' &&
+      workflowSourcesActive &&
+      hasMpsSource() &&
+      processScope !== workflowScope;
+    react.useEffect(() => {
+      if (!startingProcess) return;
+      let current = true;
+      let timer;
+      ready.then(() => {
+        if (current) timer = setTimeout(() => setProcessScope(workflowScope), 0);
+      });
+      return () => {
+        current = false;
+        clearTimeout(timer);
+      };
+    }, [startingProcess, workflowScope]);
     const needsWorkflow =
+      !startingProcess &&
       step !== 'ship' &&
       (Boolean(workflowStep.current.step) || step === 'masterdata' || hasBaseSkuAdjustment);
     const calculationDraft = draft;
@@ -2417,8 +2492,10 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const categoryComputation = react.useMemo(
       () =>
         workflowResult?.categoryComputation ??
-        buildCategoryDemand(calculationDraft, currentShipment, undefined, categorySources),
-      [calculationDraft, currentShipment, categorySources, workflowResult],
+        (currentShipment
+          ? buildCategoryDemand(calculationDraft, currentShipment, undefined, categorySources)
+          : sourceCalculation),
+      [currentShipment, categorySources, workflowResult, sourceCalculation, draft.shipment],
     );
     const calculatedRows = categoryComputation.rows.filter((row) => row.quantity !== null).length;
     const demandBlocked =
@@ -2445,13 +2522,35 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       excludedShipmentRows: categoryComputation.shipmentScope.excluded.length,
       monthlyCalculation: 'derived-from-current-inputs',
     };
+    const sourceSelections = {
+      report: react.useMemo(
+        () => sourceSelection(draft, 'report'),
+        [draft.products, draft.productsRead, draft.month, draft.pull, draft.report],
+      ),
+      forecast: react.useMemo(
+        () => sourceSelection(draft, 'forecast'),
+        [
+          draft.products,
+          draft.productsRead,
+          draft.month,
+          draft.forecast,
+          draft.forecastOffset,
+          draft.forecastSource,
+          draft.forecastRead,
+        ],
+      ),
+      history: react.useMemo(
+        () => sourceSelection(draft, 'history'),
+        [draft.products, draft.productsRead, draft.month, draft.history, draft.historyYears],
+      ),
+    };
     const productViews = react.useMemo(
       () =>
         productProjections(
           draft.products,
           ['loading', 'failed'].includes(draft.productsRead?.status) ? [] : draft.productRaw,
           ['report', 'history'].flatMap((source) =>
-            sourceSelection(draft, source).rows.filter(
+            sourceSelections[source].rows.filter(
               (row) => draft[source + 'Read']?.periods?.[row['月份']]?.status === 'ready',
             ),
           ),
@@ -2464,13 +2563,10 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         draft.products,
         draft.productRaw,
         draft.productsRead,
-        draft.report,
-        draft.history,
+        sourceSelections.report,
+        sourceSelections.history,
         draft.reportRead,
         draft.historyRead,
-        draft.pull,
-        draft.historyYears,
-        draft.month,
       ],
     );
     const categoryProducts = react.useMemo(
@@ -2553,13 +2649,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const sourceCategory = react.useMemo(
       () => createSourceProductMatcher(draft.products),
       [draft.products],
-    );
-    const sourceSelections = react.useMemo(
-      () =>
-        Object.fromEntries(
-          Object.keys(sourceDefinitions).map((type) => [type, sourceSelection(draft, type)]),
-        ),
-      [draft],
     );
     const sourceSummaries =
       checkActive &&
@@ -3250,6 +3339,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             key: workflowScope,
             active: workflowActive,
             result: retainedWorkflowResult,
+            categorySources,
             evaluation,
             setEvaluation,
             closingSnapshot:
@@ -3315,6 +3405,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           key: draft.id + '-' + scopeGeneration + '-basic-' + draft.pull,
           kind: 'basic',
           categorySources,
+          calculated: sourceCalculation,
           draft,
           update: updateSourceInputs,
           relations: relations?.scopeKey === relationScope ? relations : null,
@@ -3818,6 +3909,13 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           key: draft.id + '-' + scopeGeneration + '-parameters',
           kind: 'parameters',
           categorySources,
+          calculated: sourceCalculation,
+          samePeriodHistory:
+            samePeriodHistory.current?.scope === workflowScope &&
+            draft.historySource === 'business' &&
+            !draft.files.history
+              ? samePeriodHistory.current.result
+              : undefined,
           readAnnualPool,
           draft,
           update: updateSourceInputs,

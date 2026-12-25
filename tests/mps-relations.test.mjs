@@ -104,6 +104,7 @@ test('relationship collection reads named sources completely and rejects incompl
     changedVersion = false;
   const execute = async (_request, { queryId, values }) => {
     calls.push({ queryId, values });
+    if (queryId.endsWith('.calculation.atomic')) throw Error('GEA_SQL_RESULT_TOO_LARGE');
     const rows = records[queryId.split('.')[0]];
     const result = queryId.endsWith('.count')
       ? [{ total: rows.length }]
@@ -292,10 +293,14 @@ test('求解只读取最新调拨快照，三个需求月共用并拒绝混合�
       : [];
     if (transfer && mixedPeriods) data.push({ ...data[0], stat_period: '2026-10' });
     return {
-      rows: queryId.endsWith('.count') ? [{ total: data.length }] : data,
+      rows: queryId.endsWith('.count')
+        ? [{ total: data.length }]
+        : queryId.endsWith('.calculation.atomic')
+          ? data.map((row) => ({ ...row, page_scope_total: data.length, page_row_present: 1 }))
+          : data,
       returnedColumns: queryId.endsWith('.count') ? ['total'] : config.queries[queryId].columns,
       rejectedColumns: [],
-      configVersion: changed && queryId === 'transfers.detail' ? 'changed' : 'v1',
+      configVersion: changed && queryId === 'transfers.calculation.atomic' ? 'changed' : 'v1',
     };
   };
   const months = ['2026-12', '2027-01', '2027-02'];
@@ -359,4 +364,59 @@ test('候选隧道按同基地同生产单位同隧道匹配，未匹配与多�
   assert.match(result.lines[0].missing.join('；'), /重复/);
   assert.equal(result.sku[0].product.responsible_item, '产品大类');
   assert.equal(result.sku[0].capacity.production_category, 'SKU品类');
+});
+
+test('完整关系一次返回各来源计数和明细，拒绝截断和重复组合', async () => {
+  const kinds = ['products', 'sku_capacity', 'tunnels', 'transfers'];
+  for (const kind of kinds) {
+    const detail = config.queries[kind + '.detail'];
+    const atomic = config.queries[detail.pagination.atomicQuery];
+    assert.equal(
+      atomic.request.sql.replace(
+        ', COUNT(*) OVER() AS page_scope_total, 1 AS page_row_present',
+        '',
+      ),
+      detail.request.sql,
+    );
+    assert.deepEqual(atomic.columns, [...detail.columns, 'page_scope_total', 'page_row_present']);
+    assert.deepEqual(atomic.grain, detail.grain);
+  }
+  let failure = '';
+  const calls = [];
+  const execute = async (_request, { queryId, values }) => {
+    calls.push(queryId);
+    const definition = config.queries[queryId];
+    const row = {
+      ...Object.fromEntries(definition.columns.map((key) => [key, null])),
+      page_row_present: 1,
+      page_scope_total: 1,
+    };
+    if (queryId.startsWith('transfers.')) row.stat_period = '2026-11';
+    const items = [row];
+    if (queryId.startsWith('products.')) {
+      assert.equal(values.month, '2026-11');
+      if (failure) row.page_scope_total = 2;
+      if (failure === 'duplicate') items.push({ ...row });
+    }
+    return {
+      rows: items,
+      returnedColumns: definition.columns,
+      rejectedColumns: [],
+      configVersion: 'v1',
+    };
+  };
+  const result = await readRelations(config, execute, '2026-12', undefined, '2026-11');
+  assert.deepEqual(
+    calls,
+    kinds.map((k) => k + '.calculation.atomic'),
+  );
+  assert.equal(result.sources.products.length, 1);
+  assert.ok(!Object.hasOwn(result.sources.products[0], 'page_scope_total'));
+  failure = 'short';
+  await assert.rejects(readRelations(config, execute, '2026-12', undefined, '2026-11'), /分页行数/);
+  failure = 'duplicate';
+  await assert.rejects(
+    readRelations(config, execute, '2026-12', undefined, '2026-11'),
+    /重复业务键/,
+  );
 });
