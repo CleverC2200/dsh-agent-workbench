@@ -17,6 +17,7 @@ const { values } = parseArgs({
     'core-source': { type: 'string' },
     'core-head': { type: 'string' },
     'prepare-sdk': { type: 'boolean' },
+    'full-regression': { type: 'boolean' },
     'source-only': { type: 'boolean' },
     browser: { type: 'boolean' },
     'prepare-browser': { type: 'boolean' },
@@ -116,7 +117,9 @@ try {
     const own = manifest.repositories.find((entry) => entry.repo === 'dsh-agent-workbench');
     const { selectCiTests } = await import('./ci-test-plan.mjs');
     const baseline = JSON.parse(readFileSync('scripts/quality-peer-baseline.json'));
-    const fullRegression = process.env.GITHUB_EVENT_NAME === 'schedule';
+    const fullRegression =
+      process.env.GITHUB_EVENT_NAME === 'schedule' ||
+      (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' && values['full-regression'] === true);
     const plan = selectCiTests({
       fullRegression,
       repositories: manifest.repositories,

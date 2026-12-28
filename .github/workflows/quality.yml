@@ -6,6 +6,10 @@ on:
     - cron: '17 19 * * 6'
   workflow_dispatch:
     inputs:
+      full_regression:
+        description: Run the full Workbench test pool
+        type: boolean
+        default: false
       gea_sha:
         description: Frozen GEA full commit
         required: true
@@ -124,7 +128,7 @@ jobs:
         id: plan
         env:
           INPUT_SHA256: ${{ steps.planning-group.outputs.input-sha256 }}
-        run: node scripts/run-quality-ci.mjs --phase plan --input "$GITHUB_WORKSPACE/candidate-input.json" --core-source "$GITHUB_WORKSPACE/source/official-core" --final-group-sha256 "$INPUT_SHA256"
+        run: node scripts/run-quality-ci.mjs --phase plan --input "$GITHUB_WORKSPACE/candidate-input.json" --core-source "$GITHUB_WORKSPACE/source/official-core" --final-group-sha256 "$INPUT_SHA256" ${{ inputs.full_regression && '--full-regression' || '' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -264,7 +268,7 @@ jobs:
         env:
           INPUT_SHA256: ${{ steps.group.outputs.input-sha256 }}
           CORE_HEAD: ${{ matrix.core }}
-        run: npm run quality:ci -- --input "$QUALITY_CANDIDATE" --core-source "$GITHUB_WORKSPACE/source/official-core" --core-head "$CORE_HEAD" --browser --prepare-browser --final-group-sha256 "$INPUT_SHA256"
+        run: npm run quality:ci -- --input "$QUALITY_CANDIDATE" --core-source "$GITHUB_WORKSPACE/source/official-core" --core-head "$CORE_HEAD" --browser --prepare-browser --final-group-sha256 "$INPUT_SHA256" ${{ inputs.full_regression && '--full-regression' || '' }}
       - name: Keep independent quality results including failure
         if: always()
         uses: actions/upload-artifact@v7
