@@ -155,3 +155,33 @@ for (const stage of ['context', 'register', 'catalog', 'events'])
       ['retry', 'connected'],
     );
   });
+
+test('page diagnostics retain registered causes and HTTP status without leaking details', async () => {
+  const { connectionFailure, connectionReasons } = await import('../src/page-connection-log.ts');
+  for (const code of [
+    'PAGE_AGENT_PRESET_NOT_ALLOWED',
+    'PAGE_AGENT_SESSION_MISMATCH',
+    'PAGE_METRIC_CONTEXT_TOO_LARGE',
+    'INVALID_PAGE_CONTEXT',
+    'PAGE_SESSION_CHANGED',
+    'GEA_MCP_SESSION_REJECTED',
+    'GEA_MCP_SESSION_HTTP_403',
+  ]) {
+    assert.deepEqual(
+      connectionFailure(Object.assign(Error(code + ': private data'), { status: 400 })),
+      { code, status: 400 },
+    );
+  }
+  for (const code of Object.keys(connectionReasons).filter((code) => code !== 'UNKNOWN_ERROR')) {
+    assert.deepEqual(
+      connectionFailure(Object.assign(Error('private data'), { code, status: 400 })),
+      { code, status: 400 },
+    );
+  }
+  assert.deepEqual(
+    connectionFailure(
+      Object.assign(Error('private data'), { code: 'PAGE_PRIVATE_TOKEN', status: 400 }),
+    ),
+    { code: 'HTTP_400', status: 400 },
+  );
+});
