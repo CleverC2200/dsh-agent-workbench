@@ -925,7 +925,7 @@ test('连续三月共用月粒度查询，跨年保留同一业务键，缺月�
       if (months.includes('2025-06-01')) result.warnings = [{ code: 'UNKNOWN' }];
       return result;
     },
-    { time: '2026-12-25T12:00:00+08:00', optimizedPaging: true },
+    { time: '2027-01-25T12:00:00+08:00', optimizedPaging: true },
   );
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   await expect(frame.getByRole('button', { name: '下载当前范围需求', exact: true })).toBeEnabled();
