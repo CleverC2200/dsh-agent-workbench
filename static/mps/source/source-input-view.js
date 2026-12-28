@@ -9,13 +9,7 @@ import { festivalDemandBasis } from './festival-demand.js';
 import { ready } from '../../../business/shared/channel.js';
 import { createPlanRates } from './plan-rate-view.js';
 import { hasMpsSource } from './master-data.js';
-import {
-  readFactMonth,
-  readPlanMonths,
-  readHistoryAnnual,
-  readHistoryBatch,
-  readHistoryWindow,
-} from './facts.js';
+import { readFactMonth, readPlanMonths, readHistoryAnnual, readHistoryWindow } from './facts.js';
 import { createCategoryHistoryReader, readSourceTable } from './source-tables.js';
 import { buildMpsWorkflow } from './workflow-inputs.js';
 import {
@@ -75,6 +69,8 @@ const fraction = new Intl.NumberFormat('zh-CN', {
   maximumFractionDigits: 2,
 });
 const number = (value) => (value == null || value === '' ? '-' : integer.format(value));
+const pieces = (value) =>
+  value == null ? '-' : value.toLocaleString('zh-CN', { maximumFractionDigits: 3 });
 const percent = (value) =>
   value == null || value === '' ? '-' : fraction.format(Number(value) * 100) + '%';
 
@@ -250,10 +246,6 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         return { periods: periods.reverse(), annual };
       };
       try {
-        const grouped =
-          kind === 'basic' && !previous
-            ? readHistoryBatch(calculated.recent, stop.signal, demandSourcePriority)
-            : null;
         const plans =
           kind === 'basic' && !previous
             ? readPlanMonths(calculated.recent, stop.signal, demandSourcePriority)
@@ -268,9 +260,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                     const [history, report] = await Promise.all([
                       readPart(
                         `${month} 实绩`,
-                        async () =>
-                          (await grouped)?.get(month) ??
-                          readFactMonth('history', month, stop.signal, demandSourcePriority),
+                        () =>
+                          readFactMonth('factory-actual', month, stop.signal, demandSourcePriority),
                         cached?.history,
                       ),
                       readPart(
@@ -338,9 +329,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
       )
         return;
       const stop = new AbortController();
-      const recent = recentDemandRead.status === 'ready' ? draft.sourceChecks?.periods : [];
       update({ historyWindowRead: { status: 'loading', month: draft.month } });
-      void readHistoryWindow(draft.month, stop.signal, recent, samePeriodHistory)
+      void readHistoryWindow(draft.month, stop.signal, samePeriodHistory)
         .then((historyWindow) => {
           if (!stop.signal.aborted)
             update({
@@ -733,6 +723,15 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           ...(draft.festivalBasis ? ['推算口径', '对照月份', '实际开始日期', '实际结束日期'] : []),
         ];
     const pageIndex = Math.min(page, Math.max(0, Math.ceil(previewRows.length / 25) - 1));
+    const allCategories = !selectedCategories.length;
+    const factoryMonths = checks.factoryActuals.filter((row) =>
+      calculated.recent.includes(row.month),
+    );
+    const factoryMonth = factoryMonths.find((row) => row.month === endMonth);
+    const factoryTotal =
+      factoryMonths.length === 3 && factoryMonths.every((row) => row.national != null)
+        ? factoryMonths.reduce((sum, row) => sum + row.national, 0)
+        : null;
     const totals = (category, side) => {
       const rows = checks.rows.filter(
         (row) => row.category === category && calculated.recent.includes(row.month),
@@ -747,7 +746,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         display: !safe
           ? '超出可靠范围'
           : known.length
-            ? number(sum) + (complete ? '' : '（已知小计）')
+            ? (side === 'actual' ? pieces(sum) : number(sum)) + (complete ? '' : '（已知小计）')
             : '-',
       };
     };
@@ -770,7 +769,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         基期实绩:
           latest?.actual.knownQuantity == null
             ? '-'
-            : number(latest.actual.knownQuantity) +
+            : pieces(latest.actual.knownQuantity) +
               (latest.actual.quantity === null ? '（已知小计）' : ''),
         三月实绩: actual.display,
         三月计划量: plan.display,
@@ -780,23 +779,33 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         核对说明: issues.join('；'),
       };
     });
-    if (basicRows.length) {
+    if (basicRows.length || (allCategories && factoryMonth)) {
       const bases = checks.categories.map((category) =>
         calculated.bases.find((basis) => basis.category === category),
       );
-      const sum = (field) => {
-        const values = bases.map((basis) => basis?.[field]);
-        if (values.some((value) => value == null)) return null;
+      const sumValues = (values) => {
+        if (!values.length || values.some((value) => value == null)) return null;
         const total = values.reduce((total, value) => total + value, 0);
         return Number.isFinite(total) && Math.abs(total) <= Number.MAX_SAFE_INTEGER ? total : null;
       };
+      const sum = (field) => sumValues(bases.map((basis) => basis?.[field]));
+      const selectedActual = (months) =>
+        sumValues(
+          months.flatMap((month) =>
+            checks.categories.map(
+              (category) =>
+                checks.rows.find((row) => row.month === month && row.category === category)?.actual
+                  .quantity,
+            ),
+          ),
+        );
       const actual = sum('actual');
       const plan = sum('plan');
       const annual = sum('annualEstimate');
       basicRows.unshift({
-        大类或源分类: '全国',
-        基期实绩: number(sum('baseActual')),
-        三月实绩: number(actual),
+        大类或源分类: allCategories ? '全国' : '所选大类合计',
+        基期实绩: pieces(allCategories ? factoryMonth?.national : selectedActual([endMonth])),
+        三月实绩: pieces(allCategories ? factoryTotal : selectedActual(calculated.recent)),
         三月计划量: number(plan),
         三月占比合计: percent(actual !== null && annual > 0 ? actual / annual : null),
         全年预估: number(annual),
@@ -895,6 +904,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                     '源大类',
                     '源系列',
                     '数量',
+                    '其中赠品',
                     '计划数量',
                     '已知计划数量',
                     '源计划数量',
@@ -939,6 +949,29 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                         })),
                       },
                       {
+                        name: '全国工厂仓',
+                        columns: [
+                          '评估版本',
+                          '评估月份',
+                          '源月份',
+                          '全国发货（含赠品）',
+                          '其中赠品',
+                          '池内发货',
+                          '池外发货',
+                        ],
+                        rows: allCategories
+                          ? factoryMonths.map((row) => ({
+                              评估版本: draft.name,
+                              评估月份: draft.month,
+                              源月份: row.month,
+                              '全国发货（含赠品）': row.national,
+                              其中赠品: row.gifts,
+                              池内发货: row.inPool,
+                              池外发货: row.outside,
+                            }))
+                          : [],
+                      },
+                      {
                         name: '来源明细',
                         columns: detailColumns,
                         rows: checks.details.map(withReason),
@@ -956,6 +989,18 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
             ),
           ),
         ),
+        factoryMonth &&
+          h(
+            'div',
+            { className: 'dc-source-body' },
+            h(
+              'p',
+              {},
+              allCategories
+                ? `全国按工厂仓实际发货日统计，含赠品和池外产品。大类和测算仅用有效产品池。${endMonthLabel} 全国含赠品 ${pieces(factoryMonth.gifts)} 件，池内 ${pieces(factoryMonth.inPool)} 件，池外 ${pieces(factoryMonth.outside)} 件。`
+                : '当前仅显示所选大类的池内工厂仓发货量（含赠品）。选择全部大类可核对全国及池外发货。',
+            ),
+          ),
         (state?.error || draft.historyAnnualRead?.error) &&
           h(
             'div',
@@ -1007,6 +1052,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                 '源产品名称',
                 '大类',
                 '数量',
+                '其中赠品',
                 '计划数量',
                 '已知计划数量',
                 '源记录数',

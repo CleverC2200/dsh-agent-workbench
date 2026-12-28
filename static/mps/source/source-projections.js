@@ -421,6 +421,24 @@ export function createSourceProductMatcher(rawProducts) {
   };
 }
 
+function factoryActuals(history, matched, month, poolReady) {
+  const total = (rows, field) => {
+    if (history.error || history.metadata?.partial || !history.rows.length) return null;
+    if (!rows.length) return 0;
+    const amount = aggregate(rows, field).quantity;
+    return amount == null ? null : Number(amount.toFixed(3));
+  };
+  const national = total(history.rows, '数量');
+  const inPool = poolReady ? total(matched, '数量') : null;
+  return {
+    month,
+    national,
+    gifts: total(history.rows, '其中赠品'),
+    inPool,
+    outside: national == null || inPool == null ? null : Number((national - inPool).toFixed(3)),
+  };
+}
+
 export function sourceCheckRows(checks, rawProducts) {
   const excluded = [];
   const matchProduct = createSourceProductMatcher(rawProducts);
@@ -520,6 +538,14 @@ export function sourceCheckRows(checks, rawProducts) {
   return {
     rows,
     excluded,
+    factoryActuals: periods.map((period, index) =>
+      factoryActuals(
+        checks.periods[index].history,
+        period.history,
+        period.month,
+        classes.length > 0,
+      ),
+    ),
     details: [
       ...periods.flatMap((period) => [
         ...period.history.map((row) => ({

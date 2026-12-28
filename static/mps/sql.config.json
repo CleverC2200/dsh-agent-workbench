@@ -1316,6 +1316,86 @@
         "sql": "SELECT t.belong_base AS belong_base, t.material_code AS material_code, CASE WHEN COUNT(t.act_dl_qty) = COUNT(*) THEN SUM(t.act_dl_qty) ELSE NULL END AS act_dl_qty_total, COUNT(*) AS record_count, COUNT(*) OVER() AS page_scope_total, 1 AS page_row_present FROM agents_scm_cust_deliv_daily_di AS t WHERE t.act_ship_date >= :gea_p1 AND t.act_ship_date < :gea_p2 GROUP BY t.belong_base, t.material_code ORDER BY t.belong_base, t.material_code LIMIT :gea_p98 OFFSET :gea_p99"
       }
     },
+    "facts.factory-actual": {
+      "title": "工厂仓自然月实际发货（含赠品及池外产品）",
+      "grain": [
+        "belong_base",
+        "material_code",
+        "material_name",
+        "product_categ_name",
+        "material_group_name"
+      ],
+      "columns": [
+        "belong_base",
+        "material_code",
+        "material_name",
+        "product_categ_name",
+        "material_group_name",
+        "factory_qty",
+        "gift_qty"
+      ],
+      "parameterSpec": {
+        "month": {
+          "name": "month",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "next_month": {
+          "name": "next_month",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "gea_p98": {
+          "name": "page_size",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 1,
+          "maximum": 5000
+        },
+        "gea_p99": {
+          "name": "offset",
+          "type": "integer",
+          "required": true,
+          "nullable": false,
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "request": {
+        "sql": "SELECT a.belong_base, a.material_code, a.material_name, a.product_categ_name, a.material_group_name, CASE WHEN COUNT(a.act_dl_qty_all) = COUNT(*) THEN SUM(a.act_dl_qty_all) END AS factory_qty, CASE WHEN COUNT(a.act_dl_qty_all) = COUNT(*) AND COUNT(a.act_dl_qty) = COUNT(*) THEN SUM(a.act_dl_qty_all) - SUM(a.act_dl_qty) END AS gift_qty FROM agents_scm_cust_deliv_daily_di a LEFT JOIN (SELECT DISTINCT cust_code FROM agents_dim_bas_warehouse_d WHERE active_flag = 'Y' AND warehouse_classify IN ('01', '02') AND cust_code IS NOT NULL AND TRIM(cust_code) <> '') internal_wh ON a.cust_code = internal_wh.cust_code WHERE a.act_ship_date >= REPLACE(:month, '-', '') AND a.act_ship_date < REPLACE(:next_month, '-', '') AND a.plant_flag = '工厂' AND internal_wh.cust_code IS NULL GROUP BY a.belong_base, a.material_code, a.material_name, a.product_categ_name, a.material_group_name ORDER BY a.belong_base, a.material_code, a.material_name, a.product_categ_name, a.material_group_name LIMIT :gea_p98 OFFSET :gea_p99"
+      },
+      "pagination": {
+        "countQuery": "facts.factory-actual.count"
+      }
+    },
+    "facts.factory-actual.count": {
+      "title": "工厂仓自然月实际发货分组数",
+      "columns": ["total"],
+      "parameterSpec": {
+        "month": {
+          "name": "month",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        },
+        "next_month": {
+          "name": "next_month",
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-01"
+        }
+      },
+      "request": {
+        "sql": "SELECT COUNT(*) AS total FROM (SELECT a.belong_base, a.material_code, a.material_name, a.product_categ_name, a.material_group_name FROM agents_scm_cust_deliv_daily_di a LEFT JOIN (SELECT DISTINCT cust_code FROM agents_dim_bas_warehouse_d WHERE active_flag = 'Y' AND warehouse_classify IN ('01', '02') AND cust_code IS NOT NULL AND TRIM(cust_code) <> '') internal_wh ON a.cust_code = internal_wh.cust_code WHERE a.act_ship_date >= REPLACE(:month, '-', '') AND a.act_ship_date < REPLACE(:next_month, '-', '') AND a.plant_flag = '工厂' AND internal_wh.cust_code IS NULL GROUP BY a.belong_base, a.material_code, a.material_name, a.product_categ_name, a.material_group_name) AS factory_groups"
+      }
+    },
     "facts.history": {
       "title": "history",
       "grain": [

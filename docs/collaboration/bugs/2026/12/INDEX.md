@@ -3,6 +3,8 @@
 
 | 编号 | 创建日期 | 模块 | 类别 | 根因 | 严重度 | 状态 | 详情 |
 |---|---|---|---|---|---|---|---|
+| BUG-20261228-mps-factory-actual | 2026-12-28 | MPS | 数据计算 | 原始遗漏 | 待评估 | 已修复待验证 | [已结月全国发货与工厂仓日报不一致](BUG-20261228-mps-factory-actual.md) |
+| BUG-20261228-mps-price-coverage | 2026-12-28 | MPS | 数据计算 | 原始遗漏 | 待评估 | 已修复待验证 | [需求金额在三个品类缺价时没有估算值](BUG-20261228-mps-price-coverage.md) |
 | BUG-20261221-mps-rollover | 2026-12-21 | MPS | 数据计算 | 原始遗漏 | 待评估 | 已验证待发布 | [上月缺产线时下月未承接同版有效预估](BUG-20261221-mps-rollover.md) |
 | BUG-20261219-business-connection-workbench | 2026-12-19 | 业务工作台 | 功能逻辑 | 原始遗漏 | 待评估 | 已验证待发布 | [对话未连接时销售计划明细持续加载](BUG-20261219-business-connection-workbench.md) |
 | BUG-20261218-warning-receipts-w | 2026-12-18 | 产销协同预警 | 功能逻辑 | 原始遗漏 | P2 | 已验证待发布 | [修复预警定时领取与手动执行结果提示](BUG-20261218-warning-receipts-w.md) |

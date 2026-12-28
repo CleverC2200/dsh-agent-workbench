@@ -64,6 +64,12 @@ async function checkSummary(t, missingShare, noBasis = false) {
       ['B', '乙类', 0],
     ];
     let rows = [];
+    if (queryId.startsWith('facts.factory-actual'))
+      rows = products.map(([code, , quantity]) => ({
+        belong_base: '郑州',
+        material_code: code,
+        factory_qty: quantity,
+      }));
     if (queryId.startsWith('facts.history'))
       rows = products.map(([code, , quantity]) => ({
         'agents_scm_cust_deliv_daily_di.belong_base': '郑州',
@@ -389,7 +395,7 @@ async function checkSummary(t, missingShare, noBasis = false) {
   await expect(calculation.locator('tbody tr')).toHaveCount(12);
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   const uploadDemand = async (body) => {
-    await frame.getByLabel('选择需求修正CSV', { exact: true }).setInputFiles({
+    await frame.getByLabel('选择需求修正Excel或CSV', { exact: true }).setInputFiles({
       name: '需求预测.csv',
       mimeType: 'text/csv',
       buffer: Buffer.from('基地,SKU,月份,修正数量,调整原因,说明\n' + body),
@@ -526,6 +532,12 @@ for (const mode of ['traceable', 'failed', 'partial', 'partial-year', 'missing-y
           ['B', '乙类'],
         ];
         let rows = [];
+        if (queryId.startsWith('facts.factory-actual'))
+          rows = products.map(([code]) => ({
+            belong_base: '郑州',
+            material_code: code,
+            factory_qty: 100,
+          }));
         if (queryId.startsWith('facts.history'))
           rows = products.map(([code]) => ({
             'agents_scm_cust_deliv_daily_di.belong_base': '郑州',

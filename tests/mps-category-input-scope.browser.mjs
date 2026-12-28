@@ -34,6 +34,12 @@ for (const aggregateAnnual of [false, true])
           series: '系列',
           source_rows: 1,
         }));
+      if (queryId.startsWith('facts.factory-actual'))
+        rows = entries.map(([base, code, quantity]) => ({
+          belong_base: base,
+          material_code: code,
+          factory_qty: quantity,
+        }));
       if (queryId.startsWith('facts.history'))
         rows = entries.map(([base, code, quantity]) => ({
           'agents_scm_cust_deliv_daily_di.belong_base': base,
