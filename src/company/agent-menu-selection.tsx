@@ -1,4 +1,5 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useMemo, useRef, useSyncExternalStore } from 'react';
+import type { WorkbenchController } from '../workbench.ts';
 import type { Context } from '@deepseek-ai/cordis';
 import type {
   PropsRuntime,
@@ -19,7 +20,12 @@ function isMenuAgentVisible(id: string, allowed: ReadonlySet<string>): boolean {
   return (id !== 'gea-readonly' && !id.startsWith('gea-html-')) || allowed.has(id);
 }
 
-export function mountMenuAgentSelection(ctx: Context, useAllowed: () => ReadonlySet<string>): void {
+const noSubscription = () => () => {};
+export function mountMenuAgentSelection(
+  ctx: Context,
+  useAllowed: () => ReadonlySet<string>,
+  workbench?: Pick<WorkbenchController, 'isBusinessSession' | 'subscribe'>,
+): void {
   ctx.slots.inject('conversation.hero.agentPreset', () => {
     let source: StoredEntry | undefined;
     let release: (() => void) | undefined;
@@ -47,6 +53,12 @@ export function mountMenuAgentSelection(ctx: Context, useAllowed: () => Readonly
     function Picker(runtime: PropsRuntime<'conversation.hero.agentPreset'>) {
       const props = runtime as SeatProps;
       const allowed = useAllowed();
+      const pageBound = () => workbench?.isBusinessSession(props.sessionId) ?? false;
+      const bound = useSyncExternalStore(
+        workbench?.subscribe ?? noSubscription,
+        pageBound,
+        pageBound,
+      );
       const allowedRef = useRef(allowed);
       allowedRef.current = allowed;
       const state = props.useAgentPresetSeat((state) => state);
@@ -58,7 +70,7 @@ export function mountMenuAgentSelection(ctx: Context, useAllowed: () => Readonly
         [state, allowed],
       );
       const Component = source?.component as React.ComponentType<SeatProps> | undefined;
-      if (!Component) return null;
+      if (!Component || bound) return null;
       const useFilteredSeat: SeatProps['useAgentPresetSeat'] = (selector) => selector(filtered);
       return (
         <span style={{ display: 'contents' }} onClickCapture={() => void props.load()}>
@@ -66,7 +78,7 @@ export function mountMenuAgentSelection(ctx: Context, useAllowed: () => Readonly
             {...props}
             useAgentPresetSeat={useFilteredSeat}
             select={(id) =>
-              isMenuAgentVisible(id, allowedRef.current)
+              !pageBound() && isMenuAgentVisible(id, allowedRef.current)
                 ? props.select(id)
                 : Promise.resolve(undefined)
             }

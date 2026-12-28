@@ -267,6 +267,14 @@ export class WorkbenchController implements AgentWorkbench {
       ? selection
       : undefined;
   }
+  isBusinessSession(id: SessionId | undefined): boolean {
+    if (!id) return false;
+    for (const [page, selections] of this.associations) {
+      if (!this.documents.get(page)?.resourceId) continue;
+      for (const selection of selections.values()) if (selection.sessionId === id) return true;
+    }
+    return false;
+  }
   sessionForPage(page: MainPanelId): DocumentSession | undefined {
     return this.currentSelection(page);
   }

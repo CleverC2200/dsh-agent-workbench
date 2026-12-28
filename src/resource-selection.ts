@@ -128,6 +128,8 @@ export async function selectResource(
       status: response.status,
     });
   signal.throwIfAborted();
+  if (!id.startsWith('skill:') && resource.preset !== id)
+    throw Error('PAGE_AGENT_PRESET_NOT_ALLOWED');
   const { workspaceId, path } = workspace ?? (await host.workspace(cwd));
   signal.throwIfAborted();
   const sessionId = await host.create({ workspaceId, agentPreset: resource.preset });
