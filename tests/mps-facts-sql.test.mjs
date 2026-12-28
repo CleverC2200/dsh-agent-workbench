@@ -822,3 +822,44 @@ test('发货、库存及年度来源的同页计数不改变业务字段、筛�
     );
   }
 });
+
+test('工厂仓实绩按实际发货月含赠品，排除内部收货客户，保留池外、退货与缺量', (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE agents_dim_bas_warehouse_d (cust_code TEXT, active_flag TEXT, warehouse_classify TEXT);
+    INSERT INTO agents_dim_bas_warehouse_d VALUES
+      ('internal','Y','02'),('internal','Y','02'),('internal','Y','20'),('move','Y','01'),
+      ('external','Y','20'),('external','Y','20'),('external','N','02'),('','Y','01');
+    CREATE TABLE agents_scm_cust_deliv_daily_di (act_ship_date TEXT,order_month TEXT,plant_flag TEXT,
+      cust_code TEXT,material_code TEXT,act_dl_qty REAL,act_dl_qty_all REAL,belong_base TEXT DEFAULT '郑州',
+      material_name TEXT, product_categ_name TEXT, material_group_name TEXT);
+    INSERT INTO agents_scm_cust_deliv_daily_di
+      (act_ship_date,order_month,plant_flag,cust_code,material_code,act_dl_qty,act_dl_qty_all) VALUES
+      ('20261031','2026-11','工厂','external','A',300,300),
+      ('20261101','2026-10','工厂','external','A',10,12),
+      ('20261130','2026-12','工厂','external','A',-0.213,-0.213),
+      ('20261201','2026-11','工厂','external','A',400,400),
+      ('20261106','2026-11','工厂','internal','A',300,300),
+      ('20261106','2026-11','工厂','move','A',300,300),
+      ('20261106','2026-11','分仓','external','A',300,300),
+      ('20261106','2026-11','工厂转分仓','external','A',300,300),
+      ('20261106','2026-11','工厂',NULL,'OUT',95,95),
+      ('20261106','2026-11','工厂','','B',8,8),
+      ('20261106','2026-11','工厂','','B',2,NULL);
+    UPDATE agents_scm_cust_deliv_daily_di SET product_categ_name='粽子' WHERE material_code='OUT';
+  `);
+  const params = { month: '2026-11-01', next_month: '2026-12-01' };
+  const sql = (id) => db.prepare(config.queries[id].request.sql);
+  assert.equal(sql('facts.factory-actual.count').get(params).total, 3);
+  const detail = sql('facts.factory-actual');
+  const rows = detail.all({ ...params, gea_p98: 2, gea_p99: 0 });
+  assert.deepEqual(
+    rows.map((r) => [r.material_code, r.factory_qty, r.gift_qty]),
+    [
+      ['A', 11.787, 2],
+      ['B', null, null],
+    ],
+  );
+  assert.equal(detail.get({ ...params, gea_p98: 2, gea_p99: 2 }).factory_qty, 95);
+});

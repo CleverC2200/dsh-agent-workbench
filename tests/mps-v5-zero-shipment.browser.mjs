@@ -132,6 +132,16 @@ test('成功查询的缺日报和缺发货指标补0，近三天30件除3；重�
           [prefix + 'act_dl_qty_total']: 100,
           [prefix + 'act_dl_qty_all_total']: 100,
         }));
+      if (query.queryId.startsWith('facts.factory-actual'))
+        rows = ['KNOWN', 'MISSING'].map((material_code) => ({
+          belong_base: '郑州',
+          material_code,
+          material_name: '产品' + material_code,
+          product_categ_name: '水饺',
+          material_group_name: '组',
+          factory_qty: 100,
+          gift_qty: 0,
+        }));
       if (query.queryId.startsWith('facts.plan-quantity'))
         rows = ['KNOWN', 'MISSING'].map((material_code) => ({
           belong_base: '郑州',

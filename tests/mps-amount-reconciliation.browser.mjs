@@ -137,18 +137,12 @@ async function setup(t, extra = {}, { afterCutoff = false } = {}) {
     await selected.selectOption('2026-12');
   }
   await expect(selected).toHaveValue('2026-12');
-  await frame
-    .getByRole('region', { name: '销售提报', exact: true })
-    .getByRole('button', { name: '同步', exact: true })
-    .press('Enter');
-  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
-    /最终计划总金额：[0-9]/,
-  );
-  await expect(
-    frame
-      .getByRole('region', { name: '销售提报', exact: true })
-      .getByRole('button', { name: '同步', exact: true }),
-  ).toBeEnabled();
+  const sales = frame.getByRole('region', { name: '销售提报', exact: true });
+  const sync = sales.getByRole('button', { name: '同步', exact: true });
+  await expect(sync).toBeEnabled();
+  await sync.press('Enter');
+  await expect(sales).toContainText(/最终计划总金额：[0-9]/);
+  await expect(sync).toBeEnabled();
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   return { ...result, amounts: frame.getByRole('region', { name: '需求金额对比', exact: true }) };
 }

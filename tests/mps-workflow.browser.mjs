@@ -460,6 +460,23 @@ test('MPS basic inputs finish while navigating through shipment to processing an
           await pending;
         }
       }
+      if (query.queryId.startsWith('facts.factory-actual')) {
+        const result = emptySource(query);
+        result.rows = query.queryId.endsWith('.count')
+          ? [{ total: 1 }]
+          : [
+              {
+                belong_base: '郑州',
+                material_code: 'A',
+                material_name: '甲',
+                material_group_name: '系列',
+                product_categ_name: '饺子',
+                factory_qty: 123,
+                gift_qty: 3,
+              },
+            ];
+        return result;
+      }
       return emptySource(query);
     },
     { time: '2027-03-15T12:00:00+08:00' },
@@ -473,6 +490,14 @@ test('MPS basic inputs finish while navigating through shipment to processing an
   await expect.poll(() => countCalls).toBe(2);
   await workflowStep(frame, '需求确认');
   await expect(frame.getByRole('button', { name: '下载源值核对', exact: true })).toBeEnabled();
+  await expect(
+    frame
+      .getByRole('region', { name: '大类基础指标源值核对' })
+      .locator('tbody tr')
+      .first()
+      .locator('td')
+      .nth(1),
+  ).toHaveText('123');
   assert.equal(countCalls, 2);
 });
 

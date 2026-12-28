@@ -27,28 +27,31 @@ async function fixture(t, { failEvents = false, sql } = {}) {
     if (input.operation === 'context') contexts.push(input.parameters);
     if (input.operation === 'events' && failEvents)
       return route.fulfill({ status: 400, json: { error: 'PAGE_SESSION_EXPIRED' } });
-    if (input.operation === 'sql' && sql) {
-      const failure = await sql(input.parameters);
-      if (failure) return route.fulfill({ status: 400, json: { error: failure } });
-    }
-    if (input.operation === 'sql')
+    if (input.operation === 'sql') {
+      const { queryId } = input.parameters;
+      const response = await sql?.(input.parameters);
+      if (typeof response === 'string')
+        return route.fulfill({ status: 400, json: { error: response } });
+      const rows =
+        response ??
+        (queryId === 'products.period'
+          ? [{ month: null }]
+          : queryId.endsWith('.count')
+            ? [{ total: 0 }]
+            : []);
       return route.fulfill({
         json: {
-          rows:
-            input.parameters.queryId === 'products.period'
-              ? [{ month: null }]
-              : input.parameters.queryId.endsWith('.count')
-                ? [{ total: 0 }]
-                : [],
-          returnedColumns: config.queries[input.parameters.queryId].columns,
+          rows,
+          returnedColumns: config.queries[queryId].columns,
           configVersion: 'v1',
-          totalRowCount: input.parameters.queryId === 'products.period' ? 1 : 0,
+          totalRowCount: queryId.endsWith('.count') ? rows[0].total : rows.length,
           offset: 0,
           hasMorePages: false,
           dataStatus: 'ok',
           warnings: [],
         },
       });
+    }
     await route.fulfill({
       json:
         input.operation === 'open'
@@ -235,18 +238,36 @@ test('上一财年发运占比失败后可从待处理来源重试并采用新�
 });
 
 for (const rejected of ['facts.plan-quantity.count', 'facts.plan-quantity.calculation.atomic'])
-  test(`历史服务暂不可用只补读一次，数据库拒绝计划量时保留原错误 ${rejected}`, async (t) => {
+  test(`工厂仓实绩服务暂不可用只补读一次，数据库拒绝计划量时保留原错误 ${rejected}`, async (t) => {
     let month;
-    let history = 0;
+    let actualAttempts = 0;
     let plans = 0;
     const { frame } = await fixture(t, {
       sql: async ({ queryId, parameters }) => {
         if (queryId === rejected) month ??= parameters.month;
-        if (queryId === 'facts.history.calculation.months') month ??= parameters.start;
-        if (!month || parameters.month !== month || !['facts.history', rejected].includes(queryId))
+        if (queryId === 'facts.factory-actual.count') {
+          month ??= parameters.month;
+          if (parameters.month === month) return [{ total: 1 }];
+        }
+        if (
+          !month ||
+          parameters.month !== month ||
+          !['facts.factory-actual', rejected].includes(queryId)
+        )
           return;
-        if (queryId === 'facts.history') {
-          if (++history === 1) return 'CUBE_UNAVAILABLE';
+        if (queryId === 'facts.factory-actual') {
+          if (++actualAttempts === 1) return 'CUBE_UNAVAILABLE';
+          return [
+            {
+              belong_base: '郑州',
+              material_code: 'A',
+              material_name: '产品A',
+              product_categ_name: '水饺',
+              material_group_name: '组',
+              factory_qty: 100,
+              gift_qty: 0,
+            },
+          ];
         } else {
           plans++;
           return 'DATABASE_QUERY_REJECTED';
@@ -255,6 +276,6 @@ for (const rejected of ['facts.plan-quantity.count', 'facts.plan-quantity.calcul
     });
     const progress = frame.getByRole('region', { name: '数据加载进度' });
     await expect(progress.getByRole('button', { name: '重试近三月实绩与计划' })).toBeEnabled();
-    assert.equal(history, 2);
+    assert.equal(actualAttempts, 2);
     assert.equal(plans, 1);
   });
