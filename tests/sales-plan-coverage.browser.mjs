@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { monthlyExportChecks } from './helpers/monthly-export-checks.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { build } from 'esbuild';
@@ -52,17 +53,19 @@ function App(){
     const records=[{periodId:'period',periodMonth:'2026-10',planTypeCode:'Y',status:'OPEN'},{periodId:'empty',periodMonth:'2027-01',planTypeCode:'Y',status:'OPEN'}].filter(p=>!q.periodMonth||p.periodMonth===q.periodMonth);
     return {records,total:records.length,size:100,current:1,pages:1}
   }},
-  list:{invoke:async(q)=>{const records=q?.periodId==='empty'||q?.orderType==='Z'?[]:q?.status===undefined?rows:rows.filter(row=>row.status===q.status);return {records,total:records.length,size:q?.pageSize??200,current:q?.pageNo??1,pages:records.length?1:0}}},
+  list:{invoke:async(q)=>{if(q.forReport)window.exportProbe?.('list',q.orderType);const records=q?.periodId==='empty'||q?.orderType==='Z'?[]:q?.status===undefined?rows:rows.filter(row=>row.status===q.status);return {records,total:records.length,size:q?.pageSize??200,current:q?.pageNo??1,pages:records.length?1:0}}},
   detail:{invoke:async({planId})=>{window.coverageCalls.detail.push(planId);return detailFor(rows.find(row=>row.planId===planId));}},
   draft:{invoke:async(query)=>{window.coverageCalls.draft++;if(query.draft){window.coverageCalls.draftWrite++;window.localDrafts[query.versionId]=query.draft;}return {draft:window.localDrafts[query.versionId]??null}}},
   versions:{invoke:async()=>[]},logs:{invoke:async()=>[]},compare:{invoke:async()=>[]},
   skuQuotes:{invoke:async({skuCodes})=>skuCodes.filter(code=>code==='10004778').map(skuCode=>({skuCode,skuName:'新增测试商品',productCategName:'汤圆',price:localStorage.getItem('coverage-latest-price')??'295.00'}))},
   reportFacts:{invoke:async({planId,versionId,resolveAreaName})=>{
+    window.exportProbe?.('facts',versionId);
     if(window.exportBehavior==='restricted'&&versionId==='v2')throw Object.assign(Error('ROW_SCOPE_DENIED'),{name:'BackendHttpError',status:502,code:'ROW_SCOPE_DENIED'});
     return {planId,versionId,month:'2026-10',...(resolveAreaName?{fallbackAreaName:'补查大区'}:{}),rows:window.exportBehavior==='unread-facts'?[]:[sku(versionId).skuCode,...(window.exportBehavior==='added-at-province'?['10004778']:[])].map(skuCode=>({skuCode,grading:'FACTORY_WH',inventoryOrganization:versionId==='v1'?'补查库存组织':'总部库存',customerType:'经销商',customerGroup:'组',materialGroupCode:'0001',materialGroupName:'组'}))};
   }},
   versionSkus:{invoke:async({versionId,signal})=>{
    signal?.throwIfAborted();window.coverageCalls.sku.push({versionId,mode});
+   window.exportProbe?.('details',versionId);
    const behavior=window.exportBehavior;
    if(behavior!=='normal'){
     const read={versionId,behavior,aborted:false};window.exportReads.push(read);
@@ -196,6 +199,8 @@ async function openWorkbench(
   );
   return { page, pageErrors, externalRequests: () => externalRequests };
 }
+
+monthlyExportChecks(openWorkbench);
 
 test(
   'batch approval uses each current node and identifies unauthorized plans before confirmation',
