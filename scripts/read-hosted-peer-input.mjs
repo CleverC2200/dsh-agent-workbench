@@ -18,7 +18,10 @@ try {
   )
     throw Error('CANDIDATE_SCOPE_REQUIRED: registered same-repository read-only event');
   const event = process.env.GITHUB_EVENT_NAME;
-  if (!['push', 'pull_request', 'workflow_dispatch'].includes(event))
+  if (
+    !['push', 'pull_request', 'workflow_dispatch'].includes(event) &&
+    !(event === 'schedule' && repo === 'dsh-agent-workbench')
+  )
     throw Error('CANDIDATE_SCOPE_REQUIRED: supported source event');
   const expected = process.env.QUALITY_EXPECTED_SHA;
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();

@@ -11,42 +11,39 @@ const scripts =
   (await readFile(new URL('window.js', dir), 'utf8'));
 const flush = () => new Promise((r) => setImmediate(r));
 test('price card lists known missing SKUs and distinct maintenance, defer and process actions', () => {
-  const text = JSON.stringify(
-    salesConfirmationCard(
-      {
-        orderNo: 'DMS1',
-        rate: 95,
-        priceStatus: 'PARTIAL',
-        lines: [
-          { sku: '1000233', priceStatus: 'PRICE_MISSING' },
-          { sku: '1000234', priceStatus: 'PRICE_MISSING' },
-          { sku: 'READY1', priceStatus: 'READY', unitPrice: 10 },
-        ],
-      },
-      { entryUrl: 'https://example.invalid/entry?reference=abc' },
-    ),
-  );
-  for (const value of [
-    '价格已维护',
-    'SKU：1000233 没价格',
-    'SKU：1000234 没价格',
-    '%26view%3Dprice',
-    '订单处理',
-    '暂缓发货',
-  ])
-    assert.ok(text.includes(value), value);
-  assert.doesNotMatch(text, /READY1 没价格/);
-  const blocked = JSON.stringify(
-    salesConfirmationCard({
+  const card = salesConfirmationCard(
+    {
       orderNo: 'DMS1',
       rate: 95,
       priceStatus: 'PARTIAL',
-      notice: 'SAP查价提示客户冻结，请联系业务核实',
-      lines: [{ sku: 'A', priceStatus: 'SAP_PRICE_CUSTOMER_BLOCKED' }],
-    }),
+      lines: [
+        { sku: '1000233', priceStatus: 'PRICE_MISSING' },
+        { sku: '1000234', priceStatus: 'PRICE_MISSING' },
+        { sku: 'READY1', priceStatus: 'READY', unitPrice: 10 },
+      ],
+    },
+    { entryUrl: 'https://example.invalid/entry?reference=abc' },
   );
-  assert.match(blocked, /客户冻结/);
-  assert.doesNotMatch(blocked, /没价格/);
+  assert.deepEqual(card.body.elements[0].text.content.split('\n'), [
+    'SAP未返回该商品的价格，请联系业务核实。',
+    'SKU：1000233',
+    'SKU：1000234',
+  ]);
+  const text = JSON.stringify(card);
+  for (const value of ['价格已维护', '%26view%3Dprice', '订单处理', '暂缓发货'])
+    assert.ok(text.includes(value), value);
+  assert.doesNotMatch(text, /READY1/);
+  const blocked = salesConfirmationCard({
+    orderNo: 'DMS1',
+    rate: 95,
+    priceStatus: 'PARTIAL',
+    lines: [{ sku: 'A', priceStatus: 'SAP_PRICE_CUSTOMER_BLOCKED' }],
+  });
+  assert.equal(
+    blocked.body.elements[0].text.content,
+    'SAP查价提示客户冻结，请联系业务核实\nSKU：A',
+  );
+  assert.doesNotMatch(JSON.stringify(blocked), /没价格|SAP未返回该商品的价格/);
 });
 async function fixture({ ready = true, preview = false, canAct = true } = {}) {
   const dom = new JSDOM(html, {

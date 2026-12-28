@@ -1,7 +1,9 @@
 name: candidate-joint-quality
-run-name: "${{ github.event_name == 'workflow_dispatch' && 'Joint frozen three-repository quality' || 'Source event quality' }} — ${{ github.sha }}"
+run-name: "${{ github.event_name == 'schedule' && 'Weekly Workbench full regression' || 'Joint frozen three-repository quality' }} — ${{ github.sha }}"
 
 on:
+  schedule:
+    - cron: '17 19 * * 6'
   workflow_dispatch:
     inputs:
       gea_sha:
@@ -26,6 +28,7 @@ concurrency:
 
 jobs:
   candidate-scope:
+    if: github.event_name != 'schedule' || vars.WORKBENCH_WEEKLY_REGRESSION == 'true'
     runs-on: ubuntu-latest
     env:
       QUALITY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -296,7 +299,7 @@ jobs:
 
   candidate-quality:
     name: joint-quality
-    if: always()
+    if: always() && (github.event_name != 'schedule' || vars.WORKBENCH_WEEKLY_REGRESSION == 'true')
     needs: [candidate-scope, gates, dependency-review]
     runs-on: ubuntu-latest
     steps:

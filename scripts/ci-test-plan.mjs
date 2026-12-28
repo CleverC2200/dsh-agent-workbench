@@ -453,10 +453,13 @@ export function selectCiTests({
   repo,
   base,
   testOwners = {},
+  fullRegression = false,
   sourceOnly = false,
   workingTree = false,
   root = repositories.find((entry) => entry.repo === repo)?.path,
 }) {
+  if (fullRegression && (sourceOnly || repo !== 'dsh-agent-workbench'))
+    throw Error('CI_TEST_FULL_REGRESSION_REQUIRES_WORKBENCH_GROUP');
   if (workingTree && !sourceOnly) throw Error('CI_TEST_WORKING_TREE_SOURCE_ONLY');
   if (!root || !/^[a-f0-9]{40}$/.test(base ?? ''))
     throw Error('CI_TEST_BASE_REQUIRED: explicit full base commit');
@@ -594,6 +597,7 @@ export function selectCiTests({
       file,
     ) && !/(?:^|\/)(?:prompts?|skills?|presets?|resources?)(?:\/|\.|$)/i.test(file);
   const docsOnly =
+    !fullRegression &&
     changes.length > 0 &&
     changes.every((change) => ordinaryDocument(change.file)) &&
     ![...known].some(
@@ -702,6 +706,7 @@ export function selectCiTests({
       ).size,
     };
   }
+  if (fullRegression) for (const file of pool) selected.add(directFile(file));
   const files = [...selected].sort();
   const profileEntry = repositories.find((entry) => entry.repo === 'dsh-gea-plugin');
   const runtimeFiles =
@@ -760,7 +765,11 @@ export function selectCiTests({
   const browser = browserFiles.length > 0;
   return {
     schemaVersion: 1,
-    mode: sourceOnly ? 'source-affected' : 'required-and-affected',
+    mode: fullRegression
+      ? 'full-regression'
+      : sourceOnly
+        ? 'source-affected'
+        : 'required-and-affected',
     ...(workingTree ? { workingTree: true } : {}),
     applicability,
     repo,
@@ -796,6 +805,6 @@ export function selectCiTests({
       sourceWindow ||
       preparedFiles.some((file) => reaches(resolve(root, file), sdkDependency)),
     upstreams: !sourceOnly || runtime || preparedFiles.length ? 'artifacts' : 'source-links',
-    fullSuite: 'not-run',
+    fullSuite: fullRegression ? 'planned' : 'not-run',
   };
 }

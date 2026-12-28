@@ -169,6 +169,28 @@ test('hosted workflow uses actual event, full history, read-only peers and same 
   assert.ok(scripts['test:browser']);
 });
 
+test('only the joint workflow can schedule an opt-in weekly regression', () => {
+  const workflows = ['quality', 'compatibility', 'source-quality'].map(
+    (name) => '.github/workflows/' + name + '.yml',
+  );
+  const scheduled = workflows.filter((path) => /^  schedule:/m.test(readFileSync(path, 'utf8')));
+  assert.deepEqual(scheduled, ['.github/workflows/quality.yml']);
+  const workflow = readFileSync(scheduled[0], 'utf8');
+  assert.deepEqual(
+    [...workflow.matchAll(/- cron: (.*)/g)].map((match) => match[1]),
+    ["'17 19 * * 6'"],
+  );
+  const enabled = "github.event_name != 'schedule' || vars.WORKBENCH_WEEKLY_REGRESSION == 'true'";
+  assert.ok(workflow.includes('candidate-scope:\n    if: ' + enabled));
+  assert.ok(workflow.includes('if: always() && (' + enabled + ')'));
+  assert.doesNotMatch(workflow, /^  (?:push|pull_request):/m);
+  assert.ok(
+    workflow.includes(
+      "github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref",
+    ),
+  );
+});
+
 test('candidate execution cannot use an ambient input without an explicit --input', () => {
   const result = run(['--final-group-sha256', 'a'.repeat(64)], {
     QUALITY_CANDIDATE: '/ambient/candidate-input.json',
@@ -229,6 +251,13 @@ test('standalone full commands retain their union while CI runs required and aff
   );
   assert.deepEqual([...new Set(after)].sort(), [...new Set(before)].sort());
   assert.equal(after.length, new Set(after).size, 'each test file runs once');
+  const policy = JSON.parse(readFileSync('scripts/ci-test-policy.json'));
+  const pool = new Set(policy.tests.flatMap((pattern) => globSync(pattern)));
+  assert.deepEqual(
+    after.filter((file) => !pool.has(file)),
+    [],
+    'weekly pool covers standalone suites',
+  );
   assert.ok(after.includes('scripts/run-quality-checks.test.mjs'));
   assert.ok(after.some((file) => file.startsWith('business/inventory-apsplan/source/tests/data/')));
   assert.ok(after.some((file) => file.endsWith('.browser.mjs')));

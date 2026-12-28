@@ -85,50 +85,86 @@ test('successful credit returns to order processing while unavailable credit kee
     }
   }
 });
-test('window posts current task version with CSRF and reloads after verified credit', async () => {
+async function creditWindow(t, receipt) {
   const dom = new JSDOM(html, {
     runScripts: 'outside-only',
     url: 'https://local.invalid/gea-boot/ai/order-fulfillment/confirmation/window/task?view=credit',
   });
-  let captured,
-    reads = 0;
-  const calls = [];
-  const data = {
-    status: 'pending',
-    csrf: 'csrf',
-    version: 'v1',
-    permissions: { canAct: true },
-    snapshot: {},
-    editor: {},
-  };
+  const close = dom.window.close.bind(dom.window);
+  t.after(close);
+  const closes = t.mock.method(dom.window, 'close', () => {});
+  const requests = [];
+  let state;
   dom.window.OrderShortageEditor = {
-    mount: (_, state) => {
-      captured = state;
+    mount: (_, next) => {
+      state = next;
     },
   };
   dom.window.fetch = async (url, options) => {
-    calls.push({ url: String(url), options });
+    requests.push({ url: String(url), options });
     return {
       ok: true,
       json: async () =>
         options?.method === 'POST'
-          ? { ready: true, version: 'v2' }
-          : { ...data, version: ++reads === 1 ? 'v1' : 'v2' },
+          ? receipt
+          : {
+              status: 'pending',
+              csrf: 'csrf',
+              version: 'v1',
+              permissions: { canAct: true },
+              snapshot: { credit: { status: 'insufficient' } },
+              editor: { editable: true },
+            },
     };
   };
-  try {
-    dom.window.eval(script);
-    await turn();
-    await turn();
-    assert.equal(typeof captured.onCreditRecheck, 'function');
-    await captured.onCreditRecheck();
-    const post = calls.find((call) => call.options?.method === 'POST');
-    assert.match(post.url, /\/credit-recheck$/);
-    assert.equal(post.options.headers['X-CSRF-Token'], 'csrf');
-    assert.deepEqual(JSON.parse(post.options.body), { expectedVersion: 'v1' });
-    assert.equal(captured.view, 'process');
-    assert.equal(captured.version, 'v2');
-  } finally {
-    dom.window.close();
-  }
+  dom.window.eval(script);
+  await turn();
+  return { state: () => state, requests, closes, location: dom.window.location };
+}
+
+test('verified and processed credit opens read-only details and closes without resubmitting', async (t) => {
+  const { state, requests, closes, location } = await creditWindow(t, {
+    ready: true,
+    processed: true,
+    status: 'resolved',
+    version: 'v2',
+    credit: { status: 'sufficient' },
+  });
+  const recheck = state().onCreditRecheck;
+  await recheck();
+  await recheck();
+  assert.equal(requests.length, 2);
+  const post = requests[1];
+  assert.match(post.url, /\/credit-recheck$/);
+  assert.equal(post.options.method, 'POST');
+  assert.equal(post.options.headers['X-CSRF-Token'], 'csrf');
+  assert.deepEqual(JSON.parse(post.options.body), { expectedVersion: 'v1' });
+  assert.equal(state().version, 'v2');
+  assert.equal(state().status, 'resolved');
+  assert.equal(state().permissions.canAct, false);
+  assert.equal(state().editor.editable, false);
+  assert.equal(state().view, 'details');
+  assert.equal(location.search, '?view=details');
+  assert.equal(closes.mock.callCount(), 1);
 });
+
+for (const receipt of [
+  {},
+  { processed: true, status: 'pending' },
+  { processed: false, status: 'resolved' },
+]) {
+  test(
+    'ready credit without confirmed processing stays open: ' + JSON.stringify(receipt),
+    async (t) => {
+      const { state, closes, location } = await creditWindow(t, {
+        ready: true,
+        version: 'v2',
+        ...receipt,
+      });
+      await assert.rejects(state().onCreditRecheck(), /处理结果尚未确认/);
+      assert.equal(closes.mock.callCount(), 0);
+      assert.equal(state().status, 'pending');
+      assert.equal(location.search, '?view=credit');
+    },
+  );
+}
