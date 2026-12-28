@@ -1,4 +1,8 @@
-import { createConnectionTrace, type ConnectionReporter } from './page-connection-log.ts';
+import {
+  connectionMessage,
+  createConnectionTrace,
+  type ConnectionReporter,
+} from './page-connection-log.ts';
 import { createBusinessPageConnection } from './business-page-connection.ts';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
@@ -155,7 +159,7 @@ export function usePageSessionCoordination({
     } catch (failure: unknown) {
       if (!signal.aborted) {
         connection?.session.failed(failure);
-        setError(failure instanceof Error ? failure.message : String(failure));
+        setError(connectionMessage(failure));
       }
     } finally {
       if (pending.current === flight) {
@@ -177,7 +181,7 @@ export function usePageSessionCoordination({
     )
       throw Error(t('pageChanged'));
     const { interpreters: choices, ...projection } = selected;
-    if (choices)
+    if (choices && projection.preset === page.resourceId)
       setInterpreters(
         resourceRows.current.filter(
           (row) =>
@@ -223,12 +227,10 @@ export function usePageSessionCoordination({
     identityReady,
     selection,
   ]);
-  const interpreter =
-    interpreters.find((row) => row.id === selection?.preset)?.id ?? page.resourceId;
   const connect = async (
     cwd?: string,
     ownerSignal?: AbortSignal,
-    interpreterId: string | null | undefined = interpreter,
+    interpreterId: string | null | undefined = page.resourceId,
     reuse = true,
   ) => {
     if (!ownerSignal) preparation.current?.abort();
@@ -262,8 +264,8 @@ export function usePageSessionCoordination({
         cached = selection;
       if (cached)
         await host.open(cached.sessionId, undefined, signal, (selected) => {
-          if (selected.preset !== cached.preset || selected.cwd !== directory)
-            throw Error('PAGE_SESSION_RECOVERY_MISMATCH');
+          if (selected.cwd !== directory) throw Error('PAGE_SESSION_RECOVERY_MISMATCH');
+          if (selected.preset !== cached.preset) throw Error('PAGE_SESSION_PRESET_UNAVAILABLE');
           associate(selected, signal);
         });
       else {
@@ -381,7 +383,7 @@ export function usePageSessionCoordination({
     })().catch((failure) => {
       if (!controller.signal.aborted) {
         connection?.session.failed(failure);
-        setError(failure instanceof Error ? failure.message : String(failure));
+        setError(connectionMessage(failure));
       }
     });
     return () => {
@@ -410,7 +412,10 @@ export function usePageSessionCoordination({
     setError,
     interpreters,
     associateCurrent,
-    selectInterpreter: (id: string) => connect(undefined, undefined, id),
+    selectInterpreter: (id: string) => {
+      if (!interpreters.some((row) => row.id === id)) return Promise.resolve();
+      return connect(undefined, undefined, id);
+    },
     connectionRetry,
     pageLink: connection?.link,
     reconnectConversation: () => {
@@ -419,9 +424,10 @@ export function usePageSessionCoordination({
       setReconnectAttempt((value) => value + 1);
     },
     newConversation: () => {
+      if (!active || pending.current) return;
       workbench.cancelHistory();
       return page.resourceId
-        ? connect(undefined, undefined, interpreter, false)
+        ? connect(undefined, undefined, page.resourceId, false)
         : newPlainConversation();
     },
   };

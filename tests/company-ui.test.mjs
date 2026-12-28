@@ -3334,3 +3334,54 @@ test('restored page waits for its actual Core catalogue member before borrowing 
   await React.act(async () => root.render(null));
   assert.deepEqual(released, ['session-one']);
 });
+
+test('a page-bound session cannot change its preset from a stale global picker, ordinary chats stay selectable', async (t) => {
+  const mounted = await mountedDom(t);
+  let select;
+  const result = fixture(undefined, undefined, {
+    presetSeat: (props) => {
+      select = props.select;
+      return React.createElement('div', { 'data-picker': 'active' });
+    },
+  });
+  const { workbench } = result;
+  const Picker = result.entries.find(
+    (e) => e.options.name === 'conversation.hero.agentPreset' && e.options.priority === -20,
+  ).component;
+  const changed = [];
+  const render = async (sessionId) =>
+    React.act(async () =>
+      mounted.root.render(
+        React.createElement(Picker, {
+          sessionId,
+          useAgentPresetSeat: (fn) => fn({ options: [{ id: 'standard' }] }),
+          select: async (id) => {
+            changed.push(id);
+          },
+        }),
+      ),
+    );
+  const page = {
+    id: 'inventory-apsplan',
+    kind: 'html',
+    resourceId: 'gea-html-inventory-apsplan',
+    src: '/aps',
+  };
+  workbench.registerFrame(page);
+  await render('business');
+  const oldSelect = select;
+  await React.act(async () =>
+    workbench.associateSession(page.id, {
+      sessionId: 'business',
+      preset: page.resourceId,
+      ownerScope: 'scope',
+    }),
+  );
+  assert.equal(document.querySelector('[data-picker]'), null);
+  await oldSelect('standard');
+  assert.deepEqual(changed, []);
+  await render('ordinary');
+  assert.ok(document.querySelector('[data-picker]'));
+  await select('standard');
+  assert.deepEqual(changed, ['standard']);
+});

@@ -44,6 +44,8 @@ export const inject = [
 ];
 const zh = {
   viewUnavailable: '业务页面连接失败，请核对登录和权限后重试。',
+  restorePageAgent: '恢复默认智能体',
+  pageAgentMismatch: '此对话的智能体不适用于当前页面。恢复时将新建对话，原对话和草稿会保留。',
   reconnectConversation: '重连对话',
   conversationDisconnected: '对话未连接，请重试。',
   pageReconnect: '重新连接页面能力',
@@ -68,6 +70,9 @@ const zh = {
 };
 const en = {
   viewUnavailable: 'Unable to open the page. Check sign-in and permissions before retrying.',
+  restorePageAgent: 'Restore default agent',
+  pageAgentMismatch:
+    'This chat uses an incompatible agent. Restoring opens a new chat and keeps the original chat and draft.',
   reconnectConversation: 'Reconnect chat',
   conversationDisconnected: 'Chat is disconnected. Please retry.',
   pageReconnect: 'Reconnect page',

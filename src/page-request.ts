@@ -42,19 +42,26 @@ export function createPageRequest(fetcher?: typeof fetch) {
         body: JSON.stringify({ operation, ...input }),
         signal,
       });
-      if (!response.ok && transientConnectionResponse(response)) {
+      if (!response.ok) {
         const value = await response.json().catch(() => null);
-        throw Object.assign(Error(value?.error ?? 'PAGE_REQUEST_FAILED'), {
-          temporaryConnection: true,
-          status: response.status,
-        });
+        const temporary = transientConnectionResponse(response);
+        if (!temporary && operation !== 'open' && operation !== 'open-view')
+          signal.throwIfAborted();
+        throw Object.assign(
+          Error(
+            value?.error ??
+              response.headers?.get('X-Workbench-Connection-Error') ??
+              'PAGE_REQUEST_FAILED',
+          ),
+          {
+            code: value?.code,
+            ...(temporary ? { temporaryConnection: true } : {}),
+            status: response.status,
+          },
+        );
       }
       const value = await response.json();
       if (operation !== 'open' && operation !== 'open-view') signal.throwIfAborted();
-      if (!response.ok)
-        throw Object.assign(Error(value.error ?? 'PAGE_REQUEST_FAILED'), {
-          status: response.status,
-        });
       return value;
     };
     return operation === 'sql' ||
