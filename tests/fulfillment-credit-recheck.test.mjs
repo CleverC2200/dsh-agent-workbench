@@ -150,19 +150,22 @@ test('verified and processed credit opens read-only details and closes without r
 
 for (const receipt of [
   {},
+  { status: 'resolved' },
   { processed: true, status: 'pending' },
   { processed: false, status: 'resolved' },
 ]) {
   test(
     'ready credit without confirmed processing stays open: ' + JSON.stringify(receipt),
     async (t) => {
-      const { state, closes, location } = await creditWindow(t, {
+      const { state, requests, closes, location } = await creditWindow(t, {
         ready: true,
         version: 'v2',
         ...receipt,
       });
       await assert.rejects(state().onCreditRecheck(), /处理结果尚未确认/);
+      assert.equal(requests.length, 2);
       assert.equal(closes.mock.callCount(), 0);
+      assert.equal(state().view, 'credit');
       assert.equal(state().status, 'pending');
       assert.equal(location.search, '?view=credit');
     },

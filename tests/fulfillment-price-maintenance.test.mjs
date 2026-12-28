@@ -11,6 +11,7 @@ const scripts =
   (await readFile(new URL('window.js', dir), 'utf8'));
 const flush = () => new Promise((r) => setImmediate(r));
 test('price card lists known missing SKUs and distinct maintenance, defer and process actions', () => {
+  const entryUrl = 'https://example.invalid/entry?reference=abc';
   const card = salesConfirmationCard(
     {
       orderNo: 'DMS1',
@@ -22,17 +23,27 @@ test('price card lists known missing SKUs and distinct maintenance, defer and pr
         { sku: 'READY1', priceStatus: 'READY', unitPrice: 10 },
       ],
     },
-    { entryUrl: 'https://example.invalid/entry?reference=abc' },
+    { entryUrl },
   );
   assert.deepEqual(card.body.elements[0].text.content.split('\n'), [
     'SAP未返回该商品的价格，请联系业务核实。',
     'SKU：1000233',
     'SKU：1000234',
   ]);
-  const text = JSON.stringify(card);
-  for (const value of ['价格已维护', '%26view%3Dprice', '订单处理', '暂缓发货'])
-    assert.ok(text.includes(value), value);
-  assert.doesNotMatch(text, /READY1/);
+  const buttons = card.body.elements[1].columns[1].elements;
+  const views = { 价格已维护: 'price', 暂缓发货: 'defer', 订单处理: 'process' };
+  assert.equal(buttons.length, Object.keys(views).length);
+  for (const [label, view] of Object.entries(views)) {
+    const button = buttons.find((item) => item.text.content === label);
+    assert.ok(button, label);
+    const link = new URL(button.behaviors[0].default_url);
+    assert.equal(link.origin, 'https://applink.feishu.cn', label);
+    const target = new URL(link.searchParams.get('url'));
+    assert.deepEqual(target.searchParams.getAll('view'), [view], label);
+    target.searchParams.delete('view');
+    assert.equal(target.href, entryUrl, label);
+  }
+  assert.doesNotMatch(JSON.stringify(card), /READY1/);
   const blocked = salesConfirmationCard({
     orderNo: 'DMS1',
     rate: 95,

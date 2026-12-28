@@ -51,8 +51,12 @@ document.querySelector('#openSales').onclick=()=>ui.open({orderNo:'LOCAL-ORDER',
   await expect(save).toBeEnabled();
   await expect(save).toHaveAttribute('type', 'button');
   await expect(frame.locator('#writes')).toHaveText('0');
-  await frame.getByRole('checkbox', { name: '同单后续变化按间隔合并' }).check();
-  await frame.getByRole('checkbox', { name: '未确认订单定时提醒' }).check();
+  const mergeUpdates = frame.getByRole('checkbox', { name: '同单后续变化按间隔合并' });
+  const reminders = frame.getByRole('checkbox', { name: '未确认订单定时提醒' });
+  await expect(mergeUpdates).not.toBeChecked();
+  await expect(reminders).not.toBeChecked();
+  await mergeUpdates.check();
+  await reminders.check();
   const minutes = frame.getByRole('spinbutton', { name: '同单更新间隔分钟' });
   const hours = frame.getByRole('spinbutton', { name: '提醒间隔小时' });
   await minutes.fill('17');
@@ -62,8 +66,8 @@ document.querySelector('#openSales').onclick=()=>ui.open({orderNo:'LOCAL-ORDER',
   await expect(frame.locator('#writes')).toHaveText('1');
   await frame.getByRole('button', { name: '返回', exact: true }).click();
   await frame.getByRole('button', { name: '推送设置', exact: true }).click();
-  await expect(frame.getByRole('checkbox', { name: '同单后续变化按间隔合并' })).toBeChecked();
-  await expect(frame.getByRole('checkbox', { name: '未确认订单定时提醒' })).toBeChecked();
+  await expect(mergeUpdates).toBeChecked();
+  await expect(reminders).toBeChecked();
   await expect(minutes).toHaveValue('17');
   await expect(hours).toHaveValue('6');
   await expect(frame.locator('#writes')).toHaveText('1');

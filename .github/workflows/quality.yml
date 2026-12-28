@@ -6,6 +6,11 @@ on:
     - cron: '17 19 * * 6'
   workflow_dispatch:
     inputs:
+      sales_export:
+        description: Signal the isolated monthly export check for this source group
+        required: false
+        type: boolean
+        default: false
       gea_sha:
         description: Frozen GEA full commit
         required: true
@@ -72,6 +77,9 @@ jobs:
           QUALITY_GROUP_WORKBENCH: ${{ inputs.workbench_sha }}
           QUALITY_GROUP_MANAGE: ${{ inputs.manage_sha }}
         run: node scripts/read-hosted-peer-input.mjs --repo dsh-agent-workbench
+      - name: Sales export ${{ steps.group.outputs.group-id }}
+        if: inputs.sales_export && github.ref == 'refs/heads/main' && github.run_attempt == 1
+        run: node --check tests/helpers/monthly-export-checks.mjs
       - name: Require explicit peer contents-read credential
         env:
           PEER_READ_TOKEN: ${{ secrets.PLUGIN_SPLIT_READ_TOKEN }}
