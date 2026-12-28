@@ -203,40 +203,44 @@ export function mountCompanyUI(
     ids: ReadonlySet<string>;
   } = { scope: null, provider: undefined, ids: new Set() };
   const menuListeners = new Set<() => void>();
-  mountMenuAgentSelection(ctx, () => {
-    const authority = useSyncExternalStore(
-      subscribeAccount,
-      () => account,
-      () => account,
-    );
-    const identity = useSyncExternalStore(
-      authority?.subscribe ?? noSubscribe,
-      authority?.getSnapshot ?? (() => unavailableAccount),
-      authority?.getSnapshot ?? (() => unavailableAccount),
-    );
-    const provider = useSyncExternalStore(
-      subscribeNavigation,
-      () => businessNavigation,
-      () => businessNavigation,
-    );
-    const menu = useSyncExternalStore(
-      (listener) => {
-        menuListeners.add(listener);
-        return () => {
-          menuListeners.delete(listener);
-        };
-      },
-      () => menuPresets,
-      () => menuPresets,
-    );
-    return identity.state === 'confirmed' &&
-      !identity.error &&
-      identity.status?.authenticated &&
-      identity.scope === menu.scope &&
-      provider === menu.provider
-      ? menu.ids
-      : new Set<string>();
-  });
+  mountMenuAgentSelection(
+    ctx,
+    () => {
+      const authority = useSyncExternalStore(
+        subscribeAccount,
+        () => account,
+        () => account,
+      );
+      const identity = useSyncExternalStore(
+        authority?.subscribe ?? noSubscribe,
+        authority?.getSnapshot ?? (() => unavailableAccount),
+        authority?.getSnapshot ?? (() => unavailableAccount),
+      );
+      const provider = useSyncExternalStore(
+        subscribeNavigation,
+        () => businessNavigation,
+        () => businessNavigation,
+      );
+      const menu = useSyncExternalStore(
+        (listener) => {
+          menuListeners.add(listener);
+          return () => {
+            menuListeners.delete(listener);
+          };
+        },
+        () => menuPresets,
+        () => menuPresets,
+      );
+      return identity.state === 'confirmed' &&
+        !identity.error &&
+        identity.status?.authenticated &&
+        identity.scope === menu.scope &&
+        provider === menu.provider
+        ? menu.ids
+        : new Set<string>();
+    },
+    workbench,
+  );
   const pageSessions = createPageSessionNavigation({
     workbench,
     restore: restorePageSession,

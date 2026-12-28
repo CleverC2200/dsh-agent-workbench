@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { glob } from 'node:fs/promises';
 import { delimiter } from 'node:path';
 import { build } from 'esbuild';
 import { readFile } from './helpers/prepared-assets.mjs';
@@ -14,7 +15,7 @@ import {createRoot} from 'react-dom/client';
 import {mountFramePresentation} from './src/frame-presenter.tsx';
 import {WorkbenchController} from './src/workbench.ts';
 const effects=[],themeListeners=new Set(),sessionListeners=new Set(),locale={active:'zh'};
-let Document,Conversation,mainSession='session-1';
+let Document,Conversation,mainSession=window.defaultAgent?undefined:'session-1';
 let snapshot={active:{colorScheme:'light',tokens:{}},fontSize:14};
 const identitySnapshot={state:'confirmed',scope:'principal-a',subject:'fixture-user-a',status:{authenticated:true}};
 window.calls=[];window.opens=[];window.releases=[];window.prompts=[];window.gates={};
@@ -28,7 +29,7 @@ window.fetch=async(url,options)=>{
   if(input.operation==='read-view')return Response.json(input.method==='access'?{principalId:'user'}:{rows:[{amount:42}]});
   if(input.operation==='open'){
     window.opens.push(input.sessionId);const denial=await gate(input.sessionId).promise;
-    if(denial)return Response.json(denial,{status:403});
+    if(denial)return Response.json(denial,{status:denial.status??403});
     return Response.json({owner:'owner-'+input.sessionId,binding:{surface:'gea-html-inventory-fixture',tool:'gea_plugin_page_apply'}});
   }
   if(input.operation==='events'&&window.failEvents)return Response.json({error:'页面连接已断开'},{status:503});
@@ -46,20 +47,29 @@ const ctx={
   inject:(names,fn)=>{if(names.includes('businessAccount'))fn(ctx);},
 };
 const workbench=new WorkbenchController({panel:()=>{},document:()=>{}});
-const page={independentView:window.testIndependentView,id:window.testFramePageId??'inventory-fixture',kind:window.testFramePageId==='gea-proof'?'native':'html',src:'/html',label:'Fixture',pluginId:'inventory-fixture',resourceId:'original'};
+const page={independentView:window.testIndependentView,id:window.testFramePageId??'inventory-fixture',kind:window.testFramePageId==='gea-proof'?'native':'html',src:'/html',label:'Fixture',pluginId:'inventory-fixture',resourceId:window.defaultAgent??'original'};
 workbench.registerFrame(page);void workbench.open(page.id);
-window.bind=id=>{mainSession=id;workbench.associateSession(page.id,{sessionId:id,preset:'original',ownerScope:'principal-a',subject:'fixture-user-a'});for(const notify of sessionListeners)notify();};
+window.bind=id=>{mainSession=id;workbench.associateSession(page.id,{sessionId:id,preset:page.resourceId,ownerScope:'principal-a',subject:'fixture-user-a'});for(const notify of sessionListeners)notify();};
 window.suspend=()=>workbench.forgetSession(page.id);
 window.publishTheme=next=>{snapshot=next;for(const listener of themeListeners)listener();};
 window.themeListenerCount=()=>themeListeners.size;
 window.diagnostics=[];
-mountFramePresentation(ctx,()=>undefined,key=>window.testFrameTranslations?.[key]??key,workbench,(_,record)=>window.diagnostics.push(record));
+window.rejectPreset=id=>gate(id).resolve({error:'PAGE_AGENT_PRESET_NOT_ALLOWED',status:400});
+window.createdAgents=[];
+const resources={
+ fetch:async(url,init)=>Response.json(url.endsWith('/config')?{cwd:'/test'}:
+   url.endsWith('/select')?{preset:JSON.parse(init.body).id}:[{id:page.resourceId,kind:'prompt',installed:true,enabled:true}]),
+ workspace:async path=>({workspaceId:'test',path}),
+ create:async({agentPreset})=>{window.createdAgents.push(agentPreset);return 'restored'},
+ open:async(id,skill,signal,before)=>{signal.throwIfAborted();await before({sessionId:id,preset:page.resourceId,cwd:'/test'});mainSession=id;for(const notify of sessionListeners)notify()},
+};
+mountFramePresentation(ctx,()=>window.defaultAgent&&mainSession?resources:undefined,key=>window.testFrameTranslations?.[key]??key,workbench,(_,record)=>window.diagnostics.push(record));
 const root=createRoot(document.getElementById('app'));
 const inputActions={setDraft:text=>{document.querySelector('[aria-label="public draft fixture"]').value=text;window.calls.push({draft:text});},captureInsertion:()=>({start:0,end:0,draftRev:0}),insertText:()=>true,persistDraft:()=>{}};
 function Main(){
  const sessionId=useSyncExternalStore(listener=>{sessionListeners.add(listener);return()=>sessionListeners.delete(listener);},()=>mainSession);
  const state=useSyncExternalStore(workbench.subscribe,workbench.getSnapshot);
- return <Document page={page} active={true} useSessions={select=>select({byId:{}})} sessionId={sessionId} inputActions={inputActions} useProjection={()=>'original'} useSession={select=>select({openState:'open'})} renderSlot={()=> <>{['gea-proof','reporting-fixture'].includes(page.id)&&<Conversation page={page.id} renderFactorySlot={(_name,_options,extension)=>{const Views=extension.slots.views;return <Views inputActions={inputActions} useSession={select=>select({blank:false,running:false,promptAttempted:false})} renderSlot={()=> <article>历史消息</article>}/>;}}/>}<textarea aria-label="public draft fixture" defaultValue=""/></>}/>;
+ return <Document page={page} active={true} useSessions={select=>select({byId:{}})} sessionId={sessionId} inputActions={inputActions} useProjection={()=>page.resourceId} useSession={select=>select({openState:'open'})} renderSlot={()=> <>{['gea-proof','reporting-fixture'].includes(page.id)&&<Conversation page={page.id} renderFactorySlot={(_name,_options,extension)=>{const Views=extension.slots.views;return <Views inputActions={inputActions} useSession={select=>select({blank:false,running:false,promptAttempted:false})} renderSlot={()=> <article>历史消息</article>}/>;}}/>}<textarea aria-label="public draft fixture" defaultValue=""/></>}/>;
 }
 window.unmount=()=>{root.unmount();effects.reverse().forEach(off=>off());};
 root.render(<Main/>);if(!window.testIndependentView)window.bind('session-1');
@@ -95,6 +105,7 @@ async function fixture(
   frameHtml,
   translations,
   independentView = false,
+  defaultAgent,
 ) {
   const browser = await chromium.launch({
     headless: true,
@@ -126,6 +137,7 @@ async function fixture(
     window.testFrameTranslations = value;
   }, translations);
   await page.evaluate((value) => (window.testIndependentView = value), independentView);
+  await page.evaluate((value) => (window.defaultAgent = value), defaultAgent);
   await page.addScriptTag({ content: outputFiles[0].text });
   if (independentView)
     await expect
@@ -931,3 +943,50 @@ test('changing the session during backoff cancels the previous trace without cre
   );
   assert.deepEqual(steps, ['retry', 'cancelled']);
 });
+
+for await (const file of glob([
+  'business/*/plugin.json',
+  'static/*/plugin.json',
+  'prototypes/*/plugin.json',
+])) {
+  const manifest = JSON.parse(await readFile(file, 'utf8'));
+  if (manifest.gea?.contract !== 'gea-html-v2') continue;
+  for (const { id } of manifest.pages ?? [manifest])
+    test(
+      'business page restores only its default agent after a refused preset: ' + id,
+      async (t) => {
+        const agent = 'gea-html-' + manifest.id;
+        const { page, errors, loads } = await fixture(t, id, undefined, undefined, true, agent);
+        await page.evaluate(() => window.bind('old'));
+        await expect.poll(() => page.evaluate(() => window.opens)).toEqual(['old']);
+        await page.evaluate(() => window.rejectPreset('old'));
+        const restore = page.getByRole('button', { name: 'restorePageAgent' });
+        await expect(restore).toBeVisible();
+        await expect(page.getByRole('alert')).toHaveText('pageAgentMismatch');
+        await expect(page.getByRole('button', { name: 'reconnectConversation' })).toHaveCount(0);
+        const failure = await page.evaluate(() =>
+          window.diagnostics.flatMap((r) => r.steps).find((step) => step.result === 'failed'),
+        );
+        assert.equal(failure.code, 'PAGE_AGENT_PRESET_NOT_ALLOWED');
+        assert.equal(failure.status, 400);
+        assert.equal(failure.stage, 'open');
+        await restore.click();
+        await expect.poll(() => page.evaluate(() => window.opens)).toEqual(['old', 'restored']);
+        await page.evaluate(() => window.finishOpen('restored'));
+        await expect
+          .poll(() =>
+            page.evaluate(() =>
+              window.diagnostics.some((record) =>
+                record.steps.some((step) => step.stage === 'bind' && step.result === 'connected'),
+              ),
+            ),
+          )
+          .toBe(true);
+        await expect(restore).toHaveCount(0);
+        assert.deepEqual(await page.evaluate(() => window.createdAgents), [agent]);
+        assert.equal(await page.evaluate(() => window.prompts.length), 0);
+        assert.equal(loads(), 1);
+        assert.deepEqual(errors, []);
+      },
+    );
+}

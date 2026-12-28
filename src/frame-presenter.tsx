@@ -1,4 +1,9 @@
-import { connectionErrorCode, type ConnectionReporter } from './page-connection-log.ts';
+import {
+  connectionErrorCode,
+  connectionMessage,
+  connectionReason,
+  type ConnectionReporter,
+} from './page-connection-log.ts';
 import type { ConnectionStage } from './workbench/api-log-contract.ts';
 import { temporaryConnectionFailure } from './business-page-connection.ts';
 import { ApsTaskDraft, parseApsDraft } from './client/task-inbox.tsx';
@@ -194,6 +199,8 @@ export type FrameCopyKey =
   | 'viewUnavailable'
   | 'reconnectConversation'
   | 'conversationDisconnected'
+  | 'restorePageAgent'
+  | 'pageAgentMismatch'
   | 'pageReconnect'
   | 'pageReconnecting'
   | 'pageReconnected'
@@ -399,7 +406,7 @@ export function mountFramePresentation(
       identityReady,
       selection,
       busy,
-      error,
+      error: connectionError,
       setError,
       interpreters,
       selectInterpreter,
@@ -427,6 +434,34 @@ export function mountFramePresentation(
       selection?.sessionId === sessionId &&
       selection !== undefined &&
       (!page.resourceId || (selection.ownerScope === identity.scope && identityReady));
+    const incompatiblePreset = Boolean(
+      associated &&
+      page.resourceId &&
+      session?.openState === 'open' &&
+      currentPreset !== undefined &&
+      currentPreset !== page.resourceId &&
+      (currentPreset === null ||
+        (interpreters.length > 0 && !interpreters.some((row) => row.id === currentPreset))),
+    );
+    useEffect(() => {
+      if (!incompatiblePreset || !connectionRetry) return;
+      connectionRetry.link.start('bind');
+      connectionRetry.link.failed(Error('PAGE_AGENT_PRESET_NOT_ALLOWED'));
+    }, [incompatiblePreset, connectionRetry, sessionId, currentPreset]);
+    const error =
+      incompatiblePreset && !connectionError ? 'PAGE_AGENT_PRESET_NOT_ALLOWED' : connectionError;
+    const errorCode = error ? connectionErrorCode(Error(error)) : 'UNKNOWN_ERROR';
+    const failureReason =
+      errorCode === 'UNKNOWN_ERROR'
+        ? undefined
+        : ctx.locale.getSnapshot().active.startsWith('zh')
+          ? connectionReason(errorCode)
+          : undefined;
+    const presetError =
+      errorCode === 'PAGE_AGENT_PRESET_NOT_ALLOWED' ||
+      errorCode === 'PAGE_AGENT_SESSION_MISMATCH' ||
+      errorCode === 'PAGE_SESSION_PRESET_UNAVAILABLE';
+    const presetFailure = Boolean(connectionRetry && (incompatiblePreset || presetError));
     const pageError =
       page.id === 'plan-category-production' && error && !/[\u4e00-\u9fff]/.test(error)
         ? /SESSION_(?:EXPIRED|REJECTED|NOT_FOUND|MAX_LIFETIME_EXCEEDED)/.test(error)
@@ -731,6 +766,7 @@ export function mountFramePresentation(
     ]);
     useEffect(() => {
       if (
+        incompatiblePreset ||
         (standaloneView && !currentView) ||
         !associated ||
         session?.openState !== 'open' ||
@@ -778,7 +814,7 @@ export function mountFramePresentation(
         const stop = () => {
           if (!alive()) return;
           connectionRetry?.link.failed(failure);
-          setError(failure instanceof Error ? failure.message : String(failure));
+          setError(connectionMessage(failure));
           setConnectionState('failed');
         };
         if (
@@ -943,7 +979,7 @@ export function mountFramePresentation(
       connectionTransition.current = setup.catch((failure) => {
         if (alive()) {
           connectionRetry?.link.failed(failure);
-          setError(failure instanceof Error ? failure.message : String(failure));
+          setError(connectionMessage(failure));
           setConnectionState('failed');
           void closeConnection();
         }
@@ -975,6 +1011,7 @@ export function mountFramePresentation(
       };
     }, [
       associated,
+      incompatiblePreset,
       selection,
       connectionRetry,
       currentView,
@@ -1059,6 +1096,7 @@ export function mountFramePresentation(
             !sessionId || session?.openState !== 'open' || currentPreset === undefined
           }
           error={
+            presetFailure ||
             conversationDisconnected ||
             (page.id === 'plan-category-production' && connectionState === 'failed')
               ? ''
@@ -1087,10 +1125,29 @@ export function mountFramePresentation(
               </button>
             </>
           )}
-          {!viewError && conversationDisconnected && (
+          {!viewError && presetFailure && (
             <>
-              <span className="gea-conversation-toolbar-error" role="alert" title={error}>
-                {t('conversationDisconnected')}
+              <span className="gea-conversation-toolbar-error" role="alert" title={errorCode}>
+                {t('pageAgentMismatch')}
+                {connectionError &&
+                  !presetError &&
+                  ' ' + (failureReason ?? t('conversationDisconnected'))}
+              </span>
+              <button
+                type="button"
+                className="gea-conversation-toolbar-action gea-conversation-toolbar-reconnect"
+                aria-label={t('restorePageAgent')}
+                disabled={busy || !identityReady}
+                onClick={() => void newConversation()}
+              >
+                {t('restorePageAgent')}
+              </button>
+            </>
+          )}
+          {!viewError && !presetFailure && conversationDisconnected && (
+            <>
+              <span className="gea-conversation-toolbar-error" role="alert" title={errorCode}>
+                {failureReason ?? t('conversationDisconnected')}
               </span>
               <button
                 type="button"
@@ -1103,7 +1160,8 @@ export function mountFramePresentation(
               </button>
             </>
           )}
-          {!standaloneView &&
+          {!presetFailure &&
+            !standaloneView &&
             page.id === 'plan-category-production' &&
             page.kind === 'html' &&
             page.resourceId && (
@@ -1276,7 +1334,8 @@ export function mountFramePresentation(
               </QuickQuestionsContext.Provider>
             ) : (
               <p className="agent-workbench-page-status" role={error ? 'alert' : 'status'}>
-                {pageError ||
+                {(presetFailure && t('pageAgentMismatch')) ||
+                  pageError ||
                   navigationError ||
                   (associated ? session?.openError?.message : undefined) ||
                   t(

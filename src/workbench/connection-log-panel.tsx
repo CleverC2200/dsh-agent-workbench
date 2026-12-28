@@ -1,4 +1,4 @@
-import { connectionReasons } from '../page-connection-log.ts';
+import { connectionReason } from '../page-connection-log.ts';
 import React, { useState } from 'react';
 import { Copy, Search } from '@icon-park/react';
 import type { ConnectionRecord, ConnectionStage } from './api-log-contract.ts';
@@ -76,7 +76,7 @@ export function ConnectionLogPanel({
         triggers[record.trigger],
         ...record.steps.flatMap((step) => [
           stages[step.stage],
-          step.code && connectionReasons[step.code],
+          step.code && connectionReason(step.code),
           step.code,
           step.status,
         ]),
@@ -145,8 +145,8 @@ export function ConnectionLogPanel({
                   {first ? (
                     <>
                       首次失败 · {stages[first.stage]} ·{' '}
-                      {first.code && connectionReasons[first.code] && (
-                        <>{connectionReasons[first.code]} · </>
+                      {first.code && connectionReason(first.code) && (
+                        <>{connectionReason(first.code)} · </>
                       )}
                       <code>{first.code}</code>
                     </>
