@@ -155,6 +155,38 @@
     },
     {
       "repo": "dsh-agent-workbench",
+      "pattern": "^prototypes/inventory-orderfulfillment/sales-window/",
+      "tests": [
+        "tests/fulfillment-credit-recheck.test.mjs",
+        "tests/fulfillment-price-maintenance.test.mjs",
+        "tests/fulfillment-sales-window.test.mjs"
+      ],
+      "sourceTests": [
+        "tests/fulfillment-credit-recheck.test.mjs",
+        "tests/fulfillment-price-maintenance.test.mjs",
+        "tests/fulfillment-sales-window.test.mjs"
+      ]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^prototypes/inventory-orderfulfillment/(?:sales-confirmation-card|sales-card-template)\\.mjs$",
+      "tests": [
+        "tests/fulfillment-price-maintenance.test.mjs",
+        "tests/fulfillment-card-summary.test.mjs"
+      ],
+      "sourceTests": [
+        "tests/fulfillment-price-maintenance.test.mjs",
+        "tests/fulfillment-card-summary.test.mjs"
+      ]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^prototypes/inventory-orderfulfillment/(?:push-settings|sales-confirmation)\\.mjs$",
+      "tests": ["tests/fulfillment-actions-sandbox.browser.mjs"],
+      "sourceTests": ["tests/fulfillment-actions-sandbox.browser.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
       "pattern": "^(?:(?:business|prototypes|lib/business)/inventory-orderfulfillment/|scripts/build-order-fulfillment\\.mjs$)",
       "tests": [
         "tests/fulfillment-governed.test.mjs",

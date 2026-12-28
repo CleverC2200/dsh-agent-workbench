@@ -12,7 +12,7 @@ import {
 import { adjustLeaf } from './helpers/mps-edit.mjs';
 
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
-async function setup(t, extra = {}) {
+async function setup(t, extra = {}, { afterCutoff = false } = {}) {
   const sources = {
     'products.detail': ['A', 'B'].map((code) => ({
       material_code: code,
@@ -83,7 +83,9 @@ async function setup(t, extra = {}) {
         : {}),
     };
   };
-  const result = await mpsPage(t, config, execute, { time: '2026-12-15T12:00:00+08:00' });
+  const result = await mpsPage(t, config, execute, {
+    time: afterCutoff ? '2026-12-28T12:00:00+08:00' : '2026-12-15T12:00:00+08:00',
+  });
   const { frame } = result;
   await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
   const dialog = frame.getByRole('dialog', { name: '新建评估版本', exact: true });
@@ -113,6 +115,8 @@ async function setup(t, extra = {}) {
   });
   await frame.getByRole('button', { name: '读取去年发运占比源值', exact: true }).click();
   await expect(frame.getByText('全年历史读取中…')).toHaveCount(0);
+  const selected = frame.getByLabel('评估月份选择', { exact: true });
+  await expect(selected).toHaveValue('2026-12');
   await seedLeafQuantities(
     frame,
     [
@@ -128,6 +132,11 @@ async function setup(t, extra = {}) {
       systemValue: null,
     })),
   );
+  if (afterCutoff) {
+    await expect(selected).toHaveValue('2027-01');
+    await selected.selectOption('2026-12');
+  }
+  await expect(selected).toHaveValue('2026-12');
   await frame
     .getByRole('region', { name: '销售提报', exact: true })
     .getByRole('button', { name: '同步', exact: true })
@@ -145,7 +154,7 @@ async function setup(t, extra = {}) {
 }
 
 test('需求金额按SKU有效量计算，调整、筛选和下载使用同一月份及范围', async (t) => {
-  const { page, frame, amounts } = await setup(t);
+  const { page, frame, amounts } = await setup(t, {}, { afterCutoff: true });
   await expect(amounts).toBeVisible();
   await expect(amounts).toContainText('单位：万元');
   const total = amounts.getByRole('row').filter({ hasText: '全国' }).first();
@@ -205,6 +214,12 @@ test('需求金额按SKU有效量计算，调整、筛选和下载使用同一�
       final,
     );
     await expect(amounts).toContainText(displayMonth(month));
+    const download = page.waitForEvent('download');
+    await amounts.getByRole('button', { name: '下载金额对比', exact: true }).click();
+    const workbook = XLSX.read(await readFile(await (await download).path()), { type: 'buffer' });
+    const [row] = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
+    assert.equal(row.月份, month);
+    assert.equal(Number(row.最终计划金额), Number(final));
   }
   if (process.env.MPS_AMOUNT_SCREENSHOTS) {
     for (const width of [1200, 720]) {
@@ -283,10 +298,14 @@ test('完整分页金额包含池外及缺基地，缺价使用大类估算，�
       monthamount: '1.00',
     })),
   ];
-  const { page, frame, amounts, calls } = await setup(t, {
-    'products.prices': [{ material_code: 'A', cif_price: '2.00' }],
-    'facts.report-amounts': source,
-  });
+  const { page, frame, amounts, calls } = await setup(
+    t,
+    {
+      'products.prices': [{ material_code: 'A', cif_price: '2.00' }],
+      'facts.report-amounts': source,
+    },
+    { afterCutoff: true },
+  );
   const total = amounts.getByRole('row').filter({ hasText: '全国合计' }).first();
   await expect(total).toContainText('488.00');
   await expect(total).toContainText('508.00');
