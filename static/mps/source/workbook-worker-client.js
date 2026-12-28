@@ -46,14 +46,21 @@ export function runWorkbookTask(operation, payload, { signal, onProgress = () =>
         worker.postMessage(data, transfer);
       });
     const prepare = async () => {
-      if (operation === 'product') {
-        await send({ type: 'init', operation, payload }, [payload]);
+      if (operation === 'product' || operation === 'demand') {
+        await send({ type: 'init', operation, payload }, [
+          operation === 'product' ? payload : payload.bytes,
+        ]);
       } else {
         const tables = operation === 'annual' ? [{ rows: payload[0] }] : payload;
         const header =
           operation === 'annual'
             ? [[], ...payload.slice(1)]
-            : tables.map(({ name, columns }) => ({ name, columns, rows: [] }));
+            : tables.map(({ name, columns, textColumns }) => ({
+                name,
+                columns,
+                textColumns,
+                rows: [],
+              }));
         await send({ type: 'init', operation, payload: header });
         const total = tables.reduce((sum, table) => sum + table.rows.length, 0);
         let completed = 0;

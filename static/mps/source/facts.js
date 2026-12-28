@@ -37,10 +37,15 @@ const standardFactPageSize = 200;
 const fallbackHistoryPageSize = 500;
 
 export async function readFactMonth(type, month, signal, priority, { catalogMonth = month } = {}) {
-  if (!['report', 'history', 'plan-quantity'].includes(type)) throw Error('该事实来源尚未接入');
+  if (!['report', 'history', 'factory-actual', 'plan-quantity'].includes(type))
+    throw Error('该事实来源尚未接入');
   return readFacts(
     'facts.' + type,
-    { month: month + '-01', ...(type === 'report' ? { catalog_month: catalogMonth } : {}) },
+    {
+      month: month + '-01',
+      ...(type === 'report' ? { catalog_month: catalogMonth } : {}),
+      ...(type === 'factory-actual' ? { next_month: historyMonthOffset(month, 1) + '-01' } : {}),
+    },
     signal,
     type,
     month,
@@ -200,7 +205,7 @@ export async function readHistoryBatch(months, signal, priority) {
   return result;
 }
 
-export async function readHistoryWindow(month, signal, recent = [], samePeriod) {
+export async function readHistoryWindow(month, signal, samePeriod) {
   const months = completeHistoryMonths(
     month,
     `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
@@ -210,9 +215,7 @@ export async function readHistoryWindow(month, signal, recent = [], samePeriod) 
     const period = historyMonthOffset(month, -i);
     if (period <= current && !months.includes(period)) months.push(period);
   }
-  const readMonths = new Map(
-    recent.filter((period) => !period.history.error).map(({ month, history }) => [month, history]),
-  );
+  const readMonths = new Map();
   if (samePeriod && !readMonths.has(samePeriod.metadata.period))
     readMonths.set(samePeriod.metadata.period, samePeriod);
   const pending = historyBatches(months.filter((month) => !readMonths.has(month)));
@@ -254,6 +257,18 @@ function projectReport(result, type, month) {
     rows: result.rows.map((row) => {
       const base = text(row.belong_base),
         code = text(row.material_code);
+      if (type === 'factory-actual')
+        return {
+          月份: month,
+          基地: base,
+          产品编码: code,
+          产品名称: text(row.material_name),
+          大类: text(row.product_categ_name),
+          物料组: text(row.material_group_name),
+          数量: number(row.factory_qty),
+          其中赠品: number(row.gift_qty),
+          缺项原因: row.factory_qty === null ? '工厂仓含赠品数量缺失' : '',
+        };
       if (type === 'plan-quantity')
         return {
           月份: month,
@@ -422,6 +437,7 @@ async function readFacts(id, parameters, signal, type, month, priority) {
   const evaluationMovement = type === 'evaluationMovement';
   if (
     type === 'report' ||
+    type === 'factory-actual' ||
     type === 'plan-quantity' ||
     type === 'shipment' ||
     type === 'inventoryTargets' ||
@@ -437,7 +453,7 @@ async function readFacts(id, parameters, signal, type, month, priority) {
           atomicPages,
           keyFields: definition.grain,
           requiredColumns: evaluationMovement ? definition.grain : definition.columns,
-          allowPartial: evaluationMovement,
+          allowPartial: evaluationMovement || type === 'factory-actual',
           maxRows: 100000,
           priority: priority ?? (type === 'report' ? reportQuantityPriority : undefined),
         },
@@ -456,6 +472,8 @@ async function readFacts(id, parameters, signal, type, month, priority) {
             return readComplete(5000);
           })
         : await readComplete(5000);
+    if (type === 'factory-actual' && result.partial)
+      throw Error('工厂仓发货数据不完整，请重新读取');
     if (
       type === 'shipment' ||
       type === 'inventoryTargets' ||

@@ -104,6 +104,12 @@ test('V5同一12月版本从同步产品到第7步，源明细、页面和实际
           transfer_out_plan_v1: 0,
           transfer_out_plan_adj: null,
         }));
+      if (queryId.startsWith('facts.factory-actual'))
+        rows = entries.map(([base, code, quantity]) => ({
+          belong_base: base,
+          material_code: code,
+          factory_qty: code === 'A' ? 0 : quantity,
+        }));
       if (queryId.startsWith('facts.history'))
         rows = entries.map(([base, code, quantity]) => ({
           'agents_scm_cust_deliv_daily_di.belong_base': base,

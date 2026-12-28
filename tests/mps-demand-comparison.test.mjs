@@ -222,3 +222,78 @@ test('差异数量按合法非零、零、未填和无效独立计数，无效�
   assert.deepEqual(result.entries, []);
   for (const item of result.issues.slice(3)) assert.match(item.原因, /非负有限数/);
 });
+
+test('修正模板使用文本月份和 SKU，Excel 日期、补零编码、数值及带逗号说明均保真', async () => {
+  const { demandTemplate } = await import('../static/mps/source/demand-adjustment-upload.js');
+  const { runWorkbookTask } = await import('../static/mps/source/workbook-engine.js');
+  const XLSX = await import('xlsx-republish');
+  const table = demandTemplate('2026-12', 3);
+  const bytes = await runWorkbookTask('workbook', [table]);
+  const book = XLSX.read(bytes, { type: 'array', cellNF: true });
+  const sheet = book.Sheets[book.SheetNames[0]];
+  assert.equal(sheet.C2.v, '2026-12');
+  assert.equal(sheet.C4.z, '@');
+  assert.equal(sheet.B2.z, '@');
+  const parse = (buffer) =>
+    runWorkbookTask('demand', {
+      bytes: buffer,
+      columns: table.columns,
+      limit: 3,
+      month: '2026-12',
+    });
+  assert.deepEqual(await parse(bytes), []);
+  XLSX.utils.sheet_add_aoa(
+    sheet,
+    [['全国', '000078', '2026-12', 0, '其他', '数量,核准'], [], ['郑州', 78, 46388, 12.5]],
+    { origin: 'A2' },
+  );
+  sheet.B4.z = '000000';
+  sheet.C4.z = 'yyyy-mm';
+  const save = () => XLSX.write(book, { type: 'array', bookType: 'xlsx' });
+  const records = await parse(save());
+  assert.deepEqual(
+    records.map((r) => [r.line, r.SKU, r.月份, r.修正数量, r.说明]),
+    [
+      [2, '000078', '2026-12', '0', '数量,核准'],
+      [4, '000078', '2027-01', '12.5', ''],
+    ],
+  );
+  sheet.D4.f = '1+2';
+  await assert.rejects(parse(save()), /公式/);
+  const zip = XLSX.CFB.read(new Uint8Array(save()), { type: 'array' });
+  const entry = XLSX.CFB.find(zip, '/xl/worksheets/sheet1.xml');
+  const xml = new TextDecoder().decode(entry.content);
+  const noCache = xml.replace('<f>1+2</f><v>12.5</v>', '<f>1+2</f><v></v>');
+  assert.notEqual(xml, noCache);
+  entry.content = new TextEncoder().encode(noCache);
+  entry.size = entry.content.length;
+  await assert.rejects(parse(XLSX.CFB.write(zip, { type: 'array', fileType: 'zip' })), /公式/);
+  delete sheet.D4.f;
+  sheet.B4.v = 1234567890123456;
+  await assert.rejects(parse(save()), /文本/);
+});
+
+test('修正工作簿不丢弃多余工作表、越界记录和表头外数据', async () => {
+  const { demandTemplate } = await import('../static/mps/source/demand-adjustment-upload.js');
+  const { runWorkbookTask } = await import('../static/mps/source/workbook-engine.js');
+  const XLSX = await import('xlsx-republish');
+  const { columns } = demandTemplate(month, 1);
+  const parse = (rows, extra = false) => {
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), '修正');
+    if (extra) XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), '其他');
+    return runWorkbookTask('demand', {
+      bytes: XLSX.write(book, { type: 'array', bookType: 'xlsx' }),
+      columns,
+      limit: 1,
+      month,
+    });
+  };
+  const data = ['全国', '0001', month, 1];
+  await assert.rejects(parse([columns, data], true), /一张工作表/);
+  await assert.rejects(parse([columns, data, data]), /超过1条/);
+  await assert.rejects(parse([columns, [...data, '', '', '多余']]), /六列/);
+  await assert.rejects(parse([['月份', 'SKU'], data]), /表头/);
+  const long = '00001234567890123456';
+  assert.equal((await parse([columns, ['全国', long, month, 0]]))[0].SKU, long);
+});
