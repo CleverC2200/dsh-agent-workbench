@@ -10,7 +10,10 @@ import { chromium, expect } from '@playwright/test';
 import { temporaryReferenceStorage } from './helpers/reference-storage.mjs';
 const { outputFiles } = await build({
   stdin: {
-    contents: `import{WorkbenchController}from'./src/workbench.ts';import{connectHtmlViewState}from'./src/html-view-channel.ts';import{validatePageCatalog}from'./src/page-bridge/catalog.ts';import{htmlPageCatalog}from'./src/html-page-catalog.ts';import{isBusinessViewPage}from'./src/html-view-state.ts';window.mockSession='session-11111111-1111-4111-8111-111111111111';let viewSession='mock-session',viewSubject='fixture-account-A';window.setViewSession=scope=>{viewSession=scope;};const viewScope=id=>isBusinessViewPage(id)?id==='plan-category-production'?JSON.stringify([viewSubject,viewSession]):window.mockSession:undefined;window.mockContexts={};window.mockCatalogs={};window.mockChannels={};window.mockReplies={};window.mockErrors=[];window.contextMessages=[];const owner=new WorkbenchController({panel:()=>{},document:()=>{}});for(const[id,name]of[['workbench-html-table','sample'],['gea-regional-plan','regional'],['plan-region-category','category'],['plan-category-production','mps'],['inventory-customer','customer'],['inventory-orderworkbench','orderworkbench'],['inventory-orderfulfillment','fulfillment']])owner.registerFrame({id,kind:'html',src:'/'+name});let stop=()=>{},frame;window.openPage=async(id,name)=>{stop();frame?.remove();delete window.mockContexts[id];delete window.mockCatalogs[id];await owner.open(id);frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-scripts');frame.style='width:1480px;height:920px;border:0';document.body.append(frame);stop=connectHtmlViewState(frame,id,viewScope(id),owner,new AbortController().signal);frame.src='/'+name;};window.hidePage=()=>{owner.leaveDocument();stop();frame?.remove();};window.rebindSession=async session=>{const id=owner.getSnapshot().selectedDocument.id;stop();window.mockSession=session;delete window.mockContexts[id];stop=connectHtmlViewState(frame,id,viewScope(id),owner,new AbortController().signal);window.mockChannels[id].postMessage({type:'context',context:{session,plugin:id}});};window.readState=id=>owner.readHtmlViewState(id,viewScope(id));window.seedState=(id,state)=>owner.saveHtmlViewState(id,viewScope(id),state);window.addEventListener('message',event=>{if(event.source!==frame?.contentWindow||event.data?.protocol!=='gea-html-v2'||event.data.type!=='ready')return;const id=owner.getSnapshot().selectedDocument.id;const channel=new MessageChannel();window.mockChannels[id]=channel.port1;window.switchViewSession=(scope,subject=viewSubject)=>{viewSession=scope;viewSubject=subject;stop();stop=connectHtmlViewState(frame,id,viewScope(id),owner,new AbortController().signal);window.mockSession=scope;channel.port1.postMessage({type:'context',context:{session:scope,plugin:id}});};let applied;window.applyMock=args=>new Promise(resolve=>{applied=resolve;channel.port1.postMessage({type:'apply',toolCallId:'fixture-apply',session:window.mockSession,args});});channel.port1.onmessage=({data})=>{if(data.type==='cancel')window.cancelContextTransport?.(data.id);if(data.type==='applied'){window.mockReplies[data.toolCallId]=data;applied?.(data);}if(data.type==='request'){if(id==='inventory-orderworkbench'&&['sql','workspace'].includes(data.method)){void window.orderRestoreFixture(data).then(result=>channel.port1.postMessage({type:'response',id:data.id,result}),error=>channel.port1.postMessage({type:'response',id:data.id,error:error.message}));}else if(data.method==='sql'&&id==='inventory-orderfulfillment'){const query=data.parameters.queryId;const rows=query.endsWith('.count')?[{total:0}]:query.endsWith('.summary')?[{source_orders:0,source_rows:0,matched_orders:0,overdue_orders:0,warning_orders:0}]:[];channel.port1.postMessage({type:'response',id:data.id,result:{rows,configVersion:'v1',returnedColumns:Object.keys(rows[0]??{}),rejectedColumns:[]}});}else if(data.method==='sql'&&id==='inventory-customer'){void window.customerRestoreFixture(data).then(result=>channel.port1.postMessage({type:'response',id:data.id,result}),error=>channel.port1.postMessage({type:'response',id:data.id,error:error.message}));}else{if(data.method!=='context')window.mockErrors.push(data.method);window.mockContexts[id]=data.parameters;window.contextMessages.push({session:data.session,context:data.parameters});if(window.hostContextTransport){void window.hostContextTransport(data).then(result=>channel.port1.postMessage({type:'response',id:data.id,result}),error=>channel.port1.postMessage({type:'response',id:data.id,error:error.message}));}else channel.port1.postMessage({type:'response',id:data.id,result:{ok:true}});}}if(data.type==='catalog'){try{const catalog=htmlPageCatalog({surface:'gea-html-'+id,tool:'gea_plugin_page_apply',label:'Mock reception',elements:data.elements});if(catalog)validatePageCatalog(catalog);window.mockCatalogs[id]=data.elements;}catch(error){window.mockErrors.push(error.message);}}};frame.contentWindow.postMessage({protocol:'gea-html-v2',type:'connect',context:{session:window.mockSession,plugin:id}},'*',[channel.port2]);});`,
+    contents: `import{WorkbenchController}from'./src/workbench.ts';import{connectHtmlViewState}from'./src/html-view-channel.ts';import{validatePageCatalog}from'./src/page-bridge/catalog.ts';import{htmlPageCatalog}from'./src/html-page-catalog.ts';import{isBusinessViewPage}from'./src/html-view-state.ts';window.mockSession='session-11111111-1111-4111-8111-111111111111';let viewSession='mock-session',viewSubject='fixture-account-A';window.setViewSession=scope=>{viewSession=scope;};const viewScope=id=>isBusinessViewPage(id)?id==='plan-category-production'?JSON.stringify([viewSubject,viewSession]):window.mockSession:undefined;window.mockContexts={};window.mockCatalogs={};window.mockChannels={};window.mockReplies={};window.mockErrors=[];window.contextMessages=[];const owner=new WorkbenchController({panel:()=>{},document:()=>{}});for(const[id,name]of[['workbench-html-table','sample'],['gea-regional-plan','regional'],['plan-region-category','category'],['plan-category-production','mps'],['inventory-customer','customer'],['inventory-orderworkbench','orderworkbench'],['inventory-orderfulfillment','fulfillment']])owner.registerFrame({id,kind:'html',src:'/'+name});let stop=()=>{},frame;window.openPage=async(id,name)=>{stop();frame?.remove();delete window.mockContexts[id];delete window.mockCatalogs[id];await owner.open(id);frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-scripts');frame.style='width:1480px;height:920px;border:0';document.body.append(frame);stop=connectHtmlViewState(frame,id,viewScope(id),owner,new AbortController().signal);frame.src='/'+name;};window.hidePage=()=>{owner.leaveDocument();stop();frame?.remove();};window.rebindSession=async session=>{const id=owner.getSnapshot().selectedDocument.id;stop();window.mockSession=session;delete window.mockContexts[id];stop=connectHtmlViewState(frame,id,viewScope(id),owner,new AbortController().signal);window.mockChannels[id].postMessage({type:'context',context:{session,plugin:id}});};window.readState=id=>owner.readHtmlViewState(id,viewScope(id));window.seedState=(id,state)=>owner.saveHtmlViewState(id,viewScope(id),state);window.addEventListener('message',event=>{if(event.source!==frame?.contentWindow||event.data?.protocol!=='gea-html-v2'||event.data.type!=='ready')return;const id=owner.getSnapshot().selectedDocument.id;const channel=new MessageChannel();window.mockChannels[id]=channel.port1;window.switchViewSession=(scope,subject=viewSubject)=>{viewSession=scope;viewSubject=subject;stop();stop=connectHtmlViewState(frame,id,viewScope(id),owner,new AbortController().signal);window.mockSession=scope;channel.port1.postMessage({type:'context',context:{session:scope,plugin:id}});};let applied;window.applyMock=args=>new Promise(resolve=>{applied=resolve;channel.port1.postMessage({type:'apply',toolCallId:'fixture-apply',session:window.mockSession,args});});channel.port1.onmessage=({data})=>{if(data.type==='cancel')window.cancelContextTransport?.(data.id);if(data.type==='applied'){window.mockReplies[data.toolCallId]=data;applied?.(data);}if(data.type==='request'){
+if(id==='plan-category-production'&&data.method==='sql'&&window.mpsRestoreFixture){
+  channel.port1.postMessage({type:'response',id:data.id,result:window.mpsRestoreFixture(data.parameters)});
+}else if(id==='inventory-orderworkbench'&&['sql','workspace'].includes(data.method)){void window.orderRestoreFixture(data).then(result=>channel.port1.postMessage({type:'response',id:data.id,result}),error=>channel.port1.postMessage({type:'response',id:data.id,error:error.message}));}else if(data.method==='sql'&&id==='inventory-orderfulfillment'){const query=data.parameters.queryId;const rows=query.endsWith('.count')?[{total:0}]:query.endsWith('.summary')?[{source_orders:0,source_rows:0,matched_orders:0,overdue_orders:0,warning_orders:0}]:[];channel.port1.postMessage({type:'response',id:data.id,result:{rows,configVersion:'v1',returnedColumns:Object.keys(rows[0]??{}),rejectedColumns:[]}});}else if(data.method==='sql'&&id==='inventory-customer'){void window.customerRestoreFixture(data).then(result=>channel.port1.postMessage({type:'response',id:data.id,result}),error=>channel.port1.postMessage({type:'response',id:data.id,error:error.message}));}else{if(data.method!=='context')window.mockErrors.push(data.method);window.mockContexts[id]=data.parameters;window.contextMessages.push({session:data.session,context:data.parameters});if(window.hostContextTransport){void window.hostContextTransport(data).then(result=>channel.port1.postMessage({type:'response',id:data.id,result}),error=>channel.port1.postMessage({type:'response',id:data.id,error:error.message}));}else channel.port1.postMessage({type:'response',id:data.id,result:{ok:true}});}}if(data.type==='catalog'){try{const catalog=htmlPageCatalog({surface:'gea-html-'+id,tool:'gea_plugin_page_apply',label:'Mock reception',elements:data.elements});if(catalog)validatePageCatalog(catalog);window.mockCatalogs[id]=data.elements;}catch(error){window.mockErrors.push(error.message);}}};frame.contentWindow.postMessage({protocol:'gea-html-v2',type:'connect',context:{session:window.mockSession,plugin:id}},'*',[channel.port2]);});`,
     resolveDir: process.cwd(),
   },
   bundle: true,
@@ -1332,27 +1335,8 @@ test('received MPS keeps saved versions and local files in new Sessions and reje
 test('MPS restores evaluation tables by version across Sessions without starting the solver', async (t) => {
   const sqlConfig = JSON.parse(await readFile('lib/static/mps/sql.config.json', 'utf8'));
   const page = await fixture(t, ['mps'], sqlConfig);
-  await page.evaluate(() => window.openPage('plan-category-production', 'mps'));
-  const frame = page.frameLocator('iframe');
-  await seedMpsProductScope(frame, '郑州', 'P1');
-  await frame.getByLabel('选择计划提报CSV', { exact: true }).setInputFiles({
-    name: 'report.csv',
-    mimeType: 'text/csv',
-    buffer: Buffer.from(
-      '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-10,郑州,P1,产品,汤圆,系列,组,8,9',
-    ),
-  });
-  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
-    '数量合计8件',
-  );
-
   await page.evaluate((config) => {
-    const port = window.mockChannels['plan-category-production'];
-    const receive = port.onmessage;
-    port.onmessage = (event) => {
-      const { data } = event;
-      if (data.type !== 'request' || data.method !== 'sql') return receive.call(port, event);
-      const { queryId } = data.parameters;
+    window.mpsRestoreFixture = ({ queryId }) => {
       const { columns } = config.queries[queryId];
       const rows =
         queryId === 'unit-weights.atomic'
@@ -1368,20 +1352,35 @@ test('MPS restores evaluation tables by version across Sessions without starting
           : queryId.endsWith('.count')
             ? [{ total: 0 }]
             : [];
-      port.postMessage({
-        type: 'response',
-        id: data.id,
-        result: {
-          rows,
-          returnedColumns: columns,
-          rejectedColumns: [],
-          configVersion: 'empty-evaluation-sources',
-          totalRowCount: rows.length,
-          hasMorePages: false,
-        },
-      });
+      return {
+        rows,
+        returnedColumns: columns,
+        rejectedColumns: [],
+        configVersion: 'empty-evaluation-sources',
+        totalRowCount: rows.length,
+        hasMorePages: false,
+      };
     };
   }, sqlConfig);
+  await page.evaluate(() => window.openPage('plan-category-production', 'mps'));
+  const frame = page.frameLocator('iframe');
+  await seedMpsProductScope(frame, '郑州', 'P1');
+  assert.deepEqual(await page.evaluate(() => window.mockErrors), []);
+  assert.equal(
+    await page.evaluate(() => window.contextMessages.some(({ context }) => context.queryId)),
+    false,
+  );
+  await frame.getByLabel('选择计划提报CSV', { exact: true }).setInputFiles({
+    name: 'report.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      '月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n2026-10,郑州,P1,产品,汤圆,系列,组,8,9',
+    ),
+  });
+  await expect(frame.getByRole('region', { name: '销售提报', exact: true })).toContainText(
+    '数量合计8件',
+  );
+
   await frame.locator('body').evaluate(() => {
     window.evaluationStarts = 0;
     window.Worker = new Proxy(window.Worker, {
