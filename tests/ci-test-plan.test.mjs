@@ -84,6 +84,55 @@ function fixture(t, repo = 'dsh-agent-workbench') {
   };
 }
 
+test('weekly regression selects the entire pool once, with owners and browser preparation', (t) => {
+  const f = fixture(t);
+  f.policy.tests.push('tests/*.browser.mjs', 'tests/required.test.mjs');
+  f.put(f.root, 'scripts/ci-test-policy.json', JSON.stringify(f.policy));
+  f.put(f.root, 'tests/ui.browser.mjs', "import { chromium } from '@playwright/test';");
+  f.checkpoint();
+  const owners = { 'tests/peer.test.mjs': 'tests/affected.test.mjs' };
+  const plan = f.plan(owners, { fullRegression: true });
+  assert.equal(plan.mode, 'full-regression');
+  assert.equal(plan.fullSuite, 'planned');
+  assert.equal(plan.browser, true);
+  assert.deepEqual(plan.executedBy, owners);
+  assert.deepEqual(plan.files, [
+    'tests/affected.test.mjs',
+    'tests/required.test.mjs',
+    'tests/ui.browser.mjs',
+    'tests/unrelated.test.mjs',
+  ]);
+  assert.deepEqual(f.plan().files, ['tests/required.test.mjs']);
+  assert.throws(() => f.plan(owners, { sourceOnly: true, fullRegression: true }), /CI_TEST_FULL/);
+});
+
+test('fulfillment source changes select the corresponding window, card and sandbox checks', (t) => {
+  const f = fixture(t);
+  const policy = JSON.parse(readFileSync('scripts/ci-test-policy.json'));
+  f.put(f.root, 'package.json', JSON.stringify({ name: 'fixture', version: '1.0.0' }));
+  f.put(f.root, 'scripts/ci-test-policy.json', JSON.stringify(policy));
+  for (const pattern of policy.tests)
+    for (const file of globSync(pattern)) f.put(f.root, file, 'export const fixture = true;');
+  f.checkpoint();
+  const cases = [
+    ['sales-window/window.js', ['credit-recheck.test', 'price-maintenance.test']],
+    ['sales-confirmation-card.mjs', ['card-summary.test', 'price-maintenance.test']],
+    ['push-settings.mjs', ['actions-sandbox.browser']],
+  ];
+  const source = (file) => 'prototypes/inventory-orderfulfillment/' + file;
+  for (const [file] of cases) f.put(f.root, source(file), 'export const changed = true;');
+  f.repositories[0].head = f.commit(f.root);
+  for (const sourceOnly of [true, false]) {
+    const plan = f.plan(undefined, { sourceOnly });
+    for (const [file, checks] of cases) {
+      const files = plan.reasons['dsh-agent-workbench/' + source(file)];
+      for (const check of checks)
+        assert.ok(files.includes('tests/fulfillment-' + check + '.mjs'), file + ': ' + check);
+    }
+    assert.equal(plan.fullSuite, 'not-run');
+  }
+});
+
 test('version-only manifests and generated stamps select their declared contracts without Host consumers', (t) => {
   for (const [repo, quote, ending] of [
     ['dsh-agent-workbench', "'", ',\n} as const);\n'],
@@ -1586,7 +1635,7 @@ test('the public docs lane validates the real frozen source without SDK or depen
     createHash('sha256').update(readFileSync(input)).digest('hex'),
   ];
   const output = join(dirname(f.root), 'github-output');
-  const invoke = (phase) =>
+  const invoke = (phase, event = 'pull_request') =>
     spawnSync(process.execPath, ['scripts/run-quality-ci.mjs', '--phase', phase, ...args()], {
       cwd: f.root,
       encoding: 'utf8',
@@ -1595,7 +1644,7 @@ test('the public docs lane validates the real frozen source without SDK or depen
         CI: 'true',
         QUALITY_BASE_SHA: base,
         GITHUB_OUTPUT: output,
-        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_NAME: event,
         QUALITY_EXPECTED_SHA: f.repositories[0].head,
       },
     });
@@ -1603,6 +1652,16 @@ test('the public docs lane validates the real frozen source without SDK or depen
   assert.equal(planned.status, 0, planned.stdout + planned.stderr);
   assert.equal(JSON.parse(planned.stdout).applicability, 'docs');
   assert.match(readFileSync(output, 'utf8'), /dependency-review=false/);
+  const weekly = invoke('plan', 'schedule');
+  assert.equal(weekly.status, 0, weekly.stderr);
+  const regression = JSON.parse(weekly.stdout);
+  assert.equal(regression.mode, 'full-regression');
+  assert.equal(regression.applicability, 'source');
+  assert.equal(regression.base, f.repositories[0].head);
+  assert.deepEqual(regression.files, globSync('tests/*.test.mjs', { cwd: f.root }).sort());
+  const manual = invoke('plan', 'workflow_dispatch');
+  assert.equal(manual.status, 0, manual.stderr);
+  assert.equal(JSON.parse(manual.stdout).fullSuite, 'not-run');
   const checked = invoke('quality');
   assert.equal(checked.status, 0, checked.stdout + checked.stderr);
   const result = JSON.parse(checked.stdout.trim().split('\n').at(-1));

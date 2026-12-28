@@ -70,7 +70,7 @@ function fixture(t) {
 
 test('ordinary source events keep frozen peer commits and bind only the actual own event', (t) => {
   const { run, head } = fixture(t);
-  for (const event of ['push', 'pull_request']) {
+  for (const event of ['push', 'pull_request', 'schedule']) {
     const result = run({ GITHUB_EVENT_NAME: event });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.outputs['workbench-sha'], head);

@@ -116,13 +116,16 @@ try {
     const own = manifest.repositories.find((entry) => entry.repo === 'dsh-agent-workbench');
     const { selectCiTests } = await import('./ci-test-plan.mjs');
     const baseline = JSON.parse(readFileSync('scripts/quality-peer-baseline.json'));
+    const fullRegression = process.env.GITHUB_EVENT_NAME === 'schedule';
     const plan = selectCiTests({
+      fullRegression,
       repositories: manifest.repositories,
       sourceOnly: values['source-only'],
       repo: 'dsh-agent-workbench',
-      base:
-        process.env.QUALITY_BASE_SHA ||
-        baseline.repositories.find((entry) => entry.repo === 'dsh-agent-workbench').head,
+      base: fullRegression
+        ? own.head
+        : process.env.QUALITY_BASE_SHA ||
+          baseline.repositories.find((entry) => entry.repo === 'dsh-agent-workbench').head,
     });
     writeFileSync(
       resolve(dirname(resolve(input)), 'quality-test-plan.json'),

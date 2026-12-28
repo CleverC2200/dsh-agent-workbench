@@ -12,7 +12,13 @@ PR 与 main push 由 `.github/workflows/source-quality.yml` 按实际 Git 差异
 
 下文描述选择和联合执行合同；实际检查与准备需求以本次计划及回执为准。
 
-本轮按用户授权移除 GitHub 的全量测试执行。手动三仓与兼容检查使用必需检查与受影响集合，不另建定时全量任务。本地完整测试命令保留为显式工具，本轮不执行本地全量构建。
+## 每周全量回归
+
+仅 Workbench 的 `.github/workflows/quality.yml` 声明每周六 19:17 UTC（北京时间周日 03:17）运行。合入默认分支后，须由仓库管理员确认现有 `PLUGIN_SPLIT_READ_TOKEN` 可读固定依赖仓，再将仓库变量 `WORKBENCH_WEEKLY_REGRESSION` 设为 `true`。变量缺失或关闭时，定时事件跳过全部作业。手动三仓、日常增量和 alpha 兼容检查保留原选择方式。
+
+定时事件绑定默认分支事件提交与该提交登记的 Manage、GEA 基线，沿用必需 Core、冻结输入、SDK、构建、浏览器和失败回执。同一分支重复触发定时任务时保留最新一次，手动联合检查仍按运行编号隔离。定时模式以当前提交为比较基准，直接取 `scripts/ci-test-policy.json` 的完整测试池，归并执行者后分别跑常规与浏览器文件。禁止在同一轮叠加运行 `test:ci`、`test:browser` 和 `test:final-group`。
+
+计划中的 `mode: full-regression` 和 `fullSuite: planned` 只说明已选全量。检查 `quality-results-*` 中的 `quality-test-plan.json`、`quality-checks.json` 和作业日志，分别核常规与浏览器实际执行结果。失败时保留提交、测试文件、用例名和首个差异。先核环境准备和当时的业务日期，再对照接口回执、界面规则与当前主线复现。仅旧标签失败、准备失败或证据不足时不自动改业务代码。
 
 ## 输入与选择
 
@@ -24,7 +30,7 @@ PR 与 main push 由 `.github/workflows/source-quality.yml` 按实际 Git 差异
 - PR 使用实际 base SHA，push 使用 before SHA。手动运行沿已提交的 own baseline；完整基线必须可从本 checkout 查询。其他仓与本仓 diffBase 中已提交的 peer baseline 比较，捕捉本票更新 peer baseline 带入的改动；历史 baseline 不可读时拒绝。实际候选准入仍绑定 HEAD 的 peer baseline 或显式联合输入。
 - 明确标记 exclusive 的工程配置规则使用必需合同集合，普通动态消费规则补充静态路径追踪。Workbench 的 scripts 规则不排除真实消费者；修改测试及固定原始字节 fixture 也继续追踪消费者。未映射的运行源码或本仓测试 fixture 立即拒绝，不回退到全量，也不截断选中的文件。
 - 业务核心按 policy 常驻，工程工具回归按实际改动选择。撤下固定集合前须闭合源码、动态入口、配置和 peer 输入的选择关系。
-- 必需文件缺失、非法路径或基线不可读均拒绝。`quality-test-plan.json` 保存实际文件、改动、选择理由、策略摘要和 `fullSuite: not-run`，没有受影响集成测试不表示全量通过。
+- 必需文件缺失、非法路径或基线不可读均拒绝。增量计划 `quality-test-plan.json` 保存实际文件、改动、选择理由、策略摘要和 `fullSuite: not-run`，没有受影响集成测试不表示全量通过。
 - 调用方可用 `testOwners` 登记由其他测试进程执行的辅助文件。共享选择器沿该执行关系传播依赖，将选中辅助文件归并为直接执行的 owner；`files` 与 `reasons` 只列直接执行文件，`executedBy` 在同一计划记录实际归并的辅助文件及其 owner。两端必须是明确现存的池内测试，owner 必须直接执行，自指、环或继续转交均拒绝。Manage 的归属由其 `preset-test-lanes.mjs` 单独维护，入口拒绝仍留在直接集合中的 Host helper。
 - Node、Vitest 与 CommonJS 文件统一进入各仓现有测试池，调用方按实际 runner 分组执行同一计划。desktop 测试沿相同消费关系与 owner 归并，不另声明一套常驻工程测试协议。
 

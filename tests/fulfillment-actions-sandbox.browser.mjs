@@ -18,7 +18,7 @@ test('sandboxed fulfillment saves settings and reports sales notification result
       contents: `
 import {mountPushSettings} from './prototypes/inventory-orderfulfillment/push-settings.mjs';
 import {mountSalesConfirmation} from './prototypes/inventory-orderfulfillment/sales-confirmation.mjs';
-let settings={thresholdEnabled:false,thresholdPercent:95,reminderEnabled:false,reminderHours:2},version='0',writes=0,sends=0;
+let settings={updateIntervalMinutes:0,thresholdEnabled:false,thresholdPercent:95,reminderEnabled:false,reminderHours:2},version='0',writes=0,sends=0;
 document.querySelector('#nativeForm').onsubmit=event=>{event.preventDefault();document.querySelector('#nativeSubmits').textContent='1';};
 const result=()=>({settings:{...settings},version,workerEnabled:true,workerRunning:true,lastCycleResult:'COMPLETED'});
 mountPushSettings(document,async input=>{if(input.operation==='settings_save'){if(input.expectedVersion!==version)throw Error('VERSION_CONFLICT');settings={...input.settings};version='11111111-1111-1111-1111-111111111111';writes++;document.querySelector('#writes').textContent=String(writes);}return result();});
@@ -47,16 +47,26 @@ document.querySelector('#openSales').onclick=()=>ui.open({orderNo:'LOCAL-ORDER',
   await frame.getByRole('button', { name: '原生提交对照', exact: true }).click();
   await expect(frame.locator('#nativeSubmits')).toHaveText('0');
   await frame.getByRole('button', { name: '推送设置', exact: true }).click();
-  await expect(frame.getByRole('button', { name: '保存设置' })).toBeEnabled();
-  await frame.getByRole('checkbox', { name: '满足率达标时推送' }).check();
+  const save = frame.getByRole('button', { name: '保存设置' });
+  await expect(save).toBeEnabled();
+  await expect(save).toHaveAttribute('type', 'button');
+  await expect(frame.locator('#writes')).toHaveText('0');
+  await frame.getByRole('checkbox', { name: '同单后续变化按间隔合并' }).check();
   await frame.getByRole('checkbox', { name: '未确认订单定时提醒' }).check();
-  await frame.getByRole('button', { name: '保存设置' }).click();
+  const minutes = frame.getByRole('spinbutton', { name: '同单更新间隔分钟' });
+  const hours = frame.getByRole('spinbutton', { name: '提醒间隔小时' });
+  await minutes.fill('17');
+  await hours.fill('6');
+  await save.click();
   await expect(frame.getByRole('status')).toContainText('设置已保存；后台调度运行中');
   await expect(frame.locator('#writes')).toHaveText('1');
   await frame.getByRole('button', { name: '返回', exact: true }).click();
   await frame.getByRole('button', { name: '推送设置', exact: true }).click();
-  await expect(frame.getByRole('checkbox', { name: '满足率达标时推送' })).toBeChecked();
+  await expect(frame.getByRole('checkbox', { name: '同单后续变化按间隔合并' })).toBeChecked();
   await expect(frame.getByRole('checkbox', { name: '未确认订单定时提醒' })).toBeChecked();
+  await expect(minutes).toHaveValue('17');
+  await expect(hours).toHaveValue('6');
+  await expect(frame.locator('#writes')).toHaveText('1');
   await frame.getByRole('button', { name: '返回', exact: true }).click();
   await frame.getByRole('button', { name: '销售确认', exact: true }).click();
   await frame.getByRole('button', { name: '发送到飞书群', exact: true }).click();
@@ -69,4 +79,6 @@ document.querySelector('#openSales').onclick=()=>ui.open({orderNo:'LOCAL-ORDER',
   await frame.getByRole('button', { name: '发送到飞书群', exact: true }).click();
   await expect(frame.getByRole('status')).toContainText('测试发卡授权被拒绝');
   await expect(frame.getByRole('button', { name: '发送到飞书群', exact: true })).toBeEnabled();
+  await expect(frame.locator('#sends')).toHaveText('2');
+  await expect(frame.locator('#nativeSubmits')).toHaveText('0');
 });

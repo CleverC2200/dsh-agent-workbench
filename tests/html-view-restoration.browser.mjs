@@ -1354,7 +1354,20 @@ test('MPS restores evaluation tables by version across Sessions without starting
       if (data.type !== 'request' || data.method !== 'sql') return receive.call(port, event);
       const { queryId } = data.parameters;
       const { columns } = config.queries[queryId];
-      const rows = queryId.endsWith('.count') ? [{ total: 0 }] : [];
+      const rows =
+        queryId === 'unit-weights.atomic'
+          ? [
+              {
+                material_code: null,
+                channel_name: null,
+                ton_per_piece: null,
+                page_scope_total: 0,
+                page_row_present: null,
+              },
+            ]
+          : queryId.endsWith('.count')
+            ? [{ total: 0 }]
+            : [];
       port.postMessage({
         type: 'response',
         id: data.id,
