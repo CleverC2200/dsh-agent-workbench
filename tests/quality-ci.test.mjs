@@ -394,3 +394,24 @@ test('final aggregation requires dependency review only for its explicit applica
     1,
   );
 });
+
+test('monthly export dispatch is opt-in and tied to the verified source group', () => {
+  const workflow = readFileSync('.github/workflows/quality.yml', 'utf8');
+  const inputs = workflow.split('\npermissions:')[0].split(/\n      (?=\S)/);
+  const option = inputs.find((block) => block.startsWith('sales_export:\n'));
+  assert.ok(option);
+  assert.match(option, /^        type: boolean$/m);
+  assert.match(option, /^        default: false$/m);
+  const scope = workflow.split('\n  candidate-scope:\n')[1].split('\n  gates:\n')[0];
+  const steps = scope.split('\n      - ');
+  const binding = steps.findIndex((step) => step.includes('\n        id: group\n'));
+  assert.ok(binding > 0);
+  assert.equal(
+    steps[binding + 1],
+    [
+      'name: Sales export ${{ steps.group.outputs.group-id }}',
+      "        if: inputs.sales_export && github.ref == 'refs/heads/main' && github.run_attempt == 1",
+      '        run: node --check tests/helpers/monthly-export-checks.mjs',
+    ].join('\n'),
+  );
+});

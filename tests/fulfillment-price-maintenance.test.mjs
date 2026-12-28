@@ -28,14 +28,17 @@ test('price card lists known missing SKUs and distinct maintenance, defer and pr
   );
   for (const value of [
     '价格已维护',
-    'SKU：1000233 没价格',
-    'SKU：1000234 没价格',
+    'SAP未返回该商品的价格',
+    'SKU：1000233',
+    'SKU：1000234',
     '%26view%3Dprice',
     '订单处理',
+    '%26view%3Dprocess',
     '暂缓发货',
+    '%26view%3Ddefer',
   ])
     assert.ok(text.includes(value), value);
-  assert.doesNotMatch(text, /READY1 没价格/);
+  assert.doesNotMatch(text, /READY1/);
   const blocked = JSON.stringify(
     salesConfirmationCard({
       orderNo: 'DMS1',
@@ -46,7 +49,7 @@ test('price card lists known missing SKUs and distinct maintenance, defer and pr
     }),
   );
   assert.match(blocked, /客户冻结/);
-  assert.doesNotMatch(blocked, /没价格/);
+  assert.doesNotMatch(blocked, /没价格|SAP未返回该商品的价格/);
 });
 async function fixture({ ready = true, preview = false, canAct = true } = {}) {
   const dom = new JSDOM(html, {
