@@ -1,3 +1,6 @@
+import { factoryShipmentScope, factoryShipmentTotals } from './processed-actual.js';
+import { historyMonthOffset } from './category-history-periods.js';
+import { createMpsQueryClient, cancelOnSourceReset, readFailureText } from './mps-read.js';
 import { createDemandComparison } from './demand-comparison.js';
 import { displayMonth } from './month-display.js';
 import { productCatalogMonth } from './product-scope.js';
@@ -36,6 +39,56 @@ const sum = (rows, field) =>
   rows.length && rows.every((row) => row[field] != null)
     ? rows.reduce((total, row) => total + row[field], 0)
     : null;
+const pieces = (value) =>
+  value == null ? '—' : value.toLocaleString('zh-CN', { maximumFractionDigits: 3 });
+
+async function readFactoryActual(month, signal) {
+  const config = JSON.parse(document.getElementById('agent-sql-config').textContent);
+  const id = 'facts.factory-actual';
+  const definition = config.queries[id];
+  const result = await createMpsQueryClient(config).readAll(
+    id,
+    {
+      month: month + '-01',
+      next_month: historyMonthOffset(month, 1) + '-01',
+      page_size: 5000,
+      offset: 0,
+    },
+    {
+      signal,
+      priority: 3,
+      requiredColumns: definition.columns,
+      keyFields: definition.grain,
+      allowPartial: true,
+    },
+  );
+  if (result.partial) throw Error('工厂仓发货数据不完整，请重试');
+  return factoryShipmentTotals(result.rows);
+}
+
+function useFactoryActual(react, scope, month) {
+  const [attempt, retry] = react.useReducer((value) => value + 1, 0);
+  const [state, setState] = react.useState(null);
+  react.useEffect(() => {
+    setState(null);
+    if (!scope) return;
+    const controller = new AbortController();
+    const stop = cancelOnSourceReset(() => controller.abort());
+    const publish = (result) => {
+      if (!controller.signal.aborted) setState({ scope, attempt, ...result });
+    };
+    void readFactoryActual(month, controller.signal).then(
+      (data) => publish({ data }),
+      (error) => publish({ error: readFailureText(error) }),
+    );
+    return stop;
+  }, [scope, month, attempt]);
+  if (!scope) return null;
+  return state?.scope === scope && state.attempt === attempt
+    ? { ...state, retry }
+    : { loading: true };
+}
+
 const comparison = (value) =>
   value?.quantity != null
     ? number(value.quantity)
@@ -169,6 +222,29 @@ export function createProcessedDemand(
       [budgetDetails, budget],
     );
     const shipmentClosed = isClosedBusinessMonth(result.shipmentMonth);
+    const factory = useFactoryActual(
+      react,
+      factoryShipmentScope(
+        draft,
+        shipmentSnapshot,
+        result.shipmentMonth,
+        scopeGeneration,
+        shipmentClosed,
+      ),
+      result.shipmentMonth,
+    );
+    const filtered = Object.values(filters).some((value) =>
+      Array.isArray(value) ? value.length : value,
+    );
+    const nationalActual = !!factory && !filtered;
+    const actualQuantity = (products, national = false) => ({
+      quantity: factory.data
+        ? national
+          ? factory.data.national
+          : factory.data.total(products)
+        : null,
+      knownQuantity: null,
+    });
     const shipmentLabel = `${displayMonth(result.shipmentMonth)} ${shipmentClosed ? '实际发货合计' : '预估发货'}`;
     const budgetColumns = [
       `${displayMonth(result.shipmentMonth)} 销售月度预算（万元）`,
@@ -296,11 +372,7 @@ export function createProcessedDemand(
       ...new Set(
         rows
           .map((row) => row.category)
-          .concat(
-            Object.values(filters).some((value) => (Array.isArray(value) ? value.length : value))
-              ? []
-              : result.categoryRows.map((row) => row.category),
-          ),
+          .concat(filtered ? [] : result.categoryRows.map((row) => row.category)),
       ),
     ];
     const savedQuantities = new Map(quantities.map((item) => [quantityAdjustmentKey(item), item]));
@@ -612,13 +684,22 @@ export function createProcessedDemand(
         ),
       [result.rows, months[0]],
     );
-    const categorySummaries = categories.map((category) => ({
-      category,
-      compare: result.categoryComparisons?.find((row) => row.category === category),
-      report: sourceSummary(
-        (firstMonthByCategory.get(category) ?? []).map((row) => row.reportQuantity),
-      ),
-    }));
+    const actualGroups = react.useMemo(
+      () => (factory?.data ? Map.groupBy(rows, (row) => row.category) : null),
+      [rows, factory?.data],
+    );
+    const categorySummaries = categories.map((category) => {
+      const compare = result.categoryComparisons?.find((row) => row.category === category);
+      return {
+        category,
+        compare: factory
+          ? { ...compare, shipment: actualQuantity(actualGroups?.get(category) ?? []) }
+          : compare,
+        report: sourceSummary(
+          (firstMonthByCategory.get(category) ?? []).map((row) => row.reportQuantity),
+        ),
+      };
+    });
     const combineComparisons = (values) => {
       const summary = sourceSummary(values.map((value) => value?.quantity));
       return {
@@ -630,7 +711,9 @@ export function createProcessedDemand(
     categorySummaries.unshift({
       category: null,
       compare: {
-        shipment: combineComparisons(categorySummaries.map((row) => row.compare?.shipment)),
+        shipment: factory
+          ? actualQuantity(rows, nationalActual)
+          : combineComparisons(categorySummaries.map((row) => row.compare?.shipment)),
         forecast: Object.fromEntries(
           months.map((month) => [
             month,
@@ -669,12 +752,12 @@ export function createProcessedDemand(
         );
       };
       return [
-        category ?? '全国',
+        category ?? (factory && filtered ? '当前范围合计' : '全国'),
         ...(batch.active
           ? [category === null ? '' : h(RowReason, { batch, row: editorRow, label: category })]
           : []),
         ...budgetCells(categoryBudget(category)),
-        comparison(compare?.shipment),
+        factory ? pieces(compare.shipment.quantity) : comparison(compare?.shipment),
         sourceCell(report, planQuantityReading),
         ...months.slice(0, 3).flatMap((month, index) => {
           const selected = selectedMonthRows(category, month);
@@ -733,7 +816,9 @@ export function createProcessedDemand(
         identities,
         report: sourceSummary(identities.map((row) => row.reportQuantity)),
         history: sourceSummary(identities.map((row) => row.historyQuantity)),
-        shipmentEffective: sourceSummary(shipment.map((row) => row?.fin ?? null)),
+        shipmentEffective: factory
+          ? actualQuantity(identities, nationalActual && !entry)
+          : sourceSummary(shipment.map((row) => row?.fin ?? null)),
         forecasts: months.slice(0, 2).map((month) =>
           sourceSummary(
             full.some((row) => row.month === month)
@@ -911,7 +996,7 @@ export function createProcessedDemand(
             disabled: shipmentDisabled,
             integer: true,
             min: null,
-            format: number,
+            format: factory ? pieces : number,
             editFormat: (value) => String(Math.round(value)),
             title:
               currentShipment == null ? sourceStatus(data.shipmentEffective) : '留空恢复系统值',
@@ -949,11 +1034,7 @@ export function createProcessedDemand(
       );
       return rendered;
     });
-    const scopeLabel = Object.values(filters).some((value) =>
-      Array.isArray(value) ? value.length : value,
-    )
-      ? '当前范围合计'
-      : '全国合计';
+    const scopeLabel = filtered ? '当前范围合计' : '全国合计';
     const total = nodeData();
     detailRows.unshift(
       h(
@@ -964,7 +1045,11 @@ export function createProcessedDemand(
         ...budgetCells(scopeLabel === '全国合计' ? (budget ?? null) : undefined).map(
           (value, index) => h('td', { key: budgetColumns[index] }, value),
         ),
-        h('td', null, sourceCell(total.shipmentEffective)),
+        h(
+          'td',
+          null,
+          factory ? pieces(total.shipmentEffective.quantity) : sourceCell(total.shipmentEffective),
+        ),
         h('td', null, sourceCell(total.report, planQuantityReading)),
         ...months.flatMap((month, index) => {
           const selected = rows.filter((row) => row.month === month);
@@ -1072,7 +1157,9 @@ export function createProcessedDemand(
       };
       const leaf = (row) => ({
         ...context,
-        [shipmentLabel]: indexed.shipment.get(productKey(row.base, row.code))?.fin ?? null,
+        [shipmentLabel]: factory
+          ? actualQuantity([row]).quantity
+          : (indexed.shipment.get(productKey(row.base, row.code))?.fin ?? null),
         月份: row.month,
         推算口径: demandBasisLabel(festival, row.month, row.category),
         基地: row.base,
@@ -1237,7 +1324,7 @@ export function createProcessedDemand(
         columns,
         categorySummaries.map(({ category, compare, report }) => {
           const values = [
-            category ?? '全国',
+            category ?? (factory && filtered ? '当前范围合计' : '全国'),
             ...budgetValues(categoryBudget(category)),
             compare?.shipment.quantity ?? compare?.shipment.knownQuantity,
             report.quantity ?? report.knownQuantity,
@@ -1312,6 +1399,25 @@ export function createProcessedDemand(
           react.Fragment,
           null,
           budgetNotice,
+          factory &&
+            h(
+              'div',
+              { className: 'wf-note', role: 'status' },
+              factory.error
+                ? h(
+                    react.Fragment,
+                    null,
+                    '工厂仓实绩读取失败。',
+                    factory.error,
+                    h('button', { type: 'button', onClick: factory.retry }, '重试工厂仓实绩'),
+                  )
+                : factory.loading
+                  ? '正在核对工厂仓实际发货…'
+                  : filtered
+                    ? '当前范围仅统计筛选命中的池内工厂仓发货（含赠品）。'
+                    : `全国实际发货按工厂仓日报统计，含赠品及池外产品。大类和单品只计参与测算的产品，合计 ${pieces(factory.data.total(rows))} 件。`,
+            ),
+
           result.categoryRows.some(
             (row) => categories.includes(row.category) && row.unallocatedQuantity > 1e-8,
           ) &&

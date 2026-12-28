@@ -13,6 +13,7 @@ import { expect } from '@playwright/test';
 import {
   mpsPageWithExactProductPeriod as mpsPage,
   openMpsProductDetails,
+  openMpsCategoryFilter,
 } from './helpers/mps-page.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
 import { shipmentSourceResponse, shipmentSourceRow } from './helpers/mps-shipment-source.mjs';
@@ -57,6 +58,18 @@ function fixture({ queryId, parameters }) {
         material_code: code,
         plannum_total: index ? 30 : 10,
         allnum_total: index ? 60 : 20,
+      }),
+    );
+  if (queryId.startsWith('facts.factory-actual'))
+    rows = ['A', 'B'].map((material_code) =>
+      record('facts.factory-actual', {
+        belong_base: '郑州',
+        material_code,
+        material_name: '产品' + material_code,
+        product_categ_name: '汤圆',
+        material_group_name: '物料组甲',
+        factory_qty: 20,
+        gift_qty: 1,
       }),
     );
   if (queryId.startsWith('facts.plan-quantity'))
@@ -864,12 +877,12 @@ test('first-page sources resume when the business channel reconnects after an id
   await expect(section).toContainText('3 个产品', { timeout: 1500 });
 });
 
-test('source-check displays round quantities but its download keeps monthly decimal values and version context', async (t) => {
+test('工厂仓实绩保留小数，下载保留源值与评估版本', async (t) => {
   const { page, frame } = await mpsPage(t, config, (query) => {
     const result = fixture(query);
-    if (query.queryId === 'facts.history')
+    if (query.queryId === 'facts.factory-actual')
       result.rows.forEach((row, index) => {
-        row['agents_scm_cust_deliv_daily_di.act_dl_qty_total'] = index ? 20.5 : 20.25;
+        row.factory_qty = index ? 20.5 : 20.25;
       });
     return result;
   });
@@ -878,7 +891,7 @@ test('source-check displays round quantities but its download keeps monthly deci
   const row = section
     .locator('tbody tr')
     .filter({ has: frame.getByRole('cell', { name: '汤圆', exact: true }) });
-  await expect(row.locator('td').nth(1)).toHaveText('41');
+  await expect(row.locator('td').nth(1)).toHaveText('40.75');
   const waiting = page.waitForEvent('download');
   await section.getByRole('button', { name: '下载源值核对', exact: true }).click();
   const csv = await mpsDownloadText(await (await waiting).path());
@@ -1214,7 +1227,9 @@ test('the opening plan reads June to August while the adjusted plan reads July t
   await expect
     .poll(() =>
       ['2026-06-01', '2026-07-01', '2026-08-01'].every((month) =>
-        calls.some((call) => call.queryId === 'facts.history' && call.parameters.month === month),
+        calls.some(
+          (call) => call.queryId === 'facts.factory-actual' && call.parameters.month === month,
+        ),
       ),
     )
     .toBe(true);
@@ -1223,7 +1238,7 @@ test('the opening plan reads June to August while the adjusted plan reads July t
   await expect
     .poll(() =>
       calls.some(
-        (call) => call.queryId === 'facts.history' && call.parameters.month === '2026-09-01',
+        (call) => call.queryId === 'facts.factory-actual' && call.parameters.month === '2026-09-01',
       ),
     )
     .toBe(true);
@@ -1267,8 +1282,9 @@ test('打开和恢复11月评估自动用10月快照计算需求，11月发货�
   );
   for (const month of ['2026-07-01', '2026-08-01', '2026-09-01'])
     assert.equal(
-      calls.filter((call) => call.queryId === 'facts.history' && call.parameters.month === month)
-        .length,
+      calls.filter(
+        (call) => call.queryId === 'facts.factory-actual' && call.parameters.month === month,
+      ).length,
       1,
     );
   const saved = await page.evaluate(() => window.readView());
@@ -1550,18 +1566,17 @@ test('basic source anomalies keep known BI quantities and export every row while
   const { page, frame } = await mpsPage(t, config, (query) => {
     if (query.queryId.startsWith('facts.plan-quantity'))
       throw Error('AUTHORIZATION_REWRITE：数据表不在当前租户启用数据集范围内');
-    if (!query.queryId.startsWith('products.') && query.queryId !== 'facts.history')
+    if (!query.queryId.startsWith('products.') && !query.queryId.startsWith('facts.factory-actual'))
       return fixture(query);
     const rows = query.queryId.startsWith('products.')
       ? currentProducts.map((row) => ({ ...row, stat_period: query.parameters.month }))
       : Array.from({ length: 32 }, (_, index) =>
-          record('facts.history', {
-            'agents_scm_cust_deliv_daily_di.belong_base': '郑州',
-            'agents_scm_cust_deliv_daily_di.material_code':
-              index === 0 ? 'A' : index < 31 ? `IN-${index}` : 'OUT-31',
-            'agents_scm_cust_deliv_daily_di.material_name': `来源产品${index}`,
-            'agents_scm_cust_deliv_daily_di.act_dl_qty_total': index === 0 ? 0 : index,
-            'agents_scm_cust_deliv_daily_di.act_dl_qty_all_total': index,
+          record('facts.factory-actual', {
+            belong_base: '郑州',
+            material_code: index === 0 ? 'A' : index < 31 ? `IN-${index}` : 'OUT-31',
+            material_name: `来源产品${index}`,
+            factory_qty: index === 0 ? 0 : index,
+            gift_qty: 0,
           }),
         );
     return {
@@ -1667,11 +1682,10 @@ test('全国基础指标按合计分子分母计算占比与达成率', async (t
             ? { ...row, sub_category: '水饺', responsible_item: '水饺' }
             : row,
         );
-      if (query.queryId === 'facts.history')
+      if (query.queryId === 'facts.factory-actual')
         result.rows = result.rows.map((row) => ({
           ...row,
-          'agents_scm_cust_deliv_daily_di.act_dl_qty_total':
-            row['agents_scm_cust_deliv_daily_di.material_code'] === 'B' ? 60 : 20,
+          factory_qty: row.material_code === 'B' ? 60 : 20,
         }));
       if (query.queryId === 'category-history.count') result.rows[0].total *= 2;
       if (query.queryId === 'category-history.detail')
@@ -1703,4 +1717,77 @@ test('全国基础指标按合计分子分母计算占比与达成率', async (t
   await expect(national.getByRole('cell').nth(4)).toHaveText('11.76%');
   await expect(national.getByRole('cell').nth(5)).toHaveText('2,040');
   await expect(national.getByRole('cell').nth(6)).toHaveText('200.00%');
+});
+
+test('工厂仓全国实绩与导出包含池外，全年预估及达成率只用池内，筛选不冒充全国', async (t) => {
+  const { page, frame, calls } = await mpsPage(
+    t,
+    config,
+    (query) => {
+      const result = fixture(query);
+      if (query.queryId === 'facts.factory-actual.count') result.rows[0].total = 3;
+      if (query.queryId === 'facts.factory-actual')
+        result.rows.push(
+          record(query.queryId, {
+            belong_base: '郑州',
+            material_code: 'OUT',
+            product_categ_name: '粽子',
+            factory_qty: '95.787',
+            gift_qty: 1,
+          }),
+        );
+      return result;
+    },
+    { time: '2026-11-15T12:00:00+08:00' },
+  );
+  const section = frame.getByRole('region', { name: '大类基础指标源值核对', exact: true });
+  const total = section.locator('tbody tr').first().locator('td');
+  await expect(total.nth(1)).toHaveText('135.787');
+  await expect(total.nth(2)).toHaveText('407.361');
+  await expect(total.nth(5)).toHaveText('480');
+  await expect(total.nth(6)).toHaveText('100.00%');
+  await expect(section).toContainText('池内 40 件，池外 95.787 件');
+  assert(
+    calls.some(
+      ({ queryId, parameters }) =>
+        queryId === 'facts.factory-actual' &&
+        parameters.month === '2026-09-01' &&
+        parameters.next_month === '2026-10-01',
+    ),
+  );
+  const waiting = page.waitForEvent('download');
+  await section.getByRole('button', { name: '下载源值核对' }).click();
+  const csv = await mpsDownloadText(await (await waiting).path(), '全国工厂仓');
+  assert.match(csv, /2026-09,135\.787,3,40,95\.787/);
+  const filter = await openMpsCategoryFilter(frame);
+  await filter.getByRole('checkbox', { name: '汤圆', exact: true }).check();
+  await expect(total.first()).toHaveText('所选大类合计');
+  await expect(total.nth(1)).toHaveText('40');
+});
+
+test('工厂仓实绩部分返回时撤回全国数及三月合计，不回退到原BI发货量', async (t) => {
+  let incomplete = false;
+  const { frame } = await mpsPage(
+    t,
+    config,
+    (query) => {
+      const result = fixture(query);
+      if (
+        incomplete &&
+        query.queryId === 'facts.factory-actual' &&
+        query.parameters.month === '2026-09-01'
+      )
+        result.dataStatus = 'partial';
+      return result;
+    },
+    { time: '2026-11-15T12:00:00+08:00' },
+  );
+  const section = frame.getByRole('region', { name: '大类基础指标源值核对', exact: true });
+  const national = section.locator('tbody tr').first().locator('td');
+  await expect(national.nth(1)).toHaveText('40');
+  incomplete = true;
+  await section.getByRole('button', { name: '读取三月源值', exact: true }).click();
+  await expect(section).toContainText('工厂仓发货数据不完整');
+  await expect(national.nth(1)).toHaveText('-');
+  await expect(national.nth(2)).toHaveText('-');
 });

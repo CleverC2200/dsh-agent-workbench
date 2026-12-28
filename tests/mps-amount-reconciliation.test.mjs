@@ -67,7 +67,7 @@ test('缺价缺量仍保留已知小计，缺基地及池外源金额进入全�
   const amounts = reconcileDemandAmounts(draft, {}, [
     demand('A', 0),
     demand('B', null),
-    { ...demand('C', 3), category: '蒸煎饺' },
+    { ...demand('C', 3), category: '未定品类' },
   ]);
   const total = amounts.rows[0];
   assert.equal(total.final.amount, '8.00');
@@ -204,7 +204,7 @@ test('水饺和饺子同价，未列大类不借用相似名称，缺量不计�
   assert.equal(totals[0].generatedAmount, '612.00');
   for (const [category, price] of prices)
     assert.equal(totals.find((row) => row.category === category).generatedAmount, price.toFixed(2));
-  for (const unknown of ['蒸煎饺', '火锅料', '未归类']) {
+  for (const unknown of ['煎饺', '其他火锅料', '未分类']) {
     const mixed = reconcileDemandAmounts(draft, {}, [
       ...rows,
       { ...demand('F', 1), category: unknown },
@@ -257,7 +257,7 @@ test('价格齐全时仍区分缺基地零金额、老品非零金额与源金�
 test('未列大类不套价，区分零单价、缺价和缺量，不重复生成大类明细', () => {
   const draft = setup();
   draft.productPrices.rows[0].未税到岸单价 = '0';
-  const rows = [demand('A', 0), demand('C', null)].map((row) => ({ ...row, category: '蒸煎饺' }));
+  const rows = [demand('A', 0), demand('C', null)].map((row) => ({ ...row, category: '未定品类' }));
   const result = reconcileDemandAmounts(draft, {}, rows);
   assert.equal(result.rows[0].missingPrice, 2);
   assert.equal(result.issues.length, 3);
@@ -269,4 +269,45 @@ test('未列大类不套价，区分零单价、缺价和缺量，不重复生�
   const failed = reconcileDemandAmounts(draft, {}, rows);
   assert.match(failed.issues[0].原因, /读取失败/);
   assert.doesNotMatch(failed.issues[0].原因, /缺价/);
+});
+
+test('新增估价只覆盖有效需求缺价或零价，未归类源金额不生成需求，不抵消对账缺口', () => {
+  for (const [category, price] of [
+    ['蒸煎饺', 66],
+    ['火锅料', 118],
+    ['鸡调理', 118],
+    ['未归类', 70],
+    ['水饺', 66],
+  ]) {
+    const draft = setup();
+    draft.products = draft.products.map((p) => ({ ...p, 大类: category }));
+    draft.productPrices.rows = [
+      { 产品编码: 'A', 未税到岸单价: '3.25' },
+      { 产品编码: 'B', 未税到岸单价: '0.00' },
+    ];
+    draft.reportAmounts[draft.month].rows.push({
+      月份: draft.month,
+      基地: '',
+      产品编码: '池外',
+      月初计划金额: '10.00',
+      最终计划金额: '12.34',
+    });
+    const rows = ['A', 'B', 'C'].map((code) => ({ ...demand(code, 2), category }));
+    const original = structuredClone({ draft, rows });
+    const result = reconcileDemandAmounts(draft, {}, rows);
+    const total = result.rows[0];
+    assert.equal(total.generatedKnown, (6.5 + 4 * price).toFixed(2));
+    assert.equal(total.missingPrice, 0);
+    assert.equal(total.missingDemand, 1);
+    assert.equal(total.final.amount, '12.34');
+    assert.equal(total.difference, null);
+    assert.equal(total.generatedAmount, null);
+    assert.match(total.coverage, /3[/]3项有效需求已计价.*缺价1项，零价1项/);
+    assert.equal(result.issues.length, 2);
+    assert.equal(result.issues.at(-1).SKU, '池外');
+    assert.equal(result.issues.at(-1).需求数量, '');
+    assert.deepEqual({ draft, rows }, original);
+    draft.productPrices.status = 'failed';
+    assert.equal(reconcileDemandAmounts(draft, {}, rows).rows[0].generatedKnown, null);
+  }
 });

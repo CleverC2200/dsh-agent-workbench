@@ -98,6 +98,18 @@ function completeSystemSource(query) {
         'agents_scm_cust_deliv_daily_di.act_dl_qty_total': 100,
       }),
     ];
+  if (queryId.startsWith('facts.factory-actual'))
+    rows = [
+      record('facts.factory-actual', {
+        belong_base: '郑州',
+        material_code: 'A',
+        material_name: '产品A',
+        product_categ_name: '汤圆',
+        material_group_name: '物料组甲',
+        factory_qty: 100,
+        gift_qty: 0,
+      }),
+    ];
   if (queryId.startsWith('facts.plan-quantity'))
     rows = [
       record('facts.plan-quantity', {
