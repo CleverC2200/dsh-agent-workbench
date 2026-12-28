@@ -1,14 +1,25 @@
 import { applyDemandImports, demandImportKey, demandImportTargets } from './demand-comparison.js';
 import { oldProductHint } from './source-projections.js';
+import { downloadWorkbook } from './workbook.js';
+import { runWorkbookTask } from './workbook-runtime.js';
 import { adjustmentReasons } from './local-draft.js';
 import { createCalculationHelp } from './calculation-help.js';
 
 const columns = ['基地', 'SKU', '月份', '修正数量', '调整原因', '说明'];
 
+export function demandTemplate(month, count) {
+  return {
+    name: '需求修正',
+    columns,
+    textColumns: ['SKU', '月份'],
+    rows: Array.from({ length: Math.max(1, count) }, () => ({ 月份: month })),
+  };
+}
+
 function decodeDemandCsv(bytes) {
   const startsWith = (...prefix) => prefix.every((value, index) => bytes[index] === value);
   if (startsWith(0x50, 0x4b, 3, 4) || startsWith(0xd0, 0xcf, 0x11, 0xe0))
-    throw Error('不能直接上传 Excel 工作簿，请另存为 CSV UTF-8（逗号分隔）。');
+    throw Error('请将工作簿另存为 .xlsx 文件，或使用原 CSV 模板。');
   const decode = (encoding) => new TextDecoder(encoding, { fatal: true }).decode(bytes);
   try {
     if (startsWith(0xff, 0xfe)) return decode('utf-16le');
@@ -54,6 +65,7 @@ export function checkDemandImports(records, rows, products, available = demandIm
       调整原因: choice,
       说明: note,
     } = record;
+    const line = record.line ?? index + 2;
     const key = demandImportKey({ base, code, month });
     const row = available.get(key);
     const problems = [];
@@ -78,14 +90,14 @@ export function checkDemandImports(records, rows, products, available = demandIm
     const reason = [choice, note].filter(Boolean).join('：');
     if (reason.length > 1000) problems.push('调整原因及说明不得超过1000字');
     if (seen.has(key)) problems.push('与第' + seen.get(key) + '行基地SKU月份重复');
-    else seen.set(key, index + 2);
+    else seen.set(key, line);
     if (problems.length) {
       if (!quantity) blank++;
       else if (!validQuantity) invalid++;
       else if (value === 0) zero++;
       else nonzero++;
       issues.push({
-        行号: index + 2,
+        行号: line,
         基地: base,
         SKU: code,
         月份: month,
@@ -119,7 +131,7 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
     const [error, setError] = react.useState('');
     const [differences, setDifferences] = react.useState([]);
     const [notice, setNotice] = react.useState('');
-    const request = react.useRef(0);
+    const request = react.useRef();
     const current = react.useRef(draft.id);
     current.current = draft.id;
     react.useEffect(() => {
@@ -128,27 +140,40 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
       setNotice('');
       setDifferences([]);
       return () => {
-        request.current++;
+        request.current?.abort();
       };
     }, [draft.id]);
     const read = async (file) => {
       const version = draft.id;
-      const token = ++request.current;
+      request.current?.abort();
+      const token = new AbortController();
+      request.current = token;
       setPreview(null);
       setError('');
       setNotice('');
       setDifferences([]);
       try {
-        const text = demandCsvText(new Uint8Array(await file.arrayBuffer()));
-        if (current.current !== version || request.current !== token) return;
+        const workbook = /\.xlsx$/i.test(file.name);
+        if (!workbook && !/\.csv$/i.test(file.name))
+          throw Error('需求修正只支持 .xlsx 或 .csv 文件。');
+        if (workbook && file.size > 5 * 1024 * 1024)
+          throw Error('工作簿超过5 MiB上限，请拆分文件后核对。');
+        const bytes = await file.arrayBuffer();
+        token.signal.throwIfAborted();
         const rows = [...result.rows, ...(result.referenceRows ?? [])];
         const available = demandImportTargets(rows);
-        const checked = checkDemandImports(
-          parseCsv(text, columns, available.size, { validateQuantityPerRow: true }),
-          rows,
-          draft.products,
-          available,
-        );
+        const records = workbook
+          ? await runWorkbookTask(
+              'demand',
+              { bytes, columns, limit: available.size, month: draft.month },
+              { signal: token.signal },
+            )
+          : parseCsv(demandCsvText(new Uint8Array(bytes)), columns, available.size, {
+              validateQuantityPerRow: true,
+            });
+        if (token.signal.aborted || current.current !== version || request.current !== token)
+          return;
+        const checked = checkDemandImports(records, rows, draft.products, available);
         if (checked.issues.length) {
           setDifferences(checked.issues);
           setError(checked.summary);
@@ -157,7 +182,7 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
         const entries = checked.entries;
         setPreview({ version, entries, draft, result });
       } catch (failure) {
-        if (current.current === version && request.current === token)
+        if (!token.signal.aborted && current.current === version && request.current === token)
           setError(`${failure.message} 未应用任何修正。`);
       }
     };
@@ -178,11 +203,27 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
       h(
         'div',
         { className: 'mps-import-action', role: 'group', 'aria-label': '需求修正' },
-        !batch.active && h(Upload, { label: '选择需求修正CSV', text: '上传需求修正', read }),
+        !batch.active &&
+          h(Upload, {
+            label: '选择需求修正Excel或CSV',
+            accept:
+              '.xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv',
+            text: '上传需求修正',
+            read,
+          }),
         h(
           CalculationHelp,
           { label: '上传说明与模板', title: '需求修正上传说明', icon: !batch.active },
-          h('p', null, '请按模板六列顺序另存为 CSV UTF-8（逗号分隔），预览确认后生效。'),
+          h(
+            'p',
+            null,
+            `下载 Excel 模板，按六列填写后直接保存并上传 .xlsx，也可上传原 CSV。预览确认后生效。`,
+          ),
+          h(
+            'p',
+            null,
+            `月份已按评估月 ${draft.month} 预填，跨月时按 YYYY-MM 修改。SKU 按文本填写，保留前导零。仅有预填月份的行不导入。`,
+          ),
           h(
             'p',
             null,
@@ -197,7 +238,12 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
             'button',
             {
               className: 'mps-download',
-              onClick: () => downloadCsv('需求修正-模板.csv', columns, []),
+              onClick: () => {
+                const count = demandImportTargets(
+                  result.rows.filter((row) => row.month === draft.month),
+                ).size;
+                return downloadWorkbook('需求修正-模板.xlsx', [demandTemplate(draft.month, count)]);
+              },
             },
             '下载模板',
           ),

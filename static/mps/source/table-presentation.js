@@ -85,7 +85,10 @@ export function orderedTableEntries(columns, rows) {
   const national = [];
   const others = [];
   for (const entry of ordered)
-    (value(normalized(entry.row), 'category') === '全国' ? national : others).push(entry);
+    (['全国', '当前范围合计'].includes(value(normalized(entry.row), 'category'))
+      ? national
+      : others
+    ).push(entry);
   return [...national, ...others];
 }
 const contexts = new WeakMap();

@@ -470,3 +470,31 @@ test('multi-base source rows keep national groups unique and expose new-product 
   assert.equal(projected[2].sourceDetails[0]['净重'], '');
   assert.equal(projected[2].sourceDetails[0]['替换系数'], '');
 });
+
+test('全国工厂仓含池外和赠品，计算只用同基地有效产品，缺量不静默补零', () => {
+  const products = [{ 基地: '郑州', 产品编码: 'A', 大类: '水饺', 老品编码: 'OLD' }];
+  const rows = [
+    { 基地: '郑州', 产品编码: 'A', 数量: 12, 其中赠品: 2 },
+    { 基地: '郑州', 产品编码: 'OLD', 数量: 4, 其中赠品: 0 },
+    { 基地: '华东', 产品编码: 'A', 数量: 3, 其中赠品: 1 },
+    { 基地: '郑州', 产品编码: 'Z', 大类: '粽子', 数量: -0.213, 其中赠品: 0 },
+  ];
+  const read = () =>
+    sourceCheckRows(
+      { periods: [{ month: '2026-11', history: { rows }, report: { rows: [] } }] },
+      products,
+    );
+  const result = read();
+  assert.deepEqual(result.factoryActuals, [
+    { month: '2026-11', national: 18.787, gifts: 3, inPool: 12, outside: 6.787 },
+  ]);
+  assert.equal(result.rows[0].actual.quantity, 12);
+  assert.equal(result.excluded.length, 3);
+  rows[1].数量 = '';
+  assert.equal(read().factoryActuals[0].national, null);
+  assert.equal(read().rows[0].actual.quantity, 12);
+  rows.splice(0, rows.length, { 基地: '郑州', 产品编码: 'A', 数量: 0, 其中赠品: 0 });
+  assert.equal(read().factoryActuals[0].national, 0);
+  rows.length = 0;
+  assert.equal(read().factoryActuals[0].national, null);
+});

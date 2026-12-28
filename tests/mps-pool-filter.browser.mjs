@@ -5,10 +5,21 @@ import { expect } from '@playwright/test';
 import * as XLSX from 'xlsx-republish';
 import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
+import { displayMonth } from '../static/mps/source/month-display.js';
 import { replayPoolProjection } from './helpers/mps-pool-replay.mjs';
 
+function expectedFactoryProjection(draft) {
+  const sourceChecks = structuredClone(draft.sourceChecks);
+  for (const period of sourceChecks.periods) {
+    for (const row of period.history.rows) {
+      row['其中赠品'] = Number((row['含赠品数量'] - row['数量']).toFixed(3));
+      row['数量'] = row['含赠品数量'];
+    }
+  }
+  return replayPoolProjection({ ...draft, sourceChecks }, { current: true });
+}
+
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
-const prefix = 'agents_scm_cust_deliv_daily_di.';
 function sourceFixture(periods, products = []) {
   return ({ queryId, parameters }) => {
     if (['products.detail', 'products.count'].includes(queryId)) {
@@ -25,7 +36,7 @@ function sourceFixture(periods, products = []) {
       };
     }
     const period = periods.find((row) => row.month === parameters.month?.slice(0, 7));
-    const history = queryId === 'facts.history';
+    const history = queryId.startsWith('facts.factory-actual');
     const plan = queryId.startsWith('facts.plan-quantity');
     const records = history
       ? (period?.history.rows ?? [])
@@ -42,10 +53,12 @@ function sourceFixture(periods, products = []) {
               material_name: row['产品名称'],
               product_categ_name: row['大类'],
               material_group_name: row['物料组'],
-              act_dl_qty_total: row['数量'],
-              act_dl_qty_all_total: row['含赠品数量'] ?? row['数量'],
-              income_excl_tax_local_total: row['不含税收入'] ?? null,
-            }).map(([field, value]) => [prefix + field, value === '' ? null : (value ?? null)]),
+              factory_qty: row['含赠品数量'] ?? row['数量'],
+              gift_qty:
+                row['含赠品数量'] == null
+                  ? 0
+                  : Number((row['含赠品数量'] - row['数量']).toFixed(3)),
+            }).map(([field, value]) => [field, value === '' ? null : (value ?? null)]),
           )
         : {
             belong_base: row['基地'],
@@ -171,17 +184,17 @@ test('来源核对保留池外非零BI和计划量，池外老品不归入当前
 });
 
 test(
-  '留存底稿按当前产品SQL契约读取1217产品，分页与两表下载保留355条池外原量',
+  '留存底稿按当前产品SQL契约读取1217产品，分页与两表下载保留357条池外含赠品数据',
   {
     skip: !process.env.MPS_POOL_REPLAY_INPUT && '设置MPS_POOL_REPLAY_INPUT以只读回放留存底稿',
   },
   async (t) => {
     const { draft } = JSON.parse(await readFile(process.env.MPS_POOL_REPLAY_INPUT, 'utf8'));
     const before = JSON.stringify(draft);
-    const expected = replayPoolProjection(draft, { current: true });
+    const expected = expectedFactoryProjection(draft);
     assert.equal(expected.products.length, 1217);
-    assert.equal(expected.excluded.length, 355);
-    assert.equal(expected.details.length, 16426);
+    assert.equal(expected.excluded.length, 357);
+    assert.equal(expected.details.length, 16428);
     assert.equal(draft.productRaw.filter((row) => row.responsible_item === '粽子').length, 69);
     const rawProducts = draft.productRaw
       .filter((row) => row.responsible_item?.trim() !== '粽子')
@@ -202,10 +215,10 @@ test(
     await expect(frame.getByText('1217 个产品', { exact: true })).toBeVisible();
     const pool = section.getByRole('button', { name: '下载源值核对', exact: true });
     await expect(pool).toBeEnabled({ timeout: 20000 });
-    await section.getByRole('button', { name: '查看明细（355条异常）', exact: true }).click();
+    await section.getByRole('button', { name: '查看明细（357条异常）', exact: true }).click();
     const preview = frame.getByRole('dialog', { name: '基础核对异常与来源明细', exact: true });
     await expect(preview.getByRole('navigation', { name: '异常与来源明细分页' })).toContainText(
-      '共16426条',
+      '共16428条',
     );
     await expect(preview.locator('tbody tr')).toHaveCount(25);
     const previewKeys = () =>
@@ -222,12 +235,7 @@ test(
         );
     const keys = new Set(
       expected.excluded.map((row) =>
-        JSON.stringify([
-          row['月份'].slice(2, 4) + '-' + Number(row['月份'].slice(5)),
-          row['来源'],
-          row['基地'],
-          row['产品编码'],
-        ]),
+        JSON.stringify([displayMonth(row['月份']), row['来源'], row['基地'], row['产品编码']]),
       ),
     );
     const firstPage = await previewKeys();
@@ -247,24 +255,24 @@ test(
     const rows = await downloadRows(page, pool, '池外待补');
     const actual = rows.filter((row) => row['来源'] === 'BI');
     const plan = rows.filter((row) => row['来源'] === '计划量');
-    assert.equal(rows.length, 355);
-    assert.equal(actual.length, 63);
+    assert.equal(rows.length, 357);
+    assert.equal(actual.length, 65);
     assert.equal(plan.length, 292);
     assert.equal(actual.find((row) => row['数量'] === '-2418')['产品编码'], '10006933');
     assert(plan.every((row) => row['计划数量'] !== '' && Number(row['计划数量']) !== 0));
-    assert.equal(new Set(rows.map((row) => row['产品编码'])).size, 115);
+    assert.equal(new Set(rows.map((row) => row['产品编码'])).size, 117);
     const details = await downloadRows(
       page,
       section.getByRole('button', { name: '下载源值核对', exact: true }),
       '来源明细',
     );
-    assert.equal(details.length, 16426);
-    assert.equal(details.filter((row) => row['原因'] === '不在当前产品池').length, 355);
+    assert.equal(details.length, 16428);
+    assert.equal(details.filter((row) => row['原因'] === '不在当前产品池').length, 357);
     assertReplayValues(rows, expected.excluded);
     assertReplayValues(details, expected.details);
     assert.equal(
       details.filter((row) => row['数量'] === '0' || row['计划数量'] === '0').length,
-      1590,
+      1499,
     );
     assert(details.filter((row) => row['来源'] === 'BI').every((row) => row['计划数量'] === ''));
     assert(details.filter((row) => row['来源'] === '计划量').every((row) => row['数量'] === ''));
@@ -280,6 +288,7 @@ function assertReplayValues(actual, expected) {
     '产品编码',
     '当前产品编码',
     '数量',
+    '其中赠品',
     '计划数量',
     '已知计划数量',
     '源计划数量',
@@ -303,6 +312,7 @@ function assertReplayValues(actual, expected) {
     '源大类',
     '源系列',
     '数量',
+    '其中赠品',
     '计划数量',
     '已知计划数量',
     '源计划数量',
@@ -323,7 +333,7 @@ test(
   { skip: !process.env.MPS_POOL_REPLAY_INPUT && '设置MPS_POOL_REPLAY_INPUT以只读回放留存底稿' },
   async (t) => {
     const { draft } = JSON.parse(await readFile(process.env.MPS_POOL_REPLAY_INPUT, 'utf8'));
-    const expected = replayPoolProjection(draft, { current: true });
+    const expected = expectedFactoryProjection(draft);
     const { page, frame } = await mpsPage(t, config, sourceFixture(draft.sourceChecks.periods), {
       time: '2026-11-15T12:00:00+08:00',
     });
@@ -350,7 +360,7 @@ test(
     );
     const section = frame.getByRole('region', { name: '大类基础指标源值核对', exact: true });
     await expect(
-      section.getByRole('button', { name: '查看明细（355条异常）', exact: true }),
+      section.getByRole('button', { name: '查看明细（357条异常）', exact: true }),
     ).toBeEnabled();
     assert.equal(draft.products.length, 1286);
     assert.equal(expected.products.length, 1217);
