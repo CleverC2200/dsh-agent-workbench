@@ -593,3 +593,41 @@ test('hosted SDK capacity is checked before preparation and retained as evidence
   );
   assert.doesNotMatch(workflow, /sudo rm -rf/);
 });
+
+test('the hosted preparation waits for both independent commands and fails on either error', () => {
+  const workflow = readFileSync(
+    new URL('../.github/workflows/source-quality.yml', import.meta.url),
+    'utf8',
+  );
+  const block = workflow
+    .split('      - name: Prepare dependencies and signed Ubuntu indexes')[1]
+    .split('      - uses:')[0];
+  const shell = block.split('run: |')[1].replace(/^          /gm, '');
+  assert.match(shell, /sudo apt-get .*update --error-on=any/);
+  assert.match(shell, /node scripts\/source-quality.mjs --phase affected-prepare/);
+  const fixture = shell
+    .replace(/getent [\s\S]*?\nINDEXES/, 'exit "$INDEX_ERROR"\nINDEXES')
+    .replace(
+      'node scripts/source-quality.mjs --phase affected-prepare',
+      '(exit "$DEPENDENCY_ERROR")',
+    );
+  for (const [indexes, dependencies, a, b, expected] of [
+    [true, true, 0, 0, 0],
+    [true, true, 2, 0, 2],
+    [true, true, 0, 3, 3],
+    [true, false, 0, 3, 0],
+    [false, true, 2, 0, 0],
+  ]) {
+    const result = spawnSync('bash', ['-c', fixture], {
+      env: {
+        ...process.env,
+        PREPARE_DEPENDENCIES: String(dependencies),
+        PREPARE_INDEXES: String(indexes),
+        INDEX_ERROR: String(a),
+        DEPENDENCY_ERROR: String(b),
+      },
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, expected, result.stderr);
+  }
+});
