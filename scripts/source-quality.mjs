@@ -1,5 +1,5 @@
 import { workflowFiles, checkWorkflows } from './workflow-preflight.mjs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execFile } from 'node:child_process';
 import { appendFileSync, readFileSync, existsSync, realpathSync } from 'node:fs';
 import { dirname, resolve, relative, isAbsolute, basename } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -190,7 +190,7 @@ function checkResources(result) {
   console.log(JSON.stringify({ mode: result.mode, checked: files.length }));
 }
 
-function check(result) {
+async function check(result) {
   if (workingTree) checkWorkflows(result.files);
   const tracked = listed(
     'ls-files',
@@ -253,12 +253,19 @@ function check(result) {
           result.head,
         )
       : availableFiles();
+  const scripts = [];
   for (const file of files) {
     if (file.split('/').includes('fixtures')) continue;
-    if (/\.(?:mjs|cjs|js)$/.test(file))
-      execFileSync(process.execPath, ['--check', file], { stdio: 'inherit' });
+    if (/\.(?:mjs|cjs|js)$/.test(file)) scripts.push(file);
     else if (file.endsWith('.json')) JSON.parse(readFileSync(file, 'utf8'));
   }
+  const { promisify } = await import('node:util');
+  const checkFile = promisify(execFile);
+  const queue = scripts.values();
+  const worker = async () => {
+    for (const file of queue) await checkFile(process.execPath, ['--check', file]);
+  };
+  await Promise.all(Array.from({ length: Math.min(4, scripts.length) }, worker));
 }
 
 const phase = process.argv[process.argv.indexOf('--phase') + 1];
@@ -286,7 +293,7 @@ if (phase === 'plan') {
     for (const key of Object.keys(result).filter((key) => !['files', 'base', 'head'].includes(key)))
       appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${result[key]}\n`);
   console.log(JSON.stringify(result));
-} else if (phase === 'check') check(result);
+} else if (phase === 'check') await check(result);
 else if (['affected-plan', 'affected-prepare', 'affected-check'].includes(phase)) {
   if (result.mode !== 'code') throw Error('SOURCE_CODE_PHASE_REQUIRED');
   const reader = workingTree

@@ -427,6 +427,12 @@
     },
     {
       "repo": "dsh-agent-workbench",
+      "pattern": "^scripts/run-quality-ci\\.mjs$",
+      "tests": ["tests/api-log-center.browser.mjs", "tests/api-log-batch.browser.mjs"],
+      "sourceTests": ["tests/api-log-center.browser.mjs", "tests/api-log-batch.browser.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
       "pattern": "^scripts/quality-peer-baseline\\.json$",
       "tests": [],
       "sourceTests": ["tests/hosted-peer-input.test.mjs"]
