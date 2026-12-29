@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { expect } from '@playwright/test';
-import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs';
+import {
+  mpsPageWithExactProductPeriod as mpsPage,
+  waitForProductImport,
+} from './helpers/mps-page.mjs';
 import { authorPage } from './helpers/author-page.mjs';
 
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
@@ -354,6 +357,7 @@ test('历史发货明细放大，跨页查编码与名称，窄窗横滚固定�
       '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n' + products.join('\n'),
     ),
   });
+  await waitForProductImport(page, 62);
   const rows = Array.from(
     { length: 62 },
     (_, i) => `2025-12,郑州,H${1000 + i},${i === 61 ? '末页产品' : '产品' + i},汤圆,系列,组,${i}`,
