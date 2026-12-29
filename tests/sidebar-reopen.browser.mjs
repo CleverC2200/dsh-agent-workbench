@@ -58,7 +58,7 @@ const bundle = await build({
  ctx.slots.register({name:'main',key:'conversation',children:{'main.conversation':{kind:'single',scope:'session-maybe'}}},({renderSlot})=>renderSlot('main.conversation',{}));
  ctx.slots.register({name:'main.conversation',children:{'conversation.header':{kind:'single',scope:'session-maybe'}}},ConversationMainPanel);
  ctx.slots.register({name:'conversation.header',children:window.fixtureUpdates?{}:{'settings.launcher':{kind:'single',scope:'root'}}},({renderSlot})=><header data-core-header style={{height:48,flexShrink:0}}>{window.fixtureUpdates?null:renderSlot('settings.launcher',{})}</header>);
- const workbench=new WorkbenchController({panel:id=>ctx.layout.selectPanel(id),document:()=>ctx.layout.selectPanel(null),hasPanel:id=>ctx.slots.entries('main').some(entry=>entry.options.key===id)});
+ const workbench=new WorkbenchController({startAgent:async(preset,signal)=>{signal.throwIfAborted();window.openedAgent=preset},panel:id=>ctx.layout.selectPanel(id),document:()=>ctx.layout.selectPanel(null),hasPanel:id=>ctx.slots.entries('main').some(entry=>entry.options.key===id)});
  mountCompanyUI(ctx,workbench);
  const workspaceStore=createWorkspaceViewStore().create();workspaceStore.actions.setGroupBy('flat');
  const controls=createWorkspaceShortcutControls();const useSnapshot=observable=>selector=>selector(React.useSyncExternalStore(observable.subscribe,observable.getSnapshot,observable.getSnapshot));
@@ -880,13 +880,15 @@ for (const target of ['home', 'business'])
     await content.fill(preserved);
     const proof = target === 'home' ? process.env.SIDEBAR_VERIFY_EVIDENCE : undefined;
     const actions = [];
+    const collapsedSidebar = page.locator('aside.gea-sidebar-owned[data-sidebar-collapsed]');
     const capture = async (step) => {
+      await expect(collapsedSidebar).toHaveCount(step.startsWith('collapsed-') ? 1 : 0);
       if (!proof) return;
       const state = {
         step,
         at: new Date().toISOString(),
         draft: await content.inputValue(),
-        collapsed: (await page.locator('[data-sidebar-collapsed]').count()) === 1,
+        collapsed: (await collapsedSidebar.count()) === 1,
       };
       actions.push(state);
       await writeFile(resolve(proof, 'actions.json'), JSON.stringify(actions, null, 2));
@@ -1200,4 +1202,59 @@ test('business menu follows the GEA environment while real unavailable pages rem
   await expect(dealer).toBeDisabled();
   await expect(menu.locator('[data-gea-menu-group="domain:future"]')).toHaveCount(1);
   await expect(menu.locator('[data-gea-menu-group="local-prototypes"]')).toHaveCount(1);
+});
+
+test('production business menu directs authorized chat presets to their own conversation and keeps pages primary', async (t) => {
+  const identity = {
+    state: 'confirmed',
+    scope: 'production-menu',
+    subject: 'current',
+    status: { environment: 'production', authenticated: true, user: null },
+  };
+  const catalog = {
+    domains: {
+      kind: 'available',
+      items: [{ value: 'supply_chain', text: '计划管理', description: null }],
+    },
+    agents: [
+      { id: 'planning', agentCode: 'mps', agentName: '计划', businessDomain: 'supply_chain' },
+      {
+        id: 'insights',
+        agentCode: 'insights-service',
+        agentName: '经营洞察',
+        businessDomain: 'supply_chain',
+        conversationPreset: 'insights-preset',
+      },
+      {
+        id: 'missing',
+        agentCode: 'uninstalled',
+        agentName: '未接入',
+        businessDomain: 'supply_chain',
+      },
+      {
+        id: 'stock',
+        agentCode: 'branch-inventory',
+        agentName: '库存',
+        businessDomain: null,
+        conversationPreset: 'never-open',
+      },
+    ],
+  };
+  const page = await fixture(t, 'darwin', false, identity, false, catalog);
+  const menu = page.locator('nav.gea-shell-navigation');
+  await expect(menu.getByRole('button', { name: '计划管理', exact: true })).toHaveCount(1);
+  await expect(menu.getByRole('button', { name: '未接入' })).toHaveCount(0);
+  await menu.getByRole('button', { name: '分仓库存', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.sidebarProbe().document)).toBe('inventory-fc');
+  assert.equal(await page.evaluate(() => window.openedAgent), undefined);
+  const chat = menu
+    .locator('[data-gea-menu-group="plan"]')
+    .getByRole('button', { name: '经营洞察' });
+  await expect(chat).toBeEnabled();
+  await chat.click();
+  await expect.poll(() => page.evaluate(() => window.openedAgent)).toBe('insights-preset');
+  await page.evaluate(() =>
+    window.changeIdentity({ state: 'confirmed', scope: null, status: { authenticated: false } }),
+  );
+  await expect(chat).toHaveCount(0);
 });

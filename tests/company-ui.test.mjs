@@ -3334,3 +3334,42 @@ test('restored page waits for its actual Core catalogue member before borrowing 
   await React.act(async () => root.render(null));
   assert.deepEqual(released, ['session-one']);
 });
+
+test('the authorized catalogue gains chat-only Agents after cold startup without a second login', async (t) => {
+  let identity = {
+    ...navigationIdentity,
+    pagesReady: false,
+    status: { ...navigationIdentity.status, environment: 'production' },
+  };
+  const listeners = new Set();
+  const read = async () => ({
+    domains: { kind: 'available', items: [] },
+    agents: [
+      marketAgents[1],
+      {
+        id: 'cold-agent',
+        agentCode: 'cold',
+        agentName: '新业务',
+        businessDomain: null,
+        ...(identity.pagesReady ? { conversationPreset: 'ready-chat' } : {}),
+      },
+    ],
+  });
+  await mountNavigation(t, {
+    account: {
+      getSnapshot: () => identity,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+    businessNavigation: { read },
+  });
+  const entries = () => businessButtons().map((button) => button.dataset.geaBusinessEntry);
+  assert.deepEqual(entries(), ['gea-proof']);
+  await React.act(async () => {
+    identity = { ...identity, pagesReady: true };
+    for (const listener of listeners) listener();
+  });
+  assert.deepEqual(entries(), ['gea-proof', 'cold-agent']);
+});

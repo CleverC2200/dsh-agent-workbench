@@ -15,11 +15,15 @@ export function createConversationStarter(
   const lifetime = new AbortController();
   ctx.effect(() => () => lifetime.abort());
 
-  const start = async (): Promise<void> => {
+  const start = async (openAgent?: (navigation: AbortSignal) => Promise<void>): Promise<void> => {
     if (lifetime.signal.aborted || state.getSnapshot().kind === 'creating') return;
     const navigation = AbortSignal.any([ctx.layout.beginNavigation(), lifetime.signal]);
     state.set({ kind: 'creating' });
     try {
+      if (openAgent) {
+        await openAgent(navigation);
+        return;
+      }
       let target = await conversationWorkspace(ctx, navigation);
       if (target === undefined) target = await ctx.workspaces.initializeDefault(navigation);
       navigation.throwIfAborted();
