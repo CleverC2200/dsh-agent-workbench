@@ -763,6 +763,25 @@ export function selectCiTests({
       (!browserFixtures.includes(file) && reaches(resolve(root, file), browserDependency)),
   );
   const browser = browserFiles.length > 0;
+  const buildIndependentFiles =
+    sourceOnly && repo === 'dsh-gea-plugin'
+      ? files.filter((file) => {
+          if (
+            !file.startsWith('scripts/') ||
+            !file.endsWith('.test.mjs') ||
+            runtimeFiles.includes(file) ||
+            browserFiles.includes(file) ||
+            sourceWindowFiles.includes(file)
+          )
+            return false;
+          return ![
+            sdkDependency,
+            browserDependency,
+            upstreamDependency,
+            workbenchBuildDependency,
+          ].some((dependency) => reaches(resolve(root, file), dependency, new Set(), true));
+        })
+      : [];
   return {
     schemaVersion: 1,
     mode: fullRegression
@@ -792,6 +811,7 @@ export function selectCiTests({
     runtimeFiles,
     sourceWindowFiles,
     browserFiles,
+    ...(buildIndependentFiles.length ? { buildIndependentFiles } : {}),
     browserFixtures: browserFixtures.filter((file) => selected.has(file)),
     runtime,
     sourceWindow,

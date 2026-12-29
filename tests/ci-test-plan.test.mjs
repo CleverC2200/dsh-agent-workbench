@@ -2118,3 +2118,30 @@ test('renamed plugin-build coverage retains the deleted test mapping in local an
   check(f.plan(undefined, { sourceOnly: true }));
   check(f.plan());
 });
+
+test('source scheduling never moves indirect browser, SDK or built Workbench consumers ahead of build', (t) => {
+  const f = fixture(t, 'dsh-gea-plugin');
+  const own = f.repositories.find((entry) => entry.repo === 'dsh-gea-plugin');
+  f.policy.tests.push('scripts/*.test.mjs');
+  f.put(f.root, 'scripts/ci-test-policy.json', JSON.stringify(f.policy));
+  f.checkpoint();
+  for (const [name, source] of [
+    ['pure', "import 'node:fs';"],
+    ['browser', "import 'playwright';"],
+    ['sdk', "import '@deepseek-ai/dsh';"],
+    ['built', "import '../../dsh-agent-workbench/lib/index.js';"],
+  ]) {
+    f.put(f.root, 'scripts/' + name + '.mjs', source);
+    f.put(f.root, 'scripts/' + name + '.test.mjs', "import './" + name + ".mjs';");
+  }
+  own.head = f.commit(f.root);
+  const plan = f.plan(undefined, { sourceOnly: true });
+  assert.deepEqual(plan.buildIndependentFiles, ['scripts/pure.test.mjs']);
+  assert.deepEqual(plan.files, [
+    'scripts/browser.test.mjs',
+    'scripts/built.test.mjs',
+    'scripts/pure.test.mjs',
+    'scripts/sdk.test.mjs',
+  ]);
+  assert.equal(f.plan().buildIndependentFiles, undefined);
+});
