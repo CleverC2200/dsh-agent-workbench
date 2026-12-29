@@ -224,17 +224,18 @@ function projectShipment(draft, cutoff, month, sourceKind, inputRows, coefficien
         series: product['系列'],
         group: product['物料组'],
         shipped: planRow?.shipped === undefined ? 0 : planRow.shipped,
-        prepped: 0,
-        unprepped: 0,
+        prepped: planRow ? planRow.prepped : 0,
+        unprepped: planRow ? planRow.unprepped : 0,
         daily3: 0,
-        average: 0,
+        average: planRow ? planRow.average : 0,
         rawAverage: null,
         open: planRow ? planRow.open : 0,
         openingStockDate: planRow?.openingStockDate ?? null,
         inbound: planRow ? planRow.inbound : 0,
         remaining: planRow ? planRow.remaining : 0,
-        monthOrder: 0,
-        monthOrderMissing: true,
+        monthOrder: planRow ? planRow.monthOrder : 0,
+        monthOrderMissing: planRow?.monthOrderMissing ?? true,
+        planConflicts: planRow?.planConflicts ?? 0,
         transferIn: planRow?.transferIn ?? 0,
         transferOut: planRow?.transferOut ?? 0,
         transferInDate: planRow?.transferInDate ?? null,
@@ -421,9 +422,7 @@ function projectShipment(draft, cutoff, month, sourceKind, inputRows, coefficien
 }
 
 function needsDailyCheck(rows) {
-  return rows.every(
-    (row) => row.monthOrderMissing && row.rawAverage == null && !row.prepped && !row.unprepped,
-  );
+  return rows.every((row) => row.rawAverage == null);
 }
 
 async function readShipmentBusiness(cutoff, signal, priority, onCoefficients) {
@@ -458,6 +457,7 @@ async function readShipmentBusiness(cutoff, signal, priority, onCoefficients) {
   const incompleteRows = rows.filter(
     (row) =>
       inputFields.some((field) => row[field] == null) ||
+      row.planConflicts > 0 ||
       row.average == null ||
       row.transferIn == null ||
       row.transferOut == null ||
@@ -473,6 +473,7 @@ async function readShipmentBusiness(cutoff, signal, priority, onCoefficients) {
     metadata: {
       ...result.metadata,
       openingStockSource,
+      orderSnapshotSource: shipmentPlanSource,
       partial:
         result.metadata.partial ||
         Boolean(coefficientFacts.error) ||
@@ -574,7 +575,9 @@ export function createShipment(
     const savedBusiness =
       state.business?.month === month && state.business?.cutoff === cutoff ? state.business : null;
     const needsRefresh = Boolean(
-      savedBusiness && savedBusiness.metadata?.openingStockSource !== openingStockSource,
+      savedBusiness &&
+      (savedBusiness.metadata?.openingStockSource !== openingStockSource ||
+        savedBusiness.metadata?.orderSnapshotSource !== shipmentPlanSource),
     );
     const business = needsRefresh ? null : savedBusiness;
     const activeSource = state.activeSource ?? (state.rows != null ? 'local-file' : 'business');
@@ -708,7 +711,7 @@ export function createShipment(
       report.firstElementChild.focus({ preventScroll: true });
       report.firstElementChild.scrollIntoView({ block: 'nearest' });
     };
-    const sourceName = sourceKind === 'business' ? 'ai_db.agents_scm_stock_detail_d' : '本地输入';
+    const sourceName = sourceKind === 'business' ? shipmentSourceTables : '本地输入';
     const issueScopeColumns = ['评估版本', '评估月份', '统计基月', '截止日', '月份'];
     const issueColumns = [
       ...issueScopeColumns,
@@ -809,6 +812,26 @@ export function createShipment(
                 : '本地输入 / 库存收支',
             原因: issue.reason,
           })),
+          ...(row.planConflicts > 0
+            ? [
+                {
+                  月份: month,
+                  基地: row.base,
+                  产品编码: row.code,
+                  产品名称: row.name,
+                  异常类别: '产销日计划快照冲突',
+                  指标: ['monthOrder', 'prepped', 'unprepped', 'average']
+                    .filter((field) => row[field] == null)
+                    .map((field) => names[fields.indexOf(field)])
+                    .join('、'),
+                  原始值: '同日多值',
+                  计算用值: '待核',
+                  实际处理: '保留冲突，不用旧值或零值替代',
+                  来源: '产销日计划',
+                  原因: '同基地、SKU 最近有效日存在不同数量',
+                },
+              ]
+            : []),
           ...(row.prediction == null
             ? [
                 {
@@ -939,7 +962,7 @@ export function createShipment(
         month: draft.month,
         shipmentMonth: calculationMonth,
         cutoff: state.calculationCutoff ?? '',
-        source: '库存日报统计基月读取',
+        source: '产销日计划与库存日报统计基月读取',
         sourceKind: 'business',
         status,
         requestId,
@@ -1586,6 +1609,12 @@ export function createShipment(
         '产品名称',
         '期初可用库存',
         '取数日期',
+        '月下单量',
+        '已备',
+        '未备',
+        '近30天日均发货',
+        '调入计划',
+        '调出计划',
         '来源',
         '处理',
       ],
@@ -1595,8 +1624,14 @@ export function createShipment(
         产品编码: row.code,
         产品名称: row.name,
         期初可用库存: row.open ?? '待核',
+        月下单量: row.monthOrder ?? '待核',
+        已备: row.prepped ?? '待核',
+        未备: row.unprepped ?? '待核',
+        近30天日均发货: row.average ?? '待核',
+        调入计划: row.transferIn,
+        调出计划: row.transferOut,
         取数日期: row.openingStockDate ?? '',
-        来源: openingStockSource,
+        来源: shipmentPlanSource,
         处理: '未计入清单内合计、结存及排产',
       })),
     });
@@ -2013,9 +2048,9 @@ export function createShipment(
               : `${raw('prepped')} + ${raw('unprepped')}；采用速度${raw('pace')}；${fallback}`,
           ],
           average: [
-            '近30天日均发货 = 截止日库存日报的 avg_30d_send 原值；汇总按单品求和',
+            '近30天日均发货取产销日计划 act_dl_qty_30days，按基地和 SKU 取当月截至统计日的最近有效值，汇总按单品求和',
             sourceKind === 'business'
-              ? `${cutoff}，ai_db.agents_scm_stock_detail_d；表内取值 ${raw('average')}`
+              ? `${cutoff}，产销日计划；表内取值 ${raw('average')}`
               : '当前输入未提供近30天日均发货，保持待定。',
           ],
           prediction: row.children
@@ -2041,8 +2076,8 @@ export function createShipment(
               : `${row.openingStockDate ?? ''} 原始值 ${raw('rawOpen')}，计算用值 ${raw('open')}`,
           ],
           monthOrder: [
-            '月下单量取同发货基月、截止日、基地和SKU库存日报的 month_order_qty。来源读取成功但缺值时用0。',
-            `${cutoff}；表内取值 ${raw('monthOrder')}${row.monthOrderMissing ? (row.monthOrder == null ? '（日报日期重复，待核）' : '（来源缺项，按0计算）') : ''}`,
+            '月下单量取产销日计划 need_qty_origin，按基地和 SKU 取当月截至统计日的最近有效值。来源读取成功但缺值时用0。',
+            `${cutoff}；表内取值 ${raw('monthOrder')}${row.monthOrderMissing ? (row.monthOrder == null ? '（产销日计划快照冲突，待核）' : '（来源缺项，按0计算）') : ''}`,
           ],
           shipped: [
             sourceKind === 'business'
@@ -2322,7 +2357,7 @@ export function createShipment(
               h(
                 'p',
                 {},
-                '发运天数=(已备+未备)÷发运速度；近三天日均不大于0时使用正的截止日avg_30d_send；两项日均确认均不大于0时，本月预估取已发货+已备+未备，发运天数为0。三数量均确认是0时预估为0；来源日期缺失、重复或冲突时保留待核。',
+                '发运天数=(已备+未备)÷发运速度；近三天日均不大于0时使用正的近30天日均发货；两项日均确认均不大于0时，本月预估取已发货+已备+未备，发运天数为0。三数量均确认是0时预估为0；来源日期缺失、重复或冲突时保留待核。',
               ),
               h(
                 'p',
@@ -2332,7 +2367,7 @@ export function createShipment(
               h(
                 'p',
                 {},
-                '近30天日均发货直接读取截止日avg_30d_send。累计生产入库取日度计划明细 in_qty，保留负数冲销。无记录或数量为空按0，重复日待核。入库日均=累计生产入库÷(截止日日号−1)，剩余自然天数保持原算法。',
+                '月下单量、已备、未备和近30天日均发货取产销日计划，按基地和 SKU 分别取当月截至统计日的最近有效值，保留零值，同日冲突待核。累计生产入库取日度计划明细 in_qty，保留负数冲销。无记录或数量为空按0，重复日待核。入库日均=累计生产入库÷(截止日日号−1)，剩余自然天数保持原算法。',
               ),
             ),
           ),
@@ -2515,7 +2550,11 @@ export function createShipment(
         !busy &&
           needsRefresh &&
           activeSource === 'business' &&
-          h('p', { role: 'status' }, '原快照未使用产销日计划的期初可用库存，请重新同步实际发货。'),
+          h(
+            'p',
+            { role: 'status' },
+            '原快照未使用产销日计划的最新取数口径，请重新同步实际发货，核对期初、月下单、已备、未备和近30天日均。',
+          ),
         scopeNote && h('p', { className: 'dc-report-message' }, scopeNote),
         error && h('p', { role: 'alert', className: 'sp-error' }, error),
         searchTerm && !visibleRows.length && h('p', { role: 'status' }, '主表中没有匹配的单品'),

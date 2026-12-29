@@ -51,6 +51,10 @@ const dailyPlan = (material_code, the_date, ship_qty) => ({
   the_date,
   in_qty: 0,
   stock_available_qty: 500,
+  need_qty_origin: 0,
+  pack_unitqty: material_code === 'PACE' ? 20 : 0,
+  un_packingunitqty: material_code === 'PACE' ? 10 : 0,
+  act_dl_qty_30days: 0,
   ship_qty,
   transfer_in_plan_v1: 7,
   transfer_in_plan_adj: null,
@@ -65,7 +69,15 @@ const dailyPlans = [
       material_code === 'PACE' && total_sales_qty ? 35 : (total_sales_qty ?? 0),
     ),
   ),
-  { ...dailyPlan('PLAN_ONLY', '2026-11-23', 450), stock_available_qty: 550, in_qty: 22 },
+  {
+    ...dailyPlan('PLAN_ONLY', '2026-11-23', 450),
+    stock_available_qty: 550,
+    in_qty: 22,
+    need_qty_origin: 241,
+    pack_unitqty: 12,
+    un_packingunitqty: 4,
+    act_dl_qty_30days: 8,
+  },
   dailyPlan('OUTSIDE_POOL', '2026-11-23', 900),
 ];
 function shipmentSql(query) {
@@ -243,7 +255,10 @@ test('成功查询的缺日报和缺发货指标补0，近三天30件除3；重�
   const planOnly = rows.find((row) => row.产品编码 === 'PLAN_ONLY');
   assert.equal(planOnly.产品名称, '产品PLAN_ONLY');
   assert.equal(planOnly.本月已发货, '450');
-  assert.equal(planOnly.已备, '0');
+  assert.equal(planOnly.已备, '12');
+  assert.equal(planOnly.未备, '4');
+  assert.equal(planOnly['近 30 天日均发货'], '8');
+  assert.equal(planOnly.整月预估发货, '559');
   assert.equal(planOnly['月初 1 号库存'], '550');
   assert.equal(planOnly.原始月初库存, '550');
   assert.equal(planOnly.月初库存取数日期, '2026-11-23');
@@ -253,7 +268,7 @@ test('成功查询的缺日报和缺发货指标补0，近三天30件除3；重�
   );
   assert.equal(planOnly.本月生产入库, '22');
   assert.equal(planOnly.剩余天数入库, '7');
-  assert.equal(planOnly.月下单量, '0');
+  assert.equal(planOnly.月下单量, '241');
   assert.equal(duplicate.本月生产入库, '');
   assert.equal(planOnly.调入计划, '7');
   assert.equal(planOnly.调出计划, '2');
