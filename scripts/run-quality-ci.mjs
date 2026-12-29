@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { runQualityChecks } from './run-quality-checks.mjs';
+import { browserTestArgs, runQualityChecks } from './run-quality-checks.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, readdirSync, appendFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -389,7 +389,7 @@ try {
                 {
                   name: 'affected-browser',
                   execute: () => {
-                    run(process.execPath, ['--test', '--test-concurrency=1', ...browserFiles]);
+                    run(process.execPath, browserTestArgs(browserFiles));
                   },
                 },
               ]
