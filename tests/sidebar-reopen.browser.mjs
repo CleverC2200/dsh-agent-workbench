@@ -880,13 +880,15 @@ for (const target of ['home', 'business'])
     await content.fill(preserved);
     const proof = target === 'home' ? process.env.SIDEBAR_VERIFY_EVIDENCE : undefined;
     const actions = [];
+    const collapsedSidebar = page.locator('aside.gea-sidebar-owned[data-sidebar-collapsed]');
     const capture = async (step) => {
+      await expect(collapsedSidebar).toHaveCount(step.startsWith('collapsed-') ? 1 : 0);
       if (!proof) return;
       const state = {
         step,
         at: new Date().toISOString(),
         draft: await content.inputValue(),
-        collapsed: (await page.locator('[data-sidebar-collapsed]').count()) === 1,
+        collapsed: (await collapsedSidebar.count()) === 1,
       };
       actions.push(state);
       await writeFile(resolve(proof, 'actions.json'), JSON.stringify(actions, null, 2));
