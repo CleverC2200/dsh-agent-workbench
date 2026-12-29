@@ -1127,6 +1127,10 @@ export function createShipment(
           ? () => readLatestDate(calculationThrough, true)
           : null;
     const selectSource = (next) => {
+      if (next === 'local-file') {
+        setSyncStatus('unread');
+        setError('');
+      }
       updateState({
         activeSource: next,
         sourceEdits: {
@@ -1475,6 +1479,7 @@ export function createShipment(
           values: {},
           remaining: {},
         });
+        setSyncStatus('unread');
         setError('');
         setExpanded([]);
         setFormula(null);
@@ -2154,7 +2159,7 @@ export function createShipment(
           : `正在读取 ${displayMonth(calculationMonth)} 发货快照`
         : productInputsLoading && (business || backgroundBasis)
           ? '发货来源已读取，正在等待产品清单'
-          : `${displayMonth(calculationMonth)} 计算快照尚未取得或已失效。${calculationSnapshot?.shipmentMonth === calculationMonth ? (calculationSnapshot.error ?? '') : ''}`;
+          : `${displayMonth(calculationMonth)} 计算快照尚未取得或已失效。${calculationSnapshot?.shipmentMonth === calculationMonth && calculationSnapshot.error !== error ? (calculationSnapshot.error ?? '') : ''}`;
     const snapshotDetails = h(
       react.Fragment,
       null,
