@@ -1,3 +1,4 @@
+import { productSearch, searchProducts } from './table-presentation.js';
 import { displayMonth } from './month-display.js';
 import { renderTablePagination } from './report-page.js';
 import { readMasterPage, resolveProductPeriod, sourceNames } from './master-data.js';
@@ -44,11 +45,19 @@ export function createMasterData(react, { Dialog, table, downloadCsv, useMpsPart
   }) {
     const [kind, setKind] = react.useState('products');
     const [page, setPage] = react.useState(0);
+    const [search, setSearch] = react.useState('');
+    const complete = Boolean(search.trim());
+    const requestPage = complete ? 0 : page;
     const [attempt, setAttempt] = react.useState(0);
     const preview = !productPeriod || productPeriod.targetMonth !== productMonth;
     const productScope = JSON.stringify([productMonth, productPeriod]);
     const pinned = react.useRef(null);
-    const scope = JSON.stringify([kind, kind === 'products' ? productScope : month, page]);
+    const scope = JSON.stringify([
+      kind,
+      kind === 'products' ? productScope : month,
+      requestPage,
+      complete,
+    ]);
     const [loaded, setState] = react.useState({});
     const state = loaded.scope === scope ? loaded : { busy: true };
     react.useEffect(() => {
@@ -57,7 +66,7 @@ export function createMasterData(react, { Dialog, table, downloadCsv, useMpsPart
       const load = async () => {
         if (kind !== 'products')
           return {
-            ...(await readMasterPage(kind, month, page, controller.signal)),
+            ...(await readMasterPage(kind, month, requestPage, controller.signal, { complete })),
             sourceMonth: month,
           };
         let period = pinned.current?.scope === productScope ? pinned.current.period : null;
@@ -73,9 +82,9 @@ export function createMasterData(react, { Dialog, table, downloadCsv, useMpsPart
         const result = await readMasterPage(
           'products',
           period.adoptedMonth,
-          page,
+          requestPage,
           controller.signal,
-          { configVersion: period.configVersion },
+          { complete, configVersion: period.configVersion },
         );
         if (!controller.signal.aborted)
           pinned.current = {
@@ -93,7 +102,7 @@ export function createMasterData(react, { Dialog, table, downloadCsv, useMpsPart
         },
       );
       return () => controller.abort();
-    }, [kind, productScope, month, page, attempt]);
+    }, [kind, productScope, month, requestPage, complete, attempt]);
     const sourceMonth = kind === 'products' ? state.sourceMonth : month;
     const showProductPeriod =
       kind === 'products' && (preview || productPeriod.adoptedMonth !== productPeriod.targetMonth);
@@ -104,11 +113,15 @@ export function createMasterData(react, { Dialog, table, downloadCsv, useMpsPart
     const sourceColumns = (state.columns ?? []).filter(
       (column) => !demandOnly || column !== 'transfer_tag',
     );
-    const sourceRows = (state.rows ?? []).filter(
+    const available = (state.rows ?? []).filter(
       (row) =>
         !excludedCategory(row) &&
         (!demandOnly || canonicalBaseName(row.target_base ?? row.belong_base) !== 'ODM'),
     );
+    const matches = searchProducts(available, search);
+    const total = complete ? matches.length : state.total;
+    const displayPage = Math.min(page, Math.max(0, Math.ceil((total ?? 0) / 25) - 1));
+    const sourceRows = complete ? matches.slice(displayPage * 25, (displayPage + 1) * 25) : matches;
     const columns = sourceColumns.map((column) => columnLabels[column] ?? column);
     const rows = sourceRows.map((row) =>
       Object.fromEntries(sourceColumns.map((column, index) => [columns[index], row[column]])),
@@ -122,10 +135,10 @@ export function createMasterData(react, { Dialog, table, downloadCsv, useMpsPart
         ...(kind === 'products'
           ? { targetMonth: productMonth, adoptedMonth: sourceMonth, preview }
           : {}),
-        page: page + 1,
+        page: displayPage + 1,
         status: state.busy ? 'loading' : state.error ? 'failed' : 'loaded',
         error: state.error,
-        total: state.total,
+        total,
         rows: sourceRows.map((row) =>
           Object.fromEntries(sourceColumns.map((column) => [column, row[column]])),
         ),
@@ -149,7 +162,7 @@ export function createMasterData(react, { Dialog, table, downloadCsv, useMpsPart
               disabled: !rows.length,
               onClick: () =>
                 downloadCsv(
-                  `${sourceNames[kind]}-${sourceMonth}-第${page + 1}页.csv`,
+                  `${sourceNames[kind]}-${sourceMonth}-第${displayPage + 1}页.csv`,
                   columns,
                   rows,
                 ),
@@ -178,6 +191,7 @@ export function createMasterData(react, { Dialog, table, downloadCsv, useMpsPart
                 'aria-selected': key === kind,
                 onClick: () => {
                   setKind(key);
+                  setSearch('');
                   setPage(0);
                 },
               },
@@ -185,6 +199,17 @@ export function createMasterData(react, { Dialog, table, downloadCsv, useMpsPart
             ),
           ),
       ),
+      kind !== 'tunnels' &&
+        productSearch(
+          h,
+          search,
+          (text) => {
+            setSearch(text);
+            setPage(0);
+          },
+          '跨页搜索物料编码或名称',
+          complete && state.rows ? '匹配 ' + total + ' 条' : '',
+        ),
       showProductPeriod &&
         h(
           'p',
@@ -207,8 +232,8 @@ export function createMasterData(react, { Dialog, table, downloadCsv, useMpsPart
       state.rows && table(columns, rows),
       renderTablePagination(h, {
         label: sourceNames[kind],
-        page,
-        total: state.total,
+        page: displayPage,
+        total,
         onPageChange: setPage,
         disabled: state.busy || !state.rows,
       }),

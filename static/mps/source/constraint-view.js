@@ -1,3 +1,4 @@
+import { productSearch } from './table-presentation.js';
 import { displayMonth } from './month-display.js';
 import { createProductNameLookup } from './source-projections.js';
 import { matchesCategories } from './category-filter.js';
@@ -66,6 +67,16 @@ export function createConstraintPanel(react, { Dialog }) {
       'ConstraintPanel.historyOpen',
       false,
     );
+    const [query, setQuery] = react.useState('');
+    const term = query.trim().toLocaleLowerCase();
+    const matchesRule = (rule) =>
+      !term ||
+      [rule.code, rule.description, rule.target, rule.code && productName(rule.code)].some(
+        (value) =>
+          String(value ?? '')
+            .toLocaleLowerCase()
+            .includes(term),
+      );
     const rules = draft.constraints?.rules?.local ?? [];
     const inCategory = (rule) =>
       !selectedCategories.length ||
@@ -232,11 +243,12 @@ export function createConstraintPanel(react, { Dialog }) {
         h(
           react.Fragment,
           null,
+          productSearch(h, query, setQuery, '搜索约束、产品编码或名称'),
           table(
             '约束列表',
             ['类别', '约束内容', '作用对象', '强度', '来源', '生效至', '计算状态', '操作'],
             rules.flatMap((rule, index) =>
-              !inCategory(rule) || (hardOnly && rule.strength !== '硬')
+              !matchesRule(rule) || !inCategory(rule) || (hardOnly && rule.strength !== '硬')
                 ? []
                 : [
                     [
