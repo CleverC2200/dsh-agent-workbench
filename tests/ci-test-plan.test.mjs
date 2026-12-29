@@ -1784,6 +1784,8 @@ test('source preparation follows selected package and SDK consumers', (t) => {
   for (const [dependency, packages, sdk] of [
     ['node:assert/strict', false, false],
     ['esbuild', true, false],
+    ['@deepseek-ai/dsh-client-ui-sidebar', true, true],
+    ['@deepseek-ai/dsh-client-ui-sidebar-right', true, true],
     ['@deepseek-ai/cordis', true, true],
   ]) {
     const f = fixture(t);
@@ -1803,12 +1805,10 @@ test('source preparation follows selected package and SDK consumers', (t) => {
 
 test('real upstream imports and input paths require artifacts and cannot claim isolated source ownership', (t) => {
   for (const dependency of [
-    'dsh-better-sidebar',
-    'dsh-better-sidebar/client',
     '@changfenhuang/dsh-genui',
     '@changfenhuang/dsh-genui/embed',
     '../../upstream-inputs/genui/src/plugin/tool.ts',
-    '../node_modules/dsh-better-sidebar/src/agent-opens.ts',
+    '../node_modules/@changfenhuang/dsh-genui/src/plugin/tool.ts',
   ]) {
     const f = fixture(t);
     f.put(
@@ -1854,7 +1854,7 @@ test('upstream consumers remain visible through helper imports and executed esbu
     `import {build} from "esbuild"; await build({stdin:{contents:'import "../../upstream-inputs/genui/src/plugin/tool.ts";'}});`,
   ]) {
     const f = fixture(t);
-    f.put(f.root, 'src/upstream.mjs', 'import "dsh-better-sidebar/client";');
+    f.put(f.root, 'src/upstream.mjs', 'import "@changfenhuang/dsh-genui/client";');
     f.put(f.root, 'tests/affected.test.mjs', `import '../src/consumer.js'; ${source}`);
     f.policy.sourceFixtures = { 'tests/affected.test.mjs': { dependencies: true } };
     f.put(f.root, 'scripts/ci-test-policy.json', JSON.stringify(f.policy));
@@ -1881,7 +1881,7 @@ test('isolated fixture assets are distinct from actual owner upstream file input
   for (const path of [
     '../../upstream-inputs/genui/package.json',
     '../../quality-upstreams/upstream-assets/genui-0.11.3/package.json',
-    'node_modules/dsh-better-sidebar/lib/index.js',
+    'node_modules/@changfenhuang/dsh-genui/lib/index.js',
   ]) {
     f.put(
       f.root,
@@ -1919,7 +1919,7 @@ test('file URL imports use filesystem edges while package resolution still requi
   const plan = f.plan(undefined, { sourceOnly: true });
   assert.equal(plan.dependencies, false);
   assert.equal(plan.upstreams, 'source-links');
-  for (const name of ['esbuild', 'dsh-better-sidebar', '@deepseek-ai/cordis']) {
+  for (const name of ['esbuild', '@changfenhuang/dsh-genui', '@deepseek-ai/cordis']) {
     f.put(
       f.root,
       'tests/affected.test.mjs',
@@ -1968,7 +1968,7 @@ test('source fixture ownership avoids preparing copied command targets and rejec
   assert.equal(plan.browser, false);
   assert.equal(plan.sdk, false);
   assert.equal(plan.dependencies, false);
-  f.put(f.root, 'scripts/command.mjs', 'import "dsh-better-sidebar";');
+  f.put(f.root, 'scripts/command.mjs', 'import "@changfenhuang/dsh-genui";');
   f.repositories[0].head = f.commit(f.root);
   assert.equal(f.plan(undefined, { sourceOnly: true }).upstreams, 'source-links');
   f.put(f.root, 'scripts/command.mjs', 'import "@playwright/test"; import "@deepseek-ai/cordis";');
