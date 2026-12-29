@@ -169,7 +169,8 @@ export async function sourceChecks(result, phase) {
       prepareSourceTools(root, tools);
       return;
     }
-    if (plan.dependencies && (repo === 'dsh-gea-plugin' || joint)) {
+    const preparedByQualityRunner = joint && repo === 'dsh-gea-plugin';
+    if (plan.dependencies && (repo === 'dsh-gea-plugin' || joint) && !preparedByQualityRunner) {
       const { prepareQualityUpstreamSources, prepareQualityUpstreams, bindQualityUpstreamInputs } =
         await import(pathToFileURL(resolve(gea, 'scripts/quality-upstreams.mjs')));
       const upstream = resolve(root, '../../quality-upstreams');
@@ -294,7 +295,7 @@ export async function sourceChecks(result, phase) {
         '--prepare-inputs',
         '--prepare-sdk',
         '--test-file-concurrency',
-        '3',
+        '4',
         '--test-timings',
         resolve(root, 'scripts/quality-test-timings.json'),
       );
