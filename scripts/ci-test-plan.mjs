@@ -407,7 +407,6 @@ function references(file, roots, known, importsOnly = false) {
         '../../upstream-inputs',
         '../../quality-upstreams',
         'node_modules/@changfenhuang/dsh-genui',
-        'node_modules/dsh-better-sidebar',
       ].map((path) => resolve(owner, path))
     : [];
   for (const [name, recursive, module] of names) {
@@ -415,8 +414,7 @@ function references(file, roots, known, importsOnly = false) {
       result.set(packageDependency, true);
     if (name.includes('official-latest-standard') || (module && name.startsWith('@deepseek-ai/')))
       result.set(sdkDependency, true);
-    const upstreamPackage =
-      module && /^(?:@changfenhuang\/dsh-genui|dsh-better-sidebar)(?:\/|$)/.test(name);
+    const upstreamPackage = module && /^@changfenhuang\/dsh-genui(?:\/|$)/.test(name);
     if (upstreamPackage) result.set(upstreamDependency, true);
     if (module && upstreamPackage) result.set(sdkDependency, true);
     if (module && /^(?:@playwright\/test|playwright(?:-core)?)(?:\/|$)/.test(name)) {
