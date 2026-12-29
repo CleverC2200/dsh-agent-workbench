@@ -1,5 +1,10 @@
 import { renderTablePagination } from './report-page.js';
-import { sortBusinessRows, createTablePresentation, isSkuColumn } from './table-presentation.js';
+import {
+  sortBusinessRows,
+  createTablePresentation,
+  isSkuColumn,
+  productColumn,
+} from './table-presentation.js';
 import { matchesCategories } from './category-filter.js';
 import { call, ready } from '../../../business/shared/channel.js';
 import { sourceNames } from './master-data.js';
@@ -425,7 +430,11 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
                         'tr',
                         null,
                         columns[kind].map((column) =>
-                          h('th', { key: column, scope: 'col' }, column),
+                          h(
+                            'th',
+                            { key: column, scope: 'col', 'data-product': productColumn(column) },
+                            column,
+                          ),
                         ),
                       ),
                     ),
@@ -439,7 +448,7 @@ export function createRelations(react, useMpsPart, { downloadCsv }) {
                           cells(kind, row, productName).map((value, cell) =>
                             h(
                               'td',
-                              { key: cell },
+                              { key: cell, 'data-product': productColumn(columns[kind][cell]) },
                               isSkuColumn(columns[kind][cell]) && value
                                 ? h(createTablePresentation(react).Code, { row: identity(row) })
                                 : columns[kind][cell].startsWith('组合标准日产') &&

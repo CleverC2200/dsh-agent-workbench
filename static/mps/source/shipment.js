@@ -2,6 +2,7 @@ import { displayMonth } from './month-display.js';
 import { downloadWorkbook } from './workbook.js';
 import {
   businessBases,
+  productColumn,
   compareBusinessRows,
   compareBusinessValues,
   createTablePresentation,
@@ -2801,7 +2802,11 @@ export function createShipment(
                           'tr',
                           {},
                           issueDisplayColumns.map((column) =>
-                            h('th', { key: column, scope: 'col' }, column),
+                            h(
+                              'th',
+                              { key: column, scope: 'col', 'data-product': productColumn(column) },
+                              column,
+                            ),
                           ),
                         ),
                       ),
@@ -2815,7 +2820,7 @@ export function createShipment(
                             issueDisplayColumns.map((column) =>
                               h(
                                 'td',
-                                { key: column },
+                                { key: column, 'data-product': productColumn(column) },
                                 column === '产品编码'
                                   ? h(
                                       'button',

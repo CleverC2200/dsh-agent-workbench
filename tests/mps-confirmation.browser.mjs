@@ -1,4 +1,4 @@
-import { openMpsProductDetails } from './helpers/mps-page.mjs';
+import { openMpsProductDetails, waitForProductImport } from './helpers/mps-page.mjs';
 import { openCategoryCalculation } from './helpers/mps-edit.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -476,6 +476,7 @@ test('MPS preview keeps its title and close button visible while long content sc
     '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n' +
       Array.from({ length: 30 }, (_, i) => `郑州,P${i},产品${i},汤圆,系列,组,,`).join('\n'),
   );
+  await waitForProductImport(page, 30);
   await upload(
     frame,
     '选择计划提报CSV',
@@ -495,7 +496,7 @@ test('MPS preview keeps its title and close button visible while long content sc
   await dialog.locator('tbody tr').first().hover();
   await page.mouse.wheel(0, 1500);
   await expect
-    .poll(() => dialog.locator('.dc-dialog-body').evaluate((element) => element.scrollTop))
+    .poll(() => dialog.locator('.dc-table-scroll').evaluate((element) => element.scrollTop))
     .toBeGreaterThan(0);
   await expect(close).toBeInViewport();
   assert(Math.abs((await close.boundingBox()).y - before.y) < 1);

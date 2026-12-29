@@ -138,3 +138,15 @@ export async function mpsPageWithExactProductPeriod(t, config, execute, options 
     options,
   );
 }
+
+export async function waitForProductImport(page, count) {
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const state = window.readView()?.localDrafts;
+        return state?.drafts.find((draft) => draft.id === state.selected)?.inputs.products?.rows
+          .length;
+      }),
+    )
+    .toBe(count);
+}
