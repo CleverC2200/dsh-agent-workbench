@@ -101,7 +101,7 @@ function fixture(
       put(
         path,
         'scripts/run-quality-ci.mjs',
-        `import assert from 'node:assert/strict'; import { parseArgs } from 'node:util'; import { readFileSync, writeFileSync } from 'node:fs'; import { resolve } from 'node:path'; import { createHash } from 'node:crypto'; const { values } = parseArgs({ options: { 'source-only': { type: 'boolean' }, input: { type: 'string' }, 'core-source': { type: 'string' }, 'final-group-sha256': { type: 'string' }, 'final-group-workbench': { type: 'string' }, 'prepare-inputs': { type: 'boolean' }, 'prepare-sdk': { type: 'boolean' }, 'test-file-concurrency': { type: 'string' }, 'test-timings': { type: 'string' } } }); assert.equal(values['test-file-concurrency'], '3', 'GEA_SOURCE_CAPACITY_REQUIRED'); assert.equal(values['test-timings'], resolve('scripts/quality-test-timings.json')); assert.equal(values['final-group-workbench'], resolve('../../source/dsh-agent-workbench'), 'CANDIDATE_FINAL_GROUP_REQUIRED'); assert.equal(values['final-group-sha256'], createHash('sha256').update(readFileSync(values.input)).digest('hex')); writeFileSync('.runtime/joint-admitted', values['final-group-workbench']);`,
+        `import assert from 'node:assert/strict'; import { parseArgs } from 'node:util'; import { readFileSync, writeFileSync } from 'node:fs'; import { resolve } from 'node:path'; import { createHash } from 'node:crypto'; const { values } = parseArgs({ options: { 'source-only': { type: 'boolean' }, input: { type: 'string' }, 'core-source': { type: 'string' }, 'final-group-sha256': { type: 'string' }, 'final-group-workbench': { type: 'string' }, 'prepare-inputs': { type: 'boolean' }, 'prepare-sdk': { type: 'boolean' }, 'test-file-concurrency': { type: 'string' }, 'test-timings': { type: 'string' } } }); assert.equal(values['prepare-inputs'], true); assert.equal(values['test-file-concurrency'], '4', 'GEA_SOURCE_CAPACITY_REQUIRED'); assert.equal(values['test-timings'], resolve('scripts/quality-test-timings.json')); assert.equal(values['final-group-workbench'], resolve('../../source/dsh-agent-workbench'), 'CANDIDATE_FINAL_GROUP_REQUIRED'); assert.equal(values['final-group-sha256'], createHash('sha256').update(readFileSync(values.input)).digest('hex')); writeFileSync('.runtime/joint-admitted', values['final-group-workbench']);`,
       );
     }
     if (preparation && repo === 'dsh-gea-plugin') {
@@ -419,6 +419,8 @@ test('joint GEA checks receive the exact Workbench reader and hashed candidate b
     },
     { repo: 'dsh-gea-plugin', sdk: true, jointAdmission: true },
   );
+  const prepared = f.run('affected-prepare');
+  assert.equal(prepared.status, 0, prepared.stdout + prepared.stderr);
   const checked = f.run('affected-check');
   assert.equal(checked.status, 0, checked.stdout + checked.stderr);
   assert.equal(
@@ -573,4 +575,59 @@ test('tool-only execution preserves the owner static commands and rejects their 
         assert.match(checked.stderr, /OWNER_STATIC_FAILURE/);
       } else assert.equal(checked.status, 0, checked.stdout + checked.stderr);
     });
+});
+
+test('hosted SDK capacity is checked before preparation and retained as evidence', () => {
+  const workflow = readFileSync(
+    new URL('../.github/workflows/source-quality.yml', import.meta.url),
+    'utf8',
+  );
+  const capacity = workflow.indexOf('node ../dsh-gea-plugin/scripts/hosted-sdk-capacity.mjs');
+  assert.ok(
+    capacity > 0 && capacity < workflow.indexOf('prepare-official-sdk.mjs" --prepare-source'),
+  );
+  assert.match(workflow, /--report "\$GITHUB_WORKSPACE\/hosted-sdk-capacity.json"/);
+  assert.ok(
+    workflow.indexOf('            hosted-sdk-capacity.json') >
+      workflow.indexOf('name: source-checks'),
+  );
+  assert.doesNotMatch(workflow, /sudo rm -rf/);
+});
+
+test('the hosted preparation waits for both independent commands and fails on either error', () => {
+  const workflow = readFileSync(
+    new URL('../.github/workflows/source-quality.yml', import.meta.url),
+    'utf8',
+  );
+  const block = workflow
+    .split('      - name: Prepare dependencies and signed Ubuntu indexes')[1]
+    .split('      - uses:')[0];
+  const shell = block.split('run: |')[1].replace(/^          /gm, '');
+  assert.match(shell, /sudo apt-get .*update --error-on=any/);
+  assert.match(shell, /node scripts\/source-quality.mjs --phase affected-prepare/);
+  const fixture = shell
+    .replace(/getent [\s\S]*?\nINDEXES/, 'exit "$INDEX_ERROR"\nINDEXES')
+    .replace(
+      'node scripts/source-quality.mjs --phase affected-prepare',
+      '(exit "$DEPENDENCY_ERROR")',
+    );
+  for (const [indexes, dependencies, a, b, expected] of [
+    [true, true, 0, 0, 0],
+    [true, true, 2, 0, 2],
+    [true, true, 0, 3, 3],
+    [true, false, 0, 3, 0],
+    [false, true, 2, 0, 0],
+  ]) {
+    const result = spawnSync('bash', ['-c', fixture], {
+      env: {
+        ...process.env,
+        PREPARE_DEPENDENCIES: String(dependencies),
+        PREPARE_INDEXES: String(indexes),
+        INDEX_ERROR: String(a),
+        DEPENDENCY_ERROR: String(b),
+      },
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, expected, result.stderr);
+  }
 });

@@ -488,3 +488,35 @@ test('local preflight requires the pinned validator for an untracked workflow', 
   assert.notEqual(checked.status, 0);
   assert.match(checked.stderr, /WORKFLOW_PREFLIGHT_TOOL_REQUIRED.*ACTIONLINT/);
 });
+
+test('full syntax checks reject invalid JavaScript beyond the first concurrent files', (t) => {
+  const files = Object.fromEntries(
+    Array.from({ length: 8 }, (_, index) => [
+      'scripts/worker-' + index + '.mjs',
+      'export const value = 1;',
+    ]),
+  );
+  const repo = fixture(t, files, { 'scripts/worker-7.mjs': 'export const broken = ;' });
+  const checked = repo.run('check');
+  assert.notEqual(checked.status, 0);
+  assert.match(checked.stderr, /worker-7.mjs/);
+  assert.match(checked.stderr, /SyntaxError/);
+});
+
+test('cold Core clones keep all historical blobs while the final gate only reads its own tree', () => {
+  const workflow = readFileSync(
+    new URL('../.github/workflows/source-quality.yml', import.meta.url),
+    'utf8',
+  );
+  const [worker, gate] = workflow.split('\n  candidate-quality:\n');
+  const checkout = worker.split('path: source/official-core')[1].split('      - ')[0];
+  assert.match(checkout, /fetch-depth: 0\n          persist-credentials: false/);
+  assert.doesNotMatch(checkout, /filter:|sparse-checkout:/);
+  assert.match(
+    gate,
+    /fetch-depth: 0\n          filter: blob:none\n          persist-credentials: false/,
+  );
+  assert.doesNotMatch(gate, /sparse-checkout:/);
+  assert.match(gate, /needs: \[source-plan, source-checks, dependency-review\]/);
+  assert.match(gate, /node scripts\/source-quality.mjs --phase final/);
+});

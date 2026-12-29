@@ -13,6 +13,7 @@ const git = (root, ...args) =>
   });
 const sourceFile = /\.(?:[cm]?[jt]sx?|css|html|json|ya?ml)$/;
 const browserDependency = '@ci/playwright';
+const generatedDependency = '@ci/generated';
 const workbenchBuildDependency = '@ci/workbench-build';
 const packageDependency = '@ci/packages';
 const sdkDependency = '@ci/sdk';
@@ -119,11 +120,10 @@ function companionPeerOnlyManifest(root, base, repositories, allowVersionChange)
   }
 }
 
-function references(file, roots, known, importsOnly = false) {
-  const result = new Map();
-  if (/\.(?:json|ya?ml)$/.test(file)) return result;
-  const text = readFileSync(file, 'utf8');
-
+const parsedReferences = new Map();
+function referenceNames(text, importsOnly) {
+  const key = (importsOnly ? 'imports:' : 'all:') + digest(text);
+  if (parsedReferences.has(key)) return parsedReferences.get(key);
   const tokenize = (source) =>
     (
       source.match(
@@ -394,6 +394,17 @@ function references(file, roots, known, importsOnly = false) {
     if (start === undefined) continue;
     for (const name of pathNames(start, endOf(start))) names.push([name, recursive]);
   }
+  if (parsedReferences.size >= 2048) parsedReferences.delete(parsedReferences.keys().next().value);
+  parsedReferences.set(key, names);
+  return names;
+}
+
+function references(file, roots, known, importsOnly = false) {
+  const result = new Map();
+  if (/\.(?:json|ya?ml)$/.test(file)) return result;
+  const text = readFileSync(file, 'utf8');
+
+  const names = referenceNames(text, importsOnly);
   const owner = roots.find((root) => file.startsWith(root + '/'));
   if (
     owner &&
@@ -426,6 +437,8 @@ function references(file, roots, known, importsOnly = false) {
       const target = resolve(base, name.split('${')[0]);
       if (upstreamRoots.some((path) => target === path || target.startsWith(path + '/')))
         result.set(upstreamDependency, true);
+      if (roots.some((root) => target.startsWith(root + '/lib/')))
+        result.set(generatedDependency, true);
       const workbench = roots.find((root) => root.endsWith('/dsh-agent-workbench'));
       if (workbench && target.startsWith(workbench + '/lib/'))
         result.set(workbenchBuildDependency, true);
@@ -761,6 +774,26 @@ export function selectCiTests({
       (!browserFixtures.includes(file) && reaches(resolve(root, file), browserDependency)),
   );
   const browser = browserFiles.length > 0;
+  const buildIndependentFiles =
+    sourceOnly && repo === 'dsh-gea-plugin'
+      ? files.filter((file) => {
+          if (
+            !file.startsWith('scripts/') ||
+            !file.endsWith('.test.mjs') ||
+            runtimeFiles.includes(file) ||
+            browserFiles.includes(file) ||
+            sourceWindowFiles.includes(file)
+          )
+            return false;
+          return ![
+            generatedDependency,
+            sdkDependency,
+            browserDependency,
+            upstreamDependency,
+            workbenchBuildDependency,
+          ].some((dependency) => reaches(resolve(root, file), dependency, new Set(), true));
+        })
+      : [];
   return {
     schemaVersion: 1,
     mode: fullRegression
@@ -790,6 +823,7 @@ export function selectCiTests({
     runtimeFiles,
     sourceWindowFiles,
     browserFiles,
+    ...(buildIndependentFiles.length ? { buildIndependentFiles } : {}),
     browserFixtures: browserFixtures.filter((file) => selected.has(file)),
     runtime,
     sourceWindow,

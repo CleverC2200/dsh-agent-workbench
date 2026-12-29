@@ -130,11 +130,11 @@ jobs:
         run: |
           npm install --global npm@11.11.0
           corepack enable
-      - name: Reclaim unused hosted SDKs before native preparation
+      - name: Check disk capacity before native preparation
         if: (steps.affected.outputs.core == 'true' || steps.affected.outputs.sdk == 'true') && steps.reuse.outputs.hit != 'true'
         run: |
           df -h "$GITHUB_WORKSPACE"
-          sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /usr/share/swift /usr/local/.ghcup /opt/ghc
+          node ../dsh-gea-plugin/scripts/hosted-sdk-capacity.mjs --output "$GITHUB_WORKSPACE/official-latest-standard" --report "$GITHUB_WORKSPACE/hosted-sdk-capacity.json"
           df -h "$GITHUB_WORKSPACE"
       - name: Locate existing package download cache
         if: steps.affected.outputs.core == 'true' && steps.reuse.outputs.hit != 'true'
@@ -180,9 +180,29 @@ jobs:
         with:
           path: ${{ steps.sdk-paths.outputs.paths }}
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
-      - name: Prepare dependencies consumed by selected checks
-        if: steps.affected.outputs.dependencies == 'true' && steps.reuse.outputs.hit != 'true'
-        run: node scripts/source-quality.mjs --phase affected-prepare
+      - name: Prepare dependencies and signed Ubuntu indexes
+        if: (steps.affected.outputs.dependencies == 'true' || needs.source-plan.outputs.engineering == 'true') && steps.reuse.outputs.hit != 'true'
+        env:
+          PREPARE_DEPENDENCIES: ${{ steps.affected.outputs.dependencies }}
+          PREPARE_INDEXES: ${{ needs.source-plan.outputs.engineering }}
+        run: |
+          set -euo pipefail
+          if [[ "$PREPARE_INDEXES" == true ]]; then
+            timeout 300 bash -euo pipefail <<'INDEXES' &
+          getent ahostsv4 archive.ubuntu.com
+          printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://security.ubuntu.com/ubuntu/\tpriority:2\nhttps://mirrors.mit.edu/ubuntu/\tpriority:3\n' | sudo tee /etc/apt/apt-mirrors.txt
+          sudo apt-get -o Acquire::https::Timeout=15 -o Acquire::Retries=1 update --error-on=any
+          INDEXES
+            indexes=$!
+          fi
+          dependencies_result=0
+          if [[ "$PREPARE_DEPENDENCIES" == true ]]; then
+            node scripts/source-quality.mjs --phase affected-prepare || dependencies_result=$?
+          fi
+          if [[ "$PREPARE_INDEXES" == true ]]; then
+            wait "$indexes"
+          fi
+          exit "$dependencies_result"
       - uses: actions/cache/save@v4
         if: success() && steps.affected.outputs.tooling == 'true' && steps.tool-download-cache.outputs.cache-hit != 'true' && steps.reuse.outputs.hit != 'true'
         continue-on-error: true
@@ -194,13 +214,6 @@ jobs:
         if: steps.affected.outputs.pythonSql == 'true' && steps.reuse.outputs.hit != 'true'
         with:
           enable-cache: false
-      - name: Prepare signed Ubuntu indexes from HTTPS archive mirrors
-        if: needs.source-plan.outputs.engineering == 'true' && steps.reuse.outputs.hit != 'true'
-        timeout-minutes: 5
-        run: |
-          getent ahostsv4 archive.ubuntu.com
-          printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://security.ubuntu.com/ubuntu/\tpriority:2\nhttps://mirrors.mit.edu/ubuntu/\tpriority:3\n' | sudo tee /etc/apt/apt-mirrors.txt
-          sudo apt-get -o Acquire::https::Timeout=15 -o Acquire::Retries=1 update --error-on=any
       - name: Run affected behavior and real TypeScript checks
         if: needs.source-plan.outputs.engineering == 'true' && steps.reuse.outputs.hit != 'true'
         run: node scripts/source-quality.mjs --phase affected-check
@@ -235,6 +248,7 @@ jobs:
           name: source-checks
           include-hidden-files: true
           path: |
+            hosted-sdk-capacity.json
             candidate/dsh-agent-workbench/.runtime/source-checks-plan.json
             candidate/dsh-agent-workbench/.runtime/source-tools.json
             candidate/dsh-agent-workbench/.runtime/source-result-reuse.json
@@ -270,6 +284,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
