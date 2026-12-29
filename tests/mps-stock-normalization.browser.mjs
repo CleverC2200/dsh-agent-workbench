@@ -43,7 +43,7 @@ const row = (code, changes = {}) => ({
   remaining: 20,
   ...changes,
 });
-async function mount(t, rows) {
+async function mount(t, rows, legacy = false) {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -51,39 +51,50 @@ async function mount(t, rows) {
     route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }),
   );
   await page.goto('https://mps-stock.test/');
-  await page.evaluate((rows) => {
-    window.initialDraft = {
-      id: 'stock-v1',
-      name: '库存验收',
-      month: '2026-11',
-      productSource: 'local-file',
-      products: rows.map((row) => ({
-        基地: row.base,
-        产品编码: row.code,
-        产品名称: row.name,
-        大类: row.category,
-        系列: row.series,
-        物料组: row.group,
-        物料组名称: row.group,
-      })),
-      shipment: {
-        cutoff: '2026-10-22',
-        activeSource: 'business',
-        business: {
-          month: '2026-10',
+  await page.evaluate(
+    ({ rows, legacy }) => {
+      window.initialDraft = {
+        id: 'stock-v1',
+        name: '库存验收',
+        month: '2026-11',
+        productSource: 'local-file',
+        products: rows.map((row) => ({
+          基地: row.base,
+          产品编码: row.code,
+          产品名称: row.name,
+          大类: row.category,
+          系列: row.series,
+          物料组: row.group,
+          物料组名称: row.group,
+        })),
+        shipment: {
           cutoff: '2026-10-22',
-          metadata: { partial: false },
-          rows: rows.map((row) => ({
-            ...row,
-            transferIn: row.planIn ?? 5,
-            transferOut: row.planOut ?? 10,
-          })),
+          activeSource: 'business',
+          business: {
+            month: '2026-10',
+            cutoff: '2026-10-22',
+            metadata: legacy
+              ? { partial: false, dailySnapshotChecked: true }
+              : {
+                  partial: false,
+                  openingStockSource:
+                    'ai_db.agents_ads_scm_base_sku_daily_plan_detail_d.stock_available_qty',
+                },
+            rows: rows.map((row) => ({
+              ...row,
+              transferIn: row.planIn ?? 5,
+              transferOut: row.planOut ?? 10,
+            })),
+          },
         },
-      },
-    };
-  }, rows);
+      };
+    },
+    { rows, legacy },
+  );
   await page.addScriptTag({ content: compiled.outputFiles[0].text });
-  await expect.poll(() => page.evaluate(() => window.snapshot?.length)).toBe(rows.length);
+  await expect
+    .poll(() => page.evaluate(() => window.snapshot?.length))
+    .toBe(legacy ? 0 : rows.length);
   return page;
 }
 async function download(page, name) {
@@ -192,4 +203,10 @@ test('来源历史不完整或冲突不能把零数量认定为真实无发货',
   const detail = await download(page, '下载发货与结存');
   assert.match(detail.find((row) => row.产品编码 === 'INCOMPLETE').预估待补原因, /实际21天，缺1天/);
   assert.match(detail.find((row) => row.产品编码 === 'CONFLICT').预估待补原因, /来源日期重复1条/);
+});
+
+test('旧版库存日报快照不能直接当作期初可用库存进入评估', async (t) => {
+  const page = await mount(t, [row('OLD', { open: 903 })], true);
+  await expect(page.getByText(/原快照未使用产销日计划/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '下载发货与结存', exact: true })).toBeDisabled();
 });

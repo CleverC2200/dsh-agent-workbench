@@ -1157,7 +1157,7 @@ test('零需求跳过缺失拆分依据，库存缺项逐行导出人工补数�
   const issuesCsv = await download(page, capacity, '导出分类问题清单');
   assert.match(issuesCsv, /期初库存原始值-5，计算用值0/);
   assert.doesNotMatch(issuesCsv, /郑州,A,[^\r\n]*缺大类需求/);
-  assert.match(issuesCsv, /begin_stock/);
+  assert.match(issuesCsv, /stock_available_qty/);
   await workflowStep(frame, '产销存报告');
   const report = frame.getByRole('region', { name: '产销存报告', exact: true });
   assert.equal(await download(page, report, '导出产销存结果'), csv);

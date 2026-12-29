@@ -440,14 +440,20 @@ test('an absent daily snapshot cannot supply zeros to the assessment and recover
 });
 
 test('out-of-scope stock and shipment are disclosed without inflating the filtered total', async (t) => {
-  const { frame } = await mpsPage(
+  const { page, frame } = await mpsPage(
     t,
     config,
     (query) => {
       const result = fixture(query);
       if (query.queryId === 'facts.shipment.count') result.rows = [{ total: 2 }];
       if (query.queryId === 'facts.shipment')
-        result.rows.push({ ...result.rows[0], material_code: 'B', shipped: 27.55 });
+        result.rows.push({
+          ...result.rows[0],
+          material_code: 'B',
+          shipped: 27.55,
+          open: 120,
+          open_date: '2026-10-29',
+        });
       return result;
     },
     october,
@@ -459,4 +465,13 @@ test('out-of-scope stock and shipment are disclosed without inflating the filter
   await expect(
     frame.getByRole('button', { name: '全国合计 本月已发货 计算过程', exact: true }),
   ).toHaveText('310');
+  await expect(
+    frame.getByRole('button', { name: '全国合计 月初 1 号库存 计算过程', exact: true }),
+  ).toHaveText('100');
+  await expect(frame.getByText(/清单外 1 条基地产品记录/)).toContainText('期初可用库存 120');
+  const waiting = page.waitForEvent('download');
+  await frame.getByRole('button', { name: '下载发货与结存', exact: true }).click();
+  const path = await (await waiting).path();
+  assert.match(await mpsDownloadText(path, '清单外库存'), /郑州,B,.*120,2026-10-29/);
+  assert.doesNotMatch(await mpsDownloadText(path, '基地SKU明细'), /郑州,B,/);
 });
