@@ -396,3 +396,67 @@ test('旧草稿跨月切换后可恢复原截止日的人工调整', async (t) =
   await expect.poll(async () => (await selected(page)).shipment.values).toEqual(values);
   assert.equal(await page.evaluate(() => window.peerDraft), '历史草稿，请保留。');
 });
+
+test('an absent daily snapshot cannot supply zeros to the assessment and recovery keeps real zeros', async (t) => {
+  const latest = '2026-10-30';
+  const { page, frame } = await mpsPage(
+    t,
+    config,
+    (query) => {
+      const result = fixture(query, latest);
+      if (query.queryId === 'facts.shipment') {
+        const available = query.parameters.cutoff === latest;
+        Object.assign(result.rows[0], {
+          raw_average: null,
+          average: 0,
+          month_order_qty: available ? 0 : null,
+          source_days: 30,
+        });
+      }
+      return result;
+    },
+    october,
+  );
+  await create(frame);
+  const date = frame.getByLabel('数据截止日');
+  const sync = frame.getByRole('button', { name: '同步实际发货', exact: true });
+  await expect(date).toHaveValue(latest);
+  await date.fill('2026-10-31');
+  await sync.click();
+  await expect(
+    frame.getByRole('alert').filter({ hasText: '2026-10-31 暂无库存日报' }),
+  ).toContainText(latest);
+  await expect(date).toHaveValue('2026-10-31');
+  await expect(
+    frame.getByRole('button', { name: '全国合计 本月已发货 计算过程', exact: true }),
+  ).toHaveText('待定');
+  await frame.getByRole('button', { name: '读取最新可用日期' }).click();
+  await expect(date).toHaveValue(latest);
+  await sync.click();
+  await expect(
+    frame.getByRole('button', { name: '全国合计 月下单量 计算过程', exact: true }),
+  ).toHaveText('0');
+  assert.equal((await selected(page)).shipment.cutoff, latest);
+});
+
+test('out-of-scope stock and shipment are disclosed without inflating the filtered total', async (t) => {
+  const { frame } = await mpsPage(
+    t,
+    config,
+    (query) => {
+      const result = fixture(query);
+      if (query.queryId === 'facts.shipment.count') result.rows = [{ total: 2 }];
+      if (query.queryId === 'facts.shipment')
+        result.rows.push({ ...result.rows[0], material_code: 'B', shipped: 27.55 });
+      return result;
+    },
+    october,
+  );
+  await create(frame);
+  await expect(frame.getByLabel('数据截止日')).toHaveValue('2026-10-31');
+  await frame.getByRole('button', { name: '同步实际发货', exact: true }).click();
+  await expect(frame.getByText(/清单外 1 条基地产品记录/)).toContainText('本月已发货 27.55');
+  await expect(
+    frame.getByRole('button', { name: '全国合计 本月已发货 计算过程', exact: true }),
+  ).toHaveText('310');
+});

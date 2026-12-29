@@ -227,7 +227,12 @@ test('修正模板使用文本月份和 SKU，Excel 日期、补零编码、数�
   const { demandTemplate } = await import('../static/mps/source/demand-adjustment-upload.js');
   const { runWorkbookTask } = await import('../static/mps/source/workbook-engine.js');
   const XLSX = await import('xlsx-republish');
-  const table = demandTemplate('2026-12', 3);
+  const baseRows = [row, { ...row, base: '华东' }];
+  const table = demandTemplate(month, [...baseRows, { ...row, month: '2027-01' }]);
+  assert.deepEqual(
+    table.rows.map((r) => [r.基地, r.SKU, r.月份]),
+    ['郑州', '华东', '全国'].map((b) => [b, row.code, month]),
+  );
   const bytes = await runWorkbookTask('workbook', [table]);
   const book = XLSX.read(bytes, { type: 'array', cellNF: true });
   const sheet = book.Sheets[book.SheetNames[0]];
@@ -241,7 +246,23 @@ test('修正模板使用文本月份和 SKU，Excel 日期、补零编码、数�
       limit: 3,
       month: '2026-12',
     });
-  assert.deepEqual(await parse(bytes), []);
+  const { checkDemandImports } = await import('../static/mps/source/demand-adjustment-upload.js');
+  const untouched = await parse(bytes);
+  assert.throws(
+    () => checkDemandImports(untouched, baseRows, [], { templateMonth: month }),
+    /没有需求修正行/,
+  );
+  assert.equal(checkDemandImports(untouched, baseRows, []).issues.length, 3);
+  const edits = untouched.map((r) => ({ ...r }));
+  edits[0].修正数量 = '0';
+  assert.deepEqual(
+    checkDemandImports(edits, baseRows, [], { templateMonth: month }).entries.map((e) => e.value),
+    [0],
+  );
+  edits[1].说明 = '缺数量';
+  assert.equal(checkDemandImports(edits, baseRows, [], { templateMonth: month }).issues[0].行号, 3);
+  delete sheet.A3;
+  delete sheet.B3;
   XLSX.utils.sheet_add_aoa(
     sheet,
     [['全国', '000078', '2026-12', 0, '其他', '数量,核准'], [], ['郑州', 78, 46388, 12.5]],
@@ -277,7 +298,7 @@ test('修正工作簿不丢弃多余工作表、越界记录和表头外数据',
   const { demandTemplate } = await import('../static/mps/source/demand-adjustment-upload.js');
   const { runWorkbookTask } = await import('../static/mps/source/workbook-engine.js');
   const XLSX = await import('xlsx-republish');
-  const { columns } = demandTemplate(month, 1);
+  const { columns } = demandTemplate(month, [row]);
   const parse = (rows, extra = false) => {
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), '修正');
@@ -296,4 +317,70 @@ test('修正工作簿不丢弃多余工作表、越界记录和表头外数据',
   await assert.rejects(parse([['月份', 'SKU'], data]), /表头/);
   const long = '00001234567890123456';
   assert.equal((await parse([columns, ['全国', long, month, 0]]))[0].SKU, long);
+});
+
+test('只跳过本版产品池外的编码，按月分开核对全国、各基地的非零影响', async () => {
+  const { checkDemandImports } = await import('../static/mps/source/demand-adjustment-upload.js');
+  const products = [
+    { 产品编码: row.code, 基地: row.base, 老品编码: '旧' },
+    { 产品编码: '不参与', 基地: row.base },
+  ];
+  const rows = [row, { ...row, base: '华东' }, { ...row, month: '2027-01' }];
+  const record = (SKU, 修正数量, 基地 = '全国', 月份 = month) => ({
+    基地,
+    SKU,
+    月份,
+    修正数量,
+    调整原因: '',
+    说明: '',
+  });
+  const valid = record(row.code, '0');
+  const outside = [
+    record('旧', '0'),
+    record('外甲', '0.1'),
+    record('外乙', '0.2'),
+    record('外甲', '2', '华东'),
+    record('外乙', '8', '郑州'),
+    record('外甲', '7', '全国', '2027-01'),
+  ];
+  const verify = (records) => checkDemandImports(records, rows, products);
+  const result = verify([valid, ...outside]);
+  assert.equal(result.entries.length, 1);
+  assert.equal(result.entries[0].value, 0);
+  assert.deepEqual(result.issues, []);
+  assert.equal(result.skipped.length, 6);
+  assert.match(result.skipped[0].原因, /老品/);
+  assert.equal(result.nonzero.length, 5);
+  assert.deepEqual(result.impact, [
+    '26-12 全国 0.3 件',
+    '26-12 华东 2 件',
+    '26-12 郑州 8 件',
+    '27-1 全国 7 件',
+  ]);
+  assert.match(verify(outside).summary, /没有可导入的有效行/);
+  assert.equal(checkDemandImports([valid, ...outside], rows, []).entries.length, 0);
+  const rawMatch = checkDemandImports([valid, ...outside], rows, products, {
+    rawProducts: [{ material_code: ' 外乙 ' }],
+  });
+  assert.equal(rawMatch.entries.length, 0);
+  assert.match(rawMatch.summary, /SKU 在产品清单中/);
+  for (const bad of [
+    record('', '1'),
+    record('外', '1', '错基地'),
+    record('外', '1', '全国', '2020-01'),
+    record('外', '1', '华东', '2027-01'),
+    record('外', '-1'),
+    record('外', '0.' + '0'.repeat(350) + '1'),
+    record('外', ''),
+    record('不参与', '1'),
+    record(row.code, '1', '错基地'),
+    record(row.code, '1', '全国', '2020-01'),
+    record('外甲', '0'),
+    { ...record('外', '1'), 调整原因: '其他' },
+    { ...record('外', '1'), 调整原因: '错' },
+  ]) {
+    const blocked = verify([valid, ...outside, bad]);
+    assert.equal(blocked.entries.length, 0);
+    assert.ok(blocked.issues.length);
+  }
 });
