@@ -8,3 +8,7 @@ export function runQualityChecks(checks) {
     }
   });
 }
+
+export function browserTestArgs(files) {
+  return ['--test', files.length > 1 ? '--test-concurrency=2' : '--test-concurrency=1', ...files];
+}
