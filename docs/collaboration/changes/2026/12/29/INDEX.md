@@ -3,4 +3,5 @@
 
 | 编号 | 模块 | 状态 | 详情 |
 |---|---|---|---|
+| CHANGE-20261229-mps-0039-w | MPS | 待发布 | [核对发货截止日、需求修正范围与年度环比 · 0.1.313](CHANGE-20261229-mps-0039-w.md) |
 | CHANGE-20261229-business-menu-w | Workbench | 待发布 | [业务菜单支持直接进入 Agent 对话 · 0.1.312](CHANGE-20261229-business-menu-w.md) |
