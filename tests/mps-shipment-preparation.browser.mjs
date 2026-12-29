@@ -107,6 +107,7 @@ async function mount(t, initialShipment, shipmentHistory) {
                   daily3: 10,
                   average: 10,
                   raw_average: 10,
+                  plan_conflicts: 0,
                   open: 100,
                   open_date: parameters.cutoff,
                   inbound: 210,

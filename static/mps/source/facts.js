@@ -866,7 +866,11 @@ export async function readShipmentInputs(cutoff, signal, priority) {
   );
   return {
     ...result,
-    metadata: { ...result.metadata, sourceTable: 'ai_db.agents_scm_stock_detail_d' },
+    metadata: {
+      ...result.metadata,
+      sourceTable:
+        'ai_db.agents_ads_scm_base_sku_daily_plan_detail_d / ai_db.agents_scm_stock_detail_d',
+    },
     rows: result.rows.map((row) => {
       const quantities = Object.fromEntries(
         ['shipped', 'prepped', 'unprepped', 'daily3', 'average', 'open', 'inbound'].map((field) => [
@@ -899,9 +903,10 @@ export async function readShipmentInputs(cutoff, signal, priority) {
         group: text(row.product_item),
         ...quantities,
         openingStockDate: sourceDate(row.open_date),
+        planConflicts: number(row.plan_conflicts ?? 0),
         monthOrder:
           row.month_order_qty == null
-            ? number(row.duplicate_days) > 0
+            ? number(row.plan_conflicts ?? 0) > 0
               ? null
               : 0
             : number(row.month_order_qty),

@@ -23,6 +23,7 @@ function checkCountedPage(db, id, parameters, expected, total) {
 }
 const dailyPlanTable = `CREATE TABLE agents_ads_scm_base_sku_daily_plan_detail_d (
   belong_base TEXT, material_code TEXT, the_date TEXT, in_qty REAL, ship_qty REAL, stock_available_qty REAL,
+  need_qty_origin REAL, pack_unitqty REAL, un_packingunitqty REAL, act_dl_qty_30days REAL,
   transfer_in_plan_v1 REAL, transfer_in_plan_adj REAL, transfer_out_plan_v1 REAL, transfer_out_plan_adj REAL
 )`;
 
@@ -254,7 +255,7 @@ test('计划量按实证月份和六维来源键读取 allnum，缺量和重复�
   );
 });
 
-test('发货和入库累计日度计划明细，库存日报只提供截止日指标，缺期初可用库存时保留待补', (t) => {
+test('发货和入库累计日度计划明细，库存日报保留近三天日均与退市日均，缺期初可用库存时保留待补', (t) => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   db.exec(dailyPlanTable);
@@ -387,9 +388,9 @@ test('发货和入库累计日度计划明细，库存日报只提供截止日�
       ],
     ),
     [
-      ['A', 0, 10, 30, 40 / 3, 7.25, null, 0, 0],
+      ['A', 0, 0, 0, 40 / 3, 0, null, 0, 0],
       ['B', 0, 0, 0, 0, 0, null, 0, 0],
-      ['C', 0, null, null, null, null, null, 0, 1],
+      ['C', 0, 0, 0, null, 0, null, 0, 1],
     ],
   );
   assert.equal(rows[2].material_name, null);
@@ -702,42 +703,60 @@ test('期初可用库存按基地和产品取同月最近有效日，忽略冲�
   assert.deepEqual(read('西南', 'A'), [80, '2026-11-25']);
 });
 
-test('月下单量读取同月同基地SKU截止快照，区分来源零值和空值', (t) => {
+test('四列按基地、SKU 逐列取同月最近有效值，保留真实零和冲突，隔离退市日均', (t) => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   db.exec(dailyPlanTable);
   db.exec(
     `CREATE TABLE agents_scm_stock_detail_d(data_month TEXT, belong_base TEXT, material_code TEXT,the_date TEXT,material_name TEXT,series TEXT,product_item TEXT,total_sales_qty REAL,allocated_qty REAL,ordered_qty REAL,begin_stock REAL,produce_in_qty REAL,avg_30d_send REAL,month_order_qty REAL,transfer_in_plan_v1 REAL,transfer_in_plan_adj REAL,transfer_out_plan_v1 REAL,transfer_out_plan_adj REAL)`,
   );
-  const insert = db.prepare(
-    'INSERT INTO agents_scm_stock_detail_d(data_month,belong_base,material_code,the_date,month_order_qty,allocated_qty,ordered_qty) VALUES (?,?,?,?,?,?,?)',
+  const stock = db.prepare(
+    'INSERT INTO agents_scm_stock_detail_d(data_month,belong_base,material_code,the_date,month_order_qty,allocated_qty,ordered_qty,avg_30d_send) VALUES (?,?,?,?,900,901,902,903)',
   );
-  for (const [code, date, qty] of [
-    ['A', '2026-11-23', 999],
-    ['A', '2026-11-24', 0],
-    ['B', '2026-11-24', null],
-    ['C', '2026-11-23', 123],
-    ['D', '2026-11-24', 12.3456],
-  ])
-    insert.run('2026-11-01', '西南', code, date, qty, 312, 792);
-  const rows = db.prepare(config.queries['facts.shipment'].request.sql).all({
+  const plan = db.prepare(
+    'INSERT INTO agents_ads_scm_base_sku_daily_plan_detail_d(belong_base,material_code,the_date,need_qty_origin,pack_unitqty,un_packingunitqty,act_dl_qty_30days) VALUES (?,?,?,?,?,?,?)',
+  );
+  stock.run('2026-11-01', '西南', 'A', '2026-11-24');
+  stock.run('2026-11-01', '西南', 'B', '2026-11-23');
+  plan.run('西南', 'A', '2026-10-31', 888, 888, 888, 888);
+  plan.run('西南', 'A', '2026-11-10', 11, 12, 13, 14);
+  plan.run('西南', 'A', '2026-11-23', 111, 12, null, 4.125);
+  plan.run('西南', 'A', '2026-11-24', 0, null, 0, null);
+  plan.run('西南', 'A', '2026-11-25', 999, 999, 999, 999);
+  plan.run('西南', 'B', '2026-11-12', 11, 2, 3, 0);
+  plan.run('郑州', 'A', '2026-11-22', 12.3456, 0, 7, 9);
+  plan.run('郑州', 'C', '2026-11-21', 4, 4, 4, 4);
+  plan.run('郑州', 'C', '2026-11-22', 5, 4, 3, 4);
+  plan.run('郑州', 'C', '2026-11-22', 6, 4, 3, 5);
+  plan.run('郑州', 'D', '2026-11-22', null, null, null, null);
+  const parameters = {
     month: '2026-11-01',
     cutoff: '2026-11-24',
     recent_start: '2026-11-22',
     gea_p98: 100,
     gea_p99: 0,
-  });
+  };
+  const rows = db.prepare(config.queries['facts.shipment'].request.sql).all(parameters);
+  checkCountedPage(db, 'facts.shipment', parameters, rows, 5);
   assert.deepEqual(
-    rows.map((r) => [r.material_code, r.month_order_qty]),
+    rows.map((r) => [
+      r.belong_base,
+      r.material_code,
+      r.month_order_qty,
+      r.prepped,
+      r.unprepped,
+      r.average,
+      r.raw_average,
+      r.plan_conflicts,
+    ]),
     [
-      ['A', 0],
-      ['B', null],
-      ['C', null],
-      ['D', 12.3456],
+      ['西南', 'A', 0, 12, 0, 4.125, 903, 0],
+      ['西南', 'B', 11, 2, 3, 0, null, 0],
+      ['郑州', 'A', 12.3456, 0, 7, 9, null, 0],
+      ['郑州', 'C', null, 4, 3, null, null, 2],
+      ['郑州', 'D', null, 0, 0, 0, null, 0],
     ],
   );
-  assert.equal(rows[0].prepped, 312);
-  assert.equal(rows[0].unprepped, 792);
 });
 
 test('历史发货按实际发货日过滤，跨月、分维度、财年和发运系数分别保留缺值与零', (t) => {
