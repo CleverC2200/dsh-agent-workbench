@@ -8,6 +8,7 @@ import {
   orderedTableEntries,
   createTablePresentation,
   isSkuColumn,
+  productColumn,
 } from './table-presentation.js';
 import {
   createDelistedReport,
@@ -668,7 +669,13 @@ export function createWorkflow(
             h(
               'tr',
               null,
-              columns.map((column, index) => h('th', { key: index, scope: 'col' }, column)),
+              columns.map((column, index) =>
+                h(
+                  'th',
+                  { key: index, scope: 'col', 'data-product': productColumn(column) },
+                  column,
+                ),
+              ),
             ),
           ),
           h(
@@ -685,7 +692,7 @@ export function createWorkflow(
                       cells.map((cell, position) =>
                         h(
                           'td',
-                          { key: position },
+                          { key: position, 'data-product': productColumn(columns[position]) },
                           isSkuColumn(columns[position]) && typeof cell === 'string' && cell
                             ? h(createTablePresentation(react).Code, {
                                 row: {

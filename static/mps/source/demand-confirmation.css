@@ -1061,7 +1061,7 @@
   background: var(--workbench-muted-surface);
 }
 .dc-dialog:has(table) {
-  width: 880px;
+  width: min(1480px, calc(100vw - 48px));
 }
 .dc-dialog table {
   min-width: 700px;
@@ -1078,7 +1078,7 @@
   width: 100%;
 }
 .dc-source-detail .dc-table-scroll {
-  max-height: calc(100vh - 240px);
+  max-height: max(150px, calc(100vh - 286px));
   overflow: auto;
 }
 .dc-source-detail thead {
@@ -1945,4 +1945,99 @@
 .mps-export-status button:focus-visible {
   outline: 2px solid var(--workbench-accent, #1677ff);
   outline-offset: 2px;
+}
+
+.mps-product-search {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 8px 12px;
+  color: var(--dc-muted);
+  font-size: 12px;
+}
+.mps-product-search input {
+  min-width: 0;
+  width: min(100%, 260px);
+  min-height: 34px;
+}
+.ap-app table:has([data-product]) {
+  --mps-code-width: clamp(76px, 21vw, 144px);
+  --mps-name-width: clamp(92px, 26vw, 204px);
+}
+.ap-app :is(.dc-table-scroll, .ap-table-wrap) > table > :is(thead, tbody) > tr > [data-product] {
+  box-sizing: border-box;
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: var(--mps-code-width);
+  min-width: var(--mps-code-width);
+  max-width: var(--mps-code-width);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--workbench-surface);
+}
+.ap-app
+  :is(.dc-table-scroll, .ap-table-wrap)
+  > table
+  > :is(thead, tbody)
+  > tr
+  > [data-product='name'] {
+  width: var(--mps-name-width);
+  min-width: var(--mps-name-width);
+  max-width: var(--mps-name-width);
+  box-shadow: inset -1px 0 var(--dc-border);
+}
+.ap-app table > :is(thead, tbody) > tr > [data-product='code'] ~ [data-product='name'] {
+  left: var(--mps-code-width);
+}
+.ap-app :is(.dc-table-scroll, .ap-table-wrap) > table > thead > tr > th[data-product] {
+  background: var(--workbench-muted-surface);
+}
+.ap-app :is(.dc-table-scroll, .ap-table-wrap) > table > tbody > tr:hover > td[data-product] {
+  background: var(--workbench-brand-soft);
+}
+@media (max-width: 720px) {
+  .dc-dialog:has(table) {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+  }
+  .dc-dialog.dc-source-detail :is(.dc-dialog-head, .dc-dialog-content, .dc-dialog-footer) {
+    padding: 12px;
+    gap: 8px;
+  }
+  .dc-dialog:has(table) .dc-dialog-footer {
+    flex-wrap: wrap;
+  }
+  .dc-dialog-head > button {
+    flex-shrink: 0;
+  }
+  .dc-dialog .mps-product-search input {
+    flex: 1 1 150px;
+  }
+}
+.ap-app [data-product] .mps-sku-identity {
+  flex-wrap: wrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 320px) {
+  .ap-app table:has([data-product]) {
+    --mps-code-width: 29vw;
+    --mps-name-width: 96px;
+  }
+  .ap-app
+    :is(.dc-table-scroll, .ap-table-wrap)
+    > table
+    > :is(thead, tbody)
+    > tr
+    > [data-product='name'] {
+    position: static;
+    box-shadow: none;
+  }
+  .ap-app table tr > :is(th, td)[data-product] {
+    padding-inline: 4px;
+  }
 }

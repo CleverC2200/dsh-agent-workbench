@@ -546,3 +546,46 @@ test('最新产品源保留同码两基地组合，按基地标签展示并导�
   assert.match(csv, /0\.00000000/);
   assert.match(csv, /华东/);
 });
+
+test('主数据源表跨页匹配产品并限定下载当前页，清空后恢复普通分页', async (t) => {
+  const { page, frame, calls } = await livePage(t, (query) => {
+    const result = fixture(query);
+    if (query.queryId === 'products.count') result.rows = [{ total: 56 }];
+    if (query.queryId === 'products.detail') {
+      const { offset, page_size, month } = query.parameters;
+      const rows = Array.from({ length: 56 }, (_, i) => ({
+        ...product,
+        stat_period: month,
+        material_name: i === 55 ? '最后一项' : '普通产品',
+        material_code: 'MAT' + (1000 + i),
+      }));
+      result.rows = rows.slice(offset, offset + page_size);
+      result.totalRowCount = 56;
+      result.offset = offset;
+      result.hasMorePages = offset + page_size < 56;
+    }
+    return result;
+  });
+  await frame.locator('.ap-page-tab').filter({ hasText: '主数据对应关系' }).click();
+  await frame.getByRole('button', { name: '查看源表', exact: true }).click();
+  const dialog = frame.getByRole('dialog', { name: '月主计划数据源', exact: true });
+  await expect(dialog).toContainText('第1/3页');
+  const search = dialog.getByRole('searchbox');
+  await search.fill('mat1055');
+  await expect(dialog).toContainText('最后一项');
+  await expect(dialog.locator('tbody tr')).toHaveCount(1);
+  const count = () => calls.filter((x) => x.queryId === 'products.detail').length;
+  const requests = count();
+  await search.fill('普通产品');
+  await expect(dialog).toContainText('共55条');
+  await dialog.getByRole('button', { name: '下一页' }).click();
+  await expect(dialog).toContainText('第2/3页');
+  assert.equal(count(), requests);
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: '下载当前页' }).click();
+  const text = await mpsDownloadText(await (await download).path());
+  assert.match(text, /MAT1025/);
+  assert.doesNotMatch(text, /MAT1000|MAT1055/);
+  await search.fill('');
+  await expect(dialog).toContainText('第1/3页 · 共56条');
+});

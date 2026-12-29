@@ -1,3 +1,4 @@
+import { productSearch, searchProducts } from './table-presentation.js';
 import { displayMonth } from './month-display.js';
 import { downloadWorkbook } from './workbook.js';
 import { renderTablePagination } from './report-page.js';
@@ -106,6 +107,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
     const endMonthLabel = displayMonth(endMonth);
     const recentPeriodLabel = `${displayMonth(calculated.recent[0])}–${endMonthLabel}`;
     const [preview, setPreview] = react.useState(null);
+    const [productQuery, setProductQuery] = react.useState('');
     const [historyPreviewMonth, setHistoryPreviewMonth] = react.useState(null);
     const readWindow = historyWindowActive || historyPreviewMonth === draft.month;
     const [page, setPage] = react.useState(0);
@@ -736,7 +738,24 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           ...historicalColumns,
           ...(draft.festivalBasis ? ['推算口径', '对照月份', '实际开始日期', '实际结束日期'] : []),
         ];
-    const pageIndex = Math.min(page, Math.max(0, Math.ceil(previewRows.length / 25) - 1));
+    const basic = preview === '基础核对异常与来源明细';
+    const matches = searchProducts(basic ? basicDetails : previewRows, productQuery);
+    const pageIndex = Math.min(page, Math.max(0, Math.ceil(matches.length / 25) - 1));
+    const matchedPage = matches.slice(pageIndex * 25, (pageIndex + 1) * 25);
+    const filter = productSearch(
+      h,
+      productQuery,
+      (text) => {
+        setProductQuery(text);
+        setPage(0);
+      },
+      '搜索明细编码或名称',
+      productQuery ? '匹配 ' + matches.length + ' 条，仅筛选明细显示' : '',
+    );
+    const closePreview = () => {
+      setProductQuery('');
+      setPreview(null);
+    };
     const allCategories = !selectedCategories.length;
     const factoryMonths = checks.factoryActuals.filter((row) =>
       calculated.recent.includes(row.month),
@@ -1047,7 +1066,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
             Dialog,
             {
               title: preview,
-              close: () => setPreview(null),
+              close: closePreview,
               className: 'dc-source-detail',
             },
             h(
@@ -1055,6 +1074,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
               null,
               `核对期间 ${displayMonth(calculated.recent[0])}至${endMonthLabel} · 异常${basicAnomalies.length}条`,
             ),
+            filter,
             table(
               [
                 '月份',
@@ -1074,12 +1094,12 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                 '重复键条数',
                 '原因',
               ],
-              basicDetails.slice(page * 25, (page + 1) * 25),
+              matchedPage,
             ),
             renderTablePagination(h, {
               label: '异常与来源明细',
-              page,
-              total: basicDetails.length,
+              page: pageIndex,
+              total: matches.length,
               onPageChange: setPage,
               buttonLabels: ['上一页来源明细', '下一页来源明细'],
             }),
@@ -1182,7 +1202,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           {
             title: preview + ' · 源值核对',
             className: !isShare || showLayers || showExcluded ? 'dc-source-detail' : undefined,
-            close: () => setPreview(null),
+            close: closePreview,
             footer: h(
               'button',
               {
@@ -1322,7 +1342,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
             ),
           !isShare && table(summaryColumns, previewCoefficients(summaryRows, metric.summary)),
           !isShare && table(comparisonColumns, previewCoefficients(comparisonRows, metric.label)),
-          table(previewColumns, previewRows.slice(pageIndex * 25, (pageIndex + 1) * 25)),
+          filter,
+          table(previewColumns, matchedPage),
           !previewRows.length &&
             h(
               'p',
@@ -1336,7 +1357,7 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
           renderTablePagination(h, {
             label: preview,
             page: pageIndex,
-            total: previewRows.length,
+            total: matches.length,
             onPageChange: setPage,
           }),
         ),
