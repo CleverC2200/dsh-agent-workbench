@@ -1,0 +1,30 @@
+name: Review preflight
+on:
+  pull_request:
+    branches: [review]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  review-fast:
+    if: github.event_name == 'pull_request' && github.base_ref == 'review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.0
+      - id: review
+        env:
+          REVIEW_TOOLS: ${{ runner.temp }}/review-tools
+        run: |
+          npm install --prefix "$REVIEW_TOOLS" --ignore-scripts --no-package-lock --no-audit --no-fund typescript@5.9.3
+          node scripts/review-check.mjs
