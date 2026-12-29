@@ -3,7 +3,7 @@ import { expect } from '@playwright/test';
 import { authorPage } from './author-page.mjs';
 
 function shipmentFixtureRow(row, cutoff) {
-  const dates = { open_date: row.open == null ? null : cutoff };
+  const dates = { plan_conflicts: 0, open_date: row.open == null ? null : cutoff };
   for (const direction of ['in', 'out']) {
     const adjusted = row[`transfer_${direction}_plan_adj`];
     const quantity =

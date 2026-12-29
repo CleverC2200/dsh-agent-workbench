@@ -73,13 +73,17 @@ async function mount(t, rows, legacy = false) {
           business: {
             month: '2026-10',
             cutoff: '2026-10-22',
-            metadata: legacy
-              ? { partial: false, dailySnapshotChecked: true }
-              : {
-                  partial: false,
-                  openingStockSource:
-                    'ai_db.agents_ads_scm_base_sku_daily_plan_detail_d.stock_available_qty',
-                },
+            metadata:
+              legacy === true
+                ? { partial: false, dailySnapshotChecked: true }
+                : {
+                    partial: false,
+                    orderSnapshotSource: legacy
+                      ? undefined
+                      : 'ai_db.agents_ads_scm_base_sku_daily_plan_detail_d',
+                    openingStockSource:
+                      'ai_db.agents_ads_scm_base_sku_daily_plan_detail_d.stock_available_qty',
+                  },
             rows: rows.map((row) => ({
               ...row,
               transferIn: row.planIn ?? 5,
@@ -208,5 +212,11 @@ test('来源历史不完整或冲突不能把零数量认定为真实无发货',
 test('旧版库存日报快照不能直接当作期初可用库存进入评估', async (t) => {
   const page = await mount(t, [row('OLD', { open: 903 })], true);
   await expect(page.getByText(/原快照未使用产销日计划/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '下载发货与结存', exact: true })).toBeDisabled();
+});
+
+test('已改期初但仍用库存日报四列的旧快照要求重读', async (t) => {
+  const page = await mount(t, [row('PRIOR', { open: 321 })], 'opening-only');
+  await expect(page.getByText(/请重新同步实际发货/)).toBeVisible();
   await expect(page.getByRole('button', { name: '下载发货与结存', exact: true })).toBeDisabled();
 });

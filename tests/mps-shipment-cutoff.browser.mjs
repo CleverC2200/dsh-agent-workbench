@@ -451,6 +451,10 @@ test('out-of-scope stock and shipment are disclosed without inflating the filter
           ...result.rows[0],
           material_code: 'B',
           shipped: 27.55,
+          month_order_qty: 100,
+          prepped: 14,
+          unprepped: 27,
+          average: 3.5,
           open: 120,
           open_date: '2026-10-29',
         });
@@ -472,6 +476,6 @@ test('out-of-scope stock and shipment are disclosed without inflating the filter
   const waiting = page.waitForEvent('download');
   await frame.getByRole('button', { name: '下载发货与结存', exact: true }).click();
   const path = await (await waiting).path();
-  assert.match(await mpsDownloadText(path, '清单外库存'), /郑州,B,.*120,2026-10-29/);
+  assert.match(await mpsDownloadText(path, '清单外库存'), /郑州,B,.*120,2026-10-29,100,14,27,3.5,/);
   assert.doesNotMatch(await mpsDownloadText(path, '基地SKU明细'), /郑州,B,/);
 });
