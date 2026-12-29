@@ -656,6 +656,10 @@ for (const mode of ['traceable', 'failed', 'partial', 'partial-year', 'missing-y
         ? '整组用自然月补齐'
         : '缺项按对应大类和月份用自然月补齐',
     );
+    await expect(
+      calculation.getByRole('columnheader', { name: '采用环比', exact: true }),
+    ).toBeVisible();
+    await expect(calculation.locator('tbody tr').first().locator('td').nth(3)).toHaveText('1');
     const pending = page.waitForEvent('download');
     await calculation.getByRole('button', { name: '下载测算明细', exact: true }).click();
     const book = XLSX.read(await mpsDownloadText(await (await pending).path()), {
@@ -673,6 +677,7 @@ for (const mode of ['traceable', 'failed', 'partial', 'partial-year', 'missing-y
     assert.equal(Number(find('乙类', '2027-02')['系统需求数量']), 100);
     assert.equal(find('乙类', '2027-02')['推算口径'], '自然月补齐');
     assert.equal(find('甲类', '2026-12')['推算口径'], '自然月补齐');
+    assert.equal(find('甲类', '2026-12')['采用环比'], '100.00%');
     await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
     const processedDownload = page.waitForEvent('download');
     await frame.getByRole('button', { name: '下载当前范围需求', exact: true }).click();

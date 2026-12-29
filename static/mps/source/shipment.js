@@ -392,7 +392,26 @@ function projectShipment(draft, cutoff, month, sourceKind, inputRows, coefficien
         };
       });
   };
-  return { deriveRows, coefficients, defaultCoefficient, coefficientPeriods: periods };
+  const excluded =
+    sourceKind === 'business' && productMappings.length
+      ? inputRows.filter(
+          (row) => row.month === month && bases.includes(row.base) && !inScope(row.base, row.code),
+        )
+      : [];
+  const excludedQuantity = (field) =>
+    excluded.some((row) => row[field] == null)
+      ? '待核'
+      : knownSum(excluded, field)?.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+  const scopeNote = excluded.length
+    ? `全国合计按产品清单统计。筛选前，清单外 ${excluded.length} 条基地产品记录未计入，含月初库存 ${excludedQuantity('open')}、本月生产入库 ${excludedQuantity('inbound')}、本月已发货 ${excludedQuantity('shipped')}（件）。`
+    : null;
+  return { deriveRows, coefficients, defaultCoefficient, coefficientPeriods: periods, scopeNote };
+}
+
+function needsDailyCheck(rows) {
+  return rows.every(
+    (row) => row.monthOrderMissing && row.rawAverage == null && !row.prepped && !row.unprepped,
+  );
 }
 
 async function readShipmentBusiness(cutoff, signal, priority, onCoefficients) {
@@ -413,6 +432,15 @@ async function readShipmentBusiness(cutoff, signal, priority, onCoefficients) {
     ),
   ]);
   const rows = result.rows.filter((row) => row.base && row.code && bases.includes(row.base));
+  if (needsDailyCheck(rows)) {
+    const latest = await readLatestShipmentDate(cutoff, signal, priority);
+    if (latest.date !== cutoff) {
+      const hint = latest.date
+        ? `最近可用日期为 ${latest.date}，请选择该日期后重新同步。`
+        : `该取数区间没有库存日报记录（${month}-01 至 ${cutoff}），请等待日报更新。`;
+      throw Error(`${cutoff} 暂无库存日报，无法计算当日指标。${hint}`);
+    }
+  }
   const omitted = result.rows.length - rows.length;
   const missingDimensions = rows.filter((row) => !row.name || !row.series || !row.group).length;
   const incompleteRows = rows.filter(
@@ -432,6 +460,7 @@ async function readShipmentBusiness(cutoff, signal, priority, onCoefficients) {
     coefficientFacts,
     metadata: {
       ...result.metadata,
+      dailySnapshotChecked: true,
       partial:
         result.metadata.partial ||
         Boolean(coefficientFacts.error) ||
@@ -530,8 +559,14 @@ export function createShipment(
       state.rows == null &&
       !state.businessAttempted &&
       cutoff === '2026-09-22';
-    const business =
+    const savedBusiness =
       state.business?.month === month && state.business?.cutoff === cutoff ? state.business : null;
+    const needsRefresh = Boolean(
+      savedBusiness &&
+      !savedBusiness.metadata?.dailySnapshotChecked &&
+      needsDailyCheck(savedBusiness.rows),
+    );
+    const business = needsRefresh ? null : savedBusiness;
     const activeSource = state.activeSource ?? (state.rows != null ? 'local-file' : 'business');
     const sourceRows =
       activeSource === 'local-file'
@@ -608,20 +643,21 @@ export function createShipment(
       };
     }, [draft.id, draft.month, cutoff]);
     const coefficientFacts = business?.coefficientFacts;
-    const { deriveRows, coefficients, defaultCoefficient, coefficientPeriods } = react.useMemo(
-      () => projectShipment(draft, cutoff, month, sourceKind, sourceRows, coefficientFacts),
-      [
-        draft.products,
-        draft.productsRead,
-        draft.productRaw,
-        draft.shipment?.forecasts,
-        cutoff,
-        month,
-        sourceKind,
-        sourceRows,
-        coefficientFacts,
-      ],
-    );
+    const { deriveRows, coefficients, defaultCoefficient, coefficientPeriods, scopeNote } =
+      react.useMemo(
+        () => projectShipment(draft, cutoff, month, sourceKind, sourceRows, coefficientFacts),
+        [
+          draft.products,
+          draft.productsRead,
+          draft.productRaw,
+          draft.shipment?.forecasts,
+          cutoff,
+          month,
+          sourceKind,
+          sourceRows,
+          coefficientFacts,
+        ],
+      );
     const rows = react.useMemo(
       () => deriveRows(state),
       [deriveRows, state.values, state.remaining],
@@ -1091,6 +1127,10 @@ export function createShipment(
           ? () => readLatestDate(calculationThrough, true)
           : null;
     const selectSource = (next) => {
+      if (next === 'local-file') {
+        setSyncStatus('unread');
+        setError('');
+      }
       updateState({
         activeSource: next,
         sourceEdits: {
@@ -1439,6 +1479,7 @@ export function createShipment(
           values: {},
           remaining: {},
         });
+        setSyncStatus('unread');
         setError('');
         setExpanded([]);
         setFormula(null);
@@ -2118,7 +2159,7 @@ export function createShipment(
           : `正在读取 ${displayMonth(calculationMonth)} 发货快照`
         : productInputsLoading && (business || backgroundBasis)
           ? '发货来源已读取，正在等待产品清单'
-          : `${displayMonth(calculationMonth)} 计算快照尚未取得或已失效。${calculationSnapshot?.shipmentMonth === calculationMonth ? (calculationSnapshot.error ?? '') : ''}`;
+          : `${displayMonth(calculationMonth)} 计算快照尚未取得或已失效。${calculationSnapshot?.shipmentMonth === calculationMonth && calculationSnapshot.error !== error ? (calculationSnapshot.error ?? '') : ''}`;
     const snapshotDetails = h(
       react.Fragment,
       null,
@@ -2165,10 +2206,10 @@ export function createShipment(
         }),
       ),
       hasCutoffRange &&
-        !cutoff &&
+        (!cutoff || (syncStatus === 'failed' && activeSource === 'business')) &&
         h(
           'button',
-          { disabled: busy, onClick: () => readLatestDate() },
+          { disabled: busy || batch.active, onClick: () => readLatestDate(cutoff || maxCutoff) },
           busy ? '读取最新日期中…' : '读取最新可用日期',
         ),
       (state.rows != null || state.businessAttempted || business) &&
@@ -2415,6 +2456,11 @@ export function createShipment(
           activeSource === 'business' &&
           !error &&
           h('p', { role: 'alert', className: 'sp-error' }, '发货数据同步失败'),
+        !busy &&
+          needsRefresh &&
+          activeSource === 'business' &&
+          h('p', { role: 'status' }, '原快照缺少当日指标，请重新同步实际发货。'),
+        scopeNote && h('p', { className: 'dc-report-message' }, scopeNote),
         error && h('p', { role: 'alert', className: 'sp-error' }, error),
         searchTerm && !visibleRows.length && h('p', { role: 'status' }, '主表中没有匹配的单品'),
         coefficientCategories.length > 0 &&
@@ -2565,7 +2611,7 @@ export function createShipment(
                   JSON.stringify(['全国合计']),
                   '全国合计',
                   '全国合计',
-                  new Set(rows.map((row) => row.code)).size,
+                  new Set(categoryRows.map((row) => row.code)).size,
                 ),
                 'sp-total',
               ),

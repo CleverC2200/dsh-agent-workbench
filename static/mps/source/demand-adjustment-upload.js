@@ -1,4 +1,7 @@
+import Decimal from 'decimal.js';
+import { mpsDemandImportLimit } from '../../../src/mps-local-draft.ts';
 import { applyDemandImports, demandImportKey, demandImportTargets } from './demand-comparison.js';
+import { displayMonth, displayMonthCell } from './month-display.js';
 import { oldProductHint } from './source-projections.js';
 import { downloadWorkbook } from './workbook.js';
 import { runWorkbookTask } from './workbook-runtime.js';
@@ -7,12 +10,15 @@ import { createCalculationHelp } from './calculation-help.js';
 
 const columns = ['基地', 'SKU', '月份', '修正数量', '调整原因', '说明'];
 
-export function demandTemplate(month, count) {
+export function demandTemplate(month, rows) {
+  const targets = demandImportTargets(rows.filter((row) => row.month === month));
   return {
     name: '需求修正',
     columns,
     textColumns: ['SKU', '月份'],
-    rows: Array.from({ length: Math.max(1, count) }, () => ({ 月份: month })),
+    rows: [...targets.values()]
+      .filter(Boolean)
+      .map((row) => ({ 基地: row.base, SKU: row.code, 月份: row.month })),
   };
 }
 
@@ -43,15 +49,28 @@ function demandCsvText(bytes) {
   return text;
 }
 
-export function checkDemandImports(records, rows, products, available = demandImportTargets(rows)) {
-  if (!records.length) throw Error('文件没有需求修正行。');
+export function checkDemandImports(
+  records,
+  rows,
+  products,
+  { templateMonth, rawProducts = [] } = {},
+) {
+  const available = demandImportTargets(rows);
   const months = new Set(rows.map((row) => row.month));
   const bases = new Set(['全国', ...rows.map((row) => row.base)]);
   const codes = new Set(rows.map((row) => row.code));
+  const pool = new Set(products.map((product) => product.产品编码).filter(Boolean));
+  for (const product of rawProducts) {
+    const code = String(product.material_code ?? '').trim();
+    if (code) pool.add(code);
+  }
+  const scopes = new Set(rows.map((row) => JSON.stringify([row.month, row.base])));
   const oldHint = oldProductHint(products);
   const seen = new Map();
   const entries = [],
     issues = [];
+  const skipped = [];
+  let firstError;
   let zero = 0,
     blank = 0,
     nonzero = 0,
@@ -68,19 +87,14 @@ export function checkDemandImports(records, rows, products, available = demandIm
     const line = record.line ?? index + 2;
     const key = demandImportKey({ base, code, month });
     const row = available.get(key);
+    if (templateMonth && month === templateMonth && row && quantity === '' && !choice && !note)
+      continue;
     const problems = [];
-    if (row === undefined) {
-      problems.push('基地、SKU 和月份的组合不在当前版本有效范围');
-      if (months.size && !months.has(month))
-        problems.push('月份可选 ' + [...months].sort().join('、'));
-      if (!bases.has(base)) problems.push('请核对基地');
-      if (!codes.has(code))
-        problems.push(oldHint(code, base) || 'SKU 不在本版有效需求中，请核对产品池和编码');
-    } else if (!row) problems.push('基地、SKU 和月份对应多条明细，请核对当前版本');
     const value = Number(quantity);
     const validQuantity =
       /^[-+]?\d+(\.\d+)?$/.test(quantity) &&
       Number.isFinite(value) &&
+      (value !== 0 || !/[1-9]/.test(quantity)) &&
       value >= 0 &&
       value <= Number.MAX_SAFE_INTEGER;
     if (!validQuantity) problems.push('修正数量须为安全范围内的非负有限数');
@@ -91,19 +105,44 @@ export function checkDemandImports(records, rows, products, available = demandIm
     if (reason.length > 1000) problems.push('调整原因及说明不得超过1000字');
     if (seen.has(key)) problems.push('与第' + seen.get(key) + '行基地SKU月份重复');
     else seen.set(key, line);
+    const invalidFields = problems.length > 0;
+    if (row === undefined) {
+      problems.push('基地、SKU 和月份的组合不在当前版本有效范围');
+      if (months.size && !months.has(month))
+        problems.push('月份可选 ' + [...months].sort().join('、'));
+      if (!bases.has(base)) problems.push('请核对基地');
+      if (!code) problems.push('请填写 SKU');
+      else if (!codes.has(code) && pool.has(code))
+        problems.push('SKU 在产品清单中，请核对本版参与范围');
+      else if (!codes.has(code))
+        problems.push(oldHint(code, base) || 'SKU 不在本版有效需求中，请核对产品池和编码');
+    } else if (!row) problems.push('基地、SKU 和月份对应多条明细，请核对当前版本');
+    const outside =
+      !invalidFields &&
+      row === undefined &&
+      code &&
+      pool.size > 0 &&
+      !codes.has(code) &&
+      !pool.has(code) &&
+      months.has(month) &&
+      (base === '全国' || scopes.has(JSON.stringify([month, base])));
+
     if (problems.length) {
-      if (!quantity) blank++;
+      if (quantity === '') blank++;
       else if (!validQuantity) invalid++;
       else if (value === 0) zero++;
       else nonzero++;
-      issues.push({
+      const issue = {
         行号: line,
         基地: base,
         SKU: code,
         月份: month,
         修正值原文: quantity,
         原因: problems.join('。') + '。',
-      });
+      };
+      issues.push(issue);
+      if (outside) skipped.push(issue);
+      else firstError ??= issue;
       continue;
     }
     const meta = {
@@ -117,15 +156,131 @@ export function checkDemandImports(records, rows, products, available = demandIm
     };
     entries.push({ meta, value, reason });
   }
-  if (!issues.length) return { entries, issues };
-  const first = issues[0];
-  const summary = `第${first.行号}行${first.原因} 共${records.length}行，需核对${issues.length}行（零值${zero}、非零${nonzero}、未填${blank}、数量无效${invalid}）。未应用任何修正。请核对后重新上传。`;
+  if (!entries.length && !issues.length) throw Error('文件没有需求修正行。');
+  if (!firstError && entries.length) {
+    const nonzeroRows = skipped.filter((item) => Number(item.修正值原文) !== 0);
+    const totals = new Map();
+    for (const item of nonzeroRows) {
+      const scope = displayMonth(item.月份) + ' ' + item.基地;
+      totals.set(scope, (totals.get(scope) ?? new Decimal(0)).plus(item.修正值原文));
+    }
+    const impact = Array.from(totals, ([scope, total]) => scope + ' ' + total.toFixed() + ' 件');
+    return { entries, issues: [], skipped, nonzero: nonzeroRows, impact };
+  }
+  const first = firstError ?? issues[0];
+  const summary = `${firstError ? '' : '没有可导入的有效行。'}第${first.行号}行${first.原因} 共${entries.length + issues.length}行，需核对${issues.length}行（零值${zero}、非零${nonzero}、未填${blank}、数量无效${invalid}）。未应用任何修正。请核对后重新上传。`;
   return { entries: [], issues, summary };
 }
 
 export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, downloadCsv }) {
   const h = react.createElement;
   const CalculationHelp = createCalculationHelp(react);
+  function SkippedRows({ preview, download, onAcknowledge }) {
+    const fields = ['行号', '基地', 'SKU', '月份', '修正值原文'];
+    const { skipped, nonzero, impact, acknowledged } = preview;
+    const [start, setStart] = react.useState(0);
+    const size = 50;
+    return h(
+      'section',
+      { className: 'mps-import-skipped', 'aria-label': '产品池外明细' },
+      h(
+        'div',
+        { className: 'mps-import-actions' },
+        h(
+          'strong',
+          null,
+          `产品池外共 ${skipped.length} 行。零值 ${skipped.length - nonzero.length} 行将跳过，非零 ${nonzero.length} 行。`,
+        ),
+        h('button', { type: 'button', onClick: download }, '下载差异清单'),
+      ),
+      nonzero.length > 0 &&
+        h(
+          react.Fragment,
+          null,
+          h('div', null, '跳过的数量按月份和范围分列，全国与基地不相加。'),
+          h(
+            'div',
+            { className: 'mps-import-impact' },
+            impact.map((label) => h('span', { key: label }, label)),
+          ),
+          h(
+            'details',
+            null,
+            h('summary', null, `查看非零明细（${nonzero.length} 行）`),
+            nonzero.length > size &&
+              h(
+                'div',
+                { className: 'mps-import-actions' },
+                h(
+                  'button',
+                  { type: 'button', disabled: start === 0, onClick: () => setStart(start - size) },
+                  '上一页',
+                ),
+                h(
+                  'span',
+                  { 'aria-live': 'polite' },
+                  `第 ${start + 1}–${Math.min(nonzero.length, start + size)} 行，共 ${nonzero.length} 行`,
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    disabled: start + size >= nonzero.length,
+                    onClick: () => setStart(start + size),
+                  },
+                  '下一页',
+                ),
+              ),
+            h(
+              'div',
+              { className: 'dc-table-scroll', tabIndex: 0, key: start },
+              h(
+                'table',
+                { 'aria-label': '池外非零明细' },
+                h(
+                  'thead',
+                  null,
+                  h(
+                    'tr',
+                    null,
+                    fields.map((field) =>
+                      h(
+                        'th',
+                        { key: field, scope: 'col' },
+                        field === '修正值原文' ? '修正数量' : field,
+                      ),
+                    ),
+                  ),
+                ),
+                h(
+                  'tbody',
+                  null,
+                  nonzero.slice(start, start + size).map((item) =>
+                    h(
+                      'tr',
+                      { key: item.行号 },
+                      fields.map((field) =>
+                        h('td', { key: field }, displayMonthCell(field, item[field])),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          h(
+            'label',
+            null,
+            h('input', {
+              type: 'checkbox',
+              checked: acknowledged,
+              onChange: (event) => onAcknowledge(event.target.checked),
+            }),
+            `我已核对，确认跳过 ${nonzero.length} 行池外非零需求`,
+          ),
+        ),
+    );
+  }
   return function DemandAdjustmentUpload({ draft, result, batch, update, table }) {
     const [preview, setPreview] = react.useState(null);
     const [error, setError] = react.useState('');
@@ -161,37 +316,44 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
         const bytes = await file.arrayBuffer();
         token.signal.throwIfAborted();
         const rows = [...result.rows, ...(result.referenceRows ?? [])];
-        const available = demandImportTargets(rows);
         const records = workbook
           ? await runWorkbookTask(
               'demand',
-              { bytes, columns, limit: available.size, month: draft.month },
+              { bytes, columns, limit: mpsDemandImportLimit, month: draft.month },
               { signal: token.signal },
             )
-          : parseCsv(demandCsvText(new Uint8Array(bytes)), columns, available.size, {
+          : parseCsv(demandCsvText(new Uint8Array(bytes)), columns, mpsDemandImportLimit, {
               validateQuantityPerRow: true,
             });
         if (token.signal.aborted || current.current !== version || request.current !== token)
           return;
-        const checked = checkDemandImports(records, rows, draft.products, available);
+        const checked = checkDemandImports(records, rows, draft.products, {
+          templateMonth: workbook ? draft.month : null,
+          rawProducts: draft.productRaw,
+        });
         if (checked.issues.length) {
           setDifferences(checked.issues);
           setError(checked.summary);
           return;
         }
-        const entries = checked.entries;
-        setPreview({ version, entries, draft, result });
+        setPreview({ version, ...checked, draft, result, acknowledged: false });
       } catch (failure) {
         if (!token.signal.aborted && current.current === version && request.current === token)
           setError(`${failure.message} 未应用任何修正。`);
       }
     };
+    const needsAcknowledgment = preview?.nonzero.length > 0 && !preview.acknowledged;
+    const downloadDifferences = (items) =>
+      downloadCsv(draft.month + '-需求修正差异.csv', Object.keys(items[0]), items);
     const confirm = () => {
+      if (needsAcknowledgment) return;
       try {
         if (preview.version !== draft.id || preview.draft !== draft || preview.result !== result)
           throw Error('评估版本或输入已变化，请重新上传核对。');
         update(applyDemandImports(draft, preview.entries));
-        setNotice(`已导入${preview.entries.length}条对比数据，最终预测未变。`);
+        setNotice(
+          `已导入${preview.entries.length}条对比数据，${preview.skipped.length ? '已跳过池外 ' + preview.skipped.length + ' 行，' : ''}最终预测未变。`,
+        );
         setPreview(null);
       } catch (failure) {
         setError(failure.message);
@@ -222,12 +384,12 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
           h(
             'p',
             null,
-            `月份已按评估月 ${draft.month} 预填，跨月时按 YYYY-MM 修改。SKU 按文本填写，保留前导零。仅有预填月份的行不导入。`,
+            `已预填本版有效基地、SKU 和评估月 ${displayMonth(draft.month)}。只填需修正的行，留空不改，填 0 会导入。跨月按 YYYY-MM 修改，SKU 保留前导零。`,
           ),
           h(
             'p',
             null,
-            '基地可填“全国”或具体基地，含第四月库存参考。全国和基地分别对比，不做分摊。',
+            '基地可填“全国”或具体基地，含第四月库存参考。全国和基地分别对比，不做分摊。产品池外的零值行将跳过，非零行需确认后才跳过。',
           ),
           h(
             'p',
@@ -238,12 +400,8 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
             'button',
             {
               className: 'mps-download',
-              onClick: () => {
-                const count = demandImportTargets(
-                  result.rows.filter((row) => row.month === draft.month),
-                ).size;
-                return downloadWorkbook('需求修正-模板.xlsx', [demandTemplate(draft.month, count)]);
-              },
+              onClick: () =>
+                downloadWorkbook('需求修正-模板.xlsx', [demandTemplate(draft.month, result.rows)]),
             },
             '下载模板',
           ),
@@ -260,12 +418,7 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
               'button',
               {
                 className: 'mps-download',
-                onClick: () =>
-                  downloadCsv(
-                    draft.month + '-需求修正差异.csv',
-                    Object.keys(differences[0]),
-                    differences,
-                  ),
+                onClick: () => downloadDifferences(differences),
               },
               '下载差异清单',
             ),
@@ -294,7 +447,11 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
                 },
                 '取消上传',
               ),
-              h('button', { className: 'dc-primary', onClick: confirm }, '确认应用修正'),
+              h(
+                'button',
+                { className: 'dc-primary', disabled: needsAcknowledgment, onClick: confirm },
+                '确认应用修正',
+              ),
             ),
           },
           h(
@@ -302,6 +459,12 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
             null,
             `${draft.name}，共${preview.entries.length}条，预览前50条，只更新对应范围的人工导入和预测偏差，不改变最终预测、手动调整或排产。`,
           ),
+          preview.skipped.length > 0 &&
+            h(SkippedRows, {
+              preview,
+              download: () => downloadDifferences(preview.skipped),
+              onAcknowledge: (acknowledged) => setPreview({ ...preview, acknowledged }),
+            }),
           table(
             '需求修正预览',
             ['基地', 'SKU', '月份', '系统需求', '人工导入', '调整原因及说明'],
@@ -311,7 +474,7 @@ export function createDemandAdjustmentUpload(react, { Upload, Dialog, parseCsv, 
                 entry.meta.base,
                 entry.meta.code,
                 entry.meta.month,
-                entry.previous ?? '待补',
+                entry.meta.systemValue ?? '待补',
                 entry.value,
                 entry.reason,
               ]),
