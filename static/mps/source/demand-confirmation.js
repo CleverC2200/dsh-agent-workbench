@@ -439,7 +439,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                     isSkuColumn(column) && typeof row[column] === 'string' && row[column]
                       ? h(Code, { row })
                       : row[column] === '' || row[column] == null
-                        ? column === '新品标记'
+                        ? column === '新品标记' ||
+                          (column === '年度环比' && !row['年度环比比较月份'])
                           ? ''
                           : '-'
                         : /收入|金额/.test(column) && Number.isFinite(Number(row[column]))

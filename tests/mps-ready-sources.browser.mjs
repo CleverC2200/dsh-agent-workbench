@@ -1008,7 +1008,12 @@ test(
     await expect(main.getByRole('columnheader', { name: '大类预估需求数量' })).toHaveCount(0);
     await expect(main.getByRole('columnheader', { name: '操作', exact: true })).toHaveCount(0);
     await expect(calculation.locator('td').nth(2)).toHaveText('100.00%');
-    await expect(calculation.locator('td').nth(3)).toHaveText('100.00%');
+    await expect(main.locator('tbody tr td:nth-child(4)')).toHaveText([
+      '',
+      '',
+      '150.00%',
+      '200.00%',
+    ]);
     await expect(calculation.locator('td').nth(4)).toHaveText('450');
     await expect(calculation.locator('td').nth(5)).toHaveText('8.33%');
     await expect(calculation.locator('td').nth(6)).toHaveText('40');
@@ -1044,7 +1049,18 @@ test(
     );
     assert.equal(raw['① 环比法'], 450);
     assert.equal(raw['加权'], 142.5);
-    assert.equal(raw['年度环比'], 1);
+    assert.deepEqual(
+      exported.map((row) => row['年度环比']),
+      ['', '', 1.5, 2],
+    );
+    assert.deepEqual(
+      exported.map((row) => row['年度环比比较月份']),
+      ['', '', '2026-12 对 2026-11', '2027-01 对 2026-12'],
+    );
+    assert.deepEqual(
+      exported.map((row) => row['历史平均环比']),
+      [1, 1, '', ''],
+    );
     assert(Math.abs(raw['同期平均占比'] - 1 / 12) < 1e-12);
     const csv = await mpsDownloadText(downloadPath);
     assert.match(csv, /142\.5/);

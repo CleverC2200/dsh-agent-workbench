@@ -305,13 +305,14 @@ export function createCategoryDemand(
       ['loading', 'choose', 'failed'].includes(festival?.status);
     const rows = result.rows.map((row, index) => {
       const missing = categoryDemandMissing(result, row);
+      const annualBaseMonth = index % 4 >= 2 ? result.rows[index - 1]?.month : null;
       return {
         大类: row.category,
         月份: row.month,
         历史平均环比: row.mom ?? '',
         历史环比比较月份: categoryHistoryComparisons(result, row.category, row.month),
-        年度环比比较月份: index % 4 >= 2 ? `${row.month} 对 ${result.rows[index - 1]?.month}` : '',
-        [chainColumn]: row.chain ?? '',
+        年度环比比较月份: annualBaseMonth ? `${row.month} 对 ${annualBaseMonth}` : '',
+        [chainColumn]: festival || annualBaseMonth ? (row.chain ?? '') : '',
         '① 环比法': row.momMethod ?? '',
         同期平均占比: row.share ?? '',
         '② 占比法': row.shareMethod ?? '',
