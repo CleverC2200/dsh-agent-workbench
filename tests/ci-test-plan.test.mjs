@@ -2127,6 +2127,8 @@ test('source scheduling never moves indirect browser, SDK or built Workbench con
   f.checkpoint();
   for (const [name, source] of [
     ['pure', "import 'node:fs';"],
+    ['gea', "import '../lib/host.js';"],
+    ['manage', "import '../../dsh-agent-manage/lib/index.js';"],
     ['browser', "import 'playwright';"],
     ['sdk', "import '@deepseek-ai/dsh';"],
     ['built', "import '../../dsh-agent-workbench/lib/index.js';"],
@@ -2140,6 +2142,8 @@ test('source scheduling never moves indirect browser, SDK or built Workbench con
   assert.deepEqual(plan.files, [
     'scripts/browser.test.mjs',
     'scripts/built.test.mjs',
+    'scripts/gea.test.mjs',
+    'scripts/manage.test.mjs',
     'scripts/pure.test.mjs',
     'scripts/sdk.test.mjs',
   ]);

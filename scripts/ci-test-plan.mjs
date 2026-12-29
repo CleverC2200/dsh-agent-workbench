@@ -13,6 +13,7 @@ const git = (root, ...args) =>
   });
 const sourceFile = /\.(?:[cm]?[jt]sx?|css|html|json|ya?ml)$/;
 const browserDependency = '@ci/playwright';
+const generatedDependency = '@ci/generated';
 const workbenchBuildDependency = '@ci/workbench-build';
 const packageDependency = '@ci/packages';
 const sdkDependency = '@ci/sdk';
@@ -428,6 +429,8 @@ function references(file, roots, known, importsOnly = false) {
       const target = resolve(base, name.split('${')[0]);
       if (upstreamRoots.some((path) => target === path || target.startsWith(path + '/')))
         result.set(upstreamDependency, true);
+      if (roots.some((root) => target.startsWith(root + '/lib/')))
+        result.set(generatedDependency, true);
       const workbench = roots.find((root) => root.endsWith('/dsh-agent-workbench'));
       if (workbench && target.startsWith(workbench + '/lib/'))
         result.set(workbenchBuildDependency, true);
@@ -775,6 +778,7 @@ export function selectCiTests({
           )
             return false;
           return ![
+            generatedDependency,
             sdkDependency,
             browserDependency,
             upstreamDependency,
