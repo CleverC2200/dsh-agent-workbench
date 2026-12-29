@@ -1784,6 +1784,8 @@ test('source preparation follows selected package and SDK consumers', (t) => {
   for (const [dependency, packages, sdk] of [
     ['node:assert/strict', false, false],
     ['esbuild', true, false],
+    ['@deepseek-ai/dsh-client-ui-sidebar', true, true],
+    ['@deepseek-ai/dsh-client-ui-sidebar-right', true, true],
     ['@deepseek-ai/cordis', true, true],
   ]) {
     const f = fixture(t);
