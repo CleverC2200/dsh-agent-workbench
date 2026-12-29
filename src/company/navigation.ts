@@ -1,6 +1,6 @@
 import type { BusinessEnvironment } from './account.ts';
 import type { BusinessNavigationCatalog } from './business-navigation.ts';
-import type { CopyKey } from './locales.ts';
+import { zh, type CopyKey } from './locales.ts';
 
 export const SALES_PLAN_DASHBOARD_ID = 'sales-plan-dashboard';
 
@@ -54,6 +54,7 @@ const DESKTOP_AGENTS = new Map<string, DesktopAgent>([
 export type BusinessMenuEntry = {
   id: string;
   pageId?: string;
+  conversationPreset?: string;
   title: string;
   disabled: boolean;
   reason?: string;
@@ -115,18 +116,25 @@ export function resolveBusinessMenu(
     if (['workbench', 'area_plan', '02'].includes(agent.agentCode ?? '')) continue;
     const desktop = agent.agentCode ? DESKTOP_AGENTS.get(agent.agentCode) : undefined;
     const pageId = desktop?.pageId;
-    if (environment !== 'test' && !pageId) continue;
+    const conversationPreset = !pageId && agent.agentCode ? agent.conversationPreset : undefined;
+    if (environment !== 'test' && !pageId && !conversationPreset) continue;
     let reason: string | undefined;
     if (!agent.agentCode) reason = t('businessConfigurationIncomplete');
-    else if (!pageId) reason = t('businessNotConnected');
-    else if (!available.has(pageId)) reason = t('businessPageUnavailable');
-    const group =
-      (desktop && desktopGroups.get(desktop.group)) ||
-      (agent.businessDomain && byDomain.get(agent.businessDomain)) ||
-      other;
+    else if (!pageId && !conversationPreset) reason = t('businessNotConnected');
+    else if (pageId && !available.has(pageId)) reason = t('businessPageUnavailable');
+    const domain = agent.businessDomain ? byDomain.get(agent.businessDomain) : undefined;
+    const section =
+      desktop?.group ??
+      (conversationPreset && domain
+        ? DESKTOP_GROUPS.find(
+            ({ title }) => domain.title === zh[title] || domain.title === t(title),
+          )?.key
+        : undefined);
+    const group = (section && desktopGroups.get(section)) || domain || other;
     group.entries.push({
       id: agent.id,
       pageId,
+      ...(conversationPreset ? { conversationPreset } : {}),
       title: desktop
         ? t(desktop.title)
         : agent.agentName?.trim().replace(/\s*Agent(?=\s*\(|$)/i, '') || t('businessUnnamed'),

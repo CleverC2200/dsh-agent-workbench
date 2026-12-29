@@ -668,6 +668,7 @@ export function mountCompanyUI(
           provider: BusinessNavigation;
           scope: string;
           catalog: BusinessNavigationCatalog;
+          signal: AbortSignal;
         }
       | { kind: 'failed'; provider: BusinessNavigation; scope: string; message: string }
     >({ kind: 'loading' });
@@ -680,7 +681,7 @@ export function mountCompanyUI(
         .read(controller.signal)
         .then((catalog) => {
           if (!controller.signal.aborted)
-            setCatalogState({ kind: 'ready', provider, scope, catalog });
+            setCatalogState({ kind: 'ready', provider, scope, catalog, signal: controller.signal });
         })
         .catch((error: unknown) => {
           if (!controller.signal.aborted)
@@ -692,7 +693,7 @@ export function mountCompanyUI(
             });
         });
       return () => controller.abort();
-    }, [provider, scope, refresh]);
+    }, [provider, scope, refresh, identity.pagesReady]);
     const catalog =
       catalogState.kind === 'ready' &&
       catalogState.provider === provider &&
@@ -744,9 +745,31 @@ export function mountCompanyUI(
       testEnvironment ? 'test' : 'production',
     );
     if (testEnvironment) menu.push(localPrototypeMenu(available, t));
+    const openMenuAgent = (id: string, preset: string) => {
+      if (catalogState.kind !== 'ready' || !provider || !scope || !catalog) return;
+      void conversationStarter.start(async (navigation) => {
+        const signal = AbortSignal.any([navigation, catalogState.signal]);
+        const current = await provider.read(signal);
+        signal.throwIfAborted();
+        const identity = authority?.getSnapshot();
+        if (
+          identity?.state !== 'confirmed' ||
+          identity.error ||
+          !identity.status?.authenticated ||
+          identity.scope !== scope ||
+          businessNavigation !== provider
+        )
+          return;
+        setCatalogState({ ...catalogState, catalog: current });
+        if (!current.agents.some((agent) => agent.id === id && agent.conversationPreset === preset))
+          throw Error(t('businessAgentUnavailable'));
+        await workbench.startAgent(preset, signal);
+      });
+    };
     const menuPresetIds = new Set<string>();
     for (const group of menu)
       for (const entry of group.entries) {
+        if (entry.conversationPreset) menuPresetIds.add(entry.conversationPreset);
         if (!entry.pageId) continue;
         if (entry.pageId === 'gea-proof') menuPresetIds.add('gea-readonly');
         const page = documentState.pages.find((page) => page.id === entry.pageId);
@@ -975,27 +998,35 @@ export function mountCompanyUI(
                       )}
                       {(group.flat || sections[group.key] !== false) && (
                         <div className="gea-shell-nav-children">
-                          {group.entries.map(({ id, pageId, title, disabled, reason }) => (
-                            <button
-                              key={id}
-                              type="button"
-                              disabled={disabled}
-                              title={reason}
-                              data-gea-business-entry={pageId ?? id}
-                              aria-current={
-                                !disabled && pageId && activePanel === pageId ? 'page' : undefined
-                              }
-                              className={
-                                'gea-shell-nav-child' +
-                                (!disabled && pageId && activePanel === pageId ? ' is-active' : '')
-                              }
-                              onClick={() => {
-                                if (pageId) void workbench.open(pageId as MainPanelId);
-                              }}
-                            >
-                              <span className="gea-shell-label">{title}</span>
-                            </button>
-                          ))}
+                          {group.entries.map(
+                            ({ id, pageId, conversationPreset, title, disabled, reason }) => (
+                              <button
+                                key={id}
+                                type="button"
+                                disabled={
+                                  disabled || (!!conversationPreset && creation.kind === 'creating')
+                                }
+                                title={reason}
+                                data-gea-business-entry={pageId ?? id}
+                                aria-current={
+                                  !disabled && pageId && activePanel === pageId ? 'page' : undefined
+                                }
+                                className={
+                                  'gea-shell-nav-child' +
+                                  (!disabled && pageId && activePanel === pageId
+                                    ? ' is-active'
+                                    : '')
+                                }
+                                onClick={() => {
+                                  if (pageId) void workbench.open(pageId as MainPanelId);
+                                  else if (conversationPreset)
+                                    openMenuAgent(id, conversationPreset);
+                                }}
+                              >
+                                <span className="gea-shell-label">{title}</span>
+                              </button>
+                            ),
+                          )}
                         </div>
                       )}
                     </div>

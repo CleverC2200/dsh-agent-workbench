@@ -25,7 +25,7 @@ new Function('module', 'exports', 'require', bundle.outputFiles[0].text)(
 const { apply } = module.exports;
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-async function fixture(t, { cwd, configCwd, language = 'zh', picked = '/workspace/B' } = {}) {
+async function fixture(t, { menu, cwd, configCwd, language = 'zh', picked = '/workspace/B' } = {}) {
   const dom = new JSDOM('<main id="root"></main>', { url: 'https://host.example/workbench' });
   const saved = [
     'window',
@@ -75,6 +75,7 @@ async function fixture(t, { cwd, configCwd, language = 'zh', picked = '/workspac
   const workspaceCatalogue = { phase: 'ready', items: [] };
   let navigation = new AbortController();
   const ctx = {
+    ...menu,
     locale: {
       register: (name, copy) => {
         locales.set(name, copy);
@@ -106,6 +107,7 @@ async function fixture(t, { cwd, configCwd, language = 'zh', picked = '/workspac
     },
     slots: {
       entries: () => [],
+      entriesOfSlot: () => [],
       subscribe: () => () => {},
       registerFactory: () => () => {},
       register: (options, component) => {
@@ -193,8 +195,22 @@ async function fixture(t, { cwd, configCwd, language = 'zh', picked = '/workspac
       else delete globalThis[key];
     }
   });
-  await React.act(() =>
-    root.render(React.createElement(slots.get('gea-workspace-directory-prompt'))),
+  await React.act(async () =>
+    root.render(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(slots.get('gea-workspace-directory-prompt')),
+        menu &&
+          React.createElement(slots.get('sidebar'), {
+            collapsed: false,
+            width: 280,
+            usePanelInfo: (select) => select({ activePanelId: null }),
+            renderSlot: () => null,
+          }),
+        menu && React.createElement(slots.get('gea-conversation-creation-warning')),
+      ),
+    ),
   );
   return {
     ctx,
@@ -371,3 +387,106 @@ test(
     assert.deepEqual(h.opened, []);
   },
 );
+
+async function menuFixture(t) {
+  let identity = {
+    state: 'confirmed',
+    scope: 'scope-one',
+    subject: 'user',
+    status: { environment: 'production', authenticated: true, user: null },
+  };
+  const listeners = new Set();
+  const catalog = {
+    agents: [
+      {
+        id: 'market-id',
+        agentCode: 'future-consumer',
+        agentName: '分析助手',
+        businessDomain: 'planning',
+        conversationPreset: 'registered-preset',
+      },
+    ],
+    domains: {
+      kind: 'available',
+      items: [{ value: 'planning', text: '计划管理', description: null }],
+    },
+  };
+  const navigation = { read: async () => catalog };
+  const h = await fixture(t, {
+    cwd: '/workspace/A',
+    menu: {
+      businessNavigation: navigation,
+      businessAccount: {
+        getSnapshot: () => identity,
+        subscribe: (listener) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      },
+    },
+  });
+  const button = () => document.querySelector('[data-gea-business-entry="market-id"]');
+  assert.equal(button()?.textContent, '分析助手');
+  return {
+    ...h,
+    button,
+    catalog,
+    navigation,
+    logout: () => {
+      identity = { ...identity, scope: null, status: { ...identity.status, authenticated: false } };
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+test('a chat-only menu entry opens its registered preset once and preserves the previous draft', async (t) => {
+  const h = await menuFixture(t);
+  const original = structuredClone(h.sessionCatalogue.byId.current);
+  const fresh = Promise.withResolvers();
+  h.navigation.read = () => fresh.promise;
+  await React.act(async () => {
+    h.button().click();
+    h.button().click();
+  });
+  assert.equal(h.button().disabled, true);
+  assert.deepEqual(h.sessions, []);
+  await React.act(async () => {
+    fresh.resolve(h.catalog);
+    await settle();
+  });
+  assert.deepEqual(h.sessions, [{ cwd: '/workspace/A' }]);
+  assert.deepEqual([...h.selectedPresets], [['created-0', 'registered-preset']]);
+  assert.deepEqual(h.opened, ['created-0']);
+  assert.deepEqual(h.sessionCatalogue.byId.current, original);
+  assert.deepEqual(h.errors, []);
+});
+
+test('a withdrawn market entry cannot start the previous preset', async (t) => {
+  const h = await menuFixture(t);
+  h.navigation.read = async () => ({ ...h.catalog, agents: [] });
+  await React.act(async () => h.button().click());
+  assert.equal(h.button(), null);
+  assert.deepEqual(h.sessions, []);
+  assert.match(h.text(), /权限或预设已变化/);
+});
+
+test('logout while creating a business chat never opens the late session', async (t) => {
+  const h = await menuFixture(t);
+  const pending = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const create = h.ctx.remote.session.create;
+  h.ctx.remote.session.create = async (options) => {
+    started.resolve();
+    await pending.promise;
+    return create(options);
+  };
+  await React.act(async () => {
+    h.button().click();
+    await started.promise;
+  });
+  await React.act(async () => h.logout());
+  await React.act(async () => pending.resolve());
+  assert.deepEqual(h.opened, []);
+  assert.equal(h.button(), null);
+  assert.equal(h.sessionCatalogue.byId.current.draft, 'keep my draft');
+});

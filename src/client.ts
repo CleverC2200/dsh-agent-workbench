@@ -125,10 +125,13 @@ export function apply(ctx: Context): void {
           workbench.leaveDocument(),
         );
       },
-      startAgent: async (preset) => {
+      startAgent: async (preset, navigation) => {
         const host = nativeResources;
         if (!host) throw Error('WORKBENCH_AGENT_UNAVAILABLE');
-        const signal = AbortSignal.any([ctx.layout.beginNavigation(), agentLifetime.signal]);
+        const signal = AbortSignal.any([
+          navigation ?? ctx.layout.beginNavigation(),
+          agentLifetime.signal,
+        ]);
         signal.throwIfAborted();
         await conversationWorkspace(ctx, signal);
         const sessions = ctx.sessions.list.getSnapshot();
