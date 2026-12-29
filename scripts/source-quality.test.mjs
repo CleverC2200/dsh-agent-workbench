@@ -502,3 +502,20 @@ test('full syntax checks reject invalid JavaScript beyond the first concurrent f
   assert.match(checked.stderr, /worker-7.mjs/);
   assert.match(checked.stderr, /SyntaxError/);
 });
+
+test('Core and final admission retain full history while fetching blobs on demand', () => {
+  const workflow = readFileSync(
+    new URL('../.github/workflows/source-quality.yml', import.meta.url),
+    'utf8',
+  );
+  const [worker, gate] = workflow.split('\n  candidate-quality:\n');
+  for (const stage of [worker.split('path: source/official-core')[1], gate]) {
+    assert.match(
+      stage,
+      /fetch-depth: 0\n          filter: blob:none\n          persist-credentials: false/,
+    );
+    assert.doesNotMatch(stage, /sparse-checkout:/);
+  }
+  assert.match(gate, /needs: \[source-plan, source-checks, dependency-review\]/);
+  assert.match(gate, /node scripts\/source-quality.mjs --phase final/);
+});

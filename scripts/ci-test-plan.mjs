@@ -120,11 +120,10 @@ function companionPeerOnlyManifest(root, base, repositories, allowVersionChange)
   }
 }
 
-function references(file, roots, known, importsOnly = false) {
-  const result = new Map();
-  if (/\.(?:json|ya?ml)$/.test(file)) return result;
-  const text = readFileSync(file, 'utf8');
-
+const parsedReferences = new Map();
+function referenceNames(text, importsOnly) {
+  const key = (importsOnly ? 'imports:' : 'all:') + digest(text);
+  if (parsedReferences.has(key)) return parsedReferences.get(key);
   const tokenize = (source) =>
     (
       source.match(
@@ -395,6 +394,17 @@ function references(file, roots, known, importsOnly = false) {
     if (start === undefined) continue;
     for (const name of pathNames(start, endOf(start))) names.push([name, recursive]);
   }
+  if (parsedReferences.size >= 2048) parsedReferences.delete(parsedReferences.keys().next().value);
+  parsedReferences.set(key, names);
+  return names;
+}
+
+function references(file, roots, known, importsOnly = false) {
+  const result = new Map();
+  if (/\.(?:json|ya?ml)$/.test(file)) return result;
+  const text = readFileSync(file, 'utf8');
+
+  const names = referenceNames(text, importsOnly);
   const owner = roots.find((root) => file.startsWith(root + '/'));
   if (
     owner &&

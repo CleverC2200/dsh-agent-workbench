@@ -2149,3 +2149,22 @@ test('source scheduling never moves indirect browser, SDK or built Workbench con
   ]);
   assert.equal(f.plan().buildIndependentFiles, undefined);
 });
+
+test('identical source text resolves against each checkout and edits invalidate parsed imports', (t) => {
+  const source = 'import "../src/consumer.js";';
+  for (const module of ['value', 'other']) {
+    const f = fixture(t);
+    f.put(f.root, 'src/other.ts', 'export const value = 1;');
+    f.put(f.root, 'src/consumer.ts', 'import "./' + module + '.js";');
+    f.put(f.root, 'tests/affected.test.mjs', source);
+    f.put(f.root, 'tests/required.test.mjs', 'import "../src/value.js";');
+    f.checkpoint();
+    f.put(f.root, 'src/value.ts', 'export const value = 2;');
+    const plan = () => f.plan(undefined, { workingTree: true, sourceOnly: true });
+    const selected = () => plan().reasons['dsh-agent-workbench/src/value.ts'];
+    assert.equal(selected().includes('tests/affected.test.mjs'), module === 'value');
+    const target = module === 'value' ? 'other' : 'value';
+    f.put(f.root, 'src/consumer.ts', 'import "./' + target + '.js";');
+    assert.equal(selected().includes('tests/affected.test.mjs'), target === 'value');
+  }
+});
