@@ -14,6 +14,9 @@
     "tests/fulfillment-plugin-resource-sync.test.mjs": {
       "dependencies": false
     },
+    "scripts/review-check.test.mjs": {
+      "dependencies": false
+    },
     "scripts/workflow-preflight.test.mjs": {
       "dependencies": false
     },
@@ -215,6 +218,12 @@
       "pattern": "^\\.codex/environments/environment\\.toml$",
       "tests": ["scripts/source-quality.test.mjs"],
       "sourceTests": ["scripts/source-quality.test.mjs"]
+    },
+    {
+      "repo": "dsh-agent-workbench",
+      "pattern": "^scripts/review-check(?:\\.test)?\\.mjs$",
+      "tests": ["scripts/review-check.test.mjs"],
+      "sourceTests": ["scripts/review-check.test.mjs"]
     },
     {
       "repo": "dsh-agent-workbench",
