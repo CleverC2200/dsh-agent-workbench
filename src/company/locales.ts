@@ -143,6 +143,10 @@ const copy = {
   businessUnnamed: ['未命名应用', 'Unnamed application'],
   businessOther: ['其他业务', 'Other business'],
   businessConfigurationIncomplete: ['应用配置未完整', 'Application configuration is incomplete'],
+  businessAgentUnavailable: [
+    '该应用的权限或预设已变化，请重新选择。',
+    'Access or preset changed. Select the application again.',
+  ],
   businessNotConnected: ['当前客户端暂未接入', 'Not connected in this client'],
   businessPageUnavailable: ['页面尚未安装或启用', 'Page is not installed or enabled'],
   businessClassificationUnavailable: [

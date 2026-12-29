@@ -43,7 +43,7 @@ export interface WorkbenchSnapshot {
 }
 export interface WorkbenchPorts {
   panel(id: MainPanelId): void;
-  startAgent?(preset: string): Promise<void>;
+  startAgent?(preset: string, navigation?: AbortSignal): Promise<void>;
   openAgentSession?(session: NativeAgentSession): Promise<void>;
   hasPanel?(id: MainPanelId): boolean;
   document?(sessionId?: SessionId): void;
@@ -200,10 +200,10 @@ export class WorkbenchController implements AgentWorkbench {
       this.changed();
     };
   }
-  async startAgent(preset: string): Promise<void> {
+  async startAgent(preset: string, navigation?: AbortSignal): Promise<void> {
     if (this.disposed) throw Error('WORKBENCH_DISPOSED');
     if (!this.ports.startAgent) throw Error('WORKBENCH_AGENT_UNAVAILABLE');
-    await this.ports.startAgent(preset);
+    await this.ports.startAgent(preset, navigation);
   }
   async openAgentSession(session: NativeAgentSession): Promise<void> {
     if (this.disposed) throw Error('WORKBENCH_DISPOSED');

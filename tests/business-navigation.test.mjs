@@ -140,3 +140,40 @@ test('production sales planning dashboard is reachable with both authorized work
   assert.deepEqual(planPages([salesAgent]), ['gea-proof']);
   assert.equal(planPages([branchAgent]), undefined);
 });
+
+test('authorized chat-only presets join the desktop group while page bindings always win', () => {
+  const agent = {
+    id: 'future',
+    agentCode: 'forecast-service',
+    agentName: '未来预测Agent',
+    businessDomain: 'supply_chain',
+    conversationPreset: 'forecast-chat',
+  };
+  const groups = resolveBusinessMenu(
+    {
+      domains: {
+        kind: 'available',
+        items: [{ value: 'supply_chain', text: '计划管理', description: null }],
+      },
+      agents: [
+        agent,
+        { ...agent, id: 'page', agentCode: 'mps' },
+        { ...agent, id: 'remote', agentCode: 'unknown', conversationPreset: undefined },
+      ],
+    },
+    new Map(),
+    (key) => zh[key],
+    'production',
+  );
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].key, 'plan');
+  const [page, chat] = groups[0].entries;
+  assert.equal(groups[0].entries.length, 2);
+  assert.equal(page.pageId, 'plan-category-production');
+  assert.equal(page.disabled, true);
+  assert.equal(page.conversationPreset, undefined);
+  assert.equal(chat.title, '未来预测');
+  assert.equal(chat.disabled, false);
+  assert.equal(chat.conversationPreset, 'forecast-chat');
+  assert.equal(chat.pageId, undefined);
+});
