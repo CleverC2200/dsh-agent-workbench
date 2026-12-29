@@ -28,11 +28,11 @@ test('调入调出各自采用同月最近有效日，保留纠偏零并跳过�
   ])
     insert.run(...row);
   db.exec(`CREATE TABLE agents_ads_scm_base_sku_daily_plan_detail_d (
-    belong_base TEXT, material_code TEXT, the_date TEXT, in_qty REAL, ship_qty REAL,
+    belong_base TEXT, material_code TEXT, the_date TEXT, in_qty REAL, ship_qty REAL, stock_available_qty REAL,
     transfer_in_plan_v1 REAL, transfer_in_plan_adj REAL, transfer_out_plan_v1 REAL, transfer_out_plan_adj REAL
   )`);
   const daily = db.prepare(
-    "INSERT INTO agents_ads_scm_base_sku_daily_plan_detail_d VALUES ('郑州',?,?,0,9,?,?,?,?)",
+    "INSERT INTO agents_ads_scm_base_sku_daily_plan_detail_d VALUES ('郑州',?,?,0,9,45,?,?,?,?)",
   );
   for (const row of [
     ['A', '2026-09-20', 99, 99, 99, 99],

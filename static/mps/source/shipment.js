@@ -35,6 +35,7 @@ import { canonicalBaseName } from './relations.js';
 const emptyRows = [];
 const calculationShipmentPriority = 4;
 const shipmentPlanSource = 'ai_db.agents_ads_scm_base_sku_daily_plan_detail_d';
+const openingStockSource = shipmentPlanSource + '.stock_available_qty';
 const shipmentSourceTables = `ai_db.agents_scm_stock_detail_d / ${shipmentPlanSource}`;
 const noShipmentPlan = '该基地SKU当月截至统计日无日度计划，按0计算';
 const bases = businessBases;
@@ -228,7 +229,8 @@ function projectShipment(draft, cutoff, month, sourceKind, inputRows, coefficien
         daily3: 0,
         average: 0,
         rawAverage: null,
-        open: 0,
+        open: planRow ? planRow.open : 0,
+        openingStockDate: planRow?.openingStockDate ?? null,
         inbound: planRow ? planRow.inbound : 0,
         remaining: planRow ? planRow.remaining : 0,
         monthOrder: 0,
@@ -359,7 +361,10 @@ function projectShipment(draft, cutoff, month, sourceKind, inputRows, coefficien
               : deviation / derived.prediction
             : null,
           deviationBand: deviationBand(derived.prediction, manualPrediction),
-          rawOpen: sourceKind === 'business' && row.sourceDays === 0 ? null : row.open,
+          rawOpen:
+            sourceKind === 'business' && row.sourceDays === 0 && !row.openingStockDate
+              ? null
+              : row.open,
           open,
           rawEnd,
           inventoryIssues,
@@ -403,9 +408,16 @@ function projectShipment(draft, cutoff, month, sourceKind, inputRows, coefficien
       ? '待核'
       : knownSum(excluded, field)?.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
   const scopeNote = excluded.length
-    ? `全国合计按产品清单统计。筛选前，清单外 ${excluded.length} 条基地产品记录未计入，含月初库存 ${excludedQuantity('open')}、本月生产入库 ${excludedQuantity('inbound')}、本月已发货 ${excludedQuantity('shipped')}（件）。`
+    ? `月初库存采用产销日计划的期初可用库存。全国合计按产品清单统计。筛选前，清单外 ${excluded.length} 条基地产品记录未计入，含期初可用库存 ${excludedQuantity('open')}、本月生产入库 ${excludedQuantity('inbound')}、本月已发货 ${excludedQuantity('shipped')}（件）。`
     : null;
-  return { deriveRows, coefficients, defaultCoefficient, coefficientPeriods: periods, scopeNote };
+  return {
+    deriveRows,
+    coefficients,
+    defaultCoefficient,
+    coefficientPeriods: periods,
+    scopeNote,
+    excluded,
+  };
 }
 
 function needsDailyCheck(rows) {
@@ -460,7 +472,7 @@ async function readShipmentBusiness(cutoff, signal, priority, onCoefficients) {
     coefficientFacts,
     metadata: {
       ...result.metadata,
-      dailySnapshotChecked: true,
+      openingStockSource,
       partial:
         result.metadata.partial ||
         Boolean(coefficientFacts.error) ||
@@ -562,9 +574,7 @@ export function createShipment(
     const savedBusiness =
       state.business?.month === month && state.business?.cutoff === cutoff ? state.business : null;
     const needsRefresh = Boolean(
-      savedBusiness &&
-      !savedBusiness.metadata?.dailySnapshotChecked &&
-      needsDailyCheck(savedBusiness.rows),
+      savedBusiness && savedBusiness.metadata?.openingStockSource !== openingStockSource,
     );
     const business = needsRefresh ? null : savedBusiness;
     const activeSource = state.activeSource ?? (state.rows != null ? 'local-file' : 'business');
@@ -643,21 +653,27 @@ export function createShipment(
       };
     }, [draft.id, draft.month, cutoff]);
     const coefficientFacts = business?.coefficientFacts;
-    const { deriveRows, coefficients, defaultCoefficient, coefficientPeriods, scopeNote } =
-      react.useMemo(
-        () => projectShipment(draft, cutoff, month, sourceKind, sourceRows, coefficientFacts),
-        [
-          draft.products,
-          draft.productsRead,
-          draft.productRaw,
-          draft.shipment?.forecasts,
-          cutoff,
-          month,
-          sourceKind,
-          sourceRows,
-          coefficientFacts,
-        ],
-      );
+    const {
+      deriveRows,
+      coefficients,
+      defaultCoefficient,
+      coefficientPeriods,
+      scopeNote,
+      excluded,
+    } = react.useMemo(
+      () => projectShipment(draft, cutoff, month, sourceKind, sourceRows, coefficientFacts),
+      [
+        draft.products,
+        draft.productsRead,
+        draft.productRaw,
+        draft.shipment?.forecasts,
+        cutoff,
+        month,
+        sourceKind,
+        sourceRows,
+        coefficientFacts,
+      ],
+    );
     const rows = react.useMemo(
       () => deriveRows(state),
       [deriveRows, state.values, state.remaining],
@@ -755,7 +771,8 @@ export function createShipment(
                     ? '未取得的入库量按0计算结存'
                     : '缺失输入保留待定',
                   来源:
-                    sourceKind === 'business' && missing.includes('inbound')
+                    sourceKind === 'business' &&
+                    (missing.includes('inbound') || missing.includes('open'))
                       ? shipmentSourceTables
                       : sourceName,
                   原因: '未取得有效输入值',
@@ -786,7 +803,9 @@ export function createShipment(
             实际处理: '逐SKU归0后承接汇总，原始值和不足保留',
             来源:
               sourceKind === 'business'
-                ? 'ai_db.agents_scm_stock_detail_d / 库存收支'
+                ? issue.metric === 'openingInventory'
+                  ? openingStockSource
+                  : shipmentSourceTables + ' / 库存收支'
                 : '本地输入 / 库存收支',
             原因: issue.reason,
           })),
@@ -1558,6 +1577,29 @@ export function createShipment(
         if (valid()) setError(failure.message);
       }
     };
+    const excludedStockSheet = () => ({
+      name: '清单外库存',
+      columns: [
+        '截止日',
+        '基地',
+        '产品编码',
+        '产品名称',
+        '期初可用库存',
+        '取数日期',
+        '来源',
+        '处理',
+      ],
+      rows: excluded.map((row) => ({
+        截止日: cutoff,
+        基地: row.base,
+        产品编码: row.code,
+        产品名称: row.name,
+        期初可用库存: row.open ?? '待核',
+        取数日期: row.openingStockDate ?? '',
+        来源: openingStockSource,
+        处理: '未计入清单内合计、结存及排产',
+      })),
+    });
     const shipmentDetailSheet = () => {
       const outputColumns = [
         '评估版本',
@@ -1580,6 +1622,7 @@ export function createShipment(
         '调拨计划来源',
         '原始月初库存',
         '月初库存取数日期',
+        '月初库存来源',
         '原始预计月末结存',
         '库存归零处理',
         '输入来源',
@@ -1619,6 +1662,7 @@ export function createShipment(
           调拨计划来源: `调入：${row.transferInSource ?? '来源未同步'}；调出：${row.transferOutSource ?? '来源未同步'}`,
           原始月初库存: row.rawOpen ?? '',
           月初库存取数日期: row.openingStockDate ?? '',
+          月初库存来源: sourceKind === 'business' ? openingStockSource : source,
           原始预计月末结存: row.rawEnd ?? '',
           库存归零处理: row.inventoryIssues.map((issue) => issue.reason).join('；'),
           输入来源: source,
@@ -1988,6 +2032,14 @@ export function createShipment(
                   '本月预测量 = 预测日均 × 发运系数 × max(0,总天数 − 已过天数 − 发运天数) + 已发货 + 已备 + 未备，四舍五入为件',
                   `(${calculation.hold ?? '待定'} ÷ (${passed} + ${calculation.shipDays ?? '待定'})) × ${calculation.shipmentFactor} × max(0, ${totalDays} − ${passed} − ${calculation.shipDays ?? '待定'}) + ${calculation.hold ?? '待定'}；预测日均${raw('forecastAverage')}，中间值不舍入。${fallback}`,
                 ],
+          open: [
+            sourceKind === 'business'
+              ? '月初库存取产销日计划的期初可用库存（stock_available_qty），同月按基地、产品取截止日及以前最近有效值，不逐日累加。负值按0计算。'
+              : '月初库存取当前输入，负值按0计算。',
+            row.children
+              ? `清单内下级有效值求和 = ${raw('open')}`
+              : `${row.openingStockDate ?? ''} 原始值 ${raw('rawOpen')}，计算用值 ${raw('open')}`,
+          ],
           monthOrder: [
             '月下单量取同发货基月、截止日、基地和SKU库存日报的 month_order_qty。来源读取成功但缺值时用0。',
             `${cutoff}；表内取值 ${raw('monthOrder')}${row.monthOrderMissing ? (row.monthOrder == null ? '（日报日期重复，待核）' : '（来源缺项，按0计算）') : ''}`,
@@ -2046,7 +2098,10 @@ export function createShipment(
             (row.children
               ? '预计月末结存 = 已有单品结存之和。'
               : '预计月末结存 = max(0, 计算用月初库存 + 本月生产入库 + 剩余天数入库 + 调入计划 − 调出计划 − 整月预估发货)。负月初库存先归0。') +
-              '月初库存取同月截至统计日最近有效日报。未取得的累计生产入库或剩余入库按0计。调入和调出分别取当月最近有效计划量，无值的方向按0。',
+              (sourceKind === 'business'
+                ? '月初库存取产销日计划同月截至统计日最近有效的期初可用库存。'
+                : '') +
+              '未取得的累计生产入库或剩余入库按0计。调入和调出分别取当月最近有效计划量，无值的方向按0。',
             row.children
               ? `${row.children.length - row.missingCounts.end}个可计算单品结存求和 = ${raw('end')}`
               : `${raw('open')} + ${row.inbound ?? 0} + ${row.remaining ?? 0} + ${raw('transferIn')} − ${raw('transferOut')} − ${raw('fin')}。原始月初库存${raw('rawOpen')}${row.openingStockDate ? `，取数日${row.openingStockDate}` : ''}，归零前结存${raw('rawEnd')}，计算用结存${raw('end')}`,
@@ -2432,11 +2487,12 @@ export function createShipment(
               'button',
               {
                 className: 'mps-download',
-                disabled: !cutoff || !visibleRows.length,
+                disabled: !cutoff || (!visibleRows.length && !excluded.length),
                 onClick: () =>
                   downloadWorkbook(`MPS-${draft.month}-${draft.id}-发货与结存.xlsx`, [
                     shipmentDetailSheet(),
                     shipmentSummarySheet(),
+                    ...(excluded.length ? [excludedStockSheet()] : []),
                   ]),
               },
               '下载发货与结存',
@@ -2459,7 +2515,7 @@ export function createShipment(
         !busy &&
           needsRefresh &&
           activeSource === 'business' &&
-          h('p', { role: 'status' }, '原快照缺少当日指标，请重新同步实际发货。'),
+          h('p', { role: 'status' }, '原快照未使用产销日计划的期初可用库存，请重新同步实际发货。'),
         scopeNote && h('p', { className: 'dc-report-message' }, scopeNote),
         error && h('p', { role: 'alert', className: 'sp-error' }, error),
         searchTerm && !visibleRows.length && h('p', { role: 'status' }, '主表中没有匹配的单品'),
