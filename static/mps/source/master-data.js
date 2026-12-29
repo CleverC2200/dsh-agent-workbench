@@ -78,12 +78,41 @@ export function annualRows(rows) {
     counts.get(keys[index]) > 1 ? { ...row, 数量: '', 重复记录数: row['源记录数'] } : row,
   );
 }
-export async function readMasterPage(kind, month, page, signal, { configVersion } = {}) {
+export async function readMasterPage(
+  kind,
+  month,
+  page,
+  signal,
+  { configVersion, complete = false } = {},
+) {
   if (kind === 'products') requireProductMonth(month);
   const { config, query } = client();
   const id = kind + '.detail';
   const scope =
     kind === 'annual' ? { months: sourceMonthValues(month) } : kind === 'products' ? { month } : {};
+  if (complete) {
+    const definition = config.queries[id];
+    const result =
+      kind === 'annual'
+        ? await query.readAll(
+            id,
+            { ...scope, page_size: 5000, offset: 0 },
+            {
+              signal,
+              keyFields: definition.grain,
+              requiredColumns: definition.columns,
+              maxRows: 100000,
+            },
+          )
+        : await readRelationSource(config, query, kind, month, signal);
+    if (kind === 'products') requireProductSnapshot(result, month, configVersion);
+    return {
+      rows: result.rows,
+      columns: definition.columns,
+      total: result.rows.length,
+      configVersion: result.configVersion,
+    };
+  }
   const [count, result] = await Promise.all([
     query.read(kind + '.count', scope, { signal, requiredColumns: ['total'] }),
     query.read(

@@ -22,6 +22,42 @@ const fields = {
   month: ['month', '月份', '需求月份'],
 };
 export const isSkuColumn = (column) => fields.code.includes(column);
+export function productColumn(column) {
+  if (isSkuColumn(column)) return 'code';
+  if (fields.name.includes(column)) return 'name';
+}
+export function searchProducts(rows, search) {
+  const term = search.trim().toLocaleLowerCase();
+  if (!term) return rows;
+  return rows.filter((row) =>
+    [
+      value(row, 'code'),
+      value(row, 'name'),
+      row['源产品名称'],
+      row['当前产品编码'],
+      row['维度值'],
+    ].some((field) =>
+      String(field ?? '')
+        .toLocaleLowerCase()
+        .includes(term),
+    ),
+  );
+}
+export function productSearch(h, search, update, label = '搜索产品编码或名称', hint = '') {
+  return h(
+    'search',
+    { className: 'mps-product-search', 'aria-label': label },
+    h('input', {
+      type: 'search',
+      value: search,
+      'aria-label': label,
+      placeholder: label,
+      onChange: (event) => update(event.target.value),
+    }),
+    search && h('button', { type: 'button', onClick: () => update('') }, '清空搜索'),
+    hint && h('span', { role: 'status' }, hint),
+  );
+}
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 const value = (row, field) => {
   for (const name of fields[field]) {

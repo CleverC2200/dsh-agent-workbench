@@ -3,6 +3,7 @@
 
 | 编号 | 模块 | 状态 | 详情 |
 |---|---|---|---|
+| CHANGE-20261229-mps-display-16-20-w | MPS | 待发布 | [MPS 明细检索与环比系数显示 · 0.1.316](CHANGE-20261229-mps-display-16-20-w.md) |
 | CHANGE-20261229-mps-order-plan-w | MPS | 待发布 | [统一订单与近 30 天日均发货来源 · 0.1.315](CHANGE-20261229-mps-order-plan-w.md) |
 | CHANGE-20261229-mps-opening-w | MPS | 待发布 | [按产销日计划核算期初可用库存 · 0.1.314](CHANGE-20261229-mps-opening-w.md) |
 | CHANGE-20261229-mps-0039-w | MPS | 待发布 | [核对发货截止日、需求修正范围与年度环比 · 0.1.313](CHANGE-20261229-mps-0039-w.md) |

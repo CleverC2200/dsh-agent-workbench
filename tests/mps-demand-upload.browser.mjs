@@ -3,7 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import * as XLSX from 'xlsx-republish';
-import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs';
+import {
+  mpsPageWithExactProductPeriod as mpsPage,
+  waitForProductImport,
+} from './helpers/mps-page.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
 import { expect } from '@playwright/test';
 import { authorPage } from './helpers/author-page.mjs';
@@ -58,6 +61,7 @@ async function setup(t, delisted = false) {
     '选择产品关系CSV或Excel',
     '基地,产品编码,产品名称,大类,系列,物料组,物料组名称,老品编码,老品名称\n郑州,A,产品甲,汤圆,系列,G1,物料组,,\n郑州,B,产品乙,汤圆,系列,G1,物料组,,\n华东,A,产品甲,汤圆,系列,G1,物料组,,',
   );
+  await waitForProductImport(page, 3);
   const month = (await draft(page)).month;
   await upload(
     frame,

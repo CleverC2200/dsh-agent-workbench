@@ -10,6 +10,9 @@ import {
   orderedTableEntries,
   createTablePresentation,
   isSkuColumn,
+  productColumn,
+  productSearch,
+  searchProducts,
 } from './table-presentation.js';
 import { categorySourceInputs } from './category-source-inputs.js';
 import { createCategoryFilter, matchesCategories } from './category-filter.js';
@@ -418,7 +421,11 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             'tr',
             {},
             columns.map((column) =>
-              h('th', { key: column, scope: 'col' }, headers[column] ?? displayMonth(column)),
+              h(
+                'th',
+                { key: column, scope: 'col', 'data-product': productColumn(column) },
+                headers[column] ?? displayMonth(column),
+              ),
             ),
           ),
         ),
@@ -435,7 +442,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 columns.map((column) =>
                   h(
                     'td',
-                    { key: column },
+                    { key: column, 'data-product': productColumn(column) },
                     isSkuColumn(column) && typeof row[column] === 'string' && row[column]
                       ? h(Code, { row })
                       : row[column] === '' || row[column] == null
@@ -503,6 +510,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     const definition = sourceDefinitions[type];
     const [preview, setPreview] = react.useState(null);
     const [page, setPage] = react.useState(0);
+    const [productQuery, setProductQuery] = react.useState('');
     const { period, column, rows: fullRows } = selection;
     const matchProduct = react.useMemo(
       () => createSourceProductMatcher(draft.products),
@@ -738,7 +746,12 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           };
         })
       : [];
-    const displayed = preview === '明细' ? rows : grouped;
+    const searchable = preview === '明细' || preview === '产品编码';
+    const displayed = searchProducts(
+      preview === '明细' ? rows : grouped,
+      searchable ? productQuery : '',
+    );
+    const currentPage = Math.min(page, Math.max(0, Math.ceil(displayed.length / 25) - 1));
     const columns =
       preview === '明细'
         ? detailColumns
@@ -972,8 +985,11 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           Dialog,
           {
             title: `${definition.short} · ${displayMonth(period)} · ${preview}核对`,
-            className: preview === '明细' ? 'dc-source-detail' : '',
-            close: () => setPreview(null),
+            className: 'dc-source-detail',
+            close: () => {
+              setProductQuery('');
+              setPreview(null);
+            },
             footer: h(
               'button',
               {
@@ -991,9 +1007,20 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             ),
           },
           amountSummary,
+          searchable &&
+            productSearch(
+              h,
+              productQuery,
+              (text) => {
+                setProductQuery(text);
+                setPage(0);
+              },
+              '搜索产品编码或名称',
+              productQuery ? '匹配 ' + displayed.length + ' 条，下载仍含完整范围' : '',
+            ),
           table(
             columns,
-            displayed.slice(page * 25, (page + 1) * 25),
+            displayed.slice(currentPage * 25, (currentPage + 1) * 25),
             Object.fromEntries(
               columns.map((column) => [
                 column,
@@ -1007,7 +1034,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           ),
           renderTablePagination(h, {
             label: definition.title,
-            page,
+            page: currentPage,
             total: displayed.length,
             onPageChange: setPage,
           }),
@@ -3565,7 +3592,17 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                     'colgroup',
                     {},
                     [9, 16, 7, 8, 8, 10, 9, 9, 9, 8, 10].map((width, index) =>
-                      h('col', { key: index, style: { width: width + '%' } }),
+                      h('col', {
+                        key: index,
+                        style: {
+                          width:
+                            index === 0
+                              ? 'var(--mps-code-width)'
+                              : index === 1
+                                ? 'var(--mps-name-width)'
+                                : width + '%',
+                        },
+                      }),
                     ),
                   ),
                   h(
@@ -3586,7 +3623,9 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                         '未税到岸单价',
                         '新品标记',
                         '操作',
-                      ].map((column) => h('th', { key: column }, column)),
+                      ].map((column) =>
+                        h('th', { key: column, 'data-product': productColumn(column) }, column),
+                      ),
                     ),
                   ),
                   h(
@@ -3607,6 +3646,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                               'td',
                               {
                                 key: column,
+                                'data-product': productColumn(column),
                                 'aria-label': ['产品名称', '产品编码'].includes(column)
                                   ? display[column] || '-'
                                   : undefined,

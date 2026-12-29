@@ -614,7 +614,7 @@ test('mom and monthly-share previews keep their own basis, filters, pagination a
   });
   await version(frame);
   for (const [name, coefficient, basisLabel, expected, displayed, omitted] of [
-    ['三年环比', '三年环比系数', '环比系数', 1, '1', /同比|占比|财年/],
+    ['三年环比', '三年环比系数', '环比系数', 1, '1.00', /同比|占比|财年/],
     ['三年该月占比', '三年月占比', '月占比', 1 / 36, '2.78%', /同比|环比|上月/],
   ]) {
     const card = frame.locator('section.dc-parameter').filter({
@@ -1806,4 +1806,42 @@ test('工厂仓实绩部分返回时撤回全国数及三月合计，不回退�
   await expect(section).toContainText('工厂仓发货数据不完整');
   await expect(national.nth(1)).toHaveText('-');
   await expect(national.nth(2)).toHaveText('-');
+});
+
+test('三年环比两处系数仅在页面显示两位，工作簿保留原始小数', async (t) => {
+  const { page, frame } = await mpsPage(t, config, (query) => {
+    const result = fixture(query);
+    if (query.queryId === 'category-history.detail')
+      for (const row of result.rows)
+        row.dimension_act_dl_qty = 100 + Number(row.stat_month.slice(-2));
+    return result;
+  });
+  await version(frame);
+  const card = frame.locator('section.dc-parameter').filter({
+    has: frame.getByRole('heading', { name: '三年环比', exact: true }),
+  });
+  await expect(card).toContainText('原值已读取');
+  await card.getByRole('button', { name: '预览', exact: true }).click();
+  const dialog = frame.getByRole('dialog', { name: '三年环比 · 源值核对', exact: true });
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: '下载源值', exact: true }).click();
+  const book = XLSX.read(await readFile(await (await download).path()), { type: 'buffer' });
+  for (const [sheet, name] of [
+    ['指标结果', '三年环比系数'],
+    ['分子分母', '环比系数'],
+  ]) {
+    const table = dialog.getByRole('table').filter({
+      has: frame.getByRole('columnheader', { name, exact: true }),
+    });
+    const index = (await table.getByRole('columnheader').allTextContents()).indexOf(name);
+    const rows = XLSX.utils.sheet_to_json(book.Sheets[sheet]);
+    const raw = rows[0][name];
+    assert.equal(typeof raw, 'number');
+    assert.notEqual(raw, Number(raw.toFixed(2)));
+    await expect(table.locator('tbody tr').first().locator('td').nth(index)).toHaveText(
+      raw.toFixed(2),
+    );
+    if (sheet === '分子分母')
+      assert.ok(Math.abs(raw - rows[0]['分子数量'] / rows[0]['分母数量']) < 1e-12);
+  }
 });
