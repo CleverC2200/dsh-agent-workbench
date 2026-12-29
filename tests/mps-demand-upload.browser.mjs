@@ -93,7 +93,12 @@ test('需求导入只作对比，再导入保留手调，撤销后回到需求�
   assert.equal(template.suggestedFilename(), '需求修正-模板.xlsx');
   const templateText = await mpsDownloadText(await template.path());
   assert.equal(templateText.split('\n')[0], columns);
-  assert.equal(templateText.split('\n')[1], ',,' + month + ',,,');
+  assert.deepEqual(
+    templateText.trim().split('\n').slice(1).sort(),
+    ['全国,A', '全国,B', '郑州,A', '郑州,B', '华东,A']
+      .map((key) => key + ',' + month + ',,,')
+      .sort(),
+  );
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
   await expect(
@@ -550,7 +555,7 @@ test('差异清单包含整批错误行，保留原数量，重新上传并取�
     ].join('\n'),
   );
   const alert = frame.getByRole('alert').last();
-  await expect(alert).toContainText('第3行');
+  await expect(alert).toContainText('第5行其他原因必须填写说明');
   await expect(alert).toContainText('需核对3行（零值1、非零2');
   const pending = page.waitForEvent('download');
   await alert.getByRole('button', { name: '下载差异清单' }).click();
@@ -636,7 +641,10 @@ test('下载本版 XLSX 修正模板，空模板、错误和取消不写入，�
   await reject(save(), '公式');
   delete sheet.D4.f;
   sheet.B4.v = '池外';
-  await reject(save(), '第4行');
+  await send(save());
+  await expect(preview).toContainText('零值 1 行将跳过');
+  await expect(preview.getByRole('checkbox')).toHaveCount(0);
+  await expect(preview.getByRole('button', { name: '确认应用修正' })).toBeEnabled();
   const differences = page.waitForEvent('download');
   await frame.getByRole('button', { name: '下载差异清单' }).click();
   assert.ok(
@@ -644,6 +652,8 @@ test('下载本版 XLSX 修正模板，空模板、错误和取消不写入，�
       '4,郑州,池外,' + month + ',0,',
     ),
   );
+  await preview.getByRole('button', { name: '取消上传' }).click();
+  assert.deepEqual(await draft(page), original);
   sheet.B4.v = 'A';
   sheet.A4.v = '全国';
   await reject(save(), '重复');
@@ -680,4 +690,120 @@ test('下载本版 XLSX 修正模板，空模板、错误和取消不写入，�
   await send(bytes);
   await expect(frame.getByRole('alert').last()).toContainText('没有需求修正行');
   assert.deepEqual(await draft(page), after);
+});
+
+test('跳过池外非零行须明确确认，全国和基地分列，取消及换文件重置确认', async (t) => {
+  const { page, frame, month } = await setup(t);
+  const original = await draft(page);
+  const valid = ['郑州', 'A', month, 0, '', ''];
+  const lines = [
+    valid,
+    ['全国', 'X', month, 120, '', ''],
+    ['华东', 'X', month, 70, '', ''],
+    ['郑州', 'X', month, 50, '', ''],
+    ['全国', 'Y', month, 0, '', ''],
+  ];
+  const preview = frame.getByRole('dialog', { name: '确认需求修正上传' });
+  const apply = preview.getByRole('button', { name: '确认应用修正' });
+  const ack = preview.getByRole('checkbox', { name: '我已核对，确认跳过 3 行池外非零需求' });
+  const send = () =>
+    upload(
+      frame,
+      '选择需求修正Excel或CSV',
+      [columns, ...lines.map((row) => row.join(','))].join('\n'),
+    );
+  await send();
+  await expect(preview).toContainText('共1条');
+  for (const amount of ['全国 120 件', '华东 70 件', '郑州 50 件'])
+    await expect(preview).toContainText(amount);
+  await expect(apply).toBeDisabled();
+  await preview.locator('summary').click();
+  const details = preview.getByRole('table', { name: '池外非零明细' });
+  await expect(details.locator('tbody tr').first().locator('td').nth(3)).toHaveText(
+    displayMonth(month),
+  );
+  await expect(details.locator('tbody td:first-child')).toHaveText(['3', '4', '5']);
+  await ack.check();
+  await expect(apply).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(preview).toHaveCount(0);
+  assert.deepEqual(await draft(page), original);
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    book,
+    XLSX.utils.aoa_to_sheet([columns.split(','), ...lines]),
+    '需求修正',
+  );
+  await frame.getByLabel('选择需求修正Excel或CSV', { exact: true }).setInputFiles({
+    name: '需求.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }),
+  });
+  await expect(ack).not.toBeChecked();
+  await expect(apply).toBeDisabled();
+  await ack.check();
+  await ack.uncheck();
+  await expect(apply).toBeDisabled();
+  await ack.check();
+  assert.deepEqual(await draft(page), original);
+  await apply.click();
+  await expect.poll(async () => (await draft(page)).demandImports?.length).toBe(1);
+  const after = await draft(page);
+  assert.equal(after.demandImports[0].quantity, 0);
+  assert.equal(after.adjustments.history.length, original.adjustments.history.length + 1);
+  assert.deepEqual(after.adjustments.quantities, original.adjustments.quantities);
+  await expect(frame.getByRole('status').filter({ hasText: '已跳过池外 4 行' })).toBeVisible();
+});
+
+test('只有池外零值时提示后可确认，整批只有池外行时不能应用', async (t) => {
+  const { page, frame, month } = await setup(t);
+  const before = await draft(page);
+  const outside = '郑州,X,' + month + ',0,,';
+  const send = (...lines) =>
+    upload(frame, '选择需求修正Excel或CSV', [columns, ...lines].join('\n'));
+  const preview = frame.getByRole('dialog', { name: '确认需求修正上传' });
+  await send(outside);
+  await expect(frame.getByRole('alert').last()).toContainText('没有可导入的有效行');
+  await expect(preview).toHaveCount(0);
+  await send(outside, '郑州,A,' + month + ',27,,');
+  await expect(preview).toContainText('零值 1 行将跳过');
+  await expect(preview.getByRole('checkbox')).toHaveCount(0);
+  assert.deepEqual(await draft(page), before);
+  await preview.getByRole('button', { name: '确认应用修正' }).click();
+  await expect
+    .poll(async () => (await draft(page)).demandImports?.map((r) => [r.code, r.quantity]))
+    .toEqual([['A', 27]]);
+  assert.equal(
+    (await draft(page)).adjustments.history.length,
+    before.adjustments.history.length + 1,
+  );
+});
+
+test('文件行数超过本版组合数时，池外非零明细仍按原行号分页且可取消', async (t) => {
+  const { page, frame, month } = await setup(t);
+  const before = await draft(page);
+  const outside = Array.from({ length: 51 }, (_, i) =>
+    ['全国', 'X' + (51 - i), month, 1, '', ''].join(','),
+  );
+  await upload(
+    frame,
+    '选择需求修正Excel或CSV',
+    [columns, '郑州,A,' + month + ',1,,', ...outside].join('\n'),
+  );
+  const preview = frame.getByRole('dialog', { name: '确认需求修正上传' });
+  await expect(preview).toContainText('全国 51 件');
+  await preview.locator('summary').click();
+  const numbers = preview
+    .getByRole('table', { name: '池外非零明细' })
+    .locator('tbody td:first-child');
+  await expect(numbers).toHaveText(Array.from({ length: 50 }, (_, i) => String(i + 3)));
+  const next = preview.getByRole('button', { name: '下一页' });
+  await next.click();
+  await expect(numbers).toHaveText(['53']);
+  await expect(next).toBeDisabled();
+  await preview.getByRole('button', { name: '上一页' }).click();
+  await expect(numbers.first()).toHaveText('3');
+  await expect(preview.getByRole('button', { name: '确认应用修正' })).toBeDisabled();
+  await preview.getByRole('button', { name: '取消上传' }).click();
+  assert.deepEqual(await draft(page), before);
 });
