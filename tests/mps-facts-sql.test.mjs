@@ -22,7 +22,7 @@ function checkCountedPage(db, id, parameters, expected, total) {
   );
 }
 const dailyPlanTable = `CREATE TABLE agents_ads_scm_base_sku_daily_plan_detail_d (
-  belong_base TEXT, material_code TEXT, the_date TEXT, in_qty REAL, ship_qty REAL,
+  belong_base TEXT, material_code TEXT, the_date TEXT, in_qty REAL, ship_qty REAL, stock_available_qty REAL,
   transfer_in_plan_v1 REAL, transfer_in_plan_adj REAL, transfer_out_plan_v1 REAL, transfer_out_plan_adj REAL
 )`;
 
@@ -254,7 +254,7 @@ test('计划量按实证月份和六维来源键读取 allnum，缺量和重复�
   );
 });
 
-test('发货和入库累计日度计划明细，库存日报提供月初库存和截止日发货指标', (t) => {
+test('发货和入库累计日度计划明细，库存日报只提供截止日指标，缺期初可用库存时保留待补', (t) => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   db.exec(dailyPlanTable);
@@ -387,9 +387,9 @@ test('发货和入库累计日度计划明细，库存日报提供月初库存�
       ],
     ),
     [
-      ['A', 0, 10, 30, 40 / 3, 7.25, 100, 0, 0],
-      ['B', 0, 0, 0, 0, 0, 0, 0, 0],
-      ['C', 0, null, null, null, null, 10, 0, 1],
+      ['A', 0, 10, 30, 40 / 3, 7.25, null, 0, 0],
+      ['B', 0, 0, 0, 0, 0, null, 0, 0],
+      ['C', 0, null, null, null, null, null, 0, 1],
     ],
   );
   assert.equal(rows[2].material_name, null);
@@ -641,7 +641,7 @@ test('同步提报表按月汇总两项源金额，产品资料重复不参与�
   );
 });
 
-test('月初库存取截止日前同月最近有效日，只有一天、真实零和同日一致值均可用', (t) => {
+test('期初可用库存按基地和产品取同月最近有效日，忽略冲突和未来值，保留零值', (t) => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   db.exec(dailyPlanTable);
@@ -650,16 +650,19 @@ test('月初库存取截止日前同月最近有效日，只有一天、真实�
     material_name TEXT, series TEXT, product_item TEXT, total_sales_qty REAL, allocated_qty REAL,
     ordered_qty REAL, begin_stock REAL, avg_30d_send REAL, month_order_qty REAL
   )`);
-  const insert = db.prepare(
-    'INSERT INTO agents_scm_stock_detail_d(data_month, belong_base, material_code, the_date, begin_stock) VALUES (?, ?, ?, ?, ?)',
+  db.exec(
+    "INSERT INTO agents_scm_stock_detail_d(data_month, belong_base, material_code, the_date, begin_stock) VALUES ('2026-11-01','郑州','A','2026-11-25',900), ('2026-11-01','郑州','D','2026-11-25',100)",
   );
-  for (const [base, code, date, open, month = '2026-11-01'] of [
+  const insert = db.prepare(
+    'INSERT INTO agents_ads_scm_base_sku_daily_plan_detail_d(belong_base, material_code, the_date, stock_available_qty) VALUES (?, ?, ?, ?)',
+  );
+  for (const [base, code, date, open] of [
     ['郑州', 'A', '2026-11-07', 40],
     ['郑州', 'A', '2026-11-17', 20],
     ['郑州', 'A', '2026-11-17', 30],
     ['郑州', 'A', '2026-11-25', null],
     ['郑州', 'A', '2026-11-26', 999],
-    ['郑州', 'A', '2026-11-24', 999, '2026-10-01'],
+    ['郑州', 'A', '2026-10-31', 999],
     ['郑州', 'B', '2026-11-22', 0],
     ['郑州', 'C', '2026-11-04', 50],
     ['郑州', 'C', '2026-11-25', 60],
@@ -667,7 +670,7 @@ test('月初库存取截止日前同月最近有效日，只有一天、真实�
     ['郑州', 'D', '2026-11-25', null],
     ['西南', 'A', '2026-11-25', 80],
   ])
-    insert.run(month, base, code, date, open);
+    insert.run(base, code, date, open);
   const rows = db.prepare(config.queries['facts.shipment'].request.sql).all({
     month: '2026-11-01',
     cutoff: '2026-11-25',
@@ -675,6 +678,19 @@ test('月初库存取截止日前同月最近有效日，只有一天、真实�
     gea_p98: 100,
     gea_p99: 0,
   });
+  checkCountedPage(
+    db,
+    'facts.shipment',
+    {
+      month: '2026-11-01',
+      cutoff: '2026-11-25',
+      recent_start: '2026-11-23',
+      gea_p98: 100,
+      gea_p99: 0,
+    },
+    rows,
+    5,
+  );
   const read = (base, code) => {
     const row = rows.find((r) => r.belong_base === base && r.material_code === code);
     return [row.open, row.open_date];
