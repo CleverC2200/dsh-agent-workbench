@@ -1,6 +1,7 @@
 export interface BusinessNavigationAgent {
   readonly id: string;
   readonly agentCode: string | null;
+  readonly conversationPreset?: string;
   readonly agentName: string | null;
   readonly businessDomain: string | null;
 }
