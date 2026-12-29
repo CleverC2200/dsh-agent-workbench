@@ -20,6 +20,12 @@ import {
 import { createGrowthAnomalyReport, growthSourceAnomalies } from './growth-anomaly-report.js';
 import { cancelOnSourceReset, readFailureText } from './mps-read.js';
 
+const coefficientFormat = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+  useGrouping: false,
+});
+
 const monthOffset = (month, offset) => {
   const date = new Date(month + '-01T00:00:00Z');
   date.setUTCMonth(date.getUTCMonth() + offset);
@@ -568,6 +574,14 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
         };
       }),
     );
+    const previewCoefficients = (rows, column) =>
+      metric.field === 'mom'
+        ? rows.map((row) =>
+            Number.isFinite(row[column])
+              ? { ...row, [column]: coefficientFormat.format(row[column]) }
+              : row,
+          )
+        : rows;
     const summaryColumns = [
       '大类',
       '目标月份',
@@ -1306,8 +1320,8 @@ export function createSourceInputs(react, { Dialog, table, downloadCsv, useMpsPa
                 ),
               ),
             ),
-          !isShare && table(summaryColumns, summaryRows),
-          !isShare && table(comparisonColumns, comparisonRows),
+          !isShare && table(summaryColumns, previewCoefficients(summaryRows, metric.summary)),
+          !isShare && table(comparisonColumns, previewCoefficients(comparisonRows, metric.label)),
           table(previewColumns, previewRows.slice(pageIndex * 25, (pageIndex + 1) * 25)),
           !previewRows.length &&
             h(
