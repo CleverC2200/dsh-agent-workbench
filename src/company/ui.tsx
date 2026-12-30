@@ -78,6 +78,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
   interface SlotMap {
     'agent-workbench.documents': { kind: 'single'; scope: 'root' };
+    'gea.home.personalization': { kind: 'list'; scope: 'root' };
     'gea.account.actions': { kind: 'list'; scope: 'root'; owner: { onSelect: () => void } };
     'agent-workbench.main-session-observer': {
       kind: 'single';
@@ -1357,8 +1358,13 @@ export function mountCompanyUI(
   );
   ctx.slots.inject('conversation.hero.content', () =>
     ctx.slots.register(
-      { name: 'conversation.hero.content', priority: -10, locale: 'companyWorkbench' },
-      function Welcome() {
+      {
+        name: 'conversation.hero.content',
+        priority: -10,
+        locale: 'companyWorkbench',
+        children: { 'gea.home.personalization': { kind: 'list', scope: 'root' } },
+      },
+      function Welcome({ renderSlot }: PropsRenderSlots<'gea.home.personalization'>) {
         return (
           <div className="gea-conversation-welcome">
             <h1>
@@ -1367,6 +1373,7 @@ export function mountCompanyUI(
               <span>{t('welcomeWork')}</span>
             </h1>
             <p>{t('welcomeTagline')}</p>
+            {renderSlot('gea.home.personalization', {})}
           </div>
         );
       },
