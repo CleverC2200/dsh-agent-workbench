@@ -2164,7 +2164,7 @@ test('desktop groups, original icons and short titles retain all confirmed page 
   const bindings = [
     ['aps', 'inventory-apsplan', '产销协同工作台', 'business/inventory-apsplan/page.json'],
     ['sales_forecast', 'gea-proof', '销售计划'],
-    ['mps', 'plan-category-production', '主生产计划(MPS)(开发中)', 'static/mps/page.json'],
+    ['mps', 'plan-category-production', '主生产计划(MPS)', 'static/mps/page.json'],
     ['full-chain-inventory', 'inventory-qll', '全链库存工作台'],
     ['base-safety-stock', 'inventory-aqkc', '基地库存'],
     ['branch-inventory', 'inventory-fc', '分仓库存'],
