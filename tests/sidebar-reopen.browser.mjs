@@ -1180,7 +1180,7 @@ test('business menu follows the GEA environment while real unavailable pages rem
   const page = await fixture(t, 'darwin', false, identity, false, catalog);
   const menu = page.locator('nav.gea-shell-navigation');
   const dealer = menu.getByRole('button', { name: '经销商经营助手(开发中)', exact: true });
-  const mps = menu.getByRole('button', { name: '主生产计划(MPS)(开发中)', exact: true });
+  const mps = menu.getByRole('button', { name: '主生产计划(MPS)', exact: true });
   await expect(dealer).toBeDisabled();
   await expect(mps).toBeDisabled();
   await expect(mps).toHaveAttribute('title', '页面尚未安装或启用');

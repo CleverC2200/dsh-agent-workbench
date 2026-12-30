@@ -56,6 +56,7 @@ async function setup(t, delisted = false) {
   }
   page.setDefaultTimeout(10000);
   const frame = page.frameLocator('iframe');
+  await expect.poll(() => page.evaluate(() => window.readView())).toBeDefined();
   await upload(
     frame,
     '选择产品关系CSV或Excel',
