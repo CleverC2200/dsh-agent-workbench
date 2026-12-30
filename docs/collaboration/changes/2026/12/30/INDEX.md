@@ -4,3 +4,4 @@
 | 编号 | 模块 | 状态 | 详情 |
 |---|---|---|---|
 | CHANGE-20261230-memory-guide-w | Workbench | 待发布 | [Workbench 0.1.317 · 首次记忆引导](CHANGE-20261230-memory-guide-w.md) |
+| CHANGE-20261230-stock-pages-w | 库存管理 | 待发布 | [优化批次库存列表分页与计数 · 0.1.318](CHANGE-20261230-stock-pages-w.md) |
