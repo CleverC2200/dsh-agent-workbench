@@ -188,6 +188,13 @@ async function read(
       ? 1
       : undefined;
   const priority = background ? -1 : foregroundPriority;
+  const stockDetail = id === 'lantern.stock-base' || id === 'lantern.warehouse-inventory';
+  const atomicPages =
+    Boolean(pagination?.atomicQuery) &&
+    (!stockDetail ||
+      (parameters.sku_detail === true &&
+        !parameters.product_pattern &&
+        !parameters.warehouse_code));
   const loadOnce = async (requestSignal: AbortSignal) => {
     if (!keyFields)
       return (
@@ -203,7 +210,7 @@ async function read(
           requiredColumns,
           maxRows: 12_000,
           singlePageFirst: true,
-          atomicPages: Boolean(pagination?.atomicQuery),
+          atomicPages,
           priority,
         },
       )
