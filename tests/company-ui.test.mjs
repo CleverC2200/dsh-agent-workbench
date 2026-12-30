@@ -476,12 +476,14 @@ test('official Home remains Core-owned while the company brand and retained reso
   const { entries } = fixture();
   assert.equal(entries.filter((e) => e.options.name === 'main.conversation').length, 0);
   const welcome = entries.find((e) => e.options.name === 'conversation.hero.content');
-  const markup = renderToStaticMarkup(React.createElement(welcome.component, {
-    renderSlot(name) {
-      assert.equal(name, 'gea.home.personalization');
-      return React.createElement('button', null, '个性化设置');
-    },
-  }));
+  const markup = renderToStaticMarkup(
+    React.createElement(welcome.component, {
+      renderSlot(name) {
+        assert.equal(name, 'gea.home.personalization');
+        return React.createElement('button', null, '个性化设置');
+      },
+    }),
+  );
   assert.match(markup, /个性化设置/);
   const document = new JSDOM(markup).window.document;
   assert.equal(document.querySelector('h1').textContent, 'AI不止于对话，更融入工作');
