@@ -40,7 +40,7 @@ export function renderFactoryReport(
       !plan.factoryMaster && note('缺少同月主数据，请在第四步更新后重新评估。'),
       heading('分厂明细'),
       note(
-        '分厂取生产单位。代工按需求基地筛选。每周计划为月计划的四分之一，周日均按每周 7 天折算。',
+        '分厂取生产单位。代工按需求基地筛选。月计划均分四周。月日均和各周日均＝月计划÷按实际需求分配的生产天数。代工缺天数、天数为零或跨隧道无法合并时，日均待补。',
       ),
       show('分厂计划明细', 'factoryRows'),
       disclosure('分厂与基地小计', null, () => show('分厂与基地小计', 'factoryTotals')),

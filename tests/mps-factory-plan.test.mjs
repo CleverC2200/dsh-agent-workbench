@@ -159,6 +159,9 @@ test('当月 ODM 按第三步最终需求合计，重复来源不重计，二三
   );
   assert.equal(result.detail[0].factory, 'ODM代工');
   const sheets = factorySheets(result);
+  assert.equal(sheets[1].rows[0].第一周日均计划, '待补');
+  assert.equal(sheets[1].rows[0].日均计划, '待补');
+  assert.equal(sheets[2].rows[0].第四周日均计划, '待补');
   const totals = sheets[0].rows;
   assert.deepEqual(
     totals.map((r) => r['ODM 试算（件）']),
@@ -184,8 +187,9 @@ test('四周平均分配保留小数，零计划和缺失可区分，汇总不�
   const sheets = factorySheets(factoryPlan(rows, rows, report));
   const [a, b, c] = sheets[1].rows;
   assert.equal(a['每周计划（件）'], 22.5);
-  for (const w of '一二三四') assert.equal(a['第' + w + '周日均计划'], 90 / 28);
-  assert.equal(b.第一周日均计划, 0);
+  for (const w of '一二三四') assert.equal(a['第' + w + '周日均计划'], '待补');
+  assert.equal(b['每周计划（件）'], 0);
+  assert.equal(b.第一周日均计划, '待补');
   assert.equal(c.第四周日均计划, '待补');
   const base = sheets[2].rows.find((x) => x.分厂 === '基地合计');
   assert.equal(base['月计划（件）'], 90);
@@ -235,4 +239,39 @@ test('系列按独占的分配天数计弹性，同一系列被筛去部分 SKU 
   assert.equal(fields(rows)['现有日产能（件）'], 12);
   assert.equal(fields(rows).生产天数, 9);
   assert.equal(fields([row])['月产能弹性（件）'], '待补');
+});
+
+test('月计划按实际需求对应的系列分配天数计算日均，四周日均和分厂小计同口径', () => {
+  for (const days of [9, 2.5, 0, null, undefined, -1, NaN]) {
+    const data = { ...report, tunnelSeries: [{ ...component, days, products: [{ code: 'a' }] }] };
+    const sheets = factorySheets(factoryPlan([row], [row], data));
+    const expected = days > 0 ? 90 / days : '待补';
+    for (const x of [...sheets[1].rows, ...sheets[2].rows]) {
+      assert.equal(x.日均计划, expected);
+      if (days === 0) assert.equal(x.生产天数, 0);
+      for (const w of '一二三四') assert.equal(x['第' + w + '周日均计划'], expected);
+      assert.equal(x['每周计划（件）'], 22.5);
+    }
+  }
+});
+test('同一隧道的系列按分配天数汇总，平行隧道不累加天数', () => {
+  const other = { ...row, code: 'b', series: 'B', mainPlan: 30 };
+  const rows = [row, other];
+  for (const parallel of [true, false]) {
+    const resourceId = parallel ? 'U' : 'T';
+    const data = {
+      lines: parallel ? [line, { ...line, resourceId, tunnel: '2' }] : [line],
+      allocations: [allocation, { ...allocation, resourceId, code: 'b', quantity: 30 }],
+      tunnelSeries: [
+        { ...component, products: [{ code: 'a' }] },
+        { ...component, resourceId, series: 'B', days: 3, products: [{ code: 'b' }] },
+      ],
+    };
+    const sheets = factorySheets(factoryPlan(rows, rows, data));
+    for (const x of sheets[2].rows) assert.equal(x.第一周日均计划, parallel ? '待补' : 10);
+    assert.deepEqual(
+      sheets[1].rows.map((r) => r.日均计划),
+      [10, 10],
+    );
+  }
 });
