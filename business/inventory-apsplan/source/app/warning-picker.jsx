@@ -81,6 +81,8 @@ export function Picker({ label, children, value, onChange, disabled, name, ...pr
         className="wp-trigger"
         ref={trigger}
         aria-label={label || props['aria-label']}
+        aria-describedby={props['aria-describedby']}
+        aria-invalid={props['aria-invalid']}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? id : undefined}

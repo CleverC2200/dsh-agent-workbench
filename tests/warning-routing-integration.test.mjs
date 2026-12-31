@@ -23,6 +23,7 @@ async function setup(
     metricSend,
     schedulerReply,
     directoryError = false,
+    scopeRows = [{ base: '华东', category: '汤圆' }],
     unavailableEmployee,
     notifyStrategy = 'automatic',
     notifyRecipients = ['self'],
@@ -205,7 +206,7 @@ async function setup(
               if (body.operation === 'scope-directory')
                 return Response.json({
                   ok: true,
-                  value: { rows: [{ base: '华东', category: '汤圆' }] },
+                  value: { rows: scopeRows },
                 });
 
               if (body.operation === 'load')
@@ -2258,4 +2259,52 @@ test('角色预警待发逾时或已有提交迹象均不可重发，重入与�
   assert.equal((await view()).status, '待核实');
   await f.service.runTask(task.id, run.runKey);
   assert.equal(f.calls.filter((c) => c.body?.operation === 'feishu-send').length, 0);
+});
+
+test('角色预警四项全范围改为工作日 17:12，只更新原调度且不立即发送', async (t) => {
+  const { service, calls, state } = await setup(t, {
+    roleAccess: { authorize: async () => true, evidence: async () => [] },
+    scopeRows: [
+      {
+        base: '华东',
+        category: '汤圆',
+        region_id: 'r1',
+        region_name: '华东',
+        province_id: 'p1',
+        province_name: '江苏',
+      },
+    ],
+  });
+  const task = {
+    ...roleDraft,
+    metrics: [
+      { metricName: '作废率', dimension: '省区', scope: { 省区: '全部' } },
+      { metricName: '改单率', dimension: '省区', scope: { 省区: '全部' } },
+      { metricName: '订单满足率', dimension: '品类*基地', scope: { 品类: '全部', 基地: '全部' } },
+      { metricName: '准交率', dimension: '基地', scope: { 基地: '全部' } },
+    ],
+    schedule: { frequency: 'daily', time: '09:18' },
+  };
+  const original = await service.api({ op: 'save', task });
+  const schedule = { frequency: 'workdays', time: '17:12' };
+  await assert.rejects(service.api({ op: 'save', task: { ...task, schedule } }), /已有角色预警/);
+  const saved = await service.api({ op: 'save', task: { ...task, id: original.id, schedule } });
+  assert.equal(saved.id, original.id);
+  assert.equal(saved.jobId, original.jobId);
+  assert.equal(saved.enabled, true);
+  const roles = (await service.api({ op: 'list' })).tasks.filter((t) => t.kind === 'role');
+  assert.equal(roles.length, 1);
+  assert.deepEqual(roles[0].schedule, schedule);
+  assert.deepEqual(
+    roles[0].metrics.map((m) => m.scope),
+    task.metrics.map((m) => m.scope),
+  );
+  const scheduled = calls.filter((c) => c.body.operation === 'xxl');
+  assert.deepEqual(
+    scheduled.map((c) => c.body.path),
+    ['/jobinfo/add', '/jobinfo/start', '/jobinfo/update'],
+  );
+  assert.equal(scheduled.at(-1).body.data.scheduleConf, '0 12 17 ? * MON-FRI');
+  assert.equal(state().runs.length, 0);
+  assert.ok(!calls.some((c) => c.body.operation === 'feishu-send'));
 });

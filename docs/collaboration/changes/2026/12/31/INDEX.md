@@ -11,3 +11,4 @@
 | CHANGE-20261231-qll-scope-stock-w | 全链库存 | 待发布 | [统一全链库存明细与分页口径 · 0.1.325](CHANGE-20261231-qll-scope-stock-w.md) |
 | CHANGE-20261231-mps-external-hierarchy-w | MPS | 待发布 | [MPS 外供需求与单品层级修正 · 0.1.326](CHANGE-20261231-mps-external-hierarchy-w.md) |
 | CHANGE-20261231-warning-focus-w | 预警管理 | 待发布 | [突出飞书预警的优先事项和处理建议 · 0.1.327](CHANGE-20261231-warning-focus-w.md) |
+| CHANGE-20261231-role-warning-save-w | 预警管理 | 待发布 | [修复角色预警保存无反馈及检测范围重试 · 0.1.328](CHANGE-20261231-role-warning-save-w.md) |

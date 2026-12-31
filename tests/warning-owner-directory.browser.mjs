@@ -592,6 +592,14 @@ for (const width of [1366, 412])
     await page.getByLabel('查找指标').fill('');
     await page.getByRole('button', { name: '仅看已选' }).click();
     await expect(page.locator('.role-line')).toHaveCount(4);
+    const ranges = page.locator('.role-line .rm-values .wp-trigger > span');
+    await expect(ranges).toHaveCount(5);
+    assert.deepEqual(
+      await ranges.evaluateAll((nodes) =>
+        nodes.filter((node) => node.scrollWidth > node.clientWidth).map((node) => node.textContent),
+      ),
+      [],
+    );
     await click('保存任务');
     await expect(page.locator('.rl-table tbody .rl-num small[title]')).toHaveAttribute(
       'title',
@@ -683,4 +691,210 @@ test('角色预警首屏显示设置指引，时间预览跟随频次切换', as
   await chooseRole(page, '执行频次', '间隔执行');
   await page.getByLabel('间隔小时').fill('3');
   await expect(output).toHaveText('每隔 3 小时 · 上海时区');
+});
+const roleAxes = [
+  ['作废率', '省区'],
+  ['改单率', '省区'],
+  ['订单满足率', '品类*基地'],
+  ['准交率', '基地'],
+];
+async function openRoleForm(t, width = 980, existing = false) {
+  const frame = await setup(t, width, {
+    sandboxed: true,
+    roleMetrics: [...roleAxes.map(([name]) => name), '订单满足率（订单工作台）'],
+  });
+  frame.page().setDefaultTimeout(5500);
+  if (existing) {
+    await frame.evaluate((axes) => {
+      window.savedTask = {
+        kind: 'role',
+        recipient: { id: '10008732', name: '张慧丽' },
+        id: 'role-id',
+        enabled: true,
+        name: '角色任务',
+        schedule: { frequency: 'daily', time: '09:18' },
+        metrics: axes.map(([metricName, name]) => {
+          const dimensions = name.split('*');
+          return {
+            metricName,
+            dimensions,
+            scope: Object.fromEntries(dimensions.map((d) => [d, '全部'])),
+          };
+        }),
+      };
+      document.querySelector('[data-close]').click();
+      return window.openManagement();
+    }, roleAxes);
+  }
+  await frame.getByRole('tab', { name: '角色预警' }).click();
+  return frame;
+}
+async function chooseRoleTime(frame) {
+  await chooseRole(frame, '执行频次', '工作日（周一至周五）');
+  await chooseRole(frame, '小时', '17');
+  await chooseRole(frame, '分钟', '12');
+  await expect(frame.locator('.rw-schedule output')).toHaveText('周一至周五 17:12 · 上海时区');
+}
+async function chooseFour(frame) {
+  for (const [metric, dimension] of roleAxes) {
+    await frame.getByLabel('查找指标').fill(metric);
+    await frame.getByRole('checkbox', { name: metric, exact: true }).check();
+    const row = frame.locator('.role-line').filter({ hasText: metric });
+    await row.getByRole('button', { name: '预警维度' }).click();
+    await row.getByRole('option', { name: dimension.replace('*', '×'), exact: true }).click();
+  }
+  await frame.getByLabel('查找指标').fill('');
+  await frame.getByRole('button', { name: '仅看已选' }).click();
+}
+test('工作日四项范围在未选择和重复接收人时定位原因，显式修改原任务后只保存一次', async (t) => {
+  const frame = await openRoleForm(t, 820, true);
+  const button = (name) => frame.getByRole('button', { name });
+  const person = frame.getByLabel('姓名或 GEA 账号');
+  const save = button('保存任务');
+  const footer = frame.locator('.rw-foot');
+  await button('新增角色预警').click();
+  await chooseFour(frame);
+  await chooseRoleTime(frame);
+  await person.fill('张');
+  await save.click();
+  await expect(footer).toContainText('从搜索结果中选择接收人');
+  await expect(person).toBeFocused();
+  await button(/张慧丽/).click();
+  await expect(footer).toContainText('已有角色预警');
+  await save.click();
+  await expect(button(/去编辑/)).toBeFocused();
+  assert.equal(await frame.evaluate(() => window.calls.filter((c) => c.op === 'save').length), 0);
+  await button(/去编辑/).click();
+  await expect(frame.locator('.rw-schedule output')).toContainText('09:18');
+  await chooseRoleTime(frame);
+  await save.click();
+  await expect(frame.locator('.rl-table tbody tr')).toContainText('17:12');
+  const saves = await frame.evaluate(() => window.calls.filter((c) => c.op === 'save'));
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].task.id, 'role-id');
+  assert.equal(saves[0].task.schedule.time, '17:12');
+  assert.equal(saves[0].task.schedule.frequency, 'workdays');
+  assert.deepEqual(
+    saves[0].task.metrics,
+    roleAxes.map(([metricName, dimension]) => ({
+      metricName,
+      dimension,
+      scope: Object.fromEntries(dimension.split('*').map((d) => [d, '全部'])),
+    })),
+  );
+});
+test('角色预警逐项定位缺失维度、执行日，保存中防重，服务错误保留输入并可重试', async (t) => {
+  const frame = await openRoleForm(t, 412);
+  const button = (name) => frame.getByRole('button', { name, exact: true });
+  const save = button('保存任务');
+  const footer = frame.locator('.rw-foot');
+  await frame.getByRole('button', { name: /新增角色预警/ }).click();
+  await frame.getByLabel('姓名或 GEA 账号').fill('张');
+  await frame.getByRole('button', { name: /张慧丽/ }).click();
+  await save.click();
+  await expect(footer).toContainText('至少勾选');
+  await frame.getByRole('checkbox', { name: '作废率', exact: true }).check();
+  await save.press('Enter');
+  await expect(footer).toContainText('作废率');
+  await expect(button('预警维度')).toBeFocused();
+  await chooseRole(frame, '预警维度', '省区');
+  await chooseRole(frame, '执行频次', '每周');
+  await frame.getByLabel('周一', { exact: true }).uncheck();
+  await save.click();
+  await expect(footer).toContainText('请选择执行日');
+  await expect(frame.getByLabel('周一', { exact: true })).toBeFocused();
+  await chooseRoleTime(frame);
+  await frame.evaluate(() => {
+    const original = window.detection;
+    window.detection = async (input) => {
+      if (input.op !== 'save') return original(input);
+      window.saveAttempts = (window.saveAttempts ?? 0) + 1;
+      if (window.saveAttempts === 1)
+        await new Promise((_, reject) => {
+          window.failSave = () => reject(Error('授权已变更，请刷新'));
+        });
+      return original(input);
+    };
+  });
+  await save.click();
+  await expect(footer.getByRole('button', { name: /保存中/ })).toBeDisabled();
+  await frame.evaluate(() => {
+    document
+      .querySelector('.rw-form')
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    window.failSave();
+  });
+  await expect(footer).toContainText('授权已变更，请刷新');
+  await expect(footer).toBeInViewport();
+  await expect(frame.locator('.rw-schedule output')).toContainText('17:12');
+  assert.equal(await frame.evaluate(() => window.saveAttempts), 1);
+  await save.click();
+  await expect(frame.locator('.rl-table tbody tr')).toContainText('17:12');
+  assert.equal(await frame.evaluate(() => window.saveAttempts), 2);
+});
+test('角色预警保存成功后回读失败，保留任务和回执，无需再新增', async (t) => {
+  const frame = await openRoleForm(t);
+  const button = (name) => frame.getByRole('button', { name });
+  await button('新增角色预警').click();
+  await frame.getByLabel('姓名或 GEA 账号').fill('张');
+  await button(/张慧丽/).click();
+  await chooseFour(frame);
+  await chooseRoleTime(frame);
+  await frame.evaluate(() => {
+    const send = window.detection;
+    window.detection = async (input) => {
+      if (input.op === 'list' && window.savedTask) throw Error('服务繁忙');
+      return send(input);
+    };
+  });
+  await button('保存任务').click();
+  await expect(frame.locator('.rw-notice')).toContainText('任务已保存，列表刷新失败');
+  await expect(frame.locator('.rl-table tbody tr')).toContainText('17:12');
+  await button('修改').click();
+  await expect(frame.locator('.rw-foot')).not.toContainText('刷新失败');
+  await expect(frame.locator('.role-line')).toHaveCount(4);
+  await frame.getByRole('button', { name: '移除' }).first().click();
+  await expect(frame.locator('.role-line')).toHaveCount(3);
+  await button('取消').click();
+  await button('修改').click();
+  await expect(frame.locator('.role-line')).toHaveCount(4);
+  assert.equal(await frame.evaluate(() => window.calls.filter((c) => c.op === 'save').length), 1);
+});
+test('角色范围按目录独立加载，新增或重试基地时保留省区选择且仍能操作', async (t) => {
+  const f = await openRoleForm(t);
+  await f.getByRole('button', { name: '新增角色预警' }).click();
+  await f.getByRole('checkbox', { name: '作废率', exact: true }).check();
+  await chooseRole(f, '预警维度', '省区');
+  await chooseRole(f, '省区', '华东 / 江苏');
+  await f.evaluate(() => {
+    const api = window.detection;
+    window.detection = async (input) => {
+      if (input.op === 'scope-options' && input.kind === 'product' && !window.productStarted) {
+        window.productStarted = true;
+        return new Promise((_, reject) => {
+          window.failProduct = () => reject(Error('加载失败'));
+        });
+      }
+      return api(input);
+    };
+  });
+  await f.getByRole('checkbox', { name: '准交率', exact: true }).check();
+  const row = f.locator('.role-line').filter({ hasText: '准交率' });
+  await row.getByRole('button', { name: '预警维度' }).click();
+  await row.getByRole('option', { name: '基地', exact: true }).click();
+  const region = f.getByRole('button', { name: '省区', exact: true });
+  await expect(row.locator('.rm-values button')).toBeDisabled();
+  await expect(region).toHaveText('华东 / 江苏');
+  await chooseRole(f, '省区', '全部省区');
+  await f.evaluate(() => window.failProduct());
+  await expect(f.locator('.rw-foot')).toContainText('基地目录加载失败');
+  await f.getByRole('button', { name: '重新加载检测范围' }).click();
+  await expect(row.locator('.rm-values button')).toBeEnabled();
+  await expect(region).toHaveText('全部省区');
+  assert.equal(
+    await f.evaluate(
+      () => window.calls.filter((c) => c.op === 'scope-options' && c.kind === 'region').length,
+    ),
+    1,
+  );
 });

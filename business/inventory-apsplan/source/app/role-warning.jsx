@@ -15,19 +15,19 @@ import './role-warning.css';
 
 const catalog = warningMetricNames.map(warningMetricInfo);
 const kinds = { 基地: 'product', 品类: 'product', 大区: 'region', 省区: 'region', 分仓: 'branch' };
-const metricRow = (name, dimension) => ({
+const metricRow = (name, dimension, saved) => ({
   metricName: name,
   dimension,
   scope: Object.fromEntries(
     dimension
       .split('*')
       .filter(Boolean)
-      .map((d) => [d, '全部']),
+      .map((d) => [d, saved ? (saved.scope?.[d] ?? '') : '全部']),
   ),
 });
 
-function Person({ api, recipient, select, disabled }) {
-  const field = React.useId();
+function Person({ api, recipient, select, disabled, field, errorId }) {
+  const [checking, setChecking] = useState(false);
   const [keyword, set] = useState(''),
     [people, list] = useState([]),
     [error, notice] = useState(''),
@@ -37,6 +37,7 @@ function Person({ api, recipient, select, disabled }) {
     let active = true;
     const timer = setTimeout(async () => {
       if (!keyword.trim()) return;
+      notice('正在搜索接收人…');
       try {
         const data = await api({
           op: 'people',
@@ -83,6 +84,9 @@ function Person({ api, recipient, select, disabled }) {
             <input
               id={field}
               type="search"
+              readOnly={checking}
+              aria-invalid={!!errorId}
+              aria-describedby={errorId}
               required
               autoComplete="off"
               placeholder="搜索姓名或 GEA 账号"
@@ -101,8 +105,11 @@ function Person({ api, recipient, select, disabled }) {
               <button
                 className="rw-btn"
                 key={p.username}
+                disabled={checking}
                 type="button"
                 onClick={async () => {
+                  setChecking(true);
+                  notice('正在核对飞书账号…');
                   try {
                     if (!(await api({ op: 'recipient-check', username: p.username })).mapped)
                       throw Error('该账号未绑定飞书');
@@ -112,6 +119,8 @@ function Person({ api, recipient, select, disabled }) {
                     notice('');
                   } catch (e) {
                     notice(e.message);
+                  } finally {
+                    setChecking(false);
                   }
                 }}
               >
@@ -120,7 +129,7 @@ function Person({ api, recipient, select, disabled }) {
             ))}
           </div>
           {more && (
-            <button type="button" onClick={() => go(page + 1)}>
+            <button type="button" disabled={checking} onClick={() => go(page + 1)}>
               加载更多
             </button>
           )}
@@ -132,10 +141,43 @@ function Person({ api, recipient, select, disabled }) {
     </>
   );
 }
-function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, busy, reason }) {
+function useScopeOptions(api, kind, needed, refresh) {
+  const [options, fill] = useState();
+  useEffect(() => {
+    fill(undefined);
+    if (!needed) return;
+    let active = true;
+    api({ op: 'scope-options', kind })
+      .then((items) => {
+        if (active) fill(Array.isArray(items) ? items : null);
+      })
+      .catch(() => {
+        if (active) fill(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, kind, needed, refresh]);
+  return options;
+}
+
+function RoleForm({
+  api,
+  supported,
+  task,
+  tasks,
+  label,
+  cancel,
+  edit,
+  submit,
+  busy,
+  reason,
+  message,
+}) {
   const field = React.useId();
   const title = React.useRef(null);
   const [info, describe] = useState(null);
+  const [attempted, setAttempted] = useState(false);
   const popup = React.useRef(null);
   useEffect(() => {
     if (info) popup.current.showModal();
@@ -147,39 +189,33 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
     [keyword, search] = useState(''),
     [selected, only] = useState(false);
   const [rows, set] = useState(
-    task?.metrics
-      .map((m) => metricRow(m.metricName, m.dimensions?.join('*') ?? m.dimension))
-      .map((m, i) => ({ ...m, scope: task.metrics[i].scope })) ?? [],
+    () =>
+      task?.metrics.map((m) =>
+        metricRow(m.metricName, m.dimensions?.join('*') ?? m.dimension ?? '', m),
+      ) ?? [],
   );
   const [schedule, change] = useState(
     task?.schedule ?? { frequency: 'daily', time: '09:00', days: ['1'], monthday: 1, interval: 1 },
   );
-  const [options, fill] = useState({});
-  const [refresh, reload] = useState(0);
-  const needed = [...new Set(rows.flatMap((m) => Object.keys(m.scope).map((d) => kinds[d])))]
-    .sort()
-    .join(',');
-  useEffect(() => {
-    let active = true;
-    fill({});
-    for (const kind of needed.split(',').filter(Boolean))
-      api({ op: 'scope-options', kind })
-        .then((items) => {
-          if (active) fill((v) => ({ ...v, [kind]: Array.isArray(items) ? items : null }));
-        })
-        .catch(() => {
-          if (active) fill((v) => ({ ...v, [kind]: null }));
-        });
-    return () => {
-      active = false;
-    };
-  }, [needed, api, refresh]);
+  const [refresh, reload] = useState({});
   const dimensions = [...new Set(rows.flatMap((row) => Object.keys(row.scope)))];
+  const needed = new Set(dimensions.map((d) => kinds[d]));
+  const options = {
+    region: useScopeOptions(api, 'region', needed.has('region'), refresh.region),
+    product: useScopeOptions(api, 'product', needed.has('product'), refresh.product),
+    branch: useScopeOptions(api, 'branch', needed.has('branch'), refresh.branch),
+  };
   const failed = dimensions.filter((d) => options[kinds[d]] === null);
   const loading = dimensions.some((d) => options[kinds[d]] === undefined);
   const empty = dimensions.filter(
     (d) => options[kinds[d]] && !options[kinds[d]].some((o) => o.type === d),
   );
+  function retryScopes() {
+    const next = { ...refresh };
+    for (const kind of new Set([...failed, ...empty].map((d) => kinds[d])))
+      next[kind] = (next[kind] ?? 0) + 1;
+    reload(next);
+  }
   const scopesFor = (m) =>
     supported && !supported.includes(m.selectionName) ? [] : warningDetectionScopes(m);
   const unavailableReason = (metric) => {
@@ -192,7 +228,11 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
       (!selected || rows.some((x) => x.metricName === m.selectionName)) &&
       m.selectionName.includes(keyword.trim()),
   );
-  const duplicate = person && tasks.find((t) => t.recipient.id === person.id && task?.id !== t.id);
+  const duplicate =
+    person &&
+    tasks.find(
+      (t) => !t.deletedAt && String(t.recipient.id) === String(person.id) && task?.id !== t.id,
+    );
   const update = (value) => change({ ...schedule, ...value });
   const scheduleHint =
     schedule.frequency === 'weekly' && !schedule.days?.length
@@ -215,23 +255,54 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
   const preview = (
     <output className="rw-preview">{scheduleHint || label(schedule) + ' · 上海时区'}</output>
   );
-  const invalid =
-    busy ||
-    !!scheduleHint ||
-    !!duplicate ||
-    !person ||
-    !rows.length ||
-    rows.some(
-      (row) =>
-        !scopesFor(warningMetricInfo(row.metricName)).includes(row.dimension) ||
-        Object.entries(row.scope).some(
-          ([d, v]) => !options[kinds[d]]?.some((o) => o.type === d && (v === '全部' || v === o.id)),
-        ),
-    );
+  const feedbackId = field + '-feedback';
+  const directoryError = [
+    failed.length ? failed.join('、') + '目录加载失败，请重新加载' : '',
+    empty.length ? empty.join('、') + '暂无授权对象，请核对权限' : '',
+  ]
+    .filter(Boolean)
+    .join('。');
+  function firstIssue() {
+    if (!person) return { id: field + '-person', text: '请从搜索结果中选择接收人' };
+    if (duplicate)
+      return { id: field + '-existing', text: '该接收人已有角色预警，请修改原任务或更换接收人' };
+    if (!rows.length) return { id: field, text: '请至少勾选一项检测指标' };
+    for (const { metricName: name, dimension, scope } of rows) {
+      const axes = scopesFor(warningMetricInfo(name));
+      if (!axes.length)
+        return { id: field + name + '-remove', text: name + '暂不支持角色预警，请移除该指标' };
+      if (!axes.includes(dimension))
+        return { id: field + name + 'axis', text: '请为' + name + '选择预警维度' };
+      for (const d of dimension.split('*')) {
+        const allowed = options[kinds[d]];
+        if (allowed === undefined) return { text: '正在加载' + d + '范围，请稍候' };
+        if (!allowed) return { text: directoryError };
+        if (scope[d] !== '全部' && !allowed.some((o) => o.type === d && o.id === scope[d]))
+          return { id: field + name + d, text: name + '的' + d + '范围已失效，请重新选择' };
+      }
+    }
+    if (scheduleHint) return { id: field + '-schedule', text: scheduleHint };
+  }
+  const issue = firstIssue();
+  const feedback = busy
+    ? message || '正在保存角色预警…'
+    : directoryError || ((attempted || duplicate) && issue?.text) || message;
+  const errorFor = (id) =>
+    attempted && !directoryError && issue?.id === id ? feedbackId : undefined;
   const save = (event) => {
     event.preventDefault();
+    if (busy || directoryError) return;
     const form = event.currentTarget.form ?? event.currentTarget;
-    if (invalid || !form.reportValidity()) return;
+    setAttempted(true);
+    if (issue) {
+      const control = issue.id && form.elements.namedItem(issue.id);
+      if (control) {
+        control.focus({ preventScroll: true });
+        control.scrollIntoView({ block: 'center', inline: 'nearest' });
+      }
+      return;
+    }
+    if (!form.reportValidity()) return;
     submit({
       kind: 'role',
       id: task?.id,
@@ -242,7 +313,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
     });
   };
   return (
-    <form className="rw-form rw-inline" aria-label="角色预警配置" onSubmit={save}>
+    <form className="rw-form rw-inline" aria-label="角色预警配置" noValidate onSubmit={save}>
       <h3 className="rw-title" tabIndex={-1} ref={title}>
         {task ? '修改' : '新增'}角色预警
       </h3>
@@ -250,9 +321,22 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
         选择接收人，为各项指标设置预警维度和范围，再设置统一执行时间。每次执行按接收人汇总异常。
       </p>
       <div className="rw-body">
-        <Person api={api} disabled={!!task} recipient={person} select={choose} />
+        <Person
+          api={api}
+          disabled={!!task}
+          field={field + '-person'}
+          errorId={errorFor(field + '-person')}
+          recipient={person}
+          select={choose}
+        />
         {duplicate && (
-          <button type="button" onClick={() => edit(duplicate)}>
+          <button
+            type="button"
+            className="rw-link"
+            id={field + '-existing'}
+            aria-describedby={feedbackId}
+            onClick={() => edit(duplicate)}
+          >
             该接收人已有预警，去编辑
           </button>
         )}
@@ -277,6 +361,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
               <input
                 id={field}
                 aria-label="查找指标"
+                aria-describedby={errorFor(field)}
                 type="search"
                 placeholder="搜索指标名称"
                 value={keyword}
@@ -379,21 +464,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
             <h3>预警维度与范围</h3>
             <small>每项指标单独设置，全部仅限已授权对象</small>
           </div>
-          <div role="status">
-            {loading && '正在加载检测范围…'}
-            {!!failed.length && failed.join('、') + '目录加载失败，请重新加载或检查登录和授权。'}
-            {!!empty.length && empty.join('、') + '暂无授权对象，请核对数据权限。'}
-          </div>
-          {(!!failed.length || !!empty.length) && (
-            <button
-              type="button"
-              className="rw-btn"
-              disabled={loading}
-              onClick={() => reload((n) => n + 1)}
-            >
-              重新加载检测范围
-            </button>
-          )}
+          {loading && !attempted && <div role="status">正在加载检测范围…</div>}
           <div className={rows.length ? 'rm-config-table' : ''}>
             {!rows.length ? (
               <p className="rm-empty" role="status">
@@ -425,6 +496,8 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                         <Picker
                           id={field + name + 'axis'}
                           label="预警维度"
+                          aria-describedby={errorFor(field + name + 'axis')}
+                          aria-invalid={!!errorFor(field + name + 'axis')}
                           value={scopes.includes(row.dimension) ? row.dimension : ''}
                           onChange={(e) => replace(metricRow(name, e.target.value))}
                         >
@@ -451,6 +524,8 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                             <Picker
                               id={field + name + d}
                               label={d}
+                              aria-describedby={errorFor(field + name + d)}
+                              aria-invalid={!!errorFor(field + name + d)}
                               value={v}
                               disabled={!allowed?.length}
                               onChange={(e) =>
@@ -482,6 +557,7 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                       })}
                   </div>
                   <button
+                    id={field + name + '-remove'}
                     className="rm-remove"
                     type="button"
                     onClick={() => set(rows.filter((x) => x !== row))}
@@ -524,6 +600,9 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                     <label key={i}>
                       <input
                         type="checkbox"
+                        id={i === 1 ? field + '-schedule' : undefined}
+                        aria-describedby={errorFor(field + '-schedule')}
+                        aria-invalid={!!errorFor(field + '-schedule')}
                         checked={schedule.days?.includes(String(i)) ?? false}
                         onChange={(e) =>
                           update({
@@ -546,6 +625,9 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                     type="number"
                     min="1"
                     max="28"
+                    id={field + '-schedule'}
+                    aria-describedby={errorFor(field + '-schedule')}
+                    aria-invalid={!!errorFor(field + '-schedule')}
                     value={schedule.monthday ?? ''}
                     onChange={(e) => update({ monthday: e.target.value })}
                   />
@@ -559,6 +641,9 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                     type="number"
                     min="1"
                     max="23"
+                    id={field + '-schedule'}
+                    aria-describedby={errorFor(field + '-schedule')}
+                    aria-invalid={!!errorFor(field + '-schedule')}
                     value={schedule.interval ?? ''}
                     onChange={(e) => update({ interval: e.target.value })}
                   />
@@ -602,12 +687,30 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
         </section>
       </div>
       <footer className="rw-foot">
-        {' '}
+        <span className="rw-feedback" id={feedbackId} role="status" aria-atomic="true">
+          {feedback}
+        </span>
+        {directoryError && (
+          <button
+            type="button"
+            className="rw-link"
+            aria-describedby={feedbackId}
+            onClick={retryScopes}
+          >
+            重新加载检测范围
+          </button>
+        )}
         <button className="rw-btn" type="button" disabled={busy} onClick={cancel}>
           取消
         </button>
-        <button type="submit" className="rw-btn rw-primary" disabled={invalid} onClick={save}>
-          {reason ? '保存为停用配置' : '保存任务'}
+        <button
+          type="submit"
+          className="rw-btn rw-primary"
+          disabled={busy || !!directoryError}
+          aria-describedby={feedback ? feedbackId : undefined}
+          onClick={save}
+        >
+          {busy ? '保存中…' : reason ? '保存为停用配置' : '保存任务'}
         </button>
       </footer>
     </form>
@@ -630,17 +733,36 @@ function Manager({
   const [tasks, set] = useState(initial),
     [runs, refresh] = useState(initialRuns),
     [filter, filterBy] = useState('全部'),
-    [task, edit] = useState(create ? null : undefined),
+    [task, setTask] = useState(create ? null : undefined),
     [keyword, search] = useState(''),
     [message, notice] = useState(''),
     [busy, pending] = useState(false);
+  function edit(value) {
+    notice('');
+    setTask(value);
+  }
   async function act(request) {
     if (busy) return;
     pending(true);
     notice('');
     try {
       const result = request.op === 'list' ? null : await api(request);
-      const state = await api({ op: 'list' });
+      if (request.op === 'save') notice('已保存，正在刷新任务列表…');
+      let state;
+      try {
+        state = await api({ op: 'list' });
+      } catch (error) {
+        if (request.op !== 'save' || !result?.id) throw error;
+        const updated = request.task.id
+          ? tasks.map((t) => (t.id === result.id ? result : t))
+          : [result, ...tasks];
+        set(updated);
+        onChange(updated);
+        edit(undefined);
+        notice('任务已保存，列表刷新失败，请点击刷新核对。' + (error.message || ''));
+        window.dispatchEvent(new Event('gea-detection-updated'));
+        return;
+      }
       const roles = state.tasks.filter((t) => t.kind === 'role');
       set(roles);
       refresh(state.runs ?? []);
@@ -653,7 +775,7 @@ function Manager({
       );
       window.dispatchEvent(new Event('gea-detection-updated'));
     } catch (e) {
-      notice(e.message);
+      notice(e.message || '操作未完成，请刷新后核对任务状态');
     } finally {
       pending(false);
     }
@@ -673,11 +795,8 @@ function Manager({
       {task !== undefined ? (
         <RoleForm
           key={task?.id ?? 'new'}
-          {...{ api, task, tasks, label, edit, busy, reason, supported }}
-          cancel={() => {
-            edit(undefined);
-            notice('');
-          }}
+          {...{ api, task, tasks, label, edit, busy, reason, supported, message }}
+          cancel={() => edit(undefined)}
           submit={(value) => act({ op: 'save', task: value })}
         />
       ) : (
@@ -697,6 +816,11 @@ function Manager({
               </button>
             </div>
           </div>
+          {message && (
+            <p className="rw-notice" role="status">
+              {message}
+            </p>
+          )}
           <search className="rw-line">
             <div className="rw-actions">
               {['全部', '已启用', '已停用'].map((x) => (
@@ -764,11 +888,6 @@ function Manager({
             <p>{tasks.length ? '没有匹配的角色预警' : '尚未配置角色预警'}</p>
           )}
         </>
-      )}
-      {message && (
-        <p className="rw-notice" role="status">
-          {message}
-        </p>
       )}
     </div>
   );
