@@ -1,7 +1,7 @@
 import { archiveUpperAdjustments, isLegacyQuantityAdjustment } from './local-draft.js';
 export function createUpperAdjustmentConflicts(react) {
   const h = react.createElement;
-  return function UpperAdjustmentConflicts({ draft, update }) {
+  return function UpperAdjustmentConflicts({ draft, update, disabled }) {
     const state = draft.adjustments;
     const entries = [
       ...(state?.categoryDemand ?? []),
@@ -37,7 +37,11 @@ export function createUpperAdjustmentConflicts(react) {
       ),
       h(
         'button',
-        { type: 'button', onClick: () => update({ adjustments: archiveUpperAdjustments(state) }) },
+        {
+          type: 'button',
+          disabled,
+          onClick: () => update({ adjustments: archiveUpperAdjustments(state) }),
+        },
         '归档历史上层修正',
       ),
     );

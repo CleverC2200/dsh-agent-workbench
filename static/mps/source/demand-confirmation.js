@@ -1,3 +1,5 @@
+import { changedDemandField } from './demand-row-reason.js';
+import { amountUnit, displayAmount, displayAmountPair } from './amount-display.js';
 import { monthlyBudgetScope, useMonthlyBudgetRead } from './monthly-budget.js';
 import { displayMonth, displayMonthCell } from './month-display.js';
 import { productCatalogMonth } from './product-scope.js';
@@ -16,6 +18,8 @@ import {
 } from './table-presentation.js';
 import { categorySourceInputs } from './category-source-inputs.js';
 import { createCategoryFilter, matchesCategories } from './category-filter.js';
+import { sourceMatrix, sourceMatrixDetails, sourcePieces } from './source-matrix.js';
+import { renderSourceMatrix, useOldCategories } from './source-matrix-view.js';
 import { canonicalBaseName } from './relations.js';
 import { createMpsWorkflowPreview, submittedPoolExceptions } from './workflow-inputs.js';
 import { buildCategoryDemand } from './category-demand.js';
@@ -231,11 +235,12 @@ const integer = new Intl.NumberFormat('zh-CN', {
   useGrouping: false,
   maximumFractionDigits: 0,
 }).format;
-const amount = new Intl.NumberFormat('zh-CN', {
-  useGrouping: false,
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-}).format;
+function planTotals(rows, ready) {
+  return {
+    monthlyAmount: sumSourceAmounts(rows, '月初计划金额', ready),
+    finalAmount: sumSourceAmounts(rows, '最终计划金额', ready),
+  };
+}
 const quantity = (rows, column) =>
   rows.reduce((sum, row) => (row[column] === '' ? sum : sum + Number(row[column])), 0);
 const currentMonth = () => mpsBusinessDate().slice(0, 7);
@@ -407,7 +412,14 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       }),
     );
   }
-  const table = (columns, rows, headers = {}, renderDetail) =>
+  const table = (
+    columns,
+    rows,
+    headers = {},
+    renderDetail,
+    formatQuantity = integer,
+    moneyUnit = '元',
+  ) =>
     h(
       'div',
       { className: 'dc-table-scroll', tabIndex: 0 },
@@ -451,7 +463,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                           ? ''
                           : '-'
                         : /收入|金额/.test(column) && Number.isFinite(Number(row[column]))
-                          ? amount(row[column])
+                          ? displayAmount(row[column], moneyUnit)
                           : (/数量|合计/.test(column) ||
                                 [
                                   '① 环比法',
@@ -466,7 +478,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                                   '组合标准日产/吨',
                                 ].includes(column)) &&
                               Number.isFinite(Number(row[column]))
-                            ? integer(row[column])
+                            ? formatQuantity(row[column])
                             : [
                                   '历史平均环比',
                                   '年度环比',
@@ -496,6 +508,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     type,
     draft,
     selection,
+    oldCategories,
     read,
     sync,
     update,
@@ -516,9 +529,17 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       () => createSourceProductMatcher(draft.products),
       [draft.products],
     );
-    const rows = !selectedCategories.length
-      ? fullRows
-      : fullRows.filter((row) => matchesCategories(row['大类'], selectedCategories));
+    const rows = react.useMemo(
+      () =>
+        !selectedCategories.length
+          ? fullRows
+          : fullRows.filter((row) => matchesCategories(row['大类'], selectedCategories)),
+      [fullRows, selectedCategories],
+    );
+    const matrix = react.useMemo(
+      () => sourceMatrix(rows, column, oldCategories.lookup),
+      [rows, column, oldCategories.lookup],
+    );
     const business = draft[type + 'Source'] === 'business';
     const reportRead = draft.reportRead;
     const reportPeriodStatus = reportRead?.periods?.[period]?.status;
@@ -579,25 +600,35 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         ]
       : [...sourceColumns, column];
     react.useEffect(() => setPage(0), [draft[type], selectedCategories]);
-    const amountRows = scopedProductRows(
-      amountRead?.status === 'ready' ? amountRead.rows : [],
-      draft.products,
-    ).filter(
-      (row) =>
-        !selectedCategories.length ||
-        matchesCategories(matchProduct(row['产品编码'], row['基地']).category, selectedCategories),
+    const amountsReady = amountRead?.status === 'ready';
+    const allAmounts = react.useMemo(
+      () => scopedProductRows(amountsReady ? amountRead.rows : [], draft.products),
+      [amountsReady, amountRead, draft.products],
     );
-    const monthlyAmount = sumSourceAmounts(
-      amountRows,
-      '月初计划金额',
-      amountRead?.status === 'ready',
+    const fullTotals = react.useMemo(
+      () => planTotals(allAmounts, amountsReady),
+      [allAmounts, amountsReady],
     );
-    const finalAmount = sumSourceAmounts(
-      amountRows,
-      '最终计划金额',
-      amountRead?.status === 'ready',
+    const amountRows = !selectedCategories.length
+      ? allAmounts
+      : allAmounts.filter((row) =>
+          matchesCategories(
+            matchProduct(row['产品编码'], row['基地']).category,
+            selectedCategories,
+          ),
+        );
+    const { monthlyAmount, finalAmount } =
+      amountRows === allAmounts ? fullTotals : planTotals(amountRows, amountsReady);
+    const moneyUnit = react.useMemo(
+      () =>
+        type === 'history'
+          ? amountUnit(fullRows.map((row) => row['不含税收入']))
+          : amountUnit([fullTotals.monthlyAmount.knownAmount, fullTotals.finalAmount.knownAmount]),
+      [type, fullRows, fullTotals],
     );
-    const amountText = `月初计划总金额：${monthlyAmount.amount === null ? '待补' : monthlyAmount.amount + '元'}；最终计划总金额：${finalAmount.amount === null ? '待补' : finalAmount.amount + '元'}`;
+    const totalText = (value) =>
+      value == null ? '待补' : displayAmount(value, moneyUnit) + moneyUnit;
+    const amountText = `月初计划总金额：${totalText(monthlyAmount.amount)}；最终计划总金额：${totalText(finalAmount.amount)}`;
     const amountStatus =
       type === 'report' &&
       h(
@@ -618,17 +649,56 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           ? h(
               'p',
               {},
-              `月初金额缺${monthlyAmount.missing}条，最终金额缺${finalAmount.missing}条；已知小计分别为${monthlyAmount.knownAmount ?? '待补'}、${finalAmount.knownAmount ?? '待补'}元。`,
+              `月初金额缺${monthlyAmount.missing}条，最终金额缺${finalAmount.missing}条；已知小计分别为${displayAmountPair(monthlyAmount.knownAmount, finalAmount.knownAmount, moneyUnit)}。`,
             )
           : null,
       );
     const amountSummary =
       type === 'report' &&
       h('div', { 'aria-label': '计划提报金额' }, h('p', {}, amountText), amountStatus);
+    const forecastReady =
+      type !== 'forecast' ||
+      !business ||
+      (draft.forecastRead?.status === 'ready' &&
+        draft.forecastRead.metadata?.period === draft.month);
+    const available =
+      showSourceData && forecastReady && sourceRead?.status !== 'failed' && !oldCategories.pending;
+    const matrixReady = available && !matrix.outside;
+    const matrixNote = matrix.outside
+      ? `有${matrix.outside}条明细的基地不在五基地范围内，暂不汇总，请核对明细。`
+      : matrix.missing
+        ? `有${matrix.missing}条数量待补，表中只合计已知件数。`
+        : '';
+    const mappingNote = oldCategories.error
+      ? `老大类读取失败，当前归入 #N/A。${oldCategories.error}`
+      : !oldCategories.pending && !oldCategories.period
+        ? '没有老大类映射，当前归入 #N/A。'
+        : '';
     const downloadSource = (name, records, includeAll = false) => {
       const columns = business ? detailColumns : definition.columns;
       const sheets = [{ name: '当前明细', columns, rows: records }];
       if (includeAll) {
+        if (matrixReady)
+          sheets.push(
+            { name: '老大类×基地（件）', columns: matrix.columns, rows: matrix.rows },
+            sourceMatrixDetails(records, column, oldCategories.lookup),
+          );
+        sheets.push({
+          name: '汇总口径',
+          columns: ['评估月份', '评估版本', '期间', '取数列', '老大类来源期', '说明'],
+          rows: [
+            [
+              draft.month,
+              draft.name,
+              period,
+              column,
+              oldCategories.period,
+              [available ? '' : '当前来源不可用，未汇总。', mappingNote, matrixNote]
+                .filter(Boolean)
+                .join(''),
+            ],
+          ],
+        });
         const allRows = (
           type === 'forecast'
             ? forecastSourceRows(draft)
@@ -687,64 +757,39 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             rows: sourceDimensions(amountRows, draft.products),
           },
         );
-      return sheets.length === 1
-        ? downloadCsv(name, columns, records)
-        : downloadWorkbook(name.replace(/\.csv$/i, '.xlsx'), sheets);
+      return downloadWorkbook(name + '.xlsx', sheets);
     };
-    const missing = rows.filter((row) => row[column] === '').length;
-    const forecastReady =
-      type !== 'forecast' || !business || draft.forecastRead?.status === 'ready';
-    const unit = type === 'forecast' && business ? '（单位待确认）' : '件';
+    const missing = matrix.missing;
     const total =
       forecastReady && rows.some((row) => row[column] !== '') && (!business || !missing)
-        ? quantity(rows, column)
+        ? sourcePieces(rows, column)
         : null;
-    const sourceSummary = (() => {
-      if (
-        !['report', 'forecast'].includes(type) ||
-        !showSourceData ||
-        sourceRead?.status === 'failed'
-      )
-        return null;
-      const basis = `${displayMonth(period)}${type === 'report' ? ` ${draft.pull === 'monthly' ? '月初' : '纠偏'}` : ''}`;
-      if (total === null || missing)
-        return rows.length ? `${basis}：数量待补，暂不能生成完整总量与大类排名。` : null;
-      const categories = new Map();
-      for (const row of rows) {
-        const category = row['大类'] || '未归类';
-        categories.set(category, (categories.get(category) ?? 0) + Number(row[column] || 0));
-      }
-      const leaders = [...categories]
-        .sort(([left, a], [right, b]) => b - a || left.localeCompare(right, 'zh-CN'))
-        .slice(0, 2)
-        .map(([category, value]) => `${category} ${integer(value)} ${unit}`)
-        .join('、');
-      return `${basis}：总量 ${integer(total)} ${unit}；数量前两大类：${leaders}。`;
-    })();
     const change = (changes) => {
       update(changes);
       setPage(0);
     };
     const grouped = dimensions.includes(preview)
-      ? [...new Set(rows.map((row) => row[preview]))].map((name) => {
-          const records = rows.filter((row) => row[preview] === name);
-          return {
-            ...(preview === '产品编码'
-              ? {
-                  产品编码: name,
-                  产品名称: [
-                    ...new Set(records.map((row) => row['产品名称']).filter(Boolean)),
-                  ].join('；'),
-                }
-              : { 名称: name }),
-            数量合计:
-              forecastReady &&
-              records.some((row) => row[column] !== '') &&
-              (!business || records.every((row) => row[column] !== ''))
-                ? quantity(records, column)
-                : '',
-          };
-        })
+      ? Array.from(
+          Map.groupBy(rows, (row) => row[preview]),
+          ([name, records]) => {
+            return {
+              ...(preview === '产品编码'
+                ? {
+                    产品编码: name,
+                    产品名称: [
+                      ...new Set(records.map((row) => row['产品名称']).filter(Boolean)),
+                    ].join('；'),
+                  }
+                : { 名称: name }),
+              数量合计:
+                forecastReady &&
+                records.some((row) => row[column] !== '') &&
+                (!business || records.every((row) => row[column] !== ''))
+                  ? sourcePieces(records, column)
+                  : '',
+            };
+          },
+        )
       : [];
     const searchable = preview === '明细' || preview === '产品编码';
     const displayed = searchProducts(
@@ -773,6 +818,11 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             h(
               CalculationHelp,
               { title: definition.title + ' · 口径说明' },
+              h(
+                'p',
+                {},
+                `按基地和产品编码匹配调拨方向表${oldCategories.period ? '（' + oldCategories.period + '）' : ''}的老大类。缺失或冲突归入 #N/A。濮阳并入郑州，空白表示无已知件数。`,
+              ),
               draft.files[type] && h('p', {}, `${draft.files[type]} · ${draft[type].length}条`),
               business && type === 'report' && h('p', {}, amountText),
               business &&
@@ -783,7 +833,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                   ['数量', '含赠品数量', '不含税收入']
                     .map((field) => {
                       const known = rows.length && rows.every((row) => row[field] !== '');
-                      return `${field === '数量' ? '发货数量' : field}：${known ? (field === '不含税收入' ? amount(quantity(rows, field)) + '元' : integer(quantity(rows, field)) + '件') : '未提供'}`;
+                      return `${field === '数量' ? '发货数量' : field}：${known ? (field === '不含税收入' ? totalText(quantity(rows, field)) : sourcePieces(rows, field) + '件') : '未提供'}`;
                     })
                     .join('；'),
                 ),
@@ -798,7 +848,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 {},
                 business && type === 'history'
                   ? `当前期间${rows.length}条，缺失数量${missing}条`
-                  : `当前期间${rows.length}条，数量合计${total === null ? '未提供' : integer(total) + unit}，缺失数量${missing}条`,
+                  : `当前期间${rows.length}条，数量合计${total === null ? '未提供' : total + '件'}，缺失数量${missing}条`,
               ),
               h(
                 'p',
@@ -894,34 +944,17 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       h(
         'div',
         { className: 'dc-source-body' },
-        sourceSummary &&
-          h(
-            'p',
-            { className: 'dc-source-summary', 'aria-label': `${definition.title}小结` },
-            sourceSummary,
-          ),
         showSourceData && business && amountStatus,
         showSourceData &&
-          h(
-            'div',
-            { className: 'dc-coverage' },
-            dimensions.map((dimension) =>
-              h(
-                'button',
-                {
-                  key: dimension,
-                  disabled: !rows.length,
-                  onClick: () => {
-                    setPreview(dimension);
-                    setPage(0);
-                  },
-                },
-                h('span', {}, dimension === '产品编码' ? '产品' : dimension),
-                ' ',
-                h('b', {}, new Set(rows.map((row) => row[dimension]).filter(Boolean)).size),
-              ),
-            ),
-          ),
+          rows.length > 0 &&
+          oldCategories.pending &&
+          h('p', { role: 'status' }, '正在读取老大类…'),
+        available &&
+          rows.length > 0 &&
+          mappingNote &&
+          h('p', { className: 'dc-muted' }, mappingNote),
+        available && matrixNote && h('p', { role: 'status' }, matrixNote),
+        matrixReady && renderSourceMatrix(h, definition.title, matrix),
         showSourceData &&
           !rows.length &&
           h(
@@ -972,8 +1005,8 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           {
             className: 'mps-download',
             'aria-label': `下载${definition.title}`,
-            disabled: !rows.length && !draft[type].length,
-            onClick: () => downloadSource(`${definition.short}-${period}.csv`, rows, true),
+            disabled: oldCategories.pending || (!rows.length && !draft[type].length),
+            onClick: () => downloadSource(`${definition.short}-${period}`, rows, true),
           },
           '下载',
         ),
@@ -996,7 +1029,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                 className: 'dc-primary mps-download',
                 onClick: () =>
                   preview === '明细'
-                    ? downloadSource(`${definition.short}-${period}.csv`, rows)
+                    ? downloadSource(`${definition.short}-${period}`, rows)
                     : downloadCsv(
                         `${definition.short}-${period}-${preview}汇总.csv`,
                         columns,
@@ -1006,6 +1039,27 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
               preview === '明细' ? '下载明细' : '导出维度汇总',
             ),
           },
+          h(
+            'div',
+            { className: 'dc-toolbar', 'aria-label': '核对维度', role: 'group' },
+            ['明细', ...dimensions].map((dimension) =>
+              h(
+                'button',
+                {
+                  key: dimension,
+                  'aria-pressed': preview === dimension,
+                  onClick: () => {
+                    setPreview(dimension);
+                    setProductQuery('');
+                    setPage(0);
+                  },
+                },
+                dimension === '明细'
+                  ? dimension
+                  : `${dimension === '产品编码' ? '产品' : dimension} ${new Set(rows.map((row) => row[dimension]).filter(Boolean)).size}`,
+              ),
+            ),
+          ),
           amountSummary,
           searchable &&
             productSearch(
@@ -1025,12 +1079,15 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
               columns.map((column) => [
                 column,
                 /收入|金额/.test(column)
-                  ? `${column}（元）`
+                  ? `${column}（${moneyUnit}）`
                   : /数量/.test(column)
-                    ? `${column}（${unit === '件' ? '件' : '单位待确认'}）`
+                    ? `${column}（件）`
                     : column,
               ]),
             ),
+            undefined,
+            String,
+            moneyUnit,
           ),
           renderTablePagination(h, {
             label: definition.title,
@@ -1337,7 +1394,9 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     );
     const { drafts, selected } = localState;
     const localRef = react.useRef(localState);
-    const [adjusting, setAdjusting] = react.useState(false);
+    const [editingBatch, setAdjusting] = react.useState(false);
+    const [committing, setCommitting] = react.useState(false);
+    const adjusting = editingBatch || committing;
     const [adjustmentActionsTarget, setAdjustmentActionsTarget] = react.useState(null);
     const [workflowFiltersTarget, setWorkflowFiltersTarget] = react.useState(null);
     const [shipmentControlsTarget, setShipmentControlsTarget] = react.useState(null);
@@ -1977,7 +2036,13 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       'selectedCategories',
       () => [],
     );
+    const parkedChanges = [...workflowViews.current].some(([key, views]) => {
+      if (key === workflowScope || JSON.parse(key)[2] !== scopeGeneration) return false;
+      const pending = views.get('process')?.get()['BatchEdit.pending'];
+      return pending && Object.values(pending).some(changedDemandField);
+    });
     const processBatch = useBatchEdit({
+      retainedChanges: parkedChanges,
       scope: workflowScope,
       view: stepViews.get('process'),
       requireReason: true,
@@ -2239,6 +2304,47 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       setDrafts((entries) =>
         entries.map((entry) => (entry.id === draft.id ? { ...entry, ...changes } : entry)),
       );
+    const commitChanges = async (changes) => {
+      const current = localRef.current;
+      if (
+        !canPersistLocal.current ||
+        current.selected !== draft.id ||
+        readEpoch !== generation.current
+      )
+        throw Error('评估版本已切换，请重新核对调整。');
+      const merge = (state) => ({
+        ...state,
+        drafts: state.drafts.map((entry) =>
+          entry.id === draft.id ? { ...entry, ...changes } : entry,
+        ),
+      });
+      let encoded;
+      try {
+        encoded = encodeLocalDrafts(merge(current).drafts, current.selected);
+      } catch {
+        throw Error('调整内容不符合本地版本要求，请检查输入后重试。');
+      }
+      setCommitting(true);
+      try {
+        await view.commitMpsDrafts(encoded);
+        if (
+          !canPersistLocal.current ||
+          readEpoch !== generation.current ||
+          localRef.current.selected !== draft.id
+        )
+          throw Error('评估版本已切换，请核对原版本的保存结果。');
+        const latest = localRef.current;
+        const next = merge(latest);
+        if (current !== latest) saveLocal(next);
+        else {
+          localRef.current = next;
+          setLocalState(next);
+          setRetentionError('');
+        }
+      } finally {
+        setCommitting(false);
+      }
+    };
     const updateSourceInputs = (changes) => {
       if (generation.current === readEpoch) update(changes);
     };
@@ -2288,7 +2394,13 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       return () => clearTimeout(timer);
     }, [refreshNotice]);
     refreshPage.current = () => {
-      if (adjusting || refreshing || refreshInProgress.current) return;
+      if (
+        adjusting ||
+        (step === 'process' && processBatch.active) ||
+        refreshing ||
+        refreshInProgress.current
+      )
+        return;
       if (['capacity', 'report'].includes(step)) {
         const resultAvailable =
           evaluation?.draft.id === draft.id && evaluation.scopeGeneration === scopeGeneration;
@@ -2572,6 +2684,14 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         [draft.products, draft.productsRead, draft.month, draft.history, draft.historyYears],
       ),
     };
+    const oldCategories = useOldCategories(
+      react,
+      governedCheck &&
+        businessReadsReady &&
+        Object.values(sourceSelections).some(({ rows }) => rows.length),
+      JSON.stringify([relationScope, readAttempts.basic]),
+      readAttempts.basic ? null : currentRelations?.sources?.transfers,
+    );
     const productViews = react.useMemo(
       () =>
         productProjections(
@@ -2717,7 +2837,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                   draft.forecastRead?.status === 'ready') &&
                 rows.some((row) => row[column] !== '') &&
                 (draft[type + 'Source'] !== 'business' || rows.every((row) => row[column] !== ''))
-                  ? quantity(rows, column)
+                  ? sourcePieces(rows, column)
                   : null,
               metadata: draft[type + 'Metadata'] ?? null,
               read: draft[type + 'Read'] ?? null,
@@ -2849,7 +2969,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         h(
           'p',
           {},
-          '评估版本、导入数据、约束与调整自动保存在本机。同一账号新建对话后，可以继续使用这些版本。业务数据按来源重新读取。',
+          '表格调整先预览，点击“保存调整”后才写入本地版本。评估版本和已导入的数据保存在本机。同一账号新建对话后，可以继续使用这些版本。业务数据按来源重新读取。',
         ),
         h(
           'p',
@@ -2888,6 +3008,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       'div',
       {
         className: 'dc-page',
+        inert: committing || undefined,
         hidden: !active,
         role: hasWorkflowFilters || step === 'ship' ? 'region' : undefined,
         'aria-label': hasWorkflowFilters ? pageTitle : step === 'ship' ? '发货本地核对' : undefined,
@@ -3093,6 +3214,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                   loadingFixedWidth: true,
                   disabled:
                     adjusting ||
+                    (step === 'process' && processBatch.active) ||
                     refreshingStep !== null ||
                     (!hasMpsSource() && !['capacity', 'report'].includes(step)),
                   onClick: () => {
@@ -3124,6 +3246,19 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             'section',
             { id: helpId, className: 'dc-page-help', hidden: !helpOpen, 'aria-label': '页面说明' },
             pageHelpContent,
+          ),
+        parkedChanges &&
+          h(
+            'p',
+            { role: 'status', className: 'dc-card-note' },
+            '其他评估版本还有未保存的第三步调整，请在关闭页面前切回处理。',
+          ),
+        processBatch.pendingCount > 0 &&
+          !adjusting &&
+          h(
+            'p',
+            { role: 'status', className: 'dc-card-note' },
+            '第三步调整尚未保存。切换步骤或版本会保留本次输入，关闭页面前请先保存。',
           ),
         adjusting &&
           h(
@@ -3313,6 +3448,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         { hidden: step !== 'ship' },
         h(Shipment, {
           selectedCategories,
+          commitChanges,
           key: `${draft.id}-${generation.current}`,
           scopeGeneration: generation,
           draft,
@@ -3359,6 +3495,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
             selectedCategories,
             stepViews,
             processBatch,
+            commitChanges,
             demandInputsReading,
             preparingEvaluationSources:
               workflowReadsEnabled &&
@@ -3921,6 +4058,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
               type,
               draft,
               selection: sourceSelections[type],
+              oldCategories,
               read,
               sync,
               update,

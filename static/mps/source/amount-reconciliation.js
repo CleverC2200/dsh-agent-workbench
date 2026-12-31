@@ -47,6 +47,7 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
   const sources = ready
     ? amounts.rows.filter((row) => row['月份'] === month && !excludedCodes.has(row['产品编码']))
     : [];
+  const catalogMonth = (draft.productReadPeriod ?? draft.productPeriod)?.adoptedMonth;
   const products = draft.products ?? [];
   const matchProduct = createSourceProductMatcher(products);
   const productsByCode = new Map();
@@ -56,7 +57,7 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
     productsByCode.get(code).push(product);
   }
   const classified = (row) => {
-    const match = matchProduct(row['产品编码']);
+    const match = matchProduct(row['产品编码'], row['基地']);
     const matches = (productsByCode.get(match.currentCode) ?? []).filter(
       (product) => !product['基地'] || product['基地'] === row['基地'],
     );
@@ -169,6 +170,7 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
       : '';
     const unpaired = plans.filter(unmatched);
     const missingDemand = unpaired.length;
+    const missingCodes = new Set(unpaired.map((row) => row['产品编码']).filter(Boolean)).size;
     const unmatchedFinal = sumSourceAmounts(unpaired, '最终计划金额');
     const zeroFinal = unpaired.filter(
       (row) => !missing(row['最终计划金额']) && new Money(row['最终计划金额']).isZero(),
@@ -180,7 +182,11 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
         const code = row['产品编码'];
         if (unmatched(row)) {
           if (!row['基地']) reasons.push('缺基地');
-          if (!row.currentCode) reasons.push(oldHint(code, row['基地']) || '编码不在当前产品池');
+          if (!row.currentCode)
+            reasons.push(
+              oldHint(code, row['基地']) ||
+                (row['基地'] ? '编码不在当前基地产品池' : '编码不在当前产品池'),
+            );
           else if (row.category === '未归类') reasons.push('大类未确定');
           reasons.push('无同范围需求，请核对基地和编码');
         }
@@ -236,6 +242,8 @@ export function reconcileDemandAmounts(draft, result, rows, filters = {}) {
           missingPrice ? `缺价${missingPrice}项` : '',
           missingQuantity ? `缺量${missingQuantity}项` : '',
           missingDemand ? `源金额${missingDemand}条无同范围需求` : '',
+          missingCodes ? `涉及${missingCodes}个SKU` : '',
+          missingDemand && catalogMonth ? `产品清单采用${catalogMonth}` : '',
           !ready ? '同月提报金额待补' : '',
           initial.missing ? `月初金额缺${initial.missing}条` : '',
           final.missing ? `最终金额缺${final.missing}条` : '',

@@ -4,6 +4,7 @@ const pageSize = 25;
 
 export function renderTableFooter(h, columns, footer) {
   if (!footer) return null;
+  if (footer.render) return h('tfoot', null, footer.render(columns));
   return h(
     'tfoot',
     null,

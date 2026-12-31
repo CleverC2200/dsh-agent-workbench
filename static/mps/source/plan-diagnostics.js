@@ -273,6 +273,17 @@ export function attachPlanReport(
         weightFields,
         '优先补齐最新产品清单的同基地SKU净重、重量单位和计量单位；无该基地SKU记录时核对旧来源渠道系数及已有经确认的吨/件；标准日产件数不能替代吨/件',
       );
+    if (row.oemReason || row.oemRequest > 0)
+      add(
+        row.oemReason ? 'OEM来源待核' : 'OEM供给待确认',
+        row.oemReason || '自产及可用调拨后的净缺口已转OEM需求，尚未确认外部到货',
+        'ai_db.agents_dim_transfer_direction_mi / ai_db.agents_dim_production_line_sku_capacity_mi',
+        'series / transfer_tag / material_code / belong_base / workshop / tunnel_no',
+        row.oemReason
+          ? '核对供给系列、自产承接、ODM归属及约束'
+          : '核对OEM供方能力、收货路径及实际到货，未确认前保留缺口',
+        false,
+      );
     if (row.supplyMode === 'odm') {
       row.odmBasis =
         '默认估算，按有效需求、目标期末库存与可用期初库存的净缺口计划到货；尚未验证供方真实能力、交期和实际到货';

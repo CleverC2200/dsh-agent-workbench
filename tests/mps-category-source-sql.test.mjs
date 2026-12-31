@@ -63,3 +63,35 @@ test('category source SQL retains base SKU grain and rebuilds complete base fisc
   assert.equal(conflicted.dimension_act_dl_qty, null);
   assert.equal(conflicted.base_fiscal_act_dl_qty, null);
 });
+
+test('财年参考只取已过月份的全产品及原生大类，保留未归属量并拒绝同码重复', (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(`CREATE TABLE agents_scm_base_dimension_delivery_mi (
+    dimension_type TEXT, stat_month TEXT, belong_base TEXT, dimension_value TEXT,
+    fiscal_year TEXT, dimension_act_dl_qty INTEGER
+  );
+  INSERT INTO agents_scm_base_dimension_delivery_mi VALUES
+    ('基地+产品','202203','郑州','old','21财年',100),
+    ('基地+产品','202204','郑州','old','21财年',0),
+    ('基地+产品','202611',NULL,'old','26财年',23),
+    ('基地+产品','202611',NULL,'new','26财年',-2),
+    ('基地+大类','202611',NULL,'粽子','26财年',21),
+    ('基地+系列','202611',NULL,'系列','26财年',21),
+    ('基地+产品','202612','郑州','A','26财年',1);`);
+  const query = (name) => db.prepare(config.queries['fiscal-reference.' + name].request.sql);
+  const detail = () => query('detail').all({ gea_p1: '202612', gea_p98: 5000, gea_p99: 0 });
+  assert.equal(query('count').get({ gea_p1: '202612' }).total, 3);
+  assert.deepEqual(
+    detail().map((row) => [row.stat_month, row.belong_base, row.category, row.quantity]),
+    [
+      ['202204', '郑州', '全部产品', 0],
+      ['202611', null, '全部产品', 21],
+      ['202611', null, '粽子', 21],
+    ],
+  );
+  db.exec(
+    "INSERT INTO agents_scm_base_dimension_delivery_mi VALUES ('基地+产品','202611',NULL,' old ','26财年',23)",
+  );
+  assert.equal(detail()[1].quantity, null);
+});
