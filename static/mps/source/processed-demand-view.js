@@ -1,10 +1,4 @@
-import {
-  materialGroupNames,
-  productCells,
-  productHeaders,
-  productTree,
-  productWidth,
-} from './product-hierarchy.js';
+import { materialGroupNames, productTree, skuHierarchy } from './product-hierarchy.js';
 import { factoryShipmentScope, factoryShipmentTotals } from './processed-actual.js';
 import { historyMonthOffset } from './category-history-periods.js';
 import { createMpsQueryClient, cancelOnSourceReset, readFailureText } from './mps-read.js';
@@ -359,7 +353,6 @@ export function createProcessedDemand(
             'aria-label': '加工后的需求明细',
             style: {
               '--wf-demand-metric-columns': metrics,
-              '--wf-product-width': productWidth + 'px',
             },
           },
           children,
@@ -980,7 +973,7 @@ export function createProcessedDemand(
       if (entry.kind === 'base-group' || entry.kind === 'national-group') {
         return `物料组 · ${[entry.group || '物料组缺失', entry.groupName].filter(Boolean).join(' ')}`;
       }
-      return `SKU · ${entry.code} ${entry.name}`;
+      return `SKU · ${entry.code} ${entry.name || '产品名称未提供'}`;
     };
     const detailColumns = [
       hierarchy === 'national'
@@ -1102,6 +1095,7 @@ export function createProcessedDemand(
               : h(
                   'span',
                   { className: 'wf-demand-leaf' },
+                  skuHierarchy(h, product),
                   h(createTablePresentation(react).Tag, { row: entry, participants: data.full }),
                   h('span', null, name),
                   processRow &&
@@ -1125,7 +1119,6 @@ export function createProcessedDemand(
             { className: 'wf-demand-reason' },
             editable && h(RowReason, { batch, row: key, label: label(entry) }),
           ),
-        ...productCells(h, product),
         ...budgetCells(entryBudget(entry)).map((value, index) =>
           h('td', { key: budgetColumns[index] }, value),
         ),
@@ -1192,7 +1185,6 @@ export function createProcessedDemand(
         { key: 'scope-total', className: 'wf-demand-row wf-demand-total' },
         h('th', { scope: 'row' }, scopeLabel),
         batch.active && h('td', { className: 'wf-demand-reason' }),
-        ...productCells(h),
         ...budgetCells(scopeLabel === '全国合计' ? (budget ?? null) : undefined).map(
           (value, index) => h('td', { key: budgetColumns[index] }, value),
         ),
@@ -1432,7 +1424,6 @@ export function createProcessedDemand(
           null,
           h('th', { scope: 'col' }, detailColumns[0]),
           batch.active && h('th', { scope: 'col', className: 'wf-demand-reason' }, '调整原因'),
-          ...productHeaders(h),
           detailColumns
             .slice(1)
             .map((column) => h('th', { key: column, scope: 'col' }, budgetHeader(column))),

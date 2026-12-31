@@ -20,6 +20,7 @@ function list(title, rows, line) {
 
 export function downloadReport({
   board,
+  externalGroups = [],
   draft,
   stamp,
   status,
@@ -40,6 +41,16 @@ export function downloadReport({
   const quantity = (value) => {
     return value == null ? '—' : pieces.format(value);
   };
+  const externalDetails = externalGroups
+    .map((group) =>
+      list(group.label, group.items, (item) =>
+        Object.entries(item)
+          .filter(([, value]) => value != null && value !== '')
+          .map(([label, value]) => label + ' ' + value)
+          .join('　'),
+      ),
+    )
+    .join('');
   const title = escape(draft.month + ' 产销存与产能缺口 · ' + draft.name);
   const identity = (row) =>
     [row.month, row.base, row.category ?? row.productCategory, row.code, row.name]
@@ -72,6 +83,7 @@ article{background:white;padding:16px;margin:16px 0;border-radius:12px}
 </style></head><body><h1>${title}</h1>
 <p>${escape(stamp)} · ${escape(status)} · 整轮已评估 ${escape(plan.summary.evaluatedRows)}/${escape(plan.summary.totalRows)} 个单品月份${plan.partial ? ' · 待定单品已排除，完整范围总量未知' : ''}</p>
 ${board.outerHTML}
+${externalDetails ? '<article><h2>外供需求明细</h2>' + externalDetails + '</article>' : ''}
 <article><h2>滚动主计划与产销存 · 件</h2>
 ${list('基地 SKU 明细', reportRows, (row) => [identity(row), ...columns.map(({ label, read }) => label + ' ' + quantity(read(row))), reportStatus(row)].join('　'))}
 </article>

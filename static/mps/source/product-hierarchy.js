@@ -1,26 +1,8 @@
 import { canonicalBaseName } from './relations.js';
 
-export const productColumns = [
-  ['category', '产品大类', 84],
-  ['group', '物料组编码', 100],
-  ['groupName', '物料组名称', 152],
-  ['code', '物料编码', 100],
-  ['name', 'SAP品名', 192],
-];
-
-export const productWidth = productColumns.reduce((sum, [, , width]) => sum + width, 0);
-
-export function productHeaders(h) {
-  return productColumns.map(([key, label, width]) =>
-    h('th', { key, scope: 'col', className: 'mps-product-field', style: { width } }, label),
-  );
-}
-
-export function productCells(h, row) {
-  return productColumns.map(([key]) => {
-    const missing = key === 'groupName' && row?.group ? '名称未提供' : '';
-    return h('td', { key, className: 'mps-product-field' }, row?.[key] || missing);
-  });
+export function skuHierarchy(h, { category, group, groupName }) {
+  const materialGroup = group ? `${group} · ${groupName || '名称未提供'}` : '物料组未提供';
+  return h('span', { className: 'mps-sku-path' }, `${category || '大类未提供'} / ${materialGroup}`);
 }
 
 export function materialGroupNames(products) {

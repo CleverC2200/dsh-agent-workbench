@@ -699,7 +699,7 @@ test('batched plan loading and separate fiscal-year failure or partial emptiness
   await assessment(frame, '2027-06');
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   const processed = frame.getByRole('table', { name: '加工后的需求明细', exact: true });
-  const totals = processed.locator('tbody tr').first().locator('td:not(.mps-product-field)');
+  const totals = processed.locator('tbody tr').first().locator('td');
   const julyPlan = totals.nth(3);
   const julyDemand = totals.nth(4);
   await frame.getByText('来源诊断与缺项清单', { exact: true }).click();

@@ -1,11 +1,4 @@
-import {
-  materialGroupNames,
-  productCells,
-  productColumns,
-  productHeaders,
-  productTree,
-  productWidth,
-} from './product-hierarchy.js';
+import { materialGroupNames, productTree, skuHierarchy } from './product-hierarchy.js';
 import { displayMonth } from './month-display.js';
 import { downloadWorkbook } from './workbook.js';
 import {
@@ -71,15 +64,13 @@ const shipmentColumnGroups = [
 const fields = shipmentColumnGroups.flatMap(([, columns]) => columns);
 const keyFields = ['shipped', 'fin', 'end'];
 const shipmentBranch = (scope, category) => JSON.stringify([scope, category]);
-const productGroup = ['产品信息', productColumns];
-const fullColumnGroups = [productGroup, ...shipmentColumnGroups];
 const compactColumnGroups = [
   ['关键数量', keyFields],
-  productGroup,
   ...shipmentColumnGroups
     .map(([label, columns]) => [label, columns.filter((field) => !keyFields.includes(field))])
     .filter(([, columns]) => columns.length),
 ];
+const compactFields = compactColumnGroups.flatMap(([, columns]) => columns);
 const names = [
   '月初 1 号库存',
   '调入计划',
@@ -644,7 +635,8 @@ export function createShipment(
     const issueReportRef = react.useRef(null);
     const shipmentTableRef = react.useRef(null);
     const [compact, setCompact] = react.useState(false);
-    const visibleGroups = compact ? compactColumnGroups : fullColumnGroups;
+    const visibleGroups = compact ? compactColumnGroups : shipmentColumnGroups;
+    const visibleFields = compact ? compactFields : fields;
     const groupName = react.useMemo(() => materialGroupNames(draft.products), [draft.products]);
     react.useLayoutEffect(() => {
       const container = shipmentTableRef.current;
@@ -1861,7 +1853,7 @@ export function createShipment(
           h('small', { className: 'sp-missing-count' }, `${national.missingCounts[field]} 项待定`),
       );
     };
-    const renderRow = (row, who, label, className, product) =>
+    const renderRow = (row, who, label, className) =>
       h(
         'tr',
         {
@@ -1873,11 +1865,7 @@ export function createShipment(
             : {}),
         },
         h('th', { scope: 'row' }, label),
-        ...visibleGroups.flatMap(([, columns]) =>
-          columns === productColumns
-            ? productCells(h, product)
-            : columns.map((field) => numberCell(row, field, who)),
-        ),
+        ...visibleFields.map((field) => numberCell(row, field, who)),
       );
     const toggleLabel = (id, who, label, count, group) => {
       const open = tree.expanded(id, group);
@@ -1916,10 +1904,15 @@ export function createShipment(
       row.name
         ? `${row.name}${row.nameSource === '发货输入' ? '（来源：发货输入）' : ''}`
         : '产品名称未提供';
-    const skuLabel = (row) =>
-      h(
+    const skuLabel = (row, scope) => {
+      const materialGroupName = row.children
+        ? shipmentGroupName(row.children, scope)
+        : (row.groupName ?? groupName(row));
+      const name = row.children ? [...new Set(row.children.map(skuName))].join('；') : skuName(row);
+      return h(
         react.Fragment,
         {},
+        skuHierarchy(h, { category: row.category, group: row.group, groupName: materialGroupName }),
         h(
           'span',
           { className: 'sp-code' },
@@ -1929,13 +1922,14 @@ export function createShipment(
           'span',
           {
             className: 'sp-product-name',
-            title: [row.name, row.category, row.series, row.group, row.groupName]
+            title: [name, row.category, row.series, row.group, materialGroupName]
               .filter(Boolean)
               .join(' · '),
           },
-          skuName(row),
+          name,
         ),
       );
+    };
     const shipmentGroupName = (children, scope) => {
       const { category, group } = children[0];
       if (!group) return '';
@@ -1989,11 +1983,6 @@ export function createShipment(
                     nextPath[1],
                   ),
                   `sp-level-${nextPath.length}`,
-                  {
-                    category: nextPath[0],
-                    group: nextPath[1],
-                    groupName: materialGroupName,
-                  },
                 ),
           );
           renderHierarchy(group, scope, nextPath, rows, exportLevels);
@@ -2026,15 +2015,7 @@ export function createShipment(
       }
       levelRows.push(
         ...children.map((row) =>
-          renderRow(row, `${scope} ${row.code}`, skuLabel(row), 'sp-sku', {
-            category: row.category,
-            group: row.group,
-            groupName: row.children
-              ? shipmentGroupName(row.children, scope)
-              : (row.groupName ?? groupName(row)),
-            code: row.code,
-            name: row.children ? [...new Set(row.children.map(skuName))].join('；') : skuName(row),
-          }),
+          renderRow(row, `${scope} ${row.code}`, skuLabel(row, scope), 'sp-sku'),
         ),
       );
     };
@@ -2720,28 +2701,17 @@ export function createShipment(
               h(
                 'colgroup',
                 { key: label },
-                ...(columns === productColumns
-                  ? columns.map(([key, , width]) =>
-                      h('col', {
-                        key,
-                        style: {
-                          width: compact
-                            ? width
-                            : `min(${width}px, var(--sp-product-space) * ${width} / ${productWidth})`,
-                        },
-                      }),
-                    )
-                  : columns.map((field) =>
-                      h('col', {
-                        key: field,
-                        style: {
-                          width:
-                            compact && keyFields.includes(field)
-                              ? 'var(--sp-key-column-width)'
-                              : 'var(--sp-metric-width)',
-                        },
-                      }),
-                    )),
+                ...columns.map((field) =>
+                  h('col', {
+                    key: field,
+                    style: {
+                      width:
+                        compact && keyFields.includes(field)
+                          ? 'var(--sp-key-column-width)'
+                          : 'var(--sp-metric-width)',
+                    },
+                  }),
+                ),
               ),
             ),
             h(
@@ -2762,28 +2732,24 @@ export function createShipment(
               h(
                 'tr',
                 {},
-                ...visibleGroups.flatMap(([, columns]) =>
-                  columns === productColumns
-                    ? productHeaders(h)
-                    : columns.map((field) => {
-                        const name = names[fields.indexOf(field)];
-                        const editable = field === 'fin' || field === 'remaining';
-                        return h(
-                          'th',
-                          { key: field, scope: 'col' },
-                          editable
-                            ? h(
-                                'button',
-                                {
-                                  className: 'sp-column-formula',
-                                  onClick: () => explain(national, field, '全国合计'),
-                                },
-                                name,
-                              )
-                            : name,
-                        );
-                      }),
-                ),
+                ...visibleFields.map((field) => {
+                  const name = names[fields.indexOf(field)];
+                  const editable = field === 'fin' || field === 'remaining';
+                  return h(
+                    'th',
+                    { key: field, scope: 'col' },
+                    editable
+                      ? h(
+                          'button',
+                          {
+                            className: 'sp-column-formula',
+                            onClick: () => explain(national, field, '全国合计'),
+                          },
+                          name,
+                        )
+                      : name,
+                  );
+                }),
               ),
             ),
             h(

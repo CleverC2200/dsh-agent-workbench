@@ -227,8 +227,8 @@ test('monthly budget fills the national category, material group and SKU rows wh
   await openProcess(frame);
   const summary = frame.getByRole('table', { name: '大类需求总表', exact: true });
   const detail = frame.getByRole('table', { name: '加工后的需求明细', exact: true });
-  const budgets = (row) => row.locator('td:not(.mps-product-field), th').nth(1);
-  const rates = (row) => row.locator('td:not(.mps-product-field), th').nth(2);
+  const budgets = (row) => row.locator('td, th').nth(1);
+  const rates = (row) => row.locator('td, th').nth(2);
   const row = (table, label) => table.locator('tbody tr').filter({ hasText: label });
   await expect(budgets(row(summary, /^全国/))).toHaveText('350.00');
   await expect(rates(row(summary, /^全国/))).toHaveText('42.86%');

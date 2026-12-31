@@ -2629,6 +2629,7 @@ test('第七步看板与离线 HTML 共用月份、基地、大类和搜索范�
   await expect(offline.locator('script,iframe,link,img')).toHaveCount(0);
   assert.equal(await offline.locator('.mps-board').textContent(), await board.textContent());
   await expect(offline.locator('article').first().locator('li')).toHaveCount(2);
+  await expect(offline.getByRole('heading', { name: '外供需求明细' })).toHaveCount(0);
   await expect(offline.locator('article').last()).toContainText('问题分类与补充清单');
   await expect(offline.locator('body')).not.toContainText('2027-02');
   await offline.locator('.board-dist').last().locator('summary').first().click();

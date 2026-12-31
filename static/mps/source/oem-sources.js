@@ -1,5 +1,16 @@
 const clean = (value) => (typeof value === 'string' ? value.trim() : '');
 
+export function oemSeries(row) {
+  const series = clean(row.series).normalize('NFKC').replace(/\s+/g, '').toUpperCase();
+  return series.startsWith('自产+OEM')
+    ? 'dual'
+    : series.startsWith('OEM')
+      ? 'oem'
+      : series
+        ? 'other'
+        : null;
+}
+
 export function oemCapacity(row) {
   return (
     clean(row.belong_base) === 'OEM' ||
@@ -18,10 +29,8 @@ export function resolveOemSources(snapshot, capacities, odmCodes) {
     kinds.get(code).add(kind);
   }
   for (const row of snapshot.rows) {
-    const series = clean(row.series);
-    if (series.startsWith('自产+OEM')) record(row, 'dual');
-    else if (series.startsWith('OEM')) record(row, 'oem');
-    else if (series) record(row, 'other');
+    const kind = oemSeries(row);
+    if (kind) record(row, kind);
   }
   for (const row of capacities) {
     if (oemCapacity(row)) record(row, 'capacity');

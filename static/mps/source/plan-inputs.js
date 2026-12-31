@@ -97,7 +97,7 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
     ].filter(Boolean),
   );
   const catalogPeriods = new Set(
-    (sources?.products ?? []).map((row) => text(row.stat_period)).filter(Boolean),
+    (sources?.products ?? []).map((row) => text(row.stat_period).slice(0, 7)).filter(Boolean),
   );
   const oemCatalogMonth =
     catalogPeriods.size === 1

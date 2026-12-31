@@ -1226,9 +1226,8 @@
   white-space: nowrap;
 }
 .sp-table {
-  --sp-row-header-width: clamp(168px, 22cqi, 260px);
+  --sp-row-header-width: clamp(208px, 24cqi, 296px);
   --sp-metric-width: 100px;
-  --sp-product-space: calc(100cqi - var(--sp-row-header-width) - 2 * var(--sp-metric-width));
   width: 1092px;
   table-layout: fixed;
   font-size: 12.6px;
@@ -1349,8 +1348,23 @@
   font-size: 12px;
   font-weight: 400;
 }
+.mps-sku-path {
+  display: block;
+  margin-block-end: 3px;
+  color: var(--workbench-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sp-code .mps-sku-identity {
+  flex-wrap: wrap;
+  white-space: normal;
+}
 .sp-code {
   display: inline-block;
+  max-inline-size: 100%;
   font-weight: 500;
 }
 .sp-product-name {
