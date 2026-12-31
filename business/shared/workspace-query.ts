@@ -32,7 +32,7 @@ export async function readWorkspaceQuery(
   const client = createAgentQueries(config, options.execute, {
     retryHeadlineTransport: productionHeadline || input.headline === 'sales',
   });
-  if (name === 'stock' && input.latestInventory && options.allowPreviousStock && !input.base) {
+  if (name === 'stock' && input.latestInventory && options.allowPreviousStock) {
     const batchId = 'overview.inventory-batch';
     const stockId = 'overview.current-stock';
     const batch = parseDailySummarySnapshot(
@@ -58,6 +58,8 @@ export async function readWorkspaceQuery(
       {
         summary_batch_id: batch.batchId,
         month: batch.targetMonth,
+        bases_enabled: Boolean(input.base),
+        bases: input.base ? [input.base] : [''],
         stock_date: batch.stockDate,
         stock_month: batch.stockDate.slice(0, 7) + '-01',
         inventory_version: batch.defaultInventoryVersion,

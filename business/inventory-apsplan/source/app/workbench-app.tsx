@@ -117,7 +117,7 @@ import {
 
 type MetricName = '作废率' | '改单率' | '订单满足率' | '准交率' | '可发货天数';
 type MetricSnapshot = Record<MetricName, number>;
-type MetricUnit = '%' | '天' | '万箱';
+type MetricUnit = '%' | '天' | '万箱' | '万件';
 type OverviewMetricName =
   | '销售预算达成率'
   | '销售提报准确率'
@@ -503,7 +503,7 @@ const demoOverviewMetricMeta: Array<{
   },
   {
     name: '库存量',
-    unit: '万箱',
+    unit: '万件',
     target: null,
     targetText: '无目标',
     lowerBetter: false,
@@ -1536,7 +1536,8 @@ function demoBaseCategoryProductItems(categoryName: string): BaseProductItem[] {
 
 function productionMetricDisplay(name: ProductionDrillMetricName, value: number) {
   if (!Number.isFinite(value)) return '-';
-  if (name === '库存量' || name === '订单缺货量') return `${formatNumber(value, 2)}万箱`;
+  if (name === '库存量') return `${formatNumber(value, 2)}万件`;
+  if (name === '订单缺货量') return `${formatNumber(value, 2)}万箱`;
   if (name === '可发货天数') return `${formatNumber(value, 1)}天`;
   return `${formatNumber(value, 2)}%`;
 }
@@ -1682,12 +1683,12 @@ function matrixClass(value: number, mode: MatrixMode) {
 
 const matrixListMeta: Record<
   MatrixMode,
-  { label: string; target: string; unit: '%' | '天' | '万箱' }
+  { label: string; target: string; unit: '%' | '天' | '万箱' | '万件' }
 > = {
   rate: { label: '订单满足率', target: '> 95%', unit: '%' },
   stock: { label: '可发货天数', target: '8–12天（不含边界）', unit: '天' },
   plan: { label: '生产计划达成率', target: '> 99%', unit: '%' },
-  inventory: { label: '库存量', target: '无目标', unit: '万箱' },
+  inventory: { label: '库存量', target: '无目标', unit: '万件' },
   delivery: { label: '准交率', target: '> 98.5%', unit: '%' },
   change: { label: '改单率', target: '< 2%', unit: '%' },
   void: { label: '作废率', target: '< 6%', unit: '%' },
@@ -2858,13 +2859,13 @@ function IntelligentWorkbenchPage({
     {
       name: '库存量',
       value: '86.40',
-      unit: '万箱',
+      unit: '万件',
       statistic: '快照指标',
       period: '最新快照 · 截至2026.08.30',
-      previous: '90.20万箱',
-      same: '94.60万箱',
-      delta: '-3.80万箱',
-      yoy: '-8.20万箱',
+      previous: '90.20万件',
+      same: '94.60万件',
+      delta: '-3.80万件',
+      yoy: '-8.20万件',
       target: '无目标',
       gap: '数量观察项',
       status: '无目标',
@@ -3021,7 +3022,7 @@ function IntelligentWorkbenchPage({
         item.name === '库存量'
           ? stockTarget === null
             ? '目标待核实'
-            : `目标 ${formatNumber(stockTarget)}万箱`
+            : `目标 ${formatNumber(stockTarget)}万件${incompleteTarget ? '（部分目标缺失）' : ''}`
           : progress
             ? `时间进度 ${formatNumber(progress.target)}%`
             : hasTarget
@@ -3031,9 +3032,7 @@ function IntelligentWorkbenchPage({
         item.name === '库存量'
           ? stockTarget === null || !present
             ? '目标或库存缺数'
-            : incompleteTarget
-              ? '部分目标缺失'
-              : `差额 ${delta(value! - stockTarget)}`
+            : `差额 ${delta(value! - stockTarget)}`
           : progress
             ? `较时间进度 ${formatNumber(progress.gap)}pp`
             : hasTarget && present
@@ -4362,7 +4361,7 @@ function DigitalHumanWorkbenchPage({
     },
     {
       name: '库存量',
-      value: '86.40万箱',
+      value: '86.40万件',
       detail: '截至 2026.08.30 · 快照指标',
       status: '数量观察',
       tone: 'neutral',
