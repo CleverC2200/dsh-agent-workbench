@@ -87,7 +87,7 @@ root.render(<Main/>);if(!window.testIndependentView)window.bind('session-1');
   write: false,
   format: 'iife',
   platform: 'browser',
-  loader: { '.png': 'dataurl', '.css': 'text' },
+  loader: { '.png': 'dataurl', '.css': 'text', '.module.css': 'text' },
 });
 
 const html = `<input id="filter"><div style="height:2000px">Original table</div><script>

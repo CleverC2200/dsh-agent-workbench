@@ -21,7 +21,7 @@ const { outputFiles } = await build({
       '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
     react: resolve(process.env.DSH_TEST_TOOLS ?? '.', 'node_modules/react'),
   },
-  loader: { '.png': 'dataurl', '.css': 'text' },
+  loader: { '.png': 'dataurl', '.css': 'text', '.module.css': 'text' },
 });
 const module = { exports: {} };
 new Function('module', 'exports', 'require', outputFiles[0].text)(module, module.exports, require);

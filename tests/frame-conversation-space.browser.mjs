@@ -48,7 +48,7 @@ const bundle = await build({
       '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
     react: resolve('node_modules/react'),
   },
-  loader: { '.png': 'dataurl', '.css': 'text' },
+  loader: { '.png': 'dataurl', '.css': 'text', '.module.css': 'text' },
   plugins: [
     {
       name: 'official-css-modules',

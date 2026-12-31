@@ -24,7 +24,7 @@ const bundle = await build({
   format: 'cjs',
   platform: 'node',
   external: ['react', 'react/jsx-runtime', 'react-dom'],
-  loader: { '.png': 'dataurl', '.css': 'text' },
+  loader: { '.png': 'dataurl', '.css': 'text', '.module.css': 'text' },
 });
 const module = { exports: {} };
 new Function('module', 'exports', 'require', bundle.outputFiles[0].text)(

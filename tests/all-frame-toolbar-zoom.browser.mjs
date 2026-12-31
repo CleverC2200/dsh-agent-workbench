@@ -25,7 +25,7 @@ const bundle = await build({
   bundle: true,
   write: false,
   platform: 'browser',
-  loader: { '.png': 'dataurl', '.css': 'text' },
+  loader: { '.png': 'dataurl', '.css': 'text', '.module.css': 'text' },
 });
 async function documentFixture(t, pageId = 'business') {
   const browser = await chromium.launch({

@@ -952,8 +952,9 @@ async function publicMpsContext(t, page) {
     bindPrompt: () => ({ commit() {}, [Symbol.dispose]() {} }),
     retirePrompt() {},
   });
-  new SessionController(ctx, { nativeOpen: false });
+  new SessionController(ctx, {});
   await ctx.plugin(Tools);
+  await ctx.plugin(await import(official('packages/core/tool-registry-native/lib/index.js')));
   await ctx.plugin(Agents);
   await ctx.plugin(Loop, { agents: [] });
   for (const value of [
@@ -1069,13 +1070,20 @@ async function publicMpsContext(t, page) {
   });
   const observed = new Map();
   return async (session = 'session-11111111-1111-4111-8111-111111111111', focus) => {
-    const result = await ctx.tools.execute({
-      callId: crypto.randomUUID(),
-      name: 'gea_page',
-      arguments: { action: 'context', ...(focus ? { focus } : {}) },
-      agent: agents.get(session),
-      signal: new AbortController().signal,
-    });
+    const result = await ctx.tools
+      .execute({
+        calls: [
+          {
+            type: 'tool-call',
+            id: crypto.randomUUID(),
+            name: 'gea_page',
+            arguments: JSON.stringify({ action: 'context', ...(focus ? { focus } : {}) }),
+          },
+        ],
+        agent: agents.get(session),
+        signal: new AbortController().signal,
+      })
+      .then((batch) => batch.results[0].result);
     const value = JSON.parse(result.value);
     const key = JSON.stringify([session, focus ?? '']);
     if (!value.unchanged) observed.set(key, value.context);

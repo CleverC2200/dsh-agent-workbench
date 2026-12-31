@@ -28,7 +28,7 @@ const bundle = await build({
   write: false,
   platform: 'browser',
   nodePaths: (process.env.WORKBENCH_BROWSER_NODE_PATH ?? '').split(delimiter).filter(Boolean),
-  loader: { '.png': 'dataurl', '.css': 'text' },
+  loader: { '.png': 'dataurl', '.css': 'text', '.module.css': 'text' },
 });
 async function documentFixture(t, pageId = 'business') {
   const browser = await chromium.launch({

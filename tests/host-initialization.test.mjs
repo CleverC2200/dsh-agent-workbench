@@ -101,6 +101,7 @@ test('Host initializes package resources in a Chinese path and serves the regist
   const tools = new Map();
   const context = {
     tools: {
+      guard: () => () => {},
       register(tool) {
         tools.set(tool.name, tool);
         return () => tools.delete(tool.name);

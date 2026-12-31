@@ -102,8 +102,14 @@ createRoot(document.getElementById('root')).render(createSlotRenderer().renderRo
     bundle: true,
     write: false,
     platform: 'browser',
-    loader: { '.png': 'dataurl', '.css': 'text' },
-    alias: { react: process.cwd() + '/node_modules/react' },
+    loader: { '.png': 'dataurl', '.css': 'text', '.module.css': 'text' },
+    alias: {
+      '@deepseek-ai/dsh-client-ui-primitives':
+        '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+      '@deepseek-ai/dsh-client-ui-primitives/client':
+        '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+      react: process.cwd() + '/node_modules/react',
+    },
   });
 
   const wire = await configuredWire(id),

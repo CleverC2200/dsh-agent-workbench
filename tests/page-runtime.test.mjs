@@ -86,8 +86,9 @@ async function mount(t, kind = 'html', viewOnly = false, enabled = true) {
     bindPrompt: () => ({ commit() {}, [Symbol.dispose]() {} }),
     retirePrompt() {},
   });
-  new SessionController(ctx, { nativeOpen: false });
+  new SessionController(ctx, {});
   await ctx.plugin(Tools);
+  await ctx.plugin(await import(official('packages/core/tool-registry-native/lib/index.js')));
   await ctx.plugin(Agents);
   await ctx.plugin(Loop, { agents: [] });
   const registerSession = async (id) => {
@@ -157,7 +158,15 @@ async function mount(t, kind = 'html', viewOnly = false, enabled = true) {
       ...input,
     });
   const execute = (name, args, signal = new AbortController().signal) =>
-    ctx.tools.execute({ callId: crypto.randomUUID(), name, arguments: args, agent, signal });
+    ctx.tools
+      .execute({
+        calls: [
+          { type: 'tool-call', id: crypto.randomUUID(), name, arguments: JSON.stringify(args) },
+        ],
+        agent,
+        signal,
+      })
+      .then((batch) => batch.results[0].result);
   const reference = async (input) => {
     const binding = await routes.get('/api/page-interaction/binding').fetch();
     const { generation } = await binding.json();

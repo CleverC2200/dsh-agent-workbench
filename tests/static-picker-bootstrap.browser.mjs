@@ -76,6 +76,7 @@ test('registered static HTML bootstraps the original picker and enables the actu
     },
     on: () => () => {},
     inject() {},
+    tools: { guard: () => () => {} },
     agents: { list: () => [] },
     connection: { fetch: { register: () => () => {} } },
   };

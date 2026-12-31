@@ -2134,7 +2134,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
           const id = nextMpsDraftId(new Set(restored.drafts.map((draft) => draft.id)));
           const blank = { ...makeDraft(id, defaultEvaluationMonth()), productPeriod: null };
           next = { drafts: [...restored.drafts, blank], selected: id };
-        } else if (snapshot.workspaceDraft === undefined && selectDefaultOnRestore.current) {
+        } else if (selectDefaultOnRestore.current) {
           next = selectEvaluationMonth(restored, defaultEvaluationMonth());
         }
         selectDefaultOnRestore.current = false;

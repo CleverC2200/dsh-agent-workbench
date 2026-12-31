@@ -38,7 +38,7 @@ const bundle = await build({
   platform: 'node',
   nodePaths: [resolve(process.env.DSH_TEST_TOOLS ?? '.', 'node_modules')],
   external: ['react', 'react/jsx-runtime', 'react-dom'],
-  loader: { '.png': 'dataurl', '.css': 'text' },
+  loader: { '.png': 'dataurl', '.css': 'text', '.module.css': 'text' },
   plugins: [
     {
       name: 'node-css-modules',
@@ -131,9 +131,21 @@ function fixture(
         entries.push({
           options,
           component:
-            options.name === 'settings.launcher'
-              ? (props) => React.createElement(component, { renderSlot: () => null, ...props })
-              : component,
+            options.name === 'sidebar'
+              ? (props) =>
+                  React.createElement(component, {
+                    useWorkspaces: (select) =>
+                      select(
+                        navigation?.workspaces?.list?.getSnapshot() ?? {
+                          phase: 'ready',
+                          items: [],
+                        },
+                      ),
+                    ...props,
+                  })
+              : options.name === 'settings.launcher'
+                ? (props) => React.createElement(component, { renderSlot: () => null, ...props })
+                : component,
         });
         return slotCore ? slotCore.register(options, component) : () => {};
       },
