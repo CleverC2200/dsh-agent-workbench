@@ -11,6 +11,7 @@ import {
   warningDetectionScopes,
   warningScopeError,
 } from '../../../shared/warning-metrics.mjs';
+import { checkThresholds, roleScopes, roleProfile } from '../../../shared/role-rules.mjs';
 import './role-warning.css';
 
 const catalog = warningMetricNames.map(warningMetricInfo);
@@ -18,6 +19,7 @@ const kinds = { 基地: 'product', 品类: 'product', 大区: 'region', 省区: 
 const metricRow = (name, dimension, saved) => ({
   metricName: name,
   dimension,
+  ...(saved?.thresholds ? { thresholds: saved.thresholds } : {}),
   scope: Object.fromEntries(
     dimension
       .split('*')
@@ -217,10 +219,18 @@ function RoleForm({
     reload(next);
   }
   const scopesFor = (m) =>
-    supported && !supported.includes(m.selectionName) ? [] : warningDetectionScopes(m);
+    supported && !supported.includes(m.selectionName)
+      ? []
+      : supported
+        ? roleScopes(m)
+        : warningDetectionScopes(m);
   const unavailableReason = (metric) => {
-    if (!warningDetectionScopes(metric).length) return warningScopeError(metric, '');
-    return scopesFor(metric).length ? '' : '暂未接入该指标取数核验';
+    if (!roleScopes(metric).length) return warningScopeError(metric, '');
+    if (scopesFor(metric).length) return '';
+    if (metric.recordId === 'core-v0.6-row-158') return '该项重复，请选择基地展望周转天数';
+    if (!roleProfile(metric) && metric.rulesStatus === 'unconfigured')
+      return '指标库未配置可执行的预警和严重判定规则';
+    return '暂未接入该指标取数核验';
   };
   const availableCount = catalog.filter((metric) => scopesFor(metric).length).length;
   const matches = catalog.filter(
@@ -267,12 +277,14 @@ function RoleForm({
     if (duplicate)
       return { id: field + '-existing', text: '该接收人已有角色预警，请修改原任务或更换接收人' };
     if (!rows.length) return { id: field, text: '请至少勾选一项检测指标' };
-    for (const { metricName: name, dimension, scope } of rows) {
+    for (const { metricName: name, dimension, scope, thresholds } of rows) {
       const axes = scopesFor(warningMetricInfo(name));
       if (!axes.length)
         return { id: field + name + '-remove', text: name + '暂不支持角色预警，请移除该指标' };
       if (!axes.includes(dimension))
         return { id: field + name + 'axis', text: '请为' + name + '选择预警维度' };
+      const limits = checkThresholds(warningMetricInfo(name), thresholds);
+      if (limits.error) return { id: field + name + limits.key, text: name + ' · ' + limits.error };
       for (const d of dimension.split('*')) {
         const allowed = options[kinds[d]];
         if (allowed === undefined) return { text: '正在加载' + d + '范围，请稍候' };
@@ -307,7 +319,14 @@ function RoleForm({
       kind: 'role',
       id: task?.id,
       recipient: person,
-      metrics: rows,
+      metrics: rows.map((row) =>
+        row.thresholds
+          ? {
+              ...row,
+              thresholds: checkThresholds(warningMetricInfo(row.metricName), row.thresholds).value,
+            }
+          : row,
+      ),
       schedule,
       frequency: label(schedule),
     });
@@ -442,9 +461,9 @@ function RoleForm({
                 {!scopesFor(info).length && <p>{unavailableReason(info)}</p>}
                 {[
                   ['指标定义', info.definition],
-                  ['计算公式', info.formula],
-                  ['预警维度', warningDetectionScopes(info).join('、')],
-                  ['指标度量规则', info.measureRules],
+                  ['计算公式', roleProfile(info)?.formula ?? info.formula],
+                  ['预警维度', roleScopes(info).join('、')],
+                  ['指标度量规则', roleProfile(info)?.rule ?? info.measureRules],
                   ['排除规则', info.exclusions],
                   ['来源', info.source],
                 ].map(([k, v]) =>
@@ -481,7 +500,9 @@ function RoleForm({
             {rows.map((row) => {
               const name = row.metricName;
               const replace = (m) => set(rows.map((x) => (x === row ? m : x)));
-              const scopes = scopesFor(warningMetricInfo(name));
+              const meta = warningMetricInfo(name);
+              const scopes = scopesFor(meta);
+              const profile = roleProfile(meta);
               return (
                 <div key={name} className="role-line rm-config-row">
                   <b>{name}</b>
@@ -499,7 +520,7 @@ function RoleForm({
                           aria-describedby={errorFor(field + name + 'axis')}
                           aria-invalid={!!errorFor(field + name + 'axis')}
                           value={scopes.includes(row.dimension) ? row.dimension : ''}
-                          onChange={(e) => replace(metricRow(name, e.target.value))}
+                          onChange={(e) => replace({ ...row, ...metricRow(name, e.target.value) })}
                         >
                           <option value="">请选择维度</option>
                           {scopes.map((s) => (
@@ -564,6 +585,45 @@ function RoleForm({
                   >
                     移除
                   </button>
+                  {profile?.custom && (
+                    <fieldset className="rw-limits">
+                      <legend className="rw-hidden">{name}阈值</legend>
+                      <span id={field + name + '-hint'}>
+                        {profile.absolute ? '按差额绝对值' : '按实际值'}，达到即触发，严重阈值须更高
+                      </span>
+                      {['warning', 'severe'].map((key) => {
+                        const id = field + name + key;
+                        const error = errorFor(id);
+                        return (
+                          <label key={key} htmlFor={id}>
+                            {key === 'warning' ? '预警' : '严重'} ≥
+                            <input
+                              id={id}
+                              name={id}
+                              type="number"
+                              min={profile.custom === '个' ? 1 : 0}
+                              max={profile.custom === '%' ? 100 : undefined}
+                              step={profile.custom === '个' ? 1 : 'any'}
+                              required
+                              inputMode={profile.custom === '个' ? 'numeric' : 'decimal'}
+                              aria-invalid={!!error}
+                              aria-describedby={[field + name + '-hint', error]
+                                .filter(Boolean)
+                                .join(' ')}
+                              value={row.thresholds?.[key] ?? ''}
+                              onChange={(e) =>
+                                replace({
+                                  ...row,
+                                  thresholds: { ...row.thresholds, [key]: e.target.value },
+                                })
+                              }
+                            />
+                            {profile.custom}
+                          </label>
+                        );
+                      })}
+                    </fieldset>
+                  )}
                 </div>
               );
             })}

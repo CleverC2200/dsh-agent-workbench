@@ -198,9 +198,12 @@ async function setup(
             if (path.endsWith('/warning/storage')) {
               if (
                 authority &&
-                ['warning-access', 'warning-measure', 'warning-inventory-age'].includes(
-                  body.operation,
-                )
+                [
+                  'warning-access',
+                  'warning-measure',
+                  'warning-inventory-age',
+                  'warning-role-batch',
+                ].includes(body.operation)
               )
                 return Response.json({ ok: true, value: authority(body) });
               if (body.operation === 'scope-directory')
@@ -1630,7 +1633,12 @@ test('正式桥接按会话核验证据，缺数继续、异常合并、权限�
     ...roleDraft,
     metrics: [roleDraft.metrics[0], { ...roleDraft.metrics[0], metricName: '作废率' }],
   };
-  await assert.rejects(f.service.api({ op: 'save', task: roleDraft }));
+  await assert.rejects(
+    f.service.api({
+      op: 'save',
+      task: { ...roleDraft, metrics: [{ ...roleDraft.metrics[0], metricName: '超时订单数' }] },
+    }),
+  );
   const task = await f.service.api({ op: 'save', task: draft });
   const run = await f.service.runTask(task.id, 'manual-pair');
   assert.equal(run.status, '部分成功', run.result);
@@ -2307,4 +2315,104 @@ test('角色预警四项全范围改为工作日 17:12，只更新原调度且�
   assert.equal(scheduled.at(-1).body.data.scheduleConf, '0 12 17 ? * MON-FRI');
   assert.equal(state().runs.length, 0);
   assert.ok(!calls.some((c) => c.body.operation === 'feishu-send'));
+});
+
+test('新增角色按阈值保存，缺数与完整结果隔离，同批只投递一次，收回权限后不投递或暴露明细', async (t) => {
+  let allow = true,
+    revokeOnRead = false;
+  const batches = [];
+  const f = await setup(t, {
+    registerTool: () => {},
+    roleAnswer: () => assert.fail('受控批次不应由模型转录'),
+    authority: (b) => {
+      assert.equal(b.operator, status.user.id);
+      assert.equal(b.recipient, roleDraft.recipient.id);
+      if (b.operation !== 'warning-measure')
+        assert.deepEqual(b.items, [
+          { row: 46, scope: '基地' },
+          { row: 172, scope: '基地' },
+          { row: 11, scope: '品类' },
+        ]);
+      if (b.operation === 'warning-access') {
+        assert.equal(b.withOrders, true);
+        return { allowed: allow };
+      }
+      if (b.operation === 'warning-measure') {
+        if (revokeOnRead) allow = false;
+        return {
+          allowed: true,
+          code: 'fulfillment',
+          complete: true,
+          queryRef: 'q4',
+          start: b.date.slice(0, 8) + '01',
+          end: new Date(Date.parse(b.date) - 86400000).toISOString().slice(0, 10),
+          rows: [{ labels: ['汤圆'], value: 99, denominator: 100, unit: '%', target: '>95%' }],
+        };
+      }
+      assert.equal(b.operation, 'warning-role-batch');
+      batches.push(b);
+      const yesterday = new Date(Date.parse(b.date) - 86400000).toISOString().slice(0, 10);
+      return {
+        allowed: allow,
+        results: [
+          {
+            scope: '基地',
+            code: 'core-v0.6-row-46',
+            complete: true,
+            queryRef: 'q1',
+            start: b.date,
+            end: b.date,
+            rows: [{ labels: ['华东'], value: -300 }],
+          },
+          {
+            scope: '基地',
+            code: 'core-v0.4-row-172',
+            complete: false,
+            queryRef: 'q2',
+            reason: '库存快照不完整',
+          },
+          {
+            scope: '品类',
+            code: 'core-v0.6-row-11',
+            complete: true,
+            queryRef: 'q3',
+            start: yesterday,
+            end: yesterday,
+            rows: [{ labels: ['汤圆'], value: 99 }],
+          },
+        ],
+      };
+    },
+  });
+  const draft = (thresholds) => ({
+    ...roleDraft,
+    metrics: [
+      { metricName: '基地库存差额', dimension: '基地', scope: { 基地: '全部' }, thresholds },
+      { metricName: '60天以上库存占比', dimension: '基地', scope: { 基地: '全部' } },
+      { metricName: '基地产品新鲜度', dimension: '品类', scope: { 品类: '全部' } },
+      roleDraft.metrics[0],
+    ],
+  });
+  const save = (task) => f.service.api({ op: 'save', task });
+  await assert.rejects(save(draft()), /阈值/);
+  await assert.rejects(save(draft({ warning: 400, severe: 300 })), /严重阈值/);
+  const task = await save(draft({ warning: 150, severe: 300 }));
+  assert.deepEqual(task.metrics[0].thresholds, { warning: 150, severe: 300 });
+  const run = await f.service.runTask(task.id, 'manual-batch');
+  assert.equal(run.status, '部分成功', run.result);
+  assert.equal(run.delivery.status, '已发送');
+  assert.equal(run.roleResult.metrics[0].level, '严重');
+  assert.equal(run.roleResult.metrics[1].missingReason, '库存快照不完整');
+  assert.match(JSON.stringify(run.delivery.card), /按库存差额绝对值/);
+  await f.service.runTask(task.id, 'manual-batch');
+  assert.equal(batches.length, 1);
+  const edited = await save({ ...draft({ warning: 200, severe: 400 }), id: task.id });
+  assert.equal(edited.enabled, true);
+  revokeOnRead = true;
+  const next = await f.service.runTask(task.id, 'manual-revoked');
+  assert.equal(next.roleResult.metrics[0].level, '预警');
+  assert.equal(next.roleResult.metrics[0].objects[0].previousValue, null);
+  assert.equal(next.delivery.status, '未发送');
+  assert.equal(f.calls.filter((c) => c.body.operation === 'feishu-send').length, 1);
+  assert.ok(!(await f.service.api({ op: 'list' })).runs.find((r) => r.id === run.id)?.roleResult);
 });

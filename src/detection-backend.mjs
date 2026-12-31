@@ -749,7 +749,7 @@ export async function installDetection(ctx, roleAccess, register) {
 
   async function ai(t, run, signal) {
     const metric = warningMetricInfo(t.metric);
-    const scopeError = warningScopeError(metric, t.scope);
+    const scopeError = t.kind === 'role' ? '' : warningScopeError(metric, t.scope);
     if (scopeError) {
       if (metric.name === '产销进度偏差率' && t.scope === '品类*基地') throw Error(scopeError);
       throw Error(scopeError + '，请在检测任务中修改后重新执行');
@@ -782,6 +782,11 @@ export async function installDetection(ctx, roleAccess, register) {
       };
     const metricContext = warningMetricContext(metric);
     run.context = { metricContext, scope: t.scope, description: t.description };
+    if (t.kind === 'role' && roleAccess?.requiresBatch?.(t.metrics)) {
+      const answer = await roleAccess.query(run.sessionId, run.id);
+      signal.throwIfAborted();
+      return JSON.parse(answer);
+    }
     const prompt =
       t.kind === 'role'
         ? rolePrompt(roleInput(t, run)) +
@@ -1027,6 +1032,7 @@ ${usesThreeDayPlan(t) ? '仅检测范围为品类*基地时，缺口通过 gea_c
     const metrics = await roleMetrics(
       task.metrics.map((m) => ({
         metricName: m.metricName,
+        ...(m.thresholds ? { thresholds: m.thresholds } : {}),
         dimension: m.dimensions.join('*'),
         scope: m.scope,
       })),
@@ -1263,6 +1269,22 @@ ${usesThreeDayPlan(t) ? '仅检测范围为品类*基地时，缺口通过 gea_c
         row.delivery.attemptedAt = new Date().toISOString();
         row.delivery.card ??= roleCard(row, active.definedBy || active.owner?.name);
         return { value: row.delivery, changed: true };
+      }).catch(async (error) => {
+        if (error.code !== 'WARNING_RECORD_TOO_LARGE') throw error;
+        await updateLatestState((latest) => {
+          const row = latest.runs.find((r) => r.taskId === t.id && r.id === run.id);
+          if (
+            row?.delivery?.id !== persisted.delivery.id ||
+            row.delivery.status !== '待发送' ||
+            row.delivery.attemptedAt ||
+            row.delivery.messageId
+          )
+            return { changed: false };
+          row.delivery.status = '未发送';
+          row.delivery.reason = '回执容量不足，未发起投递，请缩小单次检测范围';
+          return { changed: true };
+        });
+        return null;
       });
       if (!claim)
         return roleQueueView(state.runs.find((r) => r.id === run.id) ?? persisted, state.runs);
@@ -1295,7 +1317,10 @@ ${usesThreeDayPlan(t) ? '仅检测范围为品类*基地时，缺口通过 gea_c
             sentAt: new Date().toISOString(),
           };
         } catch (e) {
-          outcome = { status: e.unknown ? '发送待核实' : '未发送', reason: e.message };
+          outcome = {
+            status: e.unknown ? '发送待核实' : '未发送',
+            reason: String(e.message || '无法核实投递结果').slice(0, 200),
+          };
           if (submitted && attempt === 0 && e.retryable === true && !e.unknown) {
             attempts.push({ ...outcome, submitted, at: new Date().toISOString() });
             continue;
