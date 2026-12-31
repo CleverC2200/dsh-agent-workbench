@@ -2956,6 +2956,17 @@ function IntelligentWorkbenchPage({
   );
   const sourceDateLabel = (id: string) => readSourceDateLabel(live?.data, id);
   const stockSnapshotLabel = sourceDateLabel('stock');
+  const stockSection = live?.data?.sections.find((section) => section.id === 'stock');
+  const stockBases =
+    stockSection?.status === 'ready'
+      ? [...new Set(stockSection.rows.map((row) => String(row.base ?? '').trim()))]
+      : [];
+  const stockScope =
+    !stockBases.length || stockBases.includes('')
+      ? ''
+      : stockBases.length === 1
+        ? stockBases[0].replace(/基地$/, '') + '基地'
+        : stockBases.length + ' 个基地';
   const previousStockSnapshot = stockSnapshotIsPrevious(stockSnapshotLabel, live?.data?.end);
   const briefingCopy = previousStockSnapshot
     ? `${pageBriefing.copy} 库存沿用 ${stockSnapshotLabel} 快照。`
@@ -3071,7 +3082,7 @@ function IntelligentWorkbenchPage({
       tone: hasTarget && present ? (met ? 'good' : progress ? 'warning' : 'critical') : 'neutral',
       period:
         item.statistic === '快照指标' ? (
-          `${previousStockSnapshot ? '上一快照' : '最新快照'} · 截至${stockSnapshotLabel}`
+          `${item.name === '库存量' && stockScope ? stockScope + ' · ' : ''}${previousStockSnapshot ? '上一快照' : '最新快照'} · 截至${stockSnapshotLabel}`
         ) : item.name === '生产计划达成率' ? (
           <MesProductionCutoff day={sourceDateLabel('production')} />
         ) : (
@@ -3410,7 +3421,7 @@ function IntelligentWorkbenchPage({
                   data-context-id={`intelligent-metric-${item.name}`}
                   data-context-scope="经营指标"
                   data-context-label={item.name}
-                  data-context-summary={`${item.name} ${item.value}${item.unit}，环比变化 ${String(item.delta)}，${item.target}`}
+                  data-context-summary={`${item.name === '库存量' && stockScope ? stockScope + ' · ' : ''}${item.name} ${item.value}${item.unit}，环比变化 ${String(item.delta)}，${item.target}`}
                   onClick={() =>
                     onOpenV02(item.scope, item.scope === 'production' ? 'category' : undefined)
                   }

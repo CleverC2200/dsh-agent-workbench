@@ -25419,6 +25419,44 @@
         "required": true
       }
     },
+    "branch.age-boundaries": {
+      "title": "分仓库存货龄卡片同日净正批次核对",
+      "request": {
+        "sql": "WITH inventory_batch_dates AS (SELECT b.warehouseid AS warehouseid, b.material_code AS material_code, b.month_date AS month_date, b.live_qty AS live_qty, b.available_qty AS available_qty, b.pack_unit_qty AS pack_unit_qty, b.freeze_qty AS freeze_qty, CAST(SUBSTRING(b.month_date, 1, 4) AS INT) AS snapshot_year, CAST(SUBSTRING(b.month_date, 5, 2) AS INT) AS snapshot_month, CAST(SUBSTRING(b.month_date, 7, 2) AS INT) AS snapshot_day, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 1, 4) AS INT) ELSE NULL END AS production_year, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 6, 2) AS INT) ELSE NULL END AS production_month, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 9, 2) AS INT) ELSE NULL END AS production_day FROM (SELECT SUM(b.available_qty) AS available_qty, SUM(b.freeze_qty) AS freeze_qty, SUM(b.live_qty) AS live_qty, b.material_code AS material_code, b.month_date AS month_date, SUM(b.pack_unit_qty) AS pack_unit_qty, b.prod_date AS prod_date, b.warehouse_classify AS warehouse_classify, b.warehouseid AS warehouseid FROM agents_scm_inventory_sku_data_d AS b WHERE (((b.warehouse_classify = '20' AND NOT b.warehouseid IN ('N436', 'Y204', 'A221', 'A170', 'A540'))) AND b.month_date = REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '')) AND (:gea_p2 IS NULL OR :gea_p2 = '' OR b.warehouseid = :gea_p2) GROUP BY b.material_code, b.month_date, b.prod_date, b.warehouse_classify, b.warehouseid) AS b WHERE (((b.warehouse_classify = '20' AND NOT b.warehouseid IN ('N436', 'Y204', 'A221', 'A170', 'A540'))) AND b.month_date = REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '')) AND (:gea_p2 IS NULL OR :gea_p2 = '' OR b.warehouseid = :gea_p2)), inventory_batch_ordinals AS (SELECT d.warehouseid AS warehouseid, d.material_code AS material_code, d.month_date AS month_date, d.live_qty AS live_qty, d.available_qty AS available_qty, d.pack_unit_qty AS pack_unit_qty, d.freeze_qty AS freeze_qty, d.production_year AS production_year, d.production_month AS production_month, d.production_day AS production_day, (365 * (d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) + FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 4.0) - FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 100.0) + FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 400.0) + FLOOR((153 * (d.snapshot_month + CASE WHEN d.snapshot_month > 2 THEN -3 ELSE 9 END) + 2) / 5.0) + d.snapshot_day) AS snapshot_ordinal, (365 * (d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) + FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 4.0) - FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 100.0) + FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 400.0) + FLOOR((153 * (d.production_month + CASE WHEN d.production_month > 2 THEN -3 ELSE 9 END) + 2) / 5.0) + d.production_day) AS production_ordinal FROM inventory_batch_dates AS d), inventory_batch_ages AS (SELECT d.warehouseid AS warehouseid, d.material_code AS material_code, d.month_date AS month_date, d.live_qty AS live_qty, d.available_qty AS available_qty, d.pack_unit_qty AS pack_unit_qty, d.freeze_qty AS freeze_qty, CASE WHEN d.live_qty > 0 AND d.production_year > 0 AND d.production_month BETWEEN 1 AND 12 AND d.production_day >= 1 AND d.production_day <= CASE WHEN d.production_month = 2 THEN CASE WHEN (d.production_year - 4 * FLOOR(d.production_year / 4.0) = 0 AND (d.production_year - 100 * FLOOR(d.production_year / 100.0) <> 0 OR d.production_year - 400 * FLOOR(d.production_year / 400.0) = 0)) THEN 29 ELSE 28 END WHEN d.production_month IN (4, 6, 9, 11) THEN 30 ELSE 31 END AND d.snapshot_ordinal >= d.production_ordinal THEN d.snapshot_ordinal - d.production_ordinal ELSE NULL END AS age_days FROM inventory_batch_ordinals AS d) SELECT COUNT(*) AS batch_count, SUM(CASE WHEN a.age_days >= 60 THEN a.live_qty ELSE 0 END) AS days60_plus_qty, SUM(CASE WHEN a.age_days >= 90 THEN a.live_qty ELSE 0 END) AS days90_plus_qty, SUM(CASE WHEN a.age_days > 90 THEN a.live_qty ELSE 0 END) AS days91_plus_qty FROM inventory_batch_ages AS a",
+        "parameters": {
+          "gea_p1": "2026-10-14",
+          "gea_p2": null
+        },
+        "includeTotal": false
+      },
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "stat_date",
+          "type": "string",
+          "example": "2026-10-14",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p2": {
+          "name": "warehouse_code",
+          "type": "string",
+          "nullable": true,
+          "maxLength": 100
+        }
+      },
+      "resultColumns": [
+        "batch_count",
+        "days60_plus_qty",
+        "days90_plus_qty",
+        "days91_plus_qty"
+      ],
+      "maxConcurrency": 2,
+      "summaryRoute": {
+        "queryId": "snapshot.branch.age-boundaries",
+        "kind": "stock"
+      }
+    },
     "health.cards": {
       "title": "首页库存及货龄汇总",
       "parameterSpec": {
@@ -37790,6 +37828,46 @@
         "calculation_order_remaining"
       ],
       "priority": 20
+    },
+    "snapshot.branch.age-boundaries": {
+      "title": "分仓库存货龄卡片同日净正批次核对",
+      "request": {
+        "sql": "WITH inventory_batch_dates AS (SELECT b.warehouseid AS warehouseid, b.material_code AS material_code, b.month_date AS month_date, b.live_qty AS live_qty, b.available_qty AS available_qty, b.pack_unit_qty AS pack_unit_qty, b.freeze_qty AS freeze_qty, CAST(SUBSTRING(b.month_date, 1, 4) AS INT) AS snapshot_year, CAST(SUBSTRING(b.month_date, 5, 2) AS INT) AS snapshot_month, CAST(SUBSTRING(b.month_date, 7, 2) AS INT) AS snapshot_day, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 1, 4) AS INT) ELSE NULL END AS production_year, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 6, 2) AS INT) ELSE NULL END AS production_month, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 9, 2) AS INT) ELSE NULL END AS production_day FROM (SELECT SUM(b.available_qty) AS available_qty, SUM(b.freeze_qty) AS freeze_qty, SUM(b.live_qty) AS live_qty, b.material_code AS material_code, b.month_date AS month_date, SUM(b.pack_unit_qty) AS pack_unit_qty, b.prod_date AS prod_date, b.warehouse_classify AS warehouse_classify, b.warehouseid AS warehouseid FROM agents_scm_inventory_sku_data_d AS b WHERE (((b.warehouse_classify = '20' AND NOT b.warehouseid IN ('N436', 'Y204', 'A221', 'A170', 'A540'))) AND b.month_date = REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '')) AND (:gea_p2 IS NULL OR :gea_p2 = '' OR b.warehouseid = :gea_p2) GROUP BY b.material_code, b.month_date, b.prod_date, b.warehouse_classify, b.warehouseid) AS b WHERE (((b.warehouse_classify = '20' AND NOT b.warehouseid IN ('N436', 'Y204', 'A221', 'A170', 'A540'))) AND b.month_date = REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '')) AND (:gea_p2 IS NULL OR :gea_p2 = '' OR b.warehouseid = :gea_p2)), inventory_batch_ordinals AS (SELECT d.warehouseid AS warehouseid, d.material_code AS material_code, d.month_date AS month_date, d.live_qty AS live_qty, d.available_qty AS available_qty, d.pack_unit_qty AS pack_unit_qty, d.freeze_qty AS freeze_qty, d.production_year AS production_year, d.production_month AS production_month, d.production_day AS production_day, (365 * (d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) + FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 4.0) - FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 100.0) + FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 400.0) + FLOOR((153 * (d.snapshot_month + CASE WHEN d.snapshot_month > 2 THEN -3 ELSE 9 END) + 2) / 5.0) + d.snapshot_day) AS snapshot_ordinal, (365 * (d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) + FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 4.0) - FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 100.0) + FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 400.0) + FLOOR((153 * (d.production_month + CASE WHEN d.production_month > 2 THEN -3 ELSE 9 END) + 2) / 5.0) + d.production_day) AS production_ordinal FROM inventory_batch_dates AS d), inventory_batch_ages AS (SELECT d.warehouseid AS warehouseid, d.material_code AS material_code, d.month_date AS month_date, d.live_qty AS live_qty, d.available_qty AS available_qty, d.pack_unit_qty AS pack_unit_qty, d.freeze_qty AS freeze_qty, CASE WHEN d.live_qty > 0 AND d.production_year > 0 AND d.production_month BETWEEN 1 AND 12 AND d.production_day >= 1 AND d.production_day <= CASE WHEN d.production_month = 2 THEN CASE WHEN (d.production_year - 4 * FLOOR(d.production_year / 4.0) = 0 AND (d.production_year - 100 * FLOOR(d.production_year / 100.0) <> 0 OR d.production_year - 400 * FLOOR(d.production_year / 400.0) = 0)) THEN 29 ELSE 28 END WHEN d.production_month IN (4, 6, 9, 11) THEN 30 ELSE 31 END AND d.snapshot_ordinal >= d.production_ordinal THEN d.snapshot_ordinal - d.production_ordinal ELSE NULL END AS age_days FROM inventory_batch_ordinals AS d), sku_buckets AS (SELECT a.warehouseid AS warehouseid, a.material_code AS sku, SUM(CASE WHEN a.age_days >= 60 THEN a.live_qty ELSE 0 END) AS days60_plus_qty, SUM(CASE WHEN a.age_days >= 90 THEN a.live_qty ELSE 0 END) AS days90_plus_qty, SUM(CASE WHEN a.age_days > 90 THEN a.live_qty ELSE 0 END) AS days91_plus_qty FROM inventory_batch_ages AS a GROUP BY a.warehouseid, a.material_code), locked_skus AS (SELECT m.warehouseid AS warehouseid, m.sku AS sku, m.overaged_qty AS risk, m.stagnant_qty AS aged FROM agents_inv_branch_sku_day AS m WHERE ((m.inv_batch_id = :gea_p90001) AND (m.inv_variant_id = 'BRANCH_AGE') AND (CAST(m.stock_date AS DATE) = CAST(:gea_p1 AS DATE)) AND ((:gea_p2 IS NULL OR m.warehouseid = :gea_p2))) AND (m.warehouseid IS NULL OR NOT m.warehouseid IN ('N436', 'Y204', 'A221', 'A170', 'A540'))) SELECT COUNT(*) AS batch_count, SUM(m.risk) AS days60_plus_qty, SUM(m.aged) AS days90_plus_qty, CASE WHEN SUM(CASE WHEN m.aged = 0 OR m.aged = b.days90_plus_qty THEN 0 ELSE 1 END) = 0 THEN SUM(CASE WHEN m.aged = 0 THEN 0 ELSE b.days91_plus_qty END) ELSE NULL END AS days91_plus_qty FROM locked_skus AS m LEFT JOIN sku_buckets AS b ON m.warehouseid = b.warehouseid AND m.sku = b.sku",
+        "parameters": {
+          "gea_p1": "2026-10-14",
+          "gea_p2": null,
+          "gea_p90001": "UNPUBLISHED_BATCH"
+        },
+        "includeTotal": false
+      },
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "stat_date",
+          "type": "string",
+          "example": "2026-10-14",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p2": {
+          "name": "warehouse_code",
+          "type": "string",
+          "nullable": true,
+          "maxLength": 100
+        },
+        "gea_p90001": {
+          "name": "summary_batch_id",
+          "type": "string",
+          "nullable": false
+        }
+      },
+      "resultColumns": [
+        "batch_count",
+        "days60_plus_qty",
+        "days90_plus_qty",
+        "days91_plus_qty"
+      ],
+      "maxConcurrency": 2
     },
     "snapshot.health.cards": {
       "title": "首页库存及货龄汇总 日汇总读取",
@@ -67007,6 +67085,52 @@
         "snapshotQueryId": "base-warehouse.summary.snapshot"
       }
     },
+    "base-warehouse.branch.age-boundaries": {
+      "title": "分仓库存货龄卡片同日净正批次核对",
+      "request": {
+        "sql": "WITH inventory_batch_dates AS (SELECT b.warehouseid AS warehouseid, b.material_code AS material_code, b.month_date AS month_date, b.live_qty AS live_qty, b.available_qty AS available_qty, b.pack_unit_qty AS pack_unit_qty, b.freeze_qty AS freeze_qty, CAST(SUBSTRING(b.month_date, 1, 4) AS INT) AS snapshot_year, CAST(SUBSTRING(b.month_date, 5, 2) AS INT) AS snapshot_month, CAST(SUBSTRING(b.month_date, 7, 2) AS INT) AS snapshot_day, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 1, 4) AS INT) ELSE NULL END AS production_year, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 6, 2) AS INT) ELSE NULL END AS production_month, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 9, 2) AS INT) ELSE NULL END AS production_day FROM (SELECT SUM(b.available_qty) AS available_qty, SUM(b.freeze_qty) AS freeze_qty, SUM(b.live_qty) AS live_qty, b.material_code AS material_code, b.month_date AS month_date, SUM(b.pack_unit_qty) AS pack_unit_qty, b.prod_date AS prod_date, b.warehouse_classify AS warehouse_classify, b.warehouseid AS warehouseid FROM agents_scm_inventory_sku_data_d AS b WHERE (((b.warehouseid = :gea_p2 AND b.warehouseid = :gea_p2)) AND b.month_date = REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '')) AND (:gea_p2 IS NULL OR :gea_p2 = '' OR b.warehouseid = :gea_p2) GROUP BY b.material_code, b.month_date, b.prod_date, b.warehouse_classify, b.warehouseid) AS b WHERE (((b.warehouseid = :gea_p2 AND b.warehouseid = :gea_p2)) AND b.month_date = REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '')) AND (:gea_p2 IS NULL OR :gea_p2 = '' OR b.warehouseid = :gea_p2)), inventory_batch_ordinals AS (SELECT d.warehouseid AS warehouseid, d.material_code AS material_code, d.month_date AS month_date, d.live_qty AS live_qty, d.available_qty AS available_qty, d.pack_unit_qty AS pack_unit_qty, d.freeze_qty AS freeze_qty, d.production_year AS production_year, d.production_month AS production_month, d.production_day AS production_day, (365 * (d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) + FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 4.0) - FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 100.0) + FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 400.0) + FLOOR((153 * (d.snapshot_month + CASE WHEN d.snapshot_month > 2 THEN -3 ELSE 9 END) + 2) / 5.0) + d.snapshot_day) AS snapshot_ordinal, (365 * (d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) + FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 4.0) - FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 100.0) + FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 400.0) + FLOOR((153 * (d.production_month + CASE WHEN d.production_month > 2 THEN -3 ELSE 9 END) + 2) / 5.0) + d.production_day) AS production_ordinal FROM inventory_batch_dates AS d), inventory_batch_ages AS (SELECT d.warehouseid AS warehouseid, d.material_code AS material_code, d.month_date AS month_date, d.live_qty AS live_qty, d.available_qty AS available_qty, d.pack_unit_qty AS pack_unit_qty, d.freeze_qty AS freeze_qty, CASE WHEN d.live_qty > 0 AND d.production_year > 0 AND d.production_month BETWEEN 1 AND 12 AND d.production_day >= 1 AND d.production_day <= CASE WHEN d.production_month = 2 THEN CASE WHEN (d.production_year - 4 * FLOOR(d.production_year / 4.0) = 0 AND (d.production_year - 100 * FLOOR(d.production_year / 100.0) <> 0 OR d.production_year - 400 * FLOOR(d.production_year / 400.0) = 0)) THEN 29 ELSE 28 END WHEN d.production_month IN (4, 6, 9, 11) THEN 30 ELSE 31 END AND d.snapshot_ordinal >= d.production_ordinal THEN d.snapshot_ordinal - d.production_ordinal ELSE NULL END AS age_days FROM inventory_batch_ordinals AS d) SELECT COUNT(*) AS batch_count, SUM(CASE WHEN a.age_days >= 60 THEN a.live_qty ELSE 0 END) AS days60_plus_qty, SUM(CASE WHEN a.age_days >= 90 THEN a.live_qty ELSE 0 END) AS days90_plus_qty, SUM(CASE WHEN a.age_days > 90 THEN a.live_qty ELSE 0 END) AS days91_plus_qty FROM inventory_batch_ages AS a",
+        "parameters": {
+          "gea_p1": "2026-10-14",
+          "gea_p2": "Y204"
+        },
+        "includeTotal": false
+      },
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "stat_date",
+          "type": "string",
+          "example": "2026-10-14",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p2": {
+          "name": "warehouse_code",
+          "type": "string",
+          "nullable": false,
+          "maxLength": 100,
+          "enum": [
+            "Y204",
+            "N436",
+            "A221",
+            "A170"
+          ],
+          "required": true
+        }
+      },
+      "resultColumns": [
+        "batch_count",
+        "days60_plus_qty",
+        "days90_plus_qty",
+        "days91_plus_qty"
+      ],
+      "maxConcurrency": 2,
+      "summaryRoute": {
+        "queryId": "base-warehouse.snapshot.branch.age-boundaries",
+        "kind": "stock",
+        "snapshotQueryId": "base-warehouse.summary.snapshot"
+      }
+    },
     "base-warehouse.health.cards": {
       "title": "基地仓 首页库存及货龄汇总",
       "parameterSpec": {
@@ -83511,6 +83635,46 @@
         "known_shortage_count"
       ],
       "notes": "分仓向下游客户供货的当前未完成订单；有效执行行按件计量，异常行不参与正常行汇总；分仓SKU库存只扣一次。ASN不参与此指标。"
+    },
+    "base-warehouse.snapshot.branch.age-boundaries": {
+      "title": "分仓库存货龄卡片同日净正批次核对",
+      "request": {
+        "sql": "WITH inventory_batch_dates AS (SELECT b.warehouseid AS warehouseid, b.material_code AS material_code, b.month_date AS month_date, b.live_qty AS live_qty, b.available_qty AS available_qty, b.pack_unit_qty AS pack_unit_qty, b.freeze_qty AS freeze_qty, CAST(SUBSTRING(b.month_date, 1, 4) AS INT) AS snapshot_year, CAST(SUBSTRING(b.month_date, 5, 2) AS INT) AS snapshot_month, CAST(SUBSTRING(b.month_date, 7, 2) AS INT) AS snapshot_day, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 1, 4) AS INT) ELSE NULL END AS production_year, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 6, 2) AS INT) ELSE NULL END AS production_month, CASE WHEN LENGTH(b.prod_date) >= 10 AND SUBSTRING(b.prod_date, 5, 1) = '-' AND SUBSTRING(b.prod_date, 8, 1) = '-' AND SUBSTRING(b.prod_date, 1, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 2, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 3, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 4, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 6, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 7, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 9, 1) BETWEEN '0' AND '9' AND SUBSTRING(b.prod_date, 10, 1) BETWEEN '0' AND '9' THEN CAST(SUBSTRING(b.prod_date, 9, 2) AS INT) ELSE NULL END AS production_day FROM (SELECT SUM(b.available_qty) AS available_qty, SUM(b.freeze_qty) AS freeze_qty, SUM(b.live_qty) AS live_qty, b.material_code AS material_code, b.month_date AS month_date, SUM(b.pack_unit_qty) AS pack_unit_qty, b.prod_date AS prod_date, b.warehouse_classify AS warehouse_classify, b.warehouseid AS warehouseid FROM agents_scm_inventory_sku_data_d AS b WHERE (((b.warehouseid = :gea_p2 AND b.warehouseid = :gea_p2)) AND b.month_date = REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '')) AND (:gea_p2 IS NULL OR :gea_p2 = '' OR b.warehouseid = :gea_p2) GROUP BY b.material_code, b.month_date, b.prod_date, b.warehouse_classify, b.warehouseid) AS b WHERE (((b.warehouseid = :gea_p2 AND b.warehouseid = :gea_p2)) AND b.month_date = REPLACE(CAST(:gea_p1 AS VARCHAR(10)), '-', '')) AND (:gea_p2 IS NULL OR :gea_p2 = '' OR b.warehouseid = :gea_p2)), inventory_batch_ordinals AS (SELECT d.warehouseid AS warehouseid, d.material_code AS material_code, d.month_date AS month_date, d.live_qty AS live_qty, d.available_qty AS available_qty, d.pack_unit_qty AS pack_unit_qty, d.freeze_qty AS freeze_qty, d.production_year AS production_year, d.production_month AS production_month, d.production_day AS production_day, (365 * (d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) + FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 4.0) - FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 100.0) + FLOOR((d.snapshot_year - CASE WHEN d.snapshot_month <= 2 THEN 1 ELSE 0 END) / 400.0) + FLOOR((153 * (d.snapshot_month + CASE WHEN d.snapshot_month > 2 THEN -3 ELSE 9 END) + 2) / 5.0) + d.snapshot_day) AS snapshot_ordinal, (365 * (d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) + FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 4.0) - FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 100.0) + FLOOR((d.production_year - CASE WHEN d.production_month <= 2 THEN 1 ELSE 0 END) / 400.0) + FLOOR((153 * (d.production_month + CASE WHEN d.production_month > 2 THEN -3 ELSE 9 END) + 2) / 5.0) + d.production_day) AS production_ordinal FROM inventory_batch_dates AS d), inventory_batch_ages AS (SELECT d.warehouseid AS warehouseid, d.material_code AS material_code, d.month_date AS month_date, d.live_qty AS live_qty, d.available_qty AS available_qty, d.pack_unit_qty AS pack_unit_qty, d.freeze_qty AS freeze_qty, CASE WHEN d.live_qty > 0 AND d.production_year > 0 AND d.production_month BETWEEN 1 AND 12 AND d.production_day >= 1 AND d.production_day <= CASE WHEN d.production_month = 2 THEN CASE WHEN (d.production_year - 4 * FLOOR(d.production_year / 4.0) = 0 AND (d.production_year - 100 * FLOOR(d.production_year / 100.0) <> 0 OR d.production_year - 400 * FLOOR(d.production_year / 400.0) = 0)) THEN 29 ELSE 28 END WHEN d.production_month IN (4, 6, 9, 11) THEN 30 ELSE 31 END AND d.snapshot_ordinal >= d.production_ordinal THEN d.snapshot_ordinal - d.production_ordinal ELSE NULL END AS age_days FROM inventory_batch_ordinals AS d), sku_buckets AS (SELECT a.warehouseid AS warehouseid, a.material_code AS sku, SUM(CASE WHEN a.age_days >= 60 THEN a.live_qty ELSE 0 END) AS days60_plus_qty, SUM(CASE WHEN a.age_days >= 90 THEN a.live_qty ELSE 0 END) AS days90_plus_qty, SUM(CASE WHEN a.age_days > 90 THEN a.live_qty ELSE 0 END) AS days91_plus_qty FROM inventory_batch_ages AS a GROUP BY a.warehouseid, a.material_code), locked_skus AS (SELECT m.warehouseid AS warehouseid, m.sku AS sku, m.overaged_qty AS risk, m.stagnant_qty AS aged FROM agents_inv_branch_sku_day AS m WHERE ((m.inv_batch_id = :gea_p90001) AND (m.inv_variant_id = 'WAREHOUSE_BASE:BRANCH_AGE') AND (CAST(m.stock_date AS DATE) = CAST(:gea_p1 AS DATE)) AND ((:gea_p2 IS NULL OR m.warehouseid = :gea_p2))) AND (m.warehouseid IS NULL OR m.warehouseid IN ('Y204', 'N436', 'A221', 'A170'))) SELECT COUNT(*) AS batch_count, SUM(m.risk) AS days60_plus_qty, SUM(m.aged) AS days90_plus_qty, CASE WHEN SUM(CASE WHEN m.aged = 0 OR m.aged = b.days90_plus_qty THEN 0 ELSE 1 END) = 0 THEN SUM(CASE WHEN m.aged = 0 THEN 0 ELSE b.days91_plus_qty END) ELSE NULL END AS days91_plus_qty FROM locked_skus AS m LEFT JOIN sku_buckets AS b ON m.warehouseid = b.warehouseid AND m.sku = b.sku",
+        "parameters": {
+          "gea_p1": "2026-10-14",
+          "gea_p2": null,
+          "gea_p90001": "UNPUBLISHED_BATCH"
+        },
+        "includeTotal": false
+      },
+      "parameterSpec": {
+        "gea_p1": {
+          "name": "stat_date",
+          "type": "string",
+          "example": "2026-10-14",
+          "required": true,
+          "nullable": false,
+          "format": "YYYY-MM-DD"
+        },
+        "gea_p2": {
+          "name": "warehouse_code",
+          "type": "string",
+          "nullable": true,
+          "maxLength": 100
+        },
+        "gea_p90001": {
+          "name": "summary_batch_id",
+          "type": "string",
+          "nullable": false
+        }
+      },
+      "resultColumns": [
+        "batch_count",
+        "days60_plus_qty",
+        "days90_plus_qty",
+        "days91_plus_qty"
+      ],
+      "maxConcurrency": 2
     },
     "base-warehouse.snapshot.health.cards": {
       "title": "首页库存及货龄汇总 日汇总读取",

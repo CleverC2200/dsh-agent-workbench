@@ -1546,8 +1546,8 @@ export function BranchInventoryAgent() {
                       unit: '天',
                       color: 'purple',
                       details: [
-                        ['超龄库存量', kpiQuantity(snapshot.metrics.bigDateQty), '件'],
-                        ['滞库风险量', kpiQuantity(snapshot.metrics.stagnantQty), '件'],
+                        ['超龄(>90天)库存量', snapshot.inventory.some(row=>row.batchSummary && row.batchSummary.stagnantQty>0 && !row.batches.length) ? '—' : kpiQuantity(snapshot.inventory.flatMap(row=>row.batches).reduce((n,b)=>n+(b.ageDays>90 && b.quantity>0?b.quantity:0),0)), '件'],
+                        ['滞库(≥60天)风险量', kpiQuantity(snapshot.metrics.bigDateQty), '件'],
                       ],
                     },
                     {

@@ -669,7 +669,10 @@ test('actual detection orchestration matches configured owners, queues one diges
     },
   });
   assert.equal(sent.length, 1);
-  assert.match(sent[0].elements[0].text.content, /当前值\*\* 95\.0%.*预警 \/ 活跃/);
+  assert.equal(
+    sent[0].elements.filter((e) => /\*\*预警\*\*  95\.0%/.test(e.text?.content)).length,
+    2,
+  );
   assert.ok(persisted.events.every((event) => event.notifications[0].status === '已发送'));
   assert.equal((await f.service.runTask('task', 'fixture-run')).id, result.id);
   assert.equal(f.state().runs.length, 1);

@@ -213,7 +213,7 @@ test('default uses yesterday; manual day and restored selection stay exact', asy
         ],
       },
       { id: 'orders', status: 'ready', rows: [{ demand: 100000, shortage: 2580, invalid: 0 }] },
-      { id: 'stock', status: 'ready', rows: [{ inventory: 4277600, source_date: '2026-11-16' }] },
+      { id: 'stock', status: 'ready', rows: [{ base: '遂平', inventory: 4277600, source_date: '2026-11-16' }] },
       {
         id: 'shippable',
         status: 'ready',
@@ -222,6 +222,9 @@ test('default uses yesterday; manual day and restored selection stay exact', asy
       { id: 'delivery-daily', status: 'ready', rows: [{ actual: 3765300, missing_qty: 0 }] },
     ],
   });
+  const stock = intelligent.locator('[data-context-id="intelligent-metric-库存量"]');
+  await expect(stock.locator('.kpi-period-label')).toContainText('遂平基地 · 最新快照');
+  await expect(stock).toHaveAttribute('data-context-summary', /遂平基地/);
   const sales = intelligent
     .locator('.intelligent-period-kpi-card')
     .filter({ hasText: '销售预算达成率' });

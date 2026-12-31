@@ -1,3 +1,4 @@
+import { priorWeekDate } from './trend-periods.mjs';
 import { metricSection, readySectionRows } from './metric-sections.mjs';
 import { metricDefinition } from './metric-definitions.mjs';
 import { workbenchMetricState } from './performance-rules.mjs';
@@ -576,6 +577,8 @@ export function reportPeriods(start, end, now = new Date()) {
     );
     return { start: s, end: e < next ? e : next, inventoryEnd: inventory < next ? inventory : next, kind: 'month' };
   };
+  const prior = priorWeekDate(week.start);
+  const priorEnd = endDate => prior ? dayOffset(prior, (Date.parse(endDate) - Date.parse(week.start)) / 86400000) : week.start;
   return {
     selected: monthly ? 'month' : 'week',
     month,
@@ -589,9 +592,9 @@ export function reportPeriods(start, end, now = new Date()) {
       kind: 'week',
     },
     yearWeek: {
-      start: dayOffset(week.start, -364),
-      end: dayOffset(week.end, -364),
-      inventoryEnd: dayOffset(week.inventoryEnd, -364),
+      start: prior ?? week.start,
+      end: priorEnd(week.end),
+      inventoryEnd: priorEnd(week.inventoryEnd),
       kind: 'week',
     },
   };

@@ -72,7 +72,14 @@ test('角色卡按指标最高等级计数，按对象计算缺口和剩余数',
     recipient: input.recipient,
   });
   assert.equal(card.header.title.content, '产销协同预警 · 4 项指标异常');
-  const text = card.elements[0].text.content;
+  const text = card.elements
+    .flatMap(
+      (e) =>
+        e.fields?.map((f) => f.text.content.replaceAll('**', '').replace('\n', ' ')) ?? [
+          e.text?.content ?? e.elements?.[0].content,
+        ],
+    )
+    .join('\n');
   assert.equal(verified.metrics[0].objects[0].actualValue, actual);
   assert.match(text, /93\.81%/);
   assert.doesNotMatch(text, /93\.809/);
@@ -81,13 +88,13 @@ test('角色卡按指标最高等级计数，按对象计算缺口和剩余数',
     '严重 2 · 预警 2 · 健康 1',
     '执行时间 2026-12-21 09:00:00',
     '缺数对象 1 个',
-    '另有 2 条异常明细',
+    '处理建议',
     '2026-12-20',
     '目标 ≥95%',
     'task / run',
   ])
     assert(text.includes(phrase), phrase);
-  assert(!text.includes('指标2'));
+  assert.equal((text.match(/\*\*(严重|预警)\*\*/g) ?? []).length, 5);
   assert(!text.includes('暂无数据 0'));
 });
 test('健康和全部缺数均不构建消息，凭证空白和无效日期不参与判断', () => {
@@ -220,7 +227,7 @@ test('仅一个异常对象时沿用双栏明细，规则和分析只取已核�
 test('同一指标多个异常对象继续合并为一张通知', () => {
   const { input, result, evidence } = fixture([['严重', '预警']]);
   const card = roleCard({ roleResult: verifyRole(input, result, evidence) });
-  assert.match(card.elements[0].text.content, /另有 1 条异常明细/);
+  assert.match(JSON.stringify(card), /品类0.*严重.*品类1.*预警/);
 });
 test('连续异常保留首次触发，未授权的历史不带入时间或趋势', () => {
   const reading = (time, value) => {

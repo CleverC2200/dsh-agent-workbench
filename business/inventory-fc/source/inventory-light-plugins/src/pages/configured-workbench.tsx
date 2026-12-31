@@ -505,12 +505,13 @@ function WorkbenchBody({
     },
     {
       title: '平均货龄',
+      description: parts['branch-stock']?.ageBoundaryError ? '超龄批次未通过同日核对，暂不展示超过90天的数量' : '超龄不含第90天，滞库风险含第60天和全部超龄库存，两项不可相加。',
       value: inventoryAverageAge(branchStock),
       unit: '天',
       color: 'purple',
       details: [
-        ['超龄库存量', knownNumber(branchStock?.overaged_qty), '件'],
-        ['滞库风险量', knownNumber(branchStock?.stagnant_qty), '件'],
+        ['超龄(>90天)库存量', knownNumber(branchStock?.days91_plus_qty), '件'],
+        ['滞库(≥60天)风险量', knownNumber(branchStock?.overaged_qty), '件'],
       ],
     },
     {

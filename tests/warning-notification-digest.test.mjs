@@ -5,6 +5,19 @@ import {
   enqueueChanges,
   drainNotifications,
 } from '../src/feishu-warning-transport.mjs';
+function display(card) {
+  const divs = card.elements
+    .filter((e) => e.tag === 'div')
+    .map(
+      (e) => e.text?.content ?? e.fields.map((f) => f.text.content.replace('\n', ' ')).join('\n'),
+    );
+  const breakAt = card.elements.findIndex((e) => e.tag === 'hr');
+  assert.ok(breakAt > 0);
+  return [
+    [card.header.title.content, ...divs.slice(0, breakAt)].join('\n'),
+    ...divs.slice(breakAt),
+  ].join('\n\n');
+}
 const recipient = {
   transport: 'shared-feishu-app',
   receiveId: '10000001',
@@ -51,17 +64,18 @@ test('digest shows shared fields above the list and keeps each value and risk wi
   ]);
   let content;
   options.send = async ({ card }) => {
-    content = card.elements[0].text.content;
+    content = display(card);
     return { messageId: 'om_digest' };
   };
   await drainNotifications(options);
   const [summary, ...objects] = content.split('\n\n');
-  assert.match(summary, /\*\*指标\*\* 指标\n\*\*预警设置人\*\* 测试设置人/);
+  assert.match(summary, /汇总｜指标 · 3 项[\s\S]*\*\*预警设置人\*\* 测试设置人/);
   assert.match(summary, /\*\*检测范围\*\* 品类\n\*\*统计期间\*\* 2026-11/);
   assert.equal(objects.length, 3);
-  assert.match(objects[0], /遂平基地\n\*\*当前值\*\* 13\.8天；\*\*风险 \/ 状态\*\* 严重 \/ 活跃/);
-  assert.match(objects[1], /郑州基地\n\*\*当前值\*\* 12\.9天；\*\*风险 \/ 状态\*\* 预警 \/ 活跃/);
-  assert.match(objects[2], /西南基地\n\*\*当前值\*\* 19\.2天/);
+  assert.match(objects[0], /遂平基地\*\*\n\*\*严重\*\*  13\.8天/);
+  assert.match(objects[1], /西南基地\*\*\n\*\*严重\*\*  19\.2天/);
+  assert.match(objects[2], /郑州基地\*\*\n\*\*预警\*\*  12\.9天/);
+  assert.match(summary, /处理建议/);
   assert.doesNotMatch(objects.join('\n'), /预警设置人|检测范围|统计期间| · 指标/);
 });
 test('single and merged alerts round business decimals in new and queued notices', async () => {
@@ -123,15 +137,15 @@ test('values and periods that differ remain with their own object, even if a sub
   ]);
   let content;
   options.send = async ({ card }) => {
-    content = card.elements[0].text.content;
+    content = display(card);
     return { messageId: 'om_digest' };
   };
   await drainNotifications(options);
   const [summary, ...objects] = content.split('\n\n');
   assert.doesNotMatch(summary, /统计期间|检测范围|\*\*指标\*\*/);
   assert.match(objects[0], /指标 94\.0%.*品类.*2026-11/);
-  assert.match(objects[1], /指标 94\.0%.*品类.*2026-11/);
-  assert.match(objects[2], /可发货天数 4\.0天.*基地.*2026-12/);
+  assert.match(objects[2], /指标 94\.0%.*品类.*2026-11/);
+  assert.match(objects[1], /可发货天数 4\.0天.*基地.*2026-12/);
 });
 test('forty warning objects for one recipient produce exactly one bounded digest and share the receipt', async () => {
   const options = fixture();
@@ -145,7 +159,7 @@ test('forty warning objects for one recipient produce exactly one bounded digest
   assert.equal(sent.length, 1);
   assert.match(sent[0].card.header.title.content, /40 项/);
   assert.match(JSON.stringify(sent[0].card), /严重 20 项.*预警 20 项/);
-  assert.match(JSON.stringify(sent[0].card), /其余 10 项/);
+  assert.match(JSON.stringify(sent[0].card), /另有 10 条异常明细/);
   assert.ok(Buffer.byteLength(JSON.stringify({ content: JSON.stringify(sent[0].card) })) < 24000);
   assert.ok(
     options.state.events.every((event) => event.notifications[0].messageId === 'om_digest'),
@@ -254,7 +268,7 @@ test('merged warehouse warning carries task requirements and the analysis captur
   };
   await drainNotifications(options);
   assert.equal(cards.length, 1);
-  const content = cards[0].elements[0].text.content;
+  const content = display(cards[0]);
   const [summary, jinan, kunming] = content.split('\n\n');
   assert.match(summary, /满足率低于95%，关于调拨进度及库存管控结构/);
   assert.match(summary, /健康 ≥95%，严重 &lt;90%/);
@@ -320,4 +334,58 @@ test('历史恢复事件统一统计日期、趋势和证据，保留原始审�
     JSON.stringify(warningCard({ ...original, cutoffNote: '2026-12-15 09:00' }, 'feedback')),
     /12-15 09:00/,
   );
+});
+
+test('group compound warning rows without changing delivery membership or evidence', async () => {
+  const options = fixture(
+    3,
+    'task',
+    'run',
+    ['华东/调理肉制品', '遂平-汤圆', '华东基地 × 饼类'].map((scope, i) => ({
+      scope,
+      scopeType: '品类*基地',
+      value: [11.7, 11.9, 15.1][i],
+      unit: '天',
+      evidence: '依据' + i,
+    })),
+  );
+  let content;
+  options.send = async ({ card }) => {
+    content = display(card);
+    return { messageId: 'om_group' };
+  };
+  await drainNotifications(options);
+  const [, east, suiping] = content.split('\n\n');
+  assert.match(
+    east,
+    /华东基地[\s\S]*调理肉制品.*11\.7天[\s\S]*依据0[\s\S]*饼类.*15\.1天[\s\S]*依据2/,
+  );
+  assert.match(suiping, /遂平基地[\s\S]*汤圆.*11\.9天[\s\S]*依据1/);
+  assert.doesNotMatch(east, /汤圆/);
+  assert.deepEqual(
+    options.state.events.map((e) => e.id),
+    ['task-0', 'task-1', 'task-2'],
+  );
+});
+
+test('分仓在品类前后都按仓汇总，保留对象和正确数值', async () => {
+  const opts = fixture(
+    3,
+    'task',
+    'run',
+    ['汤圆 / 南昌分仓', '济南分仓 × 饼类', '南昌分仓 · 水饺'].map((scope, i) => ({
+      scope,
+      scopeType: i ? '分仓×品类' : '品类×分仓',
+      value: 91 + i,
+    })),
+  );
+  let card;
+  opts.send = async (job) => {
+    card = job.card;
+    return { messageId: 'om_warehouse' };
+  };
+  await drainNotifications(opts);
+  const [, nanchang, jinan] = display(card).split('\n\n');
+  assert.match(nanchang, /南昌分仓.*汤圆.*91\.0%.*水饺.*93\.0%/s);
+  assert.match(jinan, /济南分仓.*饼类.*92\.0%/s);
 });
