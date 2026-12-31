@@ -213,7 +213,11 @@ test('default uses yesterday; manual day and restored selection stay exact', asy
         ],
       },
       { id: 'orders', status: 'ready', rows: [{ demand: 100000, shortage: 2580, invalid: 0 }] },
-      { id: 'stock', status: 'ready', rows: [{ base: '遂平', inventory: 4277600, source_date: '2026-11-16' }] },
+      {
+        id: 'stock',
+        status: 'ready',
+        rows: [{ base: '遂平', inventory: 4277600, source_date: '2026-11-16' }],
+      },
       {
         id: 'shippable',
         status: 'ready',

@@ -25445,12 +25445,7 @@
           "maxLength": 100
         }
       },
-      "resultColumns": [
-        "batch_count",
-        "days60_plus_qty",
-        "days90_plus_qty",
-        "days91_plus_qty"
-      ],
+      "resultColumns": ["batch_count", "days60_plus_qty", "days90_plus_qty", "days91_plus_qty"],
       "maxConcurrency": 2,
       "summaryRoute": {
         "queryId": "snapshot.branch.age-boundaries",
@@ -37861,12 +37856,7 @@
           "nullable": false
         }
       },
-      "resultColumns": [
-        "batch_count",
-        "days60_plus_qty",
-        "days90_plus_qty",
-        "days91_plus_qty"
-      ],
+      "resultColumns": ["batch_count", "days60_plus_qty", "days90_plus_qty", "days91_plus_qty"],
       "maxConcurrency": 2
     },
     "snapshot.health.cards": {
@@ -67109,21 +67099,11 @@
           "type": "string",
           "nullable": false,
           "maxLength": 100,
-          "enum": [
-            "Y204",
-            "N436",
-            "A221",
-            "A170"
-          ],
+          "enum": ["Y204", "N436", "A221", "A170"],
           "required": true
         }
       },
-      "resultColumns": [
-        "batch_count",
-        "days60_plus_qty",
-        "days90_plus_qty",
-        "days91_plus_qty"
-      ],
+      "resultColumns": ["batch_count", "days60_plus_qty", "days90_plus_qty", "days91_plus_qty"],
       "maxConcurrency": 2,
       "summaryRoute": {
         "queryId": "base-warehouse.snapshot.branch.age-boundaries",
@@ -83668,12 +83648,7 @@
           "nullable": false
         }
       },
-      "resultColumns": [
-        "batch_count",
-        "days60_plus_qty",
-        "days90_plus_qty",
-        "days91_plus_qty"
-      ],
+      "resultColumns": ["batch_count", "days60_plus_qty", "days90_plus_qty", "days91_plus_qty"],
       "maxConcurrency": 2
     },
     "base-warehouse.snapshot.health.cards": {
