@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { supportedRoleMetrics } from '../src/role-gea.mjs';
 import { build } from 'esbuild';
 import {
   branchOwners,
@@ -468,14 +469,16 @@ test('人员搜索忽略过期响应，支持翻页、取消和无匹配时禁�
   assert.equal(await page.evaluate(() => window.revision), 0);
 });
 test('角色预警区分未接入的指标和无标准维度的指标', async (t) => {
-  const page = await setup(t, 980, { roleMetrics: ['作废率', '基地产品新鲜度'] });
+  const page = await setup(t, 980, { roleMetrics: ['作废率', '产能利用率'] });
   await page.getByRole('tab', { name: '角色预警' }).click();
   await page.getByRole('button', { name: '新增角色预警' }).click();
   await expect(page.getByText(/已选 0 · 可选 1 \//)).toBeVisible();
   await expect(page.getByRole('checkbox', { name: '作废率', exact: true })).toBeEnabled();
   for (const [name, reason] of [
     ['订单满足率（基地库存）', '暂未接入该指标取数核验'],
-    ['基地产品新鲜度', '未维护标准化维度'],
+    ['超时订单数', '指标库未配置可执行的预警和严重判定规则'],
+    ['基地展望周转天数（产销协同工作台）', '该项重复，请选择基地展望周转天数'],
+    ['产能利用率', '未维护标准化维度'],
   ]) {
     const checkbox = page.getByRole('checkbox', { name, exact: true });
     await expect(checkbox).toBeDisabled();
@@ -898,3 +901,60 @@ test('角色范围按目录独立加载，新增或重试基地时保留省区�
     1,
   );
 });
+
+for (const width of [980, 412])
+  test(
+    '角色预警正式目录可选 38 项，按来源限制维度，阈值校验后保存、修改回显 ' + width,
+    async (t) => {
+      const frame = await setup(t, width, { sandboxed: true, roleMetrics: supportedRoleMetrics });
+      frame.page().setDefaultTimeout(5000);
+      await frame.getByRole('tab', { name: '角色预警' }).click();
+      await frame.getByRole('button', { name: '新增角色预警' }).click();
+      await expect(frame.getByText('已选 0 · 可选 38 / 163')).toBeVisible();
+      const boxes = frame.locator('.role-catalog input[type=checkbox]:enabled');
+      await expect(boxes).toHaveCount(38);
+      assert.deepEqual(
+        (await frame.locator('.role-catalog input:enabled + span').allTextContents()).sort(),
+        supportedRoleMetrics.toSorted(),
+      );
+      await frame.getByLabel('姓名或 GEA 账号').fill('张');
+      await frame.getByRole('button', { name: /张慧丽/ }).click();
+      const choose = async (name) => {
+        const box = frame.getByRole('checkbox', { name, exact: true });
+        await box.press('Space');
+        await expect(box).toBeChecked();
+      };
+      await choose('基地产品新鲜度');
+      await expect(frame.locator('.rm-fixed')).toContainText('品类');
+      await choose('基地库存差额');
+      await chooseRole(frame, '预警维度', '品类×基地');
+      const save = frame.getByRole('button', { name: '保存任务' });
+      const limits = frame.getByRole('group', { name: '基地库存差额阈值' });
+      const warning = limits.getByRole('spinbutton', { name: /预警/ });
+      const severe = limits.getByRole('spinbutton', { name: /严重/ });
+      await expect(warning).toHaveAttribute('aria-invalid', 'false');
+      assert.ok(await limits.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+      await expect(warning).toHaveAccessibleDescription(/绝对值/);
+      await save.click();
+      await expect(warning).toBeFocused();
+      await expect(warning).toHaveAccessibleDescription(/请填写预警阈值/);
+      await warning.fill('100');
+      await severe.fill('99');
+      await save.click();
+      await expect(severe).toBeFocused();
+      await expect(severe).toHaveAttribute('aria-invalid', 'true');
+      assert.equal(
+        await frame.evaluate(() => window.calls.filter((x) => x.op === 'save').length),
+        0,
+      );
+      await severe.fill('200');
+      await save.click();
+      await frame.getByRole('button', { name: '修改' }).click();
+      await expect(warning).toHaveValue('100');
+      await expect(severe).toHaveValue('200');
+      assert.deepEqual(await frame.evaluate(() => window.savedTask.metrics[1].thresholds), {
+        warning: 100,
+        severe: 200,
+      });
+    },
+  );

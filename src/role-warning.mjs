@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { warningMetricInfo, warningScopeError } from '../business/shared/warning-metrics.mjs';
+import { roleProfile, roleScopes, checkThresholds } from '../business/shared/role-rules.mjs';
 import { warningTime, warningMetricValue } from '../business/shared/warning-format.mjs';
 import {
   warningFields,
@@ -25,7 +26,12 @@ export async function roleMetrics(items, load) {
     const m = warningMetricInfo(item.metricName);
     if (Object.hasOwn(item, 'metricId') && item.metricId !== m.recordId)
       throw Error('指标编号与名称不一致，请重新选择');
-    const error = warningScopeError(m, item.dimension);
+    const profile = roleProfile(m);
+    const error = roleScopes(m).includes(item.dimension)
+      ? ''
+      : warningScopeError(m, item.dimension) || '该指标不支持此角色预警维度';
+    const limits = checkThresholds(m, item.thresholds);
+    if (limits.error) throw Error(m.selectionName + ' · ' + limits.error);
     if (error || item.metricName !== m.selectionName || seen.has(m.recordId))
       throw Error(error || '指标重复或已失效');
     seen.add(m.recordId);
@@ -60,8 +66,9 @@ export async function roleMetrics(items, load) {
       dimensions,
       scope,
       labels,
-      unit: m.unit === '百分比' ? '%' : m.unit,
-      ruleVersion: m.version,
+      unit: profile?.custom ?? (m.unit === '百分比' ? '%' : m.unit),
+      ruleVersion: profile ? m.version + '-role-20261231' : m.version,
+      ...(limits.value ? { thresholds: limits.value } : {}),
     });
   }
   return metrics;
@@ -118,6 +125,7 @@ export function verifyRole(input, result, evidence) {
         typeof proof?.queryRef === 'string' &&
         proof.queryRef.trim() &&
         proof.ruleVersion === m.ruleVersion &&
+        isDeepStrictEqual(proof.thresholds, m.thresholds) &&
         isDeepStrictEqual(proof.scope, m.scope) &&
         isDeepStrictEqual(proof.dimensions, m.dimensions) &&
         proof.complete === true &&
@@ -183,6 +191,7 @@ export function verifyRole(input, result, evidence) {
         targetValue: actual.targetValue,
         dataDate: actual.dataDate,
         missingReason: o.level === '暂无数据' ? actual.missingReason : null,
+        ...(actual.coverageNote ? { coverageNote: actual.coverageNote } : {}),
         analysis:
           o.level === '暂无数据' || typeof actual.analysis !== 'string' ? null : actual.analysis,
       };
@@ -211,7 +220,9 @@ export function verifyRole(input, result, evidence) {
     check(counts.暂无数据 < metrics.length);
   const objectGaps = metrics.reduce(
     (n, m) =>
-      n + (m.unassigned?.length ?? 0) + m.objects.filter((o) => o.level === '暂无数据').length,
+      n +
+      (m.unassigned?.length ?? 0) +
+      m.objects.filter((o) => o.level === '暂无数据' || o.coverageNote).length,
     0,
   );
   const unavailable = metrics.filter((m) => !m.objects.length).map((m) => m.metricName);
@@ -247,6 +258,7 @@ export function compareRoleReadings(current, previous) {
         (p) =>
           p.metricId === m.metricId &&
           p.ruleVersion === m.ruleVersion &&
+          isDeepStrictEqual(p.thresholds, m.thresholds) &&
           p.unit === m.unit &&
           isDeepStrictEqual(p.dimensions, m.dimensions) &&
           isDeepStrictEqual(p.scope, m.scope),
@@ -348,7 +360,10 @@ function roleDetail(run, senderName, m, o, goal, summary) {
           [
             '统计期间',
             m.periodStart && m.periodStart <= o.dataDate
-              ? m.periodStart + ' 至 ' + o.dataDate + '（当月累计）'
+              ? (m.periodStart === o.dataDate ? o.dataDate : m.periodStart + ' 至 ' + o.dataDate) +
+                '（' +
+                (roleProfile(m)?.period ?? '当月累计') +
+                '）'
               : period,
           ],
           ['数据截止', o.dataDate],

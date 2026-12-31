@@ -2214,3 +2214,42 @@ details[open] .rm-line em:after {
 .rw-popup .rw-body .rd-list button strong {
   font-size: 12px;
 }
+
+.rm-config-row .rw-limits {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  border: 0;
+}
+.rw-limits > span {
+  color: #596274;
+}
+.rw-limits label {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  min-block-size: 2.75rem;
+}
+.am-panel .rw-limits input {
+  inline-size: 7rem;
+  block-size: 2.25rem;
+  padding-inline: 0.55rem;
+  border: 1px solid #798393;
+  border-radius: 0.5rem;
+  color: inherit;
+  background: white;
+  font: inherit;
+}
+.am-panel .rw-limits input[aria-invalid='true'] {
+  border-color: #ba122a;
+  background: #fff4f4;
+}
+.am-panel .rw-limits input:focus-visible {
+  outline: 2px solid #b7112b;
+  outline-offset: 2px;
+}
