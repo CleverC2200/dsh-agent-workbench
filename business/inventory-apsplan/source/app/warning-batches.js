@@ -13,7 +13,7 @@ const stages = {
 };
 function stage(job) {
   const status = notificationState(job);
-  if (status === '未发送' && /已有更新的检测批次|待发超过一小时/.test(job.reason)) return null;
+  if (status === '未发送' && /已有更新的检测批次/.test(job.reason)) return null;
   if (status === '已发送') return job.messageId ? 0 : 2;
   if (/取消|无需/.test(status)) return null;
   if (job.messageId) return 2;
