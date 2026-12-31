@@ -2756,7 +2756,7 @@ function configuredSummaryWorkspace(
     {
       title: '周转天数',
       value: days(all.turn),
-      coverage: `${includeTransfer ? '所选基地展望按销售计划加50%调拨计划计算，回顾按近30日发货加50%调拨出库计算。目标周转按同批含调拨的日均出库量计算。' : '全国展望按销售计划计算，回顾按近30日正向发货计算，均不含调拨。目标周转按日均销售计划与近30日正向发货日均量的平均值计算。'}目标库存与日均出库量分别汇总后相除。展望计划覆盖 ${all.plan.covered}/${all.plan.planned} 个基地SKU。纠偏沿用月初需求时取月初计划。计划缺失时仅使用现库存与计划均有值的SKU。天数差额按回顾周转减目标周转。${stock?.reviewReadError ? ' 回顾周转读取失败，请刷新重试。' : ''}`,
+      coverage: `${includeTransfer ? '所选基地展望按销售计划加50%调拨计划计算，回顾按近30日发货加50%调拨出库计算。目标周转按同批含调拨的日均出库量计算。' : '全国展望按日均销售计划计算，回顾按同月同版本目标库存表的近30天日均发货量计算，均不含调拨。目标周转按两者的平均值计算。'}目标库存与日均出库量分别汇总后相除。展望计划覆盖 ${all.plan.covered}/${all.plan.planned} 个基地SKU。纠偏沿用月初需求时取月初计划。计划缺失时仅使用现库存与计划均有值的SKU。天数差额按回顾周转减目标周转。${stock?.reviewReadError ? ' 回顾周转读取失败，请刷新重试。' : ''}`,
       helpers: [
         { label: '回顾周转天数', value: days(all.reviewTurn) },
         { label: '目标周转天数', value: days(all.targetTurn) },
