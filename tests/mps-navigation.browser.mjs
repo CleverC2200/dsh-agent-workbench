@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { expect } from '@playwright/test';
 import { authorPage } from './helpers/author-page.mjs';
-import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs';
+import {
+  waitForProductImport,
+  mpsPageWithExactProductPeriod as mpsPage,
+} from './helpers/mps-page.mjs';
 import { readFile } from 'node:fs/promises';
 import { workflowExportRows } from './helpers/mps-workflow-export.mjs';
 
@@ -29,6 +32,7 @@ async function navigationPage(t, connected = false, width = 1200) {
       '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,产品甲,汤圆,系列甲,物料组甲,,\n郑州,B,产品乙,水饺,系列乙,物料组乙,,',
     ),
   });
+  await waitForProductImport(page, 2);
   const month = await frame.getByLabel('评估月份选择').inputValue();
   await frame.getByLabel('选择计划提报CSV', { exact: true }).setInputFiles({
     name: '提报.csv',
@@ -37,6 +41,15 @@ async function navigationPage(t, connected = false, width = 1200) {
       `月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n${month},郑州,A,产品甲,汤圆,系列甲,物料组甲,100,100\n${month},郑州,B,产品乙,水饺,系列乙,物料组乙,200,200`,
     ),
   });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const state = window.readView()?.localDrafts;
+        return state?.drafts.find((draft) => draft.id === state.selected)?.inputs.report?.rows
+          .length;
+      }),
+    )
+    .toBe(2);
   return { page, frame, calls: source?.calls, month };
 }
 

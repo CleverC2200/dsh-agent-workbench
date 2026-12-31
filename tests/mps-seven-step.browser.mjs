@@ -1,5 +1,6 @@
 import { mpsDownloadText } from './helpers/mps-download.mjs';
 import {
+  waitForProductImport,
   mpsPageWithExactProductPeriod as mpsPage,
   openMpsCategoryFilter,
 } from './helpers/mps-page.mjs';
@@ -288,6 +289,7 @@ test('Tab1 is read only and leaf edits cancel or save atomically at either width
       '基地,产品编码,产品名称,大类,系列,物料组,老品编码,老品名称\n郑州,A,产品甲,汤圆,系列,组,,\n郑州,B,产品乙,水饺,系列,组,,',
     ),
   });
+  await waitForProductImport(page, 2);
   const matrix = frame.getByRole('region', { name: '大类预估需求数量', exact: true });
   const month = await frame.getByLabel('评估月份选择').inputValue();
   const actions = frame.locator('.dc-adjustment-actions');
@@ -298,6 +300,15 @@ test('Tab1 is read only and leaf edits cancel or save atomically at either width
       `月份,基地,产品编码,产品名称,大类,系列,物料组,月初数量,纠偏数量\n${month},郑州,A,产品甲,汤圆,系列,组,100,100\n${month},郑州,B,产品乙,水饺,系列,组,200,200`,
     ),
   });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const state = window.readView()?.localDrafts;
+        return state?.drafts.find((draft) => draft.id === state.selected)?.inputs.report?.rows
+          .length;
+      }),
+    )
+    .toBe(2);
   await expect(matrix.getByRole('button', { name: '调整', exact: true })).toHaveCount(0);
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   const leafView = frame.getByRole('region', { name: '需求加工与收敛', exact: true });
