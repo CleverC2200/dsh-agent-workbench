@@ -6,15 +6,21 @@ import {
   drainNotifications,
 } from '../src/feishu-warning-transport.mjs';
 function display(card) {
-  const divs = card.elements
-    .filter((e) => e.tag === 'div')
+  const panel = card.elements.find((e) => e.tag === 'collapsible_panel');
+  assert.equal(panel.expanded, false);
+  const divs = panel.elements
+    .filter((e) => e.tag === 'div' && e.text?.tag !== 'plain_text')
     .map(
       (e) => e.text?.content ?? e.fields.map((f) => f.text.content.replace('\n', ' ')).join('\n'),
     );
-  const breakAt = card.elements.findIndex((e) => e.tag === 'hr');
-  assert.ok(breakAt > 0);
+  const breakAt = Math.max(
+    0,
+    panel.elements.findIndex((e) => e.tag === 'hr'),
+  );
   return [
-    [card.header.title.content, ...divs.slice(0, breakAt)].join('\n'),
+    [card.header.title.content, card.elements[1].text.content, ...divs.slice(0, breakAt)].join(
+      '\n',
+    ),
     ...divs.slice(breakAt),
   ].join('\n\n');
 }
@@ -95,7 +101,7 @@ test('single and merged alerts round business decimals in new and queued notices
     const options = fixture(count, 'task', 'run', Array(count).fill(warning), description);
     const [first] = options.state.events;
     const stored = first.notifications[0];
-    const details = stored.card.elements[1].text;
+    const details = stored.card.elements.at(-1).elements[1].text;
     assert.match(details.content, /10325\.3 件\/天 ≈ 11\.5 天/);
     assert.match(details.content, /11\.2 天 → 11\.5 天/);
     assert.match(details.content, /达到 5\.3%/);
@@ -388,4 +394,120 @@ test('分仓在品类前后都按仓汇总，保留对象和正确数值', async
   const [, nanchang, jinan] = display(card).split('\n\n');
   assert.match(nanchang, /南昌分仓.*汤圆.*91\.0%.*水饺.*93\.0%/s);
   assert.match(jinan, /济南分仓.*饼类.*92\.0%/s);
+});
+
+test('单项首屏只保留风险数值、偏差、处置和时间，货龄数量与占比均建议临期优先', () => {
+  for (const metricName of ['60天以上库存占比', '60天以上大日期库存量']) {
+    const percent = metricName.endsWith('占比');
+    const card = warningCard(
+      {
+        metricName,
+        scope: '西南基地',
+        level: '严重',
+        eventStatus: '活跃',
+        rule: { direction: 'lower', healthy: percent ? 2 : 10000.2, severe: percent ? 4 : 20000.4 },
+        value: percent ? 6 : 30000,
+        unit: percent ? '%' : '件',
+        cutoff: '2026-12-31',
+        evidence: '可追溯依据',
+        diagnosis: '核实到期日',
+      },
+      'feedback',
+      '设置人甲',
+    );
+    const body = JSON.stringify(card.elements.slice(0, -1));
+    assert.match(
+      body,
+      percent ? /6%.*高于严重线.*2 个百分点/ : /30,000 件.*高于严重线.*9,999.6 件/,
+    );
+    assert.match(body, /临期批次.*2026-12-31/);
+    assert.doesNotMatch(body, /补货|可追溯依据|设置人甲|触发规则|核实到期日/);
+    const more = card.elements.at(-1);
+    assert.equal(more.tag, 'collapsible_panel');
+    assert.equal(more.expanded, false);
+    assert.match(JSON.stringify(more), /设置人甲.*可追溯依据.*核实到期日/);
+  }
+});
+
+async function previewDigest(opts) {
+  const cards = [];
+  await drainNotifications({
+    ...opts,
+    send: async ({ card }) => {
+      cards.push(card);
+      return { messageId: 'om_preview' };
+    },
+  });
+  assert.equal(cards.length, 1);
+  return cards[0];
+}
+
+test('汇总按严重程度及本批次同口径偏差排序，五组以外的明细仍可展开', async () => {
+  const rows = [
+    '汤圆 × 华南',
+    '汤圆 × 郑州',
+    '馄饨 × 华南',
+    '汤圆 × 华东',
+    '汤圆 × 济南',
+    '汤圆 × 西南',
+    '汤圆 × 遂平',
+  ].map((scope, i) => ({
+    scope,
+    scopeType: '品类×基地',
+    level: i === 6 ? '严重' : '预警',
+    value: [94, 93, 91.1, 92, 94, 90.9, 89.9][i],
+    metricName: '订单满足率',
+    rule: { direction: 'higher', healthy: 95, severe: 90 },
+    evidence: '批次依据' + i,
+  }));
+  const opts = fixture(rows.length, 'task', 'run', rows);
+  opts.state.events[6].value = 99;
+  opts.state.events[6].scope = '后续批次';
+  const card = await previewDigest(opts);
+  const shown = JSON.stringify(card.elements.slice(0, -1));
+  assert.match(
+    card.elements[0].text.content,
+    /优先核查.*遂平基地.*汤圆.*89.9%.*低于严重线 0.1 个百分点/s,
+  );
+  assert.match(
+    shown,
+    /6 个基地.*严重 1 项.*预警 6 项.*西南基地.*华南基地.*馄饨.*91.1% 等 2 项.*其余 1 组/,
+  );
+  assert.doesNotMatch(shown, /后续批次|已恢复 0|批次依据|执行编号/);
+  assert.equal((JSON.stringify(card.elements.at(-1)).match(/批次依据/g) ?? []).length, 7);
+});
+
+test('分仓不同期间不按数值混排，旧队列保留原始明细，恢复不再建议补货', async () => {
+  const rows = ['南昌分仓', '济南分仓'].map((scope, i) => ({
+    scope,
+    scopeType: '分仓',
+    metricName: '订单满足率',
+    period: '2026-0' + (i + 1),
+    value: i ? 91 : 94,
+    level: '预警',
+    rule: { direction: 'higher', healthy: 95, severe: 90 },
+  }));
+  const mixed = await previewDigest(fixture(2, 'task', 'run', rows));
+  assert.match(mixed.elements[0].text.content, /南昌分仓/);
+  const opts = fixture(
+    2,
+    'task',
+    'run',
+    rows.map((row) => ({
+      ...row,
+      eventStatus: '已恢复',
+      pendingClose: true,
+      level: '健康',
+      value: 99,
+    })),
+  );
+  for (const e of opts.state.events) {
+    const job = e.notifications[0];
+    job.card.elements = job.card.elements.at(-1).elements;
+    delete job.digestDetail.focus;
+  }
+  const old = await previewDigest(opts);
+  assert.match(old.elements[0].text.content, /已恢复.*南昌分仓.*99.0%/s);
+  assert.doesNotMatch(JSON.stringify(old.elements.slice(0, -1)), /补货|优先核查|低于|高于/);
+  assert.match(display(old), /南昌分仓.*2026-01.*济南分仓.*2026-02/s);
 });

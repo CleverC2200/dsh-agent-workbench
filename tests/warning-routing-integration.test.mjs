@@ -670,7 +670,8 @@ test('actual detection orchestration matches configured owners, queues one diges
   });
   assert.equal(sent.length, 1);
   assert.equal(
-    sent[0].elements.filter((e) => /\*\*预警\*\*  95\.0%/.test(e.text?.content)).length,
+    sent[0].elements.at(-1).elements.filter((e) => /\*\*预警\*\*  95\.0%/.test(e.text?.content))
+      .length,
     2,
   );
   assert.ok(persisted.events.every((event) => event.notifications[0].status === '已发送'));
@@ -1408,7 +1409,10 @@ test('角色任务缺数时只合并有效异常，健康或全空不发，漏�
   assert.equal(partial.status, '部分成功');
   assert.equal(partial.delivery.status, '已发送');
   assert.match(JSON.stringify(partial.delivery.card), /缺数对象 1 个/);
-  assert.match(partial.delivery.card.elements[0].fields[0].text.content, /测试设置人/);
+  assert.match(
+    partial.delivery.card.elements.at(-1).elements[0].fields[0].text.content,
+    /测试设置人/,
+  );
   assert.equal(partial.roleResult.counts.严重, 1);
   assert.doesNotMatch(JSON.stringify(partial.roleResult), /不能下发/);
   assert.equal(partial.roleResult.counts.暂无数据, 1);
@@ -1631,10 +1635,16 @@ test('正式桥接按会话核验证据，缺数继续、异常合并、权限�
   assert.equal(run.status, '部分成功', run.result);
   assert.equal(calls, 2);
   assert.equal(run.delivery.status, '已发送');
-  assert.match(run.delivery.card.elements[0].fields[1].text.content, /83%/);
+  assert.match(run.delivery.card.elements[0].fields[0].text.content, /83%/);
   assert.equal(run.delivery.card.header.template, 'red');
-  assert.match(run.delivery.card.elements[1].text.content, /健康 &gt;95%，严重 &lt;90%/);
-  assert.match(run.delivery.card.elements[0].fields[4].text.content, /-01 至 .*当月累计/);
+  assert.match(
+    run.delivery.card.elements.at(-1).elements[1].text.content,
+    /健康 &gt;95%，严重 &lt;90%/,
+  );
+  assert.match(
+    run.delivery.card.elements.at(-1).elements[0].fields[4].text.content,
+    /-01 至 .*当月累计/,
+  );
   await assert.rejects(query('fixture-session', run.id));
   forged = true;
   await assert.rejects(f.service.runTask(task.id, 'manual-forged'), /待核实/);

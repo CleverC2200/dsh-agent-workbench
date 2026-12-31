@@ -135,12 +135,15 @@ function notificationText(value, length) {
 function notificationDetail(value, length, evidence = false) {
   return notificationText(formatNotificationDecimals(String(value ?? ''), evidence), length);
 }
-export function warningFields(entries) {
+export function warningFields(entries, { highlightValue = false } = {}) {
   return {
     tag: 'div',
     fields: entries.map(([k, v]) => ({
       is_short: true,
-      text: { tag: 'lark_md', content: `**${k}**\n${text(v)}` },
+      text: {
+        tag: 'lark_md',
+        content: highlightValue ? `${text(k)}\n**${text(v)}**` : `**${k}**\n${text(v)}`,
+      },
     })),
   };
 }
@@ -155,10 +158,9 @@ export function warningSections(entries) {
 }
 export function warningAction(metric, recovered = false) {
   if (recovered) return '确认恢复是否持续，核对尚未完成的处置。';
-  if (/缺货|满足率|准交|交付/.test(metric))
-    return '先核对缺口订单与可用库存，再确认补货、调拨或交期。';
-  if (/货龄|大日期|新鲜度|超龄|滞库/.test(metric))
-    return '核查高货龄批次和可用量，优先安排临期批次消化。';
+  if (/缺货|满足率|准交|交付/.test(metric)) return '先核对缺货订单和可用库存，再确认补货或调拨。';
+  if (/货龄|大日期|新鲜度|超龄|滞库|60天以上库存占比/.test(metric))
+    return '核对待发订单，优先安排临期批次出库。';
   if (/库存|周转|可发货天数/.test(metric))
     return '核对现存、在途与近期需求，按缺口补货或调整后续排产。';
   if (/排产|生产|产销/.test(metric)) return '逐项核对计划与实绩，确认偏差产线和可调整的排产时段。';
@@ -166,6 +168,8 @@ export function warningAction(metric, recovered = false) {
   return '核对异常对象的明细与目标，确认偏差原因和处理时限。';
 }
 function location(scope, type) {
+  if (['基地', '分仓'].includes(type) && scope && !String(scope).endsWith(type))
+    return [scope + type, ''];
   const parts = String(scope)
     .trim()
     .split(/\s*[×*·/／-]\s*/u);
@@ -184,51 +188,142 @@ function location(scope, type) {
   const suffix = dims.includes('基地') ? '基地' : '分仓';
   return [/(基地|分仓)$/.test(parts[pos]) ? parts[pos] : parts[pos] + suffix, parts[1 - pos]];
 }
-export function groupedWarningCard({ header, summary, rows, note, omitted = 0 }) {
+const riskNames = ['严重', '预警', '已恢复'];
+const valueFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
+
+export function warningGap(value, target, unit, label = '健康线') {
+  if (!Number.isFinite(value) || !Number.isFinite(target)) return null;
+  const delta = value - target;
+  const distance = Math.abs(delta);
+  const suffix = warningUnit(unit);
+  const displayUnit = suffix && suffix !== '%' ? ' ' + suffix : suffix;
+  return {
+    distance,
+    label: (delta === 0 ? '正好达到' : delta > 0 ? '高于' : '低于') + label,
+    amount:
+      delta === 0
+        ? valueFormat.format(target) + displayUnit
+        : (distance < 0.01 ? '不足 0.01' : valueFormat.format(distance)) +
+          (suffix === '%' ? ' 个百分点' : displayUnit),
+  };
+}
+
+function eventGap(e) {
+  const rule = e.rule;
+  if (!rule || rule.kind === 'range' || e.eventStatus === '已恢复') return null;
+  const severe = e.level === '严重' && Number.isFinite(rule.severe);
+  return warningGap(
+    e.value,
+    severe ? rule.severe : rule.healthy,
+    e.unit,
+    severe ? '严重线' : '健康线',
+  );
+}
+
+function fold(title, elements) {
+  return {
+    tag: 'collapsible_panel',
+    expanded: false,
+    header: {
+      title: { tag: 'plain_text', content: title },
+      icon: { tag: 'standard_icon', token: 'down-small-ccm_outlined', size: '16px 16px' },
+      padding: '6px 0px 6px 0px',
+    },
+    elements,
+  };
+}
+
+function paragraph(content) {
+  return { tag: 'div', text: { tag: 'lark_md', content } };
+}
+
+export function focusedWarning({ level, value, gap, fallback, action, context, details }) {
+  return [
+    warningFields([[level + ' · 当前值', value], gap ? [gap.label, gap.amount] : fallback], {
+      highlightValue: true,
+    }),
+    paragraph('**处理建议**　' + text(action)),
+    ...(context ? [{ tag: 'note', elements: [{ tag: 'plain_text', content: context }] }] : []),
+    fold('查看触发规则、趋势与依据', details),
+  ];
+}
+
+export function groupedWarningCard({ header, summary, rows, note, omitted = 0, action, context }) {
   const groups = new Map();
-  for (const row of rows) {
+  const firstBasis = rows.find((row) => row.priority !== 2)?.basis;
+  const comparable = rows.every(
+    (r) => r.priority === 2 || (r.gap && r.basis && r.basis === firstBasis),
+  );
+  const ordered = [...rows].sort(
+    (a, b) =>
+      a.priority - b.priority ||
+      (comparable && a.priority !== 2 ? b.gap.distance - a.gap.distance : 0),
+  );
+  for (const row of ordered) {
     const [name, label] = location(row.scope, row.type);
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name).push({ ...row, label });
   }
+  const grouped = [...groups.entries()];
+  const [firstName, [first]] = grouped[0];
+  const subject = [firstName, first.label].filter(Boolean).join(' · ');
+  const risk =
+    first.priority === 2 ? '已恢复' : first.priority === 0 ? '严重 · 优先核查' : '优先核查';
+  const place = ['基地', '分仓'].find((k) => grouped.every(([name]) => name.endsWith(k)));
+  const title = place ? groups.size + ' 个' + place + ' · ' + context : context;
+  const overview = grouped.slice(0, 5).map(([name, list]) => {
+    const row = list[0];
+    const detail = [text(row.label), row.brief ?? row.value].filter(Boolean).join(' ');
+    const count = list.length > 1 ? ' 等 ' + list.length + ' 项' : '';
+    const status = row.priority === first.priority ? '' : ' · ' + riskNames[row.priority];
+    return `${text(name)}　${detail}${count}${status}`;
+  });
   const card = { config: { wide_screen_mode: true }, header, elements: [] };
+  const comparison = first.gap ? '　' + text(first.gap.label + ' ' + first.gap.amount) : '';
+  const visible = [
+    paragraph(`**${risk}　${text(subject)}**\n**${first.brief ?? first.value}**${comparison}`),
+    paragraph('**处理建议**　' + text(action)),
+    { tag: 'hr' },
+    paragraph(
+      [
+        '**' + text(title) + '**',
+        ...(groups.size > 1 ? overview : []),
+        groups.size > 5 && '其余 ' + (groups.size - 5) + ' 组见明细',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    ),
+  ];
   const groupsShown = [];
   let count = 0;
   const render = () => {
     const remaining = rows.length + omitted - count;
     card.elements = [
-      ...summary,
-      { tag: 'hr' },
-      ...groupsShown.map(({ name, lines }) => ({
-        tag: 'div',
-        text: { tag: 'lark_md', content: '**' + text(name) + '**\n' + lines.join('\n') },
-      })),
-      {
-        tag: 'note',
-        elements: [
-          {
+      ...visible,
+      fold('查看分组明细与依据', [
+        ...summary,
+        ...(summary.length ? [{ tag: 'hr' }] : []),
+        ...groupsShown.map(({ name, lines }) =>
+          paragraph('**' + text(name) + '**\n' + lines.join('\n')),
+        ),
+        {
+          tag: 'div',
+          text: {
             tag: 'plain_text',
             content:
               (remaining ? '另有 ' + remaining + ' 条异常明细，请在执行记录查看。\n' : '') + note,
           },
-        ],
-      },
+        },
+      ]),
     ];
     return Buffer.byteLength(JSON.stringify({ content: JSON.stringify(card) })) <= 22000;
   };
-  const sorted = [...groups.entries()].sort(
-    (a, b) => Math.min(...a[1].map((r) => r.priority)) - Math.min(...b[1].map((r) => r.priority)),
-  );
-  outer: for (const [name, list] of sorted) {
+  outer: for (const [name, list] of grouped) {
     const group = { name, lines: [] };
     groupsShown.push(group);
-    for (const r of list.sort((a, b) => a.priority - b.priority)) {
+    for (const r of list) {
       const line =
-        '**' +
-        ['严重', '预警', '已恢复'][r.priority] +
-        '**  ' +
-        (r.label ? text(r.label) + ' · ' : '') +
-        r.value;
+        '**' + riskNames[r.priority] + '**  ' + (r.label ? text(r.label) + ' · ' : '') + r.value;
       group.lines.push(line + (r.detail ? '\n' + r.detail : ''));
       count++;
       if (count > 30 || !render()) {
@@ -254,8 +349,6 @@ export function warningCard(
   const firstPeriod = e.firstPeriod;
   const first = warningTime(e.first, e.first);
   const details = [
-    '**处理建议**\n' + warningAction(e.metricName, recovered),
-    runNote && text(formatNotificationDecimals(runNote)),
     taskDescription && `**任务要求**\n${notificationDetail(taskDescription, 160)}`,
     `**触发规则**\n${text(formatNotificationDecimals(String(e.range ?? '—')))}`,
     `**变化趋势**\n${text(formatNotificationDecimals(String(e.trend ?? '—')))}${e.history?.at(-1)?.result?.includes('数据截止未变化') ? '（数据尚未更新）' : ''}`,
@@ -275,38 +368,56 @@ export function warningCard(
         content: `${recovered ? '预警已恢复' : kind === 'escalated' ? '预警升级' : kind === 'test' ? '预警通知联调测试' : kind === 'feedback' ? '预警检测反馈' : '指标预警'}｜${e.scope} · ${e.metricName}`,
       },
     },
-    elements: [
-      warningFields([
-        ['预警设置人', senderName],
-        ['当前指标', metric],
-        ['风险 / 状态', e.level + ' / ' + e.eventStatus],
-        ['检测范围', e.scopeType],
-        ['统计期间', e.period],
-        ['数据截止', warningTime(e.cutoffNote, warningTime(e.cutoff, e.cutoff))],
-        [
-          '首次触发',
-          first && firstPeriod && firstPeriod !== e.period
-            ? `${first}（当时统计期间 ${firstPeriod}）`
-            : first,
-        ],
-      ]),
-      {
-        tag: 'div',
-        text: {
-          tag: 'lark_md',
-          content: details.join('\n\n'),
-        },
-      },
-      {
-        tag: 'note',
-        elements: [
-          {
-            tag: 'plain_text',
-            content: `${kind === 'test' ? '本条为真实消息联调测试；' : ''}预警编号：${e.id}。请在 GEA 工作台查看完整数据依据。本消息不代表已创建处置任务。`,
+    elements: focusedWarning({
+      level: recovered ? '已恢复' : e.level,
+      value: Number.isFinite(e.value)
+        ? valueFormat.format(e.value) +
+          (warningUnit(e.unit) === '%' ? '%' : ' ' + warningUnit(e.unit))
+        : e.metric,
+      gap: recovered ? null : eventGap(e),
+      fallback:
+        e.trend && e.trend.includes('→') ? ['变化趋势', e.trend] : ['检测范围', e.scopeType],
+      action: warningAction(e.metricName, recovered),
+      context: [
+        kind === 'test' && '联调测试',
+        runNote || (e.history?.at(-1)?.result?.includes('数据截止未变化') && '数据尚未更新'),
+        e.cutoffNote || e.cutoff
+          ? '数据截止 ' + warningTime(e.cutoffNote, warningTime(e.cutoff, e.cutoff))
+          : e.period,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      details: [
+        warningFields([
+          ['预警设置人', senderName],
+          ['当前指标', metric],
+          ['风险 / 状态', e.level + ' / ' + e.eventStatus],
+          ['检测范围', e.scopeType],
+          ['统计期间', e.period],
+          ['数据截止', warningTime(e.cutoffNote, warningTime(e.cutoff, e.cutoff))],
+          [
+            '首次触发',
+            first && firstPeriod && firstPeriod !== e.period
+              ? `${first}（当时统计期间 ${firstPeriod}）`
+              : first,
+          ],
+        ]),
+        {
+          tag: 'div',
+          text: {
+            tag: 'lark_md',
+            content: details.join('\n\n'),
           },
-        ],
-      },
-    ],
+        },
+        {
+          tag: 'div',
+          text: {
+            tag: 'plain_text',
+            content: '预警编号 ' + e.id + ' · 在 GEA 工作台查看详情，未创建处置任务。',
+          },
+        },
+      ],
+    }),
   };
 }
 export function enqueueNotification(event, kind, runId, config) {
@@ -341,6 +452,21 @@ export function enqueueNotification(event, kind, runId, config) {
     receiveIdType: config.receiveIdType,
     card: warningCard(event, kind, config.senderName, config.runNote, config.taskDescription),
     digestDetail: {
+      focus: {
+        metric: event.metricName,
+        scope: event.scope,
+        type: event.scopeType,
+        gap: eventGap(event),
+        basis: JSON.stringify([
+          event.metricName,
+          warningUnit(event.unit),
+          event.scopeType,
+          event.period,
+          event.cutoff,
+          event.rule?.direction,
+          event.rule?.version,
+        ]),
+      },
       task: notificationDetail(config.taskDescription, 400),
       rule: notificationDetail(event.range, 200),
       cutoff: notificationText(
@@ -523,6 +649,8 @@ export function notificationDigest(entries) {
   const counts = { severe: 0, warning: 0, recovered: 0 };
   const rows = entries.map(({ job }) => {
     const template = job.card.header?.template;
+    const details =
+      job.card.elements?.find((e) => e.tag === 'collapsible_panel')?.elements ?? job.card.elements;
     counts[template === 'green' ? 'recovered' : template === 'red' ? 'severe' : 'warning']++;
     return {
       title: String(job.card.header?.title?.content || '指标预警'),
@@ -535,7 +663,7 @@ export function notificationDigest(entries) {
             : formatNotificationDecimals(value, key === 'evidence'),
         ]),
       ),
-      fields: (job.card.elements?.[0]?.fields || [])
+      fields: (details?.[0]?.fields ?? [])
         .slice(0, 5)
         .map((field) => formatNotificationField(String(field.text?.content || ''))),
     };
@@ -545,7 +673,7 @@ export function notificationDigest(entries) {
       /^\*\*(预警设置人|检测范围|统计期间)\*\*\n/.test(field) &&
       rows.every((row) => row.fields.includes(field)),
   );
-  const metricName = entries[0].event?.metricName;
+  const metricName = rows[0].detail.focus?.metric ?? entries[0].event?.metricName;
   const metricSuffix = ` · ${metricName}`;
   const metricPrefix = `**当前指标**\n${text(metricName)} `;
   const sharedMetric =
@@ -567,14 +695,16 @@ export function notificationDigest(entries) {
   const info = commonFields
     .map((f) => f.split('\n'))
     .map(([k, ...v]) => [k.replaceAll('**', ''), v.join(' ')]);
+  const context = [
+    counts.severe && '严重 ' + counts.severe + ' 项',
+    counts.warning && '预警 ' + counts.warning + ' 项',
+    counts.recovered && '已恢复 ' + counts.recovered + ' 项',
+    shared.has('cutoff') && '截至 ' + rows[0].detail.cutoff,
+    rows.some((r) => r.detail.runNote?.includes('沿用上次')) && '含上次结果',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const summary = [
-    {
-      tag: 'div',
-      text: {
-        tag: 'lark_md',
-        content: `**严重 ${counts.severe} 项 · 预警 ${counts.warning} 项 · 已恢复 ${counts.recovered} 项**`,
-      },
-    },
     ...(info.length
       ? [
           {
@@ -586,21 +716,19 @@ export function notificationDigest(entries) {
           },
         ]
       : []),
-    {
-      tag: 'div',
-      text: {
-        tag: 'lark_md',
-        content: [
-          ...sharedExtras.map(
-            ([key, label]) => '**' + label + '** ' + rows[0].detail[key].slice(0, 180),
+    ...(sharedExtras.length
+      ? [
+          paragraph(
+            sharedExtras
+              .map(([key, label]) => '**' + label + '** ' + rows[0].detail[key].slice(0, 180))
+              .join('\n'),
           ),
-          '**处理建议** ' +
-            warningAction(sharedMetric ? metricName : '', counts.recovered === entries.length),
-        ].join('\n'),
-      },
-    },
+        ]
+      : []),
   ];
   return groupedWarningCard({
+    action: warningAction(sharedMetric ? metricName : '', counts.recovered === entries.length),
+    context,
     header: {
       template: counts.severe ? 'red' : counts.warning ? 'orange' : 'green',
       title: {
@@ -625,8 +753,11 @@ export function notificationDigest(entries) {
         .filter((f) => !commonFields.includes(f) && !/^\*\*(当前指标|风险 \/ 状态)\*\*/.test(f))
         .map((f) => f.split('\n').slice(1).join(' ').slice(0, 120));
       return {
-        scope,
-        type: entries[i].event?.scopeType,
+        scope: detail.focus?.scope ?? scope,
+        type: detail.focus?.type ?? entries[i].event?.scopeType,
+        gap: template === 'green' ? null : detail.focus?.gap,
+        basis: detail.focus?.basis,
+        brief: value,
         priority: template === 'green' ? 2 : template === 'red' ? 0 : 1,
         value: [value, ...extra].join(' · '),
         detail: [
@@ -647,6 +778,7 @@ export function notificationDigest(entries) {
 function singleNotificationCard(card) {
   if (!Array.isArray(card.elements)) return card;
   const elements = card.elements.map((element) => {
+    if (element.tag === 'collapsible_panel') return singleNotificationCard(element);
     if (Array.isArray(element.fields))
       return {
         ...element,
@@ -660,7 +792,8 @@ function singleNotificationCard(card) {
         }),
       };
     const content = element.text?.content;
-    if (element.tag !== 'div' || typeof content !== 'string') return element;
+    if (element.tag !== 'div' || element.text?.tag !== 'lark_md' || typeof content !== 'string')
+      return element;
     const formatted = formatNotificationDecimals(
       content.replace(
         /^(\*\*数据依据\*\*\n)([^\n]+)/gm,

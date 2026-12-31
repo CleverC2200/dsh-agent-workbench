@@ -73,6 +73,7 @@ test('角色卡按指标最高等级计数，按对象计算缺口和剩余数',
   });
   assert.equal(card.header.title.content, '产销协同预警 · 4 项指标异常');
   const text = card.elements
+    .flatMap((e) => (e.tag === 'collapsible_panel' ? e.elements : [e]))
     .flatMap(
       (e) =>
         e.fields?.map((f) => f.text.content.replaceAll('**', '').replace('\n', ' ')) ?? [
@@ -84,7 +85,8 @@ test('角色卡按指标最高等级计数，按对象计算缺口和剩余数',
   assert.match(text, /93\.81%/);
   assert.doesNotMatch(text, /93\.809/);
   for (const phrase of [
-    '收件人，请优先核查品类0的指标1',
+    '优先核查　品类0',
+    '指标1 90%',
     '严重 2 · 预警 2 · 健康 1',
     '执行时间 2026-12-21 09:00:00',
     '缺数对象 1 个',
@@ -201,7 +203,12 @@ test('仅一个异常对象时沿用双栏明细，规则和分析只取已核�
   const card = roleCard(run, '设置人甲');
   assert.equal(card.header.title.content, '预警检测反馈｜品类0 · 指标0');
   assert.equal(card.header.template, 'orange');
-  const fields = card.elements[0].fields;
+  assert.deepEqual(
+    card.elements[0].fields.map((x) => x.text.content),
+    ['预警 · 当前值\n**93.96%**', '低于目标\n**1.04 个百分点**'],
+  );
+  assert.equal(card.elements.at(-1).expanded, false);
+  const fields = card.elements.at(-1).elements[0].fields;
   assert.ok(fields.every((f) => f.is_short && f.text.tag === 'lark_md'));
   assert.deepEqual(
     fields.map((f) => f.text.content),
@@ -215,7 +222,7 @@ test('仅一个异常对象时沿用双栏明细，规则和分析只取已核�
       '**首次触发**\n2026-12-21 09:00:00',
     ],
   );
-  const body = card.elements[1].text.content;
+  const body = card.elements.at(-1).elements[1].text.content;
   assert.match(
     body,
     /触发规则.*健康 &gt;95%，严重 &lt;90%.*变化趋势.*首次.*分析线索 · 待核实.*有 2 条订单待判定/s,
@@ -241,10 +248,13 @@ test('连续异常保留首次触发，未授权的历史不带入时间或趋�
   compareRoleReadings(first, null);
   compareRoleReadings(next, first);
   const card = roleCard(next);
-  assert.match(card.elements[0].fields[6].text.content, /2026-12-21 09:00:00/);
-  assert.match(card.elements[1].text.content, /92% → 93.96% 较上次上升1.96 个百分点/);
+  assert.match(card.elements.at(-1).elements[0].fields[6].text.content, /2026-12-21 09:00:00/);
+  assert.match(
+    card.elements.at(-1).elements[1].text.content,
+    /92% → 93.96% 较上次上升1.96 个百分点/,
+  );
   compareRoleReadings(next, {});
   const restricted = roleCard(next);
-  assert.match(restricted.elements[0].fields[6].text.content, /未记录/);
+  assert.match(restricted.elements.at(-1).elements[0].fields[6].text.content, /未记录/);
   assert.doesNotMatch(JSON.stringify(restricted), /92%|2026-12-21 09:00:00/);
 });

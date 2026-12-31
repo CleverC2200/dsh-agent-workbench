@@ -4,6 +4,8 @@ import { warningMetricInfo, warningScopeError } from '../business/shared/warning
 import { warningTime, warningMetricValue } from '../business/shared/warning-format.mjs';
 import {
   warningFields,
+  focusedWarning,
+  warningGap,
   warningSections,
   warningAction,
   groupedWarningCard,
@@ -328,31 +330,38 @@ function roleDetail(run, senderName, m, o, goal, summary) {
       template: o.level === '严重' ? 'red' : 'orange',
       title: { tag: 'plain_text', content: '预警检测反馈｜' + o.objectName + ' · ' + m.metricName },
     },
-    elements: [
-      warningFields([
-        ['预警设置人', senderName],
-        ['当前指标', m.metricName + ' ' + metric],
-        ['风险 / 状态', o.level + ' / 活跃'],
-        ['检测范围', m.dimensions.join('×')],
-        [
-          '统计期间',
-          m.periodStart && m.periodStart <= o.dataDate
-            ? m.periodStart + ' 至 ' + o.dataDate + '（当月累计）'
-            : period,
-        ],
-        ['数据截止', o.dataDate],
-        ['首次触发', warningTime(o.firstTriggeredAt, '未记录')],
-      ]),
-      warningSections([
-        ['触发规则', m.triggerRule || goal || '未记录'],
-        ['变化趋势', trend],
-        ['处理建议', suggestion?.slice(0, 180) || warningAction(m.metricName)],
-        ...(analysis ? [['分析线索 · 待核实', analysis]] : []),
-      ]),
-      {
-        tag: 'note',
-        elements: [
-          {
+    elements: focusedWarning({
+      level: o.level,
+      value: metric,
+      gap: warningGap(o.actualValue, o.targetValue, o.unit, '目标'),
+      fallback: goal
+        ? ['目标范围', goal.replace(/^目标 /, '')]
+        : ['检测范围', m.dimensions.join('×')],
+      action: suggestion?.slice(0, 180) || warningAction(m.metricName),
+      context: ['数据截止 ' + o.dataDate, ...summary.slice(1)].join(' · '),
+      details: [
+        warningFields([
+          ['预警设置人', senderName],
+          ['当前指标', m.metricName + ' ' + metric],
+          ['风险 / 状态', o.level + ' / 活跃'],
+          ['检测范围', m.dimensions.join('×')],
+          [
+            '统计期间',
+            m.periodStart && m.periodStart <= o.dataDate
+              ? m.periodStart + ' 至 ' + o.dataDate + '（当月累计）'
+              : period,
+          ],
+          ['数据截止', o.dataDate],
+          ['首次触发', warningTime(o.firstTriggeredAt, '未记录')],
+        ]),
+        warningSections([
+          ['触发规则', m.triggerRule || goal || '未记录'],
+          ['变化趋势', trend],
+          ...(analysis ? [['分析线索 · 待核实', analysis]] : []),
+        ]),
+        {
+          tag: 'div',
+          text: {
             tag: 'plain_text',
             content: [
               ...summary,
@@ -364,9 +373,9 @@ function roleDetail(run, senderName, m, o, goal, summary) {
               .filter(Boolean)
               .join('\n'),
           },
-        ],
-      },
-    ],
+        },
+      ],
+    }),
   };
 }
 export function roleCard(run, senderName = '未记录') {
@@ -402,6 +411,8 @@ export function roleCard(run, senderName = '未记录') {
   const escape = (v) =>
     String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   return groupedWarningCard({
+    context: summary.join(' · '),
+    action: suggestion?.slice(0, 180) || warningAction(first.m.metricName),
     header: {
       template: counts.严重 ? 'red' : 'orange',
       title: { tag: 'plain_text', content: '产销协同预警 · ' + abnormal + ' 项指标异常' },
@@ -412,18 +423,6 @@ export function roleCard(run, senderName = '未记录') {
         ['预警设置人', senderName],
         ['执行时间', warningTime(run.roleResult.executionTime) + '（上海时间）'],
       ]),
-      warningSections([
-        [
-          '处理建议',
-          (run.recipient?.name ? run.recipient.name + '，' : '') +
-            '请优先核查' +
-            first.o.objectName +
-            '的' +
-            first.m.metricName +
-            '。' +
-            (suggestion?.slice(0, 180) || warningAction(first.m.metricName)),
-        ],
-      ]),
     ],
     rows: exceptions.flatMap((m) =>
       m.objects
@@ -432,6 +431,9 @@ export function roleCard(run, senderName = '未记录') {
           const t = Array.isArray(o.targetValue) ? o.targetValue.join('～') : o.targetValue;
           return {
             scope: o.objectName,
+            gap: warningGap(o.actualValue, o.targetValue, o.unit, '目标'),
+            basis: JSON.stringify([m.metricId, o.unit, o.dataDate, o.targetOperator]),
+            brief: escape(m.metricName + ' ' + Number(o.actualValue.toFixed(2)) + o.unit),
             type: m.dimensions.join('×'),
             priority: o.level === '严重' ? 0 : 1,
             value: escape(
