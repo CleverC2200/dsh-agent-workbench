@@ -153,7 +153,7 @@ export async function sourceChecks(result, phase) {
   let coreHead;
   if (plan.sdk) {
     const { ciCores } = await import(pathToFileURL(resolve(gea, 'scripts/ci-core-policy.mjs')));
-    coreHead = ciCores('required')[0].head;
+    coreHead = ciCores('required', { sourceReview: true })[0].head;
     const { verifyOfficialSDK } = await import(
       pathToFileURL(resolve(manage, 'scripts/prepare-official-sdk.mjs'))
     );
