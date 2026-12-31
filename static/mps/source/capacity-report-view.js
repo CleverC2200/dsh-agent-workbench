@@ -1,3 +1,4 @@
+import { createExternalDemand, externalDemandGroups } from './external-demand.js';
 import { displayMonth } from './month-display.js';
 import { createProductNameLookup } from './source-projections.js';
 import { selectCapacityScope } from 'dsh-agent-manage/mps-compute/capacity-report';
@@ -6,7 +7,7 @@ import { compareBusinessRows } from './table-presentation.js';
 import { useStepViewField } from './step-view-state.js';
 import { createReportPage, renderTableFooter, renderTablePagination } from './report-page.js';
 import { defaultProductionCalendar, productionCalendarRule } from './production-calendar.js';
-import { odmDemandFooter, odmDemandLabel, odmDemandText, odmDemandTotal } from './odm-demand.js';
+import { odmDemandFooter, odmDemandLabel } from './odm-demand.js';
 import {
   capacityBalance,
   capacityBalanceColumn,
@@ -29,6 +30,7 @@ const offset = (month, count) => {
 
 export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCsv }) {
   const h = react.createElement;
+  const external = createExternalDemand(react);
   const CalculationHelp = createCalculationHelp(react);
   const ReportPage = createReportPage(react);
   return function CapacityReport({
@@ -144,8 +146,8 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
       '结余件数',
     ];
     const byBase = (row) => !filters.base || row.base === filters.base;
-    const odmDetails = (report.productDetails ?? []).filter((row) => row.odm && byBase(row));
-    const odmDemand = odmDemandTotal(odmDetails, { ...filters, month });
+    const externalGroups = externalDemandGroups(report, { ...filters, month });
+    const odmDemand = externalGroups.some((group) => group.label === odmDemandLabel);
     const groupKey = (row) => JSON.stringify([row.month, row.base, row.category]);
     const internalGroups = Map.groupBy(
       (report.productDetails ?? []).filter((row) => !row.odm),
@@ -412,24 +414,37 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
           'button',
           {
             className: 'mps-download',
-            disabled: !active || (!exportRows.length && !odmDetails.length),
+            disabled: !active || (!exportRows.length && !externalGroups.length),
             onClick: () => {
-              const odmRows = [...Map.groupBy(odmDetails, (row) => row.month)].map(
-                ([period, items]) => {
-                  const demand = odmDemandTotal(items);
-                  return {
-                    评估版本: draft.name,
-                    结果时间: stamp,
-                    月份: period,
-                    基地: odmDemandLabel,
-                    ODM需求吨数: demand.value,
-                    已知ODM需求吨数: demand.value === null ? demand.known : null,
-                    ODM未计入折吨项数: demand.missing || null,
-                  };
-                },
+              const externalRows = [
+                ...Map.groupBy(report.productDetails ?? [], (row) => row.month),
+              ].flatMap(([period, items]) =>
+                externalDemandGroups(
+                  { ...report, productDetails: items },
+                  { ...filters, month: period },
+                ).flatMap(({ label, pieces, tons, items }) => {
+                  const common = { 评估版本: draft.name, 结果时间: stamp, 月份: period };
+                  const prefix = label === '来源待核' ? '待核' : label.slice(0, 3);
+                  return [
+                    {
+                      ...common,
+                      基地: label,
+                      记录类型: '外供汇总',
+                      总需求件数: pieces.value,
+                      [prefix + '需求吨数']: tons.value,
+                      ['已知' + prefix + '需求吨数']: tons.value === null ? tons.known : null,
+                      [prefix + '未计入折吨项数']: tons.missing || null,
+                    },
+                    ...items.map((item) => ({ ...common, 记录类型: '外供明细', ...item })),
+                  ];
+                }),
               );
-              const rows = [...exportRows, ...odmRows];
-              downloadCsv(`${draft.month}-产能评估报告.csv`, Object.keys(rows[0] ?? {}), rows);
+              const rows = [...exportRows, ...externalRows];
+              downloadCsv(
+                `${draft.month}-产能评估报告.csv`,
+                [...new Set(rows.flatMap(Object.keys))],
+                rows,
+              );
             },
           },
           '导出产能评估报告',
@@ -469,7 +484,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
             }),
           ]),
           undefined,
-          odmDemandFooter(odmDemand, 2, numberText),
+          external.footer(externalGroups, 2, numberText),
         ),
       ),
       card(
@@ -576,8 +591,8 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                                 ],
                               ],
                               undefined,
-                              odmDemandFooter(
-                                odmDemandTotal(odmDetails, {
+                              external.footer(
+                                externalDemandGroups(report, {
                                   ...filters,
                                   month,
                                   base: row.base,
@@ -600,7 +615,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                   : []),
               ];
             }),
-            odmDemandFooter(odmDemand, 2, numberText),
+            external.footer(externalGroups, 2, numberText),
           ),
         ),
       ),
@@ -1006,12 +1021,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                   : null,
               );
             }),
-          odmDemand &&
-            table(
-              'ODM需求汇总',
-              ['供给方式', '需求总量（吨）'],
-              [[odmDemandLabel, odmDemandText(odmDemand, numberText)]],
-            ),
+          external.summary(externalGroups, table, numberText),
         ),
       ),
       hasForming &&

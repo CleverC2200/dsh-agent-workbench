@@ -322,15 +322,16 @@ test('MPS product details start collapsed, open with the keyboard and keep pagin
   await expect
     .poll(() => frame.locator('html').evaluate((element) => element.clientWidth))
     .toBe(1200);
-  assert.equal(
-    await section.evaluate((card) => {
-      const title = card.querySelector('summary').getBoundingClientRect();
-      const search = card.querySelector('input[type="search"]').getBoundingClientRect();
-      const body = card.querySelector('table').getBoundingClientRect();
-      return title.top <= search.top && search.bottom <= title.bottom && title.bottom <= body.top;
-    }),
-    true,
-  );
+  await expect
+    .poll(() =>
+      section.evaluate((card) => {
+        const title = card.querySelector('summary').getBoundingClientRect();
+        const search = card.querySelector('input[type="search"]').getBoundingClientRect();
+        const body = card.querySelector('table').getBoundingClientRect();
+        return title.top <= search.top && search.bottom <= title.bottom && title.bottom <= body.top;
+      }),
+    )
+    .toBe(true);
   await expect(section.getByLabel('每页产品条数')).toHaveValue('10');
   const pager = section.getByRole('navigation', { name: '产品明细分页' });
   await expect(pager).toContainText('第1/6页 · 共56条');

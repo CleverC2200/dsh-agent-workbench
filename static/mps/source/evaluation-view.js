@@ -1,3 +1,13 @@
+import {
+  createTargetInventoryBalanceRows,
+  ratioColumns,
+  ratioFields,
+  targetInventoryRatio,
+  targetInventorySheet,
+} from './target-inventory-ratio.js';
+import { createReportDashboard } from './report-dashboard.js';
+import { downloadReport } from './report-html.js';
+import { renderFactoryReport } from './factory-report.js';
 import { displayMonth } from './month-display.js';
 import { createProductNameLookup } from './source-projections.js';
 import { capacityPercent } from './capacity-metrics.js';
@@ -9,10 +19,17 @@ import {
   compareBusinessValues,
   createTablePresentation,
 } from './table-presentation.js';
+import {
+  createExternalDemand,
+  externalDemandGroups,
+  externalDemandIndex,
+  externalDemandSheets,
+} from './external-demand.js';
 import { createCapacityScopeView } from './capacity-scope-view.js';
 import { delistedDownloadColumns, delistedDownloadFields } from './delisted-report.js';
 import { useStepViewField } from './step-view-state.js';
 import { demandBasisLabel } from './festival-demand.js';
+import { createGapDistribution } from './gap-distribution.js';
 import { createCapacityReport } from './capacity-report-view.js';
 import {
   turnoverDaysSources,
@@ -108,6 +125,8 @@ export function planContext(plan, visible, { base, month }) {
     'requiredProduction',
     'mainPlan',
     'supplyMode',
+    'oemRequest',
+    'oemRequestTons',
     'odmArrival',
     'odmArrivalTons',
     'transferIn',
@@ -156,11 +175,13 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
   const preparedPlans = new WeakMap();
   const filteredPlans = new WeakMap();
   const anomalySelections = new WeakMap();
+  const GapDistribution = createGapDistribution(react);
   const CapacityReport = createCapacityReport(react, { downloadCsv, Dialog });
   const CapacityScopeView = createCapacityScopeView(react);
   const CalculationHelp = createCalculationHelp(react);
   const { useSkuLabel } = createTablePresentation(react);
   const h = react.createElement;
+  const external = createExternalDemand(react);
   const plannedFields = [
     'demand',
     'openingInventory',
@@ -207,7 +228,10 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
       );
     return fields.get(field);
   };
+  const ReportDashboard = react.memo(createReportDashboard(react, balanceSummary));
   return function EvaluationOverview({
+    reportAppendix,
+    reportSections,
     view,
     step,
     draft,
@@ -226,6 +250,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
     card,
     numberText: formatNumber,
   }) {
+    const boardRef = react.useRef(null);
     const referenceName = react.useMemo(
       () => createProductNameLookup(draft.products),
       [draft.products],
@@ -353,6 +378,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
           transferIn: 0,
           transferOut: 0,
           targetInventory: null,
+          nextMonthDemand: null,
           closingInventory: null,
           unfulfilled: null,
           planMissing: ['仅调拨承接生产，未取得本基地需求与库存'],
@@ -520,7 +546,16 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         })),
       ];
     };
-    const downloadBalanceLevels = () =>
+    const downloadBalanceLevels = () => {
+      const bySku = externalDemandIndex(externalGroups);
+      const metrics = [
+        'ODM需求件数',
+        'ODM需求吨数',
+        'OEM需求件数',
+        'OEM需求吨数',
+        '转OEM净需求件数',
+        '转OEM净需求吨数',
+      ];
       downloadCsv(
         `${draft.month}-产销存分层汇总及明细.csv`,
         [
@@ -532,6 +567,8 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
           '产品编码',
           '产品名称',
           ...(festival ? ['推算口径'] : []),
+          ...metrics,
+          ...ratioColumns,
           ...labels.flatMap((label) => [label, `${label}待补数`, `${label}完整性`]),
         ],
         reportGroups.flatMap((scope) =>
@@ -547,6 +584,21 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
             产品编码: entry.code,
             产品名称: entry.name,
             推算口径: demandBasisLabel(festival, scope.month, entry.category),
+            ...ratioFields(
+              scope.month,
+              entry.rows.filter((row) => rowKeys.has(row)),
+            ),
+            ...Object.fromEntries(
+              metrics.map((field) => {
+                const data = entry.rows.map(bySku).filter((item) => item && field in item);
+                return [
+                  field,
+                  data.length && data.every((item) => Number.isFinite(item[field]))
+                    ? data.reduce((sum, item) => sum + item[field], 0)
+                    : null,
+                ];
+              }),
+            ),
             ...Object.fromEntries(
               plannedFields.flatMap((field, index) => {
                 const data = known(entry.rows, (row) => row[field]);
@@ -563,6 +615,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
           })),
         ),
       );
+    };
     const metric = (rows, field) => {
       const data = balanceSummary(rows, field);
       if (field === 'mainPlan' && data.value === null)
@@ -658,6 +711,10 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                       : plan.summary.totalRows
                         ? '暂无单品月份满足排产条件，缺项待补'
                         : '缺需求单品范围，尚未生成排产';
+    const externalGroups = react.useMemo(
+      () => externalDemandGroups(plan?.capacityReport, {}, demandRows),
+      [plan, demandRows],
+    );
     const exportPlan = () =>
       downloadWorkbook(
         `${draft.month}-${step === 'report' ? '产销存结果' : '求解结果'}.xlsx`,
@@ -705,6 +762,9 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                 既有库存变动来源: row.inventoryMovementSource,
                 既有库存变动状态: row.inventoryMovementState,
                 需求已满足量: row.fulfilledDemand,
+                转OEM净需求件数: row.oemRequest,
+                转OEM净需求吨数: row.oemRequestTons,
+                OEM待核原因: row.oemReason,
                 ODM默认计划到货吨数: row.odmArrivalTons,
                 ODM估算说明: row.odmBasis,
                 供应满足率: row.fulfillment,
@@ -764,6 +824,9 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                 '期初库存来源',
                 '既有库存变动来源',
                 '需求已满足量',
+                '转OEM净需求件数',
+                '转OEM净需求吨数',
+                'OEM待核原因',
                 'ODM默认计划到货吨数',
                 'ODM估算说明',
                 '供应满足率',
@@ -780,6 +843,16 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
               ],
               rows,
             });
+          if (active) sheets.push(...externalDemandSheets(externalGroups));
+          if (step === 'report' && rows.length && demandRows.length)
+            sheets.push(
+              targetInventorySheet(
+                Array.from(
+                  Map.groupBy(demandRows, (row) => row.month),
+                  ([month, records]) => targetInventoryRatio(month, records),
+                ),
+              ),
+            );
           if (getReferenceSheet) sheets.push(await getReferenceSheet({ signal, onProgress }));
           return sheets;
         },
@@ -795,7 +868,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
             : field === 'mainPlan'
               ? row.supplyMode === 'odm'
                 ? '该SKU按ODM外部供应计算，内部排产量为0，不消耗内部产线产能；默认计划到货和后续调拨单列。'
-                : `待生产需求=${value(row.demand)}+${value(row.targetInventory)}-${value(row.openingInventory)}，非负需求=${value(row.requiredProduction)}；同资源SKU按共同满足率分配，并逐资源校验不超产能。本基地实际排产=${value(row.mainPlan)}件，调入=${value(row.transferIn)}件，未满足生产=${value(row.unfulfilled)}件。`
+                : `待生产需求=${value(row.demand)}+${value(row.targetInventory)}-${value(row.openingInventory)}，非负需求=${value(row.requiredProduction)}；同隧道优先保障其他产品，自产+OEM产品使用剩余能力，同优先级按共同满足率分配，并逐资源校验不超产能。本基地实际排产=${value(row.mainPlan)}件，调入=${value(row.transferIn)}件，未满足生产=${value(row.unfulfilled)}件。`
               : `同一求解结果：需求${value(row.demand)}，期初${value(row.openingInventory)}，目标期末${value(row.targetInventory)}，本基地排产${value(row.mainPlan)}，ODM默认计划到货${value(row.odmArrival)}，调入${value(row.transferIn)}，调出${value(row.transferOut)}，已满足需求${value(row.fulfilledDemand)}，实际期末${value(row.closingInventory)}。`;
       setTrace({
         title: `${row.base} ${row.name || row.code} · ${labels[plannedFields.indexOf(field)] || field}`,
@@ -988,7 +1061,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         ),
       );
     };
-    const balances = () =>
+    const balanceTable = () =>
       card(
         '滚动主计划与产销存',
         h(
@@ -1141,6 +1214,32 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
         ),
       );
 
+    const [factoryOpen, setFactoryOpen] = useStepViewField(
+      react,
+      view,
+      'EvaluationOverview.factoryPlan',
+      false,
+    );
+    const balances = () =>
+      h(
+        react.Fragment,
+        null,
+        balanceTable(),
+        externalGroups.length > 0 &&
+          card(
+            '外部供应需求',
+            h(
+              react.Fragment,
+              null,
+              external.summary(externalGroups, table, numberText),
+              h(
+                'p',
+                { className: 'wf-note' },
+                '按第三步需求与第四步供给关系拆分。转 OEM 净需求另计库存及调拨，供方未确认前保留缺口。',
+              ),
+            ),
+          ),
+      );
     const capacityScope = () =>
       h(CapacityScopeView, {
         plan,
@@ -1605,6 +1704,44 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                 '结果明细与分层汇总下载包含当前筛选的全部记录，不限当前页。分类问题下载另受问题分类筛选；各分类可重叠。',
               ),
             ),
+          step === 'report' &&
+            h(
+              'button',
+              {
+                className: 'mps-download',
+                type: 'button',
+                title: '按当前筛选下载离线 HTML 报告',
+                disabled:
+                  factoryOpen ||
+                  !active ||
+                  loadingSavedResult ||
+                  preparingInputs ||
+                  !reportRows.length,
+                onClick: () =>
+                  downloadReport({
+                    board: boardRef.current,
+                    draft,
+                    stamp,
+                    status,
+                    plan,
+                    reportRows,
+                    columns: plannedFields.map((field, index) => ({
+                      label: labels[index],
+                      read: (row) => displayValue(row, field),
+                    })),
+                    reportStatus,
+                    anomalyIndex,
+                    anomalyKind,
+                    selectedAnomalies,
+                    issueCounts,
+                    issueKind,
+                    selectedIssues,
+                    causeGroups,
+                    causes,
+                  }),
+              },
+              '下载报告',
+            ),
           h(
             'button',
             {
@@ -1632,9 +1769,77 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
           ? h(
               react.Fragment,
               null,
-              balances(),
-              problems(),
-              disclosure('设备范围与产品占用', null, capacityScope),
+              h(
+                'div',
+                {
+                  className: 'dc-toolbar mps-month-options',
+                  role: 'group',
+                  'aria-label': '报告视图',
+                },
+                ['产销存汇总', '分厂计划'].map((label, i) =>
+                  h(
+                    'button',
+                    {
+                      key: label,
+                      type: 'button',
+                      'aria-pressed': factoryOpen === Boolean(i),
+                      onClick: () => setFactoryOpen(Boolean(i)),
+                    },
+                    label,
+                  ),
+                ),
+              ),
+              factoryOpen
+                ? renderFactoryReport(react, {
+                    plan,
+                    physicalRows,
+                    reportRows,
+                    month: draft.month,
+                    active,
+                    table,
+                    card,
+                    paginate,
+                    disclosure,
+                    numberText,
+                  })
+                : h(
+                    react.Fragment,
+                    null,
+                    h(ReportDashboard, {
+                      boardRef,
+                      draft,
+                      stamp,
+                      plan,
+                      filters,
+                      reportRows,
+                      demandRows,
+                      numberText: formatNumber,
+
+                      sections: {
+                        ...reportSections,
+                        balanceRows: createTargetInventoryBalanceRows(h),
+                        gapDetail: () =>
+                          h(GapDistribution, {
+                            key: JSON.stringify([
+                              stamp,
+                              filters.base,
+                              filters.category,
+                              filters.search,
+                              filters.onlyMissing,
+                            ]),
+                            view,
+                            rows: demandRows,
+                            months: plan.months,
+                            filters,
+                            card,
+                            table,
+                            numberText,
+                          }),
+                      },
+                    }),
+                    balances(),
+                    disclosure('设备范围与产品占用', null, capacityScope),
+                  ),
             )
           : h(
               react.Fragment,
@@ -1691,6 +1896,9 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                   ),
               ),
             ),
+      step === 'report' && (!plan || !reportRows.length) && reportSections?.achievement?.(),
+      reportAppendix,
+      step === 'report' && plan && problems(),
       trace
         ? h(Dialog, { title: trace.title, close: () => setTrace(null) }, h('p', null, trace.text))
         : null,

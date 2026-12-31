@@ -1,3 +1,4 @@
+import { factoryMaster } from './factory-master.js';
 import { seriesRatios } from './source-ratios.js';
 import { delistedReportIssues } from './delisted-report.js';
 import { historyMonthOffset } from './category-history-periods.js';
@@ -871,6 +872,7 @@ function prepareWorkflow(draft, relations, shipmentSnapshot, evaluation, categor
         };
       });
       plan.sources = planSources.metadata;
+      plan.factoryMaster = factoryMaster(draft.month, relationSources);
       attachPlanReport(plan, planSources, relations, {
         categoryComputation,
         shipmentSnapshot,

@@ -439,25 +439,51 @@ test('an absent daily snapshot cannot supply zeros to the assessment and recover
   assert.equal((await selected(page)).shipment.cutoff, latest);
 });
 
-test('out-of-scope stock and shipment are disclosed without inflating the filtered total', async (t) => {
+test('清单外六列按基地和产品汇总，搜索不改变范围，下载可与清单内逐列核对', async (t) => {
   const { page, frame } = await mpsPage(
     t,
     config,
     (query) => {
       const result = fixture(query);
-      if (query.queryId === 'facts.shipment.count') result.rows = [{ total: 2 }];
-      if (query.queryId === 'facts.shipment')
-        result.rows.push({
-          ...result.rows[0],
-          material_code: 'B',
-          shipped: 27.55,
-          month_order_qty: 100,
-          prepped: 14,
-          unprepped: 27,
-          average: 3.5,
-          open: 120,
-          open_date: '2026-10-29',
+      if (query.queryId === 'facts.shipment.count') result.rows = [{ total: 4 }];
+      if (query.queryId === 'facts.shipment') {
+        const inside = result.rows[0];
+        Object.assign(inside, {
+          month_order_qty: 90,
+          prepped: 4,
+          unprepped: 2,
+          transfer_in_plan_v1: 19,
+          transfer_out_plan_v1: 7,
         });
+        result.rows.push(
+          {
+            ...inside,
+            material_code: 'B',
+            shipped: 27.55,
+            month_order_qty: 100,
+            prepped: 14,
+            unprepped: 27,
+            average: 3.5,
+            open: 120,
+            open_date: '2026-10-29',
+            transfer_in_plan_adj: 0,
+            transfer_out_plan_adj: 13,
+          },
+          {
+            ...inside,
+            belong_base: '西南',
+            source_days: 0,
+            open: 0,
+            inbound: 0,
+            shipped: 0,
+            month_order_qty: 1200,
+            average: 0.125,
+            transfer_in_plan_v1: 18.25,
+            transfer_out_plan_v1: 0,
+          },
+          { ...inside, belong_base: 'ODM' },
+        );
+      }
       return result;
     },
     october,
@@ -465,17 +491,87 @@ test('out-of-scope stock and shipment are disclosed without inflating the filter
   await create(frame);
   await expect(frame.getByLabel('数据截止日')).toHaveValue('2026-10-31');
   await frame.getByRole('button', { name: '同步实际发货', exact: true }).click();
-  await expect(frame.getByText(/清单外 1 条基地产品记录/)).toContainText('本月已发货 27.55');
-  await expect(
-    frame.getByRole('button', { name: '全国合计 本月已发货 计算过程', exact: true }),
-  ).toHaveText('310');
-  await expect(
-    frame.getByRole('button', { name: '全国合计 月初 1 号库存 计算过程', exact: true }),
-  ).toHaveText('100');
-  await expect(frame.getByText(/清单外 1 条基地产品记录/)).toContainText('期初可用库存 120');
+  const note = frame.getByText(/筛选前，清单外 2 条基地产品记录/);
+  for (const metric of [
+    '期初可用库存 120',
+    '本月生产入库 200',
+    '本月已发货 27.55',
+    '月下单量 1,300',
+    '已备 18',
+    '未备 29',
+    '近30天日均发货 3.625 件/天',
+    '调入计划 18.25',
+    '调出计划 13',
+  ])
+    await expect(note).toContainText(metric);
+  for (const [label, value] of [
+    ['本月已发货', '310'],
+    ['月初 1 号库存', '100'],
+    ['月下单量', '90'],
+    ['已备', '4'],
+    ['未备', '2'],
+    ['近 30 天日均发货', '10'],
+    ['调入计划', '19'],
+    ['调出计划', '7'],
+  ])
+    await expect(
+      frame.getByRole('button', { name: '全国合计 ' + label + ' 计算过程', exact: true }),
+    ).toHaveText(value);
+  const unfiltered = await note.textContent();
+  await frame.getByLabel('搜索发货单品').fill('B');
+  await expect(frame.getByText('主表中没有匹配的单品')).toBeVisible();
+  await expect(note).toHaveText(unfiltered);
   const waiting = page.waitForEvent('download');
   await frame.getByRole('button', { name: '下载发货与结存', exact: true }).click();
   const path = await (await waiting).path();
-  assert.match(await mpsDownloadText(path, '清单外库存'), /郑州,B,.*120,2026-10-29,100,14,27,3.5,/);
-  assert.doesNotMatch(await mpsDownloadText(path, '基地SKU明细'), /郑州,B,/);
+  const outside = await mpsDownloadText(path, '清单外库存');
+  assert.match(outside, /月下单量,已备,未备,近30天日均发货,调入计划,调出计划/);
+  assert.match(outside, /郑州,B,.*120,2026-10-29,100,14,27,3.5,0,13,/);
+  assert.match(outside, /西南,A,.*1200,4,2,0.125,18.25,0,/);
+  assert.doesNotMatch(outside, /郑州,A,|ODM,/);
+  assert.doesNotMatch(await mpsDownloadText(path, '基地SKU明细'), /郑州,B,|西南,A,/);
+});
+
+test('清单外零值保留，任一行缺数时仅该列待核，导出不补零', async (t) => {
+  const { page, frame } = await mpsPage(
+    t,
+    config,
+    (query) => {
+      const result = fixture(query);
+      if (query.queryId === 'facts.shipment.count') result.rows = [{ total: 3 }];
+      if (query.queryId === 'facts.shipment') {
+        const row = result.rows[0];
+        result.rows.push(
+          { ...row, material_code: 'B', month_order_qty: 20, unprepped: 7 },
+          {
+            ...row,
+            material_code: 'C',
+            plan_conflicts: 3,
+            unprepped: null,
+            average: null,
+            transfer_out_qty: null,
+          },
+        );
+      }
+      return result;
+    },
+    october,
+  );
+  await create(frame);
+  await expect(frame.getByLabel('数据截止日')).toHaveValue('2026-10-31');
+  await frame.getByRole('button', { name: '同步实际发货', exact: true }).click();
+  const note = frame.getByText(/清单外 2 条基地产品记录/);
+  for (const metric of [
+    '月下单量 待核',
+    '已备 0',
+    '未备 待核',
+    '近30天日均发货 待核',
+    '调入计划 0',
+    '调出计划 待核',
+  ])
+    await expect(note).toContainText(metric);
+  const waiting = page.waitForEvent('download');
+  await frame.getByRole('button', { name: '下载发货与结存', exact: true }).click();
+  const path = await (await waiting).path();
+  assert.match(await mpsDownloadText(path, '清单外库存'), /郑州,C,.*待核,0,待核,待核,0,待核,/);
 });

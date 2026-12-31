@@ -772,3 +772,117 @@ test('人工资源设备归属经严格草稿保存重开，旧资源仍保留�
   assert.deepEqual(restored.drafts[0].resources, resources);
   assert.equal(Object.hasOwn(restored.drafts[0].resources[1], 'productionLines'), false);
 });
+
+test('MPS 保存拒绝回滚，同账号另一会话的旧页面不能覆盖新结果', async (t) => {
+  const original = globalThis.window;
+  const events = new EventTarget();
+  globalThis.window = events;
+  let stop;
+  t.after(() => {
+    stop?.();
+    globalThis.window = original;
+  });
+  let fail = false;
+  const owner = new WorkbenchController(
+    { panel() {}, document() {} },
+    {
+      getSnapshot: () => undefined,
+      set() {
+        if (fail) throw Error('NO_SPACE');
+      },
+    },
+  );
+  const page = 'plan-category-production';
+  owner.registerFrame({ id: page, kind: 'html', src: '/mps' });
+  await owner.open(page);
+  const state = (name) => ({
+    version: 1,
+    localDrafts: encodeLocalDrafts(
+      [{ id: 'v1', month: '2026-12', name, pull: 'monthly', files: {} }],
+      'v1',
+    ),
+  });
+  const scope = JSON.stringify(['subject', 'one']);
+  const peerScope = JSON.stringify(['subject', 'two']);
+  const base = state('原版');
+  owner.saveHtmlViewState(page, scope, base);
+  const posted = [];
+  const frame = new EventTarget();
+  frame.contentWindow = { postMessage: (value) => posted.push(value) };
+  stop = connectHtmlViewState(frame, page, scope, owner, new AbortController().signal);
+  const send = (value) =>
+    events.dispatchEvent(
+      Object.assign(new Event('message'), {
+        source: frame.contentWindow,
+        data: { ...posted.at(-1), ...value },
+      }),
+    );
+  send({ type: 'ready' });
+  await new Promise((resolve) => setImmediate(resolve));
+  const connection = posted.at(-1);
+  assert.equal(connection.type, 'restore');
+  const save = (id, name) =>
+    send({ ...connection, type: 'save', draftRequest: id, state: state(name) });
+  fail = true;
+  save(1, '不能保存');
+  assert.equal(posted.at(-1).type, 'rejected');
+  assert.equal(posted.at(-1).draftRequest, 1);
+  assert.deepEqual(owner.readHtmlViewState(page, scope), base);
+  fail = false;
+  save(2, '重试');
+  assert.equal(posted.at(-1).type, 'draft-saved');
+  assert.equal(posted.at(-1).draftRequest, 2);
+  assert.deepEqual(owner.readHtmlViewState(page, scope), state('重试'));
+  send({ ...connection, type: 'save', state: base });
+  assert.equal(posted.at(-1).error, 'MPS_DRAFT_CONFLICT');
+  assert.deepEqual(owner.readHtmlViewState(page, scope), state('重试'));
+  connection.draftReceipt = 2;
+  owner.saveHtmlViewState(page, peerScope, state('另一会话更新'));
+  save(3, '过期输入');
+  assert.equal(posted.at(-1).error, 'MPS_DRAFT_CONFLICT');
+  assert.deepEqual(owner.readHtmlViewState(page, scope), state('另一会话更新'));
+});
+
+test('MPS 回执按请求与页面归属匹配，待保存时不接受重复提交或迟到回执', async (t) => {
+  const original = globalThis.window;
+  const messages = [];
+  const parent = { postMessage: (value) => messages.push(value) };
+  const events = new EventTarget();
+  globalThis.window = Object.assign(events, { parent });
+  t.after(() => {
+    globalThis.window = original;
+  });
+  const { createPageViewState } = await import('../business/shared/view-state.js');
+  const view = createPageViewState('plan-category-production');
+  const base = {
+    ...messages[0],
+    type: 'restore',
+    channel: 'active',
+    generation: 7,
+    evaluationStorage: true,
+    state: { version: 1 },
+  };
+  const receive = (value) =>
+    events.dispatchEvent(Object.assign(new Event('message'), { source: parent, data: value }));
+  receive(base);
+  const local = encodeLocalDrafts(
+    [{ id: 'v', name: '测试', month: '2026-12', pull: 'monthly', files: {} }],
+    'v',
+  );
+  const saved = view.commitMpsDrafts(local);
+  const reply = { ...messages.at(-1), type: 'draft-saved' };
+  await assert.rejects(view.commitMpsDrafts(local));
+  receive({ ...reply, channel: 'previous' });
+  receive({ ...reply, generation: 6 });
+  receive({ ...reply, draftRequest: reply.draftRequest + 1 });
+  assert.equal(view.get().localDrafts, undefined);
+  receive(reply);
+  await saved;
+  assert.deepEqual(view.get().localDrafts, local);
+  const interrupted = view.commitMpsDrafts(local);
+  const late = { ...messages.at(-1), type: 'draft-saved' };
+  receive({ ...base, type: 'released' });
+  await assert.rejects(interrupted);
+  receive(late);
+  assert.equal(view.get().localDrafts, undefined);
+});

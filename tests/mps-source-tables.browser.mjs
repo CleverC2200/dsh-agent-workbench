@@ -121,14 +121,15 @@ test('one forecast batch drives two selectable target months and delivery source
   const forecastPeriod = forecast.locator('.dc-card-head').getByLabel('预测期间', { exact: true });
   await expect(forecastPeriod).toBeVisible();
   await forecast.getByRole('button', { name: '口径说明', exact: true }).click();
-  await expect(forecast).toContainText('数量合计0（单位待确认）');
+  await expect(forecast).toContainText('数量合计0件');
   await forecastPeriod.selectOption('2');
   await expect(forecastPeriod.locator('option:checked')).toHaveText('27-1');
-  await expect(forecast).toContainText('数量合计13（单位待确认）');
+  await expect(forecast).toContainText('数量合计12.5件');
+  await forecast.getByRole('button', { name: '预览当前明细' }).click();
   await forecast.getByRole('button', { name: '基地 1', exact: true }).click();
   const preview = frame.getByRole('dialog');
-  await expect(preview.locator('th')).toHaveText(['名称', '数量合计（单位待确认）']);
-  await expect(preview.locator('tbody tr').first().locator('td').nth(1)).toHaveText('13');
+  await expect(preview.locator('th')).toHaveText(['名称', '数量合计（件）']);
+  await expect(preview.locator('tbody tr').first().locator('td').nth(1)).toHaveText('12.5');
   await expect(preview).not.toContainText('公式');
   await preview.getByRole('button', { name: '关闭弹窗' }).click();
   const download = page.waitForEvent('download');
@@ -228,7 +229,7 @@ test('all group forecast pages are loaded, grouped source counts retain valid qu
   });
   await expect(forecast.getByText('业务来源', { exact: true })).toBeVisible();
   await forecast.getByRole('button', { name: '口径说明', exact: true }).click();
-  await expect(forecast).toContainText('当前期间201条，数量合计201（单位待确认），缺失数量0条');
+  await expect(forecast).toContainText('当前期间201条，数量合计201件，缺失数量0条');
   assert(calls.some((c) => c.queryId === 'forecast.detail' && c.parameters.page_size === 5000));
   deny = true;
   await forecast.getByRole('button', { name: '同步', exact: true }).click();
