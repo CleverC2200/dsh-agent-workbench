@@ -1390,6 +1390,9 @@ test('APS cards and list share the fallback snapshot, latest monthly forecasts a
   }
   await expect(card('库存量')).toContainText('上一快照 · 截至2026-09-30');
   await expect(row('库存量')).toContainText('上一快照 · 截至2026-09-30');
+  await expect(row('库存量')).toContainText('15.00万件');
+  await expect(row('库存量')).toContainText('观察项');
+  await expect(card('库存量')).toContainText('差额 -2.66万件');
   assert.ok(
     calls.some(
       ({ queryId, parameters }) =>
