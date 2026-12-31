@@ -10,3 +10,4 @@
 | CHANGE-20261231-mps-demand-days-w | MPS | 待发布 | [分厂计划按需求分配天数计算日均 · 0.1.324](CHANGE-20261231-mps-demand-days-w.md) |
 | CHANGE-20261231-qll-scope-stock-w | 全链库存 | 待发布 | [统一全链库存明细与分页口径 · 0.1.325](CHANGE-20261231-qll-scope-stock-w.md) |
 | CHANGE-20261231-mps-external-hierarchy-w | MPS | 待发布 | [MPS 外供需求与单品层级修正 · 0.1.326](CHANGE-20261231-mps-external-hierarchy-w.md) |
+| CHANGE-20261231-warning-focus-w | 预警管理 | 待发布 | [突出飞书预警的优先事项和处理建议 · 0.1.327](CHANGE-20261231-warning-focus-w.md) |
