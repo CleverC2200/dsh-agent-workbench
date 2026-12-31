@@ -7,6 +7,12 @@ import { readFile } from './helpers/prepared-assets.mjs';
 import { chromium, expect } from '@playwright/test';
 
 const { outputFiles } = await build({
+  alias: {
+    '@deepseek-ai/dsh-client-ui-primitives':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives/client':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+  },
   nodePaths: (process.env.WORKBENCH_BROWSER_NODE_PATH ?? '').split(delimiter).filter(Boolean),
   stdin: {
     contents: `

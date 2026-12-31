@@ -76,6 +76,7 @@ test('registered static HTML bootstraps the original picker and enables the actu
     },
     on: () => () => {},
     inject() {},
+    agents: { list: () => [] },
     connection: { fetch: { register: () => () => {} } },
   };
   const pages = new HtmlPages(context, '', async () => picker.outputFiles[0].text);

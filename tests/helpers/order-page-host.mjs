@@ -29,6 +29,7 @@ export async function orderPageHost() {
     if (typeof dispose === 'function') disposers.push(dispose);
   };
   const ctx = {
+    agents: { list: () => [] },
     connection: {
       fetch: {
         register: (route) => {

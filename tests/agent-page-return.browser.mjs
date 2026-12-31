@@ -20,7 +20,7 @@ import {mountFramePresentation} from './src/frame-presenter.tsx';
 import {WorkbenchController} from './src/workbench.ts';
 import {createConversationStarter} from './src/company/new-conversation.ts';
 import {mountCompanyUI} from './src/company/ui.tsx';
-import {SlotCore} from '../../official-latest-standard/packages/client/ui-slots/src/index.ts';
+import {SlotCore} from '../../official-latest-standard/packages/client/ui-slots/src/client/index.ts';
 import {createSlotRenderer} from '../../official-latest-standard/packages/client/ui-renderer/src/client/scoped-slots.tsx';
 let Document,workbench,mainSession='original-session';
 window.droppedDisconnects=0;

@@ -50,7 +50,13 @@ createRoot(document.getElementById('original')).render(<Composer/>);
   outfile: 'fixture.js',
   platform: 'browser',
   jsx: 'automatic',
-  alias: { react: resolve('node_modules/react') },
+  alias: {
+    '@deepseek-ai/dsh-client-ui-primitives':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives/client':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    react: resolve('node_modules/react'),
+  },
   loader: { '.png': 'dataurl', '.css': 'text' },
   plugins: [
     {

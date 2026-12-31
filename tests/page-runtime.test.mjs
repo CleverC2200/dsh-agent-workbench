@@ -17,12 +17,13 @@ const { default: SystemPrompt } = await import(
   official('packages/core/system-prompt/lib/index.js')
 );
 const { default: Agents } = await import(official('packages/core/agent/lib/index.js'));
-const { createScope } = await import(official('packages/core/scope/lib/index.js'));
-const {
-  default: Sessions,
-  Session,
-  SessionId,
-} = await import(official('packages/core/session/lib/index.js'));
+const { default: Llm } = await import(official('packages/llm/llm/lib/index.js'));
+const { default: Sessions } = await import(official('packages/core/session-store/lib/index.js'));
+const { default: Loop } = await import(official('packages/core/agent-loop/lib/index.js'));
+const { MemorySessionDataService } = await import(
+  official('packages/test-support/agent-loop-testkit/lib/index.js')
+);
+const { SessionId } = await import(official('packages/core/session/lib/index.js'));
 const { default: Projections } = await import(
   official('packages/session/session-projection/lib/index.js')
 );
@@ -68,6 +69,8 @@ async function mount(t, kind = 'html', viewOnly = false, enabled = true) {
       },
     },
   });
+  await ctx.plugin(MemorySessionDataService);
+  await ctx.plugin(Llm, {});
   await ctx.plugin(SystemPrompt, {});
   await ctx.plugin(Typert);
   await ctx.plugin(Sessions);
@@ -86,17 +89,12 @@ async function mount(t, kind = 'html', viewOnly = false, enabled = true) {
   new SessionController(ctx, { nativeOpen: false });
   await ctx.plugin(Tools);
   await ctx.plugin(Agents);
+  await ctx.plugin(Loop, { agents: [] });
   const registerSession = async (id) => {
-    const agent = { id, session: Session.create(id) };
-    await ctx.plugin(
-      Object.assign(
-        (inner) => {
-          agent.ctx = createScope(inner, agent).ctx;
-        },
-        { inject: ['tools', 'systemPrompt'] },
-      ),
-    );
-    await ctx.agents.register(agent);
+    const { agent } = await ctx.agents.create({
+      sessionId: id,
+      agentOptions: { provider: 'fixture', model: 'fixture-model' },
+    });
     return agent;
   };
   const id = SessionId('session-11111111-1111-4111-8111-111111111111');

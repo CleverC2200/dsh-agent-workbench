@@ -7,6 +7,12 @@ import { JSDOM } from 'jsdom';
 
 const core = resolve(process.env.DSH_TEST_CORE ?? '../../official-latest-standard');
 const bundle = await build({
+  alias: {
+    '@deepseek-ai/dsh-client-ui-primitives':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives/client':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+  },
   stdin: {
     contents: `export {mountCompanyUI} from './src/company/ui.tsx';
       export {ClientModuleSystem} from ${JSON.stringify(resolve(core, 'packages/client/modules/src/client/system.ts'))};

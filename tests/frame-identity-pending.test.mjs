@@ -14,7 +14,13 @@ const { outputFiles } = await build({
   write: false,
   format: 'cjs',
   platform: 'node',
-  alias: { react: resolve(process.env.DSH_TEST_TOOLS ?? '.', 'node_modules/react') },
+  alias: {
+    '@deepseek-ai/dsh-client-ui-primitives':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives/client':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    react: resolve(process.env.DSH_TEST_TOOLS ?? '.', 'node_modules/react'),
+  },
   loader: { '.png': 'dataurl', '.css': 'text' },
 });
 const module = { exports: {} };

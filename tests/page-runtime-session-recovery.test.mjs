@@ -11,6 +11,9 @@ import { mountReferenceStorage } from './helpers/reference-storage.mjs';
 const core = resolve('../../official-latest-standard');
 const requireCore = createRequire(resolve(core, 'packages/api/session-controller/package.json'));
 const artifact = {
+  '@deepseek-ai/dsh-session-store': 'packages/core/session-store',
+  '@deepseek-ai/dsh-session-data-persisted': 'packages/session/session-data-persisted',
+  '@deepseek-ai/dsh-api-remote-access': 'packages/api/remote-access',
   '@deepseek-ai/dsh-tools': 'packages/core/tools',
   '@deepseek-ai/dsh-system-prompt': 'packages/core/system-prompt',
   '@deepseek-ai/dsh-llm': 'packages/llm/llm',
@@ -28,9 +31,9 @@ const load = (name) =>
   );
 const { Context, Service } = await load('@deepseek-ai/cordis');
 const { SessionId, SESSION_FORMAT_VERSION } = await load('@deepseek-ai/dsh-session');
-const { default: SessionStore } = await import('@deepseek-ai/dsh-session-store');
-const { default: SessionData } = await import('@deepseek-ai/dsh-session-data-persisted');
-const { default: Access } = await import('@deepseek-ai/dsh-api-remote-access');
+const { default: SessionStore } = await load('@deepseek-ai/dsh-session-store');
+const { default: SessionData } = await load('@deepseek-ai/dsh-session-data-persisted');
+const { default: Access } = await load('@deepseek-ai/dsh-api-remote-access');
 const { default: Agents } = await load('@deepseek-ai/dsh-agent');
 const { default: Tools } = await load('@deepseek-ai/dsh-tools');
 const { default: SystemPrompt } = await load('@deepseek-ai/dsh-system-prompt');

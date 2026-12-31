@@ -6,6 +6,12 @@ import { JSDOM } from 'jsdom';
 import { Context } from '../../../official-latest-standard/vendor/cordis/lib/index.js';
 const require = createRequire(import.meta.url);
 const { outputFiles } = await build({
+  alias: {
+    '@deepseek-ai/dsh-client-ui-primitives':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives/client':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+  },
   stdin: {
     contents:
       "export {inject,apply as applyWorkbench} from './src/client.ts';export {mountFramePresentation} from './src/frame-presenter.tsx';export {installPageInteraction} from './src/page-interaction/client.ts';export {WorkbenchController} from './src/workbench.ts';",

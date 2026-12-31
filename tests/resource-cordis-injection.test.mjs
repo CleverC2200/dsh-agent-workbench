@@ -26,7 +26,7 @@ for (const packageName of ['gateway', 'workspace-controller']) {
   runInNewContext(
     await readFile(
       new URL(
-        `../../../official-latest-standard/packages/api/${packageName}/lib/client.js`,
+        `../../../official-latest-standard/packages/api/${packageName}/lib/${packageName === 'gateway' ? 'client.browser.js' : 'client.js'}`,
         import.meta.url,
       ),
       'utf8',

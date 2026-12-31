@@ -41,6 +41,7 @@ function context(t) {
       return () => {};
     },
     inject() {},
+    agents: { list: () => [] },
     connection: {
       fetch: {
         register() {

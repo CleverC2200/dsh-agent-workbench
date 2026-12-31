@@ -106,6 +106,7 @@ test('Host initializes package resources in a Chinese path and serves the regist
         return () => tools.delete(tool.name);
       },
     },
+    agents: { list: () => [] },
     connection: {
       fetch: {
         register: (route) => {

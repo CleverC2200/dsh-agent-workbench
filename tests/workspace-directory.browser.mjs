@@ -36,6 +36,10 @@ createRoot(document.getElementById('root')).render(<><button onClick={()=>{windo
   target: 'es2022',
   define: { 'process.env.NODE_ENV': '"test"' },
   alias: {
+    '@deepseek-ai/dsh-client-ui-primitives':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives/client':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
     react: dirname(require.resolve('react/package.json')),
     'react-dom': dirname(require.resolve('react-dom/package.json')),
   },
