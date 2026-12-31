@@ -2,10 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from './helpers/prepared-assets.mjs';
 import { expect } from '@playwright/test';
-import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs';
+import { mpsPageWithExactProductPeriod } from './helpers/mps-page.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
 import { authorPage } from './helpers/author-page.mjs';
 const config = JSON.parse(await readFile('lib/static/mps/sql.config.json', 'utf8'));
+const budgetTime = { time: '2026-12-04T12:00:00+08:00' };
+function mpsPage(t, source, execute) {
+  return mpsPageWithExactProductPeriod(t, source, execute, budgetTime);
+}
 function fixture({ queryId, parameters }) {
   const query = config.queries[queryId];
   const row =
@@ -280,7 +284,7 @@ test('partial source fields preserve the APS company subtotal rate and show its 
 });
 
 test('a local page without SQL configuration keeps the third step readable and reports an unavailable budget', async (t) => {
-  const page = await authorPage(t);
+  const page = await authorPage(t, budgetTime);
   await page.evaluate(() => window.openAuthor('mps', 1200));
   const frame = page.frameLocator('iframe');
   await openProcess(frame);
