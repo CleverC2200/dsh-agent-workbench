@@ -275,3 +275,23 @@ test('同一隧道的系列按分配天数汇总，平行隧道不累加天数',
     );
   }
 });
+
+test('同隧道零需求系列缺日产能时，保留可核对的生产天数与日均，整线产能待补', () => {
+  const first = { ...component, products: [{ code: 'a' }] };
+  const idle = { ...component, series: 'B', days: 0, dailyPieces: null, products: [{ code: 'b' }] };
+  const fields = (parts) =>
+    factorySheets(factoryPlan([row], [row], { ...report, tunnelSeries: parts }));
+  const sheets = fields([first, idle]);
+  const detail = sheets[1].rows[0];
+  assert.equal(detail.生产天数, 9);
+  assert.equal(detail.日均计划, 10);
+  assert.equal(detail.第四周日均计划, 10);
+  assert.equal(detail['月产能弹性（件）'], 18);
+  assert.equal(sheets.at(-1).rows[0]['月产能（件）'], '待补');
+  assert.equal(sheets.at(-1).rows[0]['月产能弹性（件）'], '待补');
+  const noRate = fields([{ ...first, dailyPieces: null }, idle])[1].rows[0];
+  assert.equal(noRate.日均计划, 10);
+  assert.equal(noRate['月产能弹性（件）'], '待补');
+  assert.equal(fields([first, { ...idle, days: 12 }])[1].rows[0].日均计划, '待补');
+  assert.equal(fields([first, { ...idle, products: [{ code: 'a' }] }])[1].rows[0].日均计划, '待补');
+});

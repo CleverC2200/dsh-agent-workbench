@@ -110,15 +110,18 @@ export function factoryPlan(all, selected, report, master) {
       workshop &&
       tunnel &&
       physical.get(JSON.stringify([month, base, workshop, tunnel])).length === 1;
-    const known =
+    const daysKnown =
       unique &&
       valid(days) &&
       parts.length &&
       new Set(parts.map((p) => p.series)).size === parts.length &&
-      parts.every((p) => valid(p.days) && valid(p.dailyPieces)) &&
+      parts.every((p) => valid(p.days)) &&
       parts.reduce((n, p) => n + p.days, 0) <= days + 1e-8;
-    const pieces = known ? parts.reduce((n, p) => n + p.days * p.dailyPieces, 0) : null;
-    if (known && scheduled !== null) {
+    const pieces =
+      daysKnown && parts.every((p) => valid(p.dailyPieces))
+        ? parts.reduce((n, p) => n + p.days * p.dailyPieces, 0)
+        : null;
+    if (daysKnown && scheduled !== null) {
       const byCode = Map.groupBy(
         parts.flatMap((part) => (part.products ?? []).map((p) => ({ code: p.code, part }))),
         (p) => p.code,
@@ -190,10 +193,11 @@ function seriesCapacity(row) {
     第二周日均计划: daily,
     第三周日均计划: daily,
     第四周日均计划: daily,
-    '现有日产能（件）': single?.daily ?? missing,
-    '月产能弹性（件）': complete
-      ? parts.reduce((n, p) => n + p.daily * p.days, 0) - row.total
-      : missing,
+    '现有日产能（件）': valid(single?.daily) ? single.daily : missing,
+    '月产能弹性（件）':
+      complete && parts.every((p) => valid(p.daily))
+        ? parts.reduce((n, p) => n + p.daily * p.days, 0) - row.total
+        : missing,
   };
 }
 
