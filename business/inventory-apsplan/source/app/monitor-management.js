@@ -426,6 +426,7 @@ export const openAlertManagement = async function (events, onEvent, startNew, st
         runs: logs,
         onChange: (tasks, state) => {
           roleTasks = tasks;
+          if (!state) return;
           runEvents = state.events || [];
           logs = readRunLogs(state);
           monitors = state.tasks.filter((t) => t.kind !== 'role');
