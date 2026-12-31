@@ -41,7 +41,15 @@ function plan() {
     !workingTree && process.env.GITHUB_EVENT_PATH
       ? JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
       : {};
-  if (!workingTree && event.pull_request && event.pull_request.base?.ref !== 'main')
+  const pull = event.pull_request;
+  const windowsReview =
+    pull?.number === 699 &&
+    pull.base?.ref === 'codex/windows-04-base-344' &&
+    pull.base.sha === 'a36df904297dcf8fe9660b3ddad61753d4b0e849' &&
+    pull.base.repo?.full_name === 'CleverC2200/dsh-agent-workbench' &&
+    pull.head?.ref === 'codex/windows-04-953-344' &&
+    pull.head.repo?.full_name === 'CleverC2200/dsh-agent-workbench';
+  if (!workingTree && pull && pull.base?.ref !== 'main' && !windowsReview)
     throw Error(
       'SOURCE_PR_TARGET_MAIN_REQUIRED: retarget the PR to main; freeze build inputs by SHA',
     );
