@@ -1,3 +1,9 @@
+import {
+  externalDemandGroups,
+  externalDemandSheets,
+  monthlyExternal,
+  oemLabel,
+} from './external-demand.js';
 const productKey = (r) => JSON.stringify([r.month, r.base, r.code]);
 const resourceKey = (r) => JSON.stringify([r.month, r.base, r.resourceId]);
 const valid = (v) => Number.isFinite(v) && v >= 0;
@@ -17,6 +23,18 @@ export function factoryPlan(all, selected, report, master) {
     all.filter((r) => r.month === master?.month && r.mainPlan > 0).map((r) => r.code),
   );
   const review = [];
+  const byMonth = monthlyExternal(report, all);
+  const externalGroups = externalDemandGroups(report, {}, selected);
+  const oemRows = new Map(
+    externalGroups
+      .filter((g) => g.label === oemLabel || g.label === '来源待核')
+      .flatMap((group) =>
+        group.items.map((item) => [
+          JSON.stringify([item.月份, item.需求基地, item.产品编码]),
+          item,
+        ]),
+      ),
+  );
   const external = new Map();
   const internal = new Map();
   const national = new Map();
@@ -37,8 +55,10 @@ export function factoryPlan(all, selected, report, master) {
     const source = r.month === master?.month && sources.get(r.code);
     let factory;
     if (source) {
+      const oemRow =
+        source.kind === 'OEM' && unique && source.bases.includes(r.base) ? oemRows.get(k) : null;
       const issue =
-        source.issue ||
+        (oemRow ? oemRow.说明 : source.issue) ||
         (produced.has(r.code)
           ? '已有内部排产，代工拆分待补'
           : !source.bases.includes(r.base)
@@ -53,6 +73,7 @@ export function factoryPlan(all, selected, report, master) {
           base: r.base,
           code: r.code,
           kind: source.kind,
+          oemRow,
           demand: unique && valid(r.demand) ? r.demand : null,
           issue: issue || (!valid(r.demand) ? '第三步需求待补' : ''),
         });
@@ -158,6 +179,8 @@ export function factoryPlan(all, selected, report, master) {
     });
   }
   return {
+    byMonth,
+    externalGroups,
     national: [...national.values()],
     detail: [...detail.values()],
     capacity,
@@ -201,7 +224,27 @@ function seriesCapacity(row) {
   };
 }
 
-export function factorySheets({ national, detail, capacity, internal, external, review, master }) {
+export function factorySheets({
+  national,
+  detail,
+  capacity,
+  internal,
+  external,
+  review,
+  master,
+  byMonth,
+  externalGroups,
+}) {
+  const oemFields = (month) => {
+    const oem = byMonth.get(month)?.find((group) => group.label === oemLabel);
+    return {
+      'OEM 需求（件）': oem?.pieces.value ?? missing,
+      'OEM 需求（吨）': oem?.tons.value ?? missing,
+      '转OEM净需求（件）': oem?.net.value ?? missing,
+      '转OEM净需求（吨）': oem?.netTons.value ?? missing,
+      'OEM 状态': oem?.status || missing,
+    };
+  };
   const subtotal = new Map();
   for (const item of detail) {
     for (const factory of [item.factory, null]) {
@@ -228,7 +271,7 @@ export function factorySheets({ national, detail, capacity, internal, external, 
         '已知计划（件）': x.total ?? missing,
         '内部实际排产（件）': internal.get(x.month) ?? missing,
         'ODM 试算（件）': external.get(x.month) ?? missing,
-        'OEM 计划（件）': missing,
+        ...oemFields(x.month),
         待补记录: x.missing,
         代工依据:
           x.month === master?.month
@@ -268,10 +311,13 @@ export function factorySheets({ national, detail, capacity, internal, external, 
         产品编码: x.code,
         类型: x.kind,
         '第三步需求（件）': x.demand ?? missing,
+        '转OEM净需求（件）': x.oemRow?.转OEM净需求件数 ?? missing,
+        '转OEM净需求（吨）': x.oemRow?.转OEM净需求吨数 ?? missing,
         计入代工: x.issue ? '否' : '是',
         核对结果: x.issue || '当月 ODM 与产线匹配',
       })),
     ],
+    ...externalDemandSheets(externalGroups).map((sheet) => [sheet.name, sheet.rows]),
     [
       '设备产能参考',
       capacity.map((x) => ({

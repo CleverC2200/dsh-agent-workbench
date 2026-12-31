@@ -1170,9 +1170,9 @@ test(
       available: table.parentElement.clientWidth,
       columns: table.querySelectorAll('thead th').length,
     }));
-    assert.equal(geometry.columns, 23);
-    await expect(processed.getByRole('columnheader').nth(6)).toHaveText('26-9 销售月度预算（元）');
-    await expect(processed.getByRole('columnheader').nth(7)).toHaveText('26-9 销售月度预算达成率');
+    assert.equal(geometry.columns, 18);
+    await expect(processed.getByRole('columnheader').nth(1)).toHaveText('26-9 销售月度预算（元）');
+    await expect(processed.getByRole('columnheader').nth(2)).toHaveText('26-9 销售月度预算达成率');
     assert.ok(geometry.width > geometry.available, JSON.stringify(geometry));
     if (process.env.MPS05_EVIDENCE_DIR) {
       await processed.scrollIntoViewIfNeeded();

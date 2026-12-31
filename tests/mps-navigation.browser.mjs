@@ -59,11 +59,6 @@ test('窄屏加工表切步返回恢复横向位置，新版本从起点浏览',
   const area = frame.getByRole('region', { name: '加工后的需求横向滚动区', exact: true });
   await expect(area.getByRole('columnheader')).toHaveText([
     '全国 / 基地 / 大类 / 物料组 / SKU',
-    '产品大类',
-    '物料组编码',
-    '物料组名称',
-    '物料编码',
-    'SAP品名',
     '26-11 销售月度预算（元）',
     '26-11 销售月度预算达成率',
     '26-11 实际发货合计',
@@ -77,14 +72,14 @@ test('窄屏加工表切步返回恢复横向位置，新版本从起点浏览',
     '27-3 库存参考（可调整）',
   ]);
   const total = area.getByRole('row').filter({ hasText: '全国合计' });
-  await expect(total.locator('td:not(.mps-product-field)').first()).not.toContainText('系统预估');
-  await expect(total.locator('td:not(.mps-product-field)').nth(3)).toHaveText('300');
+  await expect(total.locator('td').first()).not.toContainText('系统预估');
+  await expect(total.locator('td').nth(3)).toHaveText('300');
   const base = area.getByRole('row').filter({ hasText: '基地 · 郑州' });
-  await expect(base.locator('td:not(.mps-product-field)').first()).not.toContainText('系统预估');
-  await expect(base.locator('td:not(.mps-product-field)').nth(3)).toHaveText('300');
+  await expect(base.locator('td').first()).not.toContainText('系统预估');
+  await expect(base.locator('td').nth(3)).toHaveText('300');
   assert.deepEqual(
     await area
-      .locator('thead th:nth-child(9), tbody tr td:nth-child(9)')
+      .locator('thead th:nth-child(4), tbody tr td:nth-child(4)')
       .evaluateAll((cells) => [...new Set(cells.map((cell) => getComputedStyle(cell).textAlign))]),
     ['end'],
   );

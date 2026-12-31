@@ -135,25 +135,18 @@ test('第3步全国点大类展开所有物料组及SKU，旁支与筛选独立'
 });
 
 async function checkProducts(table, selector) {
-  await expect(table.locator('thead .mps-product-field')).toHaveText([
-    '产品大类',
-    '物料组编码',
-    '物料组名称',
-    '物料编码',
-    'SAP品名',
-  ]);
-  const rows = table.locator(selector);
-  await expect(rows).toHaveCount(60);
-  assert.deepEqual(
-    await rows.evaluateAll((rows) =>
-      rows.map((row) =>
-        Array.from(row.querySelectorAll('.mps-product-field'), (cell) => cell.textContent),
-      ),
-    ),
-    products
-      .slice(0, 60)
-      .map(({ category, group, code, name }) => [category, group, group, code, name]),
+  const headers = await table.getByRole('columnheader').allTextContents();
+  for (const label of ['产品信息', '产品大类', '物料组编码', '物料组名称', '物料编码', 'SAP品名'])
+    assert.ok(!headers.includes(label), label);
+  const identities = table.locator(selector).getByRole('rowheader');
+  await expect(identities).toHaveCount(60);
+  await expect(identities.locator('.mps-sku-path')).toHaveText(
+    products.slice(0, 60).map(({ category, group }) => `${category} / ${group} · ${group}`),
   );
+  const labels = await identities.allInnerTexts();
+  for (const [i, label] of labels.entries()) {
+    assert.ok(label.includes(products[i].code) && label.includes(products[i].name));
+  }
 }
 
 async function shipmentTable(frame) {
@@ -235,6 +228,8 @@ test('第2步点大类展开所有物料组及SKU，SKU紧跟所属物料组且�
 async function checkScrolledTable(table, frame) {
   await table.scrollIntoViewIfNeeded();
   const wrapper = table.locator('..');
+  const sku = table.locator('.sp-sku, .wf-demand-level-3').first().getByRole('rowheader');
+  const initial = (await sku.count()) ? await sku.boundingBox() : null;
   await wrapper.evaluate((element) => {
     element.scrollTop = 180;
     element.scrollLeft = 120;
@@ -264,6 +259,11 @@ async function checkScrolledTable(table, frame) {
       ),
     };
   });
+  if (initial) {
+    await expect(sku.locator('.mps-sku-path')).toHaveText(`汤圆 / ${longGroup} · ${longGroup}`);
+    assert.ok(Math.abs((await sku.boundingBox()).x - initial.x) < 1, '横滚后单品层级仍固定在左侧');
+    assert.ok(await sku.evaluate((cell) => cell.scrollWidth <= cell.clientWidth + 1));
+  }
   assert.ok(geometry.scrollTop > 100, '长表必须实际发生纵向滚动');
   if (geometry.horizontalOverflow) assert.ok(geometry.scrollLeft > 0, '窄于内容时实际发生横向滚动');
   assert.ok(Math.abs(geometry.head.top - geometry.wrapper.top) < 3, '表头保留在滚动区域顶部');
@@ -317,21 +317,14 @@ test('第2步宽窗表格铺满，长物料组不盖数量且正常与窄窗滚�
       element.scrollLeft = 0;
       element.scrollTop = 0;
     });
-    if (width === 1050 || width === 850) {
-      const clear = await table
-        .locator('.sp-sku')
-        .first()
-        .evaluate((row) =>
-          [...row.querySelectorAll('.mps-product-field')].every((cell) => {
-            const box = cell.getBoundingClientRect();
-            return (
-              box.left >= row.cells[0].getBoundingClientRect().right &&
-              box.right <= row.cells[row.cells.length - 1].getBoundingClientRect().left
-            );
-          }),
-        );
-      assert.ok(clear, '分栏下五列产品信息均不被固定列遮挡');
-    }
+    const identity = table.locator('.sp-sku').first().getByRole('rowheader');
+    await expect(identity.locator('.mps-sku-path')).toHaveText(
+      `汤圆 / ${longGroup} · ${longGroup}`,
+    );
+    assert.ok(
+      await identity.evaluate((cell) => cell.scrollWidth <= cell.clientWidth + 1),
+      '单品所属层级在首列内换行',
+    );
     if (width === 2300) {
       const edges = await table.evaluate((element) => ({
         table: element.getBoundingClientRect().right,

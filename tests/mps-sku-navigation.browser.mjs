@@ -143,13 +143,9 @@ test('全国视角逐层汇总大类、物料组和SKU，不重复累计多月�
   await category.press('Enter');
   const group = table.getByRole('button', { name: '全国 物料组 · G1 物料组甲', exact: true });
   await expect(group).toHaveAttribute('aria-expanded', 'true');
-  await expect(table.locator('.wf-demand-level-3 .mps-product-field')).toHaveText([
-    '汤圆',
-    'G1',
-    '物料组甲',
-    'A',
-    '产品甲',
-  ]);
+  const identity = table.locator('.wf-demand-level-3 th[scope="row"]');
+  await expect(identity.locator('.mps-sku-path')).toHaveText('汤圆 / G1 · 物料组甲');
+  await expect(identity).toContainText('SKU · A 产品甲');
   await expect(table.getByText('SKU · A 产品甲', { exact: true })).toHaveCount(1);
   for (const name of ['大类 · 汤圆', '物料组 · G1 物料组甲', 'SKU · A 产品甲']) {
     const row = table.getByRole('row').filter({ has: frame.getByText(name, { exact: true }) });

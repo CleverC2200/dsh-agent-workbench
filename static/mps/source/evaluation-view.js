@@ -1720,6 +1720,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
                 onClick: () =>
                   downloadReport({
                     board: boardRef.current,
+                    externalGroups,
                     draft,
                     stamp,
                     status,
@@ -1791,6 +1792,7 @@ export function createEvaluationOverview(react, { downloadCsv, Dialog }) {
               ),
               factoryOpen
                 ? renderFactoryReport(react, {
+                    external,
                     plan,
                     physicalRows,
                     reportRows,
