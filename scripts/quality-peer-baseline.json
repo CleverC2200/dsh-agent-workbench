@@ -7,11 +7,11 @@
     },
     {
       "repo": "dsh-agent-manage",
-      "head": "6d136b400811df16c9ec84a86a5f5b1bd920d552"
+      "head": "42addefe1e16cf6d7f751c2dd062cc8b18e8c618"
     },
     {
       "repo": "dsh-gea-plugin",
-      "head": "eeb3f64293cea6c8372fb8d7ffa57187c7e9ebc7"
+      "head": "e8bf2b5dbd3487589ede86e39bd62bc9d272a738"
     }
   ]
 }
