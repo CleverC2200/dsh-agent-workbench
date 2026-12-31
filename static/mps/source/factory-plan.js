@@ -110,15 +110,18 @@ export function factoryPlan(all, selected, report, master) {
       workshop &&
       tunnel &&
       physical.get(JSON.stringify([month, base, workshop, tunnel])).length === 1;
-    const known =
+    const daysKnown =
       unique &&
       valid(days) &&
       parts.length &&
       new Set(parts.map((p) => p.series)).size === parts.length &&
-      parts.every((p) => valid(p.days) && valid(p.dailyPieces)) &&
+      parts.every((p) => valid(p.days)) &&
       parts.reduce((n, p) => n + p.days, 0) <= days + 1e-8;
-    const pieces = known ? parts.reduce((n, p) => n + p.days * p.dailyPieces, 0) : null;
-    if (known && scheduled !== null) {
+    const pieces =
+      daysKnown && parts.every((p) => valid(p.dailyPieces))
+        ? parts.reduce((n, p) => n + p.days * p.dailyPieces, 0)
+        : null;
+    if (daysKnown && scheduled !== null) {
       const byCode = Map.groupBy(
         parts.flatMap((part) => (part.products ?? []).map((p) => ({ code: p.code, part }))),
         (p) => p.code,
@@ -134,6 +137,7 @@ export function factoryPlan(all, selected, report, master) {
           if (!owner || owners.size !== 1) continue;
           owner.segments ??= [];
           owner.segments.push({
+            resource: id,
             days: part.days,
             daily: part.dailyPieces,
             planned: allocations.reduce((n, a) => n + a.quantity, 0),
@@ -168,34 +172,34 @@ function seriesCapacity(row) {
   const parts = row.segments ?? [];
   const complete =
     parts.length &&
+    !row.incompleteDays &&
     !row.missing &&
     row.total !== null &&
     close(
       parts.reduce((n, p) => n + p.planned, 0),
       row.total,
     );
+  const days =
+    complete && new Set(parts.map((p) => p.resource)).size === 1 && parts.every((p) => p.days > 0)
+      ? parts.reduce((n, p) => n + p.days, 0)
+      : null;
+  const daily = days ? row.total / days : missing;
   const single = complete && parts.length === 1 ? parts[0] : null;
   return {
-    '现有日产能（件）': single?.daily ?? missing,
-    生产天数: single?.days ?? missing,
-    日均计划: single?.days > 0 ? row.total / single.days : missing,
-    '月产能弹性（件）': complete
-      ? parts.reduce((n, p) => n + p.daily * p.days, 0) - row.total
-      : missing,
-  };
-}
-
-const weekFields = (row) => {
-  const week = row.total === null || row.missing ? null : row.total / 4;
-  const daily = week === null ? missing : week / 7;
-  return {
-    '每周计划（件）': week ?? missing,
+    '每周计划（件）': row.total === null || row.missing ? missing : row.total / 4,
+    生产天数: days ?? single?.days ?? missing,
+    日均计划: daily,
     第一周日均计划: daily,
     第二周日均计划: daily,
     第三周日均计划: daily,
     第四周日均计划: daily,
+    '现有日产能（件）': valid(single?.daily) ? single.daily : missing,
+    '月产能弹性（件）':
+      complete && parts.every((p) => valid(p.daily))
+        ? parts.reduce((n, p) => n + p.daily * p.days, 0) - row.total
+        : missing,
   };
-};
+}
 
 export function factorySheets({ national, detail, capacity, internal, external, review, master }) {
   const subtotal = new Map();
@@ -211,6 +215,8 @@ export function factorySheets({ national, detail, capacity, internal, external, 
       };
       if (item.total !== null) add(row, item.total);
       row.missing += item.missing;
+      if (item.segments) (row.segments ??= []).push(...item.segments);
+      else row.incompleteDays = true;
       subtotal.set(key, row);
     }
   }
@@ -240,7 +246,6 @@ export function factorySheets({ national, detail, capacity, internal, external, 
         产品系列: x.series,
         '月计划（件）': x.total ?? missing,
         待补记录: x.missing,
-        ...weekFields(x),
         ...seriesCapacity(x),
       })),
     ],
@@ -252,7 +257,7 @@ export function factorySheets({ national, detail, capacity, internal, external, 
         分厂: x.factory ?? '基地合计',
         '月计划（件）': x.total ?? missing,
         待补记录: x.missing,
-        ...weekFields(x),
+        ...seriesCapacity(x),
       })),
     ],
     [
@@ -274,7 +279,7 @@ export function factorySheets({ national, detail, capacity, internal, external, 
         生产基地: x.base,
         分厂: x.workshop || missing,
         隧道: x.tunnel || missing,
-        生产天数: x.days ?? missing,
+        隧道可用天数: x.days ?? missing,
         '月产能（件）': x.pieces ?? missing,
         '隧道月计划（件）': x.scheduled ?? missing,
         '月产能弹性（件）': x.margin ?? missing,

@@ -351,6 +351,20 @@ test('当月主数据随本轮求解进入报告，后两个月保留复算提�
   await expect(national.locator('tbody tr').filter({ hasText: '更新后复算' })).toHaveCount(2);
   const detail = page.getByRole('table', { name: '分厂计划明细' });
   await expect(detail.locator('tbody tr').filter({ hasText: 'ODM代工' })).toHaveCount(1);
+  const columns = await detail.locator('thead th').allTextContents();
+  for (const field of ['日均计划', '第一周日均计划', '第四周日均计划']) {
+    assert.ok(columns.includes(field));
+    await expect(
+      detail
+        .locator('tbody tr')
+        .filter({ hasText: 'ODM代工' })
+        .locator('td')
+        .nth(columns.indexOf(field)),
+    ).toHaveText('待补');
+  }
+  await page.getByRole('button', { name: '产销存汇总', exact: true }).click();
+  await page.getByRole('button', { name: '分厂计划', exact: true }).click();
+  await expect(detail.locator('tbody tr').filter({ hasText: 'ODM代工' })).toHaveCount(1);
   await page.locator('summary').filter({ hasText: '代工需求核对' }).click();
   await expect(page.getByRole('table', { name: '代工需求核对' })).toContainText(
     '当月 ODM 与产线匹配',
