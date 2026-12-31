@@ -296,6 +296,7 @@ test('月份切换贯通取数、需求计算和下载，保留历史版本、�
     ),
   });
   await expect(report).toContainText('数量合计123件');
+  await expect(report.locator('tfoot td').last()).toHaveText('123');
   const legacy = await page.evaluate(async () => {
     const seed = structuredClone(window.readView());
     const saved = structuredClone(seed.localDrafts.drafts[0]);
@@ -318,6 +319,7 @@ test('月份切换贯通取数、需求计算和下载，保留历史版本、�
   const before = calls.length;
   await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2027-01');
   await expect(report).toContainText('数量合计91件');
+  await expect(report.locator('tfoot td').last()).toHaveText('91');
   await expect
     .poll(() =>
       calls
@@ -375,6 +377,7 @@ test('月份切换贯通取数、需求计算和下载，保留历史版本、�
   await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
   await frame.getByLabel('评估月份选择', { exact: true }).selectOption('2026-11');
   await expect(report).toContainText('数量合计123件');
+  await expect(report.locator('tfoot td').last()).toHaveText('123');
   await seedLeafQuantities(frame, [
     {
       month: '2026-11',

@@ -46,9 +46,14 @@ test('第6步按源系列需求分配天数，件数汇总含未分配需求，�
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.route('https://mps-v8.test/**', (route) =>
-    route.fulfill({ contentType: 'text/html', body: '<main id="root"></main>' }),
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<main class="ap-app" data-step="capacity"><div class="ap-board dc-page"><div id="root" class="wf-page" data-planning="true"></div></div></main>',
+    }),
   );
   await page.goto('https://mps-v8.test/');
+  for (const name of ['vendor.css', 'layout.css', 'demand-confirmation.css', 'workflow.css'])
+    await page.addStyleTag({ content: await readFile('static/mps/source/' + name, 'utf8') });
   await page.addScriptTag({ content: output.outputFiles[0].text });
   const series = page.getByRole('table', { name: '隧道系列明细', exact: true });
   await expect(series).toHaveCount(0);
@@ -127,4 +132,53 @@ test('第6步按源系列需求分配天数，件数汇总含未分配需求，�
   await expect(series).toHaveCount(0);
   await check(scope, '月产能（吨）', '10');
   await check(scope, '月产能（件）', '100');
+  await t.test('隧道长明细为后续行留足高度，横滚时父子表固定列对齐', async () => {
+    await page.evaluate(() => {
+      const report = window.result.plan.capacityReport;
+      const line = report.lines.find((row) => row.month === '2026-12');
+      const source = report.tunnelSeries.find(
+        (row) => row.resourceId === line.resourceId && row.month === line.month,
+      );
+      report.lines.push({ ...line, resourceId: 'second', tunnel: 'T2' });
+      for (let i = 0; i < 9; i++)
+        report.tunnelSeries.push({ ...source, products: [], series: '追加系列' + i });
+      window.show();
+    });
+    await toggle.click();
+    await expect(series.locator('tbody tr')).toHaveCount(12);
+    for (const width of [1440, 520]) {
+      await page.setViewportSize({ width, height: 850 });
+      const region = page.getByRole('region', { name: '设备范围明细滚动区' });
+      const layout = await region.evaluate((scroll) => {
+        const detail = scroll.querySelector('.wf-series-row');
+        const child = detail.querySelector('table');
+        const next = detail.nextElementSibling;
+        scroll.scrollLeft = scroll.scrollWidth;
+        const edges = (row) =>
+          Array.from(row.cells)
+            .slice(0, 3)
+            .map((cell) =>
+              Math.round(cell.getBoundingClientRect().left - scroll.getBoundingClientRect().left),
+            );
+        return {
+          scroll: scroll.scrollLeft,
+          overlap: child.getBoundingClientRect().bottom - next.getBoundingClientRect().top,
+          columns: [
+            scroll.firstElementChild.tHead.rows[0],
+            next,
+            child.tHead.rows[0],
+            child.rows[1],
+          ].map(edges),
+        };
+      });
+      assert.ok(layout.overlap <= 0, JSON.stringify(layout));
+      assert.ok(layout.scroll > 0);
+      const [base, workshop, tunnel] = layout.columns[0];
+      assert.equal(base, 0);
+      assert.ok(base < workshop && workshop < tunnel, JSON.stringify(layout));
+      for (const columns of layout.columns) assert.deepEqual(columns, layout.columns[0]);
+    }
+    await toggle.click();
+    await expect(series).toHaveCount(0);
+  });
 });

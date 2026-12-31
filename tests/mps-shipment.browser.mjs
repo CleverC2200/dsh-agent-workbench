@@ -1121,7 +1121,7 @@ test('MPS stock input missing product dimensions retain quantities without inven
     '产品名称、系列或品项缺失或冲突',
   );
   await expandShipmentBase(frame, '郑州');
-  await expect(table.getByRole('row').filter({ hasText: 'A' })).toContainText('产品名称未提供');
+  await expect(table.locator('tbody tr[data-shipment-sku="A"]')).toContainText('产品名称未提供');
   const csv = await exported(page, frame);
   assert.doesNotMatch(csv, /汤圆/);
 });
@@ -1181,7 +1181,8 @@ test('shipment requires an explicit save and expands all category SKUs without c
   await beginAdjustment(frame);
   await input.fill('400');
   await input.press('Tab');
-  await expect(table.getByLabel('全国合计 整月预估发货', { exact: true })).toHaveValue('15900');
+  await expect(table.getByLabel('全国合计 整月预估发货', { exact: true })).toHaveValue('16000');
+  await expect(frame.getByRole('button', { name: '下载发货与结存', exact: true })).toBeDisabled();
   await expect(frame.getByRole('button', { name: '保存调整', exact: true })).toBeVisible();
   await input.press('Escape');
   await frame
@@ -1222,7 +1223,9 @@ test('shipment exposes national and base category, material group and SKU levels
   await table.getByRole('button', { name: '展开 全国合计 汤圆', exact: true }).click();
   await expectShipment(table, '全国合计 汤圆 黑芝麻 本月预测量', '450');
   await expectShipment(table, '全国合计 汤圆 黑芝麻 整月预估发货', '450');
-  await table.getByRole('button', { name: '展开 全国合计 汤圆 黑芝麻', exact: true }).click();
+  await expect(
+    table.getByRole('button', { name: '收起 全国合计 汤圆 黑芝麻', exact: true }),
+  ).toHaveAttribute('aria-expanded', 'true');
   await expectShipment(table, '全国合计 A 整月预估发货', '450');
   await expect(
     table.getByRole('button', { name: '全国合计 A 整月预估发货 计算过程', exact: true }),
@@ -1230,7 +1233,9 @@ test('shipment exposes national and base category, material group and SKU levels
   await table.getByRole('button', { name: '展开 郑州', exact: true }).click();
   await expectShipment(table, '郑州 汤圆 整月预估发货', '300');
   await table.getByRole('button', { name: '展开 郑州 汤圆', exact: true }).click();
-  await table.getByRole('button', { name: '展开 郑州 汤圆 黑芝麻', exact: true }).click();
+  await expect(
+    table.getByRole('button', { name: '收起 郑州 汤圆 黑芝麻', exact: true }),
+  ).toHaveAttribute('aria-expanded', 'true');
   await expectShipment(table, '郑州 A 整月预估发货', '300');
   const levels = await table
     .locator('tbody > tr')
@@ -1318,7 +1323,9 @@ test('shipment hierarchy uses current product categories and material codes, ret
   await expectShipment(table, '全国合计 整月预估发货', '600');
   await table.getByRole('button', { name: '展开 全国合计 汤圆', exact: true }).click();
   await expectShipment(table, '全国合计 汤圆 G · 组 整月预估发货', '300');
-  await table.getByRole('button', { name: '展开 全国合计 汤圆 G · 组', exact: true }).click();
+  await expect(
+    table.getByRole('button', { name: '收起 全国合计 汤圆 G · 组', exact: true }),
+  ).toHaveAttribute('aria-expanded', 'true');
   await expectShipment(table, '全国合计 A 整月预估发货', '300');
   await table.getByRole('button', { name: '展开 全国合计 大类未提供', exact: true }).focus();
   await table.getByRole('button', { name: '展开 全国合计 大类未提供', exact: true }).press('Enter');
@@ -1361,7 +1368,9 @@ test('shipment national SKU preserves base adjustment sources, aggregate days an
   await edit(table, '郑州 A 整月预估发货', 301);
   await table.getByRole('button', { name: '展开 全国合计', exact: true }).click();
   await table.getByRole('button', { name: '展开 全国合计 汤圆', exact: true }).click();
-  await table.getByRole('button', { name: '展开 全国合计 汤圆 组', exact: true }).click();
+  await expect(
+    table.getByRole('button', { name: '收起 全国合计 汤圆 组', exact: true }),
+  ).toHaveAttribute('aria-expanded', 'true');
   await expectShipment(table, '全国合计 A 整月预估发货', '464');
   await expectShipment(table, '全国合计 A 已备未备预估发运天数', '2');
   await expectShipment(table, '全国合计 汤圆 组 整月预估发货', '464');
@@ -1530,7 +1539,11 @@ test('V6 发货人工导入独立于原始输入，采用导入、偏差分档�
   const { page, frame, table } = await shipment(t);
   await upload(frame, ['2026-09,西南,V6,测试品,汤圆,系列,组,100,0,0,10,1000,0,0,10']);
   await frame.getByLabel('搜索发货单品').fill('V6');
-  const headers = await table.locator('thead tr').last().locator('th').allTextContents();
+  const headers = await table
+    .locator('thead tr')
+    .last()
+    .locator('th:not(.mps-product-field)')
+    .allTextContents();
   assert.deepEqual(
     headers.map((v) => v.replaceAll('（可改）', '')),
     [
@@ -1734,6 +1747,17 @@ test('V6 同版月下单量缺值按零，月末结存采用人工值且同步�
   });
   await expectShipment(table, '郑州 A 整月预估发货', '150');
   await expectShipment(table, '郑州 A 预计月末结存', '226');
+  await beginAdjustment(frame);
+  const adopted = table.getByLabel('郑州 A 整月预估发货', { exact: true });
+  await adopted.fill('220');
+  await expectShipment(table, '郑州 A 预计月末结存', '156');
+  await adopted.fill('221');
+  await expectShipment(table, '郑州 A 预计月末结存', '155');
+  await frame
+    .locator('.dc-adjustment-actions')
+    .getByRole('button', { name: '取消', exact: true })
+    .click();
+  await expectShipment(table, '郑州 A 预计月末结存', '226');
   await edit(table, '郑州 A 整月预估发货', 220);
   monthOrder = null;
   await frame.getByRole('button', { name: '同步实际发货', exact: true }).click();
@@ -1826,7 +1850,9 @@ test('月结后的第三步使用已有实际发货合计，预估缺项也保�
   await expect(
     table.getByRole('columnheader', { name: '26-11 实际发货合计', exact: true }),
   ).toBeVisible();
-  await expect(table.locator('tbody tr').first().locator('td').nth(2)).toHaveText('100');
+  await expect(
+    table.locator('tbody tr').first().locator('td:not(.mps-product-field)').nth(2),
+  ).toHaveText('100');
   const pending = page.waitForEvent('download');
   await frame.getByRole('button', { name: '下载当前范围需求', exact: true }).click();
   const csv = await mpsDownloadText(await (await pending).path());
@@ -1847,5 +1873,7 @@ test('发货期间进行中第三步列名包含月份并采用整月预估', as
   await expect(
     table.getByRole('columnheader', { name: '26-11 预估发货（可调整）', exact: true }),
   ).toBeVisible();
-  await expect(table.locator('tbody tr').first().locator('td').nth(2)).toHaveText('300');
+  await expect(
+    table.locator('tbody tr').first().locator('td:not(.mps-product-field)').nth(2),
+  ).toHaveText('300');
 });

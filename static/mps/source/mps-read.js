@@ -65,13 +65,16 @@ function retryDelay(signal) {
   });
 }
 
-export function createMpsQueryClient(config) {
+export function createMpsQueryClient(config, { requireComplete = false } = {}) {
   return createQueryClient(config, async (_request, { queryId, values, signal }) => {
     const execute = async () => {
       signal?.throwIfAborted();
       if (offline())
         throw Object.assign(Error('设备当前离线，请联网后重试此项。'), { code: 'GEA_MPS_OFFLINE' });
-      return call('sql', { queryId, parameters: values }, { signal });
+      const result = await call('sql', { queryId, parameters: values }, { signal });
+      if (requireComplete && (result?.dataStatus === 'partial' || result?.warnings?.length))
+        throw Object.assign(Error('来源数据不完整'), { code: 'RESULT_INCOMPLETE' });
+      return result;
     };
     const outcome = await execute().then(
       (result) => ({ result }),

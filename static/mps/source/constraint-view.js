@@ -78,6 +78,30 @@ export function createConstraintPanel(react, { Dialog }) {
             .includes(term),
       );
     const rules = draft.constraints?.rules?.local ?? [];
+    const comparePlan =
+      editor &&
+      ['transfer-limit', 'cost-limit', 'lead-days', 'self-only'].includes(editor.rule.effect.kind);
+    const editedRule = editor && {
+      ...editor.rule,
+      accepted: editor.rule.strength === '软' ? false : editor.rule.accepted,
+      target: [editor.rule.base || '全部基地', editor.rule.code || editor.rule.productCategory]
+        .filter(Boolean)
+        .join(' / '),
+    };
+    const editedRules = editor && [
+      ...rules.filter((_, index) => index !== editor.index),
+      editedRule,
+    ];
+    const planPreview = react.useMemo(() => {
+      if (!comparePlan || !previewRules || Object.values(invalidMonths).some(Boolean)) return [];
+      try {
+        return previewRules(editedRules).ruleEvaluations.filter(
+          (entry) => entry.ruleId === editor.rule.id,
+        );
+      } catch {
+        return [];
+      }
+    }, [editor, invalidMonths, draft, result, comparePlan]);
     const inCategory = (rule) =>
       !selectedCategories.length ||
       (rule.productCategory
@@ -350,6 +374,7 @@ export function createConstraintPanel(react, { Dialog }) {
                             h(
                               'button',
                               {
+                                disabled,
                                 onClick: () =>
                                   saveRules(
                                     rules.map((item) =>
@@ -417,21 +442,7 @@ export function createConstraintPanel(react, { Dialog }) {
                     setError('请填写约束内容');
                     return;
                   }
-                  const rule = {
-                    ...editor.rule,
-                    accepted: editor.rule.strength === '软' ? false : editor.rule.accepted,
-                    target: [
-                      editor.rule.base || '全部基地',
-                      editor.rule.code || editor.rule.productCategory,
-                    ]
-                      .filter(Boolean)
-                      .join(' / '),
-                  };
-                  saveRules(
-                    [...rules.filter((_, index) => index !== editor.index), rule],
-                    rule,
-                    editor.index < rules.length ? '修改' : '新增',
-                  );
+                  saveRules(editedRules, editedRule, editor.index < rules.length ? '修改' : '新增');
                   setEditor(null);
                 },
               },
@@ -560,13 +571,31 @@ export function createConstraintPanel(react, { Dialog }) {
                 onChange: (until) => patch({ until }),
               }),
             ),
-            ['transfer-limit', 'cost-limit', 'lead-days', 'self-only'].includes(
-              editor.rule.effect.kind,
-            ) &&
+            comparePlan &&
               h(
                 'fieldset',
                 { className: 'wf-rule-section wf-rule-evidence' },
                 h('legend', null, '方案核对输入'),
+                h('p', { className: 'dc-card-note' }, '保存约束后，请在页头保存调整。'),
+                h(
+                  'div',
+                  { 'aria-label': '方案核对预览', role: 'group' },
+                  planPreview.length
+                    ? planPreview.map((entry, index) =>
+                        h(
+                          'p',
+                          { key: index, className: 'dc-card-note' },
+                          [
+                            entry.month && displayMonth(entry.month),
+                            statuses[entry.status],
+                            entry.reason,
+                          ]
+                            .filter(Boolean)
+                            .join(' · '),
+                        ),
+                      )
+                    : '请补全有效的约束参数后查看预览。',
+                ),
                 h(
                   'div',
                   { className: 'wf-rule-evidence-scroll' },

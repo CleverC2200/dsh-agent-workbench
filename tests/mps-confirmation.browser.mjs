@@ -36,7 +36,7 @@ test('MPS keeps confirmed sources awaiting a Host, including forecast awaiting a
   await helpToggle.press('Enter');
   await expect(helpToggle).toHaveAttribute('aria-expanded', 'true');
   await expect(helpToggle).toBeFocused();
-  await expect(help).toContainText('评估版本、导入数据、约束与调整自动保存在本机');
+  await expect(help).toContainText('表格调整先预览，点击“保存调整”后才写入本地版本');
   await expect(frame.locator('dialog[open]')).toHaveCount(0);
   await helpToggle.click();
   await expect(help).toBeHidden();
@@ -166,6 +166,7 @@ test('MPS reads CSV atomically and uses the same selected-period rows for covera
   await expect(source.getByRole('region', { name: '销售提报 · 口径说明' })).toContainText(
     '核对.csv · 4条',
   );
+  await source.getByRole('button', { name: '预览当前明细' }).click();
   await expect(source.getByRole('button', { name: '基地 2', exact: true })).toBeVisible();
   await expect(source.getByRole('button', { name: '大类 1', exact: true })).toBeVisible();
   await expect(source.getByRole('button', { name: '系列 1', exact: true })).toBeVisible();
@@ -235,10 +236,13 @@ test('MPS forecast crosses the year and historical periods do not borrow other r
   );
   const history = frame.getByRole('region', { name: '历史同期发货' });
   await expect(history).toContainText('当前期间1条，数量合计0件，缺失数量0条');
+  await expect(history.locator('tfoot td')).toHaveText(['0', '', '', '', '', '0']);
   await history.getByLabel('历史同期', { exact: true }).selectOption('2');
   await expect(history).toContainText('当前期间1条，数量合计11件');
+  await expect(history.locator('tfoot td')).toHaveText(['', '', '11', '', '', '11']);
   await history.getByLabel('历史同期', { exact: true }).selectOption('3');
   await expect(history).toContainText('当前期间无已读取记录');
+  await expect(history.locator('tfoot td')).toHaveText(['', '', '', '', '', '']);
   await expect(history.getByRole('button', { name: '预览当前明细', exact: true })).toBeDisabled();
   const historyDownload = page.waitForEvent('download');
   await history.getByRole('button', { name: '下载历史同期发货', exact: true }).click();
@@ -327,11 +331,13 @@ test('MPS keeps signed local quantities and excludes records with an unassigned 
   );
   const source = frame.getByRole('region', { name: '销售提报', exact: true });
   await expect(source).toContainText('当前期间1条，数量合计-2件，缺失数量0条');
-  await expect(source.getByRole('button', { name: '基地 1', exact: true })).toBeVisible();
+  await expect(source.locator('tfoot td').last()).toHaveText('-2');
   await expect(source).toContainText('基地缺失0条');
   await expect(source).toContainText('系列缺失0条');
   await source.getByRole('button', { name: '预览当前明细', exact: true }).click();
-  await expect(source.getByRole('cell', { name: '-2', exact: true })).toBeVisible();
+  await expect(
+    source.getByRole('dialog').getByRole('cell', { name: '-2', exact: true }),
+  ).toBeVisible();
   await expect(source.getByRole('cell', { name: 'P2', exact: true })).toHaveCount(0);
   await frame.getByRole('button', { name: '关闭弹窗', exact: true }).click();
   await source.getByRole('button', { name: '口径说明', exact: true }).click();
@@ -445,12 +451,14 @@ test('MPS keeps source review in cards and opens current-period final results af
   await creation.getByRole('button', { name: '创建本地版本', exact: true }).click();
   await upload(frame, '选择产品关系CSV或Excel', reportProductCsv);
   await upload(frame, '选择计划提报CSV', reportCsv);
+  await source.getByRole('button', { name: '预览当前明细' }).click();
   await source.getByRole('button', { name: '基地 2', exact: true }).click();
   const review = frame.getByRole('dialog', { name: '计划提报 · 26-12 · 基地核对', exact: true });
   await expect(review.getByRole('row').filter({ hasText: '郑州' })).toContainText('15');
   await expect(review).not.toContainText('公式：');
   await expect(review.locator('th')).toHaveText(['名称', '数量合计（件）']);
   await review.getByRole('button', { name: '关闭弹窗', exact: true }).click();
+  await source.getByRole('button', { name: '预览当前明细' }).click();
   await source.getByRole('button', { name: /^产品 / }).click();
   const productReview = frame.getByRole('dialog', {
     name: '计划提报 · 26-12 · 产品编码核对',
@@ -486,10 +494,9 @@ test('MPS preview keeps its title and close button visible while long content sc
         '\n',
       ),
   );
-  await frame
-    .getByRole('region', { name: '销售提报', exact: true })
-    .getByRole('button', { name: '产品 30', exact: true })
-    .click();
+  const report = frame.getByRole('region', { name: '销售提报', exact: true });
+  await report.getByRole('button', { name: '预览当前明细' }).click();
+  await report.getByRole('button', { name: '产品 30', exact: true }).click();
   const dialog = frame.getByRole('dialog');
   const close = dialog.getByRole('button', { name: '关闭弹窗' });
   const before = await close.boundingBox();

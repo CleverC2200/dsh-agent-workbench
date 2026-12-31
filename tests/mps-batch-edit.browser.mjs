@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs';
 
 const config = JSON.parse(await readFile('static/mps/sql.config.json', 'utf8'));
-async function setup(t, missingNames = false) {
+async function setup(t, missingNames = false, options = {}) {
   const annual = ['郑州', '华东'].flatMap((base) =>
     ['A', 'B'].map((code, i) => ({
       ...Object.fromEntries(
@@ -21,48 +21,56 @@ async function setup(t, missingNames = false) {
       'agents_scm_cust_deliv_daily_di.act_dl_qty_total': i ? 40 : 60,
     })),
   );
-  const result = await mpsPage(t, config, ({ queryId }) =>
-    queryId === 'products.count' && missingNames
-      ? { rows: [{ total: 4 }], returnedColumns: ['total'], configVersion: 'missing-name-fixture' }
-      : queryId === 'products.detail' && missingNames
+  const result = await mpsPage(
+    t,
+    config,
+    ({ queryId }) =>
+      queryId === 'products.count' && missingNames
         ? {
-            rows: ['郑州', '华东'].flatMap((base) =>
-              ['A', 'B'].map((code) => ({
-                ...Object.fromEntries(
-                  config.queries[queryId].columns.map((column) => [column, null]),
-                ),
-                stat_period: '2026-12',
-                target_base: base,
-                material_code: code,
-                responsible_item: '汤圆',
-                product_item: '汤圆',
-                series: '系列',
-                material_group: '组',
-                source_rows: 1,
-              })),
-            ),
-            returnedColumns: config.queries[queryId].columns,
+            rows: [{ total: 4 }],
+            returnedColumns: ['total'],
             configVersion: 'missing-name-fixture',
           }
-        : queryId === 'facts.history-annual'
+        : queryId === 'products.detail' && missingNames
           ? {
-              rows: annual,
+              rows: ['郑州', '华东'].flatMap((base) =>
+                ['A', 'B'].map((code) => ({
+                  ...Object.fromEntries(
+                    config.queries[queryId].columns.map((column) => [column, null]),
+                  ),
+                  stat_period: '2026-12',
+                  target_base: base,
+                  material_code: code,
+                  responsible_item: '汤圆',
+                  product_item: '汤圆',
+                  series: '系列',
+                  material_group: '组',
+                  source_rows: 1,
+                })),
+              ),
               returnedColumns: config.queries[queryId].columns,
-              configVersion: 'annual-batch-fixture',
-              totalRowCount: 4,
-              offset: 0,
-              hasMorePages: false,
-              dataStatus: 'ok',
-              warnings: [],
+              configVersion: 'missing-name-fixture',
             }
-          : {
-              rows: queryId.endsWith('.count') ? [{ total: 0 }] : [],
-              returnedColumns: queryId.endsWith('.count')
-                ? ['total']
-                : config.queries[queryId].columns,
-              rejectedColumns: [],
-              configVersion: 'batch-fixture',
-            },
+          : queryId === 'facts.history-annual'
+            ? {
+                rows: annual,
+                returnedColumns: config.queries[queryId].columns,
+                configVersion: 'annual-batch-fixture',
+                totalRowCount: 4,
+                offset: 0,
+                hasMorePages: false,
+                dataStatus: 'ok',
+                warnings: [],
+              }
+            : {
+                rows: queryId.endsWith('.count') ? [{ total: 0 }] : [],
+                returnedColumns: queryId.endsWith('.count')
+                  ? ['total']
+                  : config.queries[queryId].columns,
+                rejectedColumns: [],
+                configVersion: 'batch-fixture',
+              },
+    options,
   );
   const { page, frame } = result;
   await page.clock.install({ time: new Date('2026-11-17T12:00:00+08:00') });
@@ -207,6 +215,14 @@ test('shipment stages multiple hierarchy edits atomically, cancels across pages 
   await begin(frame);
   await view.getByLabel('全国合计 整月预估发货', { exact: true }).fill('101');
   await view.getByLabel('郑州 A 整月预估发货', { exact: true }).fill('40');
+  const closing = view.getByRole('button', { name: '郑州 A 预计月末结存 计算过程', exact: true });
+  await expect(closing).toHaveText('待定');
+  const total = view.getByLabel('郑州 整月预估发货', { exact: true });
+  const others = Number(await view.getByLabel('郑州 B 整月预估发货', { exact: true }).inputValue());
+  await expect(total).toHaveValue(String(others + 40));
+  await expect(view.getByRole('button', { name: '下载发货与结存' })).toBeDisabled();
+  await view.getByLabel('郑州 A 整月预估发货', { exact: true }).fill('42');
+  await expect(total).toHaveValue(String(others + 42));
   assert.deepEqual((await draft(page)).shipment, original);
   await expect(frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' })).toBeDisabled();
   const switchHint = frame.getByText('请保存或取消当前调整，再切换步骤、月份或版本。', {
@@ -330,10 +346,16 @@ test('configuration stages calendar, rules and resources together; invalid hidde
   await expect(view.locator('.mps-batch-input')).toHaveCount(0);
   const original = await draft(page);
   await begin(frame);
-  await view.getByLabel('郑州 A 补充目标周转天数', { exact: true }).fill('7');
+  const days = view.getByLabel('郑州 A 补充目标周转天数', { exact: true });
+  await days.fill('7');
+  await expect(days.locator('xpath=ancestor::tr').locator('td').nth(4)).toHaveText('7');
+  await expect(days.locator('xpath=ancestor::tr')).toContainText('人工补充目标周转天数');
+  assert.deepEqual(await draft(page), original);
   await view.getByLabel('郑州 2026-12 生产天数', { exact: true }).fill('32');
   await expect(view.getByLabel('郑州 A 件吨系数', { exact: true })).toHaveCount(0);
   await view.getByRole('button', { name: '新增产能资源', exact: true }).click();
+  await view.getByLabel('资源1 唯一编号', { exact: true }).fill('R1');
+  await view.getByLabel('资源1 基地', { exact: true }).fill('郑州');
   await view.getByLabel('资源1 名称', { exact: true }).fill('验收隧道');
   await view.getByLabel('资源1 日产吨数', { exact: true }).fill('8');
   await view.locator('summary').filter({ hasText: '高级配置：' }).click();
@@ -344,6 +366,14 @@ test('configuration stages calendar, rules and resources together; invalid hidde
   assert.deepEqual(await draft(page), original);
   await expect(view.getByLabel('郑州 2026-12 生产天数', { exact: true })).toBeVisible();
   await view.getByLabel('郑州 2026-12 生产天数', { exact: true }).fill('15');
+  const load = view
+    .getByRole('table', { name: '资源负荷核对', exact: true })
+    .getByRole('row')
+    .filter({ hasText: '26-12' })
+    .filter({ hasText: '验收隧道' });
+  await expect(load.locator('td').nth(3)).toHaveText('15');
+  await expect(load.locator('td').nth(4)).toHaveText('8');
+  assert.deepEqual(await draft(page), original);
   await save(frame);
   await expect
     .poll(
@@ -507,7 +537,16 @@ test('全国SKU保存后分到基地，基地手调后再次全国SKU修改覆�
   const national = view.getByLabel('汤圆 组 A 2026-12 需求数量', { exact: true });
   await begin(frame);
   await expect(national).toBeEditable();
+  const original = await draft(page);
   await national.fill('100');
+  const zhengzhou = view.getByLabel('汤圆 组 A 郑州 2026-12 需求数量', { exact: true });
+  await expect(zhengzhou).toHaveValue('50');
+  await national.fill('120');
+  await expect(zhengzhou).toHaveValue('60');
+  await national.fill('100');
+  await expect(zhengzhou).toHaveValue('50');
+  await expect(view.getByRole('button', { name: '下载当前范围需求' })).toBeDisabled();
+  assert.deepEqual(await draft(page), original);
   await selectAdjustmentReason(frame, '全国SKU调整');
   await save(frame);
   await expect(frame.locator('.dc-adjustment-actions').getByRole('alert')).toHaveCount(0);
@@ -756,4 +795,55 @@ test('第三步两表逐行填写原因，同一行跨月共享，未改行和�
   );
   await history.evaluate((e) => e.scrollIntoView({ block: 'center' }));
   await shot('history');
+});
+
+test('第三步拒绝保存后保留预览，重试只记一次并按生效数量导出', async (t) => {
+  const { page, frame } = await setup(t, false, {
+    beforeOpen: (page) =>
+      page.evaluate(() => {
+        function reject(event) {
+          const message = event.data;
+          if (message?.type !== 'save' || !message.draftRequest) return;
+          window.removeEventListener('message', reject);
+          message.state.localDrafts.selected = 'missing-version';
+        }
+        window.addEventListener('message', reject);
+      }),
+  });
+  const view = await step(frame, '需求加工与收敛');
+  await view.getByLabel('搜索当前步骤').fill('A');
+  const original = await draft(page);
+  await begin(frame);
+  const national = view.getByLabel('汤圆 组 A 2026-12 需求数量', { exact: true });
+  await national.fill('200');
+  await selectAdjustmentReason(frame, '促销活动');
+  await save(frame);
+  const actions = frame.locator('.dc-adjustment-actions');
+  await expect(actions.getByRole('alert')).toContainText('调整已保留');
+  await expect(national).toHaveValue('200');
+  await expect(view.getByLabel('汤圆 组 A 郑州 2026-12 需求数量', { exact: true })).toHaveValue(
+    '100',
+  );
+  assert.deepEqual(await draft(page), original);
+  await save(frame);
+  await expect(actions.getByText('已保存到本地草稿')).toBeVisible();
+  const saved = await draft(page);
+  assert.equal(saved.adjustments.history.length, original.adjustments.history.length + 1);
+  assert.equal(saved.adjustments.history.at(-1).reason, '促销活动');
+  const pending = page.waitForEvent('download');
+  await view.getByRole('button', { name: '下载当前范围需求', exact: true }).click();
+  const { mpsDownloadText } = await import('./helpers/mps-download.mjs');
+  const { read, utils } = await import('xlsx-republish');
+  const book = read(await mpsDownloadText(await (await pending).path()), {
+    type: 'string',
+    raw: true,
+  });
+  const records = utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
+  const rows = records.filter(
+    (row) => row['粒度'] === '基地SKU' && row['月份'] === '2026-12' && row['产品编码'] === 'A',
+  );
+  assert.deepEqual(
+    rows.map((row) => Number(row['最终预测'])),
+    [100, 100],
+  );
 });

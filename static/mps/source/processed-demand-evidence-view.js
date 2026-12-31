@@ -16,7 +16,15 @@ const valueText = (value, percent = false) => {
 export function createProcessedDemandEvidence(react, { downloadCsv }) {
   const h = react.createElement;
   const CalculationHelp = createCalculationHelp(react);
-  return function ProcessedDemandEvidence({ draft, result, rows, filters, table, view }) {
+  return function ProcessedDemandEvidence({
+    previewing,
+    draft,
+    result,
+    rows,
+    filters,
+    table,
+    view,
+  }) {
     const categories = [...new Set(rows.map((row) => row.category))];
     const available = result.rows.filter(
       (row) => categories.includes(row.category) && (!filters.month || row.month === filters.month),
@@ -245,7 +253,7 @@ export function createProcessedDemandEvidence(react, { downloadCsv }) {
           ),
         h(
           'button',
-          { className: 'mps-download', disabled: !selected, onClick: exportRows },
+          { className: 'mps-download', disabled: previewing || !selected, onClick: exportRows },
           '下载当前计算过程',
         ),
       ),

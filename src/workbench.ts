@@ -333,6 +333,7 @@ export class WorkbenchController implements AgentWorkbench {
       this.htmlViews.set(page as MainPanelId, values);
     }
     const account = mpsAccountViewKey(page, scope);
+    const previous = account ? new Map(values) : undefined;
     if (account && 'localDrafts' in value && value.localDrafts) {
       if (!values.has(account)) {
         for (const [key, state] of values) {
@@ -347,7 +348,15 @@ export class WorkbenchController implements AgentWorkbench {
     } else {
       values.set(isBusinessViewPage(page) ? scope! : 'static', structuredClone(value));
     }
-    this.persist();
+    try {
+      this.persist();
+    } catch (error) {
+      if (previous) {
+        values.clear();
+        for (const [key, state] of previous) values.set(key, state);
+      }
+      throw error;
+    }
   }
   leaveDocument(): void {
     this.restoredWithoutSession = false;

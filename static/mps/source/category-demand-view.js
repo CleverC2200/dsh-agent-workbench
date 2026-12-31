@@ -1,3 +1,4 @@
+import { downloadFiscalReference } from './fiscal-reference.js';
 import { displayMonth } from './month-display.js';
 import { categoryHistoryComparisons, historyMonthOffset } from './category-history-periods.js';
 import { matchesCategories } from './category-filter.js';
@@ -205,6 +206,16 @@ export function createCategoryDemand(
     ];
     const basisRadioId = react.useId();
     const festivalSelectId = react.useId();
+    const fiscalExport = react.useRef(null);
+    react.useEffect(
+      () => cancelOnSourceReset(() => fiscalExport.current?.abort()),
+      [active, draft.id, draft.month, draft.pull],
+    );
+    const exportFiscal = () => {
+      fiscalExport.current?.abort();
+      fiscalExport.current = new AbortController();
+      return downloadFiscalReference(fiscalExport.current.signal);
+    };
     const exportController = react.useRef(null);
     const [sourceExport, setSourceExport] = react.useState(null);
     react.useEffect(() => cancelOnSourceReset(() => exportController.current?.abort()), []);
@@ -465,6 +476,16 @@ export function createCategoryDemand(
           { className: 'dc-card-head dc-demand-edit-bar mps-report-heading mps-table-heading' },
           h('h3', {}, '大类预估需求数量'),
           h('span', { className: 'dc-card-note' }, '单位：件'),
+          h(
+            'button',
+            {
+              className: 'mps-download',
+              type: 'button',
+              title: '全部产品，按月表原生大类导出，不受当前筛选影响。历史归类缺口见取数说明。',
+              onClick: exportFiscal,
+            },
+            '下载财年参考数据 Excel',
+          ),
           h(
             'button',
             {

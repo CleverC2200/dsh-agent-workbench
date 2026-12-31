@@ -104,7 +104,14 @@ export function createDelistedReport(react, { downloadCsv }) {
     '来源',
     '原因',
   ];
-  return function DelistedReport({ draft, result, filters, table, collapsible = false }) {
+  return function DelistedReport({
+    previewing,
+    draft,
+    result,
+    filters,
+    table,
+    collapsible = false,
+  }) {
     const [page, setPage] = react.useState(0);
     const issues = (result.delistedIssues ?? []).filter(
       (row) =>
@@ -137,7 +144,7 @@ export function createDelistedReport(react, { downloadCsv }) {
       'button',
       {
         className: 'mps-download',
-        disabled: !rows.length,
+        disabled: previewing || !rows.length,
         onClick: () => downloadCsv(`${draft.month}-下市品异常明细.csv`, columns, rows),
       },
       '下载下市品异常明细',

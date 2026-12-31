@@ -415,6 +415,7 @@ test('Step3 preserves unsaved category forecasts and remarks across steps and ve
   await frame.locator('.dc-title-row').getByRole('button', { name: '调整', exact: true }).click();
   const quantity = summary.getByLabel(`汤圆 ${month} 需求数量`, { exact: true });
   await quantity.fill('600');
+  await expect(frame.getByText(/第三步调整尚未保存/)).toBeVisible();
   await summary.getByLabel('汤圆 调整备注', { exact: true }).fill('促销备货核对');
   await selectAdjustmentReason(frame, '促销活动');
   await (
@@ -465,6 +466,7 @@ test('Step3 preserves unsaved category forecasts and remarks across steps and ve
   assert.equal(await summaryScroll.evaluate((e) => e.scrollLeft), 160);
   assert.equal(await frame.locator('.ap-board-body').evaluate((e) => e.scrollTop), positions[1]);
   await frame.getByLabel('评估版本选择').selectOption(secondVersion);
+  await expect(frame.getByText(/其他评估版本还有未保存/)).toBeVisible();
   await expect(frame.getByRole('button', { name: '调整', exact: true })).toBeVisible();
   await frame.getByLabel('评估版本选择').selectOption(firstVersion);
   await expect(quantity).toHaveValue('600');

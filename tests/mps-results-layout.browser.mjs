@@ -27,6 +27,27 @@ const output = await build({
     window.showConstraints=()=>root.render(h(Constraints,{draft:sample.draft,result,update:(v)=>window.saved=v,bases:['甲'],table,card,previewRules:()=>result}));
     const Evaluation=createEvaluationOverview(React,{Dialog,downloadCsv(){}});
     const {Provider}=createTablePresentation(React);
+    import {createStepViewState} from './static/mps/source/step-view-state.js';
+    const view=createStepViewState();
+    const [first,second,third]=result.plan.months;
+    const gapRow=(month,base,category,code,demand,unfulfilled)=>({
+      ...result.plan.rows[0],id:[month,base,code].join('/'),month,base,category,code,name:category+code,
+      demand,unfulfilled,fulfilledDemand:unfulfilled===null?null:Math.max(0,demand-unfulfilled),
+      planMissing:unfulfilled===null?['待补']:[],reportMissing:[],reportIssueKinds:[],
+    });
+    const gapRows=[
+      gapRow(first,'郑州','汤圆','A',100,30),gapRow(first,'西南','汤圆','A',50,0),
+      gapRow(first,'郑州','水饺','B',10,null),
+      ...Array.from({length:26},(_,i)=>gapRow(second,'郑州','汤圆',String(i),10,2)),
+      gapRow(third,'郑州','水饺','B',0,0),
+    ];
+    const gapPlan={...result.plan,rows:gapRows,reportIssues:[],allocations:[
+      {rowId:gapRows[0].id,base:'遂平',month:first,code:'A',quantity:10},
+    ]};
+    window.showGaps=(filters={})=>root.render(h(Provider,{draft:sample.draft},h(Evaluation,{
+      step:'report',view,draft:sample.draft,currentEvaluation:{at:'验收',result:{...result,plan:gapPlan}},
+      filters,table,card,numberText:String,
+    })));
     window.showEvaluation=()=>{
       result.plan.rows.forEach(row=>{row.planMissing=[];row.reportIssueKinds=[];row.unfulfilled=0});
       const rows=result.plan.rows.filter(row=>row.month==='2026-12');
@@ -36,6 +57,25 @@ const output = await build({
       result.plan.rows.push({...rows[0],id:'duplicate',planMissing:[],reportMissing:[],unfulfilled:0,reportIssueKinds:['非阻断提示']});
       result.plan.reportIssues=[rows[0],rows[2]].map(row=>({...row,kind:'缺产线产能',reason:'待补产能',sourceTable:'离线样本',sourceFields:'产能'}));
       root.render(h(Provider,{draft:sample.draft},h(Evaluation,{step:'report',draft:sample.draft,currentEvaluation:{at:'验收',result},filters:{month:'2026-12',onlyMissing:true},table,card,numberText:v=>v??'待补'})));
+    };
+    window.showReport=(stale=false)=>{
+      const original=result.plan.rows[0];
+      const month=original.month;
+      const row={...original,base:'所选基地',category:'入选',month,planMissing:[],demand:0,unfulfilled:0,fulfilledDemand:0,reportIssueKinds:['待核']};
+      const issues=Array.from({length:201},(_,i)=>({...row,kind:'待核',reason:'证据'+i+'<img src=x onerror=alert(1)>',sourceTable:'测试表',sourceFields:'测试字段'}));
+      const rows=[row,{...row,base:'其他基地'},{...row,category:'其他大类',code:'跳过大类'},{...row,month:'2030-01',code:'跳过月份'}];
+      const plan={...result.plan,rows,allocations:[],reportIssues:[...issues,{...row,kind:'另一个分类',reason:'其他原因'},{...rows[1],kind:'待核',reason:'其他基地证据'}]};
+      const draft={...sample.draft,name:'</title><script>bad()</script>'};
+      root.render(h(Provider,{draft},h(Evaluation,{step:'report',draft,currentEvaluation:{at:'测试时间',result:{...result,plan}},stale,filters:{month,base:row.base,category:row.category},table,card,numberText:v=>v??'待补'})));
+    };
+    window.showFactory=()=>{
+      const input=workflowPerformanceInput(1);
+      input.draft.resources=[];input.draft.resourceAssignments=[];
+      const product={material_code:'0',target_base:'甲',transfer_tag:'ODM代工品',stat_period:input.draft.month};
+      const line={belong_base:'ODM',production_category:'ODM',tunnel_no:'ODM'};
+      const relations={sources:{products:[product],transfers:[product],sku_capacity:[{...line,material_code:'0',workshop:'ODM代工'}],tunnels:[{...line,production_unit:'ODM代工'}]}};
+      const calculated=buildMpsWorkflow(input.draft,relations,input.shipment,input.evaluation);
+      root.render(h(Provider,{draft:input.draft},h(Evaluation,{step:'report',draft:input.draft,currentEvaluation:{at:'验收',result:calculated},filters:{},table,card,numberText:v=>v??'待补'})));
     };
     window.showScope=()=>root.render(h(Scope,{plan:result.plan,month:'2026-12',filters:{},isDelisted:()=>false,active:true,table,card,numberText:v=>v??'待补'}));
   `,
@@ -192,4 +232,127 @@ test('周转待补说明位于结果状态内，与整轮结果相邻', async (t
   await page.evaluate(() => window.showEvaluation());
   const status = page.getByRole('region', { name: '产销存报告 · 结果状态', exact: true });
   await expect(status.getByRole('button', { name: /周转待补/ })).toBeVisible();
+});
+
+test('离线报告保留全部筛选证据，区分零值与待补，过期后禁止下载', async (t) => {
+  const page = await pageFor(t);
+  await page.evaluate(() => window.showReport());
+  const board = page.locator('.mps-board');
+  await expect(board.locator('.board-month strong')).toHaveText('0');
+  await expect(board).not.toContainText('其他基地');
+  const problems = page.getByRole('region', { name: '问题分类与补充清单' });
+  await problems.getByRole('button', { name: /待核.*201/ }).click();
+  const button = page.getByRole('button', { name: '下载报告', exact: true });
+  const waiting = page.waitForEvent('download');
+  await button.click();
+  const file = await waiting;
+  const html = await readFile(await file.path(), 'utf8');
+  assert.doesNotMatch(html, /<script|<img|其他基地|其他原因|跳过大类|跳过月份/);
+  assert.match(html, /证据200&lt;img/);
+  assert.match(html, /源表 测试表/);
+  assert.match(html, /字段 测试字段/);
+  assert.equal(html.match(/证据\d+&lt;/g).length, 201);
+  await page.evaluate(() => window.showReport(true));
+  await expect(button).toBeDisabled();
+});
+
+test('第七步按大类跨基地下钻，切月重置分页，回退保留月份并恢复焦点', async (t) => {
+  const page = await pageFor(t);
+  await page.evaluate(() => window.showGaps());
+  const card = page.getByRole('region', { name: '缺口分布', exact: true });
+  const entry = card.getByRole('button', { name: /汤圆，按大类/ });
+  const back = card.getByRole('button', { name: '返回缺口分布' });
+  const rows = card.getByRole('table', { name: '缺口明细' }).locator('tbody tr');
+  await expect(card).toContainText('需求 160');
+  await expect(card).toContainText('含 1 条待补');
+  await expect(card.getByRole('button', { name: /遂平/ })).toHaveCount(0);
+  await expect(entry).toHaveAttribute('aria-description', '需求 150，未满足 30，未满足率 20.0%');
+  await entry.press('Enter');
+  await expect(back).toBeFocused();
+  await expect(card).toContainText('全国 · 汤圆');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator('td')).toHaveText([
+    '郑州',
+    'A',
+    '30',
+    '30.0%',
+    '100',
+    '70',
+    '汤圆',
+    '汤圆A',
+  ]);
+  await expect(rows.last()).toContainText('西南');
+  await card.getByRole('button', { name: '2027-01' }).click();
+  await expect(card).toContainText('未满足 52');
+  await expect(rows).toHaveCount(25);
+  await card.getByRole('button', { name: '下一页' }).click();
+  await expect(rows).toHaveCount(1);
+  await back.press('Space');
+  await expect(entry).toBeFocused();
+  await expect(card.getByRole('button', { name: '2027-01' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await entry.click();
+  await card.getByRole('button', { name: '2027-02' }).click();
+  await expect(card.getByRole('status')).toContainText('暂无');
+  await expect(rows).toHaveCount(0);
+  await back.click();
+  await expect(card.getByRole('button', { name: /水饺，按大类/ })).toHaveAttribute(
+    'aria-description',
+    '需求 0，未满足 0，未满足率 —',
+  );
+});
+
+test('基地入口与大类入口使用同一组筛选后的需求行，缺量和无匹配分别显示', async (t) => {
+  const page = await pageFor(t);
+  await page.evaluate(() => window.showGaps({ month: '2026-12', base: '郑州' }));
+  const card = page.getByRole('region', { name: '缺口分布', exact: true });
+  await card.getByRole('button', { name: /郑州，按基地/ }).click();
+  await expect(card.locator('tbody tr')).toHaveCount(2);
+  await expect(card.locator('tbody')).toContainText('待补');
+  await page.evaluate(() => window.showGaps({ base: '西南', category: '汤圆', search: 'A' }));
+  await expect(card).toContainText('需求 50');
+  await card.getByRole('button', { name: /汤圆，按大类/ }).click();
+  await expect(card).toContainText('西南 · 汤圆');
+  await expect(card.locator('tbody tr')).toHaveCount(1);
+  await expect(card.locator('tbody tr')).toContainText('0.0%');
+  await page.evaluate(() => window.showGaps({ onlyMissing: true, category: '汤圆' }));
+  await expect(card).toContainText('需求 100');
+  await page.evaluate(() => window.showGaps({ search: '无匹配' }));
+  await expect(card.getByRole('status')).toContainText('暂无');
+  await expect(card.getByRole('button', { name: /按大类|按基地/ })).toHaveCount(0);
+});
+
+test('分厂计划独立查看全国内部排产和当前筛选，保留缺项并支持返回', async (t) => {
+  const page = await pageFor(t);
+  await page.evaluate(() => window.showEvaluation());
+  await page.getByRole('button', { name: '分厂计划', exact: true }).click();
+  await expect(page.getByRole('table', { name: '全国计划总量' })).toContainText('内部实际排产');
+  const detail = page.getByRole('table', { name: '分厂计划明细' });
+  await expect(detail).toContainText('第四周日均');
+  await expect(detail).toContainText('待补');
+  await page.locator('summary').filter({ hasText: '分厂与基地小计' }).click();
+  await expect(page.getByRole('table', { name: '分厂与基地小计' })).toContainText('基地合计');
+  await page.getByRole('button', { name: '产销存汇总', exact: true }).click();
+  await expect(detail).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '分厂计划', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+});
+
+test('当月主数据随本轮求解进入报告，后两个月保留复算提示', async (t) => {
+  const page = await pageFor(t);
+  await page.evaluate(() => window.showFactory());
+  await page.getByRole('button', { name: '分厂计划', exact: true }).click();
+  const national = page.getByRole('table', { name: '全国计划总量' });
+  await expect(national.locator('tbody tr').first().locator('td').nth(3)).toHaveText('100');
+  await expect(national.locator('tbody tr').filter({ hasText: '更新后复算' })).toHaveCount(2);
+  const detail = page.getByRole('table', { name: '分厂计划明细' });
+  await expect(detail.locator('tbody tr').filter({ hasText: 'ODM代工' })).toHaveCount(1);
+  await page.locator('summary').filter({ hasText: '代工需求核对' }).click();
+  await expect(page.getByRole('table', { name: '代工需求核对' })).toContainText(
+    '当月 ODM 与产线匹配',
+  );
 });

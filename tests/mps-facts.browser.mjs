@@ -468,12 +468,13 @@ test('source previews omit missing-count columns while downloads preserve decima
     return response;
   });
   const history = frame.getByRole('region', { name: '历史同期发货', exact: true });
-  await expect(history).toContainText('发货数量：8件；含赠品数量：0件；不含税收入：10.50元');
+  await expect(history).toContainText('发货数量：7.5件；含赠品数量：0件；不含税收入：10.50元');
   for (const [title, expected] of [
-    ['销售提报', '13'],
-    ['历史同期发货', '8'],
+    ['销售提报', '12.5'],
+    ['历史同期发货', '7.5'],
   ]) {
     const section = frame.getByRole('region', { name: title, exact: true });
+    await section.getByRole('button', { name: '预览当前明细' }).click();
     await section.getByRole('button', { name: '基地 1', exact: true }).click();
     const dialog = frame.getByRole('dialog');
     await expect(dialog.locator('th')).toHaveText(['名称', '数量合计（件）']);
@@ -698,7 +699,7 @@ test('batched plan loading and separate fiscal-year failure or partial emptiness
   await assessment(frame, '2027-06');
   await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
   const processed = frame.getByRole('table', { name: '加工后的需求明细', exact: true });
-  const totals = processed.locator('tbody tr').first().getByRole('cell');
+  const totals = processed.locator('tbody tr').first().locator('td:not(.mps-product-field)');
   const julyPlan = totals.nth(3);
   const julyDemand = totals.nth(4);
   await frame.getByText('来源诊断与缺项清单', { exact: true }).click();
@@ -988,4 +989,33 @@ test('受控发货汇总保留同产品不同名称、含赠品零值及独立�
     await history.getByRole('button', { name: '同步', exact: true }).click();
     await expect(history.getByRole('alert')).toContainText(reason);
   }
+});
+
+test('历史发货收入按整页一半切换万元，搜索小金额不换单位，下载保留元', async (t) => {
+  const records = ['001', '002'].map((code, i) => ({
+    [shipment + 'belong_base']: '基地甲',
+    [shipment + 'material_code']: code,
+    [shipment + 'material_name']: '产品' + code,
+    [shipment + 'act_dl_qty_total']: 8,
+    [shipment + 'act_dl_qty_all_total']: 9,
+    [shipment + 'income_excl_tax_local_total']: i ? 5000 : 100001,
+  }));
+  const { page, frame } = await mpsPage(t, config, (query) =>
+    fixture(query, query.queryId === 'facts.history' ? records : undefined, ['001', '002']),
+  );
+  const history = frame.getByRole('region', { name: '历史同期发货', exact: true });
+  await expect(history).toContainText('不含税收入：10.50万元');
+  await history.getByRole('button', { name: '预览当前明细', exact: true }).click();
+  const dialog = frame.getByRole('dialog');
+  await expect(dialog.getByRole('columnheader', { name: '不含税收入（万元）' })).toBeVisible();
+  await expect(dialog.getByRole('cell', { name: '10.00', exact: true })).toBeVisible();
+  await dialog.getByPlaceholder('搜索产品编码或名称').fill('002');
+  await expect(dialog.locator('tbody tr')).toHaveCount(1);
+  await expect(dialog.getByRole('columnheader', { name: '不含税收入（万元）' })).toBeVisible();
+  await expect(dialog.getByRole('cell', { name: '0.50', exact: true })).toBeVisible();
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: '下载明细', exact: true }).click();
+  const csv = await mpsDownloadText(await (await download).path());
+  assert.match(csv, /100001/);
+  assert.match(csv, /5000/);
 });
