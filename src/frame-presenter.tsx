@@ -506,7 +506,8 @@ export function mountFramePresentation(
           ? (identity.scope ?? undefined)
           : undefined;
     const mpsWorkspace = useSyncExternalStore(
-      listener => page.id === 'plan-category-production' ? ctx.workspaces.list.subscribe(listener) : () => {},
+      (listener) =>
+        page.id === 'plan-category-production' ? ctx.workspaces.list.subscribe(listener) : () => {},
       () => {
         if (page.id !== 'plan-category-production' || !sessionId) return undefined;
         return workbench.workspaceForSession(sessionId);
@@ -518,7 +519,12 @@ export function mountFramePresentation(
       identityReady &&
       (page.id !== 'plan-category-production' || mpsWorkspace) &&
       (standaloneView || (associated && sessionId))
-        ? JSON.stringify([identity.subject, sessionId && (associated || page.id === 'plan-category-production') ? sessionId : 'page'])
+        ? JSON.stringify([
+            identity.subject,
+            sessionId && (associated || page.id === 'plan-category-production')
+              ? sessionId
+              : 'page',
+          ])
         : undefined;
     useEffect(() => {
       if (

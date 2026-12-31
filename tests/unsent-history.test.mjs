@@ -157,7 +157,7 @@ for (const cold of [false, true])
             Response.json([{ id: preset, enabled: true, installed: true, kind: 'prompt' }]),
           language: 'zh',
           selectedSessionId: fresh,
-          eligible: id => !['different-owner', 'unverified'].includes(id),
+          eligible: (id) => !['different-owner', 'unverified'].includes(id),
           onChoose: (...args) => opens.push(args),
         }),
       );

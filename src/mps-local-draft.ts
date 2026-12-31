@@ -323,9 +323,9 @@ export function reconcileMpsDrafts(
   current: MpsLocalState,
   incoming: MpsLocalState,
 ): MpsLocalState {
-  const known = new Map(before?.drafts.map(draft => [draft.id, draft]));
-  const received = new Map(incoming.drafts.map(draft => [draft.id, draft]));
-  const drafts = new Map(current.drafts.map(draft => [draft.id, draft]));
+  const known = new Map(before?.drafts.map((draft) => [draft.id, draft]));
+  const received = new Map(incoming.drafts.map((draft) => [draft.id, draft]));
+  const drafts = new Map(current.drafts.map((draft) => [draft.id, draft]));
   const reserved = new Set([...drafts.keys(), ...received.keys(), ...known.keys()]);
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   let selected = incoming.selected;

@@ -94,7 +94,7 @@ export function projectReferenceText(text: string): {
   const ranges: Array<{ start: number; end: number }> = [];
   let display = '',
     cursor = 0;
-  for (let match; (match = nextPageReference(text, cursor)); ) {
+  for (let match; (match = nextPageReference(text, cursor));) {
     display += text.slice(cursor, match.start);
     const { label } = match;
     const start = display.length;

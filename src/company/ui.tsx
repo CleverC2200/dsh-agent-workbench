@@ -181,7 +181,7 @@ export function mountCompanyUI(
     return () => style.remove();
   });
   let account: BusinessAccount | undefined;
-  const welcomeKey = 'gea.welcome.presented'
+  const welcomeKey = 'gea.welcome.presented';
   let desktopLoginPresented = false;
   try {
     desktopLoginPresented = window.sessionStorage.getItem(welcomeKey) === '1';
@@ -651,7 +651,7 @@ export function mountCompanyUI(
       workbench.getSnapshot,
     );
     const [historyFailed, setHistoryFailed] = useState(false);
-    const workspaceState = useWorkspaces(value => value);
+    const workspaceState = useWorkspaces((value) => value);
     useEffect(() => {
       if (documentState.historyPage) setHistoryFailed(false);
     }, [documentState.historyPage]);
@@ -913,7 +913,8 @@ export function mountCompanyUI(
         )}
         {panels.map(({ options }) => {
           const id = options.id as MainPanelId;
-          const label = (typeof options.label === 'function' ? options.label() : options.label) ?? id;
+          const label =
+            (typeof options.label === 'function' ? options.label() : options.label) ?? id;
           const active = activePanel === id;
           return (
             <button
@@ -1077,19 +1078,30 @@ export function mountCompanyUI(
           >
             <div hidden={drawer !== 'workspace'}>
               {historyFailed && (
-                <p role="alert">{ctx.locale.getSnapshot().active === 'en'
-                  ? 'Could not restore the session. Open history to try again.'
-                  : '未能恢复会话，请重新打开历史记录后重试。'}</p>
+                <p role="alert">
+                  {ctx.locale.getSnapshot().active === 'en'
+                    ? 'Could not restore the session. Open history to try again.'
+                    : '未能恢复会话，请重新打开历史记录后重试。'}
+                </p>
               )}
-              {workspaceState.phase === 'ready' && documentState.historyPage &&
+              {workspaceState.phase === 'ready' &&
+                documentState.historyPage &&
                 documentState.selectedDocument?.id === documentState.historyPage &&
                 documentState.selectedDocument.resourceId &&
                 documentState.selection?.cwd &&
-                workbench.historyHint(documentState.historyPage, documentState.selection.sessionId, identity) && (
+                workbench.historyHint(
+                  documentState.historyPage,
+                  documentState.selection.sessionId,
+                  identity,
+                ) && (
                   <PageUnsentHistory
                     key={JSON.stringify([identity.scope, documentState.selection.sessionId])}
                     eligible={(id, preset) => {
-                      const hint = workbench.historyHint(documentState.historyPage!, id, account?.getSnapshot());
+                      const hint = workbench.historyHint(
+                        documentState.historyPage!,
+                        id,
+                        account?.getSnapshot(),
+                      );
                       return !!hint && (preset === undefined || hint.preset === preset);
                     }}
                     page={documentState.selectedDocument}
@@ -1099,23 +1111,31 @@ export function mountCompanyUI(
                     request={fetch}
                     language={ctx.locale.getSnapshot().active}
                     onChoose={(id, preset, cwd) => {
-                      void pageSessions.chooseHistory(documentState.historyPage!, id, { preset, cwd })
-                        .catch(error => {
-                          if (error?.name !== 'AbortError' && account?.getSnapshot().scope === identity.scope)
+                      void pageSessions
+                        .chooseHistory(documentState.historyPage!, id, { preset, cwd })
+                        .catch((error) => {
+                          if (
+                            error?.name !== 'AbortError' &&
+                            account?.getSnapshot().scope === identity.scope
+                          )
                             setHistoryFailed(true);
                         });
                     }}
                   />
                 )}
             </div>
-            {renderSlot('sidebar.workspaces', {
-              collapsed,
-              wide: !collapsed,
-              expandSidebar: () => {
-                setDrawer('workspace');
-                expandSidebar();
+            {renderSlot(
+              'sidebar.workspaces',
+              {
+                collapsed,
+                wide: !collapsed,
+                expandSidebar: () => {
+                  setDrawer('workspace');
+                  expandSidebar();
+                },
               },
-            }, { hookContext: workspaceScroll })}
+              { hookContext: workspaceScroll },
+            )}
           </div>
           <div className="gea-sidebar-drawer gea-drawer-recent">
             <button
@@ -1206,9 +1226,10 @@ export function mountCompanyUI(
       authority?.getSnapshot ?? (() => unavailableAccount),
     );
     const recovery = workbench.recoveryTarget();
-    const workspaces = useWorkspaces(value => value);
+    const workspaces = useWorkspaces((value) => value);
     const workspaceReady = !recovery?.resourceId || workspaces.phase === 'ready';
-    const owner = recovery && workspaceReady ? workbench.workspaceForSession(recovery.sessionId) : undefined;
+    const owner =
+      recovery && workspaceReady ? workbench.workspaceForSession(recovery.sessionId) : undefined;
     const recoveryKey = recovery
       ? JSON.stringify([
           recovery.page,
@@ -1227,7 +1248,8 @@ export function mountCompanyUI(
     const savedCwd = recovery ? catalogue.byId[recovery.sessionId]?.cwd : undefined;
     useEffect(() => workbench.reconcileBusinessIdentity(identity), [identity, documentState.pages]);
     useEffect(
-      () => workspaceReady ? pageSessions.recover(recovery, catalogue, setHistoryError) : undefined,
+      () =>
+        workspaceReady ? pageSessions.recover(recovery, catalogue, setHistoryError) : undefined,
       [
         recoveryKey,
         directoryReady,

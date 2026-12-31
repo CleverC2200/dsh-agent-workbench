@@ -143,12 +143,19 @@ export function connectHtmlViewState(
     if (requestId !== undefined && !manual) return;
     try {
       if (manual && !event.data.state?.localDrafts) throw Error('MPS_DRAFT_REQUIRED');
-      if (evaluationAccount && event.data.draftReceipt !== draftReceipt) throw Error('MPS_DRAFT_CONFLICT');
+      if (evaluationAccount && event.data.draftReceipt !== draftReceipt)
+        throw Error('MPS_DRAFT_CONFLICT');
       const incoming: unknown = event.data.state;
-      const current = evaluationAccount ? mpsViewDrafts(workbench.readHtmlViewState(page, scope)) : undefined;
-      const next = evaluationAccount && validHtmlViewState(page, incoming) ? mpsViewDrafts(incoming) : undefined;
+      const current = evaluationAccount
+        ? mpsViewDrafts(workbench.readHtmlViewState(page, scope))
+        : undefined;
+      const next =
+        evaluationAccount && validHtmlViewState(page, incoming)
+          ? mpsViewDrafts(incoming)
+          : undefined;
       if (evaluationAccount && JSON.stringify(current) !== JSON.stringify(delivered)) {
-        if (manual || !next || !current || !validHtmlViewState(page, incoming)) throw Error('MPS_DRAFT_CONFLICT');
+        if (manual || !next || !current || !validHtmlViewState(page, incoming))
+          throw Error('MPS_DRAFT_CONFLICT');
         const localDrafts = reconcileMpsDrafts(delivered, current, next);
         workbench.saveHtmlViewState(page, scope, { ...incoming, localDrafts });
         send('restore');

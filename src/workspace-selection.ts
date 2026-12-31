@@ -12,11 +12,15 @@ export function pageWorkspace(
   const owner = (id: SessionId) => {
     const list = ctx.workspaces.list.getSnapshot();
     const sessions = ctx.sessions.list.getSnapshot();
-    if (list.phase !== 'ready' || sessions.phase !== 'ready' ||
-        !sessions.ids.includes(id) || sessions.byId[id]?.cwd !== path ||
-        list.archivedSessionIds.includes(id))
+    if (
+      list.phase !== 'ready' ||
+      sessions.phase !== 'ready' ||
+      !sessions.ids.includes(id) ||
+      sessions.byId[id]?.cwd !== path ||
+      list.archivedSessionIds.includes(id)
+    )
       throw Error('PAGE_SESSION_WORKSPACE_MISMATCH');
-    const members = list.items.filter(item => item.sessionIds.includes(id));
+    const members = list.items.filter((item) => item.sessionIds.includes(id));
     const workspace = members[0];
     if (!workspace || members.length !== 1 || workspace.path !== path)
       throw Error('PAGE_SESSION_WORKSPACE_MISMATCH');

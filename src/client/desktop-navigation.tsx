@@ -160,12 +160,15 @@ export function DesktopNavigation({
   const lifetime = useRef(createNavigationObservation());
   const startup = observation ?? lifetime.current;
   const [view, setView] = useState<NavigationView>({ state: 'idle' });
-  const active = useRef<{
-    receipt: string;
-    controller: AbortController;
-    done: boolean;
-    failed: boolean;
-  } | undefined>(undefined);
+  const active = useRef<
+    | {
+        receipt: string;
+        controller: AbortController;
+        done: boolean;
+        failed: boolean;
+      }
+    | undefined
+  >(undefined);
   const owner = useRef<AbortController | undefined>(undefined);
   const actionEpoch = useRef(0);
   const [revision, setRevision] = useState(0);

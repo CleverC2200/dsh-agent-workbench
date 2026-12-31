@@ -8,8 +8,10 @@ import React from 'react';
 const require = createRequire(import.meta.url);
 const bundle = await build({
   alias: {
-    '@deepseek-ai/dsh-client-ui-primitives': '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
-    '@deepseek-ai/dsh-client-ui-primitives/client': '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives/client':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
   },
   entryPoints: ['src/client.ts'],
   bundle: true,
@@ -75,13 +77,22 @@ async function fixture(t, { menu, cwd, configCwd, language = 'zh', picked = '/wo
   const sessionCatalogue = {
     phase: 'ready',
     ids: cwd ? ['current'] : [],
-    byId: cwd ? { current: { id: 'current', cwd, retainedBy: { mainView: 1 }, draft: 'keep my draft' } } : {},
+    byId: cwd
+      ? { current: { id: 'current', cwd, retainedBy: { mainView: 1 }, draft: 'keep my draft' } }
+      : {},
   };
   const workspaceCatalogue = {
     phase: 'ready',
     archivedSessionIds: [],
     items: cwd
-      ? [{ workspaceId: 'current-workspace', path: cwd, sessionIds: ['current'], createdAt: '2026-01-01' }]
+      ? [
+          {
+            workspaceId: 'current-workspace',
+            path: cwd,
+            sessionIds: ['current'],
+            createdAt: '2026-01-01',
+          },
+        ]
       : [],
   };
   let navigation = new AbortController();

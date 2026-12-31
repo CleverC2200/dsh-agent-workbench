@@ -152,12 +152,25 @@ export class WorkbenchController implements AgentWorkbench {
     if (!saved) return;
     if (Array.isArray(saved.mpsSelections)) {
       for (const item of saved.mpsSelections) {
-        if (Array.isArray(item) && item.length === 2 && item.every(id => typeof id === 'string' && id.length))
+        if (
+          Array.isArray(item) &&
+          item.length === 2 &&
+          item.every((id) => typeof id === 'string' && id.length)
+        )
           this.mpsSelections.set(item[0], item[1]);
       }
     }
     this.rememberedPage = saved.page;
-    for (const { page, active, sessionId, preset, ownerScope, cwd, subject, workspaceId } of saved.selections) {
+    for (const {
+      page,
+      active,
+      sessionId,
+      preset,
+      ownerScope,
+      cwd,
+      subject,
+      workspaceId,
+    } of saved.selections) {
       let selections = this.associations.get(page);
       if (!selections) {
         selections = new Map();
@@ -238,8 +251,15 @@ export class WorkbenchController implements AgentWorkbench {
       if (document.resourceId && selection) {
         if (this.readAccount) {
           const identity = this.readAccount();
-          if (identity?.state !== 'confirmed' || identity.error || !identity.status?.authenticated ||
-              identity.pagesReady === false || !identity.subject || !identity.scope) return false;
+          if (
+            identity?.state !== 'confirmed' ||
+            identity.error ||
+            !identity.status?.authenticated ||
+            identity.pagesReady === false ||
+            !identity.subject ||
+            !identity.scope
+          )
+            return false;
           if (identity.subject !== selection.subject) this.reconcileBusinessIdentity(identity);
           if (identity.subject !== selection.subject || identity.scope !== selection.ownerScope)
             destination = undefined;
@@ -294,12 +314,18 @@ export class WorkbenchController implements AgentWorkbench {
     cwd?: string,
     workspaceId?: string,
   ): DocumentSession | undefined {
-    return [...(this.associations.get(page)?.values() ?? [])].reverse().find(
-      item => item.preset === preset && item.ownerScope === ownerScope &&
-        (cwd === undefined || item.cwd === cwd) &&
-        (!workspaceId || !this.ports.workspaceForSession || ((!item.workspaceId || item.workspaceId === workspaceId) &&
-          this.workspaceForSession(item.sessionId) === workspaceId)),
-    );
+    return [...(this.associations.get(page)?.values() ?? [])]
+      .reverse()
+      .find(
+        (item) =>
+          item.preset === preset &&
+          item.ownerScope === ownerScope &&
+          (cwd === undefined || item.cwd === cwd) &&
+          (!workspaceId ||
+            !this.ports.workspaceForSession ||
+            ((!item.workspaceId || item.workspaceId === workspaceId) &&
+              this.workspaceForSession(item.sessionId) === workspaceId)),
+      );
   }
   businessResource(page: MainPanelId) {
     return this.documents.get(page)?.resourceId;
@@ -313,13 +339,30 @@ export class WorkbenchController implements AgentWorkbench {
   historyHint(page: MainPanelId, id: SessionId, identity?: PageIdentitySnapshot) {
     const current = this.currentSelection(page);
     const saved = this.associations.get(page)?.get(id);
-    if (!current || !saved || identity?.state !== 'confirmed' || identity.error ||
-        !identity.status?.authenticated || identity.pagesReady === false || !identity.scope ||
-        !identity.subject || identity.subject !== current.subject || current.ownerScope !== identity.scope ||
-        identity.subject !== saved.subject || current.cwd !== saved.cwd) return;
+    if (
+      !current ||
+      !saved ||
+      identity?.state !== 'confirmed' ||
+      identity.error ||
+      !identity.status?.authenticated ||
+      identity.pagesReady === false ||
+      !identity.scope ||
+      !identity.subject ||
+      identity.subject !== current.subject ||
+      current.ownerScope !== identity.scope ||
+      identity.subject !== saved.subject ||
+      current.cwd !== saved.cwd
+    )
+      return;
     const owner = this.workspaceForSession(current.sessionId);
-    if (this.ports.workspaceForSession && (!owner || (current.workspaceId && current.workspaceId !== owner) ||
-        (saved.workspaceId && saved.workspaceId !== owner) || this.workspaceForSession(id) !== owner)) return;
+    if (
+      this.ports.workspaceForSession &&
+      (!owner ||
+        (current.workspaceId && current.workspaceId !== owner) ||
+        (saved.workspaceId && saved.workspaceId !== owner) ||
+        this.workspaceForSession(id) !== owner)
+    )
+      return;
     return saved;
   }
   isBusinessSession(id: SessionId | undefined): boolean {
@@ -355,9 +398,17 @@ export class WorkbenchController implements AgentWorkbench {
     const pending = this.historyIntent?.page;
     if (pending && this.businessResource(pending)) {
       const source = this.currentSelection(pending);
-      if (!source || identity.state !== 'confirmed' || identity.error || !identity.status?.authenticated ||
-          identity.pagesReady === false || !identity.subject || identity.subject !== source.subject ||
-          identity.scope !== source.ownerScope) this.cancelHistory();
+      if (
+        !source ||
+        identity.state !== 'confirmed' ||
+        identity.error ||
+        !identity.status?.authenticated ||
+        identity.pagesReady === false ||
+        !identity.subject ||
+        identity.subject !== source.subject ||
+        identity.scope !== source.ownerScope
+      )
+        this.cancelHistory();
     }
     if (identity.state !== 'confirmed' || identity.error) return;
     const subject = identity.status?.authenticated ? identity.subject : undefined;
@@ -405,7 +456,7 @@ export class WorkbenchController implements AgentWorkbench {
           return structuredClone({ ...(value ?? { version: 1 }), localDrafts });
         if (!key) return undefined;
         const selected = this.mpsSelections.get(key);
-        const current = localDrafts.drafts.find(draft => draft.id === selected);
+        const current = localDrafts.drafts.find((draft) => draft.id === selected);
         return structuredClone({
           ...(value ?? { version: 1 }),
           workspaceDraft: current?.id ?? null,
@@ -415,7 +466,12 @@ export class WorkbenchController implements AgentWorkbench {
     }
     return value === undefined ? undefined : structuredClone(value);
   }
-  saveHtmlViewState(page: string, scope: string | undefined, value: unknown, restoring = false): void {
+  saveHtmlViewState(
+    page: string,
+    scope: string | undefined,
+    value: unknown,
+    restoring = false,
+  ): void {
     if (this.disposed || !this.documents.has(page as MainPanelId))
       throw Error('HTML_DOCUMENT_UNREGISTERED');
     if (isBusinessViewPage(page) && !scope) throw Error('HTML_VIEW_SCOPE_REQUIRED');

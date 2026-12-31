@@ -1191,7 +1191,9 @@ const RegionalApprovalWorkbench: React.FC<{
   const focusedLiveRow = liveRows.find((row) => row.planId === focusedLivePlanId) ?? liveRows[0];
   const metricRows = allLiveRows;
   const skuReviewLoading = skuReviewOpen && !skuReviewSnapshot;
-  const completedListDetails = useRef<{ loadId: string; rows: typeof metricRows } | undefined>(undefined);
+  const completedListDetails = useRef<{ loadId: string; rows: typeof metricRows } | undefined>(
+    undefined,
+  );
   const detailLoadId = useMemo(
     () => crypto.randomUUID(),
     [allLiveRows, orderType, liveStageFilter, detailClient, roleKey],

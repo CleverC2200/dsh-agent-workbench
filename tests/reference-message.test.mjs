@@ -19,7 +19,13 @@ const { mountReferenceMessages } = module.exports;
 test('page labels occupy only their original range in the user-text document', () => {
   let rule, renderer;
   mountReferenceMessages({
-    uiConversation: { userText: { register: (value) => { rule = value; } } },
+    uiConversation: {
+      userText: {
+        register: (value) => {
+          rule = value;
+        },
+      },
+    },
     slots: {
       inject: (seat, register) => {
         assert.equal(seat, 'conversation.user.text.node');
@@ -32,7 +38,8 @@ test('page labels occupy only their original range in the user-text document', (
       },
     },
   });
-  const raw = '前文 @[客户甲](dsh-page:R123456abcdef) 分析库存 /stock @/workspace/proof.txt @Recall';
+  const raw =
+    '前文 @[客户甲](dsh-page:R123456abcdef) 分析库存 /stock @/workspace/proof.txt @Recall';
   const node = rule.match(raw, 0);
   assert.equal(renderer({ node }).props.children, '客户甲');
   assert.equal(raw.slice(node.start, node.end), '@[客户甲](dsh-page:R123456abcdef)');

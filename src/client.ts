@@ -125,8 +125,12 @@ export function apply(ctx: Context): void {
     {
       workspaceForSession(id) {
         const workspaces = ctx.workspaces.list.getSnapshot();
-        if (workspaces.phase !== 'ready' || workspaces.archivedSessionIds?.some(key => key === id)) return;
-        const owners = workspaces.items.filter(item => item.sessionIds.some(key => key === id));
+        if (
+          workspaces.phase !== 'ready' ||
+          workspaces.archivedSessionIds?.some((key) => key === id)
+        )
+          return;
+        const owners = workspaces.items.filter((item) => item.sessionIds.some((key) => key === id));
         return owners.length === 1 ? owners[0]?.workspaceId : undefined;
       },
       panel: (id) => ctx.layout.selectPanel(id),

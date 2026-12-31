@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { browserTestArgs, runQualityChecks } from './run-quality-checks.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, readdirSync, appendFileSync } from 'node:fs';
+import { chmodSync, readFileSync, writeFileSync, readdirSync, appendFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -273,6 +273,14 @@ try {
     )
       refuse('QUALITY_TOOLCHAIN_REQUIRED', 'Node 24 / npm 11.11.0');
     run('npm', ['ci', '--ignore-scripts', '--prefer-offline', '--no-audit', '--no-fund']);
+    if (
+      manifest.core === '8f9cd993bccded99b4b01fe517f3823dfc61a1f5' &&
+      process.platform === 'linux'
+    ) {
+      run('git', ['diff', '--summary'], options.core);
+      chmodSync(resolve(options.core, 'vendor/cordis/bin.js'), 0o644);
+      run('git', ['diff', '--stat'], options.core);
+    }
     if (values['prepare-browser'] && !values.browser)
       refuse('QUALITY_BROWSER_REQUIRED', '--prepare-browser requires --browser');
     if (plan.browser && !values.browser)

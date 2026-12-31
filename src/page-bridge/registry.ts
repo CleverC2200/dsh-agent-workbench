@@ -134,23 +134,33 @@ export function createPageToolRegistry(
     const events = agent.session.snapshotEvents();
     const history = events.at(-1)?.type === 'session/end-seed' ? events.slice(0, -1) : events;
     return createHash('sha256')
-      .update(JSON.stringify([{ ...header, delegationDepth: header.delegationDepth ?? 0 }, history]))
+      .update(
+        JSON.stringify([{ ...header, delegationDepth: header.delegationDepth ?? 0 }, history]),
+      )
       .digest('hex');
   };
   const stale = (agent: Agent, purpose?: string) => {
     const active = registered.get(agent.id);
-    if (failed.has(agent.id) || blocked.has(agent) || unverified.has(agent) ||
-        (purpose !== 'gea-dashboard-insight' && proposed.get(agent) !== active?.controller.signal) ||
-        (active && (active.agent !== agent ||
-          (consumer.ownerScope && (!active.scope || active.scope !== consumer.ownerScope(agent.id)))))) return true;
+    if (
+      failed.has(agent.id) ||
+      blocked.has(agent) ||
+      unverified.has(agent) ||
+      (purpose !== 'gea-dashboard-insight' && proposed.get(agent) !== active?.controller.signal) ||
+      (active &&
+        (active.agent !== agent ||
+          (consumer.ownerScope &&
+            (!active.scope || active.scope !== consumer.ownerScope(agent.id)))))
+    )
+      return true;
     const prior = retained.get(agent);
     if (!prior) return false;
     if (!active || prior.surface !== active.surface || prior.tool !== active.tool) return true;
-    return prior.signal !== active.controller.signal && (!prior.scope || prior.scope !== active.scope);
+    return (
+      prior.signal !== active.controller.signal && (!prior.scope || prior.scope !== active.scope)
+    );
   };
   const stops: Array<() => void> = [];
-  const restrictWorkbenchTools = (agent: Agent) =>
-    agent.ctx.tools.restrict({ deny: [...denied] });
+  const restrictWorkbenchTools = (agent: Agent) => agent.ctx.tools.restrict({ deny: [...denied] });
 
   const hasPageHistory = (agent: Agent) =>
     agent.session.snapshotEvents().some((event) => {
@@ -179,7 +189,9 @@ export function createPageToolRegistry(
         return undefined;
       }),
       ctx.tools.guard(({ agent, name }) =>
-        agent && registered.has(agent.id) && isDenied(name) ? 'PAGE_BROWSER_TOOL_DENIED' : undefined,
+        agent && registered.has(agent.id) && isDenied(name)
+          ? 'PAGE_BROWSER_TOOL_DENIED'
+          : undefined,
       ),
       ctx.on('system-prompt/assemble', async (assembly, { agent, toolStep }, next) => {
         if (!agent || !toolStep) return next();
@@ -207,18 +219,22 @@ export function createPageToolRegistry(
         const result = await next();
         if (stale(agent)) return { kind: 'reject' };
         const active = registered.get(agent.id);
-        if (active && result.kind === 'enter') retained.set(agent, {
-          scope: active.scope, surface: active.surface, tool: active.tool, signal: active.controller.signal,
-        });
+        if (active && result.kind === 'enter')
+          retained.set(agent, {
+            scope: active.scope,
+            surface: active.surface,
+            tool: active.tool,
+            signal: active.controller.signal,
+          });
         return result;
       }),
       ctx.on('llm/stream', async function* (options, next) {
         const agent = options.sessionId && ctx.agents.get(options.sessionId);
-        const purpose = options.provider === 'gea-analysis' && options.tools?.length === 0
-          ? options.purpose
-          : undefined;
-        if (agent && stale(agent, purpose))
-          throw Error('PAGE_TOOL_OWNER_RELEASED');
+        const purpose =
+          options.provider === 'gea-analysis' && options.tools?.length === 0
+            ? options.purpose
+            : undefined;
+        if (agent && stale(agent, purpose)) throw Error('PAGE_TOOL_OWNER_RELEASED');
         yield* next();
       }),
     );

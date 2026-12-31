@@ -137,7 +137,9 @@ async function fixture(
     get: () => undefined,
     provide() {},
     locale: { subscribe: () => () => {}, getSnapshot: () => locale },
-    theme: { getTheme: () => ({ active: { colorScheme: 'light', tokens: {} }, fontSizes: { text: 14 } }) },
+    theme: {
+      getTheme: () => ({ active: { colorScheme: 'light', tokens: {} }, fontSizes: { text: 14 } }),
+    },
     on: () => () => {},
     effect: (fn) => {
       const off = fn();
@@ -286,15 +288,17 @@ async function fixture(
           const keys = [...presets.keys()];
           const owner = ownership ?? 'workspace';
           const current = initialSession ? [initialSession] : [];
-          const other = keys.filter(key => key !== initialSession);
+          const other = keys.filter((key) => key !== initialSession);
           return {
             phase: 'ready',
             archivedSessionIds: owner === 'archived' ? current : [],
-            items: (ownership ? ['workspace', 'other'] : ['workspace']).map(workspaceId => ({
+            items: (ownership ? ['workspace', 'other'] : ['workspace']).map((workspaceId) => ({
               workspaceId,
               path: '/owned/workspace',
               sessionIds: [
-                ...(owner === workspaceId || owner === 'both' || owner === 'archived' ? current : []),
+                ...(owner === workspaceId || owner === 'both' || owner === 'archived'
+                  ? current
+                  : []),
                 ...((createdIn ?? owner) === workspaceId ? other : []),
               ],
             })),

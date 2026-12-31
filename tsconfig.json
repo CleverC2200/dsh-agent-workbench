@@ -9,19 +9,13 @@
     "allowJs": true,
     "skipLibCheck": true,
     "jsx": "react-jsx",
-    "lib": [
-      "ESNext",
-      "DOM",
-      "DOM.Iterable"
-    ],
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "declaration": true,
     "emitDeclarationOnly": true,
     "rootDir": "src",
     "outDir": "lib/types",
     "paths": {
-      "@deepseek-ai/cordis": [
-        "../../official-latest-standard/vendor/cordis/lib/types/index.d.ts"
-      ],
+      "@deepseek-ai/cordis": ["../../official-latest-standard/vendor/cordis/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-client-connection": [
         "../../official-latest-standard/packages/client/connection/lib/types/index.d.ts"
       ],
@@ -52,37 +46,16 @@
       "@deepseek-ai/dsh-util-values": [
         "../../official-latest-standard/packages/util/values/lib/types/index.d.ts"
       ],
-      "dsh-agent-manage/aps-compute/*": [
-        "../dsh-agent-manage/src/aps-compute/*.ts"
-      ],
-      "dsh-agent-manage/inventory-compute/*": [
-        "../dsh-agent-manage/src/inventory-compute/*.ts"
-      ],
-      "react": [
-        "./node_modules/@types/react/index.d.ts"
-      ],
-      "react-dom": [
-        "./node_modules/@types/react-dom/index.d.ts"
-      ],
-      "react-dom/*": [
-        "./node_modules/@types/react-dom/*"
-      ],
-      "react/*": [
-        "./node_modules/@types/react/*"
-      ],
-      "react/jsx-dev-runtime": [
-        "./node_modules/@types/react/jsx-dev-runtime.d.ts"
-      ],
-      "react/jsx-runtime": [
-        "./node_modules/@types/react/jsx-runtime.d.ts"
-      ]
+      "dsh-agent-manage/aps-compute/*": ["../dsh-agent-manage/src/aps-compute/*.ts"],
+      "dsh-agent-manage/inventory-compute/*": ["../dsh-agent-manage/src/inventory-compute/*.ts"],
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "react-dom": ["./node_modules/@types/react-dom/index.d.ts"],
+      "react-dom/*": ["./node_modules/@types/react-dom/*"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "react/jsx-dev-runtime": ["./node_modules/@types/react/jsx-dev-runtime.d.ts"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime.d.ts"]
     }
   },
-  "include": [
-    "src/**/*.ts",
-    "src/**/*.tsx"
-  ],
-  "files": [
-    "../../official-latest-standard/packages/client/connection/lib/types/index.d.ts"
-  ]
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "files": ["../../official-latest-standard/packages/client/connection/lib/types/index.d.ts"]
 }

@@ -174,7 +174,7 @@ export function mountNativeResourceSelection(
           if (source) return pageWorkspace(scope, source, path);
           const list = scope.workspaces.list.getSnapshot();
           if (list.phase !== 'ready') throw Error('WORKBENCH_WORKSPACE_UNAVAILABLE');
-          const matching = list.items.filter(item => item.path === path);
+          const matching = list.items.filter((item) => item.path === path);
           if (matching.length > 1) throw Error('PAGE_SESSION_WORKSPACE_MISMATCH');
           return matching[0] ?? scope.workspaces.create({ path });
         },

@@ -22,8 +22,10 @@ const { SlotCore } = await import(
 const require = createRequire(import.meta.url);
 const bundle = await build({
   alias: {
-    '@deepseek-ai/dsh-client-ui-primitives': '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
-    '@deepseek-ai/dsh-client-ui-primitives/client': '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives/client':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
   },
   stdin: {
     contents: `export {mountMenuAgentSelection} from './src/company/agent-menu-selection.tsx';export {AgentPresetSeatController} from ${JSON.stringify(resolve(corePath, 'packages/client/ui-agent-preset/src/client/seat-store.ts'))};export {AgentPresetSeat as OfficialAgentPresetSeat} from ${JSON.stringify(resolve(corePath, 'packages/client/ui-agent-preset/src/client/AgentPresetSeat.tsx'))};export {ConversationContent} from ${JSON.stringify(resolve(corePath, 'packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx'))};export {mountCompanyUI} from './src/company/ui.tsx';export {WorkbenchController} from './src/workbench.ts';`,
@@ -275,7 +277,10 @@ test('AI workspace returns from Plugins and only explicit new-conversation butto
     if (name === 'sidebar') {
       await React.act(async () => document.querySelector('button[aria-label="插件管理"]').click());
       await React.act(async () => document.querySelector('.gea-ai-entry-label').click());
-      assert.deepEqual(calls.splice(0), [['panel', 'plugins'], ['panel', null]]);
+      assert.deepEqual(calls.splice(0), [
+        ['panel', 'plugins'],
+        ['panel', null],
+      ]);
     }
     for (const button of document.querySelectorAll('button[aria-label="新会话"]')) {
       await React.act(async () => {

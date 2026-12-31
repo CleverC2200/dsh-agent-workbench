@@ -285,8 +285,14 @@ export class PageRuntime {
     this.tools = createPageToolRegistry(ctx, this.bridge, {
       ownerScope: (session) => {
         const owner = this.ownerFor(session);
-        if (!owner || owner.controller.signal.aborted || owner.grant.signal.aborted ||
-            !owner.grant.referenceScope || !owner.grant.allowsEffect('view')) return;
+        if (
+          !owner ||
+          owner.controller.signal.aborted ||
+          owner.grant.signal.aborted ||
+          !owner.grant.referenceScope ||
+          !owner.grant.allowsEffect('view')
+        )
+          return;
         return JSON.stringify([owner.page.id, owner.grant.referenceScope]);
       },
       stateSnapshot: (session) => this.ownerFor(session)?.grant.snapshot?.(),

@@ -74,13 +74,16 @@ export function usePageSessionCoordination({
   const [error, setError] = useState('');
   const [interpreters, setInterpreters] = useState<ResourceSummary[]>([]);
   const resourceRows = useRef<ResourceSummary[]>([]);
-  const resourceRowsOwner = useRef<{
-    pageId: MainPanelId;
-    resourceId: string;
-    scope: string;
-    execution: WorkbenchPageExecution;
-    host: NativeResourceSelection;
-  } | undefined>(undefined);
+  const resourceRowsOwner = useRef<
+    | {
+        pageId: MainPanelId;
+        resourceId: string;
+        scope: string;
+        execution: WorkbenchPageExecution;
+        host: NativeResourceSelection;
+      }
+    | undefined
+  >(undefined);
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const manual = useRef(false);
   const connection = useMemo(() => {
@@ -128,7 +131,9 @@ export function usePageSessionCoordination({
       },
     } satisfies NativeResourceSelection;
   }, [rawHost, connectionRetry]);
-  const pending = useRef<{ controller: AbortController; scope: string | null } | undefined>(undefined);
+  const pending = useRef<{ controller: AbortController; scope: string | null } | undefined>(
+    undefined,
+  );
   const preparationOwner = useRef<string | undefined>(undefined);
   const preparation = useRef<AbortController | undefined>(undefined);
   const cancelSelection = () => {
@@ -250,7 +255,13 @@ export function usePageSessionCoordination({
       const directory = workspace.path;
       signal.throwIfAborted();
       let cached = reuse
-        ? workbench.selectionFor(page.id, interpreterId ?? null, identity.scope, directory, workspace.workspaceId)
+        ? workbench.selectionFor(
+            page.id,
+            interpreterId ?? null,
+            identity.scope,
+            directory,
+            workspace.workspaceId,
+          )
         : undefined;
 
       if (
@@ -457,11 +468,19 @@ export function createPageSessionRestorer({
     const resource = workbench.businessResource(page);
     const verify = () => {
       const account = identity();
-      if (resource && (resource !== workbench.businessResource(page) ||
-          account?.state !== 'confirmed' || account.error || account.pagesReady === false ||
-          !account.status?.authenticated || !scope || account.scope !== scope ||
-          !account.subject || account.subject !== initial?.subject ||
-          (expected?.subject && account.subject !== expected.subject)))
+      if (
+        resource &&
+        (resource !== workbench.businessResource(page) ||
+          account?.state !== 'confirmed' ||
+          account.error ||
+          account.pagesReady === false ||
+          !account.status?.authenticated ||
+          !scope ||
+          account.scope !== scope ||
+          !account.subject ||
+          account.subject !== initial?.subject ||
+          (expected?.subject && account.subject !== expected.subject))
+      )
         throw Error('PAGE_SESSION_IDENTITY_MISMATCH');
       return account;
     };
@@ -582,7 +601,11 @@ export function createPageSessionNavigation({
       void restore(recovery.page, recovery.sessionId, controller.signal, recovery)
         .then(() => {
           controller.signal.throwIfAborted();
-          if (recovery.resourceId && (identity()?.scope !== scope || !workbench.historyHint(recovery.page, recovery.sessionId, identity())))
+          if (
+            recovery.resourceId &&
+            (identity()?.scope !== scope ||
+              !workbench.historyHint(recovery.page, recovery.sessionId, identity()))
+          )
             throw Error('PAGE_IDENTITY_CHANGED');
           return workbench.open(recovery.page);
         })
@@ -628,7 +651,9 @@ export function createPageSessionNavigation({
       const signal = AbortSignal.any([controller.signal, target.signal]);
       const business = workbench.businessResource(target.page);
       const scope = identity()?.scope;
-      const hint = business ? workbench.historyHint(target.page, sessionId, identity()) : target.expected;
+      const hint = business
+        ? workbench.historyHint(target.page, sessionId, identity())
+        : target.expected;
       if (business && !hint) {
         workbench.leaveDocument();
         reportError('PAGE_HISTORY_UNVERIFIED');
@@ -637,7 +662,11 @@ export function createPageSessionNavigation({
       void restore(target.page, sessionId, signal, hint)
         .then(() => {
           signal.throwIfAborted();
-          if (business && (scope !== identity()?.scope || !workbench.historyHint(target.page, sessionId, identity())))
+          if (
+            business &&
+            (scope !== identity()?.scope ||
+              !workbench.historyHint(target.page, sessionId, identity()))
+          )
             throw Error('PAGE_SESSION_IDENTITY_MISMATCH');
           return workbench.completeHistory(target);
         })

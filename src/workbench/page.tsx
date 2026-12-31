@@ -587,10 +587,13 @@ export function WorkbenchPage({ t }: { t: Translate }) {
     });
   }, [status?.authenticated, apiLogOpen]);
 
-  const pendingToolResult = useRef<{
-    toolCallId: string;
-    resolve: (result: PageBridgeApplyResult) => void;
-  } | undefined>(undefined);
+  const pendingToolResult = useRef<
+    | {
+        toolCallId: string;
+        resolve: (result: PageBridgeApplyResult) => void;
+      }
+    | undefined
+  >(undefined);
   const onContextChange = useCallback((context: RegionalApprovalWorkbenchContext) => {
     const nextSequence = contextSequence.current + 1;
     const nextContext = visibleWorkbenchContext(context, nextSequence);
