@@ -73,27 +73,35 @@ export function serializeReference(value: ReferenceReceipt): string {
   return `[${label}](dsh-page:${value.id}) `;
 }
 
+export function nextPageReference(text: string, from: number) {
+  const pattern = /@?\[([^\]\n]+)\]\(dsh-page:(R[a-f0-9]{12})\)/g;
+  pattern.lastIndex = from;
+  const match = pattern.exec(text);
+  if (!match) return;
+  let label = match[1];
+  try {
+    label = decodeURIComponent(label);
+  } catch {}
+  return { start: match.index, end: pattern.lastIndex, label };
+}
+
 export function projectReferenceText(text: string): {
   text: string;
   labels: string[];
   ranges: Array<{ start: number; end: number }>;
 } {
-  const pattern = /@?\[([^\]\n]+)\]\(dsh-page:(R[a-f0-9]{12})\)/g;
   const labels: string[] = [];
   const ranges: Array<{ start: number; end: number }> = [];
   let display = '',
     cursor = 0;
-  for (const match of text.matchAll(pattern)) {
-    display += text.slice(cursor, match.index);
-    let label = match[1];
-    try {
-      label = decodeURIComponent(label);
-    } catch {}
+  for (let match; (match = nextPageReference(text, cursor)); ) {
+    display += text.slice(cursor, match.start);
+    const { label } = match;
     const start = display.length;
     display += label;
     ranges.push({ start, end: display.length });
     labels.push(label);
-    cursor = match.index! + match[0].length;
+    cursor = match.end;
   }
   return { text: display + text.slice(cursor), labels, ranges };
 }

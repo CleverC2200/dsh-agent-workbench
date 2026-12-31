@@ -2,6 +2,37 @@ import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-api-session-controller/client';
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client';
 
+import type { SessionId } from '@deepseek-ai/dsh-session/types';
+
+export function pageWorkspace(
+  ctx: Pick<Context, 'sessions' | 'workspaces'>,
+  source: SessionId,
+  path: string,
+) {
+  const owner = (id: SessionId) => {
+    const list = ctx.workspaces.list.getSnapshot();
+    const sessions = ctx.sessions.list.getSnapshot();
+    if (list.phase !== 'ready' || sessions.phase !== 'ready' ||
+        !sessions.ids.includes(id) || sessions.byId[id]?.cwd !== path ||
+        list.archivedSessionIds.includes(id))
+      throw Error('PAGE_SESSION_WORKSPACE_MISMATCH');
+    const members = list.items.filter(item => item.sessionIds.includes(id));
+    const workspace = members[0];
+    if (!workspace || members.length !== 1 || workspace.path !== path)
+      throw Error('PAGE_SESSION_WORKSPACE_MISMATCH');
+    return workspace.workspaceId;
+  };
+  const workspaceId = owner(source);
+  return {
+    workspaceId,
+    path,
+    verify(id?: SessionId) {
+      if (owner(source) !== workspaceId || (id && owner(id) !== workspaceId))
+        throw Error('PAGE_SESSION_WORKSPACE_MISMATCH');
+    },
+  };
+}
+
 export async function conversationWorkspace(
   ctx: Pick<Context, 'sessions' | 'workspaces'>,
   signal: AbortSignal,

@@ -7,6 +7,10 @@ import React from 'react';
 
 const require = createRequire(import.meta.url);
 const bundle = await build({
+  alias: {
+    '@deepseek-ai/dsh-client-ui-primitives': '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives/client': '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+  },
   entryPoints: ['src/client.ts'],
   bundle: true,
   write: false,
@@ -70,9 +74,16 @@ async function fixture(t, { menu, cwd, configCwd, language = 'zh', picked = '/wo
   const selectedPresets = new Map();
   const sessionCatalogue = {
     phase: 'ready',
-    byId: cwd ? { current: { cwd, retainedBy: { mainView: 1 }, draft: 'keep my draft' } } : {},
+    ids: cwd ? ['current'] : [],
+    byId: cwd ? { current: { id: 'current', cwd, retainedBy: { mainView: 1 }, draft: 'keep my draft' } } : {},
   };
-  const workspaceCatalogue = { phase: 'ready', items: [] };
+  const workspaceCatalogue = {
+    phase: 'ready',
+    archivedSessionIds: [],
+    items: cwd
+      ? [{ workspaceId: 'current-workspace', path: cwd, sessionIds: ['current'], createdAt: '2026-01-01' }]
+      : [],
+  };
   let navigation = new AbortController();
   const ctx = {
     ...menu,
@@ -144,6 +155,7 @@ async function fixture(t, { menu, cwd, configCwd, language = 'zh', picked = '/wo
           cwd: workspaceCatalogue.items.find((row) => row.workspaceId === workspaceId).path,
         };
         sessions.push(session);
+        sessionCatalogue.ids.push(id);
         sessionCatalogue.byId[id] = { ...session, id, updatedAt: sessions.length, retainedBy: {} };
         workspaceCatalogue.items.find((row) => row.workspaceId === workspaceId).sessionIds.push(id);
         return id;
@@ -164,6 +176,7 @@ async function fixture(t, { menu, cwd, configCwd, language = 'zh', picked = '/wo
       }),
     },
     conversation: {},
+    uiConversation: { userText: { register: () => () => {} } },
     uiWorkspace: {
       pickDirectory: async () => {
         pickerCalls++;
@@ -206,6 +219,7 @@ async function fixture(t, { menu, cwd, configCwd, language = 'zh', picked = '/wo
             collapsed: false,
             width: 280,
             usePanelInfo: (select) => select({ activePanelId: null }),
+            useWorkspaces: (select) => select(workspaceCatalogue),
             renderSlot: () => null,
           }),
         menu && React.createElement(slots.get('gea-conversation-creation-warning')),
@@ -488,5 +502,31 @@ test('logout while creating a business chat never opens the late session', async
   await React.act(async () => pending.resolve());
   assert.deepEqual(h.opened, []);
   assert.equal(h.button(), null);
+  assert.equal(h.sessionCatalogue.byId.current.draft, 'keep my draft');
+});
+
+test('a later navigation cancels a menu reread without creating or opening a session', async (t) => {
+  const h = await menuFixture(t);
+  const fresh = Promise.withResolvers();
+  h.navigation.read = () => fresh.promise;
+  await React.act(async () => h.button().click());
+  await React.act(async () => {
+    h.ctx.layout.beginNavigation();
+    fresh.resolve(h.catalog);
+    await settle();
+  });
+  assert.deepEqual(h.sessions, []);
+  assert.deepEqual(h.opened, []);
+  assert.equal(h.button().disabled, false);
+  assert.equal(h.sessionCatalogue.byId.current.draft, 'keep my draft');
+});
+
+test('a different preset returned by Core never takes over the previous chat', async (t) => {
+  const h = await menuFixture(t);
+  const create = h.ctx.remote.session.create;
+  h.ctx.remote.session.create = (options) => create({ ...options, agentPreset: 'other' });
+  await React.act(async () => h.button().click());
+  assert.deepEqual(h.sessions, [{ cwd: '/workspace/A' }]);
+  assert.deepEqual(h.opened, []);
   assert.equal(h.sessionCatalogue.byId.current.draft, 'keep my draft');
 });

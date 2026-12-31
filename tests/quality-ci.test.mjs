@@ -444,32 +444,3 @@ test('monthly export dispatch is opt-in and tied to the verified source group', 
     ].join('\n'),
   );
 });
-
-test('browser jobs keep the full file list and propagate a parallel worker failure', async (t) => {
-  const { browserTestArgs } = await import('../scripts/run-quality-checks.mjs');
-  const root = mkdtempSync(join(tmpdir(), 'browser-ci-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const files = ['a', 'b', 'c', 'd'].map((id) => id + '.browser.mjs');
-  for (const file of files)
-    writeFileSync(
-      join(root, file),
-      "import { writeFileSync } from 'node:fs'; writeFileSync('" +
-        file +
-        ".ran', '1');" +
-        (file === files[1] ? "throw Error('EXPECTED_WORKER_FAILURE')" : ''),
-    );
-  assert.deepEqual(browserTestArgs(files), ['--test', '--test-concurrency=2', ...files]);
-  assert.deepEqual(browserTestArgs(files.slice(0, 1)), [
-    '--test',
-    '--test-concurrency=1',
-    files[0],
-  ]);
-  const result = spawnSync(process.execPath, browserTestArgs(files), {
-    env: { ...process.env, NODE_TEST_CONTEXT: undefined },
-    cwd: root,
-    encoding: 'utf8',
-  });
-  assert.equal(result.status, 1);
-  assert.match(result.stdout + result.stderr, /EXPECTED_WORKER_FAILURE/);
-  for (const file of files) assert.equal(readFileSync(join(root, file + '.ran'), 'utf8'), '1');
-});

@@ -217,14 +217,11 @@
 
 .gea-ai-workbench-entry {
   display: flex;
-  align-items: center;
-  gap: 12px;
   flex: 0 0 auto;
   box-sizing: border-box;
   width: 100%;
   min-height: 52px;
   margin: 14px 0 12px;
-  padding: 10px 14px;
   border: 1px solid var(--workbench-border);
   border-radius: 12px;
   background: linear-gradient(
@@ -239,15 +236,34 @@
   font-size: 15px;
   font-weight: 600;
   text-align: left;
-  cursor: pointer;
   transition:
     border-color 140ms ease,
     box-shadow 140ms ease;
 }
 
-.gea-ai-workbench-entry:hover:not(:disabled) {
+.gea-ai-workbench-entry:hover {
   border-color: var(--workbench-brand);
   box-shadow: 0 3px 10px #7c233010;
+}
+
+.gea-ai-workbench-entry > button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.gea-ai-workbench-entry > .gea-ai-entry-home {
+  flex: 1;
+  min-width: 0;
+  padding-right: 0;
 }
 
 .gea-ai-entry-icon {
@@ -271,12 +287,12 @@
   color: var(--workbench-brand);
 }
 
-.gea-ai-workbench-entry:disabled {
+.gea-ai-workbench-entry > button:disabled {
   opacity: 0.65;
   cursor: progress;
 }
 
-.gea-ai-workbench-entry:focus-visible {
+.gea-ai-workbench-entry > button:focus-visible {
   outline: 2px solid var(--workbench-brand);
   outline-offset: -2px;
 }
@@ -1810,6 +1826,12 @@
 
 .gea-conversation-toolbar-error {
   position: absolute;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 32px));
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 18px;
   right: 10px;
   top: 58px;
   padding: 5px 8px;

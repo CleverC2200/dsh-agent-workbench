@@ -34,6 +34,7 @@ declare const WORKBENCH_MODULE_STYLES: string;
 import { mountFramePresentation } from './frame-presenter.tsx';
 
 export const inject = [
+  'uiConversation',
   'slots',
   'layout',
   'locale',
@@ -44,6 +45,8 @@ export const inject = [
 ];
 const zh = {
   viewUnavailable: '业务页面连接失败，请核对登录和权限后重试。',
+  restorePageAgent: '恢复默认智能体',
+  pageAgentMismatch: '此对话的智能体不适用于当前页面。恢复时将新建对话，原对话和草稿会保留。',
   reconnectConversation: '重连对话',
   conversationDisconnected: '对话未连接，请重试。',
   pageReconnect: '重新连接页面能力',
@@ -68,6 +71,9 @@ const zh = {
 };
 const en = {
   viewUnavailable: 'Unable to open the page. Check sign-in and permissions before retrying.',
+  restorePageAgent: 'Restore default agent',
+  pageAgentMismatch:
+    'This chat uses an incompatible agent. Restoring opens a new chat and keeps the original chat and draft.',
   reconnectConversation: 'Reconnect chat',
   conversationDisconnected: 'Chat is disconnected. Please retry.',
   pageReconnect: 'Reconnect page',
@@ -117,6 +123,12 @@ export function apply(ctx: Context): void {
   ctx.effect(() => () => agentLifetime.abort());
   const workbench = new WorkbenchController(
     {
+      workspaceForSession(id) {
+        const workspaces = ctx.workspaces.list.getSnapshot();
+        if (workspaces.phase !== 'ready' || workspaces.archivedSessionIds?.some(key => key === id)) return;
+        const owners = workspaces.items.filter(item => item.sessionIds.some(key => key === id));
+        return owners.length === 1 ? owners[0]?.workspaceId : undefined;
+      },
       panel: (id) => ctx.layout.selectPanel(id),
       openAgentSession: async (session) => {
         if (!nativeResources) throw Error('WORKBENCH_AGENT_UNAVAILABLE');
@@ -140,12 +152,14 @@ export function apply(ctx: Context): void {
         );
         const cwd = await resourceWorkspace(host, signal, current?.cwd);
         signal.throwIfAborted();
-        const { workspaceId, path } = await host.workspace(cwd);
+        const workspace = await host.workspace(cwd, current?.id);
+        const { workspaceId, path } = workspace;
         signal.throwIfAborted();
         const sessionId = await host.create({ workspaceId, agentPreset: preset });
         signal.throwIfAborted();
         await host.open(sessionId, undefined, signal, (projection) => {
           if (projection.preset !== preset) throw Error('PAGE_SESSION_PRESET_UNAVAILABLE');
+          workspace.verify?.(projection.sessionId);
           if (projection.cwd !== path) throw Error('PAGE_SESSION_RECOVERY_MISMATCH');
           workbench.leaveDocument();
         });

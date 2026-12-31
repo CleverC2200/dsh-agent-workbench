@@ -39,6 +39,7 @@ const result = await build({
   },
   bundle: true,
   minify: true,
+  charset: 'utf8',
   write: false,
   metafile: true,
   platform: 'browser',

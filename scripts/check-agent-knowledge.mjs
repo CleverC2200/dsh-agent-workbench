@@ -247,7 +247,7 @@ while (pending.length) {
     if (!existsSync(target)) throw Error(`AGENT_REFERENCE_MISSING: command ${target}`);
   }
   const commandPackages = [pkg];
-  for (const path of config.commandRoots?.[relative(root, file)] ?? []) {
+  for (const path of config.commandRoots?.[relative(root, file).split(sep).join('/')] ?? []) {
     const directory = resolve(root, path);
     if (!allowedRoots.some((allowed) => under(directory, allowed)))
       throw Error(`AGENT_PEER_REQUIRED: command root ${directory}`);

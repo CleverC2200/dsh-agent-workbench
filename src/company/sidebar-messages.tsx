@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   IconChevronLeftOutlineRegular,
   IconChevronRightOutlineRegular,
-} from '@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx';
+} from '@deepseek-ai/dsh-client-ui-primitives';
 import { notificationsChangedEvent, readNotifications } from '../client/inbox.tsx';
 import { readAnnouncements, type AnnouncementPage } from '../client/message-center.tsx';
 import { NavIcon } from './formal-components.tsx';

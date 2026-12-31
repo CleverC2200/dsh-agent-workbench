@@ -38,7 +38,7 @@ export function connectHtmlFrame(
   execution: WorkbenchPageExecution,
   theme: () => {
     active: { colorScheme: string; tokens: Record<string, string> };
-    fontSize: number;
+    fontSizes: { text: number };
   },
   signal: AbortSignal,
   failed: (error: unknown, stage?: 'events' | 'catalog' | 'register' | 'context') => void,
@@ -120,7 +120,7 @@ export function connectHtmlFrame(
       context,
       version: '1.1.1',
       colorScheme: snapshot.active.colorScheme,
-      fontSize: snapshot.fontSize,
+      fontSize: snapshot.fontSizes.text,
       tokens: snapshot.active.tokens,
     });
   };

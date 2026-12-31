@@ -123,14 +123,14 @@ export function InlineSkuDetails({
         .map(([code, value]) => [code, roundPlanQuantity(value)]),
     ),
   );
-  const userEdited = useRef<{ writeSignal?: AbortSignal }>();
+  const userEdited = useRef<{ writeSignal?: AbortSignal } | undefined>(undefined);
   const [draftState, setDraftState] = useState<'idle' | 'loading' | 'saved' | 'saving' | 'failed'>(
     'idle',
   );
   const [saveRetry, setSaveRetry] = useState(0);
 
   const [savedDraft, setSavedDraft] = useState('');
-  const appliedPatch = useRef<number>();
+  const appliedPatch = useRef<number | undefined>(undefined);
   const initialAddedSkus = useRef(initialAdditions);
   const [addedSkus, setAddedSkus] = useState<GeaSalesPlanAddedSku[]>(initialAdditions ?? []);
   const [savedAdditions, setSavedAdditions] = useState('[]');

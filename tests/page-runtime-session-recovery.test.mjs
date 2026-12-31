@@ -26,12 +26,11 @@ const load = (name) =>
       artifact[name] ? resolve(core, artifact[name], 'lib/index.js') : requireCore.resolve(name),
     ).href
   );
-const { Context } = await load('@deepseek-ai/cordis');
-const {
-  default: SessionStore,
-  SessionId,
-  SESSION_FORMAT_VERSION,
-} = await load('@deepseek-ai/dsh-session');
+const { Context, Service } = await load('@deepseek-ai/cordis');
+const { SessionId, SESSION_FORMAT_VERSION } = await load('@deepseek-ai/dsh-session');
+const { default: SessionStore } = await import('@deepseek-ai/dsh-session-store');
+const { default: SessionData } = await import('@deepseek-ai/dsh-session-data-persisted');
+const { default: Access } = await import('@deepseek-ai/dsh-api-remote-access');
 const { default: Agents } = await load('@deepseek-ai/dsh-agent');
 const { default: Tools } = await load('@deepseek-ai/dsh-tools');
 const { default: SystemPrompt } = await load('@deepseek-ai/dsh-system-prompt');
@@ -41,7 +40,7 @@ const { default: Query } = await load('@deepseek-ai/dsh-session-query');
 const { default: Typert } = await load('@deepseek-ai/dsh-typert-registry');
 const { default: SessionController } = await load('@deepseek-ai/dsh-api-session-controller');
 const { agentPresetProjectionDefinition } = await load('@deepseek-ai/dsh-agent-preset-registry');
-const { default: Persistence } = await import(
+const Persistence = await import(
   pathToFileURL(resolve(core, 'packages/session/session-persistence-jsonl/lib/index.js')).href
 );
 const { default: Loop } = await import(
@@ -94,6 +93,8 @@ async function fixture(t, options = {}) {
     authorizations = 0,
     modelRequests = 0;
   const followAbort = new AbortController();
+  if (!options.writerHeld)
+    ctx.on('api-session/error', (_id, message) => started.reject(Error(message)));
   t.after(async () => {
     gate.resolve();
     followAbort.abort();
@@ -104,14 +105,15 @@ async function fixture(t, options = {}) {
   await ctx.plugin(Persistence, { root: join(root, 'sessions'), compression: 'none' });
   await ctx.plugin(Llm);
   await ctx.plugin(SessionStore);
+  await ctx.plugin(SessionData);
   await ctx.plugin(Projections);
-  new Query(ctx);
+  await new Query(ctx)[Service.init]();
   await ctx.plugin(SystemPrompt);
   await ctx.plugin(Tools);
   await ctx.plugin(Agents);
   await ctx.plugin(Loop, { agents: [] });
   ctx.llm.registerAdapter(['fixture'], new UnexpectedModelAdapter(() => modelRequests++));
-  ctx.sessionProjections.register(agentPresetProjectionDefinition);
+  await ctx.sessionProjections.register(agentPresetProjectionDefinition);
   ctx.provide('agentDefaultModel', {
     currentSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
     saveSelection: async () => {},
@@ -131,7 +133,19 @@ async function fixture(t, options = {}) {
       await gate.promise;
     },
   });
-  const controller = new SessionController(ctx, { nativeOpen: false });
+  ctx.provide('attachments', {
+    imageLimits: {
+      maxImageBytes: 5242880,
+      maxImagesPerMessage: 20,
+      maxMessageImageBytes: 104857600,
+      maxImagePixels: 40000000,
+      maxImageDimension: 2000,
+      mediaTypes: ['image/png'],
+    },
+  });
+  new Access(ctx);
+  const controller = new SessionController(ctx, {});
+  await controller[Service.init]();
   const id = SessionId('session-11111111-1111-4111-8111-111111111111');
   const header = {
     version: SESSION_FORMAT_VERSION,
@@ -141,7 +155,7 @@ async function fixture(t, options = {}) {
     isSeeded: false,
     agentPreset: 'cold-page-preset',
   };
-  const writer = await ctx.sessionPersistence.create(header);
+  const writer = await ctx.sessionPersistence.create(header, { inheritedEventCount: 0 });
   await writer.append([
     { type: 'agent-preset/selected', seq: 0, time: 1, data: { agentPreset: 'cold-page-preset' } },
   ]);
@@ -155,13 +169,20 @@ async function fixture(t, options = {}) {
   if (options.writerHeld) heldWriter = await ctx.sessionPersistence.open(id, 'write');
   assert.equal(ctx.agents.get(id), undefined);
   const iterator = controller
-    .follow({ address: { kind: 'session', sessionId: id } }, followAbort.signal)
+    .follow({ activate: true, address: { kind: 'session', sessionId: id } }, followAbort.signal)
     [Symbol.asyncIterator]();
   const snapshot = await iterator.next();
   assert.equal(snapshot.value.type, 'snapshot');
   const waiting = iterator.next();
   waiting.catch(() => {});
-  if (!options.writerHeld) await started.promise;
+  if (!options.writerHeld) {
+    const timer = setTimeout(() => started.reject(Error('COLD_SETUP_TIMEOUT')), 4000);
+    try {
+      await started.promise;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   assert.equal(
     ctx.agents.get(id),
     undefined,

@@ -417,7 +417,7 @@ const RegionalApprovalWorkbench: React.FC<{
   const detailClient = salesPlan;
   const liveActionClient = salesPlan;
   const { conversationId, writeUnavailableReason, writeSignal } = useBusinessSurfaceSession();
-  const lastInputSession = useRef<{ scope: typeof stateScope; id: string }>();
+  const lastInputSession = useRef<{ scope: typeof stateScope; id: string } | undefined>(undefined);
   useEffect(() => {
     if (conversationId) lastInputSession.current = { scope: stateScope, id: conversationId };
   }, [conversationId, stateScope]);
@@ -1191,7 +1191,7 @@ const RegionalApprovalWorkbench: React.FC<{
   const focusedLiveRow = liveRows.find((row) => row.planId === focusedLivePlanId) ?? liveRows[0];
   const metricRows = allLiveRows;
   const skuReviewLoading = skuReviewOpen && !skuReviewSnapshot;
-  const completedListDetails = useRef<{ loadId: string; rows: typeof metricRows }>();
+  const completedListDetails = useRef<{ loadId: string; rows: typeof metricRows } | undefined>(undefined);
   const detailLoadId = useMemo(
     () => crypto.randomUUID(),
     [allLiveRows, orderType, liveStageFilter, detailClient, roleKey],
@@ -2127,7 +2127,7 @@ const RegionalApprovalWorkbench: React.FC<{
     return;
   };
 
-  const appliedToolCallRef = useRef<string>();
+  const appliedToolCallRef = useRef<string | undefined>(undefined);
 
   const inlineElementsRef = useRef(inlineElements);
   inlineElementsRef.current = inlineElements;
@@ -3533,7 +3533,13 @@ const RegionalApprovalWorkbench: React.FC<{
             )}
             content={t(queryErrorKey(liveQuery.periodsState.error))}
             action={
-              <Button size="small" onClick={liveQuery.retryPeriods}>
+              <Button
+                size="small"
+                onClick={async () => {
+                  if (!roleStages.length) await refreshApprovalStages();
+                  liveQuery.retryPeriods();
+                }}
+              >
                 {t('common.assistantSurface.regionalApproval.query.retry')}
               </Button>
             }
@@ -4332,7 +4338,7 @@ const SalesPlanWorkbench: React.FC<React.ComponentProps<typeof RegionalApprovalW
   props,
 ) => {
   const [orderType, setOrderType] = useState<'M' | 'Z'>('M');
-  const context = useRef<RegionalApprovalWorkbenchContext>();
+  const context = useRef<RegionalApprovalWorkbenchContext | undefined>(undefined);
   const onContextChange: typeof props.onContextChange = useCallback(
     (value, id) => {
       context.current = value;

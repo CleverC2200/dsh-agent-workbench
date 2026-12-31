@@ -36,8 +36,8 @@ export function ApiLogBatchPanel({
   const [writes, setWrites] = useState<string[]>([]);
   const [run, setRun] = useState<ApiBatchRun>();
   const [history, setHistory] = useState<ApiBatchRun[]>([]);
-  const active = useRef<string>();
-  const viewed = useRef<string>();
+  const active = useRef<string | undefined>(undefined);
+  const viewed = useRef<string | undefined>(undefined);
   viewed.current = run?.runId;
   const starting = useRef(false);
   const latest = useRef({ request, onBusy, onLogs, onError });

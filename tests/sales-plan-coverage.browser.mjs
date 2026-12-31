@@ -48,7 +48,15 @@ function App(){
  const [submissionItems,setSubmissionItems]=useState();
  const [submissionRefreshRequest,setSubmissionRefreshRequest]=useState();
  const salesPlan=useMemo(()=>({
+  approvalRoles:{invoke:async()=>{
+    window.roleReads=(window.roleReads??0)+1;
+    return {roles:['region','province','area','category'].map(name=>({code:'sales_plan_'+name+'_approver'}))}
+  }},
   periods:{invoke:async(q)=>{
+    if(window.reconnectCase&&!window.periodFailed){
+      window.periodFailed=true;
+      throw Error('GEA_NETWORK_ERROR')
+    }
     if(q.pageSize===200)window.exportMonths.push(q.periodMonth);
     const records=[{periodId:'period',periodMonth:'2026-10',planTypeCode:'Y',status:'OPEN'},{periodId:'empty',periodMonth:'2027-01',planTypeCode:'Y',status:'OPEN'}].filter(p=>!q.periodMonth||p.periodMonth===q.periodMonth);
     return {records,total:records.length,size:100,current:1,pages:1}
@@ -138,7 +146,7 @@ function App(){
  }
  salesPlan.reportBatch=reportBatchFixture(salesPlan);
  const host=useMemo(()=>({salesPlan,modelInference:{invoke:async()=>{window.coverageCalls.model++;throw Error('fixture model forbidden')}}}),[salesPlan]);
- return <><button onClick={()=>setMode('complete')}>切换到完整读取的测试上下文</button><button onClick={()=>setMode('pending')}>切换到等待中的测试上下文</button><button onClick={()=>{rows[0].versionId='v1-new'}}>模拟后台计划换版</button><WorkbenchHostProvider value={host}><Workbench submissionRefreshRequest={submissionRefreshRequest} onSubmitBatch={setSubmissionItems} stateScope="coverage-test" t={i18n.t.bind(i18n)} onContextChange={noop} approvalStages={batchRoles?['region','category']:['region']} liveActionsEnabled={new URL(location.href).searchParams.has('fixtureAccess')}/></WorkbenchHostProvider>{submissionItems&&<RegionalApprovalResubmitDialog items={submissionItems} client={{...salesPlan,currentUser:{invoke:async()=>({id:'test',username:'test'})}}} connected t={i18n.t.bind(i18n)} onClose={()=>setSubmissionItems(undefined)} onRefresh={ids=>{setSubmissionItems(undefined);setSubmissionRefreshRequest(ids)}}/>}</>;
+ return <><button onClick={()=>setMode('complete')}>切换到完整读取的测试上下文</button><button onClick={()=>setMode('pending')}>切换到等待中的测试上下文</button><button onClick={()=>{rows[0].versionId='v1-new'}}>模拟后台计划换版</button><WorkbenchHostProvider value={host}><Workbench submissionRefreshRequest={submissionRefreshRequest} onSubmitBatch={setSubmissionItems} stateScope="coverage-test" t={i18n.t.bind(i18n)} onContextChange={noop} approvalStages={window.reconnectCase?[]:batchRoles?['region','category']:['region']} liveActionsEnabled={new URL(location.href).searchParams.has('fixtureAccess')}/></WorkbenchHostProvider>{submissionItems&&<RegionalApprovalResubmitDialog items={submissionItems} client={{...salesPlan,currentUser:{invoke:async()=>({id:'test',username:'test'})}}} connected t={i18n.t.bind(i18n)} onClose={()=>setSubmissionItems(undefined)} onRefresh={ids=>{setSubmissionItems(undefined);setSubmissionRefreshRequest(ids)}}/>}</>;
 }
 createRoot(document.getElementById('root')).render(<App/>);
 `,
@@ -159,6 +167,7 @@ async function openWorkbench(
   fixtureAccess = false,
   batchRoles = false,
   overviewFixture = false,
+  reconnect = false,
 ) {
   const assets = new Map(bundle.outputFiles.map((x) => [x.path.split(/[\\/]/).at(-1), x.text]));
   const server = createServer((req, res) => {
@@ -194,6 +203,10 @@ async function openWorkbench(
     }
     return route.continue();
   });
+  if (reconnect)
+    await page.addInitScript(() => {
+      window.reconnectCase = true;
+    });
   await page.goto(
     `http://127.0.0.1:${server.address().port}?fixtureRows=${fixtureRows}${fixtureAccess ? '&fixtureAccess=1' : ''}${batchRoles ? '&batchRoles=1' : ''}${overviewFixture ? '&overviewFixture=' + overviewFixture : ''}`,
   );
@@ -1185,4 +1198,34 @@ test('expired identity suppresses monthly records while unavailable approval log
     }
     assert.deepEqual(pageErrors, []);
   }
+});
+
+test('offline restored monthly plan refreshes missing approval roles on period retry', async (t) => {
+  const { page, pageErrors, externalRequests } = await openWorkbench(
+    t,
+    3,
+    true,
+    false,
+    false,
+    true,
+  );
+  const stageButtons = page.locator('#regional-approval-stage-lane button:enabled');
+  const toggle = page.locator('[aria-controls="regional-approval-stage-lane"]');
+  await expect(page.getByText('周期读取失败', { exact: true })).toBeVisible();
+  await toggle.click();
+  await expect(stageButtons).toHaveCount(0);
+  await page.getByRole('button', { name: '重试', exact: true }).first().click();
+  await expect(page.getByText('周期读取失败', { exact: true })).toHaveCount(0);
+  await expect(stageButtons).toHaveCount(4);
+  await expect(stageButtons.first()).toHaveAttribute('aria-pressed', 'true');
+  assert.deepEqual(
+    await page.evaluate(() => [
+      window.roleReads,
+      window.coverageCalls.write,
+      window.coverageCalls.model,
+    ]),
+    [1, 0, 0],
+  );
+  assert.deepEqual(pageErrors, []);
+  assert.equal(externalRequests(), 0);
 });

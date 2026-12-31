@@ -30,6 +30,7 @@ export interface DocumentSession {
   readonly ownerScope: string | null;
   readonly cwd?: string;
 
+  readonly workspaceId?: string;
   readonly subject?: string | null;
 }
 export interface WorkbenchSnapshot {
@@ -42,6 +43,7 @@ export interface WorkbenchSnapshot {
   readonly restoredWithoutSession?: boolean;
 }
 export interface WorkbenchPorts {
+  workspaceForSession?(sessionId: string): string | undefined;
   panel(id: MainPanelId): void;
   startAgent?(preset: string, navigation?: AbortSignal): Promise<void>;
   openAgentSession?(session: NativeAgentSession): Promise<void>;
@@ -53,6 +55,7 @@ export interface WorkbenchPresentation {
   version: 2;
   page?: MainPanelId;
   selections: Array<DocumentSession & { page: MainPanelId; active: boolean }>;
+  mpsSelections?: Array<[string, string]>;
   views: Array<{ page: MainPanelId; scope: string; state: HtmlViewState }>;
 }
 export interface WorkbenchPresentationMemory {
@@ -101,6 +104,7 @@ function presentation(value: unknown): WorkbenchPresentation | undefined {
         (item.preset !== null && !text(item.preset)) ||
         (item.ownerScope !== null && !text(item.ownerScope)) ||
         (item.cwd !== undefined && !text(item.cwd)) ||
+        (item.workspaceId !== undefined && !text(item.workspaceId)) ||
         (item.subject !== undefined && item.subject !== null && !text(item.subject)) ||
         typeof item.active !== 'boolean',
     )
@@ -122,9 +126,10 @@ function presentation(value: unknown): WorkbenchPresentation | undefined {
 export class WorkbenchController implements AgentWorkbench {
   private readonly pages = new Map<MainPanelId, WorkbenchPage>();
   private readonly documents = new Map<MainPanelId, WorkbenchFramePage>();
-  private readonly associations = new Map<MainPanelId, Map<string | null, DocumentSession>>();
-  private readonly activePresets = new Map<MainPanelId, string | null>();
+  private readonly associations = new Map<MainPanelId, Map<SessionId, DocumentSession>>();
+  private readonly activeSessions = new Map<MainPanelId, SessionId>();
   private rememberedPage: MainPanelId | undefined;
+  private readonly mpsSelections = new Map<string, string>();
   private readonly htmlViews = new Map<MainPanelId, Map<string, HtmlViewState>>();
   private selectedDocument: WorkbenchFramePage | undefined;
   private restoredWithoutSession = false;
@@ -145,21 +150,28 @@ export class WorkbenchController implements AgentWorkbench {
   ) {
     const saved = presentation(memory?.getSnapshot());
     if (!saved) return;
+    if (Array.isArray(saved.mpsSelections)) {
+      for (const item of saved.mpsSelections) {
+        if (Array.isArray(item) && item.length === 2 && item.every(id => typeof id === 'string' && id.length))
+          this.mpsSelections.set(item[0], item[1]);
+      }
+    }
     this.rememberedPage = saved.page;
-    for (const { page, active, sessionId, preset, ownerScope, cwd, subject } of saved.selections) {
+    for (const { page, active, sessionId, preset, ownerScope, cwd, subject, workspaceId } of saved.selections) {
       let selections = this.associations.get(page);
       if (!selections) {
         selections = new Map();
         this.associations.set(page, selections);
       }
-      selections.set(preset, {
+      selections.set(sessionId, {
+        ...(workspaceId ? { workspaceId } : {}),
         sessionId,
         preset,
         ownerScope,
         ...(cwd ? { cwd } : {}),
         ...(subject === undefined ? {} : { subject }),
       });
-      if (active) this.activePresets.set(page, preset);
+      if (active) this.activeSessions.set(page, sessionId);
     }
     for (const { page, scope, state } of saved.views) {
       let values = this.htmlViews.get(page);
@@ -182,7 +194,7 @@ export class WorkbenchController implements AgentWorkbench {
       this.documents.delete(page.id);
       this.visited.delete(page.id);
       this.associations.delete(page.id);
-      this.activePresets.delete(page.id);
+      this.activeSessions.delete(page.id);
       const localDrafts =
         page.id === 'plan-category-production'
           ? [...(this.htmlViews.get(page.id) ?? [])].flatMap(([scope, view]) => {
@@ -210,6 +222,10 @@ export class WorkbenchController implements AgentWorkbench {
     if (!this.ports.openAgentSession) throw Error('WORKBENCH_AGENT_UNAVAILABLE');
     await this.ports.openAgentSession(session);
   }
+  private readAccount?: () => PageIdentitySnapshot | undefined;
+  observeAccount(read: () => PageIdentitySnapshot | undefined) {
+    this.readAccount = read;
+  }
   async open(id: MainPanelId): Promise<boolean> {
     if (this.disposed) return false;
     if (!this.pages.has(id) && !this.ports.hasPanel?.(id))
@@ -217,12 +233,25 @@ export class WorkbenchController implements AgentWorkbench {
     this.cancelHistory();
     const document = this.documents.get(id);
     if (document) {
+      const selection = this.currentSelection(id);
+      let destination = selection?.sessionId;
+      if (document.resourceId && selection) {
+        if (this.readAccount) {
+          const identity = this.readAccount();
+          if (identity?.state !== 'confirmed' || identity.error || !identity.status?.authenticated ||
+              identity.pagesReady === false || !identity.subject || !identity.scope) return false;
+          if (identity.subject !== selection.subject) this.reconcileBusinessIdentity(identity);
+          if (identity.subject !== selection.subject || identity.scope !== selection.ownerScope)
+            destination = undefined;
+        }
+        if (destination) this.verifyWorkspace(destination, selection.workspaceId);
+      }
       this.selectedDocument = document;
       this.restoredWithoutSession = false;
       this.rememberedPage = undefined;
       this.visited.add(id);
       this.changed();
-      this.ports.document!(this.currentSelection(id)?.sessionId);
+      this.ports.document!(destination);
     } else {
       this.leaveDocument();
       this.ports.panel(id);
@@ -250,8 +279,10 @@ export class WorkbenchController implements AgentWorkbench {
       selections = new Map();
       this.associations.set(page, selections);
     }
-    selections.set(selection.preset, selection);
-    this.activePresets.set(page, selection.preset);
+    const workspaceId = this.workspaceForSession(selection.sessionId);
+    selections.delete(selection.sessionId);
+    selections.set(selection.sessionId, workspaceId ? { ...selection, workspaceId } : selection);
+    this.activeSessions.set(page, selection.sessionId);
     if (this.selectedDocument?.id === page) this.restoredWithoutSession = false;
     this.changed();
   }
@@ -261,18 +292,50 @@ export class WorkbenchController implements AgentWorkbench {
     preset: string | null,
     ownerScope: string | null,
     cwd?: string,
+    workspaceId?: string,
   ): DocumentSession | undefined {
-    const selection = this.associations.get(page)?.get(preset);
-    return selection?.ownerScope === ownerScope && (cwd === undefined || selection.cwd === cwd)
-      ? selection
-      : undefined;
+    return [...(this.associations.get(page)?.values() ?? [])].reverse().find(
+      item => item.preset === preset && item.ownerScope === ownerScope &&
+        (cwd === undefined || item.cwd === cwd) &&
+        (!workspaceId || !this.ports.workspaceForSession || ((!item.workspaceId || item.workspaceId === workspaceId) &&
+          this.workspaceForSession(item.sessionId) === workspaceId)),
+    );
+  }
+  businessResource(page: MainPanelId) {
+    return this.documents.get(page)?.resourceId;
+  }
+  verifyWorkspace(id: SessionId, expected?: string): string | undefined {
+    const actual = this.workspaceForSession(id);
+    if ((this.ports.workspaceForSession && !actual) || (expected && expected !== actual))
+      throw Error('PAGE_SESSION_WORKSPACE_MISMATCH');
+    return actual;
+  }
+  historyHint(page: MainPanelId, id: SessionId, identity?: PageIdentitySnapshot) {
+    const current = this.currentSelection(page);
+    const saved = this.associations.get(page)?.get(id);
+    if (!current || !saved || identity?.state !== 'confirmed' || identity.error ||
+        !identity.status?.authenticated || identity.pagesReady === false || !identity.scope ||
+        !identity.subject || identity.subject !== current.subject || current.ownerScope !== identity.scope ||
+        identity.subject !== saved.subject || current.cwd !== saved.cwd) return;
+    const owner = this.workspaceForSession(current.sessionId);
+    if (this.ports.workspaceForSession && (!owner || (current.workspaceId && current.workspaceId !== owner) ||
+        (saved.workspaceId && saved.workspaceId !== owner) || this.workspaceForSession(id) !== owner)) return;
+    return saved;
+  }
+  isBusinessSession(id: SessionId | undefined): boolean {
+    if (!id) return false;
+    for (const [page, selections] of this.associations) {
+      if (!this.documents.get(page)?.resourceId) continue;
+      if (selections.has(id)) return true;
+    }
+    return false;
   }
   sessionForPage(page: MainPanelId): DocumentSession | undefined {
     return this.currentSelection(page);
   }
   private currentSelection(page: MainPanelId): DocumentSession | undefined {
-    if (!this.activePresets.has(page)) return undefined;
-    return this.associations.get(page)?.get(this.activePresets.get(page)!);
+    if (!this.activeSessions.has(page)) return undefined;
+    return this.associations.get(page)?.get(this.activeSessions.get(page)!);
   }
   recoveryTarget(): (DocumentSession & { page: MainPanelId; resourceId?: string }) | undefined {
     const page = this.rememberedPage;
@@ -284,25 +347,43 @@ export class WorkbenchController implements AgentWorkbench {
   }
   forgetSession(page: MainPanelId): void {
     this.associations.delete(page);
-    this.activePresets.delete(page);
+    this.activeSessions.delete(page);
     this.changed();
   }
 
   reconcileBusinessIdentity(identity: PageIdentitySnapshot): void {
+    const pending = this.historyIntent?.page;
+    if (pending && this.businessResource(pending)) {
+      const source = this.currentSelection(pending);
+      if (!source || identity.state !== 'confirmed' || identity.error || !identity.status?.authenticated ||
+          identity.pagesReady === false || !identity.subject || identity.subject !== source.subject ||
+          identity.scope !== source.ownerScope) this.cancelHistory();
+    }
     if (identity.state !== 'confirmed' || identity.error) return;
     const subject = identity.status?.authenticated ? identity.subject : undefined;
     let changed = false;
     for (const [page, selections] of this.associations) {
       if (!this.documents.get(page)?.resourceId) continue;
-      for (const [preset, selection] of selections) {
+      for (const [id, selection] of selections) {
         if (subject && selection.subject === subject) continue;
-        selections.delete(preset);
-        if (this.activePresets.get(page) === preset) this.activePresets.delete(page);
+        const active = this.activeSessions.get(page) === id;
+        if (active) this.activeSessions.delete(page);
+        if (selection.subject && selection.workspaceId) {
+          if (!active && selection.ownerScope === null) continue;
+          selections.set(id, { ...selection, ownerScope: null });
+        } else selections.delete(id);
         changed = true;
       }
       if (!selections.size) this.associations.delete(page);
     }
     if (changed) this.changed();
+  }
+  workspaceForSession(id: string): string | undefined {
+    return this.ports.workspaceForSession?.(id);
+  }
+  private mpsWorkspace(account: string, scope: string): string | undefined {
+    const workspace = this.workspaceForSession(JSON.parse(scope)[1]);
+    return workspace ? JSON.stringify([account, workspace]) : undefined;
   }
   readHtmlViewState(page: string, scope?: string): HtmlViewState | undefined {
     if (!this.documents.has(page as MainPanelId)) return undefined;
@@ -318,11 +399,23 @@ export class WorkbenchController implements AgentWorkbench {
             .filter((key) => mpsAccountViewKey(page, key) === account)
             .flatMap((key) => mpsViewDrafts(values.get(key)) ?? []),
         );
-      if (localDrafts) return structuredClone({ ...(value ?? { version: 1 }), localDrafts });
+      if (localDrafts) {
+        const key = this.mpsWorkspace(account, scope!);
+        if (!this.ports.workspaceForSession)
+          return structuredClone({ ...(value ?? { version: 1 }), localDrafts });
+        if (!key) return undefined;
+        const selected = this.mpsSelections.get(key);
+        const current = localDrafts.drafts.find(draft => draft.id === selected);
+        return structuredClone({
+          ...(value ?? { version: 1 }),
+          workspaceDraft: current?.id ?? null,
+          localDrafts: current ? { ...localDrafts, selected: current.id } : localDrafts,
+        });
+      }
     }
     return value === undefined ? undefined : structuredClone(value);
   }
-  saveHtmlViewState(page: string, scope: string | undefined, value: unknown): void {
+  saveHtmlViewState(page: string, scope: string | undefined, value: unknown, restoring = false): void {
     if (this.disposed || !this.documents.has(page as MainPanelId))
       throw Error('HTML_DOCUMENT_UNREGISTERED');
     if (isBusinessViewPage(page) && !scope) throw Error('HTML_VIEW_SCOPE_REQUIRED');
@@ -335,6 +428,10 @@ export class WorkbenchController implements AgentWorkbench {
     const account = mpsAccountViewKey(page, scope);
     const previous = account ? new Map(values) : undefined;
     if (account && 'localDrafts' in value && value.localDrafts) {
+      const key = this.mpsWorkspace(account, scope!);
+      if (this.ports.workspaceForSession && !key) throw Error('MPS_WORKSPACE_UNAVAILABLE');
+      if (key && !restoring && value.workspaceDraft !== null)
+        this.mpsSelections.set(key, value.localDrafts.selected);
       if (!values.has(account)) {
         for (const [key, state] of values) {
           if (mpsAccountViewKey(page, key) !== account || !('localDrafts' in state)) continue;
@@ -342,7 +439,7 @@ export class WorkbenchController implements AgentWorkbench {
           values.set(key, view);
         }
       }
-      const { localDrafts, ...view } = value;
+      const { localDrafts, workspaceDraft: _workspaceDraft, ...view } = value;
       values.set(account, { version: 1, localDrafts: structuredClone(localDrafts) });
       values.set(scope!, structuredClone(view));
     } else {
@@ -475,9 +572,10 @@ export class WorkbenchController implements AgentWorkbench {
         [...values.values()].map((selection) => ({
           page,
           ...selection,
-          active: this.activePresets.get(page) === selection.preset,
+          active: this.activeSessions.get(page) === selection.sessionId,
         })),
       ),
+      ...(this.mpsSelections.size ? { mpsSelections: [...this.mpsSelections] } : {}),
       views: [...this.htmlViews].flatMap(([page, values]) =>
         [...values].map(([scope, state]) => ({ page, scope, state })),
       ),
@@ -491,9 +589,11 @@ export class WorkbenchController implements AgentWorkbench {
     this.disposed = true;
     this.pages.clear();
     this.documents.clear();
+    this.readAccount = undefined;
     this.associations.clear();
-    this.activePresets.clear();
+    this.activeSessions.clear();
     this.htmlViews.clear();
+    this.mpsSelections.clear();
     this.visited.clear();
     this.selectedDocument = undefined;
     this.restoredWithoutSession = false;

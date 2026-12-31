@@ -19,6 +19,41 @@ export const connectionReasons: Readonly<Record<string, string>> = {
   PAGE_SESSION_RECOVERY_MISMATCH: '恢复的会话与预设或目录不匹配',
   PAGE_SESSION_IDENTITY_MISMATCH: '会话与当前登录身份不匹配',
   PAGE_SESSION_WORKSPACE_MISMATCH: '会话工作区不匹配',
+  PAGE_AGENT_PRESET_NOT_ALLOWED: '当前对话使用的智能体不适用于此页面',
+  PAGE_SESSION_CHANGED: '当前页面关联的对话已变化',
+  PAGE_METRIC_CONTEXT_TOO_LARGE: '页面指标快照超过容量上限',
+  INVALID_PAGE_CONTEXT: '页面快照格式不符合要求',
+  PAGE_REFERENCE_ACCESS_DENIED: '当前对话无权引用此页面',
+  PAGE_VIEW_READ_ONLY: '当前页面仅支持读取',
+  PAGE_ACCESS_DENIED: '当前账号未获页面授权',
+  PAGE_DISCONNECTED: '页面已断开连接',
+  PAGE_OPERATION_NOT_ALLOWED: '此页面不允许该操作',
+  PAGE_CAPTURE_DENIED: '此页面不允许采集快照',
+  PAGE_VERSION_REQUIRED: '需要指定页面版本',
+  PAGE_VERSION_UNAVAILABLE: '页面版本已不可用',
+  UNSUPPORTED_PAGE_CATALOG_SOURCE: '页面操作目录来源不受支持',
+  INVALID_PAGE_DRAFT: '页面草稿格式无效',
+  INVALID_PAGE_QUESTION: '页面问题格式无效',
+  INVALID_CONVERSATION: '对话标识无效',
+  HTML_PAGE_REQUIRED: '该操作需要业务网页',
+  HTML_METHOD_NOT_ALLOWED: '业务网页不允许该调用',
+  METHOD_NOT_ALLOWED: '调用方式不受支持',
+  ACTION_NOT_ALLOWED: '此页面不允许该动作',
+  EFFECT_NOT_ALLOWED: '当前业务权限不允许此操作',
+  GEA_PLUGIN_CONSUMER_NOT_ALLOWED: '当前插件未登记此业务能力',
+  GEA_MCP_SESSION_REJECTED: '网关未接受本次会话',
+  GEA_MCP_CONSUMER_REQUIRED: '缺少网关业务身份',
+  AGENT_RESOURCE_OWNER_CHANGED: '智能体资源已重新加载',
+  INVALID_AGENT_RESOURCE_IDENTITY: '智能体资源标识不匹配',
+  INVALID_AGENT_RESOURCE_REFERENCES: '智能体依赖的资源不匹配',
+  WORKBENCH_AGENT_UNAVAILABLE: '页面智能体服务不可用',
+  PAGE_SESSION_EXPIRED: '页面会话已过期',
+  PAGE_SESSION_REJECTED: '页面会话未获批准',
+  PAGE_SESSION_NOT_FOUND: '未找到页面会话',
+  PAGE_SESSION_MAX_LIFETIME_EXCEEDED: '页面会话已超过最长使用时间',
+  SESSION_EXPIRED: '页面会话已过期',
+  SESSION_REJECTED: '会话未获批准',
+  SESSION_MAX_LIFETIME_EXCEEDED: '会话已超过最长使用时间',
   PAGE_AGENT_NOT_READY: '智能体尚未就绪',
   PAGE_AGENT_SESSION_MISMATCH: '智能体与页面会话不匹配',
   PAGE_AGENT_MISSING: '缺少有效会话',
@@ -58,7 +93,29 @@ export const connectionReasons: Readonly<Record<string, string>> = {
   UNKNOWN_ERROR: '未识别的连接错误',
 };
 
+function safeConnectionCode(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    (Object.hasOwn(connectionReasons, value) ||
+      /^(?:GEA_(?:MCP_SESSION_)?)?HTTP_[45]\d\d$/.test(value))
+  );
+}
+
+export function connectionReason(code: string) {
+  if (/^GEA_MCP_SESSION_HTTP_[45]\d\d$/.test(code)) return '网关会话请求失败';
+  if (/^GEA_HTTP_[45]\d\d$/.test(code)) return '业务接口请求失败';
+  return Object.hasOwn(connectionReasons, code) ? connectionReasons[code] : undefined;
+}
+
 export function connectionErrorCode(error: unknown) {
+  if (
+    error &&
+    typeof error === 'object' &&
+    'code' in error &&
+    safeConnectionCode(error.code) &&
+    error.code !== 'UNKNOWN_ERROR'
+  )
+    return error.code;
   if (!(error instanceof Error)) return 'UNKNOWN_ERROR';
   if (error.name === 'TimeoutError') return 'TIMEOUT';
   if (
@@ -69,9 +126,12 @@ export function connectionErrorCode(error: unknown) {
   if (/^(Session unavailable:|session ".+" not found)/i.test(error.message))
     return 'SESSION_NOT_FOUND';
   const code = error.message.split(':', 1)[0];
-  return Object.hasOwn(connectionReasons, code) || /^HTTP_[45]\d\d$/.test(code)
-    ? code
-    : 'UNKNOWN_ERROR';
+  return safeConnectionCode(code) ? code : 'UNKNOWN_ERROR';
+}
+
+export function connectionMessage(error: unknown) {
+  const code = connectionErrorCode(error);
+  return code === 'UNKNOWN_ERROR' ? (error instanceof Error ? error.message : String(error)) : code;
 }
 
 export function connectionFailure(error: unknown) {

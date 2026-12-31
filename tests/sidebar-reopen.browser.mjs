@@ -20,12 +20,13 @@ const sourcePaths = sourceMode
       .paths
   : {};
 const sourceLoads = new Set();
+const uiPrimitives = resolve(core, 'packages/client/ui-primitives/src/client/index.ts');
 
 const bundle = await build({
   stdin: {
     contents: `
  import React from 'react';import{Context}from ${JSON.stringify(resolve(tools, 'node_modules/@deepseek-ai/cordis/lib/index.js'))};
- import{apply as rendererApply}from ${JSON.stringify(resolve(core, 'packages/client/ui-renderer/src/client/index.ts'))};
+ import{apply as rendererApply,inject as rendererInject}from ${JSON.stringify(resolve(core, 'packages/client/ui-renderer/src/client/index.ts'))};
  import{apply as layoutApply,inject as layoutInject}from ${JSON.stringify(resolve(core, 'packages/client/ui-layout/src/client/index.ts'))};
  import{ConversationMainPanel}from ${JSON.stringify(resolve(core, 'packages/client/ui-conversation/src/client/skeleton/ConversationMainPanel.tsx'))};
  import{HeroShell}from ${JSON.stringify(resolve(core, 'packages/client/ui-conversation/src/client/skeleton/EmptyHero.tsx'))};
@@ -43,9 +44,10 @@ const bundle = await build({
  (async()=>{const source=value=>({getSnapshot:()=>value,subscribe:()=>()=>{}});
  const ctx=new Context();const dictionaries={};const localeSnapshot={active:'zh',revision:0};
  const locale={...source(localeSnapshot),register:(name,copy)=>{dictionaries[name]=copy.zh;return()=>{}},bind:name=>(key,values={})=>(dictionaries[name]?.[key]??key).replace(/\\{(\\w+)\\}/g,(_,k)=>String(values[k]??''))};
- ctx.provide('locale',locale);ctx.provide('theme',{getTheme:()=>({active:{colorScheme:'light',tokens:{}},fontSize:14})});
+ ctx.provide('locale',locale);ctx.provide('theme',{getTheme:()=>({active:{colorScheme:'light',tokens:{}},fontSizes:{text:14,code:14,terminal:14},fontFamilies:{text:'',code:'',terminal:''}})});
  ctx.provide('shortcuts',{register:()=>()=>{},catalog:source([])});ctx.provide('uiWorkspace',{startSession:()=>{}});
- await ctx.plugin({apply:rendererApply}).await();
+ ctx.provide('modules',{entries:{state:source({syncing:true,failures:[]})},activeRecords:()=>[],subscribeModules:()=>()=>{}});
+ await ctx.plugin({inject:rendererInject,apply:rendererApply}).await();
  ctx.slots.installLocale(locale);
  // Natural absent Session scope: no fabricated binding or private state writes.
  const absent=source({key:undefined,hooks:{session:source(undefined),conversation:source(undefined)},keyedHooks:{projection:undefined},props:{}});
@@ -76,14 +78,13 @@ const bundle = await build({
  t:(key,values={})=>(settingsCopy[key]??key).replace(/\\{(\\w+)\\}/g,(_,name)=>String(values[name]??''))};
  ctx.slots.inject('sidebar.settings',()=>ctx.slots.register({name:'sidebar.settings',children:{'settings.launcher':{kind:'single',scope:'root'},'settings.trigger':{kind:'single',scope:'root'},'settings.update':{kind:'single',scope:'root'},'settings.header':{kind:'single',scope:'root'},'settings.close':{kind:'single',scope:'root'},'settings.action':{kind:'list',scope:'root'},'settings.onboarding':{kind:'list',scope:'root'},'settings.section':{kind:'list',scope:'root'}}},props=><SettingsRoot {...props} {...settings}/>));
  ctx.slots.inject('settings.header',()=>ctx.slots.register({name:'settings.header'},()=> '设置'));ctx.slots.inject('settings.close',()=>ctx.slots.register({name:'settings.close'},()=> '关闭'));
- ctx.provide('modules',{entries:{state:source({syncing:true,failures:[]})}});
  ctx.provide('pluginNavigation',{openBundle:()=>{window.pluginStatusClicks=(window.pluginStatusClicks??0)+1}});
  const updateFiber=ctx.plugin({name:'fixture-plugin-updates',apply:scope=>{scope.effect(()=>mountPluginUpdatesClient(scope));}});await updateFiber.await();window.disposeUpdates=()=>updateFiber.dispose();
  }
- const workspaceProps={useShortcuts:select=>select([]),useWorkspaceShortcuts:useSnapshot(controls.state),requestSearch:controls.search,requestAddWorkspace:controls.add,closeAddWorkspace:controls.closeAdd,setDirectoryBusy:controls.directoryBusy,requestSessionRename:controls.rename,dismissForkError:controls.dismissForkError,
+ const workspaceProps={useContextMenu:()=>({getTriggerProps:()=>({})}),useContextMenuOpener:select=>select(null),useSessionAccess:()=>false,useWorkspaceAccess:()=>false,renderFactorySlot:()=>null,useSearchRetryMs:select=>select(500),useSearchRetryMaxMs:select=>select(5000),useHeaderActionCount:select=>select(0),useWorkspaceActionRequest:select=>select(null),useSectionScroller:()=>({bindScrollerRef:()=>{}}),useShortcuts:select=>select([]),useWorkspaceShortcuts:useSnapshot(controls.state),requestSearch:controls.search,requestAddWorkspace:controls.add,closeAddWorkspace:controls.closeAdd,setDirectoryBusy:controls.directoryBusy,requestSessionRename:controls.rename,dismissForkError:controls.dismissForkError,
  useSessions:select=>select(sessionSnapshot),useSessionStatus:select=>select(noPendingInteraction),useSessionRetainInfo:()=>undefined,usePanelInfo:select=>select({activePanelId:null}),useResource:()=>({status:'none'}),
  useWorkspaces:select=>select(workspaceSnapshot),useStore:useSnapshot(workspaceStore),actions:workspaceStore.actions,startSession:()=>{},open:()=>{},searchSessions:async()=>({items:[],hasMore:false}),searchResultLimit:20,notifyArchivedNotOpenable:()=>{},renameWorkspace:async()=>{},deleteWorkspace:async()=>{},unarchiveSession:async()=>{},insertWorkspaceBefore:async()=>{},createWorkspace:async()=>{},useDirectoryFlow:select=>select(false),useHostInfo:select=>select({home:undefined,isLoopback:true})};
- ctx.slots.inject('sidebar.workspaces',()=>ctx.slots.register({name:'sidebar.workspaces',children:{'sidebar.workspaces.session.menu.item':{kind:'list',scope:'root'},'sidebar.workspaces.session.row.action':{kind:'list',scope:'root'},'sidebar.session.row.leading':{kind:'single',scope:'root'},'sidebar.session.row.hover':{kind:'list',scope:'root'},'sidebar.workspaces.directoryFlow':{kind:'single',scope:'root'}}},props=><WorkspaceBrowser {...props} {...workspaceProps} t={key=>workspaceCopy[key]??commonCopy[key]??key}/>));
+ ctx.slots.inject('sidebar.workspaces',()=>ctx.slots.register({name:'sidebar.workspaces',children:{'sidebar.workspaces.session.menu.item':{kind:'list',scope:'root'},'sidebar.workspaces.session.row.action':{kind:'list',scope:'root'},'sidebar.session.row.leading':{kind:'list',scope:'root',inline:true},'sidebar.session.row.trailing':{kind:'list',scope:'root',inline:true},'sidebar.workspaces.header.action':{kind:'list',scope:'root'},'sidebar.session.row.hover':{kind:'list',scope:'root'},'sidebar.workspaces.directoryFlow':{kind:'single',scope:'root'}}},props=><WorkspaceBrowser {...props} {...workspaceProps} t={key=>workspaceCopy[key]??commonCopy[key]??key}/>));
 
  ctx.provide('inputTriggers',{registerSource:()=>()=>{}});ctx.provide('conversation',{input:{for:()=>({})}});
  ctx.provide('remote',{session:{}});
@@ -128,6 +129,12 @@ const bundle = await build({
     {
       name: 'current-core-source',
       setup(builder) {
+        builder.onResolve(
+          { filter: /^@deepseek-ai\/dsh-client-ui-primitives(?:\/client)?$/ },
+          () => ({
+            path: uiPrimitives,
+          }),
+        );
         if (!sourceMode) return;
         builder.onResolve({ filter: /^[^./]/ }, async ({ path, importer }) => {
           if (/^react(?:-dom)?(?:\/|$)/.test(path))

@@ -461,3 +461,31 @@ test('connection history keeps recovered incidents searchable and copies the fir
   if (process.env.DSH_CONNECTION_EVIDENCE)
     await page.screenshot({ path: process.env.DSH_CONNECTION_EVIDENCE + '/log.png' });
 });
+
+test('the APS preset rejection is searchable and copies both its exact code and HTTP status', async (t) => {
+  const at = Date.now();
+  const record = {
+    id: crypto.randomUUID(),
+    page: 'inventory-apsplan',
+    trigger: 'manual',
+    startedAt: at,
+    steps: [
+      {
+        stage: 'open',
+        at: at + 15,
+        result: 'failed',
+        code: 'PAGE_AGENT_PRESET_NOT_ALLOWED',
+        status: 400,
+      },
+    ],
+  };
+  const { page } = await openCenter(t, [record]);
+  await page.getByRole('tab', { name: '页面连接' }).click();
+  const panel = page.getByRole('tabpanel');
+  await panel.getByRole('textbox').fill('智能体不适用');
+  await expect(panel.locator('summary')).toContainText('PAGE_AGENT_PRESET_NOT_ALLOWED');
+  await panel.locator('summary').click();
+  await expect(panel).toContainText('HTTP 400');
+  await panel.getByRole('button', { name: '复制诊断' }).click();
+  assert.deepEqual(JSON.parse(await page.evaluate(() => navigator.clipboard.readText())), record);
+});

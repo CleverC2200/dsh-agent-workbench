@@ -42,7 +42,7 @@ export function PasswordLoginForm({
   const edited = useRef(false);
   const [visible, setVisible] = useState(false);
   const [error, setError] = useState<PasswordLoginCopyKey>();
-  const pending = useRef<AbortController>();
+  const pending = useRef<AbortController | undefined>(undefined);
   const expiresAt = useRef(0);
   const busy = presentation.state === 'submitting';
   const challenge = 'challenge' in presentation ? presentation.challenge : undefined;

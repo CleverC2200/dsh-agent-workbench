@@ -1411,7 +1411,10 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       localRef.current = next;
       setLocalState(next);
       try {
-        view.update({ localDrafts: encodeLocalDrafts(next.drafts, next.selected) });
+        view.update({
+          localDrafts: encodeLocalDrafts(next.drafts, next.selected),
+          ...(view.get().workspaceDraft !== undefined ? { workspaceDraft: next.selected } : {}),
+        });
         setRetentionError('');
       } catch {
         setRetentionError('本地草稿尚未保存，请导出核对底稿后再离开页面。');
@@ -2126,9 +2129,14 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         clearFiles();
         const restored = decodeLocalDrafts(snapshot.localDrafts, makeDraft, initialDrafts);
         canPersistLocal.current = true;
-        const next = selectDefaultOnRestore.current
-          ? selectEvaluationMonth(restored, defaultEvaluationMonth())
-          : restored;
+        let next = restored;
+        if (snapshot.workspaceDraft === null) {
+          const id = nextMpsDraftId(new Set(restored.drafts.map((draft) => draft.id)));
+          const blank = { ...makeDraft(id, defaultEvaluationMonth()), productPeriod: null };
+          next = { drafts: [...restored.drafts, blank], selected: id };
+        } else if (snapshot.workspaceDraft === undefined && selectDefaultOnRestore.current) {
+          next = selectEvaluationMonth(restored, defaultEvaluationMonth());
+        }
         selectDefaultOnRestore.current = false;
         if (next !== restored) saveLocal(next);
         else {

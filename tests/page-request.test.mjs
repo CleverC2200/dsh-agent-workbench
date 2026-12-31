@@ -81,3 +81,16 @@ test('SQL failure releases a shared slot for another page', async () => {
   release();
   await Promise.all(pending);
 });
+
+test('a structured refusal keeps the public code and the transport status', async () => {
+  const request = createPageRequest(async () =>
+    Response.json(
+      { error: 'private detail', code: 'PAGE_AGENT_PRESET_NOT_ALLOWED' },
+      { status: 400 },
+    ),
+  );
+  await assert.rejects(request('open', {}, new AbortController().signal), {
+    code: 'PAGE_AGENT_PRESET_NOT_ALLOWED',
+    status: 400,
+  });
+});

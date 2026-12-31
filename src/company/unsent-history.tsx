@@ -12,6 +12,7 @@ export function PageUnsentHistory({
   request,
   language,
   selectedSessionId,
+  eligible,
   onChoose,
 }: {
   page: WorkbenchFramePage;
@@ -19,13 +20,14 @@ export function PageUnsentHistory({
   sessions: Pick<ISessions, 'list' | 'refreshProjections'>;
   request: typeof fetch;
   language: string;
+  eligible(id: SessionId, preset?: string): boolean;
   selectedSessionId?: SessionId;
   onChoose(id: SessionId, preset: string, cwd: string): void;
 }) {
   const list = useSyncExternalStore(
-    sessions.list.subscribe,
-    sessions.list.getSnapshot,
-    sessions.list.getSnapshot,
+    React.useCallback((listener: () => void) => sessions.list.subscribe(listener), [sessions]),
+    () => sessions.list.getSnapshot(),
+    () => sessions.list.getSnapshot(),
   );
   const [resources, setResources] = useState<{
     owner: string;
@@ -87,6 +89,7 @@ export function PageUnsentHistory({
         row.running ||
         row.origin === 'subagent' ||
         row.cwd !== cwd ||
+        !eligible(id) ||
         preset !== undefined ||
         inspected.current.has(id)
       )
@@ -94,7 +97,7 @@ export function PageUnsentHistory({
       inspected.current.add(id);
       void sessions.refreshProjections(id).catch(() => setProjectionError(owner));
     }
-  }, [list, owner, sessions, cwd, retry]);
+  }, [list, owner, sessions, cwd, retry, eligible]);
   const candidates = () => {
     const current = sessions.list.getSnapshot();
     return current.phase !== 'ready'
@@ -108,6 +111,7 @@ export function PageUnsentHistory({
               session.origin !== 'subagent' &&
               session.cwd === cwd &&
               typeof preset === 'string' &&
+              eligible(id, preset) &&
               allowed.has(preset)
               ? [{ session, preset }]
               : [];
@@ -123,6 +127,7 @@ export function PageUnsentHistory({
       !row.running &&
       row.origin !== 'subagent' &&
       row.cwd === cwd &&
+      eligible(id) &&
       presetOf(list, id) === undefined
     );
   });

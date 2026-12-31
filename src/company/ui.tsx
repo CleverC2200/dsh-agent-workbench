@@ -8,11 +8,13 @@ import {
 } from '../page-session-coordination.ts';
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
+import type { SidebarSectionInjected } from '@deepseek-ai/dsh-client-ui-sidebar/client';
+import { createScrollHandoff } from '@deepseek-ai/dsh-client-ui-sidebar/src/client/scroll-handoff.ts';
 import type { Context } from '@deepseek-ai/cordis';
 import {
   IconPanelLeftOutlineRegular,
   IconNewChatOutlineRegular,
-} from '@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx';
+} from '@deepseek-ai/dsh-client-ui-primitives';
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client';
 import type {
   PropsRuntime,
@@ -30,7 +32,6 @@ import type { WorkbenchController } from '../workbench.ts';
 import type { BusinessAccount } from './account.ts';
 import { MessageCenterButton, SidebarMessages } from './sidebar-messages.tsx';
 import { LoginDialog } from './login-dialog.tsx';
-import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots';
 import { zh, en, type CopyKey } from './locales.ts';
 import { resolveBusinessMenu, localPrototypeMenu } from './navigation.ts';
 import { BusinessDomainIcon } from './business-domain-icons.tsx';
@@ -180,7 +181,13 @@ export function mountCompanyUI(
     return () => style.remove();
   });
   let account: BusinessAccount | undefined;
+  const welcomeKey = 'gea.welcome.presented'
   let desktopLoginPresented = false;
+  try {
+    desktopLoginPresented = window.sessionStorage.getItem(welcomeKey) === '1';
+  } catch {
+    desktopLoginPresented = false;
+  }
   let businessNavigation: BusinessNavigation | undefined;
   const navigationListeners = new Set<() => void>();
   const subscribeNavigation = (listener: () => void) => {
@@ -204,46 +211,50 @@ export function mountCompanyUI(
     ids: ReadonlySet<string>;
   } = { scope: null, provider: undefined, ids: new Set() };
   const menuListeners = new Set<() => void>();
-  mountMenuAgentSelection(ctx, () => {
-    const authority = useSyncExternalStore(
-      subscribeAccount,
-      () => account,
-      () => account,
-    );
-    const identity = useSyncExternalStore(
-      authority?.subscribe ?? noSubscribe,
-      authority?.getSnapshot ?? (() => unavailableAccount),
-      authority?.getSnapshot ?? (() => unavailableAccount),
-    );
-    const provider = useSyncExternalStore(
-      subscribeNavigation,
-      () => businessNavigation,
-      () => businessNavigation,
-    );
-    const menu = useSyncExternalStore(
-      (listener) => {
-        menuListeners.add(listener);
-        return () => {
-          menuListeners.delete(listener);
-        };
-      },
-      () => menuPresets,
-      () => menuPresets,
-    );
-    return identity.state === 'confirmed' &&
-      !identity.error &&
-      identity.status?.authenticated &&
-      identity.scope === menu.scope &&
-      provider === menu.provider
-      ? menu.ids
-      : new Set<string>();
-  });
+  mountMenuAgentSelection(
+    ctx,
+    () => {
+      const authority = useSyncExternalStore(
+        subscribeAccount,
+        () => account,
+        () => account,
+      );
+      const identity = useSyncExternalStore(
+        authority?.subscribe ?? noSubscribe,
+        authority?.getSnapshot ?? (() => unavailableAccount),
+        authority?.getSnapshot ?? (() => unavailableAccount),
+      );
+      const provider = useSyncExternalStore(
+        subscribeNavigation,
+        () => businessNavigation,
+        () => businessNavigation,
+      );
+      const menu = useSyncExternalStore(
+        (listener) => {
+          menuListeners.add(listener);
+          return () => {
+            menuListeners.delete(listener);
+          };
+        },
+        () => menuPresets,
+        () => menuPresets,
+      );
+      return identity.state === 'confirmed' &&
+        !identity.error &&
+        identity.status?.authenticated &&
+        identity.scope === menu.scope &&
+        provider === menu.provider
+        ? menu.ids
+        : new Set<string>();
+    },
+    workbench,
+  );
+  workbench.observeAccount(() => account?.getSnapshot());
   const pageSessions = createPageSessionNavigation({
     workbench,
     restore: restorePageSession,
     report,
     identity: () => account?.getSnapshot(),
-    openSession: (id) => ctx.uiWorkspace.openSession(id),
   });
   const accountListeners = new Set<() => void>();
   ctx.inject(['businessAccount'], (scope) => {
@@ -278,7 +289,7 @@ export function mountCompanyUI(
       authority?.getSnapshot ?? (() => unavailableAccount),
       authority?.getSnapshot ?? (() => unavailableAccount),
     );
-    const pending = useRef<AbortController>();
+    const pending = useRef<AbortController | undefined>(undefined);
     useEffect(() => () => pending.current?.abort(), [authority]);
     const retry = () => {
       pending.current?.abort();
@@ -364,6 +375,11 @@ export function mountCompanyUI(
         identity.status.loginState === 'signed-out'
       ) {
         desktopLoginPresented = true;
+        try {
+          window.sessionStorage.setItem(welcomeKey, '1');
+        } catch {
+          desktopLoginPresented = true;
+        }
         setLoginOpen(true);
       }
     }, [identity]);
@@ -374,7 +390,7 @@ export function mountCompanyUI(
     useEffect(() => {
       if (loginOpen && (authenticated || !authority)) closeLogin();
     }, [loginOpen, authenticated, authority, closeLogin]);
-    const pending = useRef<AbortController>();
+    const pending = useRef<AbortController | undefined>(undefined);
     const [busy, setBusy] = useState(false),
       [failed, setFailed] = useState(false);
     const close = () => {
@@ -594,6 +610,7 @@ export function mountCompanyUI(
     collapsed,
     width,
     usePanelInfo,
+    useWorkspaces,
     renderSlot,
   }: PropsRuntime<'sidebar'> &
     PropsRenderSlots<
@@ -633,9 +650,15 @@ export function mountCompanyUI(
       workbench.getSnapshot,
       workbench.getSnapshot,
     );
+    const [historyFailed, setHistoryFailed] = useState(false);
+    const workspaceState = useWorkspaces(value => value);
+    useEffect(() => {
+      if (documentState.historyPage) setHistoryFailed(false);
+    }, [documentState.historyPage]);
     const layoutPanel = usePanelInfo((value) => value.activePanelId);
     const activePanel = layoutPanel ?? documentState.selectedDocument?.id;
     const business = Boolean(activePanel && activePanel !== 'gea-api-log');
+    const [workspaceScroll] = useState(createScrollHandoff);
     const [drawer, setDrawer] = useState<'function' | 'workspace' | 'none'>('function');
     const previousBusiness = useRef(business);
     useEffect(() => {
@@ -842,45 +865,55 @@ export function mountCompanyUI(
           </div>
         </SidebarGeometry.Provider>
         {!collapsed && (
-          <button
-            type="button"
-            className="gea-ai-workbench-entry"
-            aria-label={t('newConversation')}
-            disabled={creation.kind === 'creating'}
-            aria-busy={creation.kind === 'creating'}
-            onClick={() => void conversationStarter.start()}
-          >
-            <span className="gea-ai-entry-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+          <div className="gea-ai-workbench-entry">
+            <button
+              type="button"
+              className="gea-ai-entry-home"
+              onClick={() => {
+                workbench.leaveDocument();
+                ctx.layout.selectPanel(null);
+              }}
+            >
+              <span className="gea-ai-entry-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M12 2C10.8 8.2 8.2 10.8 2 12c6.2 1.2 8.8 3.8 10 10 1.2-6.2 3.8-8.8 10-10-6.2-1.2-8.8-3.8-10-10Z"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </span>
+              <span className="gea-ai-entry-label">{t('workspaceArea')}</span>
+            </button>
+            <button
+              type="button"
+              aria-label={t('newConversation')}
+              disabled={creation.kind === 'creating'}
+              aria-busy={creation.kind === 'creating'}
+              onClick={() => void conversationStarter.start()}
+            >
+              <svg
+                className="gea-ai-entry-plus"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+              >
                 <path
-                  d="M12 2C10.8 8.2 8.2 10.8 2 12c6.2 1.2 8.8 3.8 10 10 1.2-6.2 3.8-8.8 10-10-6.2-1.2-8.8-3.8-10-10Z"
+                  d="M12 4v16M4 12h16"
                   stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinejoin="round"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
                 />
               </svg>
-            </span>
-            <span className="gea-ai-entry-label">{t('workspaceArea')}</span>
-            <svg
-              className="gea-ai-entry-plus"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M12 4v16M4 12h16"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </button>
+            </button>
+          </div>
         )}
         {panels.map(({ options }) => {
           const id = options.id as MainPanelId;
-          const label = resolveSlotLabel(options.label) ?? id;
+          const label = (typeof options.label === 'function' ? options.label() : options.label) ?? id;
           const active = activePanel === id;
           return (
             <button
@@ -1038,15 +1071,27 @@ export function mountCompanyUI(
           )}
           <div
             className="gea-workspace-owned"
+            ref={workspaceScroll.bindViewportRef}
             id="gea-panel-workspace"
             data-gea-expanded={drawer === 'workspace'}
           >
             <div hidden={drawer !== 'workspace'}>
-              {documentState.historyPage &&
+              {historyFailed && (
+                <p role="alert">{ctx.locale.getSnapshot().active === 'en'
+                  ? 'Could not restore the session. Open history to try again.'
+                  : '未能恢复会话，请重新打开历史记录后重试。'}</p>
+              )}
+              {workspaceState.phase === 'ready' && documentState.historyPage &&
                 documentState.selectedDocument?.id === documentState.historyPage &&
                 documentState.selectedDocument.resourceId &&
-                documentState.selection?.cwd && (
+                documentState.selection?.cwd &&
+                workbench.historyHint(documentState.historyPage, documentState.selection.sessionId, identity) && (
                   <PageUnsentHistory
+                    key={JSON.stringify([identity.scope, documentState.selection.sessionId])}
+                    eligible={(id, preset) => {
+                      const hint = workbench.historyHint(documentState.historyPage!, id, account?.getSnapshot());
+                      return !!hint && (preset === undefined || hint.preset === preset);
+                    }}
                     page={documentState.selectedDocument}
                     cwd={documentState.selection.cwd}
                     sessions={ctx.sessions}
@@ -1054,20 +1099,23 @@ export function mountCompanyUI(
                     request={fetch}
                     language={ctx.locale.getSnapshot().active}
                     onChoose={(id, preset, cwd) => {
-                      pageSessions.chooseHistory(documentState.historyPage!, id, { preset, cwd });
+                      void pageSessions.chooseHistory(documentState.historyPage!, id, { preset, cwd })
+                        .catch(error => {
+                          if (error?.name !== 'AbortError' && account?.getSnapshot().scope === identity.scope)
+                            setHistoryFailed(true);
+                        });
                     }}
                   />
                 )}
             </div>
             {renderSlot('sidebar.workspaces', {
+              collapsed,
               wide: !collapsed,
               expandSidebar: () => {
                 setDrawer('workspace');
                 expandSidebar();
               },
-              expanded: drawer === 'workspace',
-              heading: '',
-            })}
+            }, { hookContext: workspaceScroll })}
           </div>
           <div className="gea-sidebar-drawer gea-drawer-recent">
             <button
@@ -1128,6 +1176,7 @@ export function mountCompanyUI(
   }
   function Documents({
     useSessions,
+    useWorkspaces,
     renderFactorySlot,
     renderSlot,
     SessionProvider,
@@ -1157,12 +1206,18 @@ export function mountCompanyUI(
       authority?.getSnapshot ?? (() => unavailableAccount),
     );
     const recovery = workbench.recoveryTarget();
+    const workspaces = useWorkspaces(value => value);
+    const workspaceReady = !recovery?.resourceId || workspaces.phase === 'ready';
+    const owner = recovery && workspaceReady ? workbench.workspaceForSession(recovery.sessionId) : undefined;
     const recoveryKey = recovery
       ? JSON.stringify([
           recovery.page,
           recovery.sessionId,
           recovery.preset,
           recovery.cwd,
+          recovery.workspaceId,
+          workspaceReady,
+          owner,
           recovery.subject,
           recovery.resourceId,
         ])
@@ -1172,7 +1227,7 @@ export function mountCompanyUI(
     const savedCwd = recovery ? catalogue.byId[recovery.sessionId]?.cwd : undefined;
     useEffect(() => workbench.reconcileBusinessIdentity(identity), [identity, documentState.pages]);
     useEffect(
-      () => pageSessions.recover(recovery, catalogue, setHistoryError),
+      () => workspaceReady ? pageSessions.recover(recovery, catalogue, setHistoryError) : undefined,
       [
         recoveryKey,
         directoryReady,
@@ -1236,6 +1291,9 @@ export function mountCompanyUI(
       </>
     );
   }
+  const sectionInjection: SidebarSectionInjected = {
+    hooks: { sectionScroller: (_props, { useSectionScroller }) => useSectionScroller },
+  };
   ctx.slots.inject('sidebar', () =>
     ctx.slots.register(
       {
@@ -1247,7 +1305,11 @@ export function mountCompanyUI(
           'sidebar.brand.name': { kind: 'single', scope: 'root' },
           'sidebar.toggle.badge': { kind: 'single', scope: 'root' },
           'sidebar.panellist': { kind: 'list', scope: 'root' },
-          'sidebar.workspaces': { kind: 'single', scope: 'root' },
+          'sidebar.workspaces': {
+            kind: 'single',
+            scope: 'root',
+            inject: sectionInjection,
+          },
           'sidebar.settings': { kind: 'single', scope: 'root' },
           'sidebar.footer.action': { kind: 'list', scope: 'root' },
         },
@@ -1356,25 +1418,26 @@ export function mountCompanyUI(
       ShellLeading,
     ),
   );
-  ctx.slots.inject('conversation.hero.content', () =>
+  ctx.slots.inject('conversation.hero.headline', () =>
     ctx.slots.register(
       {
-        name: 'conversation.hero.content',
+        name: 'conversation.hero.headline',
+        id: 'company.welcome',
         priority: -10,
         locale: 'companyWorkbench',
         children: { 'gea.home.personalization': { kind: 'list', scope: 'root' } },
       },
       function Welcome({ renderSlot }: PropsRenderSlots<'gea.home.personalization'>) {
         return (
-          <div className="gea-conversation-welcome">
-            <h1>
+          <span className="gea-conversation-welcome">
+            <span>
               <span>{t('welcomeLead')}</span>
               {t('welcomeMessage')}
               <span>{t('welcomeWork')}</span>
-            </h1>
-            <p>{t('welcomeTagline')}</p>
+            </span>
+            <span>{t('welcomeTagline')}</span>
             {renderSlot('gea.home.personalization', {})}
-          </div>
+          </span>
         );
       },
     ),

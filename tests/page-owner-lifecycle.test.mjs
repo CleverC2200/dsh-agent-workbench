@@ -14,7 +14,13 @@ const { default: SystemPrompt } = await import(
 );
 const { default: Agents } = await import(official('packages/core/agent/lib/index.js'));
 const { createScope } = await import(official('packages/core/scope/lib/index.js'));
-const { Session, SessionId } = await import(official('packages/core/session/lib/index.js'));
+const { MemorySessionDataService, createUnpublishedSession } = await import(
+  official('packages/test-support/agent-loop-testkit/lib/index.js')
+);
+const { default: Projections } = await import(
+  official('packages/session/session-projection/lib/index.js')
+);
+const { SessionId } = await import(official('packages/core/session/lib/index.js'));
 await mkdir('.scratch', { recursive: true });
 const { outputFiles } = await build({
   stdin: {
@@ -44,13 +50,16 @@ const { createPageToolRegistry, createPageBridge, startPageBridgeClient } = awai
   pathToFileURL(compiled).href
 );
 
-async function mount(t) {
+async function mount(t, overrides = {}) {
   const ctx = new Context();
   await ctx.plugin(SystemPrompt, {});
   await ctx.plugin(Tools);
+  await ctx.plugin(await import(official('packages/core/tool-registry-native/lib/index.js')));
+  await ctx.plugin(MemorySessionDataService);
+  await ctx.plugin(Projections);
   await ctx.plugin(Agents);
   const id = SessionId('session-11111111-1111-4111-8111-111111111111');
-  const agent = { id, session: Session.create(id) };
+  const agent = { id, session: await createUnpublishedSession(ctx, { id }) };
   await ctx.plugin(
     Object.assign(
       (inner) => {
@@ -60,7 +69,7 @@ async function mount(t) {
     ),
   );
   const bridge = createPageBridge();
-  const registry = createPageToolRegistry(ctx, bridge, { waitMs: 1000 });
+  const registry = createPageToolRegistry(ctx, bridge, { waitMs: 1000, ...overrides });
   t.after(async () => {
     registry.shutdown();
     await ctx.fiber.dispose();
@@ -80,13 +89,15 @@ async function mount(t) {
     ],
   });
   const execute = (args) =>
-    ctx.tools.execute({
-      callId: 'page-command',
-      name: 'gea_workbench_apply',
-      arguments: args,
-      agent,
-      signal: new AbortController().signal,
-    });
+    ctx.tools
+      .execute({
+        calls: [
+          { id: 'page-command', name: 'gea_workbench_apply', arguments: JSON.stringify(args) },
+        ],
+        agent,
+        signal: new AbortController().signal,
+      })
+      .then((batch) => batch.results[0].result);
   return { ctx, agent, bridge, registry, catalog, execute };
 }
 
@@ -94,7 +105,7 @@ for (const changed of [false, true])
   test(`native owner survives Agent mount and ${changed ? 'changed' : 'unchanged'} catalog accompanying its own reset result`, async (t) => {
     const { ctx, agent, bridge, registry, catalog, execute } = await mount(t);
     registry.declare(agent.id, catalog('customer'));
-    await ctx.agents.register(agent);
+    t.after(ctx.agents.enter(agent));
     registry.declare(agent.id, catalog('customer'));
     const directory = await execute({ directory: true });
     assert.equal(directory.isError, false);
@@ -142,7 +153,7 @@ for (const changed of [false, true])
 
 test('a changed page surface releases the previous pending owner', async (t) => {
   const { ctx, agent, bridge, registry, catalog, execute } = await mount(t);
-  await ctx.agents.register(agent);
+  t.after(ctx.agents.enter(agent));
   registry.declare(agent.id, catalog('customer'));
   const pending = execute({
     kind: 'invoke',
@@ -157,4 +168,32 @@ test('a changed page surface releases the previous pending owner', async (t) => 
   registry.declare(agent.id, { ...catalog('all'), surface: 'another-view' });
   assert.equal((await pending).error.message, 'PAGE_TOOL_OWNER_RELEASED');
   assert.deepEqual(bridge.pull(agent.id, []), []);
+});
+
+test('dashboard insight has no conversation tool step and remains bound to the page owner', async (t) => {
+  let scope = 'first';
+  const { ctx, agent, registry, catalog } = await mount(t, {
+    denyGlobalToolsInWorkbench: [],
+    ownerScope: () => scope,
+  });
+  t.after(ctx.agents.enter(agent));
+  registry.declare(agent.id, catalog('branch'));
+  const stream = async (purpose, tools = []) => {
+    const events = ctx.waterfall(
+      'llm/stream',
+      { sessionId: agent.id, provider: 'gea-analysis', purpose, tools },
+      async function* () {
+        yield 'ready';
+      },
+    );
+    return Array.fromAsync(events);
+  };
+  await assert.rejects(stream(undefined), /PAGE_TOOL_OWNER_RELEASED/);
+  await assert.rejects(
+    stream('gea-dashboard-insight', [{ name: 'not-used' }]),
+    /PAGE_TOOL_OWNER_RELEASED/,
+  );
+  assert.deepEqual(await stream('gea-dashboard-insight'), ['ready']);
+  scope = 'second';
+  await assert.rejects(stream('gea-dashboard-insight'), /PAGE_TOOL_OWNER_RELEASED/);
 });
