@@ -273,6 +273,7 @@ test('forecast context reports unread business data and preserves a local file w
     t,
     config,
     fixture(source, { deny: (kind) => kind === 'forecast' }),
+    { time: '2026-11-15T12:00:00+08:00' },
   );
   await december(frame);
   const forecast = frame.getByRole('region', {

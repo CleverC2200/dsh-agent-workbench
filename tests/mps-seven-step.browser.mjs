@@ -19,7 +19,7 @@ import { readFile } from 'node:fs/promises';
 import { authorPage } from './helpers/author-page.mjs';
 
 test('MPS seven steps share the selected evaluation without legacy simulation controls', async (t) => {
-  const page = await authorPage(t);
+  const page = await authorPage(t, { time: '2026-12-04T12:00:00+08:00' });
   await page.evaluate(() => window.openAuthor('mps', 1200));
   const frame = page.frameLocator('iframe');
   await frame.getByRole('button', { name: '新建评估版本', exact: true }).click();
