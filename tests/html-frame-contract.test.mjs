@@ -22,7 +22,7 @@ import {mountFramePresentation} from './src/frame-presenter.tsx';
 import {WorkbenchController} from './src/workbench.ts';
 const effects=[],themeListeners=new Set(),sessionListeners=new Set(),locale={active:'zh'};
 let Document,Conversation,mainSession=window.defaultAgent?undefined:'session-1';
-let snapshot={active:{colorScheme:'light',tokens:{}},fontSize:14};
+let snapshot={active:{colorScheme:'light',tokens:{}},fontSizes:{text:14}};
 const identitySnapshot={state:'confirmed',scope:'principal-a',subject:'fixture-user-a',status:{authenticated:true}};
 window.calls=[];window.opens=[];window.releases=[];window.prompts=[];window.gates={};
 const gate=id=>window.gates[id]??=Promise.withResolvers();
@@ -49,10 +49,11 @@ const ctx={
   slots:{registerFactory:(_meta,component)=>{Document=component;return()=>{};},register:(_meta,component)=>{Conversation=component;return()=>{};},inject:(_name,fn)=>fn()},
   remote:{session:{prompt:async input=>{window.prompts.push(input);return{ok:true};}}},
   businessAccount:{getSnapshot:()=>identitySnapshot,subscribe:()=>()=>{}},
-  sessions:{retain:(id,{signal})=>({sessionId:id,ready:Promise.resolve(),release:()=>window.releases.push(id)}),retainInfo:()=>({getSnapshot:()=>({retainedBy:{mainView:true}})})},
+  workspaces:{list:{subscribe:listener=>{sessionListeners.add(listener);return()=>sessionListeners.delete(listener)},getSnapshot:()=>({phase:'ready',items:[{workspaceId:'test',path:'/test',sessionIds:mainSession?[mainSession]:[]}],archivedSessionIds:[]})}},
+  sessions:{list:{getSnapshot:()=>({phase:'ready',ids:mainSession?[mainSession]:[],byId:mainSession?{[mainSession]:{cwd:'/test'}}:{}})},retain:(id,{signal})=>({sessionId:id,ready:Promise.resolve(),release:()=>window.releases.push(id)}),retainInfo:()=>({getSnapshot:()=>({retainedBy:{mainView:true}})})},
   inject:(names,fn)=>{if(names.includes('businessAccount'))fn(ctx);},
 };
-const workbench=new WorkbenchController({panel:()=>{},document:()=>{}});
+const workbench=new WorkbenchController({panel:()=>{},document:()=>{},workspaceForSession:id=>ctx.workspaces.list.getSnapshot().items.find(w=>w.sessionIds.includes(id))?.workspaceId});
 const page={independentView:window.testIndependentView,id:window.testFramePageId??'inventory-fixture',kind:window.testFramePageId==='gea-proof'?'native':'html',src:'/html',label:'Fixture',pluginId:'inventory-fixture',resourceId:window.defaultAgent??'original'};
 workbench.registerFrame(page);void workbench.open(page.id);
 window.bind=id=>{mainSession=id;workbench.associateSession(page.id,{sessionId:id,preset:page.resourceId,ownerScope:'principal-a',subject:'fixture-user-a'});for(const notify of sessionListeners)notify();};
@@ -473,7 +474,7 @@ test('theme subscription uses the current owned port and releases listeners with
   );
   await page.evaluate(() =>
     window.publishTheme({
-      fontSize: 17,
+      fontSizes: { text: 17 },
       active: { colorScheme: 'dark', tokens: { '--dsw-alias-label-primary': '#112233' } },
     }),
   );
