@@ -130,22 +130,21 @@ function fixture(
       register: (options, component) => {
         entries.push({
           options,
-          component:
-            options.name === 'sidebar'
-              ? (props) =>
-                  React.createElement(component, {
-                    useWorkspaces: (select) =>
-                      select(
-                        navigation?.workspaces?.list?.getSnapshot() ?? {
-                          phase: 'ready',
-                          items: [],
-                        },
-                      ),
-                    ...props,
-                  })
-              : options.name === 'settings.launcher'
-                ? (props) => React.createElement(component, { renderSlot: () => null, ...props })
-                : component,
+          component: ['sidebar', 'agent-workbench.documents'].includes(options.name)
+            ? (props) =>
+                React.createElement(component, {
+                  useWorkspaces: (select) =>
+                    select(
+                      navigation?.workspaces?.list?.getSnapshot() ?? {
+                        phase: 'ready',
+                        items: [],
+                      },
+                    ),
+                  ...props,
+                })
+            : options.name === 'settings.launcher'
+              ? (props) => React.createElement(component, { renderSlot: () => null, ...props })
+              : component,
         });
         return slotCore ? slotCore.register(options, component) : () => {};
       },
@@ -494,6 +493,7 @@ function officialContentProps(overrides = {}) {
     useSessionStatus: (select) => select({ get: () => undefined }),
     useWorkspaces: (select) => select({ items: [] }),
     useInput: () => undefined,
+    useWorkspaceMark: (select) => select(undefined),
     useComposerBlock: () => undefined,
     useFactorySlot: (_name, fallback) => fallback,
     t: (key) => (key === 'hero.chooseWorkspace' ? '选择工作区' : key),
@@ -998,6 +998,8 @@ async function mountedDom(t) {
     Node: dom.window.Node,
     Element: dom.window.Element,
     HTMLElement: dom.window.HTMLElement,
+    HTMLButtonElement: dom.window.HTMLButtonElement,
+    MutationObserver: dom.window.MutationObserver,
     requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
     cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
     navigator: dom.window.navigator,
@@ -2869,6 +2871,7 @@ test('native Agent picker follows the sidebar catalog through identity changes a
         React.createElement(Picker, {
           useAgentPresetSeat: (select) => select(state),
           useDeveloperTools: (select) => select(true),
+          useMediaQuery: () => false,
           useSessionRetainInfo: (select) => select(undefined),
           load: async () => {},
           select: async (id) => {
@@ -3009,6 +3012,7 @@ test('opening the native Agent picker refreshes resources registered after its f
         useAgentPresetSeat: (select) =>
           select(React.useSyncExternalStore(seat.store.subscribe, seat.store.getSnapshot)),
         useDeveloperTools: (select) => select(true),
+        useMediaQuery: () => false,
         useSessionRetainInfo: (select) => select(undefined),
         load,
         select: (id) => seat.select(id),

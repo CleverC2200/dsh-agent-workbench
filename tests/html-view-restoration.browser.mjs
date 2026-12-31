@@ -876,7 +876,7 @@ test('received MPS restores Session navigation with locally saved inputs for the
 
 async function publicMpsContext(t, page) {
   const official = (path) => pathToFileURL(resolve('../../official-latest-standard', path)).href;
-  const { Context } = await import(official('vendor/cordis/lib/index.js'));
+  const { Context, Service } = await import(official('vendor/cordis/lib/index.js'));
   const { default: Tools } = await import(official('packages/core/tools/lib/index.js'));
   const { default: SystemPrompt } = await import(
     official('packages/core/system-prompt/lib/index.js')
@@ -941,7 +941,7 @@ async function publicMpsContext(t, page) {
   await ctx.plugin(Typert);
   await ctx.plugin(Sessions);
   await ctx.plugin(Projections);
-  new Query(ctx);
+  await new Query(ctx)[Service.init]();
   ctx.provide('agentDefaultModel', {
     currentSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
     saveSelection: async () => {},
@@ -952,11 +952,11 @@ async function publicMpsContext(t, page) {
     bindPrompt: () => ({ commit() {}, [Symbol.dispose]() {} }),
     retirePrompt() {},
   });
-  new SessionController(ctx, {});
   await ctx.plugin(Tools);
   await ctx.plugin(await import(official('packages/core/tool-registry-native/lib/index.js')));
   await ctx.plugin(Agents);
   await ctx.plugin(Loop, { agents: [] });
+  await new SessionController(ctx, {})[Service.init]();
   for (const value of [
     'session-11111111-1111-4111-8111-111111111111',
     'session-22222222-2222-4222-8222-222222222222',

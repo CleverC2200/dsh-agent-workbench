@@ -11,7 +11,7 @@ import { configuredPageHtml, configuredWire } from './fixtures/configured-page.m
 import { personalFixtureHtml } from './fixtures/personal-page-html.mjs';
 const core = resolve('../../official-latest-standard'),
   official = (path) => pathToFileURL(resolve(core, path)).href;
-const { Context } = await import(official('vendor/cordis/lib/index.js'));
+const { Context, Service } = await import(official('vendor/cordis/lib/index.js'));
 const { default: Tools } = await import(official('packages/core/tools/lib/index.js'));
 const { default: SystemPrompt } = await import(
   official('packages/core/system-prompt/lib/index.js')
@@ -75,7 +75,7 @@ async function mount(t, kind = 'html', viewOnly = false, enabled = true) {
   await ctx.plugin(Typert);
   await ctx.plugin(Sessions);
   await ctx.plugin(Projections);
-  new Query(ctx);
+  await new Query(ctx)[Service.init]();
   ctx.provide('agentDefaultModel', {
     currentSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
     saveSelection: async () => {},
@@ -86,11 +86,11 @@ async function mount(t, kind = 'html', viewOnly = false, enabled = true) {
     bindPrompt: () => ({ commit() {}, [Symbol.dispose]() {} }),
     retirePrompt() {},
   });
-  new SessionController(ctx, {});
   await ctx.plugin(Tools);
   await ctx.plugin(await import(official('packages/core/tool-registry-native/lib/index.js')));
   await ctx.plugin(Agents);
   await ctx.plugin(Loop, { agents: [] });
+  await new SessionController(ctx, {})[Service.init]();
   const registerSession = async (id) => {
     const { agent } = await ctx.agents.create({
       sessionId: id,

@@ -1424,7 +1424,10 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
       const current = localRef.current;
       saveLocal({ ...current, drafts: typeof next === 'function' ? next(current.drafts) : next });
     };
-    const setSelected = (selected) => saveLocal({ ...localRef.current, selected });
+    const selectLocal = (next) => {
+      selectDefaultOnRestore.current = false;
+      saveLocal(next);
+    };
     const [actualMonth, setActualMonth] = react.useState(currentMonth);
     const evaluationMonths = [
       actualMonth,
@@ -2109,6 +2112,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
     };
     react.useEffect(() => {
       const reset = () => {
+        if (restoredView.current) selectDefaultOnRestore.current = false;
         restoredView.current = false;
         canPersistLocal.current = false;
         clearFiles();
@@ -2137,7 +2141,6 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
         } else if (selectDefaultOnRestore.current) {
           next = selectEvaluationMonth(restored, defaultEvaluationMonth());
         }
-        selectDefaultOnRestore.current = false;
         if (next !== restored) saveLocal(next);
         else {
           localRef.current = next;
@@ -3147,7 +3150,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                     const next = selectEvaluationMonth(current, month);
                     if (next === current) return;
                     clearFiles();
-                    saveLocal(next);
+                    selectLocal(next);
                     resetEditor();
                   },
                 },
@@ -3174,7 +3177,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                   onChange: (event) => {
                     if (event.target.value === localRef.current.selected) return;
                     clearFiles();
-                    setSelected(event.target.value);
+                    selectLocal({ ...localRef.current, selected: event.target.value });
                     resetEditor();
                   },
                 },
@@ -3339,7 +3342,7 @@ export function createDemandConfirmation(react, useMpsPart, view, Button, create
                       name: newVersionName,
                     };
                     clearFiles();
-                    saveLocal({ drafts: [...drafts, next], selected: id });
+                    selectLocal({ drafts: [...drafts, next], selected: id });
                     resetEditor();
                     setVersionOpen(false);
                   },
