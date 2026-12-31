@@ -264,7 +264,10 @@ test('Tab3 expands base then category, group and SKU with base-scoped totals and
   const baseBranch = detail.getByRole('button', { name: '基地 · 郑州', exact: true });
   if ((await baseBranch.getAttribute('aria-expanded')) === 'false') await baseBranch.press('Enter');
   await detail.getByRole('button', { name: '郑州 大类 · 汤圆', exact: true }).press('Enter');
-  await detail.getByRole('button', { name: /^郑州 物料组 · 组/ }).press('Enter');
+  await expect(detail.getByRole('button', { name: /^郑州 物料组 · 组/ })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
   await expect(detail.getByText('SKU · A 产品甲', { exact: true })).toHaveCount(1);
   await expect(detail.getByText('SKU · B 产品乙', { exact: true })).toHaveCount(1);
   await expect(
@@ -304,7 +307,10 @@ test('Tab3 expands base then category, group and SKU with base-scoped totals and
   await detail.getByRole('button', { name: '基地 · 郑州', exact: true }).press('Enter');
   await detail.getByRole('button', { name: '基地 · 华东', exact: true }).press('Enter');
   await detail.getByRole('button', { name: '华东 大类 · 汤圆', exact: true }).press('Enter');
-  await detail.getByRole('button', { name: /^华东 物料组 · 组/ }).press('Enter');
+  await expect(detail.getByRole('button', { name: /^华东 物料组 · 组/ })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
   const product = detail.getByRole('row').filter({ hasText: 'SKU · A 产品甲' });
   await expect(await columnCell(detail, product, '26-12 计划提报')).toHaveText('40');
   const csv = await download(page, view, '下载需求拆分');
@@ -1619,6 +1625,9 @@ test('MPS business-rule evidence produces a real conflict, keeps preview reversi
   await editor.getByLabel('规则参数', { exact: true }).fill('8');
   await editor.getByLabel('2026-11 方案核对值', { exact: true }).fill('10');
   await editor.getByLabel('2026-11 核对来源', { exact: true }).fill('当前月方案成本同比核对');
+  const conflict = editor.getByRole('group', { name: '方案核对预览' });
+  await expect(conflict).toContainText('存在冲突');
+  await expect(conflict).toContainText('10%，上限8%');
   await editor.getByRole('button', { name: '保存约束', exact: true }).click();
   await saveAdjustment(frame);
   await beginAdjustment(frame);
@@ -1639,6 +1648,7 @@ test('MPS business-rule evidence produces a real conflict, keeps preview reversi
   await view.getByRole('button', { name: '编辑约束1', exact: true }).click();
   const edit = frame.getByRole('dialog', { name: '编辑约束', exact: true });
   await edit.getByLabel('2026-11 方案核对值', { exact: true }).fill('7');
+  await expect(edit.getByRole('group', { name: '方案核对预览' })).toContainText('满足约束');
   await edit.getByRole('button', { name: '保存约束', exact: true }).click();
   await saveAdjustment(frame);
   await beginAdjustment(frame);
@@ -1657,6 +1667,22 @@ test('MPS business-rule evidence produces a real conflict, keeps preview reversi
       fullPage: true,
     });
   }
+  await view.getByRole('button', { name: '编辑约束1', exact: true }).click();
+  await edit.getByLabel('约束强度', { exact: true }).selectOption('软');
+  await edit.getByLabel('2026-11 方案核对值', { exact: true }).fill('10');
+  await edit.getByRole('button', { name: '保存约束', exact: true }).click();
+  await saveAdjustment(frame);
+  const accept = result.getByRole('button', { name: '采用建议', exact: true });
+  await expect(accept).toBeDisabled();
+  await beginAdjustment(frame);
+  await accept.click();
+  await expect(result).toContainText('存在冲突');
+  await frame
+    .locator('.dc-adjustment-actions')
+    .getByRole('button', { name: '取消', exact: true })
+    .click();
+  await expect(accept).toBeDisabled();
+  await expect(result).toContainText('待决策建议');
 });
 
 test('MPS Tab5 reuses explicit SKU turnover supplements across three months while source inventory stays diagnostic', async (t) => {
@@ -2094,6 +2120,12 @@ test('MPS processing compares both forecast months and persists fixed quantities
   await view.getByLabel('月份筛选').selectOption('');
   await beginAdjustment(frame);
   await view.getByLabel('汤圆 郑州 本月预估发货数量', { exact: true }).fill('600');
+  const shipmentPreview = await columnCell(
+    processed,
+    processed.getByRole('row').filter({ hasText: '全国合计' }),
+    '26-11 预估发货（可调整）',
+  );
+  await expect(shipmentPreview).toHaveText('600');
   await selectAdjustmentReason(frame, '核对发货');
   await saveAdjustment(frame);
   await expect
@@ -2129,6 +2161,23 @@ test('MPS processing compares both forecast months and persists fixed quantities
   await expect(
     processed.getByLabel('汤圆 组 A 郑州 2026-12 需求数量', { exact: true }),
   ).toBeVisible();
+  await beginAdjustment(frame);
+  await view.getByLabel('汤圆 郑州 本月预估发货数量', { exact: true }).fill('700');
+  await selectAdjustmentReason(frame, '核对发货');
+  await frame.locator('.ap-page-tab').filter({ hasText: '本月预估发货' }).click();
+  await beginAdjustment(frame);
+  await frame.getByLabel('全国合计 整月预估发货', { exact: true }).fill('800');
+  await saveAdjustment(frame);
+  await frame.locator('.ap-page-tab').filter({ hasText: '需求加工与收敛' }).click();
+  await saveAdjustment(frame);
+  await expect(frame.locator('.dc-adjustment-actions').getByRole('alert')).toContainText(
+    '第二步发货数据已变化',
+  );
+  await frame
+    .locator('.dc-adjustment-actions')
+    .getByRole('button', { name: '取消', exact: true })
+    .click();
+  await expect(adjustedShipment).toHaveText('800');
 });
 
 test('Tab5 uses one source final turnover day per base-SKU and persists manual supplements only for missing sources', async (t) => {
@@ -2514,4 +2563,83 @@ test('historical evaluations stay selected while new evaluations default to next
     await dialog.getByRole('button', { name: '取消', exact: true }).click();
     await expect(frame.getByLabel('评估版本选择')).toHaveValue(selected);
   }
+});
+
+test('第七步看板与离线 HTML 共用月份、基地、大类和搜索范围，问题清单置底', async (t) => {
+  const { page, frame, capacity, calls } = await preparedPlan(t);
+  await workflowStep(frame, '产销存报告');
+  const button = frame.getByRole('button', { name: '下载报告', exact: true });
+  await expect(button).toBeDisabled();
+  await workflowStep(frame, '产能评估与缺口');
+  await capacity.getByRole('button', { name: '执行评估', exact: true }).click();
+  await expect(capacity.getByRole('button', { name: '导出求解结果', exact: true })).toBeEnabled();
+  await workflowStep(frame, '产销存报告');
+  const board = frame.locator('.mps-board');
+  await expect(board.locator('.board-month strong')).toHaveText(['100', '200', '300']);
+  await expect(frame.locator('.wf-page > section:last-of-type')).toHaveAttribute(
+    'aria-label',
+    '问题分类与补充清单',
+  );
+  const ratio = board.getByRole('row', { name: /目标期末库存占比/ });
+  await expect(ratio.getByRole('cell')).toHaveCount(3);
+  await expect(board.locator('details.wf-attainment summary')).toBeVisible();
+  const proof = process.env.MPS_DASHBOARD_PROOF;
+  await page.setViewportSize({ width: 1550, height: 2200 });
+  for (const width of [1480, 680]) {
+    await page.locator('#root').evaluate((root, w) => {
+      root.style.width = w + 'px';
+    }, width);
+    await expect
+      .poll(() => board.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      .toBe(true);
+    if (proof) await board.screenshot({ path: proof + '/board-' + width + '.png' });
+  }
+  const count = calls.length;
+  await frame.getByLabel('月份筛选', { exact: true }).selectOption('2027-01');
+  await frame.getByLabel('基地筛选', { exact: true }).selectOption('郑州');
+  const totals = board.getByRole('table', { name: '基地隧道利用率' });
+  await expect(totals.locator('tbody td')).toHaveText(['郑州', '2.8', '100.0%', '-0.3', '2.5']);
+  await frame.getByLabel('大类筛选', { exact: true }).selectOption('汤圆');
+  await expect(board.locator('.board-month strong')).toHaveText(['200']);
+  await expect(ratio.getByRole('cell')).toHaveCount(1);
+  await expect(totals).toHaveCount(0);
+  await expect(board.getByRole('table', { name: '大类产能结余' }).locator('tbody td')).toHaveText([
+    '郑州 · 汤圆',
+    '0',
+    '待补',
+    '待补',
+    '待补',
+    '待补',
+    '2.8',
+  ]);
+  await board.locator('.board-dist').first().locator('summary').first().press('Enter');
+  await expect(board.getByRole('table', { name: '郑州按大类拆分' })).toContainText('汤圆');
+  const download = page.waitForEvent('download');
+  await button.click();
+  const file = await download;
+  assert.match(file.suggestedFilename(), /\.html$/);
+  if (proof) await file.saveAs(proof + '/offline.html');
+  const offline = await page
+    .context()
+    .browser()
+    .newPage({ offline: true, javaScriptEnabled: false });
+  const requests = [];
+  offline.on('request', (request) => requests.push(request.url()));
+  await offline.setContent(await readFile(await file.path(), 'utf8'));
+  await expect(offline.locator('script,iframe,link,img')).toHaveCount(0);
+  assert.equal(await offline.locator('.mps-board').textContent(), await board.textContent());
+  await expect(offline.locator('article').first().locator('li')).toHaveCount(2);
+  await expect(offline.locator('article').last()).toContainText('问题分类与补充清单');
+  await expect(offline.locator('body')).not.toContainText('2027-02');
+  await offline.locator('.board-dist').last().locator('summary').first().click();
+  await expect(offline.getByRole('table', { name: '汤圆按基地拆分' })).toBeVisible();
+  assert.deepEqual(requests, []);
+  await offline.close();
+  const search = frame.getByLabel('搜索当前步骤', { exact: true });
+  await search.fill('A');
+  await expect(board.locator('.board-month strong')).toHaveText(['120']);
+  await expect(board.getByRole('region', { name: '产能与缺口' })).toContainText('共享产能');
+  await search.fill('无此商品');
+  await expect(button).toBeDisabled();
+  assert.equal(calls.length, count);
 });

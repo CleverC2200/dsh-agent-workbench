@@ -181,8 +181,8 @@ test('提报金额独立汇总全部分页，产品关联不放大，预览和�
   await expect(section.locator('.dc-source-body')).not.toContainText('金额来源 ai_db');
   await section.getByRole('button', { name: '口径说明', exact: true }).press('Enter');
   await expect(help).toBeVisible();
-  await expect(help).toContainText('月初计划总金额：9007199254740994.01元');
-  await expect(help).toContainText('最终计划总金额：121.45元');
+  await expect(help).toContainText('月初计划总金额：900719925474.10万元');
+  await expect(help).toContainText('最终计划总金额：0.01万元');
   await expect(help).toContainText('201条');
   await section.getByRole('button', { name: '口径说明', exact: true }).press('Escape');
   await expect(help).toBeHidden();
@@ -202,11 +202,11 @@ test('提报金额独立汇总全部分页，产品关联不放大，预览和�
   );
   await section.getByRole('button', { name: '预览当前明细' }).click();
   const dialog = frame.getByRole('dialog');
-  await expect(dialog).toContainText('月初计划总金额：9007199254740994.01元');
-  await expect(dialog).toContainText('最终计划总金额：121.45元');
+  await expect(dialog).toContainText('月初计划总金额：900719925474.10万元');
+  await expect(dialog).toContainText('最终计划总金额：0.01万元');
   await dialog.getByRole('button', { name: '下一页', exact: true }).click();
   await expect(dialog.locator('tbody tr')).toHaveCount(6);
-  await expect(dialog).toContainText('最终计划总金额：121.45元');
+  await expect(dialog).toContainText('最终计划总金额：0.01万元');
   const download = page.waitForEvent('download');
   await dialog.getByRole('button', { name: '下载明细', exact: true }).click();
   const book = XLSX.read(await readFile(await (await download).path()), { type: 'buffer' });

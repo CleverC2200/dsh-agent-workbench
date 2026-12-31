@@ -4,7 +4,12 @@ import { renderTablePagination } from './report-page.js';
 import { selectCapacityScope } from 'dsh-agent-manage/mps-compute/capacity-report';
 import { useStepViewField } from './step-view-state.js';
 import { createCalculationHelp } from './calculation-help.js';
-import { odmDemandFooter, odmDemandLabel, odmDemandTotal } from './odm-demand.js';
+import {
+  createExternalDemand,
+  externalDemandGroups,
+  externalScopeTotals,
+  externalDemandSheets,
+} from './external-demand.js';
 import {
   capacityBalance,
   capacityBalanceColumn,
@@ -16,6 +21,7 @@ import {
 
 export function createCapacityScopeView(react) {
   const h = react.createElement;
+  const external = createExternalDemand(react);
   const CalculationHelp = createCalculationHelp(react);
   return function CapacityScopeView({
     plan,
@@ -68,10 +74,11 @@ export function createCapacityScopeView(react) {
       : '';
     const scope = { month, base, workshop, resourceId, category: filters.category };
     const selected = selectCapacityScope(report, scope, level);
-    const odmDemand =
+    const externalGroups =
       showOdmDemand && workshop === undefined && !resourceId
-        ? odmDemandTotal(report.productDetails, { ...filters, base, month })
-        : null;
+        ? externalDemandGroups(report, { ...filters, base, month })
+        : [];
+    const externalTotals = externalScopeTotals(externalGroups);
     const label = [
       base || '全国',
       workshop === '' ? '车间归属待补' : workshop,
@@ -393,35 +400,21 @@ export function createCapacityScopeView(react) {
         [
           [
             '产品占用',
-            odmDemand
-              ? [
-                  ...exportRows,
-                  {
-                    ...scopeColumns,
-                    名称: odmDemandLabel,
-                    总需求吨数: odmDemand.value,
-                    已知总需求吨数: odmDemand.value === null ? odmDemand.known : null,
-                    待补需求项数: odmDemand.missing || null,
-                  },
-                ]
-              : exportRows,
+            [...exportRows, ...externalTotals.map((row) => ({ ...scopeColumns, ...row }))],
           ],
           [
             '设备范围',
-            odmDemand
-              ? [
-                  ...equipmentRows,
-                  {
-                    月份: month,
-                    设备范围: label,
-                    基地: odmDemandLabel,
-                    总需求吨数: odmDemand.value,
-                    已知总需求吨数: odmDemand.value === null ? odmDemand.known : null,
-                    待补需求项数: odmDemand.missing || null,
-                  },
-                ]
-              : equipmentRows,
+            [
+              ...equipmentRows,
+              ...externalTotals.map(({ 名称, ...row }) => ({
+                月份: month,
+                设备范围: label,
+                基地: 名称,
+                ...row,
+              })),
+            ],
           ],
+          ...externalDemandSheets(externalGroups).map((sheet) => [sheet.name, sheet.rows]),
           ['隧道系列明细', seriesRows],
           ['隧道系列缺口清单', seriesGaps],
           ['设备归属问题', issueRows],
@@ -462,7 +455,7 @@ export function createCapacityScopeView(react) {
               scheduleState(resourceIds),
             ],
           ],
-          odmDemandFooter(odmDemand, 2, numberText),
+          external.footer(externalGroups, 2, numberText),
         ),
         scopeTable(
           '设备范围产品占用',
@@ -491,7 +484,7 @@ export function createCapacityScopeView(react) {
             percent(row.occupancy),
             scheduleState(resourceIds, row),
           ]),
-          odmDemandFooter(odmDemand, level === 'category' ? 1 : 5, numberText),
+          external.footer(externalGroups, level === 'category' ? 1 : 5, numberText),
         ),
         h(
           'p',
@@ -534,7 +527,7 @@ export function createCapacityScopeView(react) {
             numberText(row.scheduledTons),
             equipmentRows[index].排产状态,
           ]),
-          odmDemandFooter(odmDemand, 6, numberText),
+          external.footer(externalGroups, 6, numberText),
           renderSeries,
         ),
         seriesGaps.length
@@ -629,7 +622,7 @@ export function createCapacityScopeView(react) {
                 !equipmentRows.length &&
                 !issueRows.length &&
                 !unassignedRows.length &&
-                !odmDemand),
+                !externalGroups.length),
             onClick: exportWorkbook,
           },
           '下载设备范围与产品占用',
@@ -641,7 +634,7 @@ export function createCapacityScopeView(react) {
         h(
           'p',
           null,
-          '总需求＝自产需求＋调拨需求。自产供应本基地，调拨按第四步的产品调拨关系归到发出基地，ODM 外部供应单列。',
+          '总需求＝自产需求＋调拨需求。自产供应本基地，调拨按第四步的产品调拨关系归到发出基地，ODM 与 OEM 需求单列。双来源产品用完可分配的自产能力后，余量列入 OEM，未确认到货前保留净缺口。',
         ),
         h(
           'p',

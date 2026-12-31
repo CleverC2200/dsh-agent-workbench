@@ -31,6 +31,16 @@ export function revealBatchField(field) {
     scroll.scrollTop += bounds.bottom - viewport.bottom + 8;
 }
 
+export function previewBatch(entries, calculate) {
+  if (!entries) return { unavailable: true };
+  if (!entries.length) return {};
+  try {
+    return calculate(entries);
+  } catch {
+    return { unavailable: true };
+  }
+}
+
 export function createBatchEdit(react, createPortal) {
   const h = react.createElement;
   function useBatchEdit({
@@ -41,6 +51,7 @@ export function createBatchEdit(react, createPortal) {
     onStart,
     onCancel,
     hasChanges = false,
+    retainedChanges = false,
   }) {
     const [active, setActive] = useStepViewField(react, view, 'BatchEdit.active', () => false);
     const [pending, setPending] = useStepViewField(react, view, 'BatchEdit.pending', () => ({}));
@@ -61,11 +72,19 @@ export function createBatchEdit(react, createPortal) {
     const resumeField = react.useRef(null);
     const continueRef = react.useRef(null);
     const [cancelPending, setCancelPending] = react.useState(false);
-    const changed = Object.entries(pending).filter(([, entry]) =>
-      requireReason ? changedDemandField(entry) : entry.text !== entry.originalText,
-    );
+    const changed = Object.entries(pending).filter(([, entry]) => changedDemandField(entry));
     const changedRows = new Set(changed.map(([, entry]) => entry.meta?.editorRow));
     const pendingCount = changed.length;
+    const dirty = retainedChanges || (active && Boolean(pendingCount || hasChanges));
+    react.useEffect(() => {
+      if (!dirty) return;
+      const warn = (event) => {
+        event.preventDefault();
+        event.returnValue = true;
+      };
+      window.addEventListener('beforeunload', warn);
+      return () => window.removeEventListener('beforeunload', warn);
+    }, [dirty]);
     const reset = () => {
       setActive(false);
       setPending({});
@@ -105,21 +124,20 @@ export function createBatchEdit(react, createPortal) {
       onCancel?.();
       finish();
     };
-    const save = () => {
-      try {
-        if (requireReason) setInvalidRow(null);
-        const entries = (requireReason ? changed : Object.entries(pending)).map(([id, entry]) => {
-          let value = entry.text;
-          if (!entry.textual) {
-            value = entry.text.trim() === '' ? null : Number(entry.text);
-            if (
-              (value === null && entry.required) ||
-              (value !== null &&
-                (!Number.isFinite(value) ||
-                  (entry.min != null && value < entry.min) ||
-                  value > (entry.max ?? Number.MAX_SAFE_INTEGER) ||
-                  (entry.integer && !Number.isSafeInteger(value))))
-            ) {
+    const parseEntries = (focus) => {
+      return changed.map(([id, entry]) => {
+        let value = entry.text;
+        if (!entry.textual) {
+          value = entry.text.trim() === '' ? null : Number(entry.text);
+          if (
+            (value === null && entry.required) ||
+            (value !== null &&
+              (!Number.isFinite(value) ||
+                (entry.min != null && value < entry.min) ||
+                value > (entry.max ?? Number.MAX_SAFE_INTEGER) ||
+                (entry.integer && !Number.isSafeInteger(value))))
+          ) {
+            if (focus) {
               const field = fields.current.get(id);
               let fold = field?.closest('details');
               while (fold) {
@@ -127,13 +145,30 @@ export function createBatchEdit(react, createPortal) {
                 fold = fold.parentElement?.closest('details');
               }
               focusBatchField(field);
-              throw Error(
-                `${entry.label}：请输入${entry.integer ? '安全范围内的整数' : '有效数值'}${entry.min === 0 ? '，且不能小于0' : ''}。`,
-              );
             }
+            throw Error(
+              `${entry.label}：请输入${entry.integer ? '安全范围内的整数' : '有效数值'}${entry.min === 0 ? '，且不能小于0' : ''}。`,
+            );
           }
-          return { ...entry, id, value };
-        });
+        }
+        return { ...entry, id, value };
+      });
+    };
+    const previewEntries = react.useMemo(() => {
+      if (!active || !pendingCount) return [];
+      try {
+        return parseEntries(false);
+      } catch {
+        return null;
+      }
+    }, [pending, active, requireReason]);
+    const saving = react.useRef(false);
+    const [waiting, setWaiting] = react.useState(false);
+    const save = async () => {
+      if (saving.current) return;
+      try {
+        if (requireReason) setInvalidRow(null);
+        const entries = parseEntries(true);
         if (requireReason) {
           for (const entry of entries) {
             const row = entry.meta.editorRow;
@@ -150,16 +185,27 @@ export function createBatchEdit(react, createPortal) {
             throw Error(`${entry.label}：${message}。${field ? '' : '请展开对应行或恢复筛选。'}`);
           }
         }
-        commit.current?.(entries);
+        if (!commit.current) throw Error('计算尚未就绪，请稍后再保存。');
+        const result = commit.current(entries);
+        if (result) {
+          saving.current = true;
+          setWaiting(true);
+          await result;
+        }
         finish();
         setNotice('已保存到本地草稿');
       } catch (failure) {
         setError(failure.message);
+      } finally {
+        saving.current = false;
+        setWaiting(false);
       }
     };
     return {
       active,
       pending,
+      previewEntries,
+      waiting,
       rowReasons,
       changedRows,
       invalidRow,
@@ -197,9 +243,29 @@ export function createBatchEdit(react, createPortal) {
         setActive(true);
       },
       stage: (id, entry) => {
-        setPending((previous) => ({ ...previous, [id]: entry }));
+        setPending((previous) => {
+          const original = previous[id];
+          return {
+            ...previous,
+            [id]: original
+              ? {
+                  ...entry,
+                  meta: original.meta.kind === 'shipment' ? original.meta : entry.meta,
+                  originalText: original.originalText,
+                  originalValue: original.originalValue,
+                }
+              : entry,
+          };
+        });
         setError('');
       },
+      discardUnchanged: (id) =>
+        setPending((previous) => {
+          if (!previous[id] || changedDemandField(previous[id])) return previous;
+          const next = { ...previous };
+          delete next[id];
+          return next;
+        }),
       replace: (entries) => {
         setPending(entries);
         setError('');
@@ -208,6 +274,7 @@ export function createBatchEdit(react, createPortal) {
       keyDown: (event) => {
         if (
           !active ||
+          saving.current ||
           event.isComposing ||
           event.nativeEvent?.isComposing ||
           event.target.closest('dialog')
@@ -240,10 +307,24 @@ export function createBatchEdit(react, createPortal) {
               h(
                 'span',
                 { className: 'mps-edit-notice', role: 'status' },
-                batch.pendingCount ? `待保存 ${batch.pendingCount} 项` : '有未保存调整',
+                batch.pendingCount
+                  ? `预览 · 待保存 ${batch.pendingCount} 项`
+                  : '预览 · 有未保存调整',
               ),
-            h('button', { className: 'dc-primary', onClick: batch.save }, '保存调整'),
-            h('button', { onClick: batch.cancel, title: '放弃本次调整，恢复已保存值' }, '取消'),
+            h(
+              'button',
+              { className: 'dc-primary', disabled: batch.waiting, onClick: batch.save },
+              batch.waiting ? '保存中…' : '保存调整',
+            ),
+            h(
+              'button',
+              {
+                disabled: batch.waiting,
+                onClick: batch.cancel,
+                title: '放弃本次调整，恢复已保存值',
+              },
+              '取消',
+            ),
             batch.cancelPending &&
               h(
                 'div',
@@ -324,44 +405,61 @@ export function createBatchEdit(react, createPortal) {
             content,
           );
     }
-    return h('input', {
-      ref: (element) => {
-        if (element) batch.fields.current.set(id, element);
-        else batch.fields.current.delete(id);
-      },
-      className: 'mps-batch-input',
-      'aria-label': label,
-      title,
-      type: 'text',
-      inputMode: textual ? undefined : integer ? 'numeric' : 'decimal',
-      value: onStage ? text : (batch.pending[id]?.text ?? text),
-      placeholder,
-      onChange: (event) => {
-        if (onStage) {
-          batch.clearError();
-          onStage(event.target.value);
-        } else
-          batch.stage(id, {
-            text: event.target.value,
-            originalText: text,
-            originalValue: value,
-            label,
-            meta,
-            min,
-            max,
-            integer,
-            required,
-            textual,
-          });
-      },
-      onDoubleClick: onExplain,
-      onKeyDown: (event) => {
-        if (event.altKey && event.key === 'Enter' && onExplain) {
-          event.preventDefault();
-          onExplain();
-        }
-      },
-    });
+    const pending = batch.pending[id];
+    const staged = pending && (textual || changedDemandField(pending));
+    return h(
+      react.Fragment,
+      null,
+      h('input', {
+        ref: (element) => {
+          if (element) batch.fields.current.set(id, element);
+          else batch.fields.current.delete(id);
+        },
+        className: 'mps-batch-input',
+        readOnly: batch.waiting,
+        'aria-label': label,
+        title,
+        type: 'text',
+        inputMode: textual ? undefined : integer ? 'numeric' : 'decimal',
+        value: onStage || !pending ? text : pending.text,
+        onBlur: () => {
+          if (pending && !changedDemandField(pending)) batch.discardUnchanged(id);
+        },
+        placeholder,
+        onChange: (event) => {
+          if (onStage) {
+            batch.clearError();
+            onStage(event.target.value);
+          } else
+            batch.stage(id, {
+              text: event.target.value,
+              originalText: text,
+              originalValue: value,
+              label,
+              meta,
+              min,
+              max,
+              integer,
+              required,
+              textual,
+            });
+        },
+        onDoubleClick: onExplain,
+        onKeyDown: (event) => {
+          if (event.altKey && event.key === 'Enter' && onExplain) {
+            event.preventDefault();
+            onExplain();
+          }
+        },
+      }),
+      staged &&
+        !textual &&
+        batch.previewEntries &&
+        value != null &&
+        (!pending.text.trim() ||
+          (Number(pending.text) !== value && Number(pending.text) !== Number(text))) &&
+        h('small', { className: 'dc-card-note' }, `联动值 ${format(value)}`),
+    );
   }
   return { useBatchEdit, Actions, Field };
 }

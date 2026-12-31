@@ -22,7 +22,21 @@ export function createPageViewState(page) {
   let evaluationStorage = false;
   let nextRequest = 0;
   const pendingEvaluations = new Map();
+  let draftSave;
+  const finishDraftSave = (error) => {
+    const pending = draftSave;
+    if (!pending) return;
+    draftSave = undefined;
+    clearTimeout(pending.timer);
+    if (error) pending.reject(error);
+    else {
+      binding.draftReceipt = pending.id;
+      state = { ...state, localDrafts: pending.localDrafts };
+      pending.resolve();
+    }
+  };
   const releaseEvaluations = () => {
+    finishDraftSave(Error('页面连接已切换，请核对本地版本。'));
     for (const { reject } of pendingEvaluations.values())
       reject(new DOMException('页面连接已切换', 'AbortError'));
     pendingEvaluations.clear();
@@ -30,7 +44,7 @@ export function createPageViewState(page) {
   const listeners = new Set();
   const releasedChannels = new Set();
   const send = () => {
-    if (binding)
+    if (binding && !draftSave)
       window.parent.postMessage(
         { protocol: PROTOCOL, type: 'save', page, version: 1, ...binding, state },
         '*',
@@ -60,6 +74,29 @@ export function createPageViewState(page) {
         if (value.error) pending.reject(Error('本地评估结果不可用'));
         else pending.resolve(value.value);
       }
+      return;
+    }
+    if (
+      value.type === 'draft-saved' ||
+      (value.type === 'rejected' && value.draftRequest !== undefined)
+    ) {
+      if (
+        !binding ||
+        binding.channel !== value.channel ||
+        binding.generation !== value.generation ||
+        !draftSave ||
+        draftSave.id !== value.draftRequest
+      )
+        return;
+      finishDraftSave(
+        value.type === 'draft-saved'
+          ? null
+          : Error(
+              value.error === 'MPS_DRAFT_CONFLICT'
+                ? '该版本已在其他页面更新，请核对后重新打开。'
+                : '工作台未能保存本地草稿，调整已保留，请重试。',
+            ),
+      );
       return;
     }
     if (value.type === 'rejected') {
@@ -93,6 +130,8 @@ export function createPageViewState(page) {
     if (binding?.channel !== value.channel || binding.generation !== value.generation)
       releaseEvaluations();
     binding = { channel: value.channel, generation: value.generation };
+    if (page === 'plan-category-production' && Number.isSafeInteger(value.draftReceipt))
+      binding.draftReceipt = value.draftReceipt;
     evaluationStorage = value.evaluationStorage === true;
     state = dirty ? { ...value.state, ...state } : { ...value.state, version: 1 };
     dirty = false;
@@ -114,6 +153,35 @@ export function createPageViewState(page) {
   ready();
   return {
     get: () => state,
+    commitMpsDrafts: (localDrafts) =>
+      new Promise((resolve, reject) => {
+        if (!binding || page !== 'plan-category-production' || !evaluationStorage || draftSave) {
+          reject(Error('本地版本尚未就绪，请稍后再保存。'));
+          return;
+        }
+        const id = ++nextRequest;
+        const timer = setTimeout(
+          () => finishDraftSave(Error('未收到保存结果，请核对本地版本后再试。')),
+          10000,
+        );
+        draftSave = { id, localDrafts, timer, resolve, reject };
+        try {
+          window.parent.postMessage(
+            {
+              protocol: PROTOCOL,
+              type: 'save',
+              page,
+              version: 1,
+              ...binding,
+              draftRequest: id,
+              state: { ...state, localDrafts },
+            },
+            '*',
+          );
+        } catch {
+          finishDraftSave(Error('保存请求失败，调整已保留，请重试。'));
+        }
+      }),
     hasEvaluationStorage: () => evaluationStorage,
     evaluationRequest: (request) =>
       new Promise((resolve, reject) => {

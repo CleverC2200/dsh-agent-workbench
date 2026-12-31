@@ -142,8 +142,14 @@ test('全国视角逐层汇总大类、物料组和SKU，不重复累计多月�
   await expect(category).toHaveAttribute('aria-expanded', 'false');
   await category.press('Enter');
   const group = table.getByRole('button', { name: '全国 物料组 · G1 物料组甲', exact: true });
-  await expect(group).toHaveAttribute('aria-expanded', 'false');
-  await group.click();
+  await expect(group).toHaveAttribute('aria-expanded', 'true');
+  await expect(table.locator('.wf-demand-level-3 .mps-product-field')).toHaveText([
+    '汤圆',
+    'G1',
+    '物料组甲',
+    'A',
+    '产品甲',
+  ]);
   await expect(table.getByText('SKU · A 产品甲', { exact: true })).toHaveCount(1);
   for (const name of ['大类 · 汤圆', '物料组 · G1 物料组甲', 'SKU · A 产品甲']) {
     const row = table.getByRole('row').filter({ has: frame.getByText(name, { exact: true }) });
@@ -185,6 +191,9 @@ test('基地SKU修正后父级读取有效数量，全国汇总与明细下载�
   await expect(category).toHaveAttribute('aria-expanded', 'false');
   await expect(group).toHaveCount(0);
   await category.press('Enter');
+  await expect(group).toHaveAttribute('aria-expanded', 'true');
+  await expect(sku).toBeVisible();
+  await group.press('Enter');
   await expect(group).toHaveAttribute('aria-expanded', 'false');
   await expect(sku).toHaveCount(0);
   await group.press('Enter');
@@ -194,6 +203,9 @@ test('基地SKU修正后父级读取有效数量，全国汇总与明细下载�
   await view.getByLabel(`汤圆 G1 A 郑州 ${month} 需求数量`, { exact: true }).fill('50');
   await selectAdjustmentReason(frame, '基地SKU数量复核');
   await saveAdjustment(frame);
+  await expect(
+    frame.locator('.dc-adjustment-actions').getByRole('button', { name: '调整', exact: true }),
+  ).toBeVisible();
   const demandCell = async (name, expected) => {
     const row = table
       .getByRole('row')
@@ -212,7 +224,6 @@ test('基地SKU修正后父级读取有效数量，全国汇总与明细下载�
   await frame.getByLabel('需求层级视角', { exact: true }).selectOption('national');
   await table.getByRole('button', { name: '全国', exact: true }).click();
   await table.getByRole('button', { name: '全国 大类 · 汤圆', exact: true }).press('Enter');
-  await table.getByRole('button', { name: '全国 物料组 · G1 物料组甲', exact: true }).click();
   await demandCell('SKU · A 产品甲', '90');
   await demandCell('物料组 · G1 物料组甲', '90');
   await demandCell('大类 · 汤圆', '90');

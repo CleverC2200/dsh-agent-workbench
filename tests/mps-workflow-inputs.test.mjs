@@ -2549,3 +2549,55 @@ test('历史窗口共用月份只用首个完整来源计算，导出保留不�
   );
   assert.deepEqual(input.readSourceRows(), read);
 });
+
+test('第四步仅取最新系列前缀，OEM和ODM重叠、另有自产的OEM系列都不自动转单', () => {
+  const data = workflowPerformanceInput(6);
+  data.draft.resources = [];
+  data.draft.resourceAssignments = [];
+  const capacities = [
+    { belong_base: '甲', workshop: '代工车间', tunnel_no: '1', material_code: '1' },
+    { belong_base: 'ODM', workshop: 'ODM代工', tunnel_no: 'ODM', material_code: '2' },
+    { belong_base: '濮阳', workshop: '代工车间', tunnel_no: '1', material_code: '5' },
+  ];
+  const transfers = ['自产+OEM汤圆', 'OEM烧麦（自产）', 'OEM虾滑', 'OEM小饺', '普通', '普通'].map(
+    (series, i) => ({
+      stat_period: '2026-12-30',
+      material_code: String(i),
+      series,
+      target_base: '甲',
+      transfer_tag: i === 2 ? 'ODM代工品' : '自产品',
+    }),
+  );
+  transfers.push(
+    { ...transfers[4], stat_period: '2026-11-30', series: '自产+OEM旧标识' },
+    { ...transfers[0], target_base: '乙' },
+  );
+  const relations = { sources: { sku_capacity: capacities, transfers, tunnels: [] } };
+  const sources = buildPlanSources(data.draft, relations);
+  assert.deepEqual(
+    sources.oemSources.map((row) => [row.code, row.kind]),
+    [
+      ['0', 'dual'],
+      ['1', 'pending'],
+      ['2', 'pending'],
+      ['3', 'oem'],
+    ],
+  );
+  assert.equal(sources.metadata.oemSourcePeriod, '2026-12-30');
+  const { plan } = buildMpsWorkflow(data.draft, relations, data.shipment, data.evaluation);
+  const rows = plan.rows.filter((r) => r.month === data.draft.month);
+  assert.equal(rows.find((r) => r.code === '0').oemRequest, null);
+  assert.match(rows.find((r) => r.code === '2').oemReason, /重叠/);
+  assert.ok(!plan.odmArrivals.some((r) => r.code === '2'));
+  const later = plan.rows.find((r) => r.code === '3' && r.month === '2027-01');
+  assert.equal(later.oemRequest, null);
+  assert.match(later.oemReason, /不跨月/);
+  const only = rows.find((r) => r.code === '3');
+  assert.ok(only.oemRequest > 0);
+  assert.equal(only.oemRequest, only.unfulfilled);
+  assert.equal(only.mainPlan, 0);
+  assert.equal(only.odmArrival, 0);
+  const own = plan.capacityReport.productDetails.find((r) => r.code === '3');
+  assert.equal(own.oemDemand, only.demand);
+  assert.equal(own.demand, 0);
+});

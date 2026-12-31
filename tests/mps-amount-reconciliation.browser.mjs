@@ -518,3 +518,47 @@ test('全部计价后仍解释缺基地零金额，通过工作簿定位且筛�
   await expect(amounts).toContainText('1条源金额无法归属当前筛选范围');
   await expect(amounts).toContainText('-60.00');
 });
+
+test('对比四列恰有两项超过十万，筛选小额 SKU 仍与两张预算表统一万元', async (t) => {
+  const { frame, amounts } = await setup(t, {
+    'products.prices': ['A', 'B'].map((material_code) => ({ material_code, cif_price: '0.01' })),
+    'facts.report-amounts': [
+      { belong_base: '郑州', material_code: 'A', ycplanamount: '14', monthamount: '14' },
+      { belong_base: '郑州', material_code: 'B', ycplanamount: '0.5', monthamount: '0.5' },
+    ],
+  });
+  await expect(amounts).toContainText('单位：万元');
+  await frame.getByLabel('搜索当前步骤').fill('产品B');
+  const total = amounts.getByRole('row').filter({ hasText: '当前范围' }).first();
+  await expect(total.getByRole('cell').filter({ hasText: /^0\.50$/ })).toHaveCount(2);
+  await expect(total).toContainText('-0.10');
+  await expect(amounts).toContainText('单位：万元');
+  for (const name of ['大类需求总表', '加工后的需求明细']) {
+    await expect(frame.getByRole('table', { name, exact: true })).toContainText(
+      '销售月度预算（万元）',
+    );
+  }
+});
+
+test('对比金额未达阈值整页元，原下载仍按万元', async (t) => {
+  const { page, amounts } = await setup(t, {
+    'products.prices': ['A', 'B'].map((material_code) => ({ material_code, cif_price: '0.01' })),
+    'facts.report-amounts': ['A', 'B'].map((material_code) => ({
+      belong_base: '郑州',
+      material_code,
+      ycplanamount: '5',
+      monthamount: '0.5',
+    })),
+  });
+  await expect(amounts).toContainText('单位：元。');
+  const total = amounts.getByRole('row').filter({ hasText: '全国合计' }).first();
+  await expect(total).toContainText('100000.00');
+  await expect(total).toContainText('10000.00');
+  const pending = page.waitForEvent('download');
+  await amounts.getByRole('button', { name: '下载金额对比', exact: true }).click();
+  const book = XLSX.read(await readFile(await (await pending).path()), { type: 'buffer' });
+  const [row] = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
+  assert.equal(row.金额单位, '万元');
+  assert.equal(Number(row.月初计划金额), 10);
+  assert.equal(Number(row.最终计划金额), 1);
+});

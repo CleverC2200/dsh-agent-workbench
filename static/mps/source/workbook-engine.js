@@ -18,17 +18,22 @@ export async function runWorkbookTask(operation, payload, { onProgress = () => {
 
 function writeWorkbook(tables, onProgress) {
   const book = XLSX.utils.book_new();
-  for (const { name, columns, rows, textColumns } of tables) {
+  for (const { name, columns, rows, textColumns, percentageRows, widths } of tables) {
     const sheet = XLSX.utils.aoa_to_sheet(
       [
         columns,
         ...rows.map((row) =>
-          columns.map((column, index) => (Array.isArray(row) ? row[index] : row[column]) ?? ''),
+          columns.map(
+            (column, index) =>
+              (Array.isArray(row) ? row[index] : row[column]) ?? (percentageRows ? null : ''),
+          ),
         ),
       ],
       { dense: true },
     );
-    sheet['!cols'] = columns.map((column) => ({ wch: column.includes('名称') ? 36 : 18 }));
+    sheet['!cols'] = columns.map((column) => ({
+      wch: widths?.[column] ?? (column.includes('名称') ? 36 : 18),
+    }));
     columns.forEach((column, index) => {
       const format = textColumns?.includes(column)
         ? '@'
@@ -43,6 +48,11 @@ function writeWorkbook(tables, onProgress) {
         if (cell && (format === '@' || cell.t === 'n')) cell.z = format;
       });
     });
+    for (const index of percentageRows ?? []) {
+      for (const cell of sheet['!data'][index + 1]) {
+        if (cell?.t === 'n') cell.z = '0.0%';
+      }
+    }
     XLSX.utils.book_append_sheet(book, sheet, name);
   }
   onProgress('写出Excel');
@@ -52,10 +62,15 @@ function writeWorkbook(tables, onProgress) {
   for (const path of zip.FullPaths.filter((path) => /\/worksheets\/sheet\d+\.xml$/.test(path))) {
     const entry = XLSX.CFB.find(zip, path);
     const xml = new TextDecoder().decode(entry.content);
+    const index = Number(/sheet(\d+)\.xml$/.exec(path)[1]) - 1;
+    const freeze = tables[index].frozenColumns;
+    const pane = freeze
+      ? `xSplit="${freeze}" ySplit="1" topLeftCell="${XLSX.utils.encode_col(freeze)}2" activePane="bottomRight"`
+      : 'ySplit="1" topLeftCell="A2" activePane="bottomLeft"';
     entry.content = new TextEncoder().encode(
       xml.replace(
         /<sheetViews>[\s\S]*?<\/sheetViews>/,
-        '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>',
+        `<sheetViews><sheetView workbookViewId="0"><pane ${pane} state="frozen"/></sheetView></sheetViews>`,
       ),
     );
     entry.size = entry.content.length;

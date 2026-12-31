@@ -238,7 +238,7 @@ async function checkSummary(t, missingShare, noBasis = false) {
   const summary = frame.getByRole('table', { name: '大类需求总表', exact: true });
   await expect(summary.getByRole('columnheader')).toHaveText([
     '大类',
-    '26-11 销售月度预算（万元）',
+    '26-11 销售月度预算（元）',
     '26-11 销售月度预算达成率',
     '26-11 预估发货',
     '26-12 销售提报总量',
@@ -298,7 +298,10 @@ async function checkSummary(t, missingShare, noBasis = false) {
   );
   assert.deepEqual(
     summaryHeader.slice(1, 22),
-    await summary.getByRole('columnheader').allTextContents(),
+    (await summary.getByRole('columnheader').allTextContents()).with(
+      1,
+      '26-11 销售月度预算（万元）',
+    ),
   );
   assert.doesNotMatch(summaryHeader.join(' '), /M\+\d/);
   assert.deepEqual(summaryHeader.slice(-6), [
@@ -361,6 +364,58 @@ async function checkSummary(t, missingShare, noBasis = false) {
   await frame.getByRole('button', { name: '执行评估', exact: true }).click();
   await expect(frame.getByRole('button', { name: '重新评估', exact: true })).toBeEnabled();
   await frame.locator('.ap-page-tab').filter({ hasText: '产销存报告' }).click();
+  await frame.getByRole('button', { name: '分厂计划', exact: true }).click();
+  const plantSummary = frame.getByRole('table', { name: '全国计划总量' });
+  await expect(plantSummary.locator('tbody tr')).toHaveCount(3);
+  const plantDetail = frame.getByRole('table', { name: '分厂计划明细' });
+  await expect(plantDetail).toContainText('产品系列');
+  await expect(plantDetail).toContainText('第一周日均');
+  const checkWidth = async () => {
+    const area = frame.getByRole('region', { name: '分厂计划明细滚动区' });
+    await area.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() =>
+        area.evaluate((node) => {
+          node.scrollLeft = node.scrollWidth;
+          const card = node.closest('.dc-card');
+          return node.scrollLeft > 0 && card.scrollWidth <= card.clientWidth + 1;
+        }),
+      )
+      .toBe(true);
+    await area.evaluate((node) => {
+      node.scrollLeft = 0;
+    });
+  };
+  await page.getByRole('button', { name: '中间区域最大，隐藏会话区' }).click();
+  await checkWidth();
+  await page.getByRole('button', { name: '同时显示中间区域和会话区' }).click();
+  const root = page.locator('#root');
+  const oldWidth = await root.evaluate((node) => node.style.width);
+  await root.evaluate((node) => {
+    node.style.width = '900px';
+  });
+  await checkWidth();
+  if (process.env.MPS_FACTORY_PROOF) {
+    await plantDetail.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.MPS_FACTORY_PROOF });
+  }
+  await root.evaluate((node, width) => {
+    node.style.width = width;
+  }, oldWidth);
+  const factoryExport = page.waitForEvent('download');
+  await frame.getByRole('button', { name: '下载分厂计划', exact: true }).click();
+  const workbook = XLSX.read(await readFile(await (await factoryExport).path()));
+  assert.ok(workbook.SheetNames.includes('分厂计划明细'));
+  const factoryRows = XLSX.utils.sheet_to_json(workbook.Sheets['分厂计划明细']);
+  assert.ok(
+    factoryRows.length > 0 &&
+      factoryRows.every(
+        (x) =>
+          Object.hasOwn(x, '第四周日均计划') &&
+          (x.待补记录 ? x.第四周日均计划 === '待补' : x.第四周日均计划 === x['月计划（件）'] / 28),
+      ),
+  );
+  await frame.getByRole('button', { name: '产销存汇总', exact: true }).click();
   const reportDownload = page.waitForEvent('download');
   await frame.getByRole('button', { name: '下载产销存分层汇总及明细', exact: true }).click();
   const reportCsv = await mpsDownloadText(await (await reportDownload).path());

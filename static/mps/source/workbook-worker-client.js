@@ -55,12 +55,17 @@ export function runWorkbookTask(operation, payload, { signal, onProgress = () =>
         const header =
           operation === 'annual'
             ? [[], ...payload.slice(1)]
-            : tables.map(({ name, columns, textColumns }) => ({
-                name,
-                columns,
-                textColumns,
-                rows: [],
-              }));
+            : tables.map(
+                ({ name, columns, textColumns, percentageRows, widths, frozenColumns }) => ({
+                  name,
+                  columns,
+                  textColumns,
+                  percentageRows,
+                  widths,
+                  frozenColumns,
+                  rows: [],
+                }),
+              );
         await send({ type: 'init', operation, payload: header });
         const total = tables.reduce((sum, table) => sum + table.rows.length, 0);
         let completed = 0;
