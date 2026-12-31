@@ -412,7 +412,8 @@ async function checkSummary(t, missingShare, noBasis = false) {
       factoryRows.every(
         (x) =>
           Object.hasOwn(x, '第四周日均计划') &&
-          (x.待补记录 ? x.第四周日均计划 === '待补' : x.第四周日均计划 === x['月计划（件）'] / 28),
+          x.第四周日均计划 === x.日均计划 &&
+          x.日均计划 === (x.生产天数 > 0 && !x.待补记录 ? x['月计划（件）'] / x.生产天数 : '待补'),
       ),
   );
   await frame.getByRole('button', { name: '产销存汇总', exact: true }).click();

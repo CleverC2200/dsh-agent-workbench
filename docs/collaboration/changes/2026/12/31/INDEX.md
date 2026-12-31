@@ -7,3 +7,4 @@
 | CHANGE-20261231-mps-workbench | MPS | 待发布 | [主生产计划配套更新 · 0.1.321](CHANGE-20261231-mps-workbench.md) |
 | CHANGE-20261231-order-notices-w | 订单工作台 | 待发布 | [订单六指标趋势与预警卡片分组 · 0.1.322](CHANGE-20261231-order-notices-w.md) |
 | CHANGE-20261231-national-turn-w | 基地库存 | 待发布 | [全国回顾与目标周转对齐目标库存表 · 0.1.323](CHANGE-20261231-national-turn-w.md) |
+| CHANGE-20261231-mps-demand-days-w | MPS | 待发布 | [分厂计划按需求分配天数计算日均 · 0.1.324](CHANGE-20261231-mps-demand-days-w.md) |
