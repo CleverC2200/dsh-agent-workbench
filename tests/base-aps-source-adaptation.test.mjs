@@ -289,6 +289,7 @@ function install(t) {
           transfer_daily_outbound: 12,
           review_turn_inventory: present ? 100 : null,
           review_turn_daily: present ? 3 : null,
+          national_ship_daily: present ? 5 : null,
           stock_avg_30d_sale_valid: 3,
           stock_avg_30d_sale_valid_count: 1,
           over60_valid: 8,
@@ -940,7 +941,8 @@ test('forecast, historical and target turnover use their own valid cohorts', asy
           transfer_outbound_count: 1,
           transfer_daily_outbound: 20,
           review_turn_inventory: 150,
-          review_turn_daily: 30,
+          review_turn_daily: 7,
+          national_ship_daily: 30,
         },
       ],
     };

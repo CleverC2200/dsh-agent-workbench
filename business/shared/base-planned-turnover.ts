@@ -36,9 +36,23 @@ export function plannedTurnover(
   )
     ? sum('review_turn_daily')
     : null;
+  const nationalDaily =
+    planned > 0 &&
+    rows.every((row) => {
+      if (!quantity(row.forecast_plan_count)) return true;
+      const daily = row.national_ship_daily;
+      return (
+        daily != null &&
+        String(daily).trim() !== '' &&
+        Number.isFinite(Number(daily)) &&
+        Number(daily) >= 0
+      );
+    })
+      ? sum('national_ship_daily')
+      : null;
   const nationalOutbound =
-    days > 0 && planned > 0 && salesCovered === planned && shipmentDaily !== null
-      ? (sum('sales_plan_qty') / days + shipmentDaily) / 2
+    days > 0 && planned > 0 && salesCovered === planned && nationalDaily !== null
+      ? (sum('sales_plan_qty') / days + nationalDaily) / 2
       : null;
   const transferOutbound =
     planned > 0 &&
@@ -55,7 +69,7 @@ export function plannedTurnover(
     ? transferOutbound === null
       ? null
       : 2 * transferOutbound - sum('daily_demand')
-    : shipmentDaily;
+    : nationalDaily;
   return {
     shipmentDaily,
     reviewDaily,
