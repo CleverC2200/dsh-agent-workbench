@@ -9,3 +9,4 @@
 | CHANGE-20261231-national-turn-w | 基地库存 | 待发布 | [全国回顾与目标周转对齐目标库存表 · 0.1.323](CHANGE-20261231-national-turn-w.md) |
 | CHANGE-20261231-mps-demand-days-w | MPS | 待发布 | [分厂计划按需求分配天数计算日均 · 0.1.324](CHANGE-20261231-mps-demand-days-w.md) |
 | CHANGE-20261231-qll-scope-stock-w | 全链库存 | 待发布 | [统一全链库存明细与分页口径 · 0.1.325](CHANGE-20261231-qll-scope-stock-w.md) |
+| CHANGE-20261231-mps-external-hierarchy-w | MPS | 待发布 | [MPS 外供需求与单品层级修正 · 0.1.326](CHANGE-20261231-mps-external-hierarchy-w.md) |

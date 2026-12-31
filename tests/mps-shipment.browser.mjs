@@ -1539,11 +1539,7 @@ test('V6 发货人工导入独立于原始输入，采用导入、偏差分档�
   const { page, frame, table } = await shipment(t);
   await upload(frame, ['2026-09,西南,V6,测试品,汤圆,系列,组,100,0,0,10,1000,0,0,10']);
   await frame.getByLabel('搜索发货单品').fill('V6');
-  const headers = await table
-    .locator('thead tr')
-    .last()
-    .locator('th:not(.mps-product-field)')
-    .allTextContents();
+  const headers = await table.locator('thead tr').last().locator('th').allTextContents();
   assert.deepEqual(
     headers.map((v) => v.replaceAll('（可改）', '')),
     [
@@ -1850,9 +1846,7 @@ test('月结后的第三步使用已有实际发货合计，预估缺项也保�
   await expect(
     table.getByRole('columnheader', { name: '26-11 实际发货合计', exact: true }),
   ).toBeVisible();
-  await expect(
-    table.locator('tbody tr').first().locator('td:not(.mps-product-field)').nth(2),
-  ).toHaveText('100');
+  await expect(table.locator('tbody tr').first().locator('td').nth(2)).toHaveText('100');
   const pending = page.waitForEvent('download');
   await frame.getByRole('button', { name: '下载当前范围需求', exact: true }).click();
   const csv = await mpsDownloadText(await (await pending).path());
@@ -1873,7 +1867,5 @@ test('发货期间进行中第三步列名包含月份并采用整月预估', as
   await expect(
     table.getByRole('columnheader', { name: '26-11 预估发货（可调整）', exact: true }),
   ).toBeVisible();
-  await expect(
-    table.locator('tbody tr').first().locator('td:not(.mps-product-field)').nth(2),
-  ).toHaveText('300');
+  await expect(table.locator('tbody tr').first().locator('td').nth(2)).toHaveText('300');
 });

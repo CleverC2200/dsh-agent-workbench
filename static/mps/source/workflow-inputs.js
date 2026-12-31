@@ -853,6 +853,11 @@ function prepareWorkflow(draft, relations, shipmentSnapshot, evaluation, categor
         plan,
         annual ? { ...annual, unitWeightGaps: annualWeights.issues } : undefined,
       );
+      plan.capacityReport.oemSource = {
+        catalogMonth: planSources.oemCatalogMonth,
+        period: planSources.metadata.oemSourcePeriod,
+        products: planSources.oemSources.length,
+      };
       plan.capacityReport.scopeStatus = scopeStatus;
       plan.capacityReport.excludedShipmentCount = excludedShipments.length;
       plan.capacityLineDetails = planSources.resources.map((resource) => {

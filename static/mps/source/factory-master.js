@@ -1,3 +1,4 @@
+import { oemSeries, oemCapacity } from './oem-sources.js';
 import { canonicalBaseName, latestTransferSnapshot, physicalTunnelKey } from './relations.js';
 
 const codeOf = (row) => (typeof row.material_code === 'string' ? row.material_code.trim() : '');
@@ -43,17 +44,17 @@ export function factoryMaster(month, sources) {
     if (!code) continue;
     const routes = transfers.get(code) ?? [];
     const capacity = lines.get(code) ?? [];
-    const oem = routes.filter((r) => /OEM/i.test(r.series));
-    if (!oem.length && !products.some(odm) && !routes.some(odm) && !capacity.some(externalUnit))
-      continue;
-    const issue = oem.length
-      ? oem.some((r) => r.series.includes('自产'))
+    const kinds = routes.map(oemSeries);
+    const oem = kinds.includes('oem') || kinds.includes('dual') || capacity.some(oemCapacity);
+    if (!oem && !products.some(odm) && !routes.some(odm) && !capacity.some(externalUnit)) continue;
+    const issue = oem
+      ? kinds.includes('dual')
         ? '自产与 OEM 拆分待补'
         : '系列含 OEM，独立标识待补'
       : checkOdm(products, routes, capacity, units);
     items.push({
       code,
-      kind: oem.length ? 'OEM' : 'ODM',
+      kind: oem ? 'OEM' : 'ODM',
       bases: [...new Set(products.map(baseOf))],
       factory: issue ? null : capacity[0].workshop,
       issue,

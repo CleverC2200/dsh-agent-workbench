@@ -810,7 +810,7 @@
   --wf-demand-identity-width: 208px;
   --wf-demand-metric-width: 104px;
   min-width: calc(
-    var(--wf-demand-identity-width) + var(--wf-demand-reason-width, 0px) + var(--wf-product-width) +
+    var(--wf-demand-identity-width) + var(--wf-demand-reason-width, 0px) +
       var(--wf-demand-metric-width) * var(--wf-demand-metric-columns)
   );
   table-layout: fixed;
@@ -857,11 +857,13 @@
   padding-inline-start: calc(var(--wf-demand-depth) * var(--wf-demand-indent, 16px));
 }
 .wf-page .wf-processed-table .wf-demand-leaf {
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0 6px;
+  display: block;
+}
+.wf-demand-leaf .mps-sku-tag {
+  margin-inline-end: 6px;
 }
 .wf-page .wf-processed-table .wf-demand-explain {
+  margin-inline-start: 6px;
   min-width: 0;
   min-height: 0;
   height: auto;
@@ -885,7 +887,7 @@
 }
 @container mps-board (min-width: 760px) {
   .wf-page .wf-processed-table {
-    --wf-demand-identity-width: 248px;
+    --wf-demand-identity-width: clamp(248px, 24cqi, 296px);
   }
 }
 @container mps-board (max-width: 680px) {
@@ -1056,11 +1058,6 @@
   white-space: nowrap;
   overflow-wrap: normal;
   vertical-align: top;
-}
-.ap-app :is(.wf-processed-table, .sp-table) tr > .mps-product-field {
-  text-align: start;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 .wf-page .wf-processed-table :is(.wf-source-value, .wf-demand-reference) {
   grid-template-columns: minmax(0, 1fr);
@@ -1491,4 +1488,25 @@
 .wf-demand-scrollbar input:active::-webkit-slider-thumb {
   cursor: grabbing;
   background: var(--workbench-body);
+}
+
+.ap-app .wf-page tr > td.wf-oem-status {
+  text-align: start;
+  white-space: normal;
+  color: var(--workbench-body);
+}
+
+.ap-app .wf-page table[aria-label='设备范围明细'] > tfoot > tr > th[colspan='3'] {
+  position: sticky;
+  inset-block-start: auto;
+  inset-inline-start: 0;
+  background: var(--workbench-surface);
+  z-index: 2;
+}
+
+.ap-app .wf-page table[aria-label='设备范围明细'] > tfoot > tr > td:nth-child(-n + 3) {
+  position: static;
+  inline-size: auto;
+  max-inline-size: none;
+  box-shadow: none;
 }

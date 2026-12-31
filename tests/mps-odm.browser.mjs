@@ -88,9 +88,13 @@ test('第6步各产能表与下载把ODM需求单独汇总于表尾，收货与�
     ['全年月度隧道利用率矩阵', 25, '155'],
   ]) {
     const table = page.getByRole('table', { name, exact: true });
-    const footer = table.locator('tfoot tr');
+    const footer = table.locator('tfoot tr').first();
     await expect(footer.getByRole('rowheader', { name: 'ODM外部供应' })).toBeVisible();
-    const cells = await footer.locator('th, td').allTextContents();
+    const cells = await footer
+      .locator('th, td')
+      .evaluateAll((items) =>
+        items.flatMap((item) => [item.textContent, ...Array(item.colSpan - 1).fill('')]),
+      );
     if (name === '基地需求与月总产能') {
       assert.equal(cells[demandColumn], '200 吨 · 200 件');
     } else {
@@ -129,7 +133,9 @@ test('第6步各产能表与下载把ODM需求单独汇总于表尾，收货与�
     ['产品占用', '名称'],
     ['设备范围', '基地'],
   ]) {
-    const summary = XLSX.utils.sheet_to_json(scopeBook.Sheets[sheet], { defval: '' }).at(-1);
+    const summary = XLSX.utils
+      .sheet_to_json(scopeBook.Sheets[sheet], { defval: '' })
+      .find((row) => row[label] === 'ODM外部供应');
     assert.equal(summary[label], 'ODM外部供应');
     assert.equal(summary.总需求吨数, 200);
     assert.equal(summary.隧道利用率, '');

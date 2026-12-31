@@ -167,7 +167,7 @@ test('当月 ODM 按第三步最终需求合计，重复来源不重计，二三
     totals.map((r) => r['ODM 试算（件）']),
     [120, '待补', '待补'],
   );
-  assert.equal(totals[0]['OEM 计划（件）'], '待补');
+  assert.equal(totals[0]['转OEM净需求（件）'], '待补');
   assert.ok(totals[1].代工依据.includes('复算'));
   assert.equal(factoryMaster('2027-02', catalog), null);
   const selected = factoryPlan(rows, [rows[1]], null, master);
@@ -294,4 +294,60 @@ test('同隧道零需求系列缺日产能时，保留可核对的生产天数�
   assert.equal(noRate['月产能弹性（件）'], '待补');
   assert.equal(fields([first, { ...idle, days: 12 }])[1].rows[0].日均计划, '待补');
   assert.equal(fields([first, { ...idle, products: [{ code: 'a' }] }])[1].rows[0].日均计划, '待补');
+});
+
+test('OEM 按当月需求基地筛选，已知零量、转单待核、缺依据不互换', () => {
+  const all = [
+    { ...row, demand: 100 },
+    { ...row, base: '乙', demand: 10, mainPlan: 10 },
+  ];
+  const details = all.map((r, i) => ({
+    ...r,
+    oemKind: 'dual',
+    oemDemand: i ? 0 : 10,
+    oemDemandTons: i ? 0 : 1,
+    oemRequest: i ? 0 : 10,
+    oemRequestTons: i ? 0 : 1,
+  }));
+  const selected = factorySheets(factoryPlan(all, [all[1]], { productDetails: details }));
+  assert.equal(selected[0].rows[0]['转OEM净需求（件）'], 10);
+  assert.equal(selected[0].rows[0]['已知计划（件）'], 100);
+  const check = (sheets) => sheets.find((s) => s.name === 'OEM需求核对').rows[0];
+  assert.equal(check(selected).状态, '本期无量');
+  assert.equal(check(selected).需求件数, 0);
+  const conflict = details.map((r) => ({
+    ...r,
+    oemKind: 'pending',
+    oemDemand: null,
+    oemDemandTons: null,
+    oemRequest: null,
+    oemRequestTons: null,
+    oemReason: 'OEM与ODM标识重叠',
+  }));
+  const pending = factorySheets(factoryPlan(all, all, { productDetails: conflict }));
+  assert.equal(check(pending).转OEM净需求件数, null);
+  assert.equal(check(pending).来源待核记录, 2);
+  assert.match(check(pending).状态, /冲突/);
+  assert.ok(!pending.some((s) => s.name === 'OEM外部需求明细'));
+});
+
+test('分厂与排产共用明确系列前缀，保留日期粒度、空白和全角加号的输入', async () => {
+  const { buildPlanSources } = await import('../static/mps/source/plan-inputs.js');
+  const sources = {
+    products: [{ ...product, stat_period: '2027-01-01', transfer_tag: '自产品' }],
+    transfers: [
+      {
+        ...product,
+        stat_period: '2026-12-30',
+        transfer_tag: '自产品',
+        series: ' 自产 ＋ oem 汤圆',
+      },
+    ],
+    sku_capacity: [],
+    tunnels: [],
+  };
+  const plan = buildPlanSources({ month }, { sources });
+  assert.equal(plan.oemCatalogMonth, month);
+  assert.equal(plan.oemSources[0].kind, 'dual');
+  assert.equal(factoryMaster(month, sources).items[0].kind, 'OEM');
 });

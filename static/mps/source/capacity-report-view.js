@@ -366,7 +366,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                       : cells.map((cell, position) => h('td', { key: position }, cell)),
                   ),
                 )
-              : !footer &&
+              : (!footer || footer.statusOnly) &&
                   h('tr', null, h('td', { colSpan: columns.length }, '当前范围暂无可评估的产能')),
           ),
           renderTableFooter(h, columns, footer),
@@ -414,15 +414,20 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
           'button',
           {
             className: 'mps-download',
-            disabled: !active || (!exportRows.length && !externalGroups.length),
+            disabled:
+              !active ||
+              (!exportRows.length && !externalGroups.some((group) => group.items.length)),
             onClick: () => {
+              const statusByMonth = new Map();
               const externalRows = [
                 ...Map.groupBy(report.productDetails ?? [], (row) => row.month),
               ].flatMap(([period, items]) =>
                 externalDemandGroups(
                   { ...report, productDetails: items },
                   { ...filters, month: period },
-                ).flatMap(({ label, pieces, tons, items }) => {
+                ).flatMap(({ label, pieces, tons, items, status }) => {
+                  if (status) statusByMonth.set(period, status);
+                  if (!items.length) return [];
                   const common = { 评估版本: draft.name, 结果时间: stamp, 月份: period };
                   const prefix = label === '来源待核' ? '待核' : label.slice(0, 3);
                   return [
@@ -430,6 +435,7 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                       ...common,
                       基地: label,
                       记录类型: '外供汇总',
+                      外供状态: status,
                       总需求件数: pieces.value,
                       [prefix + '需求吨数']: tons.value,
                       ['已知' + prefix + '需求吨数']: tons.value === null ? tons.known : null,
@@ -439,7 +445,10 @@ export function createCapacityReport(react, { Dialog, downloadCsv: downloadRawCs
                   ];
                 }),
               );
-              const rows = [...exportRows, ...externalRows];
+              const rows = [...exportRows, ...externalRows].map((row) => ({
+                ...row,
+                OEM状态: statusByMonth.get(row.月份),
+              }));
               downloadCsv(
                 `${draft.month}-产能评估报告.csv`,
                 [...new Set(rows.flatMap(Object.keys))],

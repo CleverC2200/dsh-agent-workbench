@@ -1,6 +1,7 @@
 import { odmDemandLabel, odmDemandText } from './odm-demand.js';
 
-const labels = [odmDemandLabel, 'OEM外部需求', '来源待核'];
+export const oemLabel = 'OEM外部需求';
+const labels = [odmDemandLabel, oemLabel, '来源待核'];
 const key = (row) => JSON.stringify([row.month, row.base, row.code]);
 
 function sum(rows, field) {
@@ -13,6 +14,30 @@ function sum(rows, field) {
   return { known, missing, value: missing ? null : known };
 }
 
+function oemStatus({ rows, pending, pieces, net, marked, source, conflict, evidence, month }) {
+  if (rows.length) {
+    if (pieces.missing) return pieces.missing === rows.length ? '需求待补' : '部分需求待补';
+    if (pieces.value === 0) {
+      if (net.known > 0) return '产能口径为零，另有净需求';
+      return net.missing ? '产能口径为零，净需求待补' : '本期无量';
+    }
+    return net.missing ? '有需求，净需求待补' : '有需求，供方待确认';
+  }
+  if (pending.length) {
+    if (conflict) return '来源冲突，见来源待核';
+    return pending.every((row) => row.说明 === pending[0].说明)
+      ? pending[0].说明
+      : '多项来源待核，见下方明细';
+  }
+  if (!marked) return '该评估缺少 OEM 结果，请重新评估';
+  if (source) return '当前筛选未命中 OEM 产品';
+  if (evidence?.products > 0) {
+    if (month && evidence.catalogMonth !== month) return '未取得当月 OEM 主数据，请核对第四步';
+    return '第四步已识别 OEM 候选，本次评估无匹配需求记录';
+  }
+  return '未识别 OEM 标识，请核对第四步后重新评估';
+}
+
 export function externalDemandGroups(report, filters = {}, visible) {
   const selected = visible && new Set(visible.map(key));
   const lines = new Map(
@@ -22,12 +47,17 @@ export function externalDemandGroups(report, filters = {}, visible) {
     ]),
   );
   const groups = labels.map((label) => ({ label, items: [] }));
+  let conflict = false;
+  let marked = Boolean(report?.oemSource);
+  let source = false;
+  let inScope = false;
   for (const row of report?.productDetails ?? []) {
-    if (!row.odm && !row.oemKind) continue;
+    if (filters.month && row.month !== filters.month) continue;
+    if (row.oemKind) source = true;
+    if (Object.hasOwn(row, 'oemRequest')) marked = true;
     if (selected && !selected.has(key(row))) continue;
     if (
       (filters.base && row.base !== filters.base) ||
-      (filters.month && row.month !== filters.month) ||
       (filters.category && row.category !== filters.category) ||
       (filters.search &&
         ![row.code, row.name, row.series, row.group].some((value) =>
@@ -40,6 +70,9 @@ export function externalDemandGroups(report, filters = {}, visible) {
         !row.oemReason)
     )
       continue;
+    inScope = true;
+    if (!row.odm && !row.oemKind) continue;
+    if (row.oemKind === 'pending') conflict = true;
     const pending = row.oemKind === 'pending' || row.oemReason;
     const group = groups[pending ? 2 : row.odm ? 0 : 1];
     const pieces = row.odm ? row.demand : row.oemDemand;
@@ -74,9 +107,46 @@ export function externalDemandGroups(report, filters = {}, visible) {
                 : 'OEM需求，供方待核'),
     });
   }
+  if (!inScope && !visible?.length && !source && !report?.oemSource?.products) return [];
   return groups
-    .filter((g) => g.items.length)
-    .map((g) => ({ ...g, pieces: sum(g.items, '需求件数'), tons: sum(g.items, '需求吨数') }));
+    .filter((g) => g.items.length || g.label === oemLabel)
+    .map((g) => {
+      const metric = (field) =>
+        g.items.length ? sum(g.items, field) : { known: 0, value: null, missing: 0 };
+      const pieces = metric('需求件数');
+      const tons = metric('需求吨数');
+      const net = metric('转OEM净需求件数');
+      const netTons = metric('转OEM净需求吨数');
+      const status =
+        g.label === oemLabel
+          ? oemStatus({
+              rows: g.items,
+              pending: groups[2].items,
+              pieces,
+              net,
+              marked,
+              source,
+              conflict,
+              evidence: report?.oemSource,
+              month: filters.month,
+            })
+          : '';
+      return { ...g, pieces, tons, net, netTons, status };
+    });
+}
+
+export function monthlyExternal(report, visible) {
+  const byMonth = Map.groupBy(report?.productDetails ?? [], (r) => r.month);
+  return new Map(
+    [...Map.groupBy(visible, (r) => r.month)].map(([month, rows]) => {
+      const groups = externalDemandGroups(
+        { ...report, productDetails: byMonth.get(month) ?? [] },
+        { month },
+        rows,
+      );
+      return [month, groups];
+    }),
+  );
 }
 
 export function externalDemandIndex(groups) {
@@ -101,21 +171,38 @@ export function externalDemandIndex(groups) {
 }
 
 export function externalDemandSheets(groups) {
-  return groups.map(({ label, items }) => ({
-    name: label + '明细',
-    columns: Object.keys(items[0]),
-    rows: items,
-  }));
+  const oem = groups.find((group) => group.label === oemLabel);
+  const sheets = groups
+    .filter((group) => group.items.length)
+    .map(({ label, items }) => ({
+      name: label + '明细',
+      columns: Object.keys(items[0]),
+      rows: items,
+    }));
+  if (oem) {
+    const row = {
+      需求件数: oem.pieces.value,
+      需求吨数: oem.tons.value,
+      转OEM净需求件数: oem.net.value,
+      转OEM净需求吨数: oem.netTons.value,
+      状态: oem.status,
+      来源待核记录: groups.find((g) => g.label === labels[2])?.items.length ?? 0,
+    };
+    sheets.push({ name: 'OEM需求核对', columns: Object.keys(row), rows: [row] });
+  }
+  return sheets;
 }
 
 export function externalScopeTotals(groups) {
-  return groups.map(({ label, pieces, tons }) => ({
-    名称: label,
-    总需求件数: pieces.value,
-    总需求吨数: tons.value,
-    已知总需求吨数: tons.value === null ? tons.known : null,
-    待补需求项数: tons.missing || null,
-  }));
+  return groups
+    .filter((group) => group.items.length)
+    .map(({ label, pieces, tons }) => ({
+      名称: label,
+      总需求件数: pieces.value,
+      总需求吨数: tons.value,
+      已知总需求吨数: tons.value === null ? tons.known : null,
+      待补需求项数: tons.missing || null,
+    }));
 }
 
 export function createExternalDemand(react) {
@@ -127,6 +214,14 @@ export function createExternalDemand(react) {
     );
     const text = (metric) => odmDemandText(metric, (n) => numberText(n, false, 4));
     const details = group.items;
+    const span = columns[0] === '基地' && columns[1] === '车间' && columns[2] === '隧道号' ? 3 : 1;
+    if (!details.length)
+      return h(
+        'tr',
+        null,
+        h('th', { scope: 'row', colSpan: span }, group.label),
+        h('td', { colSpan: columns.length - span, className: 'wf-oem-status' }, group.status),
+      );
     const fields = Object.keys(details[0]).filter((field) => {
       if (field === '供给方式') return false;
       if (field === '待核原需求件数') return group.label === labels[2];
@@ -142,7 +237,7 @@ export function createExternalDemand(react) {
       if (i === 0)
         return h(
           'th',
-          { key: i, scope: 'row' },
+          { key: i, scope: 'row', colSpan: span },
           h(
             'button',
             {
@@ -154,6 +249,7 @@ export function createExternalDemand(react) {
             group.label,
           ),
         );
+      if (i < span) return null;
       const tonText =
         pieceColumn < 0
           ? text(group.tons) + ' 吨 · ' + text(group.pieces) + ' 件'
@@ -162,6 +258,9 @@ export function createExternalDemand(react) {
         'td',
         { key: i },
         i === tonColumn ? tonText : i === pieceColumn ? text(group.pieces) : null,
+        i === tonColumn && group.status && (group.pieces.value === 0 || group.pieces.missing > 0)
+          ? h('small', null, ' · ' + group.status)
+          : null,
       );
     });
     return h(
@@ -215,6 +314,7 @@ export function createExternalDemand(react) {
   function footer(groups, tonColumn, numberText) {
     return groups.length
       ? {
+          statusOnly: groups.every((group) => !group.items.length),
           render: (columns) =>
             groups.map((group) =>
               h(Rows, { key: group.label, group, columns, tonColumn, numberText }),

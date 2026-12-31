@@ -1,3 +1,5 @@
+import { monthlyExternal, oemLabel } from './external-demand.js';
+import { odmDemandText } from './odm-demand.js';
 import { displayMonth } from './month-display.js';
 import { cappedTunnelUtilization, capacityPercent, capacityWarning } from './capacity-metrics.js';
 
@@ -134,6 +136,11 @@ export function createReportDashboard(react, balanceSummary) {
     const months = [...Map.groupBy(reportRows, (row) => row.month)].sort(([a], [b]) =>
       a.localeCompare(b),
     );
+    const externalMonths = react.useMemo(
+      () => monthlyExternal(plan.capacityReport, demandRows),
+      [plan, demandRows],
+    );
+    const externalValue = (metric) => odmDemandText(metric, (value) => numberText(value, false, 4));
     const demands = Map.groupBy(demandRows, (row) => row.month);
     const balanceValue = ([month, rows], field) =>
       metric(
@@ -376,6 +383,41 @@ export function createReportDashboard(react, balanceSummary) {
                           '隧道利用率最高显示 100%。大类需求仅含本基地可排部分，共用产能不可跨大类相加。',
                         ),
                       ),
+              ),
+            ),
+            h(
+              'section',
+              { 'aria-label': '外供需求与转单' },
+              h('h3', null, '外供需求与转单'),
+              table(
+                '外供需求与转单',
+                [
+                  '月份',
+                  '供给方式',
+                  '需求件数',
+                  '需求吨数',
+                  '转 OEM 净需求件数',
+                  '转 OEM 净需求吨数',
+                  '状态',
+                ],
+                months.flatMap(([month]) =>
+                  (externalMonths.get(month) ?? []).map((group) =>
+                    cells(month + group.label, [
+                      displayMonth(month),
+                      group.label,
+                      externalValue(group.pieces),
+                      externalValue(group.tons),
+                      group.label === oemLabel ? externalValue(group.net) : '—',
+                      group.label === oemLabel ? externalValue(group.netTons) : '—',
+                      group.status || (group.label === '来源待核' ? '不计入外供' : '默认到货另列'),
+                    ]),
+                  ),
+                ),
+              ),
+              h(
+                'small',
+                null,
+                '转 OEM 净需求含库存和调拨影响，未确认到货前保留在缺口内，不与需求或缺口相加。',
               ),
             ),
             sections?.factoryPlan?.(scope),
