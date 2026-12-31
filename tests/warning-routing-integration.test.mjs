@@ -2199,3 +2199,50 @@ test('XXL-JOB 异常项不阻塞本轮推送和下一次领取，重复领取不
   );
   assert.ok(f.state().runs.every((r) => r.status === '部分成功'));
 });
+
+test('范围目录独立于历史记录读取，仍按当前登录身份查询', async (t) => {
+  const f = await setup(t);
+  const begin = f.calls.length;
+  assert.deepEqual(
+    (await f.service.api({ op: 'scope-options', kind: 'product' })).map((x) => x.type).sort(),
+    ['品类', '基地'].sort(),
+  );
+  const actions = f.calls.slice(begin);
+  assert.equal(actions.filter((x) => x.body?.operation === 'scope-directory').length, 1);
+  assert.equal(actions.filter((x) => x.body?.operation === 'load').length, 0);
+  assert.equal(actions.filter((x) => x.path.endsWith('/identity')).length, 2);
+});
+
+test('角色预警待发逾时或已有提交迹象均不可重发，重入与列表状态一致', async (t) => {
+  const f = await setup(t, {
+    roleAccess: { authorize: async () => true, evidence: async () => ({}) },
+  });
+  const task = f.state().tasks[0];
+  Object.assign(task, { ...roleDraft, configVersion: 1 });
+  const time = new Date(Date.now() - 4 * 3600000).toISOString();
+  const run = {
+    kind: 'role',
+    id: 'expired',
+    taskId: task.id,
+    runKey: 'xxl-405948',
+    status: '成功',
+    configVersion: 1,
+    at: time,
+    completedAt: time,
+    recipient: task.recipient,
+    metrics: task.metrics.map((m) => ({ ...m, dimensions: [m.dimension] })),
+    delivery: { id: 'delivery', status: '待发送' },
+  };
+  f.state().runs.push(run);
+  const view = async () =>
+    (await f.service.api({ op: 'list' })).runs.find((r) => r.id === run.id).delivery;
+  assert.equal((await view()).status, '未发送');
+  assert.match((await view()).reason, /超过一小时/);
+  assert.equal((await f.service.runTask(task.id, run.runKey)).delivery.status, '未发送');
+  assert.equal(f.state().runs[0].delivery.status, '未发送');
+  f.state().runs[0].delivery.status = '待发送';
+  f.state().runs[0].delivery.attemptedAt = time;
+  assert.equal((await view()).status, '待核实');
+  await f.service.runTask(task.id, run.runKey);
+  assert.equal(f.calls.filter((c) => c.body?.operation === 'feishu-send').length, 0);
+});

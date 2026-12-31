@@ -26,7 +26,7 @@ test('partial failure analyzes available inventory without inventing order concl
     ]),
     true,
   );
-  assert.match(result.copy, /库存量1万箱/);
+  assert.match(result.copy, /库存量1万件/);
   assert.match(result.title, /结合需求评估/);
   assert.doesNotMatch(result.title + result.copy, /90%|缺货明细|GEA_|SQL|暂不可用|仍在加载|不推断/);
 });
@@ -131,7 +131,7 @@ test('the reported month prioritizes budget pace over an achieved fulfillment ta
   assert.match(result.copy, /时间进度53.33%/);
   assert.match(result.copy, /-4.78个百分点/);
   assert.match(result.copy, /可发货天数9.13天/);
-  assert.match(result.copy, /可用库存365.2万箱 ÷ 计划日均需求40万箱\/天/);
+  assert.match(result.copy, /可用库存365.2万件 ÷ 计划日均需求40万件\/天/);
   assert.match(result.copy, /期间发货量376.53万箱/);
   assert.doesNotMatch(result.title + result.copy, /订单仍有缺口|优先核查缺货|46.45/);
 });

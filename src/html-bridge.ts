@@ -321,7 +321,8 @@ export function connectHtmlFrame(
           view &&
           (pageRead(message.method, message.parameters) ||
             message.method === 'context' ||
-            (message.method === 'detection' && message.parameters?.op === 'list'));
+            (message.method === 'detection' &&
+              ['list', 'scope-options'].includes(message.parameters?.op)));
         if (
           view?.prepareSapSession &&
           page.id === 'inventory-aqkc' &&

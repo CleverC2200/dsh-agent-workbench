@@ -117,7 +117,7 @@ import {
 
 type MetricName = '作废率' | '改单率' | '订单满足率' | '准交率' | '可发货天数';
 type MetricSnapshot = Record<MetricName, number>;
-type MetricUnit = '%' | '天' | '万箱';
+type MetricUnit = '%' | '天' | '万箱' | '万件';
 type OverviewMetricName =
   | '销售预算达成率'
   | '销售提报准确率'
@@ -181,6 +181,7 @@ type ProductionDrillMetricName =
   | '订单缺货量'
   | '订单满足率';
 type ProductionDrillValues = Record<ProductionDrillMetricName, number> & {
+  __stockPlan?: ReturnType<typeof inventoryTarget>;
   __observedStock?: ReturnType<typeof classifiedStockObservation>;
 };
 type AssignedTask = {
@@ -503,7 +504,7 @@ const demoOverviewMetricMeta: Array<{
   },
   {
     name: '库存量',
-    unit: '万箱',
+    unit: '万件',
     target: null,
     targetText: '无目标',
     lowerBetter: false,
@@ -1536,7 +1537,8 @@ function demoBaseCategoryProductItems(categoryName: string): BaseProductItem[] {
 
 function productionMetricDisplay(name: ProductionDrillMetricName, value: number) {
   if (!Number.isFinite(value)) return '-';
-  if (name === '库存量' || name === '订单缺货量') return `${formatNumber(value, 2)}万箱`;
+  if (name === '库存量') return `${formatNumber(value, 2)}万件`;
+  if (name === '订单缺货量') return `${formatNumber(value, 2)}万箱`;
   if (name === '可发货天数') return `${formatNumber(value, 1)}天`;
   return `${formatNumber(value, 2)}%`;
 }
@@ -1546,6 +1548,34 @@ function metricValueState(name: OverviewMetricName, value: number, data?: Metric
   if (name === '销售预算达成率' && budgetProgress(data, value) && !judgement.achieved)
     return 'warning-text';
   return judgement.kind !== 'evaluated' ? 'neutral' : judgement.achieved ? 'good' : 'bad';
+}
+
+function inventoryTarget(data?: MetricData | null) {
+  const inventorySection = data?.sections.find((section) => section.id === 'stock');
+  const targetRows = inventorySection?.status === 'ready' ? inventorySection.rows : [];
+  const knownTargets = targetRows.filter(
+    (row) =>
+      typeof row.target === 'number' &&
+      Number.isFinite(row.target) &&
+      (row.missing_target === 0 ||
+        (typeof row.records === 'number' &&
+          typeof row.missing_target === 'number' &&
+          row.records > row.missing_target) ||
+        (row.missing_target == null && row.target > 0)),
+  );
+  const stockTarget = knownTargets.length
+    ? knownTargets.reduce((total, row) => total + Number(row.target), 0) / 10000
+    : null;
+  const incompleteTarget =
+    knownTargets.length !== targetRows.length ||
+    knownTargets.some((row) => Number(row.missing_target) > 0);
+  return {
+    value: stockTarget,
+    label:
+      stockTarget === null
+        ? '目标待核实'
+        : `目标 ${formatNumber(stockTarget)}万件${incompleteTarget ? '（部分目标缺失）' : ''}`,
+  };
 }
 
 function metricStatus(name: OverviewMetricName, value: number, data?: MetricData | null) {
@@ -1682,12 +1712,12 @@ function matrixClass(value: number, mode: MatrixMode) {
 
 const matrixListMeta: Record<
   MatrixMode,
-  { label: string; target: string; unit: '%' | '天' | '万箱' }
+  { label: string; target: string; unit: '%' | '天' | '万箱' | '万件' }
 > = {
   rate: { label: '订单满足率', target: '> 95%', unit: '%' },
   stock: { label: '可发货天数', target: '8–12天（不含边界）', unit: '天' },
   plan: { label: '生产计划达成率', target: '> 99%', unit: '%' },
-  inventory: { label: '库存量', target: '无目标', unit: '万箱' },
+  inventory: { label: '库存量', target: '无目标', unit: '万件' },
   delivery: { label: '准交率', target: '> 98.5%', unit: '%' },
   change: { label: '改单率', target: '< 2%', unit: '%' },
   void: { label: '作废率', target: '< 6%', unit: '%' },
@@ -2858,13 +2888,13 @@ function IntelligentWorkbenchPage({
     {
       name: '库存量',
       value: '86.40',
-      unit: '万箱',
+      unit: '万件',
       statistic: '快照指标',
       period: '最新快照 · 截至2026.08.30',
-      previous: '90.20万箱',
-      same: '94.60万箱',
-      delta: '-3.80万箱',
-      yoy: '-8.20万箱',
+      previous: '90.20万件',
+      same: '94.60万件',
+      delta: '-3.80万件',
+      yoy: '-8.20万件',
       target: '无目标',
       gap: '数量观察项',
       status: '无目标',
@@ -2940,24 +2970,8 @@ function IntelligentWorkbenchPage({
   const budgetScopeNote = budgetObservation
     ? `仅取同月、同客户、同SKU且预算和未税收入均完整的记录。匹配未税收入${formatNumber(budgetObservation.matchedIncome / 10000)}万元，匹配预算${formatNumber(budgetObservation.matchedBudget / 10000)}万元；预算快照${budgetObservation.budgetDate}。不代表公司完整预算达成率，不作健康判断和跨期比较。`
     : '';
-  const inventorySection = live?.data?.sections.find((section) => section.id === 'stock');
-  const targetRows = inventorySection?.status === 'ready' ? inventorySection.rows : [];
-  const knownTargets = targetRows.filter(
-    (row) =>
-      typeof row.target === 'number' &&
-      Number.isFinite(row.target) &&
-      (row.missing_target === 0 ||
-        (typeof row.records === 'number' &&
-          typeof row.missing_target === 'number' &&
-          row.records > row.missing_target) ||
-        (row.missing_target == null && row.target > 0)),
-  );
-  const stockTarget = knownTargets.length
-    ? knownTargets.reduce((total, row) => total + Number(row.target), 0) / 10000
-    : null;
-  const incompleteTarget =
-    knownTargets.length !== targetRows.length ||
-    knownTargets.some((row) => Number(row.missing_target) > 0);
+  const stockPlan = inventoryTarget(live?.data);
+  const stockTarget = stockPlan.value;
   const businessMetrics = metricTemplates.map((item) => {
     if (!comparison) return item;
     const datum = comparison[item.name as OverviewMetricName];
@@ -3019,9 +3033,7 @@ function IntelligentWorkbenchPage({
       yoy: delta(datum.yoy),
       target:
         item.name === '库存量'
-          ? stockTarget === null
-            ? '目标待核实'
-            : `目标 ${formatNumber(stockTarget)}万箱`
+          ? stockPlan.label
           : progress
             ? `时间进度 ${formatNumber(progress.target)}%`
             : hasTarget
@@ -3031,9 +3043,7 @@ function IntelligentWorkbenchPage({
         item.name === '库存量'
           ? stockTarget === null || !present
             ? '目标或库存缺数'
-            : incompleteTarget
-              ? '部分目标缺失'
-              : `差额 ${delta(value! - stockTarget)}`
+            : `差额 ${delta(value! - stockTarget)}`
           : progress
             ? `较时间进度 ${formatNumber(progress.gap)}pp`
             : hasTarget && present
@@ -4362,7 +4372,7 @@ function DigitalHumanWorkbenchPage({
     },
     {
       name: '库存量',
-      value: '86.40万箱',
+      value: '86.40万件',
       detail: '截至 2026.08.30 · 快照指标',
       status: '数量观察',
       tone: 'neutral',
@@ -5550,24 +5560,35 @@ export default function Home({
   };
   const attainmentTarget =
     timeGranularity === 'month' ? ((effectiveEnd.day - 1) / daysInSelectedMonth) * 100 - 3 : null;
+  const selectedStockPlan = useMemo(
+    () =>
+      inventoryTarget(
+        live.data && selectedBase !== '全部基地'
+          ? scopedData(live.data, { base: selectedBase })
+          : live.data,
+      ),
+    [live.data, selectedBase],
+  );
   const budgetTimeProgress = budgetProgress(live.data, 0);
   const metricMetaWithDynamicTargets = demoOverviewMetricMeta.map((meta) =>
-    meta.name === '销售预算达成率' && budgetTimeProgress
-      ? {
-          ...meta,
-          target: budgetTimeProgress.target,
-          targetText: `时间进度 ${formatNumber(budgetTimeProgress.target)}%`,
-        }
-      : ['销售提报达成率', '需求预测达成率'].includes(meta.name)
+    liveData && meta.name === '库存量'
+      ? { ...meta, targetText: selectedStockPlan.label }
+      : meta.name === '销售预算达成率' && budgetTimeProgress
         ? {
             ...meta,
-            target: attainmentTarget,
-            targetText:
-              attainmentTarget === null
-                ? '仅确认月度口径'
-                : `健康 > ${formatNumber(attainmentTarget, 2)}%（动态）`,
+            target: budgetTimeProgress.target,
+            targetText: `时间进度 ${formatNumber(budgetTimeProgress.target)}%`,
           }
-        : meta,
+        : ['销售提报达成率', '需求预测达成率'].includes(meta.name)
+          ? {
+              ...meta,
+              target: attainmentTarget,
+              targetText:
+                attainmentTarget === null
+                  ? '仅确认月度口径'
+                  : `健康 > ${formatNumber(attainmentTarget, 2)}%（动态）`,
+            }
+          : meta,
   );
   const confirmedLiveTargets = new Set<OverviewMetricName>([
     '销售预算达成率',
@@ -5644,6 +5665,7 @@ export default function Home({
     scope: NonNullable<Parameters<typeof scopedLiveValues>[0]>,
   ): ProductionDrillValues => ({
     ...scopedLiveValues(scope),
+    __stockPlan: inventoryTarget(live.data ? scopedData(live.data, scope) : null),
     __observedStock: classifiedStockObservation(live.data, scope),
   });
   const categoryDrillMetrics = (
@@ -6452,7 +6474,11 @@ export default function Home({
             <b className="neutral">{readFailed ? '读取失败' : '差距 -'}</b>
           ) : kpi.target === null ? (
             <b className="neutral">
-              {liveData && kpi.name !== '库存量' ? '待配置目标' : '数量观察项'}
+              {liveData && kpi.name === '库存量' && selectedStockPlan.value !== null
+                ? `差额 ${formatDelta(kpi.value - selectedStockPlan.value, kpi.unit)}`
+                : liveData && kpi.name !== '库存量'
+                  ? '待配置目标'
+                  : '数量观察项'}
             </b>
           ) : (
             <b className={kpi.ok ? 'good' : budgetPace ? 'warning-text' : 'bad'}>
@@ -6921,7 +6947,12 @@ export default function Home({
           <em
             className={`task-risk-indicator ${riskLevel === null ? 'status-neutral' : `level-${riskLevelClass[riskLevel]}`}`}
           >
-            {riskLevel ?? (activeMetric === '库存量' ? '无目标' : '无数据')}
+            {riskLevel ??
+              (activeMetric === '库存量'
+                ? values.__stockPlan?.value != null
+                  ? '观察项'
+                  : '无目标'
+                : '无数据')}
           </em>
         </span>
         <span role="gridcell" className="category-drill-action">
@@ -6962,12 +6993,21 @@ export default function Home({
         : null;
     return (
       <>
-        <span role="gridcell">{categoryMetricMeta.targetText.replace('目标 ', '')}</span>
+        <span role="gridcell">
+          {(activeCategoryMetric === '库存量' && values.__stockPlan
+            ? values.__stockPlan.label
+            : categoryMetricMeta.targetText
+          ).replace('目标 ', '')}
+        </span>
         <span
           role="gridcell"
           className={`category-drill-status achievement-status ${periodOk === null ? 'status-neutral' : periodOk ? 'status-ok' : 'status-bad'}`}
         >
-          {metricStatus(activeCategoryMetric, datum.current, live.data)}
+          {activeCategoryMetric === '库存量' &&
+          values.__stockPlan?.value != null &&
+          Number.isFinite(datum.current)
+            ? '观察项'
+            : metricStatus(activeCategoryMetric, datum.current, live.data)}
         </span>
         <b role="gridcell" className={periodOk === null ? 'neutral' : periodOk ? 'good' : 'bad'}>
           {drillMetricDisplay(activeCategoryMetric, datum.current, values)}
@@ -7024,12 +7064,21 @@ export default function Home({
         : null;
     return (
       <>
-        <span role="gridcell">{baseMetricMeta.targetText.replace('目标 ', '')}</span>
+        <span role="gridcell">
+          {(activeBaseMetric === '库存量' && values.__stockPlan
+            ? values.__stockPlan.label
+            : baseMetricMeta.targetText
+          ).replace('目标 ', '')}
+        </span>
         <span
           role="gridcell"
           className={`category-drill-status achievement-status ${periodOk === null ? 'status-neutral' : periodOk ? 'status-ok' : 'status-bad'}`}
         >
-          {metricStatus(activeBaseMetric, datum.current, live.data)}
+          {activeBaseMetric === '库存量' &&
+          values.__stockPlan?.value != null &&
+          Number.isFinite(datum.current)
+            ? '观察项'
+            : metricStatus(activeBaseMetric, datum.current, live.data)}
         </span>
         <b role="gridcell" className={periodOk === null ? 'neutral' : periodOk ? 'good' : 'bad'}>
           {drillMetricDisplay(activeBaseMetric, datum.current, values)}
@@ -7159,7 +7208,7 @@ export default function Home({
           ? `已分类分组 ${values.__observedStock.matchedRows}；另有 ${values.__observedStock.unknownRows} 组归属未确认，不计算对比`
           : meta.target === null
             ? name === '库存量'
-              ? '无目标 · 数量观察项'
+              ? (values.__stockPlan?.label ?? '无目标 · 数量观察项')
               : '目标待确认'
             : `目标差距 ${formatDelta(datum.current - meta.target, meta.unit)}`;
     return {
@@ -7972,7 +8021,13 @@ export default function Home({
           item.name,
           `${formatNumber(item.value, 2)}${item.unit}`,
           item.targetText,
-          item.ok === null ? '无目标' : item.ok ? '达标' : '未达',
+          item.ok === null
+            ? item.name === '库存量' && selectedStockPlan.value !== null
+              ? '观察项'
+              : '无目标'
+            : item.ok
+              ? '达标'
+              : '未达',
         ]),
       );
       rows.push([]);
@@ -8782,7 +8837,9 @@ export default function Home({
                         >
                           {!Number.isFinite(datum.current)
                             ? metricMissingText(meta.name, live.data)
-                            : metricStatus(meta.name, datum.current, live.data)}
+                            : liveData && meta.name === '库存量' && selectedStockPlan.value !== null
+                              ? '观察项'
+                              : metricStatus(meta.name, datum.current, live.data)}
                         </em>
                         <b
                           role="cell"

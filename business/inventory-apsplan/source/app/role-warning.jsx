@@ -155,23 +155,31 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
     task?.schedule ?? { frequency: 'daily', time: '09:00', days: ['1'], monthday: 1, interval: 1 },
   );
   const [options, fill] = useState({});
+  const [refresh, reload] = useState(0);
   const needed = [...new Set(rows.flatMap((m) => Object.keys(m.scope).map((d) => kinds[d])))]
     .sort()
     .join(',');
   useEffect(() => {
     let active = true;
+    fill({});
     for (const kind of needed.split(',').filter(Boolean))
       api({ op: 'scope-options', kind })
         .then((items) => {
-          if (active) fill((v) => ({ ...v, [kind]: items }));
+          if (active) fill((v) => ({ ...v, [kind]: Array.isArray(items) ? items : null }));
         })
         .catch(() => {
-          if (active) fill((v) => ({ ...v, [kind]: [] }));
+          if (active) fill((v) => ({ ...v, [kind]: null }));
         });
     return () => {
       active = false;
     };
-  }, [needed, api]);
+  }, [needed, api, refresh]);
+  const dimensions = [...new Set(rows.flatMap((row) => Object.keys(row.scope)))];
+  const failed = dimensions.filter((d) => options[kinds[d]] === null);
+  const loading = dimensions.some((d) => options[kinds[d]] === undefined);
+  const empty = dimensions.filter(
+    (d) => options[kinds[d]] && !options[kinds[d]].some((o) => o.type === d),
+  );
   const scopesFor = (m) =>
     supported && !supported.includes(m.selectionName) ? [] : warningDetectionScopes(m);
   const unavailableReason = (metric) => {
@@ -371,6 +379,21 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
             <h3>预警维度与范围</h3>
             <small>每项指标单独设置，全部仅限已授权对象</small>
           </div>
+          <div role="status">
+            {loading && '正在加载检测范围…'}
+            {!!failed.length && failed.join('、') + '目录加载失败，请重新加载或检查登录和授权。'}
+            {!!empty.length && empty.join('、') + '暂无授权对象，请核对数据权限。'}
+          </div>
+          {(!!failed.length || !!empty.length) && (
+            <button
+              type="button"
+              className="rw-btn"
+              disabled={loading}
+              onClick={() => reload((n) => n + 1)}
+            >
+              重新加载检测范围
+            </button>
+          )}
           <div className={rows.length ? 'rm-config-table' : ''}>
             {!rows.length ? (
               <p className="rm-empty" role="status">
@@ -437,9 +460,11 @@ function RoleForm({ api, supported, task, tasks, label, cancel, edit, submit, bu
                               <option value="全部">
                                 {allowed?.length
                                   ? '全部' + d
-                                  : allowed
-                                    ? '暂无授权对象或目录不可用'
-                                    : '正在加载'}
+                                  : options[kinds[d]] === null
+                                    ? '目录加载失败'
+                                    : allowed
+                                      ? '暂无授权对象'
+                                      : '正在加载'}
                               </option>
                               {v !== '全部' && !allowed?.some((o) => o.id === v) && (
                                 <option value={v} disabled>

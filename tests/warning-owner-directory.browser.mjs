@@ -598,7 +598,31 @@ for (const width of [1366, 412])
       /华东/,
     );
     assert.equal(await page.evaluate(() => window.savedTask.metrics.length), 4);
+    await page.evaluate(() => {
+      const detection = window.detection;
+      window.mode = 'error';
+      window.detection = async (input) => {
+        if (input.op === 'scope-options' && input.kind === 'region') {
+          if (window.mode === 'error') throw Error('目录请求失败');
+          if (window.mode === 'empty') return [];
+        }
+        return detection(input);
+      };
+    });
     await click('修改');
+    const retry = page.getByRole('button', { name: '重新加载检测范围' });
+    await expect(page.getByRole('status').filter({ hasText: '目录加载失败' })).toBeVisible();
+    await expect(row('作废率').nth(1)).toBeDisabled();
+    await expect(row('订单满足率').nth(2)).toBeEnabled();
+    await expect(page.getByRole('button', { name: '保存任务' })).toBeDisabled();
+    await page.evaluate(() => (window.mode = 'empty'));
+    await retry.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('status').filter({ hasText: '暂无授权对象' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '保存任务' })).toBeDisabled();
+    await page.evaluate(() => (window.mode = 'ok'));
+    await retry.click();
+    await expect(page.getByRole('button', { name: '保存任务' })).toBeEnabled();
     for (const [name, ...vs] of spec)
       for (const [i, v] of vs.entries()) await expect(row(name).nth(i)).toHaveValue(v);
   });
