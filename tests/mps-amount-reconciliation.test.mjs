@@ -311,3 +311,71 @@ test('新增估价只覆盖有效需求缺价或零价，未归类源金额不�
     assert.equal(reconcileDemandAmounts(draft, {}, rows).rows[0].generatedKnown, null);
   }
 });
+
+test('同码异地分别核对现码和大类，异地现码不能遮住本地老品候选', () => {
+  const draft = setup();
+  draft.products = [
+    { 基地: '郑州', 产品编码: 'A', 大类: '汤圆' },
+    { 基地: '西南', 产品编码: 'A', 大类: '水饺' },
+    { 基地: '西南', 产品编码: '旧', 大类: '水饺' },
+    { 基地: '郑州', 产品编码: '新', 大类: '汤圆', 老品编码: '旧' },
+  ];
+  draft.productPrices.rows = [{ 产品编码: '旧', 未税到岸单价: '100.00' }];
+  draft.reportAmounts[draft.month].rows = [
+    ['郑州', 'A', '80.00'],
+    ['西南', 'A', '66.00'],
+    ['郑州', '旧', '15.00'],
+    ['郑州', '新', '160.00'],
+  ].map(([基地, 产品编码, 金额]) => ({
+    月份: draft.month,
+    基地,
+    产品编码,
+    月初计划金额: 金额,
+    最终计划金额: 金额,
+  }));
+  const rows = [
+    demand('A', 1),
+    { ...demand('A', 1), base: '西南', category: '水饺' },
+    demand('新', 2),
+  ];
+  const view = reconcileDemandAmounts(draft, {}, rows);
+  const [total, soup, dumpling, unknown] = view.rows;
+  assert.equal(total.generatedKnown, '306.00');
+  assert.equal(total.final.amount, '321.00');
+  assert.equal(total.difference, null);
+  assert.equal(total.missingDemand, 1);
+  assert.equal(soup.final.amount, '240.00');
+  assert.equal(dumpling.final.amount, '66.00');
+  assert.equal(unknown.final.amount, '15.00');
+  assert.equal(view.issues.length, 1);
+  assert.match(view.issues[0].原因, /候选现码 新，未自动替换/);
+  const filtered = reconcileDemandAmounts(draft, {}, [rows[0], rows[2]], {
+    base: '郑州',
+    category: '汤圆',
+  });
+  assert.equal(filtered.rows[0].difference, '0.00');
+  assert.equal(filtered.excluded.final, '15.00');
+});
+
+test('待补按实际清单月份和去重编码说明，已有单价和类别估价均不补造需求', () => {
+  const draft = setup();
+  draft.productReadPeriod = { targetMonth: draft.month, adoptedMonth: '2026-11' };
+  draft.productPeriod = { targetMonth: draft.month, adoptedMonth: draft.month };
+  draft.productPrices.rows = [{ 产品编码: '池外', 未税到岸单价: '160.00' }];
+  draft.reportAmounts[draft.month].rows = ['郑州', '西南'].map((基地) => ({
+    月份: draft.month,
+    基地,
+    产品编码: '池外',
+    月初计划金额: '10.00',
+    最终计划金额: '10.00',
+  }));
+  const view = reconcileDemandAmounts(draft, {}, [demand('A', 2)]);
+  assert.match(view.rows[0].coverage, /源金额2条无同范围需求.*1个SKU.*产品清单采用2026-11/);
+  assert.equal(view.rows[0].generatedKnown, '160.00');
+  assert.equal(view.rows[0].unmatchedFinal.amount, '20.00');
+  assert.equal(view.rows[0].difference, null);
+  assert.deepEqual(
+    view.issues.map((row) => row.需求数量),
+    ['', ''],
+  );
+});

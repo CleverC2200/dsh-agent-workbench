@@ -434,7 +434,7 @@ export function createInventoryTargetPanel(react, { NumberInput }) {
             'button',
             {
               className: 'mps-download',
-              disabled: !scopedRows.length && !sourceRows.length,
+              disabled: batch.hasChanges || (!scopedRows.length && !sourceRows.length),
               onClick: downloadTargets,
             },
             '下载目标库存',

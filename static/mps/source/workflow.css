@@ -2,13 +2,52 @@
   padding: 0;
   background: var(--workbench-muted-surface);
 }
-.wf-page .wf-series-row .wf-table-scroll {
-  max-height: none;
+.wf-page[data-planning='true'] .wf-series-row .wf-table-scroll {
+  max-block-size: none;
   overflow: visible;
-  border-left: 3px solid var(--dc-accent);
 }
-.wf-page .wf-series-row th {
-  position: static;
+.wf-page table[aria-label='设备范围明细'] {
+  --wf-location-width: clamp(4em, 12cqi, 6em);
+}
+.ap-app .wf-page table[aria-label='设备范围明细'] tr > :nth-child(-n + 3):where(:not([colspan])) {
+  --wf-column-width: var(--wf-location-width);
+  padding-inline: clamp(4px, 1.5cqi, 12px);
+  box-sizing: border-box;
+  position: sticky;
+  inset-block-start: auto;
+  inset-inline-start: 0;
+  z-index: 2;
+  inline-size: var(--wf-column-width);
+  min-inline-size: var(--wf-column-width);
+  max-inline-size: var(--wf-column-width);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--workbench-surface);
+}
+.ap-app .wf-page table[aria-label='设备范围明细'] tr > :nth-child(2) {
+  inset-inline-start: var(--wf-location-width);
+}
+.ap-app .wf-page table[aria-label='设备范围明细'] tr > :nth-child(3) {
+  --wf-column-width: clamp(5em, 15cqi, 7em);
+  inset-inline-start: calc(2 * var(--wf-location-width));
+  box-shadow: inset -1px 0 var(--dc-border);
+}
+.ap-app
+  .wf-page
+  table[aria-label='设备范围明细']
+  :is(thead, .wf-series-row tbody)
+  > tr
+  > :nth-child(-n + 3) {
+  background: var(--workbench-muted-surface);
+}
+.wf-page table[aria-label='设备范围明细'] tr > :last-child:not([colspan]) {
+  min-inline-size: 9em;
+  text-align: end;
+}
+.wf-page .wf-series-toggle {
+  padding-inline: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .wf-series-toggle {
   cursor: pointer;
@@ -771,7 +810,7 @@
   --wf-demand-identity-width: 208px;
   --wf-demand-metric-width: 104px;
   min-width: calc(
-    var(--wf-demand-identity-width) + var(--wf-demand-reason-width, 0px) +
+    var(--wf-demand-identity-width) + var(--wf-demand-reason-width, 0px) + var(--wf-product-width) +
       var(--wf-demand-metric-width) * var(--wf-demand-metric-columns)
   );
   table-layout: fixed;
@@ -1018,6 +1057,11 @@
   overflow-wrap: normal;
   vertical-align: top;
 }
+.ap-app :is(.wf-processed-table, .sp-table) tr > .mps-product-field {
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .wf-page .wf-processed-table :is(.wf-source-value, .wf-demand-reference) {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -1179,4 +1223,272 @@
 .wf-plan-toolbar > .dc-link {
   flex-basis: 100%;
   text-align: left;
+}
+
+.wf-gap-months,
+.wf-gap-summary,
+.wf-gap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  font-variant-numeric: tabular-nums;
+}
+.wf-gap-months {
+  margin-inline-start: auto;
+  gap: 4px;
+}
+.wf-gap-months button[aria-pressed='true'] {
+  background: var(--workbench-brand-soft);
+  color: var(--workbench-selected-text);
+  border-color: var(--mps-accent-border);
+}
+.wf-gap-summary,
+.wf-gap-legend {
+  padding: 10px 16px;
+}
+.wf-gap-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 12px 32px;
+  padding-inline: 16px;
+}
+.wf-gap-columns h4 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+.wf-gap-columns button.wf-gap-row {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr) minmax(7em, max-content) auto;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+  padding: 4px;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-color: transparent;
+  color: var(--workbench-text);
+  font-size: 13px;
+  line-height: 17px;
+}
+.wf-gap-row > span:nth-child(3) {
+  display: grid;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.wf-gap-row strong + span,
+.wf-gap-legend {
+  font-size: 12px;
+  color: var(--workbench-muted);
+}
+.wf-gap-track > span {
+  display: flex;
+  justify-content: end;
+  block-size: 14px;
+  background: var(--workbench-text);
+}
+.wf-gap-track > span > span {
+  background: var(--workbench-brand);
+}
+.wf-gap-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.wf-gap-legend span::before {
+  content: '';
+  inline-size: 10px;
+  block-size: 10px;
+  background: var(--workbench-text);
+}
+.wf-gap-legend span + span::before {
+  background: var(--workbench-brand);
+}
+.wf-page table[aria-label='缺口明细'] :is(td, th):nth-child(n + 3):nth-child(-n + 6) {
+  text-align: end;
+}
+.wf-attainment[open] > .dc-toolbar.mps-disclosure-toolbar {
+  flex-basis: min(352px, 100%);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px 16px;
+  min-height: 48px;
+}
+.wf-attainment > .dc-toolbar > button:last-child {
+  margin-inline-start: auto;
+}
+.wf-attainment-totals {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 12px;
+  padding: 16px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--dc-muted);
+  overflow-wrap: anywhere;
+}
+.wf-attainment-totals dd {
+  margin: 4px 0 0;
+  color: var(--dc-text);
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.wf-attainment .wf-table-scroll th[scope='row'] {
+  top: auto;
+  left: 0;
+  z-index: 1;
+}
+.wf-attainment .wf-table-scroll thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.ap-app .wf-page .wf-attainment .wf-table-scroll > table > thead th:nth-child(2) {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+}
+.wf-attainment .wf-table-scroll :is(th, td):not(:last-child) {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ap-app .wf-external-toggle {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 4px;
+  white-space: nowrap;
+}
+
+.ap-app .wf-external-toggle::before {
+  content: '▸';
+  margin-inline-end: 6px;
+}
+
+.ap-app .wf-external-toggle[aria-expanded='true']::before {
+  content: '▾';
+}
+
+.ap-app .wf-external-toggle:focus-visible,
+.ap-app .wf-external-scroll:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.ap-app .wf-external-scroll {
+  overflow: auto;
+  max-block-size: min(240px, 40vh);
+  max-inline-size: 100%;
+  contain: inline-size;
+}
+
+.ap-app .wf-external-scroll thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+}
+
+.ap-app .wf-page .wf-table-scroll > table[aria-label='外部供应需求'] {
+  inline-size: 100%;
+  min-inline-size: 0;
+  background: var(--workbench-surface);
+}
+
+.ap-app
+  .wf-page
+  .wf-table-scroll
+  > table[aria-label='外部供应需求']
+  > :is(thead, tfoot)
+  > tr
+  > :is(th, td) {
+  position: static;
+  min-inline-size: 0;
+  text-align: start;
+  padding: 6px 10px;
+  border-block-end: 1px solid var(--workbench-border);
+}
+
+.ap-app .wf-page .wf-external-scroll :is(th, td) {
+  text-align: start;
+  white-space: nowrap;
+  padding: 6px 10px;
+  border-block-end: 1px solid var(--workbench-border);
+}
+
+.ap-app .wf-page .wf-external-scroll table {
+  min-inline-size: 100%;
+  border-spacing: 0;
+  background: var(--workbench-surface);
+}
+
+.wf-page .dc-card:has(> .wf-demand-viewport) {
+  overflow: clip;
+}
+.wf-demand-viewport .wf-processed-scroll {
+  scrollbar-color: auto;
+}
+.ap-app[data-step='process'] .ap-board-body:has(.wf-demand-scrollbar) {
+  scroll-padding-bottom: 32px;
+}
+.wf-processed-scroll::-webkit-scrollbar {
+  height: 0;
+  width: 14px;
+}
+.wf-processed-scroll::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 7px;
+  background: var(--workbench-muted);
+  background-clip: padding-box;
+}
+.wf-demand-scrollbar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  background: var(--workbench-surface);
+  border-top: 1px solid var(--dc-border);
+}
+.wf-demand-scrollbar :is(button, input) {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  outline-offset: -2px;
+}
+.wf-demand-scrollbar button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+}
+.wf-demand-scrollbar input {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.wf-demand-scrollbar input::-webkit-slider-runnable-track {
+  border-radius: 6px;
+  background: var(--workbench-muted-surface);
+}
+.wf-demand-scrollbar input::-webkit-slider-thumb {
+  appearance: none;
+  width: max(24px, var(--thumb-width));
+  height: 10px;
+  background: var(--workbench-muted);
+  border-radius: 5px;
+  cursor: grab;
+}
+.wf-demand-scrollbar input:active::-webkit-slider-thumb {
+  cursor: grabbing;
+  background: var(--workbench-body);
 }

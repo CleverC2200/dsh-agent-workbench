@@ -1,3 +1,11 @@
+import {
+  materialGroupNames,
+  productCells,
+  productColumns,
+  productHeaders,
+  productTree,
+  productWidth,
+} from './product-hierarchy.js';
 import { displayMonth } from './month-display.js';
 import { downloadWorkbook } from './workbook.js';
 import {
@@ -29,7 +37,7 @@ import {
 } from './facts.js';
 import { hasMpsSource } from './master-data.js';
 import { readFailureText } from './mps-read.js';
-import { createBatchEdit } from './batch-edit.js';
+import { createBatchEdit, previewBatch } from './batch-edit.js';
 import { createReportPage } from './report-page.js';
 import { mpsBusinessDate } from './business-date.js';
 import { canonicalBaseName } from './relations.js';
@@ -62,13 +70,16 @@ const shipmentColumnGroups = [
 ];
 const fields = shipmentColumnGroups.flatMap(([, columns]) => columns);
 const keyFields = ['shipped', 'fin', 'end'];
+const shipmentBranch = (scope, category) => JSON.stringify([scope, category]);
+const productGroup = ['产品信息', productColumns];
+const fullColumnGroups = [productGroup, ...shipmentColumnGroups];
 const compactColumnGroups = [
   ['关键数量', keyFields],
+  productGroup,
   ...shipmentColumnGroups
     .map(([label, columns]) => [label, columns.filter((field) => !keyFields.includes(field))])
     .filter(([, columns]) => columns.length),
 ];
-const compactFields = compactColumnGroups.flatMap(([, columns]) => columns);
 const names = [
   '月初 1 号库存',
   '调入计划',
@@ -100,6 +111,20 @@ const inputNames = {
   remaining: '剩余天数入库',
   average: '近30天日均发货',
 };
+const excludedPlanColumns = [
+  ['monthOrder', '月下单量'],
+  ['prepped', '已备'],
+  ['unprepped', '未备'],
+  ['average', '近30天日均发货'],
+  ['transferIn', '调入计划'],
+  ['transferOut', '调出计划'],
+];
+const excludedMetrics = [
+  ['open', '期初可用库存', 2],
+  ['inbound', '本月生产入库', 2],
+  ['shipped', '本月已发货', 2],
+  ...excludedPlanColumns,
+];
 const columns = [
   '月份',
   '基地',
@@ -405,19 +430,25 @@ function projectShipment(draft, cutoff, month, sourceKind, inputRows, coefficien
           (row) => row.month === month && bases.includes(row.base) && !inScope(row.base, row.code),
         )
       : [];
-  const excludedQuantity = (field) =>
-    excluded.some((row) => row[field] == null)
-      ? '待核'
-      : knownSum(excluded, field)?.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
-  const scopeNote = excluded.length
-    ? `月初库存采用产销日计划的期初可用库存。全国合计按产品清单统计。筛选前，清单外 ${excluded.length} 条基地产品记录未计入，含期初可用库存 ${excludedQuantity('open')}、本月生产入库 ${excludedQuantity('inbound')}、本月已发货 ${excludedQuantity('shipped')}（件）。`
-    : null;
+  const excludedTotals = excluded.length
+    ? excludedMetrics.map(([field, label, maximumFractionDigits = 4]) => {
+        const total = excluded.every((row) => Number.isFinite(row[field]))
+          ? knownSum(excluded, field)
+          : null;
+        const unit = field === 'average' ? '件/天' : '件';
+        const value =
+          total == null
+            ? '待核'
+            : `${total.toLocaleString('zh-CN', { maximumFractionDigits })} ${unit}`;
+        return [field, `${label} ${value}`];
+      })
+    : [];
   return {
     deriveRows,
     coefficients,
     defaultCoefficient,
     coefficientPeriods: periods,
-    scopeNote,
+    excludedTotals,
     excluded,
   };
 }
@@ -540,6 +571,7 @@ export function createShipment(
     onSnapshot,
     refreshRef,
     calculationSnapshot,
+    commitChanges,
     onEditingChange,
     adjustmentActionsTarget,
     controlsTarget,
@@ -604,7 +636,7 @@ export function createShipment(
     const forecastRequest = react.useRef(0);
     const [automaticBasis, setAutomaticBasis] = react.useState(null);
     const [syncStatus, setSyncStatus] = react.useState('unread');
-    const [expanded, setExpanded] = react.useState([]);
+    const [expanded, setExpanded] = react.useState(() => new Map());
     const [deviationFilter, setDeviationFilter] = react.useState('all');
     const [skuSearch, setSkuSearch] = react.useState('');
     const [issuesOpen, setIssuesOpen] = react.useState(false);
@@ -612,8 +644,8 @@ export function createShipment(
     const issueReportRef = react.useRef(null);
     const shipmentTableRef = react.useRef(null);
     const [compact, setCompact] = react.useState(false);
-    const visibleGroups = compact ? compactColumnGroups : shipmentColumnGroups;
-    const visibleFields = compact ? compactFields : fields;
+    const visibleGroups = compact ? compactColumnGroups : fullColumnGroups;
+    const groupName = react.useMemo(() => materialGroupNames(draft.products), [draft.products]);
     react.useLayoutEffect(() => {
       const container = shipmentTableRef.current;
       if (!active || !container) return;
@@ -646,7 +678,7 @@ export function createShipment(
       generation.current++;
       setFormula(null);
       setError('');
-      setExpanded([]);
+      setExpanded(new Map());
       setDeviationFilter('all');
       setLocatedSku(null);
       setBusy(false);
@@ -662,7 +694,7 @@ export function createShipment(
       coefficients,
       defaultCoefficient,
       coefficientPeriods,
-      scopeNote,
+      excludedTotals,
       excluded,
     } = react.useMemo(
       () => projectShipment(draft, cutoff, month, sourceKind, sourceRows, coefficientFacts),
@@ -678,9 +710,185 @@ export function createShipment(
         coefficientFacts,
       ],
     );
+    const aggregate = (children, who) => {
+      const inputs = Object.fromEntries(
+        inputFields.map((field) => [field, knownSum(children, field)]),
+      );
+      const forecastRows = children.filter((row) => row.prediction != null);
+      const { prediction: _prediction, ...calculation } = derive(
+        Object.fromEntries(
+          [...inputFields, 'average'].map((field) => [field, knownSum(forecastRows, field)]),
+        ),
+        passed,
+        totalDays,
+      );
+      const comparable = children.filter(
+        (row) => row.prediction != null && row.manualPrediction != null,
+      );
+      const comparableSystem = knownSum(comparable, 'prediction');
+      const deviation = knownSum(comparable, 'deviation');
+      return {
+        ...calculation,
+        ...inputs,
+        prediction: knownSum(children, 'prediction'),
+        monthOrder: knownSum(children, 'monthOrder'),
+        manualPrediction: knownSum(children, 'manualPrediction'),
+        importedCount: children.filter((row) => row.manualPrediction != null).length,
+        deviation,
+        deviationBand: deviationBand(comparableSystem, knownSum(comparable, 'manualPrediction')),
+        deviationRate: comparableSystem ? deviation / comparableSystem : null,
+        average: knownSum(children, 'average'),
+        transferIn: knownSum(children, 'transferIn'),
+        transferOut: knownSum(children, 'transferOut'),
+        who,
+        fin: knownSum(children, 'fin'),
+        remainingDaily:
+          totalDays > passed && knownSum(children, 'fin') != null && inputs.shipped != null
+            ? Math.max(0, knownSum(children, 'fin') - inputs.shipped) / (totalDays - passed)
+            : null,
+        end: knownSum(children, 'end'),
+        calculation,
+        missingCounts: Object.fromEntries(
+          fields.map((field) => [field, children.filter((row) => row[field] == null).length]),
+        ),
+        children,
+      };
+    };
+    const calculate = (currentState) => {
+      const currentRows = deriveRows(currentState);
+      return {
+        rows: currentRows,
+        groups: bases.map((base) =>
+          aggregate(
+            currentRows.filter((row) => row.base === base),
+            base,
+          ),
+        ),
+        national: aggregate(currentRows, '全国合计'),
+      };
+    };
+    const changeState = (currentState, row, kind, target, who, currentGroups) => {
+      if (target === null) {
+        if (kind === 'remaining') {
+          const remaining = { ...currentState.remaining };
+          const keys = new Set(row.children.map(keyOf));
+          const values = Object.fromEntries(
+            Object.entries(remaining[who]?.values ?? {}).filter(([key]) => !keys.has(key)),
+          );
+          if (Object.keys(values).length) remaining[who] = { ...remaining[who], values };
+          else delete remaining[who];
+          return { ...currentState, remaining };
+        }
+        const values = { ...currentState.values };
+        for (const child of row.children ?? [row]) delete values[keyOf(child)];
+        return { ...currentState, values };
+      }
+      if (!Number.isSafeInteger(target)) throw Error('请输入安全范围内的整数件数。');
+      if (kind === 'remaining') {
+        if (target < 0) throw Error('剩余天数入库须大于或等于0。');
+        const allocated = allocate(
+          row.children.map((child) => child.inputRemaining),
+          target,
+        );
+        return {
+          ...currentState,
+          remaining: {
+            ...currentState.remaining,
+            [who]: {
+              values: {
+                ...currentState.remaining?.[who]?.values,
+                ...Object.fromEntries(
+                  row.children.map((child, index) => [keyOf(child), allocated[index]]),
+                ),
+              },
+              source: `${who}基地覆盖${target}件，按原剩余入库权重重摊并补偿舍入残差`,
+            },
+          },
+        };
+      }
+      const values = { ...currentState.values };
+      const assign = (children, amount, label) =>
+        assignShipmentForecast(values, children, amount, label);
+      if (who === '全国合计') {
+        const present = currentGroups.filter((group) => group.children.length);
+        if (!present.length) throw Error('当前月份无明细，无法重摊。');
+        const amounts = allocate(
+          present.map((group) => group.fin),
+          target,
+        );
+        present.forEach((group, index) =>
+          assign(
+            group.children,
+            amounts[index],
+            `全国合计覆盖${target}件→${group.who}分配${amounts[index]}件，按当前有效量两级重摊并补偿舍入残差`,
+          ),
+        );
+      } else if (row.children)
+        assign(
+          row.children,
+          target,
+          `${who}覆盖${target}件，按明细当前有效量重摊并补偿舍入残差，替换单品覆盖`,
+        );
+      else values[keyOf(row)] = { value: target, source: '单品人工覆盖', previous: row.fin };
+      return { ...currentState, values };
+    };
+    const prepareBatch = (entries) => {
+      if (!entries.length) return;
+      let next = state;
+      for (const entry of [...entries].sort((a, b) => a.meta.level - b.meta.level)) {
+        const current = calculate(next);
+        let row =
+          entry.meta.level === 0
+            ? current.national
+            : entry.meta.level === 1
+              ? current.groups.find((row) => row.who === entry.meta.who)
+              : current.rows.find(
+                  (row) => row.base === entry.meta.base && row.code === entry.meta.code,
+                );
+        if (row?.children && entry.meta.keys)
+          row = aggregate(
+            row.children.filter((child) => entry.meta.keys.includes(keyOf(child))),
+            row.who,
+          );
+        if (!row) throw Error(`${entry.label} 已不在当前范围，请取消后重新调整。`);
+        try {
+          next = changeState(
+            next,
+            row,
+            entry.meta.kind,
+            entry.value,
+            entry.meta.who,
+            current.groups.map((group) =>
+              entry.meta.keys
+                ? aggregate(
+                    group.children.filter((child) => entry.meta.keys.includes(keyOf(child))),
+                    group.who,
+                  )
+                : group,
+            ),
+          );
+        } catch (failure) {
+          throw Error(`${entry.label}：${failure.message}`);
+        }
+      }
+      return { shipment: next };
+    };
+    const preview = react.useMemo(
+      () => previewBatch(batch.previewEntries, prepareBatch),
+      [batch.previewEntries, deriveRows, state],
+    );
+    const applyBatch = (entries) => {
+      if (entries.length) return commitChanges(prepareBatch(entries));
+    };
+    react.useLayoutEffect(() => {
+      batch.commit.current = applyBatch;
+      return () => {
+        if (batch.commit.current === applyBatch) batch.commit.current = null;
+      };
+    }, [batch.commit, applyBatch]);
     const rows = react.useMemo(
-      () => deriveRows(state),
-      [deriveRows, state.values, state.remaining],
+      () => deriveRows(preview.shipment ?? state),
+      [deriveRows, state.values, state.remaining, preview.shipment],
     );
     const categoryRows = rows.filter(
       (row) =>
@@ -694,6 +902,7 @@ export function createShipment(
       ...new Set(categoryRows.map((row) => row.category).filter(Boolean)),
     ];
     const searchTerm = skuSearch.trim().toLocaleLowerCase();
+    const tree = productTree(expanded, setExpanded, searchTerm);
     const matchesSku = (row) =>
       !searchTerm ||
       [row.code, row.name].some((value) => value?.toLocaleLowerCase().includes(searchTerm));
@@ -872,50 +1081,6 @@ export function createShipment(
         截止日: cutoff,
         ...issue,
       }));
-    const aggregate = (children, who) => {
-      const inputs = Object.fromEntries(
-        inputFields.map((field) => [field, knownSum(children, field)]),
-      );
-      const forecastRows = children.filter((row) => row.prediction != null);
-      const { prediction: _prediction, ...calculation } = derive(
-        Object.fromEntries(
-          [...inputFields, 'average'].map((field) => [field, knownSum(forecastRows, field)]),
-        ),
-        passed,
-        totalDays,
-      );
-      const comparable = children.filter(
-        (row) => row.prediction != null && row.manualPrediction != null,
-      );
-      const comparableSystem = knownSum(comparable, 'prediction');
-      const deviation = knownSum(comparable, 'deviation');
-      return {
-        ...calculation,
-        ...inputs,
-        prediction: knownSum(children, 'prediction'),
-        monthOrder: knownSum(children, 'monthOrder'),
-        manualPrediction: knownSum(children, 'manualPrediction'),
-        importedCount: children.filter((row) => row.manualPrediction != null).length,
-        deviation,
-        deviationBand: deviationBand(comparableSystem, knownSum(comparable, 'manualPrediction')),
-        deviationRate: comparableSystem ? deviation / comparableSystem : null,
-        average: knownSum(children, 'average'),
-        transferIn: knownSum(children, 'transferIn'),
-        transferOut: knownSum(children, 'transferOut'),
-        who,
-        fin: knownSum(children, 'fin'),
-        remainingDaily:
-          totalDays > passed && knownSum(children, 'fin') != null && inputs.shipped != null
-            ? Math.max(0, knownSum(children, 'fin') - inputs.shipped) / (totalDays - passed)
-            : null,
-        end: knownSum(children, 'end'),
-        calculation,
-        missingCounts: Object.fromEntries(
-          fields.map((field) => [field, children.filter((row) => row[field] == null).length]),
-        ),
-        children,
-      };
-    };
     const groups = bases.map((base) =>
       aggregate(
         categoryRows.filter((row) => row.base === base),
@@ -1316,84 +1481,6 @@ export function createShipment(
       void sync();
     }, [autoReadDisplay, draft.id, month, cutoff, activeSource]);
     const explain = (row, field, who) => setFormula({ row, field, who });
-    const calculate = (currentState) => {
-      const currentRows = deriveRows(currentState);
-      return {
-        rows: currentRows,
-        groups: bases.map((base) =>
-          aggregate(
-            currentRows.filter((row) => row.base === base),
-            base,
-          ),
-        ),
-        national: aggregate(currentRows, '全国合计'),
-      };
-    };
-    const changeState = (currentState, row, kind, target, who, currentGroups) => {
-      if (target === null) {
-        if (kind === 'remaining') {
-          const remaining = { ...currentState.remaining };
-          const keys = new Set(row.children.map(keyOf));
-          const values = Object.fromEntries(
-            Object.entries(remaining[who]?.values ?? {}).filter(([key]) => !keys.has(key)),
-          );
-          if (Object.keys(values).length) remaining[who] = { ...remaining[who], values };
-          else delete remaining[who];
-          return { ...currentState, remaining };
-        }
-        const values = { ...currentState.values };
-        for (const child of row.children ?? [row]) delete values[keyOf(child)];
-        return { ...currentState, values };
-      }
-      if (!Number.isSafeInteger(target)) throw Error('请输入安全范围内的整数件数。');
-      if (kind === 'remaining') {
-        if (target < 0) throw Error('剩余天数入库须大于或等于0。');
-        const allocated = allocate(
-          row.children.map((child) => child.inputRemaining),
-          target,
-        );
-        return {
-          ...currentState,
-          remaining: {
-            ...currentState.remaining,
-            [who]: {
-              values: {
-                ...currentState.remaining?.[who]?.values,
-                ...Object.fromEntries(
-                  row.children.map((child, index) => [keyOf(child), allocated[index]]),
-                ),
-              },
-              source: `${who}基地覆盖${target}件，按原剩余入库权重重摊并补偿舍入残差`,
-            },
-          },
-        };
-      }
-      const values = { ...currentState.values };
-      const assign = (children, amount, label) =>
-        assignShipmentForecast(values, children, amount, label);
-      if (who === '全国合计') {
-        const present = currentGroups.filter((group) => group.children.length);
-        if (!present.length) throw Error('当前月份无明细，无法重摊。');
-        const amounts = allocate(
-          present.map((group) => group.fin),
-          target,
-        );
-        present.forEach((group, index) =>
-          assign(
-            group.children,
-            amounts[index],
-            `全国合计覆盖${target}件→${group.who}分配${amounts[index]}件，按当前有效量两级重摊并补偿舍入残差`,
-          ),
-        );
-      } else if (row.children)
-        assign(
-          row.children,
-          target,
-          `${who}覆盖${target}件，按明细当前有效量重摊并补偿舍入残差，替换单品覆盖`,
-        );
-      else values[keyOf(row)] = { value: target, source: '单品人工覆盖', previous: row.fin };
-      return { ...currentState, values };
-    };
     const prepareForecast = (changes) => {
       const currentState = stateRef.current;
       const initial =
@@ -1415,53 +1502,6 @@ export function createShipment(
       const next = applyShipmentForecastChanges(initial, changes, deriveRows);
       return { state: next, rows: deriveRows(next) };
     };
-    const applyBatch = (entries) => {
-      if (!entries.length) return;
-      let next = stateRef.current;
-      for (const entry of [...entries].sort((a, b) => a.meta.level - b.meta.level)) {
-        const current = calculate(next);
-        let row =
-          entry.meta.level === 0
-            ? current.national
-            : entry.meta.level === 1
-              ? current.groups.find((row) => row.who === entry.meta.who)
-              : current.rows.find(
-                  (row) => row.base === entry.meta.base && row.code === entry.meta.code,
-                );
-        if (row?.children && entry.meta.keys)
-          row = aggregate(
-            row.children.filter((child) => entry.meta.keys.includes(keyOf(child))),
-            row.who,
-          );
-        if (!row) throw Error(`${entry.label} 已不在当前范围，请取消后重新调整。`);
-        try {
-          next = changeState(
-            next,
-            row,
-            entry.meta.kind,
-            entry.value,
-            entry.meta.who,
-            current.groups.map((group) =>
-              entry.meta.keys
-                ? aggregate(
-                    group.children.filter((child) => entry.meta.keys.includes(keyOf(child))),
-                    group.who,
-                  )
-                : group,
-            ),
-          );
-        } catch (failure) {
-          throw Error(`${entry.label}：${failure.message}`);
-        }
-      }
-      update({ shipment: next });
-    };
-    react.useLayoutEffect(() => {
-      batch.commit.current = applyBatch;
-      return () => {
-        if (batch.commit.current === applyBatch) batch.commit.current = null;
-      };
-    }, [batch.commit, applyBatch]);
     const read = async (file) => {
       controller.current?.abort();
       const request = ++generation.current;
@@ -1524,7 +1564,7 @@ export function createShipment(
         });
         setSyncStatus('unread');
         setError('');
-        setExpanded([]);
+        setExpanded(new Map());
         setFormula(null);
       } catch (failure) {
         if (valid()) setError(failure.message);
@@ -1610,12 +1650,7 @@ export function createShipment(
         '产品名称',
         '期初可用库存',
         '取数日期',
-        '月下单量',
-        '已备',
-        '未备',
-        '近30天日均发货',
-        '调入计划',
-        '调出计划',
+        ...excludedPlanColumns.map(([, label]) => label),
         '来源',
         '处理',
       ],
@@ -1625,12 +1660,12 @@ export function createShipment(
         产品编码: row.code,
         产品名称: row.name,
         期初可用库存: row.open ?? '待核',
-        月下单量: row.monthOrder ?? '待核',
-        已备: row.prepped ?? '待核',
-        未备: row.unprepped ?? '待核',
-        近30天日均发货: row.average ?? '待核',
-        调入计划: row.transferIn,
-        调出计划: row.transferOut,
+        ...Object.fromEntries(
+          excludedPlanColumns.map(([field, label]) => [
+            label,
+            Number.isFinite(row[field]) ? row[field] : '待核',
+          ]),
+        ),
         取数日期: row.openingStockDate ?? '',
         来源: shipmentPlanSource,
         处理: '未计入清单内合计、结存及排产',
@@ -1768,7 +1803,7 @@ export function createShipment(
         retention: 'memory-only',
       },
       '本月预估发货',
-      active,
+      active && !batch.pendingCount,
     );
     const numberCell = (row, field, who) => {
       const editable =
@@ -1826,7 +1861,7 @@ export function createShipment(
           h('small', { className: 'sp-missing-count' }, `${national.missingCounts[field]} 项待定`),
       );
     };
-    const renderRow = (row, who, label, className) =>
+    const renderRow = (row, who, label, className, product) =>
       h(
         'tr',
         {
@@ -1838,23 +1873,26 @@ export function createShipment(
             : {}),
         },
         h('th', { scope: 'row' }, label),
-        ...visibleFields.map((field) => numberCell(row, field, who)),
+        ...visibleGroups.flatMap(([, columns]) =>
+          columns === productColumns
+            ? productCells(h, product)
+            : columns.map((field) => numberCell(row, field, who)),
+        ),
       );
-    const toggleLabel = (id, who, label, count) =>
-      h(
+    const toggleLabel = (id, who, label, count, group) => {
+      const open = tree.expanded(id, group);
+      return h(
         react.Fragment,
         {},
         h(
           'button',
           {
+            type: 'button',
             className: 'sp-toggle',
-            'aria-label': `${searchTerm || expanded.includes(id) ? '收起' : '展开'} ${who}`,
-            'aria-expanded': Boolean(searchTerm) || expanded.includes(id),
+            'aria-label': `${open ? '收起' : '展开'} ${who}`,
+            'aria-expanded': open,
             disabled: Boolean(searchTerm),
-            onClick: () =>
-              setExpanded((current) =>
-                current.includes(id) ? current.filter((key) => key !== id) : [...current, id],
-              ),
+            onClick: () => tree.toggle(id, group),
           },
           h(
             'svg',
@@ -1864,17 +1902,20 @@ export function createShipment(
               viewBox: '0 0 12 12',
               fill: 'none',
               stroke: 'currentColor',
-              style: {
-                transform: searchTerm || expanded.includes(id) ? 'rotate(90deg)' : undefined,
-              },
+              style: { transform: open ? 'rotate(90deg)' : undefined },
               'aria-hidden': true,
             },
             h('path', { d: 'M4 2l4 4-4 4' }),
           ),
+          h('span', { className: 'sp-hierarchy-name', title: label }, label),
         ),
-        h('span', { className: 'sp-hierarchy-name', title: label }, label),
         h('span', { className: 'sp-count' }, `${count} 个单品`),
       );
+    };
+    const skuName = (row) =>
+      row.name
+        ? `${row.name}${row.nameSource === '发货输入' ? '（来源：发货输入）' : ''}`
+        : '产品名称未提供';
     const skuLabel = (row) =>
       h(
         react.Fragment,
@@ -1892,26 +1933,21 @@ export function createShipment(
               .filter(Boolean)
               .join(' · '),
           },
-          row.name
-            ? `${row.name}${row.nameSource === '发货输入' ? '（来源：发货输入）' : ''}`
-            : '产品名称未提供',
+          skuName(row),
         ),
       );
-    const groupLabel = (value, children) => {
-      const names = [...new Set(children.map((row) => row.groupName).filter(Boolean))];
-      return sourceKind === 'business' && children[0].group
-        ? `${value} · ${
-            names.length > 1
-              ? '名称冲突'
-              : children.every((row) => row.groupName) && names.length === 1
-                ? names[0]
-                : '名称未提供'
-          }`
-        : value;
+    const shipmentGroupName = (children, scope) => {
+      const { category, group } = children[0];
+      if (!group) return '';
+      if (sourceKind !== 'business')
+        return groupName({ base: scope === '全国合计' ? undefined : scope, category, group });
+      const names = new Set(children.map((row) => row.groupName).filter(Boolean));
+      if (names.size > 1) return '名称冲突';
+      return children.every((row) => row.groupName) ? children[0].groupName : '名称未提供';
     };
     const renderHierarchy = (parent, scope, path, rows, exportLevels) => {
-      const id = JSON.stringify([scope, ...path]);
-      if (!exportLevels && !searchTerm && !expanded.includes(id)) return;
+      const id = shipmentBranch(scope, path[0]);
+      if (!exportLevels && !tree.expanded(id, path[1])) return;
       const levelRows = exportLevels?.[path.length] ?? rows;
       const dimension = ['category', 'group'][path.length];
       if (dimension) {
@@ -1924,13 +1960,17 @@ export function createShipment(
         for (const [value, children] of [...partition].sort(([left], [right]) =>
           compareBusinessValues(dimension, left, right),
         )) {
-          const name = dimension === 'group' ? groupLabel(value, children) : value;
-          const nextPath = [...path, name];
-          const who = [scope, ...nextPath].join(' ');
+          const materialGroupName = dimension === 'group' ? shipmentGroupName(children, scope) : '';
+          const name =
+            sourceKind === 'business' && materialGroupName
+              ? `${value} · ${materialGroupName}`
+              : value;
+          const nextPath = [...path, value];
+          const who = [scope, ...path, name].join(' ');
           const group = {
             ...aggregate(children, who),
             category: nextPath[0],
-            group: nextPath[1],
+            group: dimension === 'group' ? name : undefined,
             readOnly: true,
           };
           levelRows.push(
@@ -1940,14 +1980,20 @@ export function createShipment(
                   group,
                   who,
                   toggleLabel(
-                    JSON.stringify([scope, ...nextPath]),
+                    shipmentBranch(scope, nextPath[0]),
                     who,
                     name,
                     scope === '全国合计'
                       ? new Set(children.map((row) => row.code)).size
                       : children.length,
+                    nextPath[1],
                   ),
                   `sp-level-${nextPath.length}`,
+                  {
+                    category: nextPath[0],
+                    group: nextPath[1],
+                    groupName: materialGroupName,
+                  },
                 ),
           );
           renderHierarchy(group, scope, nextPath, rows, exportLevels);
@@ -1979,7 +2025,17 @@ export function createShipment(
         return;
       }
       levelRows.push(
-        ...children.map((row) => renderRow(row, `${scope} ${row.code}`, skuLabel(row), 'sp-sku')),
+        ...children.map((row) =>
+          renderRow(row, `${scope} ${row.code}`, skuLabel(row), 'sp-sku', {
+            category: row.category,
+            group: row.group,
+            groupName: row.children
+              ? shipmentGroupName(row.children, scope)
+              : (row.groupName ?? groupName(row)),
+            code: row.code,
+            name: row.children ? [...new Set(row.children.map(skuName))].join('；') : skuName(row),
+          }),
+        ),
       );
     };
     const shipmentHierarchy = (parent, scope, showAll = false) => {
@@ -2340,6 +2396,8 @@ export function createShipment(
       h(
         'div',
         { className: 'dc-card sp-card', onKeyDown: batch.keyDown },
+        preview.unavailable &&
+          h('p', { className: 'dc-card-note' }, '当前调整无法预览，关联数据仍显示已保存值。'),
         h(
           'div',
           { className: 'dc-card-head mps-report-heading mps-table-heading dc-report-filters' },
@@ -2523,7 +2581,8 @@ export function createShipment(
               'button',
               {
                 className: 'mps-download',
-                disabled: !cutoff || (!visibleRows.length && !excluded.length),
+                disabled:
+                  batch.pendingCount > 0 || !cutoff || (!visibleRows.length && !excluded.length),
                 onClick: () =>
                   downloadWorkbook(`MPS-${draft.month}-${draft.id}-发货与结存.xlsx`, [
                     shipmentDetailSheet(),
@@ -2556,7 +2615,20 @@ export function createShipment(
             { role: 'status' },
             '原快照未使用产销日计划的最新取数口径，请重新同步实际发货，核对期初、月下单、已备、未备和近30天日均。',
           ),
-        scopeNote && h('p', { className: 'dc-report-message' }, scopeNote),
+        excluded.length > 0 &&
+          h(
+            'p',
+            { className: 'dc-report-message', style: { textWrap: 'pretty' } },
+            `月初库存采用产销日计划的期初可用库存。全国合计按产品清单统计。筛选前，清单外 ${excluded.length} 条基地产品记录未计入。`,
+            excludedTotals.map(([field, text], index) =>
+              h(
+                'span',
+                { key: field, style: { whiteSpace: 'nowrap' } },
+                text,
+                index === excludedTotals.length - 1 ? '。' : '、',
+              ),
+            ),
+          ),
         error && h('p', { role: 'alert', className: 'sp-error' }, error),
         searchTerm && !visibleRows.length && h('p', { role: 'status' }, '主表中没有匹配的单品'),
         coefficientCategories.length > 0 &&
@@ -2648,15 +2720,28 @@ export function createShipment(
               h(
                 'colgroup',
                 { key: label },
-                ...columns.map((field) =>
-                  h('col', {
-                    key: field,
-                    style: {
-                      width:
-                        compact && keyFields.includes(field) ? 'var(--sp-key-column-width)' : 100,
-                    },
-                  }),
-                ),
+                ...(columns === productColumns
+                  ? columns.map(([key, , width]) =>
+                      h('col', {
+                        key,
+                        style: {
+                          width: compact
+                            ? width
+                            : `min(${width}px, var(--sp-product-space) * ${width} / ${productWidth})`,
+                        },
+                      }),
+                    )
+                  : columns.map((field) =>
+                      h('col', {
+                        key: field,
+                        style: {
+                          width:
+                            compact && keyFields.includes(field)
+                              ? 'var(--sp-key-column-width)'
+                              : 'var(--sp-metric-width)',
+                        },
+                      }),
+                    )),
               ),
             ),
             h(
@@ -2677,24 +2762,28 @@ export function createShipment(
               h(
                 'tr',
                 {},
-                ...visibleFields.map((field) => {
-                  const name = names[fields.indexOf(field)];
-                  const editable = field === 'fin' || field === 'remaining';
-                  return h(
-                    'th',
-                    { key: field, scope: 'col' },
-                    editable
-                      ? h(
-                          'button',
-                          {
-                            className: 'sp-column-formula',
-                            onClick: () => explain(national, field, '全国合计'),
-                          },
-                          name,
-                        )
-                      : name,
-                  );
-                }),
+                ...visibleGroups.flatMap(([, columns]) =>
+                  columns === productColumns
+                    ? productHeaders(h)
+                    : columns.map((field) => {
+                        const name = names[fields.indexOf(field)];
+                        const editable = field === 'fin' || field === 'remaining';
+                        return h(
+                          'th',
+                          { key: field, scope: 'col' },
+                          editable
+                            ? h(
+                                'button',
+                                {
+                                  className: 'sp-column-formula',
+                                  onClick: () => explain(national, field, '全国合计'),
+                                },
+                                name,
+                              )
+                            : name,
+                        );
+                      }),
+                ),
               ),
             ),
             h(
@@ -2704,7 +2793,7 @@ export function createShipment(
                 national,
                 '全国合计',
                 toggleLabel(
-                  JSON.stringify(['全国合计']),
+                  shipmentBranch('全国合计'),
                   '全国合计',
                   '全国合计',
                   new Set(categoryRows.map((row) => row.code)).size,
@@ -2717,7 +2806,7 @@ export function createShipment(
                   group,
                   group.who,
                   toggleLabel(
-                    JSON.stringify([group.who]),
+                    shipmentBranch(group.who),
                     group.who,
                     group.who,
                     group.children.length,
@@ -2741,7 +2830,7 @@ export function createShipment(
             'button',
             {
               className: 'mps-download',
-              disabled: !stockIssues.length || busy,
+              disabled: batch.pendingCount > 0 || !stockIssues.length || busy,
               onClick: () =>
                 downloadCsv(`MPS-${draft.month}-发货与库存异常.csv`, issueColumns, stockIssues),
             },

@@ -407,7 +407,7 @@ export async function readSourceTable(
                   : 'agents_scm_base_dimension_delivery_mi',
       total: result.rows.length,
       configVersion: result.configVersion,
-      units: 'unconfirmed',
+      units: kind === 'forecast' ? '件' : 'unconfirmed',
     },
   };
 }

@@ -16,7 +16,7 @@ import {
   delistedDownloadFields,
 } from './delisted-report.js';
 import { createStepViewState, useStepViewField } from './step-view-state.js';
-import { createBatchEdit } from './batch-edit.js';
+import { createBatchEdit, previewBatch } from './batch-edit.js';
 import { matchesCategories } from './category-filter.js';
 import {
   createProductNameLookup,
@@ -24,7 +24,7 @@ import {
   createProductScopeMatcher,
 } from './source-projections.js';
 import { createShipmentScopeNotice } from './category-demand-view.js';
-import { createProcessedDemand } from './processed-demand-view.js';
+import { createProcessedDemand, prepareDemandBatch } from './processed-demand-view.js';
 import { demandBasisLabel } from './festival-demand.js';
 import { matchesQuantityAdjustment } from './local-draft.js';
 import { renderTableFooter } from './report-page.js';
@@ -35,6 +35,7 @@ import {
 } from './inventory-target-view.js';
 import { createConstraintPanel } from './constraint-view.js';
 import { buildMpsWorkflow } from './workflow-inputs.js';
+import { createProductionAttainmentReport } from './production-attainment-view.js';
 import { createPoolExceptionReport } from './pool-exception-view.js';
 import { createSourceDiagnostics } from './source-diagnostics.js';
 import { call } from '../../../business/shared/channel.js';
@@ -136,6 +137,62 @@ const reasons = (row, fields) => [
 const status = (row, fields) => reasons(row, fields).join('、') || '已计算';
 const sourceText = '①大类需求；②月末结存；③两路占比；④源产能；⑤源最终目标周转天数与人工补充';
 
+function normalizeConfiguration(configuration, fields) {
+  const number = (value, label, max = Number.MAX_SAFE_INTEGER) => {
+    if (typeof value !== 'string') return value;
+    if (!value.trim()) return null;
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > max) {
+      const field = fields?.get(label);
+      let fold = field?.closest('details');
+      while (fold) {
+        fold.open = true;
+        fold = fold.parentElement?.closest('details');
+      }
+      field?.focus();
+      throw Error(`${label}：请输入0至${max}之间的数值。`);
+    }
+    return parsed;
+  };
+  const changes = { ...configuration };
+  if (changes.constraints)
+    changes.constraints = {
+      ...changes.constraints,
+      ...(changes.constraints.safetyDays
+        ? {
+            safetyDays: changes.constraints.safetyDays.map((row) => ({
+              ...row,
+              days: number(row.days, `${row.base} 安全天数`),
+            })),
+          }
+        : {}),
+      ...(changes.constraints.turnoverDays
+        ? {
+            turnoverDays: changes.constraints.turnoverDays.map((row) => ({
+              ...row,
+              days: number(row.days, `${row.base} ${row.code} 补充目标周转天数`),
+            })),
+          }
+        : {}),
+    };
+  if (changes.productionDays)
+    changes.productionDays = changes.productionDays.map((row) => ({
+      ...row,
+      days: number(row.days, `${row.base} ${row.month} 生产天数`, 31),
+    }));
+  if (changes.resources)
+    changes.resources = changes.resources.map((row, index) => ({
+      ...row,
+      dailyTons: number(row.dailyTons, `资源${index + 1} 日产吨数`),
+    }));
+  if (changes.resourceAssignments)
+    changes.resourceAssignments = changes.resourceAssignments.map((row, index) => ({
+      ...row,
+      share: number(row.share, `分配${index + 1} 分配比例`, 1),
+    }));
+  return changes;
+}
+
 export function createWorkflow(
   react,
   useMpsPart,
@@ -163,6 +220,7 @@ export function createWorkflow(
     parseCsv,
   });
   const DelistedReport = createDelistedReport(react, { downloadCsv });
+  const ProductionAttainmentReport = createProductionAttainmentReport(react);
   const PoolExceptionReport = createPoolExceptionReport(react, { downloadCsv });
   const SourceDiagnostics = createSourceDiagnostics(react, { downloadCsv, Dialog });
   const InventoryTargetPanel = createInventoryTargetPanel(react, { NumberInput });
@@ -170,8 +228,9 @@ export function createWorkflow(
   const EvaluationOverview = createEvaluationOverview(react, { downloadCsv, Dialog });
   return function Workflow({
     active = true,
-    result,
+    result: savedResult,
     categorySources,
+    commitChanges,
     evaluation,
     setEvaluation,
     evaluationStorageError,
@@ -228,6 +287,64 @@ export function createWorkflow(
     const batch = step === 'process' && processBatch ? processBatch : configurationBatch;
     const draft =
       step === 'constraints' && batch.active ? { ...savedDraft, ...configuration } : savedDraft;
+    const prepareDemand = (entries) =>
+      prepareDemandBatch(
+        entries,
+        savedDraft,
+        savedResult,
+        relations,
+        shipmentSnapshot,
+        categorySources,
+      );
+    const preview = react.useMemo(() => {
+      if (!batch.active) return {};
+      if (step === 'process')
+        return previewBatch(batch.previewEntries, (entries) =>
+          prepareDemand(entries.map((entry) => ({ ...entry, reason: '未保存预览' }))),
+        );
+      if (step !== 'constraints' || !batch.hasChanges) return {};
+      try {
+        const normalized = normalizeConfiguration(configuration);
+        return {
+          result: buildMpsWorkflow(
+            { ...savedDraft, ...normalized },
+            relations,
+            shipmentSnapshot,
+            undefined,
+            categorySources,
+          ),
+        };
+      } catch {
+        return { unavailable: true };
+      }
+    }, [
+      step,
+      batch.active,
+      batch.previewEntries,
+      configuration,
+      savedDraft,
+      savedResult,
+      relations,
+      shipmentSnapshot,
+      categorySources,
+    ]);
+    const result = preview.result ?? savedResult;
+    react.useLayoutEffect(() => {
+      if (!active || !batch.active || !['process', 'constraints'].includes(step)) return;
+      const apply = (entries) => {
+        if (step === 'process') {
+          if (entries.length) return commitChanges(prepareDemand(entries).changes);
+          return;
+        }
+        const changes = normalizeConfiguration(configuration, batch.fields.current);
+        if (Object.keys(changes).length)
+          return commitChanges(changes).then(() => setConfiguration({}));
+      };
+      batch.commit.current = apply;
+      return () => {
+        if (batch.commit.current === apply) batch.commit.current = null;
+      };
+    });
     const referenceName = react.useMemo(
       () => createProductNameLookup(draft.products),
       [draft.products],
@@ -643,7 +760,7 @@ export function createWorkflow(
           : null,
       }),
       titles[step],
-      active,
+      active && !batch.pendingCount && !batch.hasChanges,
     );
     const table = (name, columns, rows, renderDetail, footer) =>
       h(
@@ -1230,7 +1347,7 @@ export function createWorkflow(
           type: 'button',
           'aria-label': '下载需求拆分',
           title: demandInputsReading ? '正在准备需求数据' : '下载需求拆分',
-          disabled: demandInputsReading,
+          disabled: demandInputsReading || batch.pendingCount > 0,
           onClick: () => {
             const { columns, rows } = workflowExport(processFields, true);
             return downloadCsv(`${draft.month}-需求拆分.csv`, columns, rows);
@@ -1486,69 +1603,6 @@ export function createWorkflow(
           '删除',
         ),
       ]);
-    const applyConfiguration = () => {
-      const number = (value, label, max = Number.MAX_SAFE_INTEGER) => {
-        if (typeof value !== 'string') return value;
-        if (!value.trim()) return null;
-        const parsed = Number(value);
-        if (!Number.isFinite(parsed) || parsed < 0 || parsed > max) {
-          const field = batch.fields.current.get(label);
-          let fold = field?.closest('details');
-          while (fold) {
-            fold.open = true;
-            fold = fold.parentElement?.closest('details');
-          }
-          field?.focus();
-          throw Error(`${label}：请输入0至${max}之间的数值。`);
-        }
-        return parsed;
-      };
-      const changes = { ...configuration };
-      if (changes.constraints)
-        changes.constraints = {
-          ...changes.constraints,
-          ...(changes.constraints.safetyDays
-            ? {
-                safetyDays: changes.constraints.safetyDays.map((row) => ({
-                  ...row,
-                  days: number(row.days, `${row.base} 安全天数`),
-                })),
-              }
-            : {}),
-          ...(changes.constraints.turnoverDays
-            ? {
-                turnoverDays: changes.constraints.turnoverDays.map((row) => ({
-                  ...row,
-                  days: number(row.days, `${row.base} ${row.code} 补充目标周转天数`),
-                })),
-              }
-            : {}),
-        };
-      if (changes.productionDays)
-        changes.productionDays = changes.productionDays.map((row) => ({
-          ...row,
-          days: number(row.days, `${row.base} ${row.month} 生产天数`, 31),
-        }));
-      if (changes.resources)
-        changes.resources = changes.resources.map((row, index) => ({
-          ...row,
-          dailyTons: number(row.dailyTons, `资源${index + 1} 日产吨数`),
-        }));
-      if (changes.resourceAssignments)
-        changes.resourceAssignments = changes.resourceAssignments.map((row, index) => ({
-          ...row,
-          share: number(row.share, `分配${index + 1} 分配比例`, 1),
-        }));
-      if (Object.keys(changes).length) persistUpdate(changes);
-      setConfiguration({});
-    };
-    react.useLayoutEffect(() => {
-      if (step !== 'constraints') return;
-      batch.commit.current = applyConfiguration;
-      return () => {
-        if (batch.commit.current === applyConfiguration) batch.commit.current = null;
-      };
-    }, [step, batch.commit, applyConfiguration]);
     const [limitationsOpen, setLimitationsOpen] = useStepViewField(
       react,
       view,
@@ -1571,6 +1625,8 @@ export function createWorkflow(
             hint: '',
           })
         : active && (filtersTarget ? createPortal(filterBar, filtersTarget) : filterBar),
+      preview.unavailable &&
+        h('p', { className: 'dc-card-note' }, '当前调整无法预览，关联数据仍显示已保存值。'),
       step !== 'process' &&
         h(ShipmentScopeNotice, {
           scope: result.categoryComputation.shipmentScope,
@@ -1583,6 +1639,7 @@ export function createWorkflow(
             react.Fragment,
             null,
             h(ProcessedDemand, {
+              scopedRows,
               scopeGeneration,
               view,
               draft,
@@ -1590,7 +1647,6 @@ export function createWorkflow(
               rows: filtered,
               filters: { base, month, category, categories: viewCategories, search, onlyMissing },
               update,
-              relations,
               shipmentSnapshot,
               demandInputsReading,
               planQuantityReading,
@@ -1628,7 +1684,7 @@ export function createWorkflow(
                       h(
                         'button',
                         {
-                          disabled: demandInputsReading || !onUndoShareAdjustment,
+                          disabled: batch.active || demandInputsReading || !onUndoShareAdjustment,
                           title: demandInputsReading
                             ? '正在准备需求数据，完成后可撤销占比调整'
                             : undefined,
@@ -1692,6 +1748,8 @@ export function createWorkflow(
                     },
                     relations,
                     shipmentSnapshot,
+                    undefined,
+                    categorySources,
                   ),
                 turnoverSupplements: h(InventoryTargetPanel, {
                   batch,
@@ -1773,6 +1831,39 @@ export function createWorkflow(
                   '新增资源分配',
                 ),
               ),
+              (result.resourceLoads?.length ?? 0) > 0 &&
+                card(
+                  '资源负荷核对',
+                  table(
+                    '资源负荷核对',
+                    [
+                      '月份',
+                      '基地',
+                      '资源',
+                      '生产天数',
+                      '日产吨数',
+                      '所需吨数',
+                      '负荷率',
+                      '缺口吨数',
+                      '待补项',
+                    ],
+                    result.resourceLoads
+                      .filter(
+                        (row) => (!base || row.base === base) && (!month || row.month === month),
+                      )
+                      .map((row) => [
+                        displayMonth(row.month),
+                        row.base,
+                        row.name || row.resourceId,
+                        numberText(row.productionDays, false, 2),
+                        numberText(row.dailyTons, false, 2),
+                        numberText(row.requiredTons, false, 2),
+                        numberText(row.load, true),
+                        numberText(row.gapTons, false, 2),
+                        row.missing.length ? row.missing[0] : '—',
+                      ]),
+                  ),
+                ),
               card(
                 '正式约束来源',
                 table(
@@ -1812,6 +1903,38 @@ export function createWorkflow(
                 preparingInputs,
                 error: evaluationError,
                 onExecute: executeEvaluation,
+                reportSections: {
+                  achievement: () =>
+                    h(ProductionAttainmentReport, {
+                      key: viewScope,
+                      draft,
+                      month: result.shipmentMonth,
+                      snapshot: shipmentSnapshot,
+                      products,
+                      filters: exceptionFilters,
+                      view,
+                      active,
+                    }),
+                },
+                reportAppendix:
+                  step === 'report' &&
+                  h(
+                    react.Fragment,
+                    null,
+                    h(PoolExceptionReport, {
+                      draft,
+                      result,
+                      filters: exceptionFilters,
+                      table,
+                      view,
+                    }),
+                    h(DelistedReport, {
+                      draft,
+                      result,
+                      filters: exceptionFilters,
+                      table,
+                    }),
+                  ),
                 getReferenceSheet: async (options) => ({
                   name: '需求推导参考',
                   ...(await workflowExport(planFields, false, options)),
@@ -1822,21 +1945,6 @@ export function createWorkflow(
                 numberText,
               }),
             ),
-      step === 'report' &&
-        h(PoolExceptionReport, {
-          draft,
-          result,
-          filters: exceptionFilters,
-          table,
-          view,
-        }),
-      step === 'report' &&
-        h(DelistedReport, {
-          draft,
-          result,
-          filters: exceptionFilters,
-          table,
-        }),
       ['process', 'constraints'].includes(step) && result.missing.length
         ? h(
             'details',
@@ -1869,7 +1977,14 @@ export function createWorkflow(
             view,
             collapsible: true,
           }),
-          h(DelistedReport, { draft, result, filters: exceptionFilters, table, collapsible: true }),
+          h(DelistedReport, {
+            draft,
+            result,
+            filters: exceptionFilters,
+            table,
+            collapsible: true,
+            previewing: batch.pendingCount > 0,
+          }),
         ),
       formula &&
         h(

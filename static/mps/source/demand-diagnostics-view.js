@@ -18,7 +18,7 @@ const format = (value) =>
 export function createDemandDiagnostics(react, { downloadCsv }) {
   const h = react.createElement;
   const CalculationHelp = createCalculationHelp(react);
-  return function DemandDiagnostics({ view, draft, result, rows, filters, table }) {
+  return function DemandDiagnostics({ previewing, view, draft, result, rows, filters, table }) {
     const [open, setOpen] = useStepViewField(react, view, 'DemandDiagnostics.open', false);
     const categories = new Set(rows.map((row) => row.category));
     const scoped = Boolean(filters.base || filters.search || filters.onlyMissing);
@@ -85,7 +85,11 @@ export function createDemandDiagnostics(react, { downloadCsv }) {
         h('summary', null, '有效需求计算核对'),
         h(
           'button',
-          { className: 'mps-download', onClick: exportRows, disabled: !selected.length },
+          {
+            className: 'mps-download',
+            onClick: exportRows,
+            disabled: previewing || !selected.length,
+          },
           '下载需求计算核对',
         ),
         table(

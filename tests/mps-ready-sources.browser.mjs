@@ -1170,11 +1170,9 @@ test(
       available: table.parentElement.clientWidth,
       columns: table.querySelectorAll('thead th').length,
     }));
-    assert.equal(geometry.columns, 18);
-    await expect(processed.getByRole('columnheader').nth(1)).toHaveText(
-      '26-9 销售月度预算（万元）',
-    );
-    await expect(processed.getByRole('columnheader').nth(2)).toHaveText('26-9 销售月度预算达成率');
+    assert.equal(geometry.columns, 23);
+    await expect(processed.getByRole('columnheader').nth(6)).toHaveText('26-9 销售月度预算（元）');
+    await expect(processed.getByRole('columnheader').nth(7)).toHaveText('26-9 销售月度预算达成率');
     assert.ok(geometry.width > geometry.available, JSON.stringify(geometry));
     if (process.env.MPS05_EVIDENCE_DIR) {
       await processed.scrollIntoViewIfNeeded();
@@ -1193,7 +1191,10 @@ test(
     }
     await processed.getByRole('button', { name: '基地 · 郑州', exact: true }).press('Enter');
     await processed.getByRole('button', { name: '郑州 大类 · 汤圆', exact: true }).press('Enter');
-    await processed.getByRole('button', { name: /^郑州 物料组 · / }).press('Enter');
+    await expect(processed.getByRole('button', { name: /^郑州 物料组 · / })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
     await processed
       .getByRole('button', { name: '运算过程 郑州 A 26-10', exact: true })
       .press('Enter');
@@ -1473,7 +1474,7 @@ test('较长历史窗口未结束时，比较窗已经发出，上一财年占�
   }
 });
 
-test('模型预测沿用四项统计，明细保留物料组及零数量', async (t) => {
+test('模型预测预览保留四项统计，明细保留物料组及零数量', async (t) => {
   const { frame } = await mpsPage(t, config, (query) => {
     if (!query.queryId.startsWith('forecast.')) return fixture(query);
     const rows = ['A', 'B'].map((code, index) =>
@@ -1498,11 +1499,12 @@ test('模型预测沿用四项统计，明细保留物料组及零数量', async
   });
   await version(frame, '2026-11');
   const card = frame.getByRole('region', { name: '模型预测', exact: true });
+  await expect(card.locator('tfoot td').last()).toHaveText('5');
+  await card.getByRole('button', { name: '预览当前明细', exact: true }).click();
   await expect(card.getByRole('button', { name: '大类 1', exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: '系列 1', exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: /^物料组/ })).toHaveCount(0);
   await expect(card.getByRole('button', { name: '产品 2', exact: true })).toBeVisible();
-  await card.getByRole('button', { name: '预览当前明细', exact: true }).click();
   const dialog = frame.getByRole('dialog');
   const row = dialog
     .locator('tbody tr')
@@ -1843,5 +1845,117 @@ test('三年环比两处系数仅在页面显示两位，工作簿保留原始�
     );
     if (sheet === '分子分母')
       assert.ok(Math.abs(raw - rows[0]['分子数量'] / rows[0]['分母数量']) < 1e-12);
+  }
+});
+
+test('老大类矩阵按当期提报、预测、历史发货独立刷新，工作簿矩阵逐格一致', async (t) => {
+  const { page, frame, calls } = await mpsPage(
+    t,
+    config,
+    (query) => {
+      if (query.queryId.startsWith('facts.report-amounts'))
+        return {
+          rows: query.queryId.endsWith('.count') ? [{ total: 0 }] : [],
+          returnedColumns: config.queries[query.queryId].columns,
+          configVersion: 'ready-fixture',
+          totalRowCount: 0,
+          offset: 0,
+          hasMorePages: false,
+        };
+      const kind = query.queryId.split('.')[0];
+      if (!['transfers', 'forecast'].includes(kind)) return fixture(query);
+      const rows =
+        kind === 'transfers'
+          ? [
+              record('transfers.detail', {
+                target_base: '郑州基地',
+                stat_period: '2026-11',
+                material_code: 'A',
+                old_category: '蒸煎饺',
+                source_rows: 1,
+              }),
+            ]
+          : [
+              record('forecast.detail', {
+                stat_month: query.parameters.months[0],
+                belong_base: '郑州',
+                material_code: 'A',
+                current_month_forecast_qty: 0,
+                next_month_forecast_qty: 12.5,
+                source_rows: 1,
+              }),
+            ];
+      const count = query.queryId.endsWith('.count');
+      return {
+        rows: count ? [{ total: rows.length }] : rows,
+        returnedColumns: count ? ['total'] : config.queries[query.queryId].columns,
+        configVersion: 'ready-fixture',
+        totalRowCount: rows.length,
+        offset: 0,
+        hasMorePages: false,
+      };
+    },
+    { time: '2026-11-10T12:00:00+08:00' },
+  );
+  const card = (name) => frame.getByRole('region', { name, exact: true });
+  const report = card('销售提报'),
+    forecast = card('模型预测'),
+    history = card('历史同期发货');
+  const row = (section, label) =>
+    section
+      .locator('.dc-matrix tr')
+      .filter({ has: frame.getByRole('rowheader', { name: label, exact: true }) })
+      .locator('td');
+  await expect(row(report, '蒸煎饺')).toHaveText(['10', '', '', '', '', '10']);
+  await expect(row(report, '#N/A')).toHaveText(['30', '', '', '', '', '30']);
+  await expect(row(forecast, '蒸煎饺')).toHaveText(['0', '', '', '', '', '0']);
+  await expect(row(history, '蒸煎饺')).toHaveText(['20', '', '', '', '', '20']);
+  await report.getByLabel('提报口径').selectOption('adjust');
+  await forecast.getByLabel('预测期间').selectOption('2');
+  await expect(row(report, '总计')).toHaveText(['80', '', '', '', '', '80']);
+  await expect(row(forecast, '总计')).toHaveText(['12.5', '', '', '', '', '12.5']);
+  await expect(row(history, '总计')).toHaveText(['40', '', '', '', '', '40']);
+  assert.equal(calls.filter((call) => call.queryId === 'transfers.detail').length, 1);
+  for (const [section, title, total] of [
+    [report, '销售提报', 80],
+    [forecast, '模型预测', 12.5],
+    [history, '历史同期发货', 40],
+  ]) {
+    const pending = page.waitForEvent('download');
+    await section.getByRole('button', { name: '下载' + title, exact: true }).click();
+    const file = await (await pending).path();
+    if (process.env.MPS_MATRIX_PROOF)
+      await copyFile(file, process.env.MPS_MATRIX_PROOF + '/' + title + '.xlsx');
+    const book = XLSX.read(await readFile(file), { type: 'buffer' });
+    const lines = XLSX.utils.sheet_to_json(book.Sheets['老大类×基地（件）'], {
+      header: 1,
+      defval: '',
+    });
+    const visible = await section
+      .locator('.dc-matrix tbody tr, .dc-matrix tfoot tr')
+      .evaluateAll((trs) => trs.map((tr) => Array.from(tr.cells, (cell) => cell.textContent)));
+    assert.deepEqual(
+      lines.slice(1).map((row) => row.map(String)),
+      visible,
+    );
+    const detail = XLSX.utils.sheet_to_json(book.Sheets['矩阵明细']);
+    assert.equal(
+      detail.reduce((sum, item) => sum + item['本期件数'], 0),
+      total,
+    );
+    assert.equal(detail.find((item) => item['产品编码'] === 'A')['老大类'], '蒸煎饺');
+    await frame.getByRole('button', { name: '关闭导出提示' }).click();
+  }
+  for (const width of [1440, 720, 480]) {
+    await page
+      .locator('#root')
+      .evaluate((node, width) => (node.style.width = width + 300 + 'px'), width);
+    await expect(frame.locator('.dc-matrix table')).toHaveCount(3);
+    const grid = frame.locator('.dc-source-grid');
+    assert(await grid.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+    if (process.env.MPS_MATRIX_PROOF)
+      await (width === 1440 ? grid : report).screenshot({
+        path: process.env.MPS_MATRIX_PROOF + '/report-' + width + '.png',
+      });
   }
 });

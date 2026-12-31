@@ -5,7 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { expect } from '@playwright/test';
 import * as XLSX from 'xlsx-republish';
 import { mpsPageWithExactProductPeriod as mpsPage } from './helpers/mps-page.mjs';
-import { workflowStep, commitNumber } from './helpers/mps-edit.mjs';
+import { workflowStep, beginAdjustment, saveAdjustment } from './helpers/mps-edit.mjs';
 import { seedLeafQuantities } from './helpers/mps-fixtures.mjs';
 import { mpsDownloadText } from './helpers/mps-download.mjs';
 
@@ -235,7 +235,14 @@ test('周转报告区分有效零、缺失默认零和人工补充，筛选后�
   assert.equal(rows[0]['有效周转天数'], '0');
   assert.equal(rows[0]['目标期末库存'], '0');
   assert.equal(rows[0]['天数来源'], '缺输入，默认0天');
-  await commitNumber(view.getByLabel('甲 B 补充目标周转天数', { exact: true }), '15');
+  await beginAdjustment(frame);
+  await view.getByLabel('甲 B 补充目标周转天数', { exact: true }).fill('15');
+  await expect(pending).toContainText('人工补充目标周转天数');
+  const download = view.getByRole('button', { name: '下载目标库存', exact: true });
+  await expect(download).toBeDisabled();
+  await saveAdjustment(frame);
+  await expect(frame.locator('.dc-adjustment-actions')).toContainText('已保存到本地草稿');
+  await expect(download).toBeEnabled();
   await expect(pending).toContainText('人工补充目标周转天数');
   rows = await downloadRows(page, view, '当前筛选');
   assert.equal(rows.length, 1);

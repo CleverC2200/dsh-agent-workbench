@@ -1,3 +1,4 @@
+import { oemCapacity, resolveOemSources } from './oem-sources.js';
 import {
   hasUnitWeightOverride,
   productWeightCandidate,
@@ -95,9 +96,19 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
         .map((row) => text(row.material_code)),
     ].filter(Boolean),
   );
+  const catalogPeriods = new Set(
+    (sources?.products ?? []).map((row) => text(row.stat_period)).filter(Boolean),
+  );
+  const oemCatalogMonth =
+    catalogPeriods.size === 1
+      ? [...catalogPeriods][0]
+      : catalogPeriods.size === 0
+        ? draft.month
+        : null;
+  const oemSources = resolveOemSources(transferSnapshot, sources?.sku_capacity ?? [], odmCodes);
   const issues = [];
   const manual = (draft.resources ?? [])
-    .filter((row) => row.base !== 'ODM')
+    .filter((row) => row.base !== 'ODM' && row.base !== 'OEM')
     .map((row) => ({
       ...row,
       dailyTons: number(row.dailyTons),
@@ -125,7 +136,7 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
   const manualBases = new Set(manual.filter((row) => row.kind === 'tunnel').map((row) => row.base));
   const groups = new Map();
   for (const row of sources?.tunnels ?? []) {
-    if (odmCapacity(row)) continue;
+    if (odmCapacity(row) || oemCapacity(row)) continue;
     const base = text(row.belong_base),
       workshop = text(row.production_unit),
       tunnel = text(row.tunnel_no);
@@ -158,6 +169,8 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
     }
     const skuRows = (sources.sku_capacity ?? []).filter(
       (row) =>
+        !oemCapacity(row) &&
+        !odmCapacity(row) &&
         physicalTunnelKey(text(row.belong_base), text(row.workshop), text(row.tunnel_no)) === key,
     );
     const conflicts = tunnelCapacityConflicts(group, skuRows);
@@ -215,7 +228,7 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
     .map(({ base, code, resourceId, month }) => ({ base, code, resourceId, month }));
   const matchTunnel = createTunnelMatcher(sources?.tunnels ?? []);
   for (const row of sources?.sku_capacity ?? []) {
-    if (odmCapacity(row)) continue;
+    if (odmCapacity(row) || oemCapacity(row)) continue;
     const base = text(row.belong_base),
       code = text(row.material_code),
       tunnel = text(row.tunnel_no),
@@ -375,6 +388,8 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
     resources,
     tunnelSeries,
     planCandidates: uniqueCandidates,
+    oemSources,
+    oemCatalogMonth,
     odmProductCodes: [...odmCodes],
     odmSupplies,
     odmConflicts,
@@ -386,6 +401,9 @@ export function buildPlanSources(draft, relations, weightRead, productPairs = []
     planSourceIssues: [...new Set(issues)],
     metadata: {
       resources: resources.length,
+      oemCatalogMonth,
+      oemSourcePeriod: transferSnapshot.period,
+      oemProducts: oemSources.length,
       odmProducts: odmCodes.size,
       odmReceivingPairs: odmSupplies.length,
       odmConflicts: odmConflicts.length,

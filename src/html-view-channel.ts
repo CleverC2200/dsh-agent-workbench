@@ -21,7 +21,11 @@ export function connectHtmlViewState(
     !signal.aborted &&
     issued === generation &&
     workbench.getSnapshot().selectedDocument?.id === page;
-  const send = (type: string) =>
+  let lastDrafts: string | undefined;
+  let draftReceipt: number | undefined;
+  const send = (type: string) => {
+    const state = workbench.readHtmlViewState(page, scope);
+    if (evaluationAccount && type === 'restore') lastDrafts = JSON.stringify(mpsViewDrafts(state));
     frame.contentWindow?.postMessage(
       {
         protocol: HTML_VIEW_PROTOCOL,
@@ -30,11 +34,12 @@ export function connectHtmlViewState(
         version: 1,
         channel,
         generation,
-        state: workbench.readHtmlViewState(page, scope),
-        ...(evaluationAccount ? { evaluationStorage: true } : {}),
+        state,
+        ...(evaluationAccount ? { evaluationStorage: true, draftReceipt } : {}),
       },
       '*',
     );
+  };
   const restore = async () => {
     if (!evaluationAccount) {
       send('restore');
@@ -118,13 +123,45 @@ export function connectHtmlViewState(
       return;
     }
     if (event.data.type !== 'save') return;
+    const requestId: unknown = event.data.draftRequest;
+    const manual =
+      evaluationAccount &&
+      typeof requestId === 'number' &&
+      Number.isSafeInteger(requestId) &&
+      requestId > 0;
+    if (requestId !== undefined && !manual) return;
     try {
+      if (manual && !event.data.state?.localDrafts) throw Error('MPS_DRAFT_REQUIRED');
+      if (
+        evaluationAccount &&
+        (event.data.draftReceipt !== draftReceipt ||
+          lastDrafts !== JSON.stringify(mpsViewDrafts(workbench.readHtmlViewState(page, scope))))
+      )
+        throw Error('MPS_DRAFT_CONFLICT');
       workbench.saveHtmlViewState(page, scope, event.data.state);
+      if (evaluationAccount && event.data.state.localDrafts)
+        lastDrafts = JSON.stringify(event.data.state.localDrafts);
+      if (manual) {
+        draftReceipt = requestId;
+        frame.contentWindow?.postMessage(
+          {
+            protocol: HTML_VIEW_PROTOCOL,
+            type: 'draft-saved',
+            page,
+            version: 1,
+            channel,
+            generation,
+            draftRequest: requestId,
+          },
+          '*',
+        );
+      }
     } catch (error) {
       frame.contentWindow?.postMessage(
         {
           protocol: HTML_VIEW_PROTOCOL,
           type: 'rejected',
+          ...(manual ? { draftRequest: requestId } : {}),
           page,
           version: 1,
           channel,
@@ -137,6 +174,7 @@ export function connectHtmlViewState(
   };
   const loaded = () => {
     generation++;
+    draftReceipt = undefined;
     send('request-ready');
   };
   window.addEventListener('message', receive);
