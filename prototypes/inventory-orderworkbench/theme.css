@@ -390,7 +390,7 @@ table[class^='wb-'] :is(.wb-region-order-count, .category-toggle, .region-change
 #orderTrend h2{font-size:18px;margin:0;font-weight:700}
 #orderTrend p{margin:4px 0 0;font-size:11px;color:#667085}
 #wbKpis{display:grid;grid-template-columns:repeat(6,minmax(166px,1fr));gap:10px;overflow-x:auto;scroll-snap-type:x proximity;padding:2px 1px 6px}
-#wbKpis .kpi{display:flex;flex-flow:column;align-items:stretch;position:relative;gap:0;text-align:left;border:1px solid #e3e6ea;background:white;border-radius:10px;padding:12px;min-width:0;scroll-snap-align:start;box-shadow:0 2px 6px #20273304}
+#wbKpis .kpi{color:#20232a;display:flex;flex-flow:column;align-items:stretch;position:relative;gap:0;text-align:left;border:1px solid #e3e6ea;background:white;border-radius:10px;padding:12px;min-width:0;scroll-snap-align:start;box-shadow:0 2px 6px #20273304}
 #wbKpis .kpi:hover,#wbKpis .kpi[aria-expanded=true]{border-color:#ed8f8b;background:#fffafb;box-shadow:0 2px 6px #c910290f}
 #wbKpis .kpi:focus-visible{outline:2px solid #c91029;outline-offset:-2px}
 #wbKpis .k-name{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:700;white-space:nowrap}
