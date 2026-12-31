@@ -229,6 +229,53 @@ for (const [restoreFailed, narrowScope] of [
       )
       .toBe(1);
     await expect(page.locator('#periodMeta')).not.toContainText('对比数据及明细加载中');
+    if (!restoreFailed) {
+      const strip = page.locator('#wbKpis');
+      const card = strip.locator('[data-metric-question="订单满足率"]');
+      await expect(strip.locator('.wb-kpi')).toHaveCount(6);
+      await expect(card.locator('.k-goal')).toContainText(narrowScope ? '-15.00pp' : '-5.00pp');
+      await page.setViewportSize({ width: 520, height: 850 });
+      assert.equal(
+        await strip.evaluate(
+          (el) =>
+            el.scrollWidth > el.clientWidth &&
+            new Set([...el.children].map((c) => c.offsetTop)).size === 1,
+        ),
+        true,
+      );
+      await card.click();
+      const trend = page.locator('#orderTrend');
+      await expect(trend).toBeVisible();
+      await expect(trend.locator('thead [data-x]')).toHaveCount(12);
+      await expect(trend.locator('tbody tr').first().locator('td').last()).toContainText(
+        narrowScope ? '80.00%' : '90.00%',
+      );
+      await expect(trend.locator('[role=status]')).toContainText('零值保留');
+      await trend.locator('thead [data-x="4"]').click();
+      await expect(trend.locator('.t-grid th.hit')).toHaveAttribute('data-x', '4');
+      await trend.locator('.t-plot').press('ArrowLeft');
+      await expect(trend.locator('.t-sums')).toContainText('所选期间');
+      for (const [key, count] of [
+        [0, 7],
+        [2, 12],
+      ]) {
+        await trend.locator('[data-period="' + key + '"]').click();
+        await expect(trend.locator('thead [data-x]')).toHaveCount(count);
+        await expect(trend.locator('[role=status]')).toContainText('零值保留');
+        await expect(trend.locator('[role=status]')).not.toContainText('查询失败');
+        await expect(trend.locator('tbody tr').first().locator('td').first()).toContainText(
+          narrowScope ? '80.00%' : '90.00%',
+        );
+      }
+      await page.keyboard.press('Escape');
+      await expect(trend).not.toBeVisible();
+      await expect(card).toBeFocused();
+      await page.setViewportSize({ width: 1600, height: 1000 });
+    }
+    if (!restoreFailed) {
+      await page.locator('#wbKpis [data-metric-question="订单满足率"]').click();
+      await expect(page.locator('#orderTrend [role=status]')).toContainText('零值保留');
+    }
     const reads = await page.evaluate(() => window.queryIds.length);
     const failures = await page.evaluate(() => window.failedQueries);
     const values = await page.locator('.wb-kpi-main strong').allTextContents();
@@ -236,6 +283,8 @@ for (const [restoreFailed, narrowScope] of [
       window.dispatchEvent(new Event('gea-session-changing'));
       window.dispatchEvent(new Event('gea-session-changed'));
     });
+    await expect(page.locator('#orderTrend')).not.toBeVisible();
+    await expect(page.locator('#orderTrend')).toBeEmpty();
     await expect.poll(() => page.locator('.wb-kpi-main strong').allTextContents()).toEqual(values);
     if (restoreFailed)
       await expect.poll(() => page.evaluate(() => window.failedQueries)).toBe(failures * 2);

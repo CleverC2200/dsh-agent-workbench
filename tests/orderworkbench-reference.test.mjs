@@ -1,3 +1,4 @@
+import { orderCard, openOrderTrend } from '../prototypes/inventory-orderworkbench/order-trends.mjs';
 import {
   provinceAnalysis,
   provinceAnalysisContext,
@@ -153,6 +154,7 @@ test('order workbench reference interactions', async () => {
   window.workbenchMetricDetail = model.workbenchMetricDetail;
   window.workbenchCellMissingReason = model.workbenchCellMissingReason;
   window.metricDetailsRequest = metricDetailsRequest;
+  Object.assign(window, { orderCard, openOrderTrend });
   window.metricDefinition = metricDefinition;
   window.detailRequests = [];
   window.ask = async (text, context) => {

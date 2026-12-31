@@ -22,4 +22,11 @@ class BranchAgingSource(unittest.TestCase):
   self.assertEqual(row['overaged_qty'],90)
   self.assertEqual(row['stagnant_qty'],40)
   self.assertEqual(row['max_age'],90)
+  strict=config['queries']['branch.age-boundaries']['request']['sql']
+  parameters={'gea_p1':day.isoformat(),'gea_p2':None}
+  check=dict(c.execute(strict,parameters).fetchone())
+  self.assertEqual((check['days60_plus_qty'],check['days90_plus_qty'],check['days91_plus_qty']),(90,40,0))
+  c.execute("INSERT INTO agents_scm_inventory_sku_data_d VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",('W','S','20261022','分仓','基地','商品',11,11,0,0,(day-datetime.timedelta(days=91)).isoformat(),'20'))
+  check=dict(c.execute(strict,parameters).fetchone())
+  self.assertEqual((check['days60_plus_qty'],check['days90_plus_qty'],check['days91_plus_qty']),(101,51,11))
 if __name__=='__main__':unittest.main()

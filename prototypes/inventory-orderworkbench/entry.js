@@ -1,3 +1,4 @@
+import { orderCard, openOrderTrend } from './order-trends.mjs';
 import { shippableReferenceVersion } from './historical-shippable-reference.mjs';
 import { freezePerformanceColumns } from './frozen-columns.mjs';
 import { createDimensionAnalysis } from './dimension-analysis.mjs';
@@ -2574,6 +2575,8 @@ const resumeWorkbenchConnection = () => {
   liveConnected=true;liveReadKey='';renderSelectedPeriod();
 };
 const suspendWorkbenchConnection = (clear = false) => {
+  const trend = document.getElementById('orderTrend');
+  if (trend?.open) trend.close();
   closeWorkbenchUnmetDelete();
   for (const entry of periodReports.values()) {
     entry.provinceOrderController?.abort();
@@ -2595,18 +2598,10 @@ function renderWorkbench() {
   const report = activeReport();
   if (!report) return;
 
-  document.getElementById('wbKpis').innerHTML = topMetricCards
-    .map((metric) => {
-      const statusClass = ['未达', '严重'].includes(metric.status) ? 'bad' : metric.status === '预警' ? 'warn' : metric.status === '健康' ? '' : 'unknown';
-      return `<button class="wb-kpi" type="button" data-metric-question="${escapeHtml(metric.key)}" aria-label="生成${escapeHtml(metric.label)}明细表" title="发送到右侧 Agent 生成明细表"><span class="wb-kpi-head"><span class="wb-kpi-title">${escapeHtml(metric.label)}</span><span class="wb-kpi-state ${statusClass}">${escapeHtml(metric.status)}</span></span><span class="wb-kpi-value"><span class="wb-kpi-main"><strong title="${escapeHtml(metric.value==="—"?(metric.missingReason||workbenchCellMissingReason(liveFacts,{header:metric.key,period:"month"})): "")}">${escapeHtml(metric.value)}</strong><em>${escapeHtml(metric.value === "—" ? "" : metric.unit)}</em></span><span class="wb-kpi-target">目标 ${escapeHtml(metric.target)}</span></span><span class="wb-kpi-compare"><span class="wb-kpi-compare-group"><span class="wb-kpi-compare-row"><span>本期环比</span><b title="${escapeHtml((metric.comparison?.[0]??"—")==="—"?workbenchCellMissingReason(liveFacts,{group:metric.key,header:"环比",period:"month"}):"")}">${escapeHtml(metric.comparison?.[0]??"—")}</b></span><span class="wb-kpi-compare-row"><span>本期同比</span><b title="${escapeHtml((metric.comparison?.[1]??"—")==="—"?workbenchCellMissingReason(liveFacts,{group:metric.key,header:"同比",period:"month"}):"")}">${escapeHtml(metric.comparison?.[1]??"—")}</b></span></span><span class="wb-kpi-compare-group"><span class="wb-kpi-compare-row"><span>周环比</span><b title="${escapeHtml((metric.comparison?.[2]??"—")==="—"?workbenchCellMissingReason(liveFacts,{group:metric.key,header:"环比",period:"week"}):"")}">${escapeHtml(metric.comparison?.[2]??"—")}</b></span><span class="wb-kpi-compare-row"><span>周同比</span><b title="${escapeHtml((metric.comparison?.[3]??"—")==="—"?workbenchCellMissingReason(liveFacts,{group:metric.key,header:"同比",period:"week"}):"")}">${escapeHtml(metric.comparison?.[3]??"—")}</b></span></span></span><span class="wb-kpi-foot"><span>${escapeHtml(metric.footer)}</span></span></button>`;
-    })
-    .join('');
-  document.querySelectorAll('#wbKpis .wb-kpi').forEach((card,index)=>{
-    const metric=topMetricCards[index];
-    if(metric.coverageNote)card.querySelector('strong').title=metric.coverageNote;
-    card.querySelectorAll('.wb-kpi-compare b').forEach((cell,i)=>{if(metric.comparisonNotes?.[i])cell.title=metric.comparisonNotes[i];});
-    if(metric.footerNote)card.querySelector('.wb-kpi-foot').title=metric.footerNote;
-  });
+  const strip = document.getElementById('wbKpis');
+  const offset = strip.scrollLeft;
+  strip.innerHTML = topMetricCards.map(metric => orderCard(metric, liveFacts, escapeHtml)).join('');
+  strip.scrollLeft = offset;
   renderWorkbenchTasks();
   renderWorkbenchDimensions();
   renderWorkbenchReferenceLinks();
@@ -3863,7 +3858,8 @@ workbenchView.addEventListener('click', (event) => {
   }
   const metricQuestion = event.target.closest('[data-metric-question]');
   if (metricQuestion) {
-    openMetricDetail(metricQuestion.dataset.metricQuestion);
+    const metric = topMetricCards.find(item => item.key === metricQuestion.dataset.metricQuestion);
+    openOrderTrend(metricQuestion, metric, liveFacts, openMetricDetail, loadWorkbenchFacts);
     return;
   }
   const eventDetail = event.target.closest('[data-wb-event-detail]');

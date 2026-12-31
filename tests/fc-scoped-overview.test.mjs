@@ -244,3 +244,31 @@ test('missing count permission and denied orders cannot erase independent replen
     assert.ok(!calls.includes('current-shortage.summary'));
   }
 });
+
+test('同日同仓补查第90天，边界不一致时仅超龄量留空', async () => {
+  for (const match of [true, false]) {
+    const result = await readConfiguredOverview(config, '2026-10-29', '', {
+      viewIds: ['branch-stock'],
+      warehouseCode: 'A020',
+      execute: async (_, o) => {
+        const value = response(o.queryId);
+        if (o.queryId === 'health.cards')
+          Object.assign(value.rows[0], { overaged_qty: 90, stagnant_qty: 40 });
+        if (o.queryId === 'branch.age-boundaries') {
+          assert.equal(o.values.warehouse_code, 'A020');
+          assert.equal(o.values.stat_date, '2026-10-29');
+          Object.assign(value.rows[0], {
+            days60_plus_qty: 90,
+            days90_plus_qty: match ? 40 : 41,
+            days91_plus_qty: 12,
+          });
+        }
+        return value;
+      },
+    });
+    const stock = result['branch-stock'];
+    assert.equal(stock.summary.days91_plus_qty, match ? 12 : undefined);
+    assert.equal(stock.summary.overaged_qty, 90);
+    assert.equal(Boolean(stock.ageBoundaryError), !match);
+  }
+});

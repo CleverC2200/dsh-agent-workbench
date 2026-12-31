@@ -349,5 +349,56 @@ export async function readConfiguredOverview(
     }),
   );
   options.signal?.throwIfAborted();
+  const stock = parts['branch-stock'];
+  if (
+    config.agentId === 'inventory-fc' &&
+    config.queries['branch.age-boundaries'] &&
+    stock?.snapshotDate &&
+    stock.summary &&
+    !stock.error
+  ) {
+    const current = { ...stock.summary };
+    const lower = knownNumber(current.overaged_qty);
+    const upper = knownNumber(current.stagnant_qty);
+    if (lower !== null && upper !== null && lower >= upper && upper >= 0) {
+      if (upper === 0) current.days91_plus_qty = 0;
+      else {
+        try {
+          const result = await createAgentQueries(config, options.execute).read(
+            'branch.age-boundaries',
+            { stat_date: stock.snapshotDate, warehouse_code: options.warehouseCode || null },
+            {
+              signal: options.signal,
+              requiredColumns: config.queries['branch.age-boundaries'].resultColumns,
+            },
+          );
+          if (
+            stock.configVersion &&
+            result.configVersion &&
+            stock.configVersion !== result.configVersion
+          )
+            throw Object.assign(Error('查询期间配置已更新'), { code: 'QUERY_CONFIG_CHANGED' });
+          const row = result.rows[0];
+          const strict = knownNumber(row?.days91_plus_qty);
+          if (
+            result.rows.length === 1 &&
+            Number(row.batch_count) > 0 &&
+            strict !== null &&
+            strict >= 0 &&
+            strict <= upper &&
+            knownNumber(row.days60_plus_qty) === lower &&
+            knownNumber(row.days90_plus_qty) === upper
+          ) {
+            current.days91_plus_qty = strict;
+          } else stock.ageBoundaryError = '同日批次货龄与库存汇总不一致';
+        } catch (error: any) {
+          options.signal?.throwIfAborted();
+          stock.ageBoundaryError = error.message;
+          stock.ageBoundaryErrorCode = error.code;
+        }
+      }
+      publish('branch-stock', { ...stock, summary: { ...current } });
+    }
+  }
   return parts;
 }

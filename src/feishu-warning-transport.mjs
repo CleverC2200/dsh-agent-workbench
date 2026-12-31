@@ -153,6 +153,95 @@ export function warningSections(entries) {
     },
   };
 }
+export function warningAction(metric, recovered = false) {
+  if (recovered) return '确认恢复是否持续，核对尚未完成的处置。';
+  if (/缺货|满足率|准交|交付/.test(metric))
+    return '先核对缺口订单与可用库存，再确认补货、调拨或交期。';
+  if (/货龄|大日期|新鲜度|超龄|滞库/.test(metric))
+    return '核查高货龄批次和可用量，优先安排临期批次消化。';
+  if (/库存|周转|可发货天数/.test(metric))
+    return '核对现存、在途与近期需求，按缺口补货或调整后续排产。';
+  if (/排产|生产|产销/.test(metric)) return '逐项核对计划与实绩，确认偏差产线和可调整的排产时段。';
+  if (/作废|改单/.test(metric)) return '核对变更集中的订单、原因与发车时间，联系业务确认。';
+  return '核对异常对象的明细与目标，确认偏差原因和处理时限。';
+}
+function location(scope, type) {
+  const parts = String(scope)
+    .trim()
+    .split(/\s*[×*·/／-]\s*/u);
+  const dims = String(type).split(/\s*[×*]\s*/u);
+  if (
+    parts.length !== 2 ||
+    !parts.every(Boolean) ||
+    dims.length !== 2 ||
+    !dims.some((d) => d === '基地' || d === '分仓')
+  )
+    return [String(scope), ''];
+  let pos = parts.findIndex((p) => /(基地|分仓)$/.test(p));
+  if (pos === -1 && dims.includes('基地'))
+    pos = parts.findIndex((p) => /^(华东|华南|遂平|郑州|西南|濮阳)$/.test(p));
+  if (pos === -1) pos = dims.findIndex((d) => d === '基地' || d === '分仓');
+  const suffix = dims.includes('基地') ? '基地' : '分仓';
+  return [/(基地|分仓)$/.test(parts[pos]) ? parts[pos] : parts[pos] + suffix, parts[1 - pos]];
+}
+export function groupedWarningCard({ header, summary, rows, note, omitted = 0 }) {
+  const groups = new Map();
+  for (const row of rows) {
+    const [name, label] = location(row.scope, row.type);
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push({ ...row, label });
+  }
+  const card = { config: { wide_screen_mode: true }, header, elements: [] };
+  const groupsShown = [];
+  let count = 0;
+  const render = () => {
+    const remaining = rows.length + omitted - count;
+    card.elements = [
+      ...summary,
+      { tag: 'hr' },
+      ...groupsShown.map(({ name, lines }) => ({
+        tag: 'div',
+        text: { tag: 'lark_md', content: '**' + text(name) + '**\n' + lines.join('\n') },
+      })),
+      {
+        tag: 'note',
+        elements: [
+          {
+            tag: 'plain_text',
+            content:
+              (remaining ? '另有 ' + remaining + ' 条异常明细，请在执行记录查看。\n' : '') + note,
+          },
+        ],
+      },
+    ];
+    return Buffer.byteLength(JSON.stringify({ content: JSON.stringify(card) })) <= 22000;
+  };
+  const sorted = [...groups.entries()].sort(
+    (a, b) => Math.min(...a[1].map((r) => r.priority)) - Math.min(...b[1].map((r) => r.priority)),
+  );
+  outer: for (const [name, list] of sorted) {
+    const group = { name, lines: [] };
+    groupsShown.push(group);
+    for (const r of list.sort((a, b) => a.priority - b.priority)) {
+      const line =
+        '**' +
+        ['严重', '预警', '已恢复'][r.priority] +
+        '**  ' +
+        (r.label ? text(r.label) + ' · ' : '') +
+        r.value;
+      group.lines.push(line + (r.detail ? '\n' + r.detail : ''));
+      count++;
+      if (count > 30 || !render()) {
+        group.lines.pop();
+        count--;
+        if (!group.lines.length) groupsShown.pop();
+        break outer;
+      }
+    }
+  }
+  render();
+  return card;
+}
 export function warningCard(
   event,
   kind,
@@ -165,12 +254,13 @@ export function warningCard(
   const firstPeriod = e.firstPeriod;
   const first = warningTime(e.first, e.first);
   const details = [
+    '**处理建议**\n' + warningAction(e.metricName, recovered),
     runNote && text(formatNotificationDecimals(runNote)),
-    taskDescription && `**任务要求**\n${notificationDetail(taskDescription, 400)}`,
+    taskDescription && `**任务要求**\n${notificationDetail(taskDescription, 160)}`,
     `**触发规则**\n${text(formatNotificationDecimals(String(e.range ?? '—')))}`,
     `**变化趋势**\n${text(formatNotificationDecimals(String(e.trend ?? '—')))}${e.history?.at(-1)?.result?.includes('数据截止未变化') ? '（数据尚未更新）' : ''}`,
-    e.evidence && `**数据依据**\n${notificationDetail(e.evidence, 500, true)}`,
-    `**${recovered ? '恢复情况' : '分析与处置建议 · 待核实'}**\n${text(formatNotificationDecimals(String(e.diagnosis || '暂无分析')).slice(0, 1800))}`,
+    e.evidence && `**数据依据**\n${notificationDetail(e.evidence, 220, true)}`,
+    `**${recovered ? '恢复情况' : '分析与处置建议 · 待核实'}**\n${text(formatNotificationDecimals(String(e.diagnosis || '暂无分析')).slice(0, 280))}`,
   ].filter(Boolean);
   const metric =
     e.metricName && Number.isFinite(e.value)
@@ -473,89 +563,86 @@ export function notificationDigest(entries) {
     const value = rows[0].detail[key];
     return value && rows.every(({ detail }) => detail[key] === value);
   });
-  const lines = rows.map(({ title, fields, detail }, index) => {
-    const objectTitle = sharedMetric ? title.slice(0, -metricSuffix.length) : title;
-    const details = fields
-      .filter((field) => !commonFields.includes(field))
-      .map((field) =>
-        (sharedMetric && field.startsWith(metricPrefix)
-          ? `**当前值**\n${field.slice(metricPrefix.length)}`
-          : field
-        ).slice(0, 200),
-      )
-      .join('；')
-      .replaceAll('\n', ' ');
-    return `${index + 1}. ${objectTitle.slice(0, 180)}\n${detail.runNote ? detail.runNote + '\n' : ''}${details}`;
-  });
-  const card = {
-    config: { wide_screen_mode: true },
+  const shared = new Set(sharedExtras.map(([key]) => key));
+  const info = commonFields
+    .map((f) => f.split('\n'))
+    .map(([k, ...v]) => [k.replaceAll('**', ''), v.join(' ')]);
+  const summary = [
+    {
+      tag: 'div',
+      text: {
+        tag: 'lark_md',
+        content: `**严重 ${counts.severe} 项 · 预警 ${counts.warning} 项 · 已恢复 ${counts.recovered} 项**`,
+      },
+    },
+    ...(info.length
+      ? [
+          {
+            tag: 'div',
+            fields: info.map(([k, v]) => ({
+              is_short: true,
+              text: { tag: 'lark_md', content: '**' + k + '**\n' + v.slice(0, 180) },
+            })),
+          },
+        ]
+      : []),
+    {
+      tag: 'div',
+      text: {
+        tag: 'lark_md',
+        content: [
+          ...sharedExtras.map(
+            ([key, label]) => '**' + label + '** ' + rows[0].detail[key].slice(0, 180),
+          ),
+          '**处理建议** ' +
+            warningAction(sharedMetric ? metricName : '', counts.recovered === entries.length),
+        ].join('\n'),
+      },
+    },
+  ];
+  return groupedWarningCard({
     header: {
       template: counts.severe ? 'red' : counts.warning ? 'orange' : 'green',
       title: {
         tag: 'plain_text',
-        content: `${counts.recovered === entries.length ? '预警已恢复' : '预警检测汇总'}｜${entries.length} 项`,
+        content: `${counts.recovered === entries.length ? '预警已恢复' : '预警检测汇总'}｜${sharedMetric ? metricName + ' · ' : ''}${entries.length} 项`,
       },
     },
-    elements: [
-      { tag: 'div', text: { tag: 'lark_md', content: '' } },
-      {
-        tag: 'note',
-        elements: [
-          {
-            tag: 'plain_text',
-            content: `同一检测任务本轮向你合并发送一条通知。执行编号：${entries[0].job.runId}。请在 GEA 预警管理的执行记录查看完整明细与取数依据。`,
-          },
-        ],
-      },
-    ],
-  };
-  const summary = [
-    `严重 ${counts.severe} 项 · 预警 ${counts.warning} 项 · 已恢复 ${counts.recovered} 项`,
-    ...(sharedMetric ? [`**指标** ${text(metricName).slice(0, 180)}`] : []),
-    ...commonFields.map((field) => field.slice(0, 200).replaceAll('\n', ' ')),
-    ...sharedExtras.map(([key, label]) => `**${label}** ${rows[0].detail[key]}`),
-  ].join('\n');
-  const shown = [];
-  const apply = (content) => {
-    card.elements[0].text.content =
-      summary +
-      '\n\n' +
-      content.join('\n\n') +
-      (content.length < entries.length
-        ? `\n\n其余 ${entries.length - content.length} 项请在 GEA 查看本次执行记录。`
-        : '');
-    return Buffer.byteLength(JSON.stringify({ content: JSON.stringify(card) })) <= 22000;
-  };
-  for (const line of lines) {
-    if (shown.length >= 30 || !apply([...shown, line])) break;
-    shown.push(line);
-  }
-  const priority = rows
-    .slice(0, shown.length)
-    .map(({ template }, index) => ({ urgent: template === 'red', index }))
-    .sort((a, b) => Number(b.urgent) - Number(a.urgent));
-  const shared = new Set(sharedExtras.map(([key]) => key));
-  for (const { index } of priority) {
-    const { detail } = rows[index];
-    const additions = [
-      ...extraFields
-        .filter(([key]) => !shared.has(key) && detail[key])
-        .map(([key, label]) => `**${label}** ${detail[key]}`),
-      ...(detail.evidence ? [`**数据依据** ${detail.evidence}`] : []),
-      ...(detail.analysis
-        ? [
-            `**${rows[index].template === 'green' ? '恢复情况' : '分析与处置建议 · 待核实'}** ${detail.analysis}`,
-          ]
-        : []),
-    ];
-    for (const addition of additions) {
-      const next = shown.slice();
-      next[index] += '\n' + addition;
-      if (apply(next)) shown[index] = next[index];
-    }
-  }
-  apply(shown);
-  return card;
+    summary,
+    rows: rows.map(({ title, template, fields, detail }, i) => {
+      const scope =
+        title.split('｜').slice(1).join('｜').split(' · ').slice(0, -1).join(' · ') ||
+        entries[i].event?.scope ||
+        title;
+      const field = fields.find((f) => f.startsWith('**当前指标**\n'));
+      const value =
+        field?.slice(
+          sharedMetric && field.startsWith(metricPrefix)
+            ? metricPrefix.length
+            : '**当前指标**\n'.length,
+        ) || '待核实';
+      const extra = fields
+        .filter((f) => !commonFields.includes(f) && !/^\*\*(当前指标|风险 \/ 状态)\*\*/.test(f))
+        .map((f) => f.split('\n').slice(1).join(' ').slice(0, 120));
+      return {
+        scope,
+        type: entries[i].event?.scopeType,
+        priority: template === 'green' ? 2 : template === 'red' ? 0 : 1,
+        value: [value, ...extra].join(' · '),
+        detail: [
+          detail.runNote,
+          ...extraFields
+            .filter(([k]) => !shared.has(k) && detail[k])
+            .map(([k, label]) => label + ' ' + detail[k].slice(0, 120)),
+          detail.evidence?.slice(0, 150),
+          detail.analysis?.slice(0, 150),
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      };
+    }),
+    note: '在 GEA「预警管理 → 执行记录」查看完整明细与依据。执行编号 ' + entries[0].job.runId,
+  });
 }
 function singleNotificationCard(card) {
   if (!Array.isArray(card.elements)) return card;

@@ -103,3 +103,30 @@ test('customer order evidence uses downstream order cards and keeps transfer qua
   p.parts['current-shortage'].error = 'DENIED';
   assert.equal(branchDashboardEvidence(p).customerOrders.currentDemandQty, null);
 });
+
+test('分仓目标按有效记录汇总，可比偏差另用交集，货龄不以满90天代替超过90天', () => {
+  const p = input();
+  const plan = p.parts.replenishment.summary;
+  Object.assign(plan, {
+    row_count: 2003,
+    missing_target_count: 94,
+    known_target_inventory_qty: 85387.60886,
+    comparable_sku_count: 1324,
+    comparable_target_inventory_qty: 82182.65194,
+    known_inventory_deviation_qty: 67481.5,
+  });
+  p.parts['branch-stock'] = {
+    summary: { days91_plus_qty: 7188, stagnant_qty: 8193, overaged_qty: 14738 },
+  };
+  const e = branchDashboardEvidence(p);
+  assert.equal(e.coverage.eligibleTargetSkuLocations, 1909);
+  assert.equal(e.coverage.eligibleTargetQty, 85387.60886);
+  assert.equal(e.comparison.skuLocations, 1324);
+  assert.equal(e.comparison.inventoryDeviationPercent, (67481.5 / 82182.65194) * 100);
+  assert.equal(e.aging.days91PlusQty, 7188);
+  assert.equal(e.aging.days60To90Qty, 7550);
+  plan.known_target_inventory_qty = 0;
+  plan.comparable_target_inventory_qty = 0;
+  assert.equal(branchDashboardEvidence(p).coverage.eligibleTargetQty, 0);
+  assert.equal(branchDashboardEvidence(p).comparison.inventoryDeviationPercent, null);
+});

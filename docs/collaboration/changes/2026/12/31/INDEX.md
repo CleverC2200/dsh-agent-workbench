@@ -5,3 +5,4 @@
 |---|---|---|---|
 | CHANGE-20261231-stock-role-w | 产销协同 | 待发布 | [对齐基地目标库存并修复角色预警范围与状态 · 0.1.320](CHANGE-20261231-stock-role-w.md) |
 | CHANGE-20261231-mps-workbench | MPS | 待发布 | [主生产计划配套更新 · 0.1.321](CHANGE-20261231-mps-workbench.md) |
+| CHANGE-20261231-order-notices-w | 订单工作台 | 待发布 | [订单六指标趋势与预警卡片分组 · 0.1.322](CHANGE-20261231-order-notices-w.md) |

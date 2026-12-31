@@ -385,3 +385,85 @@ table[class^='wb-'] :is(.wb-region-order-count, .category-toggle, .region-change
 .wd-combo{max-width:100%}
 #wbDimensionPanel:not(.wd-province-panel) .wd-legend{margin-left:0}
 }
+
+#wbKpis .k-row,#orderTrend .trend-head,#orderTrend .trend-tools,#orderTrend .tiprow,#orderTrend .legend,#orderTrend .tranges,#orderTrend .t-sums{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#orderTrend h2{font-size:18px;margin:0;font-weight:700}
+#orderTrend p{margin:4px 0 0;font-size:11px;color:#667085}
+#wbKpis{display:grid;grid-template-columns:repeat(6,minmax(166px,1fr));gap:10px;overflow-x:auto;scroll-snap-type:x proximity;padding:2px 1px 6px}
+#wbKpis .kpi{display:flex;flex-flow:column;align-items:stretch;position:relative;gap:0;text-align:left;border:1px solid #e3e6ea;background:white;border-radius:10px;padding:12px;min-width:0;scroll-snap-align:start;box-shadow:0 2px 6px #20273304}
+#wbKpis .kpi:hover,#wbKpis .kpi[aria-expanded=true]{border-color:#ed8f8b;background:#fffafb;box-shadow:0 2px 6px #c910290f}
+#wbKpis .kpi:focus-visible{outline:2px solid #c91029;outline-offset:-2px}
+#wbKpis .k-name{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:700;white-space:nowrap}
+#wbKpis .k-name svg{color:#c91029;width:16px;height:16px;stroke-width:1.9}
+#wbKpis .k-badge{border-radius:12px;background:#eaf7ef;color:#13774f;font-size:10px;font-weight:600;padding:2px 7px;white-space:nowrap}
+#wbKpis .k-badge.warn{color:#a25a06;background:#fff3df}
+#wbKpis .k-type{font-size:10px;color:#667085;margin-top:9px;display:flex;align-items:center;gap:6px}
+#wbKpis .k-type b{font-weight:600;background:#f3f5f8;color:#555d68;border-radius:4px;padding:1px 5px}
+#wbKpis .k-value{font-weight:700;font-size:30px;letter-spacing:-.04em;line-height:1.1;margin:7px 0 8px}
+#wbKpis .k-value span{font-size:12px;font-weight:400;letter-spacing:normal;margin-left:3px}
+#wbKpis .k-facts{display:grid;gap:5px;color:#667085;font-size:10px;border-top:1px dashed #e3e6ea;padding:8px 0}
+#wbKpis .k-facts .k-row:first-child{font-size:9px;color:#737e8f}
+#wbKpis .k-facts strong{color:#343b46;font-weight:600}
+#wbKpis .k-facts .w-val{border-top:1px dashed #e3e6ea;padding-top:7px;margin-top:2px;font-size:11px;color:#343b46;font-weight:600}
+#wbKpis .k-goal{border-top:1px solid #eceef1;padding-top:9px;margin-top:auto;font-size:11px;color:#555d68;font-weight:700;white-space:nowrap}
+#wbKpis .k-goal b{color:#168252}
+#wbKpis .k-goal b.miss{color:#a25a06}
+#orderTrend{width:min(1020px,96vw);padding:22px 24px;font-variant-numeric:tabular-nums}
+#orderTrend .x{width:30px;height:30px;justify-content:center;background:#f5f6f8;color:#667085;font-size:20px}
+#orderTrend .x:hover{background:#fff0f2;color:#c91029}
+#orderTrend .trend-head{align-items:flex-start}
+#orderTrend .trend-tools{flex-wrap:wrap;margin:19px 0 12px;gap:10px}
+#orderTrend .tranges{gap:2px;background:#f2f3f5;border-radius:9px;padding:3px}
+#orderTrend .tranges button{background:none;color:#667085;font-weight:700;height:30px;padding:0 12px;border-radius:7px}
+#orderTrend .tranges button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #1822301a;color:#c91029}
+#orderTrend .legend{gap:16px;color:#555d68;font-size:11px}
+#orderTrend .legend span,#orderTrend .tiprow span{display:flex;gap:6px;align-items:center}
+#orderTrend .t-now,#orderTrend .t-last{width:20px;border-top:2px solid #c91029;position:relative}
+#orderTrend .t-last{border-top:2px dashed #60789a}
+#orderTrend .t-now:after,#orderTrend .t-last:after{content:'';position:absolute;top:-4px;left:7px;border:1.6px solid #c91029;width:4px;height:4px;border-radius:50%;background:white}
+#orderTrend .t-last:after{border-color:#60789a;border-radius:1px}
+#orderTrend .t-sums{display:grid;grid-template-columns:1.15fr repeat(3,1fr);gap:0;background:#f7f8fa;border:1px solid #eceef1;border-radius:10px;padding:12px 0;margin:0 0 10px}
+#orderTrend .t-sums div{display:grid;gap:3px;padding:0 16px;border-left:1px solid #e3e6ea}
+#orderTrend .t-sums div:first-child{border:none}
+#orderTrend .t-sums span{color:#667085;font-size:11px}
+#orderTrend .t-sums b{font-size:17px}
+#orderTrend .t-sums div:nth-child(2) b{color:#c91029}
+#orderTrend .t-sums div:nth-child(3) b{color:#536989}
+#orderTrend .tr-scroll{overflow:auto}
+#orderTrend .t-plot{min-width:680px;position:relative;margin-top:6px;outline-offset:-2px}
+#orderTrend .t-plot svg{width:100%;height:auto;display:block;stroke:none;stroke-linecap:round;overflow:visible}
+#orderTrend .t-plot svg text{fill:#667085;font-size:11px}
+#orderTrend .t-plot:focus-visible{outline:1px solid #ed8f8b}
+#orderTrend .t-tip{position:absolute;pointer-events:none;top:10%;background:white;border:1px solid #e3e6ea;box-shadow:0 6px 24px #18223020;padding:11px 14px;border-radius:9px;line-height:1.8;min-width:194px;font-size:11px}
+#orderTrend .tiprow{gap:12px;color:#555d68}
+#orderTrend .tiprow b{color:#20232a}
+#orderTrend .t-grid{table-layout:fixed;min-width:680px;font-size:11px;border:1px solid #eceef1;border-radius:8px;overflow:hidden}
+#orderTrend .t-grid :is(th,td){height:29px;font:inherit;text-align:center;padding:0 2px;cursor:default}
+#orderTrend .t-grid :is(th,td):first-child{width:90px;font-weight:600;text-align:left;padding-left:10px}
+#orderTrend .t-grid tr:nth-child(1){color:#c91029;font-weight:700}
+#orderTrend .t-grid tr:nth-child(2){color:#536989}
+#orderTrend .t-grid .hit{background:#fff0f2;color:#ad1730}
+#orderTrend .t-grid tr:hover{background:none}
+#orderTrend .t-grid :is(td,th)[data-x]{cursor:crosshair}
+#orderTrend .t-note{margin-top:12px;line-height:1.7}
+#wbKpis .k-name svg {stroke:currentColor;fill:none}
+#wbKpis .wb-kpi-main {display:block}
+#wbKpis .wb-kpi-compare {grid-template-columns:1fr}
+#wbKpis .wb-kpi-foot {min-height:0;margin:0;padding:7px 0 0}
+#wbKpis .order-sr {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#wbKpis .bad {color:#b21c32;background:#ffeaec}
+#wbKpis .unknown {color:#535d70;background:#f3f5f8}
+#orderTrend {margin:auto;max-height:92vh;overflow:auto;border:0;border-radius:14px;color:#20232a;background:white}
+#orderTrend::backdrop {background:rgb(21 29 43 / 38%)}
+#orderTrend button {cursor:pointer;border:none;border-radius:6px;font:inherit}
+#orderTrend .t-grid {width:100%;border-collapse:collapse}
+#orderTrend .t-grid {overflow:visible}
+#orderTrend .t-grid th {position:static}
+#orderTrend .t-grid th:first-child {position:sticky;left:0;z-index:1;background:white;box-shadow:1px 0 #eceef1}
+#orderTrend [data-detail] {background:white;color:#555d68;border:1px solid #d9dfe7;font-size:12px;padding:6px 10px;margin-left:auto}
+#orderTrend [data-detail]:hover {border-color:#ed8f8b;color:#c91029}
+#orderTrend .t-grid [data-x] {scroll-margin-inline-start:90px}
+#orderTrend .trend-tools {flex-wrap:wrap;margin-block:12px}
+#orderTrend :focus-visible {outline:2px solid #c91029;outline-offset:-2px}
+#orderTrend .t-sums b {font-size:14px;white-space:normal}
+@media(max-width:700px){#orderTrend{padding:14px}#orderTrend .t-sums{grid-template-columns:1fr 1fr}#orderTrend .t-sums div{padding:5px}}
