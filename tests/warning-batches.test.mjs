@@ -93,3 +93,23 @@ test('角色汇总按卡片计一次，失败检测不增加应发', () => {
   assert.deepEqual(summary(rows).counts, [1, 0, 0, 0]);
   assert.equal(summary(rows, { kind: '指标预警' }).rows.length, 0);
 });
+
+test('角色预警超时未发保留在应发和失败中，不允许直接补发', () => {
+  const rows = batchesFor(
+    [
+      {
+        ...run,
+        kind: 'role',
+        delivery: {
+          id: 'expired',
+          status: '未发送',
+          reason: '待发超过一小时，请重新检测以免推送过期数据',
+        },
+      },
+    ],
+    [],
+    [task],
+  );
+  assert.deepEqual(summary(rows).counts, [0, 1, 0, 0]);
+  assert.equal(rows[0].jobs[0].retryable, false);
+});

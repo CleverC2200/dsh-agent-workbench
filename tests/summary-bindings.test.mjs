@@ -138,6 +138,8 @@ test('产销协同首页按已完成库存批次读取，历史日期不跟随�
       assert.equal(options.values.stock_date, batch.stock_date);
       assert.equal(options.values.stock_month, batch.stock_date.slice(0, 7) + '-01');
       assert.equal(options.values.month, batch.target_month);
+      assert.equal(options.values.bases_enabled, Boolean(input.base));
+      assert.deepEqual(options.values.bases, [input.base || '']);
       assert.equal(options.values.inventory_version, '纠偏');
       r.rows[0].source_date = actualDay;
     }
@@ -148,6 +150,13 @@ test('产销协同首页按已完成库存批次读取，历史日期不跟随�
   batch.target_month = '2026-11-01';
   batch.stock_date = batch.business_date = actualDay = '2026-10-25';
   assert.equal((await read())[0].source_date, actualDay);
+  input.base = '郑州';
+  input.detailMode = 'product';
+  input.productScope = { mode: 'base', categories: ['郑州::水饺'], items: ['郑州::水饺::速冻'] };
+  assert.equal((await read())[0].source_date, actualDay);
+  delete input.base;
+  delete input.detailMode;
+  delete input.productScope;
   actualDay = input.end;
   await assert.rejects(read, { code: 'QUERY_CONFIG_CHANGED' });
   batch.plan_scope_locked = 0;

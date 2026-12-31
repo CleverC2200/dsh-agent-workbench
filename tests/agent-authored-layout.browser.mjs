@@ -381,7 +381,7 @@ for (const width of [1280, 900, 760]) {
       }
       if (metric === '库存量') {
         await expect(cross.locator('.matrix-row > button:not(:disabled)')).toHaveCount(24);
-        await expect(cell('华东 × 汤圆')).toHaveText('0.03万箱');
+        await expect(cell('华东 × 汤圆')).toHaveText('0.03万件');
         await expect(cell('华东 × 汤圆')).toHaveClass('matrix-observation');
         await expect(cross.locator('.matrix .heat-good, .matrix .heat-critical')).toHaveCount(0);
         await expect(cross.locator('.matrix-note')).toContainText('无目标观察指标');
@@ -622,6 +622,10 @@ for (const id of ['fc', 'qll', 'dealer', 'aqkc', 'apsplan'])
       await expect(summary).toHaveCount(0);
     }
     if (id === 'qll') assert.doesNotMatch(await root.innerText(), /万箱|箱\/天/);
+    else if (id === 'apsplan')
+      await expect(root.locator('[data-context-id="intelligent-metric-库存量"]')).not.toContainText(
+        '万箱',
+      );
     else assert.doesNotMatch(await root.innerText(), /万件|件\/天/);
     for (const width of [1280, 560]) {
       await page.setViewportSize({ width, height: 900 });
@@ -1361,8 +1365,8 @@ test('APS cards and list share the fallback snapshot, latest monthly forecasts a
   const intelligentStock = frame.locator('[data-context-id="intelligent-metric-库存量"]');
   await expect(intelligentStock).toContainText('上一快照 · 截至2026-09-30');
   await expect(intelligentStock.locator('.kpi-value strong')).toHaveText('12.34');
-  await expect(intelligentStock.locator('.kpi-foot')).toContainText('目标 15.00万箱');
-  await expect(intelligentStock.locator('.kpi-foot')).toContainText('差额 -2.66万箱');
+  await expect(intelligentStock.locator('.kpi-foot')).toContainText('目标 15.00万件');
+  await expect(intelligentStock.locator('.kpi-foot')).toContainText('差额 -2.66万件');
   await expect(frame.locator('[data-context-id="intelligent-daily-briefing"]')).toContainText(
     '沿用 2026-09-30 快照',
   );
@@ -1377,7 +1381,7 @@ test('APS cards and list share the fallback snapshot, latest monthly forecasts a
       has: frame.locator('strong').filter({ hasText: new RegExp(`^${name}$`) }),
     });
   for (const [name, amount, unit] of [
-    ['库存量', '12.34', '万箱'],
+    ['库存量', '12.34', '万件'],
     ['销售提报达成率', '75.00', '%'],
     ['需求预测达成率', '60.00', '%'],
   ]) {
@@ -1386,6 +1390,9 @@ test('APS cards and list share the fallback snapshot, latest monthly forecasts a
   }
   await expect(card('库存量')).toContainText('上一快照 · 截至2026-09-30');
   await expect(row('库存量')).toContainText('上一快照 · 截至2026-09-30');
+  await expect(row('库存量')).toContainText('15.00万件');
+  await expect(row('库存量')).toContainText('观察项');
+  await expect(card('库存量')).toContainText('差额 -2.66万件');
   assert.ok(
     calls.some(
       ({ queryId, parameters }) =>

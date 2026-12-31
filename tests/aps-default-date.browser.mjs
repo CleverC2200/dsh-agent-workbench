@@ -242,7 +242,7 @@ test('default uses yesterday; manual day and restored selection stay exact', asy
   const briefing = intelligent.locator('.intelligent-briefing p');
   await expect(briefing).toContainText('统计截至2026-11-16');
   await expect(briefing).toContainText('订单满足率97.42%（已达标）');
-  await expect(briefing).toContainText('可用库存365.2万箱 ÷ 计划日均需求40万箱/天');
+  await expect(briefing).toContainText('可用库存365.2万件 ÷ 计划日均需求40万件/天');
   await expect(briefing).not.toContainText('2026-11-17');
   const colors = await sales.locator('.achievement-status').evaluate((el) => ({
     color: getComputedStyle(el).color,

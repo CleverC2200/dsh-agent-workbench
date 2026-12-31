@@ -17,7 +17,7 @@ async function load(file, key) {
   );
 }
 
-async function picker(t, response, pageId = 'inventory-apsplan') {
+async function picker(t, response, pageId = 'inventory-apsplan', viewOnly = false) {
   const saved = {
     window: globalThis.window,
     document: globalThis.document,
@@ -67,7 +67,7 @@ async function picker(t, response, pageId = 'inventory-apsplan') {
     { contentWindow: page },
     {
       page: { id: pageId, kind: 'html', pluginId: pageId },
-      sessionId: 'owned',
+      ...(viewOnly ? { channelId: 'view-only', read: async () => [] } : { sessionId: 'owned' }),
       scope: 'principal',
     },
     { call: async () => [] },
@@ -140,4 +140,18 @@ test('other pages cannot invoke the warning recipient lookup', async (t) => {
   const { search, calls } = await picker(t, () => Response.json({}), 'inventory-fc');
   await assert.rejects(search(), /DETECTION_PAGE_NOT_ALLOWED/);
   assert.equal(calls.length, 0);
+});
+
+test('未连接对话时可读取预警范围，仍禁止修改任务', async (t) => {
+  const { call, calls } = await picker(
+    t,
+    () => Response.json([{ id: 'p1' }]),
+    'inventory-apsplan',
+    true,
+  );
+  for (const kind of ['product', 'region']) {
+    assert.deepEqual(await call({ op: 'scope-options', kind }), [{ id: 'p1' }]);
+  }
+  await assert.rejects(call({ op: 'save', task: {} }), /连接页面对话/);
+  assert.equal(calls.length, 2);
 });

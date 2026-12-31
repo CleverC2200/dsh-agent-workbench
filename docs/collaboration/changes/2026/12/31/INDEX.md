@@ -3,4 +3,5 @@
 
 | 编号 | 模块 | 状态 | 详情 |
 |---|---|---|---|
-| CHANGE-20261231-mps-workbench | MPS | 待发布 | [主生产计划配套更新 · 0.1.319](CHANGE-20261231-mps-workbench.md) |
+| CHANGE-20261231-stock-role-w | 产销协同 | 待发布 | [对齐基地目标库存并修复角色预警范围与状态 · 0.1.320](CHANGE-20261231-stock-role-w.md) |
+| CHANGE-20261231-mps-workbench | MPS | 待发布 | [主生产计划配套更新 · 0.1.321](CHANGE-20261231-mps-workbench.md) |

@@ -1201,6 +1201,32 @@ ${usesThreeDayPlan(t) ? '仅检测范围为品类*基地时，缺口通过 gea_c
     );
     return deliverRole(t, persisted, signal);
   }
+  const oversizedDeliveries = new Set();
+  function roleQueueView(row, runs) {
+    const delivery = row.delivery;
+    if (row.kind !== 'role' || delivery?.status !== '待发送') return row;
+    if (delivery.messageId || delivery.attemptedAt)
+      return { ...row, delivery: { ...delivery, status: '待核实' } };
+    const deadline = Date.parse(row.completedAt || row.at) + 60 * 60_000;
+    const newer = runs.some(
+      (r) =>
+        r.taskId === row.taskId &&
+        r.at > row.at &&
+        usableRun(r.status) &&
+        Date.parse(r.completedAt || r.at) <= deadline,
+    );
+    if (!newer && deadline >= Date.now()) {
+      if (!oversizedDeliveries.has(delivery.id)) return row;
+      return {
+        ...row,
+        delivery: { ...delivery, status: '未发送', reason: '预警记录超出回写容量，未发起投递' },
+      };
+    }
+    const reason = newer
+      ? '已有更新的检测批次，旧批次未发送'
+      : '待发超过一小时，请重新检测以免推送过期数据';
+    return { ...row, delivery: { ...delivery, status: '未发送', reason } };
+  }
   async function deliverRole(t, persisted, signal) {
     if (persisted.delivery?.status !== '待发送') return persisted;
     const run = persisted;
@@ -1214,6 +1240,12 @@ ${usesThreeDayPlan(t) ? '仅检测范围为品类*基地时，缺口通过 gea_c
           row.delivery.id !== persisted.delivery.id
         )
           return { value: null, changed: false };
+        const current = roleQueueView(row, latest.runs);
+        if (current.delivery.status !== '待发送') {
+          if (current.delivery.status !== '未发送') return { value: null, changed: false };
+          row.delivery = current.delivery;
+          return { value: null, changed: true };
+        }
         const active = latest.tasks.find((x) => x.id === t.id);
         if (
           !active?.enabled ||
@@ -1232,7 +1264,8 @@ ${usesThreeDayPlan(t) ? '仅检测范围为品类*基地时，缺口通过 gea_c
         row.delivery.card ??= roleCard(row, active.definedBy || active.owner?.name);
         return { value: row.delivery, changed: true };
       });
-      if (!claim) return persisted;
+      if (!claim)
+        return roleQueueView(state.runs.find((r) => r.id === run.id) ?? persisted, state.runs);
       let outcome;
       const attempts = [];
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -1488,8 +1521,6 @@ ${usesThreeDayPlan(t) ? '仅检测范围为品类*基地时，缺口通过 gea_c
   const regional = (type) => type === '大区' || type === '省区';
   async function api(input) {
     switch (input.op) {
-      case 'scope-options':
-        return scopeOptions(input.kind, (await store.scopes(input.kind)).rows);
       case 'owner-directory': {
         let choices = [],
           regionError = '';
@@ -1829,8 +1860,15 @@ ${usesThreeDayPlan(t) ? '仅检测范围为品类*基地时，缺口通过 gea_c
       if (!running.size && !delivering) Object.assign(state, await store.load());
     });
   let requests = Promise.resolve();
+  async function readScopes(kind) {
+    const owner = await currentOwner();
+    const options = scopeOptions(kind, (await store.scopes(kind)).rows);
+    if ((await currentOwner()).key !== owner.key) throw Error('登录账号已变化，请重新读取预警范围');
+    return options;
+  }
   const scopedApi = (input) => {
     if (input.op === 'recheck-warning-access') return recheckAccess();
+    if (input.op === 'scope-options') return readScopes(input.kind);
     const pending = requests.then(async () => {
       await reloadIdleState();
       const result = await ownedApi(input);
@@ -1845,7 +1883,7 @@ ${usesThreeDayPlan(t) ? '仅检测范围为品类*基地时，缺口通过 gea_c
       const historyCache = new Map();
       for (const run of result.runs) {
         if (run.kind !== 'role' || (await mayReadRole(byId.get(run.taskId), run, historyCache))) {
-          visible.push(run);
+          visible.push(roleQueueView(run, result.runs));
           continue;
         }
         const { id, taskId, name, kind, at, status, configVersion } = run;
@@ -2016,6 +2054,8 @@ ${usesThreeDayPlan(t) ? '仅检测范围为品类*基地时，缺口通过 gea_c
   }
   async function resumeRoleQueue() {
     if (!roleReady) return;
+    const waiting = [],
+      expired = [];
     for (const row of state.runs) {
       if (
         disposed ||
@@ -2025,31 +2065,20 @@ ${usesThreeDayPlan(t) ? '仅检测范围为品类*基地时，缺口通过 gea_c
         running.has(row.taskId)
       )
         continue;
+      const status = roleQueueView(row, state.runs).delivery.status;
+      if (status === '待发送') waiting.push(row);
+      if (status === '未发送' && !oversizedDeliveries.has(row.delivery.id)) expired.push(row);
+    }
+    for (const row of [...waiting, ...expired]) {
+      if (disposed) return;
       const task = state.tasks.find((t) => t.id === row.taskId);
       if (!task || !ownsWarningTask(task, await currentOwner())) continue;
-      const newer = state.runs.some(
-        (r) => r.taskId === row.taskId && r.at > row.at && usableRun(r.status),
-      );
-      if (newer || !(Date.parse(row.completedAt || row.at) >= Date.now() - 60 * 60_000)) {
-        await locked(() =>
-          updateLatestState((latest) => {
-            const run = latest.runs.find((r) => r.id === row.id && r.taskId === row.taskId);
-            if (
-              run?.delivery?.status !== '待发送' ||
-              run.delivery.messageId ||
-              run.delivery.id !== row.delivery.id
-            )
-              return { changed: false };
-            run.delivery.status = '未发送';
-            run.delivery.reason = newer
-              ? '已有更新的检测批次，旧批次未发送'
-              : '待发超过一小时，请重新检测以免推送过期数据';
-            return { changed: true };
-          }),
-        );
-        continue;
+      try {
+        await deliverRole(task, row, AbortSignal.timeout(DETECTION_TIMEOUT_MS));
+      } catch (error) {
+        if (error.code !== 'WARNING_RECORD_TOO_LARGE') throw error;
+        oversizedDeliveries.add(row.delivery.id);
       }
-      await deliverRole(task, row, AbortSignal.timeout(DETECTION_TIMEOUT_MS));
     }
   }
   let pollTimer;

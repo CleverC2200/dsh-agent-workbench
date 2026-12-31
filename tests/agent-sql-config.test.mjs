@@ -365,3 +365,34 @@ test('the composite personal page binds immutable templates without assuming one
     assert.deepEqual(config.queries, {});
   }
 });
+
+test('APS stock keeps target-only rows across lists, totals and drills without adding demand', async () => {
+  const { queries } = JSON.parse(
+    await readFile('business/inventory-apsplan/sql.config.json', 'utf8'),
+  );
+  for (const key of [
+    'overview.current-stock',
+    'overview.stock',
+    'overview.stock-with-date',
+    'page.stock',
+    'drill.product.stock',
+    'drill.organization.stock',
+  ]) {
+    for (const name of [key, key + '.count']) {
+      const sql = queries[name].request.sql;
+      assert.match(sql, /fact.stock_source_rows > 0 OR fact.target IS NOT NULL/, name);
+      assert.match(
+        sql,
+        /SUM\(CASE WHEN fact.stock_source_rows > 0 THEN fact.daily_demand END\)/,
+        name,
+      );
+    }
+  }
+  for (const name of ['drill.product.stock.atomic', 'page.stock-overview']) {
+    assert.match(
+      queries[name].request.sql,
+      /fact.stock_source_rows > 0 OR fact.target IS NOT NULL/,
+    );
+  }
+  assert.doesNotMatch(queries['overview.shippable'].request.sql, /OR fact.target IS NOT NULL/);
+});
