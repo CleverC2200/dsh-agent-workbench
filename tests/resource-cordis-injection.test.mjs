@@ -83,27 +83,31 @@ test('actual Cordis client injection admits every native resource service and re
     apply: (ctx) => {
       ctx.provide('remote', { session });
       ctx.provide('remote.session', session);
-      workspaces = new WorkspaceController(
-        ctx,
-        new ClientWorkspaceModel({
-          create: async ({ path }) => {
-            operations.push(['workspace', path]);
-            return {
-              ok: true,
-              value: {
-                workspace: {
-                  workspaceId: 'workspace-owned',
-                  path,
-                  title: 'Owned',
-                  sessionIds: [],
-                  createdAt: '2026-10-04T00:00:00Z',
-                  updatedAt: '2026-10-04T00:00:00Z',
-                },
+      const model = new ClientWorkspaceModel({
+        create: async ({ path }) => {
+          operations.push(['workspace', path]);
+          return {
+            ok: true,
+            value: {
+              workspace: {
+                workspaceId: 'workspace-owned',
+                path,
+                title: 'Owned',
+                sessionIds: [],
+                createdAt: '2026-10-04T00:00:00Z',
+                updatedAt: '2026-10-04T00:00:00Z',
               },
-            };
-          },
-        }),
-      );
+            },
+          };
+        },
+      });
+      model.replaceBaseline({
+        items: [],
+        environments: [],
+        archivedSessionIds: [],
+        pinnedSessionIds: [],
+      });
+      workspaces = new WorkspaceController(ctx, model);
       ctx.provide('sessions', {
         list: { getSnapshot: () => ({ byId: catalog }) },
         refresh: async () => {

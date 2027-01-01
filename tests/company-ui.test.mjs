@@ -376,9 +376,10 @@ test('formal static controls restore original card and SVG structure without old
   assert.ok(button, 'AI workbench uses its own card rather than drawer-tab styling');
   assert.equal(button.querySelector('svg').getAttribute('viewBox'), '0 0 24 24');
   assert.equal(button.querySelector('.gea-ai-entry-label').textContent, 'AI工作台');
-  assert.equal(
-    dom.window.document.querySelector('.gea-owned-sidebar-toggle svg').getAttribute('viewBox'),
-    '0 0 16 16',
+  assert.ok(
+    dom.window.document.querySelector(
+      '.gea-owned-sidebar-toggle svg[width="16"][height="16"] use[href="#dsw-icon-panel-left-outline-regular"]',
+    ),
   );
   dom.window.close();
 });
@@ -520,12 +521,20 @@ test('official Home remains Core-owned while the company brand and retained reso
   );
   assert.match(markup, /个性化设置/);
   const document = new JSDOM(markup).window.document;
-  assert.equal(document.querySelector('h1').textContent, 'AI不止于对话，更融入工作');
+  assert.equal(
+    document.querySelector('.gea-conversation-welcome > span:first-child').textContent,
+    'AI不止于对话，更融入工作',
+  );
   assert.deepEqual(
-    [...document.querySelectorAll('h1 span')].map((node) => node.textContent),
+    [...document.querySelectorAll('.gea-conversation-welcome > span:first-child > span')].map(
+      (node) => node.textContent,
+    ),
     ['AI', '工作'],
   );
-  assert.equal(document.querySelector('p').textContent, '懂业务 · 会协同 · 能行动');
+  assert.equal(
+    document.querySelector('.gea-conversation-welcome > span:nth-child(2)').textContent,
+    '懂业务 · 会协同 · 能行动',
+  );
   assert.equal(markup.includes('预览版'), false);
   assert.equal(
     entries.some((e) => e.options.name === 'main' && e.options.key === 'agent-workbench'),
@@ -837,7 +846,8 @@ test('formal Workspace trigger anchors the public menu and delegates selection t
       picks.push(id);
       return Promise.resolve();
     },
-    renderSlot: (name, props) => {
+    renderSlot: (name, props, options) => {
+      if (name === 'conversation.hero.frame') return options.children;
       if (name === 'conversation.hero.workspace') menu = props;
       return React.createElement('article', { 'data-native-seat': name });
     },
@@ -849,7 +859,7 @@ test('formal Workspace trigger anchors the public menu and delegates selection t
         officialContentProps({
           sessionId: 'blank',
           useSession: () => ({ blank: true }),
-          selectWorkspace: shares.selectWorkspace,
+          onWorkspaceSelected: shares.selectWorkspace,
           renderSlot: shares.renderSlot,
           useFactorySlot: (name, fallback) =>
             name === 'views' ? () => shares.renderSlot('conversation.session', {}) : fallback,
@@ -859,7 +869,11 @@ test('formal Workspace trigger anchors the public menu and delegates selection t
   );
   const trigger = document.querySelector('button[aria-label="选择工作区"]');
   assert.equal(menu.anchorRef.current, trigger);
-  assert.equal(trigger.querySelector('svg').getAttribute('viewBox'), '0 0 16 16');
+  assert.ok(
+    trigger.querySelector(
+      'svg[width="16"][height="16"] use[href="#dsw-icon-folder-close-regular"]',
+    ),
+  );
   assert.equal(trigger.getAttribute('aria-expanded'), 'false');
   await act(async () => trigger.click());
   assert.equal(menu.open, true);
@@ -2898,6 +2912,7 @@ test('native Agent picker follows the sidebar catalog through identity changes a
   await open();
   assert.deepEqual(shown(), options.slice(0, 5), 'pending catalog hides all business Agents');
   await React.act(async () => reads[0].resolve(catalog));
+  await open();
   assert.deepEqual(shown(), [...options.slice(0, 5), 'gea-readonly', 'gea-html-inventory-aqkc']);
   assert.ok(document.querySelector('[data-gea-business-entry="inventory-aqkc"]'));
   assert.equal(document.querySelector('[data-gea-business-entry="inventory-fc"]'), null);
@@ -2916,6 +2931,7 @@ test('native Agent picker follows the sidebar catalog through identity changes a
     };
     for (const listener of listeners) listener();
   });
+  await open();
   assert.deepEqual(shown(), options.slice(0, 5), 'old identity cannot retain business options');
   await React.act(async () => reads[1].reject(Error('catalog offline')));
   assert.deepEqual(shown(), options.slice(0, 5));
@@ -2936,6 +2952,7 @@ test('native Agent picker follows the sidebar catalog through identity changes a
       ],
     }),
   );
+  await open();
   assert.deepEqual(shown(), [
     ...options.slice(0, 5),
     'gea-html-inventory-fc',
@@ -2949,6 +2966,7 @@ test('native Agent picker follows the sidebar catalog through identity changes a
     };
     for (const listener of listeners) listener();
   });
+  await open();
   assert.deepEqual(shown(), options.slice(0, 5), 'logout removes business options');
   assert.deepEqual(
     selected,
@@ -3027,6 +3045,11 @@ test('opening the native Agent picker refreshes resources registered after its f
   assert.equal(reads, 1);
   roster = [...roster, { id: 'gea-html-inventory-aqkc' }, { id: 'gea-html-unauthorized' }];
   await React.act(async () => document.querySelector('button[title="seatHint"]').click());
+  assert.equal(reads, 2);
+  assert.ok(seat.store.getSnapshot().options.some((row) => row.id === 'gea-html-inventory-aqkc'));
+  const trigger = document.querySelector('button[title="seatHint"]');
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  await React.act(async () => trigger.click());
   const options = [...document.querySelectorAll('[role="menuitemradio"], [role="menuitem"]')].map(
     (node) => node.textContent.replace('noDescription', ''),
   );
@@ -3035,7 +3058,7 @@ test('opening the native Agent picker refreshes resources registered after its f
     'late registered authorized resource is selectable without reloading the page',
   );
   assert.equal(options.includes('gea-html-unauthorized'), false);
-  assert.equal(reads, 2);
+  assert.equal(reads, 3);
   assert.equal(seat.store.getSnapshot().current, 'gea-html-inventory-mps');
   await React.act(async () =>
     [...document.querySelectorAll('[role="menuitemradio"], [role="menuitem"]')]

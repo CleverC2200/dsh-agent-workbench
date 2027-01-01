@@ -22,6 +22,12 @@ const built = await build({
   format: 'cjs',
   jsx: 'automatic',
   loader: { '.css': 'text', '.module.css': 'text', '.png': 'dataurl', '.svg': 'dataurl' },
+  alias: {
+    '@deepseek-ai/dsh-client-ui-primitives/client': resolve(
+      core,
+      'packages/client/ui-primitives/src/client/index.ts',
+    ),
+  },
   external: ['react'],
 });
 

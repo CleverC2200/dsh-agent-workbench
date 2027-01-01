@@ -53,6 +53,7 @@ async function fixture(t, fetcher) {
   let workbench;
   const sessionCalls = [];
   const ctx = {
+    uiConversation: { userText: { register: () => () => {} } },
     locale: {
       register: () => () => {},
       bind: () => (key) => key,

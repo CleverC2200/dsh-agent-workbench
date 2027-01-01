@@ -66,6 +66,7 @@ test('the actual Workbench Cordis injection authorizes its Frame history borrow 
     },
   };
   const services = {
+    uiConversation: { userText: { register: () => () => {} } },
     slots: {
       registerFactory: () => () => {},
       inject: (_name, callback) => callback(),
@@ -73,7 +74,9 @@ test('the actual Workbench Cordis injection authorizes its Frame history borrow 
     },
     layout: { selectPanel: () => {} },
     locale: { subscribe: () => () => {}, getSnapshot: () => ({ active: 'zh' }) },
-    theme: { getTheme: () => ({ active: { colorScheme: 'light', tokens: {} }, fontSize: 14 }) },
+    theme: {
+      getTheme: () => ({ active: { colorScheme: 'light', tokens: {} }, fontSizes: { text: 14 } }),
+    },
     uiWorkspace: { openSession: () => {} },
     workspaces: {},
     sessions: {
@@ -282,6 +285,7 @@ test('actual Cordis discovery registers HTML Documents before Document presentat
   const presentationCallbacks = new Map();
   const factories = [];
   const services = {
+    uiConversation: { userText: { register: () => () => {} } },
     slots: {
       registerFactory: (options) => {
         factories.push(options.name);
@@ -301,7 +305,9 @@ test('actual Cordis discovery registers HTML Documents before Document presentat
       subscribe: () => () => {},
       getSnapshot: () => ({ active: 'zh' }),
     },
-    theme: { getTheme: () => ({ active: { colorScheme: 'light', tokens: {} }, fontSize: 14 }) },
+    theme: {
+      getTheme: () => ({ active: { colorScheme: 'light', tokens: {} }, fontSizes: { text: 14 } }),
+    },
     uiWorkspace: { openSession: () => {} },
     workspaces: {},
     sessions: {},
