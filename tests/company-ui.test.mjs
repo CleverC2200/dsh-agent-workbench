@@ -498,7 +498,10 @@ function officialContentProps(overrides = {}) {
     useFactorySlot: (_name, fallback) => fallback,
     t: (key) => (key === 'hero.chooseWorkspace' ? '选择工作区' : key),
     selectWorkspace: () => Promise.resolve(),
-    renderSlot: (name) => React.createElement('article', { 'data-native-seat': name }),
+    renderSlot: (name, _props, options) =>
+      name === 'conversation.hero.frame'
+        ? options.children
+        : React.createElement('article', { 'data-native-seat': name }),
     renderSlotChain: (_name, _owner, options) => options.fallback,
     ...overrides,
   };
@@ -506,7 +509,7 @@ function officialContentProps(overrides = {}) {
 test('official Home remains Core-owned while the company brand and retained resources stay available', () => {
   const { entries } = fixture();
   assert.equal(entries.filter((e) => e.options.name === 'main.conversation').length, 0);
-  const welcome = entries.find((e) => e.options.name === 'conversation.hero.content');
+  const welcome = entries.find((e) => e.options.name === 'conversation.hero.headline');
   const markup = renderToStaticMarkup(
     React.createElement(welcome.component, {
       renderSlot(name) {
@@ -534,7 +537,7 @@ test('official blank Home keeps its native workspace, Agent and composer seats w
     React.createElement(ConversationContent, officialContentProps()),
   );
   for (const seat of [
-    'conversation.hero.content',
+    'conversation.hero.headline',
     'conversation.hero.workspace',
     'conversation.hero.agentPreset',
     'conversation.composer.bar',
@@ -615,7 +618,7 @@ test('formal registrations use the fixed public declaration ledger without takin
       name: 'conversation.content',
       scope: 'session-maybe',
       children: {
-        'conversation.hero.content': { kind: 'single', scope: 'root' },
+        'conversation.hero.headline': { kind: 'hoc', scope: 'root', inline: true },
         'conversation.hero.workspace': { kind: 'single', scope: 'root' },
         'conversation.hero.agentPreset': { kind: 'single', scope: 'session-maybe' },
       },
@@ -682,7 +685,7 @@ test('Core keeps the native header owner while Workbench takes only the selected
     {
       name: 'conversation.content',
       scope: 'session-maybe',
-      children: { 'conversation.hero.content': { kind: 'single', scope: 'root' } },
+      children: { 'conversation.hero.headline': { kind: 'hoc', scope: 'root', inline: true } },
     },
     () => null,
   );
