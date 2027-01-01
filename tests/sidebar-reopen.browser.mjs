@@ -55,7 +55,7 @@ const bundle = await build({
  ctx.slots.provideRoot({hooks:{sessions:source({byId:{}}),workspaces:source({items:[]})},props:{selectWorkspace:()=>{},inputActions:{}}});
  await ctx.plugin({inject:layoutInject,apply:layoutApply}).await();
  ctx.slots.registerFactory({name:'conversation.content',scope:'session-maybe',locale:'companyWorkbench',children:{'conversation.hero.headline':{kind:'hoc',scope:'root',inline:true},'conversation.hero.brand.mark':{kind:'single',scope:'root'},'conversation.hero.workspace':{kind:'single',scope:'root'},'conversation.hero.agentPreset':{kind:'single',scope:'session-maybe'}},slots:{views:{scope:'session-maybe'},widthControls:{scope:'session-maybe'}}},({renderSlot})=>{
-   return <div data-core-content style={{height:'100%',display:'flex',flexDirection:'column'}}><HeroShell t={key=>key==='hero.headline'?'探索未至之境':key} renderSlot={renderSlot}/><textarea aria-label="首页草稿" defaultValue="保留首页草稿"/></div>;
+   return <div data-core-content style={{height:'100%',display:'flex',flexDirection:'column'}}><HeroShell standalone t={key=>key==='hero.headline'?'探索未至之境':key} renderSlot={renderSlot}/><textarea aria-label="首页草稿" defaultValue="保留首页草稿"/></div>;
  });
  ctx.slots.register({name:'main',key:'conversation',children:{'main.conversation':{kind:'single',scope:'session-maybe'}}},({renderSlot})=>renderSlot('main.conversation',{}));
  ctx.slots.register({name:'main.conversation',children:{'conversation.header':{kind:'single',scope:'session-maybe'}}},ConversationMainPanel);
@@ -76,7 +76,7 @@ const bundle = await build({
  useOnboardingSteps:select=>select([]),useSections:select=>{React.useSyncExternalStore(fn=>ctx.slots.subscribe('settings.section',fn),()=>ctx.slots.getVersion('settings.section'));return select(ctx.slots.entries('settings.section').map(e=>({id:e.options.id,order:e.options.order??0,label:typeof e.options.label==='function'?e.options.label():e.options.label})))},useConnectionState:select=>select('connected'),
  useDesktopUpdate:select=>select({presentation:{phase:'available',version:'fixture-next-client'},failed:false,opening:false}),openDesktopUpdate:()=>{window.desktopUpdateClicks=(window.desktopUpdateClicks??0)+1},reconnect:()=>{},
  t:(key,values={})=>(settingsCopy[key]??key).replace(/\\{(\\w+)\\}/g,(_,name)=>String(values[name]??''))};
- ctx.slots.inject('sidebar.settings',()=>ctx.slots.register({name:'sidebar.settings',children:{'settings.launcher':{kind:'single',scope:'root'},'settings.trigger':{kind:'single',scope:'root'},'settings.update':{kind:'single',scope:'root'},'settings.header':{kind:'single',scope:'root'},'settings.close':{kind:'single',scope:'root'},'settings.action':{kind:'list',scope:'root'},'settings.onboarding':{kind:'list',scope:'root'},'settings.section':{kind:'list',scope:'root'}}},props=><SettingsRoot {...props} {...settings}/>));
+ ctx.slots.inject('sidebar.settings',()=>ctx.slots.register({name:'sidebar.settings',children:{'settings.launcher':{kind:'single',scope:'root'},'settings.trigger':{kind:'single',scope:'root'},'settings.update':{kind:'single',scope:'root'},'settings.notice':{kind:'list',scope:'root'},'settings.header':{kind:'single',scope:'root'},'settings.close':{kind:'single',scope:'root'},'settings.action':{kind:'list',scope:'root'},'settings.onboarding':{kind:'list',scope:'root'},'settings.section':{kind:'list',scope:'root'}}},props=><SettingsRoot {...props} {...settings}/>));
  ctx.slots.inject('settings.header',()=>ctx.slots.register({name:'settings.header'},()=> '设置'));ctx.slots.inject('settings.close',()=>ctx.slots.register({name:'settings.close'},()=> '关闭'));
  ctx.provide('pluginNavigation',{openBundle:()=>{window.pluginStatusClicks=(window.pluginStatusClicks??0)+1}});
  const updateFiber=ctx.plugin({name:'fixture-plugin-updates',apply:scope=>{scope.effect(()=>mountPluginUpdatesClient(scope));}});await updateFiber.await();window.disposeUpdates=()=>updateFiber.dispose();
@@ -103,7 +103,7 @@ const bundle = await build({
  window.selectSecond=()=>workbench.open(second.id);
  window.selectHome=()=>{workbench.leaveDocument();ctx.layout.selectPanel('conversation');};
  // A recording conversation body isolates shell controls from Session restoration.
- window.useConversationFixture=()=>ctx.slots.register({name:'main.conversation',priority:-1},()=> <section><HeroShell t={key=>key==='hero.headline'?'探索未至之境':key} renderSlot={(_name,_owner,options)=>options?.fallback??null}/><textarea aria-label="首页草稿" defaultValue="保留首页草稿"/></section>);
+ window.useConversationFixture=()=>ctx.slots.register({name:'main.conversation',priority:-1},()=> <section><HeroShell standalone t={key=>key==='hero.headline'?'探索未至之境':key} renderSlot={(_name,_owner,options)=>options?.fallback??null}/><textarea aria-label="首页草稿" defaultValue="保留首页草稿"/></section>);
  window.fixtureReady=true;})().catch(error=>{console.error(error);window.fixtureFailure=error.message});
  `,
     resolveDir: process.cwd(),
@@ -1084,7 +1084,10 @@ test('static Documents preserve their own body and mode while the actual Core ma
 
 test('plugin welcome and workspace heading compose with the native browser', async (t) => {
   const page = await fixture(t);
-  await expect(page.getByRole('heading', { name: 'AI不止于对话，更融入工作' })).toBeVisible();
+  await expect(page.locator('.gea-conversation-welcome > span:first-child')).toHaveText(
+    'AI不止于对话，更融入工作',
+  );
+  await expect(page.locator('.gea-conversation-welcome')).toBeVisible();
   await expect(page.getByText('懂业务 · 会协同 · 能行动', { exact: true })).toBeVisible();
   await expect(page.getByText('预览版', { exact: true })).toHaveCount(0);
   const heading = page.getByRole('button', { name: '历史会话', exact: true });
@@ -1155,7 +1158,10 @@ test('plugin welcome and workspace heading compose with the native browser', asy
   await expect(row).toBeVisible();
   if (proof) await page.screenshot({ path: resolve(proof, 'welcome-workspace-desktop.png') });
   await page.setViewportSize({ width: 760, height: 720 });
-  await expect(page.getByRole('heading', { name: 'AI不止于对话，更融入工作' })).toBeVisible();
+  await expect(page.locator('.gea-conversation-welcome > span:first-child')).toHaveText(
+    'AI不止于对话，更融入工作',
+  );
+  await expect(page.locator('.gea-conversation-welcome')).toBeVisible();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   if (proof) await page.screenshot({ path: resolve(proof, 'welcome-workspace-narrow.png') });
 });

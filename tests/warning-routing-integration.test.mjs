@@ -1582,6 +1582,7 @@ test('人员任务拒绝缺键、多键、空范围、重复或错配指标及�
 });
 
 test('正式桥接按会话核验证据，缺数继续、异常合并、权限收回后不投递', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2027, 0, 2, 6) });
   let query,
     allow = true,
     calls = 0,

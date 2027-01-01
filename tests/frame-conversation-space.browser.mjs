@@ -14,16 +14,16 @@ const bundle = await build({
  import{TrajectoryView}from'../../official-latest-standard/packages/client/ui-trajectory/src/client/TrajectoryView.tsx';
  let Document,Conversation;const locale={active:'zh'};const identity={state:'confirmed',scope:'recording-principal',subject:'recording-subject',status:{authenticated:true}};
  const reference={sessionId:'recorded-session',ready:Promise.resolve(),release(){window.releases++}};window.releases=0;
- const ctx={get:()=>undefined,provide(){},locale:{subscribe:()=>()=>{},getSnapshot:()=>locale},theme:{getTheme:()=>({active:{colorScheme:'light',tokens:{}},fontSize:14})},on:()=>()=>{},effect:fn=>fn(),inputTriggers:{registerSource:()=>()=>{}},conversation:{input:{for:()=>({})}},sessions:{retain:()=>reference},slots:{registerFactory:(_meta,component)=>{Document=component;return()=>{}},register:(_meta,component)=>{Conversation=component;return()=>{}},inject:(_name,fn)=>fn()},inject:(names,fn)=>{if(names.includes('sidebarRight'))return;return fn({...ctx,businessAccount:{getSnapshot:()=>identity,subscribe:()=>()=>{}},remote:{session:{}}})}};
+ const ctx={workspaces:{list:{subscribe:()=>()=>{},getSnapshot:()=>({phase:'ready',items:[]})}},get:()=>undefined,provide(){},locale:{subscribe:()=>()=>{},getSnapshot:()=>locale},theme:{getTheme:()=>({active:{colorScheme:'light',tokens:{}},fontSizes:{text:14}})},on:()=>()=>{},effect:fn=>fn(),inputTriggers:{registerSource:()=>()=>{}},conversation:{input:{for:()=>({})}},sessions:{retain:()=>reference},slots:{registerFactory:(_meta,component)=>{Document=component;return()=>{}},register:(_meta,component)=>{Conversation=component;return()=>{}},inject:(_name,fn)=>fn()},inject:(names,fn)=>{if(names.includes('sidebarRight'))return;return fn({...ctx,businessAccount:{getSnapshot:()=>identity,subscribe:()=>()=>{}},remote:{session:{}}})}};
  const documents=new DocumentWorkbench({panel:()=>{},document:()=>{}});mountFramePresentation(ctx,()=>undefined,key=>key,documents);
  const root=createRoot(document.getElementById('root'));const page={id:'gea-inbox',resourceId:'original',kind:'local',label:'业务页面',body:()=>React.createElement('input',{'aria-label':'业务筛选',defaultValue:''})};
  const inputActions={setDraft:text=>{document.querySelector('textarea').value=text},persistDraft(){}};
  const session={blank:true,running:false,promptAttempted:false,openState:'open'};documents.registerFrame(page);documents.associateSession(page.id,{sessionId:reference.sessionId,preset:'original',ownerScope:identity.scope,subject:identity.subject});documents.open(page.id);
  let selectedView='chat';window.persistenceBindings=0;window.persistenceReleases=0;const bindDraft=()=>{window.persistenceBindings++;return()=>window.persistenceReleases++};
  const trajectory={eventNodes:Array.from({length:40},(_,i)=>({kind:'user',seq:i+1,time:1000+i,content:[{type:'text',text:'真实轨迹公开快照 '+i}],source:null})),eventLocations:new Map(),requests:[],callSchemas:new Map(),partial:null,runningCalls:[]};
- const shares={sessionId:reference.sessionId,useSession:fn=>fn(session),inputActions,useSessions:fn=>fn({byId:{}}),useSessionStatus:fn=>fn(new Map()),useWorkspaces:fn=>fn({items:[],phase:'ready'}),useInput:fn=>fn({draft:''}),useComposerBlock:fn=>fn(undefined),selectWorkspace:()=>Promise.resolve(),t:key=>key,
+ const shares={useInspectRequest:fn=>fn(undefined),sessionId:reference.sessionId,useSession:fn=>fn(session),inputActions,useSessions:fn=>fn({byId:{}}),useSessionStatus:fn=>fn(new Map()),useWorkspaces:fn=>fn({items:[],phase:'ready'}),useInput:fn=>fn({draft:''}),useMobile:()=>false,useWorkspaceMark:fn=>fn(undefined),useComposerBlock:fn=>fn(undefined),selectWorkspace:()=>Promise.resolve(),t:key=>key,
  useConversation:fn=>fn({activeTargets:new Set(session.blank?[]:[selectedView])}),useConversationViews:fn=>fn([{id:'chat'},{id:'trajectory'}]),useInspectCall:fn=>fn(undefined),useStore:fn=>fn({view:selectedView,viewRequest:null,draft:''}),actions:{setDraft(){},completeViewRequest(){}},bindDraftPersistence:bindDraft,bindDraftMirror:bindDraft,openView(){},useTrajectory:fn=>fn(trajectory),useDuration:fn=>fn(false),loadOlder:async()=>false,loadImage:async()=>undefined,setActualDuration(){},
- renderSlot:(name,props)=>name==='conversation.composer.bar'?React.createElement('textarea',{'aria-label':'公开composer草稿',defaultValue:'',rows:5,style:{boxSizing:'border-box',height:132,width:'100%',resize:'none'}}):name==='conversation.session'?React.createElement('div',{'data-slot':name,style:{display:'contents'}},React.createElement(DefaultConversationViews,shares)):name==='conversation.view'?selectedView==='trajectory'?React.createElement(TrajectoryView,{...shares,...props}):React.createElement('article',{style:{flex:'1 0 auto'}},Array.from({length:40},(_,i)=>React.createElement('p',{key:i},'历史长消息 '+i+'：现有对话内容继续由公开Session槽呈现。'))):null,
+ renderSlot:(name,props,options)=>name==='conversation.hero.frame'?options.children:name==='conversation.composer.bar'?React.createElement('textarea',{'aria-label':'公开composer草稿',defaultValue:'',rows:5,style:{boxSizing:'border-box',height:132,width:'100%',resize:'none'}}):name==='conversation.session'?React.createElement('div',{'data-slot':name,style:{display:'contents'}},React.createElement(DefaultConversationViews,shares)):name==='conversation.view'?selectedView==='trajectory'?React.createElement(TrajectoryView,{...shares,...props}):React.createElement('article',{style:{flex:'1 0 auto'}},Array.from({length:40},(_,i)=>React.createElement('p',{key:i},'历史长消息 '+i+'：现有对话内容继续由公开Session槽呈现。'))):null,
  renderSlotChain:(_name,_props,options)=>options.fallback};
  function renderFactorySlot(_name,options,extension){const positions=extension?.slots;return React.createElement(ConversationContent,{...shares,...options,useFactorySlot:(name,fallback)=>{const Slot=positions?.[name]??fallback;return React.useMemo(()=>props=>React.createElement(Slot,{...shares,...props}),[Slot])}})}
  // Keep selected local slot identities stable just as the public Renderer does.
@@ -135,7 +135,10 @@ test('the official trajectory overlay owns its ledger scroll and preserves the r
   const blankBindings = await page.evaluate(() => window.persistenceBindings);
   assert.equal(blankBindings, 1, 'blank Session mounts its native draft persistence');
   await page.evaluate(() => window.showTrajectory());
-  await expect(page.locator('[data-conversation-composer-overlay]')).toBeVisible();
+  const viewArea = page
+    .locator('[data-slot="conversation.session"] > div')
+    .filter({ has: page.locator('[data-trajectory-scroll]') });
+  await expect(viewArea).toBeVisible();
   const ledger = page.locator('[data-trajectory-scroll]');
   await expect(ledger).toBeVisible();
   for (const height of [460, 340]) {
@@ -143,7 +146,7 @@ test('the official trajectory overlay owns its ledger scroll and preserves the r
     for (const mode of ['会话区最大，隐藏中间区域', '同时显示中间区域和会话区']) {
       await page.getByRole('button', { name: mode }).click();
       const scroll = page.locator('[data-conversation-scroll]');
-      const view = await page.locator('[data-conversation-composer-overlay]').boundingBox();
+      const view = await viewArea.boundingBox();
       assert.ok(
         view.height > 100 && view.y + view.height <= height,
         'the real trajectory fills the available space without expanding its native scrollport: ' +
