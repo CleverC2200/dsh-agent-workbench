@@ -71,9 +71,10 @@ let checked = 0;
 const violations = [];
 for (const file of [...new Set(files)].sort()) {
   const path = resolve(root, file);
-  const local = relative(root, path);
-  if (isAbsolute(local) || local === '..' || local.startsWith('..' + sep))
+  const native = relative(root, path);
+  if (isAbsolute(native) || native === '..' || native.startsWith('..' + sep))
     throw Error(`SOURCE_COMMENTS_PATH: ${file}`);
+  const local = native.split(sep).join('/');
   if (!supportsCommentCheck(local)) continue;
   const asset = policy.assets.find(({ path }) => local === path || local.startsWith(path + '/'));
   if (asset) {
