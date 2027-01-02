@@ -66,6 +66,8 @@ test('the actual Workbench Cordis injection authorizes its Frame history borrow 
     },
   };
   const services = {
+    remote: { agentPresets: {} },
+    'remote:agentPresets': {},
     uiConversation: { userText: { register: () => () => {} } },
     slots: {
       registerFactory: () => () => {},
@@ -285,6 +287,8 @@ test('actual Cordis discovery registers HTML Documents before Document presentat
   const presentationCallbacks = new Map();
   const factories = [];
   const services = {
+    remote: { agentPresets: {} },
+    'remote:agentPresets': {},
     uiConversation: { userText: { register: () => () => {} } },
     slots: {
       registerFactory: (options) => {

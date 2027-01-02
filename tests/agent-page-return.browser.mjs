@@ -54,7 +54,7 @@ const ctx={get:()=>undefined,provide(){},
 
 const observable=value=>{const subs=new Set();return {getSnapshot:()=>value,subscribe:fn=>{subs.add(fn);return()=>subs.delete(fn)},set:next=>{value=next;subs.forEach(fn=>fn())}}};
 const slots=new SlotCore();window.slotErrors=[];
-slots.register({name:'root',children:{'shell.overlay':{kind:'list',scope:'root'},'shell.leading':{kind:'single',scope:'root'},sidebar:{kind:'single',scope:'root'},main:{kind:'keyed',scope:'root'}}},Root);
+slots.register({name:'root',children:{'shell.overlay':{kind:'list',scope:'root'},'shell.leading':{kind:'single',scope:'root'},'sidebar.session.row.trailing':{kind:'list',scope:'root',inline:true},sidebar:{kind:'single',scope:'root'},main:{kind:'keyed',scope:'root'}}},Root);
 slots.register({name:'main',key:'conversation',children:{'main.conversation':{kind:'single',scope:'session-maybe'}}},({renderSlot})=>renderSlot('main.conversation',{}));
 slots.register({name:'main.conversation',children:{'conversation.header':{kind:'single',scope:'session-maybe'}}},()=>null);
 slots.register({name:'conversation.header',children:{'settings.launcher':{kind:'single',scope:'root'}}},()=>null);
