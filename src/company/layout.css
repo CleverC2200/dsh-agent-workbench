@@ -187,6 +187,9 @@
   max-height: 0;
   overflow: visible;
 }
+.gea-workspace-owned[data-gea-expanded='false'] [data-sidebar-list-area] {
+  display: none;
+}
 .gea-workspace-owned[data-gea-expanded='false'] > [data-slot] > [class*='root'] {
   width: 100%;
 }

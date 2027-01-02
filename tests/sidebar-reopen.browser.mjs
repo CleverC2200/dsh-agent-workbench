@@ -228,6 +228,7 @@ async function fixture(
   const proof = process.env.SIDEBAR_VERIFY_EVIDENCE;
   const requests = [];
   t.after(async () => {
+    await page.unrouteAll({ behavior: 'wait' });
     await browser.close();
     if (proof)
       await writeFile(

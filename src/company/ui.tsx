@@ -1090,6 +1090,9 @@ export function mountCompanyUI(
             className="gea-workspace-owned"
             ref={workspaceScroll.bindViewportRef}
             id="gea-panel-workspace"
+            onFocus={(event) => {
+              if (event.target instanceof HTMLInputElement) setDrawer('workspace');
+            }}
             data-gea-expanded={drawer === 'workspace'}
           >
             <div hidden={drawer !== 'workspace'}>
