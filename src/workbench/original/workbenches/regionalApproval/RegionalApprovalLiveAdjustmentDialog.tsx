@@ -64,7 +64,7 @@ const RegionalApprovalLiveAdjustmentDialog: React.FC<{
   client?: SalesPlanDetailClient;
   onDraftsChange: (recordIds: string[], drafts: SalesPlanAdjustmentDraft[]) => void;
   onEdit?: () => void;
-  editor?: React.ReactNode;
+  editor?: React.ReactElement | null;
   onClose: () => void;
 }> = ({
   visible,

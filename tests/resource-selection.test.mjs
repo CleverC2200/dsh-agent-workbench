@@ -258,3 +258,17 @@ test('native navigation hands off to Core without treating its new navigation as
   await host.open('new-session', undefined, controller.signal, () => calls.push('associate'));
   assert.deepEqual(calls, ['associate', 'native-navigation', 'release']);
 });
+
+test('a page resource cannot substitute an unrelated agent before creating the session', async () => {
+  const host = {
+    fetch: async () => Response.json({ preset: 'standard' }),
+    create: async () => assert.fail('no session should be created'),
+  };
+  await assert.rejects(
+    selectResource(host, 'gea-html-inventory-apsplan', new AbortController().signal, {
+      workspaceId: 'host',
+      path: '/project',
+    }),
+    /PAGE_AGENT_PRESET_NOT_ALLOWED/,
+  );
+});

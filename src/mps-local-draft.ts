@@ -317,3 +317,34 @@ export function mergeMpsSessionDrafts(states: MpsLocalState[]): MpsLocalState | 
   }
   return { ...primary, drafts };
 }
+
+export function reconcileMpsDrafts(
+  before: MpsLocalState | undefined,
+  current: MpsLocalState,
+  incoming: MpsLocalState,
+): MpsLocalState {
+  const known = new Map(before?.drafts.map((draft) => [draft.id, draft]));
+  const received = new Map(incoming.drafts.map((draft) => [draft.id, draft]));
+  const drafts = new Map(current.drafts.map((draft) => [draft.id, draft]));
+  const reserved = new Set([...drafts.keys(), ...received.keys(), ...known.keys()]);
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  let selected = incoming.selected;
+  for (const [id, old] of known) {
+    if (!received.has(id) && same(old, drafts.get(id))) drafts.delete(id);
+  }
+  for (const [id, draft] of received) {
+    const old = known.get(id);
+    const saved = drafts.get(id);
+    if (same(draft, saved) || same(draft, old)) continue;
+    if (same(old, saved)) {
+      drafts.set(id, draft);
+    } else {
+      const copy = nextMpsDraftId(reserved);
+      reserved.add(copy);
+      drafts.set(copy, { ...draft, id: copy, name: draft.name.slice(0, 9980) + '（冲突副本）' });
+      if (id === selected) selected = copy;
+    }
+  }
+  if (!drafts.has(selected)) throw Error('MPS_SELECTION_CHANGED');
+  return { format: 1, selected, drafts: [...drafts.values()] };
+}

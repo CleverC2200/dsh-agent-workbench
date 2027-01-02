@@ -14,8 +14,14 @@ const { outputFiles } = await build({
   write: false,
   format: 'cjs',
   platform: 'node',
-  alias: { react: resolve(process.env.DSH_TEST_TOOLS ?? '.', 'node_modules/react') },
-  loader: { '.png': 'dataurl', '.css': 'text' },
+  alias: {
+    '@deepseek-ai/dsh-client-ui-primitives':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives/client':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    react: resolve(process.env.DSH_TEST_TOOLS ?? '.', 'node_modules/react'),
+  },
+  loader: { '.png': 'dataurl', '.css': 'text', '.module.css': 'text' },
 });
 const module = { exports: {} };
 new Function('module', 'exports', 'require', outputFiles[0].text)(module, module.exports, require);
@@ -53,6 +59,9 @@ async function fixture(
     restoredSelection,
     restoredPage = false,
     nativeResourceSdk = false,
+    ownership,
+    createdIn,
+
     declareSecondInterpreter = true,
     pagesReady = true,
   } = {},
@@ -134,7 +143,9 @@ async function fixture(
     get: () => undefined,
     provide() {},
     locale: { subscribe: () => () => {}, getSnapshot: () => locale },
-    theme: { getTheme: () => ({ active: { colorScheme: 'light', tokens: {} }, fontSize: 14 }) },
+    theme: {
+      getTheme: () => ({ active: { colorScheme: 'light', tokens: {} }, fontSizes: { text: 14 } }),
+    },
     on: () => () => {},
     effect: (fn) => {
       const off = fn();
@@ -276,7 +287,31 @@ async function fixture(
       ids: [...presets.keys()],
       byId: Object.fromEntries([...presets.keys()].map((id) => [id, { cwd: '/owned/workspace' }])),
     });
-    ctx.workspaces = { create: ({ path }) => host.workspace(path) };
+    ctx.workspaces = {
+      create: ({ path }) => host.workspace(path),
+      list: {
+        getSnapshot: () => {
+          const keys = [...presets.keys()];
+          const owner = ownership ?? 'workspace';
+          const current = initialSession ? [initialSession] : [];
+          const other = keys.filter((key) => key !== initialSession);
+          return {
+            phase: 'ready',
+            archivedSessionIds: owner === 'archived' ? current : [],
+            items: (ownership ? ['workspace', 'other'] : ['workspace']).map((workspaceId) => ({
+              workspaceId,
+              path: '/owned/workspace',
+              sessionIds: [
+                ...(owner === workspaceId || owner === 'both' || owner === 'archived'
+                  ? current
+                  : []),
+                ...((createdIn ?? owner) === workspaceId ? other : []),
+              ],
+            })),
+          };
+        },
+      },
+    };
     ctx.sessions.create = async (options) => {
       calls.push(['core-create', options]);
       const id = await host.create(options);
@@ -334,7 +369,7 @@ async function fixture(
             version: 2,
             ...(restoredPage ? { page: 'native' } : {}),
             selections: restoredSelection
-              ? [{ page: 'native', active: true, ...restoredSelection }]
+              ? [{ page: localBody ? 'gea-inbox' : 'native', active: true, ...restoredSelection }]
               : [],
             views: [],
           }),
@@ -656,7 +691,7 @@ for (const oldPreset of ['agent-resource-skill', null, 'standard', 'original']) 
 }
 
 for (const declareSecondInterpreter of [true, false]) {
-  test(`new conversation ${declareSecondInterpreter ? 'keeps' : 'does not borrow'} an installed Interpreter ${declareSecondInterpreter ? 'declared' : 'not declared'} by the current page`, async (t) => {
+  test(`new conversation uses the page default even if the last interpreter was ${declareSecondInterpreter ? 'declared' : 'not declared'}`, async (t) => {
     const sessionId = 'session-00000000-0000-4000-8000-000000000024';
     const f = await fixture(t, {
       nativeResourceSdk: true,
@@ -682,7 +717,7 @@ for (const declareSecondInterpreter of [true, false]) {
         f.calls.find(([path]) => typeof path === 'string' && path.endsWith('/resources/select'))[1]
           .body,
       ),
-      { id: declareSecondInterpreter ? 'other' : 'original', cwd: '/owned/workspace' },
+      { id: 'original', cwd: '/owned/workspace' },
     );
     assert.equal(
       f.dom.window.document.querySelector('[data-native-session]')?.dataset.nativeSession,
@@ -1693,3 +1728,117 @@ test('local business pages record session failures without storing error text or
     /ORIGINAL_RESOURCE_FAILURE|principal|owned|workspace/,
   );
 });
+
+for (const localBody of [false, true])
+  test(
+    'a mismatched ' +
+      (localBody ? 'local' : 'native') +
+      ' conversation recovers with the page default without altering history',
+    async (t) => {
+      const sessionId = 'session-00000000-0000-4000-8000-000000000024';
+      const records = [];
+      const f = await fixture(t, {
+        localBody,
+        nativeResourceSdk: true,
+        initialSession: sessionId,
+        initialPreset: 'standard',
+        restoredSelection: {
+          sessionId,
+          preset: 'standard',
+          ownerScope: 'principal-a',
+          subject: 'fixture-user-a',
+          cwd: '/owned/workspace',
+        },
+        report: (_, record) => records.push(record),
+      });
+      const doc = f.dom.window.document;
+      const restore = () => doc.querySelector('button[aria-label="restorePageAgent"]');
+      assert.ok(restore(), doc.body.textContent);
+      assert.equal(doc.querySelector('[aria-label="SDK draft fixture"]').value, '未发送的历史草稿');
+      assert.equal(f.counts().sessions, 0);
+      assert.equal(
+        records.filter((r) => r.steps.at(-1).code === 'PAGE_AGENT_PRESET_NOT_ALLOWED').length,
+        1,
+      );
+      await act(async () => restore().click());
+      assert.equal(f.counts().sessions, 1);
+      assert.equal(f.association().preset, 'original');
+      assert.equal(restore(), null);
+      await f.selectHistory(sessionId);
+      assert.equal(doc.querySelector('[aria-label="SDK draft fixture"]').value, '未发送的历史草稿');
+      assert.equal(f.counts().sessions, 1);
+      assert.ok(restore());
+    },
+  );
+
+test('sales plan recovers a rejected session with one fresh default session even on a double click', async (t) => {
+  const attempts = [];
+  const reports = [];
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    if (url === '/api/page-interaction/binding') return Response.json({ generation: 'fixture' });
+    const input = JSON.parse(body);
+    if (input.operation === 'close') return Response.json({});
+    assert.equal(input.operation, 'open');
+    attempts.push(input.sessionId);
+    return attempts.length === 1
+      ? Response.json({ error: 'PAGE_AGENT_SESSION_MISMATCH' }, { status: 400 })
+      : Response.json({ owner: 'page-owner', binding: { surface: 'sales', tool: 'read' } });
+  });
+  const f = await fixture(t, {
+    salesPage: true,
+    nativeResourceSdk: true,
+    report: (_, record) => reports.push(record),
+  });
+  await f.load();
+  const doc = f.dom.window.document;
+  const button = doc.querySelector('[aria-label="restorePageAgent"]');
+  assert.ok(button);
+  await act(async () => {
+    button.click();
+    button.click();
+  });
+  assert.deepEqual(attempts, ['session-1', 'session-2']);
+  assert.equal(f.counts().sessions, 2);
+  assert.equal(doc.querySelector('[aria-label="restorePageAgent"]'), null);
+  assert.ok(
+    reports.some((r) =>
+      r.steps.some((s) => s.code === 'PAGE_AGENT_SESSION_MISMATCH' && s.status === 400),
+    ),
+  );
+});
+
+for (const mode of ['other', 'both', 'missing', 'archived', 'wrong-target']) {
+  test('default agent keeps the initiating workspace: ' + mode, async (t) => {
+    const sessionId = 'session-00000000-0000-4000-8000-000000000024';
+    const f = await fixture(t, {
+      nativeResourceSdk: true,
+      ownership: mode === 'wrong-target' ? 'other' : mode,
+      createdIn: mode === 'wrong-target' ? 'workspace' : undefined,
+      initialSession: sessionId,
+      initialPreset: 'standard',
+      restoredSelection: {
+        sessionId,
+        preset: 'standard',
+        ownerScope: 'principal-a',
+        subject: 'fixture-user-a',
+        cwd: '/owned/workspace',
+      },
+    });
+    const doc = f.dom.window.document;
+    const restore = doc.querySelector('button[aria-label="restorePageAgent"]');
+    assert.ok(restore);
+    await act(async () => restore.click());
+    const requests = f.calls.filter(([op]) => op === 'core-create');
+    if (mode === 'other' || mode === 'wrong-target') {
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0][1].workspaceId, 'other');
+    } else assert.equal(requests.length, 0);
+    if (mode === 'other') {
+      assert.equal(f.association().preset, 'original');
+      assert.notEqual(f.currentSession(), sessionId);
+      await f.selectHistory(sessionId);
+    }
+    assert.equal(f.currentSession(), sessionId);
+    assert.equal(doc.querySelector('[aria-label="SDK draft fixture"]').value, '未发送的历史草稿');
+  });
+}

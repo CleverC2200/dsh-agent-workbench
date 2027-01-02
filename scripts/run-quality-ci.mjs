@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { browserTestArgs, runQualityChecks } from './run-quality-checks.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, readdirSync, appendFileSync } from 'node:fs';
+import { chmodSync, readFileSync, writeFileSync, readdirSync, appendFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -323,6 +323,14 @@ try {
         ['ci', '--ignore-scripts', '--prefer-offline', '--no-audit', '--no-fund'],
         resolve('business/inventory-apsplan/source'),
       );
+    if (
+      manifest.core === '8f9cd993bccded99b4b01fe517f3823dfc61a1f5' &&
+      process.platform === 'linux'
+    ) {
+      run('git', ['diff', '--summary'], options.core);
+      chmodSync(resolve(options.core, 'vendor/cordis/bin.js'), 0o644);
+      run('git', ['status', '--porcelain'], options.core);
+    }
     process.env.QUALITY_BASE_SHA = plan.diffBase;
     const browserFiles = plan.files.filter((file) => file.endsWith('.browser.mjs'));
     const checks = runQualityChecks([

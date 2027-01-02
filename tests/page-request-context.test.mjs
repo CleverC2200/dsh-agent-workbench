@@ -22,6 +22,8 @@ test('page request context uses the existing owner and stops with page or identi
     disposers = [],
     identity = new AbortController();
   const ctx = {
+    agents: { list: () => [] },
+    tools: { guard: () => () => {} },
     connection: {
       fetch: {
         register: (route) => {
@@ -58,6 +60,7 @@ test('page request context uses the existing owner and stops with page or identi
   for (const [reason, status] of [
     ['PAGE_AGENT_NOT_READY', 503],
     ['PAGE_AGENT_SESSION_MISMATCH', 400],
+    ['PAGE_AGENT_PRESET_NOT_ALLOWED', 400],
     ['PAGE_REFERENCE_LOGIN_REQUIRED', 400],
   ]) {
     pages.registerBusinessPage(
@@ -124,6 +127,8 @@ test('read handles cannot act as chat owners, bind another page or return data a
   const identity = new AbortController();
   let route;
   const ctx = {
+    agents: { list: () => [] },
+    tools: { guard: () => () => {} },
     connection: {
       fetch: {
         register(r) {

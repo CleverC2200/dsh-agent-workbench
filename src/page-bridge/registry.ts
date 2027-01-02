@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Context } from '@deepseek-ai/cordis';
 import type { SessionId } from '@deepseek-ai/dsh-session';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -18,6 +19,8 @@ import { createDraftLayer, type DraftLayer } from './draft.ts';
 
 export type PageToolConsumer = {
   validate?: (args: Record<string, unknown>, sessionId: string) => unknown;
+
+  ownerScope?: (sessionId: string) => string | undefined;
 
   stateSnapshot?: (sessionId: string) => { sequence: number; state: unknown } | undefined;
 
@@ -104,6 +107,7 @@ export function createPageToolRegistry(
   const registered = new Map<
     string,
     {
+      scope: string | undefined;
       key: string;
       at: number;
       dispose: () => void;
@@ -114,33 +118,127 @@ export function createPageToolRegistry(
       tool: string;
     }
   >();
-  const restrictionFailed = new Set<string>();
   let closed = false;
-
-  const restrictWorkbenchTools = (
-    agent: { ctx: { tools: { restrict: (f: { deny: string[] }) => () => void } } },
-    candidates: readonly string[],
-  ): (() => void) | undefined => {
-    const known = ctx.tools
-      .schemas()
-      .map((tool) => tool.name)
-      .filter((name) => name !== 'run_code');
-    const target = new Set<string>();
-    for (const name of candidates) if (known.includes(name)) target.add(name);
-
-    for (const name of known) if (/^mcp__browser/i.test(name)) target.add(name);
-    if (target.size === 0) return undefined;
-    try {
-      return agent.ctx.tools.restrict({ deny: [...target] });
-    } catch (error) {
-      console.log(
-        `[page-bridge] restrict failed: ${
-          error instanceof Error ? error.message : String(error)
-        }`.slice(0, 200),
-      );
-      return undefined;
-    }
+  const denied = new Set(consumer.denyGlobalToolsInWorkbench);
+  denied.delete('run_code');
+  const isDenied = (name: string) => denied.has(name) || /^mcp__browser/i.test(name);
+  const failed = new Set<string>();
+  const blocked = new WeakSet<Agent>();
+  const proposed = new WeakMap<Agent, AbortSignal | undefined>();
+  type Owner = { scope: string | undefined; surface: string; tool: string; signal: AbortSignal };
+  const retained = new WeakMap<Agent, Owner>();
+  const restored = new Map<string, { digest: string; owner: Owner }>();
+  const unverified = new WeakSet<Agent>();
+  const digest = (agent: Agent) => {
+    const { header } = agent.session;
+    const events = agent.session.snapshotEvents();
+    const history = events.at(-1)?.type === 'session/end-seed' ? events.slice(0, -1) : events;
+    return createHash('sha256')
+      .update(
+        JSON.stringify([{ ...header, delegationDepth: header.delegationDepth ?? 0 }, history]),
+      )
+      .digest('hex');
   };
+  const stale = (agent: Agent, purpose?: string) => {
+    const active = registered.get(agent.id);
+    if (
+      failed.has(agent.id) ||
+      blocked.has(agent) ||
+      unverified.has(agent) ||
+      (purpose !== 'gea-dashboard-insight' && proposed.get(agent) !== active?.controller.signal) ||
+      (active &&
+        (active.agent !== agent ||
+          (consumer.ownerScope &&
+            (!active.scope || active.scope !== consumer.ownerScope(agent.id)))))
+    )
+      return true;
+    const prior = retained.get(agent);
+    if (!prior) return false;
+    if (!active || prior.surface !== active.surface || prior.tool !== active.tool) return true;
+    return (
+      prior.signal !== active.controller.signal && (!prior.scope || prior.scope !== active.scope)
+    );
+  };
+  const stops: Array<() => void> = [];
+  const restrictWorkbenchTools = (agent: Agent) => agent.ctx.tools.restrict({ deny: [...denied] });
+
+  const hasPageHistory = (agent: Agent) =>
+    agent.session.snapshotEvents().some((event) => {
+      if (!['tool/result', 'tool/ptc-dispatch'].includes(event.type)) return false;
+      const data: unknown = event.data;
+      const meta = data && typeof data === 'object' && 'meta' in data ? data.meta : undefined;
+      if (meta && typeof meta === 'object' && 'source' in meta && meta.source === 'PAGE_BRIDGE')
+        return true;
+      const body = JSON.stringify(event.data);
+      return body.includes('PAGE_BRIDGE') && body.includes('ag-ui-frontend-tool');
+    });
+  if (consumer.denyGlobalToolsInWorkbench) {
+    for (const agent of ctx.agents.list()) if (hasPageHistory(agent)) unverified.add(agent);
+    stops.push(
+      ctx.on('agent/disposed', ({ agent }) => {
+        const owner = retained.get(agent);
+        if (owner?.scope) restored.set(agent.id, { digest: digest(agent), owner });
+        if (registered.get(agent.id)?.agent === agent) dispose(agent.id);
+      }),
+      ctx.on('agent/created', ({ agent, source }) => {
+        const prior = restored.get(agent.id);
+        restored.delete(agent.id);
+        if (source === 'resume' && prior && prior.digest === digest(agent)) {
+          retained.set(agent, prior.owner);
+        } else if (hasPageHistory(agent)) unverified.add(agent);
+        return undefined;
+      }),
+      ctx.tools.guard(({ agent, name }) =>
+        agent && registered.has(agent.id) && isDenied(name)
+          ? 'PAGE_BROWSER_TOOL_DENIED'
+          : undefined,
+      ),
+      ctx.on('system-prompt/assemble', async (assembly, { agent, toolStep }, next) => {
+        if (!agent || !toolStep) return next();
+        const active = registered.get(agent.id);
+        proposed.set(agent, active?.controller.signal);
+        blocked.delete(agent);
+        if (active) {
+          const names = toolStep.declarations.map((tool) => tool.name).filter(isDenied);
+          for (const section of assembly.sections) {
+            if (section.name !== 'tools:sdk') continue;
+            for (const match of section.text.matchAll(/mcp__browser[\w-]*/gi)) names.push(match[0]);
+            for (const name of denied) if (section.text.includes(name)) names.push(name);
+          }
+          if (names.length) {
+            blocked.add(agent);
+            for (const name of names) denied.add(name);
+            const previous = active.restraint;
+            active.restraint = restrictWorkbenchTools(agent);
+            previous?.();
+          }
+        }
+        return next();
+      }),
+      ctx.on('agent/pre-step', async ({ agent }, next) => {
+        const result = await next();
+        if (stale(agent)) return { kind: 'reject' };
+        const active = registered.get(agent.id);
+        if (active && result.kind === 'enter')
+          retained.set(agent, {
+            scope: active.scope,
+            surface: active.surface,
+            tool: active.tool,
+            signal: active.controller.signal,
+          });
+        return result;
+      }),
+      ctx.on('llm/stream', async function* (options, next) {
+        const agent = options.sessionId && ctx.agents.get(options.sessionId);
+        const purpose =
+          options.provider === 'gea-analysis' && options.tools?.length === 0
+            ? options.purpose
+            : undefined;
+        if (agent && stale(agent, purpose)) throw Error('PAGE_TOOL_OWNER_RELEASED');
+        yield* next();
+      }),
+    );
+  }
 
   const skipped = new Set<string>();
 
@@ -325,6 +423,7 @@ export function createPageToolRegistry(
   };
 
   const dispose = (sessionId: string): void => {
+    failed.delete(sessionId);
     const existing = registered.get(sessionId);
     if (!existing) return;
     registered.delete(sessionId);
@@ -376,8 +475,10 @@ export function createPageToolRegistry(
         return;
       }
 
+      const scope = consumer.ownerScope?.(sessionId);
       const sameOwner =
         existing?.agent === agent &&
+        existing.scope === scope &&
         existing.surface === effective.surface &&
         existing.tool === effective.tool;
       if (sameOwner && existing.key === key) {
@@ -421,14 +522,18 @@ export function createPageToolRegistry(
           },
         }),
       );
-      const restraint = consumer.denyGlobalToolsInWorkbench
-        ? restrictWorkbenchTools(agent as never, consumer.denyGlobalToolsInWorkbench)
-        : undefined;
-      if (consumer.denyGlobalToolsInWorkbench && !restraint && !restrictionFailed.has(sessionId)) {
-        restrictionFailed.add(sessionId);
-        console.log(`[page-bridge] workbench tool restriction not applied session=${sessionId}`);
+      let restraint: (() => void) | undefined;
+      try {
+        if (consumer.denyGlobalToolsInWorkbench) restraint = restrictWorkbenchTools(agent);
+      } catch (error) {
+        failed.add(agent.id);
+        disposeTool();
+        controller.abort(error);
+        throw error;
       }
+      failed.delete(sessionId);
       registered.set(sessionId, {
+        scope,
         key,
         at: Date.now(),
         dispose: disposeTool,
@@ -454,6 +559,7 @@ export function createPageToolRegistry(
     shutdown(): void {
       closed = true;
       clearInterval(sweep);
+      stops.forEach((stop) => stop());
       for (const sessionId of Array.from(registered.keys())) dispose(sessionId);
     },
 

@@ -397,7 +397,7 @@ test('MPS starts without sample products when no source is configured and still 
 });
 
 test('MPS creates and compares local evaluation versions in dialogs without displacing the primary demand matrix', async (t) => {
-  const page = await authorPage(t);
+  const page = await authorPage(t, { time: '2026-12-04T12:00:00+08:00' });
   await page.evaluate(() => window.openAuthor('mps', 1200));
   const frame = page.frameLocator('iframe');
   await expect(frame.getByRole('heading', { name: '需求确认', exact: true })).toBeVisible();
@@ -438,7 +438,7 @@ test('MPS creates and compares local evaluation versions in dialogs without disp
 });
 
 test('MPS keeps source review in cards and opens current-period final results after an upload', async (t) => {
-  const page = await authorPage(t);
+  const page = await authorPage(t, { time: '2026-12-04T12:00:00+08:00' });
   await page.evaluate(() => window.openAuthor('mps', 1200));
   const frame = page.frameLocator('iframe');
   const source = frame.getByRole('region', { name: '销售提报', exact: true });

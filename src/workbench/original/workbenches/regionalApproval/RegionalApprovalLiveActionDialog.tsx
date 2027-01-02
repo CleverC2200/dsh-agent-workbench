@@ -714,13 +714,13 @@ const RegionalApprovalLiveActionDialog: React.FC<{
     }
   };
 
-  const appliedRemarkPatch = useRef<number>();
+  const appliedRemarkPatch = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!remarkPatch || appliedRemarkPatch.current === remarkPatch.at) return;
     appliedRemarkPatch.current = remarkPatch.at;
     setRemark(remarkPatch.remark);
   }, [remarkPatch]);
-  const appliedSubmitRequest = useRef<number>();
+  const appliedSubmitRequest = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!submitRequest || appliedSubmitRequest.current === submitRequest.at) return;
     appliedSubmitRequest.current = submitRequest.at;

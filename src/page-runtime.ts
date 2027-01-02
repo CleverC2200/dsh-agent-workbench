@@ -283,6 +283,18 @@ export class PageRuntime {
   private readonly tools;
   constructor(private readonly ctx: Context) {
     this.tools = createPageToolRegistry(ctx, this.bridge, {
+      ownerScope: (session) => {
+        const owner = this.ownerFor(session);
+        if (
+          !owner ||
+          owner.controller.signal.aborted ||
+          owner.grant.signal.aborted ||
+          !owner.grant.referenceScope ||
+          !owner.grant.allowsEffect('view')
+        )
+          return;
+        return JSON.stringify([owner.page.id, owner.grant.referenceScope]);
+      },
       stateSnapshot: (session) => this.ownerFor(session)?.grant.snapshot?.(),
       allowsEffect: (_surface, effect, session) =>
         this.ownerFor(session)?.grant.allowsEffect(effect) === true,

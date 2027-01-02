@@ -24,7 +24,7 @@ export function LoginAccountManager({
   const [confirmation, setConfirmation] = useState<LoginAccountAction>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const pending = useRef<AbortController>();
+  const pending = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => pending.current?.abort(), []);
   const apply = async (action: LoginAccountAction) => {
     const controller = new AbortController();

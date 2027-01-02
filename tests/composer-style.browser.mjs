@@ -16,25 +16,25 @@ import {CompanyWelcome} from './src/company/ui.tsx';
 import {WorkbenchController} from './src/workbench.ts';
 import {InputBar} from '../../official-latest-standard/packages/client/ui-conversation/src/client/skeleton/InputBar.tsx';
 import {ConversationContent} from '../../official-latest-standard/packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx';
-import {MarkdownText} from '../../official-latest-standard/packages/client/ui-primitives/src/markdown/MarkdownText.tsx';
+import {MarkdownText} from '../../official-latest-standard/packages/client/ui-primitives/src/client/markdown/MarkdownText.tsx';
 import {PermissionSelect} from '../../official-latest-standard/packages/client/ui-permission-presets/src/client/PermissionSelect.tsx';
 import {ModelSelect} from '../../official-latest-standard/packages/client/ui-model-selection/src/client/ModelSelect.tsx';
 const labels={'input.commands':'添加','input.send':'发送','preset.workspace-write':'工作区内修改',pageAssistantTitle:'AI工作台',pageHistory:'查看历史对话',pageNewChat:'开始新的页面对话'};
 const t=key=>labels[key]??key;
 const modelState={groups:[{id:'deepseek',name:'DeepSeek',models:[{id:'deepseek-v4-flash',name:'deepseek-v4-flash'}]}],current:{provider:'deepseek',model:'deepseek-v4-flash'},pending:null,retainedEffort:undefined,status:'ready',error:null,failures:[]};
 const directory={subscribe:()=>()=>{},getSnapshot:()=>modelState};
-function Composer(){return <InputBar variant="composer" sessionId="fixture" placeholder="发消息或创建任务，/ 调用指令，@ 文件或对话" useInput={fn=>fn(undefined)} useNotices={fn=>fn(undefined)} useBusyEnter={fn=>fn('queue')} useStopShortcut={fn=>fn([])} useMenuLauncher={fn=>fn(null)} useFileUploads={fn=>fn({})} useSession={fn=>fn({})} useProjection={()=>undefined} t={t} renderSlot={(name)=>name==='conversation.input.permission'?<PermissionSelect locked={false} select={async()=>true} useProjection={()=>({currentValue:'workspace-write'})} usePermissionCatalog={fn=>fn({value:{options:[{value:'workspace-write',name:'工作区内修改'}]}})} t={t}/>:name==='conversation.input.model'?<ModelSelect locked={false} available={true} directory={directory} load={async()=>{}} select={async()=>true} t={t}/>:null}/>}
+function Composer(){return <InputBar registerFileIntake={()=>()=>{}} useMobile={()=>false} useDocumentPortal={()=>React.Fragment} useAccess={()=>true} variant="composer" sessionId="fixture" placeholder="发消息或创建任务，/ 调用指令，@ 文件或对话" useInput={fn=>fn(undefined)} useNotices={fn=>fn(undefined)} useBusyEnter={fn=>fn('queue')} useStopShortcut={fn=>fn([])} useMenuLauncher={fn=>fn(null)} useFileUploads={fn=>fn({})} useSession={fn=>fn({pendingSubmissions:[]})} useProjection={()=>undefined} t={t} renderSlot={(name)=>name==='conversation.input.permission'?<PermissionSelect locked={false} select={async()=>true} useProjection={()=>({currentValue:'workspace-write'})} usePermissionCatalog={fn=>fn({value:{options:[{value:'workspace-write',name:'工作区内修改'}]}})} t={t}/>:name==='conversation.input.model'?<ModelSelect useMobile={()=>false} useDocumentPortal={()=>React.Fragment} resolveText={text=>text} renderSlot={(_name,_props,options)=>options?.fallback} useProjection={(_key,select)=>select(undefined)} locked={false} available={true} directory={directory} load={async()=>{}} select={async()=>true} t={t}/>:null}/>}
 const sample='### 界面验收样例（不代表经营结论）\\n\\n保持已有指标口径，以下仅用于核对右侧回答的阅读宽度和表格滚动。\\n\\n| 指标 | 本期 | 环比 | 同比 | 数据范围 | 核验说明 |\\n| --- | --- | --- | --- | --- | --- |\\n| 样例指标 | 待核验 | 待核验 | 待核验 | 当前选择周期 | 保留完整列，不将样例视为实际查询结果 |';
 function OrderContent(){
- const shares={sessionId:'fixture',useSession:fn=>fn({blank:false,running:false}),useSessions:fn=>fn({byId:{}}),useSessionStatus:fn=>fn(new Map()),useWorkspaces:fn=>fn({items:[],phase:'ready'}),useInput:fn=>fn(undefined),useComposerBlock:fn=>fn(undefined),selectWorkspace:async()=>{},t,
- renderSlot:(name)=>name==='conversation.composer.bar'?<Composer/>:name==='conversation.session'?window.fixtureWelcome?<CompanyWelcome page={window.fixturePageId} onFill={text=>{window.filledPrompt=text}}/>:<div style={{flex:'1 0 auto',minWidth:0}}><div><div data-chat-flow>{Array.from({length:5},(_,i)=><article data-chat-flow-kind="assistant" key={i}><MarkdownText text={sample} labels={{}}/></article>)}</div></div></div>:null,
+ const shares={sessionId:'fixture',useSession:fn=>fn({blank:false,running:false}),useSessions:fn=>fn({byId:{}}),useSessionStatus:fn=>fn(new Map()),useWorkspaces:fn=>fn({items:[],phase:'ready'}),useInput:fn=>fn(undefined),useMobile:()=>false,useWorkspaceMark:fn=>fn(undefined),useComposerBlock:fn=>fn(undefined),selectWorkspace:async()=>{},t,
+ renderSlot:(name,props,options)=>name==='conversation.hero.frame'?options.children:name==='conversation.composer.bar'?<Composer/>:name==='conversation.session'?window.fixtureWelcome?<CompanyWelcome page={window.fixturePageId} onFill={text=>{window.filledPrompt=text}}/>:<div style={{flex:'1 0 auto',minWidth:0}}><div><div data-chat-flow>{Array.from({length:5},(_,i)=><article data-chat-flow-kind="assistant" key={i}><MarkdownText text={sample} labels={{}}/></article>)}</div></div></div>:null,
  renderSlotChain:(_name,_props,options)=>options.fallback};
  return <ConversationContent {...shares} variant="embedded" phase="active" hero={false} useFactorySlot={(_name,Fallback)=>React.useMemo(()=>props=><Fallback {...shares} {...props}/>,[Fallback])}/>;
 }
 let Document;
 const locale={active:'zh'};
 const identity={state:'confirmed',scope:null,status:{authenticated:false}};
-const ctx={get:()=>undefined,provide(){},locale:{subscribe:()=>()=>{},getSnapshot:()=>locale},theme:{getTheme:()=>({active:{colorScheme:'light',tokens:{}},fontSize:14})},on:()=>()=>{},effect:fn=>fn(),inputTriggers:{registerSource:()=>()=>{}},conversation:{input:{for:()=>({})}},slots:{registerFactory:(_meta,component)=>{Document=component;return()=>{}},register:()=>()=>{},inject:(_name,fn)=>fn()},inject:(names,fn)=>{if(names.includes('sidebarRight'))return;fn({...ctx,businessAccount:{getSnapshot:()=>identity,subscribe:()=>()=>{}},remote:{session:{}}})}};
+const ctx={workspaces:{list:{subscribe:()=>()=>{},getSnapshot:()=>({phase:'ready',items:[]})}},get:()=>undefined,provide(){},locale:{subscribe:()=>()=>{},getSnapshot:()=>locale},theme:{getTheme:()=>({active:{colorScheme:'light',tokens:{}},fontSizes:{text:14}})},on:()=>()=>{},effect:fn=>fn(),inputTriggers:{registerSource:()=>()=>{}},conversation:{input:{for:()=>({})}},slots:{registerFactory:(_meta,component)=>{Document=component;return()=>{}},register:()=>()=>{},inject:(_name,fn)=>fn()},inject:(names,fn)=>{if(names.includes('sidebarRight'))return;fn({...ctx,businessAccount:{getSnapshot:()=>identity,subscribe:()=>()=>{}},remote:{session:{}}})}};
 const workbench=new WorkbenchController({panel:()=>{},document:()=>{}});
 mountFramePresentation(ctx,()=>undefined,t,workbench);
 const page={id:window.fixturePageId??'fixture',kind:'local',label:'销售计划',body:()=> <p>业务页面</p>};
@@ -50,8 +50,14 @@ createRoot(document.getElementById('original')).render(<Composer/>);
   outfile: 'fixture.js',
   platform: 'browser',
   jsx: 'automatic',
-  alias: { react: resolve('node_modules/react') },
-  loader: { '.png': 'dataurl', '.css': 'text' },
+  alias: {
+    '@deepseek-ai/dsh-client-ui-primitives':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives/client':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    react: resolve('node_modules/react'),
+  },
+  loader: { '.png': 'dataurl', '.css': 'text', '.module.css': 'text' },
   plugins: [
     {
       name: 'official-css',
@@ -133,7 +139,7 @@ test('Workbench preserves native composer controls in light, dark, wide and narr
       const controls = await inspect('#root');
       assert.equal(controls.length, 4);
       assert.deepEqual(controls, await inspect('#original'));
-      assert.equal(controls[0].height, '28px');
+      assert.equal(controls[0].height, '32px');
       assert.equal(controls[0].borderTopWidth, '0px');
       assert.equal(controls[3].borderTopWidth, '0px');
       const geometry = await page.locator('#root [data-composer-card]').evaluate((card) => {

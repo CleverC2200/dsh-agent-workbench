@@ -473,7 +473,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
     status?.pageScope,
   ]);
   const [statusError, setError] = useState('');
-  const writeLifetime = useRef<AbortController>();
+  const writeLifetime = useRef<AbortController | undefined>(undefined);
   const [pageConnection, setPageConnection] = useState<{
     sessionId: string;
     owner: string;
@@ -501,7 +501,7 @@ export function WorkbenchPage({ t }: { t: Translate }) {
   );
   const sessionId = pageConnection?.sessionId ?? null;
   const owner = pageConnection?.owner;
-  const confirmedContextOwner = useRef<string>();
+  const confirmedContextOwner = useRef<string | undefined>(undefined);
   const writeUnavailableReason = sessionId ? undefined : writeUnavailable;
   useEffect(() => {
     if (!businessStatus) return;
@@ -587,10 +587,13 @@ export function WorkbenchPage({ t }: { t: Translate }) {
     });
   }, [status?.authenticated, apiLogOpen]);
 
-  const pendingToolResult = useRef<{
-    toolCallId: string;
-    resolve: (result: PageBridgeApplyResult) => void;
-  }>();
+  const pendingToolResult = useRef<
+    | {
+        toolCallId: string;
+        resolve: (result: PageBridgeApplyResult) => void;
+      }
+    | undefined
+  >(undefined);
   const onContextChange = useCallback((context: RegionalApprovalWorkbenchContext) => {
     const nextSequence = contextSequence.current + 1;
     const nextContext = visibleWorkbenchContext(context, nextSequence);

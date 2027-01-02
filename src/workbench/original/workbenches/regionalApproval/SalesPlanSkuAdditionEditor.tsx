@@ -42,7 +42,7 @@ export function SalesPlanSkuAdditionEditor({
   const [qty, setQty] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const request = useRef<AbortController>();
+  const request = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => request.current?.abort(), []);
   const label = (key: string) => t(`common.assistantSurface.regionalApproval.addSku.${key}`);
   const submit = async (event: FormEvent<HTMLFormElement>) => {

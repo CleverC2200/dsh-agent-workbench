@@ -20,7 +20,7 @@ import {mountFramePresentation} from './src/frame-presenter.tsx';
 import {WorkbenchController} from './src/workbench.ts';
 import {createConversationStarter} from './src/company/new-conversation.ts';
 import {mountCompanyUI} from './src/company/ui.tsx';
-import {SlotCore} from '../../official-latest-standard/packages/client/ui-slots/src/index.ts';
+import {SlotCore} from '../../official-latest-standard/packages/client/ui-slots/src/client/index.ts';
 import {createSlotRenderer} from '../../official-latest-standard/packages/client/ui-renderer/src/client/scoped-slots.tsx';
 let Document,workbench,mainSession='original-session';
 window.droppedDisconnects=0;
@@ -36,7 +36,7 @@ window.calls=[];window.prompts=[];window.created=[];window.releases=[];
 const notify=()=>listeners.forEach(fn=>fn());
 const ctx={get:()=>undefined,provide(){},
  locale:{register:()=>()=>{},bind:()=>key=>key,subscribe:()=>()=>{},getSnapshot:()=>locale},
- theme:{getTheme:()=>({active:{colorScheme:'light',tokens:{}},fontSize:14})},
+ theme:{getTheme:()=>({active:{colorScheme:'light',tokens:{}},fontSizes:{text:14}})},
  on:()=>()=>{},effect:fn=>{const off=fn();if(typeof off==='function')effects.push(off)},
  slots:{registerFactory:(_meta,component)=>{Document=component;return()=>{}},register:()=>()=>{},inject:(_name,fn)=>fn()},
  businessAccount:{getSnapshot:()=>identity,subscribe:()=>()=>{}},
@@ -54,11 +54,11 @@ const ctx={get:()=>undefined,provide(){},
 
 const observable=value=>{const subs=new Set();return {getSnapshot:()=>value,subscribe:fn=>{subs.add(fn);return()=>subs.delete(fn)},set:next=>{value=next;subs.forEach(fn=>fn())}}};
 const slots=new SlotCore();window.slotErrors=[];
-slots.register({name:'root',children:{'shell.overlay':{kind:'list',scope:'root'},'shell.leading':{kind:'single',scope:'root'},sidebar:{kind:'single',scope:'root'},main:{kind:'keyed',scope:'root'}}},Root);
+slots.register({name:'root',children:{'shell.overlay':{kind:'list',scope:'root'},'shell.leading':{kind:'single',scope:'root'},'sidebar.session.row.trailing':{kind:'list',scope:'root',inline:true},sidebar:{kind:'single',scope:'root'},main:{kind:'keyed',scope:'root'}}},Root);
 slots.register({name:'main',key:'conversation',children:{'main.conversation':{kind:'single',scope:'session-maybe'}}},({renderSlot})=>renderSlot('main.conversation',{}));
 slots.register({name:'main.conversation',children:{'conversation.header':{kind:'single',scope:'session-maybe'}}},()=>null);
 slots.register({name:'conversation.header',children:{'settings.launcher':{kind:'single',scope:'root'}}},()=>null);
-slots.registerFactory({name:'conversation.content',scope:'session-maybe',slots:{views:{scope:'session-maybe'}},children:{'conversation.hero.content':{kind:'single',scope:'root'},'conversation.hero.workspace':{kind:'single',scope:'root'},'conversation.hero.agentPreset':{kind:'single',scope:'session-maybe'}}},()=>null);
+slots.registerFactory({name:'conversation.content',scope:'session-maybe',slots:{views:{scope:'session-maybe'}},children:{'conversation.hero.headline':{kind:'hoc',scope:'root',inline:true},'conversation.hero.workspace':{kind:'single',scope:'root'},'conversation.hero.agentPreset':{kind:'single',scope:'session-maybe'}}},()=>null);
 ctx.slots={register:(...args)=>slots.register(...args),registerFactory:slots.registerFactory,inject:(_name,fn)=>fn(),entries:name=>slots.entries(name),entriesOfSlot:name=>slots.entriesOfSlot(name),subscribe:(name,fn)=>slots.subscribe(name,fn)};
 const catalogue=observable({phase:'ready',ids:['original-session','new-session'],byId:{'original-session':{id:'original-session',cwd:'/workspace'},'new-session':{id:'new-session',cwd:'/workspace'}}});
 const inputActions={captureInsertion:()=>({start:0,end:0,draftRev:0}),insertText:()=>true,persistDraft(){}};
@@ -102,8 +102,14 @@ createRoot(document.getElementById('root')).render(createSlotRenderer().renderRo
     bundle: true,
     write: false,
     platform: 'browser',
-    loader: { '.png': 'dataurl', '.css': 'text' },
-    alias: { react: process.cwd() + '/node_modules/react' },
+    loader: { '.png': 'dataurl', '.css': 'text', '.module.css': 'text' },
+    alias: {
+      '@deepseek-ai/dsh-client-ui-primitives':
+        '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+      '@deepseek-ai/dsh-client-ui-primitives/client':
+        '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+      react: process.cwd() + '/node_modules/react',
+    },
   });
 
   const wire = await configuredWire(id),

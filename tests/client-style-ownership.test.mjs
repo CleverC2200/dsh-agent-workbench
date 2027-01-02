@@ -7,10 +7,15 @@ import { JSDOM } from 'jsdom';
 
 const core = resolve(process.env.DSH_TEST_CORE ?? '../../official-latest-standard');
 const bundle = await build({
+  alias: {
+    '@deepseek-ai/dsh-client-ui-primitives':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives/client':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+  },
   stdin: {
     contents: `export {mountCompanyUI} from './src/company/ui.tsx';
-      export {ClientModuleSystem} from ${JSON.stringify(resolve(core, 'packages/client/modules/src/client/system.ts'))};
-      export {removeOwnedStyles} from ${JSON.stringify(resolve(core, 'packages/client/modules/src/client/entry-lifecycle.ts'))};`,
+      export {ClientModuleSystem} from ${JSON.stringify(resolve(core, 'packages/client/modules/src/client/system.ts'))};`,
     resolveDir: process.cwd(),
   },
   bundle: true,
@@ -18,7 +23,7 @@ const bundle = await build({
   format: 'cjs',
   platform: 'node',
   external: ['react', 'react/jsx-runtime', 'react-dom'],
-  loader: { '.png': 'dataurl', '.css': 'text' },
+  loader: { '.png': 'dataurl', '.css': 'text', '.module.css': 'text' },
 });
 const module = { exports: {} };
 new Function('module', 'exports', 'require', bundle.outputFiles[0].text)(
@@ -26,7 +31,7 @@ new Function('module', 'exports', 'require', bundle.outputFiles[0].text)(
   module.exports,
   createRequire(import.meta.url),
 );
-const { mountCompanyUI, ClientModuleSystem, removeOwnedStyles } = module.exports;
+const { mountCompanyUI, ClientModuleSystem } = module.exports;
 
 test('a later plugin replacement preserves the mounted company sidebar stylesheet', async (t) => {
   const dom = new JSDOM('<!doctype html><head></head><body></body>');
@@ -61,17 +66,19 @@ test('a later plugin replacement preserves the mounted company sidebar styleshee
           url: `plugins/??${sibling}/client.js&rev=0`,
           initialUrl: `plugins/??${sibling}/client.js&rev=0`,
           rev: '0',
+          isolation: { script: false, style: false },
           inject: [],
           external: [],
         },
       ],
     },
-    staticModules: {},
+    staticModules: [],
     bootstrapModule: { id: '@deepseek-ai/dsh-client-modules', exports: {} },
     registrationTarget: target,
     loadBundle: async () => target.load({ id: sibling, factory: () => ({}) }),
   });
   mountCompanyUI(ctx, {
+    observeAccount: () => {},
     register: () => () => {},
     getSnapshot: () => ({}),
     subscribe: () => () => {},
@@ -80,7 +87,6 @@ test('a later plugin replacement preserves the mounted company sidebar styleshee
   assert.ok(style?.textContent.includes('.gea-sidebar-owned'));
   await loader.import(sibling, '', {});
   loader.invalidate(sibling, 'next');
-  removeOwnedStyles(sibling);
   assert.ok(style.isConnected, 'updating GEA must not remove the Workbench sidebar stylesheet');
   assert.equal(style.dataset.plugin, '@cleverc2200/dsh-agent-workbench');
   for (const cleanup of cleanups.reverse()) cleanup();

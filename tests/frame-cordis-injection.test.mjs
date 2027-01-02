@@ -6,6 +6,12 @@ import { JSDOM } from 'jsdom';
 import { Context } from '../../../official-latest-standard/vendor/cordis/lib/index.js';
 const require = createRequire(import.meta.url);
 const { outputFiles } = await build({
+  alias: {
+    '@deepseek-ai/dsh-client-ui-primitives':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives/client':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+  },
   stdin: {
     contents:
       "export {inject,apply as applyWorkbench} from './src/client.ts';export {mountFramePresentation} from './src/frame-presenter.tsx';export {installPageInteraction} from './src/page-interaction/client.ts';export {WorkbenchController} from './src/workbench.ts';",
@@ -60,6 +66,9 @@ test('the actual Workbench Cordis injection authorizes its Frame history borrow 
     },
   };
   const services = {
+    remote: { agentPresets: {} },
+    'remote:agentPresets': {},
+    uiConversation: { userText: { register: () => () => {} } },
     slots: {
       registerFactory: () => () => {},
       inject: (_name, callback) => callback(),
@@ -67,7 +76,9 @@ test('the actual Workbench Cordis injection authorizes its Frame history borrow 
     },
     layout: { selectPanel: () => {} },
     locale: { subscribe: () => () => {}, getSnapshot: () => ({ active: 'zh' }) },
-    theme: { getTheme: () => ({ active: { colorScheme: 'light', tokens: {} }, fontSize: 14 }) },
+    theme: {
+      getTheme: () => ({ active: { colorScheme: 'light', tokens: {} }, fontSizes: { text: 14 } }),
+    },
     uiWorkspace: { openSession: () => {} },
     workspaces: {},
     sessions: {
@@ -276,6 +287,9 @@ test('actual Cordis discovery registers HTML Documents before Document presentat
   const presentationCallbacks = new Map();
   const factories = [];
   const services = {
+    remote: { agentPresets: {} },
+    'remote:agentPresets': {},
+    uiConversation: { userText: { register: () => () => {} } },
     slots: {
       registerFactory: (options) => {
         factories.push(options.name);
@@ -295,7 +309,9 @@ test('actual Cordis discovery registers HTML Documents before Document presentat
       subscribe: () => () => {},
       getSnapshot: () => ({ active: 'zh' }),
     },
-    theme: { getTheme: () => ({ active: { colorScheme: 'light', tokens: {} }, fontSize: 14 }) },
+    theme: {
+      getTheme: () => ({ active: { colorScheme: 'light', tokens: {} }, fontSizes: { text: 14 } }),
+    },
     uiWorkspace: { openSession: () => {} },
     workspaces: {},
     sessions: {},

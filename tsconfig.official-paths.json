@@ -1,0 +1,37 @@
+{
+  "compilerOptions": {
+    "paths": {
+      "@deepseek-ai/cordis": ["../../official-latest-standard/vendor/cordis/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-client-connection": [
+        "../../official-latest-standard/packages/client/connection/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-client-input-trigger/client": [
+        "../../official-latest-standard/packages/client/input-trigger/lib/types/client/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-client-product-analytics/client": [
+        "../../official-latest-standard/packages/client/product-analytics/lib/types/client/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-client-shortcuts/client": [
+        "../../official-latest-standard/packages/client/shortcuts/lib/types/client/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-llm": [
+        "../../official-latest-standard/packages/llm/llm/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-llm/types": [
+        "../../official-latest-standard/packages/llm/llm/lib/types/types.d.ts"
+      ],
+      "@deepseek-ai/dsh-session/types": [
+        "../../official-latest-standard/packages/core/session/lib/types/types.d.ts"
+      ],
+      "@deepseek-ai/dsh-spill": [
+        "../../official-latest-standard/packages/spill/spill/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-system-prompt": [
+        "../../official-latest-standard/packages/core/system-prompt/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-util-values": [
+        "../../official-latest-standard/packages/util/values/lib/types/index.d.ts"
+      ]
+    }
+  }
+}

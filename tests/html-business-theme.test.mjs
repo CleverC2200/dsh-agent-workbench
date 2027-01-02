@@ -81,7 +81,7 @@ test('the actual owned HTML bridge and shipped business channel accept current t
       prompt: async () => {},
     },
     () => ({
-      fontSize: 17,
+      fontSizes: { text: 17 },
       active: { colorScheme: 'dark', tokens: { '--dsw-alias-label-primary': '#112233' } },
     }),
     abort.signal,

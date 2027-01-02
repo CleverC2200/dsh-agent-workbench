@@ -531,7 +531,7 @@ export async function installDetection(ctx, roleAccess, register) {
   async function currentOwner() {
     const response = await ctx.connection
       .createSharedFetchHandler('/api')
-      .fetch(new Request('http://host/api/gea-html/identity'));
+      .fetch(new Request('http://host/api/gea-html/identity'), ctx.connection.browserPeer);
     if (!response.ok) throw Error('无法读取 GEA 登录身份');
     const result = await response.json();
     return warningOwner(result?.status);
@@ -543,6 +543,7 @@ export async function installDetection(ctx, roleAccess, register) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input),
       }),
+      ctx.connection.browserPeer,
     );
     const body = await response.json();
     if (!response.ok || body.ok !== true)

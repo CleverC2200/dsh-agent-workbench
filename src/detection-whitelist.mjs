@@ -10,6 +10,7 @@ export function createWhitelistStore(ctx) {
         body: JSON.stringify(body),
         signal,
       }),
+      ctx.connection.browserPeer,
     );
     const result = await response.json();
     if (!response.ok || result.ok !== true) {

@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry/types';
 import type {} from '@deepseek-ai/dsh-api-remotes/client';
 import { withReadyPageSession } from './page-session-core.ts';
 import type { NativeAgentSession } from './workbench.ts';
-import { conversationWorkspace } from './workspace-selection.ts';
+import { conversationWorkspace, pageWorkspace } from './workspace-selection.ts';
 export async function openNativeAgentSession(
   host: Pick<NativeResourceSelection, 'open'>,
   session: NativeAgentSession,
@@ -29,13 +29,13 @@ export async function openNativeAgentSession(
   );
 }
 
-type ResourceWorkspace = { workspaceId: string; path: string };
+type ResourceWorkspace = { workspaceId: string; path: string; verify?(id?: SessionId): void };
 
 export interface NativeResourceSelection {
   fetch: typeof fetch;
   pickDirectory?(): Promise<string | null>;
   workspaceCwd?(signal: AbortSignal): string | undefined | Promise<string | undefined>;
-  workspace(path: string): Promise<ResourceWorkspace>;
+  workspace(path: string, source?: SessionId): Promise<ResourceWorkspace>;
   create(options: { workspaceId: string; agentPreset?: string }): Promise<string>;
   question?(sessionId: SessionId, signal: AbortSignal): Promise<string | undefined>;
   open(
@@ -128,8 +128,11 @@ export async function selectResource(
       status: response.status,
     });
   signal.throwIfAborted();
+  if (!id.startsWith('skill:') && resource.preset !== id)
+    throw Error('PAGE_AGENT_PRESET_NOT_ALLOWED');
   const { workspaceId, path } = workspace ?? (await host.workspace(cwd));
   signal.throwIfAborted();
+  workspace?.verify?.();
   const sessionId = await host.create({ workspaceId, agentPreset: resource.preset });
   signal.throwIfAborted();
   await host.open(
@@ -139,7 +142,9 @@ export async function selectResource(
     async (projection) => {
       if (typeof projection.preset !== 'string' || projection.preset !== resource.preset)
         throw Error('PAGE_SESSION_PRESET_UNAVAILABLE');
-      if (projection.cwd !== path) throw Error('PAGE_SESSION_RECOVERY_MISMATCH');
+      if (projection.sessionId !== sessionId || projection.cwd !== path)
+        throw Error('PAGE_SESSION_RECOVERY_MISMATCH');
+      workspace?.verify?.(projection.sessionId);
       await beforeOpen?.({
         sessionId: projection.sessionId,
         preset: projection.preset,
@@ -165,7 +170,14 @@ export function mountNativeResourceSelection(
         fetch: (...args) => fetch(...args),
         pickDirectory: pickDirectory ?? (() => scope.uiWorkspace.pickDirectory()),
         workspaceCwd: async (signal) => (await conversationWorkspace(scope, signal))?.path,
-        workspace: (path) => scope.workspaces.create({ path }),
+        workspace: async (path, source) => {
+          if (source) return pageWorkspace(scope, source, path);
+          const list = scope.workspaces.list.getSnapshot();
+          if (list.phase !== 'ready') throw Error('WORKBENCH_WORKSPACE_UNAVAILABLE');
+          const matching = list.items.filter((item) => item.path === path);
+          if (matching.length > 1) throw Error('PAGE_SESSION_WORKSPACE_MISMATCH');
+          return matching[0] ?? scope.workspaces.create({ path });
+        },
         create: async (options) => {
           const workspaceId = options.workspaceId as WorkspaceId;
           const { agentPreset } = options;

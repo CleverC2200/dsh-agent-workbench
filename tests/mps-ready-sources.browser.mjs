@@ -1220,6 +1220,13 @@ test(
       await copyFile(summaryPath, `${process.env.MPS05_EVIDENCE_DIR}/processed-demand.csv`);
     await frame.locator('.ap-page-tab').filter({ hasText: '需求确认' }).click();
     await version(frame, '2026-11');
+    const november = Date.parse('2026-11-15T12:00:00+08:00');
+    for (const target of page.frames()) {
+      assert.deepEqual(await target.evaluate(() => [Date.now(), new Date().getTime()]), [
+        november,
+        november,
+      ]);
+    }
     await expect(result.locator('td').nth(1).locator('.dc-demand-amount')).toHaveText('待补');
     await expect(result.locator('td').nth(1).locator('.dc-demand-amount')).toHaveAttribute(
       'title',
@@ -1847,7 +1854,6 @@ test('三年环比两处系数仅在页面显示两位，工作簿保留原始�
       assert.ok(Math.abs(raw - rows[0]['分子数量'] / rows[0]['分母数量']) < 1e-12);
   }
 });
-
 test('老大类矩阵按当期提报、预测、历史发货独立刷新，工作簿矩阵逐格一致', async (t) => {
   const { page, frame, calls } = await mpsPage(
     t,

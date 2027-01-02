@@ -15,18 +15,47 @@
     "rootDir": "src",
     "outDir": "lib/types",
     "paths": {
-      "@deepseek-ai/dsh-client-ui-chat/src/client/contract/slots.ts": [
-        "../../official-latest-standard/packages/client/ui-chat/lib/types/client/contract/slots.d.ts"
+      "@deepseek-ai/cordis": ["../../official-latest-standard/vendor/cordis/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-client-connection": [
+        "../../official-latest-standard/packages/client/connection/lib/types/index.d.ts"
       ],
-      "@deepseek-ai/dsh-client-ui-chat/src/client/chat/MessageItem.tsx": [
-        "../../official-latest-standard/packages/client/ui-chat/lib/types/client/chat/MessageItem.d.ts"
+      "@deepseek-ai/dsh-client-input-trigger/client": [
+        "../../official-latest-standard/packages/client/input-trigger/lib/types/client/index.d.ts"
       ],
-      "@deepseek-ai/dsh-client-ui-chat/src/client/chat/MessageIconActions.tsx": [
-        "../../official-latest-standard/packages/client/ui-chat/lib/types/client/chat/MessageIconActions.d.ts"
+      "@deepseek-ai/dsh-client-product-analytics/client": [
+        "../../official-latest-standard/packages/client/product-analytics/lib/types/client/index.d.ts"
       ],
+      "@deepseek-ai/dsh-client-shortcuts/client": [
+        "../../official-latest-standard/packages/client/shortcuts/lib/types/client/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-llm": [
+        "../../official-latest-standard/packages/llm/llm/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-llm/types": [
+        "../../official-latest-standard/packages/llm/llm/lib/types/types.d.ts"
+      ],
+      "@deepseek-ai/dsh-session/types": [
+        "../../official-latest-standard/packages/core/session/lib/types/types.d.ts"
+      ],
+      "@deepseek-ai/dsh-spill": [
+        "../../official-latest-standard/packages/spill/spill/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-system-prompt": [
+        "../../official-latest-standard/packages/core/system-prompt/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-util-values": [
+        "../../official-latest-standard/packages/util/values/lib/types/index.d.ts"
+      ],
+      "dsh-agent-manage/aps-compute/*": ["../dsh-agent-manage/src/aps-compute/*.ts"],
       "dsh-agent-manage/inventory-compute/*": ["../dsh-agent-manage/src/inventory-compute/*.ts"],
-      "dsh-agent-manage/aps-compute/*": ["../dsh-agent-manage/src/aps-compute/*.ts"]
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "react-dom": ["./node_modules/@types/react-dom/index.d.ts"],
+      "react-dom/*": ["./node_modules/@types/react-dom/*"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "react/jsx-dev-runtime": ["./node_modules/@types/react/jsx-dev-runtime.d.ts"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime.d.ts"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "files": ["../../official-latest-standard/packages/client/connection/lib/types/index.d.ts"]
 }

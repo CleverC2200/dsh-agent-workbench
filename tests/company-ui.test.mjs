@@ -17,10 +17,16 @@ verifyOfficialCore(
     resolve(process.env.GEA_TEST_SOURCE, 'scripts/supported-cores.json'),
 );
 const { SlotCore } = await import(
-  pathToFileURL(resolve(corePath, 'packages/client/ui-slots/lib/index.js')).href
+  pathToFileURL(resolve(corePath, 'packages/client/ui-slots/src/client/index.ts')).href
 );
 const require = createRequire(import.meta.url);
 const bundle = await build({
+  alias: {
+    '@deepseek-ai/dsh-client-ui-primitives':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+    '@deepseek-ai/dsh-client-ui-primitives/client':
+      '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+  },
   stdin: {
     contents: `export {mountMenuAgentSelection} from './src/company/agent-menu-selection.tsx';export {AgentPresetSeatController} from ${JSON.stringify(resolve(corePath, 'packages/client/ui-agent-preset/src/client/seat-store.ts'))};export {AgentPresetSeat as OfficialAgentPresetSeat} from ${JSON.stringify(resolve(corePath, 'packages/client/ui-agent-preset/src/client/AgentPresetSeat.tsx'))};export {ConversationContent} from ${JSON.stringify(resolve(corePath, 'packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx'))};export {mountCompanyUI} from './src/company/ui.tsx';export {WorkbenchController} from './src/workbench.ts';`,
     resolveDir: process.cwd(),
@@ -32,7 +38,7 @@ const bundle = await build({
   platform: 'node',
   nodePaths: [resolve(process.env.DSH_TEST_TOOLS ?? '.', 'node_modules')],
   external: ['react', 'react/jsx-runtime', 'react-dom'],
-  loader: { '.png': 'dataurl', '.css': 'text' },
+  loader: { '.png': 'dataurl', '.css': 'text', '.module.css': 'text' },
   plugins: [
     {
       name: 'node-css-modules',
@@ -124,8 +130,19 @@ function fixture(
       register: (options, component) => {
         entries.push({
           options,
-          component:
-            options.name === 'settings.launcher'
+          component: ['sidebar', 'agent-workbench.documents'].includes(options.name)
+            ? (props) =>
+                React.createElement(component, {
+                  useWorkspaces: (select) =>
+                    select(
+                      navigation?.workspaces?.list?.getSnapshot() ?? {
+                        phase: 'ready',
+                        items: [],
+                      },
+                    ),
+                  ...props,
+                })
+            : options.name === 'settings.launcher'
               ? (props) => React.createElement(component, { renderSlot: () => null, ...props })
               : component,
         });
@@ -188,7 +205,7 @@ function fixture(
   };
 }
 
-test('company new-conversation buttons create through Core without adopting a stale blank Session', async (t) => {
+test('AI workspace returns from Plugins and only explicit new-conversation buttons create through Core', async (t) => {
   const dom = new JSDOM('<main id="root"></main>', { pretendToBeVisual: true });
   const saved = ['window', 'document', 'Node', 'navigator', 'IS_REACT_ACT_ENVIRONMENT'].map(
     (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)],
@@ -221,7 +238,11 @@ test('company new-conversation buttons create through Core without adopting a st
       projectionValues: { agentPreset: 'custom-removed' },
     };
   const navigation = {
-    layout: { beginNavigation: () => new AbortController().signal, toggleSidebar() {} },
+    layout: {
+      beginNavigation: () => new AbortController().signal,
+      toggleSidebar() {},
+      selectPanel: (id) => calls.push(['panel', id]),
+    },
     sessions: {
       list: {
         getSnapshot: () => ({ phase: 'ready', ids: [legacy.id], byId: { [legacy.id]: legacy } }),
@@ -258,11 +279,20 @@ test('company new-conversation buttons create through Core without adopting a st
         React.createElement(entry.component, {
           collapsed: false,
           width: 280,
+          useWorkspaces: (select) => select(navigation.workspaces.list.getSnapshot()),
           usePanelInfo: (fn) => fn({ activePanelId: null }),
           renderSlot,
         }),
       ),
     );
+    if (name === 'sidebar') {
+      await React.act(async () => document.querySelector('button[aria-label="插件管理"]').click());
+      await React.act(async () => document.querySelector('.gea-ai-entry-label').click());
+      assert.deepEqual(calls.splice(0), [
+        ['panel', 'plugins'],
+        ['panel', null],
+      ]);
+    }
     for (const button of document.querySelectorAll('button[aria-label="新会话"]')) {
       await React.act(async () => {
         button.click();
@@ -346,9 +376,10 @@ test('formal static controls restore original card and SVG structure without old
   assert.ok(button, 'AI workbench uses its own card rather than drawer-tab styling');
   assert.equal(button.querySelector('svg').getAttribute('viewBox'), '0 0 24 24');
   assert.equal(button.querySelector('.gea-ai-entry-label').textContent, 'AI工作台');
-  assert.equal(
-    dom.window.document.querySelector('.gea-owned-sidebar-toggle svg').getAttribute('viewBox'),
-    '0 0 16 16',
+  assert.ok(
+    dom.window.document.querySelector(
+      '.gea-owned-sidebar-toggle svg[width="16"][height="16"] use[href="#dsw-icon-panel-left-outline-regular"]',
+    ),
   );
   dom.window.close();
 });
@@ -463,11 +494,15 @@ function officialContentProps(overrides = {}) {
     useSessionStatus: (select) => select({ get: () => undefined }),
     useWorkspaces: (select) => select({ items: [] }),
     useInput: () => undefined,
+    useWorkspaceMark: (select) => select(undefined),
     useComposerBlock: () => undefined,
     useFactorySlot: (_name, fallback) => fallback,
     t: (key) => (key === 'hero.chooseWorkspace' ? '选择工作区' : key),
     selectWorkspace: () => Promise.resolve(),
-    renderSlot: (name) => React.createElement('article', { 'data-native-seat': name }),
+    renderSlot: (name, _props, options) =>
+      name === 'conversation.hero.frame'
+        ? options.children
+        : React.createElement('article', { 'data-native-seat': name }),
     renderSlotChain: (_name, _owner, options) => options.fallback,
     ...overrides,
   };
@@ -475,7 +510,7 @@ function officialContentProps(overrides = {}) {
 test('official Home remains Core-owned while the company brand and retained resources stay available', () => {
   const { entries } = fixture();
   assert.equal(entries.filter((e) => e.options.name === 'main.conversation').length, 0);
-  const welcome = entries.find((e) => e.options.name === 'conversation.hero.content');
+  const welcome = entries.find((e) => e.options.name === 'conversation.hero.headline');
   const markup = renderToStaticMarkup(
     React.createElement(welcome.component, {
       renderSlot(name) {
@@ -486,12 +521,20 @@ test('official Home remains Core-owned while the company brand and retained reso
   );
   assert.match(markup, /个性化设置/);
   const document = new JSDOM(markup).window.document;
-  assert.equal(document.querySelector('h1').textContent, 'AI不止于对话，更融入工作');
+  assert.equal(
+    document.querySelector('.gea-conversation-welcome > span:first-child').textContent,
+    'AI不止于对话，更融入工作',
+  );
   assert.deepEqual(
-    [...document.querySelectorAll('h1 span')].map((node) => node.textContent),
+    [...document.querySelectorAll('.gea-conversation-welcome > span:first-child > span')].map(
+      (node) => node.textContent,
+    ),
     ['AI', '工作'],
   );
-  assert.equal(document.querySelector('p').textContent, '懂业务 · 会协同 · 能行动');
+  assert.equal(
+    document.querySelector('.gea-conversation-welcome > span:nth-child(2)').textContent,
+    '懂业务 · 会协同 · 能行动',
+  );
   assert.equal(markup.includes('预览版'), false);
   assert.equal(
     entries.some((e) => e.options.name === 'main' && e.options.key === 'agent-workbench'),
@@ -503,7 +546,7 @@ test('official blank Home keeps its native workspace, Agent and composer seats w
     React.createElement(ConversationContent, officialContentProps()),
   );
   for (const seat of [
-    'conversation.hero.content',
+    'conversation.hero.headline',
     'conversation.hero.workspace',
     'conversation.hero.agentPreset',
     'conversation.composer.bar',
@@ -560,6 +603,7 @@ test('formal registrations use the fixed public declaration ledger without takin
         main: { kind: 'keyed', scope: 'root' },
         'shell.overlay': { kind: 'list', scope: 'root' },
         'shell.leading': { kind: 'single', scope: 'root' },
+        'sidebar.session.row.trailing': { kind: 'list', scope: 'root', inline: true },
       },
     },
     () => null,
@@ -584,7 +628,7 @@ test('formal registrations use the fixed public declaration ledger without takin
       name: 'conversation.content',
       scope: 'session-maybe',
       children: {
-        'conversation.hero.content': { kind: 'single', scope: 'root' },
+        'conversation.hero.headline': { kind: 'hoc', scope: 'root', inline: true },
         'conversation.hero.workspace': { kind: 'single', scope: 'root' },
         'conversation.hero.agentPreset': { kind: 'single', scope: 'session-maybe' },
       },
@@ -614,6 +658,7 @@ test('Core keeps the native header owner while Workbench takes only the selected
         main: { kind: 'keyed', scope: 'root' },
         'shell.overlay': { kind: 'list', scope: 'root' },
         'shell.leading': { kind: 'single', scope: 'root' },
+        'sidebar.session.row.trailing': { kind: 'list', scope: 'root', inline: true },
       },
     },
     () => null,
@@ -651,7 +696,7 @@ test('Core keeps the native header owner while Workbench takes only the selected
     {
       name: 'conversation.content',
       scope: 'session-maybe',
-      children: { 'conversation.hero.content': { kind: 'single', scope: 'root' } },
+      children: { 'conversation.hero.headline': { kind: 'hoc', scope: 'root', inline: true } },
     },
     () => null,
   );
@@ -803,7 +848,8 @@ test('formal Workspace trigger anchors the public menu and delegates selection t
       picks.push(id);
       return Promise.resolve();
     },
-    renderSlot: (name, props) => {
+    renderSlot: (name, props, options) => {
+      if (name === 'conversation.hero.frame') return options.children;
       if (name === 'conversation.hero.workspace') menu = props;
       return React.createElement('article', { 'data-native-seat': name });
     },
@@ -815,7 +861,7 @@ test('formal Workspace trigger anchors the public menu and delegates selection t
         officialContentProps({
           sessionId: 'blank',
           useSession: () => ({ blank: true }),
-          selectWorkspace: shares.selectWorkspace,
+          onWorkspaceSelected: shares.selectWorkspace,
           renderSlot: shares.renderSlot,
           useFactorySlot: (name, fallback) =>
             name === 'views' ? () => shares.renderSlot('conversation.session', {}) : fallback,
@@ -825,7 +871,11 @@ test('formal Workspace trigger anchors the public menu and delegates selection t
   );
   const trigger = document.querySelector('button[aria-label="选择工作区"]');
   assert.equal(menu.anchorRef.current, trigger);
-  assert.equal(trigger.querySelector('svg').getAttribute('viewBox'), '0 0 16 16');
+  assert.ok(
+    trigger.querySelector(
+      'svg[width="16"][height="16"] use[href="#dsw-icon-folder-close-regular"]',
+    ),
+  );
   assert.equal(trigger.getAttribute('aria-expanded'), 'false');
   await act(async () => trigger.click());
   assert.equal(menu.open, true);
@@ -967,6 +1017,8 @@ async function mountedDom(t) {
     Node: dom.window.Node,
     Element: dom.window.Element,
     HTMLElement: dom.window.HTMLElement,
+    HTMLButtonElement: dom.window.HTMLButtonElement,
+    MutationObserver: dom.window.MutationObserver,
     requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
     cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
     navigator: dom.window.navigator,
@@ -2154,6 +2206,7 @@ async function mountNavigation(t, options = {}) {
       React.createElement(Sidebar, {
         collapsed: false,
         width: 280,
+        useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
         usePanelInfo: (select) =>
           select({
             activePanelId: Object.hasOwn(options, 'activePanelId')
@@ -2837,6 +2890,7 @@ test('native Agent picker follows the sidebar catalog through identity changes a
         React.createElement(Picker, {
           useAgentPresetSeat: (select) => select(state),
           useDeveloperTools: (select) => select(true),
+          useMediaQuery: () => false,
           useSessionRetainInfo: (select) => select(undefined),
           load: async () => {},
           select: async (id) => {
@@ -2860,6 +2914,7 @@ test('native Agent picker follows the sidebar catalog through identity changes a
   await open();
   assert.deepEqual(shown(), options.slice(0, 5), 'pending catalog hides all business Agents');
   await React.act(async () => reads[0].resolve(catalog));
+  await open();
   assert.deepEqual(shown(), [...options.slice(0, 5), 'gea-readonly', 'gea-html-inventory-aqkc']);
   assert.ok(document.querySelector('[data-gea-business-entry="inventory-aqkc"]'));
   assert.equal(document.querySelector('[data-gea-business-entry="inventory-fc"]'), null);
@@ -2878,6 +2933,7 @@ test('native Agent picker follows the sidebar catalog through identity changes a
     };
     for (const listener of listeners) listener();
   });
+  await open();
   assert.deepEqual(shown(), options.slice(0, 5), 'old identity cannot retain business options');
   await React.act(async () => reads[1].reject(Error('catalog offline')));
   assert.deepEqual(shown(), options.slice(0, 5));
@@ -2898,6 +2954,7 @@ test('native Agent picker follows the sidebar catalog through identity changes a
       ],
     }),
   );
+  await open();
   assert.deepEqual(shown(), [
     ...options.slice(0, 5),
     'gea-html-inventory-fc',
@@ -2911,6 +2968,7 @@ test('native Agent picker follows the sidebar catalog through identity changes a
     };
     for (const listener of listeners) listener();
   });
+  await open();
   assert.deepEqual(shown(), options.slice(0, 5), 'logout removes business options');
   assert.deepEqual(
     selected,
@@ -2977,6 +3035,7 @@ test('opening the native Agent picker refreshes resources registered after its f
         useAgentPresetSeat: (select) =>
           select(React.useSyncExternalStore(seat.store.subscribe, seat.store.getSnapshot)),
         useDeveloperTools: (select) => select(true),
+        useMediaQuery: () => false,
         useSessionRetainInfo: (select) => select(undefined),
         load,
         select: (id) => seat.select(id),
@@ -2988,6 +3047,11 @@ test('opening the native Agent picker refreshes resources registered after its f
   assert.equal(reads, 1);
   roster = [...roster, { id: 'gea-html-inventory-aqkc' }, { id: 'gea-html-unauthorized' }];
   await React.act(async () => document.querySelector('button[title="seatHint"]').click());
+  assert.equal(reads, 2);
+  assert.ok(seat.store.getSnapshot().options.some((row) => row.id === 'gea-html-inventory-aqkc'));
+  const trigger = document.querySelector('button[title="seatHint"]');
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  await React.act(async () => trigger.click());
   const options = [...document.querySelectorAll('[role="menuitemradio"], [role="menuitem"]')].map(
     (node) => node.textContent.replace('noDescription', ''),
   );
@@ -2996,7 +3060,7 @@ test('opening the native Agent picker refreshes resources registered after its f
     'late registered authorized resource is selectable without reloading the page',
   );
   assert.equal(options.includes('gea-html-unauthorized'), false);
-  assert.equal(reads, 2);
+  assert.equal(reads, 3);
   assert.equal(seat.store.getSnapshot().current, 'gea-html-inventory-mps');
   await React.act(async () =>
     [...document.querySelectorAll('[role="menuitemradio"], [role="menuitem"]')]
@@ -3341,6 +3405,57 @@ test('restored page waits for its actual Core catalogue member before borrowing 
   assert.equal(original.closest('[data-session]').dataset.session, 'session-one');
   await React.act(async () => root.render(null));
   assert.deepEqual(released, ['session-one']);
+});
+
+test('a page-bound session cannot change its preset from a stale global picker, ordinary chats stay selectable', async (t) => {
+  const mounted = await mountedDom(t);
+  let select;
+  const result = fixture(undefined, undefined, {
+    presetSeat: (props) => {
+      select = props.select;
+      return React.createElement('div', { 'data-picker': 'active' });
+    },
+  });
+  const { workbench } = result;
+  const Picker = result.entries.find(
+    (e) => e.options.name === 'conversation.hero.agentPreset' && e.options.priority === -20,
+  ).component;
+  const changed = [];
+  const render = async (sessionId) =>
+    React.act(async () =>
+      mounted.root.render(
+        React.createElement(Picker, {
+          sessionId,
+          useAgentPresetSeat: (fn) => fn({ options: [{ id: 'standard' }] }),
+          select: async (id) => {
+            changed.push(id);
+          },
+        }),
+      ),
+    );
+  const page = {
+    id: 'inventory-apsplan',
+    kind: 'html',
+    resourceId: 'gea-html-inventory-apsplan',
+    src: '/aps',
+  };
+  workbench.registerFrame(page);
+  await render('business');
+  const oldSelect = select;
+  await React.act(async () =>
+    workbench.associateSession(page.id, {
+      sessionId: 'business',
+      preset: page.resourceId,
+      ownerScope: 'scope',
+    }),
+  );
+  assert.equal(document.querySelector('[data-picker]'), null);
+  await oldSelect('standard');
+  assert.deepEqual(changed, []);
+  await render('ordinary');
+  assert.ok(document.querySelector('[data-picker]'));
+  await select('standard');
+  assert.deepEqual(changed, ['standard']);
 });
 
 test('the authorized catalogue gains chat-only Agents after cold startup without a second login', async (t) => {

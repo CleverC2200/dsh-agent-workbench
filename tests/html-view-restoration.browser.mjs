@@ -876,18 +876,19 @@ test('received MPS restores Session navigation with locally saved inputs for the
 
 async function publicMpsContext(t, page) {
   const official = (path) => pathToFileURL(resolve('../../official-latest-standard', path)).href;
-  const { Context } = await import(official('vendor/cordis/lib/index.js'));
+  const { Context, Service } = await import(official('vendor/cordis/lib/index.js'));
   const { default: Tools } = await import(official('packages/core/tools/lib/index.js'));
   const { default: SystemPrompt } = await import(
     official('packages/core/system-prompt/lib/index.js')
   );
   const { default: Agents } = await import(official('packages/core/agent/lib/index.js'));
-  const { createScope } = await import(official('packages/core/scope/lib/index.js'));
-  const {
-    default: Sessions,
-    Session,
-    SessionId,
-  } = await import(official('packages/core/session/lib/index.js'));
+  const { default: Llm } = await import(official('packages/llm/llm/lib/index.js'));
+  const { default: Sessions } = await import(official('packages/core/session-store/lib/index.js'));
+  const { default: Loop } = await import(official('packages/core/agent-loop/lib/index.js'));
+  const { MemorySessionDataService } = await import(
+    official('packages/test-support/agent-loop-testkit/lib/index.js')
+  );
+  const { SessionId } = await import(official('packages/core/session/lib/index.js'));
   const { default: Typert } = await import(official('packages/typert/registry/lib/index.js'));
   const { default: Projections } = await import(
     official('packages/session/session-projection/lib/index.js')
@@ -934,11 +935,13 @@ async function publicMpsContext(t, page) {
     },
   });
   await temporaryReferenceStorage(t, ctx);
+  await ctx.plugin(MemorySessionDataService);
+  await ctx.plugin(Llm, {});
   await ctx.plugin(SystemPrompt, {});
   await ctx.plugin(Typert);
   await ctx.plugin(Sessions);
   await ctx.plugin(Projections);
-  new Query(ctx);
+  await new Query(ctx)[Service.init]();
   ctx.provide('agentDefaultModel', {
     currentSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
     saveSelection: async () => {},
@@ -949,24 +952,20 @@ async function publicMpsContext(t, page) {
     bindPrompt: () => ({ commit() {}, [Symbol.dispose]() {} }),
     retirePrompt() {},
   });
-  new SessionController(ctx, { nativeOpen: false });
   await ctx.plugin(Tools);
+  await ctx.plugin(await import(official('packages/core/tool-registry-native/lib/index.js')));
   await ctx.plugin(Agents);
+  await ctx.plugin(Loop, { agents: [] });
+  await new SessionController(ctx, {})[Service.init]();
   for (const value of [
     'session-11111111-1111-4111-8111-111111111111',
     'session-22222222-2222-4222-8222-222222222222',
   ]) {
-    const id = SessionId(value),
-      agent = { id, session: Session.create(id) };
-    await ctx.plugin(
-      Object.assign(
-        (inner) => {
-          agent.ctx = createScope(inner, agent).ctx;
-        },
-        { inject: ['tools', 'systemPrompt'] },
-      ),
-    );
-    await ctx.agents.register(agent);
+    const id = SessionId(value);
+    const { agent } = await ctx.agents.create({
+      sessionId: id,
+      agentOptions: { provider: 'fixture', model: 'fixture-model' },
+    });
     agents.set(value, agent);
   }
   let pages;
@@ -1071,13 +1070,20 @@ async function publicMpsContext(t, page) {
   });
   const observed = new Map();
   return async (session = 'session-11111111-1111-4111-8111-111111111111', focus) => {
-    const result = await ctx.tools.execute({
-      callId: crypto.randomUUID(),
-      name: 'gea_page',
-      arguments: { action: 'context', ...(focus ? { focus } : {}) },
-      agent: agents.get(session),
-      signal: new AbortController().signal,
-    });
+    const result = await ctx.tools
+      .execute({
+        calls: [
+          {
+            type: 'tool-call',
+            id: crypto.randomUUID(),
+            name: 'gea_page',
+            arguments: JSON.stringify({ action: 'context', ...(focus ? { focus } : {}) }),
+          },
+        ],
+        agent: agents.get(session),
+        signal: new AbortController().signal,
+      })
+      .then((batch) => batch.results[0].result);
     const value = JSON.parse(result.value);
     const key = JSON.stringify([session, focus ?? '']);
     if (!value.unchanged) observed.set(key, value.context);

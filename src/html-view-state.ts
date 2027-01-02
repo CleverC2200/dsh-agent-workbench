@@ -125,6 +125,7 @@ export type AqkcViewState = {
 };
 export type MpsViewState = {
   version: 1;
+  workspaceDraft?: string | null;
   localDrafts?: MpsLocalState;
   tab?: string;
   preview?: string | null;
@@ -744,6 +745,7 @@ export function validHtmlViewState(page: string, value: unknown): value is HtmlV
         value,
         {
           version,
+          workspaceDraft: nullable(text),
           localDrafts: (v) => mpsLocalStateSchema.safeParse(v).success,
           tab: text,
           preview: nullable(text),
