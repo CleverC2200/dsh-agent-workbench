@@ -365,6 +365,13 @@ export class WorkbenchController implements AgentWorkbench {
       return;
     return saved;
   }
+  belongsToOtherAccount(id: SessionId, subject: string | null | undefined): boolean {
+    for (const selections of this.associations.values()) {
+      const owner = selections.get(id)?.subject;
+      if (owner && owner !== subject) return true;
+    }
+    return false;
+  }
   isBusinessSession(id: SessionId | undefined): boolean {
     if (!id) return false;
     for (const [page, selections] of this.associations) {

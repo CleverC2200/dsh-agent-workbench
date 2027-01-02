@@ -458,7 +458,7 @@ export function createPageSessionRestorer({
   report,
 }: {
   report?: ConnectionReporter;
-  ctx: Pick<Context, 'sessions'>;
+  ctx: Pick<Context, 'sessions' | 'remote'>;
   workbench: WorkbenchController;
   identity: () => PageIdentitySnapshot | undefined;
 }): PageSessionRestore {
@@ -494,21 +494,33 @@ export function createPageSessionRestorer({
       signal.throwIfAborted();
       verify();
       const owner = resource ? workbench.verifyWorkspace(id, expected?.workspaceId) : undefined;
-      await withReadyPageSession(
-        ctx,
-        id,
-        signal,
-        ({ projection }) => {
-          const account = verify();
-          if (resource) workbench.verifyWorkspace(id, owner);
-          workbench.associateSession(page, {
-            ...projection,
-            ownerScope: account?.scope ?? null,
-            ...(account?.subject ? { subject: account.subject } : {}),
-          });
-        },
-        expected,
-      );
+      await withReadyPageSession(ctx, id, signal, async ({ projection }) => {
+        const account = verify();
+        if (resource) workbench.verifyWorkspace(id, owner);
+        let preset = projection.preset;
+        if (expected && projection.cwd !== expected.cwd)
+          throw Error('PAGE_SESSION_RECOVERY_MISMATCH');
+        if (
+          resource &&
+          expected?.preset === resource &&
+          (preset === resource || preset === 'auto-negotiation') &&
+          ctx.sessions.list.getSnapshot().byId[id]?.blank
+        ) {
+          const selected = await ctx.remote.agentPresets.select(id, resource);
+          signal.throwIfAborted();
+          verify();
+          workbench.verifyWorkspace(id, owner);
+          if (!selected.ok) throw Error('PAGE_SESSION_PRESET_UNAVAILABLE');
+          preset = selected.value;
+        }
+        if (expected && preset !== expected.preset) throw Error('PAGE_SESSION_RECOVERY_MISMATCH');
+        workbench.associateSession(page, {
+          ...projection,
+          preset,
+          ownerScope: account?.scope ?? null,
+          ...(account?.subject ? { subject: account.subject } : {}),
+        });
+      });
       if (!signal.aborted) trace.connected('restore');
     } catch (failure) {
       if (!signal.aborted) trace.failed(failure);
@@ -590,7 +602,7 @@ export function createPageSessionNavigation({
           !recovery.subject ||
           account.subject !== recovery.subject
         ) {
-          workbench.forgetSession(recovery.page);
+          workbench.reconcileBusinessIdentity(account);
           workbench.leaveDocument();
           return;
         }

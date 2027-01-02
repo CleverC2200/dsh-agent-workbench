@@ -129,6 +129,9 @@
   flex: 1;
   min-width: 0;
 }
+.gea-workspace-owned [role='treeitem']:has(.gea-other-account-session) {
+  display: none;
+}
 .gea-workspace-owned {
   --dsw-alias-interactive-bg-hover: var(--workbench-brand-soft);
   position: relative;

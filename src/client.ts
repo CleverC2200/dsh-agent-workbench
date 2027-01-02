@@ -40,6 +40,8 @@ export const inject = [
   'locale',
   'theme',
   'uiWorkspace',
+  'remote',
+  'remote:agentPresets',
   'sessions',
   'workspaces',
 ];

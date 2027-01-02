@@ -273,6 +273,22 @@ export function mountCompanyUI(
       accountListeners.delete(listener);
     };
   };
+  ctx.slots.inject('sidebar.session.row.trailing', () =>
+    ctx.slots.register(
+      { name: 'sidebar.session.row.trailing', id: 'workbench-account' },
+      function SessionAccount({ sessionId }) {
+        const authority = useSyncExternalStore(subscribeAccount, () => account);
+        const identity = useSyncExternalStore(
+          authority?.subscribe ?? noSubscribe,
+          authority?.getSnapshot ?? (() => unavailableAccount),
+        );
+        useSyncExternalStore(workbench.subscribe, workbench.getSnapshot);
+        return workbench.belongsToOtherAccount(sessionId, identity.subject) ? (
+          <span hidden className="gea-other-account-session" />
+        ) : null;
+      },
+    ),
+  );
   function IdentityWarning() {
     useSyncExternalStore(
       (listener) => ctx.locale.subscribe(listener),
@@ -1182,7 +1198,10 @@ export function mountCompanyUI(
         setReference(undefined);
         return;
       }
-      const owned = ctx.sessions.retain(sessionId, { source: 'agentResourceSelection' });
+      const owned = ctx.sessions.retain(sessionId, {
+        source: 'agentResourceSelection',
+        facets: { conversation: true },
+      });
       setReference(owned);
       void owned.ready.catch(() => {});
       return () => owned.release();
